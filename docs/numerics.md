@@ -16490,7 +16490,10 @@ Over the 30 glmnet fits, proximal Newton's coefficient error / max |b| is now at
 |f - f*| at most 8.7e-11 (before: 1.8e-10), the maxima over gcc at 8, 12 and 16 threads and CUDA.
 At 1 thread three d5 fits (n = 1e5, positive definite H, no floor, no stall) give |f - f*| from
 4.7e-10 to 1.46e-9 against the bound 4e-10 in test_proximal.cpp, test_linear_map_fits.cpp and
-test_nonconvex_fits.cpp; neither the floor nor the rule acts on them. Open: whether that bound holds at 1 thread.
+test_nonconvex_fits.cpp; neither the floor nor the rule acts on them, and 3f93318 fails the same 7
+checks with the same values. The excess is the rounding of the sum over n = 1e5 rows in one
+thread: 1.46e-9 = 4e-10 + 33.5 eps |f*| (|f*| = 1.4e5). The three bounds are now
+4e-10 + 64 eps |f*|, the rounding term these tests already use for FISTA.
 
 **Not changed.** `bfgs`, `conjugate_gradient` and `gradient_descent` stop on the same line-search outcome
 and keep `stalled`; the marginal criterion still accepts an inner fit that stalled (`inner_stalls`). On

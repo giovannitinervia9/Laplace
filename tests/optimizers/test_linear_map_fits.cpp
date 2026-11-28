@@ -160,7 +160,7 @@ TEST_CASE("linear map fits: the adaptive lasso against glmnet with penalty.facto
     const auto c2 = compare(objective, d.p + 1, fista, ref.coefficients, f_reference, 1, 0, ref.support);
     MESSAGE(ref.dataset, " fraction ", ref.lambda_fraction, " support ", ref.support.size(), " | proximal Newton status ",
             int(c1.report.status), " it ", c1.report.iterations, " err ", c1.coefficient_error, " f-f* ",
-            c1.objective_error, " supp ", c1.same_pattern, " | FISTA status ", int(c2.report.status), " it ",
+            c1.objective_error, " f* ", f_reference, " supp ", c1.same_pattern, " | FISTA status ", int(c2.report.status), " it ",
             c2.report.iterations, " err ", c2.coefficient_error, " f-f* ", c2.objective_error, " measure ",
             c2.report.decrement, " supp ", c2.same_pattern);
     CHECK(c1.same_pattern);
@@ -168,10 +168,11 @@ TEST_CASE("linear map fits: the adaptive lasso against glmnet with penalty.facto
     CHECK(lo::optimizer_succeeded(c1.report.status));
     CHECK(lo::optimizer_succeeded(c2.report.status));
     // measured on gcc and CUDA: proximal Newton's coefficients within 1.1e-6 and |f - f*| at most
-    // 8.4e-11; FISTA's within 3.0e-6, f - f* at most 1.01 times its measure
+    // 8.4e-11 (7.6e-10 at 1 thread on d5, n = 1e5: the rounding of the sum over the rows, hence the
+    // term 64 eps |f*|); FISTA's within 3.0e-6, f - f* at most 1.01 times its measure
     CHECK(c1.coefficient_error <= 5e-6);
     CHECK(c2.coefficient_error <= 1.5e-5);
-    CHECK(std::abs(c1.objective_error) <= 4e-10);
+    CHECK(std::abs(c1.objective_error) <= 4e-10 + 64 * std::numeric_limits<double>::epsilon() * std::abs(f_reference));
     CHECK(c2.objective_error <= 1.5 * c2.report.decrement + 64 * std::numeric_limits<double>::epsilon() * std::abs(f_reference));
   }
 }

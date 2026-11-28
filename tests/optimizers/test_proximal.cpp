@@ -487,7 +487,7 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
       r2 = fit_against_glmnet(d, ref, smooth, pen, {ref.lambda_laplace, ref.alpha}, fista, e2, s2, o2);
     }
     MESSAGE(ref.dataset, " alpha ", ref.alpha, " fraction ", ref.lambda_fraction, " support ", ref.support.size(),
-            " | proximal Newton status ", int(r1.status), " it ", r1.iterations, " factor ", int(r1.final_factorization), " err ", e1, " f-f* ", o1, " supp ", s1,
+            " | proximal Newton status ", int(r1.status), " it ", r1.iterations, " factor ", int(r1.final_factorization), " err ", e1, " f-f* ", o1, " f* ", f_reference, " supp ", s1,
             " | FISTA status ", int(r2.status), " it ", r2.iterations, " err ", e2, " f-f* ", o2, " measure ", r2.decrement,
             " supp ", s2);
     CHECK(s1);
@@ -505,10 +505,12 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
     CHECK(!r2.decrement_from_prox_mapping);
     // X'X singular on d2 but positive semidefinite: floored, never corrected
     CHECK(r1.eigen_modified_iterations == 0);
-    // at the decrement tolerance 1e-10: f - f* at most 1.8e-10 and coefficients
-    // within 2.4e-6 on d2 (measured), within 2e-7 elsewhere
+    // at the decrement tolerance 1e-10, coefficients within 3.4e-7 (measured). |f - f*| has an absolute
+    // part from the tolerance and a part from the rounding of the sum over n rows: at most 8.7e-11 at
+    // gcc 8, 12, 16 threads and on CUDA, but 1.46e-9 at 1 thread on d5 (n = 1e5, f* = 1.4e5), which is
+    // 4e-10 + 33.5 eps |f*|; the bound is 4e-10 + 64 eps |f*|
     CHECK(e1 <= (d.p >= d.n ? 5e-6 : 5e-7));
-    CHECK(std::abs(o1) <= 4e-10);
+    CHECK(std::abs(o1) <= 4e-10 + 64 * std::numeric_limits<double>::epsilon() * std::abs(f_reference));
     // FISTA's measure (1/2) max(t, gamma_max) |G_t|^2 against f - f*: at most 1.11
     // times the measure over the 30 fits (measured), checked with a margin
     CHECK(e2 <= 2e-5);

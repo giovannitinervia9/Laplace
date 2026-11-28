@@ -160,7 +160,7 @@ void check_fit(const wave2_reference::dataset& d, const ncvreg_fit& ref, const s
           std::string(ref.globally_convex ? " convex" : " non-convex"), " | proximal Newton status ",
           int(c1.report.status), " it ", c1.report.iterations, " damped ", c1.report.damped_coordinates, " factor ",
           int(c1.report.final_factorization), " decrement ", c1.report.decrement, " err ", c1.coefficient_error,
-          " f-f* ", c1.objective_error, " viol ", c1.violation, " supp ", c1.same_support, " | MFISTA status ",
+          " f-f* ", c1.objective_error, " f* ", f_reference, " viol ", c1.violation, " supp ", c1.same_support, " | MFISTA status ",
           int(c2.report.status), " it ", c2.report.iterations, " err ", c2.coefficient_error, " f-f* ",
           c2.objective_error, " measure ", c2.report.decrement, " viol ", c2.violation, " supp ", c2.same_support,
           " | multistart converged ", ms.converged_count, "/", ms.start_count, " optima ", ms.distinct_optimum_count,
@@ -180,13 +180,14 @@ void check_fit(const wave2_reference::dataset& d, const ncvreg_fit& ref, const s
   CHECK(c1.report.eigen_modified_iterations == 0);
   if (ref.dataset != "d2_n100_p200" || ref.lambda_fraction == 0.5) {
     // ncvreg's minimum is the one every method reaches from 0 (24 fits, measured on gcc and
-    // CUDA): proximal Newton within 2.3e-6 and 1.5e-10, MFISTA within 2.8e-6 and 2.95 times
-    // its measure, the exact support for all
+    // CUDA): proximal Newton within 2.3e-6 and 1.5e-10 (7.3e-10 at 1 thread on d5, n = 1e5: the
+    // rounding of the sum over the rows, hence the term rounding = 64 eps |f*|), MFISTA within 2.8e-6
+    // and 2.95 times its measure, the exact support for all
     CHECK(c1.same_support);
     CHECK(c2.same_support);
     CHECK(c3.same_support);
     CHECK(c1.coefficient_error <= 5e-6);
-    CHECK(std::abs(c1.objective_error) <= 4e-10);
+    CHECK(std::abs(c1.objective_error) <= 4e-10 + rounding);
     CHECK(c2.coefficient_error <= 1.5e-5);
     CHECK(c2.objective_error <= 4 * c2.report.decrement + rounding);
     CHECK(c3.objective_error <= 4 * c3.report.decrement + rounding);
