@@ -16341,6 +16341,58 @@ every other fit ended converged. Without the floor stage the scaled shift alone 
 in the same iterations within one, but 10 of 18 fits then end by the stall rule, since the decrement
 after a shift is NaN.
 
+## The engine on discrete responses: Poisson, Bernoulli, negbin2, binomial and betabinom (2026-11-28)
+
+**What.** The row kernels take a discrete distrib through its log-mass (`logpmf` and its derivatives
+in the parameters, orders one to four; `D::kind` chooses the branch, never the name). Poisson (log
+link), Bernoulli (logit link) and negbin2 (log links on the mean and on the size theta, each on a
+predictor of its own) were run through the inner fit, the marginal criterion and its outer Hessian.
+
+**A defect found and repaired.** The expected-information branch of the row kernels called the
+member `d.expected_info()`, which negbin1, negbin2 and betabinom do not have, so the engine did not
+compile with them. It now calls `distrib::distrib_expected_info<0>(d)` (`generic_info.hpp`): the
+member when there is one, the library's generic sum otherwise. Checked on negbin2 at n = 200 with
+the expected curvature: on the eta scale of the log links the mean block is
+sum_i z_a z_b mu_i theta_i / (theta_i + mu_i) (z = (1, x_i)), matched within 5.7e-14 of 205, and the
+mean-size block is at most 3.1e-15 (the two are orthogonal).
+
+**Data fields.** binomial and betabinom keep their size as a trailing member after their parameters,
+outside `n_params`, and the row kernels built a distrib from its parameters only, so the size was 0
+and every log-mass with y > 0 was -inf, silently. A distrib now declares its data fields (`n_data`,
+`data_fields[]` of `distrib_data_info`, read through `distrib_n_data()`, 0 when it declares none);
+`row_model_spec::distrib_data` names, for each field, a column of `data_column`, which is sorted with
+the units and copied to the device with them; the kernels build the distrib of unit i as
+D{theta..., data(i, distrib_data[j])...}, which for a distrib without fields is the former D{theta...}.
+`check_row_model_distrib()`, called by the objectives at construction and before every launch,
+refuses with the reason a model whose number of fields is not the distrib's. The names were
+chosen on 2026-11-28. The whole suite on gcc and CUDA ran the same cases and assertions as before plus the
+new ones, so a distrib without fields compiles to the same kernels.
+
+**Measured** (`tests/engine/test_discrete.cpp`; gcc and CUDA, the largest of the two):
+
+| case | check | measured | bound |
+|---|---|---|---|
+| inner objective, n = 60, G = 4, a zero count and a count of 40 (60 for negbin2) | gradient vs differences of the value; observed curvature vs differences of the gradient (Richardson) | Poisson 3.9e-11 of 97 and 3.2e-11 of 103; Bernoulli 1.1e-11 of 18 and 7.0e-12 of 13; negbin2 3.5e-11 of 30 and 2.9e-11 of 70 | 1e-8 (1 + scale) |
+| glm, n = 2000, from 0 | the inner Newton against an IRLS written in the test | Poisson 3.3e-16 in 5 iterations (gradient 1.6e-12); Bernoulli 3.0e-10 in 4 (gradient 9.4e-8: the Newton stops on its decrement) | 1e-8; gradient 1e-6 |
+| negbin2 glm, n = 3000, mean and size each on a predictor | value against the log-likelihood written with lgamma; that form's central differences at the engine's point | value equal to the printed digits (5962.37), differences 1.7e-6, engine gradient 2.0e-10; estimates (0.827, 0.494, 0.729, 0.519) against the simulation's (0.8, 0.5, 0.7, 0.5) | 1e-9 rel.; 1e-4; 1e-8 |
+| glmm, n = 600, G = 12, Gaussian prior on the group intercept, log tau outer | criterion gradient and Hessian vs differences at log 0.8; marginal fit | Poisson 5.8e-10 of 7.0 and 2.4e-11 of 7.6, tau 0.458 in 5 outer iterations; Bernoulli 6.3e-11 of 5.2 and 6.2e-12 of 8.7, tau 0.477 in 4; negbin2 1.9e-10 of 8.1 and 2.1e-11 of 5.4, tau 0.369 in 4; final gradients below 1.2e-9 | 1e-8 (1 + scale); 1e-6 |
+| Poisson, two crossed groupings (G = 8, H = 6), n = 500 | criterion gradient and Hessian, two log standard deviations | 6.6e-10 of 2.6 and 3.5e-11 of 11 | 1e-8 (1 + scale) |
+| Poisson, B-spline of 9 columns under a second-difference prior, n = 400 | criterion gradient and Hessian in log lambda | 5.4e-10 of 0.42 and 4.5e-12 of 1.0 | 1e-8 (1 + scale) |
+| binomial glm, n = 2000, sizes 1 to 20, units at y = 0, y = size and size 1 | the inner Newton against an IRLS with weights n_i mu (1 - mu) | 7.8e-12 in 4 iterations, gradient 2.9e-8 | 1e-8; gradient 1e-6 |
+| betabinom glm, n = 3000, sizes 1 to 30, logit mu and log sigma each on a predictor | value against log C(n, y) + log B(y + a, n - y + b) - log B(a, b) written with lgamma; that form's differences at the engine's point | value equal to the printed digits, differences up to 9.5e-7, engine gradient up to 3.9e-10; estimates (0.194, 0.599, -1.529, 0.827) on gcc and (0.207, 0.602, -1.541, 0.793) on CUDA against (0.2, 0.6, -1.5, 0.8) | 1e-9 rel.; 1e-4; 1e-6 |
+| binomial and betabinom, n = 600, G = 12 | objective gradient and curvature vs differences; criterion gradient and Hessian vs differences; marginal fit | binomial 8.0e-10 of 708 and 7.8e-10 of 1490, criterion 5.3e-10 of 6.2 and 3.3e-11 of 9.2, tau 0.515 in 5; betabinom 7.6e-10 of 204 and 2.1e-10 of 504, criterion 8.4e-10 of 6.0 and 3.7e-12 of 9.6, tau 0.515 (gcc) and 0.523 (CUDA) in 4, final gradient up to 1.5e-6 (the outer Newton stops on its decrement against V of about 1410) | 1e-8 (1 + scale); 1e-5 |
+| log-mass orders 1 to 4, each against Richardson differences of the order below, relative to 1 + |component| | binomial mu = 0.3, sizes 1, 20, 1000 at y = 0 and y = size; betabinom (0.3, 0.2) the same; Poisson 150 at y = 0, 200; Bernoulli 0.3 at 0, 1; negbin2 (300, 2) at 0, 500 | largest 1.8e-9 (betabinom, size 1000); binomial 2.2e-10, Bernoulli 2.2e-10, negbin2 9.3e-13, Poisson 1.6e-13 | 1e-7 |
+| refusals | a binomial without its size, a Poisson given a data field (both with the reason), a field naming a missing column, more fields than `row_data_capacity`, `assemble_row_model` on a binomial without its size | all refused | |
+
+The beta-binomial data differ between the two builds: the test simulates them on the host with
+gamma draws whose acceptance test goes through the host's log and pow (gcc against MSVC), so the
+two builds fit different samples; the bounds hold on both.
+
+The orders three and four of the log-mass enter through the criterion's Hessian, whose agreement
+with the differences of its gradient checks them on the glmm, crossed and basis cases; the Poisson
+data there have many zero counts (mean about 1.4); the direct check of orders 1 to 4 above covers
+every distrib at edge units. Each case takes under 0.1 s on gcc.
+
 ## A stall at a point converged to the resolution of f: proximal Newton and Newton, and the dense floor (2026-11-28)
 
 **What.** `proximal_newton_optimizer` and `newton_optimizer` ended a run as `stalled` (not a success)

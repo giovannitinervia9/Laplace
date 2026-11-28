@@ -214,7 +214,7 @@ void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const doubl
             pin[j] = &val[M.param_value[j]];
             th[j] = pin[j]->v;
           }
-          const D d = detail_rows::make_distrib<D>(th, std::make_index_sequence<S::P>{});
+          const D d = detail_rows::make_distrib<D>(th, M, i);
           const auto l1 = detail_rows::log_density_d1(d, y);
           const auto l2 = detail_rows::log_density_d2(d, y);
           const auto l3 = detail_rows::log_density_d3(d, y);

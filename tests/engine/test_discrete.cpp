@@ -1,0 +1,764 @@
+// The engine on discrete responses (row_kernels.hpp's log-mass branch): Poisson with a log link,
+// Bernoulli with a logit link, and the negative binomial negbin2 with its mean and its size theta each
+// on a predictor of its own (log links), on simulated data:
+//   - the inner objective's gradient and curvature against central differences of the value and of
+//     the gradient, at points with zero counts, large counts and both Bernoulli outcomes;
+//   - a glm of each fitted by the engine's inner Newton against an independent reference written
+//     here: IRLS for Poisson and Bernoulli, and for negbin2 the log-likelihood written with lgamma,
+//     whose central differences must vanish at the engine's point;
+//   - glmms (a Gaussian prior on a group intercept, its log standard deviation on the criterion):
+//     the Laplace criterion's gradient and Hessian against central differences of the value and of
+//     the gradient away from the optimum, and a marginal fit to convergence;
+//   - a Poisson model with two crossed groupings, and one with a B-spline term under a smoothing
+//     prior, through the same criterion checks;
+//   - the binomial and the beta-binomial, whose size is a data field fed from a data column
+//     (row_model_spec::distrib_data): a binomial glm with unequal sizes against IRLS, the
+//     beta-binomial with its dispersion on a predictor against its log-likelihood written with lgamma,
+//     both through the objective and glmm checks, with units at y = 0 and y = size;
+//   - the log-mass orders 1 to 4 of every distrib here against differences of the order below, at
+//     edge units, and the refusal of a model whose data fields do not fit its distrib.
+// Host code: the kernels are launched by the library's functions.
+
+#include <doctest/doctest.h>
+
+#include <laplace/distrib/bernoulli.hpp>
+#include <laplace/distrib/betabinom.hpp>
+#include <laplace/distrib/binomial.hpp>
+#include <laplace/distrib/negbin2.hpp>
+#include <laplace/distrib/poisson.hpp>
+#include <laplace/engine/marginal_criterion.hpp>
+
+#include "engine_models.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace le = laplace::engine;
+namespace lo = laplace::optimizers;
+namespace ld = laplace::distrib;
+using namespace engine_test;
+
+using discrete_distribs = le::distrib_list<ld::poisson_distrib, ld::bernoulli_distrib, ld::negbin2_distrib,
+                                          ld::binomial_distrib, ld::betabinom_distrib>;
+enum : int { POISSON = 0, BERNOULLI = 1, NEGBIN2 = 2, BINOMIAL = 3, BETABINOM = 4 };
+
+lo::optimizer_vector vec(const std::vector<double>& v) {
+  lo::optimizer_vector x("v", v.size());
+  for (std::size_t j = 0; j < v.size(); ++j) x(j) = v[j];
+  return x;
+}
+
+lo::newton_optimizer<> tight() {
+  lo::newton_optimizer<> nt;
+  nt.stop_rule.tolerance = 1e-15;
+  return nt;
+}
+
+le::pointwise_node node(int input, laplace::bijector::scalar_bijector_map map) {
+  le::pointwise_node nd;
+  nd.kind = le::pointwise_node_kind::link;
+  nd.input[0] = input;
+  nd.link = laplace::bijector::scalar_bijector{map};
+  return nd;
+}
+
+// Knuth's product of uniforms, for the small means used here
+int draw_poisson(rng& r, double lambda) {
+  const double L = std::exp(-lambda);
+  int k = 0;
+  double p = 1.0;
+  for (;;) {
+    p *= r.unif();
+    if (p <= L) return k;
+    ++k;
+  }
+}
+
+// A count or binary response on eta = b0 + b1 x (+ u_g when G > 0); coordinates b0, b1, then u_g.
+// Poisson mu = exp(eta), Bernoulli mu = expit(eta).
+le::row_model_spec glm_spec(int distrib, int n, int G, std::uint64_t seed) {
+  rng r(seed);
+  le::row_model_spec m;
+  m.n_predictors = 1;
+  m.distrib = distrib;
+  m.n_global = 2;
+  std::vector<double> x(n), one(n, 1.0), u(std::max(G, 1));
+  for (auto& v : u) v = 0.5 * r.norm();
+  if (G > 0) m.n_groups = G, m.group_width = 1, m.group.resize(n);
+  m.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm();
+    if (G > 0) m.group[i] = static_cast<int>(r.next() % G);
+    const double eta = (distrib == POISSON ? 0.3 + 0.6 * x[i] : -0.2 + 0.9 * x[i]) + (G > 0 ? u[m.group[i]] : 0.0);
+    m.y[i] = distrib == POISSON ? draw_poisson(r, std::exp(eta)) : (r.unif() < 1.0 / (1.0 + std::exp(-eta)) ? 1.0 : 0.0);
+  }
+  m.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  if (G > 0) m.design.push_back(le::design_group_effect(m, 0, one, 0));
+  m.nodes = {node(0, distrib == POISSON ? laplace::bijector::scalar_bijector_map::log : laplace::bijector::scalar_bijector_map::logit)};
+  m.param_value = {1};
+  return m;
+}
+
+// negbin2: mu = exp(b0 + b1 x (+ u_g)), theta = exp(c0 + c1 w); coordinates b0, b1, c0, c1, then u_g.
+// y | lambda ~ Poisson(lambda), lambda ~ Gamma(theta, mu / theta).
+le::row_model_spec negbin_spec(int n, int G, std::uint64_t seed) {
+  rng r(seed);
+  le::row_model_spec m;
+  m.n_predictors = 2;
+  m.distrib = NEGBIN2;
+  m.n_global = 4;
+  std::vector<double> x(n), w(n), one(n, 1.0), u(std::max(G, 1));
+  for (auto& v : u) v = 0.4 * r.norm();
+  if (G > 0) m.n_groups = G, m.group_width = 1, m.group.resize(n);
+  m.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm(), w[i] = r.unif() - 0.5;
+    if (G > 0) m.group[i] = static_cast<int>(r.next() % G);
+    const double mu = std::exp(0.8 + 0.5 * x[i] + (G > 0 ? u[m.group[i]] : 0.0)), theta = std::exp(0.7 + 0.5 * w[i]);
+    m.y[i] = draw_poisson(r, r.gamma(theta) * mu / theta);
+  }
+  m.design = {le::design_column(0, one, 0), le::design_column(0, x, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3)};
+  if (G > 0) m.design.push_back(le::design_group_effect(m, 0, one, 0));
+  m.nodes = {node(0, laplace::bijector::scalar_bijector_map::log), node(1, laplace::bijector::scalar_bijector_map::log)};
+  m.param_value = {2, 3};
+  return m;
+}
+
+struct derivative_check {
+  double grad_err = 0.0, grad_scale = 0.0, hess_err = 0.0, hess_scale = 0.0;
+};
+
+// the inner objective at x: its gradient against central differences of the value, its observed
+// curvature against central differences of the gradient (steps h and h / 2, Richardson)
+derivative_check check_objective(const le::row_model& m, const std::vector<le::penalty_term>& pen, const std::vector<double>& x,
+                                 double h) {
+  const int N = m.n_coordinates();
+  le::row_model_objective<discrete_distribs, lo::dense_curvature_matrix> o(m, pen, {}, le::row_curvature::observed);
+  lo::optimizer_vector g("g", N);
+  lo::dense_curvature_matrix H("H", N, N);
+  (void)o.value_gradient_curvature(vec(x), g, H);
+  std::vector<double> g0(g.data(), g.data() + N);
+  std::vector<double> H0(std::size_t(N) * N);
+  for (int a = 0; a < N; ++a)
+    for (int b = 0; b < N; ++b) H0[a + std::size_t(N) * b] = H(a, b);
+  derivative_check c;
+  for (int a = 0; a < N; ++a) {
+    double dv[2];
+    std::vector<double> dg[2];
+    for (int k = 0; k < 2; ++k) {
+      const double hk = k == 0 ? h : 0.5 * h;
+      std::vector<double> xp = x, xm = x;
+      xp[a] += hk, xm[a] -= hk;
+      const double vp = o.value_gradient(vec(xp), g);
+      std::vector<double> gp(g.data(), g.data() + N);
+      const double vm = o.value_gradient(vec(xm), g);
+      dv[k] = (vp - vm) / (2.0 * hk);
+      dg[k].resize(N);
+      for (int b = 0; b < N; ++b) dg[k][b] = (gp[b] - g(b)) / (2.0 * hk);
+    }
+    c.grad_err = std::max(c.grad_err, std::abs((4.0 * dv[1] - dv[0]) / 3.0 - g0[a]));
+    c.grad_scale = std::max(c.grad_scale, std::abs(g0[a]));
+    for (int b = 0; b < N; ++b) {
+      c.hess_err = std::max(c.hess_err, std::abs((4.0 * dg[1][b] - dg[0][b]) / 3.0 - H0[b + std::size_t(N) * a]));
+      c.hess_scale = std::max(c.hess_scale, std::abs(H0[b + std::size_t(N) * a]));
+    }
+  }
+  return c;
+}
+
+// the Laplace criterion at u0: its gradient and Hessian against central differences of the value and
+// of the gradient, every evaluation starting its inner fit at the inner minimum of u0
+derivative_check check_criterion(const le::row_model& m, const std::vector<le::penalty_term>& pen,
+                                 const std::vector<le::penalty_hyperparameter>& hyper, const std::vector<int>& psi,
+                                 const std::vector<double>& x0, const std::vector<double>& u0, double h) {
+  le::laplace_marginal_criterion<discrete_distribs> crit(m, pen, hyper, psi, {}, x0, tight());
+  const int A = crit.n_outer();
+  REQUIRE(A == static_cast<int>(u0.size()));
+  lo::optimizer_vector g("g", A);
+  lo::dense_curvature_matrix H("H", A, A);
+  const double v0 = crit.value_gradient_curvature(vec(u0), g, H);
+  REQUIRE(std::isfinite(v0));
+  std::vector<double> g0(g.data(), g.data() + A), H0(std::size_t(A) * A);
+  for (int a = 0; a < A; ++a)
+    for (int b = 0; b < A; ++b) H0[a + std::size_t(A) * b] = H(a, b);
+  const std::vector<double> xhat0 = crit.inner_point();
+  derivative_check c;
+  for (int a = 0; a < A; ++a) {
+    double dv[2];
+    std::vector<double> dg[2];
+    for (int k = 0; k < 2; ++k) {
+      const double hk = k == 0 ? h : 0.5 * h;
+      std::vector<double> up = u0, um = u0;
+      up[a] += hk, um[a] -= hk;
+      le::laplace_marginal_criterion<discrete_distribs> cp(m, pen, hyper, psi, {}, xhat0, tight()),
+          cm(m, pen, hyper, psi, {}, xhat0, tight());
+      const double vp = cp.value_gradient(vec(up), g);
+      std::vector<double> gp(g.data(), g.data() + A);
+      const double vm = cm.value_gradient(vec(um), g);
+      dv[k] = (vp - vm) / (2.0 * hk);
+      dg[k].resize(A);
+      for (int b = 0; b < A; ++b) dg[k][b] = (gp[b] - g(b)) / (2.0 * hk);
+    }
+    c.grad_err = std::max(c.grad_err, std::abs((4.0 * dv[1] - dv[0]) / 3.0 - g0[a]));
+    c.grad_scale = std::max(c.grad_scale, std::abs(g0[a]));
+    for (int b = 0; b < A; ++b) {
+      c.hess_err = std::max(c.hess_err, std::abs((4.0 * dg[1][b] - dg[0][b]) / 3.0 - H0[b + std::size_t(A) * a]));
+      c.hess_scale = std::max(c.hess_scale, std::abs(H0[b + std::size_t(A) * a]));
+    }
+  }
+  MESSAGE("criterion V ", v0, ": gradient error ", c.grad_err, " of ", c.grad_scale, ", Hessian error ", c.hess_err,
+          " of ", c.hess_scale);
+  return c;
+}
+
+// the inner fit of a model without penalties from x0, through the sparse inner objective (the engine's
+// default curvature rule), and its largest gradient component at the fitted point
+lo::optimizer_report fit_glm(const le::row_model& m, const std::vector<double>& x0, double& gmax) {
+  le::row_model_objective<discrete_distribs, lo::sparse_curvature_matrix> o(m, {});
+  const auto r = le::fit_inner(o, vec(x0), tight()).optimizer;
+  lo::optimizer_vector g("g", x0.size());
+  o.value_gradient(r.point, g);
+  gmax = 0.0;
+  for (std::size_t j = 0; j < x0.size(); ++j) gmax = std::max(gmax, std::abs(g(j)));
+  return r;
+}
+
+// IRLS for a two-coefficient glm with the canonical link (Poisson log, Bernoulli logit)
+void irls(int distrib, const le::row_model_spec& s, double& b0, double& b1) {
+  const auto& x = s.design[1].value;
+  const int n = static_cast<int>(s.y.size());
+  b0 = 0.0, b1 = 0.0;
+  for (int it = 0; it < 100; ++it) {
+    double a00 = 0, a01 = 0, a11 = 0, r0 = 0, r1 = 0;
+    for (int i = 0; i < n; ++i) {
+      const double eta = b0 + b1 * x[i];
+      const double mu = distrib == POISSON ? std::exp(eta) : 1.0 / (1.0 + std::exp(-eta));
+      const double w = distrib == POISSON ? mu : mu * (1.0 - mu), e = s.y[i] - mu;
+      a00 += w, a01 += w * x[i], a11 += w * x[i] * x[i], r0 += e, r1 += e * x[i];
+    }
+    const double det = a00 * a11 - a01 * a01, d0 = (a11 * r0 - a01 * r1) / det, d1 = (a00 * r1 - a01 * r0) / det;
+    b0 += d0, b1 += d1;
+    if (std::abs(d0) + std::abs(d1) < 1e-15) break;
+  }
+}
+
+// minus the negbin2 log-likelihood written directly, theta the size: lgamma(y + theta) - lgamma(theta)
+// - lgamma(y + 1) + theta log(theta / (theta + mu)) + y log(mu / (theta + mu))
+double negbin_minus_loglik(const le::row_model_spec& s, const std::vector<double>& c) {
+  const auto& x = s.design[1].value;
+  const auto& w = s.design[3].value;
+  double f = 0.0;
+  for (std::size_t i = 0; i < s.y.size(); ++i) {
+    const double mu = std::exp(c[0] + c[1] * x[i]), th = std::exp(c[2] + c[3] * w[i]), y = s.y[i];
+    f -= std::lgamma(y + th) - std::lgamma(th) - std::lgamma(y + 1.0) + th * std::log(th / (th + mu)) + y * std::log(mu / (th + mu));
+  }
+  return f;
+}
+
+}  // namespace
+
+TEST_CASE("engine discrete: the inner objective's gradient and curvature against differences") {
+  for (int distrib : {POISSON, BERNOULLI}) {
+    auto s = glm_spec(distrib, 60, 4, 101 + distrib);
+    if (distrib == POISSON) s.y[0] = 0.0, s.y[1] = 40.0;  // a zero count and a large one
+    const auto m = le::build_row_model(s, 1, 7);
+    const std::vector<double> x = {0.2, -0.4, 0.3, -0.5, 0.1, 0.6};
+    const auto c = check_objective(m, {group_gaussian_prior(s, 0, -1, 0.7)}, x, 1e-3);
+    MESSAGE(std::string(distrib == POISSON ? "poisson" : "bernoulli"), ": gradient error ", c.grad_err, " of ", c.grad_scale,
+            ", curvature error ", c.hess_err, " of ", c.hess_scale);
+    CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+    CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+  }
+  auto s = negbin_spec(60, 4, 103);
+  s.y[0] = 0.0, s.y[1] = 60.0;
+  const auto m = le::build_row_model(s, 2, 7);
+  const std::vector<double> x = {0.7, 0.3, 0.5, 0.4, 0.2, -0.3, 0.1, 0.0};
+  const auto c = check_objective(m, {group_gaussian_prior(s, 0, -1, 0.5)}, x, 1e-3);
+  MESSAGE("negbin2: gradient error ", c.grad_err, " of ", c.grad_scale, ", curvature error ", c.hess_err, " of ",
+          c.hess_scale);
+  CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+  CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+}
+
+TEST_CASE("engine discrete: Poisson and Bernoulli glms against IRLS") {
+  for (int distrib : {POISSON, BERNOULLI}) {
+    const auto s = glm_spec(distrib, 2000, 0, 201 + distrib);
+    const auto m = le::build_row_model(s, 1, 7);
+    double gmax = 0.0;
+    const auto r = fit_glm(m, {0.0, 0.0}, gmax);
+    double b0 = 0.0, b1 = 0.0;
+    irls(distrib, s, b0, b1);
+    const double e = std::max(std::abs(r.point(0) - b0), std::abs(r.point(1) - b1));
+    MESSAGE(std::string(distrib == POISSON ? "poisson" : "bernoulli"), ": engine (", r.point(0), ", ", r.point(1), ") in ",
+            r.iterations, " iterations, IRLS (", b0, ", ", b1, "), difference ", e, ", gradient ", gmax, ", status ", static_cast<int>(r.status), ", decrement ", r.decrement, ", f ", r.value);
+    REQUIRE(lo::optimizer_succeeded(r.status));
+    // at the resolution of f (the decrement at most 4 eps |f|, f about 3000, H about 3000): the point within
+    // about 5e-8 and the gradient within about 1.5e-4; measured 1.7e-8 and 9.0e-5 (Poisson, 8 threads on gcc)
+    CHECK(e <= 1e-7);
+    CHECK(gmax <= 1e-3);
+  }
+}
+
+TEST_CASE("engine discrete: negbin2 with its size modelled, against the log-likelihood written with lgamma") {
+  const auto s = negbin_spec(3000, 0, 301);
+  const auto m = le::build_row_model(s, 2, 7);
+  double gmax = 0.0;
+  const auto r = fit_glm(m, {0.0, 0.0, 0.0, 0.0}, gmax);
+  REQUIRE(lo::optimizer_succeeded(r.status));
+  std::vector<double> c(r.point.data(), r.point.data() + 4);
+  // the engine's value against the direct form, and the direct form's central differences at the point
+  le::row_model_objective<discrete_distribs, lo::dense_curvature_matrix> o(m, {});
+  const double fe = o.value(r.point), fd = negbin_minus_loglik(s, c);
+  double dmax = 0.0;
+  for (int a = 0; a < 4; ++a) {
+    const double h = 1e-5;
+    std::vector<double> cp = c, cm = c;
+    cp[a] += h, cm[a] -= h;
+    dmax = std::max(dmax, std::abs((negbin_minus_loglik(s, cp) - negbin_minus_loglik(s, cm)) / (2.0 * h)));
+  }
+  MESSAGE("negbin2: (", c[0], ", ", c[1], ", ", c[2], ", ", c[3], ") in ", r.iterations, " iterations; value ", fe,
+          " against the direct form ", fd, "; gradient ", gmax, ", the direct form's differences ", dmax);
+  CHECK(std::abs(fe - fd) <= 1e-9 * std::abs(fd));
+  CHECK(gmax <= 1e-8);
+  CHECK(dmax <= 1e-4);
+  // the simulation's coefficients (0.8, 0.5, 0.7, 0.5), within a few standard errors at n = 3000
+  CHECK(std::abs(c[0] - 0.8) <= 0.1);
+  CHECK(std::abs(c[1] - 0.5) <= 0.1);
+  CHECK(std::abs(c[2] - 0.7) <= 0.4);
+  CHECK(std::abs(c[3] - 0.5) <= 1.0);
+}
+
+TEST_CASE("engine discrete: Poisson, Bernoulli and negbin2 glmms, the criterion against differences and a marginal fit") {
+  for (int distrib : {POISSON, BERNOULLI, NEGBIN2}) {
+    const auto s = distrib == NEGBIN2 ? negbin_spec(600, 12, 401) : glm_spec(distrib, 600, 12, 401 + distrib);
+    const int P = distrib == NEGBIN2 ? 2 : 1;
+    const auto m = le::build_row_model(s, P, 7);
+    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+    std::vector<double> x0(m.n_coordinates(), 0.0), u0 = {std::log(0.8)};
+    const auto c = check_criterion(m, pen, hyper, {}, x0, u0, 1e-3);
+    CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+    CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+    le::laplace_marginal_criterion<discrete_distribs> crit(m, pen, hyper, {}, {}, x0, tight());
+    lo::newton_optimizer<> outer;
+    outer.stop_rule.tolerance = 1e-12;
+    const auto r = le::fit_marginal(crit, vec(u0), outer);
+    REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+    lo::optimizer_vector g("g", 1);
+    (void)crit.value_gradient(r.optimizer.point, g);
+    MESSAGE("distrib ", distrib, ": log tau ", r.optimizer.point(0), " (tau ", std::exp(r.optimizer.point(0)), ") in ",
+            r.optimizer.iterations, " outer iterations, gradient ", g(0), ", inner fits ", r.counts.inner_fits,
+            ", expected fallbacks ", r.counts.inner_kernels.expected_fallbacks);
+    CHECK(std::abs(g(0)) <= 1e-6);
+  }
+}
+
+TEST_CASE("engine discrete: Poisson with two crossed groupings, the criterion against differences") {
+  rng r(501);
+  le::row_model_spec s;
+  const int n = 500, G = 8, Hn = 6;
+  s.n_predictors = 1;
+  s.distrib = POISSON;
+  s.n_global = 2;
+  s.n_groups = G, s.group_width = 1;
+  s.crossed.resize(1);
+  s.crossed[0].n_groups = Hn, s.crossed[0].width = 1;
+  std::vector<double> x(n), one(n, 1.0), u(G), a(Hn);
+  for (auto& v : u) v = 0.4 * r.norm();
+  for (auto& v : a) v = 0.3 * r.norm();
+  s.group.resize(n), s.crossed[0].group.resize(n), s.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm();
+    s.group[i] = static_cast<int>(r.next() % G), s.crossed[0].group[i] = static_cast<int>(r.next() % Hn);
+    s.y[i] = draw_poisson(r, std::exp(0.4 + 0.5 * x[i] + u[s.group[i]] + a[s.crossed[0].group[i]]));
+  }
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  s.design.push_back(le::design_crossed_effect(s, 1, 0, one, 0));
+  s.nodes = {node(0, laplace::bijector::scalar_bijector_map::log)};
+  s.param_value = {1};
+  const auto m = le::build_row_model(s, 1, 7);
+  const std::vector<le::penalty_term> pen = {univariate_prior(ld::gaussian1_distrib{}, 2, G, 1, {0}, {1.0}),
+                                             univariate_prior(ld::gaussian1_distrib{}, 2 + G, Hn, 1, {1}, {1.0})};
+  const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}, {log_link()}};
+  const std::vector<double> x0(m.n_coordinates(), 0.0);
+  const auto c = check_criterion(m, pen, hyper, {}, x0, {std::log(0.5), std::log(0.4)}, 1e-3);
+  CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+  CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+}
+
+TEST_CASE("engine discrete: Poisson with a B-spline term under a smoothing prior, the criterion against differences") {
+  rng r(601);
+  const int n = 400, K = 9;  // uniform_clamped(0, 1, 10, 3) keeps 9 columns against the intercept
+  le::row_model_spec s;
+  s.n_predictors = 1;
+  s.distrib = POISSON;
+  s.n_global = 1 + K;
+  std::vector<double> t(n), one(n, 1.0);
+  s.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    t[i] = r.unif();
+    s.y[i] = draw_poisson(r, std::exp(0.5 + std::sin(6.0 * t[i])));
+  }
+  const auto owner = laplace::basis::bspline_basis_owner::uniform_clamped(0.0, 1.0, 10, 3);
+  const auto basis = owner.host();
+  // the penalty of second differences on the K kept columns (the kept columns)
+  std::vector<double> S(K * K, 0.0);
+  for (int j = 0; j + 2 < K; ++j) {
+    const double d[3] = {1.0, -2.0, 1.0};
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b) S[(j + a) + K * (j + b)] += d[a] * d[b];
+  }
+  s.design = {le::design_column(0, one, 0), le::design_basis(0, basis, t, 1, {K})};
+  s.nodes = {node(0, laplace::bijector::scalar_bijector_map::log)};
+  s.param_value = {1};
+  const auto m = le::build_row_model(s, 1, 7);
+  const std::vector<le::penalty_term> pen = {smooth_prior(1, K, S, 0, 0.0)};
+  const std::vector<le::penalty_hyperparameter> hyper = {{}};
+  const std::vector<double> x0(m.n_coordinates(), 0.0);
+  const auto c = check_criterion(m, pen, hyper, {}, x0, {std::log(2.0)}, 1e-3);
+  CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+  CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+}
+
+// F1: negbin2 has no member expected_info(), so the row kernels take the library's generic sum
+// (distrib_expected_info<0>). On the eta scale of the log links the mean block is
+// sum_i x_a x_b mu_i theta_i / (theta_i + mu_i), and the mean and the size are orthogonal.
+TEST_CASE("engine discrete: negbin2's expected curvature through the generic sum") {
+  const auto s = negbin_spec(200, 0, 701);
+  const auto m = le::build_row_model(s, 2, 7);
+  const std::vector<double> c = {0.8, 0.5, 0.7, 0.5};
+  le::row_model_objective<discrete_distribs, lo::dense_curvature_matrix> o(m, {}, {}, le::row_curvature::expected);
+  lo::optimizer_vector g("g", 4);
+  lo::dense_curvature_matrix H("H", 4, 4);
+  (void)o.value_gradient_curvature(vec(c), g, H);
+  const auto& x = s.design[1].value;
+  const auto& w = s.design[3].value;
+  double I[2][2] = {{0, 0}, {0, 0}};
+  for (std::size_t i = 0; i < s.y.size(); ++i) {
+    const double mu = std::exp(c[0] + c[1] * x[i]), th = std::exp(c[2] + c[3] * w[i]), v = mu * th / (th + mu);
+    const double z[2] = {1.0, x[i]};
+    for (int a = 0; a < 2; ++a)
+      for (int b = 0; b < 2; ++b) I[a][b] += z[a] * z[b] * v;
+  }
+  double emu = 0.0, ecross = 0.0, scale = 0.0;
+  for (int a = 0; a < 2; ++a)
+    for (int b = 0; b < 2; ++b) {
+      emu = std::max(emu, std::abs(H(a, b) - I[a][b]));
+      ecross = std::max(ecross, std::abs(H(a, 2 + b)));
+      scale = std::max(scale, std::abs(I[a][b]));
+    }
+  MESSAGE("negbin2 expected: mean block error ", emu, " of ", scale, ", cross block ", ecross, ", size block (", H(2, 2),
+          ", ", H(2, 3), ", ", H(3, 3), ")");
+  CHECK(emu <= 1e-10 * scale);
+  CHECK(ecross <= 1e-10 * scale);
+  CHECK(H(2, 2) > 0.0);
+  CHECK(H(2, 2) * H(3, 3) - H(2, 3) * H(2, 3) > 0.0);
+}
+
+// ------------------------------------------------- distribs with a data field: binomial and betabinom
+//
+// The size enters through row_model_spec::distrib_data, which names a column of data_column for each
+// data field the distrib declares (distrib::distrib_n_data).
+
+namespace {
+
+double draw_gamma(rng& r, double k) {  // any k > 0: Marsaglia and Tsang, boosted below 1
+  if (k >= 1.0) return r.gamma(k);
+  return r.gamma(k + 1.0) * std::pow(r.unif(), 1.0 / k);
+}
+
+int draw_binomial(rng& r, int n, double p) {
+  int y = 0;
+  for (int k = 0; k < n; ++k) y += r.unif() < p;
+  return y;
+}
+
+double expit(double e) { return 1.0 / (1.0 + std::exp(-e)); }
+
+// binomial: logit mu = b0 + b1 x (+ u_g), sizes 1 .. 20; coordinates b0, b1, then u_g. Units 0 and 1
+// are set to y = 0 and y = size, unit 2 to a size of 1 with y = 1.
+le::row_model_spec binomial_spec(int n, int G, std::uint64_t seed) {
+  rng r(seed);
+  le::row_model_spec m;
+  m.n_predictors = 1;
+  m.distrib = BINOMIAL;
+  m.n_global = 2;
+  std::vector<double> x(n), one(n, 1.0), size(n), u(std::max(G, 1));
+  for (auto& v : u) v = 0.5 * r.norm();
+  if (G > 0) m.n_groups = G, m.group_width = 1, m.group.resize(n);
+  m.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm();
+    size[i] = 1.0 + static_cast<double>(r.next() % 20);
+    if (G > 0) m.group[i] = static_cast<int>(r.next() % G);
+    m.y[i] = draw_binomial(r, static_cast<int>(size[i]), expit(-0.3 + 0.7 * x[i] + (G > 0 ? u[m.group[i]] : 0.0)));
+  }
+  m.y[0] = 0.0, m.y[1] = size[1], size[2] = 1.0, m.y[2] = 1.0;
+  m.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  if (G > 0) m.design.push_back(le::design_group_effect(m, 0, one, 0));
+  m.nodes = {node(0, laplace::bijector::scalar_bijector_map::logit)};
+  m.param_value = {1};
+  m.data_column = {size};
+  m.distrib_data = {0};
+  return m;
+}
+
+// betabinom: logit mu = b0 + b1 x (+ u_g), log sigma = c0 + c1 w, sizes 1 .. 30; coordinates b0, b1,
+// c0, c1, then u_g. p ~ Beta(mu / sigma, (1 - mu) / sigma), y | p ~ Binomial(size, p).
+le::row_model_spec betabinom_spec(int n, int G, std::uint64_t seed) {
+  rng r(seed);
+  le::row_model_spec m;
+  m.n_predictors = 2;
+  m.distrib = BETABINOM;
+  m.n_global = 4;
+  std::vector<double> x(n), w(n), one(n, 1.0), size(n), u(std::max(G, 1));
+  for (auto& v : u) v = 0.4 * r.norm();
+  if (G > 0) m.n_groups = G, m.group_width = 1, m.group.resize(n);
+  m.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm(), w[i] = r.unif() - 0.5;
+    size[i] = 1.0 + static_cast<double>(r.next() % 30);
+    if (G > 0) m.group[i] = static_cast<int>(r.next() % G);
+    const double mu = expit(0.2 + 0.6 * x[i] + (G > 0 ? u[m.group[i]] : 0.0)), sg = std::exp(-1.5 + 0.8 * w[i]);
+    const double ga = draw_gamma(r, mu / sg), gb = draw_gamma(r, (1.0 - mu) / sg);
+    m.y[i] = draw_binomial(r, static_cast<int>(size[i]), ga / (ga + gb));
+  }
+  m.y[0] = 0.0, m.y[1] = size[1];
+  m.design = {le::design_column(0, one, 0), le::design_column(0, x, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3)};
+  if (G > 0) m.design.push_back(le::design_group_effect(m, 0, one, 0));
+  m.nodes = {node(0, laplace::bijector::scalar_bijector_map::logit), node(1, laplace::bijector::scalar_bijector_map::log)};
+  m.param_value = {2, 3};
+  m.data_column = {size};
+  m.distrib_data = {0};
+  return m;
+}
+
+// IRLS for the binomial glm with sizes n_i: weights n_i mu (1 - mu), residuals y - n_i mu
+void irls_binomial(const le::row_model_spec& s, double& b0, double& b1) {
+  const auto& x = s.design[1].value;
+  const auto& size = s.data_column[0];
+  b0 = 0.0, b1 = 0.0;
+  for (int it = 0; it < 100; ++it) {
+    double a00 = 0, a01 = 0, a11 = 0, r0 = 0, r1 = 0;
+    for (std::size_t i = 0; i < s.y.size(); ++i) {
+      const double mu = expit(b0 + b1 * x[i]), w = size[i] * mu * (1.0 - mu), e = s.y[i] - size[i] * mu;
+      a00 += w, a01 += w * x[i], a11 += w * x[i] * x[i], r0 += e, r1 += e * x[i];
+    }
+    const double det = a00 * a11 - a01 * a01, d0 = (a11 * r0 - a01 * r1) / det, d1 = (a00 * r1 - a01 * r0) / det;
+    b0 += d0, b1 += d1;
+    if (std::abs(d0) + std::abs(d1) < 1e-15) break;
+  }
+}
+
+double lbeta(double a, double b) { return std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b); }
+
+// minus the betabinom log-likelihood written directly:
+// log C(n, y) + log B(y + a, n - y + b) - log B(a, b), a = mu / sigma, b = (1 - mu) / sigma
+double betabinom_minus_loglik(const le::row_model_spec& s, const std::vector<double>& c) {
+  const auto& x = s.design[1].value;
+  const auto& w = s.design[3].value;
+  const auto& size = s.data_column[0];
+  double f = 0.0;
+  for (std::size_t i = 0; i < s.y.size(); ++i) {
+    const double mu = expit(c[0] + c[1] * x[i]), sg = std::exp(c[2] + c[3] * w[i]), a = mu / sg, b = (1.0 - mu) / sg;
+    const double n = size[i], y = s.y[i];
+    f -= std::lgamma(n + 1.0) - std::lgamma(y + 1.0) - std::lgamma(n - y + 1.0) + lbeta(y + a, n - y + b) - lbeta(a, b);
+  }
+  return f;
+}
+
+// component b (the count of indices equal to 1, P <= 2) of the order-K derivative of the log-mass
+template <class D>
+double log_mass_component(const D& d, int K, double y, int b) {
+  switch (K) {
+    case 0: return d.logpmf(y);
+    case 1: return d.logpmf_d1(y)[b];
+    case 2: return d.logpmf_d2(y)[b];
+    case 3: return d.logpmf_d3(y)[b];
+    default: return d.logpmf_d4(y)[b];
+  }
+}
+
+// the orders 1 to 4 of the log-mass against central differences (Richardson) of the order below, in
+// every parameter, at theta and y; make(theta) builds the distrib (with its data). Largest error
+// relative to 1 + |component|.
+template <int P, class Make>
+double log_mass_orders_error(const Make& make, const double* theta, const double* h, double y) {
+  double worst = 0.0;
+  for (int K = 1; K <= 4; ++K)
+    for (int b = 0; b <= (P == 1 ? 0 : K - 1); ++b)  // the order K - 1 components
+      for (int j = 0; j < P; ++j) {
+        double dk[2];
+        for (int k = 0; k < 2; ++k) {
+          double tp[P], tm[P];
+          for (int q = 0; q < P; ++q) tp[q] = tm[q] = theta[q];
+          const double hk = k == 0 ? h[j] : 0.5 * h[j];
+          tp[j] += hk, tm[j] -= hk;
+          dk[k] = (log_mass_component(make(tp), K - 1, y, b) - log_mass_component(make(tm), K - 1, y, b)) / (2.0 * hk);
+        }
+        const double exact = log_mass_component(make(theta), K, y, P == 1 ? 0 : b + j);
+        worst = std::max(worst, std::abs((4.0 * dk[1] - dk[0]) / 3.0 - exact) / (1.0 + std::abs(exact)));
+      }
+  return worst;
+}
+
+}  // namespace
+
+TEST_CASE("engine discrete: the log-mass orders 1 to 4 against differences at edge units") {
+  struct edge {
+    std::string what;
+    double worst;
+  };
+  std::vector<edge> out;
+  {
+    const double th[1] = {0.3}, h[1] = {1e-3};
+    for (double sz : {1.0, 20.0, 1000.0})
+      for (double y : {0.0, sz})
+        out.push_back({"binomial", log_mass_orders_error<1>([&](const double* t) { return ld::binomial_distrib{t[0], sz}; }, th, h, y)});
+  }
+  {
+    const double th[2] = {0.3, 0.2}, h[2] = {1e-3, 1e-3};
+    for (double sz : {1.0, 30.0, 1000.0})
+      for (double y : {0.0, sz})
+        out.push_back({"betabinom", log_mass_orders_error<2>([&](const double* t) { return ld::betabinom_distrib{t[0], t[1], sz}; }, th, h, y)});
+  }
+  {
+    const double th[1] = {150.0}, h[1] = {0.1};
+    for (double y : {0.0, 200.0})
+      out.push_back({"poisson", log_mass_orders_error<1>([](const double* t) { return ld::poisson_distrib{t[0]}; }, th, h, y)});
+    const double tb[1] = {0.3}, hb[1] = {1e-3};
+    for (double y : {0.0, 1.0})
+      out.push_back({"bernoulli", log_mass_orders_error<1>([](const double* t) { return ld::bernoulli_distrib{t[0]}; }, tb, hb, y)});
+    const double tn[2] = {300.0, 2.0}, hn[2] = {0.1, 1e-3};
+    for (double y : {0.0, 500.0})
+      out.push_back({"negbin2", log_mass_orders_error<2>([](const double* t) { return ld::negbin2_distrib{t[0], t[1]}; }, tn, hn, y)});
+  }
+  double worst = 0.0;
+  for (const auto& e : out) {
+    MESSAGE(e.what, ": orders 1-4 error ", e.worst);
+    worst = std::max(worst, e.worst);
+  }
+  CHECK(worst <= 1e-7);  // measured 1.8e-9 (betabinom, size 1000, y = 1000)
+}
+
+TEST_CASE("engine discrete: a binomial glm with unequal sizes against IRLS") {
+  const auto s = binomial_spec(2000, 0, 901);
+  const auto m = le::build_row_model(s, 1, 7);
+  double gmax = 0.0;
+  const auto r = fit_glm(m, {0.0, 0.0}, gmax);
+  REQUIRE(lo::optimizer_succeeded(r.status));
+  double b0 = 0.0, b1 = 0.0;
+  irls_binomial(s, b0, b1);
+  const double e = std::max(std::abs(r.point(0) - b0), std::abs(r.point(1) - b1));
+  MESSAGE("binomial: engine (", r.point(0), ", ", r.point(1), ") in ", r.iterations, " iterations, IRLS (", b0, ", ",
+          b1, "), difference ", e, ", gradient ", gmax);
+  CHECK(e <= 1e-8);
+  CHECK(gmax <= 1e-6);
+}
+
+TEST_CASE("engine discrete: betabinom with its dispersion modelled, against the log-likelihood written with lgamma") {
+  const auto s = betabinom_spec(3000, 0, 902);
+  const auto m = le::build_row_model(s, 2, 7);
+  double gmax = 0.0;
+  const auto r = fit_glm(m, {0.0, 0.0, -1.0, 0.0}, gmax);
+  REQUIRE(lo::optimizer_succeeded(r.status));
+  std::vector<double> c(r.point.data(), r.point.data() + 4);
+  le::row_model_objective<discrete_distribs, lo::dense_curvature_matrix> o(m, {});
+  const double fe = o.value(r.point), fd = betabinom_minus_loglik(s, c);
+  double dmax = 0.0;
+  for (int a = 0; a < 4; ++a) {
+    const double h = 1e-5;
+    std::vector<double> cp = c, cm = c;
+    cp[a] += h, cm[a] -= h;
+    dmax = std::max(dmax, std::abs((betabinom_minus_loglik(s, cp) - betabinom_minus_loglik(s, cm)) / (2.0 * h)));
+  }
+  MESSAGE("betabinom: (", c[0], ", ", c[1], ", ", c[2], ", ", c[3], ") in ", r.iterations, " iterations; value ", fe,
+          " against the direct form ", fd, "; gradient ", gmax, ", the direct form's differences ", dmax);
+  CHECK(std::abs(fe - fd) <= 1e-9 * std::abs(fd));
+  CHECK(gmax <= 1e-6);
+  CHECK(dmax <= 1e-4);
+  // the simulation's coefficients (0.2, 0.6, -1.5, 0.8)
+  CHECK(std::abs(c[0] - 0.2) <= 0.1);
+  CHECK(std::abs(c[1] - 0.6) <= 0.1);
+  CHECK(std::abs(c[2] + 1.5) <= 0.4);
+  CHECK(std::abs(c[3] - 0.8) <= 1.0);
+}
+
+TEST_CASE("engine discrete: binomial and betabinom, the inner objective and glmms") {
+  for (int distrib : {BINOMIAL, BETABINOM}) {
+    const auto s = distrib == BINOMIAL ? binomial_spec(600, 12, 903) : betabinom_spec(600, 12, 904);
+    const int P = distrib == BINOMIAL ? 1 : 2;
+    const auto m = le::build_row_model(s, P, 7);
+    const std::string what = distrib == BINOMIAL ? "binomial" : "betabinom";
+    {
+      std::vector<double> x(m.n_coordinates(), 0.1);
+      if (distrib == BETABINOM) x[2] = -1.2;
+      const auto c = check_objective(m, {group_gaussian_prior(s, 0, -1, 0.6)}, x, 1e-3);
+      MESSAGE(what, " objective: gradient error ", c.grad_err, " of ", c.grad_scale, ", curvature error ", c.hess_err,
+              " of ", c.hess_scale);
+      CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+      CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+    }
+    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+    std::vector<double> x0(m.n_coordinates(), 0.0), u0 = {std::log(0.8)};
+    if (distrib == BETABINOM) x0[2] = -1.0;
+    const auto c = check_criterion(m, pen, hyper, {}, x0, u0, 1e-3);
+    CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+    CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
+    le::laplace_marginal_criterion<discrete_distribs> crit(m, pen, hyper, {}, {}, x0, tight());
+    lo::newton_optimizer<> outer;
+    outer.stop_rule.tolerance = 1e-12;
+    const auto r = le::fit_marginal(crit, vec(u0), outer);
+    REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+    lo::optimizer_vector g("g", 1);
+    (void)crit.value_gradient(r.optimizer.point, g);
+    MESSAGE(what, ": tau ", std::exp(r.optimizer.point(0)), " in ", r.optimizer.iterations, " outer iterations, gradient ",
+            g(0));
+    CHECK(std::abs(g(0)) <= 1e-5);  // measured 1.5e-6 (betabinom): the outer Newton stops on its decrement against V
+  }
+}
+
+TEST_CASE("engine discrete: a model whose data fields do not fit its distrib is refused") {
+  auto refused = [](const le::row_model& m) -> std::string {
+    try {
+      le::row_model_objective<discrete_distribs, lo::dense_curvature_matrix> o(m, {});
+    } catch (const std::invalid_argument& e) {
+      return e.what();
+    }
+    return "";
+  };
+  // a binomial without its size
+  auto s = binomial_spec(50, 0, 905);
+  s.distrib_data.clear();
+  const std::string a = refused(le::build_row_model(s, 1, 7));
+  MESSAGE(a);
+  CHECK(a.find("declares 1 data field (size) and the model gives 0") != std::string::npos);
+  // a Poisson given a data field
+  auto p = glm_spec(POISSON, 50, 0, 906);
+  p.data_column = {std::vector<double>(50, 1.0)};
+  p.distrib_data = {0};
+  const std::string b = refused(le::build_row_model(p, 1, 7));
+  MESSAGE(b);
+  CHECK(b.find("declares 0 data fields and the model gives 1") != std::string::npos);
+  // a data field naming a column that does not exist, and more fields than the capacity
+  auto t = binomial_spec(50, 0, 907);
+  t.distrib_data = {1};
+  CHECK_THROWS_AS((void)le::build_row_model(t, 1, 7), std::invalid_argument);
+  t.distrib_data = std::vector<int>(le::row_data_capacity + 1, 0);
+  CHECK_THROWS_AS((void)le::build_row_model(t, 1, 7), std::invalid_argument);
+  // assemble_row_model refuses as well
+  s.distrib_data.clear();
+  const auto m = le::build_row_model(s, 1, 7);
+  Kokkos::View<double*, le::row_model_view::mem> x("x", m.n_coordinates());
+  le::row_assembly out;
+  CHECK_THROWS_AS(le::assemble_row_model<discrete_distribs>(m, x, le::row_quantity::value, out), std::invalid_argument);
+}

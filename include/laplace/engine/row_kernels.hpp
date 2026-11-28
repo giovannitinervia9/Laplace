@@ -21,7 +21,10 @@
 //
 // (sums over the parameters j, k): the second derivatives of the nodes
 // multiply the score, whose expectation is zero, so the expected information
-// needs the nodes to order one only. A linear predictor is a stored design
+// needs the nodes to order one only. I(theta) is the distrib's own
+// expected_info() when it has one and the library's generic sum or integral
+// otherwise (distrib_expected_info<0> of generic_info.hpp: the negative
+// binomials and the beta-binomial have no member). A linear predictor is a stored design
 // row times x, so the derivatives in x are those in eta times the row.
 //
 // The output (row_assembly) is the gradient in the numbering of x and the
@@ -30,6 +33,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 #include <laplace/engine/row_model.hpp>
 
@@ -37,6 +41,7 @@
 #include <Kokkos_ScatterView.hpp>
 
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -82,9 +87,18 @@ struct row_assembly {
 
 namespace detail_rows {
 
-template <class D, std::size_t... I>
-LAPLACE_HD D make_distrib(const double* th, std::index_sequence<I...>) {
-  return D{th[I]...};
+// the distrib of unit i: its parameters th, then its data fields (distrib::distrib_n_data) read from
+// the columns of M.data that M.distrib_data names; with no data field it is D{th[I]...}
+template <class D, std::size_t... I, std::size_t... J>
+LAPLACE_HD D make_distrib_from(const double* th, const row_model_view& M, int i, std::index_sequence<I...>,
+                               std::index_sequence<J...>) {
+  if constexpr (sizeof...(J) == 0) (void)M, (void)i;
+  return D{th[I]..., M.data(i, M.distrib_data[J])...};
+}
+template <class D>
+LAPLACE_HD D make_distrib(const double* th, const row_model_view& M, int i) {
+  return make_distrib_from<D>(th, M, i, std::make_index_sequence<D::n_params>{},
+                              std::make_index_sequence<distrib::distrib_n_data<D>()>{});
 }
 
 template <class D>
@@ -263,7 +277,7 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
             for (int r = 0; r < R; ++r) v[r] = eta[r];
             detail_rows::walk_node_values(M, i, v);
             for (int j = 0; j < S::P; ++j) th[j] = v[M.param_value[j]];
-            const D d = detail_rows::make_distrib<D>(th, std::make_index_sequence<S::P>{});
+            const D d = detail_rows::make_distrib<D>(th, M, i);
             f -= wi * detail_rows::log_density(d, y);
           } else {
             predictor_value<R> val[row_value_capacity];
@@ -274,7 +288,7 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
               pin[j] = &val[M.param_value[j]];
               th[j] = pin[j]->v;
             }
-            const D d = detail_rows::make_distrib<D>(th, std::make_index_sequence<S::P>{});
+            const D d = detail_rows::make_distrib<D>(th, M, i);
             f -= wi * detail_rows::log_density(d, y);
             const auto l1 = detail_rows::log_density_d1(d, y);
             predictor_value<R> out;
@@ -290,7 +304,7 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
                 chain_rule_d2<R, S::P>(pin, l1.v, l2.v, out);
                 for (int q = 0; q < S::NP; ++q) info[q] = -wi * out.d2[q];
               } else {
-                const auto I = d.expected_info();
+                const auto I = distrib::distrib_expected_info<0>(d);
                 for (int ra = 0; ra < R; ++ra)
                   for (int rb = ra; rb < R; ++rb) {
                     double t = 0.0;
@@ -345,10 +359,26 @@ void run_quantity(const row_model& m, const Kokkos::View<const double*, row_mode
   }
 }
 
+// whether model m was built for distrib D: its parameter count and its data fields
+template <class D>
+void check_distrib(const row_model& m) {
+  if (m.view.P != D::n_params) throw std::invalid_argument("row model: the model was built for another distrib");
+  constexpr int Q = distrib::distrib_n_data<D>();
+  static_assert(Q <= row_data_capacity, "the distrib declares more data fields than row_data_capacity");
+  if (m.view.Q != Q) {
+    std::string names;
+    if constexpr (Q > 0)
+      for (int j = 0; j < Q; ++j) names += std::string(j ? ", " : " (") + D::data_fields[j].name + (j + 1 == Q ? ")" : "");
+    throw std::invalid_argument("row model: the distrib declares " + std::to_string(Q) + " data field" +
+                                (Q == 1 ? "" : "s") + names + " and the model gives " + std::to_string(m.view.Q) +
+                                " (row_model_spec::distrib_data)");
+  }
+}
+
 template <class D>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
-  if (m.view.P != D::n_params) throw std::invalid_argument("assemble_row_model: the model was built for another distrib");
+  check_distrib<D>(m);
   switch (m.view.R) {
     case 1: run_quantity<D, 1>(m, x, q, acc); break;
     case 2: run_quantity<D, 2>(m, x, q, acc); break;
@@ -362,12 +392,36 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
 
 /**
  * \ingroup engine
+ * \brief Checks that a built model fits the distrib it indexes in `List`.
+ *
+ * Throws `std::invalid_argument`, with the reason, if `m.distrib` is outside `List`, if `m.view.P` is not
+ * the distrib's `n_params`, or if the number of data fields the model gives (`row_model_spec::distrib_data`)
+ * is not the number the distrib declares (distrib::distrib_n_data(), 0 when it declares none). The
+ * objectives call it at construction and assemble_row_model() before every launch. Runs on the host.
+ *
+ * \tparam List `distrib_list` of distribution types that `m.distrib` may index.
+ * \param m Built model from build_row_model().
+ * \see assemble_row_model(), row_model_spec, \ref engine
+ */
+template <class List>
+void check_row_model_distrib(const row_model& m) {
+  bool found = false;
+  [&]<class... Ds>(distrib_list<Ds...>) {
+    int k = 0;
+    ((k++ == m.distrib ? (detail_rows::check_distrib<Ds>(m), found = true) : false), ...);
+  }(List{});
+  if (!found) throw std::invalid_argument("row model: the distrib index is outside the list");
+}
+
+/**
+ * \ingroup engine
  * \brief Runs the row kernel of quantity `q` at device coordinates `x` and copies the result to the host.
  *
  * Switches on `m.distrib` within `List` and on `m.view.R` in \f$\{1, 2, 3, 4\}\f$, allocates a zeroed
  * device accumulator, launches assemble_rows(), and copies the assembled value, gradient, and
  * arrowhead information into `out`. Throws `std::invalid_argument` if `m.distrib` is out of range,
- * `m.view.P != D::n_params`, or `m.view.R` is outside \f$[1, 4]\f$. Runs on the host.
+ * the model does not fit the distrib (check_row_model_distrib()), or `m.view.R` is outside \f$[1, 4]\f$.
+ * Runs on the host.
  *
  * \tparam List `distrib_list` of distribution types that `m.distrib` may index.
  * \param m Built model from build_row_model().

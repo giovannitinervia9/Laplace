@@ -426,6 +426,10 @@ struct betabinom_distrib {
   static constexpr distrib_param_info params[2] = {
       {"mu", 0.0, 1.0, false, infinitely_smooth, false, infinitely_smooth},
       {"sigma", 0.0, distrib_infinity, false, infinitely_smooth, false, infinitely_smooth}};
+  /// Number of data fields (1: the size).
+  static constexpr int n_data = 1;
+  /// Descriptor of \c size.
+  static constexpr distrib_data_info data_fields[1] = {{"size", "number of trials, an integer >= y"}};
 
   /**
    * \ingroup distrib_betabinom

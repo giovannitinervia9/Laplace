@@ -75,6 +75,13 @@ inline constexpr int row_value_capacity = row_predictor_capacity + row_node_capa
 inline constexpr int row_param_capacity = 6;
 /**
  * \ingroup engine
+ * \brief Largest number of data fields of a distribution supported by the row kernels
+ *        (distrib::distrib_n_data()).
+ * \see row_model_spec, \ref engine
+ */
+inline constexpr int row_data_capacity = 4;
+/**
+ * \ingroup engine
  * \brief Largest number of groupings of a model (the first and those crossed with it).
  * \see row_model_spec, row_grouping, \ref engine
  */
@@ -122,6 +129,7 @@ struct row_model_spec {
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
   std::vector<pointwise_node> nodes;
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
+  std::vector<int> distrib_data;                ///< the data column that feeds each data field of the distrib
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
 };
 
@@ -212,6 +220,7 @@ struct row_model_view {
   static constexpr int pair_capacity = row_grouping_capacity * (row_grouping_capacity - 1) / 2;
 
   int n = 0, R = 1, P = 0, n_nodes = 0, width = 0;
+  int Q = 0;  ///< data fields of the distrib fed from `data`
   int n_global = 0, n_groups = 0, group_width = 0, n_blocks = 0;  ///< n_groups, group_width: the first grouping's
   int n_groupings = 0;                                           ///< 0 without groups
   int grouping_groups[row_grouping_capacity] = {};               ///< groups of each grouping
@@ -233,6 +242,7 @@ struct row_model_view {
   i2view block_pairs;   ///< blocks \f$\times\f$ pairs: the index of its pair of groups in each pair of groupings
   pointwise_node nodes[row_node_capacity];
   int param_value[row_param_capacity] = {};
+  int distrib_data[row_data_capacity] = {};  ///< for each data field, its column of `data`
 
   /**
    * \ingroup engine
@@ -396,6 +406,10 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
+  if (static_cast<int>(s.distrib_data.size()) > row_data_capacity)
+    refuse("distrib_data names more than " + std::to_string(row_data_capacity) + " data fields");
+  for (int c : s.distrib_data)
+    if (c < 0 || c >= static_cast<int>(s.data_column.size())) refuse("distrib_data names a data column that does not exist");
 
   // the units sorted by their tuple of groups, and the blocks of one tuple
   for (const auto& c : gr)
@@ -427,6 +441,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   m.distrib = s.distrib;
   V& v = m.view;
   v.n = n, v.R = R, v.P = P, v.n_nodes = nn;
+  v.Q = static_cast<int>(s.distrib_data.size());
   v.n_global = s.n_global, v.n_groups = s.n_groups, v.group_width = s.group_width;
   v.n_blocks = nb;
   // the groupings, their slots, coordinates and regions of the information
@@ -561,6 +576,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
 
   for (int k = 0; k < nn; ++k) v.nodes[k] = s.nodes[k];
   for (int j = 0; j < P; ++j) v.param_value[j] = s.param_value[j];
+  for (int j = 0; j < v.Q; ++j) v.distrib_data[j] = s.distrib_data[j];
   return m;
 }
 

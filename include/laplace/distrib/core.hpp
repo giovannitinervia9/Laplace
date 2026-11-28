@@ -201,6 +201,41 @@ LAPLACE_HD double distrib_atom_log_mass(const D& d, int i) {
   else return (void)d, (void)i, -distrib_infinity;
 }
 
+// Data fields: values a distribution needs that are data, not parameters (the size of the
+// binomial). A distribution that has them declares n_data and data_fields[] and keeps them as
+// trailing members, in that order, after its parameters, so that D{theta..., data...} builds it.
+/**
+ * \ingroup distrib_core
+ * \brief Descriptor of a data field of a distribution: a per-unit value that is data, not a parameter.
+ */
+struct distrib_data_info {
+  /// Field identifier name.
+  const char* name;
+  /// What the field holds.
+  const char* meaning;
+};
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution declares data fields (a member `n_data`).
+ * \tparam D Distribution type.
+ * \see distrib_n_data()
+ */
+template <class D>
+concept declares_data_fields = requires { D::n_data; };
+
+/**
+ * \ingroup distrib_core
+ * \brief Number of data fields a distribution declares (0 when it declares none).
+ * \tparam D Distribution type.
+ * \return `D::n_data` when the member exists, 0 otherwise.
+ */
+template <class D>
+LAPLACE_HD constexpr int distrib_n_data() {
+  if constexpr (declares_data_fields<D>) return D::n_data;
+  else return 0;
+}
+
 /**
  * \ingroup distrib_core
  * \brief Evaluates the binomial coefficient \f$\binom{n}{k}\f$.

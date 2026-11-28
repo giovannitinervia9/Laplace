@@ -300,8 +300,9 @@ class row_model_objective {
    * \ingroup engine
    * \brief Constructs an inner objective from a built model, penalty terms, curvature choice, and held indices.
    *
-   * Validates held indices in \f$[0, N)\f$ and the penalty terms (throwing `std::invalid_argument`
-   * on error), and builds the sparse pattern once when `sparse` is `true`.
+   * Validates that the model fits its distrib (check_row_model_distrib()), held indices in \f$[0, N)\f$
+   * and the penalty terms (throwing `std::invalid_argument` on error), and builds the sparse pattern
+   * once when `sparse` is `true`.
    *
    * \param m Built model (must outlive the objective).
    * \param penalties Penalty terms.
@@ -314,6 +315,7 @@ class row_model_objective {
                       std::vector<int> held = {})
       : model_(&m), n_(m.n_coordinates()), pen_(std::move(penalties), std::move(hyperparameters), n_),
         curvature_(curvature), held_(n_, 0), xd_("laplace::engine::row_model_objective::x", n_), check_(n_) {
+    check_row_model_distrib<List>(m);
     for (int h : held) {
       if (h < 0 || h >= n_) throw std::invalid_argument("row_model_objective: a held coordinate outside [0, n)");
       held_[h] = 1;
