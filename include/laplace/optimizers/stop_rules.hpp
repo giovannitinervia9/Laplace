@@ -836,4 +836,24 @@ all_of_stop_rule<R...> all_of(const R&... rules) {
   return {std::tuple<R...>(rules...)};
 }
 
+namespace detail {
+
+// a stop rule that holds a tolerance on the decrement
+template <class R>
+concept stop_rule_with_tolerance = requires(const R& rule) {
+  { rule.tolerance } -> std::convertible_to<double>;
+};
+
+// The rule of newton_optimizer and proximal_newton_optimizer for a line search that found no
+// acceptable step (Giovanni, 2026-11-28): x is converged to the resolution of f when the decrement of
+// the model at x is finite and at most max(tolerance, m eps |f|), m = stall_resolution_multiple.
+template <class R>
+bool converged_at_stall(const R& rule, double multiple, double value, double decrement) {
+  double limit = multiple * std::numeric_limits<double>::epsilon() * std::abs(value);
+  if constexpr (stop_rule_with_tolerance<R>) limit = std::max(limit, double(rule.tolerance));
+  return std::isfinite(decrement) && decrement <= limit;
+}
+
+}  // namespace detail
+
 }  // namespace laplace::optimizers

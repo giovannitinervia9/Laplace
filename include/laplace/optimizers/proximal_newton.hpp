@@ -70,8 +70,12 @@
 // set by gamma was hundreds of times what the coordinates with few rows needed,
 // and stalled the group lasso). The matrix taken is written into H; the
 // decrement stays defined after the floor (a singular positive semidefinite H,
-// which the dense rule leaves as it is) and is NaN after the scaled shift (the
-// observed H was indefinite). Measured in note/engine/step3_curvature.md.
+// which the eigenvalue correction leaves as it is) and is NaN after the scaled shift (the
+// observed H was indefinite). Measured in note/engine/step3_curvature.md. The dense
+// route takes the same floor when H has no factor and the eigenvalue correction
+// does not apply (Giovanni, 2026-11-28): without it the decrement fell back to the
+// measure of the prox mapping, 4 to 12 eps |f| at a converged point, and 21 of 1000
+// CUDA runs of a group lasso stalled there (0 with the floor; section 19).
 //
 // The step x + s d is accepted on Armijo's condition on the full objective
 // (Lee, Sun and Saunders 2014),
@@ -79,7 +83,21 @@
 //   f(x + s d) - f(x) <= c1 s Delta,   Delta = g'd + r(x + d) - r(x) < 0,
 //
 // halving s from 1. A failed search ends the run: "stalled" when the step fell
-// below the rounding of x, "line search failed" otherwise.
+// below the rounding of x, "line search failed" otherwise, unless the decrement
+// of the model at x, through a factor of the curvature used (never the measure
+// of the prox mapping that replaces it without one), is finite and at most
+// max(tolerance, m eps |f|), m =
+// stall_resolution_multiple (4): then x is converged to the resolution of f and
+// the run ends "converged at resolution" (Giovanni, 2026-11-28). Near a solution
+// whose H is nearly singular, whether H factors depends on the last bits of the
+// sums, which change with the thread count and from run to run on a GPU; where it
+// factors, the inner measure read through that factor kept a floor of 4e-14 to
+// 7e-11 that missed its target inner_fraction |d'Hd / 2|, the stop rule read it
+// in place of a decrement of 1e-25 to 8e-15, and the inner point was no better than
+// x; elsewhere the decrement ended at 1.0 to 1.44 eps |f|, above the stop rule's
+// resolution. Both stalled at a converged point: 80 of 1200 CUDA runs of two
+// location-scale models with a lasso or a group lasso, 11 of 80 fits on one
+// thread; 0 and 0 with m = 4 (note/engine/step3_curvature.md, section 19).
 
 #include "laplace/dense/dense.hpp"
 #include "laplace/optimizers/dense_curvature_solver.hpp"
@@ -223,12 +241,15 @@ struct proximal_newton_optimizer {
   double rho_safety = 0.99;
   /// \brief Relative eigenvalue floor \f$\eta\f$ for an indefinite \f$H\f$ (default \f$10^{-8}\f$; infinite turns the correction off).
   double eigen_floor = 1e-8;
-  /// \brief Sparse curvature: relative floor \f$\delta / \gamma\f$, \f$\gamma = \max_j |H_{jj}|\f$, of the first stage of the rule for an \f$H\f$ without a factor (default \f$10^{-8}\f$; \f$0\f$ skips the stage).
+  /// \brief Relative floor \f$\delta / \gamma\f$, \f$\gamma = \max_j |H_{jj}|\f$: on the sparse curvature the first stage of the rule for an \f$H\f$ without a factor, on the dense one the stage for an \f$H\f$ without a factor that the eigenvalue correction leaves (default \f$10^{-8}\f$; \f$0\f$ skips the stage).
   double sparse_floor = 1e-8;
   /// \brief Sparse curvature: first \f$t\f$ of the scaled shift \f$H + t D\f$, \f$D = \operatorname{diag}(\max(|H_{jj}|, \delta))\f$ (default \f$10^{-6}\f$).
   double sparse_shift_start = 1e-6;
   /// \brief Sparse curvature: factor between two tries of the scaled shift (default \f$10\f$).
   double sparse_shift_growth = 10.0;
+  /// \brief Multiple \f$m\f$ of \f$\varepsilon |f|\f$: a line search that cannot move \f$x\f$ ends as `converged_at_resolution` when the
+  /// model's decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's tolerance (default \f$4\f$).
+  double stall_resolution_multiple = 4.0;
   /// \brief Optional per-iteration trace callback (default empty).
   optimizer_trace trace;
 
@@ -236,8 +257,10 @@ struct proximal_newton_optimizer {
    * \brief Runs proximal Newton from `x0`.
    *
    * When the Cholesky factorization of \f$H\f$ fails and its smallest eigenvalue is below \f$-\eta\max_i|w_i|\f$
-   * (\f$\eta =\f$ `eigen_floor`, infinite disables), \f$H\f$ is replaced by its eigenvalue-corrected form while leaving
-   * positive semidefinite singular matrices untouched. Corrected iterations report quiet NaN `decrement` and increment
+   * (\f$\eta =\f$ `eigen_floor`, infinite disables), \f$H\f$ is replaced by its eigenvalue-corrected form; an \f$H\f$
+   * without a factor that the correction leaves (positive semidefinite and singular, or without a decomposition) is
+   * replaced by \f$H + \delta I\f$ (\f$\delta =\f$ `sparse_floor` \f$\max_j |H_{jj}|\f$) when that has a factor, counted in
+   * `floored_iterations`. Corrected iterations report quiet NaN `decrement` and increment
    * `eigen_modified_iterations`.
    *
    * With a `sparse_curvature_matrix` curvature the same algorithm reads compressed columns, and an \f$H\f$ without a
@@ -245,6 +268,13 @@ struct proximal_newton_optimizer {
    * \f$D = \operatorname{diag}(\max(|H_{jj}|, \delta))\f$ and \f$t\f$ from `sparse_shift_start` multiplied by
    * `sparse_shift_growth` until the factorization succeeds (header comment); the report counts these iterations in
    * `floored_iterations` and `shifted_iterations`, and `decrement` is quiet NaN after the scaled shift.
+   *
+   * A line search that finds no acceptable step ends the run as `stalled` or `line_search_failed`, unless the
+   * decrement of the model at \f$x\f$, through a factor of the curvature used (not the measure of the prox mapping
+   * that replaces it without one, `decrement_from_prox_mapping`), is finite and at most
+   * \f$\max(\tau, m \varepsilon |f|)\f$ (\f$\tau\f$ the stop
+   * rule's tolerance when it has one, \f$m =\f$ `stall_resolution_multiple`, \f$\varepsilon = 2^{-52}\f$): \f$x\f$ is then
+   * converged to the resolution of \f$f\f$ and the status is `converged_at_resolution`.
    *
    * \tparam O Composite objective type satisfying `composite_objective` and `curvature_objective`, with a
    * `dense_curvature_matrix` or `sparse_curvature_matrix` curvature.
@@ -418,8 +448,26 @@ struct proximal_newton_optimizer {
           }
         }
       }
-      if constexpr (!sparse)
+      if constexpr (!sparse) {
+        // a dense H without a factor that the eigenvalue correction leaves (its smallest eigenvalue not
+        // below the floor, or no decomposition): H + delta I as on the sparse route (header comment)
+        if (!eigen_modified && report.final_factorization == curvature_factorization::not_positive_definite) {
+          double gamma = 0.0;
+          for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(H(j, j)));
+          const double delta = sparse_floor * gamma;
+          if (delta > 0.0) {
+            std::vector<double> d0(static_cast<std::size_t>(n));
+            for (int j = 0; j < n; ++j) d0[std::size_t(j)] = H(j, j), H(j, j) += delta;
+            if (solver.factorize(H) == curvature_factorization::positive_definite) {
+              floored = true;
+              ++report.floored_iterations;
+            } else {
+              for (int j = 0; j < n; ++j) H(j, j) = d0[std::size_t(j)];
+            }
+          }
+        }
         if (eigen_modified) (void)solver.factorize(H);
+      }
       const bool positive_definite =
           eigen_modified || floored ? solver.last_factorization() == curvature_factorization::positive_definite
                                     : report.final_factorization == curvature_factorization::positive_definite;
@@ -646,7 +694,14 @@ struct proximal_newton_optimizer {
           break;
         }
       }
-      if (!accepted) return finish(moved ? optimizer_status::line_search_failed : optimizer_status::stalled);
+      if (!accepted) {
+        // a converged point whose remaining decrease f cannot show (header comment): the decrement of the
+        // model through a factor of the curvature used, never the measure of the prox mapping
+        if (!report.decrement_from_prox_mapping &&
+            detail::converged_at_stall(stop_rule, stall_resolution_multiple, f, report.decrement))
+          return finish(optimizer_status::converged_at_resolution);
+        return finish(moved ? optimizer_status::line_search_failed : optimizer_status::stalled);
+      }
 
       Kokkos::deep_copy(x_previous, x);
       Kokkos::deep_copy(x, x_trial);

@@ -34,7 +34,12 @@
 //
 // The line search (Armijo by default) starts at s = 1. A failed search ends
 // the run: "stalled" when the step fell below the rounding of x, "line
-// search failed" otherwise. Success comes only from the stop rule.
+// search failed" otherwise, unless the Newton decrement at x is finite and at
+// most max(tolerance, m eps |f|), m = stall_resolution_multiple (4): then x is
+// converged to the resolution of f and the run ends "converged at resolution"
+// (Giovanni, 2026-11-28, the rule of proximal_newton.hpp). Measured: a Poisson glm
+// (n = 2000) stalled at 8 threads with the decrement at 1.46 eps |f|, its point
+// within 1.7e-8 of IRLS. Otherwise success comes only from the stop rule.
 
 #include "laplace/dense/dense.hpp"
 #include "laplace/optimizers/dense_curvature_solver.hpp"
@@ -387,6 +392,13 @@ struct newton_optimizer {
   double max_modified_step = 1.0;
   /**
    * \ingroup optimizers_second_order
+   * \brief Multiple \f$m\f$ of \f$\varepsilon |f|\f$: a failed line search ends as `converged_at_resolution` when the
+   * Newton decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's
+   * tolerance (default \f$4\f$).
+   */
+  double stall_resolution_multiple = 4.0;
+  /**
+   * \ingroup optimizers_second_order
    * \brief Optional trace callback invoked at every new point with value, gradient, decrement, and accepted step length.
    */
   optimizer_trace trace;
@@ -397,6 +409,8 @@ struct newton_optimizer {
    *
    * Returns `optimizer_status::start_not_admissible` if \f$f(x_0)\f$ is not finite, `stalled` if the
    * line search fails with `step_below_rounding`, `line_search_failed` on any other search failure,
+   * `converged_at_resolution` instead of either when the Newton decrement at \f$x\f$ is finite and at most
+   * \f$\max(\tau, m \varepsilon |f|)\f$ (\f$m =\f$ `stall_resolution_multiple`),
    * `iteration_budget` or `evaluation_budget` on budget exhaustion, or the status from `stop_rule`.
    * Sets `decrement` to quiet NaN wherever \f$H\f$ has no Cholesky factor and records the last
    * factorization outcome in `final_factorization`.
@@ -490,6 +504,9 @@ struct newton_optimizer {
       if (!s.accepted()) {
         report.status = s.outcome == line_search_outcome::step_below_rounding ? optimizer_status::stalled
                                                                                : optimizer_status::line_search_failed;
+        // a converged point whose remaining decrease f cannot show (header comment)
+        if (detail::converged_at_stall(stop_rule, stall_resolution_multiple, f, report.decrement))
+          report.status = optimizer_status::converged_at_resolution;
         break;
       }
 

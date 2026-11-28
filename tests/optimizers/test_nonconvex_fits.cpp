@@ -170,9 +170,11 @@ void check_fit(const wave2_reference::dataset& d, const ncvreg_fit& ref, const s
   CHECK(lo::optimizer_succeeded(c1.report.status));
   CHECK(lo::optimizer_succeeded(c2.report.status));
   CHECK(lo::optimizer_succeeded(c3.report.status));
-  // proximal Newton's decrement is the fallback measure exactly on d2 at 0.01, where the
-  // free coordinates (many in the flat tails) outnumber the rows
-  CHECK(c1.report.decrement_from_prox_mapping == (ref.dataset == "d2_n100_p200" && ref.lambda_fraction == 0.01));
+  // d2 has p = 200 > n = 100: X'X has no Cholesky factor and no negative eigenvalue, so proximal Newton
+  // takes the floor H + delta I (2026-11-28) and reads the decrement through its factor; the free-block
+  // factor and the fallback measure of the prox mapping (which d2 at 0.01 needed before) are not reached
+  CHECK((c1.report.floored_iterations >= 1) == (ref.dataset == "d2_n100_p200"));
+  CHECK(!c1.report.decrement_from_prox_mapping);
   CHECK(!c2.report.decrement_from_prox_mapping);
   // X'X is positive semidefinite: the eigenvalue correction never acts, so the runs are those before it
   CHECK(c1.report.eigen_modified_iterations == 0);

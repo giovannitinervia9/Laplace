@@ -16333,8 +16333,114 @@ against 0.42 s, 0.60 against 0.035 GB; N = 9004, sparse only, 7.6 s and 0.15 GB.
 pays its eigendecomposition at every indefinite curvature and takes more iterations there (15 to 20
 against 8 to 11 on the crossed model).
 
-**Open.** On the group lasso at G = 10^4 the three fits end by the stall rule (a step below the
-rounding of x), at the optimality conditions within 1.6e-7 of the slope: FISTA's inner solve on a
-singular H misses its target, so no convergence verdict comes; every other fit ends converged. Without
-the floor stage the scaled shift alone reaches the same points in the same iterations within one, but
-10 of 18 fits then end by the stall rule, since the decrement after a shift is NaN.
+**Open at the time, settled on 2026-11-28** (the entry "A stall at a point converged to the resolution of
+f" below). On the group lasso at G = 10^4 the three fits ended by the stall rule (a step below the
+rounding of x, status `stalled`, which is not a success), at the optimality conditions within 1.6e-7
+of the slope: FISTA's inner solve on a singular H misses its target, so no convergence verdict comes;
+every other fit ended converged. Without the floor stage the scaled shift alone reaches the same points
+in the same iterations within one, but 10 of 18 fits then end by the stall rule, since the decrement
+after a shift is NaN.
+
+## A stall at a point converged to the resolution of f: proximal Newton and Newton, and the dense floor (2026-11-28)
+
+**What.** `proximal_newton_optimizer` and `newton_optimizer` ended a run as `stalled` (not a success)
+when the line search found no acceptable step, even at a point converged to the resolution of f. Both
+now end such a run as `converged_at_resolution` when the decrement of the model at x, through a factor
+of the curvature used, is finite and at most max(tolerance, m eps |f|), m = `stall_resolution_multiple`
+(4; Giovanni, 2026-11-28), on the dense and the sparse curvature alike; one function,
+`detail::converged_at_stall` in `stop_rules.hpp`, holds the rule. A NaN decrement (after the eigenvalue
+correction or the scaled shift, or Newton without a Newton step), the measure of the prox mapping that
+replaces it without a factor, and a larger decrement keep the failure. And the dense route of proximal
+Newton now takes the floor H + delta I (delta = `sparse_floor` max |H_jj|) when H has no factor and the
+eigenvalue correction does not apply, as the sparse route already did.
+
+**Why.** The test of the sparse group lasso failed on CUDA in about one run in fifteen. Near a solution
+whose H is nearly singular, whether H has a Cholesky factor depends on the last bits of the sums: on
+CUDA the order of the atomic contributions changes from run to run (fresh evaluations of the value, the
+gradient and H at one point differ by up to 1.5e-11 of 4.6e4, 8.7e-11 of 9.2e4 and 1.8e-10 of 1.9e5),
+on the host it changes with the thread count (1 thread against 8: 4 of 104 gradient entries and 9 of 510
+entries of H differ, by up to 4.4e-11 and 8.7e-11) and is fixed for a given count. Two mechanisms ended
+in the stall, both at a converged point:
+- FISTA on the group lasso: where the nearly singular H factors, the inner measure read through that
+  factor keeps a floor of 4e-14 to 7e-11 and misses its target inner_fraction |d'Hd/2| while the
+  decrement is 1e-25 to 8e-15; the stop rule reads the inner measure / inner_fraction in place of the
+  decrement and gives no verdict, the inner point is no better than x (predicted change +1.9e-16), and
+  no Armijo step exists. Where H has no factor, the floor H + delta I is taken and the same iteration
+  converges.
+- Coordinate descent on the lasso: the decrement ends at 1.0 to 1.44 eps |f|, above the stop rule's
+  resolution (1 eps |f|), and the predicted decrease (about 3 eps |f|) does not show in f.
+In the 18 stalls collected the decrement was at most 1.44 eps |f|.
+
+**Measured**, before the repair (status `stalled` counted as a failure). Two location-scale Gaussian
+models of 100 group effects (n = 2000), a group lasso (mvpowerexp1, blocks of five) or a lasso (laplace1)
+on the effects, from c_0 = -1.5, tolerance 1e-14:
+- CUDA, seeds 43 to 48, 100 runs per case: 80 of 1200 sparse fits stalled (the group lasso 8 to 18 per
+  cent of the runs at each seed, the lasso 0 to 23 per cent);
+- gcc, seed 43: the sparse group lasso stalled in 300 of 300 runs at 1 thread and in none of 300 at 8, 12
+  and 16; seeds 43 to 62 at 1 thread: 11 of 80 fits (group lasso 5 of 20 sparse and 5 of 20 dense, lasso
+  1 of 20 sparse and 0 of 20 dense).
+
+The rule against its alternatives on the same runs (fits not succeeded):
+
+| rule | gcc, 80 fits | CUDA, 1200 runs |
+|---|---|---|
+| before | 11 | 80 |
+| m = 1 | 2 | 16 |
+| m = 2 | 0 | 1 |
+| m = 4 (chosen) | 0 | 0 |
+| m = 16 | 0 | |
+| tolerance 1e-12 instead of 1e-14 | 8 | |
+| tolerance 1e-10 | 2 | 15 |
+
+At seed 43 the worst optimality of the successes is the same before and after: 1.25e-6 of 1/(2 sigma)
+on the group lasso and 8.8e-8 of 1/s on the lasso; over seeds 43 to 48 the group lasso reaches 1.1e-5
+(6.4e-6 before), since fits that stalled now count as successes.
+
+**After the repair** (`tests/engine/test_inner_fit.cpp`):
+- a one-coordinate quadratic whose value is raised by 1e-7 away from the start, so that no Armijo step
+  exists: at a decrement of 2 eps |f| the run ends `converged_at_resolution` at the start (a failure with
+  m = 1); at 10 eps |f| it stays `stalled`; with a negative curvature (eigenvalue-corrected on the dense
+  storage, shifted on the sparse) the decrement is NaN and it stays `stalled`; both storages;
+- the state of the sparse group lasso fit at its iteration 9, taken on one thread and on eight
+  (`tests/data/engine/stall_group_lasso_k9_{1,8}thread.txt`), as a quadratic model with the same
+  group lasso: from the one-thread state, whose H factors (decrement 2.5e-19), the run stalls without the
+  rule (tolerance and m at 0) and ends `converged_at_resolution` with it, at the same point; from the
+  eight-thread state H has no factor, the floor is taken and the run converges either way;
+- the MESSAGE lines of the existing inner-fit tests are identical before and after the stall rule on gcc (a run that
+  does not reach the failing line search is unchanged).
+- `newton_optimizer`, the same one-coordinate quadratic: 2 eps |f| ends `converged_at_resolution`, 10 eps |f|
+  and a negative curvature (no Newton step, a NaN decrement) stay `stalled`, both storages; the Poisson glm
+  of `test_discrete.cpp`, which stalled at 8 threads on gcc (decrement 1.46 eps |f|, point 1.7e-8 from IRLS),
+  now converges at resolution.
+- each stage of the curvature rule on fixed inputs, exact counts after one iteration: the observed H (the
+  one-thread state), the floor (the eight-thread state), the scaled shift (the lasso's start, where H,
+  H + delta I and H + 1e-6 D have no factor: it took t = 1).
+- the dense floor: H = [[1, 1], [1, 1]] takes it on both storages, with the decrement through its factor.
+- the lasso case's check that the floor was taken at least once is dropped: in 2 of 1000 CUDA runs rounding
+  let the nearly singular H factor at every iteration near the solution, at fits that succeeded.
+
+**Repeats on the final rule.** The two G = 100 cases, 1000 runs each: 0 failing checks on gcc at 1, 8, 12
+and 16 threads and on CUDA. Seeds 43 to 48 on CUDA, 100 runs per case: 0 of 1200 sparse and 0 of 1200
+dense not succeeded (before: 80 sparse and 4 dense); 1000 runs of the group lasso at seed 43: 0 sparse and
+0 dense (before: 21 dense), mean iterations 8.24 and 8.70. Host, 1 thread, seeds 43 to 62: 0 of 80.
+
+**What the dense floor changes.** The whole gcc suite at 8 threads with the floor on and off: 19 MESSAGE
+lines differ, all on the dense route of the p > n fits of glmnet's d2 (n = 100, p = 200) or of the
+G = 100 cases. On d2 X'X is singular, and the free-block factor and the measure of the prox mapping
+(decision of 2026-11-18) are no longer reached; the fits converge faster and at least as accurately: the
+enet at the smallest lambda in 2 iterations against 43 (coefficients within 2.9e-8 of glmnet against
+5.7e-7), the lasso there in 9 against 23 (3.3e-7 against 2.1e-6), MCP and SCAD in 2 against 59 and 71
+(the same distance to ncvreg), the linear-map fits in 1 or 2 against 3 to 7. The G = 100 dense runs
+take 8 iterations against 9. The checks of `test_proximal.cpp` and `test_nonconvex_fits.cpp` that
+asserted the free-block route on d2 now assert the floor (Giovanni, 2026-11-28, "Everywhere").
+Over the 30 glmnet fits, proximal Newton's coefficient error / max |b| is now at most 3.4e-7 on d2
+(before: 2.4e-6, the enet at the middle lambda through the free block) and 3.3e-7 elsewhere, and
+|f - f*| at most 8.7e-11 (before: 1.8e-10), the maxima over gcc at 8, 12 and 16 threads and CUDA.
+At 1 thread three d5 fits (n = 1e5, positive definite H, no floor, no stall) give |f - f*| from
+4.7e-10 to 1.46e-9 against the bound 4e-10 in test_proximal.cpp, test_linear_map_fits.cpp and
+test_nonconvex_fits.cpp; neither the floor nor the rule acts on them. Open: whether that bound holds at 1 thread.
+
+**Not changed.** `bfgs`, `conjugate_gradient` and `gradient_descent` stop on the same line-search outcome
+and keep `stalled`; the marginal criterion still accepts an inner fit that stalled (`inner_stalls`). On
+engine_scale (crossed, G = 1e3 and 3e3) Newton's rule changes nothing: no inner fit stalled before or
+after, the criteria agree to every printed digit.

@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <string>
 #include <limits>
 #include <type_traits>
 #include <vector>
@@ -499,9 +501,12 @@ TEST_CASE("engine inner fit: proximal Newton on a sparse curvature against the d
 // A lasso on the group effects of the Gaussian with its scale modelled (c0, c1 free), from c0 = -1.5: the
 // first curvatures are indefinite (the location-scale cross terms), and at the solution the smooth part's
 // H is singular (the intercept and the group effects are collinear in the likelihood, and the lasso has no
-// curvature off its kink). Each stage of the rule for a sparse H without a factor is exercised: the observed
-// H, the floor H + delta I (the singular H near the solution) and the scaled shift H + t D, whose first try
-// t = 1e-6 does not suffice at the start (read from the objective there), so it takes more than one.
+// curvature off its kink). The stages of the rule for a sparse H without a factor: the observed H and the
+// scaled shift H + t D, whose first try t = 1e-6 does not suffice at the start (read from the objective
+// there), so it takes more than one. Whether the nearly singular H near the solution takes the floor
+// H + delta I depends on the last bits of the sums (0 floored iterations in 2 of 1000 CUDA runs, at a fit
+// that succeeded), so its count is not checked here: the floor is asserted on fixed inputs in "the inner
+// target missed at a converged point" and "floors a singular positive semidefinite H" below.
 TEST_CASE("engine inner fit: sparse proximal Newton, an indefinite start and a singular H at the solution") {
   const int G = 100;
   const auto s = gauss_spec(20 * G, G, 43);
@@ -543,7 +548,6 @@ TEST_CASE("engine inner fit: sparse proximal Newton, an indefinite start and a s
           static_cast<int>(p.sparse.status), ", KKT ", kkt);
   CHECK(p.dense.eigen_modified_iterations >= 1);  // the start is indefinite
   CHECK(p.sparse.shifted_iterations >= 1);
-  CHECK(p.sparse.floored_iterations >= 1);  // the singular H near the solution
   CHECK(p.sparse.curvature_evaluations - p.sparse.shifted_iterations - p.sparse.floored_iterations >= 1);  // observed
   CHECK(p.dx <= 1e-6);
   CHECK(p.zeros_differ == 0);
@@ -568,7 +572,11 @@ TEST_CASE("engine inner fit: sparse proximal Newton, a group lasso on the group 
   std::vector<double> x0(N, 0.0);
   x0[2] = -1.5;
   const auto p = fit_both(m, {pen}, x0, s.n_global, G, tight_proximal_sparse());
+  MESSAGE("group lasso sparse report: status ", static_cast<int>(p.sparse.status), ", iterations ", p.sparse.iterations,
+          ", floored ", p.sparse.floored_iterations, ", shifted ", p.sparse.shifted_iterations, ", dense status ",
+          static_cast<int>(p.dense.status), ", dense iterations ", p.dense.iterations);
   REQUIRE(lo::optimizer_succeeded(p.sparse.status));
+  REQUIRE(lo::optimizer_succeeded(p.dense.status));  // with the dense floor: in every repeat (gcc 1, 8, 12, 16 threads, CUDA)
   // stationarity: g_g + b_g / (2 sigma |b_g|) = 0 on a group with b_g != 0, |g_g| <= 1 / (2 sigma) at 0, g = 0
   // on the unpenalized coordinates; the largest violation relative to 1 / (2 sigma)
   sparse_composite os(m, {pen});
@@ -652,4 +660,357 @@ TEST_CASE("engine inner fit: sparse proximal Newton follows a curvature pattern 
   for (int j = 0; j < 3; ++j) CHECK(rm.point(j) == rf.point(j));
   CHECK(std::abs(rm.point(0) - 0.4) <= 1e-7);  // the minimizer, A x = 1: (0.4, 0.4, 0.5)
   CHECK(std::abs(rm.point(2) - 0.5) <= 1e-7);
+}
+
+namespace {
+
+// s(x) = K + a (x - c)^2 / 2 on one coordinate, with K = 1e6 so that eps |f| is about 2.2e-10, and a value
+// raised by 1e-7 at every point but the start: the gradient and the curvature are those of the quadratic,
+// and no step from the start passes Armijo's test, as when the remaining decrease is below the rounding of
+// f. The start sits where the model's decrement a (x0 - c)^2 / 2 is `ratio` eps |f(x0)|.
+template <class Curvature>
+struct stall_quadratic {
+  using curvature_type = Curvature;
+  double K = 1e6, a = 1.0, c = 0.5, x0 = 0.0;
+  // a < 0: the curvature is -|a| (the decrement after the eigenvalue correction or the scaled shift is NaN)
+  stall_quadratic(double ratio, double curvature = 1.0) : a(curvature) {
+    const double target = ratio * std::numeric_limits<double>::epsilon() * K;
+    x0 = c + std::sqrt(2.0 * target / std::abs(a));
+  }
+  double value(const lo::optimizer_point& x) {
+    return K + 0.5 * std::abs(a) * (x(0) - c) * (x(0) - c) + (x(0) == x0 ? 0.0 : 1e-7);
+  }
+  double value_gradient(const lo::optimizer_point& x, const lo::optimizer_vector& g) {
+    g(0) = std::abs(a) * (x(0) - c);
+    return value(x);
+  }
+  double value_gradient_curvature(const lo::optimizer_point& x, const lo::optimizer_vector& g, curvature_type& H) {
+    if constexpr (std::is_same_v<Curvature, lo::sparse_curvature_matrix>) {
+      H.n = 1, H.col_ptr = {0, 1}, H.row_idx = {0}, H.values = {a};
+    } else {
+      H(0, 0) = a;
+    }
+    return value_gradient(x, g);
+  }
+  double nonsmooth_value(const lo::optimizer_point&) { return 0.0; }
+  void nonsmooth_prox(const lo::optimizer_point& v, double, const lo::optimizer_vector& z) { z(0) = v(0); }
+  int nonsmooth_block_count() const { return 0; }
+  double weak_convexity_constant(int) { return 0.0; }
+};
+
+template <class Curvature>
+void check_stall_at_resolution(const char* storage) {
+  using Q = stall_quadratic<Curvature>;
+  auto pn = tight_proximal_sparse();
+  {
+    Q q(2.0);
+    const auto r = lo::minimize(pn, q, point({q.x0}));
+    MESSAGE(std::string(storage), ", decrement 2 eps |f|: status ", static_cast<int>(r.status), ", iterations ", r.iterations,
+            ", decrement ", r.decrement);
+    CHECK(r.status == lo::optimizer_status::converged_at_resolution);
+    CHECK(r.point(0) == q.x0);
+  }
+  {
+    Q q(2.0);
+    auto p1 = pn;
+    p1.stall_resolution_multiple = 1.0;
+    const auto r = lo::minimize(p1, q, point({q.x0}));
+    CHECK_FALSE(lo::optimizer_succeeded(r.status));
+  }
+  {  // not converged: a stall at 10 eps |f| stays a failure
+    Q q(10.0);
+    const auto r = lo::minimize(pn, q, point({q.x0}));
+    MESSAGE(std::string(storage), ", decrement 10 eps |f|: status ", static_cast<int>(r.status));
+    CHECK_FALSE(lo::optimizer_succeeded(r.status));
+  }
+  {  // a negative curvature: corrected or shifted, the decrement is NaN, and the stall stays a failure
+    Q q(2.0, -1.0);
+    const auto r = lo::minimize(pn, q, point({q.x0}));
+    MESSAGE(std::string(storage), ", negative curvature: status ", static_cast<int>(r.status), ", decrement ", r.decrement,
+            ", eigen-corrected ", r.eigen_modified_iterations, ", shifted ", r.shifted_iterations);
+    CHECK(std::isnan(r.decrement));
+    CHECK_FALSE(lo::optimizer_succeeded(r.status));
+  }
+}
+
+}  // namespace
+
+// A line search that cannot move x ends as converged_at_resolution when the model's decrement at x is finite
+// and at most max(tolerance, stall_resolution_multiple eps |f|) (4 by default), and as a failure otherwise:
+// at 2 eps |f| the run converges with the default and stalls with the multiple at 1; at 10 eps |f|, or with
+// a NaN decrement (a negative curvature, eigenvalue-corrected or shifted), it stays a failure. Both storages.
+TEST_CASE("engine inner fit: proximal Newton at a point converged to the resolution of f") {
+  check_stall_at_resolution<lo::sparse_curvature_matrix>("sparse");
+  check_stall_at_resolution<lo::dense_curvature_matrix>("dense");
+}
+
+namespace {
+
+// The state of the sparse group lasso fit of the test above at the start of its iteration 9, taken on one
+// host thread and on eight (tests/data/engine/stall_group_lasso_k9_{1,8}thread.txt: s(x), x, g and the
+// observed H, in hexadecimal): the two H differ in the last bits of a few entries, and the one of one thread
+// has a Cholesky factor while the other has not. The smooth part is the quadratic model
+// s + g'd + d'Hd/2 (d = y - x) around that state, the kinked part the group lasso of the model above.
+struct stored_state {
+  int n = 0;
+  double s = 0.0;
+  std::vector<double> x, g, v;
+  std::vector<int> p, r;
+};
+
+stored_state read_stored_state(const std::string& path) {
+  stored_state st;
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string key, val;
+  while (in >> key >> val) {
+    if (key == "n") st.n = std::stoi(val);
+    else if (key == "s") st.s = std::strtod(val.c_str(), nullptr);
+    else if (key == "x") st.x.push_back(std::strtod(val.c_str(), nullptr));
+    else if (key == "g") st.g.push_back(std::strtod(val.c_str(), nullptr));
+    else if (key == "p") st.p.push_back(std::stoi(val));
+    else if (key == "r") st.r.push_back(std::stoi(val));
+    else if (key == "v") st.v.push_back(std::strtod(val.c_str(), nullptr));
+  }
+  REQUIRE(static_cast<int>(st.x.size()) == st.n);
+  REQUIRE(static_cast<int>(st.p.size()) == st.n + 1);
+  REQUIRE(st.r.size() == st.v.size());
+  return st;
+}
+
+struct stored_state_composite {
+  using curvature_type = lo::sparse_curvature_matrix;
+  const stored_state* st;
+  sparse_composite* kinked;  // the group lasso: only its nonsmooth part is read
+  double quadratic(const lo::optimizer_point& y, std::vector<double>* grad) const {
+    const int n = st->n;
+    std::vector<double> d(n), hd(n, 0.0);
+    for (int i = 0; i < n; ++i) d[i] = y(i) - st->x[i];
+    for (int c = 0; c < n; ++c)
+      for (int q = st->p[c]; q < st->p[c + 1]; ++q) {
+        const int row = st->r[q];
+        hd[row] += st->v[q] * d[c];
+        if (row != c) hd[c] += st->v[q] * d[row];
+      }
+    double lin = 0.0, quad = 0.0;
+    for (int i = 0; i < n; ++i) lin += st->g[i] * d[i], quad += d[i] * hd[i];
+    if (grad)
+      for (int i = 0; i < n; ++i) (*grad)[i] = st->g[i] + hd[i];
+    return st->s + lin + 0.5 * quad;
+  }
+  double value(const lo::optimizer_point& y) { return quadratic(y, nullptr); }
+  double value_gradient(const lo::optimizer_point& y, const lo::optimizer_vector& g) {
+    std::vector<double> gr(st->n);
+    const double f = quadratic(y, &gr);
+    for (int i = 0; i < st->n; ++i) g(i) = gr[i];
+    return f;
+  }
+  double value_gradient_curvature(const lo::optimizer_point& y, const lo::optimizer_vector& g, curvature_type& H) {
+    H.n = st->n, H.col_ptr = st->p, H.row_idx = st->r, H.values = st->v;
+    return value_gradient(y, g);
+  }
+  double nonsmooth_value(const lo::optimizer_point& y) { return kinked->nonsmooth_value(y); }
+  void nonsmooth_prox(const lo::optimizer_point& v, double t, const lo::optimizer_vector& z) { kinked->nonsmooth_prox(v, t, z); }
+  int nonsmooth_block_count() const { return kinked->nonsmooth_block_count(); }
+  std::pair<int, int> nonsmooth_block_range(int b) const { return kinked->nonsmooth_block_range(b); }
+  bool nonsmooth_block_separable(int b) const { return kinked->nonsmooth_block_separable(b); }
+  double nonsmooth_coordinate_prox(int b, int j, double v, double t) { return kinked->nonsmooth_coordinate_prox(b, j, v, t); }
+  double weak_convexity_constant(int b) { return kinked->weak_convexity_constant(b); }
+};
+
+}  // namespace
+
+// The inner target missed at a converged point (FISTA on the group lasso): from the state of one thread,
+// whose H factors, the inner measure read through that factor stays at a rounding floor of about 4e-13
+// above its target 0.01 d'Hd/2 (the decrement is about 2.5e-19), the stop rule reads the inner measure
+// and gives no verdict, and the inner point is no better than x: without the rule for a stall at a
+// converged point (tolerance and stall_resolution_multiple at 0) the run stalls; with it the run ends
+// converged_at_resolution at the same point. From the state of eight threads, whose H has no factor, the
+// floor H + delta I is taken and the run converges either way.
+TEST_CASE("engine inner fit: proximal Newton, the inner target missed at a converged point") {
+  const int G = 100;
+  const auto s = gauss_spec(20 * G, G, 43);
+  const auto m = le::build_row_model(s, 2);
+  using pe = ld::mvpowerexp1_distrib<laplace::pdmat::scaled_identity_pdmat>;
+  laplace::pdmat::scaled_identity_pdmat I;
+  I.dim = 5;
+  std::vector<std::vector<int>> reps;
+  for (int b = 0; b + 5 <= G; b += 5) reps.push_back({4 + b, 5 + b, 6 + b, 7 + b, 8 + b});
+  const auto pen = le::make_penalty_term(laplace::penalty::distrib_penalty<pe>{pe(I)}, reps, {-1, -1}, {std::log(0.1), 0.5});
+  sparse_composite kinked(m, {pen});
+  for (int threads : {1, 8}) {
+    const auto st = read_stored_state(std::string(LAPLACE_REFERENCE_DIR "/../engine/stall_group_lasso_k9_") +
+                                      std::to_string(threads) + "thread.txt");
+    stored_state_composite o{&st, &kinked};
+    laplace::sparse::sparse_ldlt f;
+    const bool factors = f.factorize(st.n, st.p.data(), st.r.data(), st.v.data()) ==
+                         laplace::sparse::sparse_ldlt_outcome::positive_definite;
+    auto with = tight_proximal_sparse();
+    auto without = with;
+    without.stop_rule.tolerance = 0.0, without.stall_resolution_multiple = 0.0;
+    const auto rw = lo::minimize(with, o, point(st.x));
+    const auto ro = lo::minimize(without, o, point(st.x));
+    MESSAGE(threads, " thread(s): H factors ", factors, "; with the rule status ", static_cast<int>(rw.status), ", decrement ",
+            rw.decrement, ", floored ", rw.floored_iterations, "; without it status ", static_cast<int>(ro.status));
+    REQUIRE(lo::optimizer_succeeded(rw.status));
+    double dx = 0.0;
+    for (int j = 0; j < st.n; ++j) dx = std::max(dx, std::abs(rw.point(j) - st.x[j]));
+    CHECK(dx <= 1e-9);
+    if (threads == 1) {
+      CHECK(factors);
+      CHECK(rw.status == lo::optimizer_status::converged_at_resolution);
+      CHECK(ro.status == lo::optimizer_status::stalled);
+    } else {
+      CHECK_FALSE(factors);
+      CHECK(rw.floored_iterations >= 1);
+    }
+  }
+}
+
+namespace {
+
+template <class Curvature>
+void check_newton_stall_at_resolution(const char* storage) {
+  using Q = stall_quadratic<Curvature>;
+  lo::newton_optimizer<> nt;
+  nt.stop_rule.tolerance = 1e-14;
+  {
+    Q q(2.0);
+    const auto r = lo::minimize(nt, q, point({q.x0}));
+    MESSAGE(std::string(storage), " Newton, decrement 2 eps |f|: status ", static_cast<int>(r.status), ", decrement ",
+            r.decrement);
+    CHECK(r.status == lo::optimizer_status::converged_at_resolution);
+    CHECK(r.point(0) == q.x0);
+  }
+  {
+    Q q(2.0);
+    auto n1 = nt;
+    n1.stall_resolution_multiple = 1.0;
+    CHECK_FALSE(lo::optimizer_succeeded(lo::minimize(n1, q, point({q.x0})).status));
+  }
+  {  // not converged
+    Q q(10.0);
+    const auto r = lo::minimize(nt, q, point({q.x0}));
+    MESSAGE(std::string(storage), " Newton, decrement 10 eps |f|: status ", static_cast<int>(r.status));
+    CHECK_FALSE(lo::optimizer_succeeded(r.status));
+  }
+  {  // a negative curvature: no Newton step, the decrement is NaN
+    Q q(2.0, -1.0);
+    const auto r = lo::minimize(nt, q, point({q.x0}));
+    MESSAGE(std::string(storage), " Newton, negative curvature: status ", static_cast<int>(r.status), ", decrement ",
+            r.decrement);
+    CHECK(std::isnan(r.decrement));
+    CHECK_FALSE(lo::optimizer_succeeded(r.status));
+  }
+}
+
+}  // namespace
+
+// The same rule in newton_optimizer: a failed line search ends as converged_at_resolution when the Newton
+// decrement is finite and at most max(tolerance, stall_resolution_multiple eps |f|), and as a failure
+// otherwise (10 eps |f|; a negative curvature, with no Newton step and a NaN decrement). Both storages.
+TEST_CASE("engine inner fit: Newton at a point converged to the resolution of f") {
+  check_newton_stall_at_resolution<lo::sparse_curvature_matrix>("sparse");
+  check_newton_stall_at_resolution<lo::dense_curvature_matrix>("dense");
+}
+
+namespace {
+
+// f = (x0 + x1 - 1)^2 / 2: H = [[1, 1], [1, 1]], singular and positive semidefinite, with no Cholesky
+// factor and no negative eigenvalue for the correction to lift; its minimizers are the line x0 + x1 = 1.
+template <class Curvature>
+struct singular_quadratic {
+  using curvature_type = Curvature;
+  double value(const lo::optimizer_point& x) { return 0.5 * (x(0) + x(1) - 1.0) * (x(0) + x(1) - 1.0); }
+  double value_gradient(const lo::optimizer_point& x, const lo::optimizer_vector& g) {
+    g(0) = g(1) = x(0) + x(1) - 1.0;
+    return value(x);
+  }
+  double value_gradient_curvature(const lo::optimizer_point& x, const lo::optimizer_vector& g, curvature_type& H) {
+    if constexpr (std::is_same_v<Curvature, lo::sparse_curvature_matrix>) {
+      H.n = 2, H.col_ptr = {0, 2, 3}, H.row_idx = {0, 1, 1}, H.values = {1.0, 1.0, 1.0};
+    } else {
+      H(0, 0) = H(0, 1) = H(1, 0) = H(1, 1) = 1.0;
+    }
+    return value_gradient(x, g);
+  }
+  double nonsmooth_value(const lo::optimizer_point&) { return 0.0; }
+  void nonsmooth_prox(const lo::optimizer_point& v, double, const lo::optimizer_vector& z) { z(0) = v(0), z(1) = v(1); }
+  int nonsmooth_block_count() const { return 0; }
+  double weak_convexity_constant(int) { return 0.0; }
+};
+
+template <class Curvature>
+void check_singular_floor(const char* storage) {
+  singular_quadratic<Curvature> q;
+  auto pn = tight_proximal_sparse();
+  const auto r = lo::minimize(pn, q, point({2.0, 3.0}));
+  MESSAGE(std::string(storage), " singular H: status ", static_cast<int>(r.status), ", iterations ", r.iterations,
+          ", floored ", r.floored_iterations, ", eigen-corrected ", r.eigen_modified_iterations, ", decrement ", r.decrement,
+          ", from the prox mapping ", r.decrement_from_prox_mapping);
+  REQUIRE(lo::optimizer_succeeded(r.status));
+  CHECK(r.floored_iterations >= 1);
+  CHECK(r.eigen_modified_iterations == 0);
+  CHECK_FALSE(r.decrement_from_prox_mapping);
+  CHECK(std::abs(r.point(0) + r.point(1) - 1.0) <= 1e-7);
+}
+
+}  // namespace
+
+// A singular positive semidefinite H takes the floor H + delta I on both storages (on the dense one the
+// eigenvalue correction leaves it, having no negative eigenvalue), and the decrement is read through its factor.
+TEST_CASE("engine inner fit: proximal Newton floors a singular positive semidefinite H on both storages") {
+  check_singular_floor<lo::sparse_curvature_matrix>("sparse");
+  check_singular_floor<lo::dense_curvature_matrix>("dense");
+}
+
+// Each stage of the rule for a sparse H without a factor, on fixed inputs (the stored states above), with
+// exact counts after one iteration (max_iterations 0: the stage is taken, then the budget ends the run):
+// the one-thread state of the group lasso at iteration 9 takes the observed H; the eight-thread state takes
+// the floor; the lasso's state at its start (tests/data/engine/shift_lasso_k0.txt), where neither H, nor
+// H + delta I, nor H + 1e-6 D has a factor, takes the scaled shift after more than one try.
+TEST_CASE("engine inner fit: proximal Newton, each stage of the curvature rule on fixed inputs") {
+  const int G = 100;
+  const auto s = gauss_spec(20 * G, G, 43);
+  const auto m = le::build_row_model(s, 2);
+  using pe = ld::mvpowerexp1_distrib<laplace::pdmat::scaled_identity_pdmat>;
+  laplace::pdmat::scaled_identity_pdmat I;
+  I.dim = 5;
+  std::vector<std::vector<int>> reps;
+  for (int b = 0; b + 5 <= G; b += 5) reps.push_back({4 + b, 5 + b, 6 + b, 7 + b, 8 + b});
+  const auto group = le::make_penalty_term(laplace::penalty::distrib_penalty<pe>{pe(I)}, reps, {-1, -1}, {std::log(0.1), 0.5});
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, s.n_global, G, 1, {-1}, {0.05});
+  sparse_composite kinked_group(m, {group}), kinked_lasso(m, {lasso});
+  auto one = tight_proximal_sparse();
+  one.max_iterations = 0;
+  struct expected_stage {
+    const char* file;
+    sparse_composite* kinked;
+    int floored, shifted;
+  };
+  const expected_stage cases[] = {{"stall_group_lasso_k9_1thread.txt", &kinked_group, 0, 0},
+                                  {"stall_group_lasso_k9_8thread.txt", &kinked_group, 1, 0},
+                                  {"shift_lasso_k0.txt", &kinked_lasso, 0, 1}};
+  for (const auto& c : cases) {
+    const auto st = read_stored_state(std::string(LAPLACE_REFERENCE_DIR "/../engine/") + c.file);
+    stored_state_composite o{&st, c.kinked};
+    const auto r = lo::minimize(one, o, point(st.x));
+    MESSAGE(std::string(c.file), ": status ", static_cast<int>(r.status), ", floored ", r.floored_iterations, ", shifted ",
+            r.shifted_iterations, ", curvature evaluations ", r.curvature_evaluations);
+    CHECK(r.floored_iterations == c.floored);
+    CHECK(r.shifted_iterations == c.shifted);
+  }
+  {  // the shift's first try does not suffice on the lasso's start: H, H + delta I and H + 1e-6 D have no factor
+    const auto st = read_stored_state(std::string(LAPLACE_REFERENCE_DIR "/../engine/shift_lasso_k0.txt"));
+    double gamma = 0.0;
+    for (int j = 0; j < st.n; ++j) gamma = std::max(gamma, std::abs(st.v[st.p[j]]));
+    const double delta = one.sparse_floor * gamma;
+    laplace::sparse::sparse_ldlt f;
+    const auto pd = laplace::sparse::sparse_ldlt_outcome::positive_definite;
+    CHECK(f.factorize(st.n, st.p.data(), st.r.data(), st.v.data()) != pd);
+    CHECK(f.factorize(st.n, st.p.data(), st.r.data(), st.v.data(), delta) != pd);
+    std::vector<double> v = st.v;
+    for (int j = 0; j < st.n; ++j) v[st.p[j]] = st.v[st.p[j]] + one.sparse_shift_start * std::max(std::abs(st.v[st.p[j]]), delta);
+    CHECK(f.factorize(st.n, st.p.data(), st.r.data(), v.data()) != pd);
+  }
 }

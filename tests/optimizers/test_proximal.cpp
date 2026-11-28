@@ -492,19 +492,18 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
             " supp ", s2);
     CHECK(s1);
     CHECK(s2);
-    // d2 has p = 200 > n = 100: X'X has no Cholesky factor, and the decrement
-    // comes from the factor of its block on the free coordinates (the support and
-    // the intercept). It exists unless the support has n or more coordinates (the
-    // enet at the smallest lambda, 113, whose ridge curvature is in r, not in H):
-    // there the decrement falls back to FISTA's measure (1/2) max(t, gamma_max) |G_t|^2,
-    // flagged by decrement_from_prox_mapping, and the run converges (43 iterations, f - f* 2.6e-12; before the fallback it
-    // could not declare convergence)
-    const bool free_singular = ref.support.size() + 1 > std::size_t(d.n);
+    // d2 has p = 200 > n = 100: X'X has no Cholesky factor and no negative eigenvalue, so the run takes
+    // the floor H + delta I (2026-11-28; before, the factor of the block on the free coordinates, and the
+    // fallback measure of the prox mapping when the support had n or more coordinates: the enet at the
+    // smallest lambda, 43 iterations then against 2 with the floor). The report keeps the factorization of
+    // the observed H, and the decrement is read through the floored factor
+    const bool singular = ref.dataset == "d2_n100_p200";
     CHECK(lo::optimizer_succeeded(r1.status));
-    CHECK((r1.final_factorization == lo::curvature_factorization::positive_definite) == !free_singular);
-    CHECK(r1.decrement_from_prox_mapping == free_singular);
+    CHECK((r1.final_factorization == lo::curvature_factorization::positive_definite) == !singular);
+    CHECK((r1.floored_iterations >= 1) == singular);
+    CHECK(!r1.decrement_from_prox_mapping);
     CHECK(!r2.decrement_from_prox_mapping);
-    // X'X singular on d2 but positive semidefinite: left to the free-block route, never corrected
+    // X'X singular on d2 but positive semidefinite: floored, never corrected
     CHECK(r1.eigen_modified_iterations == 0);
     // at the decrement tolerance 1e-10: f - f* at most 1.8e-10 and coefficients
     // within 2.4e-6 on d2 (measured), within 2e-7 elsewhere
@@ -514,5 +513,32 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
     // times the measure over the 30 fits (measured), checked with a margin
     CHECK(e2 <= 2e-5);
     CHECK(o2 <= 1.5 * r2.decrement + 64 * std::numeric_limits<double>::epsilon() * std::abs(f_reference));
+    if (singular) {
+      // the route the floor now stands before, kept as the fallback: with sparse_floor = 0 the singular
+      // X'X goes to the factor of its block on the free coordinates (the support and the intercept), and
+      // where the support has n or more coordinates (the enet at the smallest lambda) to the measure of the
+      // prox mapping
+      auto unfloored = newton;
+      unfloored.sparse_floor = 0.0;
+      double e3, o3;
+      bool s3;
+      lo::optimizer_report r3;
+      if (ref.alpha == 1.0) {
+        r3 = fit_against_glmnet(d, ref, smooth, make_lasso(d.p), {ref.a}, unfloored, e3, s3, o3);
+      } else {
+        r3 = fit_against_glmnet(d, ref, smooth, make_enet(d.p), {ref.lambda_laplace, ref.alpha}, unfloored, e3, s3, o3);
+      }
+      const bool free_singular = ref.support.size() + 1 > std::size_t(d.n);
+      MESSAGE(ref.dataset, " alpha ", ref.alpha, " fraction ", ref.lambda_fraction, " without the floor | status ",
+              int(r3.status), " it ", r3.iterations, " factor ", int(r3.final_factorization), " from the prox mapping ",
+              r3.decrement_from_prox_mapping, " err ", e3, " f-f* ", o3, " supp ", s3);
+      CHECK(lo::optimizer_succeeded(r3.status));
+      CHECK(r3.floored_iterations == 0);
+      CHECK((r3.final_factorization == lo::curvature_factorization::positive_definite) == !free_singular);
+      CHECK(r3.decrement_from_prox_mapping == free_singular);
+      CHECK(s3);
+      CHECK(e3 <= 5e-6);
+      CHECK(std::abs(o3) <= 4e-10);
+    }
   }
 }
