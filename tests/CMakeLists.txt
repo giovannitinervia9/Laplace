@@ -131,6 +131,7 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_first_order.cpp
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
+  engine/test_unit_record.cpp
   engine/test_inner_fit.cpp
   engine/test_marginal_criterion.cpp
   sparse/test_selected_inverse.cpp

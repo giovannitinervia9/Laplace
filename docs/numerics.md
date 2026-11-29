@@ -16499,3 +16499,56 @@ thread: 1.46e-9 = 4e-10 + 33.5 eps |f*| (|f*| = 1.4e5). The three bounds are now
 and keep `stalled`; the marginal criterion still accepts an inner fit that stalled (`inner_stalls`). On
 engine_scale (crossed, G = 1e3 and 3e3) Newton's rule changes nothing: no inner fit stalled before or
 after, the criteria agree to every printed digit.
+
+## The engine's unit record and the distrib instance held by the model (2026-11-28)
+
+**What.** A row model now holds one instance of its distrib (`row_model_spec::distrib_instance`, of type
+`row_distrib_instance`, made by `make_row_distrib_instance(law)`, which refuses at compile time a law that is
+not trivially copyable; empty means `D{}`, allowed only for a law built as the aggregate of its parameters
+and data fields, while a law that declares `at_unit()` is refused without its instance, with the reason),
+and each unit's data is one row of the device view
+`row_model_view::unit_record` (`unit_record_size` doubles, `LayoutRight`): the response, then the distrib's
+data fields. The specification is unchanged: `build_row_model` fills the record from `y` and from the columns
+that `distrib_data` names. `row_model_view::y`, `Q`, `distrib_data[]` and `make_distrib` are gone. The row
+kernels and the outer passes receive the instance as a captured value and build unit i's law as
+`distrib::distrib_at_unit(instance, theta_i, record_i + 1)`: the aggregate `D{theta..., fields...}` for a law
+that is only its parameters and data fields (every plain univariate law, the instance unused), the law's own
+`at_unit(theta, fields)` otherwise (concept `declares_at_unit`). `distrib::distrib_unit_record_size(d)` is
+1 + `distrib_n_data<D>()` for a univariate law. `check_row_model_distrib()` also refuses an instance of
+another type (its size and `typeid(D).hash_code()`).
+
+**The wrappers.** `truncated_distrib`, `transformed_distrib`, `fixed_distrib` (univariate parent) and
+`atom_mixture_distrib` forward their parent's data fields (`n_data = distrib_n_data<D>()`, `data_fields =
+distrib_data_fields<D>()`, null when there are none) and declare `at_unit()`: a copy of the wrapper with its
+parent replaced by `distrib_at_unit(parent, theta, fields)`; `fixed_distrib` first completes the parent's
+parameters from the unit's free ones and its `held` values (which `fixed()` writes), and
+`atom_mixture_distrib` also sets its `atom_alr` from the unit's coordinates after the parent's. Before, none of
+the four forwarded the parent's data fields, so a truncated binomial lost its size.
+
+**Measured** (`tests/engine/test_unit_record.cpp`; the largest over gcc at 1, 8 and 16 threads and CUDA):
+
+| case | check | measured | bound |
+|---|---|---|---|
+| five laws, n = 300: truncated gaussian1 on [-0.5, 3]; binomial truncated at zero, sizes 1 to 10 per unit (the parent's data field, forwarded); gamma1 under the log map; gamma1 with its mean held at 2 (the held parameter precedes the free one); gamma1 with an adjusted atom at zero | the inner objective's value against the log-likelihood written in the test from the parent's own logpdf or logpmf and the wrapper's formula (the Gaussian normalizer with erfc, the binomial's mass at zero, the log map's Jacobian, the held mean, the mixture weight) | 8.9e-16 relative | 1e-14 |
+| the same | gradient against differences of the value, observed curvature against differences of the gradient (Richardson) | 2.3e-11 and 2.0e-13 relative to 1 + scale | 5e-10 and 4e-12 |
+| glms, n = 2000 | the engine's inner Newton; central differences of the written log-likelihood at its point | 6.6e-10 relative to 1 + |f|, in 3 to 5 iterations | 1e-8 |
+| n = 400, G = 8, Gaussian prior on a group intercept, log tau outer | the Laplace criterion's gradient and Hessian against differences (orders three and four of the passes) | 1.5e-10 and 2.7e-12 relative to 1 + scale | 3e-9 and 5e-11 |
+| an instance of another type; a wrapper given no instance | `row_model_objective` and `assemble_row_model` | both refused with the reason | |
+
+`tests/engine/test_discrete.cpp` passes unchanged. Whole suite: gcc 917 cases, 1859681 assertions; CUDA 917
+cases, 1859701 assertions; 0 failed.
+
+**The scalar path.** Complete REML fits of `engine_reml_fit lk` and `engine_reml_fit lk3` at 1e5 rows (the
+lk3 response simulated), the engine before and after this change alternated in one process, ratio of the
+medians. lk on gcc, median over five builds that differ only by a padding function linked ahead of the
+engine's code: 1.008 [0.997, 1.023] at 1 thread and 1.001 [0.998, 1.015] at 16; lk on CUDA 0.995 [0.977,
+1.026]. On the lk3 model the observed-information row kernel takes one of two speeds about 22 per cent apart
+on gcc that do not follow the source: two builds of identical instructions for that kernel run at both speeds,
+and the same change measures 1.00 or 1.16 on that kernel in builds that differ only by their padding, so the
+lk3 fit time on gcc does not resolve the change. The gamma1 row kernels with four predictors (value, gradient,
+observed and expected information) and the two outer passes were compared by their instructions (gcc, the same
+flags): value, gradient and both passes carry the same floating-point instructions and the same calls, with one
+or two more integer instructions that form the address of the unit's record row; the observed information has
+one packed multiplication where the former code had two scalar ones; in the expected information gcc made a
+different inlining decision (a Stirling term called where it was inlined, 171 floating-point instructions
+against 204). Single kernels on CUDA at 1e6 rows: 0.995 to 1.004.

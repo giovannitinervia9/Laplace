@@ -152,6 +152,7 @@ struct outer_sizes {
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Order 3 (the vector \f$\tau\f$) or 4 (also the direction terms of the header).
  * \param M Built device model view (`n_local() <= row_outer_local_capacity`).
+ * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
  * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
  * \param V Device \f$N \times A\f$ directions (read when `Order == 4`).
@@ -161,7 +162,8 @@ struct outer_sizes {
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
  */
 template <class D, int R, int Order>
-void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const double*, row_model_view::mem>& x,
+void assemble_outer_rows(const row_model_view& M, const D& instance,
+                         const Kokkos::View<const double*, row_model_view::mem>& x,
                          const outer_information_view& Hi,
                          const outer_matrix_view& V,
                          int n_directions, const row_model_view::dview& acc) {
@@ -177,7 +179,7 @@ void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const doubl
   Kokkos::parallel_for(
       "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
         auto a = sv.access();
-        (void)out, (void)nA, (void)V;  // captured here: nvcc refuses a first capture inside if constexpr
+        (void)out, (void)nA, (void)V, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
         const int L = M.n_local();
         int gi[S::LC];
         double xl[S::LC], tau[S::LC];
@@ -204,7 +206,8 @@ void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const doubl
             const int s = M.design_slot(i, e);
             if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
           }
-          const double y = M.y(i), wi = M.has_weight ? M.weight(i) : 1.0;
+          const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
+          const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
           Val val[row_value_capacity];
           for (int r = 0; r < R; ++r) val[r] = linear_predictor_value<R, Order>(r, eta[r]);
           detail_rows::walk_nodes<R, Order>(M, i, val);
@@ -214,7 +217,7 @@ void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const doubl
             pin[j] = &val[M.param_value[j]];
             th[j] = pin[j]->v;
           }
-          const D d = detail_rows::make_distrib<D>(th, M, i);
+          const D d = distrib::distrib_at_unit(instance, th, rec + 1);
           const auto l1 = detail_rows::log_density_d1(d, y);
           const auto l2 = detail_rows::log_density_d2(d, y);
           const auto l3 = detail_rows::log_density_d3(d, y);
@@ -341,12 +344,13 @@ void assemble_outer_rows(const row_model_view& M, const Kokkos::View<const doubl
 namespace detail_outer {
 
 template <class D, int R>
-void run_order(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
+void run_order(const row_model& m, const D& instance, int order,
+               const Kokkos::View<const double*, row_model_view::mem>& x,
                const outer_information_view& Hi,
                const outer_matrix_view& V, int nA,
                const row_model_view::dview& acc) {
-  if (order == 3) assemble_outer_rows<D, R, 3>(m.view, x, Hi, V, nA, acc);
-  else assemble_outer_rows<D, R, 4>(m.view, x, Hi, V, nA, acc);
+  if (order == 3) assemble_outer_rows<D, R, 3>(m.view, instance, x, Hi, V, nA, acc);
+  else assemble_outer_rows<D, R, 4>(m.view, instance, x, Hi, V, nA, acc);
 }
 
 template <class D>
@@ -354,12 +358,13 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
                  const outer_information_view& Hi,
                  const outer_matrix_view& V, int nA,
                  const row_model_view::dview& acc) {
-  if (m.view.P != D::n_params) throw std::invalid_argument("assemble_outer_row_model: the model was built for another distrib");
+  detail_rows::check_distrib<D>(m);
+  const D instance = detail_rows::model_instance<D>(m);
   switch (m.view.R) {
-    case 1: run_order<D, 1>(m, order, x, Hi, V, nA, acc); break;
-    case 2: run_order<D, 2>(m, order, x, Hi, V, nA, acc); break;
-    case 3: run_order<D, 3>(m, order, x, Hi, V, nA, acc); break;
-    case 4: run_order<D, 4>(m, order, x, Hi, V, nA, acc); break;
+    case 1: run_order<D, 1>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 2: run_order<D, 2>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 3: run_order<D, 3>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 4: run_order<D, 4>(m, instance, order, x, Hi, V, nA, acc); break;
     default: throw std::invalid_argument("assemble_outer_row_model: R must be 1 to 4");
   }
 }

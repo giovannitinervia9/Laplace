@@ -16,6 +16,8 @@ Only bijections are carried: a map that sends two points to one, such as \f$|x|\
 
 The map's own parameters are fixed values held inside `map`, such as location and scale of `affine`, exponent of `power`, `box_cox`, and `yeo_johnson`, sharpness of `softplus`, and endpoints of `bounded`. They are not parameters of the distribution: `n_params`, `params`, `kind`, `n_atoms`, and `y_regularity` are all inherited from the parent. The struct `transformed_distrib<D>` is an aggregate with fields `parent`, `map`, and `decreasing`, so it can be constructed directly inside a Kokkos kernel. Because the struct itself performs no validation, the host factory `transformed(parent, map)` is the standard way to build and check one.
 
+The wrapper forwards its parent's data fields (`n_data` and `data_fields`) through \ref laplace::distrib::distrib_n_data "distrib_n_data\<D\>()" and \ref laplace::distrib::distrib_data_fields "distrib_data_fields\<D\>()". It also declares `at_unit(theta, fields)`, which keeps the map (along with `decreasing` and `atom_image`) and builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()".
+
 ## Parameter derivatives and expected information
 
 Because the Jacobian term \f$\log|h'(y)|\f$ does not depend on \f$\theta\f$, differentiating with respect to the parameters requires no chain rule. Writing \f$\ell_X(x) = \log f_X(x; \theta)\f$ and \f$x = h(y)\f$,

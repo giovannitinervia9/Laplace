@@ -40,11 +40,14 @@
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <numeric>
 #include <utility>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <typeinfo>
 #include <vector>
 
 namespace laplace::engine {
@@ -108,6 +111,44 @@ struct row_grouping {
 
 /**
  * \ingroup engine
+ * \brief The distrib a model holds: the bytes of one instance and its type.
+ *
+ * Made by make_row_distrib_instance(). The row kernels build each unit's law from it
+ * (distrib::distrib_at_unit()), so it carries what a law holds beyond its parameters and per-unit data:
+ * a map, truncation bounds, atom points, held values. Empty means `D{}`, which is allowed only for a distrib built
+ * as the aggregate of its parameters and data fields; one that declares `at_unit()` is refused without it.
+ * \see make_row_distrib_instance(), row_model_spec, \ref engine
+ */
+struct row_distrib_instance {
+  std::vector<unsigned char> bytes;  ///< the instance's object representation, empty for `D{}` (aggregate distribs only)
+  std::size_t type_hash = 0;         ///< `typeid(D).hash_code()`, checked against the distrib the model names
+};
+
+/**
+ * \ingroup engine
+ * \brief The distrib instance a model holds, from a law built on the host.
+ *
+ * A law that is not trivially copyable is refused at compile time: the instance is copied by value into
+ * the kernels.
+ * \tparam D Distribution type.
+ * \param law The instance (for example `distrib::truncated(gaussian1_distrib{0, 1}, 0, inf)`); its
+ *            parameters are ignored, every unit's are the model's.
+ * \return The instance's bytes and type.
+ * \see row_distrib_instance, \ref engine
+ */
+template <class D>
+row_distrib_instance make_row_distrib_instance(const D& law) {
+  static_assert(std::is_trivially_copyable_v<D>,
+                "a distrib held by a row model is copied by value into the kernels and must be trivially copyable");
+  row_distrib_instance r;
+  r.bytes.resize(sizeof(D));
+  std::memcpy(r.bytes.data(), static_cast<const void*>(&law), sizeof(D));
+  r.type_hash = typeid(D).hash_code();
+  return r;
+}
+
+/**
+ * \ingroup engine
  * \brief Host specification of a model for build_row_model().
  *
  * Collects the response `y`, optional observation weights and offsets, global and group coordinate
@@ -131,6 +172,7 @@ struct row_model_spec {
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
   std::vector<int> distrib_data;                ///< the data column that feeds each data field of the distrib
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
+  row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
 };
 
 /**
@@ -220,7 +262,6 @@ struct row_model_view {
   static constexpr int pair_capacity = row_grouping_capacity * (row_grouping_capacity - 1) / 2;
 
   int n = 0, R = 1, P = 0, n_nodes = 0, width = 0;
-  int Q = 0;  ///< data fields of the distrib fed from `data`
   int n_global = 0, n_groups = 0, group_width = 0, n_blocks = 0;  ///< n_groups, group_width: the first grouping's
   int n_groupings = 0;                                           ///< 0 without groups
   int grouping_groups[row_grouping_capacity] = {};               ///< groups of each grouping
@@ -231,7 +272,9 @@ struct row_model_view {
   int pair_information[pair_capacity] = {};                      ///< first position of each pair of groupings
   int information_size = 0;                                       ///< total number of entries in the information layout
   bool has_weight = false, has_offset = false;
-  dview y, weight;
+  int unit_record_size = 1;  ///< doubles of a unit's record: the response, then the distrib's data fields
+  d2view unit_record;        ///< \f$n \times\f$ unit_record_size, LayoutRight: unit \f$i\f$'s record is contiguous
+  dview weight;
   d2view offset;        ///< \f$n \times R\f$
   d2view design_value;  ///< \f$n \times W\f$
   i2view design_slot;   ///< \f$n \times W\f$: local slot, \f$-1\f$ for none
@@ -242,7 +285,6 @@ struct row_model_view {
   i2view block_pairs;   ///< blocks \f$\times\f$ pairs: the index of its pair of groups in each pair of groupings
   pointwise_node nodes[row_node_capacity];
   int param_value[row_param_capacity] = {};
-  int distrib_data[row_data_capacity] = {};  ///< for each data field, its column of `data`
 
   /**
    * \ingroup engine
@@ -327,6 +369,7 @@ struct row_model {
   row_model_view view;
   std::vector<int> order;  ///< unit of the original data at each sorted position
   int distrib = 0;
+  row_distrib_instance distrib_instance;  ///< the distrib held by the model, or empty for D{} (aggregate distribs only)
   std::vector<int> information_row;     ///< the coordinate of the row of each position of the information
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
   /**
@@ -439,9 +482,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   row_model m;
   m.order = order;
   m.distrib = s.distrib;
+  m.distrib_instance = s.distrib_instance;
   V& v = m.view;
   v.n = n, v.R = R, v.P = P, v.n_nodes = nn;
-  v.Q = static_cast<int>(s.distrib_data.size());
   v.n_global = s.n_global, v.n_groups = s.n_groups, v.group_width = s.group_width;
   v.n_blocks = nb;
   // the groupings, their slots, coordinates and regions of the information
@@ -520,7 +563,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   v.width = W;
 
-  auto y = Kokkos::View<double*, Kokkos::HostSpace>("y", n);
+  const int RS = 1 + static_cast<int>(s.distrib_data.size());
+  auto rec = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("record", n, RS);
   auto w = Kokkos::View<double*, Kokkos::HostSpace>("weight", s.weight.empty() ? 0 : n);
   auto off = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("offset", s.offset.empty() ? 0 : n, R);
   auto dv = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("design_value", n, W);
@@ -530,7 +574,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   auto dc = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("data", n, C);
   for (int i = 0; i < n; ++i) {
     const int u = order[i];
-    y(i) = s.y[u];
+    rec(i, 0) = s.y[u];
+    for (int j = 0; j + 1 < RS; ++j) rec(i, 1 + j) = s.data_column[s.distrib_data[j]][u];
     if (!s.weight.empty()) w(i) = s.weight[u];
     if (!s.offset.empty())
       for (int r = 0; r < R; ++r) off(i, r) = s.offset[r].empty() ? 0.0 : s.offset[r][u];
@@ -557,7 +602,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   v.has_weight = !s.weight.empty();
   v.has_offset = !s.offset.empty();
-  v.y = Kokkos::create_mirror_view_and_copy(V::mem(), y);
+  v.unit_record_size = RS;
+  v.unit_record = Kokkos::create_mirror_view_and_copy(V::mem(), rec);
   v.weight = Kokkos::create_mirror_view_and_copy(V::mem(), w);
   v.offset = Kokkos::create_mirror_view_and_copy(V::mem(), off);
   v.design_value = Kokkos::create_mirror_view_and_copy(V::mem(), dv);
@@ -576,7 +622,6 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
 
   for (int k = 0; k < nn; ++k) v.nodes[k] = s.nodes[k];
   for (int j = 0; j < P; ++j) v.param_value[j] = s.param_value[j];
-  for (int j = 0; j < v.Q; ++j) v.distrib_data[j] = s.distrib_data[j];
   return m;
 }
 

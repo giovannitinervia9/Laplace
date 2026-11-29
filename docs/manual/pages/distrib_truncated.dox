@@ -15,6 +15,8 @@ for \f$a \le y \le b\f$, and \f$-\infty\f$ (`-distrib_infinity`) outside. Here \
 
 The wrapper adds no parameter: `n_params`, `params`, and `kind` are the parent's, and `n_atoms` equals \ref laplace::distrib::distrib_n_atoms "distrib_n_atoms\<D\>()" (with `y_regularity` matching the parent for continuous parents). Because the bounds do not move with \f$\theta\f$, the normalization \f$Z(\theta)\f$ is differentiated under the integral sign and no parameter moves the support. The type `truncated_distrib<D>` is an aggregate with fields `parent`, `lower`, and `upper`, so it can be built directly inside a Kokkos kernel; the struct itself checks nothing. On the host, `truncated(parent, lower, upper)` validates the window and collapses nested truncations.
 
+The wrapper forwards its parent's data fields (`n_data` and `data_fields`) through \ref laplace::distrib::distrib_n_data "distrib_n_data\<D\>()" and \ref laplace::distrib::distrib_data_fields "distrib_data_fields\<D\>()". It also declares `at_unit(theta, fields)`, which keeps the truncation window and builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()".
+
 ## Normalization
 
 To prevent either cumulative value from being the complement of a small probability, \f$Z(\theta)\f$ is taken from whichever tail of the parent holds the smaller numbers. Writing \f$S(y; \theta) = 1 - F(y; \theta)\f$ and taking \f$b\f$ at `upper_end()`, `from_lower_tail()` selects between two tails:

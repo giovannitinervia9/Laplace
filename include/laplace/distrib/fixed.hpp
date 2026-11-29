@@ -490,6 +490,33 @@ struct fixed_distrib<D, C...> : detail_fixed::forwarded_y_regularity<D, D::kind>
     return fr[j];
   }
 
+  /// Number of per-unit data fields, the parent's (distrib_n_data()).
+  static constexpr int n_data = distrib_n_data<D>();
+  /// Descriptors of the data fields, the parent's (null when it has none).
+  static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
+
+  /**
+   * \brief The law of one observation unit: the held parameters at their values, the free ones the unit's.
+   *
+   * The parent's parameter vector is completed from the unit's free parameters and from \c held (which
+   * fixed() writes; an instance built otherwise must fill it), and the parent's law of the unit is built
+   * from it with distrib_at_unit().
+   * \param theta The unit's free parameters, in the parent's order.
+   * \param fields The unit's data fields (the parent's).
+   * \return A copy of this law whose parent is the parent's law of the unit at the completed vector.
+   */
+  LAPLACE_HD fixed_distrib at_unit(const double* theta, const double* fields) const {
+    double full[D::n_params];
+    int fr[n_params];
+    free_slots(fr);
+    for (int j = 0; j < n_params; ++j) full[fr[j]] = theta[j];
+    const int hs[n_held] = {fixed_coord_slot(C)...};
+    for (int k = 0; k < n_held; ++k) full[hs[k]] = held[k];
+    fixed_distrib f = *this;
+    f.parent = distrib_at_unit(parent, full, fields);
+    return f;
+  }
+
   /// \brief Evaluates the log-density, the parent's. \param y Observation point. \return The value.
   LAPLACE_HD double logpdf(double y) const
     requires(D::kind == distrib_kind::continuous)

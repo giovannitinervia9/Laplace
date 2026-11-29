@@ -17,6 +17,10 @@
 //   center(), scale()             rough location and spread, for quadratures
 //   start_value(summary)          (host) a starting theta from a distrib_sample_summary
 //                                 (generic_start.hpp), strictly inside the domain
+//   n_data, data_fields[]         (optional) per-unit data that are not parameters (a binomial size),
+//                                 trailing members after the parameters; wrappers forward the parent's
+//   at_unit(theta, fields)       (optional) the law of one unit from this instance; without it the
+//                                 law is the aggregate D{theta..., fields...} (distrib_at_unit)
 //   n_atoms, atom_point(i)        (optional) points carrying mass beyond what kind implies,
 //   atom_log_mass(i)              read through distrib_n_atoms() and its two companions
 //   param_kinks(j, y)             points of theta_j, placed by y, at which l is not smooth
@@ -34,6 +38,7 @@
 #include <Kokkos_NumericTraits.hpp>
 
 #include <limits>
+#include <utility>
 
 namespace laplace::distrib {
 
@@ -234,6 +239,85 @@ template <class D>
 LAPLACE_HD constexpr int distrib_n_data() {
   if constexpr (declares_data_fields<D>) return D::n_data;
   else return 0;
+}
+
+/**
+ * \ingroup distrib_core
+ * \brief Descriptors of the data fields a distribution declares (null when it declares none).
+ *
+ * A wrapper forwards its parent's through this: `static constexpr const distrib_data_info* data_fields =
+ * distrib_data_fields<D>();`. Read on the host only.
+ * \tparam D Distribution type.
+ * \return `D::data_fields` when \f$\mathtt{distrib\_n\_data<D>()} > 0\f$, null otherwise.
+ */
+template <class D>
+constexpr const distrib_data_info* distrib_data_fields() {
+  if constexpr (distrib_n_data<D>() > 0) return D::data_fields;
+  else return nullptr;
+}
+
+// The law of one observation unit. A model holds one instance of its distribution (with whatever the
+// law carries that is neither a parameter nor per-unit data: a map, truncation bounds, atom points,
+// held values); each unit's law is built from that instance, the unit's parameters theta and the unit's
+// data fields. A law that is only its parameters and data fields is built as the aggregate
+// D{theta..., fields...}; a law that holds more (every wrapper) declares its own member
+//   LAPLACE_HD D at_unit(const double* theta, const double* fields) const;
+// which sets its own per-unit members and builds its parent through distrib_at_unit().
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution builds the law of a unit itself (a member `at_unit(theta, fields)`).
+ * \tparam D Distribution type.
+ * \see distrib_at_unit()
+ */
+template <class D>
+concept declares_at_unit = requires(const D d, const double* p) { d.at_unit(p, p); };
+
+namespace detail_at_unit {
+template <class D, std::size_t... I, std::size_t... J>
+LAPLACE_HD D aggregate_law(const double* theta, const double* fields, std::index_sequence<I...>,
+                           std::index_sequence<J...>) {
+  if constexpr (sizeof...(J) == 0) (void)fields;
+  return D{theta[I]..., fields[J]...};
+}
+}  // namespace detail_at_unit
+
+/**
+ * \ingroup distrib_core
+ * \brief The law of one observation unit, built from an instance of the distribution, the unit's parameters and its data fields.
+ *
+ * The instance's own `at_unit(theta, fields)` when it declares one (declares_at_unit); otherwise the
+ * aggregate `D{theta[0], ..., theta[P-1], fields[0], ..., fields[Q-1]}`, the instance unused, with
+ * \f$P\f$ = `D::n_params` and \f$Q\f$ = distrib_n_data(). A law that holds anything beyond its parameters
+ * and data fields must declare `at_unit`, or the aggregate does not compile.
+ * \tparam D Distribution type.
+ * \param instance The distribution held by the model.
+ * \param theta The unit's parameters, \f$P\f$ numbers in `params` order.
+ * \param fields The unit's data fields, \f$Q\f$ numbers in `data_fields` order.
+ * \return The unit's law.
+ */
+template <class D>
+LAPLACE_HD D distrib_at_unit(const D& instance, const double* theta, const double* fields) {
+  if constexpr (declares_at_unit<D>) return instance.at_unit(theta, fields);
+  else {
+    (void)instance;
+    return detail_at_unit::aggregate_law<D>(theta, fields, std::make_index_sequence<D::n_params>{},
+                                             std::make_index_sequence<distrib_n_data<D>()>{});
+  }
+}
+
+/**
+ * \ingroup distrib_core
+ * \brief Doubles of one observation unit's record: its response, then its data fields.
+ *
+ * For a univariate distribution the response is one number, so the record has \f$1 + Q\f$ doubles with
+ * \f$Q\f$ = distrib_n_data(), a constant of the type (the instance is not read).
+ * \tparam D Univariate distribution type.
+ * \param d An instance (not read for a univariate distribution).
+ * \return \f$1 + Q\f$.
+ */
+template <class D>
+LAPLACE_HD constexpr int distrib_unit_record_size(const D& d) {
+  return (void)d, 1 + distrib_n_data<D>();
 }
 
 /**

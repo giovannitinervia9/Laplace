@@ -308,6 +308,24 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   /// Number of atoms carrying mass beyond what \c kind implies: none when the parent is discrete, its
   /// support points already being mass.
   static constexpr int n_atoms = D::kind == distrib_kind::continuous ? n_atom_points : 0;
+  /// Number of per-unit data fields, the parent's (distrib_n_data()).
+  static constexpr int n_data = distrib_n_data<D>();
+  /// Descriptors of the data fields, the parent's (null when it has none).
+  static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
+
+  /**
+   * \brief The law of one observation unit: the atom points unchanged, the parent's law of the unit and the unit's log-ratio coordinates.
+   * \param theta The unit's parameters: the parent's \f$P\f$, then one coordinate per atom.
+   * \param fields The unit's data fields (the parent's).
+   * \return A copy of this law with parent distrib_at_unit(parent, theta, fields) and atom_alr[j] =
+   *         theta[P + j].
+   */
+  LAPLACE_HD atom_mixture_distrib at_unit(const double* theta, const double* fields) const {
+    atom_mixture_distrib m = *this;
+    m.parent = distrib_at_unit(parent, theta, fields);
+    for (int j = 0; j < n_atom_points; ++j) m.atom_alr[j] = theta[D::n_params + j];
+    return m;
+  }
 
  private:
   static constexpr std::array<distrib_param_info, n_params> params_ =

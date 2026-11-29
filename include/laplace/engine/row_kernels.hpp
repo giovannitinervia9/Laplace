@@ -40,8 +40,11 @@
 #include <Kokkos_Core.hpp>
 #include <Kokkos_ScatterView.hpp>
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -87,18 +90,26 @@ struct row_assembly {
 
 namespace detail_rows {
 
-// the distrib of unit i: its parameters th, then its data fields (distrib::distrib_n_data) read from
-// the columns of M.data that M.distrib_data names; with no data field it is D{th[I]...}
-template <class D, std::size_t... I, std::size_t... J>
-LAPLACE_HD D make_distrib_from(const double* th, const row_model_view& M, int i, std::index_sequence<I...>,
-                               std::index_sequence<J...>) {
-  if constexpr (sizeof...(J) == 0) (void)M, (void)i;
-  return D{th[I]..., M.data(i, M.distrib_data[J])...};
-}
+// The distrib the model holds (row_model::distrib_instance). An empty one stands for D{} only for a law
+// built as the aggregate of its parameters and data fields; a law that declares at_unit() holds more (a
+// window, a map, held values, atom points) and is refused without its instance. Refused too when the
+// instance is of another type.
 template <class D>
-LAPLACE_HD D make_distrib(const double* th, const row_model_view& M, int i) {
-  return make_distrib_from<D>(th, M, i, std::make_index_sequence<D::n_params>{},
-                              std::make_index_sequence<distrib::distrib_n_data<D>()>{});
+D model_instance(const row_model& m) {
+  static_assert(std::is_trivially_copyable_v<D>,
+                "a distrib of the row kernels is copied by value into them and must be trivially copyable");
+  D d{};
+  if (m.distrib_instance.bytes.empty()) {
+    if constexpr (distrib::declares_at_unit<D>)
+      throw std::invalid_argument("row model: the distrib at index " + std::to_string(m.distrib) +
+                                  " of the list holds more than its parameters and data fields: give "
+                                  "row_model_spec::distrib_instance");
+    return d;
+  }
+  if (m.distrib_instance.bytes.size() != sizeof(D) || m.distrib_instance.type_hash != typeid(D).hash_code())
+    throw std::invalid_argument("row model: the distrib instance is not of the distrib the model names");
+  std::memcpy(static_cast<void*>(&d), m.distrib_instance.bytes.data(), sizeof(D));
+  return d;
 }
 
 template <class D>
@@ -235,14 +246,16 @@ struct kernel_sizes {
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Q Quantity to assemble (`row_quantity`).
  * \param M Built device model view.
+ * \param instance The distrib the model holds; each unit's law is distrib::distrib_at_unit(instance,
+ *        theta, fields), with the fields read from the unit's record after its response.
  * \param x Device view of coordinates of length \f$N\f$.
  * \param acc Device accumulator view initialized by the caller; contributions are added into it.
  *
  * \see assemble_row_model(), row_quantity, row_model_view, \ref engine
  */
 template <class D, int R, row_quantity Q>
-void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, row_model_view::mem>& x,
-                   const row_model_view::dview& acc) {
+void assemble_rows(const row_model_view& M, const D& instance,
+                   const Kokkos::View<const double*, row_model_view::mem>& x, const row_model_view::dview& acc) {
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   // the sizes are members of a type, not local constants: nvcc refuses a local constant that an
@@ -254,7 +267,7 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
   Kokkos::parallel_for(
       "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
         auto a = sv.access();
-        (void)N;  // captured here: nvcc refuses a first capture inside if constexpr
+        (void)N, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
         const int L = M.n_local();
         double xl[S::LC];
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
@@ -270,14 +283,15 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
             const int s = M.design_slot(i, e);
             if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
           }
-          const double y = M.y(i), wi = M.has_weight ? M.weight(i) : 1.0;
+          const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
+          const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
           double th[S::P];
           if constexpr (!S::want_g) {
             double v[row_value_capacity];
             for (int r = 0; r < R; ++r) v[r] = eta[r];
             detail_rows::walk_node_values(M, i, v);
             for (int j = 0; j < S::P; ++j) th[j] = v[M.param_value[j]];
-            const D d = detail_rows::make_distrib<D>(th, M, i);
+            const D d = distrib::distrib_at_unit(instance, th, rec + 1);
             f -= wi * detail_rows::log_density(d, y);
           } else {
             predictor_value<R> val[row_value_capacity];
@@ -288,7 +302,7 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
               pin[j] = &val[M.param_value[j]];
               th[j] = pin[j]->v;
             }
-            const D d = detail_rows::make_distrib<D>(th, M, i);
+            const D d = distrib::distrib_at_unit(instance, th, rec + 1);
             f -= wi * detail_rows::log_density(d, y);
             const auto l1 = detail_rows::log_density_d1(d, y);
             predictor_value<R> out;
@@ -345,33 +359,35 @@ void assemble_rows(const row_model_view& M, const Kokkos::View<const double*, ro
 namespace detail_rows {
 
 template <class D, int R>
-void run_quantity(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
-                  const row_model_view::dview& acc) {
+void run_quantity(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
+                  row_quantity q, const row_model_view::dview& acc) {
   switch (q) {
-    case row_quantity::value: assemble_rows<D, R, row_quantity::value>(m.view, x, acc); break;
-    case row_quantity::gradient: assemble_rows<D, R, row_quantity::gradient>(m.view, x, acc); break;
+    case row_quantity::value: assemble_rows<D, R, row_quantity::value>(m.view, instance, x, acc); break;
+    case row_quantity::gradient: assemble_rows<D, R, row_quantity::gradient>(m.view, instance, x, acc); break;
     case row_quantity::observed_information:
-      assemble_rows<D, R, row_quantity::observed_information>(m.view, x, acc);
+      assemble_rows<D, R, row_quantity::observed_information>(m.view, instance, x, acc);
       break;
     case row_quantity::expected_information:
-      assemble_rows<D, R, row_quantity::expected_information>(m.view, x, acc);
+      assemble_rows<D, R, row_quantity::expected_information>(m.view, instance, x, acc);
       break;
   }
 }
 
-// whether model m was built for distrib D: its parameter count and its data fields
+// whether model m was built for distrib D: its parameter count, its data fields (the record's width) and
+// the type of the instance it holds
 template <class D>
 void check_distrib(const row_model& m) {
   if (m.view.P != D::n_params) throw std::invalid_argument("row model: the model was built for another distrib");
   constexpr int Q = distrib::distrib_n_data<D>();
   static_assert(Q <= row_data_capacity, "the distrib declares more data fields than row_data_capacity");
-  if (m.view.Q != Q) {
+  const D instance = model_instance<D>(m);
+  if (m.view.unit_record_size != distrib::distrib_unit_record_size(instance)) {
     std::string names;
     if constexpr (Q > 0)
       for (int j = 0; j < Q; ++j) names += std::string(j ? ", " : " (") + D::data_fields[j].name + (j + 1 == Q ? ")" : "");
     throw std::invalid_argument("row model: the distrib declares " + std::to_string(Q) + " data field" +
-                                (Q == 1 ? "" : "s") + names + " and the model gives " + std::to_string(m.view.Q) +
-                                " (row_model_spec::distrib_data)");
+                                (Q == 1 ? "" : "s") + names + " and the model gives " +
+                                std::to_string(m.view.unit_record_size - 1) + " (row_model_spec::distrib_data)");
   }
 }
 
@@ -379,11 +395,12 @@ template <class D>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
+  const D instance = model_instance<D>(m);
   switch (m.view.R) {
-    case 1: run_quantity<D, 1>(m, x, q, acc); break;
-    case 2: run_quantity<D, 2>(m, x, q, acc); break;
-    case 3: run_quantity<D, 3>(m, x, q, acc); break;
-    case 4: run_quantity<D, 4>(m, x, q, acc); break;
+    case 1: run_quantity<D, 1>(m, instance, x, q, acc); break;
+    case 2: run_quantity<D, 2>(m, instance, x, q, acc); break;
+    case 3: run_quantity<D, 3>(m, instance, x, q, acc); break;
+    case 4: run_quantity<D, 4>(m, instance, x, q, acc); break;
     default: throw std::invalid_argument("assemble_row_model: R must be 1 to 4");
   }
 }

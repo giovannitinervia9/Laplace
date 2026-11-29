@@ -242,6 +242,22 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   static constexpr const distrib_param_info* params = D::params;
   /// Number of atoms, the parent's, every one of which lies inside the window.
   static constexpr int n_atoms = distrib_n_atoms<D>();
+  /// Number of per-unit data fields, the parent's (distrib_n_data()).
+  static constexpr int n_data = distrib_n_data<D>();
+  /// Descriptors of the data fields, the parent's (null when it has none).
+  static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
+
+  /**
+   * \brief The law of one observation unit: this truncation, its window unchanged, over the parent's law of the unit.
+   * \param theta The unit's parameters (the parent's).
+   * \param fields The unit's data fields (the parent's).
+   * \return A copy of this law whose parent is distrib_at_unit(parent, theta, fields).
+   */
+  LAPLACE_HD truncated_distrib at_unit(const double* theta, const double* fields) const {
+    truncated_distrib t = *this;
+    t.parent = distrib_at_unit(parent, theta, fields);
+    return t;
+  }
 
   /// \brief First point of the window that the law can take. \return \c lower, rounded up for a discrete parent.
   LAPLACE_HD double lower_end() const {
