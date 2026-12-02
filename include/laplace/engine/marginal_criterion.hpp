@@ -149,8 +149,8 @@ enum class latent_inverse_route : int {
 struct marginal_criterion_counts {
   long evaluations[3] = {0, 0, 0};  ///< value, value and gradient, value gradient and Hessian
   long inner_fits = 0;
-  long inner_failures = 0;           ///< inner fits that did not converge: the criterion is +inf there
-  long inner_stalls = 0;             ///< inner fits whose step fell below rounding: their point is used
+  long inner_failures = 0;           ///< inner fits that did not converge, stalled ones included: the criterion is +inf there
+  long inner_stalls = 0;             ///< inner fits that ended `stalled` (also counted in `inner_failures`)
   optimizers::optimizer_status last_inner_failure = optimizers::optimizer_status::converged;  ///< why the last one failed
   long not_positive_definite = 0;    ///< points where the observed H was not positive definite: +inf
   long polishing_steps = 0;          ///< Newton steps taken with the factor of H after an inner fit
@@ -425,11 +425,10 @@ class laplace_marginal_criterion {
     counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
     counts_.inner_kernels.reused += r.kernels.reused;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
-    // a stall (the step no longer moves the point) is the inner minimum to the precision of x; it
-    // happens from a start very near the minimum, before the decrement falls below its tolerance
-    const bool stalled = r.optimizer.status == optimizers::optimizer_status::stalled;
-    if (stalled) ++counts_.inner_stalls;
-    if (!optimizers::optimizer_succeeded(r.optimizer.status) && !stalled) {
+    // a stall at the resolution of f ends as converged_at_resolution, a success; a status of stalled
+    // is a point the optimizer could not certify, a failure like the others
+    if (r.optimizer.status == optimizers::optimizer_status::stalled) ++counts_.inner_stalls;
+    if (!optimizers::optimizer_succeeded(r.optimizer.status)) {
       ++counts_.inner_failures;
       counts_.last_inner_failure = r.optimizer.status;
       V_ = std::numeric_limits<double>::infinity();

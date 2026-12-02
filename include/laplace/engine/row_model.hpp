@@ -52,7 +52,9 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -500,7 +502,14 @@ inline std::size_t holding_threads(int n_blocks, int team) {
   return std::min(league, resident) * T;
 }
 
-inline std::string megabytes(std::size_t b) { return std::to_string(static_cast<double>(b) / 1e6) + " MB"; }
+// b / 1e6 to three significant digits, never in exponent form ("0.00100 MB", "1.38 MB", "4096 MB")
+inline std::string megabytes(std::size_t b) {
+  const double v = static_cast<double>(b) / 1e6;
+  const int decimals = v >= 100.0 || v == 0.0 ? 0 : 2 - static_cast<int>(std::floor(std::log10(v)));
+  char s[64];
+  std::snprintf(s, sizeof s, "%.*f MB", decimals, v);
+  return s;
+}
 
 // Refuses a kernel on the scratch route whose buffers do not fit: one thread above Kokkos's per-team limit, or all
 // the threads that hold a buffer above the memory figure.

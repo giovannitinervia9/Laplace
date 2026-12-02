@@ -431,7 +431,7 @@ TEST_CASE("engine accumulators: the refusals of the scratch route") {
     MESSAGE(w);
     CHECK(w.find("build_row_model: the information kernel of this model (40 local slots) needs") == 0);
     CHECK(w.find("bytes of scratch per thread") != std::string::npos);
-    CHECK(w.find("the scratch_memory_limit is 0.001000 MB") != std::string::npos);
+    CHECK(w.find("the scratch_memory_limit is 0.00100 MB") != std::string::npos);
   }
   // the order-four pass: a limit the information kernel fits and the pass does not
   const std::size_t rows = le::row_block_scratch_bytes(c.m.view, le::row_quantity::observed_information);

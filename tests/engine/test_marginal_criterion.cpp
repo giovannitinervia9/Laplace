@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -320,4 +321,34 @@ TEST_CASE("engine marginal criterion: the gamma model with a logistic curve of t
   const reml_reference ref{{3.6755854596987816, -2.947691401829033}, -9180.7283168838385,
                            -1.5 * std::log(2.0 * std::numbers::pi)};
   check_reml_fit(pf, {log_scale()}, 2, ref, {std::log(15.0), -2.0});
+}
+
+// An inner fit that ends stalled is a failure of the criterion: V = +inf, counted in inner_failures and in
+// inner_stalls, its status in last_inner_failure. The stall is made by an inner Newton that cannot certify
+// any point (tolerance 0, no rule at the resolution of f in its stop rule nor at a stall) on the
+// gamma model with a logistic curve, whose objective is not quadratic: it runs until its step falls below
+// the rounding of x. With the tests' inner options the same point is finite.
+TEST_CASE("engine marginal criterion: an inner fit that stalled makes the criterion +inf") {
+  const auto s = gamma_spec(400, 10, 32);
+  const auto m = le::build_row_model(s, 2);
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+  x0[0] = 2.7, x0[1] = 4.6, x0[2] = std::log(1.2);
+  lo::newton_optimizer<> uncertified;
+  uncertified.stop_rule.tolerance = 0.0;
+  uncertified.stop_rule.resolution_multiple = 0.0;
+  uncertified.stall_resolution_multiple = 0.0;
+  le::laplace_marginal_criterion<engine_distribs> crit(m, pen, {log_scale()}, {3}, {}, x0, uncertified);
+  const double v = crit.value(vec({-1.0, -1.8}));
+  const auto& c = crit.counts();
+  MESSAGE("uncertified inner fit: V ", v, ", inner failures ", c.inner_failures, ", stalls ", c.inner_stalls,
+          ", last status ", static_cast<int>(c.last_inner_failure));
+  REQUIRE(c.inner_stalls == 1);
+  CHECK(v == std::numeric_limits<double>::infinity());
+  CHECK(c.inner_failures == 1);
+  CHECK(c.last_inner_failure == lo::optimizer_status::stalled);
+  le::laplace_marginal_criterion<engine_distribs> ok(m, pen, {log_scale()}, {3}, {}, x0, tight());
+  CHECK(std::isfinite(ok.value(vec({-1.0, -1.8}))));
+  CHECK(ok.counts().inner_stalls == 0);
+  CHECK(ok.counts().inner_failures == 0);
 }

@@ -15706,7 +15706,8 @@ the sparse factorization. The outer fit is `newton_optimizer` on the exact Hessi
 - Where the inner fit started next to the minimum stalls (its step below the rounding of the
   coordinates before the decrement falls below its tolerance) its point is used and the stall is
   counted (`marginal_criterion_counts::inner_stalls`); this happened on $10^6$ rows near the
-  optimum.
+  optimum. Changed on 2026-12-02: a stalled inner fit is a failure of the criterion (the entry
+  "A stalled inner fit is a failure of the marginal criterion" below).
 
 **Open.** The expected information in $\log|H|$ with its derivatives; $H^{-1}$ by selected
 inversion and the arrowhead block formula for $\operatorname{tr}(H^{-1}\dot H_a H^{-1}\dot H_b)$
@@ -16587,7 +16588,8 @@ model whose buffers exceed a figure, `row_model_spec::scratch_memory_limit` (byt
 device memory less 8N^2 bytes, 170 MB and 10 per cent on a CUDA device; they also refuse one thread
 above a team's level-1 limit. The refusal names the kernel, the bytes per thread, the teams and the figure, e.g.
 "build_row_model: the information kernel of this model (40 local slots) needs 7200 bytes of scratch per thread;
-12 teams of 16 threads need 1.382400 MB and the scratch_memory_limit is 0.001000 MB".
+12 teams of 16 threads need 1.38 MB and the scratch_memory_limit is 0.00100 MB" (three significant
+digits since 2026-12-02).
 
 **Measured** (`tests/engine/test_unit_accumulators.cpp`; gcc at 1, 8 and 16 threads and CUDA, the largest):
 
@@ -16633,3 +16635,28 @@ for it (68274 sections against 65279 without), which the project's CUDA build of
 **Open.** The free memory is read with `cudaMemGetInfo`: on the host and on a device that is not CUDA the figure is not bounded unless `scratch_memory_limit` is set. A model whose buffers exceed the figure is refused; running it with fewer teams, each walking several
 blocks, was measured to fit (8 per cent slower at an eighth of the threads, 1.8 times at a thirtieth) and is not
 in the library. Level-0 scratch and one block per team (its sums shared by the team's threads) were not measured.
+
+## A stalled inner fit is a failure of the marginal criterion (2026-12-02)
+
+**What.** `laplace_marginal_criterion` used the point of an inner fit that ended `stalled` (its step below
+the rounding of x) as the inner minimum, and counted it in `marginal_criterion_counts::inner_stalls`. Since
+the stall rule of 2026-11-28 (the entry "A stall at a point converged to the resolution of f" above), a
+Newton run whose line search cannot move ends `converged_at_resolution`, a success, when its decrement is
+finite and at most max(tolerance, 4 eps |f|); a `stalled` that remains is a point the optimizer could not
+certify. The criterion now treats it as any other failed inner fit: V = +inf, counted in `inner_failures`,
+the status in `last_inner_failure`; `inner_stalls` still counts the stalls among the failures. The refusals
+of the scratch route print megabytes to three significant digits, never in exponent form ("0.00100 MB",
+"1.38 MB", "4096 MB"), where they printed six decimals.
+
+**Tested** (`tests/engine/test_marginal_criterion.cpp`, "an inner fit that stalled makes the criterion
++inf"): the gamma model with a logistic curve, whose objective is not quadratic, with an inner Newton that
+cannot certify any point (tolerance 0, resolution multiples 0 in its stop rule and at a stall) ends
+`stalled`, and the criterion is +inf with one failure and one stall; with the tests' inner options the same
+point is finite with neither. The message of the refusal is checked in
+`tests/engine/test_unit_accumulators.cpp`.
+
+**Measured.** In the complete fits of the step-4 proposal (glmms, the Gaussian with its scale on the
+criterion, lk and lk3 on 10^4 rows) no inner fit stalled before the change. `engine_reml_fit lk` on
+10^5 rows, three processes each alternated with the library before the change, medians of the best of 5
+(7 on CUDA): 1.268 s against 1.257 s at 1 thread (1.009), 0.1947 s against 0.1957 s at 16 threads (0.995),
+0.0795 s against 0.0796 s on CUDA (0.998), the same criterion and no stall.
