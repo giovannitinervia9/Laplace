@@ -16660,3 +16660,117 @@ criterion, lk and lk3 on 10^4 rows) no inner fit stalled before the change. `eng
 10^5 rows, three processes each alternated with the library before the change, medians of the best of 5
 (7 on CUDA): 1.268 s against 1.257 s at 1 thread (1.009), 0.1947 s against 0.1957 s at 16 threads (0.995),
 0.0795 s against 0.0796 s on CUDA (0.998), the same criterion and no stall.
+
+## The expected information of negbin2 as a member: a series in mu / theta and an integral (2026-12-02)
+
+**What.** `negbin2_distrib` gains `expected_info()` and `expected_info_d1()` .. `expected_info_d4()`
+(`include/laplace/distrib/negbin2.hpp`, the pieces in `negbin_info.hpp`, `detail_negbin`), where the whole
+information and its derivatives went through the generic sum over the support. With the shape r = theta,
+the mean m = mu and x = m / r,
+
+    I_mu_mu = theta / (mu (mu + theta)),   I_mu_theta = 0,
+    I_theta_theta = psi_1(r) - E psi_1(Y + r) - m / (r (r + m)),
+
+the first two closed (SymPy: -l_mm and -l_mr are affine in y), the third from one of two forms.
+
+**Why the generic sum was replaced.** Measured against mpmath on 126 cells: it ran to its cap of 2^26
+terms a direction and returned NaN after 21 s where the tail is long (mu / theta >= 1e5), took 8.7 to 34 s
+where it did converge at a large spread (and lost 1e4 to 1.7e5 eps of the order there, summing 1e6 to 1e7
+terms), and in the Poisson limit gave the theta components 1e3 to 6e7 eps off relative to themselves, the
+two terms of I_theta_theta being of the size of m / r^2 while their difference is m^2 / (2 r^4).
+
+**The two forms.** At x <= 1/2 (`shape_info_cut`), the series
+
+    I_theta_theta = sum_(j >= 2) (-x)^j A_j / (j r),   A_j = sum_(i=1)^(j-1) i / (r + i),
+
+from Newton's forward series of psi_1(Y + r) in Y with the negative binomial's factorial moments
+E C(Y, j) = (r)_j x^j / j! and Delta^j psi_1(r) = (-1)^j B(r, j) (psi(r + j) - psi(r)); the j = 1 term
+cancels the closed one exactly, so nothing of size m / r^2 is ever formed. It alternates with a ratio near
+x and needs at most about 55 terms. Above the cut, the integral
+
+    I_theta_theta = int_0^inf e^(-rt) B(t) dt,   B = (t - u)/u (1 - P) - (P - e^(-mt)),
+    u = 1 - e^(-t),  z = x u,  P = (1 + z)^(-r),  P - e^(-mt) = e^(-mt) expm1(D),
+    D = m (t - u) + r (z - log1p z),
+
+from psi_1 as a Laplace transform and the generating function E s^Y = (1 + x(1 - s))^(-r) at s = e^(-t),
+with the closed term moved under the same integral. The plain transform minus the closed term loses
+2 r^2 / m (2.9e16 eps measured in the Poisson limit); this rearrangement loses a few eps where x > 1/2, and
+about 1/x below, which is why the series takes that side. Both forms are accurate at the cut (measured on
+cells at x = 0.45, 0.5, 0.55), so the switch leaves no jump beyond rounding.
+
+**The derivatives.** On the series side each term is differentiated in closed form,
+d^(p+q) / dm^p dr^q = (-1)^q / (m^p r^(q+1)) sum_j (-x)^j (j-1)!/(j-p)! sum_s C(q,s) (j+1)_(q-s) s! A_(j,s),
+with A_(j,s) = sum_(i<j) i/(r+i) (r/(r+i))^s running sums of one sign. On the integral side the integrand
+is differentiated under the sign. Two cancellations were found and removed on the way. The partials of
+D = m (t - u) + r psi1(m u / r) by the product rule lose a factor of z (2e4 eps of the order at
+mu / theta = 1e6); they are single rational terms u^p r^(1-p-q) R_pq(z), a table of fourteen from SymPy
+(`shape_info_rpsi1_partial`). And the order's leading term (-t)^(p+q) is joined to the rest of f by expm1
+only where that is exact: always in the pure theta direction (where the remainder is of the size of
+g(z)/t, g(z) = log1p(z) - z/(1+z)), and for a derivative in mu only where |D + log(t/u)| < 1/2; elsewhere
+f = (t-u)/u e^(-rt) - (t/u) e^(-rt) P + e^(-(r+m)t) is differentiated as written through the Bell
+polynomials of phi = D - (r+m) t, whose first partials -u/(1+z) and -t - g(z) have one sign.
+I_mu_mu's derivatives are written from 1/mu - 1/(mu + theta) with no difference formed: with a theta
+derivative only -1/(mu + theta) is left, and the pure mu derivatives carry 1 - rho^(K+1),
+rho = mu/(mu + theta), as a sum of terms of one sign (Leibniz on (1/mu) theta/(theta + mu) lost up to
+1e11 eps of those components relative to themselves where mu << theta).
+
+**The quadrature.** `exp_sinh_quad` at scale 1/theta, one integral per component, with the stopping test
+at 1e-12 of the integral of |f| (`shape_info_quad_stop`): the default 1e-9 stopped one level early at
+mu / theta = 1e6, 64 eps of the order against 1.4. A fixed rule was measured against it on the 44 cells
+above the cut (Gauss-Legendre 32 on equal panels in log t over [1e-9 / max(mu, theta, 1), 80 / theta]):
+
+| rule | K = 0 | K = 1 | K = 2 | K = 3 | K = 4 |
+|---|---|---|---|---|---|
+| adaptive, one integral per component | 5.8 eps, 4.8e4 ns | 3.8, 1.8e5 | 5.8, 3.8e5 | 5.4, 1.0e6 | 5.3, 3.9e6 |
+| fixed, 10 panels, every component on the same nodes | 3.7, 3.9e4 | 5.5, 6.5e4 | 4.3, 9.2e4 | 6.2, 1.8e5 | 7.9, 4.5e5 |
+| fixed, 10 panels, one integral per component | 4.9, 3.7e4 | 5.5, 1.3e5 | 3.8, 2.7e5 | 6.2, 6.8e5 | 7.9, 2.3e6 |
+
+(worst error in eps of the order's largest component, max ns per call of the whole order, one host
+thread). The fixed rule alone buys nothing; sharing the nodes across the K + 1 components buys 2.8 times at
+order 1 to 8.6 times at order 4, nothing at order 0. It is fragile: 6 panels lose 2.8e4 eps (order 0) to
+5.7e6 (order 4), and a range starting at 1e-4 / max(mu, theta, 1) loses 7.7e3, while it reports nothing.
+The adaptive rule is kept, with its convergence flag (a component that does not converge is NaN); the
+shared-node fixed rule is recorded as a later optimization for orders 1 and above.
+
+**Measured** against `tests/data/reference/distrib_negbin_info.csv` (`tools/reference/distrib_negbin_info.py`:
+mpmath from the definition, the sum over the support of d^K [p(y) (-l_ab(y))] with the summand
+differentiated by SymPy, or, where the support needs more than 2e4 terms, the plain Laplace-transform
+integral differentiated under the sign; 300 and 360 bits agreeing to 2^-90; 150 cells, including theta
+down to e^-50 where an inner Newton from zeros goes), worst error in eps of the order's largest component:
+
+| side | K = 0 | K = 1 | K = 2 | K = 3 | K = 4 |
+|---|---|---|---|---|---|
+| series, gcc | 0.9 | 1.0 | 1.1 | 1.4 | 1.5 |
+| integral, gcc | 4.4 | 3.6 | 5.8 | 5.0 | 4.8 |
+| both sides, CUDA | 4.8 | 3.2 | 5.1 | 4.1 | 4.6 |
+
+The test (`tests/distrib/test_negbin_info.cpp`) evaluates every row inside a Kokkos kernel, with bounds
+of 1.5 times the worst of the two builds, and evaluates each of the two forms alone on the cells at
+x = 0.45, 0.5 and 0.55, where the series reaches 63 eps at order 4 at x = 0.55 (its terms decay as 0.55^j
+there) and the integral at most 6.8 eps.
+
+Relative to a component itself the error is larger only where the component is far below the order's
+largest (up to 2.7e6 eps at a theta-theta derivative of order 2 near its zero at (5e4, 1e5)). The forms are
+checked by `tools/reference/distrib_negbin_info_forms.py` (SymPy: the closed blocks, the series
+coefficients, the derivative of each series term, the integrand identities, the assembled integrand
+derivatives at 60 digits, the table R_pq). Far from the data (theta = e^-58, mu up to e^25) the member is
+finite and positive, I_theta_theta about (log(mu / theta) - 1) / theta; there the expected curvature in
+log theta, theta^2 I_theta_theta, is near zero, which is a matter for the optimizer's step and not of the
+information. Through the engine's row kernels with the expected curvature (`tests/engine/test_discrete.cpp`,
+n = 200) the mean block on the eta scale matches sum_i z_a z_b mu_i theta_i / (theta_i + mu_i) within 2.8e-14
+of 205 and the mean-size block is exactly 0 (5.7e-14 and 3.1e-15 through the generic sum before).
+
+**Speed** (`benchmarks/distrib_negbin.cpp`). ns per call, one host thread / 16 OpenMP threads / CUDA
+(sm_89), each call a whole order:
+
+| cell | K = 0 | K = 1 | K = 2 | K = 4 |
+|---|---|---|---|---|
+| (10, 100), series | 51 / 110 / 58 | 103 / 127 / 224 | 170 / 129 / 132 | 525 / 190 / 838 |
+| (1, 1), integral | 2.4e4 / 2.2e3 / 1.3e4 | 7.6e4 / 7.1e3 / 3.8e4 | 1.5e5 / 1.6e4 / 7.8e4 | 1.1e6 / 1.3e5 / 9.4e5 |
+| (7000, 0.01), integral | 4.7e4 / 5.0e3 / 2.1e4 | 1.2e5 / 1.1e4 / 5.1e4 | 2.4e5 / 2.0e4 / 1.0e5 | 1.6e6 / 1.9e5 / 1.3e6 |
+| (1e6, 1e-4), integral | 2.4e4 / 3.1e3 / 1.1e4 | 1.2e5 / 1.2e4 / 5.0e4 | 2.3e5 / 1.9e4 / 9.9e4 | 2.0e6 / 2.1e5 / 1.4e6 |
+
+At (7000, 0.01) the generic sum took 8.7 s for order 0, at (1e6, 1e-4) it returned NaN after 21 s.
+
+**Open.** negbin1 takes the same core next (the series is then in theta and regular at theta = 0); the
+shared-node fixed rule; the relative error of components near their zeros.

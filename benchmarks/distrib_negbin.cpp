@@ -1,9 +1,11 @@
 // Speed of negbin1_distrib and negbin2_distrib (include/laplace/distrib/negbin1.hpp,
 // negbin2.hpp): the log-mass, its derivatives of orders 1 and 6, the closed cdf through the
 // incomplete beta, the derivatives of log F by the generic summation route, and the expected
-// information and its second derivative by the generic sum over the support. ns per call on one
-// host thread (Serial) and on the default execution space. The accuracy is measured by
-// tests/distrib/test_negbin.cpp.
+// information and its second derivative (negbin2: its member, negbin_info.hpp; negbin1: the generic
+// sum over the support); and negbin2's information at orders 0, 1, 2 and 4 on both sides of the cut
+// mu / theta = 1/2 and at the corners where the generic sum was slow. ns per call on one host thread
+// (Serial) and on the default execution space. The accuracy is measured by
+// tests/distrib/test_negbin.cpp and tests/distrib/test_negbin_info.cpp.
 //
 //   distrib_negbin
 #include "measure.hpp"
@@ -40,11 +42,23 @@ struct negbin_f {
     } else if constexpr (WHAT == 5) {
       const auto t = ld::distrib_expected_info<0>(d);
       return t[0] + t[1] + t[2];
-    } else {
+    } else if constexpr (WHAT == 6) {
       const auto t = ld::distrib_expected_info<2>(d);
       double s = 0.0;
       for (int p = 0; p < 3; ++p)
         for (int i = 0; i < 3; ++i) s += t.pair[p][i];
+      return s;
+    } else if constexpr (WHAT == 7) {
+      const auto t = ld::distrib_expected_info<1>(d);
+      double s = 0.0;
+      for (int p = 0; p < 3; ++p)
+        for (int i = 0; i < 2; ++i) s += t.pair[p][i];
+      return s;
+    } else {
+      const auto t = ld::distrib_expected_info<4>(d);
+      double s = 0.0;
+      for (int p = 0; p < 3; ++p)
+        for (int i = 0; i < 5; ++i) s += t.pair[p][i];
       return s;
     }
   }
@@ -65,8 +79,8 @@ void family_lines(const char* name, double mu, double theta, int n) {
     return bench::Args{std::floor(std::fmax(0.0, mu + sd * (4.0 * u(g) - 2.0))), mu, theta};
   });
   char what[96];
-  const char* q[7] = {"log p", "log p d1", "log p d6", "log F (ibeta)", "log F d2 (sum)", "info (sum)",
-                      "info d2 (sum)"};
+  const char* q[7] = {"log p", "log p d1", "log p d6", "log F (ibeta)", "log F d2 (sum)",
+                      FAM == 1 ? "info (member)" : "info (sum)", FAM == 1 ? "info d2 (member)" : "info d2 (sum)"};
   std::snprintf(what, sizeof what, "%s %s", name, q[0]);
   time_line(what, negbin_f<FAM, 0>{}, t);
   std::snprintf(what, sizeof what, "%s %s", name, q[1]);
@@ -83,6 +97,20 @@ void family_lines(const char* name, double mu, double theta, int n) {
   time_line(what, negbin_f<FAM, 6>{}, t, 1);
 }
 
+// negbin2's information member alone at one (mu, theta), orders 0, 1, 2, 4
+void info_lines(const char* name, double mu, double theta, int n) {
+  const auto t = bench::make_time_args(n, [&] { return bench::Args{0.0, mu, theta}; });
+  char what[96];
+  std::snprintf(what, sizeof what, "%s info", name);
+  time_line(what, negbin_f<1, 5>{}, t, 1);
+  std::snprintf(what, sizeof what, "%s info d1", name);
+  time_line(what, negbin_f<1, 7>{}, t, 1);
+  std::snprintf(what, sizeof what, "%s info d2", name);
+  time_line(what, negbin_f<1, 6>{}, t, 1);
+  std::snprintf(what, sizeof what, "%s info d4", name);
+  time_line(what, negbin_f<1, 8>{}, t, 1);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -93,6 +121,10 @@ int main(int argc, char** argv) {
     family_lines<1>("negbin2(40, 1e3) Poisson limit", 40.0, 1e3, 1 << 8);
     family_lines<0>("negbin1(3.5, 2)", 3.5, 2.0, 1 << 10);
     family_lines<0>("negbin1(2242, 0.028)", 2242.0, 0.028, 1 << 6);
+    info_lines("negbin2(10, 100) series side", 10.0, 100.0, 1 << 10);
+    info_lines("negbin2(1, 1) integral side", 1.0, 1.0, 1 << 8);
+    info_lines("negbin2(7000, 0.01)", 7000.0, 0.01, 1 << 8);
+    info_lines("negbin2(1e6, 1e-4)", 1e6, 1e-4, 1 << 8);
   }
   Kokkos::finalize();
   return 0;

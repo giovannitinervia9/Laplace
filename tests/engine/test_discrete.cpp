@@ -427,10 +427,10 @@ TEST_CASE("engine discrete: Poisson with a B-spline term under a smoothing prior
   CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
 }
 
-// F1: negbin2 has no member expected_info(), so the row kernels take the library's generic sum
-// (distrib_expected_info<0>). On the eta scale of the log links the mean block is
+// F1: the row kernels take negbin2's expected information through distrib_expected_info<0>, which
+// calls its member. On the eta scale of the log links the mean block is
 // sum_i x_a x_b mu_i theta_i / (theta_i + mu_i), and the mean and the size are orthogonal.
-TEST_CASE("engine discrete: negbin2's expected curvature through the generic sum") {
+TEST_CASE("engine discrete: negbin2's expected curvature through distrib_expected_info") {
   const auto s = negbin_spec(200, 0, 701);
   const auto m = le::build_row_model(s, 2, 7);
   const std::vector<double> c = {0.8, 0.5, 0.7, 0.5};

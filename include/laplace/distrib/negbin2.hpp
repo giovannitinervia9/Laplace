@@ -17,9 +17,10 @@
 //
 // The derivatives of log F and log(1 - F) in (mu, theta) are not written here: they come from
 // the generic route by summing the mass (distrib_log_cdf_dk<K>, distrib_log_ccdf_dk<K> of
-// generic_cdf.hpp). The expected information and its derivatives likewise come from the generic
-// sum over the support (distrib_expected_info<K> of generic_info.hpp), which is exact in
-// I_mu_mu = 1 / (mu + mu^2 / theta) and in I_mu_theta = 0 to the accuracy of the sum.
+// generic_cdf.hpp). The expected information is a member: I_mu_mu = theta / (mu (mu + theta)) and
+// I_mu_theta = 0 in closed form, and I_theta_theta is the shape block of negbin_info.hpp at
+// (r, m) = (theta, mu), the series in x = mu / theta at x <= 1/2 and the integral above, with its
+// derivatives to order 4 from the same two forms.
 // start_value inverts the moments, theta = mu^2 / (s^2 - mu) with the denominator floored at
 // mu / 100, since an underdispersed sample puts the estimate past this family's Poisson limit.
 #pragma once
@@ -27,6 +28,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/negbin_core.hpp>
+#include <laplace/distrib/negbin_info.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/incomplete_beta.hpp>
 
@@ -115,6 +117,73 @@ struct negbin2_distrib {
   LAPLACE_HD sym_tensor<2, 5> logpmf_d5(double y) const { return logpmf_dk<5>(y); }
   /// Sixth-order derivatives of \f$\log p\f$ in \f$(\mu, \theta)\f$.
   LAPLACE_HD sym_tensor<2, 6> logpmf_d6(double y) const { return logpmf_dk<6>(y); }
+  /** @} */
+
+  /**
+   * \ingroup distrib_negbin2
+   * \brief Evaluates the expected Fisher information, diagonal in this parametrization.
+   *
+   * \f$I_{\mu\mu} = \theta/(\mu(\mu + \theta))\f$ and \f$I_{\mu\theta} = 0\f$ are closed;
+   * \f$I_{\theta\theta}\f$ switches at \f$x = \mu/\theta = 1/2\f$ between the alternating series
+   * in \f$x\f$ below and the Laplace-transform integral above, returning quiet NaN if the adaptive
+   * quadrature does not converge. Within \f$0.9\f$ eps (series) and \f$4.8\f$ eps (both builds)
+   * of the order's scale against `mpmath`; see the "Expected information" section of
+   * \ref distrib_negbin2 "distrib_negbin2" for the method.
+   * \return Symmetric tensor \c sym_tensor<2, 2> of the information.
+   * \see distrib_negbin2, expected_info_dk()
+   */
+  LAPLACE_HD sym_tensor<2, 2> expected_info() const {
+    sym_tensor<2, 2> t;
+    double Iq[1];
+    detail_negbin::shape_info_dk<0>(theta, mu, Iq);
+    t[0] = theta / (mu * (mu + theta));
+    t[1] = 0.0;
+    t[2] = Iq[0];
+    return t;
+  }
+  /**
+   * \ingroup distrib_negbin2
+   * \brief Evaluates the \f$K\f$-th derivative of the expected Fisher information.
+   *
+   * Component \f$b\f$ of block \f$p\f$ holds \f$\partial^K I_p / \partial\mu^{K-b}\partial\theta^b\f$.
+   * The \f$(\mu, \mu)\f$ block is closed from \f$1/\mu - 1/(\mu + \theta)\f$ with no difference
+   * formed, the \f$(\mu, \theta)\f$ block is zero, and the \f$(\theta, \theta)\f$ block
+   * differentiates the series of expected_info() term by term at \f$x \le 1/2\f$ or the
+   * integrand under the sign above, returning quiet NaN if the quadrature does not converge.
+   * Within \f$5.8\f$ eps of the order's largest component across orders \f$1\f$ to \f$4\f$ on both
+   * builds; see the "Expected information" section of \ref distrib_negbin2 "distrib_negbin2" for
+   * the method.
+   * \tparam K Derivative order (\f$1 \le K \le 4\f$).
+   * \return Container \c expected_info_tensor<2, K> of information derivatives.
+   * \see distrib_negbin2, expected_info(), expected_info_d1(), expected_info_d2(),
+   *   expected_info_d3(), expected_info_d4()
+   */
+  template <int K>
+  LAPLACE_HD expected_info_tensor<2, K> expected_info_dk() const {
+    expected_info_tensor<2, K> t;
+    double Im[K + 1], Iq[K + 1];
+    detail_negbin::shape_info_mm_dk<K>(theta, mu, Im);
+    detail_negbin::shape_info_dk<K>(theta, mu, Iq);
+    for (int b = 0; b <= K; ++b) {
+      t.pair[0][b] = Im[b];
+      t.pair[1][b] = 0.0;
+      t.pair[2][b] = Iq[b];
+    }
+    return t;
+  }
+  /**
+   * \name Derivatives of the expected Fisher information
+   * Parameter derivatives of \f$I(\mu, \theta)\f$ for orders \f$K = 1 \dots 4\f$.
+   * @{
+   */
+  /// First-order derivatives of the expected Fisher information in \f$(\mu, \theta)\f$; calls expected_info_dk().
+  LAPLACE_HD expected_info_tensor<2, 1> expected_info_d1() const { return expected_info_dk<1>(); }
+  /// Second-order derivatives of the expected Fisher information in \f$(\mu, \theta)\f$; calls expected_info_dk().
+  LAPLACE_HD expected_info_tensor<2, 2> expected_info_d2() const { return expected_info_dk<2>(); }
+  /// Third-order derivatives of the expected Fisher information in \f$(\mu, \theta)\f$; calls expected_info_dk().
+  LAPLACE_HD expected_info_tensor<2, 3> expected_info_d3() const { return expected_info_dk<3>(); }
+  /// Fourth-order derivatives of the expected Fisher information in \f$(\mu, \theta)\f$; calls expected_info_dk().
+  LAPLACE_HD expected_info_tensor<2, 4> expected_info_d4() const { return expected_info_dk<4>(); }
   /** @} */
 
   /// The success probability \f$p = \theta/(\theta + \mu)\f$ of the incomplete beta identity.
