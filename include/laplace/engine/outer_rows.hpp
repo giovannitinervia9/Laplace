@@ -37,35 +37,38 @@
 // numbers q_ab.
 //
 // Hi is read from device memory for each pair of design entries of a unit, at
-// row_model_view::information_position() of the pair of local slots; the
-// local sums of a block live on the thread's stack, so the local slots of a
-// block are at most row_outer_local_capacity and the directions at most
-// row_outer_direction_capacity.
+// row_model_view::information_position() of the pair of local slots. The
+// local sums of a block live on the thread's stack when the block has at most
+// row_outer_stack_local_capacity local slots and there are at most
+// row_outer_stack_direction_capacity directions, and otherwise in a buffer of
+// their own size per thread in team scratch memory (row_accumulator_route).
 
 #include <laplace/engine/row_kernels.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_ScatterView.hpp>
 
+#include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace laplace::engine {
 
 /**
  * \ingroup engine
- * \brief Largest number of local slots of a block (`n_global + group_width`) in the passes of the outer criterion.
- * \see assemble_outer_rows(), \ref engine
+ * \brief Largest number of local slots of a block whose sums the outer passes keep on the thread's stack; a block
+ *        with more takes the scratch route.
+ * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
-// ponytail: the local sums of the order-4 pass live on the thread's stack (A x 136 numbers at 16
-// slots); more slots need team scratch memory.
-inline constexpr int row_outer_local_capacity = 16;
+inline constexpr int row_outer_stack_local_capacity = 16;
 /**
  * \ingroup engine
- * \brief Largest number of outer directions in the order-4 pass of the outer criterion.
- * \see assemble_outer_rows(), \ref engine
+ * \brief Largest number of outer directions for which the order-4 pass keeps its sums on the thread's stack; more
+ *        take the scratch route.
+ * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
-inline constexpr int row_outer_direction_capacity = 4;
+inline constexpr int row_outer_stack_direction_capacity = 4;
 
 /**
  * \ingroup engine
@@ -135,12 +138,38 @@ namespace detail_outer {
 template <class D, int R, int Order>
 struct outer_sizes {
   static constexpr int P = D::n_params;
-  static constexpr int LC = row_outer_local_capacity;
-  static constexpr int AC = row_outer_direction_capacity;
+  static constexpr int LC = row_outer_stack_local_capacity;
+  static constexpr int AC = row_outer_stack_direction_capacity;
   static constexpr int NH = Order == 4 ? LC * (LC + 1) / 2 : 1;
   static constexpr int NA = Order == 4 ? AC : 1;
   static constexpr int NAA = Order == 4 ? AC * (AC + 1) / 2 : 1;
 };
+
+// Bytes of team scratch one thread needs for one block of an outer pass on the scratch route: xl and tau (L each);
+// at order 4 the matrices T[v_a] of the block (A L(L+1)/2), the vectors T[v_a, v_b] (A(A+1)/2 L) and the numbers
+// q_ab (A(A+1)/2), the directions (A L) and the unit's xi (A R); then the global indices gi as ints.
+inline std::size_t outer_block_scratch_bytes(int L, int A, int R, int order) {
+  const std::size_t l = static_cast<std::size_t>(L), a = static_cast<std::size_t>(order == 4 ? A : 0);
+  const std::size_t aa = a * (a + 1) / 2;
+  return sizeof(double) * (2 * l + a * l * (l + 1) / 2 + aa * l + aa + a * l + a * static_cast<std::size_t>(R) + (l + 1) / 2);
+}
+
+// The route the outer passes of model m take with A directions.
+inline row_accumulator_route outer_route(const row_model& m, int A) {
+  return m.view.n_local() > row_outer_stack_local_capacity || A > row_outer_stack_direction_capacity ||
+                 detail_scratch::force_scratch_route
+             ? row_accumulator_route::scratch
+             : row_accumulator_route::stack;
+}
+
+// Refuses an outer pass of order 4 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
+inline void check_outer_scratch(const std::string& who, const row_model& m, int A) {
+  if (outer_route(m, A) != row_accumulator_route::scratch) return;
+  detail_scratch::check_scratch(who, "order-four pass of this model (" + std::to_string(m.view.n_local()) + " local slots, " +
+                                         std::to_string(A) + " outer directions, R = " + std::to_string(m.view.R) + ")",
+                                outer_block_scratch_bytes(m.view.n_local(), A, m.view.R, 4), m.view.n_blocks,
+                                m.n_coordinates(), m.scratch_memory_limit);
+}
 
 }  // namespace detail_outer
 
@@ -151,12 +180,12 @@ struct outer_sizes {
  * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to order 4.
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Order 3 (the vector \f$\tau\f$) or 4 (also the direction terms of the header).
- * \param M Built device model view (`n_local() <= row_outer_local_capacity`).
+ * \param M Built device model view.
  * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
  * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
  * \param V Device \f$N \times A\f$ directions (read when `Order == 4`).
- * \param n_directions \f$A \le\f$ `row_outer_direction_capacity` (0 when `Order == 3`).
+ * \param n_directions \f$A\f$ (0 when `Order == 3`).
  * \param acc Device accumulator of length outer_pass_layout::size().
  *
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
@@ -176,168 +205,66 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   const outer_pass_layout out{M.n_coordinates(), n_directions, M.information_size};
   const int nA = n_directions;
   SV sv(acc);
-  Kokkos::parallel_for(
-      "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
-        auto a = sv.access();
-        (void)out, (void)nA, (void)V, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
-        const int L = M.n_local();
-        int gi[S::LC];
-        double xl[S::LC], tau[S::LC];
-        for (int s = 0; s < L; ++s) {
-          gi[s] = M.global_index(s, b);
-          xl[s] = x(gi[s]);
-          tau[s] = 0.0;
-        }
-        double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC];
-        if constexpr (Order == 4) {
-          for (int d = 0; d < nA; ++d) {
-            for (int q = 0; q < L * (L + 1) / 2; ++q) hd[d][q] = 0.0;
-            for (int s = 0; s < L; ++s) vl[d][s] = V(gi[s], d);
+  const int Lh = M.n_local();
+  if (Lh <= S::LC && nA <= S::AC && !detail_scratch::force_scratch_route) {
+    // the stack route: the block's sums in arrays of the outer stack capacities
+#define LAPLACE_ENGINE_OUTER_XI double xi[S::NA][R];
+    Kokkos::parallel_for(
+        "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
+          auto a = sv.access();
+          (void)out, (void)nA, (void)V, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
+          const int L = M.n_local();
+          int gi[S::LC];
+          double xl[S::LC], tau[S::LC];
+          for (int s = 0; s < L; ++s) {
+            gi[s] = M.global_index(s, b);
+            xl[s] = x(gi[s]);
+            tau[s] = 0.0;
           }
-          for (int p = 0; p < nA * (nA + 1) / 2; ++p) {
-            qq[p] = 0.0;
-            for (int s = 0; s < L; ++s) rh[p][s] = 0.0;
+          double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC];
+#ifndef LAPLACE_DOXYGEN  // the body is not documented
+#include <laplace/engine/detail/outer_block_body.inc>
+#endif
+        });
+#undef LAPLACE_ENGINE_OUTER_XI
+  } else {
+    // the scratch route: one block per thread, its sums in a buffer of the block's own size in level-1 team scratch
+    using team_policy = Kokkos::TeamPolicy<exec>;
+    using member = typename team_policy::member_type;
+    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, R, Order);
+    const int ts = row_scratch_team_size(bytes);
+    if (ts == 0) throw std::invalid_argument("assemble_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
+    team_policy pol((M.n_blocks + ts - 1) / ts, ts);
+    pol.set_scratch_size(1, Kokkos::PerThread(bytes));
+#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf, R};
+    Kokkos::parallel_for(
+        "laplace::engine::assemble_outer_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+          const int b = t.league_rank() * t.team_size() + t.team_rank();
+          if (b >= M.n_blocks) return;
+          auto a = sv.access();
+          (void)out, (void)nA, (void)V, (void)instance, (void)bytes;
+          const int L = M.n_local();
+          const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
+          // the buffer: xl, tau, hd, rh, qq, vl, xi as doubles, then gi as ints (outer_block_scratch_bytes)
+          double* const xl = static_cast<double*>(t.thread_scratch(1).get_shmem(bytes));
+          double* const tau = xl + L;
+          const detail_rows::scratch_rows hd{tau + L, LL};
+          const detail_rows::scratch_rows rh{hd.p + (Order == 4 ? nA * LL : 0), L};
+          double* const qq = rh.p + (Order == 4 ? nAA * L : 0);
+          const detail_rows::scratch_rows vl{qq + (Order == 4 ? nAA : 0), L};
+          double* const xi_buf = vl.p + (Order == 4 ? nA * L : 0);
+          int* const gi = reinterpret_cast<int*>(xi_buf + (Order == 4 ? nA * R : 0));
+          for (int s = 0; s < L; ++s) {
+            gi[s] = M.global_index(s, b);
+            xl[s] = x(gi[s]);
+            tau[s] = 0.0;
           }
-        }
-        for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-          double eta[R];
-          for (int r = 0; r < R; ++r) eta[r] = M.has_offset ? M.offset(i, r) : 0.0;
-          for (int e = 0; e < M.width; ++e) {
-            const int s = M.design_slot(i, e);
-            if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
-          }
-          const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
-          const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
-          Val val[row_value_capacity];
-          for (int r = 0; r < R; ++r) val[r] = linear_predictor_value<R, Order>(r, eta[r]);
-          detail_rows::walk_nodes<R, Order>(M, i, val);
-          const Val* pin[S::P];
-          double th[S::P];
-          for (int j = 0; j < S::P; ++j) {
-            pin[j] = &val[M.param_value[j]];
-            th[j] = pin[j]->v;
-          }
-          const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-          const auto l1 = detail_rows::log_density_d1(d, y);
-          const auto l2 = detail_rows::log_density_d2(d, y);
-          const auto l3 = detail_rows::log_density_d3(d, y);
-          Val o;
-          chain_rule_d1<R, S::P>(pin, l1.v, o);
-          chain_rule_d3<R, S::P>(pin, l1.v, l2.v, l3.v, o);
-          // L3 of -w l, full
-          double L3[R][R][R];
-          for (int p = 0; p < R; ++p)
-            for (int q = p; q < R; ++q)
-              for (int t = q; t < R; ++t) {
-                const double v = -wi * o.d3[packed_triple<R>(p, q, t)];
-                L3[p][q][t] = L3[p][t][q] = L3[q][p][t] = L3[q][t][p] = L3[t][p][q] = L3[t][q][p] = v;
-              }
-          // M_pq over the pairs of design entries
-          double Mq[R][R];
-          for (int p = 0; p < R; ++p)
-            for (int q = 0; q < R; ++q) Mq[p][q] = 0.0;
-          for (int e1 = 0; e1 < M.width; ++e1) {
-            const int s1 = M.design_slot(i, e1);
-            if (s1 < 0) continue;
-            const double v1 = M.design_value(i, e1);
-            const int p1 = M.entry_predictor(e1);
-            for (int e2 = 0; e2 < M.width; ++e2) {
-              const int s2 = M.design_slot(i, e2);
-              if (s2 < 0) continue;
-              const double h = Hi(s1 >= s2 ? M.information_position(b, s1, s2) : M.information_position(b, s2, s1));
-              Mq[p1][M.entry_predictor(e2)] += v1 * M.design_value(i, e2) * h;
-            }
-          }
-          double c3[R];
-          for (int t = 0; t < R; ++t) {
-            double v = 0.0;
-            for (int p = 0; p < R; ++p)
-              for (int q = 0; q < R; ++q) v += L3[p][q][t] * Mq[p][q];
-            c3[t] = v;
-          }
-          for (int e = 0; e < M.width; ++e) {
-            const int s = M.design_slot(i, e);
-            if (s >= 0) tau[s] += M.design_value(i, e) * c3[M.entry_predictor(e)];
-          }
-          if constexpr (Order == 4) {
-            const auto l4 = detail_rows::log_density_d4(d, y);
-            chain_rule_d4<R, S::P>(pin, l1.v, l2.v, l3.v, l4.v, o);
-            // xi_a,p
-            double xi[S::NA][R];
-            for (int dd = 0; dd < nA; ++dd)
-              for (int p = 0; p < R; ++p) xi[dd][p] = 0.0;
-            for (int e = 0; e < M.width; ++e) {
-              const int s = M.design_slot(i, e);
-              if (s < 0) continue;
-              const double v = M.design_value(i, e);
-              const int p = M.entry_predictor(e);
-              for (int dd = 0; dd < nA; ++dd) xi[dd][p] += v * vl[dd][s];
-            }
-            // N4_tu = sum_pq L4_pqtu M_pq, with L4 unpacked to the full R^4 array
-            double L4[R][R][R][R], N4[R][R];
-            detail_tensor::unpack4<R>(o.d4, L4);
-            for (int t = 0; t < R; ++t)
-              for (int u = 0; u < R; ++u) {
-                double v = 0.0;
-                for (int p = 0; p < R; ++p)
-                  for (int q = 0; q < R; ++q) v += L4[p][q][t][u] * Mq[p][q];
-                N4[t][u] = -wi * v;
-              }
-            int ab = 0;
-            for (int da = 0; da < nA; ++da)
-              for (int db = da; db < nA; ++db, ++ab) {
-                double z[R], qv = 0.0;
-                for (int t = 0; t < R; ++t) {
-                  double v = 0.0;
-                  for (int p = 0; p < R; ++p)
-                    for (int q = 0; q < R; ++q) v += L3[p][q][t] * xi[da][p] * xi[db][q];
-                  z[t] = v;
-                  for (int u = 0; u < R; ++u) qv += N4[t][u] * xi[da][t] * xi[db][u];
-                }
-                qq[ab] += qv;
-                for (int e = 0; e < M.width; ++e) {
-                  const int s = M.design_slot(i, e);
-                  if (s >= 0) rh[ab][s] += M.design_value(i, e) * z[M.entry_predictor(e)];
-                }
-              }
-            for (int dd = 0; dd < nA; ++dd) {
-              double C[R][R];
-              for (int p = 0; p < R; ++p)
-                for (int q = 0; q < R; ++q) {
-                  double v = 0.0;
-                  for (int t = 0; t < R; ++t) v += L3[p][q][t] * xi[dd][t];
-                  C[p][q] = v;
-                }
-              for (int e1 = 0; e1 < M.width; ++e1) {
-                const int s1 = M.design_slot(i, e1);
-                if (s1 < 0) continue;
-                const double v1 = M.design_value(i, e1);
-                const int p1 = M.entry_predictor(e1);
-                for (int e2 = 0; e2 <= e1; ++e2) {
-                  const int s2 = M.design_slot(i, e2);
-                  if (s2 < 0) continue;
-                  double c = v1 * M.design_value(i, e2) * C[p1][M.entry_predictor(e2)];
-                  if (e1 != e2 && s1 == s2) c *= 2.0;  // both orders of the pair fall on the diagonal
-                  hd[dd][s1 >= s2 ? detail_rows::lower_index(s1, s2) : detail_rows::lower_index(s2, s1)] += c;
-                }
-              }
-            }
-          }
-        }
-        for (int s = 0; s < L; ++s) a(out.tau() + gi[s]) += tau[s];
-        if constexpr (Order == 4) {
-          for (int dd = 0; dd < nA; ++dd)
-            for (int r = 0; r < L; ++r)
-              for (int c = 0; c <= r; ++c) {
-                const int pos = M.information_position(b, r, c);
-                a(out.third_direction(dd) + pos) += hd[dd][detail_rows::lower_index(r, c)];
-              }
-          for (int p = 0; p < nA * (nA + 1) / 2; ++p) {
-            for (int s = 0; s < L; ++s) a(out.third_pair(p) + gi[s]) += rh[p][s];
-            a(out.fourth_pair(p)) += qq[p];
-          }
-        }
-      });
+#ifndef LAPLACE_DOXYGEN  // the body is not documented
+#include <laplace/engine/detail/outer_block_body.inc>
+#endif
+        });
+#undef LAPLACE_ENGINE_OUTER_XI
+  }
   Kokkos::Experimental::contribute(acc, sv);
 }
 
@@ -376,8 +303,8 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  * \brief Runs the outer pass of order 3 or 4 and copies its output (outer_pass_layout) to the host.
  *
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
- * not 3 or 4, when the block has more than `row_outer_local_capacity` local slots, or when there are
- * more than `row_outer_direction_capacity` directions.
+ * not 3 or 4, when the number of directions is negative, or when the pass takes the scratch route and its
+ * buffers do not fit the device (row_model_spec::scratch_memory_limit), with the bytes in the message.
  *
  * \tparam List distrib_list of the distribs the model may name.
  * \param m Built model.
@@ -396,11 +323,9 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
                               const outer_matrix_view& V,
                               int n_directions, std::vector<double>& out) {
   if (order != 3 && order != 4) throw std::invalid_argument("assemble_outer_row_model: the order must be 3 or 4");
-  if (m.view.n_local() > row_outer_local_capacity)
-    throw std::invalid_argument("assemble_outer_row_model: more local slots than row_outer_local_capacity");
   const int nA = order == 4 ? n_directions : 0;
-  if (nA < 0 || nA > row_outer_direction_capacity)
-    throw std::invalid_argument("assemble_outer_row_model: more directions than row_outer_direction_capacity");
+  if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
+  detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   row_model_view::dview acc("laplace::engine::outer_pass", lo.size(order));
   bool found = false;

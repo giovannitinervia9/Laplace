@@ -80,6 +80,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the expected information replaced the observed
   long reused = 0;              ///< calls answered from the last assembly
+  row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
 
 /**
@@ -484,6 +485,7 @@ class row_model_objective {
     for (int j = 0; j < n_; ++j) h(j) = x(j);
     Kokkos::deep_copy(xd_, h);
     assemble_row_model<List>(*model_, xd_, static_cast<row_quantity>(level), last_);
+    counts_.accumulator_route_used = detail_scratch::rows_route(*model_);
     counts_.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     ++counts_.calls[level];
     x_last_.assign(x.data(), x.data() + n_);

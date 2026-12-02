@@ -16552,3 +16552,84 @@ or two more integer instructions that form the address of the unit's record row;
 one packed multiplication where the former code had two scalar ones; in the expected information gcc made a
 different inlining decision (a Stirling term called where it was inlined, 171 floating-point instructions
 against 204). Single kernels on CUDA at 1e6 rows: 0.995 to 1.004.
+
+## The block's sums off the thread stack: the scratch route (2026-12-02)
+
+**What.** A row kernel and an outer pass add the contributions of a block's units into local sums (the local
+coordinates, gradient and Hessian in the row kernels; tau, the matrices T[v_a], the vectors T[v_a, v_b], the
+numbers q_ab and the directions in the order-four pass) and add them to the output once per block. Until now
+these sums lived in stack arrays of fixed size, and a model with more than 32 local slots, or an outer criterion
+with more than 16 local slots or 4 outer coordinates, was refused. Now each kernel has two routes
+(`row_accumulator_route`): the **stack route**, the same arrays of fixed size, taken when the block fits them
+(`row_stack_local_capacity` = 32; `row_outer_stack_local_capacity` = 16 and
+`row_outer_stack_direction_capacity` = 4); and the **scratch route**, a `Kokkos::TeamPolicy` with one block per
+thread whose sums live in a buffer of the block's own size in team scratch memory of level 1
+(`set_scratch_size(1, PerThread(bytes))`). The route is chosen on the host from the model's local slots and
+directions, and the route a fit took is reported (below). The body of each kernel is written once, in a file under
+`include/laplace/engine/detail/`, and included in the lambda of each route, so the stack route is the code of
+before. Team size (`row_scratch_team_size()`): 16 on a device, halved while a team would exceed Kokkos's
+level-1 scratch per team (`scratch_size_max(1)`, 83886080 bytes on the RTX 4070 SUPER); 1 on the host. The
+route a fit took is reported in `row_kernel_counts::accumulator_route_used` and
+`marginal_criterion_counts::outer_accumulator_route_used`.
+
+**Bytes per thread** (8-byte doubles): row kernels `row_block_scratch_bytes()` = 8L (value), 16L (gradient),
+8(2L + L(L+1)/2) (the two informations); order-four pass 8(2L + A L(L+1)/2 + A(A+1)/2 L + A(A+1)/2 + A L + A R
++ ceil(L/2)) (L local slots, A directions, R linear predictors), of which the A matrices T[v_a] take 87 to 92 per
+cent at L = 128 to 208, A = 16.
+
+**The memory check.** Kokkos reserves level-1 scratch for the teams launched (at most the device's resident
+threads, 86016 here): the reserve read with `cudaMemGetInfo` above the model was (teams x team size x bytes per
+thread) plus 161 to 182 MB in each of 41 runs. Past the device's free memory nothing fails: the driver pages, and
+the order-four pass at L = 128, A = 16, n = 1e5 took 72 s with 10.3 GB asked against 2.7 s with the teams capped to
+fit in 3.6 GB (205 s at n = 2e5, 20.7 GB asked). So the engine checks: `build_row_model` (the information kernel),
+the constructor of `laplace_marginal_criterion` and `assemble_outer_row_model` (the order-four pass) refuse a
+model whose buffers exceed a figure, `row_model_spec::scratch_memory_limit` (bytes) when set, otherwise the free
+device memory less 8N^2 bytes, 170 MB and 10 per cent on a CUDA device; they also refuse one thread
+above a team's level-1 limit. The refusal names the kernel, the bytes per thread, the teams and the figure, e.g.
+"build_row_model: the information kernel of this model (40 local slots) needs 7200 bytes of scratch per thread;
+12 teams of 16 threads need 1.382400 MB and the scratch_memory_limit is 0.001000 MB".
+
+**Measured** (`tests/engine/test_unit_accumulators.cpp`; gcc at 1, 8 and 16 threads and CUDA, the largest):
+
+| case | check | measured | bound |
+|---|---|---|---|
+| Gaussian location-scale, 32 local slots (row kernels) and 16 slots with 4 directions (passes), n = 4000, the scratch route forced | the two routes, every output | identical on one host thread (0 of 37264 and 0 of 19192 numbers differ); 1.6e-16 relative at 8 and 16 threads, 8.9e-16 on CUDA (the order of the scatter sums) | exact on one host thread; 1e-14 |
+| 40 local slots, 6 directions, n = 3000 | value, gradient, information, tau, T[v_a], T[v_a, v_b], q_ab against a host reference from the definitions (the derivatives of -log f in (mu, log sigma) to order four in closed form, the passes on dense N x N arrays) | 8.5e-15 relative | 1e-13 |
+| Gaussian linear model, 41 local slots, five blocks of 8 coefficients each with a Gaussian prior, sigma held, n = 300; 5 outer coordinates | the Laplace criterion (exact here) against minus the log marginal likelihood of y ~ N(0, sigma^2 I + sum tau_k^2 Z_k Z_k') by a dense Cholesky factorization; its gradient; a complete REML fit, the dense gradient at its optimum | 1.3e-15 relative; 6.9e-16 relative; 1.3e-15 relative and 2.3e-12 | 1e-13; 1e-13; 1e-13 and 1e-10 |
+| a scratch_memory_limit below the information kernel, then below the order-four pass; one thread above a team's level-1 scratch | the refusals and their text | refused | |
+
+Whole suite: gcc 921 cases, 1859712 assertions; CUDA 921 cases, 1859732 assertions; 0 failed.
+
+**The stack route.** The machine code of the stack route was compared with that of the engine before this change,
+compiled the same way (gcc 14 -O3; nvcc for sm_89), with addresses, immediates and namespace names masked, for
+gaussian1 at R = 2 and gamma1 at R = 4, the four row kernels and the two outer passes: identical in 12 of 12 on gcc
+(the lambda's `operator()` and the OpenMP loop that calls it) and in 12 of 12 on CUDA (SASS of the entry, 704 to
+28648 instructions). A shape of the scratch lambda that walked the blocks with a stride changed gcc's inlining of
+two Gaussian kernels whose text did not change (535 against 401 instructions in the value kernel): gcc's inlining
+budget is per translation unit, so the instructions are checked, not assumed. Complete REML fits of the Gaussian
+model with a smooth and a random intercept at 1e5 rows, the engine before and after alternated in one process,
+ratio of the medians: gcc at 1 thread 1.000, 1.003, 1.031 in three binaries that differ by a padding function,
+and again 0.997, 1.009, 0.978, 0.995, 1.011, 1.005 (the 1.031 in one process, spread 0.981 to 1.066); at 16
+threads 0.994, 0.991, 1.005; CUDA 0.991, 1.003, 1.017.
+
+**The scratch route's cost** (RTX 4070 SUPER and gcc at 16 threads; the Gaussian location-scale model with
+every slot in every unit's row, so a unit costs O(L^2) and the order-four pass O(A L^2); ns per unit):
+
+| L (A = 4) | 16 | 32 | 48 | 64 | 96 | 128 |
+|---|---|---|---|---|---|---|
+| CUDA, order two, team 32 | 14.7 | 53.4 | 155 | 299 | 1109 | 2038 |
+| CUDA, order four, team 32 | 97.8 | 359 | 723 | 1288 | 6640 | 11752 |
+| gcc, order two | 43.5 | 115 | 258 | 377 | 756 | 1270 |
+| gcc, order four | 223 | 606 | 1276 | 2015 | 4317 | 7198 |
+
+The order-four pass grows linearly in A (CUDA at L = 64: 716, 1288, 2373, 5225 ns for A = 2, 4, 8, 16). On CUDA
+a team of 16 was the fastest of 16 to 256 on every order-four pass (4 to 10 per cent ahead of 32), and where the
+stack route also fits (L = 16) the scratch route costs 1.08 to 1.35 in the order-two kernel and 1.43 to 1.48 in
+the order-four pass, so the stack route is kept; on gcc the two routes cost the same there. A gamma1 law costs what
+the Gaussian costs at L = 64, A = 8 (2267 against 2265 ns). Compiling one translation unit that instantiates both
+routes for three distribs took nvcc 1.75 times as long (136 to 237 s) and gcc 1.39 times; MSVC needs `/bigobj`
+for it (68274 sections against 65279 without), which the project's CUDA build of tests and benchmarks sets.
+
+**Open.** The free memory is read with `cudaMemGetInfo`: on the host and on a device that is not CUDA the figure is not bounded unless `scratch_memory_limit` is set. A model whose buffers exceed the figure is refused; running it with fewer teams, each walking several
+blocks, was measured to fit (8 per cent slower at an eighth of the threads, 1.8 times at a thirtieth) and is not
+in the library. Level-0 scratch and one block per team (its sums shared by the team's threads) were not measured.

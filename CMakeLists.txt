@@ -33,6 +33,11 @@ endif()
 function(laplace_kokkos_sources)
   if(Kokkos_ENABLE_CUDA)
     set_source_files_properties(${ARGN} PROPERTIES LANGUAGE CUDA)
+    # a unit that instantiates both routes of the row kernels for a list of distribs passes the 65279 sections
+    # of a plain COFF object (MSVC's error C1128)
+    if(MSVC)
+      set_source_files_properties(${ARGN} PROPERTIES COMPILE_OPTIONS "-Xcompiler=/bigobj")
+    endif()
   endif()
 endfunction()
 

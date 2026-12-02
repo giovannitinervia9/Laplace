@@ -165,6 +165,7 @@ struct marginal_criterion_counts {
   long dense_trace_evaluations = 0;     ///< outer Hessians whose traces formed the dense \f$H^{-1}\f$: the dense route, or the selected route's fallback when an entry of \f$\dot H_a\f$ falls outside the pattern of \f$H\f$
   long factor_nonzeros = 0;             ///< entries of the factor of \f$H\f$ below its diagonal, at the last factorization
   latent_inverse_route latent_inverse_used = latent_inverse_route::dense;  ///< the route of the last evaluation of the derivatives (dense or selected)
+  row_accumulator_route outer_accumulator_route_used = row_accumulator_route::stack;  ///< where the last outer pass kept a block's sums
 };
 
 /**
@@ -228,6 +229,8 @@ class laplace_marginal_criterion {
     for (int a = 0; a < K(); ++a)
       if (!seen[a]) throw std::invalid_argument("laplace_marginal_criterion: an outer hyperparameter that no penalty reads");
     if (n_outer() < 1) throw std::invalid_argument("laplace_marginal_criterion: an empty outer vector");
+    // the order-four pass on the scratch route must fit the device
+    detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
   }
 
   /**
@@ -321,8 +324,8 @@ class laplace_marginal_criterion {
    * \ingroup engine
    * \brief Evaluates \f$V(u)\f$, its exact gradient `g`, and its exact dense Hessian `H`.
    *
-   * Throws `std::invalid_argument` if `n_outer() > row_outer_direction_capacity` or if a penalty
-   * with an estimated hyperparameter is not \f$C^2\f$ in \f$\theta\f$. If \f$V(u) = +\infty\f$,
+   * Throws `std::invalid_argument` if a penalty with an estimated hyperparameter is not \f$C^2\f$ in
+   * \f$\theta\f$. If \f$V(u) = +\infty\f$,
    * fills `g` and `H` with quiet NaN. Reuses cached results when called at the same `u` as the
    * previous evaluation.
    *
@@ -421,6 +424,7 @@ class laplace_marginal_criterion {
     counts_.inner_kernels.seconds += r.kernels.seconds;
     counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
     counts_.inner_kernels.reused += r.kernels.reused;
+    counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
     // a stall (the step no longer moves the point) is the inner minimum to the precision of x; it
     // happens from a start very near the minimum, before the decrement falls below its tolerance
     const bool stalled = r.optimizer.status == optimizers::optimizer_status::stalled;
@@ -645,8 +649,6 @@ class laplace_marginal_criterion {
 
   void derivatives(int level) {
     const int N = n_, A = n_outer(), Kh = K();
-    if (level == 2 && A > row_outer_direction_capacity)
-      throw std::invalid_argument("laplace_marginal_criterion: more outer coordinates than row_outer_direction_capacity");
     auto t0 = clock::now();
     // H^-1, padded with zeros on held rows and columns, by the route of this point
     // automatic: the selected route at every level (Giovanni, 2026-11-26, on the full fits of step 2)
@@ -725,6 +727,7 @@ class laplace_marginal_criterion {
     std::vector<double> pass;
     assemble_outer_row_model<List>(*model_, level == 2 ? 4 : 3, xd, Hinfo_, Vd, level == 2 ? A : 0, pass);
     ++counts_.outer_passes[level == 2 ? 1 : 0];
+    counts_.outer_accumulator_route_used = detail_outer::outer_route(*model_, level == 2 ? A : 0);
     counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
     t0 = clock::now();
     const outer_pass_layout lo{N, level == 2 ? A : 0, model_->view.information_size};

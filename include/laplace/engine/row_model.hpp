@@ -32,15 +32,29 @@
 // copies everything to the device. The support of a value (the predictors it
 // depends on) is set by the chain rule (predictor_tensor.hpp). A block
 // accumulates in its local slots and adds its sums once.
+//
+// Where a block's sums live: on the thread's stack, in arrays of the fixed
+// sizes row_stack_local_capacity (and, in the outer passes,
+// row_outer_stack_local_capacity and row_outer_stack_direction_capacity),
+// when the model's local slots and outer directions fit them; otherwise in a
+// buffer of run-time size per thread, in Kokkos team scratch memory of level 1
+// (row_accumulator_route). The route is chosen on the host from the model's
+// sizes. A model whose buffers would not fit the device's memory is refused
+// with the bytes it needs (row_model_spec::scratch_memory_limit).
 
 #include <laplace/core/config.hpp>
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/row_design.hpp>
 
 #include <Kokkos_Core.hpp>
+#if defined(KOKKOS_ENABLE_CUDA)
+#include <cuda_runtime_api.h>
+#endif
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <utility>
@@ -91,12 +105,32 @@ inline constexpr int row_data_capacity = 4;
 inline constexpr int row_grouping_capacity = 4;
 /**
  * \ingroup engine
- * \brief Largest number of local coordinate slots of a block (`n_global` plus the width of every grouping).
- * \see row_model_spec, build_row_model(), \ref engine
+ * \brief Largest number of local coordinate slots of a block (`n_global` plus the width of every grouping) whose
+ *        sums the row kernels keep on the thread's stack; a block with more takes the scratch route.
+ * \see row_accumulator_route, row_block_scratch_bytes(), build_row_model(), \ref engine
  */
-// ponytail: the local Hessian of a block lives in the thread's registers or stack (528 numbers at 32
-// slots); more slots need team scratch memory.
-inline constexpr int row_local_capacity = 32;
+inline constexpr int row_stack_local_capacity = 32;
+
+/**
+ * \ingroup engine
+ * \brief Where a kernel keeps the sums of a block: on the thread's stack, in arrays of fixed capacity, or in a
+ *        buffer of the block's own size per thread in Kokkos team scratch memory of level 1.
+ * \see row_stack_local_capacity, row_block_scratch_bytes(), row_scratch_team_size(), \ref engine
+ */
+enum class row_accumulator_route : int { stack = 0, scratch = 1 };
+
+/**
+ * \ingroup engine
+ * \brief Selects what quantity a row kernel evaluates.
+ *
+ * Each value computes the requested quantity and no higher-order node derivatives:
+ * `value` (\f$f\f$, order 0), `gradient` (also \f$\nabla f\f$, order 1),
+ * `observed_information` (also the observed Hessian \f$\nabla^2 f\f$, order 2), and
+ * `expected_information` (also \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$, order 1).
+ *
+ * \see assemble_rows(), assemble_row_model(), \ref engine
+ */
+enum class row_quantity : int { value = 0, gradient = 1, observed_information = 2, expected_information = 3 };
 
 /**
  * \ingroup engine
@@ -173,6 +207,7 @@ struct row_model_spec {
   std::vector<int> distrib_data;                ///< the data column that feeds each data field of the distrib
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
   row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
+  std::size_t scratch_memory_limit = 0;         ///< a number of bytes: what the buffers of the scratch route (row_accumulator_route) may take on the device; 0, the default, means the device's free memory less \f$8N^2\f$ bytes, 170 MB and 10 per cent on a CUDA device, and no bound on the host or on another device, whose free memory is not read
 };
 
 /**
@@ -372,6 +407,7 @@ struct row_model {
   row_distrib_instance distrib_instance;  ///< the distrib held by the model, or empty for D{} (aggregate distribs only)
   std::vector<int> information_row;     ///< the coordinate of the row of each position of the information
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
+  std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   /**
    * \ingroup engine
    * \brief Total number of model coordinates (`view.n_coordinates()`).
@@ -379,6 +415,122 @@ struct row_model {
    */
   int n_coordinates() const { return view.n_coordinates(); }
 };
+
+/**
+ * \ingroup engine
+ * \brief Bytes of team scratch memory one thread needs to assemble one block of a row kernel on the scratch route.
+ *
+ * The block's local coordinates \f$x_l\f$ (\f$L\f$ numbers), and for `gradient` and the two informations the local
+ * gradient (\f$L\f$), and for the two informations the lower triangle of the local Hessian
+ * (\f$L(L+1)/2\f$): \f$8L\f$, \f$16L\f$ or \f$8\,(2L + L(L+1)/2)\f$ bytes, \f$L\f$ = `M.n_local()`.
+ *
+ * \param M Built device model view.
+ * \param q The quantity of the kernel.
+ * \return Bytes per thread.
+ * \see row_accumulator_route, row_scratch_team_size(), \ref engine
+ */
+inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity q) {
+  const std::size_t L = static_cast<std::size_t>(M.n_local());
+  const bool g = q != row_quantity::value;
+  const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information;
+  return sizeof(double) * (L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0));
+}
+
+namespace detail_scratch {
+
+using exec = Kokkos::DefaultExecutionSpace;
+using team_policy = Kokkos::TeamPolicy<exec>;
+
+// Tests set this to take the scratch route on a model that fits the stack.
+inline bool force_scratch_route = false;
+
+// The part of the device's reserve that does not depend on the buffers (measured 161 to 182 MB).
+inline constexpr std::size_t fixed_reserve = std::size_t(170) << 20;
+
+inline std::size_t team_scratch_max() { return static_cast<std::size_t>(team_policy::scratch_size_max(1)); }
+
+// The free memory of the device, read with cudaMemGetInfo: 0 on the host and on a device that is not CUDA.
+inline std::size_t device_free_bytes() {
+#if defined(KOKKOS_ENABLE_CUDA)
+  std::size_t fr = 0, tot = 0;
+  if (cudaMemGetInfo(&fr, &tot) != cudaSuccess) return 0;
+  return fr;
+#else
+  return 0;
+#endif
+}
+
+// The bytes the scratch route may reserve: the model's limit when set; otherwise the free device memory less
+// 8 N^2 bytes, the fixed reserve and 10 per cent; no bound where the free memory is not read (the host, a device
+// that is not CUDA).
+inline std::size_t memory_figure(std::size_t limit, int N) {
+  if (limit > 0) return limit;
+  const std::size_t fr = device_free_bytes();
+  if (fr == 0) return std::numeric_limits<std::size_t>::max();
+  const std::size_t dense = sizeof(double) * static_cast<std::size_t>(N) * static_cast<std::size_t>(N);
+  const std::size_t taken = dense + fixed_reserve;
+  return fr > taken ? (fr - taken) / 10 * 9 : 0;
+}
+
+}  // namespace detail_scratch
+
+/**
+ * \ingroup engine
+ * \brief Team size of the scratch route for buffers of `bytes` per thread: on a device 16, halved while a team
+ *        would hold more than Kokkos's level-1 scratch limit; one on the host.
+ * \param bytes Bytes of scratch per thread (row_block_scratch_bytes()).
+ * \return Threads per team, or 0 when one thread alone exceeds the limit.
+ * \see row_accumulator_route, \ref engine
+ */
+inline int row_scratch_team_size(std::size_t bytes) {
+  const std::size_t cap = detail_scratch::team_scratch_max();
+  int t = std::is_same_v<detail_scratch::exec, Kokkos::DefaultHostExecutionSpace> ? 1 : 16;
+  while (t > 0 && static_cast<std::size_t>(t) * bytes > cap) t /= 2;
+  return t;
+}
+
+namespace detail_scratch {
+
+// Threads that hold a buffer at once: Kokkos reserves level-1 scratch for the teams launched, at most as many as
+// the device keeps resident.
+inline std::size_t holding_threads(int n_blocks, int team) {
+  const std::size_t T = static_cast<std::size_t>(team);
+  const std::size_t league = (static_cast<std::size_t>(n_blocks) + T - 1) / T;
+  const std::size_t resident = std::max<std::size_t>(1, static_cast<std::size_t>(exec().concurrency()) / T);
+  return std::min(league, resident) * T;
+}
+
+inline std::string megabytes(std::size_t b) { return std::to_string(static_cast<double>(b) / 1e6) + " MB"; }
+
+// Refuses a kernel on the scratch route whose buffers do not fit: one thread above Kokkos's per-team limit, or all
+// the threads that hold a buffer above the memory figure.
+inline void check_scratch(const std::string& who, const std::string& what, std::size_t bytes, int n_blocks, int N,
+                          std::size_t limit) {
+  const int T = row_scratch_team_size(bytes);
+  if (T == 0)
+    throw std::invalid_argument(who + ": one thread of the " + what + " needs " + megabytes(bytes) +
+                                " of scratch, above the " + megabytes(team_scratch_max()) + " a team may hold");
+  const std::size_t threads = holding_threads(n_blocks, T);
+  const std::size_t need = threads * bytes, have = memory_figure(limit, N);
+  if (need > have)
+    throw std::invalid_argument(who + ": the " + what + " needs " + std::to_string(bytes) + " bytes of scratch per thread; " +
+                                std::to_string(threads / T) + " teams of " + std::to_string(T) + " threads need " +
+                                megabytes(need) + " and " + (limit > 0 ? "the scratch_memory_limit is " : "the device has ") +
+                                megabytes(have) + (limit > 0 ? "" : " for them (free memory less 8 N^2 bytes, 170 MB and 10 per cent)"));
+}
+
+}  // namespace detail_scratch
+
+namespace detail_scratch {
+
+// The route the row kernels of model m take: the scratch route when a block has more than row_stack_local_capacity
+// local slots (or the tests force it). Reported in row_kernel_counts::accumulator_route_used.
+inline row_accumulator_route rows_route(const row_model& m) {
+  return m.view.n_local() > row_stack_local_capacity || force_scratch_route ? row_accumulator_route::scratch
+                                                                            : row_accumulator_route::stack;
+}
+
+}  // namespace detail_scratch
 
 namespace detail_row_model {
 
@@ -390,8 +542,10 @@ namespace detail_row_model {
  * \ingroup engine
  * \brief Validates a model specification, sorts and blocks units by group, and copies data to the device.
  *
- * Checks predictor, node, parameter, and local-slot capacities, topological node ordering, array lengths,
- * and group coordinate bounds, throwing `std::invalid_argument` if any check fails. Units are stably
+ * Checks predictor, node and parameter capacities, topological node ordering, array lengths, and group
+ * coordinate bounds, throwing `std::invalid_argument` if any check fails; a model whose blocks have more than
+ * row_stack_local_capacity local slots is also refused when the buffers of its information kernel on the
+ * scratch route do not fit the device (row_model_spec::scratch_memory_limit), with the bytes in the message. Units are stably
  * sorted by their tuple of groups (one per grouping), partitioned into contiguous blocks of one tuple
  * of at most `rows_per_block` units, mapped to local coordinate slots, and mirrored to
  * `Kokkos::DefaultExecutionSpace::memory_space`. The layout of the information and the coordinates of
@@ -428,10 +582,6 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   const int K = static_cast<int>(gr.size());
   if (K > row_grouping_capacity) refuse("more than " + std::to_string(row_grouping_capacity) + " groupings");
-  int n_local = s.n_global;
-  for (const auto& c : gr) n_local += c.width;
-  if (n_local > row_local_capacity)
-    refuse("more than " + std::to_string(row_local_capacity) + " local slots (global coordinates plus one group of each grouping)");
   if (!s.weight.empty() && static_cast<int>(s.weight.size()) != n) refuse("weight must have n entries");
   if (!s.offset.empty() && static_cast<int>(s.offset.size()) != R) refuse("offset must have one column per predictor");
   for (const auto& o : s.offset)
@@ -622,6 +772,12 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
 
   for (int k = 0; k < nn; ++k) v.nodes[k] = s.nodes[k];
   for (int j = 0; j < P; ++j) v.param_value[j] = s.param_value[j];
+  m.scratch_memory_limit = s.scratch_memory_limit;
+  // the largest row kernel (the information) on the scratch route must fit the device
+  if (v.n_local() > row_stack_local_capacity)
+    detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
+                                  " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
+                                  v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);
   return m;
 }
 
