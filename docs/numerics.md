@@ -17036,3 +17036,103 @@ from 2 times (integral side, order 2) to 1300 times (series side, order 0, large
 together with the shared-node fixed quadrature rule of negbin2's section, which rewrites the integrand
 anyway. A second double integral directly in (mu, theta) was measured and set aside: exact against mpmath
 (1e-33) and accurate at r >= 1, but it fails at small r and costs 1e6 to 1e9 ns a call.
+
+## The log-mass of betabinom by the sums: logarithms of ratios close to 1 with compensated numerators (2026-12-03)
+
+**What.** `detail_betabinom::logpmf_sums` (`include/laplace/distrib/betabinom.hpp`), the value of
+`betabinom_distrib::logpmf()` wherever the bounded-cost form is not taken (n <= 8, or outside
+10 sigma <= min(mu, 1 - mu)), is rewritten; the dispatch between the two routes and every derivative
+are unchanged. It summed, paired at each shift i,
+
+    l = log C(n, y) + sum_(i<y) log(mu + i sigma) + sum_(i<n-y) log(1 - mu + i sigma) - sum_(i<n) log(1 + i sigma),
+
+with log C(n, y) in Loader's form. Once n sigma is large, the terms below min(y, n - y) are each of
+the size of log(i sigma) and those above it of the size of -log(i sigma): the running sum climbs to
+the size of n log(n sigma) and comes back down to a log-mass of the size of 10, so its last bits
+carry the error. Measured against mpmath (300 bits from loggamma; 1145 points, mu in {0.02, 0.3, 0.5, 0.97}, sigma in {1e-4, 1e-3, 0.05, 1, 100,
+1e5}, n in {7, 50, 1e3, 1e4, 1e5}, y at the two ends, the quartiles and the mean plus or minus one
+and two standard deviations), outside the region of the bounded-cost form: 102 ulp at n = 7, 144 at
+50, 4.98e3 at 1e3, 2.09e5 at 1e4 and 2.11e8 at 1e5 (mu = 0.5, sigma = 1e5).
+
+**How.** With k the smaller of y and n - y and m = n - k (the mass of n - y at 1 - mu when n - y is
+the smaller, so that a is mu or 1 - mu and b the other), A_i = a + i sigma, B_j = b + j sigma and
+C_i = 1 + i sigma, the product of the C splits at k, and log C(n, k) = sum_(j<m) log((k + 1 + j) /
+(1 + j)) goes into the second half:
+
+    l = sum_(i<k) log(A_i / C_i) + sum_(j<m) log(B_j (k + 1 + j) / ((1 + j) C_(k+j))).
+
+Each ratio minus 1 has an exact form, -b / C_i for the first and
+(k (b - sigma) - a (1 + j)) / ((1 + j) C_(k+j)) for the second, so every term is log1p of a small
+argument x wherever the ratio is near 1, and the log of the ratio itself where the ratio is below 1/2.
+log1p is taken as log u + (x - (u - 1)) / u with u = 1 + x rounded, where u - 1 and x - (u - 1) are
+exact for u in [1/2, 2]: as accurate as the platform's log1p and a quarter of its cost (on one
+thread at n = 1e4, 3.8e5 ns with the platform's log1p, 9.7e4 with this form). The terms are
+accumulated with Neumaier's compensation.
+
+The numerators are compensated as well. 1 - mu is rounded once, and k (b - sigma) and a (1 + j)
+are rounded; those roundings are the same in every term or grow with j, so their effect on the sum
+does not average out, and it grows as sigma comes down towards the cut and as n grows. Each is
+carried as a low part: 1 - mu = q1 + q1_lo with q1_lo = (1 - q1) - mu exact (Sterbenz's lemma),
+b - sigma by TwoSum, the two products by TwoProd, their difference by TwoSum. The low part of a
+term's x enters as x_lo / (1 + x), the first-order change of log(1 + x), or as the matching relative
+change of the ratio on the branch that takes its log; these corrections are summed apart and added
+to Neumaier's c. The error-free steps are those of the double-double arithmetic
+(`math/detail/double_double.hpp`), whose operations on the device are __dadd_rn, __dsub_rn and
+__dmul_rn with an explicit fma for the product's remainder, so that FMA contraction cannot fuse a
+product into the sum that follows it; the low parts' own arithmetic goes through the same
+operations, so that host and device round them alike.
+
+**Measured, candidates.** Worst ulp / median ns per call on one host thread (gcc), outside the region
+of the bounded-cost form, on the 1145 points above:
+
+| n | earlier sums | earlier sums, Neumaier | ratios, plain sum | ratios, log of the ratio | ratios, log1p, Neumaier | the same, compensated numerators (chosen) |
+|---|---|---|---|---|---|---|
+| 7 | 102 / 282 | 102 / 446 | 3.71 / 221 | 90 / 67 | 2.35 / 76 | 0.888 / 86 |
+| 50 | 144 / 446 | 145 / 1.85e3 | 9.92 / 1.81e3 | 225 / 438 | 2.42 / 512 | 1.59 / 560 |
+| 1e3 | 4.98e3 / 6.0e3 | 5.03e3 / 3.7e4 | 53.1 / 3.7e4 | 5.0e3 / 8.6e3 | 3.95 / 9.9e3 | 1.67 / 1.1e4 |
+| 1e4 | 2.09e5 / 5.7e4 | 9.98e4 / 3.7e5 | 300 / 3.7e5 | 1.0e5 / 8.3e4 | 4.39 / 9.7e4 | 1.07 / 1.1e5 |
+| 1e5 | 2.11e8 / 6.1e5 | 9.88e5 / 3.8e6 | 1.25e3 / 3.8e6 | 9.8e5 / 7.4e5 | 5.61 / 9.1e5 | 0.832 / 9.7e5 |
+
+That grid does not reach the band just above the cut, where sigma is close to min(mu, 1 - mu) / 10.
+There (873 points at sigma =
+f min(mu, 1 - mu) / 10 with f in {1.05, 1.2, 2, 5, 25}, the same mu, n in {50, 1e3, 1e4, 1e5}),
+worst ulp over f:
+
+| n | earlier sums | ratios, log1p, Neumaier | the same, second numerator only compensated | the same, both compensated (chosen) | bounded-cost form |
+|---|---|---|---|---|---|
+| 50 | 46 | 4.15 | 2.23 | 1.93 | 24.2 |
+| 1e3 | 6.06e3 | 11 | 7.17 | 2.41 | 755 |
+| 1e4 | 1.34e5 | 34.2 | 10.8 | 10.8 | 6.88e3 |
+| 1e5 | 6.61e6 | 82 | 19.6 | 9.62 | 5.49e4 |
+
+The uncompensated numerators give 82 ulp at f = 1.05, n = 1e5 (mu = 0.97, y = 97000), and the
+compensated ones 9.62, at about 10 per cent more time. The bounded-cost form, whose value has no
+series and can be evaluated outside its region, is worse than every form of the sums across the band
+(3.8 to 5.5e4 ulp), so the cut of the value is not moved into it.
+
+**Measured, library.** Against the 507 log-mass rows of `tests/data/reference/distrib_betabinom.csv`
+(93 from the earlier grid, 162 at n in {1e3, 1e4, 1e5}, sigma in {1, 100, 1e5}, mu in {0.02, 0.3,
+0.97}, and 252 in the band, f in {1.05, 2, 5}, mu in {0.02, 0.3, 0.5, 0.97}, n in {1e3, 1e4, 1e5};
+the last two sets value only), evaluated inside a Kokkos kernel: worst by the sums 9.62 ulp on gcc
+and 5.55 on CUDA (sm_89), both at mu = 0.02, sigma = 0.0021, n = 1e5; test bound 14.5 ulp, flat over
+sizes 1 to 1e5 and sigma from 1.05 times the cut to 1e5, where it was 95 (n / 50)^(3/2). The derivatives of log F by the generic summation
+route moved at order 2: 78.6 ulp on both builds at mu = 0.02, sigma = 0.25, n = 50, y = 1, against a
+bound of 51 set with the earlier value route. The masses and their first two derivatives in mu are
+within 0.5, 2.6 and 3.1 ulp at y = 0 to 4 there, so the figure is the generic
+route amplifying a change in the last bits of its inputs; the bound is now 118.
+
+**Speed** (`benchmarks/distrib_betabinom.cpp`): ns per call, one host thread / 16 OpenMP threads, of the value by the sums at the
+points of the route lines: 163 / 1.34e3 at n = 16, 1.57e3 / 1.38e3 at n = 160, 1.01e4 / 2.40e3 at
+n = 1000 and 9.75e4 / 1.51e4 at n = 1e4; on CUDA (sm_89) 697, 4.62e3, 3.13e4 and 3.14e5. Without the
+compensated numerators the same lines measured 231, 1.66e3, 1.07e4 and 1.03e5 on one thread and 566,
+3.31e3, 2.13e4 and 2.08e5 on CUDA:
+on the host the difference is within the run-to-run spread, on the device the compensation costs
+about 1.5 times, its error-free steps being operations that are never fused. The cut of the value
+is unchanged at n = 8; at n = 16 the sums cost 163 ns and the bounded-cost form 325 on one thread
+in this run.
+
+**Open.** The derivatives by the sums still follow (n/50)^(3/2) (8.78e3 ulp at order 1, n = 1000,
+sigma = 1). Inside its region the bounded-cost form reaches 3.93e3 ulp on the value at n = 1e5
+(mu = 0.5, sigma = 0.05, y = 99999), where the sums in this form measure 77.3 ulp at worst over the
+same region at n = 1e5 (mu = 0.02, sigma = 1e-4) but cost 1.1e6 ns against 190. Neither is part of
+this change.

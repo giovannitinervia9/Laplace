@@ -67,6 +67,13 @@ PARAMS = [
     (0.3, 0.01, 100000.0),
     (0.5, 1.0, 1000.0),
 ]
+# the log-mass alone (no derivatives) where the sums over the shifts are taken at a large size:
+# sigma from 1 to 1e5 with mu near both ends and inside, the sizes 1e3 to 1e5, and the band just
+# above the cut of the bounded-cost form, sigma = f min(mu, 1 - mu) / 10 with f = 1.05, 2 and 5
+PARAMS_VALUE = [(mu, sg, n) for n in (1000.0, 10000.0, 100000.0) for mu in (0.02, 0.3, 0.97)
+                for sg in (1.0, 100.0, 1e5)]
+PARAMS_VALUE += [(mu, f * min(mu, 1.0 - mu) / 10.0, n) for n in (1000.0, 10000.0, 100000.0)
+                 for mu in (0.02, 0.3, 0.5, 0.97) for f in (1.05, 2.0, 5.0)]
 # log F and log(1 - F) cost a raised working precision per component: the small sizes only
 SIZE_MAX_CDF = 50.0
 
@@ -296,13 +303,13 @@ def ys_for(mu, sigma, n):
 
 
 def task(job):
-    kind, mu, sigma, n = job
+    kind, mu, sigma, n, maxk = job
     ys = [v for v in ys_for(mu, sigma, n) if v == math.floor(v) or kind != 0]
     if kind != 0:
         ys = ys[:4]
     lines, dropped = [], 0
     for y in ys:
-        for K in range(0, MAXK + 1):
+        for K in range(0, maxk + 1):
             for b in range(0, K + 1):
                 r = row(kind, y, mu, sigma, n, K, b)
                 if r is None:
@@ -319,8 +326,9 @@ def init():
 
 def main():
     check_forms()
-    jobs = [(0, mu, sg, n) for (mu, sg, n) in PARAMS]
-    jobs += [(k, mu, sg, n) for k in (1, 2) for (mu, sg, n) in PARAMS if n <= SIZE_MAX_CDF]
+    jobs = [(0, mu, sg, n, MAXK) for (mu, sg, n) in PARAMS]
+    jobs += [(k, mu, sg, n, MAXK) for k in (1, 2) for (mu, sg, n) in PARAMS if n <= SIZE_MAX_CDF]
+    jobs += [(0, mu, sg, n, 0) for (mu, sg, n) in PARAMS_VALUE]
     with Pool(8, initializer=init) as pool:
         res = pool.map(task, jobs)
     n_rows = dropped = 0

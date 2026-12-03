@@ -19,12 +19,11 @@
 //                   - sum_(i<n) log(1 + i sigma).
 //
 // Every term is regular at sigma = 0, where the sums vanish and the value is the binomial's
-// log C(n, y) + y log mu + (n - y) log(1 - mu); no limit and no series is needed there. The cost is
-// n + 1 logarithms for the value and n + 1 terms per order for the derivatives. Accumulating the
-// first two sums as products of their positive terms, with one logarithm taken whenever the running
-// product leaves [2^-512, 2^512], was measured and dropped: it saves 11 per cent of the value at
-// n = 1e4 and costs two orders of magnitude of accuracy, because the relative error of a product of
-// n factors is n eps while n independent logarithms accumulate sqrt(n) eps.
+// log C(n, y) + y log mu + (n - y) log(1 - mu); no limit and no series is needed there. The value
+// is not summed in this form: its two halves cancel, so logpmf_sums regroups the same factors, with
+// log C(n, y), into n logarithms of ratios close to 1, each a log1p of an exact small argument,
+// with a compensated accumulation. The cost is n logarithms for the value and n + 1 terms per order
+// for the derivatives.
 //
 // The derivatives are the same sums differentiated term by term. Each logarithm is a logarithm of
 // an affine function of (mu, sigma), so with K = p + q derivatives, p in mu and q in sigma,
@@ -39,10 +38,6 @@
 // (a, b) composed with a = mu / sigma carry inner factors of the size of sigma^-(K+1) against a
 // result of the size of one, a relative loss of sigma^-K at the binomial limit, the same trap
 // negbin1's shape chain has (negbin_core.hpp).
-//
-// log C(n, y) is taken in Loader's form, (1/2) log(n / (2 pi y (n - y))) + delta(n) - delta(y)
-// - delta(n - y) + n H(y / n) with delta Stirling's error and n H = -y log(y/n) - (n - y) log(1 - y/n),
-// so that no term is larger than the result.
 //
 // The support is finite, so the expected information and its derivatives come from the generic
 // sum over the support (distrib_expected_info<K> of generic_info.hpp), which is exact there, and
@@ -60,6 +55,7 @@
 // deviances of the route of bounded cost below are taken through
 #include <laplace/distrib/negbin_core.hpp>
 #include <laplace/math/chain_pair.hpp>
+#include <laplace/math/detail/double_double.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/stirling.hpp>
 
@@ -68,14 +64,6 @@
 namespace laplace::distrib {
 
 namespace detail_betabinom {
-
-// log C(n, y) in Loader's form, for 0 < y < n (0 at the two ends)
-LAPLACE_HD double log_choose(double n, double y) {
-  if (y <= 0.0 || y >= n) return 0.0;
-  const double m = n - y, p = y / n;
-  return 0.5 * math::log(n / (6.28318530717958647693 * y * m)) + math::stirling_error(n) -
-         math::stirling_error(y) - math::stirling_error(m) - y * math::log(p) - m * Kokkos::log1p(-p);
-}
 
 // The three shifted sums in one pass, paired term by term. They cancel against each other, and
 // each is far larger than the result once the size grows: at (mu, sigma, n) = (0.02, 0.25, 50) and
@@ -135,22 +123,92 @@ LAPLACE_HD void shift_sums(double mu, double q1, double sigma, double y, double 
   }
 }
 
-// the log-mass by the sums over the integer shifts: one logarithm a term, of the product of
-// whichever of A = mu + i sigma and B = 1 - mu + i sigma is still in range over C = 1 + i sigma,
-// since the three sums cancel against each other and are therefore paired at each i and not summed
-// apart (the ratio is taken first, so that a size of 1e8 with a large sigma does not overflow)
-LAPLACE_HD double logpmf_sums(double mu, double sigma, double n, double y) {
-  const double q1 = 1.0 - mu;
-  double s = log_choose(n, y);
-  for (double i = 0.0; i < n; i += 1.0) {
-    const double c = 1.0 + i * sigma;
-    const bool ha = i < y, hb = i < n - y;
-    if (ha && hb) s += math::log(((mu + i * sigma) / c) * (q1 + i * sigma));
-    else if (ha) s += math::log((mu + i * sigma) / c);
-    else if (hb) s += math::log((q1 + i * sigma) / c);
-    else s -= Kokkos::log1p(i * sigma);
+// log r for a ratio r = 1 + x given both: log r itself when r < 1/2, where log is accurate and x
+// is not small, and otherwise log1p(x) as log u + (x - (u - 1)) / u with u = 1 + x rounded, which
+// is as accurate as the platform's log1p at a quarter of its cost (measured on gcc). For u in
+// [1/2, 2], u - 1 and x - (u - 1) are exact (Sterbenz's lemma), so the correction is the rounding
+// of 1 + x divided by u. The form has no product to fuse, so FMA contraction cannot change it, and
+// it must not be simplified algebraically (x - (u - 1) is 0 in exact arithmetic).
+LAPLACE_HD_FORCEINLINE double log_ratio(double r, double x) {
+  if (r < 0.5) return math::log(r);
+  const double u = 1.0 + x;
+  return math::log(u) + (x - (u - 1.0)) / u;
+}
+
+// Neumaier's compensated sum: the rounding of each addition is kept in c, taken from whichever of
+// the two operands is larger in magnitude. Written out, with no reassociation allowed (no fast-math
+// assumption): (s - t) + x and (x - t) + s are 0 in exact arithmetic.
+struct log_ratio_sum {
+  double s = 0.0, c = 0.0;
+  LAPLACE_HD_FORCEINLINE void add(double x) {
+    const double t = s + x;
+    c += (Kokkos::fabs(s) >= Kokkos::fabs(x)) ? (s - t) + x : (x - t) + s;
+    s = t;
   }
-  return s;
+};
+
+// The log-mass by the sums over the integer shifts, paired as ratios close to 1. With k the smaller
+// of y and n - y and m = n - k (the mass of n - y at 1 - mu when n - y is the smaller, so that a is
+// mu or 1 - mu and b the other, both as given), A_i = a + i sigma, B_j = b + j sigma and
+// C_i = 1 + i sigma, the product over the shifts splits as C_0 ... C_(n-1) = (C_0 ... C_(k-1))
+// (C_k ... C_(n-1)), and log C(n, k) = sum_(j<m) log((k + 1 + j) / (1 + j)) goes into the second
+// half:
+//
+//   l = sum_(i<k) log(A_i / C_i) + sum_(j<m) log(B_j (k + 1 + j) / ((1 + j) C_(k+j))).
+//
+// Each ratio minus 1 has an exact form, -b / C_i for the first and
+// (k (b - sigma) - a (1 + j)) / ((1 + j) C_(k+j)) for the second, so every term is log1p of a small
+// x wherever the ratio is near 1. Summing the shifts apart instead, as l = log C(n, y) +
+// sum_(i<y) log A_i + sum_(i<n-y) log B_i - sum_(i<n) log C_i paired at each i, leaves two halves of
+// the size of n log(n sigma) that cancel to a result of the size of 10. The accumulation is
+// compensated (Neumaier), because without it the running sum of n terms carries the error.
+//
+// The numerators are compensated too. 1 - mu is rounded once, k (b - sigma) and a (1 + j) are
+// rounded, and those roundings are the same in every term or grow with j, so their effect on the sum
+// does not average out: it grows as sigma comes down to the cut of the bounded-cost form and as n
+// grows. Each is therefore carried as a low part: 1 - mu = q1 + q1_lo with q1_lo = (1 - q1) - mu
+// exact (Sterbenz's lemma), b - sigma by TwoSum, the two products by TwoProd, their difference by
+// TwoSum; the low part of a term's x enters as x_lo / (1 + x), the first-order change of log(1 + x),
+// or as the matching relative change of r on the branch that takes log r. These corrections are
+// summed apart and added to Neumaier's c. The error-free steps are ddm::two_sum and ddm::two_prod
+// (double_double.hpp), whose operations are __dadd_rn, __dsub_rn and __dmul_rn on the device with
+// an explicit fma for the product's remainder, so that FMA contraction cannot fuse a product into
+// the sum that follows it and break their exactness; the low parts' own arithmetic goes through
+// ddm::add and ddm::mul for the same reason, so that host and device round them alike.
+//
+// Measured against mpmath outside the region of the bounded-cost form: the earlier sums reached
+// 2.1e8 ulp at n = 1e5; this form without the compensated numerators 82 ulp just above the cut
+// (sigma = 1.05 min(mu, 1 - mu) / 10, n = 1e5); with them, as here, the figures of
+// test_betabinom.cpp (the bound of the value by the sums).
+LAPLACE_HD double logpmf_sums(double mu, double sigma, double n, double y) {
+  using math::detail::ddm::add;
+  using math::detail::ddm::mul;
+  using math::detail::ddm::sub;
+  const bool mirror = n - y < y;
+  const double k = mirror ? n - y : y, m = n - k;
+  const double q1 = 1.0 - mu, q1_lo = sub(sub(1.0, q1), mu);  // 1 - mu = q1 + q1_lo exactly
+  const double a = mirror ? q1 : mu, b = mirror ? mu : q1;
+  const double a_lo = mirror ? q1_lo : 0.0, b_lo = mirror ? 0.0 : q1_lo;
+  log_ratio_sum s;
+  double corr = 0.0;  // the first-order effect of the low parts, summed apart
+  for (double i = 0.0; i < k; i += 1.0) {
+    const double c = 1.0 + i * sigma, A = a + i * sigma, r = A / c, x = -b / c;
+    s.add(log_ratio(r, x));
+    corr += (r < 0.5) ? a_lo / A : (-b_lo / c) / (1.0 + x);
+  }
+  const auto d = math::detail::ddm::two_sum(b, -sigma);  // b - sigma
+  auto kb = math::detail::ddm::two_prod(k, d.hi);        // k (b - sigma)
+  kb.lo = add(kb.lo, mul(k, add(d.lo, b_lo)));
+  for (double j = 0.0; j < m; j += 1.0) {
+    const double den = (1.0 + j) * (1.0 + (k + j) * sigma);
+    const auto p = math::detail::ddm::two_prod(a, 1.0 + j);  // a (1 + j)
+    const auto N = math::detail::ddm::two_sum(kb.hi, -p.hi);
+    const double N_lo = sub(add(N.lo, kb.lo), add(p.lo, mul(a_lo, 1.0 + j)));
+    const double B = b + j * sigma, x = N.hi / den, r = B * (k + 1.0 + j) / den;
+    s.add(log_ratio(r, x));
+    corr += (r < 0.5) ? b_lo / B : (N_lo / den) / (1.0 + x);
+  }
+  return s.s + (s.c + corr);
 }
 
 // the derivatives of order K by the sums, into t[0..K]
@@ -435,7 +493,8 @@ struct betabinom_distrib {
    * \ingroup distrib_betabinom
    * \brief Evaluates the log-mass \f$\log p(y; \mu, \sigma)\f$.
    *
-   * Evaluates paired sums over the integer shifts for \f$n \le 8\f$ or outside
+   * Evaluates the sums over the integer shifts, taken as logarithms of ratios close to \f$1\f$ with
+   * compensated numerators and a compensated sum, for \f$n \le 8\f$ or outside
    * \f$10\sigma \le \min(\mu, 1 - \mu)\f$, and a bounded-cost form through Stirling's error above, so
    * that the two log-betas are never formed and the value at \f$\sigma \to 0\f$ is the binomial's.
    * Returns \f$-\infty\f$ when \f$y\f$ is not an integer in \f$\{0, \dots, n\}\f$.

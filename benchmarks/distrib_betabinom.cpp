@@ -136,6 +136,8 @@ int main(int argc, char** argv) {
     size_lines(0.4, 0.5, 100.0, 1 << 8, true);
     size_lines(0.4, 0.05, 1000.0, 1 << 6, false);
     size_lines(0.4, 0.01, 10000.0, 1 << 4, false);
+    // a large size outside the region of the bounded-cost form, where the value is the sums'
+    size_lines(0.3, 1.0, 10000.0, 1 << 4, false);
     // the two routes side by side, inside the region of the second (10 sigma <= min(mu, 1 - mu))
     for (double size : {16.0, 160.0, 1000.0, 10000.0}) route_lines(0.4, 0.002, size, 1 << 6);
   }

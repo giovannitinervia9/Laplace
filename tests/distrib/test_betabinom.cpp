@@ -362,6 +362,26 @@ void betabinom_kernel_case() {
   }
 }
 
+// the log-mass at the points (mu, sigma, n, y) inside one kernel, so that the comparison with mpmath
+// reads the device's own values on the CUDA build
+std::vector<double> betabinom_logpmf_in_kernel(const std::vector<std::array<double, 4>>& pts) {
+  const int np = int(pts.size());
+  Kokkos::View<double**, Kokkos::LayoutRight> in("in", np, 4);
+  Kokkos::View<double*> out("out", np);
+  auto hin = Kokkos::create_mirror_view(in);
+  for (int i = 0; i < np; ++i)
+    for (int c = 0; c < 4; ++c) hin(i, c) = pts[i][c];
+  Kokkos::deep_copy(in, hin);
+  Kokkos::parallel_for(
+      "distrib_betabinom_logpmf", np, KOKKOS_LAMBDA(const int i) {
+        out(i) = ld::betabinom_distrib{in(i, 0), in(i, 1), in(i, 2)}.logpmf(in(i, 3));
+      });
+  auto hout = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
+  std::vector<double> v(np);
+  for (int i = 0; i < np; ++i) v[i] = hout(i);
+  return v;
+}
+
 TEST_CASE("distrib betabinom: every order inside a kernel") { betabinom_kernel_case(); }
 
 TEST_CASE("distrib betabinom: every order against mpmath") {
@@ -396,14 +416,16 @@ TEST_CASE("distrib betabinom: every order against mpmath") {
   double worst[3][7] = {};
   double worst_y[3][7] = {}, worst_mu[3][7] = {}, worst_sg[3][7] = {}, worst_n[3][7] = {};
   int worst_b[3][7] = {};
+  double worst_value_sums[5] = {};  // ulp, y, mu, sigma, n
   // Bounds: 1.5 times the worst measured on the gcc (Serial + OpenMP) and the CUDA build
   // (2026-11-15, LAPLACE_PRINT_ERRORS), per kind and order, and for the mass per route as well,
   // since the two routes fail differently.
   //
-  // Where the sums over the integer shifts are taken, the error is the n + 1 roundings of their one
-  // pass and it follows (n/50)^(3/2) closely over the reference sizes 1 to 1e4: the worst ulp
-  // divided by that factor stays between 28 and 163 over every order and every size, so that bound
-  // carries the factor and stays tight at the sizes the family is normally used with.
+  // Where the sums over the integer shifts are taken for a derivative, the error is the n + 1
+  // roundings of their one pass and it follows (n/50)^(3/2) closely over the reference sizes 1 to
+  // 1e4: the worst ulp divided by that factor stays between 28 and 163 over every derivative order
+  // and every size, so that bound carries the factor and stays tight at the sizes the family is
+  // normally used with.
   //
   // Where the form of bounded cost is taken the error does not follow the size, so the bound is
   // flat; it is wider at the value and the first two orders because that form splits the log-mass
@@ -413,20 +435,39 @@ TEST_CASE("distrib betabinom: every order against mpmath") {
   //
   // The two cumulative kinds are the generic summation route's own accuracy, measured in its own
   // section, and their references stop at n = 50, so their bounds are flat.
-  const double bound_sums[7] = {95.0, 150.0, 57.0, 73.0, 57.0, 43.0, 245.0};
+  //
+  // The value by the sums is taken as logarithms of ratios close to 1 with compensated numerators
+  // and a compensated accumulation: the bound is flat, 1.5 times the worst of the two builds
+  // (2026-12-03) over sizes 1 to 1e5 and sigma from 1.05 times the cut of the bounded-cost form to
+  // 1e5, 9.62 ulp on gcc and 5.55 on CUDA, both at mu = 0.02, sigma = 0.0021, n = 1e5. log F at
+  // order 2 was re-measured the same day: 78.6 ulp at mu = 0.02, sigma = 0.25, n = 50, y = 1, where
+  // the masses and their first two derivatives are within 3.1 ulp, so that figure is the generic
+  // route's own amplification of the last bits of the masses (under 51 ulp with the earlier value
+  // route).
+  const double bound_sums_value = 14.5;
+  const double bound_sums[7] = {0.0, 150.0, 57.0, 73.0, 57.0, 43.0, 245.0};  // [0] unused, the value above
   const double bound_stirling[7] = {780.0, 2750.0, 235.0, 36.0, 41.0, 35.0, 37.0};
-  const double bound_cdf[2][7] = {{85.0, 72.0, 51.0, 3400.0, 3.3e4, 4.1e5, 6.1e6},
+  const double bound_cdf[2][7] = {{85.0, 72.0, 118.0, 3400.0, 3.3e4, 4.1e5, 6.1e6},
                                   {70.0, 74.0, 110.0, 1500.0, 2.2e4, 1.9e5, 3.7e6}};
   // the route is the library's own choice, so the test and the code cannot drift apart
   const auto bound_at = [&](int kind, int K, double mu, double sigma, double n) {
     if (kind != 0) return bound_cdf[kind - 1][K];
     if (ld::detail_betabinom::use_stirling(mu, sigma, n, K)) return bound_stirling[K];
+    if (K == 0) return bound_sums_value;
     const double r = n > 50.0 ? n / 50.0 : 1.0;
     return bound_sums[K] * r * std::sqrt(r);
   };
-  for (const auto& r : rows) {
+  // the log-mass itself is read from a kernel, on the device in the CUDA build
+  std::vector<std::array<double, 4>> pts;
+  std::vector<int> at(rows.size(), -1);
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (rows[i].kind == 0 && rows[i].K == 0)
+      at[i] = int(pts.size()), pts.push_back({rows[i].mu, rows[i].sigma, rows[i].size, rows[i].y});
+  const std::vector<double> kval = betabinom_logpmf_in_kernel(pts);
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto& r = rows[i];
     const ld::betabinom_distrib d{r.mu, r.sigma, r.size};
-    const double v = r.kind == 0 ? (r.K == 0 ? d.logpmf(r.y) : lderiv(d, r.y, r.K)[r.b])
+    const double v = r.kind == 0 ? (r.K == 0 ? kval[at[i]] : lderiv(d, r.y, r.K)[r.b])
                                  : cderiv_sum(d, r.y, r.K, r.kind == 2)[r.b];
     const double sc = scale_of[std::make_tuple(r.kind, r.y, r.mu, r.sigma, r.size, r.K)];
     const double err = std::fabs((v - r.hi) - r.lo);
@@ -435,10 +476,18 @@ TEST_CASE("distrib betabinom: every order against mpmath") {
       worst_y[r.kind][r.K] = r.y, worst_mu[r.kind][r.K] = r.mu, worst_sg[r.kind][r.K] = r.sigma,
       worst_n[r.kind][r.K] = r.size, worst_b[r.kind][r.K] = r.b;
     worst[r.kind][r.K] = std::fmax(worst[r.kind][r.K], ulp);
+    if (r.kind == 0 && r.K == 0 && !ld::detail_betabinom::use_stirling(r.mu, r.sigma, r.size, 0) &&
+        ulp > worst_value_sums[0])
+      worst_value_sums[0] = ulp, worst_value_sums[1] = r.y, worst_value_sums[2] = r.mu, worst_value_sums[3] = r.sigma,
+      worst_value_sums[4] = r.size;
     INFO("kind " << r.kind << " y " << r.y << " mu " << r.mu << " sigma " << r.sigma << " n " << r.size << " K " << r.K
                  << " b " << r.b << " ulp " << ulp);
     CHECK(ulp <= bound_at(r.kind, r.K, r.mu, r.sigma, r.size));
   }
+  if (std::getenv("LAPLACE_PRINT_ERRORS"))
+    std::printf("betabinom kind 0 K 0 by the sums: max %.3g ulp (y %.6g, mu %.6g, sigma %.6g, n %.6g)\n",
+                worst_value_sums[0], worst_value_sums[1], worst_value_sums[2], worst_value_sums[3],
+                worst_value_sums[4]);
   if (std::getenv("LAPLACE_PRINT_ERRORS"))
     for (int kd = 0; kd < 3; ++kd)
       for (int K = 0; K <= 6; ++K)
