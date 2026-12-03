@@ -60,6 +60,29 @@ LAPLACE_HD_FORCEINLINE bool at_an_atom(const D& d, double y) {
   }
 }
 
+// The number of atom points of a discrete law, which a sweep from its centre may not reach: a sweep
+// stops on a geometric bound that holds for log-concave masses, and an atom far from the parent's
+// mass (an inflated or adjusted zero with the parent's mass at 300) lies beyond it. A discrete
+// parent's atom_mixture declares its points by n_atom_points and atom_point, and none by n_atoms
+// (its support points already carry mass); a discrete law that declares atoms by n_atoms has them
+// read the same way.
+template <class D>
+LAPLACE_HD constexpr int discrete_atom_points() {
+  if constexpr (requires { D::n_atom_points; }) return D::n_atom_points;
+  else return distrib_n_atoms<D>();
+}
+
+// Whether atom point i of a discrete law is one the two sweeps did not visit, they having visited the
+// integers from down to up (none when up < down), and not a repeat of an earlier atom's point, so
+// that every point is added once: a point off the integers is never visited.
+template <class D>
+LAPLACE_HD bool discrete_atom_unreached(const D& d, int i, double down, double up) {
+  const double a = distrib_atom_point(d, i);
+  for (int j = 0; j < i; ++j)
+    if (distrib_atom_point(d, j) == a) return false;
+  return !(Kokkos::floor(a) == a && a >= down && a <= up);
+}
+
 // l(y) of either kind
 template <class D>
 LAPLACE_HD_FORCEINLINE double log_density(const D& d, double y) {
@@ -88,14 +111,16 @@ LAPLACE_HD_FORCEINLINE bool discrete_sweep_within_budget(double s) {
   return 2.0 * s + 2.0 <= static_cast<double>(discrete_sweep_max_terms);
 }
 
-// one direction of the discrete sum, from y0 by step +1 or -1, to the end e (inclusive)
+// one direction of the discrete sum, from y0 by step +1 or -1, to the end e (inclusive); reached is
+// the last point it visited (left as it was when it visits none)
 template <class D, class H>
 LAPLACE_HD void discrete_sweep(const D& d, const H& h, double y0, double e, int step, double c, double s,
-                               math::quad::quad_result& r) {
+                               math::quad::quad_result& r, double& reached) {
   double prev_t = 0.0, prev_m = 0.0;
   for (long n = 0; n < discrete_sweep_max_terms; ++n) {
     const double y = y0 + step * double(n);
     if (step > 0 ? y > e : y < e) return;
+    reached = y;
     const double m = math::exp(log_density(d, y));
     const double t = m == 0.0 ? 0.0 : h(y) * m;
     ++r.evals;
@@ -254,11 +279,12 @@ LAPLACE_HD void panels_vec(const H& h, double a, double b, double c, double s, c
 // discrete_sweep on M components: a direction stops when every component passes its own bound
 template <int M, class D, class H>
 LAPLACE_HD void discrete_sweep_vec(const D& d, const H& h, double y0, double e, int step, double c, double s,
-                                   double* l1, vec_expectation<M>& r) {
+                                   double* l1, vec_expectation<M>& r, double& reached) {
   double prev_t[M] = {}, t[M], prev_m = 0.0;
   for (long n = 0; n < discrete_sweep_max_terms; ++n) {
     const double y = y0 + step * double(n);
     if (step > 0 ? y > e : y < e) return;
+    reached = y;
     const double mass = math::exp(log_density(d, y));
     if (mass == 0.0) {
       for (int m = 0; m < M; ++m) t[m] = 0.0;
@@ -325,8 +351,23 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
     double y0 = Kokkos::floor(c);
     if (y0 < lo) y0 = lo;
     if (y0 > hi) y0 = hi;
-    discrete_sweep_vec<M>(d, h, y0, hi, +1, c, s, l1, r);
-    discrete_sweep_vec<M>(d, h, y0 - 1.0, lo, -1, c, s, l1, r);
+    double up = y0 - 1.0, down = y0;
+    discrete_sweep_vec<M>(d, h, y0, hi, +1, c, s, l1, r, up);
+    discrete_sweep_vec<M>(d, h, y0 - 1.0, lo, -1, c, s, l1, r, down);
+    if constexpr (discrete_atom_points<D>() > 0) {  // the atom points the sweeps did not reach
+      for (int i = 0; i < discrete_atom_points<D>(); ++i) {
+        if (!discrete_atom_unreached(d, i, down, up)) continue;
+        const double a = distrib_atom_point(d, i), mass = math::exp(log_density(d, a));
+        if (mass == 0.0) continue;
+        double v[M];
+        h(a, v);
+        for (int m = 0; m < M; ++m) {
+          const double t = mass * v[m];
+          if (!(Kokkos::fabs(t) < 1e308)) r.converged[m] = false;
+          else r.value[m] += t;
+        }
+      }
+    }
   }
   return r;
 }
@@ -348,7 +389,7 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
  *   \f[
  *   \mathbb{E}[h(Y)] = \sum_y h(y) p(y)
  *   \f]
- *   summed from \f$\lfloor \mathrm{center}() \rfloor\f$ upwards and downwards until the tail bound falls below \f$2^{-60}\f$ of the accumulated sum or \f$2^{20}\f$ terms are reached; a sum whose scale puts the stopping test beyond \f$2^{20}\f$ terms (\f$2\,\mathrm{scale}() + 2 > 2^{20}\f$) is not started.
+ *   summed from \f$\lfloor \mathrm{center}() \rfloor\f$ upwards and downwards until the tail bound falls below \f$2^{-60}\f$ of the accumulated sum or \f$2^{20}\f$ terms are reached; a sum whose scale puts the stopping test beyond \f$2^{20}\f$ terms (\f$2\,\mathrm{scale}() + 2 > 2^{20}\f$) is not started. Because that stopping test holds for log-concave masses, an atom far from the parent's mass lies beyond it; after the sweeps, every unvisited atom point \f$c\f$ is added once with its whole mass \f$\exp(\mathrm{logpmf}(c))\f$, as the continuous route adds its atoms. Those points are the ones the law declares by `n_atom_points` and `atom_point` (an \ref distrib_atom_mixture "atom_mixture" over a discrete parent), or by \ref distrib_atoms "the atom descriptors".
  *
  * \tparam D Distribution type providing `logpdf()` or `logpmf()`, support bounds, `center()`, and `scale()`.
  * \tparam H Integrand functor evaluating \f$y \mapsto h(y)\f$.
@@ -361,7 +402,7 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
  * - For discrete distributions, summation terminates if non-converged after \f$2^{20}\f$ terms per direction, or is not started when \f$2\,\mathrm{scale}() + 2 > 2^{20}\f$.
  *
  * \par Measured accuracy
- * Measured through the moments (see moment_by_integral()): 1.8 eps of the scale on gaussian1 and laplace, 3.0 on gamma1, 0.6 to 6.7 on the Poisson.
+ * Measured through the moments (see moment_by_integral()): 1.8 eps of the scale on gaussian1 and laplace, 3.0 on gamma1, 0.6 to 6.7 on the Poisson. On adjusted and inflated atoms at 0 over a betabinom whose mass sits near 300 and over a negbin2 whose sweep reaches the atom, errors against mpmath from the definition stay within 8.96 eps of the moments (CUDA; 8.2 on gcc) and 7.22 eps of the expected information's largest component (gcc; 6.47 on CUDA).
  *
  * \see moment_by_integral(), distrib_expected_info()
  */
@@ -392,8 +433,24 @@ LAPLACE_HD math::quad::quad_result expectation_by_integral(const D& d, const H& 
     double y0 = Kokkos::floor(c);
     if (y0 < lo) y0 = lo;
     if (y0 > hi) y0 = hi;
-    detail_generic::discrete_sweep(d, h, y0, hi, +1, c, s, r);
-    detail_generic::discrete_sweep(d, h, y0 - 1.0, lo, -1, c, s, r);
+    double up = y0 - 1.0, down = y0;
+    detail_generic::discrete_sweep(d, h, y0, hi, +1, c, s, r, up);
+    detail_generic::discrete_sweep(d, h, y0 - 1.0, lo, -1, c, s, r, down);
+    if constexpr (detail_generic::discrete_atom_points<D>() > 0) {  // the atom points the sweeps did not reach
+      for (int i = 0; i < detail_generic::discrete_atom_points<D>(); ++i) {
+        if (!detail_generic::discrete_atom_unreached(d, i, down, up)) continue;
+        const double a = distrib_atom_point(d, i), mass = math::exp(detail_generic::log_density(d, a));
+        if (mass == 0.0) continue;
+        const double t = h(a) * mass;
+        if (!(Kokkos::fabs(t) < 1e308)) {
+          r.value = t;
+          r.converged = false;
+          return r;
+        }
+        r.value += t;
+        r.error += Kokkos::fabs(t);
+      }
+    }
     r.error = 0x1p-60 * r.error;  // the tail bound used
     return r;
   }

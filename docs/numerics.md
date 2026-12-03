@@ -17305,3 +17305,74 @@ generic sum against walk:
   to a value many orders below the terms. A series in sigma with binomial-moment coefficients would
   be regular at sigma = 0; it is not built.
 - **The 37.9 eps** on a zero by symmetry, described above.
+
+## The generic discrete expectation adds the atom points its sweeps do not reach (2026-12-03)
+
+**What.** The discrete sums of generic_expectation.hpp (expectation_by_integral, and the vector route
+behind the expected information and the moments) walk the support from floor(center()), upwards and
+downwards. A direction stops at the end of the support, or once it is more than 2 scale() + 2 from
+the centre with a falling mass, on a geometric bound that holds for log-concave masses.
+
+An atom_mixture over a discrete parent is not log-concave. Its atom at 0 can lie far below the
+parent's mass, while center() and scale() are the parent's. The sweep then stops before it reaches
+the atom, and the atom's mass is missing from every expectation.
+
+Measured on adjusted and inflated atoms at 0 over betabinom (0.3, 0.01, 1000), whose mass sits near
+300, the expected information was off by 2.7e11 eps of its largest component. The whole error is in
+the u-u component and equals pi0 pi_N^2 (0.125 of 0.25 at u = 0).
+
+The continuous route already adds its atoms apart from the quadrature.
+
+**How.** Each direction records the last point it visited. After the two sweeps, every atom point is
+added once, as exp(logpmf(c)) h(c), unless it was visited:
+
+- a visited point is an integer between the lowest and the highest point the sweeps reached;
+- a point off the integers is never visited;
+- a point repeated among the atoms is taken once.
+
+For a discrete law, exp(logpmf(c)) is the whole mass at c, the atom's and, when the atom is
+inflated, the parent's. That is what the sweep would have added there.
+
+The atom points are read from the law's declared n_atom_points and atom_point. An atom_mixture over
+a discrete parent declares no atoms by n_atoms, because its support points already carry mass. A
+discrete law that declares atoms by n_atoms has them read the same way. A law with no atom points
+compiles to the former code: the addition sits behind an if constexpr on their count.
+
+**Measured.** tools/reference/distrib_generic_discrete_atoms.py writes
+tests/data/reference/distrib_generic_discrete_atoms.csv, from the definition by mpmath at 200 bits:
+E[Y], E[Y^2] and the expected information in the score form, the parent's scores by digammas. The
+cells are adjusted and inflated atoms at 0, at u = -3, 0, 3, over two parents:
+
+- betabinom (0.3, 0.01, 1000), where the sweep stops before the atom;
+- negbin2 (0.5, 1), where the sweep reaches the atom, which must not be counted twice.
+
+Inside a Kokkos kernel, the worst errors are:
+
+| build | moments, eps of the moment | information, eps of the largest component |
+|---|---|---|
+| gcc | 8.2 | 7.22 |
+| CUDA | 8.96 | 6.47 |
+| test bound | 13.4 | 10.9 |
+
+Before the change, the information at the betabinom cells was off by 2.7e11 eps.
+
+Sums that end normally without an atom stay bit-identical. A dump of expectation_by_integral (E[Y^2]
+and E[log1p Y], with their numbers of terms) and of the score-form information at orders 0 and 2
+compares the build before and after the change on 14 laws:
+
+- poisson at three means;
+- negbin2 at four cells;
+- negbin1, binomial, geometric, betabinom;
+- the adjusted and inflated atoms over negbin2 (0.5, 1), whose sweep reaches the atom;
+- negbin2 truncated to y >= 1.
+
+Every hexadecimal value is the same.
+
+**Open.**
+
+- The generic cumulative routes of generic_cdf.hpp (log F, log(1 - F) and their derivatives) and
+  the quantile searches built on them walk from the point asked for with the same kind of stop, and
+  miss the same atom. On the inflated atom over betabinom (0.3, 0.01, 1000) at u = 0, F(100) is
+  7.4e-8 where it is 0.50000007, F(250) is 0.075 where it is 0.575, and the 0.25 quantile is 299
+  where it is 0.
+- They are not changed here.
