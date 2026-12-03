@@ -107,6 +107,7 @@ LAPLACE_HD double quantile_root_log(const D& d, double t, bool upper) {
       if (nx == (right ? lo : hi) || !(nx > lo_end && nx < hi_end)) break;  // the end itself bounds the root
       const double gn = g(nx);
       if (gn == 0.0) return nx;
+      if (gn != gn) return math::detail::quiet_nan();
       if ((gn > 0.0) == right) {
         (right ? hi : lo) = nx, (right ? ghi : glo) = gn;
         break;
@@ -158,11 +159,17 @@ LAPLACE_HD double quantile_root(const D& d, double t, bool upper, double target)
   return ny > d.support_lower() && ny < d.support_upper() ? ny : y;
 }
 
-// the smallest k of the support with log F(k) >= t (upper = false) or log(1 - F(k)) <= t (upper = true)
+// the smallest k of the support with log F(k) >= t (upper = false) or log(1 - F(k)) <= t (upper = true);
+// NaN when the search met a cumulative value that is NaN (a tail that did not converge)
 template <class D>
 LAPLACE_HD double quantile_search(const D& d, double t, bool upper) {
   const double lo_end = d.support_lower(), hi_end = d.support_upper();
-  auto ok = [&](double k) { return upper ? distrib_log_ccdf(d, k) <= t : distrib_log_cdf(d, k) >= t; };
+  bool met_nan = false;
+  auto ok = [&](double k) {
+    const double v = upper ? distrib_log_ccdf(d, k) : distrib_log_cdf(d, k);
+    if (v != v) met_nan = true;
+    return upper ? v <= t : v >= t;
+  };
   double x = Kokkos::floor(d.center());
   if (x < lo_end) x = lo_end;
   if (x > hi_end) x = hi_end;
@@ -194,7 +201,7 @@ LAPLACE_HD double quantile_search(const D& d, double t, bool upper) {
     const double m = Kokkos::floor(0.5 * (lo + hi));
     if (ok(m)) hi = m; else lo = m;
   }
-  return hi;
+  return met_nan ? math::detail::quiet_nan() : hi;
 }
 
 }  // namespace detail_generic

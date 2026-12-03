@@ -93,6 +93,11 @@ struct log_term {
   LAPLACE_HD void zero() {
     for (int i = 0; i < t.total; ++i) t.v[i] = 0.0;
   }
+  // a value that did not converge: the value and every derivative NaN
+  LAPLACE_HD void not_converged() {
+    lv = math::detail::quiet_nan();
+    for (int i = 0; i < t.total; ++i) t.v[i] = lv;
+  }
 };
 
 // log F(y) (upper = false) or log(1 - F(y)) of the parent, an infinite end read
@@ -112,12 +117,14 @@ LAPLACE_HD void fill_tail_order(detail_atom_mixture::flat_tensors<D::n_params, K
   if constexpr (T < K) fill_tail_order<T + 1, K>(out, p, y, upper);
 }
 
-// the same with its derivatives; where the value is zero or one they are zero
+// the same with its derivatives; where the value is zero or one they are zero, and where it is NaN
+// (a tail that did not converge) they are NaN
 template <int K, class D>
 LAPLACE_HD log_term<D::n_params, K> tail_term(const D& p, double y, bool upper) {
   log_term<D::n_params, K> r;
   r.lv = tail_value(p, y, upper);
-  if (r.lv > -distrib_infinity && r.lv < 0.0) fill_tail_order<1, K>(r.t, p, y, upper);
+  if (r.lv != r.lv) r.not_converged();
+  else if (r.lv > -distrib_infinity && r.lv < 0.0) fill_tail_order<1, K>(r.t, p, y, upper);
   else r.zero();
   return r;
 }
@@ -132,8 +139,9 @@ LAPLACE_HD log_term<D::n_params, K> value_term(const D& p, double y) {
 }
 
 // log(X - Y) (subtract) or log(X + Y) from log X and log Y; minus infinity where
-// the difference is not positive
+// the difference is not positive, NaN where either is NaN
 LAPLACE_HD double log_combine_value(double lx, double ly, bool subtract) {
+  if (lx != lx || ly != ly) return math::detail::quiet_nan();
   if (!(ly > -distrib_infinity)) return lx;
   if (subtract) {
     if (!(ly < lx)) return -distrib_infinity;
@@ -182,6 +190,11 @@ LAPLACE_HD void combine_order(const detail_atom_mixture::flat_tensors<Q, K>& x, 
 // log(X - Y) or log(X + Y) with every derivative to order K
 template <int Q, int K>
 LAPLACE_HD log_term<Q, K> log_combine(const log_term<Q, K>& x, const log_term<Q, K>& y, bool subtract) {
+  if (x.lv != x.lv || y.lv != y.lv) {  // either did not converge
+    log_term<Q, K> g;
+    g.not_converged();
+    return g;
+  }
   if (!(y.lv > -distrib_infinity)) return x;
   if (!subtract && !(x.lv > -distrib_infinity)) return y;
   log_term<Q, K> g;
@@ -430,6 +443,10 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     if (y < lower_end() || !(y < upper_end())) return t;
     const bool lt = from_lower_tail();
     const auto g = upper_tail ? mass_term<K>(y, upper_end(), false, lt) : mass_term<K>(lower, y, true, lt);
+    if (g.lv != g.lv) {  // a tail of the parent that did not converge
+      for (int i = 0; i < t.size; ++i) t[i] = g.lv;
+      return t;
+    }
     if (!(g.lv > -distrib_infinity)) return t;
     const auto z = log_norm_term<K>();
     for (int i = 0; i < t.size; ++i) t[i] = g.t.v[g.t.offset(K) + i] - z.t.v[z.t.offset(K) + i];
@@ -476,6 +493,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     if (!(p > 0.0)) return p == 0.0 ? support_lower() : math::detail::quiet_nan();
     if (!(p < 1.0)) return p == 1.0 ? support_upper() : math::detail::quiet_nan();
     const double lz = log_norm();
+    if (lz != lz) return lz;  // a tail of the parent that did not converge
     const bool narrow = window_summed();
     if constexpr (D::kind == distrib_kind::discrete) {
       // the window holds at most max_summed_points integers: the first whose summed mass from lower reaches p Z
@@ -748,7 +766,8 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
  * The window is first cut to the parent's support. A truncation of a truncation is built as one truncation at
  * the intersection of the two windows. A window that leaves out a cell the parent weighs with a parameter of
  * its own (an atom) is refused, since that parameter would have an identically zero score, with a message that
- * names the equivalent model; so is a window that holds no mass of the parent, or a single point.
+ * names the equivalent model; so is a window that holds no mass of the parent, or a single point, or whose
+ * mass did not converge (a cumulative value of the parent that is NaN).
  * \tparam D Parent distribution type.
  * \param parent The wrapped distribution.
  * \param lower Lower bound, which belongs to the window.
@@ -772,7 +791,11 @@ auto truncated(const D& parent, double lower, double upper) {
       const double c = distrib_atom_point(parent, i);
       if (c < lower || c > upper) throw std::invalid_argument(detail_truncated::killed_cell_message(c, lower, upper));
     }
-    if (!(t.log_norm() > -distrib_infinity))
+    const double lz = t.log_norm();
+    if (lz != lz)
+      throw std::invalid_argument("truncated: the parent's mass on the window [" + std::to_string(lower) + ", " +
+                                  std::to_string(upper) + "] did not converge (a cumulative value of the parent is NaN)");
+    if (!(lz > -distrib_infinity))
       throw std::invalid_argument("truncated: the window [" + std::to_string(lower) + ", " + std::to_string(upper) +
                                   "] holds no mass of the parent");
     return t;

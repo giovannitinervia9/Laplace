@@ -28,7 +28,7 @@ Infinite bounds \f$-\infty\f$ and \f$+\infty\f$ are read as limits \f$0\f$ and \
 \f[
 \log Z = \log A + \log\left(1 - e^{\log B - \log A}\right),
 \f]
-returning \f$-\infty\f$ when \f$\log B \ge \log A\f$ and \f$\log A\f$ when \f$\log B = -\infty\f$.
+returning \f$-\infty\f$ when \f$\log B \ge \log A\f$ and \f$\log A\f$ when \f$\log B = -\infty\f$. When a parent cumulative value is `NaN` because it did not converge, such as a tail sum reaching \ref distrib_generic_tail_sum_cap "its cap", a `NaN` is never read as an empty tail. Then \f$\log Z\f$, the log-density or log-mass and log-CDF on the window, every derivative there, and the quantile for \f$p \in (0, 1)\f$ are `NaN`.
 
 When \f$\log B - \log A > \log(15/16)\f$ (`detail_truncated::cancel_log`, that is \f$B > 15 A / 16\f$) and both endpoints are finite, the difference is not taken. Past that threshold, the subtraction loses more than four bits: the relative error in \f$Z\f$ is about \f$\varepsilon A / Z\f$, which grows like \f$\varepsilon / (b - a)\f$ on a narrow window, where \f$\varepsilon\f$ is double-precision machine epsilon. Instead, `log_norm()` sums the parent's mass over the interval on the log scale using log-sum-exp:
 
@@ -88,11 +88,12 @@ Support bounds `support_lower()` and `support_upper()` cut the parent's support 
 
 The host factory \ref laplace::distrib::truncated "truncated(parent, lower, upper)" first cuts `[lower, upper]` to the parent's support `[parent.support_lower(), parent.support_upper()]`. When `parent` is already a `truncated_distrib`, `truncated()` collapses the nested truncation into a single `truncated_distrib` over the innermost parent at the intersection of the two windows. Writing the nested type `truncated_distrib<truncated_distrib<D>>` directly is refused at compile time by a `static_assert` telling the caller to use `truncated()`.
 
-After cutting the window to the parent's support, `truncated()` throws `std::invalid_argument` in three situations:
+After cutting the window to the parent's support, `truncated()` throws `std::invalid_argument` in four situations:
 
 - the rounded window holds no point or a single point (`!(t.lower_end() < t.upper_end())`), where no parameter is identified;
 - the window leaves out an atom of the parent, so the coordinate that weighs it would have an identically zero score; the message names the equivalent model, namely the atom mixture over the atoms inside the window truncated to it, or the parent alone truncated when no atom remains (for an `atom_mixture_distrib` over a discrete parent, whose atoms are support points and are not declared as atoms, the points it weighs are checked the same way);
-- the window holds no mass of the parent (`!(t.log_norm() > -distrib_infinity)`).
+- the window holds no mass of the parent (`!(t.log_norm() > -distrib_infinity)`);
+- the parent's mass on the window did not converge (`log_norm()` is `NaN`), with a message of its own.
 
 A window that keeps every atom of the parent is accepted. Building an \ref distrib_atom_mixture "atom_mixture_distrib" over a `truncated_distrib` parent is also accepted whether its atoms lie inside or outside the truncation window.
 

@@ -7,8 +7,10 @@
 
 #include "generic_hidden.hpp"
 
+#include <laplace/distrib/atom_mixture.hpp>
 #include <laplace/distrib/gamma1.hpp>
 #include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/geometric.hpp>
 #include <laplace/distrib/generic_cdf.hpp>
 #include <laplace/distrib/generic_expectation.hpp>
 #include <laplace/distrib/generic_info.hpp>
@@ -722,4 +724,172 @@ TEST_CASE("distrib generic: the budget of the sum over the support") {
   CHECK(std::abs(m.value - 7000.0) <= 1e-9 * 7000.0);
   const auto far = ld::expectation_by_integral(ld::negbin2_distrib{7000.0, 1e-4}, [](double y) { return y; });
   CHECK(!far.converged);
+}
+
+// The cap of a tail sum of the discrete cdf (generic_cdf.hpp, tail_sum_max_terms = 2^26 terms): a geometric law
+// at mean 1e9 summed from its mean has a ratio of terms 1 - 1e-9, so its stopping test needs about 4e10 terms and
+// every walk reaches the cap; the value and each derivative component, on the summed side and on its
+// complement, come back NaN. A law at mean 10 ends its walks by the stopping test and keeps its closed values.
+// Each slot is one walk; the kernel runs them side by side. It runs in the host execution space: a walk of
+// 2^26 terms is sequential within one thread, and on the GPU (FP64 at 1/64 of FP32) the eight took 614 s
+// against 5.3 s on 8 gcc threads. The walk is the same source on every space, and the walks that converge
+// are checked on the device by the other cases of this file.
+using cap_host_space = Kokkos::DefaultHostExecutionSpace;
+void generic_cdf_cap_kernel_case(Kokkos::View<double*, Kokkos::HostSpace> out) {
+  const ld::geometric_distrib far{1e9}, near{10.0};
+  Kokkos::parallel_for(
+      "generic_cdf_cap", Kokkos::RangePolicy<cap_host_space>(0, 8), KOKKOS_LAMBDA(const int i) {
+        const double y = 1e9;
+        double v = 0.0;
+        switch (i) {
+          case 0: v = ld::log_ccdf_by_sum(far, y); break;
+          case 1: v = ld::log_cdf_by_sum(far, y); break;
+          case 2: v = ld::log_ccdf_dk_by_sum<1>(far, y)[0]; break;
+          case 3: v = ld::log_ccdf_dk_by_sum<2>(far, y)[0]; break;
+          case 4: v = ld::log_cdf_dk_by_sum<1>(far, y)[0]; break;
+          case 5: v = ld::log_cdf_dk_by_sum<2>(far, y)[0]; break;
+          case 6: v = ld::log_ccdf_by_sum(near, 30.0) - near.log_ccdf(30.0); break;
+          default: v = ld::log_ccdf_dk_by_sum<1>(near, 30.0)[0] - ld::distrib_log_ccdf_dk<1>(near, 30.0)[0]; break;
+        }
+        out(i) = v;
+      });
+  Kokkos::fence();
+}
+
+TEST_CASE("distrib generic: a tail sum of the discrete cdf that reaches its cap is NaN" * doctest::test_suite("slow")) {
+  Kokkos::View<double*, Kokkos::HostSpace> h("cap", 8);
+  const auto t0 = std::chrono::steady_clock::now();
+  generic_cdf_cap_kernel_case(h);
+  const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  MESSAGE("eight walks side by side in ", sec, " s; near: value off by ", h(6), ", derivative off by ", h(7));
+  for (int i = 0; i < 6; ++i) {
+    INFO("slot " << i);
+    CHECK(std::isnan(h(i)));
+  }
+  CHECK(std::abs(h(6)) <= 1e-13);
+  CHECK(std::abs(h(7)) <= 1e-12);
+}
+
+// A cumulative value that did not converge (NaN) reaches the laws built on it as NaN, never as a number: a
+// parent whose log cdf and log ccdf, with every derivative, are NaN once its flag is set (the flag is set after
+// truncated() has checked the window, as distrib_at_unit does). Each slot must come back NaN.
+namespace generic_nan_stub {
+struct nan_cdf_poisson : ld::poisson_distrib {
+  bool nan_cdf = false;
+  LAPLACE_HD double cut(double v) const { return nan_cdf ? laplace::math::detail::quiet_nan() : v; }
+  template <int K>
+  LAPLACE_HD ld::sym_tensor<1, K> cut_t(ld::sym_tensor<1, K> t) const {
+    if (nan_cdf)
+      for (int i = 0; i < t.size; ++i) t[i] = laplace::math::detail::quiet_nan();
+    return t;
+  }
+  LAPLACE_HD const ld::poisson_distrib& base() const { return *this; }
+  LAPLACE_HD double cdf(double y) const { return cut(ld::poisson_distrib::cdf(y)); }
+  LAPLACE_HD double ccdf(double y) const { return cut(ld::poisson_distrib::ccdf(y)); }
+  LAPLACE_HD double log_cdf(double y) const { return cut(ld::poisson_distrib::log_cdf(y)); }
+  LAPLACE_HD double log_ccdf(double y) const { return cut(ld::poisson_distrib::log_ccdf(y)); }
+  LAPLACE_HD ld::sym_tensor<1, 1> log_cdf_d1(double y) const { return cut_t<1>(ld::poisson_distrib::log_cdf_d1(y)); }
+  LAPLACE_HD ld::sym_tensor<1, 2> log_cdf_d2(double y) const { return cut_t<2>(ld::poisson_distrib::log_cdf_d2(y)); }
+  LAPLACE_HD ld::sym_tensor<1, 1> log_ccdf_d1(double y) const { return cut_t<1>(ld::poisson_distrib::log_ccdf_d1(y)); }
+  LAPLACE_HD ld::sym_tensor<1, 2> log_ccdf_d2(double y) const { return cut_t<2>(ld::poisson_distrib::log_ccdf_d2(y)); }
+};
+struct nan_cdf_gaussian : ld::gaussian1_distrib {
+  bool nan_cdf = false;
+  LAPLACE_HD double cut(double v) const { return nan_cdf ? laplace::math::detail::quiet_nan() : v; }
+  template <int K>
+  LAPLACE_HD ld::sym_tensor<2, K> cut_t(ld::sym_tensor<2, K> t) const {
+    if (nan_cdf)
+      for (int i = 0; i < t.size; ++i) t[i] = laplace::math::detail::quiet_nan();
+    return t;
+  }
+  LAPLACE_HD double cdf(double y) const { return cut(ld::gaussian1_distrib::cdf(y)); }
+  LAPLACE_HD double ccdf(double y) const { return cut(ld::gaussian1_distrib::ccdf(y)); }
+  LAPLACE_HD double log_cdf(double y) const { return cut(ld::gaussian1_distrib::log_cdf(y)); }
+  LAPLACE_HD double log_ccdf(double y) const { return cut(ld::gaussian1_distrib::log_ccdf(y)); }
+  LAPLACE_HD ld::sym_tensor<2, 1> log_cdf_d1(double y) const { return cut_t<1>(ld::gaussian1_distrib::log_cdf_d1(y)); }
+  LAPLACE_HD ld::sym_tensor<2, 2> log_cdf_d2(double y) const { return cut_t<2>(ld::gaussian1_distrib::log_cdf_d2(y)); }
+  LAPLACE_HD ld::sym_tensor<2, 1> log_ccdf_d1(double y) const { return cut_t<1>(ld::gaussian1_distrib::log_ccdf_d1(y)); }
+  LAPLACE_HD ld::sym_tensor<2, 2> log_ccdf_d2(double y) const { return cut_t<2>(ld::gaussian1_distrib::log_ccdf_d2(y)); }
+};
+using nan_atoms = ld::atom_mixture_distrib<nan_cdf_gaussian, ld::adjusted, ld::adjusted>;
+}  // namespace generic_nan_stub
+
+constexpr int generic_nan_slots = 16;
+
+void generic_nan_consumers_kernel_case(Kokkos::View<double*> out) {
+  using namespace generic_nan_stub;
+  nan_cdf_poisson pp{};
+  pp.mu = 3.0;
+  auto tr = ld::truncated(pp, 0.5, 40.0);  // a window whose mass is taken from the two tails
+  tr.parent.nan_cdf = true;
+  nan_cdf_poisson pn = pp;
+  pn.nan_cdf = true;
+  nan_cdf_gaussian gn{};
+  gn.mu = 0.3;
+  gn.sigma = 1.2;
+  gn.nan_cdf = true;
+  const nan_atoms am{.parent = gn, .atom_alr = {-1.0, -2.0}, .point = {0.0, 1.0}};
+  Kokkos::parallel_for(
+      "generic_nan_consumers", generic_nan_slots, KOKKOS_LAMBDA(const int i) {
+        double v = 0.0;
+        switch (i) {
+          case 0: v = tr.log_norm(); break;
+          case 1: v = tr.logpmf(2.0); break;
+          case 2: v = tr.logpmf_d1(2.0)[0]; break;
+          case 3: v = tr.logpmf_d2(2.0)[0]; break;
+          case 4: v = tr.log_cdf(2.0); break;
+          case 5: v = tr.log_ccdf_d1(2.0)[0]; break;
+          case 6: v = tr.quantile(0.5); break;
+          case 7: v = am.log_cdf(0.5); break;
+          case 8: v = am.log_cdf_d1(0.5)[0]; break;
+          case 9: v = am.log_cdf_d1(0.5)[2]; break;  // a coordinate of the atoms
+          case 10: v = am.quantile(0.5); break;
+          case 11: v = ld::quantile_by_search_from_log(pn, -1.0); break;
+          case 12: v = ld::quantile_by_search_from_log_upper(pn, -1.0); break;
+          case 13: v = ld::quantile_by_root_from_log(gn, -1.0); break;
+          case 14: v = ld::log_cdf_dk_by_integral<1>(gn, 0.5)[0]; break;  // its own quadrature, a control: finite
+          default: v = tr.parent.base().log_cdf(2.0); break;              // the stub's parent itself: finite
+        }
+        out(i) = v;
+      });
+  Kokkos::fence();
+}
+
+TEST_CASE("distrib generic: a cumulative value that did not converge stays NaN in the laws built on it") {
+  Kokkos::View<double*> out("nan_consumers", generic_nan_slots);
+  generic_nan_consumers_kernel_case(out);
+  const auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
+  for (int i = 0; i < 14; ++i) {
+    INFO("slot " << i << " = " << h(i));
+    CHECK(std::isnan(h(i)));
+  }
+  CHECK(std::isfinite(h(14)));
+  CHECK(std::isfinite(h(15)));
+  // the helpers, a NaN in either argument
+  const double nan = laplace::math::detail::quiet_nan(), inf = ld::distrib_infinity;
+  for (bool sub : {false, true}) {
+    CHECK(std::isnan(ld::detail_truncated::log_combine_value(nan, -1.0, sub)));
+    CHECK(std::isnan(ld::detail_truncated::log_combine_value(-1.0, nan, sub)));
+    CHECK(std::isnan(ld::detail_truncated::log_combine_value(nan, -inf, sub)));
+    CHECK(std::isnan(ld::detail_truncated::log_combine_value(-inf, nan, sub)));
+  }
+  CHECK(std::isnan(ld::detail_generic::log_add(nan, -inf)));
+  CHECK(std::isnan(ld::detail_generic::log_add(-inf, nan)));
+  CHECK(std::isnan(ld::detail_generic::log_subtract(nan, -inf)));
+  CHECK(std::isnan(ld::detail_generic::log_subtract(-1.0, nan)));
+  const double only_nan[2] = {-inf, nan}, mixed[3] = {-1.0, nan, -2.0};
+  CHECK(std::isnan(ld::detail_atom_mixture::log_sum_exp(only_nan, 2)));
+  CHECK(std::isnan(ld::detail_atom_mixture::log_sum_exp(mixed, 3)));
+  // finite and infinite operands as before
+  CHECK(ld::detail_truncated::log_combine_value(-1.0, -inf, true) == -1.0);
+  CHECK(ld::detail_truncated::log_combine_value(-inf, -2.0, false) == -2.0);
+  CHECK(ld::detail_truncated::log_combine_value(-2.0, -1.0, true) == -inf);
+  CHECK(ld::detail_generic::log_add(-inf, -inf) == -inf);
+  const double all_inf[2] = {-inf, -inf};
+  CHECK(ld::detail_atom_mixture::log_sum_exp(all_inf, 2) == -inf);
+  // the factory refuses a window whose mass did not converge, with its own message
+  generic_nan_stub::nan_cdf_poisson bad{};
+  bad.mu = 3.0;
+  bad.nan_cdf = true;
+  CHECK_THROWS_WITH_AS(ld::truncated(bad, 0.5, 40.0), doctest::Contains("did not converge"), std::invalid_argument);
 }

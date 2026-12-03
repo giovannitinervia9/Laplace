@@ -22,6 +22,10 @@
 // the support or when the geometric bound t r / (1 - r) on the rest (r the ratio
 // of the last two terms, below 1) falls below 2^-60 of the sum: the terms
 // decrease away from the mode, and the bound holds for log-concave masses.
+// A sum takes at most tail_sum_max_terms (2^26) terms: one that reaches them
+// with its stopping test not held and the support not ended is not converged,
+// and its value and every derivative are NaN (a negbin2 at mu = 7000,
+// theta = 1e-3 needs about 2.6e8 terms, 8 s a call on one host thread at the cap).
 //
 // Continuous: the side of y that does not hold center() is integrated with
 // panels_quad over it, cut at the kinks in y, in panels of width scale(), and
@@ -54,8 +58,9 @@ LAPLACE_HD_FORCEINLINE double log1mexp(double x) {
   return x > log_half ? math::log(-Kokkos::expm1(x)) : Kokkos::log1p(-math::exp(x));
 }
 
-// log(e^a + e^b), either end at minus infinity
+// log(e^a + e^b), either end at minus infinity; NaN when either is NaN
 LAPLACE_HD_FORCEINLINE double log_add(double a, double b) {
+  if (a != a || b != b) return math::detail::quiet_nan();
   if (!(b > -distrib_infinity)) return a;
   if (!(a > -distrib_infinity)) return b;
   const double hi = a > b ? a : b, lo = a > b ? b : a;
@@ -110,7 +115,7 @@ LAPLACE_HD int atoms_on_side(const D& d, double y, bool upper, int* on, double& 
   int n = 0;
   for (int i = 0; i < distrib_n_atoms<D>(); ++i) {
     const double m = distrib_atom_log_mass(d, i);
-    if (!(m > -distrib_infinity)) continue;
+    if (m == -distrib_infinity) continue;  // a NaN mass is kept, and makes the side NaN through log_add
     const double c = distrib_atom_point(d, i);
     if (upper ? c > y : c <= y) {
       log_mass = log_add(log_mass, m);
@@ -129,15 +134,27 @@ LAPLACE_HD double log_continuous_mass(const D& d) {
   } else {
     double all = -distrib_infinity;
     for (int i = 0; i < distrib_n_atoms<D>(); ++i) all = log_add(all, distrib_atom_log_mass(d, i));
+    if (all != all) return all;
     return !(all > -distrib_infinity) ? 0.0 : (all < 0.0 ? log1mexp(all) : -distrib_infinity);
   }
 }
 
-// log(e^lx - e^ly), minus infinity where the difference is not positive
+// log(e^lx - e^ly), minus infinity where the difference is not positive; NaN when either is NaN
 LAPLACE_HD_FORCEINLINE double log_subtract(double lx, double ly) {
+  if (lx != lx || ly != ly) return math::detail::quiet_nan();
   if (!(ly > -distrib_infinity)) return lx;
   if (!(ly < lx)) return -distrib_infinity;
   return lx + log1mexp(ly - lx);
+}
+
+// The most terms a tail sum takes (file comment).
+inline constexpr long tail_sum_max_terms = 1L << 26;
+
+// Whether a walk from start by step that took every one of its tail_sum_max_terms terms
+// also reached the end of the support (the next index lies beyond it).
+LAPLACE_HD_FORCEINLINE bool tail_walk_reached_end(double start, int step, double end) {
+  const double i = start + step * double(tail_sum_max_terms);
+  return step > 0 ? i > end : i < end;
 }
 
 // log of the lower tail sum_(i <= k) (upper = false) or of the upper one sum_(i > k)
@@ -148,17 +165,25 @@ LAPLACE_HD double log_tail_by_sum(const D& d, double k, bool upper) {
   const double l0 = log_density(d, start);
   if (!(l0 > -distrib_infinity)) return l0;  // ponytail: a zero mass at the start means an empty tail (unimodal masses)
   double s = 0.0, prev = 0.0;
-  for (long n = 0; n < (1L << 26); ++n) {
+  bool ended = false;
+  for (long n = 0; n < tail_sum_max_terms; ++n) {
     const double i = start + step * double(n);
-    if (upper ? i > end : i < end) break;
+    if (upper ? i > end : i < end) {
+      ended = true;
+      break;
+    }
     const double t = math::exp(log_density(d, i) - l0);
     s += t;
     if (n > 0) {
       const double r = t / prev;
-      if (t == 0.0 || (r < 1.0 && t * r <= 0x1p-60 * s * (1.0 - r))) break;
+      if (t == 0.0 || (r < 1.0 && t * r <= 0x1p-60 * s * (1.0 - r))) {
+        ended = true;
+        break;
+      }
     }
     prev = t;
   }
+  if (!ended && !tail_walk_reached_end(start, step, end)) return math::detail::quiet_nan();  // not converged
   return l0 + math::log(s);
 }
 
@@ -206,6 +231,10 @@ LAPLACE_HD double tail_ratios_by_sum(const D& d, double k, bool upper, const int
   const int step = upper ? 1 : -1;
   const double la = log_density(d, start);
   for (int m = 0; m <= full; ++m) r[m] = l0[m] = 0.0;
+  if (la != la) {  // a mass that is NaN at the start: every ratio NaN
+    for (int m = 0; m <= full; ++m) r[m] = la;
+    return la;
+  }
   if (!(la > -distrib_infinity)) return la;
   log_density_partials<P, K> L0;
   L0.fill(d, start);
@@ -215,9 +244,13 @@ LAPLACE_HD double tail_ratios_by_sum(const D& d, double k, bool upper, const int
   for (int m = 0; m <= full; ++m) A[m] = sabs[m] = 0.0;
   double prev = 0.0;
   int quiet = 0;
-  for (long n = 0; n < (1L << 26); ++n) {
+  bool ended = false;
+  for (long n = 0; n < tail_sum_max_terms; ++n) {
     const double i = start + step * double(n);
-    if (upper ? i > end : i < end) break;
+    if (upper ? i > end : i < end) {
+      ended = true;
+      break;
+    }
     const double w = math::exp(log_density(d, i) - la);
     log_density_partials<P, K> L;
     L.fill(d, i);
@@ -246,12 +279,23 @@ LAPLACE_HD double tail_ratios_by_sum(const D& d, double k, bool upper, const int
     if (n > 0 && prev > 0.0) {
       const double ratio = w / prev;
       if (w == 0.0 || (ratio < 1.0 && tmax * ratio <= 0x1p-55 * amax * (1.0 - ratio))) {
-        if (++quiet == 2) break;
+        if (++quiet == 2) {
+          ended = true;
+          break;
+        }
       } else {
         quiet = 0;
       }
     }
     prev = w;
+  }
+  if (!ended && !tail_walk_reached_end(start, step, end)) {  // not converged: every ratio and log S are NaN
+    for (int m = 0; m <= full; ++m) r[m] = math::detail::quiet_nan();
+    return math::detail::quiet_nan();
+  }
+  if (A[0] != A[0]) {  // a term that is NaN: every ratio NaN
+    for (int m = 0; m <= full; ++m) r[m] = A[0];
+    return A[0];
   }
   if (!(A[0] > 0.0)) return -distrib_infinity;
   for (int m = 0; m <= full; ++m) r[m] = A[m] / A[0];
@@ -482,6 +526,7 @@ LAPLACE_HD double cdf_partials_by_integral(const D& d, double y, bool upper, dou
   double cut[8];
   const int nc = density_cuts(d, cut);
   panels_vec<M>(g, lo, hi, d.center(), d.scale(), cut, nc, q);
+  if (q.value[0] != q.value[0]) return q.value[0];
   if (!(q.value[0] > 0.0)) return -distrib_infinity;
   // The per-component stopping test of the rule (the change of the last
   // refinement against that component's own L1 norm) is conservative here: the
@@ -517,7 +562,7 @@ LAPLACE_HD double log_density_tail_by_integral(const D& d, double y, bool upper,
   double cut[8];
   const int nc = density_cuts(d, cut);
   q = math::quad::panels_quad(f, a, b, d.center(), d.scale(), cut, nc);
-  if (!q.converged && q.value > 0.0) return math::detail::quiet_nan();
+  if (q.value != q.value || (!q.converged && q.value > 0.0)) return math::detail::quiet_nan();
   // An empty integral is an empty tail on the side integrated, and the whole of
   // the continuous mass on the other: returning minus infinity for both, as this
   // route did before the atoms were added, made log(1 - F) minus infinity just
@@ -545,6 +590,7 @@ LAPLACE_HD double log_cdf_side_by_integral(const D& d, double y, bool upper) {
     double log_a;
     atoms_on_side(d, y, upper, on, log_a);
     const double log_c = log_continuous_mass(d);
+    if (log_c != log_c || log_a != log_a) return math::detail::quiet_nan();
     const double log_s = !(log_c > -distrib_infinity) ? -distrib_infinity
                                                       : log_density_tail_by_integral(d, y, upper, log_c);
     if (log_s != log_s) return log_s;  // the quadrature did not converge
@@ -629,6 +675,10 @@ LAPLACE_HD sym_tensor<D::n_params, K> log_cdf_side_dk_by_integral(const D& d, do
   if constexpr (NA > 0) {
     n_on = atoms_on_side(d, y, upper, on, log_a);
     for (int i = 0; i < NA; ++i) La[i].fill(d, distrib_atom_point(d, i));
+  }
+  if (log_c != log_c || log_a != log_a) {  // an atom's mass that is NaN
+    for (int i = 0; i < sym_tensor<P, K>::size; ++i) t[i] = math::detail::quiet_nan();
+    return t;
   }
   // S, the continuous part of the side: nothing, all of C, or the quadrature
   const bool s_zero = (upper ? y >= hi : y <= lo) || !(log_c > -distrib_infinity);
@@ -749,6 +799,7 @@ LAPLACE_HD sym_tensor<D::n_params, K> log_cdf_side_dk_by_integral(const D& d, do
  * \par Domain and special values
  * - If \f$\lfloor y \rfloor\f$ is below `d.support_lower()`, returns \f$-\infty\f$.
  * - If \f$\lfloor y \rfloor\f$ is at least `d.support_upper()`, returns \f$0.0\f$.
+ * - Returns quiet NaN when the tail sum reaches \f$2^{26}\f$ terms without converging (see \ref distrib_generic_tail_sum_cap "the discrete tail-sum cap on the module page").
  *
  * \par Measured accuracy
  * On the Poisson at \f$\mu\f$ = 0.05, 3.5, 40, 1000 (gcc), worst error 0.60, 2.64, 0.82, 5.91 ulp of \f$\max(|\log F|, 1)\f$ and \f$\max(|\log(1 - F)|, 1)\f$ over both functions.
@@ -774,6 +825,7 @@ LAPLACE_HD double log_cdf_by_sum(const D& d, double y) { return detail_generic::
  * \par Domain and special values
  * - If \f$\lfloor y \rfloor\f$ is below `d.support_lower()`, returns \f$0.0\f$.
  * - If \f$\lfloor y \rfloor\f$ is at least `d.support_upper()`, returns \f$-\infty\f$.
+ * - Returns quiet NaN when the tail sum reaches \f$2^{26}\f$ terms without converging (see \ref distrib_generic_tail_sum_cap "the discrete tail-sum cap on the module page").
  *
  * \par Measured accuracy
  * On the Poisson at \f$\mu\f$ = 0.05, 3.5, 40, 1000 (gcc), worst error 0.60, 2.64, 0.82, 5.91 ulp of \f$\max(|\log F|, 1)\f$ and \f$\max(|\log(1 - F)|, 1)\f$ over both functions.
@@ -1127,6 +1179,7 @@ LAPLACE_HD double distrib_log_ccdf(const D& d, double y) {
  * \par Domain and special values
  * - Quiet NaN when \f$\lfloor y \rfloor\f$ is below `d.support_lower()` (\f$\log F = -\infty\f$).
  * - Zero when \f$\lfloor y \rfloor\f$ is at least `d.support_upper()` (\f$F = 1\f$).
+ * - Quiet NaN in every component when the tail sum reaches \f$2^{26}\f$ terms without converging (see \ref distrib_generic_tail_sum_cap "the discrete tail-sum cap on the module page").
  *
  * \see log_ccdf_dk_by_sum(), log_cdf_by_sum(), distrib_log_cdf_dk()
  */
@@ -1150,6 +1203,7 @@ LAPLACE_HD sym_tensor<D::n_params, K> log_cdf_dk_by_sum(const D& d, double y) {
  * \par Domain and special values
  * - Zero when \f$\lfloor y \rfloor\f$ is below `d.support_lower()` (\f$1 - F = 1\f$).
  * - Quiet NaN when \f$\lfloor y \rfloor\f$ is at least `d.support_upper()` (\f$\log(1 - F) = -\infty\f$).
+ * - Quiet NaN in every component when the tail sum reaches \f$2^{26}\f$ terms without converging (see \ref distrib_generic_tail_sum_cap "the discrete tail-sum cap on the module page").
  *
  * \see log_cdf_dk_by_sum(), log_ccdf_by_sum(), distrib_log_ccdf_dk()
  */

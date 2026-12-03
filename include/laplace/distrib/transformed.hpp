@@ -301,6 +301,10 @@ struct transformed_distrib {
     if (!decreasing || !at_atom(y)) return side ? distrib_log_ccdf_dk<K>(parent, x) : distrib_log_cdf_dk<K>(parent, x);
     const auto g = detail_truncated::log_combine(detail_truncated::tail_term<K>(parent, x, side),
                                                  detail_truncated::value_term<K>(parent, x), upper_tail);
+    if (g.lv != g.lv) {  // a tail of the parent that did not converge
+      for (int i = 0; i < t.size; ++i) t[i] = g.lv;
+      return t;
+    }
     if (!(g.lv > -distrib_infinity)) return t;
     for (int i = 0; i < t.size; ++i) t[i] = g.t.v[g.t.offset(K) + i];
     return t;

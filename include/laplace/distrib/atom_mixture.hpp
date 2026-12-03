@@ -238,8 +238,11 @@ struct observation_regularity<D, distrib_kind::continuous> {
   static constexpr int y_regularity = D::y_regularity;
 };
 
-// log of a sum of n terms given on the log scale, the largest factored out
+// log of a sum of n terms given on the log scale, the largest factored out; NaN when any term is NaN
+// (a cumulative value of the parent that did not converge)
 LAPLACE_HD double log_sum_exp(const double* l, int n) {
+  for (int i = 0; i < n; ++i)
+    if (l[i] != l[i]) return l[i];
   double m = -distrib_infinity;
   for (int i = 0; i < n; ++i) m = l[i] > m ? l[i] : m;
   if (!(m > -distrib_infinity)) return -distrib_infinity;
@@ -844,6 +847,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     for (int k = 0; k < n_atom_points; ++k) {
       const int i = ord[k];
       const double below = acc + pi[n_atom_points] * math::exp(distrib_log_cdf(parent, point[i]));  // F just below the atom
+      if (below != below) return below;  // a cumulative value of the parent that did not converge
       if (p <= below) return distrib_quantile(parent, (p - acc) / pi[n_atom_points]);
       if (p <= below + pi[i]) return point[i];
       acc += pi[i];

@@ -16884,3 +16884,78 @@ on CUDA (1.007), the same criterion.
 information, lands at log theta near -372, where the observed H has non-finite entries, and the run ends
 `line_search_failed` in one iteration, before and after this change: the engine's inner Newton has no
 `max_step` (measured separately). Proximal Newton's floor stage from far starts.
+
+
+## The tail sums of the discrete cdf report their cap (2026-12-03)
+
+**What.** The two tail sums of `generic_cdf.hpp` take at most 2^26 terms each, which is now
+`detail_generic::tail_sum_max_terms`. The first sum (`log_tail_by_sum`) gives the value of
+`log_cdf_by_sum` and `log_ccdf_by_sum`. The second (`tail_ratios_by_sum`) gives their derivatives in
+the parameters, one walk for each component. Until now a walk that reached the cap returned its truncated
+sum as if it had converged. Now a walk that reaches the cap without its stopping test holding, and without
+reaching the end of the support, is not converged: the value is NaN, and so is every derivative component
+of the walk. A walk that ends at the end of the support or by its stopping test is unchanged, bit for
+bit. These sums serve the value for the discrete laws without a closed cdf (pig and betabinom). They
+serve the derivatives for those laws and also for negbin2, negbin1 and binomial, whose derivatives in the
+parameters go through the generic route.
+
+**Measured before the change** (one host thread, mu = 7000, log(1 - F(y)) and its first derivatives,
+the cap made a variable). The reference for negbin2 is its closed `log_ccdf`, and central differences of
+it in (mu, theta) at a relative step of 1e-5. The reference for pig is the cap 2^28, which pig also
+reaches, so its errors are lower bounds. Each error is relative, at the worst point of
+y in {7200, 2e4, 1e5, 1e6, 1e7} (pig: {2e4, 1e5, 1e6}), and for the derivatives it is the worse of the
+two components:
+
+| law, parameter (scale) | terms a walk needs | 2^26: value s / error, derivatives s / error | 2^20: value s / error, derivatives s / error |
+|---|---|---|---|
+| negbin2 theta = 100 (705) | 8003 | 0.0008 / 7e-15, 0.003 / 8e-10 | the same |
+| negbin2 theta = 1 (7000) | 2.9e5 | 0.06 / 3e-13, 0.29 / 1e-10 | the same |
+| negbin2 theta = 0.01 (7e4) | 2.6e7 to 2.8e7 | 3.2 / 9e-12, 14 / 2e-10 | 0.13 / 2e-2, 0.58 / 0.24 |
+| negbin2 theta = 1e-3 (2.2e5) | 2.5e8 to 2.7e8 | cap: 8.0 / 1.4e-6, 36 / 1.1e-4 | 0.13 / 0.18, 0.59 / 0.87 |
+| pig alpha = 1 (8.3e5) | above 2^28 | cap: 19 / at least 4.8e-3, 46 / at least 0.35 | 0.31 / at least 0.14, 0.72 / at least 0.91 |
+| pig alpha = 0.01 (8.3e7) | above 2^28 | cap: 19 / at least 8.6e-4, 42 / at least 0.50 | 0.30 / at least 1.4e-2, 0.66 / at least 0.94 |
+
+**What it says.**
+
+- Below the cap every cap gives the same result.
+- At 2^26 a walk that reached the cap returned derivatives wrong by up to 1e-4 on negbin2 and by 35 per
+  cent or more on pig, at 8 to 46 s a call.
+- A cap of 2^20 would make negbin2 fail at theta = 0.01, which converges within 2^26.
+- The length of a walk grows faster than `scale()`: about 370 scale() at theta = 0.01 and about
+  1150 scale() at theta = 1e-3. A pre-check on `scale()`, like the one of the generic sum over the
+  support, would therefore not tell in advance whether a walk ends within the cap, and there is none.
+
+The cap therefore stays at 2^26, with NaN when it is reached.
+
+**Test.** A geometric law at mean 1e9, summed from its mean, has a ratio of terms of 1 - 1e-9 and needs
+about 4e10 terms, so every walk reaches the cap. Inside a kernel the test checks that the value and the
+derivative components of orders 1 and 2 are NaN, on the summed side and on its complement. A geometric
+law at mean 10 keeps its closed values. The eight walks take 5.3 s side by side on 8 gcc threads and
+24.5 s on one thread. On the GPU they took 614 s, since each walk is sequential within one thread and
+runs in double precision, so the kernel runs in the host execution space on every build; the case is
+tagged slow.
+
+**The laws built on a cumulative value.** A NaN from a tail sum (or from any cumulative value of a parent)
+now reaches the laws built on it as NaN. Before, several combinations read a NaN as minus infinity or as zero:
+
+- `truncated`: `detail_truncated::log_combine_value` and `log_combine` return NaN when either operand is NaN.
+  Before, a NaN second operand returned the first, so `log_norm` dropped the mass of the tail that did not
+  converge. `tail_term` gives NaN in every derivative slot for a NaN value (before: zero). `log_cdf_tail_dk`
+  returns NaN for a NaN mass (before: zero), and `quantile` returns NaN for a NaN `log_norm` (before: a point
+  of the window). Before the change, `truncated(pig(7000, 1), 0.5, 1e6)` at y = 100 returned a finite value
+  and finite derivatives with the upper tail dropped; after it they are NaN.
+- `transformed`: `log_cdf_tail_dk` at an atom returns NaN for a NaN combination (before: zero).
+- `atom_mixture`: `log_sum_exp` returns NaN when any term is NaN. Before, a NaN term that was the only one
+  above minus infinity gave minus infinity. `quantile` returns NaN when the parent's cumulative value below
+  an atom is NaN (before: a point).
+- The generic quantile (`generic_quantile.hpp`): the discrete search returns NaN when it met a NaN cumulative
+  value (before: the end of its bracket). The continuous root returns NaN when the bracket meets one; its
+  start and its Newton steps already did.
+- `generic_cdf.hpp`: `log_add` and `log_subtract` return NaN for a NaN operand (before: the other operand).
+  `log_continuous_mass` returns NaN for a NaN atom mass (before: 0). The quadrature routes return NaN for a
+  NaN integral (before: minus infinity), and so does the tail sum for a NaN mass.
+
+A finite or infinite operand gives the same result as before, bit for bit. The test is a parent whose
+cumulative values and their derivatives are NaN, inside a kernel: `truncated`'s `log_norm`, log mass, its
+derivatives, log cdf and quantile; `atom_mixture`'s log cdf, its derivatives and quantile; and both generic
+quantiles. Every one comes back NaN. The helpers are also checked with a NaN in each argument.
