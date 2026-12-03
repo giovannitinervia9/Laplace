@@ -16959,3 +16959,80 @@ A finite or infinite operand gives the same result as before, bit for bit. The t
 cumulative values and their derivatives are NaN, inside a kernel: `truncated`'s `log_norm`, log mass, its
 derivatives, log cdf and quantile; `atom_mixture`'s log cdf, its derivatives and quantile; and both generic
 quantiles. Every one comes back NaN. The helpers are also checked with a NaN in each argument.
+
+## The expected information of negbin1 as a member: a series in theta and the integral through r = mu / theta (2026-12-03)
+
+**What.** `negbin1_distrib` gains `expected_info()` and `expected_info_d1()` .. `expected_info_d4()`
+(`include/laplace/distrib/negbin1.hpp`, the pieces in `negbin_info.hpp`: `detail_negbin::nb1_series_dk`,
+`nb1_integral_dk`, `nb1_info_dk`), where the whole information and its derivatives went through the generic
+sum over the support. negbin1 is the mass of negbin2 at the shape r = mu / theta and the mean m = mu, so
+no block is orthogonal, but all three are one function of the shape block I_rr of negbin2's section above
+through the Jacobian: with G = I_theta_theta,
+
+    G = (mu^2 / theta^4) I_rr,   I_mu_theta = -(theta / mu) G,   I_mu_mu = 1 / (mu (1 + theta)) + (theta / mu)^2 G.
+
+**The series side (theta <= 1/2, `shape_info_cut`).** Here x = m / r = theta, and negbin2's series in x,
+written in (mu, theta), gives three series regular at theta = 0 with no 1 / theta anywhere:
+
+    S = sum_(j >= 2) s_j / j sum_(i=1)^(j-1) i theta^(j + o) mu^beta / (mu + i theta),
+
+with s_j = (-1)^j, o = -2, beta = 1 for G; s_j = -(-1)^j, o = -1, beta = 0 for I_mu_theta; and
+s_j = (-1)^j, o = 0, beta = -1 for the series part of I_mu_mu. Composing negbin2's series through
+r = mu / theta instead would put terms of the size of theta^(1-K) into the chain rule. Each summand's
+partials are taken in closed form: with c = mu + i theta, w = i theta / c, alpha = j + o and n = p + q,
+
+    d^n [theta^alpha mu^beta / c] / dmu^p dtheta^q = mu^(beta - p) theta^(alpha - q) / c sum_(d=0)^n k_d w^d (1 - w)^(n - d),
+
+where the k_d are integers formed exactly from binomials and falling factorials (Leibniz's rule on the
+three factors, whose terms alternate and cancel by a factor up to (mu + theta) / mu, carried out on the
+integers), and the sums over i are running sums of terms of one sign. The closed term 1 / (mu (1 + theta))
+has partials (-1)^(p+q) p! q! mu^(-p-1) (1 + theta)^(-q-1).
+
+**The integral side (theta > 1/2).** negbin2's integral for I_rr at (r, m) = (mu / theta, mu), with its
+partials in (m, r) to order K; the three blocks are r^e m^-2 I_rr (e = 4 for G, e = 3 with a minus sign for
+I_mu_theta, e = 2 plus the closed term for I_mu_mu), whose partials in (m, r) come by Leibniz's rule, then
+composed into (mu, theta) by `chain_rule_pair_dk`. The loss of this side is in the Leibniz step: the ratio
+of the sum of its terms in absolute value to the result, over the partials to order 4
+is 3.6e4 at (mu, theta) = (40, 0.55), 4.5e5 at
+(2242, 0.55), 1.6e3 at (4, 2) and 324 at (1e-3, 50); the chain rule alone adds at most a factor of 27.
+
+**Measured** against the 2699 negbin1 rows of `tests/data/reference/distrib_negbin_info.csv` (the same
+script and method as negbin2: mpmath from the definition; mu in {1e-3, 0.5, 4, 40, 2242, 1e5}, theta in
+{1e-6, 1e-3, 0.028, 0.3, 0.45, 0.5, 0.55, 2, 50, 1e4}), every row inside a Kokkos kernel, worst error in eps
+of the order's largest component:
+
+| | K = 0 | K = 1 | K = 2 | K = 3 | K = 4 |
+|---|---|---|---|---|---|
+| series side, gcc | 3.2 | 6.0 | 28 | 35 | 207 |
+| integral side, gcc | 2.8 | 19 | 109 | 799 | 4960 |
+| both sides, gcc | 3.2 | 19 | 109 | 799 | 4960 |
+| both sides, CUDA | 3.2 | 12.5 | 72 | 532 | 3760 |
+| test bound | 4.9 | 29 | 164 | 1200 | 7440 |
+
+The worst cells of the integral side are at theta = 0.55 with mu = 2242 and 1e5, where the Leibniz terms
+are largest; those of the series side at theta = 0.45 to 0.5, where its terms decay as theta^j. The test
+(`tests/distrib/test_negbin_info.cpp`) also evaluates each form alone on every block at theta = 0.45, 0.5
+and 0.55: the series reaches 3.1 / 15.5 / 35 / 120 / 375 eps and the integral 3.5 / 21.6 / 158 / 1030 / 7520
+(worst of the two builds), so the switch leaves no jump beyond those. Bounds are 1.5 times the worst of the
+two builds.
+
+**Speed** (`benchmarks/distrib_negbin.cpp`).
+ns per call of a whole order, one host thread / 16 OpenMP threads, against the generic sum
+(`expected_info_by_integral` with the generic form) on the same cell:
+
+| cell | K = 0 | K = 1 | K = 2 | K = 4 | generic sum K = 0 | generic sum K = 2 |
+|---|---|---|---|---|---|---|
+| (4, 0.3), series | 2.2e3 / 888 | 1.1e3 / 740 | 6.4e3 / 3.1e3 | 4.0e4 / 1.1e4 | 2.7e4 / 4.8e3 | 1.7e5 / 2.6e4 |
+| (2242, 0.028), series | 200 / 1.4e3 | 364 / 1.0e3 | 2.6e3 / 2.1e3 | 1.7e4 / 5.2e3 | 2.6e5 / 2.4e4 | 2.2e6 / 2.4e5 |
+| (40, 0.55), integral | 2.1e4 / 4.9e3 | 9.7e4 / 1.1e4 | 2.3e5 / 2.9e4 | 1.6e6 / 1.9e5 | 7.0e4 / 1.3e4 | 4.6e5 / 6.2e4 |
+| (0.5, 50), integral | 2.6e4 / 4.3e3 | 9.7e4 / 1.2e4 | 2.5e5 / 3.8e4 | 2.1e6 / 2.5e5 | 9.3e5 / 1.0e5 | 6.1e6 / 7.1e5 |
+
+On CUDA (sm_89) the member takes 753 / 4.6e3 / 2.0e4 / 1.4e5 ns at (4, 0.3) and 1.6e4 / 6.4e4 / 2.1e5 /
+3.3e6 at (0.5, 50) for orders 0, 1, 2, 4. The member is faster than the generic sum on every cell measured,
+from 2 times (integral side, order 2) to 1300 times (series side, order 0, large mu).
+
+**Open.** The integral side's loss at orders 3 and 4: moving the prefactor r^e m^-2 inside the integral
+(psi = r B(s / r) in (r, x), new forms for orders 1 to 4) removes the Leibniz step and is to be written
+together with the shared-node fixed quadrature rule of negbin2's section, which rewrites the integrand
+anyway. A second double integral directly in (mu, theta) was measured and set aside: exact against mpmath
+(1e-33) and accurate at r >= 1, but it fails at small r and costs 1e6 to 1e9 ns a call.

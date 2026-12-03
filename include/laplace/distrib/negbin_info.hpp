@@ -63,6 +63,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/negbin_core.hpp>
+#include <laplace/math/chain_pair.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/quadrature.hpp>
 
@@ -293,6 +294,185 @@ template <int K>
 LAPLACE_HD void shape_info_dk(double r, double m, double* out) {
   if (m <= shape_info_cut * r) shape_info_series_dk<K>(r, m, out);
   else shape_info_integral_dk<K>(r, m, out);
+}
+
+// negbin1, (r, m) = (mu / theta, mu), x = theta. Its block is one function of I_rr through the
+// Jacobian: with G = I_theta_theta = (mu^2 / theta^4) I_rr, I_mu_theta = -(theta / mu) G and
+// I_mu_mu = 1 / (mu (1 + theta)) + (theta / mu)^2 G. On the series side the three are series in
+// theta regular at theta = 0 (no 1 / theta anywhere, which the composition with r = mu / theta
+// would bring):
+//
+//   S = sum_(j >= 2) s_j / j sum_(i=1)^(j-1) i theta^(j + o) mu^beta / (mu + i theta),
+//
+// G: s_j = (-1)^j, o = -2, beta = 1; I_mu_theta: s_j = -(-1)^j, o = -1, beta = 0; the series
+// part of I_mu_mu: s_j = (-1)^j, o = 0, beta = -1. With c = mu + i theta, v = i theta, w = v / c and
+// alpha = j + o, every partial of one summand is a homogeneous polynomial in (mu, v) of degree
+// n = p + q over c^(n + 1):
+//
+//   d^n [theta^alpha mu^beta / c] / dmu^p dtheta^q = mu^(beta - p) theta^(alpha - q) / c
+//       * sum_(d=0)^n k_d w^d (1 - w)^(n - d),
+//   k_d = sum_(l <= p, k <= q) C(p,l) C(q,k) (beta)_l (alpha)_k (-1)^(n-l-k) (n-l-k)! C(l+k, d-q+k),
+//
+// with (a)_l the falling factorial. The k_d are integers formed exactly, so that the terms of
+// Leibniz's rule, which alternate and cancel heavily (by a factor of (mu + theta) / mu at small
+// mu), never meet in floating point; the sums over i are running sums of w^d (1 - w)^(n-d) i / c,
+// terms of one sign, updated by one term per j.
+template <int K>
+LAPLACE_HD void nb1_series_dk(double mu, double th, double* out_mm, double* out_mt, double* out_tt) {
+  double V[K + 1] = {};  // sum_(i<j) i w^d (1 - w)^(K-d) / c
+  double sum[3][K + 1] = {};
+  constexpr int o[3] = {0, -1, -2}, beta[3] = {-1, 0, 1};
+  double thj = 1.0;  // theta^j
+  int quiet = 0;
+  for (int j = 1; j < 4000; ++j) {
+    thj *= th;
+    if (j < 2) continue;
+    {
+      const double i = j - 1, c = mu + i * th, w = i * th / c, w1 = mu / c;
+      for (int d = 0; d <= K; ++d) {
+        double t = i / c;
+        for (int k = 0; k < d; ++k) t *= w;
+        for (int k = 0; k < K - d; ++k) t *= w1;
+        V[d] += t;
+      }
+    }
+    const double sj = (j % 2) ? -1.0 : 1.0;
+    double largest = 0.0, total = 0.0;
+    for (int blk = 0; blk < 3; ++blk) {
+      const double alpha = j + o[blk], b = beta[blk];
+      const double sg = blk == 1 ? -sj : sj;
+      for (int q = 0; q <= K; ++q) {
+        const int p = K - q;
+        double acc = 0.0;
+        for (int d = 0; d <= K; ++d) {
+          double kd = 0.0;
+          for (int l = 0; l <= p; ++l) {
+            double bl = 1.0;  // (beta)_l
+            for (int e = 0; e < l; ++e) bl *= b - e;
+            if (bl == 0.0) break;
+            for (int k = 0; k <= q; ++k) {
+              const int s = d - q + k;
+              if (s < 0 || s > l + k) continue;
+              double ak = 1.0;  // (alpha)_k
+              for (int e = 0; e < k; ++e) ak *= alpha - e;
+              if (ak == 0.0) break;
+              const int m = K - l - k;
+              kd += binom(p, l) * binom(q, k) * bl * ak * ((m % 2) ? -1.0 : 1.0) * factorial_of(m) * binom(l + k, s);
+            }
+          }
+          acc += kd * V[d];
+        }
+        // mu^(beta - p) theta^(alpha - q) = theta^j * theta^(o - q) * mu^(beta - p)
+        double pre = thj;
+        for (int e = 0; e < q - o[blk]; ++e) pre /= th;
+        for (int e = 0; e < o[blk] - q; ++e) pre *= th;
+        for (int e = 0; e < p - beta[blk]; ++e) pre /= mu;
+        for (int e = 0; e < beta[blk] - p; ++e) pre *= mu;
+        const double t = sg / j * pre * acc;
+        sum[blk][q] += t;
+        largest = Kokkos::fmax(largest, Kokkos::fabs(t));
+        total = Kokkos::fmax(total, Kokkos::fabs(sum[blk][q]));
+      }
+    }
+    quiet = (j > K + 2 && largest <= 0x1p-60 * total) ? quiet + 1 : 0;
+    if (quiet >= 3) break;
+  }
+  // I_mu_mu adds 1 / (mu (1 + theta)), whose partials are (-1)^(p+q) p! q! mu^-(p+1) (1+theta)^-(q+1)
+  for (int q = 0; q <= K; ++q) {
+    const int p = K - q;
+    double c = ((K % 2) ? -1.0 : 1.0) * factorial_of(p) * factorial_of(q) / mu;
+    for (int e = 0; e < p; ++e) c /= mu;
+    for (int e = 0; e <= q; ++e) c /= 1.0 + th;
+    out_mm[q] = c + sum[0][q];
+    out_mt[q] = sum[1][q];
+    out_tt[q] = sum[2][q];
+  }
+}
+
+// negbin1 on the integral side (theta > shape_info_cut): the partials of I_rr in (m, r) from the
+// integral, of every order up to K, composed through m = mu, r = mu / theta. The three blocks are
+// r^e m^-2 I_rr (e = 4 for G; e = 3 with a minus sign for I_mu_theta; e = 2 plus the closed term
+// for I_mu_mu), whose partials in (m, r) come by Leibniz's rule. That step loses: its terms reach
+// 3.6e4 to 4.5e5 times the result at theta = 0.55 with mu from 40 to 2242 (measured), which sets
+// the error of orders 3 and 4 on this side.
+template <int K>
+LAPLACE_HD void nb1_integral_dk(double mu, double th, double* out_mm, double* out_mt, double* out_tt) {
+  const double r = mu / th, m = mu;
+  double H[pair_count(K)];  // d^(a+b) I_rr / dm^a dr^b at pair_index(a, b)
+  {
+    double o0[1];
+    shape_info_integral_dk<0>(r, m, o0);
+    H[0] = o0[0];
+  }
+  if constexpr (K >= 1) {
+    double o1[2];
+    shape_info_integral_dk<1>(r, m, o1);
+    for (int q = 0; q <= 1; ++q) H[pair_index(1 - q, q)] = o1[q];
+  }
+  if constexpr (K >= 2) {
+    double o2[3];
+    shape_info_integral_dk<2>(r, m, o2);
+    for (int q = 0; q <= 2; ++q) H[pair_index(2 - q, q)] = o2[q];
+  }
+  if constexpr (K >= 3) {
+    double o3[4];
+    shape_info_integral_dk<3>(r, m, o3);
+    for (int q = 0; q <= 3; ++q) H[pair_index(3 - q, q)] = o3[q];
+  }
+  if constexpr (K >= 4) {
+    double o4[5];
+    shape_info_integral_dk<4>(r, m, o4);
+    for (int q = 0; q <= 4; ++q) H[pair_index(4 - q, q)] = o4[q];
+  }
+  // the inner maps: u0 = m = mu, u1 = r = mu / theta
+  double u0[pair_count(K)] = {}, u1[pair_count(K)] = {};
+  if constexpr (K >= 1) {
+    u0[pair_index(1, 0)] = 1.0;
+    for (int q = 0; q <= K; ++q) {
+      double g = ((q % 2) ? -1.0 : 1.0) * factorial_of(q) / th;  // (-1)^q q! / theta^(q+1)
+      for (int e = 0; e < q; ++e) g /= th;
+      if (q >= 1) u1[pair_index(0, q)] = mu * g;
+      if (q + 1 <= K) u1[pair_index(1, q)] = g;
+    }
+  }
+  constexpr int ex[3] = {2, 3, 4};
+  double* outs[3] = {out_mm, out_mt, out_tt};
+  for (int blk = 0; blk < 3; ++blk) {
+    const double e = ex[blk];
+    double F[pair_count(K)];
+    for (int n = 0; n <= K; ++n)
+      for (int jb = 0; jb <= n; ++jb) {
+        const int ia = n - jb;  // d^ia / dm^ia d^jb / dr^jb of m^-2 r^e H
+        double s = 0.0;
+        for (int a = 0; a <= ia; ++a)
+          for (int b = 0; b <= jb; ++b) {
+            double pm = Kokkos::pow(m, -2.0 - a), pr = Kokkos::pow(r, e - b);
+            for (int k = 0; k < a; ++k) pm *= -2.0 - k;
+            for (int k = 0; k < b; ++k) pr *= e - k;
+            s += binom(ia, a) * binom(jb, b) * pm * pr * H[pair_index(ia - a, jb - b)];
+          }
+        F[pair_index(ia, jb)] = s;
+      }
+    double res[K + 1];
+    if constexpr (K == 0) res[0] = F[0];
+    else math::chain_rule_pair_dk<K>(F, u0, u1, res);
+    const double sg = blk == 1 ? -1.0 : 1.0;
+    for (int q = 0; q <= K; ++q) outs[blk][q] = sg * res[q];
+  }
+  for (int q = 0; q <= K; ++q) {
+    const int p = K - q;
+    double c = ((K % 2) ? -1.0 : 1.0) * factorial_of(p) * factorial_of(q) / mu;
+    for (int e = 0; e < p; ++e) c /= mu;
+    for (int e = 0; e <= q; ++e) c /= 1.0 + th;
+    out_mm[q] += c;
+  }
+}
+
+// negbin1's three blocks of order K by the side of shape_info_cut that theta is on
+template <int K>
+LAPLACE_HD void nb1_info_dk(double mu, double th, double* out_mm, double* out_mt, double* out_tt) {
+  if (th <= shape_info_cut) nb1_series_dk<K>(mu, th, out_mm, out_mt, out_tt);
+  else nb1_integral_dk<K>(mu, th, out_mm, out_mt, out_tt);
 }
 
 }  // namespace detail_negbin

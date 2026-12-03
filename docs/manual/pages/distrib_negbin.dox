@@ -238,8 +238,8 @@ void eval_negbin2(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
 `laplace::distrib::negbin1_distrib` is the same distribution as
 \ref distrib_negbin2 "the quadratic parametrization", written with a dispersion \f$\theta > 0\f$ for
 which the variance \f$\mu(1 + \theta)\f$ is proportional to the mean. Its Poisson limit is
-\f$\theta \to 0\f$. Nothing in its expected information is orthogonal: \f$I_{\mu\theta} \neq 0\f$, so
-all three blocks come from the generic sum over the support.
+\f$\theta \to 0\f$. Nothing in its expected information is orthogonal (\f$I_{\mu\theta} \neq 0\f$), and the expected
+information and its derivatives to order four are the distrib's own.
 
 ## Classic form and reparametrization
 
@@ -296,8 +296,44 @@ the shape is a regular variable and the composition is taken in it.
 
 The cumulative function is \f$F(k) = I_p(r, k + 1)\f$ with \f$p = 1/(1 + \theta)\f$ formed directly
 (\ref incomplete_beta "incomplete_beta"), and the derivatives of \f$\log F\f$ and
-\f$\log(1 - F)\f$, the expected information and its derivatives, the quantile and the random numbers
-come from \ref distrib_generic "the generic routes".
+\f$\log(1 - F)\f$, the quantile and the random numbers come from
+\ref distrib_generic "the generic routes".
+
+## Expected information
+
+In the shape-and-mean coordinates \f$(r, m) = (\mu/\theta, \mu)\f$, every block of the expected
+Fisher information reduces through the Jacobian to one function \f$G = I_{\theta\theta}\f$ of the
+shape block \f$I_{rr}\f$ of \ref distrib_negbin2 "the quadratic parametrization",
+
+\f[
+G = \frac{\mu^2}{\theta^4} I_{rr}, \qquad
+I_{\mu\theta} = -\frac{\theta}{\mu} G, \qquad
+I_{\mu\mu} = \frac{1}{\mu(1 + \theta)} + \frac{\theta^2}{\mu^2} G,
+\f]
+
+where \f$I_{\mu\theta}\f$ is the mixed block and \f$I_{\mu\mu}\f$ is the mean block. The cut
+\f$m/r = \theta = 1/2\f$ separates two evaluations of `expected_info()` and `expected_info_dk()`:
+
+- For \f$\theta \le 1/2\f$, rewriting the series in \f$m/r = \theta\f$ directly in \f$(\mu, \theta)\f$
+  removes every \f$1/\theta\f$ and keeps every block regular at \f$\theta = 0\f$:
+  \f[
+  S = \sum_{j=2}^{\infty} \frac{s_j}{j} \sum_{i=1}^{j-1}
+    \frac{i\, \theta^{j+o}\, \mu^{\beta}}{\mu + i\theta},
+  \f]
+  with summation indices \f$j \ge 2\f$ and \f$1 \le i \le j - 1\f$, sign \f$s_j = (-1)^j\f$,
+  exponent offset \f$o = -2\f$ and power \f$\beta = 1\f$ for \f$G\f$; \f$s_j = -(-1)^j\f$,
+  \f$o = -1\f$ and \f$\beta = 0\f$ for \f$I_{\mu\theta}\f$; and \f$s_j = (-1)^j\f$, \f$o = 0\f$ and
+  \f$\beta = -1\f$ for the series part of \f$I_{\mu\mu}\f$, added to the closed term
+  \f$1/(\mu(1 + \theta))\f$. Each summand's partial derivatives are taken in closed form with exact
+  integer coefficients from binomials and falling factorials, while the inner sums over \f$i\f$ are
+  running sums of terms of one sign.
+- For \f$\theta > 1/2\f$, \f$I_{rr}\f$ and its partial derivatives in \f$(m, r)\f$ come from the
+  Laplace-transform integral of \ref distrib_negbin2 "the quadratic parametrization" at
+  \f$(r, m) = (\mu/\theta, \mu)\f$; each block \f$r^e m^{-2} I_{rr}\f$ (with \f$e = 4\f$ for \f$G\f$,
+  \f$e = 3\f$ and a minus sign for \f$I_{\mu\theta}\f$, and \f$e = 2\f$ plus the closed term for
+  \f$I_{\mu\mu}\f$) is differentiated in \f$(m, r)\f$ by Leibniz's rule on the prefactor and
+  composed into \f$(\mu, \theta)\f$ by the chain rule, returning quiet NaN if the adaptive
+  quadrature does not converge.
 
 ## Accuracy and limits
 
@@ -320,6 +356,44 @@ that of a logarithm near zero: \f$5.4 \times 10^5\f$ ulp on the value of \f$\log
 route reaches \f$9.0 \times 10^8\f$ ulp at order six. On the two builds the measured figures agree
 everywhere but two cells, where they differ by one ulp.
 
+For the expected information, `tests/distrib/test_negbin_info.cpp` evaluates \f$2699\f$ rows of
+`tests/data/reference/distrib_negbin_info.csv` inside a Kokkos kernel against references computed
+from the definition with `mpmath` (The mpmath development team, 2023) as for
+\ref distrib_negbin2 "the quadratic parametrization", covering
+\f$\mu \in \{10^{-3}, 0.5, 4, 40, 2242, 10^5\}\f$ and
+\f$\theta \in \{10^{-6}, 10^{-3}, 0.028, 0.3, 0.45, 0.5, 0.55, 2, 50, 10^4\}\f$. The worst measured
+errors in eps (\f$2^{-52}\f$) of the order's largest component and the test bounds are:
+
+| order | series (`gcc`) | integral (`gcc`) | both sides (CUDA) | test bound |
+| --- | --- | --- | --- | --- |
+| \f$0\f$ (`expected_info`) | \f$3.2\f$ | \f$2.8\f$ | \f$3.2\f$ | \f$4.9\f$ |
+| \f$1\f$ (`expected_info_d1`) | \f$6.0\f$ | \f$19\f$ | \f$12.5\f$ | \f$29\f$ |
+| \f$2\f$ (`expected_info_d2`) | \f$28\f$ | \f$109\f$ | \f$72\f$ | \f$164\f$ |
+| \f$3\f$ (`expected_info_d3`) | \f$35\f$ | \f$799\f$ | \f$532\f$ | \f$1200\f$ |
+| \f$4\f$ (`expected_info_d4`) | \f$207\f$ | \f$4960\f$ | \f$3760\f$ | \f$7440\f$ |
+
+The large errors at orders \f$3\f$ and \f$4\f$ sit on the integral side at \f$\theta = 0.55\f$ with
+\f$\mu = 2242\f$ and \f$10^5\f$ (while the series side peaks at \f$\theta = 0.45\f$ to \f$0.5\f$, where
+its terms decay as \f$\theta^j\f$). That loss comes from Leibniz's rule on the prefactor
+\f$r^e m^{-2}\f$, whose terms in absolute value sum to \f$3.6 \times 10^4\f$ times the result at
+\f$(\mu, \theta) = (40, 0.55)\f$ and \f$4.5 \times 10^5\f$ times at \f$(2242, 0.55)\f$
+(\f$1.6 \times 10^3\f$ at \f$(4, 2)\f$ and \f$324\f$ at \f$(10^{-3}, 50)\f$, while the chain rule adds
+at most a factor of \f$27\f$). On the cells next to the cut at \f$\theta \in \{0.45, 0.5, 0.55\}\f$,
+each form is also checked alone across every block, reaching \f$3.1\f$, \f$15.5\f$, \f$35\f$,
+\f$120\f$ and \f$375\f$ eps on the series (test bounds \f$4.6\f$ to \f$563\f$) and \f$3.5\f$,
+\f$21.6\f$, \f$158\f$, \f$1030\f$ and \f$7520\f$ eps on the integral (test bounds \f$5.2\f$ to
+\f$11280\f$).
+
+In `benchmarks/distrib_negbin.cpp`, one whole-order call across orders \f$0\f$, \f$1\f$, \f$2\f$ and
+\f$4\f$ on the series side at \f$(4, 0.3)\f$ and \f$(2242, 0.028)\f$ takes \f$200\f$ to
+\f$4.0 \times 10^4\f$ ns on one host thread, \f$740\f$ to \f$1.1 \times 10^4\f$ ns with \f$16\f$
+OpenMP threads, and \f$753\f$ to \f$1.4 \times 10^5\f$ ns at \f$(4, 0.3)\f$ on CUDA (`sm_89`). On
+the integral side across \f$(40, 0.55)\f$ and \f$(0.5, 50)\f$, one call takes \f$2.1 \times 10^4\f$ to
+\f$2.1 \times 10^6\f$ ns on one thread, \f$4.3 \times 10^3\f$ to \f$2.5 \times 10^5\f$ ns with
+\f$16\f$ OpenMP threads, and \f$1.6 \times 10^4\f$ to \f$3.3 \times 10^6\f$ ns at \f$(0.5, 50)\f$ on
+CUDA (`sm_89`). On every cell measured the member is \f$2\f$ to \f$1300\f$ times faster than the
+generic sum over the support.
+
 ## Kokkos usage
 
 ```cpp
@@ -340,6 +414,8 @@ void eval_negbin1(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
 - `mu`, `theta`: the mean and the dispersion.
 - `logpmf()`, `logpmf_dk<K>()` and `logpmf_d1()` to `logpmf_d6()`: the log-mass and its parameter
   derivatives to order six.
+- `expected_info()`, `expected_info_dk<K>()` and `expected_info_d1()` to `expected_info_d4()`: the
+  expected Fisher information and its parameter derivatives to order four.
 - `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`: the cumulative functions through the regularized
   incomplete beta; `shape()` returns \f$\mu/\theta\f$ and `success_prob()` returns
   \f$1/(1 + \theta)\f$.
