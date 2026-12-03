@@ -13,14 +13,15 @@ u); with p the parent's mass and R = 1 - p(0),
 Every quantity is a sum over the whole support (betabinom) or until the terms fall below 2^-(PREC + 20)
 of the largest past the mean (negbin2), at PREC bits:
 
-    E[Y], E[Y^2], and the expected information sum_y q s s^T in (parent's parameters, u),
+    E[Y], E[Y^2], E[1] and E[1 / (1 + Y)] (whose integrand is not zero at the atom), and the expected
+    information sum_y q s s^T in (parent's parameters, u),
 
 with the parent's scores in closed form by digammas (betabinom in (mu, sigma); negbin2 in (mu, theta),
 the shape theta) and the wrapper's scores by the chain rule through q above.
 
 Writes tests/data/reference/distrib_generic_discrete_atoms.csv, one row per quantity:
     mode (adj, infl), parent (bb, nb2), p1, p2, n, u, what, i, j, value
-with what = mean, second (E[Y^2]) or info (component i <= j), p1, p2, u, value as hexadecimal doubles,
+with what = mean, second (E[Y^2]), total (E[1]), recip (E[1 / (1 + Y)]) or info (component i <= j), p1, p2, u, value as hexadecimal doubles,
 n an integer (0 for negbin2).
 """
 from pathlib import Path
@@ -70,7 +71,7 @@ def quantities(terms, mode, u):
     R = 1 - p0
     dlogR = [-p0 * s0[k] / R for k in range(2)]
     I = [[mp.mpf(0)] * 3 for _ in range(3)]
-    mean = second = mp.mpf(0)
+    mean = second = total = recip = mp.mpf(0)
     for y, (p, s) in enumerate(terms):
         if mode == "adj":
             q, sc = (pi0, [0, 0, pi1]) if y == 0 else (pi1 * p / R, [s[0] - dlogR[0], s[1] - dlogR[1], -pi0])
@@ -81,10 +82,12 @@ def quantities(terms, mode, u):
             q, sc = pi1 * p, [s[0], s[1], -pi0]
         mean += q * y
         second += q * y * y
+        total += q
+        recip += q / (1 + y)
         for i in range(3):
             for j in range(3):
                 I[i][j] += q * sc[i] * sc[j]
-    return mean, second, I
+    return mean, second, total, recip, I
 
 
 def hexd(x):
@@ -99,10 +102,12 @@ if __name__ == "__main__":
         n = par[2] if parent == "bb" else 0
         for mode in ("adj", "infl"):
             for u in US:
-                mean, second, I = quantities(terms, mode, u)
+                mean, second, total, recip, I = quantities(terms, mode, u)
                 head = f"{mode},{parent},{hexd(par[0])},{hexd(par[1])},{n},{hexd(u)}"
                 rows.append(f"{head},mean,0,0,{hexd(mean)}")
                 rows.append(f"{head},second,0,0,{hexd(second)}")
+                rows.append(f"{head},total,0,0,{hexd(total)}")
+                rows.append(f"{head},recip,0,0,{hexd(recip)}")
                 for i in range(3):
                     for j in range(i, 3):
                         rows.append(f"{head},info,{i},{j},{hexd(I[i][j])}")

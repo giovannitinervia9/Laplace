@@ -17340,7 +17340,11 @@ compiles to the former code: the addition sits behind an if constexpr on their c
 
 **Measured.** tools/reference/distrib_generic_discrete_atoms.py writes
 tests/data/reference/distrib_generic_discrete_atoms.csv, from the definition by mpmath at 200 bits:
-E[Y], E[Y^2] and the expected information in the score form, the parent's scores by digammas. The
+E[Y], E[Y^2], E[1] and E[1 / (1 + Y)] by the scalar route, and the expected information in the score
+form by the vector route, the parent's scores by digammas. The moments have h(0) = 0, so the atom at 0
+adds nothing to them whether it is missed, added once or added twice. E[1] (which must be 1) and
+E[1 / (1 + Y)] are the quantities that exercise the scalar route's atom; the information exercises the
+vector route's. The
 cells are adjusted and inflated atoms at 0, at u = -3, 0, 3, over two parents:
 
 - betabinom (0.3, 0.01, 1000), where the sweep stops before the atom;
@@ -17348,13 +17352,14 @@ cells are adjusted and inflated atoms at 0, at u = -3, 0, 3, over two parents:
 
 Inside a Kokkos kernel, the worst errors are:
 
-| build | moments, eps of the moment | information, eps of the largest component |
+| build | scalar expectations, eps of the value | information, eps of the largest component |
 |---|---|---|
 | gcc | 8.2 | 7.22 |
 | CUDA | 8.96 | 6.47 |
 | test bound | 13.4 | 10.9 |
 
-Before the change, the information at the betabinom cells was off by 2.7e11 eps.
+The worst scalar figures are the moments'; E[1] and E[1 / (1 + Y)] are within them. Before the change,
+the information at the betabinom cells was off by 2.7e11 eps.
 
 Sums that end normally without an atom stay bit-identical. A dump of expectation_by_integral (E[Y^2]
 and E[log1p Y], with their numbers of terms) and of the score-form information at orders 0 and 2
