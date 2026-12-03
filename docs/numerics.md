@@ -17249,13 +17249,15 @@ centre symmetrically, gives 0 there. Every other cell is within 8.9 eps.
 
 The test also compares the member with the generic sum over the support on the 59 cells with
 n <= 1000: they agree within 1e-10 of the order's largest component. Today's generic route against
-the same references, n <= 1000:
+the same references, n <= 1000, on 50 of those 59 cells (the other 9, the region cells added at
+n = 1000, are among the 45 of the sentence below the table); the member's figures are the library's
+own on the same cells:
 
 | cells | generic route, K = 0..4 | member, K = 0..4 |
 |---|---|---|
 | inside the region (6) | 10.6 / 10.4 / 8.74 / 15.1 / 34 | 0.80 / 0.93 / 1.57 / 1.49 / 5.71 |
-| n <= 160 (25) | 3.16 / 3.57e3 / 4 / 22.4 / 8.91 | 1.72 / 3.07 / 2.35 / 38 / 8.91 |
-| n = 1000 outside the region (19) | 1.0e3 / 1.2e4 / 1.3e3 / 2.4e4 / 1.5e3 | 0.87 / 2.19 / 3.33 / 7.78 / 4.81 |
+| n <= 160 (25) | 3.16 / 3.57e3 / 4 / 22.4 / 8.91 | 1.56 / 3.07 / 3.55 / 37.9 / 8.91 |
+| n = 1000 outside the region (19) | 1.0e3 / 1.2e4 / 1.3e3 / 2.4e4 / 1.5e3 | 0.87 / 2.52 / 3.33 / 7.78 / 5.55 |
 
 The 3.57e3 sits at (0.5, 100, 10), K = 1, where the shift sums of logpmf_dk cancel their 1/sigma
 parts by counting. Inside the region, on all 45 cells, the generic route reaches

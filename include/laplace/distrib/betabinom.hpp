@@ -41,7 +41,8 @@
 //
 // The expected information and its derivatives to order 4 are the members expected_info and
 // expected_info_dk, by one walk over the support (betabinom_info.hpp); the cumulative function and
-// the derivatives of log F and log(1 - F) come from the generic summation route (generic_cdf.hpp). start_value inverts the moments: mu = mean / n and, from
+// the derivatives of log F and log(1 - F) come from the generic summation route (generic_cdf.hpp).
+// start_value inverts the moments: mu = mean / n and, from
 // Var = n mu (1 - mu) (1 + (n - 1) sigma / (1 + sigma)), sigma = rho / (1 - rho) with
 // rho = (Var / (n mu (1 - mu)) - 1) / (n - 1), floored away from both ends of its domain.
 #pragma once
