@@ -17137,3 +17137,169 @@ sigma = 1). Inside its region the bounded-cost form reaches 3.93e3 ulp on the va
 (mu = 0.5, sigma = 0.05, y = 99999), where the sums in this form measure 77.3 ulp at worst over the
 same region at n = 1e5 (mu = 0.02, sigma = 1e-4) but cost 1.1e6 ns against 190. Neither is part of
 this change.
+
+## The expected information of betabinom by one walk over the support (2026-12-03)
+
+**What.** betabinom_distrib gets its own expected information and its derivatives to order 4
+(expected_info, expected_info_dk<K>, expected_info_d1 to d4; include/laplace/distrib/betabinom_info.hpp).
+Before, distrib_expected_info took the generic sum over the support: at each of the n + 1 points
+it called logpmf_dk, whose shift sums cost n terms outside the region of the bounded-cost form
+(n > 160, 10 sigma <= min(mu, 1 - mu)). So that route cost n^2 there: 1.25 s for the
+information alone at n = 1e4, sigma = 1, on one thread. Its error followed the shift sums: up to
+2.4e4 eps of the order's largest component at n = 1000, and up to 2.7e3 inside the region.
+
+**How.** The score form, d_C I_ab = sum_y p(y) S_C,ab(y), with the complete-Bell summand of
+generic_info.hpp (detail_generic::info_integrands). With J = p + q, the derivatives of l at y are
+(-1)^(J-1) (J-1)! G_pq(y), where G_pq = A_Jq + (-1)^p B_Jq - [p = 0] C_J and
+
+- A_Jq = sum_(i<y) i^q / (mu + i sigma)^J;
+- B_Jq = sum_(i<n-y) i^q / (1 - mu + i sigma)^J;
+- C_J = sum_(i<n) (i / (1 + i sigma))^J.
+
+The support is walked once:
+
+- G is taken by direct sums at an anchor and changed by one term per step.
+- The masses are walked by their exact ratio (n - y)(y + a) / ((y + 1)(n - y - 1 + b)), with
+  a = mu / sigma and b = (1 - mu) / sigma.
+- Each step costs O(1) for every order, and no array is kept.
+
+Five things were needed, each measured by leaving it out:
+
+- **Masses in double-double**, ratio and running product.
+- **An anchor at a largest mass.** When the masses are U-shaped (a + b < 2 with the stationary
+  point of the ratio inside the support) there is one anchor at each end, each walked towards the
+  valley. The anchors' masses come from logpmf, and the result is divided by the walked total.
+- **Double-double for the anchor sums of G_0q**, the pure derivatives in sigma, the only ones
+  holding C. There A + B - C cancels by counting.
+- **An exact form for the change of G_pq at even p.** It goes through
+  x - z = (y - (n - 1) mu) / (D_A D_B) and
+  1 / D_A - 1 / D_B = ((1 - 2 mu) + (n - 1 - 2y) sigma) / (D_A D_B), each numerator by one explicit fma.
+- **Neumaier's compensated sum** on every running sum.
+
+A direction stops at the end of its range, on a mass of 0, or by the generic route's own test
+(discrete_sweep_vec): once more than 2 scale() + 2 from center() with a falling mass of ratio
+r < 1, when (|t_y| + |t_(y-1)|) <= 2^-60 (1 - r) sum |t| for every component. A walk of more than
+2 discrete_sweep_max_terms masses is not started, and every component is NaN, as the generic sum
+does past its budget.
+
+**References.** tools/reference/distrib_betabinom_info.py writes
+tests/data/reference/distrib_betabinom_info.csv: 5715 rows on 127 cells. The route is the
+definition. The log-mass is written with log-gammas, and SymPy differentiates it to order 5 into
+polygammas. SymPy also expands the summand e^-l d_C (e^l l_a l_b) with l an undefined function.
+mpmath evaluates both at every point of the support at 400 bits. Seven cells recomputed at 480
+bits agree to below 1e-88 of 2^-60 of the largest component. The cells:
+
+- mu in {0.001, 0.3, 0.5}, sigma in {1e-6, 1e-2, 1, 100}, n in {1, 10, 1e3, 1e4, 1e5} (sigma >= 1
+  gives U- and J-shaped masses; at mu = 1/2 the odd derivatives in mu vanish);
+- the band sigma = f min(mu, 1 - mu) / 10, f in {1.05, 2, 5}, mu in {0.02, 0.3, 0.5, 0.97},
+  n in {1e3, 1e4, 1e5};
+- sigma = 1e-4 at mu = 0.3, n in {10, 1e3, 1e4, 1e5};
+- inside the region, sigma from 1e-6 to the cut at mu in {0.02, 0.3, 0.5}, n in {1e3, 1e4, 1e5}.
+
+**Measured, candidates**.
+Worst error in eps of the order's largest component over the cells, K = 0..4:
+
+| form | K = 0 / 1 / 2 / 3 / 4 |
+|---|---|
+| plain sums, one anchor, masses in double | up to 1.03e4 / 4.2e7 / 5.1e6 / 2.2e7 / 6.2e6 |
+| Neumaier only | up to 1.03e4 / 7.8e4 / 3.4e4 / 1.2e5 / 4.7e4 |
+| the chosen form, without its compensated sums | 253 / 4.2e4 / 234 / 1.5e4 / 312 |
+| without the exact differences | 4.3e3 / 3.1e3 / 2.0e3 / 1.3e3 / 1.3e3 |
+| with one anchor | 1.7 / 2.3e3 / 2.5 / 2.6e4 / 8.3 |
+| with the anchor sums in double | 1.2e3 / 2.1e4 / 3.4e4 / 4.1e4 / 4.7e4 |
+| with the masses in double | 3.6e3 / 2.6e3 / 2.3e3 / 2.3e3 / 1.5e3 |
+
+Leaving double-double off one anchor sum at a time:
+
+- G_01 costs 1.2e3 to 3.3e4 eps, G_02 573 to 1.8e4, G_03 165 to 8.6e3, G_04 59 to 4.3e3, and G_05 19.6.
+- Leaving it off any G_pq with p >= 1 changes nothing.
+
+The test shortens the walk without moving any cell's error by more than 1 eps. At mu = 0.3 the
+points visited fall:
+
+| sigma | n = 1e3 | n = 1e5 |
+|---|---|---|
+| 1e-6 | 884 to 285 | 31251 to 2977 |
+| 1e-4 | | 90803 to 9387 |
+
+At sigma >= 1 the test never stops a direction.
+
+Two other candidates were measured and set aside:
+
+- **The anchor sums in double, regrouped** so that A_i meets C_i, B_i meets C_(y0+i), and A meets
+  B through 1 - 2 mu. This removes the cancellation at large n sigma, but not the one at small
+  sigma: 3.95e3 / 6.63e3 / 8.62e3 / 1.02e4 eps at K = 1..4, sigma = 1e-6, n = 1e5.
+- **The anchor's G from logpmf_dk** (its O(1) bounded-cost route) inside the region. It is within
+  5.7 eps at sigma <= 1e-4 but up to 143 eps near the cut (K = 1, n = 1e5, mu = 0.3, sigma = 0.03).
+
+**Measured, library.** Against the 5715 rows, inside a Kokkos kernel, worst error in eps of the
+largest component of the (cell, K) group (test_betabinom_info.cpp, LAPLACE_PRINT_ERRORS):
+
+| build | K = 0 | K = 1 | K = 2 | K = 3 | K = 4 |
+|---|---|---|---|---|---|
+| gcc (Serial + OpenMP) | 1.62 | 3.07 | 3.55 | 37.9 | 8.91 |
+| CUDA | 1.62 | 3.07 | 3.64 | 37.9 | 7.3 |
+| bound | 2.5 | 4.7 | 5.5 | 57 | 13.4 |
+
+The 37.9 is one cell, (0.5, 100, 10), on a genuine zero: d^3 I_mumu / dmu^3 at mu = 1/2. The
+masses there are U-shaped, so the ends are walked as two segments of different lengths (0..4 and
+10..5). The terms at y and n - y, about 4e3 times the largest component of the order, therefore do
+not cancel exactly, and 7.5e-17 is left against 8.95e-3. The generic sum, which walks out from the
+centre symmetrically, gives 0 there. Every other cell is within 8.9 eps.
+
+The test also compares the member with the generic sum over the support on the 59 cells with
+n <= 1000: they agree within 1e-10 of the order's largest component. Today's generic route against
+the same references, n <= 1000:
+
+| cells | generic route, K = 0..4 | member, K = 0..4 |
+|---|---|---|
+| inside the region (6) | 10.6 / 10.4 / 8.74 / 15.1 / 34 | 0.80 / 0.93 / 1.57 / 1.49 / 5.71 |
+| n <= 160 (25) | 3.16 / 3.57e3 / 4 / 22.4 / 8.91 | 1.72 / 3.07 / 2.35 / 38 / 8.91 |
+| n = 1000 outside the region (19) | 1.0e3 / 1.2e4 / 1.3e3 / 2.4e4 / 1.5e3 | 0.87 / 2.19 / 3.33 / 7.78 / 4.81 |
+
+The 3.57e3 sits at (0.5, 100, 10), K = 1, where the shift sums of logpmf_dk cancel their 1/sigma
+parts by counting. Inside the region, on all 45 cells, the generic route reaches
+2.71e3 / 715 / 213 / 267 / 158 on gcc and the member 1.27 / 1.09 / 1.57 / 2.03 / 5.71.
+
+**Speed** (`benchmarks/distrib_betabinom.cpp`, one host thread, mu = 0.3, ns per call, the walk
+against the generic sum over the support):
+
+| n | sigma | K = 0 | K = 4 |
+|---|---|---|---|
+| 100 | 1e-4 | 1.4e4 against 3.5e4 | 2.1e5 against 3.1e5 |
+| 100 | 0.01 | 1.5e4 against 4.9e4 | 2.4e5 against 4.0e5 |
+| 100 | 1 | 2.5e4 against 1.4e5 | 2.6e5 against 4.5e5 |
+| 1000 | 1e-4 | 9.6e4 against 1.7e5 | 8.9e5 against 2.3e6 |
+| 1000 | 0.01 | 1.6e5 against 5.2e5 | 1.9e6 against 7.2e6 |
+| 1000 | 1 | 2.5e5 against 1.3e7 | 2.6e6 against 2.5e7 |
+| 1e4 | 1e-4 | 8.5e5 against 5.6e5 | 4.7e6 against 1.0e7 |
+| 1e4 | 0.01 | 1.2e6 against 4.3e6 | 1.8e7 against 6.5e7 |
+| 1e4 | 1 | 2.3e6 (the generic sum: 1.25e9 at K = 0, measured apart) | 2.5e7 |
+
+The bench evaluates 16 calls, which leaves the GPU mostly idle. At realistic numbers of rows of one cell
+(1e4 rows at n = 1e3, 200 at n = 1e5), ns per row,
+generic sum against walk:
+
+| case | gcc, 16 threads | CUDA |
+|---|---|---|
+| K = 4, n = 1e3, sigma = 1 | 2.4e6 against 2.7e5 | 1.4e6 against 2.9e4 |
+| K = 0, n = 1e5, sigma = 1e-6 | 1.2e5 against 7.8e5 | 8.1e5 against 4.5e6 |
+
+**Open.**
+
+- **Cost inside the region at small sigma.** At sigma <= 1e-4 and n >= 1e4 the walk costs more than
+  the generic route at K = 0, by up to 9.5 times at mu = 0.3 and 29 times at mu = 0.02 (n = 1e5,
+  sigma = 1e-6: 9.4e6 against 3.2e5 ns on one thread). The anchor sums cost O(n) in double-double,
+  while the generic route visits only the points near the mean, at O(1) each. Taking the anchor's
+  G from logpmf_dk would bring the walk to 1.9e5 ns there, within 5.7 eps at sigma <= 1e-4 but up
+  to 143 eps near the cut. It is not used.
+- **Small components at small sigma.** They lose relative accuracy in both routes. The error in
+  eps of the largest of the three pairs at the same derivative reaches 1.5e13 on gcc and 2.0e13 on
+  CUDA at K = 4, sigma = 1e-6, n = 1e5 (measured on a development version of the same walk; the error relative
+  to each component, printed by the test, reaches 2.0e18 at K = 4) (the generic route at n <= 1000: up to 4.5e8 at K = 3). The
+  losing components are the derivatives in mu of I_sigmasigma and I_musigma. In the score form
+  their summand holds products with l_sigma, which tends to
+  (d^2 - (1 - 2 mu) d - n mu (1 - mu)) / (2 mu (1 - mu)) with d = y - n mu. Its expectation cancels
+  to a value many orders below the terms. A series in sigma with binomial-moment coefficients would
+  be regular at sigma = 0; it is not built.
+- **The 37.9 eps** on a zero by symmetry, described above.

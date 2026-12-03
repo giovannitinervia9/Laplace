@@ -1,7 +1,7 @@
 // Speed of betabinom_distrib (include/laplace/distrib/betabinom.hpp): the log-mass, its
 // derivatives of orders 1 and 6, the cdf and the derivatives of log F by the generic summation
-// route, and the expected information and its second derivative by the generic sum over the
-// support. The family has two routes, the sums over the integer shifts and the form of bounded cost
+// route, and the expected information and its derivatives by the member (one walk over the
+// support, betabinom_info.hpp) against the generic sum over the support. The family has two routes, the sums over the integer shifts and the form of bounded cost
 // through Stirling's error, and the members take whichever of them the size calls for, so the
 // lines of the first block are read against n and the last block times the two routes side by side
 // at the same points. ns per call on one host thread (Serial) and on the default execution space.
@@ -71,8 +71,8 @@ void size_lines(double mu, double sigma, double size, int n, bool heavy) {
   });
   char what[96], name[48];
   std::snprintf(name, sizeof name, "betabinom(%.3g, %.3g; n = %.0f)", mu, sigma, size);
-  const char* q[7] = {"log p", "log p d1", "log p d6", "log F (sum)", "log F d2 (sum)", "info (sum)",
-                      "info d2 (sum)"};
+  const char* q[7] = {"log p", "log p d1", "log p d6", "log F (sum)", "log F d2 (sum)", "info (walk)",
+                      "info d2 (walk)"};
   std::snprintf(what, sizeof what, "%s %s", name, q[0]);
   time_line(what, betabinom_f<0>{size}, t);
   std::snprintf(what, sizeof what, "%s %s", name, q[1]);
@@ -88,6 +88,45 @@ void size_lines(double mu, double sigma, double size, int n, bool heavy) {
   time_line(what, betabinom_f<5>{size}, t, 1);
   std::snprintf(what, sizeof what, "%s %s", name, q[6]);
   time_line(what, betabinom_f<6>{size}, t, 1);
+}
+
+// the expected information of order K by the member (the walk) or by the generic sum over the
+// support, the components summed
+template <int K, bool GENERIC>
+struct info_f {
+  double size;
+  KOKKOS_INLINE_FUNCTION double operator()(double, double mu, double sigma) const {
+    const ld::betabinom_distrib d{mu, sigma, size};
+    double s = 0.0;
+    if constexpr (K == 0) {
+      const auto t = GENERIC ? ld::expected_info_by_integral<0, ld::info_form::score>(d) : d.expected_info();
+      for (int p = 0; p < 3; ++p) s += t[p];
+    } else {
+      const auto t =
+          GENERIC ? ld::expected_info_by_integral<K, ld::info_form::score>(d) : d.template expected_info_dk<K>();
+      for (int p = 0; p < 3; ++p)
+        for (int b = 0; b <= K; ++b) s += t.pair[p][b];
+    }
+    return s;
+  }
+};
+
+// the information of orders 0 and 4 by the walk and, where it is affordable, by the generic sum
+void info_lines(double mu, double sigma, double size, int n, bool generic) {
+  const auto t = bench::make_time_args(n, [&] { return bench::Args{0.0, mu, sigma}; });
+  char what[96];
+  std::snprintf(what, sizeof what, "betabinom(%.3g, %.3g; n = %.0f) info walk", mu, sigma, size);
+  time_line(what, info_f<0, false>{size}, t, 1);
+  if (generic) {
+    std::snprintf(what, sizeof what, "betabinom(%.3g, %.3g; n = %.0f) info generic", mu, sigma, size);
+    time_line(what, info_f<0, true>{size}, t, 1);
+  }
+  std::snprintf(what, sizeof what, "betabinom(%.3g, %.3g; n = %.0f) info d4 walk", mu, sigma, size);
+  time_line(what, info_f<4, false>{size}, t, 1);
+  if (generic) {
+    std::snprintf(what, sizeof what, "betabinom(%.3g, %.3g; n = %.0f) info d4 generic", mu, sigma, size);
+    time_line(what, info_f<4, true>{size}, t, 1);
+  }
 }
 
 // the two routes at the same point, to read where their costs cross
@@ -140,6 +179,10 @@ int main(int argc, char** argv) {
     size_lines(0.3, 1.0, 10000.0, 1 << 4, false);
     // the two routes side by side, inside the region of the second (10 sigma <= min(mu, 1 - mu))
     for (double size : {16.0, 160.0, 1000.0, 10000.0}) route_lines(0.4, 0.002, size, 1 << 6);
+    // the expected information, walk against the generic sum: at sigma = 1 the generic sum costs n^2
+    // terms (kept to n = 1000), inside the region of the bounded-cost form (sigma = 1e-4, 0.01) n terms
+    for (double size : {100.0, 1000.0, 10000.0})
+      for (double sigma : {1e-4, 0.01, 1.0}) info_lines(0.3, sigma, size, 1 << 4, size <= 1000.0 || sigma < 0.1);
   }
   Kokkos::finalize();
   return 0;

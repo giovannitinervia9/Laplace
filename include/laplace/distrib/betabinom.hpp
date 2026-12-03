@@ -39,16 +39,16 @@
 // result of the size of one, a relative loss of sigma^-K at the binomial limit, the same trap
 // negbin1's shape chain has (negbin_core.hpp).
 //
-// The support is finite, so the expected information and its derivatives come from the generic
-// sum over the support (distrib_expected_info<K> of generic_info.hpp), which is exact there, and
-// the cumulative function and the derivatives of log F and log(1 - F) from the generic
-// summation route (generic_cdf.hpp). start_value inverts the moments: mu = mean / n and, from
+// The expected information and its derivatives to order 4 are the members expected_info and
+// expected_info_dk, by one walk over the support (betabinom_info.hpp); the cumulative function and
+// the derivatives of log F and log(1 - F) come from the generic summation route (generic_cdf.hpp). start_value inverts the moments: mu = mean / n and, from
 // Var = n mu (1 - mu) (1 + (n - 1) sigma / (1 + sigma)), sigma = rho / (1 - rho) with
 // rho = (Var / (n mu (1 - mu)) - 1) / (n - 1), floored away from both ends of its domain.
 #pragma once
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/binomial.hpp>
+#include <laplace/distrib/betabinom_info.hpp>
 #include <laplace/distrib/core.hpp>
 // for detail_negbin::dev_ratio_derivs, the deviance divided by its argument, D(1 + t)/t, with its
 // derivatives: the only piece of that file this family reads, and the same quantity the two
@@ -549,6 +549,106 @@ struct betabinom_distrib {
   LAPLACE_HD sym_tensor<2, 5> logpmf_d5(double y) const { return logpmf_dk<5>(y); }
   /// Sixth-order derivatives of \f$\log p\f$ in \f$(\mu, \sigma)\f$.
   LAPLACE_HD sym_tensor<2, 6> logpmf_d6(double y) const { return logpmf_dk<6>(y); }
+  /** @} */
+
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Evaluates the expected Fisher information by one walk over the support.
+   *
+   * Evaluates the score form in one \f$O(n)\f$ walk from an anchor at a largest mass (or from
+   * both ends when the masses are U-shaped), updating the shift sums by one term per step and
+   * walking the masses in double-double arithmetic; returns quiet NaN when \f$n > 2^{21}\f$.
+   * Within \f$1.62\f$ eps of the largest component on both `gcc` and `CUDA` against `mpmath`;
+   * see the "Expected information" section of \ref distrib_betabinom "distrib_betabinom" for the
+   * method.
+   * \return Symmetric tensor \c sym_tensor<2, 2> of the information.
+   * \see distrib_betabinom, expected_info_dk()
+   */
+  LAPLACE_HD sym_tensor<2, 2> expected_info() const {
+    double a[1], b[1], c[1];
+    detail_betabinom::info_walk_dk<0>(*this, a, b, c);
+    sym_tensor<2, 2> t;
+    t[0] = a[0];
+    t[1] = b[0];
+    t[2] = c[0];
+    return t;
+  }
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Evaluates the \f$K\f$-th derivative of the expected Fisher information by one walk over
+   * the support.
+   *
+   * Component \f$b\f$ of block \f$p\f$ holds \f$\partial^K I_p / \partial\mu^{K-b}\partial\sigma^b\f$,
+   * evaluated from the score-form complete-Bell integrand in one \f$O(n)\f$ walk with double-double
+   * masses, double-double anchor sums for the pure \f$\sigma\f$ derivatives, and Neumaier
+   * compensation; returns quiet NaN when \f$n > 2^{21}\f$. Within \f$3.07\f$, \f$3.55\f$,
+   * \f$37.9\f$, and \f$8.91\f$ eps on `gcc` (\f$3.07\f$, \f$3.64\f$, \f$37.9\f$, and \f$7.3\f$ eps
+   * on `CUDA`) of the order's largest component across orders \f$1\f$ to \f$4\f$ against `mpmath`;
+   * see the "Expected information" section of \ref distrib_betabinom "distrib_betabinom" for the
+   * method.
+   * \tparam K Derivative order (\f$1 \le K \le 4\f$).
+   * \return Container \c expected_info_tensor<2, K> of information derivatives.
+   * \see distrib_betabinom, expected_info(), expected_info_d1(), expected_info_d2(),
+   *   expected_info_d3(), expected_info_d4()
+   */
+  template <int K>
+  LAPLACE_HD expected_info_tensor<2, K> expected_info_dk() const {
+    double a[K + 1], b[K + 1], c[K + 1];
+    detail_betabinom::info_walk_dk<K>(*this, a, b, c);
+    expected_info_tensor<2, K> t;
+    for (int q = 0; q <= K; ++q) {
+      t.pair[0][q] = a[q];
+      t.pair[1][q] = b[q];
+      t.pair[2][q] = c[q];
+    }
+    return t;
+  }
+  /**
+   * \name Derivatives of the expected Fisher information
+   * Parameter derivatives of \f$I(\mu, \sigma)\f$ for orders \f$K = 1 \dots 4\f$.
+   * @{
+   */
+  /**
+   * \brief First-order derivatives of the expected Fisher information in \f$(\mu, \sigma)\f$.
+   *
+   * Calls expected_info_dk() at order \f$1\f$ to evaluate the score form by one \f$O(n)\f$ walk
+   * over the support, returning quiet NaN when \f$n > 2^{21}\f$. Within \f$3.07\f$ eps of the
+   * largest component on both `gcc` and `CUDA` against `mpmath`; see the "Expected information"
+   * section of \ref distrib_betabinom "distrib_betabinom".
+   * \return Container \c expected_info_tensor<2, 1> of first-order information derivatives.
+   */
+  LAPLACE_HD expected_info_tensor<2, 1> expected_info_d1() const { return expected_info_dk<1>(); }
+  /**
+   * \brief Second-order derivatives of the expected Fisher information in \f$(\mu, \sigma)\f$.
+   *
+   * Calls expected_info_dk() at order \f$2\f$ to evaluate the score form by one \f$O(n)\f$ walk
+   * over the support, returning quiet NaN when \f$n > 2^{21}\f$. Within \f$3.55\f$ eps on `gcc`
+   * and \f$3.64\f$ eps on `CUDA` of the largest component against `mpmath`; see the
+   * "Expected information" section of \ref distrib_betabinom "distrib_betabinom".
+   * \return Container \c expected_info_tensor<2, 2> of second-order information derivatives.
+   */
+  LAPLACE_HD expected_info_tensor<2, 2> expected_info_d2() const { return expected_info_dk<2>(); }
+  /**
+   * \brief Third-order derivatives of the expected Fisher information in \f$(\mu, \sigma)\f$.
+   *
+   * Calls expected_info_dk() at order \f$3\f$ to evaluate the score form by one \f$O(n)\f$ walk
+   * over the support, returning quiet NaN when \f$n > 2^{21}\f$. Within \f$37.9\f$ eps of the
+   * largest component on both `gcc` and `CUDA` against `mpmath` (from one cell on a symmetry zero;
+   * every other cell within \f$8.9\f$ eps); see the "Expected information" section of
+   * \ref distrib_betabinom "distrib_betabinom".
+   * \return Container \c expected_info_tensor<2, 3> of third-order information derivatives.
+   */
+  LAPLACE_HD expected_info_tensor<2, 3> expected_info_d3() const { return expected_info_dk<3>(); }
+  /**
+   * \brief Fourth-order derivatives of the expected Fisher information in \f$(\mu, \sigma)\f$.
+   *
+   * Calls expected_info_dk() at order \f$4\f$ to evaluate the score form by one \f$O(n)\f$ walk
+   * over the support, returning quiet NaN when \f$n > 2^{21}\f$. Within \f$8.91\f$ eps on `gcc`
+   * and \f$7.3\f$ eps on `CUDA` of the largest component against `mpmath`; see the
+   * "Expected information" section of \ref distrib_betabinom "distrib_betabinom".
+   * \return Container \c expected_info_tensor<2, 4> of fourth-order information derivatives.
+   */
+  LAPLACE_HD expected_info_tensor<2, 4> expected_info_d4() const { return expected_info_dk<4>(); }
   /** @} */
 
   /// \ingroup distrib_betabinom

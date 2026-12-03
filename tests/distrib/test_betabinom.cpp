@@ -46,7 +46,7 @@ double logpmf_direct(double mu, double sigma, double n, double y) {
          lbeta(a, b);
 }
 
-// the expected information and its derivatives by the generic route (the family has no member)
+// the expected information and its derivatives through distrib_expected_info (the member)
 std::vector<double> ideriv_sum(const ld::betabinom_distrib& d, int K) {
   switch (K) {
     case 0: return as_vec<2, 2>(ld::distrib_expected_info<0>(d));
