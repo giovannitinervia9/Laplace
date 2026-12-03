@@ -17087,7 +17087,7 @@ of the bounded-cost form, on the 1145 points above:
 
 | n | earlier sums | earlier sums, Neumaier | ratios, plain sum | ratios, log of the ratio | ratios, log1p, Neumaier | the same, compensated numerators (chosen) |
 |---|---|---|---|---|---|---|
-| 7 | 102 / 282 | 102 / 446 | 3.71 / 221 | 90 / 67 | 2.35 / 76 | 0.888 / 86 |
+| 7 | 102 / 282 | 102 / 446 | 3.71 / 221 | 90 / 67 | 2.35 / 76 | 1.64 / 86 |
 | 50 | 144 / 446 | 145 / 1.85e3 | 9.92 / 1.81e3 | 225 / 438 | 2.42 / 512 | 1.59 / 560 |
 | 1e3 | 4.98e3 / 6.0e3 | 5.03e3 / 3.7e4 | 53.1 / 3.7e4 | 5.0e3 / 8.6e3 | 3.95 / 9.9e3 | 1.67 / 1.1e4 |
 | 1e4 | 2.09e5 / 5.7e4 | 9.98e4 / 3.7e5 | 300 / 3.7e5 | 1.0e5 / 8.3e4 | 4.39 / 9.7e4 | 1.07 / 1.1e5 |
@@ -17107,8 +17107,9 @@ worst ulp over f:
 
 The uncompensated numerators give 82 ulp at f = 1.05, n = 1e5 (mu = 0.97, y = 97000), and the
 compensated ones 9.62, at about 10 per cent more time. The bounded-cost form, whose value has no
-series and can be evaluated outside its region, is worse than every form of the sums across the band
-(3.8 to 5.5e4 ulp), so the cut of the value is not moved into it.
+series and can be evaluated outside its region, is worse than every ratio form at every cell of the band
+(3.8 to 5.5e4 ulp), so the cut of the value is not moved into it; only the earlier sums were worse
+than it there.
 
 **Measured, library.** Against the 507 log-mass rows of `tests/data/reference/distrib_betabinom.csv`
 (93 from the earlier grid, 162 at n in {1e3, 1e4, 1e5}, sigma in {1, 100, 1e5}, mu in {0.02, 0.3,
