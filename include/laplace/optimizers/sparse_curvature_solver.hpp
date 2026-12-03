@@ -17,15 +17,17 @@
 //                                 definite H, not Higham's estimate of kappa_1
 //
 // There is no eigenvalue route and no negative curvature search for a sparse
-// H: Newton falls back to steepest descent when the factorization is not
-// positive definite. An objective with
-// a sparse H that can be indefinite (an observed information) is expected to
-// return a positive definite matrix itself (row_model_objective in
-// engine/inner_fit.hpp replaces it by the expected information).
+// H. When the factorization is not positive definite, proximal Newton takes
+// the rule of detail::sparse_floor_or_shift(), H + delta I and then the
+// scaled shift H + t D (plan 7.13 step 3), and Newton the scaled shift
+// alone; steepest descent only when no shift gives a factor.
 
 #include "laplace/optimizers/dense_curvature_solver.hpp"
 #include "laplace/sparse/sparse_ldlt.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 
 namespace laplace::optimizers {
@@ -178,5 +180,43 @@ struct curvature_solver_for<sparse_curvature_matrix> {
    */
   using type = sparse_curvature_solver;
 };
+
+namespace detail {
+
+/// What sparse_floor_or_shift() made of a sparse \f$H\f$ without a factor.
+enum class sparse_curvature_repair : int { none, floored, shifted };
+
+// The rule for a sparse H without a factor (plan 7.13 step 3), shared by proximal_newton.hpp and newton.hpp:
+// H + delta I, delta = floor_rel max_j |H_jj| (the floor stage, when floor_stage is set: proximal Newton;
+// Newton skips it, Giovanni, 2026-12-02); when that has no factor, or without the stage, H + t D,
+// D = diag(max(|H_jj|, delta)), delta the same bound, for t = shift_start multiplied by shift_growth until the
+// factorization succeeds, while t stays finite (from 1e-6 by 10, at most 315 tries before t overflows). The
+// matrix taken is written into H and the solver holds its factor; with none (a non-finite entry, or
+// shift_growth <= 1 after the first try) H is left as given and `none` is returned.
+inline sparse_curvature_repair sparse_floor_or_shift(sparse_curvature_solver& solver, sparse_curvature_matrix& H,
+                                                     double floor_rel, double shift_start, double shift_growth,
+                                                     bool floor_stage) {
+  const int n = H.n;
+  double gamma = 0.0;
+  for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(H.values[std::size_t(H.col_ptr[j])]));
+  const double delta = floor_rel * gamma;
+  if (floor_stage && delta > 0.0 && solver.factorize_shifted(H, delta) == curvature_factorization::positive_definite) {
+    for (int j = 0; j < n; ++j) H.values[std::size_t(H.col_ptr[j])] += delta;  // the factor is of this H already
+    return sparse_curvature_repair::floored;
+  }
+  std::vector<double> d0(static_cast<std::size_t>(n));
+  for (int j = 0; j < n; ++j) d0[std::size_t(j)] = H.values[std::size_t(H.col_ptr[j])];
+  const double d_min = std::max(delta, std::numeric_limits<double>::min());
+  for (double t = shift_start; t > 0.0 && std::isfinite(t); t *= shift_growth) {
+    for (int j = 0; j < n; ++j)
+      H.values[std::size_t(H.col_ptr[j])] = d0[std::size_t(j)] + t * std::max(std::abs(d0[std::size_t(j)]), d_min);
+    if (solver.factorize(H) == curvature_factorization::positive_definite) return sparse_curvature_repair::shifted;
+    if (!(shift_growth > 1.0)) break;
+  }
+  for (int j = 0; j < n; ++j) H.values[std::size_t(H.col_ptr[j])] = d0[std::size_t(j)];
+  return sparse_curvature_repair::none;
+}
+
+}  // namespace detail
 
 }  // namespace laplace::optimizers

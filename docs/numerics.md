@@ -16774,3 +16774,113 @@ At (7000, 0.01) the generic sum took 8.7 s for order 0, at (1e6, 1e-4) it return
 
 **Open.** negbin1 takes the same core next (the series is then in theta and regular at theta = 0); the
 shared-node fixed rule; the relative error of components near their zeros.
+
+## A budget for the generic sum over the support, and Newton on a sparse curvature without a factor (2026-12-02)
+
+**What.** Two repairs found together: a negbin2 glmm from a start at zero (n = 600, 12 groups, mean
+intercept 5) did not end one inner Newton iteration in 300 s. The first Newton step from zero, taken with
+the expected information, moved log theta by -795; the line search accepted log theta = -49.7; the observed
+H had no factor there and `observed_else_expected` asked for negbin2's expected information, then on the
+generic sum over the support, which ran to its cap of 2^26 terms a direction at every unit (18.3 s a unit at
+mu = 7000, theta = 1e-3, returning NaN). That one curvature call took 1821 s; the NaN then reached Newton,
+which took steepest descent on a matrix without a factor.
+
+- The generic sum (`generic_expectation.hpp`): a direction sums at most `detail_generic::discrete_sweep_max_terms`
+  = 2^20 terms, and a sum whose stopping test cannot hold within them (2 scale() + 2 > 2^20) is not started;
+  either way the components are not converged (NaN in the expected information).
+- The objective (`row_model_objective`): a non-finite expected information is never written as the curvature
+  under `observed_else_expected`; H keeps the observed matrix and the optimizer's own rule applies. Counted in
+  `row_kernel_counts::expected_not_finite`.
+- Newton on a sparse curvature without a factor (`newton_optimizer`, which took steepest descent): the step
+  by the scaled shift of proximal Newton, H + t D, D = diag(max(|H_jj|, delta)), delta = 1e-8 max |H_jj|, t from
+  1e-6 by factors of 10 while finite; the decrement read through H + delta I factorized apart, NaN when that
+  has no factor (`optimizer_report::floor_certified_iterations` counts the iterations certified that way).
+  Newton has no floor stage for the step (`floored_iterations` stays 0); proximal Newton is unchanged. The shared
+  rule is `detail::sparse_floor_or_shift` in `sparse_curvature_solver.hpp`.
+
+**The budget, measured** (`distrib_expected_info<0>`, one host thread, against the former cap of 2^26 with no
+pre-check). Where a sum converges its value is the same, bit for bit, at every budget. negbin2 over mu = 1 to
+1e5 and theta = 1e-4 to 100 by decades (42 points); the accuracy column is |I_mu,theta| / I_mu,mu, whose exact
+value is 0, at the worst converged point:
+
+| budget a direction | not converged | longest call | all 42 calls | worst |I_mu,theta| / I_mu,mu |
+|---|---|---|---|---|
+| 2^26 (before) | 6 | 18.0 s | 162.5 s | 7.7e-6 |
+| 2^24 | 10 | 4.66 s | 49.6 s | 7.6e-8 |
+| 2^22 | 15 | 2.29 s | 17.4 s | 1.3e-9 |
+| 2^20 (chosen) | 15 | 0.62 s | 4.9 s | 1.3e-9 |
+| 2^18 | 21 | 0.19 s | 1.5 s | 1.0e-11 |
+
+The sums given up at 2^20 are those that needed 2^20 to 2^26 terms, whose values had lost up to 7.7e-6.
+negbin1 (36 points, mu 1 to 1e5, theta 1e-3 to 1e3) converges everywhere at 2^18 and above, at most 0.07 s.
+A budget in terms does not bound the time of a law whose terms are costly: betabinom costs about 1.3 ms a
+term on the expected information, 130 s a call at size 1e5, at every budget from 2^18 up.
+
+**Newton on a sparse curvature without a factor, measured** (8 threads, tolerance 1e-15, at most 500
+iterations, the budget of the sum at 2^20 in every column). Steepest descent is the rule before the change;
+"floor and shift" the rule of proximal Newton (H + delta I, then H + t D); "shift" the scaled shift alone,
+delta kept as the bound inside D, the rule chosen. Iterations; * the budget reached without convergence.
+The location-scale models of 7.13 step 3 (crossed, gauss2 and student at 1000 groups) from its starts s0 (the
+caller's), s1 and s2 (plus N(0, 1) and N(0, 3) on every free coordinate), under `row_curvature::observed`:
+
+| model, start | steepest descent | floor and shift | shift |
+|---|---|---|---|
+| crossed s0 | 265 | 8 | 8 |
+| crossed s1 | 500* | 17 | 17 |
+| crossed s2 | 385 | 500* | 50 |
+| gauss2 s0 | 386 | 8 | 8 |
+| gauss2 s1 | 500* | 16 | 16 |
+| gauss2 s2 | 500* | 33 | 37 |
+| student s2 | 500* | 9 | 9 |
+
+Every run that converged reached the same f. Under `observed_else_expected` (the engine's default) the three
+rules take the same path on these models (the expected information is finite there). The negbin2 glm and glmm
+from zero (mean intercept 5) under the default, on the generic sum: 42 and 57 iterations in 369 s and 535 s
+before, 15 and 12 iterations in 0.03 s and 53 s with the budget and the shift (in the test case of these fits,
+before negbin2 had an expected information of its own: 66 s for the glm on gcc, and 420 s for the glmm on CUDA,
+where the sum runs on the device).
+
+Why not the floor stage: on crossed s2 the start makes max |H_jj| about 6e13, so delta = 1e-8 max |H_jj| was
+5.9e5 to 2e7. From the 19th call on H + delta I factored with its smallest pivot exactly delta (5.9e5 against
+a largest of 3.2e13): the coordinates of small curvature got steps of size g / delta, the Newton direction
+shrank from 0.45 to 0.01 in max norm, the line search accepted step 1 every time and f fell by about 1 per cent
+an iteration (5.6e5 at the 100th iteration; the minimum is 21843.6). The scaled shift scales each coordinate by
+its own |H_jj|. The same uniform floor is proximal Newton's first stage; it was not measured from far starts.
+
+**The certificate after the shift, measured.** Without a floor stage a minimum whose H is singular positive
+semidefinite has no factor, every iteration takes the shift, and a decrement read through the shifted matrix
+would certify too much. Three rules: a1, the decrement NaN after the shift; a2, read through H + t D when the
+first t (1e-6) succeeds; a3, read through H + delta I factorized apart (chosen). Two double wells beside a
+coupled pair singular at its minimum (`tests/optimizers/test_second_order.cpp`), and a stationary point that is
+not a minimum, f = x' H x / 2 + sum x_i^4 / 4 with curvature -eps along one direction (eps relative to |H_jj| = 1),
+started at it:
+
+| case | a1 | a2 | a3 | proximal Newton's floor |
+|---|---|---|---|---|
+| wells, indefinite start | stalled | converged | converged | converged |
+| wells, singular start | stalled | converged | converged | converged |
+| saddle, eps 1e-10 | not converged | converged | converged | converged |
+| saddle, eps 1e-8 | not converged | converged | not converged | stalled |
+| saddle, eps 1e-7 | not converged | converged | not converged | stalled |
+| saddle, eps 1e-6, 1e-4 | not converged | not converged | not converged | stalled |
+
+a3 accepts the band of negative curvature that proximal Newton's floor accepts; a2 a band 100 times wider.
+On the engine models above a1, a2 and a3 take the same iterations to the same points; a3 adds one factorization
+per iteration whose H had no factor (2 to 43 a fit; 1.35 s against 1.17 s on crossed s2).
+
+**Tested.** `tests/distrib/test_generic.cpp` ("the budget of the sum over the support"): a zero-truncated
+negbin2 (no information member: the generic sum) at mean 7000 across theta, every call within 10 s, not
+converged at theta <= 1e-3, finite at theta >= 1; E[Y] of negbin2(7000, 1) is 7000 to 1e-9.
+`tests/optimizers/test_second_order.cpp`: the wells converge through the floor's certificate with the shift for
+the step; the saddle at eps 1e-10 is certified and at 1e-8 is not. `tests/engine/test_discrete.cpp` ("a
+non-finite expected information is not written as the curvature"): the zero-truncated negbin2 glm and glmm from
+zero count a non-finite expected information without writing it, and under the observed curvature converge
+taking the shift. `engine_reml_fit lk` on 10^5 rows (whose fits never meet a curvature without a factor), three
+processes each alternated with the library before the change, medians of the best of 5 (7 on CUDA): 1.357 s
+against 1.346 s at 1 thread (1.008), 0.2037 s against 0.2291 s at 16 threads (0.889), 0.1496 s against 0.1485 s
+on CUDA (1.007), the same criterion.
+
+**Open.** From zero the first Newton step of the zero-truncated negbin2 glm, taken with the expected
+information, lands at log theta near -372, where the observed H has non-finite entries, and the run ends
+`line_search_failed` in one iteration, before and after this change: the engine's inner Newton has no
+`max_step` (measured separately). Proximal Newton's floor stage from far starts.

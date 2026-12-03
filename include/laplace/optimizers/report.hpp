@@ -266,14 +266,19 @@ struct optimizer_report {
   int eigen_modified_iterations = 0;
   /**
    * \ingroup optimizers
-   * \brief Iterations of proximal Newton on a sparse curvature whose \f$H\f$ took the floor \f$H + \delta I\f$; \f$0\f$ otherwise (default \f$0\f$).
+   * \brief Iterations of proximal Newton on a sparse curvature whose \f$H\f$ took the floor \f$H + \delta I\f$; \f$0\f$ otherwise, and always for Newton, which has no floor stage (default \f$0\f$).
    */
   int floored_iterations = 0;
   /**
    * \ingroup optimizers
-   * \brief Iterations of proximal Newton on a sparse curvature whose \f$H\f$ took the scaled shift \f$H + t D\f$; \f$0\f$ otherwise (default \f$0\f$).
+   * \brief Iterations of proximal Newton or Newton on a sparse curvature whose \f$H\f$ took the scaled shift \f$H + t D\f$; \f$0\f$ otherwise (default \f$0\f$).
    */
   int shifted_iterations = 0;
+  /**
+   * \ingroup optimizers
+   * \brief Iterations of Newton on a sparse curvature, stepped by the scaled shift, whose decrement was read through \f$H + \delta I\f$ factorized apart (the floor certifies, it does not step); \f$0\f$ otherwise and for proximal Newton (default \f$0\f$).
+   */
+  int floor_certified_iterations = 0;
   /**
    * \ingroup optimizers
    * \brief Whether `decrement` is proximal Newton's fallback measure (default `false`).

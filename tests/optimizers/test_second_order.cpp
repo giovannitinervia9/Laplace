@@ -280,3 +280,105 @@ TEST_CASE("optimizers: Newton's maximum step and the trace") {
   const lo::optimizer_report q = lo::minimize(region, p, x0);
   CHECK(region_calls == q.gradient_evaluations - 1);  // one per accepted step
 }
+
+namespace {
+
+// A sparse objective whose curvature can have no Cholesky factor: two double wells x^4/4 - x^2/2 (coordinates
+// 0 and 1, curvature 3 x^2 - 1, negative for |x| < 0.577) and a coupled pair (a - b)^2 + (a^4 + b^4)/4
+// (coordinates 2 and 3, curvature [[2 + 3a^2, -2], [-2, 2 + 3b^2]], singular at a = b = 0). Minima: the wells at
+// +-1, the pair at 0.
+struct sparse_wells {
+  using curvature_type = lo::sparse_curvature_matrix;
+  static double well(double x) { return 0.25 * x * x * x * x - 0.5 * x * x; }
+  double value(const optimizer_point& x) {
+    const double a = x(2), b = x(3);
+    return well(x(0)) + well(x(1)) + (a - b) * (a - b) + 0.25 * (a * a * a * a + b * b * b * b);
+  }
+  double value_gradient(const optimizer_point& x, const optimizer_vector& g) {
+    const double a = x(2), b = x(3);
+    g(0) = x(0) * x(0) * x(0) - x(0), g(1) = x(1) * x(1) * x(1) - x(1);
+    g(2) = 2.0 * (a - b) + a * a * a, g(3) = -2.0 * (a - b) + b * b * b;
+    return value(x);
+  }
+  double value_gradient_curvature(const optimizer_point& x, const optimizer_vector& g, curvature_type& H) {
+    if (H.row_idx.empty()) H.n = 4, H.col_ptr = {0, 1, 2, 4, 5}, H.row_idx = {0, 1, 2, 3, 3};
+    H.values = {3.0 * x(0) * x(0) - 1.0, 3.0 * x(1) * x(1) - 1.0, 2.0 + 3.0 * x(2) * x(2), -2.0, 2.0 + 3.0 * x(3) * x(3)};
+    return value_gradient(x, g);
+  }
+};
+
+}  // namespace
+
+// Newton on a sparse curvature without a factor (plan 7.13 step 3): the step by the scaled shift H + t D of
+// proximal Newton, the decrement read through H + delta I factorized apart (the floor certifies, it does not
+// step). The wells start inside their negative curvature, so H is indefinite; then, with the wells at 2 and the
+// pair at 0, H is singular positive semidefinite, as it is at the minimum: both runs converge there, through
+// the floor's certificate.
+TEST_CASE("optimizers: Newton on a sparse curvature without a factor takes the scaled shift") {
+  lo::newton_optimizer<> nt;
+  nt.stop_rule.tolerance = 1e-20;
+  for (const auto& x0 : {std::vector<double>{0.1, -0.2, 0.5, -0.5}, std::vector<double>{2.0, -2.0, 0.0, 0.0}}) {
+    sparse_wells f;
+    const auto r = lo::minimize(nt, f, start_of(x0));
+    MESSAGE("start ", x0[0], ": status ", static_cast<int>(r.status), ", iterations ", r.iterations, ", shifted ",
+            r.shifted_iterations, ", floor-certified ", r.floor_certified_iterations, ", floored ", r.floored_iterations,
+            ", decrement ", r.decrement, ", point ", r.point(0), " ", r.point(1), " ", r.point(2), " ", r.point(3));
+    REQUIRE(lo::optimizer_succeeded(r.status));
+    CHECK(r.shifted_iterations >= 1);
+    CHECK(r.floor_certified_iterations >= 1);
+    CHECK(r.floored_iterations == 0);
+    CHECK(std::isfinite(r.decrement));
+    CHECK(std::abs(std::abs(r.point(0)) - 1.0) <= 1e-8);
+    CHECK(std::abs(std::abs(r.point(1)) - 1.0) <= 1e-8);
+    CHECK(std::abs(r.point(2)) <= 1e-4);  // the pair's minimum is quartic: x to the fourth root of the tolerance
+    CHECK(std::abs(r.point(3)) <= 1e-4);
+  }
+}
+
+namespace {
+
+// A stationary point that is not a minimum: f = x' H x / 2 + sum x_i^4 / 4 with H = [[1, 1 + eps, 0],
+// [1 + eps, 1, 0], [0, 0, 1]], whose curvature along (1, -1) is -eps, eps relative to |H_jj| = 1.
+struct sparse_saddle {
+  using curvature_type = lo::sparse_curvature_matrix;
+  double eps;
+  double value(const optimizer_point& x) {
+    double f = 0.5 * (x(0) * x(0) + x(1) * x(1) + x(2) * x(2)) + (1.0 + eps) * x(0) * x(1);
+    for (int j = 0; j < 3; ++j) f += 0.25 * x(j) * x(j) * x(j) * x(j);
+    return f;
+  }
+  double value_gradient(const optimizer_point& x, const optimizer_vector& g) {
+    g(0) = x(0) + (1.0 + eps) * x(1) + x(0) * x(0) * x(0);
+    g(1) = x(1) + (1.0 + eps) * x(0) + x(1) * x(1) * x(1);
+    g(2) = x(2) + x(2) * x(2) * x(2);
+    return value(x);
+  }
+  double value_gradient_curvature(const optimizer_point& x, const optimizer_vector& g, curvature_type& H) {
+    if (H.row_idx.empty()) H.n = 3, H.col_ptr = {0, 2, 3, 4}, H.row_idx = {0, 1, 1, 2};
+    H.values = {1.0 + 3.0 * x(0) * x(0), 1.0 + eps, 1.0 + 3.0 * x(1) * x(1), 1.0 + 3.0 * x(2) * x(2)};
+    return value_gradient(x, g);
+  }
+};
+
+}  // namespace
+
+// The band of negative curvature the floor's certificate accepts, started at the saddle (g = 0): a curvature of
+// -1e-10 |H_jj| is within delta = 1e-8 max |H_jj| and is certified (as proximal Newton's floor certifies it); a
+// curvature of -1e-8 is not, and the run does not end converged.
+TEST_CASE("optimizers: Newton's certificate after the shift accepts the floor's band of negative curvature") {
+  lo::newton_optimizer<> nt;
+  nt.stop_rule.tolerance = 1e-20;
+  for (double eps : {1e-10, 1e-8}) {
+    sparse_saddle f{eps};
+    const auto r = lo::minimize(nt, f, start_of({0.0, 0.0, 0.0}));
+    MESSAGE("saddle eps ", eps, ": status ", static_cast<int>(r.status), ", iterations ", r.iterations,
+            ", floor-certified ", r.floor_certified_iterations, ", decrement ", r.decrement);
+    if (eps < 1e-9) {
+      CHECK(lo::optimizer_succeeded(r.status));
+      CHECK(r.floor_certified_iterations == 1);
+    } else {
+      CHECK(!lo::optimizer_succeeded(r.status));
+      CHECK(r.floor_certified_iterations == 0);
+    }
+  }
+}

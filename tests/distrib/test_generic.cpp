@@ -21,6 +21,8 @@
 #include <laplace/distrib/scad.hpp>
 #include <laplace/distrib/cauchy.hpp>
 #include <laplace/distrib/poisson.hpp>
+#include <laplace/distrib/negbin2.hpp>
+#include <laplace/distrib/truncated.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Random.hpp>
@@ -691,4 +693,33 @@ TEST_CASE("distrib generic: the information rule sums the counts over the parame
   std::printf("generic info, moving knots: %d components NaN by the rule, %d finite, worst %.3g relative "
               "against differences of order one\n", n_nan, n_finite, worst);
   CHECK(n_finite > 0);
+}
+
+// The budget of the generic sum over the support (generic_expectation.hpp): a zero-truncated negbin2 (no
+// information member of its own, so on the generic sum) at mean 7000 across the size theta. Where the sum
+// needs more than 2^20 terms a direction it is given up, or not started when 2 scale() + 2 > 2^20, and the
+// information is NaN; every call ends within a bound (18 s a call before the budget, at 2^26 terms). Where
+// the sum converges its value is that of the full sum: E[Y] of negbin2(7000, 1) is 7000.
+TEST_CASE("distrib generic: the budget of the sum over the support") {
+  using clk = std::chrono::steady_clock;
+  for (double theta : {1e-4, 1e-3, 1e-2, 0.1, 1.0, 10.0}) {
+    const auto d = ld::truncated(ld::negbin2_distrib{7000.0, theta}, 0.5, ld::distrib_infinity);
+    const auto t0 = clk::now();
+    const auto I = ld::distrib_expected_info<0>(d);
+    const double sec = std::chrono::duration<double>(clk::now() - t0).count();
+    const bool finite = std::isfinite(I[0]) && std::isfinite(I[1]) && std::isfinite(I[2]);
+    MESSAGE("zero-truncated negbin2 (7000, ", theta, "): ", std::string(finite ? "finite" : "NaN"), " in ", sec, " s, I ", I[0], " ", I[1], " ", I[2]);
+    CHECK(sec <= 10.0);
+    if (theta <= 1e-3) CHECK(!finite);  // scale 7000 / sqrt(theta) puts the stopping test beyond 2^20 terms
+    if (theta >= 1.0) {
+      CHECK(finite);
+      CHECK(I[0] > 0.0);
+      CHECK(I[2] > 0.0);
+    }
+  }
+  const auto m = ld::expectation_by_integral(ld::negbin2_distrib{7000.0, 1.0}, [](double y) { return y; });
+  CHECK(m.converged);
+  CHECK(std::abs(m.value - 7000.0) <= 1e-9 * 7000.0);
+  const auto far = ld::expectation_by_integral(ld::negbin2_distrib{7000.0, 1e-4}, [](double y) { return y; });
+  CHECK(!far.converged);
 }

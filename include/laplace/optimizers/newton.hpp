@@ -30,7 +30,21 @@
 //
 // With a sparse curvature (sparse_curvature_solver.hpp) there is no eigen
 // route and no negative curvature search: a matrix that is not positive
-// definite gives the steepest descent direction.
+// definite steps with the scaled shift of proximal Newton (plan 7.13 step 3;
+// Giovanni, 2026-12-02), H + t D, D = diag(max(|H_jj|, delta)), delta =
+// sparse_floor max_j |H_jj|, t from sparse_shift_start multiplied by
+// sparse_shift_growth until the factorization succeeds while t is finite
+// (detail::sparse_floor_or_shift). There is no floor stage H + delta I for the
+// step: from a far start (a crossed location-scale model, max |H_jj| about
+// 6e13) the uniform floor damped the coordinates of small curvature to steps
+// of 0.01 and 500 iterations did not converge, where the scaled shift alone
+// took 50 (docs/numerics.md). The floor certifies instead: the decrement is
+// read through H + delta I, factorized apart, and is NaN when that has no
+// factor (counted in floor_certified_iterations), so that a minimum whose H is
+// singular positive semidefinite converges and a stationary point whose
+// negative curvature exceeds about delta does not, the band that proximal
+// Newton's floor accepts. Only a matrix that no shift can factor (a non-finite
+// entry) gives the steepest descent direction.
 //
 // The line search (Armijo by default) starts at s = 1. A failed search ends
 // the run: "stalled" when the step fell below the rounding of x, "line
@@ -47,6 +61,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/sparse_curvature_solver.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -392,6 +407,21 @@ struct newton_optimizer {
   double max_modified_step = 1.0;
   /**
    * \ingroup optimizers_second_order
+   * \brief Sparse curvature: relative lower bound \f$\delta / \gamma\f$, \f$\gamma = \max_j |H_{jj}|\f$, of the scale \f$D = \operatorname{diag}(\max(|H_{jj}|, \delta))\f$ of the shift, and the floor \f$H + \delta I\f$ through which the decrement is read after the shift (never a step) (default \f$10^{-8}\f$).
+   */
+  double sparse_floor = 1e-8;
+  /**
+   * \ingroup optimizers_second_order
+   * \brief Sparse curvature: first \f$t\f$ of the scaled shift \f$H + t D\f$, \f$D = \operatorname{diag}(\max(|H_{jj}|, \delta))\f$ (default \f$10^{-6}\f$).
+   */
+  double sparse_shift_start = 1e-6;
+  /**
+   * \ingroup optimizers_second_order
+   * \brief Sparse curvature: factor between two tries of the scaled shift (default \f$10\f$).
+   */
+  double sparse_shift_growth = 10.0;
+  /**
+   * \ingroup optimizers_second_order
    * \brief Multiple \f$m\f$ of \f$\varepsilon |f|\f$: a failed line search ends as `converged_at_resolution` when the
    * Newton decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's
    * tolerance (default \f$4\f$).
@@ -432,6 +462,10 @@ struct newton_optimizer {
     // the eigen route and the negative curvature search need the dense matrix
     constexpr bool dense = std::is_same_v<typename O::curvature_type, dense_curvature_matrix>;
     detail::eigen_modified_direction eigen(dense ? n : 0);
+    // sparse only: the factor of H + delta I that certifies a decrement after the shift (header comment), and its
+    // direction
+    typename curvature_solver_for<typename O::curvature_type>::type certifier(dense ? 0 : n);
+    optimizer_vector certified_direction("certified_direction", dense ? 0 : n);
     Kokkos::deep_copy(x, x0);
 
     double f = objective.value_gradient_curvature(x, g, H);
@@ -455,11 +489,36 @@ struct newton_optimizer {
         factor = &solver;
         report.final_factorization = solver.factorize(H);
       }
-      bool newton_step = report.final_factorization == curvature_factorization::positive_definite &&
-                         factor->newton_direction(g, d);
+      bool factored = report.final_factorization == curvature_factorization::positive_definite, shifted = false,
+           floor_factored = false;
+      if constexpr (!dense) {
+        // a sparse H without a factor: the step by the scaled shift, the decrement through H + delta I (header comment)
+        if (!factored && report.final_factorization == curvature_factorization::not_positive_definite) {
+          double gamma = 0.0;
+          for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(H.values[std::size_t(H.col_ptr[j])]));
+          const double delta = sparse_floor * gamma;
+          floor_factored = delta > 0.0 && certifier.factorize_shifted(H, delta) == curvature_factorization::positive_definite;
+          const auto repair = detail::sparse_floor_or_shift(solver, H, sparse_floor, sparse_shift_start, sparse_shift_growth, false);
+          if (repair == detail::sparse_curvature_repair::shifted) ++report.shifted_iterations, shifted = true;
+          if (repair != detail::sparse_curvature_repair::none) factor = &solver, factored = true;
+        }
+      }
+      bool newton_step = factored && factor->newton_direction(g, d);
       double slope = newton_step ? detail::dot(g, d) : 0.0;
       newton_step = newton_step && slope <= 0.0;  // 0 only at g = 0
-      report.decrement = newton_step ? 0.5 * std::abs(slope) : std::numeric_limits<double>::quiet_NaN();
+      // after the scaled shift the decrement is read through H + delta I, NaN when that has no factor
+      double certified_slope = slope;
+      bool certified = newton_step && !shifted;
+      if constexpr (!dense) {
+        if (newton_step && shifted && floor_factored) {
+          if (certifier.newton_direction(g, certified_direction)) {
+            certified_slope = detail::dot(g, certified_direction);
+            certified = certified_slope <= 0.0;
+            if (certified) ++report.floor_certified_iterations;
+          }
+        }
+      }
+      report.decrement = certified ? 0.5 * std::abs(certified_slope) : std::numeric_limits<double>::quiet_NaN();
       if (k > 0 && trace) trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step});
 
       stop_rule_input in;

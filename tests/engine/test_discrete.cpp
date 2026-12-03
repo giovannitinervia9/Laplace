@@ -26,11 +26,13 @@
 #include <laplace/distrib/binomial.hpp>
 #include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
+#include <laplace/distrib/truncated.hpp>
 #include <laplace/engine/marginal_criterion.hpp>
 
 #include "engine_models.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -761,4 +763,109 @@ TEST_CASE("engine discrete: a model whose data fields do not fit its distrib is 
   Kokkos::View<double*, le::row_model_view::mem> x("x", m.n_coordinates());
   le::row_assembly out;
   CHECK_THROWS_AS(le::assemble_row_model<discrete_distribs>(m, x, le::row_quantity::value, out), std::invalid_argument);
+}
+
+namespace {
+
+// A zero-truncated negbin2 (no information member of its own: the generic sum over the support) with its mean
+// and its size on predictors of their own, mean intercept 5: from a start at zero the inner Newton meets points
+// where that sum is given up (NaN), which the objective must not write as the curvature.
+using ztnb = ld::truncated_distrib<ld::negbin2_distrib>;
+using ztnb_distribs = le::distrib_list<ztnb>;
+
+// zero_truncated false: the same data for negbin2 itself (index NEGBIN2 of discrete_distribs), zeros kept
+le::row_model_spec ztnb_spec(int n, int G, std::uint64_t seed, bool zero_truncated = true) {
+  rng r(seed);
+  le::row_model_spec m;
+  m.n_predictors = 2;
+  m.distrib = zero_truncated ? 0 : NEGBIN2;
+  m.n_global = 4;
+  std::vector<double> x(n), w(n), one(n, 1.0), u(std::max(G, 1));
+  for (auto& v : u) v = 0.4 * r.norm();
+  if (G > 0) m.n_groups = G, m.group_width = 1, m.group.resize(n);
+  m.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm(), w[i] = r.unif() - 0.5;
+    if (G > 0) m.group[i] = static_cast<int>(r.next() % G);
+    const double mu = std::exp(5.0 + 0.5 * x[i] + (G > 0 ? u[m.group[i]] : 0.0)), theta = std::exp(0.7 + 0.5 * w[i]);
+    do {  // the gamma-Poisson mixture by the normal approximation of a large Poisson count, redrawn at zero
+      const double lambda = r.gamma(theta + 1.0) * mu / theta;
+      m.y[i] = std::max(0.0, std::floor(lambda + std::sqrt(lambda) * r.norm() + 0.5));
+    } while (zero_truncated && m.y[i] == 0.0);
+  }
+  m.design = {le::design_column(0, one, 0), le::design_column(0, x, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3)};
+  if (G > 0) m.design.push_back(le::design_group_effect(m, 0, one, 0));
+  m.nodes = {node(0, laplace::bijector::scalar_bijector_map::log), node(1, laplace::bijector::scalar_bijector_map::log)};
+  m.param_value = {2, 3};
+  if (zero_truncated)
+    m.distrib_instance = le::make_row_distrib_instance(ld::truncated(ld::negbin2_distrib{1.0, 1.0}, 0.5, ld::distrib_infinity));
+  return m;
+}
+
+}  // namespace
+
+// The inner fit when the expected information is not finite: a zero-truncated negbin2 glm and glmm from zeros
+// under observed_else_expected end in bounded time with a status, and count the expected information that
+// came back NaN (row_kernel_counts::expected_not_finite) without writing it. Measured: the first step, taken
+// with the expected information at zero, lands at log theta near -372, where the observed H has non-finite
+// entries and the run ends line_search_failed in one iteration (as before this rule; the engine's inner Newton
+// has no max_step). Under the observed curvature the same fits converge, Newton taking the scaled shift where
+// the observed H has no factor.
+TEST_CASE("engine discrete: a non-finite expected information is not written as the curvature") {
+  using clk = std::chrono::steady_clock;
+  for (int G : {0, 12}) {
+    const auto s = ztnb_spec(600, G, 401);
+    const auto m = le::build_row_model(s, 2, 7);
+    std::vector<le::penalty_term> pen;
+    std::vector<double> h;
+    if (G > 0) pen = {group_gaussian_prior(s, 0, 0, 1.0)}, h = {0.8};
+    const std::vector<double> x0(m.n_coordinates(), 0.0);
+    le::row_model_objective<ztnb_distribs, lo::sparse_curvature_matrix> oee(m, pen, h, le::row_curvature::observed_else_expected);
+    const auto t0 = clk::now();
+    const auto r = le::fit_inner(oee, vec(x0), tight());
+    const double sec = std::chrono::duration<double>(clk::now() - t0).count();
+    MESSAGE("G ", G, ", observed_else_expected: status ", static_cast<int>(r.optimizer.status), " in ", r.optimizer.iterations,
+            " iterations, ", sec, " s; fallbacks ", r.kernels.expected_fallbacks, ", not finite ", r.kernels.expected_not_finite,
+            ", floored ", r.optimizer.floored_iterations, ", shifted ", r.optimizer.shifted_iterations);
+    CHECK(sec <= 60.0);
+    CHECK(r.kernels.expected_not_finite >= 1);
+    CHECK(r.kernels.expected_not_finite <= r.kernels.expected_fallbacks);
+    le::row_model_objective<ztnb_distribs, lo::sparse_curvature_matrix> obs(m, pen, h, le::row_curvature::observed);
+    const auto q = le::fit_inner(obs, vec(x0), tight());
+    MESSAGE("G ", G, ", observed: status ", static_cast<int>(q.optimizer.status), " in ", q.optimizer.iterations,
+            " iterations; floored ", q.optimizer.floored_iterations, ", shifted ", q.optimizer.shifted_iterations, ", f ",
+            q.optimizer.value);
+    CHECK(lo::optimizer_succeeded(q.optimizer.status));
+    CHECK(q.optimizer.shifted_iterations >= 1);
+    CHECK(q.kernels.expected_not_finite == 0);
+  }
+}
+
+// The negbin2 glm and glmm from a start at zero, mean intercept 5 (the case in which one inner Newton iteration
+// once took 1821 s, its expected information then on the generic sum at 2^26 terms a unit): each fit ends
+// within a bound, with a status. Measured with negbin2's own expected information: on gcc the glm and the glmm
+// end line_search_failed after 1 and 2 iterations, on CUDA the glm converges in 48 iterations and the glmm ends
+// line_search_failed after 8, all within 0.5 s. The first Newton step from zero takes log theta far out, where
+// the expected information is nearly zero; convergence from zero waits for the step control of the inner Newton
+// (max_step), which is measured apart. Only the bound and the report are checked.
+TEST_CASE("engine discrete: negbin2 fits from zero end within a bound") {
+  using clk = std::chrono::steady_clock;
+  for (int G : {0, 12}) {
+    const auto s = ztnb_spec(600, G, 401, false);
+    const auto m = le::build_row_model(s, 2, 7);
+    std::vector<le::penalty_term> pen;
+    std::vector<double> h;
+    if (G > 0) pen = {group_gaussian_prior(s, 0, 0, 1.0)}, h = {0.8};
+    const std::vector<double> x0(m.n_coordinates(), 0.0);
+    le::row_model_objective<discrete_distribs, lo::sparse_curvature_matrix> o(m, pen, h);
+    const auto t0 = clk::now();
+    const auto q = le::fit_inner(o, vec(x0), tight());
+    const double sec = std::chrono::duration<double>(clk::now() - t0).count();
+    MESSAGE("negbin2 G ", G, " from zero: status ", static_cast<int>(q.optimizer.status), " in ", q.optimizer.iterations,
+            " iterations, ", sec, " s, f ", q.optimizer.value, "; fallbacks ", q.kernels.expected_fallbacks,
+            ", not finite ", q.kernels.expected_not_finite, ", shifted ", q.optimizer.shifted_iterations);
+    CHECK(sec <= 30.0);
+    CHECK(q.optimizer.iterations <= 200);
+  }
 }

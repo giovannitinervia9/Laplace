@@ -19,6 +19,17 @@
 // |t| (two terms, so that a zero of h does not stop it). The bound holds when the
 // mass ratio does not rise again further out, which is true for log-concave
 // masses (Poisson, binomial, negative binomial).
+//
+// A direction sums at most discrete_sweep_max_terms (2^20) terms, and a sum
+// whose stopping test cannot hold within them (2 scale() + 2 terms above the
+// budget) is not started: either way the components are reported as not
+// converged (NaN in the expected information). Measured on negbin2 (Giovanni,
+// 2026-12-02, after a curvature call of 1821 s): the largest call takes 0.62 s
+// where the former cap of 2^26 took 18 s; where a sum converges its value is
+// the same, bit for bit; the sums given up are those of 2^20 to 2^26 terms,
+// whose values had lost up to 7.7e-6 relative. A budget in terms does not
+// bound the time of a law whose terms are costly (betabinom, about 1.3 ms a
+// term on the expected information).
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -68,12 +79,21 @@ LAPLACE_HD_FORCEINLINE sym_tensor<D::n_params, K> log_density_dk(const D& d, dou
   else { if constexpr (c) return d.logpdf_d6(y); else return d.logpmf_d6(y); }
 }
 
+// The budget of a direction of the discrete sum (file comment).
+inline constexpr long discrete_sweep_max_terms = 1L << 20;
+
+// Whether a discrete sum centred at c with scale s can stop within the budget: the stopping test starts only
+// beyond 2 s + 2 terms from the centre.
+LAPLACE_HD_FORCEINLINE bool discrete_sweep_within_budget(double s) {
+  return 2.0 * s + 2.0 <= static_cast<double>(discrete_sweep_max_terms);
+}
+
 // one direction of the discrete sum, from y0 by step +1 or -1, to the end e (inclusive)
 template <class D, class H>
 LAPLACE_HD void discrete_sweep(const D& d, const H& h, double y0, double e, int step, double c, double s,
                                math::quad::quad_result& r) {
   double prev_t = 0.0, prev_m = 0.0;
-  for (long n = 0; n < (1L << 26); ++n) {
+  for (long n = 0; n < discrete_sweep_max_terms; ++n) {
     const double y = y0 + step * double(n);
     if (step > 0 ? y > e : y < e) return;
     const double m = math::exp(log_density(d, y));
@@ -94,7 +114,7 @@ LAPLACE_HD void discrete_sweep(const D& d, const H& h, double y0, double e, int 
     }
     prev_t = t, prev_m = m;
   }
-  r.converged = false;  // ponytail: cap of 2^26 terms a direction, enough for scale() up to ~1e6
+  r.converged = false;  // the budget of a direction (file comment)
 }
 
 // M expectations on one set of nodes (used by the expected information, whose
@@ -236,7 +256,7 @@ template <int M, class D, class H>
 LAPLACE_HD void discrete_sweep_vec(const D& d, const H& h, double y0, double e, int step, double c, double s,
                                    double* l1, vec_expectation<M>& r) {
   double prev_t[M] = {}, t[M], prev_m = 0.0;
-  for (long n = 0; n < (1L << 26); ++n) {
+  for (long n = 0; n < discrete_sweep_max_terms; ++n) {
     const double y = y0 + step * double(n);
     if (step > 0 ? y > e : y < e) return;
     const double mass = math::exp(log_density(d, y));
@@ -267,7 +287,7 @@ LAPLACE_HD void discrete_sweep_vec(const D& d, const H& h, double y0, double e, 
     for (int m = 0; m < M; ++m) prev_t[m] = t[m];
     prev_m = mass;
   }
-  for (int m = 0; m < M; ++m) r.converged[m] = false;  // the cap of 2^26 terms a direction
+  for (int m = 0; m < M; ++m) r.converged[m] = false;  // the budget of a direction (file comment)
 }
 
 // E[h_m(Y)], m = 0..M-1, on one set of nodes or one sum; h(y, out) writes the M values
@@ -299,7 +319,8 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
       for (int m = 0; m < M; ++m) r.value[m] += mass * v[m];
     }
   } else {
-    for (int m = 0; m < M; ++m) r.converged[m] = true;
+    for (int m = 0; m < M; ++m) r.converged[m] = discrete_sweep_within_budget(s);
+    if (!r.converged[0]) return r;
     double l1[M] = {};
     double y0 = Kokkos::floor(c);
     if (y0 < lo) y0 = lo;
@@ -327,7 +348,7 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
  *   \f[
  *   \mathbb{E}[h(Y)] = \sum_y h(y) p(y)
  *   \f]
- *   summed from \f$\lfloor \mathrm{center}() \rfloor\f$ upwards and downwards until the tail bound falls below \f$2^{-60}\f$ of the accumulated sum or \f$2^{26}\f$ terms are reached.
+ *   summed from \f$\lfloor \mathrm{center}() \rfloor\f$ upwards and downwards until the tail bound falls below \f$2^{-60}\f$ of the accumulated sum or \f$2^{20}\f$ terms are reached; a sum whose scale puts the stopping test beyond \f$2^{20}\f$ terms (\f$2\,\mathrm{scale}() + 2 > 2^{20}\f$) is not started.
  *
  * \tparam D Distribution type providing `logpdf()` or `logpmf()`, support bounds, `center()`, and `scale()`.
  * \tparam H Integrand functor evaluating \f$y \mapsto h(y)\f$.
@@ -337,7 +358,7 @@ LAPLACE_HD vec_expectation<M> expectation_vec_by_integral(const D& d, const H& h
  *
  * \par Domain and special values
  * - Non-finite terms in the integrand or non-convergence result in `converged = false`.
- * - For discrete distributions, summation terminates if non-converged after \f$2^{26}\f$ terms per direction.
+ * - For discrete distributions, summation terminates if non-converged after \f$2^{20}\f$ terms per direction, or is not started when \f$2\,\mathrm{scale}() + 2 > 2^{20}\f$.
  *
  * \par Measured accuracy
  * Measured through the moments (see moment_by_integral()): 1.8 eps of the scale on gaussian1 and laplace, 3.0 on gamma1, 0.6 to 6.7 on the Poisson.
@@ -366,7 +387,8 @@ LAPLACE_HD math::quad::quad_result expectation_by_integral(const D& d, const H& 
     return r;
   } else {
     math::quad::quad_result r;
-    r.converged = true;
+    r.converged = detail_generic::discrete_sweep_within_budget(s);
+    if (!r.converged) return r;
     double y0 = Kokkos::floor(c);
     if (y0 < lo) y0 = lo;
     if (y0 > hi) y0 = hi;

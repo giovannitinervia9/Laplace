@@ -422,30 +422,13 @@ struct proximal_newton_optimizer {
         }
       } else if (report.final_factorization == curvature_factorization::not_positive_definite) {
         // the rule for a sparse H without a factor (header comment)
-        double gamma = 0.0;
-        for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(diagonal(j)));
-        const double delta = sparse_floor * gamma;
-        if (delta > 0.0 && solver.factorize_shifted(H, delta) == curvature_factorization::positive_definite) {
-          for (int j = 0; j < n; ++j) H.values[std::size_t(H.col_ptr[j])] += delta;  // the factor is of this H already
+        const auto repair = detail::sparse_floor_or_shift(solver, H, sparse_floor, sparse_shift_start, sparse_shift_growth, true);
+        if (repair == detail::sparse_curvature_repair::floored) {
           floored = true;
           ++report.floored_iterations;
-        } else {
-          std::vector<double> d0(static_cast<std::size_t>(n));
-          for (int j = 0; j < n; ++j) d0[std::size_t(j)] = diagonal(j);
-          const double d_min = std::max(delta, std::numeric_limits<double>::min());
-          bool scaled = false;
-          for (double t_s = sparse_shift_start; !scaled && t_s > 0.0 && std::isfinite(t_s); t_s *= sparse_shift_growth) {
-            for (int j = 0; j < n; ++j)
-              H.values[std::size_t(H.col_ptr[j])] = d0[std::size_t(j)] + t_s * std::max(std::abs(d0[std::size_t(j)]), d_min);
-            scaled = solver.factorize(H) == curvature_factorization::positive_definite;
-            if (!(sparse_shift_growth > 1.0)) break;
-          }
-          if (scaled) {
-            ++report.shifted_iterations;  // the factor is of the scaled H already
-            eigen_modified = true;
-          } else {
-            for (int j = 0; j < n; ++j) H.values[std::size_t(H.col_ptr[j])] = d0[std::size_t(j)];
-          }
+        } else if (repair == detail::sparse_curvature_repair::shifted) {
+          ++report.shifted_iterations;  // the factor is of the scaled H already
+          eigen_modified = true;
         }
       }
       if constexpr (!sparse) {

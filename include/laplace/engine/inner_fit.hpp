@@ -17,9 +17,11 @@
 // row_model.hpp, an arrowhead with one grouping, joined with the pairs of
 // coordinates of every replicate). The curvature is
 // the observed information, the expected one, or the observed one replaced by
-// the expected one when it is not positive definite (observed_else_expected,
-// the rule for a sparse H: newton_optimizer corrects the eigenvalues of a
-// dense H itself, and cannot for a sparse one). The penalties add their
+// the expected one when it is not positive definite (observed_else_expected;
+// an expected information with a non-finite entry is never written, H then
+// keeps the observed one and the optimizer's rule for a matrix without a
+// factor applies: the eigenvalue correction of a dense H, the scaled shift of
+// a sparse one, its decrement certified through the floor). The penalties add their
 // Hessian in beta to every one of them; away from a kink a penalty with kinks
 // has every derivative, and at a kink its derivatives are one-sided.
 //
@@ -78,7 +80,8 @@ enum class row_curvature : int { observed = 0, expected = 1, observed_else_expec
 struct row_kernel_counts {
   long calls[4] = {0, 0, 0, 0};
   double seconds = 0.0;
-  long expected_fallbacks = 0;  ///< observed_else_expected: times the expected information replaced the observed
+  long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
+  long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -384,7 +387,8 @@ class row_model_objective {
    *
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
    * `positive_definite` factorization, re-assembles `expected_information` and increments
-   * `counts().expected_fallbacks`.
+   * `counts().expected_fallbacks`; when an entry of the expected information is not finite, `H` keeps the
+   * observed matrix and `counts().expected_not_finite` is incremented.
    *
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -403,7 +407,12 @@ class row_model_objective {
       } else {
         assemble(x, 3);
         ++counts_.expected_fallbacks;
-        write_curvature(x, H);
+        // a non-finite expected information is never written: H keeps the observed one, which the
+        // optimizer's own rule for a matrix without a factor then handles
+        bool finite = true;
+        for (double v : last_.information) finite = finite && std::isfinite(v);
+        if (finite) write_curvature(x, H);
+        else ++counts_.expected_not_finite;
       }
     }
     return last_.value + pen_.value(x);
