@@ -17464,12 +17464,11 @@ execution space on both builds, so on the CUDA build they are exercised on the h
 Every quantile equals its reference on both builds. The bounds are 1.5 times the worse build as the
 test runs them.
 
-One run with orders 5 and 6 on the GPU, at the same six points, gave 79 and 257 eps
-(prototipi/discrete_info/raw/test_cdfatoms_cuda_v2.txt). It is a single measurement: the suite does
-not repeat it, and the bounds above do not cover it. That launch took 244 s, and one with orders 5
-and 6 at every point 403 s: the launch lasts as long as its longest thread, about 240 s for one
-order-6 point walked by one GPU thread in FP64. The test as it stands takes 5.6 s on gcc (8 threads)
-and 62 s on the CUDA build (52 s on the device, 9 s on the host), and carries the slow tag.
+One run with orders 5 and 6 on the GPU, at the same six points, gave 79 and 257 eps. It is a single
+measurement: the suite does not repeat it, and the bounds above do not cover it. That launch took
+244 s, and one with orders 5 and 6 at every point 403 s: the launch lasts as long as its longest
+thread, about 240 s for one order-6 point walked by one GPU thread in FP64. The test as it stands
+takes 5.6 s on gcc (8 threads) and 62 s on the CUDA build (52 s on the device, 9 s on the host), and carries the slow tag.
 
 The worst derivatives are pure derivatives in sigma at sigma = 0.01. They belong to the route and not
 to the atoms: on the bare betabinom (0.3, 0.01, 1000), whose log F derivatives in its own parameters
@@ -17513,3 +17512,171 @@ Every hexadecimal value is the same.
   n = 1000, one GPU thread walking a few hundred terms.
 - The quantile search tests the integers only, so an atom point off the integers over a discrete
   parent is never returned as a quantile: the search returns the next integer.
+
+## Three more defects of the discrete cumulative routes over atom points, and the atom's own log mass (2026-12-04)
+
+**What.** The routes of the entry above still lost accuracy over atom points in three ways, found in
+this order: the walks stopped on a ratio taken at an atom point; the side holding center() was formed
+as 1 - S when the atom points on the other side held nearly all the mass; and the derivatives of that
+side lost accuracy through two cancellations, one in the stopping test and one in atom_mixture's own
+log mass at an atom point. The cells are atom_mixture laws over poisson (30) and poisson (1000), adjusted
+and inflated, with the atom far in the parent's tail.
+
+### 1. The stopping test on a ratio that touches an atom point
+
+The walk stops when the ratio of a term to the one before it bounds the rest of the tail as a geometric
+series. Over an atom point the ratio from the atom to the next point is the parent's mass against the
+atom's, which is small, so the walk stopped one point past the atom and dropped the parent's mass
+beyond it. In log(1 - F) and log F of the poisson (30) cells, in eps of max(|value|, 1):
+
+| cell | y | before | after |
+|---|---|---|---|
+| atom at 65, u = 3 | 60 | 9.46e5 | 2.12 |
+| atom at 70, u = 0 | 65 | 2.62e5 | 0.694 |
+| atom at 4, u = 0 | 9 | 2.03e5 | 1.56 |
+| atom at 3, u = -3 | 8 | 8.61e4 | 0.276 |
+| atom at 75, u = -3 | 70 | 1.69e4 | 0.0125 |
+
+(the worse of adjusted and inflated). Repair: for a law with atom points the stopping test is skipped
+on a ratio whose numerator or denominator is an atom point (tail_on_atom_point). The first derivatives,
+the expectation and the information of the same cells were within 4.32 eps before and after.
+
+### 2. The side holding center() formed as a complement
+
+The side of y that holds center() is formed as log(1 - S) from the other side's sum S. Over an atom
+point whose mass lies on the other side, S comes near 1 and the complement loses eps / (1 - S)
+relative. On the inflated atom at 70 over poisson (30), log F(40), in eps of max(|log F|, 1):
+
+| u | F(40) | before | after |
+|---|---|---|---|
+| 0 | 0.484 | 1.14 | 0.689 |
+| 3 | 0.0459 | 12.4 | 0.649 |
+| 6 | 0.00239 | 115 | 0.663 |
+| 10 | 4.39e-5 | 1.09e4 | 0.797 |
+| 15 | 2.96e-7 | 6.91e5 | 1.06 |
+
+Repair (side_walks_from_centre): when the atom points on the side that would be summed hold more than
+1/2 of the mass, the side asked for is summed directly as two walks away from the mode, from
+m0 = floor(center()) clamped to that side, with one common centre, and the atom points on it that
+neither walk visited are added once. The criterion compares the sum of exp(logpmf(c)) over the atom
+points c on the summed side, each point once, with 1/2. It is known before any walk. On the inflated
+cell at u = 0 it holds: the atom's mass at 70 is 1/2 + p(70)/2, p the parent's mass, so log F(40) is
+summed directly; on the adjusted cell at u = 0 it does not (atom mass 1/2), and the complement is kept.
+
+Below the criterion the complement is kept, and its loss is bounded by S / F: on the inflated atom at
+70 at u = -0.01 (atom mass 0.4975), log F(31) with S = 0.689 loses a factor 2.2 against a direct sum.
+The cost is the parent's bulk, which the direct sum walks. Per call on one gcc thread, the minimum of
+5 repetitions of 2000 calls, two runs agreeing within 2 per cent, with both build slots held and no
+other build or test running: on the inflated atom at 0 over poisson (1000), log(1 - F(200)) takes 44
+microseconds against 2.0 before (558 terms) and its derivatives of order 2 70 against 26, at u = 3 and
+u = 15 alike; on the inflated atom at 70 over poisson (30), log F(40) at u = 15 takes 3.9 against 2.5
+and order 2 52 against 32.
+
+The quantile search reads these values; on the cells of the table every quantile at levels 0.01, 0.1,
+F(69) / 2, F(69) (1 +- 1e-6), 0.5 and 0.9 was the same before and after, the error in F(69) being at most
+1.8e-9 relative.
+
+### 3. The derivatives of the side summed directly
+
+The derivatives of the side asked for are taken, as before, from the derivatives of the summed side and
+the conversion to the complement, with the value of the side asked for taken from the two walks of
+section 2 instead of log(1 - S). Two cancellations remained, both in the u components, which are of
+size pi_N (the parent's cell, 3e-7 at u = 15) while the atom's mass is near 1:
+
+- the stopping test of tail_ratios_by_sum compared each new term with the largest term of each
+  component, which the atom dominates, so the parent's own components (1e-17 in absolute size) were cut
+  off. For laws with atom points the test is now taken per component: a component stops when its
+  next term, times the geometric factor ratio / (1 - ratio), is at most 2^-55 of that component's own
+  running sum of magnitudes;
+- the order-1 log-mass derivative of the atom's cell, 1 - pi_c (section 4).
+
+The derivatives of orders 1 to 4 of log(1 - F) on the inflated atom at 70 over poisson (30), worst
+component relative to itself, in eps (the adjusted atom alike). Before is the code of the entry above,
+which also carries the defects of sections 1 and 2:
+
+| u | y | before (1 / 2 / 3 / 4) | after (1 / 2 / 3 / 4) |
+|---|---|---|---|
+| 6 | 40 | 847 / 1.62e3 / 1.39e4 / 1.3e5 | 1.77 / 1.64 / 3.29 / 6.18 |
+| 6 | 65 | 1.01e9 at every order | 15.6 / 15.1 / 17.1 / 16.4 |
+| 10 | 69 | 1.34e12 / 1.65e12 / 1.65e12 / 1.65e12 | 6.17 / 11 / 15.1 / 18.5 |
+| 15 | 69 | 3.4e14 / 3.66e14 / 3.96e14 / 4.31e14 | 3.98 / 4.89 / 6.9 / 10.9 |
+
+The worst after the repairs, 54.8 eps, is the adjusted cell at u = 15, y = 69, on components of size
+1e-16.
+
+### 4. atom_mixture's log mass at an atom point
+
+At an atom point c the adjusted law's log mass is log pi_c, whose derivative of order 1 in the cell's
+own coordinate is 1 - pi_c. Formed as a difference it carries eps absolute, so eps / (1 - pi_c)
+relative when the cell holds nearly all the mass: 7.54e6 eps at u = 15. It is now the sum of the other
+cells' masses. Against mpmath from the definition (log q = u - log(1 + e^u) adjusted, log(e^u + p(c))
+- log(1 + e^u) inflated, poisson (30), c = 70), each component relative to itself, a zero component in
+eps of the largest of its tensor, the value in eps of max(|value|, 1):
+
+| mode | value | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| adjusted, gcc | 3.9 | 4.03 | 8.07 | 12.1 | 15.5 | 18.8 | 23.6 |
+| adjusted, CUDA build | 3.9 | 4.03 | 8.07 | 12.1 | 16.1 | 19.5 | 23.6 |
+| inflated, gcc | 3.88 | 48 | 51.6 | 56.4 | 59.4 | 62.4 | 66 |
+| inflated, CUDA build | 3.88 | 33.8 | 32.6 | 32.7 | 31.3 | 33.3 | 37.3 |
+| test bound | 5.85 | 72 | 77.4 | 84.6 | 89.1 | 93.6 | 99 |
+
+The test runs inside a Kokkos kernel on each build's default execution space. Before the repair the
+adjusted order 1 was 7.54e6, which the bound of 72 rejects.
+
+The orders above 1 come from alr_bijector::inverse_dk and contain no such difference. The inflated
+atom's 48 to 66 eps come from the parent's mass: the library's log p(70) of poisson (30) is off by 40.6
+eps absolute (1.8 eps relative), which is 40.6 eps relative in p(70) and in every component that
+carries it. With that offset put into the reference the inflated components are within 4 to 21 eps.
+
+This changes the order-1 derivative of every atom mixture by rounding, continuous parents included.
+The whole suites, slow cases included, passed on gcc and on the CUDA build on the code of this change,
+with every existing bound unchanged; the cumulative atom test then carried its former bounds and the
+atom-point test none.
+After the suites the headers changed in comment lines only, and those two tests ran again with their
+final bounds on both builds.
+
+**Measured.** The references of the entry above (tools/reference/distrib_generic_cdf_atoms.py) gain the
+cells of sections 2 and 3: the atom at 70 over poisson (30) at u = 6, 10, 15 at the same y; at u = -0.01
+at y = 31, 35, 40, 60 (just below the criterion); the atom at 500 at u = 15, y = 300, 450, 500 (a start
+far below the mode); two inflated atoms at 0 and 500 at u = (0, 15), y = 20, 300, 450 (atoms on both
+sides of y); poisson (1000) with the atom at 0 at u = 3 and 15, y = 5 and 200 (the mirror); and the
+log mass at the atom point of section 4. 421 points and 301 probability levels in all; the rows of the
+entry above are unchanged. Worst errors by parent, orders 0 to 6 (orders 5 and 6 on the host at eleven
+points), in the units of the entry above:
+
+| parent | build | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|---|
+| betabinom | gcc | 5.85 | 17.8 | 75.3 | 95 | 156 | 110 | 178 |
+| betabinom | CUDA build | 6.5 | 16.8 | 54.6 | 76.6 | 132 | 102 | 267 |
+| negbin2 | gcc | 2.33 | 2.62 | 3.38 | 4.15 | 4.73 | 6.69 | 8.01 |
+| negbin2 | CUDA build | 2.33 | 2.62 | 2.25 | 3.12 | 4.05 | 6.69 | 8.01 |
+| poisson (30) | gcc | 5.08 | 12.5 | 9.74 | 8.71 | 11.3 | 6.17 | 10.9 |
+| poisson (30) | CUDA build | 5.08 | 12.5 | 8.67 | 8.62 | 12.7 | 6.17 | 10.9 |
+| poisson (1000) | gcc | 2.09 | 6.5 | 9.24 | 8.91 | 9.31 | 9.24 | 20.4 |
+| poisson (1000) | CUDA build | 2.09 | 5 | 7.17 | 6.62 | 6.09 | 9.24 | 20.4 |
+| two atoms over poisson (30) | gcc | 1.61 | 4.5 | 2.72 | 2.62 | 3.59 | 6.68 | 17 |
+| two atoms over poisson (30) | CUDA build | 1.61 | 4.5 | 2.51 | 2.8 | 3.62 | 6.68 | 17 |
+| all | test bound | 9.75 | 26.7 | 113 | 143 | 234 | 165 | 401 |
+
+The bounds are 1.5 times the worse build. At order 1 the worst figure fell from 22.7 to 17.8 eps, and
+the bound with it from 34.1 to 26.7.
+
+Every quantile equals its reference on both builds. The test takes 6.3 s on gcc (8 threads) and 59 s on
+the CUDA build (53 s on the device, 4.9 s on the host), and keeps the slow tag; the atom-point test of
+section 4 takes 0.04 s.
+
+Laws without atom points are bit-identical: the 14-law dump of the entry above gives the same
+hexadecimal values. Of its atom cells, two change: the inflated atom at 0 over negbin2 at u = 0, y = 0,
+whose log(1 - F) goes from 0.558 to 0 eps against the reference (summed directly, criterion met), and the
+adjusted atom at y = 0, in the last bit with the same error.
+
+**Open.**
+
+- The direct sum walks the parent's bulk, so its cost grows with the parent's spread.
+- The two walks assume a unimodal parent: centre and stops are those of a log-concave law.
+- Two atom modes on one side are summed as one walk with one centre; not measured.
+- The value log pi_c at an atom point comes from alr_bijector::inverse_log as u_c minus a
+  log-sum-exp, a difference with an absolute error of a few eps on a value of size 1 - pi_c: 6.84e6 eps
+  relative at u = 15 (3.9 eps of max(|value|, 1)). An absolute error of a few eps in a log-likelihood
+  term is the accuracy the likelihood needs.

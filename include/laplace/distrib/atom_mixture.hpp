@@ -109,7 +109,13 @@ template <int K>
 LAPLACE_HD double log_cell_dk(const bijector::alr_bijector& b, const double* u, const double* pi, int c,
                               const int (&idx)[K], double* w) {
   if constexpr (K == 1) {
-    return (c == idx[0] ? 1.0 : 0.0) - pi[idx[0]];
+    if (c != idx[0]) return -pi[idx[0]];
+    // 1 - pi_c as the sum of the other cells' masses: formed as a difference it carries eps absolute,
+    // which is eps / (1 - pi_c) relative when the cell holds nearly all the mass (7.5e6 eps at u = 15)
+    double s = 0.0;
+    for (int a = 0; a < b.dim; ++a)
+      if (a != c) s += pi[a];
+    return s;
   } else {
     int rest[K - 1];
     for (int j = 1; j < K; ++j) rest[j - 1] = idx[j];
