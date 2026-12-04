@@ -36,7 +36,7 @@ l = \begin{cases}
 -\left[u_{\max} + \operatorname{log1p}\left(e^{-u_{\max}} + \sum_{b \ne \max} e^{u_b - u_{\max}}\right)\right] & \text{if } u_{\max} > 0.
 \end{cases}
 \f]
-`inverse_log()` writes \f$u_a + l\f$ and \f$l\f$ without underflow; \f$\log\lvert\det J_h(u)\rvert = \sum_{a=0}^{K-2} u_a + K l\f$.
+With \f$m_x = \max(u_{\max}, 0)\f$ and \f$s\f$ the argument of \f$\operatorname{log1p}\f$ in the formula for \f$l\f$ above, `inverse_log()` writes \f$(u_a - m_x) - \operatorname{log1p}(s)\f$ for the free entries and \f$-m_x - \operatorname{log1p}(s)\f$ for the reference category. The entry holding nearly all the mass is then \f$-\operatorname{log1p}(s)\f$, with no difference, where \f$u_a + l\f$ would cancel to a value of size \f$1 - \pi_a\f$. The inverse log-Jacobian is \f$\log\lvert\det J_h(u)\rvert = \sum_{a=0}^{K-2} u_a + K l\f$.
 
 Along reference tuple \f$t = (t_1, \dots, t_k)\f$, closed forward derivatives are
 \f[

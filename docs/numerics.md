@@ -17680,3 +17680,42 @@ adjusted atom at y = 0, in the last bit with the same error.
   log-sum-exp, a difference with an absolute error of a few eps on a value of size 1 - pi_c: 6.84e6 eps
   relative at u = 15 (3.9 eps of max(|value|, 1)). An absolute error of a few eps in a log-likelihood
   term is the accuracy the likelihood needs.
+
+## alr_bijector::inverse_log near an entry holding nearly all the mass (2026-12-04)
+
+**What.** inverse_log gave log pi_a as u_a + l, with l = log pi_K formed first. When the largest free
+coordinate u_m is positive, l is near -u_m and carries an absolute error of a few eps |u_m|; for the
+entry m itself u_m + l cancels to a value of size 1 - pi_m, so its relative error is eps |u_m| /
+(1 - pi_m). This is the value log pi_c of atom_mixture at an atom point, listed as open in the entry
+above.
+
+**Repair.** The largest term is factored out of every entry, as log_last already does for l: with
+mx = max(u_m, 0) and s the sum of exp(u_b - mx) over the K categories other than m when mx > 0 (the
+reference category contributing exp(-mx)), or over all the free ones when mx = 0, the entries are
+(u_a - mx) - log1p(s) and the reference category's is -mx - log1p(s). The entry m is -log1p(s), a
+difference of nothing; for the others both terms are negative. No threshold and no new branch: the
+branch is log_last's.
+
+The other functions of the file were checked for the same cancellation on the same cells. inverse()
+is within 13.3 eps relative with u_a + l and with the factored form alike (pi_K = exp(-30) carries the
+error of an exponent of size 30); inverse_log_jacobian is within 1.64 eps; the derivative recursion
+already forms 1 - pi_c as the sum of the other masses. None was changed.
+
+**Measured.** References from the definition, log pi_c = log(e^(u_c) / (1 + sum_b e^(u_b))) with
+mpmath at 200 bits (tools/reference/bijector_alr_log.py, 971 entries): 23 cells where one entry holds
+nearly all the mass or the reference category does (u up to 30, K = 2, 3, 4, 6) and 60 cells per K with u
+uniform in (-4, 4). In eps relative to log pi_c:
+
+Before, on gcc: 617 eps at u = 6, 8.59e4 at u = 10, 6.84e6 at u = 15, 1.3e9 at u = 20 and 5.8e13 at
+u = 30 (K = 2), and 68.3 on the ordinary cells. After, from the test inside a Kokkos kernel on each
+build's default execution space, over all 971 entries: 1.18 eps on gcc (K = 4, the reference category
+holding nearly all the mass) and 1.38 on the CUDA build (an ordinary cell, K = 6). The test bound is
+2.07, 1.5 times the worse build.
+
+atom_mixture's log mass at the atom point (the test of the entry above): the value goes from 3.9 eps of
+max(|value|, 1) to 3.05e-5 adjusted and 0.269 inflated on gcc (0 and 0.269 on the CUDA build); the
+derivatives of orders 1 to 6 are unchanged on both builds, since they come from inverse_dk. Its bounds
+are not changed.
+
+The whole suites, slow cases included, pass on gcc and on the CUDA build on this code with every
+existing bound unchanged.

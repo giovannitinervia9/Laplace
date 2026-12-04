@@ -463,3 +463,64 @@ TEST_CASE("coupled bijectors: structural zeros at order 6") {
   CHECK(count(lb::partial_corr_bijector(4), 6) == 251);
   CHECK(count(lb::alr_bijector(4), 3) == 28);
 }
+
+// alr_bijector::inverse_log against mpmath from the definition (tools/reference/bijector_alr_log.py),
+// inside a kernel on the default execution space: each entry log pi_c relative to itself, in eps. The
+// cells include entries holding nearly all the mass (log pi_c down to -1e-13), where u_c + l formed as
+// a difference loses every digit. Named function with external linkage, as coupled_mpmath_case.
+void alr_inverse_log_case() {
+  std::ifstream in(std::string(LAPLACE_REFERENCE_DIR) + "/bijector_alr_log.csv");
+  REQUIRE(in.good());
+  std::string line;
+  std::getline(in, line);
+  std::vector<int> dims, cs;
+  std::vector<std::array<double, 5>> us;
+  std::vector<double> refs;
+  while (std::getline(in, line)) {
+    if (line.empty()) continue;
+    const auto f = split(line);
+    REQUIRE(f.size() == 8);
+    dims.push_back(std::stoi(f[0]));
+    cs.push_back(std::stoi(f[1]));
+    std::array<double, 5> u{};
+    for (int k = 0; k < 5; ++k) u[k] = std::strtod(f[2 + k].c_str(), nullptr);
+    us.push_back(u);
+    refs.push_back(std::strtod(f[7].c_str(), nullptr));
+  }
+  const int n = int(refs.size());
+  REQUIRE(n == 971);
+  Kokkos::View<int*> dim_d("dim", n), c_d("c", n);
+  Kokkos::View<double* [5], Kokkos::LayoutRight> u_d("u", n);
+  Kokkos::View<double*> y_d("y", n);
+  auto dim_h = Kokkos::create_mirror_view(dim_d);
+  auto c_h = Kokkos::create_mirror_view(c_d);
+  auto u_h = Kokkos::create_mirror_view(u_d);
+  for (int i = 0; i < n; ++i) {
+    dim_h(i) = dims[i];
+    c_h(i) = cs[i];
+    for (int k = 0; k < 5; ++k) u_h(i, k) = us[i][k];
+  }
+  Kokkos::deep_copy(dim_d, dim_h);
+  Kokkos::deep_copy(c_d, c_h);
+  Kokkos::deep_copy(u_d, u_h);
+  Kokkos::parallel_for(
+      "alr_inverse_log", Kokkos::RangePolicy<>(0, n), KOKKOS_LAMBDA(int i) {
+        double lv[6], w[1];
+        lb::alr_bijector(dim_d(i)).inverse_log(&u_d(i, 0), lv, w);
+        y_d(i) = lv[c_d(i)];
+      });
+  Kokkos::fence();
+  auto y_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y_d);
+  double worst = 0.0;
+  int at = 0;
+  for (int i = 0; i < n; ++i) {
+    const double e = std::fabs((y_h(i) - refs[i]) / refs[i]) / 0x1p-52;
+    if (e > worst) worst = e, at = i;
+  }
+  if (std::getenv("LAPLACE_PRINT_ERRORS"))
+    std::printf("alr inverse_log: worst %.3g eps relative, dim %d c %d u_0 %g\n", worst, dims[at], cs[at], us[at][0]);
+  // worst 1.18 eps on gcc, 1.38 on the CUDA build; before the stable form 5.8e13 at u_0 = 30
+  CHECK(worst <= 2.07);
+}
+
+TEST_CASE("coupled bijectors: alr inverse_log against mpmath, entries near 1 included") { alr_inverse_log_case(); }
