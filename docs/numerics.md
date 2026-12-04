@@ -17380,4 +17380,136 @@ Every hexadecimal value is the same.
   miss the same atom. On the inflated atom over betabinom (0.3, 0.01, 1000) at u = 0, F(100) is
   7.4e-8 where it is 0.50000007, F(250) is 0.075 where it is 0.575, and the 0.25 quantile is 299
   where it is 0.
-- They are not changed here.
+- They are not changed here. Closed on 2026-12-04: they add the same atom points, in the entry
+  "The generic discrete cumulative routes add the atom points their walks do not reach" below.
+
+## The generic discrete cumulative routes add the atom points their walks do not reach (2026-12-04)
+
+**What.** The cumulative routes of generic_cdf.hpp for a discrete law sum the mass from the point asked
+for: log F and log(1 - F) (log_cdf_by_sum, log_ccdf_by_sum), their derivatives in the parameters of
+orders 1 to 6 (log_cdf_dk_by_sum, log_ccdf_dk_by_sum), and through log F and log(1 - F) the quantile
+search and the variates by inversion. With k = floor(y), the side of k that does not hold center() is
+summed from k (downwards) or from k + 1 (upwards), each term taken relative to the first, and the walk
+stops on a geometric bound that holds for log-concave masses. The other side is its complement.
+
+An atom_mixture over a discrete parent is not log-concave, and its center() is the parent's. An atom
+far from the parent's mass lies beyond the stop, and its mass was missing from the side summed. On the
+inflated atom at 0 over betabinom (0.3, 0.01, 1000) at u = 0, whose parent mass sits near 300:
+
+| quantity | before | after | from the definition |
+|---|---|---|---|
+| F(100) | 7.43e-8 | 0.50000007428006388 | 0.50000007428006388 |
+| F(250) | 0.0753 | 0.57533163834832357 | 0.57533163834832346 |
+| 0.25 quantile | 299 | 0 | 0 |
+| 0.5 quantile | 300 | 0 | 0 |
+
+F(0) and every y >= 300 were right before, the walk then reaching the atom or the atom lying on the
+complement's side.
+
+**How.**
+
+- Every atom point on the side of y the tail holds (at or below y for the lower tail, above it for the
+  upper one) that the walk did not visit is added once, with its whole mass exp(logpmf(c)). The walk
+  visits the integers from its start to the last point it summed; a point off the integers is never
+  visited, and a point repeated among the atoms is taken once. The points are read as the expectation
+  reads them (discrete_atom_points and discrete_atom_unreached, generic_expectation.hpp): n_atom_points
+  and atom_point, or the atom descriptors.
+- In the derivatives an unreached atom enters as a term of the walk's own form, e^(m_c) B_T(m) at the
+  point c, with B_T the complete Bell polynomial of the derivatives of m = l - l(centre): the
+  derivatives of the atom's log mass come through logpmf_dk at its point, as every other term's do.
+- A law with atom points is centred on the largest mass among the start and the atom points on the
+  tail's side, visited or not, instead of the start. Centred on the start, a walk that meets an atom
+  e^60 times the start's mass adds terms up to e^60 and loses about 60 eps in log F: on the inflated
+  cell, log F(1) to log F(38) fell one ulp below log(1/2) and the 0.5 quantile was 39 instead of 0.
+  With the atom as the centre every term is at most one. The derivative walk also stops where a term
+  underflows to zero against the centre, the rest of the walk being smaller still.
+- The ends of the support are tested on y instead of floor(y). For an integer end the two tests are
+  the same; for an atom point off the integers only the test on y is right.
+- A law without atom points compiles to the former code: the additions sit behind an if constexpr on
+  their count.
+
+**Measured.** tools/reference/distrib_generic_cdf_atoms.py writes
+tests/data/reference/distrib_generic_cdf_atoms.csv from the definition by mpmath at 200 bits. Each
+mass is built as an exact truncated power series in the three parameter offsets (the parent's two and
+the alr coordinate u) to total order 6: log-gamma through its Taylor coefficients (the polygammas),
+logarithms, exponentials and inverses of series through their own expansions. The series are summed
+over the support, the upper tails from the far end, and the derivatives of log F and log(1 - F) are
+read from the coefficients of their logarithms. No finite difference and no Bell polynomial is
+involved. At orders 1 to 3, on three cells, the components agree with mp.diff of the direct sums
+within 1.04e-16 relative.
+
+The cells are adjusted and inflated atoms at u = -3, 0, 3:
+
+- over betabinom (0.3, 0.01, 1000), the atom at 0 at y = 0, 20, 100, 200, 250, 300, 400, 999 (beyond
+  the lower walks' stop at y = 100 to 250, reached at y = 20 where it is the centre of the sum), and
+  the atom at 1000 at the same y (beyond the upper walks' stop at y = 300 to 400);
+- over negbin2 (0.5, 1), the atom at 0 at y = 0, 100, 200, 250, 300, 400, which every walk reaches and
+  which must not be counted twice;
+
+132 points in all, and 109 probability levels for the quantiles, on both sides of the atom's jump
+(levels within 1e-10 of a jump are left out).
+
+Inside a Kokkos kernel, the worst errors are, for log F and log(1 - F) in eps of max(|value|, 1), and
+for a derivative of order k in eps of the largest component of its tensor (and of 1). Orders 0 to 4
+and the quantiles run at every point on each build's default execution space, the GPU on the CUDA
+build. Orders 5 and 6 run at six points (one per case of the routes listed below) in the host
+execution space on both builds, so on the CUDA build they are exercised on the host only:
+
+| build | value | 1 | 2 | 3 | 4 | 5 (host) | 6 (host) |
+|---|---|---|---|---|---|---|---|
+| gcc | 5.85 | 22.5 | 75.3 | 95 | 156 | 110 | 178 |
+| CUDA build | 6.5 | 22.7 | 54.6 | 78.2 | 132 | 102 | 267 |
+| test bound | 9.8 | 34.1 | 113 | 143 | 234 | 165 | 401 |
+
+Every quantile equals its reference on both builds. The bounds are 1.5 times the worse build as the
+test runs them.
+
+One run with orders 5 and 6 on the GPU, at the same six points, gave 79 and 257 eps
+(prototipi/discrete_info/raw/test_cdfatoms_cuda_v2.txt). It is a single measurement: the suite does
+not repeat it, and the bounds above do not cover it. That launch took 244 s, and one with orders 5
+and 6 at every point 403 s: the launch lasts as long as its longest thread, about 240 s for one
+order-6 point walked by one GPU thread in FP64. The test as it stands takes 5.6 s on gcc (8 threads)
+and 62 s on the CUDA build (52 s on the device, 9 s on the host), and carries the slow tag.
+
+The worst derivatives are pure derivatives in sigma at sigma = 0.01. They belong to the route and not
+to the atoms: on the bare betabinom (0.3, 0.01, 1000), whose log F derivatives in its own parameters
+are those of the inflated atom at 1000 below 1000, the same route gives 8.91, 28.2, 56.3, 65.1, 130
+and 57.3 eps at orders 1 to 6 on the same points (gcc).
+
+Which quantity covers which route:
+
+- log_tail_by_sum, lower walk, atom unreached: log F at the betabinom cells with the atom at 0,
+  y = 100 to 250 (a missed atom moves log F by up to log 2);
+- log_tail_by_sum, upper walk, atom unreached: log(1 - F) at the cells with the atom at 1000, y = 300
+  and 400;
+- the centre on a visited atom larger than the start: y = 20 with the atom at 0, and the quantiles
+  below the atom's jump;
+- no double count: the negbin2 cells, and y = 20 over betabinom;
+- tail_ratios_by_sum, both walks: the derivatives at the same points, the u components carrying the
+  atom's own derivatives; through the complement, the other side's derivatives;
+- quantile_by_search on log F and on log(1 - F): levels below and above 1/2.
+
+The laws built on the cumulative values, on the inflated cell at u = 0: truncated's window mass Z
+equals 1/2 + F_p(250)/2 on [0, 250] within 1.93e-16 relative, F_p(250)/2 - p(0)/2 on [1, 250] within
+1.29e-15, and (F_p(400) - F_p(99))/2 on [100, 400] within 1.13e-16, F_p being the parent's; variates
+by inversion put 0.505 of 20000 draws at 0, where the law puts 1/2. The library has no censoring
+wrapper.
+
+Laws without atom points stay bit-identical. A dump of log F, log(1 - F), their derivatives of orders 1
+to 4 and the quantile search, at 3 to 5 points each, on 14 laws compares the build before and after
+the change:
+
+- poisson at three means;
+- negbin2 at four cells;
+- negbin1, binomial, geometric, betabinom;
+- the adjusted and inflated atoms over negbin2 (0.5, 1), whose walks reach the atom;
+- negbin2 truncated to y >= 1.
+
+Every hexadecimal value is the same.
+
+**Open.**
+
+- The generic route at order 6 on the device costs about 240 s for one point of a betabinom with
+  n = 1000, one GPU thread walking a few hundred terms.
+- The quantile search tests the integers only, so an atom point off the integers over a discrete
+  parent is never returned as a quantile: the search returns the next integer.

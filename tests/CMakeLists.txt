@@ -62,6 +62,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_betabinom.cpp
   distrib/test_betabinom_info.cpp
   distrib/test_generic_discrete_atoms.cpp
+  distrib/test_generic_cdf_atoms.cpp
   distrib/test_pig.cpp
   distrib/test_location_scale.cpp
   distrib/test_student_t.cpp
