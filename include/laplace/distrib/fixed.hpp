@@ -830,6 +830,23 @@ struct fixed_distrib<D, C...> : detail_fixed::forwarded_y_regularity<D, D::kind>
     out.write_held();
     return out;
   }
+  /**
+   * \brief Returns a starting value from the sample and the units' data fields, for a parent that declares `start_value(y, data)`.
+   *
+   * The parent starts every one of its parameters from \p y and \p data, and the held parameters are then
+   * written back over it so that a start never moves a parameter the model does not estimate.
+   * \param y The sample.
+   * \param data The units' data fields, in `data_fields` order.
+   * \return A distribution of the same shape with its free parameters set.
+   */
+  fixed_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const
+    requires detail_start::has_start_from_data<D>
+  {
+    fixed_distrib out = *this;
+    out.parent = distrib_start_value(parent, y, data);
+    out.write_held();
+    return out;
+  }
 
   /**
    * \brief Writes the held values over the parent's parameters (host).

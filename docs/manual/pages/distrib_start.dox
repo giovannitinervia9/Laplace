@@ -42,9 +42,30 @@ double compute_gaussian_start() {
 }
 \endcode
 
+## Laws with data fields
+
+A distribution may declare per-unit data fields, which are numbers belonging to each observation unit that are not parameters (see the section "Data fields and unit laws" on \ref distrib_core "the core distribution page"), and whose count is \ref laplace::distrib::distrib_n_data "distrib_n_data\<D\>()" (written \f$Q\f$ below). The overload \ref laplace::distrib::distrib_start_value(const D&, const std::vector<double>&, const std::vector<double>&) "distrib_start_value(prototype, y, data)" computes starting parameters on the host from a sample vector `y` and a vector `data` of per-unit data fields. Vector `data` holds \f$Q\f$ numbers per unit, unit after unit, in `data_fields` order, so `data.size()` must equal \f$Q\f$ times `y.size()`; otherwise the call throws `std::invalid_argument`. When \f$Q = 0\f$, `data` must be empty and the call is the sample route \ref laplace::distrib::distrib_start_value(const D&, const std::vector<double>&) "distrib_start_value(prototype, y)". When \f$Q > 0\f$, it calls `prototype.start_value(y, data)`, and a distribution declaring data fields without that member is rejected at compile time by a `static_assert`.
+
+Two distributions provide `start_value(y, data)`, \ref distrib_binomial "binomial_distrib" and \ref distrib_betabinom "betabinom_distrib", and four wrappers forward it when their parent does: \ref distrib_fixed "fixed_distrib", \ref distrib_truncated "truncated_distrib", \ref distrib_transformed "transformed_distrib", and \ref distrib_atom_mixture "atom_mixture_distrib".
+
+The following example computes a binomial starting value across three units of sizes \f$10\f$, \f$20\f$, and \f$5\f$:
+
+\code{.cpp}
+#include <laplace/distrib/binomial.hpp>
+#include <laplace/distrib/generic_start.hpp>
+#include <vector>
+
+double compute_binomial_data_start() {
+  const std::vector<double> y = {3.0, 10.0, 2.0};
+  const std::vector<double> sizes = {10.0, 20.0, 5.0};
+  const auto b = laplace::distrib::distrib_start_value(laplace::distrib::binomial_distrib{0.5, 1.0}, y, sizes);
+  return b.mu;
+}
+\endcode
+
 ## Starting values by distribution
 
-The table below lists the nineteen distributions with a `start_value` member, using the summary quantities above together with \f$s = \sqrt{s^2}\f$, the `size` field \f$N\f$ of `binomial_distrib`, and Euler's constant \f$\gamma \approx 0.5772\f$.
+The table below lists the nineteen distributions with a `start_value` member, using the summary quantities above together with \f$s = \sqrt{s^2}\f$, the common `size` \f$N\f$ of `binomial_distrib`, and Euler's constant \f$\gamma \approx 0.5772\f$.
 
 | Distribution | Parameters | Formula | Exact MLE |
 |---|---|---|---|
@@ -99,6 +120,7 @@ double compute_starts() {
 - \ref laplace::distrib::summarize_sample(const Kokkos::View<const double*, Props...>&) "summarize_sample(view)" — summary of a sample in a `Kokkos::View`, copied to the host once
 - \ref laplace::distrib::distrib_start_value "distrib_start_value()" — starting parameters of a distribution from a sample summary
 - \ref laplace::distrib::distrib_start_value(const D&, const std::vector<double>&) "distrib_start_value(prototype, y)" — starting parameters of a distribution from a sample in a `std::vector<double>`
+- \ref laplace::distrib::distrib_start_value(const D&, const std::vector<double>&, const std::vector<double>&) "distrib_start_value(prototype, y, data)" — starting parameters of a distribution from a sample and per-unit data fields in `std::vector<double>`
 - \ref laplace::distrib::distrib_start_value(const D&, const Kokkos::View<const double*, Props...>&) "distrib_start_value(prototype, view)" — starting parameters of a distribution from a sample in a `Kokkos::View`, copied to the host once
 - \ref laplace::distrib::start_inside "start_inside()" — moves a value strictly inside a parameter's open natural domain
 

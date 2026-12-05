@@ -22,11 +22,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 namespace laplace::distrib {
 
 namespace detail_start {
+
+// A law with a start member that reads the units' data fields beside the sample (a named concept: an
+// inline requires-expression in a member's constraint evaluates false under nvcc). The wrappers forward
+// that member under this requirement.
+template <class D>
+concept has_start_from_data = requires(const D d, const std::vector<double>& v) { d.start_value(v, v); };
 
 // R's quantile type 7 of the sorted-by-selection v at probability p (v is reordered)
 inline double quantile_type7(std::vector<double>& v, double p) {
@@ -189,6 +196,38 @@ D distrib_start_value(const D& prototype, const std::vector<double>& y) {
     return prototype.start_value(y);
   else
     return prototype.start_value(summarize_sample(detail_start::sample_off_atoms(prototype, y)));
+}
+
+/**
+ * \ingroup distrib_start
+ * \brief Computes starting parameters for a distribution from a sample and the units' data fields.
+ *
+ * Host-only routine. When \f$Q = 0\f$, \p data must be empty and the call delegates to
+ * distrib_start_value(const D&, const std::vector<double>&). When \f$Q > 0\f$, it calls
+ * \c prototype.start_value(y, data); a distribution that declares data fields without that member
+ * is rejected at compile time by a \c static_assert.
+ * \tparam D Distribution type.
+ * \param prototype Distribution instance supplying any non-parameter fields.
+ * \param y Sample vector held on the host.
+ * \param data The units' data fields, \f$Q\f$ = distrib_n_data() numbers per unit in `data_fields` order.
+ * \return Copy of \p prototype with starting parameters strictly inside their open domains.
+ * \exception std::invalid_argument When \p data does not hold \f$Q\f$ numbers per unit.
+ * \see distrib_start_value(const D&, const std::vector<double>&), distrib_n_data(), distrib_start
+ */
+// The starting value from the sample and the units' data fields: the law's own start_value(y, data)
+// when it declares data fields (distrib_n_data > 0), else the sample route, data being empty.
+template <class D>
+D distrib_start_value(const D& prototype, const std::vector<double>& y, const std::vector<double>& data) {
+  constexpr int Q = distrib_n_data<D>();
+  if (data.size() != y.size() * static_cast<std::size_t>(Q))
+    throw std::invalid_argument("distrib_start_value: data must hold distrib_n_data() numbers per unit");
+  if constexpr (Q == 0) {
+    return distrib_start_value(prototype, y);
+  } else {
+    static_assert(detail_start::has_start_from_data<D>,
+                  "distrib_start_value: this distrib declares data fields but has no start_value(y, data) member");
+    return prototype.start_value(y, data);
+  }
 }
 
 /**

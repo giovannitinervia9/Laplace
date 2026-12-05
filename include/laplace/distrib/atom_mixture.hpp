@@ -914,19 +914,48 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * \param y The sample.
    * \return A distribution of the same shape with its parameters set.
    */
-  atom_mixture_distrib start_value(const std::vector<double>& y) const {
+  atom_mixture_distrib start_value(const std::vector<double>& y) const { return start_cells(y, nullptr); }
+  /**
+   * \brief Returns a starting value read from the sample and the units' data fields, for a parent that declares `start_value(y, data)`.
+   *
+   * Observations at an atom point are counted for the cells as in start_value(const std::vector<double>&)
+   * and their rows of \p data are dropped with them; the parent starts from the remaining observations
+   * together with their own units' data fields.
+   * \param y The sample.
+   * \param data The units' data fields, in `data_fields` order.
+   * \return A distribution of the same shape with its parameters set.
+   */
+  atom_mixture_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const
+    requires detail_start::has_start_from_data<D>
+  {
+    return start_cells(y, &data);
+  }
+
+ private:
+  // the cells from the atoms' counts, the parent from the rest of the sample (and of the data, if given)
+  atom_mixture_distrib start_cells(const std::vector<double>& y, const std::vector<double>* data) const {
+    constexpr int Q = distrib_n_data<D>();
     int cnt[6] = {};
-    std::vector<double> rest;
+    std::vector<double> rest, rest_data;
     rest.reserve(y.size());
-    for (double v : y) {
-      const int i = atom_at(v);
-      if (i >= 0) ++cnt[i];
-      else rest.push_back(v);
+    for (std::size_t k = 0; k < y.size(); ++k) {
+      const int i = atom_at(y[k]);
+      if (i >= 0) {
+        ++cnt[i];
+      } else {
+        rest.push_back(y[k]);
+        if (data)
+          for (int j = 0; j < Q; ++j) rest_data.push_back((*data)[k * Q + j]);
+      }
     }
     const double n = y.empty() ? 1.0 : static_cast<double>(y.size());
     const double floor_p = 0.5 / n;  // half an observation, so that an empty cell starts inside
     atom_mixture_distrib out = *this;
-    out.parent = distrib_start_value(parent, rest);
+    if constexpr (detail_start::has_start_from_data<D>) {
+      out.parent = data ? distrib_start_value(parent, rest, rest_data) : distrib_start_value(parent, rest);
+    } else {
+      out.parent = distrib_start_value(parent, rest);
+    }
     double pc = static_cast<double>(rest.size()) / n;
     if (pc < floor_p) pc = floor_p;
     for (int i = 0; i < n_atom_points; ++i) {
@@ -937,6 +966,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     return out;
   }
 
+ public:
   /// \brief Lower end of the support. \return The lesser of the parent's lower end and the atoms.
   LAPLACE_HD double support_lower() const {
     double lo = parent.support_lower();

@@ -30,6 +30,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_start.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/incomplete_beta.hpp>
 #include <laplace/math/stirling.hpp>
@@ -265,6 +266,28 @@ struct binomial_distrib {
    */
   // Starting value from a sample (generic_start.hpp): the sample mean over the size, the MLE; strictly inside the domain.
   binomial_distrib start_value(const distrib_sample_summary& s) const { return {start_inside(s.mean / size, params[0]), size}; }
+  /**
+   * \ingroup distrib_binomial
+   * \brief Starting value from a sample and the units' sizes \f$n_i\f$ in \p data.
+   *
+   * Sets \f$\mu = \bigl(\sum_i y_i\bigr) / \bigl(\sum_i n_i\bigr)\f$, the maximum likelihood estimate
+   * of a common \f$\mu\f$, through start_inside(). When every \f$n_i\f$ is equal, it calls
+   * start_value(const distrib_sample_summary&) on that size and returns the same result, bit for bit.
+   * \param y Sample vector held on the host.
+   * \param data The units' sizes \f$n_i\f$, one per observation.
+   * \return A \c binomial_distrib with \c mu strictly inside \f$(0, 1)\f$.
+   * \see distrib_start_value(), start_inside(), distrib_start
+   */
+  // Starting value from a sample whose units carry their own size: mu = sum y_i / sum n_i, the MLE of a
+  // common mu; a sample of one common size takes the summary route above, whose result it keeps bit for bit.
+  binomial_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const {
+    bool common = true;
+    for (double n : data) common = common && n == data.front();
+    if (common && !data.empty()) return binomial_distrib{mu, data.front()}.start_value(summarize_sample(y));
+    double sy = 0.0, sn = 0.0;
+    for (std::size_t i = 0; i < y.size(); ++i) sy += y[i], sn += data[i];
+    return {start_inside(sy / sn, params[0]), size};
+  }
 
 };
 

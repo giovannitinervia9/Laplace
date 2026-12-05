@@ -558,6 +558,21 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     out.parent = distrib_start_value(parent, y);
     return out;
   }
+  /**
+   * \brief Returns a starting value from the sample and the units' data fields, for a parent that declares `start_value(y, data)`.
+   *
+   * Starts the parent from \p y and \p data and keeps the same truncation window.
+   * \param y The sample, every point inside the window.
+   * \param data The units' data fields, in `data_fields` order.
+   * \return A distribution of the same shape with its parameters set.
+   */
+  truncated_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const
+    requires detail_start::has_start_from_data<D>
+  {
+    truncated_distrib out = *this;
+    out.parent = distrib_start_value(parent, y, data);
+    return out;
+  }
 
   /// \brief Lower end of the support. \return The greater of the parent's lower end and the window's.
   LAPLACE_HD double support_lower() const {

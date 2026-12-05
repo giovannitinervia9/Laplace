@@ -692,6 +692,44 @@ struct betabinom_distrib {
     if (rho > 1.0 - 1e-4) rho = 1.0 - 1e-4;
     return {m, start_inside(rho / (1.0 - rho), params[1]), size};
   }
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Starting value from a sample and the units' sizes \f$n_i\f$ in \p data.
+   *
+   * When every \f$n_i\f$ is equal, it calls start_value(const distrib_sample_summary&) on that size and
+   * returns the same result, bit for bit; otherwise it sets \f$\mu = (\sum_i y_i) / (\sum_i n_i)\f$
+   * through start_inside() and solves \f$\sum_i (y_i - n_i\mu)^2 = \sum_i n_i\mu(1-\mu)(1 + (n_i-1)\rho)\f$
+   * (the summary route's equation at equal sizes) for the intraclass correlation \f$\rho\f$. When
+   * \f$\sum_i n_i(n_i - 1) = 0\f$ it sets \f$\rho = 10^{-4}\f$, clamps \f$\rho\f$ to
+   * \f$[10^{-4}, 1 - 10^{-4}]\f$, and sets \f$\sigma = \rho / (1 - \rho)\f$ through start_inside().
+   * \param y Sample vector held on the host.
+   * \param data The units' sizes \f$n_i\f$, one per observation.
+   * \return A \c betabinom_distrib with both parameters strictly inside their domains.
+   * \see distrib_start_value(), start_inside(), distrib_start
+   */
+  // Starting value from a sample whose units carry their own size: mu = sum y_i / sum n_i, and rho from
+  // the weighted moment equation sum (y_i - n_i mu)^2 = sum n_i mu (1 - mu) (1 + (n_i - 1) rho), which is
+  // the equation above at equal sizes, with the same clamps; no unit with more than one trial leaves rho
+  // unidentified, and it starts at 1e-4. A sample of one common size takes the summary route above, whose
+  // result it keeps bit for bit.
+  betabinom_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const {
+    bool common = true;
+    for (double n : data) common = common && n == data.front();
+    if (common && !data.empty()) return betabinom_distrib{mu, sigma, data.front()}.start_value(summarize_sample(y));
+    double sy = 0.0, sn = 0.0;
+    for (std::size_t i = 0; i < y.size(); ++i) sy += y[i], sn += data[i];
+    const double m = start_inside(sy / sn, params[0]);
+    double ss = 0.0, spairs = 0.0;  // sum (y_i - n_i m)^2, sum n_i (n_i - 1)
+    for (std::size_t i = 0; i < y.size(); ++i) {
+      const double r = y[i] - data[i] * m;
+      ss += r * r;
+      spairs += data[i] * (data[i] - 1.0);
+    }
+    double rho = spairs > 0.0 ? (ss / (m * (1.0 - m)) - sn) / spairs : 1e-4;
+    if (!(rho > 1e-4)) rho = 1e-4;
+    if (rho > 1.0 - 1e-4) rho = 1.0 - 1e-4;
+    return {m, start_inside(rho / (1.0 - rho), params[1]), size};
+  }
 };
 
 }  // namespace laplace::distrib

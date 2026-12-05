@@ -123,7 +123,7 @@ Where \f$\log F\f$ or \f$\log(1 - F)\f$ lies within \f$1/e\f$ of \f$0\f$, the re
 
 ## Members
 
-Struct \ref laplace::distrib::binomial_distrib "binomial_distrib" implements \ref distrib_core "distrib_core" for `n_params = 1`: `mu`, `size`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `logpmf()`, `logpmf_d1()`..`logpmf_d6()`, `logpmf_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, and `log_ccdf()`.
+Struct \ref laplace::distrib::binomial_distrib "binomial_distrib" implements \ref distrib_core "distrib_core" for `n_params = 1`: `mu`, `size`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `logpmf()`, `logpmf_d1()`..`logpmf_d6()`, `logpmf_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, and `log_ccdf()`. For samples with per-unit sizes \f$n_i\f$ passed in `data` (\ref distrib_start "Starting values"), `start_value(y, data)` sets \f$\mu = \bigl(\sum_i y_i\bigr) / \bigl(\sum_i n_i\bigr)\f$, the maximum likelihood estimate of a common \f$\mu\f$, through `start_inside()`. When every \f$n_i\f$ is equal, it calls the summary route on that size and returns the same result, bit for bit.
 
 ## References
 
