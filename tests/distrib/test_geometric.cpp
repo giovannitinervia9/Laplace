@@ -261,6 +261,11 @@ TEST_CASE("distrib geometric: every order against mpmath") {
     if (r.kind == 0) v = r.K == 0 ? d.logpmf(r.y) : lderiv(d, r.y, r.K)[0];
     else if (r.kind == 1) v = ideriv(d, r.K)[0];
     else v = cderiv(d, r.y, r.K, r.kind == 3)[0];
+    // off the support (y = 2.5) the log mass is -infinity; the reference holds the formula's continuation
+    if (r.kind == 0 && r.K == 0 && r.y != std::floor(r.y)) {
+      CHECK(v == -INFINITY);
+      continue;
+    }
     double sc = std::fabs(r.hi);
     if (r.kind == 2 && r.K >= 1) sc = scale_of[std::make_tuple(r.kind, r.K, r.mu)];
     if (r.kind == 0 && r.K >= 1) {

@@ -33,7 +33,8 @@ The struct sets `kind = distrib_kind::discrete` and `n_params = 2`; the descript
 `theta` give the open domain \f$(0, \infty)\f$ and declare the log-mass and the cumulative functions
 infinitely smooth in both, with no kink and a support that does not move. The support runs from
 \f$0\f$ to \f$+\infty\f$, `center()` returns \f$\mu\f$ and `scale()` returns
-\f$\sqrt{\mu + \mu^2/\theta}\f$. Derivatives are packed as `sym_tensor<2, K>`, whose component
+\f$\sqrt{\mu + \mu^2/\theta}\f$. Off the support, when \f$y\f$ is negative, not an integer, or
+NaN, `logpmf()` returns \f$-\infty\f$. Derivatives are packed as `sym_tensor<2, K>`, whose component
 \f$b\f$ holds \f$\partial^K \ell / \partial\mu^{K-b} \partial\theta^{b}\f$
 (\ref distrib_core "distrib_core").
 
@@ -259,7 +260,8 @@ log-mass
 As in \ref distrib_negbin2 "the quadratic parametrization": both parameters are open on
 \f$(0, \infty)\f$, the log-mass and the cumulative functions are infinitely smooth in them, the
 support does not move and runs from \f$0\f$ to \f$+\infty\f$, `center()` returns \f$\mu\f$ and
-`scale()` returns \f$\sqrt{\mu(1 + \theta)}\f$.
+`scale()` returns \f$\sqrt{\mu(1 + \theta)}\f$. Off the support, when \f$y\f$ is negative, not an
+integer, or NaN, `logpmf()` returns \f$-\infty\f$.
 
 ## Formulas and cancellation-free evaluation
 

@@ -8,7 +8,8 @@ e^(u_m)) and pi_N = 1 / (1 + sum_m e^(u_m)); with p the parent's mass,
 
     q(c_j) = pi_j + pi_N p(c_j),   q(y) = pi_N p(y)  (y not an atom point),
 
-(an atom point outside the parent's support has q = pi_j: the cells at 25 over betabinom (n = 20)),
+(an atom point outside the parent's support has q = pi_j: the cells at 2.5 and -1 over poisson, at 25
+over betabinom (n = 20)),
 and the expected information is I_ab = sum_y q(y) (-d_a d_b log q(y)) over the whole support (betabinom)
 or until the terms fall below 2^-(PREC + 20) of the first one past the last atom point (negbin2,
 poisson). Its derivatives come from exact truncated power series in the parameter offsets (the
@@ -56,6 +57,9 @@ CELLS = [
     ("po", (3.0,), (0.0,), (10.0,)),
     ("po", (3.0,), (2.0,), (0.0,)),
     ("po", (3.0,), (0.0, 4.0), (0.0, 1.0)),
+    ("po", (3.0,), (2.5,), (0.0,)),
+    ("po", (3.0,), (-1.0,), (0.5,)),
+    ("po", (3.0,), (0.0, 2.5), (0.0, -1.0)),
     ("nb2", (2.0, 1.5), (0.0,), (-1.0,)),
     ("nb2", (2.0, 1.5), (0.0,), (2.0,)),
     ("nb2", (2.0, 1.5), (0.0, 1.0), (0.5, -0.5)),

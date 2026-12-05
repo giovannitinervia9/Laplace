@@ -192,7 +192,8 @@
  * `scale()` returning \f$\sqrt{\mu}\f$. Because support is discrete on \f$\mathbb{Z}_{\ge 0}\f$,
  * `poisson` exposes no observation regularity or `y_kinks()` method (`logpdf_dy_dk` is omitted as well),
  * while `moves_support` is `false`, \f$\mu\f$ has `regularity = infinitely_smooth` and
- * `cdf_regularity = infinitely_smooth`, and `param_kinks()` always returns count \f$0\f$.
+ * `cdf_regularity = infinitely_smooth`, and `param_kinks()` always returns count \f$0\f$. Off the
+ * support, when \f$y\f$ is negative, not an integer, or NaN, `logpmf()` returns \f$-\infty\f$.
  *
  * ## Log-mass, Fisher information, and cumulative functions
  *

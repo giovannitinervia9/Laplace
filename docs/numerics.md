@@ -17802,9 +17802,9 @@ CUDA build.
 - A law with an adjusted atom over a discrete parent, or over a parent without its own information,
   still takes the generic sum.
 - Only one and two atoms are measured.
-- poisson's log mass has no domain check: it is positive at 2.5 and NaN at -1, so an atom outside the
-  support over poisson is not defined in any route (closed, generic sum, the mixture's own log mass),
-  and no such cell is in the references; binomial and betabinom return -infinity there.
+- Closed by the entry on the log mass off the support (below): poisson's log mass, positive at 2.5 and
+  NaN at -1 when this entry was written, is now -infinity off the support, and three cells with an
+  atom off the support of poisson are in the references.
 - The generic sum's score form leaves the small cross block of an inflated atom at 441 and 388 eps of
   itself (betabinom, atom at 20).
 
@@ -17907,3 +17907,31 @@ holds within 5.2e-13 (on lowrank_ill; 6.1e-14 with Eigen 3.4), within the bound 
 over both Eigen versions. Only the cells above their bound by that rule change: te3 order 0 from 1.7 to 3.5,
 order 3 from 1.4 to 1.9, order 5 from 1.2 to 1.9. Every other cell keeps its bound with the margin of the
 convention under both versions.
+
+## The log mass of poisson, negbin2, negbin1 and geometric off the support (2026-12-05)
+
+**What.** `logpmf(y)` of the four laws evaluated its formula at any y: poisson's log mass was positive at
+y = 2.5 and NaN at y = -1, and the other three gave the formula's continuation there. Each now starts with
+`if (!(y >= 0.0) || y != floor(y)) return -infinity`, the logarithm of a mass of zero, as binomial and
+betabinom already did (multinomial also returns -infinity off its support). The test is written so that NaN
+takes the same branch. The derivative members `logpmf_dk<K>` with K >= 1 are unchanged and evaluate their
+formula at any y. At every non-negative integer y the value is unchanged, bit for bit: a host dump of the
+four laws over five means (1e-3 to 1e4), three shapes for the two negative binomials and 152 counts from 0
+to 1987, 3800 lines, is identical before and after.
+
+**What it closes.** With the check, an inflated atom at a point outside the parent's support has mass
+pi_j and nothing of the parent: the parent's mass there is exp(-infinity) = 0, so the closed information
+of atom_mixture (the entry on the closed expected information of inflated atoms) takes the branch
+pa = 0 at that atom. Three cells over poisson (3) are added to the references from the definition (tools/reference/distrib_atom_inflated_info.py, now 16 cells and
+3185 components; the 2885 earlier rows are unchanged): one atom at 2.5 (u = 0), one at -1 (u = 0.5), and
+two atoms at 0 and 2.5 (u = 0, -1), the one inside the support and the other off it. The closed form
+against them, in that entry's normalization, by order 0-4: 0.993 2.06 3.92 3.61 3.28 eps on gcc and 0.993
+1.38 2.8 5.41 4.2 on the CUDA build; the test bounds them apart at 1.5 times the worse, 1.49 3.09 5.88
+8.12 6.3. The generic sum on the same cells is within 3.12 6.19 3.85 4.81 6.47 eps on gcc and 1.56 6.19
+4.52 3.37 8.86 on the CUDA build; it is not compared in the test.
+
+**The test.** A new test evaluates `logpmf` of the four laws inside a kernel at -1, 2.5, -0.5, 1e-300
+and NaN, each -infinity by an exact comparison, and at 0 and 3, each finite. The references of the
+geometric and negative binomial tests hold the log mass at y = 2.5 as the formula's continuation (they
+were written to exercise the floor of the cumulative functions); those rows now check -infinity exactly,
+and every bound is unchanged.

@@ -163,10 +163,13 @@ struct geometric_distrib {
    *
    * Both terms are negative, so nothing cancels.
    * \param y Observation point \f$y \ge 0\f$.
-   * \return Log-mass value.
+   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, or NaN.
    * \see distrib_geometric, logpmf_dk()
    */
-  LAPLACE_HD double logpmf(double y) const { return -y * Kokkos::log1p(1.0 / mu) - Kokkos::log1p(mu); }
+  LAPLACE_HD double logpmf(double y) const {
+    if (!(y >= 0.0) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support: no mass
+    return -y * Kokkos::log1p(1.0 / mu) - Kokkos::log1p(mu);
+  }
 
   /**
    * \ingroup distrib_geometric

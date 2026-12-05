@@ -90,10 +90,11 @@ struct negbin1_distrib {
    * Written in Loader's saddle-point form, so that no term is larger than the result at any
    * count, with the deviance taken at the single numerator \f$\Delta = (y - \mu)/(1 + \theta)\f$.
    * \param y Observation point \f$y \ge 0\f$.
-   * \return Log-mass value.
+   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, or NaN.
    * \see distrib_negbin1, logpmf_dk()
    */
   LAPLACE_HD double logpmf(double y) const {
+    if (!(y >= 0.0) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support: no mass
     double G[1];
     detail_negbin::negbin1_partials<0>(mu, theta, y, G);
     return G[0];

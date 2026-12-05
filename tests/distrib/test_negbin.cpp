@@ -416,6 +416,11 @@ TEST_CASE("distrib negbin: every order against mpmath") {
       v = r.kind == 0 ? (r.K == 0 ? d.logpmf(r.y) : lderiv(d, r.y, r.K)[r.b])
                       : cderiv_sum(d, r.y, r.K, r.kind == 2)[r.b];
     }
+    // off the support (y = 2.5) the log mass is -infinity; the reference holds the formula's continuation
+    if (r.kind == 0 && r.K == 0 && r.y != std::floor(r.y)) {
+      CHECK(v == -INFINITY);
+      continue;
+    }
     const double sc = scale_of[std::make_tuple(r.fam, r.kind, r.y, r.mu, r.theta, r.K)];
     const double err = std::fabs((v - r.hi) - r.lo);
     const double ulp = err / std::ldexp(1.0, std::ilogb(sc) - 52);
