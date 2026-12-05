@@ -41,6 +41,7 @@
 #pragma once
 
 #include <laplace/bijector/alr.hpp>
+#include <laplace/distrib/atom_mixture_info.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_cdf.hpp>
 #include <laplace/distrib/generic_info.hpp>
@@ -300,8 +301,16 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   // routes, which read the derivatives this file supplies.
   /// Whether the parent's cell needs no renormalization, which is what keeps the two blocks apart.
   static constexpr bool unit_renormalization = D::kind == distrib_kind::continuous;
-  /// Whether the closed cumulative, information and quantile routes of this file apply.
+  /// Whether the closed cumulative and quantile routes of this file apply, together with the
+  /// block-diagonal expected-information route; expected-information members are declared when
+  /// \c closed_routes or \c inflated_info_closed holds.
   static constexpr bool closed_routes = unit_renormalization && !any_inflated;
+  /// True when the parent is discrete, every atom is inflated, and the parent has its own
+  /// `expected_info()` and `expected_info_dk<4>()`, so that the expected information and its
+  /// derivatives to order 4 are computed in closed form from the parent's.
+  static constexpr bool inflated_info_closed = D::kind == distrib_kind::discrete &&
+                                               ((M == atom_mode::inflated) && ...) &&
+                                               detail_atom_mixture::parent_has_expected_info<D>;
 
   /// The wrapped distribution.
   D parent;
@@ -590,19 +599,36 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   /**
    * \brief Evaluates the expected Fisher information.
    *
-   * The two blocks separate: the information in the parent's parameters is the parent's own scaled by
-   * the probability of its cell, since its score is zero at an atom; the information in the free
-   * coordinates is the categorical one, \f$\mathrm{diag}(\pi) - \pi\pi^\top\f$, the same whatever
-   * cell the observation falls in; and the block between them is zero, the log-density being a sum.
+   * When \c closed_routes holds, the two blocks separate: the information in the parent's parameters
+   * \f$\theta\f$ is the parent's own scaled by the probability \f$\pi_N\f$ of its cell, since its
+   * score is zero at an atom; the information in the free coordinates \f$u\f$ is the categorical one,
+   * \f$\mathrm{diag}(\pi) - \pi\pi^\top\f$ over the \f$N\f$ atom masses \f$\pi_j\f$, the same
+   * whatever cell the observation falls in; and the block between them is zero, the log-density being
+   * a sum.
+   *
+   * When \c inflated_info_closed holds (a discrete parent with every atom inflated, so that atom
+   * \f$c_j\f$ has mass \f$q_j = \pi_j + \pi_N p(c_j)\f$ for parent mass \f$p\f$), summing over the
+   * non-atom points gives \f$\pi_N \bigl(I_{\mathrm{parent}} + \sum_j p(c_j)\,\nabla_\theta^2 \log p(c_j)\bigr)\f$
+   * (the parent's information with the atom points taken out, scaled by \f$\pi_N\f$) in the parent
+   * block, \f$\pi_N \bigl(1 - \sum_j p(c_j)\bigr)(-\nabla_u^2 \log \pi_N)\f$ in the free-coordinate
+   * block, and zero across; each atom point then adds \f$q_j(-\nabla^2 \log q_j)\f$, with no sum
+   * over the support. At an atom point where the parent has no mass (\f$p(c_j) = 0\f$, outside the
+   * support), the parent's log-mass derivatives are not read because every parent term of that atom
+   * carries zero parent mass; the atom then adds only its own mass \f$\pi_j\f$.
    * \return The packed symmetric matrix of order 2.
    */
-  LAPLACE_HD sym_tensor<n_params, 2> expected_info() const requires(closed_routes) {
+  LAPLACE_HD sym_tensor<n_params, 2> expected_info() const requires(closed_routes || inflated_info_closed) {
     constexpr int P = n_params, Q = D::n_params;
     sym_tensor<P, 2> t;
     double pi[7];
     {
       double w[1];
       cell_map().inverse(atom_alr, pi, w);
+    }
+    if constexpr (inflated_info_closed) {
+      detail_atom_mixture::inflated_info_dk<0, n_atom_points>(parent, pi, point,
+                                                              [&](int pr, int, double x) { t[pr] = x; });
+      return t;
     }
     const auto ip = distrib_expected_info<0>(parent);
     for (int a = 0; a < Q; ++a)
@@ -621,13 +647,25 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   /**
    * \brief Evaluates the derivatives of order \f$K\f$ of the expected Fisher information.
    *
-   * Each parameter appears in one factor only, so a component with some indices in each block is the
-   * plain product of the two factors' derivatives, with no Leibniz sum.
+   * When \c closed_routes holds, each parameter appears in one factor only, so a component with some
+   * indices in each block is the plain product of the two factors' derivatives, with no Leibniz sum.
+   *
+   * When \c inflated_info_closed holds, the derivatives follow term by term by Leibniz over the
+   * parent and free-coordinate blocks, with complete Bell polynomials for the derivatives of
+   * \f$p(c_j)\f$, the cell masses \f$\pi_k\f$, and \f$\log q_j\f$ (solving \f$\partial_S q_j / q_j = B_S(\log q_j)\f$),
+   * with no sum over the support, reading the parent's information of orders \f$0\f$ to \f$K\f$ and
+   * its log-mass derivatives to order \f$K + 2\f$ at the atom points. Measured accuracy for the
+   * inflated case against `mpmath` references across `poisson`, `negbin2`, and `betabinom` in
+   * `tests/distrib/test_atom_inflated_info.cpp` (worst over `gcc` and CUDA builds by order \f$0\f$
+   * to \f$4\f$, in \f$\varepsilon\f$ of the pair's or order's largest component): \f$11.3\f$,
+   * \f$41.8\f$, \f$19.8\f$, \f$30.7\f$, and \f$40.4\,\varepsilon\f$ (\f$4.8\f$, \f$44\f$, \f$16.4\f$,
+   * \f$38.5\f$, and \f$560\,\varepsilon\f$ on `betabinom` cells with an atom outside the support,
+   * where \f$560\,\varepsilon\f$ is \f$7 \times 10^{-15}\f$ absolute on zero components).
    * \tparam K Derivative order, \f$1 \le K \le 4\f$.
    * \return The derivatives, one symmetric tensor per parameter pair.
    */
   template <int K>
-  LAPLACE_HD expected_info_tensor<n_params, K> expected_info_dk() const requires(closed_routes) {
+  LAPLACE_HD expected_info_tensor<n_params, K> expected_info_dk() const requires(closed_routes || inflated_info_closed) {
     static_assert(K >= 1 && K <= 4, "orders one to four");
     constexpr int P = n_params, Q = D::n_params;
     expected_info_tensor<P, K> t;
@@ -636,6 +674,11 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     {
       double w[1];
       b.inverse(atom_alr, pi, w);
+    }
+    if constexpr (inflated_info_closed) {
+      detail_atom_mixture::inflated_info_dk<K, n_atom_points>(
+          parent, pi, point, [&](int pr, int pos, double x) { t.pair[pr][pos] = x; });
+      return t;
     }
     double w[detail_atom_mixture::alr_scratch];
     // A component's indices split into the parent's and the free ones, and
@@ -647,13 +690,13 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   }
 
   /// \brief Evaluates the first derivatives of the expected information. \return Order-1 derivatives.
-  LAPLACE_HD expected_info_tensor<n_params, 1> expected_info_d1() const requires(closed_routes) { return expected_info_dk<1>(); }
+  LAPLACE_HD expected_info_tensor<n_params, 1> expected_info_d1() const requires(closed_routes || inflated_info_closed) { return expected_info_dk<1>(); }
   /// \brief Evaluates the second derivatives of the expected information. \return Order-2 derivatives.
-  LAPLACE_HD expected_info_tensor<n_params, 2> expected_info_d2() const requires(closed_routes) { return expected_info_dk<2>(); }
+  LAPLACE_HD expected_info_tensor<n_params, 2> expected_info_d2() const requires(closed_routes || inflated_info_closed) { return expected_info_dk<2>(); }
   /// \brief Evaluates the third derivatives of the expected information. \return Order-3 derivatives.
-  LAPLACE_HD expected_info_tensor<n_params, 3> expected_info_d3() const requires(closed_routes) { return expected_info_dk<3>(); }
+  LAPLACE_HD expected_info_tensor<n_params, 3> expected_info_d3() const requires(closed_routes || inflated_info_closed) { return expected_info_dk<3>(); }
   /// \brief Evaluates the fourth derivatives of the expected information. \return Order-4 derivatives.
-  LAPLACE_HD expected_info_tensor<n_params, 4> expected_info_d4() const requires(closed_routes) { return expected_info_dk<4>(); }
+  LAPLACE_HD expected_info_tensor<n_params, 4> expected_info_d4() const requires(closed_routes || inflated_info_closed) { return expected_info_dk<4>(); }
 
   /**
    * \brief Evaluates \f$\log F(y)\f$ or \f$\log(1 - F(y))\f$.

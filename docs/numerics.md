@@ -17719,3 +17719,91 @@ are not changed.
 
 The whole suites, slow cases included, pass on gcc and on the CUDA build on this code with every
 existing bound unchanged.
+
+## The closed expected information of inflated atoms over a discrete parent (2026-12-04)
+
+**What.** atom_mixture_distrib declared its own expected information only when its closed routes apply
+(a continuous parent with adjusted atoms); a law with every atom inflated over a discrete parent took
+the generic sum over the support, which over betabinom (0.3, 0.2, 20) is off by up to 667 eps at order 0
+and 620 at order 4. When every atom is inflated over a discrete parent that has its own expected
+information and its derivatives to order 4 (inflated_info_closed), the information and its derivatives
+of orders 1 to 4 are now taken in closed form from the parent's (atom_mixture_info.hpp).
+
+**How.** With q(c_j) = pi_j + pi_N p(c_j) at an atom point and q(y) = pi_N p(y) elsewhere, nothing is
+renormalized. Away from the atom points log q = log pi_N + l(y; theta) separates, so the sum over the
+non-atom points is the parent's information with the atom points taken out, times pi_N, in the parent's
+block, pi_N (1 - sum_j p(c_j)) times the second derivatives of -log pi_N in the alr block, and zero
+across; each atom point then adds q_j (-d2 log q_j). The derivatives of order K in a multiset C follow
+by Leibniz over the two blocks of C, by complete Bell polynomials for the derivatives of p(c_j) and of
+the pi's (d_S pi_k = pi_k B_S(log pi_k)), and by solving d_S q / q = B_S(log q) for the derivatives of
+log q at each atom point. The order-1 derivative of log pi_m in its own coordinate, 1 - pi_m, is formed
+as the sum of the other cells' masses, as in the log mass of the entries above. No sum over the support
+is taken: the cost is the parent's information of orders 0 to K and its log-mass derivatives to order
+K + 2 at the atom points. An atom point where the parent has no mass (pa = 0, an exact comparison)
+skips the parent's log-mass derivatives there, every parent term of that atom carrying the factor pa:
+they are left at zero instead of being read from a log mass of -infinity.
+
+**Measured.** References from the definition (tools/reference/distrib_atom_inflated_info.py): I_ab =
+sum_y q(y) (-d_a d_b log q(y)) over the support, from exact truncated power series in the parameter
+offsets to total order 6 at 200 bits, the log masses built from their definitions, summed until the
+terms fall below 2^-220 of the first past the last atom point; no information of the parent and no Bell
+polynomial is involved; an atom outside the support adds its own mass pi_j and nothing of the parent.
+2885 components on 13 cells: poisson (3) with one atom at 0 (u = -2, 0, 3, 10) or at 2, and two atoms at
+0 and 4; negbin2 (2, 1.5) with one atom at 0 (u = -1, 2) and two at 0 and 1; betabinom (0.3, 0.2, 20)
+with one atom at 0 or at 20, and, outside the support, one atom at 25 (u = 0.5) and two at 0 and 25
+(u = 0, -1). Test inside a Kokkos kernel on each build's default execution space; eps of the largest
+component of the same parameter pair and order, or of the same order when that pair's largest is below
+eps of it (pairs that are exactly zero, which the references hold to about 1e-60):
+
+| parent | build | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| poisson | gcc | 11.3 | 16.3 | 19.8 | 23.4 | 22.8 |
+| poisson | CUDA build | 11.3 | 16.3 | 19.8 | 23.4 | 22.8 |
+| negbin2 | gcc | 2.58 | 6.95 | 5.21 | 30.7 | 40.4 |
+| negbin2 | CUDA build | 3.12 | 3.04 | 9.89 | 13.5 | 14 |
+| betabinom | gcc | 5.4 | 19.8 | 7.93 | 13.1 | 14.6 |
+| betabinom | CUDA build | 4.5 | 41.8 | 10.7 | 14.1 | 34.1 |
+| all | test bound | 17 | 62.7 | 29.7 | 46.1 | 60.6 |
+| betabinom, atom outside the support | gcc | 4.8 | 16.5 | 16.4 | 38.5 | 560 |
+| betabinom, atom outside the support | CUDA build | 1.6 | 44 | 13 | 38.5 | 140 |
+| betabinom, atom outside the support | test bound | 7.2 | 66 | 24.6 | 57.8 | 840 |
+
+The 560 at order 4 is an absolute error of 7e-15 on components of the (u_1, u_0) and (u_1, u_1) pairs
+that are exactly zero, the largest of those pairs being 0.057: rounding of the larger terms whose sum
+they are. The cells outside the support are therefore bounded apart. On them betabinom's log-mass
+derivatives of orders 1 to 6 at y = 25 are finite, and the closed form with the guard on pa removed is
+bit-identical: no cell exercises the guard, which protects parents whose derivatives are not finite
+outside the support.
+
+The generic sum on the same cells, against the same references: poisson 17.7 16.9 19.4 27 31.2 (gcc) and
+16 15.8 18.4 30.4 32.9 (CUDA build), negbin2 5.2 7.97 16.7 30.8 55.3 and 6.24 8.67 19.3 32.7 56.6,
+betabinom 443 180 109 354 620 and 667 218 146 280 187. The test also bounds the difference between the
+closed form and the generic sum (1004 330 216 531 930 by order), which is the generic sum's error,
+on the cells inside the support. Over the bare parent betabinom (0.3, 0.2, 20) the generic sum is within
+0.995 eps in the hessian form and 1.33 in the score form; the 443 and 667 come from the atom at 20, in
+the score form that the wrapper's generic sum takes: the small cross components (mu, u) = 0.00196 and
+(sigma, u) = 0.00257 are off by 441 and 388 eps of themselves, about 1.7 eps of the matrix's largest.
+At the atom at 25 outside the support the generic sum is off by 13.6 12.5 64 1.39e3 1.28e4 eps by order
+on gcc, and it is not compared there.
+
+Cost per call on one gcc thread, the minimum of 5 repetitions, two runs within 5 per cent, both build
+slots held and no build or test running, closed form against generic sum, in microseconds: poisson (3)
+order 0 0.14 against 4.2, order 2 2.0 against 24; poisson (30) 0.14 against 10.6, 1.9 against 60;
+negbin2 (2, 1.5) 25 against 65, 265 against 407, order 4 2180 against 3050 (the parent's own
+information is most of it); betabinom (0.3, 0.2, 20) 4.2 against 7.5, 27 against 35; betabinom (0.3,
+0.01, 1000) 124 against 540, 710 against 3130.
+
+The whole suites, slow cases included, pass on gcc and on the CUDA build on this code, the new test
+with the bounds above and every existing bound unchanged. The test takes 0.02 s on gcc and 2.2 s on the
+CUDA build.
+
+**Open.**
+
+- A law with an adjusted atom over a discrete parent, or over a parent without its own information,
+  still takes the generic sum.
+- Only one and two atoms are measured.
+- poisson's log mass has no domain check: it is positive at 2.5 and NaN at -1, so an atom outside the
+  support over poisson is not defined in any route (closed, generic sum, the mixture's own log mass),
+  and no such cell is in the references; binomial and betabinom return -infinity there.
+- The generic sum's score form leaves the small cross block of an inflated atom at 441 and 388 eps of
+  itself (betabinom, atom at 20).
