@@ -17807,3 +17807,50 @@ CUDA build.
   and no such cell is in the references; binomial and betabinom return -infinity there.
 - The generic sum's score form leaves the small cross block of an inflated atom at 441 and 388 eps of
   itself (betabinom, atom at 20).
+
+## The derivative walk at an adjusted atom whose mass underflows, and a walk that starts on an atom (2026-12-05)
+
+**What.** The derivatives of log F and log(1 - F) of a discrete law with atom points come from
+tail_ratios_by_sum, the walk that sums each component's terms. Two defects remained after the stopping
+test of the value walk was repaired (entry above, item 1); both are on atom_mixture laws over poisson (30)
+with one adjusted atom whose log-ratio u is far below 0, so that the atom's mass is far below the
+parent's mass at that point.
+
+1. The derivative walk ended at the atom. A term at the atom point underflows to 0 against the centre
+   when the atom's mass is below the parent's by more than the double range (u = -800), and the walk
+   read a zero term as the end of the tail; past the atom the parent's terms are not small. The
+   per-component stopping test was also taken on a ratio touching the atom point, as the value walk's
+   had been.
+2. A walk that starts on an atom point (y just below the atom, the upper tail; or the atom at y) took
+   the atom's mass as the largest on its way, when the parent's mass at the next point is larger: the
+   walk's centre was wrong, and with an atom mass that underflows the factored sums gave inf and NaN,
+   the value included.
+
+Repair: in tail_ratios_by_sum, for a law with atom points, a term at an atom point or the term after it
+neither ends the walk nor takes the stopping test, and it restarts the count of quiet steps; in
+tail_centre, a start on atom points also considers the first point past them in the walk's direction
+and takes it as the centre when its log mass is larger. Laws without atom points run the former code:
+both additions are loops over the atom points, of zero length there.
+
+**References.** tools/reference/distrib_generic_cdf_atom_edges.py, from the definition: the cumulative
+sums over the parent and the atom with mpmath at 200 bits, derivatives to order 4 in (mu, u) by
+mpmath's numerical differentiation at that precision; six cells (atom c, log-ratio u, y) = (35, -800,
+32), (35, -60, 32), (25, -800, 28), (33, -800, 32), (33, -300, 32), (70, -800, 32), both tails, 180
+values.
+
+**Before and after**, the largest error of each order over the cell's two tails, in eps of the largest
+component of that order in the cell:
+
+| cell (c, u, y) | before, orders 0, 1, 2 | after, orders 0, 1, 2 |
+|---|---|---|
+| (35, -800, 32) | 3.46, 3.66e15, 5.25e15 | 3.46, 2.2, 2.6 |
+| (25, -800, 28) | 0.852, 3.36e15, 5.3e15 | 0.852, 2.43, 5.19 |
+| (70, -800, 32) | 2.26, 1.43e7, 1.27e8 | 2.26, 3.45, 7.11 |
+| (33, -800, 32) | inf, NaN, NaN | 4.05, 5.06, 6.91 |
+| (33, -300, 32) | 42.4, 53.3, 83.2 | 4.05, 5.06, 6.91 |
+| (33, -700, 32) | 42.4, 63.8, 117 | 4.05, 5.06, 6.91 |
+
+The cells with u = -60 were already right (within 5.19) and are unchanged. On the six reference cells
+the worst errors by order 0-4 are 3.94 4.87 7.21 49.4 124 on gcc and 3.94 4.87 7.21 36.5 105 on the CUDA
+build; the test (tests/distrib/test_generic_cdf_atom_edges.cpp, inside a kernel) bounds them at 1.5
+times the worse, 5.91 7.31 10.8 74.1 186. The bounds of the other atom tests are unchanged.

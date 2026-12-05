@@ -179,13 +179,34 @@ LAPLACE_HD_FORCEINLINE bool tail_atom_unreached(const D& d, int i, double y, boo
 
 // The centre of a tail sum: the start, whose mass is the largest of the walk's (the masses decrease away
 // from the mode), or an atom point on the tail's side of y whose mass is larger still, visited by the
-// walk or not. Every term is taken relative to it, so none exceeds one and the logarithm of the sum is
+// walk or not. A start on atom points also weighs the first point past them, whose parent's mass may
+// exceed theirs. Every term is taken relative to it, so none exceeds one and the logarithm of the sum is
 // the centre's log mass plus that of a sum near one: centred on the start, a walk that meets an atom
 // e^60 times its start's mass loses 60 eps. Writes the centre's point and returns its log mass.
 template <class D>
 LAPLACE_HD double tail_centre(const D& d, double y, bool upper, double start, double l_start, double& point) {
   double lc = l_start;
   point = start;
+  // a start on atom points: the parent's largest mass on the walk is at the first point past them,
+  // which may exceed the atoms' (an adjusted atom far below the parent's mass there)
+  {
+    const int step = upper ? 1 : -1;
+    const double end = upper ? d.support_upper() : d.support_lower();
+    double p = start;
+    for (int n = 0; n < discrete_atom_points<D>(); ++n) {
+      bool on = false;
+      for (int i = 0; i < discrete_atom_points<D>(); ++i) on = on || distrib_atom_point(d, i) == p;
+      if (!on) break;
+      p += step;
+    }
+    if (p != start && !(upper ? p > end : p < end)) {
+      const double lp = log_density(d, p);
+      if (lp > -distrib_infinity && !(lp <= lc)) {
+        lc = lp;
+        point = p;
+      }
+    }
+  }
   for (int i = 0; i < discrete_atom_points<D>(); ++i) {
     const double a = distrib_atom_point(d, i);
     if (!(upper ? a > y : a <= y)) continue;
@@ -387,8 +408,8 @@ LAPLACE_HD double log_cdf_side_by_sum(const D& d, double y, bool upper) {
 // |B_T| grow at most polynomially in i.
 //
 // A law with atom points is centred on tail_centre instead of the start, the largest mass on the side,
-// so A = l(centre) and every term is at most one; its walk also stops where a term underflows to zero
-// against the centre, the rest being smaller still. The atom points the walk did not reach
+// so A = l(centre) and every term is at most one; its walk also stops where a term off the atom points
+// underflows to zero against the centre, the rest being smaller still. The atom points the walk did not reach
 // (tail_atom_unreached) are added after it as terms of the same form, e^(m_a) B_T(m) at the point a, so
 // the derivatives of their masses enter through the same Bell polynomial as every other term's.
 template <int K, class D>
@@ -455,13 +476,19 @@ LAPLACE_HD double tail_ratios_by_sum(const D& d, double y, double k, bool upper,
         if (Kokkos::fabs(t) > tmax) tmax = Kokkos::fabs(t);
         if (sabs[m] > amax) amax = sabs[m];
       }
+      // on a ratio that touches an atom point no stopping test is taken, as in log_tail_by_sum: an atom's
+      // mass is not the parent's, and an adjusted atom far below the parent's mass there underflows to
+      // zero against the centre while the parent's terms past it do not
+      bool on_atom = false;
       if constexpr (atoms) {
-        if (w == 0.0) {  // below the centre by more than the double range, and the rest smaller still
+        on_atom = tail_on_atom_point(d, i) || (n > 0 && tail_on_atom_point(d, i - step));
+        if (w == 0.0 && !on_atom) {  // below the centre by more than the double range, and the rest smaller still
           ended = true;
           break;
         }
+        if (on_atom) quiet = 0;
       }
-      if (n > 0 && prev > 0.0) {
+      if (n > 0 && prev > 0.0 && !on_atom) {
         const double ratio = w / prev;
         bool small = w == 0.0 || (ratio < 1.0 && tmax * ratio <= 0x1p-55 * amax * (1.0 - ratio));
         if constexpr (atoms) {
@@ -1019,7 +1046,9 @@ LAPLACE_HD sym_tensor<D::n_params, K> log_cdf_side_dk_by_integral(const D& d, do
  * did not visit is added once with its whole mass. The walk's stopping test holds for log-concave
  * masses, so an atom far from the parent's mass lies beyond it. Terms on a law with atom points are
  * taken relative to the largest mass among the start and the atom points on that side, so a walk
- * meeting a much larger atom keeps its accuracy.
+ * meeting a much larger atom keeps its accuracy. When the start sits on atom points, the first support
+ * point past them in the walk's direction is also considered, because the parent's mass there may
+ * exceed the atom's, and it becomes the centre when its log mass is larger.
  *
  * \tparam D Discrete distribution type.
  * \param d Distribution object.
@@ -1055,7 +1084,9 @@ LAPLACE_HD double log_cdf_by_sum(const D& d, double y) { return detail_generic::
  * did not visit is added once with its whole mass. The walk's stopping test holds for log-concave
  * masses, so an atom far from the parent's mass lies beyond it. Terms on a law with atom points are
  * taken relative to the largest mass among the start and the atom points on that side, so a walk
- * meeting a much larger atom keeps its accuracy.
+ * meeting a much larger atom keeps its accuracy. When the start sits on atom points, the first support
+ * point past them in the walk's direction is also considered, because the parent's mass there may
+ * exceed the atom's, and it becomes the centre when its log mass is larger.
  *
  * \tparam D Discrete distribution type.
  * \param d Distribution object.
@@ -1414,7 +1445,10 @@ LAPLACE_HD double distrib_log_ccdf(const D& d, double y) {
  * summed value of the side asked for, as in log_cdf_by_sum(). Atom points the law declares (\ref distrib_atoms "the atom descriptors")
  * that the walk did not reach enter as terms of the same form, so the derivatives of their log masses
  * come through the same Bell polynomial. For a law with atom points, the stopping test of the
- * derivative walk is taken per component.
+ * derivative walk is taken per component. A term at an atom point, or right after one, neither ends
+ * the walk nor takes the stopping test, and it restarts the count of quiet steps (the test must hold
+ * on two steps in a row). An atom's mass is not the parent's, so a mass that underflows at an atom
+ * point does not end the tail.
  *
  * \tparam K Derivative order (\f$1 \le K \le 6\f$).
  * \tparam D Discrete distribution type.
@@ -1432,7 +1466,13 @@ LAPLACE_HD double distrib_log_ccdf(const D& d, double y) {
  * against mpmath from the definition, over log_cdf_dk_by_sum() and log_ccdf_dk_by_sum() and across
  * the gcc and CUDA builds, are 17.8, 75.3, 95, and 156 eps of the largest component of each order's
  * tensor at orders 1 to 4, and 110 and 267 eps at orders 5 and 6 measured on the host of both
- * builds. The largest errors are pure derivatives in the betabinom's \f$\sigma\f$.
+ * builds. The largest errors are pure derivatives in the betabinom's \f$\sigma\f$. At the edges of
+ * an adjusted atom over poisson (30) (atoms at 25, 33, 35, and 70, log-ratios from \f$-800\f$ to
+ * \f$-60\f$), against mpmath from the definition, the worst errors over gcc and the CUDA build are
+ * 4.87, 7.21, 49.4, and 124 eps of the largest component of each order at orders 1 to 4. A walk
+ * that ended at the underflowing atom, as the derivative walk did before these rules, was off by up
+ * to \f$5.3 \times 10^{15}\f$ eps at order 2 at log-ratio \f$u = -800\f$, and a walk centred on
+ * the atom at 33 returned NaN.
  *
  * \see log_ccdf_dk_by_sum(), log_cdf_by_sum(), distrib_log_cdf_dk()
  */
@@ -1465,7 +1505,13 @@ LAPLACE_HD sym_tensor<D::n_params, K> log_cdf_dk_by_sum(const D& d, double y) {
  * against mpmath from the definition, over log_cdf_dk_by_sum() and log_ccdf_dk_by_sum() and across
  * the gcc and CUDA builds, are 17.8, 75.3, 95, and 156 eps of the largest component of each order's
  * tensor at orders 1 to 4, and 110 and 267 eps at orders 5 and 6 measured on the host of both
- * builds. The largest errors are pure derivatives in the betabinom's \f$\sigma\f$.
+ * builds. The largest errors are pure derivatives in the betabinom's \f$\sigma\f$. At the edges of
+ * an adjusted atom over poisson (30) (atoms at 25, 33, 35, and 70, log-ratios from \f$-800\f$ to
+ * \f$-60\f$), against mpmath from the definition, the worst errors over gcc and the CUDA build are
+ * 4.87, 7.21, 49.4, and 124 eps of the largest component of each order at orders 1 to 4. A walk
+ * that ended at the underflowing atom, as the derivative walk did before these rules, was off by up
+ * to \f$5.3 \times 10^{15}\f$ eps at order 2 at log-ratio \f$u = -800\f$, and a walk centred on
+ * the atom at 33 returned NaN.
  *
  * \see log_cdf_dk_by_sum(), log_ccdf_by_sum(), distrib_log_ccdf_dk()
  */
