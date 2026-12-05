@@ -4607,8 +4607,8 @@ roots.
 **What.** `include/laplace/dense/dense.hpp`: Cholesky, triangular solve,
 pivoted QR, SVD, symmetric and generalized symmetric eigendecompositions and
 an orthonormal basis of a null space, on host Kokkos Views
-(`View<double**, LayoutLeft>`, column-major). The work is done by Eigen 3.4
-(MPL2, `EIGEN_MPL2_ONLY`) in one translation unit,
+(`View<double**, LayoutLeft>`, column-major). The work is done by Eigen
+(3.4 when this entry was measured, 5.0.1 since 2026-12-05; MPL2, `EIGEN_MPL2_ONLY`) in one translation unit,
 `src/dense/eigen_backend.cpp`, compiled as C++ in every build (never by nvcc)
 into the static library `laplace_dense`; the header does not include Eigen.
 One thread per call (`EIGEN_DONT_PARALLELIZE`). Numerical outcomes come back
@@ -17899,8 +17899,9 @@ those of the table in the entry "Weighted sums of penalties: weighted_sum_psdmat
 Against Eigen 3.4, te3 rose at orders 0 (1.13 to 2.27), 3 (0.88 to 1.25) and 5 (0.75 to 1.25) and fell at
 orders 2, 4 and 6 (2, 2, 2.5 to 1, 1.19, 1.12); te2 rose at order 5 (0.5 to 0.656) and fell at orders 0,
 3, 4 and 6 (1.96 to 1.09, 0.5 to 0.297, 1 to 0.375, 1.5 to 1.38); ridge rose at orders 2, 3 and 5 (0.004 to
-0.5, 0.004 to 0.25, 0.25 to 0.5) and fell at orders 0, 4 and 6 (5.95 to 4.04, 0.31 to 0.125, 0.63 to 0.375); lowrank_ill fell at order 0 (1.31e4 to 8.02e3); lowrank and single did not move. The rank
-identity holds within 5.2e-13 (lowrank_ill), as before within the bound 1e-9 r.
+0.5, 0.004 to 0.25, 0.25 to 0.5) and fell at orders 0, 4 and 6 (5.95 to 4.04, 0.31 to 0.125, 0.63 to
+0.375); lowrank_ill fell at order 0 (1.31e4 to 8.02e3); lowrank and single did not move. The rank identity
+holds within 5.2e-13 (on lowrank_ill; 6.1e-14 with Eigen 3.4), within the bound 1e-9 r.
 
 **Bounds.** The convention is unchanged: the worst error times 1.5, at least 1 ulp, the worst now taken
 over both Eigen versions. Only the cells above their bound by that rule change: te3 order 0 from 1.7 to 3.5,

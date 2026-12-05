@@ -65,7 +65,7 @@ Each call runs on one thread, so callers schedule parallel decompositions.
 
 ## Method
 
-All routines call Eigen 3.4 (Guennebaud and others, 2010) on the host, with dedicated reductions for the generalized eigenproblem and null-space basis.
+All routines call Eigen (Guennebaud and others, 2010) on the host, with dedicated reductions for the generalized eigenproblem and null-space basis. The library builds with Eigen 3.4 and Eigen 5.0.1; the measurements on this page were taken with Eigen 3.4.
 
 For \f$A V = B V \operatorname{diag}(w)\f$ with \f$V^\top B V = I\f$, `generalized_symmetric_eigen_decomposition()` reduces the pair using the Cholesky factor \f$L\f$ of \f$B\f$:
 1. Factorize \f$B = L L^\top\f$.
@@ -169,7 +169,7 @@ All public functions and types live in `<laplace/dense/dense.hpp>` and `<laplace
 
 - P. Businger and G. H. Golub (1965), Linear least squares solutions by householder transformations, Numerische Mathematik, 7(3), 269–276. https://doi.org/10.1007/bf01436084
 - G. H. Golub and C. F. Van Loan (2013), Matrix Computations, 4th edition, Johns Hopkins University Press. https://doi.org/10.56021/9781421407944
-- G. Guennebaud, B. Jacob and others (2010), Eigen v3, C++ template library for linear algebra, version 3.4, https://eigen.tuxfamily.org
+- G. Guennebaud, B. Jacob and others (2010), Eigen v3, C++ template library for linear algebra, versions 3.4 and 5.0.1, https://eigen.tuxfamily.org
 - W. W. Hager (1984), Condition estimates, SIAM Journal on Scientific and Statistical Computing, 5(2), 311–316. https://doi.org/10.1137/0905023
 - C. R. Harris and others (2020), Array programming with NumPy, Nature, 585(7825), 357–362. https://doi.org/10.1038/s41586-020-2649-2
 - N. J. Higham (1988), FORTRAN codes for estimating the one-norm of a real or complex matrix, with applications to condition estimation, ACM Transactions on Mathematical Software, 14(4), 381–396. https://doi.org/10.1145/50063.214386
