@@ -135,7 +135,8 @@ double log_pdet_at_any(const lp::weighted_sum_psdmat& s, const std::vector<int>&
 
 // bounds in ulps of max(|ref|, 1), per case and order 0..6: the measured
 // worst (gcc and the MSVC host build, 2026-11-17, matrices B_j in double-double) times 1.5,
-// at least 1 ulp
+// at least 1 ulp; te3 orders 0, 3 and 5 from the worst over that measurement and one
+// with Eigen 5.0.1 (2026-12-05: 2.27, 1.25, 1.25 on both builds)
 double ulp_bound(const std::string& name, int order) {
   static const std::map<std::string, std::vector<double>> b = {
       {"lowrank", {1.1, 6.8, 16.4, 13.8, 16.4, 13.8, 16.4}},
@@ -143,7 +144,7 @@ double ulp_bound(const std::string& name, int order) {
       {"ridge", {9, 1, 1, 1, 1, 1, 1}},
       {"single", {24.4, 1, 1, 1, 1, 1, 1}},
       {"te2", {3, 1, 1, 1, 1.5, 1, 2.3}},
-      {"te3", {1.7, 1, 3, 1.4, 3, 1.2, 3.8}}};
+      {"te3", {3.5, 1, 3, 1.9, 3, 1.9, 3.8}}};
   return b.at(name).at(order);
 }
 

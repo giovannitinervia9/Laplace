@@ -130,12 +130,12 @@ The graded transform, the matrices \f$G_j\f$, \f$\log\det H\f$ in `log_pdet()`, 
 
 ### Accuracy
 
-Errors are in ulp of \f$\max(\lvert\mathrm{ref}\rvert, 1)\f$, as on \ref accuracy "How accuracy is measured". The references come from mpmath (2023) at 256 bits on an exact rational basis of the range from SymPy (Meurer and others, 2017), with spreads of the \f$\lambda_j\f$ up to \f$10^{20}\f$. The table gives the worst measured errors and test bounds across the two tensor-product cases, of sizes 30 and 36. The gcc build and the host code of the CUDA build agree to the digits shown.
+Errors are in ulp of \f$\max(\lvert\mathrm{ref}\rvert, 1)\f$, as on \ref accuracy "How accuracy is measured". The references come from mpmath (2023) at 256 bits on an exact rational basis of the range from SymPy (Meurer and others, 2017), with spreads of the \f$\lambda_j\f$ up to \f$10^{20}\f$. The table gives the worst measured errors and test bounds across the two tensor-product cases, of sizes 30 and 36; the worst errors are taken over builds with Eigen 3.4 and with Eigen 5.0.1, which move orders 0, 3 and 5 of the size-36 case. The gcc build and the host code of the CUDA build agree to the digits shown.
 
 | Order | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|---|
-| Worst, tensor-product cases (ulp) | 1.96 | 0 | 2 | 0.88 | 2 | 0.75 | 2.5 |
-| Test bound, tensor-product cases (ulp) | 3 | 1 | 3 | 1.4 | 3 | 1.2 | 3.8 |
+| Worst, tensor-product cases (ulp) | 2.27 | 0 | 2 | 1.25 | 2 | 1.25 | 2.5 |
+| Test bound, tensor-product cases (ulp) | 3.5 | 1 | 3 | 1.9 | 3 | 1.9 | 3.8 |
 
 In `double` precision, the alternating signs of the partition sum and the rounding of \f$B_j\f$ reached \f$1.73 \times 10^4\f$ ulp at order 6 on the size-30 tensor-product case. Computing \f$B_j\f$, the word products, traces, and weighted sum in double-double keeps both tensor-product cases within 2.5 ulp across orders 0 to 6. Across the remaining test cases over orders 1 to 6, the ridge and single-penalty cases stay within 0.63 ulp and \f$2 \times 10^{-15}\f$ ulp (test bound 1 ulp), and the well-conditioned low-rank case reaches 10.9 ulp (bounds 6.8 to 16.4 ulp) from the rounding of \f$G_j\f$ in `double`. At order 0, evaluating \f$\log\det H\f$ in `double` gives 5.95 ulp on the ridge case (bound 9), 16.2 ulp on the single-penalty case (bound 24.4), and 0.71 ulp on the low-rank case (bound 1.1). A low-rank case with one component of condition number \f$2^{16}\f$ loses \f$1.09 \times 10^4\f$ to \f$2.18 \times 10^4\f$ ulp across orders 0 to 6 (bounds \f$2 \times 10^4\f$ at order 0 and \f$1.64 \times 10^4\f$ to \f$3.29 \times 10^4\f$ at orders 1 to 6), also at equal \f$\lambda_j\f$: the loss comes from that component. The rank identity holds within \f$6.1 \times 10^{-14}\f$ (bound \f$10^{-9} r\f$). See `docs/numerics.md`.
 

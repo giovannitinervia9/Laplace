@@ -17872,3 +17872,37 @@ normalization), the worst errors by order 0-4 are 3.94 4.87 7.21 49.4 124 on gcc
 probe is a separate host program, run outside the kernel; on the same cells its worst figures at orders
 0 and 1 are 4.05 and 5.06 eps, against the test's 3.94 and 4.87. The bounds of the other atom tests are
 unchanged.
+
+## weighted_sum_psdmat under Eigen 5.0.1: three bounds of the size-36 tensor case (2026-12-05)
+
+**What.** The Eigen headers of the environment changed from Eigen 3.4 to Eigen 5.0.1 (`EIGEN_WORLD_VERSION`
+3, `EIGEN_MAJOR_VERSION` 5, `EIGEN_MINOR_VERSION` 0, `EIGEN_PATCH_VERSION` 1). Laplace accepts that version;
+nothing is pinned. The symmetric eigendecomposition behind `weighted_sum_psdmat` goes through the Eigen
+backend, so its rounding moved, and three cells of the accuracy test of the log pseudo-determinant failed,
+all on te3 (the case of three second-difference penalties, p 36, r 28): order 0 at 2.27 ulp against a
+bound of 1.7, order 5 at 1.25 against 1.2. The code of `weighted_sum_psdmat`, its test and its references are
+unchanged.
+
+**Measurements.** Every cell of the test, worst error in ulps of max(|ref|, 1), with Eigen 5.0.1. gcc and
+the CUDA build (whose host code MSVC compiles) agree to the digits shown; the figures with Eigen 3.4 are
+those of the table in the entry "Weighted sums of penalties: weighted_sum_psdmat".
+
+| case | K=0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| te2 | 1.09 | 0 | 0.548 | 0.297 | 0.375 | 0.656 | 1.38 |
+| te3 | 2.27 | 0 | 1 | 1.25 | 1.19 | 1.25 | 1.12 |
+| lowrank | 0.708 | 4.5 | 10.9 | 9.17 | 10.9 | 9.17 | 10.9 |
+| lowrank_ill | 8.02e3 | 1.09e4 | 2.18e4 | 2.18e4 | 2.18e4 | 2.18e4 | 2.18e4 |
+| ridge | 4.04 | 0 | 0.5 | 0.25 | 0.125 | 0.5 | 0.375 |
+| single | 16.2 | 0 | 2.4e-15 | 2.4e-15 | 2.4e-15 | 2.4e-15 | 2.4e-15 |
+
+Against Eigen 3.4, te3 rose at orders 0 (1.13 to 2.27), 3 (0.88 to 1.25) and 5 (0.75 to 1.25) and fell at
+orders 2, 4 and 6 (2, 2, 2.5 to 1, 1.19, 1.12); te2 rose at order 5 (0.5 to 0.656) and fell at orders 0,
+3, 4 and 6 (1.96 to 1.09, 0.5 to 0.297, 1 to 0.375, 1.5 to 1.38); ridge rose at orders 2, 3 and 5 (0.004 to
+0.5, 0.004 to 0.25, 0.25 to 0.5) and fell at orders 0, 4 and 6 (5.95 to 4.04, 0.31 to 0.125, 0.63 to 0.375); lowrank_ill fell at order 0 (1.31e4 to 8.02e3); lowrank and single did not move. The rank
+identity holds within 5.2e-13 (lowrank_ill), as before within the bound 1e-9 r.
+
+**Bounds.** The convention is unchanged: the worst error times 1.5, at least 1 ulp, the worst now taken
+over both Eigen versions. Only the cells above their bound by that rule change: te3 order 0 from 1.7 to 3.5,
+order 3 from 1.4 to 1.9, order 5 from 1.2 to 1.9. Every other cell keeps its bound with the margin of the
+convention under both versions.
