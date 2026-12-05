@@ -394,10 +394,13 @@ struct forwarded_y_regularity<D, distrib_kind::continuous> {
 
 }  // namespace detail_fixed
 
-// A distribution with some of its parameters held at given values, specialized
-// below for a univariate parent and for a multivariate one; each specialization
-// carries its own documentation, and this declaration none, so that the manual
-// shows one entry and not an empty second one.
+/**
+ * \ingroup distrib_fixed
+ * \brief A distribution with some of its parameters held at given values.
+ *
+ * This declaration is completed by two specializations, one for a univariate parent and one for a
+ * multivariate one, which the manual shows together as `fixed_distrib<D, C...>`.
+ */
 template <class D, int... C>
 struct fixed_distrib;
 

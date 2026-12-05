@@ -423,12 +423,13 @@ TEST_CASE("distrib atom_mixture: the log mass at an atom point holding nearly al
     }
   const auto got = atom_mass_in_kernel(cells);
   // Bounds: 1.5 times the worse of the two modes and of the gcc and CUDA builds (2026-12-04,
-  // LAPLACE_PRINT_ERRORS), by order 0-6: adjusted gcc 3.9 4.03 8.07 12.1 15.5 18.8 23.6, CUDA build
-  // 3.9 4.03 8.07 12.1 16.1 19.5 23.6; inflated gcc 3.88 48 51.6 56.4 59.4 62.4 66, CUDA build 3.88 33.8
-  // 32.6 32.7 31.3 33.3 37.3. The inflated components carry the parent's mass p(70), whose logarithm the
-  // poisson gives within 40.6 eps absolute: that is 40.6 eps relative in p(70). The adjusted order 1 with
-  // 1 - pi0 formed as a difference was 7.54e6.
-  const double bound[cdf_atoms_order + 1] = {5.85, 72, 77.4, 84.6, 89.1, 93.6, 99};
+  // LAPLACE_PRINT_ERRORS; order 0 measured again on 2026-12-05, after alr_bijector::inverse_log
+  // factored its largest term out), by order 0-6: adjusted gcc 3.05e-5 4.03 8.07 12.1 15.5 18.8 23.6,
+  // CUDA build 0 4.03 8.07 12.1 16.1 19.5 23.6; inflated gcc 0.269 48 51.6 56.4 59.4 62.4 66, CUDA build
+  // 0.269 33.8 32.6 32.7 31.3 33.3 37.3. The inflated components carry the parent's mass p(70), whose
+  // logarithm the poisson gives within 40.6 eps absolute: that is 40.6 eps relative in p(70). The adjusted
+  // order 1 with 1 - pi0 formed as a difference was 7.54e6.
+  const double bound[cdf_atoms_order + 1] = {0.404, 72, 77.4, 84.6, 89.1, 93.6, 99};
   double worst[2][cdf_atoms_order + 1] = {};
   for (std::size_t j = 0; j < first.size(); ++j) {
     const auto& z = mass[first[j]];
