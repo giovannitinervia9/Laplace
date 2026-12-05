@@ -17838,19 +17838,37 @@ mpmath's numerical differentiation at that precision; six cells (atom c, log-rat
 32), (35, -60, 32), (25, -800, 28), (33, -800, 32), (33, -300, 32), (70, -800, 32), both tails, 180
 values.
 
-**Before and after**, the largest error of each order over the cell's two tails, in eps of the largest
-component of that order in the cell:
+**Before and after.** The table comes from a probe: a host program built with gcc, one thread, run on
+the code before and after the repair, against its own references from the definition
+(mpmath at 200 bits, the sums taken to 600 above and from 0 below, derivatives by mp.diff). It
+covers 14 cells, the six of the reference file and eight more (marked "probe only"), at orders 0 to 2.
+Each figure is the largest error of that order over the cell's two tails, in eps of the largest
+component of that order on that tail, which is also the test's normalization:
 
 | cell (c, u, y) | before, orders 0, 1, 2 | after, orders 0, 1, 2 |
 |---|---|---|
 | (35, -800, 32) | 3.46, 3.66e15, 5.25e15 | 3.46, 2.2, 2.6 |
 | (25, -800, 28) | 0.852, 3.36e15, 5.3e15 | 0.852, 2.43, 5.19 |
 | (70, -800, 32) | 2.26, 1.43e7, 1.27e8 | 2.26, 3.45, 7.11 |
-| (33, -800, 32) | inf, NaN, NaN | 4.05, 5.06, 6.91 |
+| (33, -800, 32) | inf and NaN | 4.05, 5.06, 6.91 |
 | (33, -300, 32) | 42.4, 53.3, 83.2 | 4.05, 5.06, 6.91 |
-| (33, -700, 32) | 42.4, 63.8, 117 | 4.05, 5.06, 6.91 |
+| (33, -700, 32), probe only | 42.4, 63.8, 117 | 4.05, 5.06, 6.91 |
+| (35, -60, 32) | 3.46, 2.2, 2.6 | 3.46, 2.2, 2.6 |
+| (25, -60, 28), probe only | 0.852, 2.43, 5.19 | 0.852, 2.43, 5.19 |
+| (33, -60, 32), probe only | 5.4, 2.88, 7.72 | 4.05, 5.06, 6.91 |
+| (70, -300, 32), probe only | 2.26, 3.45, 7.11 | 2.26, 3.45, 7.11 |
+| (35, u, 32), u = -300, -700, -740, -745, probe only | 3.46, 2.2, 2.6 | 3.46, 2.2, 2.6 |
 
-The cells with u = -60 were already right (within 5.19) and are unchanged. On the six reference cells
-the worst errors by order 0-4 are 3.94 4.87 7.21 49.4 124 on gcc and 3.94 4.87 7.21 36.5 105 on the CUDA
-build; the test (tests/distrib/test_generic_cdf_atom_edges.cpp, inside a kernel) bounds them at 1.5
-times the worse, 5.91 7.31 10.8 74.1 186. The bounds of the other atom tests are unchanged.
+At (33, -800, 32) before the repair the value itself was inf on the upper tail and NaN on the lower,
+and every derivative NaN. The cells with u = -60 and the atom at 25 or 35 were right before and are
+unchanged; at (33, -60, 32), where the upper tail's walk starts on the atom and is now centred past it,
+order 0 goes from 5.4 to 4.05 eps and order 1 from 2.88 to 5.06. The atom at 35 gives the same figures
+before and after for every u from -300 to -745.
+
+**The test.** On the six cells of the reference file (180 values, orders 0 to 4, both tails), measured
+inside a kernel of the test suite (tests/distrib/test_generic_cdf_atom_edges.cpp, the same
+normalization), the worst errors by order 0-4 are 3.94 4.87 7.21 49.4 124 on gcc and 3.94 4.87 7.21
+36.5 105 on the CUDA build; the test bounds them at 1.5 times the worse, 5.91 7.31 10.8 74.1 186. The
+probe is a separate host program, run outside the kernel; on the same cells its worst figures at orders
+0 and 1 are 4.05 and 5.06 eps, against the test's 3.94 and 4.87. The bounds of the other atom tests are
+unchanged.
