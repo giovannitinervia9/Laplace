@@ -924,6 +924,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * \param y The sample.
    * \param data The units' data fields, in `data_fields` order.
    * \return A distribution of the same shape with its parameters set.
+   * \exception std::invalid_argument When \p data does not hold distrib_n_data() numbers per unit.
    */
   atom_mixture_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const
     requires detail_start::has_start_from_data<D>
@@ -935,6 +936,8 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   // the cells from the atoms' counts, the parent from the rest of the sample (and of the data, if given)
   atom_mixture_distrib start_cells(const std::vector<double>& y, const std::vector<double>* data) const {
     constexpr int Q = distrib_n_data<D>();
+    if (data && data->size() != y.size() * static_cast<std::size_t>(Q))
+      throw std::invalid_argument("start_value: data must hold distrib_n_data() numbers per unit");
     int cnt[6] = {};
     std::vector<double> rest, rest_data;
     rest.reserve(y.size());

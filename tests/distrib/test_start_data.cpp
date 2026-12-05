@@ -9,6 +9,7 @@
 #include <laplace/distrib/betabinom.hpp>
 #include <laplace/distrib/binomial.hpp>
 #include <laplace/distrib/fixed.hpp>
+#include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/distrib/truncated.hpp>
 
@@ -66,6 +67,9 @@ TEST_CASE("distrib start: laws with data fields start from the units' own data")
     const auto n = unequal_sizes(400);
     draw_start_sample(n, 2.0, 5.0, 13, y);
     const auto bb = ld::distrib_start_value(ld::betabinom_distrib{0.5, 1.0, 1.0}, y, n);
+    double sy = 0.0, sn = 0.0;
+    for (std::size_t i = 0; i < y.size(); ++i) sy += y[i], sn += n[i];
+    CHECK(bb.mu == sy / sn);  // the pooled proportion, not a mean of the units' proportions
     const double m = bb.mu, rho = bb.sigma / (1.0 + bb.sigma);
     REQUIRE(rho > 1e-4);
     REQUIRE(rho < 1.0 - 1e-4);
@@ -86,6 +90,27 @@ TEST_CASE("distrib start: laws with data fields start from the units' own data")
     draw_start_sample(n2, 2.0, 5.0, 14, y);
     const auto bb = ld::distrib_start_value(ld::betabinom_distrib{0.5, 1.0, 1.0}, y, n2);
     CHECK(bb.sigma / (1.0 + bb.sigma) == doctest::Approx(1e-4).epsilon(1e-12));
+    // every size one: a common size, the summary route's size-one rule
+    const auto b1 = ld::distrib_start_value(ld::betabinom_distrib{0.5, 1.0, 1.0}, y, n);
+    CHECK(b1.sigma / (1.0 + b1.sigma) == doctest::Approx(1e-4).epsilon(1e-12));
+  }
+  SUBCASE("unequal sizes: rho clamped at both ends") {
+    const std::vector<double> n = {10, 20, 10, 20, 10, 20, 10, 20};
+    // every unit all successes: the moment equation's rho is negative, clamped to 1e-4
+    const auto lo = ld::distrib_start_value(ld::betabinom_distrib{0.5, 1.0, 1.0}, n, n);
+    CHECK(lo.sigma / (1.0 + lo.sigma) == doctest::Approx(1e-4).epsilon(1e-12));
+    // all or nothing in each unit, mu = 1/2: the equation gives rho = 1, clamped to 1 - 1e-4
+    y = {10, 0, 0, 20, 10, 0, 0, 20};
+    const auto hi = ld::distrib_start_value(ld::betabinom_distrib{0.5, 1.0, 1.0}, y, n);
+    CHECK(hi.mu == 0.5);
+    CHECK(hi.sigma / (1.0 + hi.sigma) == doctest::Approx(1.0 - 1e-4).epsilon(1e-12));
+  }
+  SUBCASE("a law without data fields: the sample route, and data must be empty") {
+    const std::vector<double> g = {1.2, 2.5, 1.8, 3.1, 2.4}, none, some = {1.0};
+    const auto a = ld::distrib_start_value(ld::gaussian1_distrib{}, g, none), a0 = ld::distrib_start_value(ld::gaussian1_distrib{}, g);
+    CHECK(a.mu == a0.mu);
+    CHECK(a.sigma == a0.sigma);
+    CHECK_THROWS_AS(ld::distrib_start_value(ld::gaussian1_distrib{}, g, some), std::invalid_argument);
   }
   SUBCASE("the wrappers forward the member") {
     const auto n = unequal_sizes(300);
@@ -114,5 +139,43 @@ TEST_CASE("distrib start: laws with data fields start from the units' own data")
     const std::vector<double> n(10, 5.0);
     y.assign(9, 1.0);
     CHECK_THROWS_AS(ld::distrib_start_value(ld::binomial_distrib{0.5, 1.0}, y, n), std::invalid_argument);
+    // the members check it too, called directly
+    CHECK_THROWS_AS((ld::binomial_distrib{0.5, 1.0}.start_value(y, n)), std::invalid_argument);
+    CHECK_THROWS_AS((ld::betabinom_distrib{0.5, 1.0, 1.0}.start_value(y, n)), std::invalid_argument);
+    using zib = ld::atom_mixture_distrib<ld::betabinom_distrib, ld::atom_mode::inflated>;
+    const zib z{.parent = ld::betabinom_distrib{0.5, 1.0, 1.0}, .atom_alr = {0.0}, .point = {0.0}};
+    CHECK_THROWS_AS(z.start_value(y, n), std::invalid_argument);
+  }
+  SUBCASE("no unit to estimate from: the sample route's start, bit for bit") {
+    const std::vector<double> none;
+    const ld::binomial_distrib b{0.5, 7.0};
+    const ld::betabinom_distrib bb{0.5, 1.0, 7.0};
+    const auto b1 = ld::distrib_start_value(b, none, none), b0 = ld::distrib_start_value(b, none);
+    CHECK(b1.mu == b0.mu);
+    CHECK(b1.size == b0.size);
+    const auto bb1 = ld::distrib_start_value(bb, none, none), bb0 = ld::distrib_start_value(bb, none);
+    CHECK(bb1.mu == bb0.mu);
+    CHECK(bb1.sigma == bb0.sigma);
+    CHECK(std::isfinite(b1.mu));
+    CHECK(std::isfinite(bb1.sigma));
+    // every unit at the atom of an inflated zero: the parent starts from no unit, as without data
+    using zib = ld::atom_mixture_distrib<ld::betabinom_distrib, ld::atom_mode::inflated>;
+    const zib z{.parent = bb, .atom_alr = {0.0}, .point = {0.0}};
+    const std::vector<double> zeros(12, 0.0), sizes = {3, 5, 8, 3, 9, 4, 3, 5, 6, 2, 7, 3};
+    const auto z1 = ld::distrib_start_value(z, zeros, sizes), z0 = ld::distrib_start_value(z, zeros);
+    CHECK(z1.parent.mu == z0.parent.mu);
+    CHECK(z1.parent.sigma == z0.parent.sigma);
+    CHECK(z1.atom_alr[0] == z0.atom_alr[0]);
+    CHECK(std::isfinite(z1.parent.mu));
+    // a common size of 0 (y = 0 is in its support): nothing to estimate from, the same fallback
+    const std::vector<double> zero2 = {0.0, 0.0};
+    CHECK(ld::distrib_start_value(b, zero2, zero2).mu == ld::distrib_start_value(b, zero2).mu);
+    const auto bz = ld::distrib_start_value(bb, zero2, zero2), bz0 = ld::distrib_start_value(bb, zero2);
+    CHECK(bz.mu == bz0.mu);
+    CHECK(bz.sigma == bz0.sigma);
+    CHECK(std::isfinite(bz.mu));
+    // unequal sizes that do not sum to a positive number (not a valid sample): the same fallback
+    const std::vector<double> two = {1.0, 1.0}, bad = {2.0, -2.0};
+    CHECK(b.start_value(two, bad).mu == b.start_value(ld::summarize_sample(two)).mu);
   }
 }

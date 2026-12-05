@@ -398,24 +398,6 @@ struct transformed_distrib {
     out.parent = distrib_start_value(parent, x);
     return out;
   }
-  /**
-   * \brief Returns a starting value from the sample and the units' data fields, for a parent that declares `start_value(y, data)`.
-   *
-   * Each observation \f$y_i\f$ is mapped through preimage() first, and the parent starts from the mapped
-   * sample together with \p data unchanged.
-   * \param y The sample, every point inside the support.
-   * \param data The units' data fields, in `data_fields` order, passed to the parent unchanged.
-   * \return A distribution of the same shape with the parent's parameters set.
-   */
-  transformed_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const
-    requires detail_start::has_start_from_data<D>
-  {
-    std::vector<double> x(y.size());
-    for (std::size_t i = 0; i < y.size(); ++i) x[i] = preimage(y[i]);
-    transformed_distrib out = *this;
-    out.parent = distrib_start_value(parent, x, data);
-    return out;
-  }
 
   /**
    * \brief The image under \f$g\f$ of an end of the parent's support.

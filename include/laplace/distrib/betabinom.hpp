@@ -702,9 +702,13 @@ struct betabinom_distrib {
    * (the summary route's equation at equal sizes) for the intraclass correlation \f$\rho\f$. When
    * \f$\sum_i n_i(n_i - 1) = 0\f$ it sets \f$\rho = 10^{-4}\f$, clamps \f$\rho\f$ to
    * \f$[10^{-4}, 1 - 10^{-4}]\f$, and sets \f$\sigma = \rho / (1 - \rho)\f$ through start_inside().
+   * With no unit, or with sizes that do not sum to a positive number, it returns
+   * start_value(const distrib_sample_summary&) on the prototype's size, as the sample route does on an
+   * empty sample.
    * \param y Sample vector held on the host.
    * \param data The units' sizes \f$n_i\f$, one per observation.
    * \return A \c betabinom_distrib with both parameters strictly inside their domains.
+   * \exception std::invalid_argument When \p data does not hold one size per unit.
    * \see distrib_start_value(), start_inside(), distrib_start
    */
   // Starting value from a sample whose units carry their own size: mu = sum y_i / sum n_i, and rho from
@@ -713,11 +717,16 @@ struct betabinom_distrib {
   // unidentified, and it starts at 1e-4. A sample of one common size takes the summary route above, whose
   // result it keeps bit for bit.
   betabinom_distrib start_value(const std::vector<double>& y, const std::vector<double>& data) const {
-    bool common = true;
-    for (double n : data) common = common && n == data.front();
-    if (common && !data.empty()) return betabinom_distrib{mu, sigma, data.front()}.start_value(summarize_sample(y));
+    if (data.size() != y.size())
+      throw std::invalid_argument("start_value: data must hold one size per unit");
     double sy = 0.0, sn = 0.0;
     for (std::size_t i = 0; i < y.size(); ++i) sy += y[i], sn += data[i];
+    // no unit, or sizes that do not sum to a positive number (a common size of 0 included): nothing to
+    // estimate from, the summary route on the prototype's size, as the sample route gives on an empty sample
+    if (!(sn > 0.0)) return start_value(summarize_sample(y));
+    bool common = true;
+    for (double n : data) common = common && n == data.front();
+    if (common) return betabinom_distrib{mu, sigma, data.front()}.start_value(summarize_sample(y));
     const double m = start_inside(sy / sn, params[0]);
     double ss = 0.0, spairs = 0.0;  // sum (y_i - n_i m)^2, sum n_i (n_i - 1)
     for (std::size_t i = 0; i < y.size(); ++i) {
