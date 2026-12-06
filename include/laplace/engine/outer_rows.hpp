@@ -36,6 +36,24 @@
 // T[v_a, v_b] (pairs a <= b in lexicographic order) and the A (A + 1) / 2
 // numbers q_ab.
 //
+// With marginal_determinant_information::expected the passes read, in place of
+// L3 and L4, the first and second derivatives in the linear predictors of the
+// unit's expected information K = J' I(theta) J (J = d theta / d eta through the
+// nodes, I the distrib's expected information): d_t K_pq takes the place of
+// L3_pqt and d2_tu K_pq that of L4_pqtu, with
+//
+//   d_t K_pq   = I'_jk,t th_j,p th_k,q + I_jk (th_j,pt th_k,q + th_j,p th_k,qt)
+//   d2_tu K_pq = I''_jk,tu th_j,p th_k,q + I'_jk,t (th_j,pu th_k,q + th_j,p th_k,qu)
+//              + I'_jk,u (th_j,pt th_k,q + th_j,p th_k,qt)
+//              + I_jk (th_j,ptu th_k,q + th_j,pt th_k,qu + th_j,pu th_k,qt + th_j,p th_k,qtu)
+//
+// (sums over the parameters j, k; I'_jk,t = sum_c dI_jk/dtheta_c th_c,t and
+// I''_jk,tu = sum_cd d2I_jk/dtheta_c dtheta_d th_c,t th_d,u + sum_c dI_jk/dtheta_c th_c,tu).
+// They need the distrib's expected information to order 2 in theta and the nodes
+// to order 3. K is symmetric in (p, q) only, so the index of the derivative is
+// kept apart. The vectors T[v_a, v_b] belong to the observed pass alone: the
+// expected pass leaves them zero.
+//
 // Hi is read from device memory for each pair of design entries of a unit, at
 // row_model_view::information_position() of the pair of local slots. The
 // local sums of a block live on the thread's stack when the block has at most
@@ -69,6 +87,16 @@ inline constexpr int row_outer_stack_local_capacity = 16;
  * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
 inline constexpr int row_outer_stack_direction_capacity = 4;
+
+/**
+ * \ingroup engine
+ * \brief Which information enters \f$\log|\cdot|\f$ of laplace_marginal_criterion, and which tensors the outer passes read.
+ * \see laplace_marginal_criterion::set_determinant_information(), assemble_outer_rows(), \ref engine
+ */
+enum class marginal_determinant_information : int {
+  observed,  ///< The default: the observed Hessian \f$H\f$ of the inner objective at \f$\hat x\f$; the passes read the log-density's third and fourth derivatives.
+  expected,  ///< The expected information \f$I_E\f$ at \f$\hat x\f$ (plus the penalties' Hessian); the passes read its first and second derivatives.
+};
 
 /**
  * \ingroup engine
@@ -171,6 +199,96 @@ inline void check_outer_scratch(const std::string& who, const row_model& m, int 
                                 m.n_coordinates(), m.scratch_memory_limit);
 }
 
+// The derivatives in the linear predictors of one unit's weighted expected information w K (header):
+// K3[p][q][t] = w d_t K_pq, and at order 4 K4[p][q][t][u] = w d2_tu K_pq.
+template <int R, int P, int Order, class D, class Val>
+LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double w, double (&K3)[R][R][R],
+                                      double (&K4)[Order == 4 ? R : 1][R][R][R]) {
+  double G[P][R], B[P][R][R];
+  for (int j = 0; j < P; ++j)
+    for (int p = 0; p < R; ++p) {
+      G[j][p] = pin[j]->d1[p];
+      for (int t = 0; t < R; ++t) B[j][p][t] = pin[j]->d2[p <= t ? packed_pair(p, t, R) : packed_pair(t, p, R)];
+    }
+  const auto I0 = distrib::distrib_expected_info<0>(d);
+  const auto I1 = distrib::distrib_expected_info<1>(d);
+  auto jk = [](int j, int k) { return j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P); };  // packed (j, k)
+  // I'_jk,t
+  double A1[P][P][R];
+  for (int j = 0; j < P; ++j)
+    for (int k = 0; k < P; ++k)
+      for (int t = 0; t < R; ++t) {
+        double v = 0.0;
+        for (int c = 0; c < P; ++c) v += I1.pair[jk(j, k)][c] * G[c][t];
+        A1[j][k][t] = v;
+      }
+  // U[j][q] = sum_k I_jk th_k,q and U1[j][q][t] = sum_k I'_jk,t th_k,q, then the pieces of the header
+  double U[P][R], U1[P][R][R];
+  for (int j = 0; j < P; ++j)
+    for (int q = 0; q < R; ++q) {
+      double v = 0.0;
+      for (int k = 0; k < P; ++k) v += I0[jk(j, k)] * G[k][q];
+      U[j][q] = v;
+      for (int t = 0; t < R; ++t) {
+        double z = 0.0;
+        for (int k = 0; k < P; ++k) z += A1[j][k][t] * G[k][q];
+        U1[j][q][t] = z;
+      }
+    }
+  for (int p = 0; p < R; ++p)
+    for (int q = 0; q < R; ++q)
+      for (int t = 0; t < R; ++t) {
+        double v = 0.0;
+        for (int j = 0; j < P; ++j) v += G[j][p] * U1[j][q][t] + B[j][p][t] * U[j][q] + B[j][q][t] * U[j][p];
+        K3[p][q][t] = w * v;
+      }
+  if constexpr (Order == 4) {
+    const auto I2 = distrib::distrib_expected_info<2>(d);
+    double C[P][R][R][R];
+    for (int j = 0; j < P; ++j)
+      for (int p = 0; p < R; ++p)
+        for (int t = 0; t < R; ++t)
+          for (int u = 0; u < R; ++u) {
+            int s[3] = {p, t, u};  // sorted, for the packed triple
+            if (s[0] > s[1]) { const int z = s[0]; s[0] = s[1]; s[1] = z; }
+            if (s[1] > s[2]) { const int z = s[1]; s[1] = s[2]; s[2] = z; }
+            if (s[0] > s[1]) { const int z = s[0]; s[0] = s[1]; s[1] = z; }
+            C[j][p][t][u] = pin[j]->d3[packed_triple<R>(s[0], s[1], s[2])];
+          }
+    for (int t = 0; t < R; ++t)
+      for (int u = t; u < R; ++u) {
+        // A2_jk = I''_jk,tu
+        double A2[P][P];
+        for (int j = 0; j < P; ++j)
+          for (int k = 0; k < P; ++k) {
+            double v = 0.0;
+            for (int c = 0; c < P; ++c) {
+              v += I1.pair[jk(j, k)][c] * B[c][t][u];
+              for (int e = 0; e < P; ++e)
+                v += I2.pair[jk(j, k)][c <= e ? packed_pair(c, e, P) : packed_pair(e, c, P)] * G[c][t] * G[e][u];
+            }
+            A2[j][k] = v;
+          }
+        for (int p = 0; p < R; ++p)
+          for (int q = p; q < R; ++q) {
+            double v = 0.0;
+            for (int j = 0; j < P; ++j)
+              for (int k = 0; k < P; ++k) {
+                const double i0 = I0[jk(j, k)];
+                v += A2[j][k] * G[j][p] * G[k][q];
+                v += A1[j][k][t] * (B[j][p][u] * G[k][q] + G[j][p] * B[k][q][u]);
+                v += A1[j][k][u] * (B[j][p][t] * G[k][q] + G[j][p] * B[k][q][t]);
+                v += i0 * (C[j][p][t][u] * G[k][q] + B[j][p][t] * B[k][q][u] + B[j][p][u] * B[k][q][t] +
+                           G[j][p] * C[k][q][t][u]);
+              }
+            K4[p][q][t][u] = K4[q][p][t][u] = K4[p][q][u][t] = K4[q][p][u][t] = w * v;
+          }
+      }
+  } else {
+    (void)K4;
+  }
+}
+
 }  // namespace detail_outer
 
 /**
@@ -180,6 +298,10 @@ inline void check_outer_scratch(const std::string& who, const row_model& m, int 
  * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to order 4.
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Order 3 (the vector \f$\tau\f$) or 4 (also the direction terms of the header).
+ * \tparam Info marginal_determinant_information::observed (the default: the log-density's third and fourth
+ *         derivatives) or marginal_determinant_information::expected (the first and second derivatives of the
+ *         expected information, which needs the distrib's expected information to order 2; the vectors
+ *         \f$T[v_a, v_b]\f$ stay zero).
  * \param M Built device model view.
  * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
@@ -190,7 +312,8 @@ inline void check_outer_scratch(const std::string& who, const row_model& m, int 
  *
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
  */
-template <class D, int R, int Order>
+template <class D, int R, int Order,
+          marginal_determinant_information Info = marginal_determinant_information::observed>
 void assemble_outer_rows(const row_model_view& M, const D& instance,
                          const Kokkos::View<const double*, row_model_view::mem>& x,
                          const outer_information_view& Hi,
@@ -270,17 +393,17 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 
 namespace detail_outer {
 
-template <class D, int R>
+template <class D, int R, marginal_determinant_information Info>
 void run_order(const row_model& m, const D& instance, int order,
                const Kokkos::View<const double*, row_model_view::mem>& x,
                const outer_information_view& Hi,
                const outer_matrix_view& V, int nA,
                const row_model_view::dview& acc) {
-  if (order == 3) assemble_outer_rows<D, R, 3>(m.view, instance, x, Hi, V, nA, acc);
-  else assemble_outer_rows<D, R, 4>(m.view, instance, x, Hi, V, nA, acc);
+  if (order == 3) assemble_outer_rows<D, R, 3, Info>(m.view, instance, x, Hi, V, nA, acc);
+  else assemble_outer_rows<D, R, 4, Info>(m.view, instance, x, Hi, V, nA, acc);
 }
 
-template <class D>
+template <class D, marginal_determinant_information Info>
 void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                  const outer_information_view& Hi,
                  const outer_matrix_view& V, int nA,
@@ -288,10 +411,10 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
   detail_rows::check_distrib<D>(m);
   const D instance = detail_rows::model_instance<D>(m);
   switch (m.view.R) {
-    case 1: run_order<D, 1>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 2: run_order<D, 2>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 3: run_order<D, 3>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 4: run_order<D, 4>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 1: run_order<D, 1, Info>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 2: run_order<D, 2, Info>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 3: run_order<D, 3, Info>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 4: run_order<D, 4, Info>(m, instance, order, x, Hi, V, nA, acc); break;
     default: throw std::invalid_argument("assemble_outer_row_model: R must be 1 to 4");
   }
 }
@@ -314,6 +437,8 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  * \param V Device \f$N \times A\f$ directions (order 4).
  * \param n_directions \f$A\f$ (order 4; ignored at order 3).
  * \param out Host vector receiving outer_pass_layout::size() numbers.
+ * \param info Which tensors the pass reads (assemble_outer_rows(), template parameter `Info`); default
+ *        marginal_determinant_information::observed.
  *
  * \see assemble_outer_rows(), outer_pass_layout, \ref engine
  */
@@ -321,7 +446,8 @@ template <class List>
 void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                               const outer_information_view& Hi,
                               const outer_matrix_view& V,
-                              int n_directions, std::vector<double>& out) {
+                              int n_directions, std::vector<double>& out,
+                              marginal_determinant_information info = marginal_determinant_information::observed) {
   if (order != 3 && order != 4) throw std::invalid_argument("assemble_outer_row_model: the order must be 3 or 4");
   const int nA = order == 4 ? n_directions : 0;
   if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
@@ -331,7 +457,12 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((k++ == m.distrib ? (detail_outer::run_distrib<Ds>(m, order, x, Hi, V, nA, acc), found = true) : false), ...);
+    auto run = [&]<class D>() {
+      if (info == marginal_determinant_information::expected)
+        detail_outer::run_distrib<D, marginal_determinant_information::expected>(m, order, x, Hi, V, nA, acc);
+      else detail_outer::run_distrib<D, marginal_determinant_information::observed>(m, order, x, Hi, V, nA, acc);
+    };
+    ((k++ == m.distrib ? (run.template operator()<Ds>(), found = true) : false), ...);
   }(List{});
   if (!found) throw std::invalid_argument("assemble_outer_row_model: the distrib index is outside the list");
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), acc);

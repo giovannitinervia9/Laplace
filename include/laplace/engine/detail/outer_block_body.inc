@@ -32,20 +32,37 @@
             th[j] = pin[j]->v;
           }
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-          const auto l1 = detail_rows::log_density_d1(d, y);
-          const auto l2 = detail_rows::log_density_d2(d, y);
-          const auto l3 = detail_rows::log_density_d3(d, y);
-          Val o;
-          chain_rule_d1<R, S::P>(pin, l1.v, o);
-          chain_rule_d3<R, S::P>(pin, l1.v, l2.v, l3.v, o);
-          // L3 of -w l, full
+          // L3[p][q][t]: the derivative along eta_t of the unit's information in (eta_p, eta_q), and at order 4
+          // L4[p][q][t][u] the second along (eta_t, eta_u), times w4. Observed: the third derivative of -w l
+          // (symmetric) and the fourth of l, w4 = -w. Expected: w d_t K_pq and w d2_tu K_pq (outer_rows.hpp), w4 = 1.
           double L3[R][R][R];
-          for (int p = 0; p < R; ++p)
-            for (int q = p; q < R; ++q)
-              for (int t = q; t < R; ++t) {
-                const double v = -wi * o.d3[packed_triple<R>(p, q, t)];
-                L3[p][q][t] = L3[p][t][q] = L3[q][p][t] = L3[q][t][p] = L3[t][p][q] = L3[t][q][p] = v;
-              }
+          double L4[Order == 4 ? R : 1][R][R][R];
+          double w4 = 1.0;
+          if constexpr (Info == marginal_determinant_information::expected) {
+            (void)y;
+            detail_outer::expected_info_tensors<R, S::P, Order>(d, pin, wi, L3, L4);
+          } else {
+            const auto l1 = detail_rows::log_density_d1(d, y);
+            const auto l2 = detail_rows::log_density_d2(d, y);
+            const auto l3 = detail_rows::log_density_d3(d, y);
+            Val o;
+            chain_rule_d1<R, S::P>(pin, l1.v, o);
+            chain_rule_d3<R, S::P>(pin, l1.v, l2.v, l3.v, o);
+            for (int p = 0; p < R; ++p)
+              for (int q = p; q < R; ++q)
+                for (int t = q; t < R; ++t) {
+                  const double v = -wi * o.d3[packed_triple<R>(p, q, t)];
+                  L3[p][q][t] = L3[p][t][q] = L3[q][p][t] = L3[q][t][p] = L3[t][p][q] = L3[t][q][p] = v;
+                }
+            if constexpr (Order == 4) {
+              const auto l4 = detail_rows::log_density_d4(d, y);
+              chain_rule_d4<R, S::P>(pin, l1.v, l2.v, l3.v, l4.v, o);
+              detail_tensor::unpack4<R>(o.d4, L4);
+            } else {
+              (void)L4;
+            }
+            w4 = -wi;
+          }
           // M_pq over the pairs of design entries
           double Mq[R][R];
           for (int p = 0; p < R; ++p)
@@ -74,8 +91,6 @@
             if (s >= 0) tau[s] += M.design_value(i, e) * c3[M.entry_predictor(e)];
           }
           if constexpr (Order == 4) {
-            const auto l4 = detail_rows::log_density_d4(d, y);
-            chain_rule_d4<R, S::P>(pin, l1.v, l2.v, l3.v, l4.v, o);
             // xi_a,p
             LAPLACE_ENGINE_OUTER_XI
             for (int dd = 0; dd < nA; ++dd)
@@ -87,15 +102,14 @@
               const int p = M.entry_predictor(e);
               for (int dd = 0; dd < nA; ++dd) xi[dd][p] += v * vl[dd][s];
             }
-            // N4_tu = sum_pq L4_pqtu M_pq, with L4 unpacked to the full R^4 array
-            double L4[R][R][R][R], N4[R][R];
-            detail_tensor::unpack4<R>(o.d4, L4);
+            // N4_tu = sum_pq L4_pqtu M_pq, with L4 the full R^4 array
+            double N4[R][R];
             for (int t = 0; t < R; ++t)
               for (int u = 0; u < R; ++u) {
                 double v = 0.0;
                 for (int p = 0; p < R; ++p)
                   for (int q = 0; q < R; ++q) v += L4[p][q][t][u] * Mq[p][q];
-                N4[t][u] = -wi * v;
+                N4[t][u] = w4 * v;
               }
             int ab = 0;
             for (int da = 0; da < nA; ++da)
@@ -103,16 +117,19 @@
                 double z[R], qv = 0.0;
                 for (int t = 0; t < R; ++t) {
                   double v = 0.0;
-                  for (int p = 0; p < R; ++p)
-                    for (int q = 0; q < R; ++q) v += L3[p][q][t] * xi[da][p] * xi[db][q];
+                  // T[v_a, v_b]: the observed pass only (the expected one leaves rh zero)
+                  if (Info == marginal_determinant_information::observed)  // a plain if: nvcc rejects a brace-less if constexpr in the lambda
+                    for (int p = 0; p < R; ++p)
+                      for (int q = 0; q < R; ++q) v += L3[p][q][t] * xi[da][p] * xi[db][q];
                   z[t] = v;
                   for (int u = 0; u < R; ++u) qv += N4[t][u] * xi[da][t] * xi[db][u];
                 }
                 qq[ab] += qv;
-                for (int e = 0; e < M.width; ++e) {
-                  const int s = M.design_slot(i, e);
-                  if (s >= 0) rh[ab][s] += M.design_value(i, e) * z[M.entry_predictor(e)];
-                }
+                if (Info == marginal_determinant_information::observed)  // a plain if: nvcc rejects a brace-less if constexpr in the lambda
+                  for (int e = 0; e < M.width; ++e) {
+                    const int s = M.design_slot(i, e);
+                    if (s >= 0) rh[ab][s] += M.design_value(i, e) * z[M.entry_predictor(e)];
+                  }
               }
             for (int dd = 0; dd < nA; ++dd) {
               double C[R][R];

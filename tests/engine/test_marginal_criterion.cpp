@@ -15,7 +15,10 @@
 //     covariance and precision forms of one prior;
 //   - on every model of check_criterion, the selected inverse (latent_inverse_route::selected)
 //     against the dense one, and the automatic route (selected for the gradient and the
-//     Hessian, reported as such): the same value, gradient and Hessian up to rounding.
+//     Hessian, reported as such): the same value, gradient and Hessian up to rounding;
+//   - the criterion with the expected information in its determinant
+//     (marginal_determinant_information::expected) through the same checks, and its refusal:
+//     an expected information that is not positive definite or not finite gives +inf, counted.
 // Host code: the kernels are launched by the library's functions.
 
 #include <doctest/doctest.h>
@@ -28,6 +31,7 @@
 #include "engine_models.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -65,9 +69,11 @@ struct criterion_check {
 
 criterion_check check_criterion(const le::row_model_spec& s, int P, const std::vector<le::penalty_term>& pen,
                                 const std::vector<le::penalty_hyperparameter>& hyper, std::vector<int> psi,
-                                std::vector<double> x0, const std::vector<double>& u0, double h) {
+                                std::vector<double> x0, const std::vector<double>& u0, double h,
+                                le::marginal_determinant_information info = le::marginal_determinant_information::observed) {
   const auto m = le::build_row_model(s, P, 7);
   le::laplace_marginal_criterion<engine_distribs> crit(m, pen, hyper, psi, {}, x0, tight());
+  crit.set_determinant_information(info);
   crit.set_latent_inverse_route(le::latent_inverse_route::dense);  // the reference of the routes below
   const int A = crit.n_outer();
   REQUIRE(A == static_cast<int>(u0.size()));
@@ -89,6 +95,8 @@ criterion_check check_criterion(const le::row_model_spec& s, int P, const std::v
         cg(m, pen, hyper, psi, {}, x0, tight());
     cs.set_latent_inverse_route(le::latent_inverse_route::selected);
     cg.set_latent_inverse_route(le::latent_inverse_route::selected);
+    cs.set_determinant_information(info);
+    cg.set_determinant_information(info);
     lo::dense_curvature_matrix Hs("Hs", A, A);
     const double vs = cs.value_gradient_curvature(vec(u0), g, Hs);
     CHECK(crit.counts().latent_inverse_used == le::latent_inverse_route::dense);
@@ -106,6 +114,7 @@ criterion_check check_criterion(const le::row_model_spec& s, int P, const std::v
     for (int a = 0; a < A; ++a) c.route_grad_err = std::max(c.route_grad_err, std::abs(g(a) - g0[a]));
     // automatic (the default): selected for a gradient, then for the Hessian at the same point
     le::laplace_marginal_criterion<engine_distribs> ca(m, pen, hyper, psi, {}, x0, tight());
+    ca.set_determinant_information(info);
     (void)ca.value_gradient(vec(u0), g);
     CHECK(ca.counts().latent_inverse_used == le::latent_inverse_route::selected);
     for (int a = 0; a < A; ++a) c.route_grad_err = std::max(c.route_grad_err, std::abs(g(a) - g0[a]));
@@ -130,6 +139,8 @@ criterion_check check_criterion(const le::row_model_spec& s, int P, const std::v
       // inner residual (about the square of the distance) is not a smooth function of u
       le::laplace_marginal_criterion<engine_distribs> cp(m, pen, hyper, psi, {}, xhat0, tight()),
           cm(m, pen, hyper, psi, {}, xhat0, tight());
+      cp.set_determinant_information(info);
+      cm.set_determinant_information(info);
       const double vp = cp.value_gradient(vec(up), g);
       std::vector<double> gp(g.data(), g.data() + A);
       const double vm = cm.value_gradient(vec(um), g);
@@ -412,4 +423,144 @@ TEST_CASE("engine marginal criterion: each level asks its order in beta of the p
   std::vector<double> out(e->tensor_size(3), 0.0);
   CHECK_NOTHROW(e->derivative(2, 0, nullptr, &b, out.data()));
   CHECK_THROWS_WITH_AS(e->derivative(3, 0, nullptr, &b, out.data()), doctest::Contains("3 > 2"), std::invalid_argument);
+}
+
+// The expected information in the determinant (marginal_determinant_information::expected): the gradient and
+// Hessian of V_E against central differences of its value and gradient, on the dense, selected and automatic
+// routes, over a Gaussian with a group prior and the scale's coefficients, a gamma whose mean is a logistic
+// curve fed by a link (the nodes to order three in the expected pass), and a Student t of three parameters with
+// log nu on the criterion.
+TEST_CASE("engine marginal criterion: the expected information in the determinant, against differences") {
+  const auto ex = le::marginal_determinant_information::expected;
+  {
+    const auto s = gauss_spec(400, 10, 31);
+    const std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+    const auto co = check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {2, 3}, x0, {-0.5, -0.2, 0.6}, 1e-3);
+    const auto ce =
+        check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {2, 3}, x0, {-0.5, -0.2, 0.6}, 1e-3, ex);
+    check_bounds(ce);
+    MESSAGE("Gaussian: V ", co.value, " observed, ", ce.value, " expected");
+    // the latent block is the mean's, on the identity link, where the observed information of a unit is its
+    // expected one: V_E = V, computed by the other formulas
+    CHECK(std::abs(ce.value - co.value) <= 1e-12 * std::abs(co.value));
+  }
+  {
+    const auto s = gamma_spec(400, 10, 32);
+    std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+    x0[0] = 2.7, x0[1] = 4.6, x0[2] = std::log(1.2);
+    check_bounds(check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {3}, x0, {-1.0, -1.8}, 1e-3, ex));
+  }
+  {
+    const auto s = student_spec(300, 33);
+    std::vector<double> x0 = {0.9, 0.4, -0.2, 0.6, 0.0};
+    check_bounds(check_criterion(s, 3, {}, {}, {4}, x0, {std::log(4.0)}, 1e-3, ex));
+  }
+}
+
+namespace expected_test {
+
+// gaussian1 whose expected information (and its derivatives) is multiplied by a factor of the instance: -1
+// makes I_E negative definite in the global block, NaN makes it not finite; the log-density is gaussian1's
+struct scaled_info_gaussian : ld::gaussian1_distrib {
+  double factor = 1.0;
+  LAPLACE_HD scaled_info_gaussian at_unit(const double* th, const double*) const {
+    scaled_info_gaussian d = *this;
+    d.mu = th[0], d.sigma = th[1];
+    return d;
+  }
+  std::array<double, 2> param_values() const { return {mu, sigma}; }
+  LAPLACE_HD ld::sym_tensor<2, 2> expected_info() const {
+    auto I = ld::gaussian1_distrib::expected_info();
+    for (int k = 0; k < ld::sym_tensor<2, 2>::size; ++k) I[k] *= factor;
+    return I;
+  }
+  LAPLACE_HD ld::expected_info_tensor<2, 1> expected_info_d1() const {
+    auto I = ld::gaussian1_distrib::expected_info_d1();
+    for (int p = 0; p < 3; ++p)
+      for (int k = 0; k < ld::sym_tensor<2, 1>::size; ++k) I.pair[p][k] *= factor;
+    return I;
+  }
+  LAPLACE_HD ld::expected_info_tensor<2, 2> expected_info_d2() const {
+    auto I = ld::gaussian1_distrib::expected_info_d2();
+    for (int p = 0; p < 3; ++p)
+      for (int k = 0; k < ld::sym_tensor<2, 2>::size; ++k) I.pair[p][k] *= factor;
+    return I;
+  }
+};
+using scaled_list = le::distrib_list<scaled_info_gaussian>;
+
+}  // namespace expected_test
+
+// Where I_E is not positive definite or not finite the criterion is +inf and the point is counted in
+// expected_not_positive_definite (not in not_positive_definite); with the factor 1 the law is gaussian1 and
+// the criterion equals the engine's own under expected, bit for bit. Setting the information again drops the
+// cached evaluation; the default (observed) is unchanged by the law's factor.
+TEST_CASE("engine marginal criterion: an expected information not positive definite or not finite gives +inf, counted") {
+  using namespace expected_test;
+  const auto ex = le::marginal_determinant_information::expected;
+  auto s = gauss_spec(400, 10, 31);
+  const std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+  const auto u = vec({-0.5});
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  const auto m0 = le::build_row_model(s, 2);
+  le::laplace_marginal_criterion<engine_distribs> ref(m0, pen, {log_scale()}, {}, {}, x0, tight());
+  const double v_obs = ref.value(u);
+  ref.set_determinant_information(ex);
+  const double v_exp = ref.value(u);
+  CHECK(std::isfinite(v_exp));
+  CHECK(v_exp != v_obs);
+  for (const double f : {1.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    s.distrib_instance = le::make_row_distrib_instance(scaled_info_gaussian{{0.0, 1.0}, f});
+    s.distrib = 0;
+    const auto m = le::build_row_model(s, 2);
+    le::laplace_marginal_criterion<scaled_list> c(m, pen, {log_scale()}, {}, {}, x0, tight());
+    // observed: the factor enters only through the inner Newton's fallback to the expected information on an
+    // indefinite step, which moves the path and not the minimum
+    if (f == 1.0) CHECK(c.value(u) == v_obs);
+    else CHECK(std::abs(c.value(u) - v_obs) <= 1e-12 * std::abs(v_obs));
+    c.set_determinant_information(ex);
+    lo::optimizer_vector g("g", 1);
+    const double v = c.value_gradient(u, g);
+    MESSAGE("factor ", f, ": V ", v, ", expected not positive definite ", c.counts().expected_not_positive_definite,
+            ", observed not positive definite ", c.counts().not_positive_definite);
+    if (f == 1.0) {
+      CHECK(v == v_exp);
+      CHECK(c.counts().expected_not_positive_definite == 0);
+    } else {
+      CHECK(v == std::numeric_limits<double>::infinity());
+      CHECK(std::isnan(g(0)));
+      CHECK(c.counts().expected_not_positive_definite == 1);
+    }
+    CHECK(c.counts().not_positive_definite == 0);
+    c.set_determinant_information(le::marginal_determinant_information::observed);
+    CHECK(std::abs(c.value(u) - v_obs) <= 1e-12 * std::abs(v_obs));
+  }
+}
+
+// A marginal fit under the expected information: the outer Newton reaches a point where the gradient of V_E
+// vanishes, from the same start as the observed fit.
+TEST_CASE("engine marginal criterion: a marginal fit with the expected information") {
+  const auto s = gamma_spec(400, 10, 32);
+  std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+  x0[0] = 2.7, x0[1] = 4.6, x0[2] = std::log(1.2);
+  const auto m = le::build_row_model(s, 2, 7);
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  lo::newton_optimizer<> outer;
+  outer.stop_rule.tolerance = 1e-12;
+  double tau[2];
+  for (int k = 0; k < 2; ++k) {
+    le::laplace_marginal_criterion<engine_distribs> crit(m, pen, {log_scale()}, {3}, {}, x0, tight());
+    if (k == 1) crit.set_determinant_information(le::marginal_determinant_information::expected);
+    const auto r = le::fit_marginal(crit, vec({-1.0, -1.8}), outer);
+    REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+    lo::optimizer_vector g("g", 2);
+    (void)crit.value_gradient(r.optimizer.point, g);
+    tau[k] = r.optimizer.point(0);
+    MESSAGE((k == 0 ? "observed" : "expected"), ": log tau ", r.optimizer.point(0), ", log phi ", r.optimizer.point(1), " in ",
+            r.optimizer.iterations, " outer iterations, gradient (", g(0), ", ", g(1), "), outer passes ",
+            r.counts.outer_passes[0], " + ", r.counts.outer_passes[1], ", seconds passes ", r.counts.seconds_passes);
+    CHECK(std::abs(g(0)) <= 1e-6);
+    CHECK(std::abs(g(1)) <= 1e-6);
+  }
+  CHECK(tau[0] != tau[1]);
 }

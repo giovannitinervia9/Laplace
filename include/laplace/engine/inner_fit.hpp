@@ -307,7 +307,7 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
  *   \f$g\f$, as \f$g(\theta^{(0)}_p)\f$, a chain of links followed down to the predictor): the
  *   intercept of \f$r\f$ (a global coordinate whose design entry for \f$r\f$ is 1 on every unit) is
  *   set to that value less the mean of \f$r\f$'s offset over the units, so that the start's linear
- *   predictor has the value on average (an earlier design ignored the offsets);
+ *   predictor has the value on average;
  * - a nonlinear node with a start of its own (pointwise_node::start_from_data(), which reads the
  *   response on the node's scale and is therefore taken only for parameter 0, the location): each of
  *   its inputs is placed the same way.

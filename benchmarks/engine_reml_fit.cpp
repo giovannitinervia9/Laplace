@@ -9,7 +9,8 @@
 // log sd(y), 0), lk3 the gamma with a logistic curve of model C of prototipi/node_dispatch/hy4_main.cpp
 // (columns id, t, y; outer vector the log lambda of the group prior and the coefficient of log phi; start
 // -2 log 15, -2). Prints the best of the repetitions, the outer optimizer's status and counts, where the
-// time went, and the fitted outer vector.
+// time went, and the fitted outer vector. With ENGINE_REML_INFO=expected the criterion's determinant is
+// the expected information's (marginal_determinant_information::expected).
 #include <laplace/engine/marginal_criterion.hpp>
 
 #include "../tests/engine/engine_models.hpp"
@@ -92,22 +93,26 @@ int run(int argc, char** argv) {
     traced t{&crit};
     (void)lo::minimize(outer, t, uv);
   }
+  // ENGINE_REML_INFO=expected: the expected information in the criterion's determinant
+  const char* info = std::getenv("ENGINE_REML_INFO");
+  const bool expected = info && std::string(info) == "expected";
   for (int k = 0; k < reps; ++k) {
     criterion crit(m, pf.penalties, hyper, pf.held, {}, pf.x0, inner);
+    if (expected) crit.set_determinant_information(le::marginal_determinant_information::expected);
     const auto t0 = std::chrono::steady_clock::now();
     r = le::fit_marginal(crit, uv, outer);
     best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   }
   const auto& c = r.counts;
-  std::printf("exec %s, model %s, n %d, coordinates %d, rows per block %d\n", Kokkos::DefaultExecutionSpace::name(),
-              model.c_str(), m.view.n, m.n_coordinates(), block);
+  std::printf("exec %s, model %s, n %d, coordinates %d, rows per block %d, determinant %s\n", Kokkos::DefaultExecutionSpace::name(),
+              model.c_str(), m.view.n, m.n_coordinates(), block, expected ? "expected" : "observed");
   std::printf("FIT best %.6f s of %d, status %d, outer iterations %d, criterion %.17g\n", best, reps,
               static_cast<int>(r.optimizer.status), r.optimizer.iterations, r.optimizer.value);
-  std::printf("COUNTS evaluations %ld %ld %ld, inner fits %ld (failures %ld, last status %d, stalls %ld, not pd %ld), outer passes %ld %ld; "
+  std::printf("COUNTS evaluations %ld %ld %ld, inner fits %ld (failures %ld, last status %d, stalls %ld, not pd %ld, expected not pd %ld), outer passes %ld %ld; "
               "inner kernels value %ld gradient %ld observed %ld expected %ld (fallbacks %ld, reused %ld)\n",
               c.evaluations[0], c.evaluations[1], c.evaluations[2], c.inner_fits, c.inner_failures, static_cast<int>(c.last_inner_failure),
               c.inner_stalls,
-              c.not_positive_definite, c.outer_passes[0], c.outer_passes[1], c.inner_kernels.calls[0],
+              c.not_positive_definite, c.expected_not_positive_definite, c.outer_passes[0], c.outer_passes[1], c.inner_kernels.calls[0],
               c.inner_kernels.calls[1], c.inner_kernels.calls[2], c.inner_kernels.calls[3],
               c.inner_kernels.expected_fallbacks, c.inner_kernels.reused);
   std::printf("TIME (last run) inner %.6f s (kernels %.6f), host algebra %.6f s, outer passes %.6f s, penalties %.6f s, "

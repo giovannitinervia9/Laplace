@@ -44,9 +44,27 @@
 // with F2_ab = P_ab + s_a' v_b + s_b' v_a + v_a' H_full v_b and
 // x^_ab = -Hi (T[v_a, v_b] + E_b v_a + E_a v_b + s_ab).
 //
-// The Hessian H in log|H| is the observed one (decision E1 of 2026-11-25):
-// where it is not positive definite at the inner minimum the criterion is +inf
-// and the evaluation is counted.
+// The Hessian H in log|H| is the observed one by default (decision E1 of
+// 2026-11-25): where it is not positive definite at the inner minimum the
+// criterion is +inf and the evaluation is counted.
+//
+// With marginal_determinant_information::expected (set_determinant_information())
+// the determinant reads the expected information instead,
+//
+//   V_E(u) = F(x^; u) + (1/2) log|I_E| - (q/2) log 2 pi,
+//   I_E = sum_i w_i J_i' I(theta_i) J_i + Hess_x pen,   J_i = d theta_i / d x,
+//
+// in the free coordinates at the same x^. The derivatives are those above with
+// Hi the inverse of I_E in tr(Hi E_a), tau, tau^(a), Q[Hi; ., .], tr(Hi E_ab)
+// and tr(Hi dH_a Hi dH_b), and with the likelihood's T and Q replaced by the
+// first and second derivatives of I_E in x (the expected pass of
+// outer_rows.hpp) in tau, dH_a and q_ab. The directions v_a, x^_ab and the
+// vectors T[v_a, v_b] stay those of the observed H, the implicit function of
+// grad_x F = 0: H must be positive definite too (otherwise +inf, counted as
+// above), and I_E where it is not positive definite or has an entry that is
+// not finite gives +inf, counted apart. The polishing step is the observed
+// Newton step either way. At the Hessian level the expected route runs two
+// order-four passes: the expected one, and the observed one for T[v_a, v_b].
 //
 // Hi is formed by one of two routes, at the user's choice
 // (latent_inverse_route). Dense: the N x N matrix, one solve with the factor
@@ -81,6 +99,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -154,11 +173,12 @@ struct marginal_criterion_counts {
   long inner_stalls = 0;             ///< inner fits that ended `stalled` (also counted in `inner_failures`)
   optimizers::optimizer_status last_inner_failure = optimizers::optimizer_status::converged;  ///< why the last one failed
   long not_positive_definite = 0;    ///< points where the observed H was not positive definite: +inf
+  long expected_not_positive_definite = 0;  ///< under marginal_determinant_information::expected, points where the expected information \f$I_E\f$ was not positive definite or had an entry that is not finite: +inf
   long polishing_steps = 0;          ///< Newton steps taken with the factor of H after an inner fit
   long outer_passes[2] = {0, 0};     ///< order 3, order 4
   row_kernel_counts inner_kernels;   ///< the inner objective's kernels, summed over every inner fit
   double seconds_inner = 0.0, seconds_algebra = 0.0, seconds_passes = 0.0, seconds_penalties = 0.0;  ///< wall-clock seconds per phase (inner fits, algebra, passes, host penalties)
-  double seconds_observed = 0.0;        ///< assembling the observed \f$H\f$ at \f$\hat x\f$ after each inner fit (outside the four phases)
+  double seconds_observed = 0.0;        ///< assembling the observed \f$H\f$ at \f$\hat x\f$ after each inner fit, and under marginal_determinant_information::expected the expected information \f$I_E\f$ (outside the four phases)
   double seconds_factorization = 0.0;   ///< factorizations of \f$H\f$ at \f$\hat x\f$ (part of `seconds_algebra`)
   double seconds_inverse = 0.0;         ///< forming \f$H^{-1}\f$: the dense solves or the selected inverse (part of `seconds_algebra`)
   double seconds_to_device = 0.0;       ///< copying \f$H^{-1}\f$ on the information layout to the device (part of `seconds_passes`)
@@ -214,7 +234,8 @@ class laplace_marginal_criterion {
                              std::vector<int> fixed, std::vector<double> x0, optimizers::newton_optimizer<> inner_newton = {})
       : model_(&m), n_(m.n_coordinates()), hyper_(std::move(hyperparameters)), psi_(std::move(outer_coordinates)),
         inner_(m, penalties, natural_at_zero(hyper_), row_curvature::observed_else_expected, held_list(psi_, fixed)),
-        newton_(inner_newton), xhat_(std::move(x0)), held_(n_, 0) {
+        newton_(inner_newton), xhat_(std::move(x0)), held_(n_, 0), penalties_(std::move(penalties)),
+        held_list_(held_list(psi_, fixed)) {
     if (static_cast<int>(xhat_.size()) != n_) throw std::invalid_argument("laplace_marginal_criterion: x0 must have N entries");
     for (int c : psi_) held_[c] = 1;
     for (int c : fixed) held_[c] = 1;
@@ -311,6 +332,27 @@ class laplace_marginal_criterion {
   void set_latent_inverse_route(latent_inverse_route route) { route_ = route; }
   /**
    * \ingroup engine
+   * \brief Which information enters \f$\tfrac12\log|\cdot|\f$ (default marginal_determinant_information::observed).
+   *
+   * With marginal_determinant_information::expected the criterion is \f$V_E(u) = F(\hat x; u) +
+   * \tfrac12\log|I_E| - \tfrac q2\log 2\pi\f$, with \f$I_E\f$ the expected information of the units plus the
+   * penalties' Hessian at the same inner minimum \f$\hat x\f$, and its exact gradient and Hessian. The
+   * observed \f$H\f$ must still be positive definite at \f$\hat x\f$ (the derivatives of \f$\hat x\f$ solve
+   * with it); where \f$I_E\f$ is not positive definite or has an entry that is not finite the criterion is
+   * \f$+\infty\f$ and marginal_criterion_counts::expected_not_positive_definite counts the point. The passes then
+   * need the distrib's expected information to order 2 in its parameters, and the Hessian level runs two
+   * order-four passes. Drops the cached evaluation.
+   * \param information The information of the determinant.
+   */
+  void set_determinant_information(marginal_determinant_information information) {
+    info_ = information;
+    level_ = -1;
+    u_last_.clear();
+    if (info_ == marginal_determinant_information::expected && !expected_inner_)
+      expected_inner_.emplace(*model_, penalties_, natural_at_zero(hyper_), row_curvature::expected, held_list_);
+  }
+  /**
+   * \ingroup engine
    * \brief The natural values \f$\phi_a(u_a)\f$ of the outer hyperparameters at `u`.
    * \param u Outer vector (its first `n_hyperparameters()` entries are read).
    * \return One natural value per outer hyperparameter.
@@ -323,7 +365,8 @@ class laplace_marginal_criterion {
 
   /**
    * \ingroup engine
-   * \brief Evaluates \f$V(u)\f$, returning \f$+\infty\f$ if the inner fit fails or \f$H\f$ is not positive definite.
+   * \brief Evaluates \f$V(u)\f$, returning \f$+\infty\f$ if the inner fit fails or \f$H\f$ is not positive definite
+   *        (or, under marginal_determinant_information::expected, \f$I_E\f$ either).
    * \param u Outer coordinate vector of length `n_outer()`.
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
@@ -396,6 +439,17 @@ class laplace_marginal_criterion {
   int q_ = 0;  // integrated coordinates
   bool polish_ = true;
   marginal_criterion_counts counts_;
+  std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
+  std::vector<int> held_list_;
+  marginal_determinant_information info_ = marginal_determinant_information::observed;
+  std::optional<row_model_objective<List, optimizers::sparse_curvature_matrix>> expected_inner_;
+  sparse::sparse_ldlt ldlt_expected_;               // the factor of I_E
+  optimizers::sparse_curvature_matrix Hs_expected_;  // I_E at x^
+  bool expected() const { return info_ == marginal_determinant_information::expected; }
+  // the factor and the matrix of the determinant: H by default, I_E under expected
+  sparse::sparse_ldlt& det() { return expected() ? ldlt_expected_ : ldlt_; }
+  const sparse::sparse_ldlt& det() const { return expected() ? ldlt_expected_ : ldlt_; }
+  const optimizers::sparse_curvature_matrix& det_matrix() const { return expected() ? Hs_expected_ : Hs_; }
   // the state at the last point
   std::vector<double> u_last_;
   int level_ = -1;  // -1 nothing, 0 value, 1 gradient, 2 Hessian
@@ -504,7 +558,28 @@ class laplace_marginal_criterion {
         if (!held_[j]) xhat_[j] += d[j];
       ++counts_.polishing_steps;
     }
-    V_ = F + 0.5 * ldlt_.log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi);
+    if (expected()) {
+      // I_E at the same x^ (after the polishing step), in the pattern of H
+      expected_inner_->set_hyperparameters(theta);
+      const auto xv = point_view();
+      t0 = clock::now();
+      (void)expected_inner_->value_gradient_curvature(xv, g, Hs_expected_);
+      counts_.seconds_observed += std::chrono::duration<double>(clock::now() - t0).count();
+      bool finite = true;
+      for (double v : Hs_expected_.values) finite = finite && std::isfinite(v);
+      t0 = clock::now();
+      const auto out = finite ? ldlt_expected_.factorize(n_, Hs_expected_.col_ptr.data(), Hs_expected_.row_idx.data(),
+                                                         Hs_expected_.values.data())
+                              : sparse::sparse_ldlt_outcome::not_positive_definite;
+      const double tf = std::chrono::duration<double>(clock::now() - t0).count();
+      counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
+      if (out != sparse::sparse_ldlt_outcome::positive_definite) {
+        ++counts_.expected_not_positive_definite;
+        V_ = std::numeric_limits<double>::infinity();
+        return;
+      }
+    }
+    V_ = F + 0.5 * det().log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi);
   }
 
   optimizers::optimizer_vector point_view() const {
@@ -514,12 +589,14 @@ class laplace_marginal_criterion {
   }
 
 
-  // Hi_ij, zero on held rows and columns, from the route of the current point
+  // Hi_ij, zero on held rows and columns, from the route of the current point: the inverse of the matrix of
+  // the determinant (H, or I_E under expected)
   double hi(int i, int j) const {
     if (!selected_) return Hi_[i + static_cast<std::size_t>(n_) * j];
-    return held_[i] || held_[j] ? 0.0 : ldlt_.selected_inverse_entry(i, j);
+    return held_[i] || held_[j] ? 0.0 : det().selected_inverse_entry(i, j);
   }
-  // Hi w, Hi padded with zeros on held rows and columns: one solve (H is the identity on them)
+  // Hi w, Hi padded with zeros on held rows and columns: one solve (H is the identity on them); always the
+  // observed H, whose inverse gives the directions v_a and x^_ab
   std::vector<double> hi_times(std::vector<double> w) const {
     for (int j = 0; j < n_; ++j)
       if (held_[j]) w[j] = 0.0;
@@ -528,7 +605,7 @@ class laplace_marginal_criterion {
       if (held_[j]) w[j] = 0.0;
     return w;
   }
-  // the dense Hi: one solve for each free coordinate
+  // the dense Hi of the determinant's matrix: one solve for each free coordinate
   // ponytail: N^2 memory and N solves: the dense route, kept as the reference of the selected one.
   void dense_inverse() {
     const int N = n_;
@@ -538,7 +615,7 @@ class laplace_marginal_criterion {
       if (held_[j]) continue;
       std::fill(b.begin(), b.end(), 0.0);
       b[j] = 1.0;
-      ldlt_.solve(b.data());
+      det().solve(b.data());
       for (int i = 0; i < N; ++i) Hi_[i + static_cast<std::size_t>(N) * j] = held_[i] ? 0.0 : b[i];
     }
     have_hi_ = true;
@@ -696,7 +773,7 @@ class laplace_marginal_criterion {
     selected_ = route_ != latent_inverse_route::dense;
     counts_.latent_inverse_used = selected_ ? latent_inverse_route::selected : latent_inverse_route::dense;
     if (selected_ ? !have_selected_ : !have_hi_) {
-      if (selected_) have_selected_ = ldlt_.compute_selected_inverse();
+      if (selected_) have_selected_ = det().compute_selected_inverse();
       else dense_inverse();
       counts_.seconds_inverse += std::chrono::duration<double>(clock::now() - t0).count();
     }
@@ -766,8 +843,17 @@ class laplace_marginal_criterion {
       Kokkos::deep_copy(xd, h);
     }
     std::vector<double> pass;
-    assemble_outer_row_model<List>(*model_, level == 2 ? 4 : 3, xd, Hinfo_, Vd, level == 2 ? A : 0, pass);
+    assemble_outer_row_model<List>(*model_, level == 2 ? 4 : 3, xd, Hinfo_, Vd, level == 2 ? A : 0, pass, info_);
     ++counts_.outer_passes[level == 2 ? 1 : 0];
+    if (expected() && level == 2) {
+      // T[v_a, v_b] of x^_ab is the observed one: an observed order-four pass, of which only those vectors are read
+      // ponytail: the observed pass also computes tau, T[v_a] and q, unused here; a pass of T[v_a, v_b] alone if it shows
+      std::vector<double> po;
+      assemble_outer_row_model<List>(*model_, 4, xd, Hinfo_, Vd, A, po);
+      ++counts_.outer_passes[1];
+      const outer_pass_layout lp{N, A, model_->view.information_size};
+      std::copy(po.begin() + lp.third_pair(0), po.begin() + lp.fourth_pair(0), pass.begin() + lp.third_pair(0));
+    }
     counts_.outer_accumulator_route_used = detail_outer::outer_route(*model_, level == 2 ? A : 0);
     counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
     t0 = clock::now();
@@ -802,15 +888,16 @@ class laplace_marginal_criterion {
   bool selected_traces(const std::vector<double>& pass, const outer_pass_layout& lo, const penalty_parts& pp,
                        std::vector<double>& out) {
     const int A = n_outer(), Kh = K();
-    const std::size_t nz = Hs_.values.size();
+    const auto& Hm = det_matrix();
+    const std::size_t nz = Hm.values.size();
     std::vector<double> dH(static_cast<std::size_t>(A) * nz, 0.0);
-    // position of the entry (r, c) of the lower triangle of H, -1 outside the pattern
+    // position of the entry (r, c) of the lower triangle of the determinant's matrix, -1 outside the pattern
     auto at = [&](int r, int c) -> long {
       if (r < c) std::swap(r, c);
-      const int* first = Hs_.row_idx.data() + Hs_.col_ptr[c];
-      const int* last = Hs_.row_idx.data() + Hs_.col_ptr[c + 1];
+      const int* first = Hm.row_idx.data() + Hm.col_ptr[c];
+      const int* last = Hm.row_idx.data() + Hm.col_ptr[c + 1];
       const int* p = std::lower_bound(first, last, r);
-      return p != last && *p == r ? static_cast<long>(p - Hs_.row_idx.data()) : -1;
+      return p != last && *p == r ? static_cast<long>(p - Hm.row_idx.data()) : -1;
     };
     for (int a = 0; a < A; ++a) {
       double* d = dH.data() + static_cast<std::size_t>(a) * nz;
@@ -836,9 +923,9 @@ class laplace_marginal_criterion {
     }
     out.assign(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
     for (int a = 0, ab = 0; a < A; ++a) {
-      if (!ldlt_.compute_selected_inverse_derivative(dH.data() + static_cast<std::size_t>(a) * nz)) return false;
+      if (!det().compute_selected_inverse_derivative(dH.data() + static_cast<std::size_t>(a) * nz)) return false;
       for (int b = a; b < A; ++b, ++ab)
-        out[ab] = -ldlt_.selected_inverse_derivative_dot(dH.data() + static_cast<std::size_t>(b) * nz);
+        out[ab] = -det().selected_inverse_derivative_dot(dH.data() + static_cast<std::size_t>(b) * nz);
     }
     return true;
   }

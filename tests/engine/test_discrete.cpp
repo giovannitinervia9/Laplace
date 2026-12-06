@@ -178,8 +178,10 @@ derivative_check check_objective(const le::row_model& m, const std::vector<le::p
 // of the gradient, every evaluation starting its inner fit at the inner minimum of u0
 derivative_check check_criterion(const le::row_model& m, const std::vector<le::penalty_term>& pen,
                                  const std::vector<le::penalty_hyperparameter>& hyper, const std::vector<int>& psi,
-                                 const std::vector<double>& x0, const std::vector<double>& u0, double h) {
+                                 const std::vector<double>& x0, const std::vector<double>& u0, double h,
+                                 le::marginal_determinant_information info = le::marginal_determinant_information::observed) {
   le::laplace_marginal_criterion<discrete_distribs> crit(m, pen, hyper, psi, {}, x0, tight());
+  crit.set_determinant_information(info);
   const int A = crit.n_outer();
   REQUIRE(A == static_cast<int>(u0.size()));
   lo::optimizer_vector g("g", A);
@@ -200,6 +202,8 @@ derivative_check check_criterion(const le::row_model& m, const std::vector<le::p
       up[a] += hk, um[a] -= hk;
       le::laplace_marginal_criterion<discrete_distribs> cp(m, pen, hyper, psi, {}, xhat0, tight()),
           cm(m, pen, hyper, psi, {}, xhat0, tight());
+      cp.set_determinant_information(info);
+      cm.set_determinant_information(info);
       const double vp = cp.value_gradient(vec(up), g);
       std::vector<double> gp(g.data(), g.data() + A);
       const double vm = cm.value_gradient(vec(um), g);
@@ -999,7 +1003,7 @@ TEST_CASE("engine discrete: the glmms' criterion without x0") {
 // The zero-truncated negbin2 glm and glmm of the non-finite-information test (mean intercept 5), and the
 // negbin2 itself on the same data with its zeros, fitted from the model's own start (fit_inner without x0)
 // under the default curvature: each converges, at the optimum of the fit under the observed curvature.
-TEST_CASE("engine discrete: the zero-truncated negbin2 glm and glmm started without x0" * doctest::test_suite("slow")) {
+TEST_CASE("engine discrete: the zero-truncated negbin2 glm and glmm started without x0") {
   using clk = std::chrono::steady_clock;
   for (bool zt : {true, false})
     for (int G : {0, 12}) {
@@ -1025,4 +1029,41 @@ TEST_CASE("engine discrete: the zero-truncated negbin2 glm and glmm started with
       if (zt) run(ztnb_distribs{});
       else run(discrete_distribs{});
     }
+}
+
+// The expected information in the determinant on the canonical links: for Poisson with the log link and
+// Bernoulli with the logit, the observed information of a unit is its expected information, so V_E = V with
+// the same gradient and Hessian up to rounding (the two routes compute them by different formulas, the log-mass
+// derivatives against the expected information and its derivatives). negbin2 (size modelled, its expected
+// information the generic sum over the support): V_E's gradient and Hessian against central differences.
+TEST_CASE("engine discrete: the expected information in the determinant, canonical links and negbin2") {
+  const auto ex = le::marginal_determinant_information::expected;
+  for (int distrib : {POISSON, BERNOULLI}) {
+    const auto s = glm_spec(distrib, 600, 12, 401 + distrib);
+    const auto m = le::build_row_model(s, 1, 7);
+    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+    const std::vector<double> x0(m.n_coordinates(), 0.0);
+    double V[2], G[2], H[2];
+    for (int k = 0; k < 2; ++k) {
+      le::laplace_marginal_criterion<discrete_distribs> crit(m, pen, hyper, {}, {}, x0, tight());
+      if (k == 1) crit.set_determinant_information(ex);
+      lo::optimizer_vector g("g", 1);
+      lo::dense_curvature_matrix h("h", 1, 1);
+      V[k] = crit.value_gradient_curvature(vec({std::log(0.8)}), g, h);
+      G[k] = g(0), H[k] = h(0, 0);
+    }
+    MESSAGE(std::string(distrib == POISSON ? "poisson" : "bernoulli"), ": V ", V[0], " against ", V[1], " (difference ",
+            V[1] - V[0], "), gradient ", G[0], " against ", G[1], ", Hessian ", H[0], " against ", H[1]);
+    CHECK(std::abs(V[1] - V[0]) <= 1e-12 * std::abs(V[0]));
+    CHECK(std::abs(G[1] - G[0]) <= 1e-10 * (1.0 + std::abs(G[0])));
+    CHECK(std::abs(H[1] - H[0]) <= 1e-10 * (1.0 + std::abs(H[0])));
+  }
+  const auto s = negbin_spec(300, 8, 411);
+  const auto m = le::build_row_model(s, 2, 7);
+  std::vector<double> x0(m.n_coordinates(), 0.0);
+  x0[0] = 0.8, x0[2] = 0.7;
+  const auto c = check_criterion(m, {group_gaussian_prior(s, 0, 0, 1.0)}, {{log_link()}}, {2}, x0, {std::log(0.6), 0.6}, 1e-3, ex);
+  CHECK(c.grad_err <= 1e-8 * (1.0 + c.grad_scale));
+  CHECK(c.hess_err <= 1e-8 * (1.0 + c.hess_scale));
 }

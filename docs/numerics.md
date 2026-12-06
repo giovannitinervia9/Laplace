@@ -18111,3 +18111,80 @@ without them, K = 0 to 4, on five y per law (on an atom, off it, at and outside 
 discrete and continuous parents, adjusted and inflated atoms; and the expected information with the terms
 once against the same sum without them, orders 0 to 2 in both forms. Both comparisons are exact (zero) on
 gcc and on the CUDA build, measured.
+
+## The expected information in the marginal criterion's determinant (2026-12-07)
+
+**What.** The Laplace criterion of the engine is V(u) = F(x^; u) + (1/2) log|H| - (q/2) log 2 pi, with x^ the
+inner minimum, H the observed Hessian of F at x^ and q its size. `laplace_marginal_criterion` can now put
+the expected information in the determinant instead:
+
+V_E(u) = F(x^; u) + (1/2) log|I_E| - (q/2) log 2 pi, with I_E = sum_i w_i X_i' K_i X_i + (the penalties' Hessian),
+
+where K_i = J_i' I(theta_i) J_i is the expected information of unit i in its predictors, I(theta_i) the
+distrib's expected information (`distrib_expected_info`, the law's member or the generic sum or integral)
+and J_i = d theta / d eta through the nodes. It is chosen with
+`set_determinant_information(marginal_determinant_information::expected)`; the default
+(`observed`) is the criterion as before. The inner fit, its polishing step and the directions
+v_a = H^-1 (d grad F / d u_a) stay on the observed H; only the determinant and its derivatives change.
+
+The gradient and Hessian of V_E are those of V with two swaps: H^-1 becomes I_E^-1 wherever it multiplies
+the derivative of the determinant's matrix (the traces, tau, and the second-order traces, on the dense or
+the selected-inverse route), and the likelihood's third and fourth derivatives in the predictors become
+w d_t K_pq and w d2_tu K_pq. In the predictors,
+
+- d_t K_pq = I'_jk,t th_j,p th_k,q + I_jk (th_j,pt th_k,q + th_j,p th_k,qt),
+- d2_tu K_pq = I''_jk,tu th_j,p th_k,q + I'_jk,t (th_j,pu th_k,q + th_j,p th_k,qu)
+  + I'_jk,u (th_j,pt th_k,q + th_j,p th_k,qt)
+  + I_jk (th_j,ptu th_k,q + th_j,pt th_k,qu + th_j,pu th_k,qt + th_j,p th_k,qtu),
+
+summed over the parameters j, k, with th_j,p = d theta_j / d eta_p, I'_jk,t = sum_c dI_jk/dtheta_c th_c,t and
+I''_jk,tu = sum_cd d2I_jk/dtheta_c dtheta_d th_c,t th_d,u + sum_c dI_jk/dtheta_c th_c,tu. The nodes are read
+to order three and the distrib's expected information to order two. The term of the Hessian that comes
+from the inner minimum's second derivative in u (the third derivative of F along v_a and v_b) stays
+observed, so at the Hessian level the criterion runs the order-4 pass twice, once on the expected
+information and once on the observed log-density for that term.
+
+Where I_E at x^ is not positive definite, or has an entry that is not finite, V_E is +inf, the gradient and
+Hessian are not evaluated, and the point is counted in `marginal_criterion_counts::expected_not_positive_definite`.
+H must still be positive definite: where it is not, V_E is +inf and counted in `not_positive_definite` as for V.
+
+**Test.** Gradient and Hessian of V_E against central differences of its value and gradient (step 1e-3),
+on the dense, selected and automatic routes, gcc (largest error of the gradient and of the Hessian, with the
+largest entry for scale):
+
+| model | gradient | Hessian |
+|---|---|---|
+| Gaussian, group prior, log sigma coefficients on the criterion | 1.26e-10 of 22.1 | 1.60e-11 of 735 |
+| gamma whose mean is a logistic curve fed by a link | 4.68e-11 of 61.9 | 3.14e-11 of 144 |
+| Student t, log nu on the criterion | 4.57e-11 of 4.12 | 2.44e-12 of 16.4 |
+| negbin2 glmm, size modelled (generic expected information) | 6.26e-11 of 6.97 | 1.84e-12 of 46.3 |
+
+The selected route agrees with the dense one within 6e-15. On the canonical links (Poisson with log,
+Bernoulli with logit, glmms of 600 units in 12 groups) the observed information of a unit is its expected
+information, and V_E, its gradient and Hessian equal V's (difference 0 in the value on gcc; bound 1e-12
+relative on the value, 1e-10 on the derivatives). In the Gaussian with the group prior on the mean, the
+latent block is the mean's on the identity link, where the same holds: V_E = V. A test law whose expected
+information is multiplied by a factor gives V_E = V_E of gaussian1 bit for bit with the factor 1, and +inf
+with one count of `expected_not_positive_definite` (and none of `not_positive_definite`) with -1 (negative
+definite) and NaN (not finite). A marginal fit of the gamma curve model under V_E ends with a gradient
+below 1e-9 in 4 outer iterations, at log tau -1.30865 against -1.31015 under V, with twice the outer passes
+(10 against 5).
+
+**Cost.** A complete REML fit by `engine_reml_fit`, best of the repetitions, observed against
+expected determinant (the same build, processes alternated, both build slots held):
+
+| model | gcc, 1 thread | gcc, 16 threads | CUDA |
+|---|---|---|---|
+| lk (Gaussian, 100000 rows, 10 outer iterations) | 1.276 against 2.018 s (1.58) | 0.194 against 0.301 s (1.55) | 0.0812 against 0.1185 s (1.46) |
+| lk3 (gamma with a logistic curve, 2000 rows, 5 outer iterations) | 0.0601 against 0.0928 s (1.54) | 0.0169 against 0.0220 s (1.30) | 0.0606 against 0.0939 s (1.55) |
+
+The outer iterations and evaluations are the same; the difference is in the outer passes, which double
+(11 against 22 on lk, 6 against 12 on lk3): on one gcc thread the passes take 0.747 against 1.318 s on lk
+and 0.0329 against 0.0650 s on lk3, while the inner fits are unchanged (0.372 against 0.371 s, 0.0229 against
+0.0238 s). On lk V_E = V (the latent block is the mean's, on the identity link): the criterion at the optimum
+agrees within 2e-16 relative. On lk3 the fit under V_E ends at log tau 3.67457 against 3.67559 under V.
+
+The default path is unchanged: `engine_reml_fit lk` on 100000 rows gives the same criterion and outer
+vector bit for bit on gcc as before the change (six runs, 1 and 16 threads), best times 1.2875 against
+1.2876 s (1 thread), 0.2039 against 0.2066 s (16 threads), CUDA 0.0790 against 0.0802 s (CUDA results vary
+in the last digits from run to run, before and after alike).
