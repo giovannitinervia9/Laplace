@@ -59,6 +59,11 @@ doc_line = re.compile(r"^\s*(?:\*|///|/\*\*)")
 sources = sorted((ROOT / "docs" / "manual" / "pages").glob("*.md"))
 sources += sorted((ROOT / "docs" / "manual" / "pages").glob("*.dox"))
 headers = sorted((ROOT / "include" / "laplace").rglob("*.hpp"))
+# control characters other than the line ends: a backslash eaten by a shell turns \ref into CR + "ef"
+control = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)")
+for p in sources + headers:
+    for m in control.finditer(p.read_bytes()):
+        problems.append(f"{p.relative_to(ROOT).as_posix()}: control character {m.group()!r} at byte {m.start()}")
 for p in sources + headers:
     is_header = p.suffix == ".hpp"
     for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):

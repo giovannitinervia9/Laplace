@@ -175,7 +175,7 @@ LAPLACE_HD void chain_rule_pair_dk(const double* G, const double* u0, const doub
  * Unchecked preconditions require \f$1 \le K \le 6\f$ and the buffer sizes above; any NaN in a contributing derivative propagates to the affected entries of `out`.
  *
  * \par Measured accuracy
- * Agrees with chain_rule_pair_dk() on the same inputs to within $10^{-14}$ of the scale of the order (the test checks every component of every order against it); the two do not agree bit for bit, because this one takes the two binomial coefficients out of its innermost loop and so sums the same terms in another order.
+ * Agrees with chain_rule_pair_dk() on the same inputs to within \f$10^{-14}\f$ of the scale of the order (the test checks every component of every order against it); the two do not agree bit for bit, because this one takes the two binomial coefficients out of its innermost loop and so sums the same terms in another order.
  *
  * \see chain_pair, chain_rule_pair_dk()
  */

@@ -639,7 +639,7 @@ struct invgauss_distrib {
   LAPLACE_HD double ccdf(double y) const { return y <= 0.0 ? 1.0 : math::exp(log_ccdf(y)); }
   /**
    * \ingroup distrib_invgauss
-   * rief Evaluates the log of the cdf: the log-sum-exp of log Phi(z_1) and 2/(phi mu) + log Phi(-z_2), or
+   * \brief Evaluates the log of the cdf: the log-sum-exp of log Phi(z_1) and 2/(phi mu) + log Phi(-z_2), or
    * log(1 - e^(log(1 - F))) where F > 1/2 (then log(1 - F) is the accurate quantity).
    * \param y Observation point \f$y\f$.
    * \return Log-probability \f$\log F(y)\f$.
@@ -649,7 +649,7 @@ struct invgauss_distrib {
   }
   /**
    * \ingroup distrib_invgauss
-   * rief Evaluates log(1 - F(y)) as log Phi(-z_1) + log(1 - e^(B - A')), with B - A' from the erfcx
+   * \brief Evaluates log(1 - F(y)) as log Phi(-z_1) + log(1 - e^(B - A')), with B - A' from the erfcx
    * ratio of the survival (no cancellation of the z^2/2 terms).
    * \param y Observation point \f$y\f$.
    * \return Log-probability \f$\log(1 - F(y))\f$.
