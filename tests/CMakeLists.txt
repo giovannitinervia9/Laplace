@@ -65,6 +65,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_generic_cdf_atoms.cpp
   distrib/test_atom_inflated_info.cpp
   distrib/test_discrete_domain.cpp
+  distrib/test_param_values.cpp
   distrib/test_generic_cdf_atom_edges.cpp
   distrib/test_start_data.cpp
   distrib/test_pig.cpp

@@ -38,7 +38,7 @@ which equals \f$\log\bigl(\mathbb{P}(Y = c_j) / \mathbb{P}(Y \text{ is not an at
 
 In `params`, the \f$Q =\f$ `D::n_params` descriptors of the parent come first, followed by the \f$N\f$ free coordinates named `"atom_alr1"` through `"atom_alr6"`. Thus `n_params = D::n_params + N`, keeping the parent's derivative tensor as a leading block. Member `cell_map()` returns `alr_bijector(N + 1)` and `log_cells(lpi)` evaluates \f$\log \pi_0, \dots, \log \pi_N\f$.
 
-The wrapper forwards its parent's data fields (`n_data` and `data_fields`) and declares `at_unit(theta, fields)`. It keeps the atom points, builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()", and sets `atom_alr` from the coordinates of `theta` after the parent's parameters.
+The wrapper forwards its parent's data fields (`n_data` and `data_fields`) and declares `at_unit(theta, fields)`. It keeps the atom points, builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()", and sets `atom_alr` from the coordinates of `theta` after the parent's parameters. Its `param_values()` returns the parent's parameters followed by `atom_alr`.
 
 ## Shape of the derivatives
 

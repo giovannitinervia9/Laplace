@@ -344,6 +344,17 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     for (int j = 0; j < n_atom_points; ++j) m.atom_alr[j] = theta[D::n_params + j];
     return m;
   }
+  /**
+   * \brief The parameters, the inverse of at_unit() in \f$\theta\f$ (host).
+   * \return The parent's \f$P\f$ (distrib_param_values(parent)), then atom_alr.
+   */
+  std::array<double, n_params> param_values() const {
+    std::array<double, n_params> p;
+    const auto q = distrib_param_values(parent);
+    for (int j = 0; j < D::n_params; ++j) p[j] = q[j];
+    for (int j = 0; j < n_atom_points; ++j) p[D::n_params + j] = atom_alr[j];
+    return p;
+  }
 
  private:
   static constexpr std::array<distrib_param_info, n_params> params_ =

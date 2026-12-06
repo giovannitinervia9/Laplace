@@ -519,6 +519,18 @@ struct fixed_distrib<D, C...> : detail_fixed::forwarded_y_regularity<D, D::kind>
     f.parent = distrib_at_unit(parent, full, fields);
     return f;
   }
+  /**
+   * \brief The free parameters, the inverse of at_unit() in \f$\theta\f$ (host).
+   * \return The parent's parameters (distrib_param_values(parent)) at the free slots, in the parent's order.
+   */
+  std::array<double, n_params> param_values() const {
+    const auto full = distrib_param_values(parent);
+    int fr[n_params];
+    free_slots(fr);
+    std::array<double, n_params> p;
+    for (int j = 0; j < n_params; ++j) p[j] = full[fr[j]];
+    return p;
+  }
 
   /// \brief Evaluates the log-density, the parent's. \param y Observation point. \return The value.
   LAPLACE_HD double logpdf(double y) const

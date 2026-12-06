@@ -163,6 +163,8 @@ struct transformed_distrib {
     t.parent = distrib_at_unit(parent, theta, fields);
     return t;
   }
+  /// \brief The parameters, the inverse of at_unit() in \f$\theta\f$ (host). \return The parent's, distrib_param_values(parent).
+  std::array<double, n_params> param_values() const { return distrib_param_values(parent); }
 
   /**
    * \brief The point of the parent's scale that \f$y\f$ comes from.

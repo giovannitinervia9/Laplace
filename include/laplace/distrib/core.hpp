@@ -21,6 +21,9 @@
 //                                 trailing members after the parameters; wrappers forward the parent's
 //   at_unit(theta, fields)       (optional) the law of one unit from this instance; without it the
 //                                 law is the aggregate D{theta..., fields...} (distrib_at_unit)
+//   param_values()                (host; required with at_unit) the parameters read back, the
+//                                 inverse of at_unit in theta; without it the leading doubles
+//                                 (distrib_param_values)
 //   n_atoms, atom_point(i)        (optional) points carrying mass beyond what kind implies,
 //   atom_log_mass(i)              read through distrib_n_atoms() and its two companions
 //   param_kinks(j, y)             points of theta_j, placed by y, at which l is not smooth
@@ -37,7 +40,10 @@
 #include <laplace/core/config.hpp>
 #include <Kokkos_NumericTraits.hpp>
 
+#include <array>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 namespace laplace::distrib {
@@ -302,6 +308,43 @@ LAPLACE_HD D distrib_at_unit(const D& instance, const double* theta, const doubl
     (void)instance;
     return detail_at_unit::aggregate_law<D>(theta, fields, std::make_index_sequence<D::n_params>{},
                                              std::make_index_sequence<distrib_n_data<D>()>{});
+  }
+}
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution reads its own parameters back (a member `param_values()`).
+ * \tparam D Distribution type.
+ * \see distrib_param_values()
+ */
+template <class D>
+concept declares_param_values = requires(const D d) { d.param_values(); };
+
+/**
+ * \ingroup distrib_core
+ * \brief The parameters of a law, in `params` order: the inverse of distrib_at_unit() in \f$\theta\f$.
+ *
+ * The law's own `param_values()` when it declares one (declares_param_values); otherwise its leading
+ * \f$P\f$ = `D::n_params` doubles, the members that the aggregate of distrib_at_unit() fills. A law that
+ * declares `at_unit` and not `param_values` is refused at compile time, since its leading doubles need
+ * not be its parameters. For every law and every \f$\theta\f$ of `D::n_params` numbers,
+ * `distrib_param_values(distrib_at_unit(instance, theta, fields))` returns \f$\theta\f$ exactly. Host code only.
+ * \tparam D Distribution type.
+ * \param d The law.
+ * \return The \f$P\f$ parameters.
+ */
+template <class D>
+std::array<double, D::n_params> distrib_param_values(const D& d) {
+  if constexpr (declares_param_values<D>) {
+    return d.param_values();
+  } else {
+    static_assert(!declares_at_unit<D>,
+                  "a law that declares at_unit() must declare param_values(), its inverse in theta");
+    static_assert(std::is_trivially_copyable_v<D> && sizeof(D) >= D::n_params * sizeof(double),
+                  "a law without param_values() holds its parameters as its leading doubles");
+    std::array<double, D::n_params> p;
+    std::memcpy(static_cast<void*>(p.data()), static_cast<const void*>(&d), sizeof(double) * D::n_params);
+    return p;
   }
 }
 

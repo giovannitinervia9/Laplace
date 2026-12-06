@@ -35,7 +35,7 @@ Some members are not indexed by a parameter, so the wrapper returns the parent's
 
 Holding a parameter that moves the ends of the support makes those ends constants. The descriptors of the free parameters keep their own `moves_support` flag unchanged.
 
-For a univariate parent, the wrapper forwards its parent's data fields (`n_data` and `data_fields`) and declares `at_unit(theta, fields)`. It keeps the held values in `held` (written by `fixed()`), completes the parent's parameter vector in the parent's order from the unit's free parameters and `held`, and builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()".
+For a univariate parent, the wrapper forwards its parent's data fields (`n_data` and `data_fields`) and declares `at_unit(theta, fields)`. It keeps the held values in `held` (written by `fixed()`), completes the parent's parameter vector in the parent's order from the unit's free parameters and `held`, and builds the parent's law of the unit with \ref laplace::distrib::distrib_at_unit "distrib_at_unit()". Its `param_values()` returns the parent's parameters at the free slots.
 
 ## Parameter indices
 
