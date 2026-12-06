@@ -26,6 +26,10 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
 namespace laplace::engine {
 
 /**
@@ -73,6 +77,45 @@ struct pointwise_node {
    * \return Input count for `kind`.
    */
   LAPLACE_HD int n_inputs() const { return kind == pointwise_node_kind::link ? 1 : 3; }
+
+  /**
+   * \ingroup engine
+   * \brief A start of the node's inputs from the response and the node's data column, on the host.
+   *
+   * Only `logistic_curve` has one: \f$A = 1.05 \max_i y_i\f$, then the least-squares line
+   * \f$z = a + b\,t\f$ of \f$z_i = \mathrm{logit}(y_i / A)\f$ on \f$t_i\f$ over the units with
+   * \f$0.05 A < y_i < 0.95 A\f$, which gives \f$s = 1/b\f$ and \f$x_m = -a/b\f$. The response is read
+   * as the curve's own scale, so the node must feed the location of the distrib. Throws
+   * `std::invalid_argument`, with the reason, for a `link` node (whose input starts from its parameter's
+   * moment instead), when \f$\max_i y_i \le 0\f$, when fewer than two units fall in the band, or when
+   * their \f$t\f$ do not determine a line with \f$b \ne 0\f$.
+   *
+   * \param y The response of every unit.
+   * \param t The node's data column, one value per unit in the order of `y`.
+   * \param inputs Output: the start of each of the node's n_inputs() inputs, \f$(A, x_m, s)\f$.
+   * \see pointwise_node_kind, \ref engine
+   */
+  void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const {
+    if (kind != pointwise_node_kind::logistic_curve)
+      throw std::invalid_argument("pointwise_node::start_from_data: a link node has no start of its own");
+    double A = 0.0;
+    for (double v : y) A = v > A ? v : A;
+    if (!(A > 0.0)) throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve needs a positive response");
+    A *= 1.05;
+    double n = 0.0, st = 0.0, sz = 0.0, stt = 0.0, stz = 0.0;
+    for (std::size_t i = 0; i < y.size(); ++i) {
+      const double p = y[i] / A;
+      if (!(p > 0.05 && p < 0.95)) continue;
+      const double z = std::log(p / (1.0 - p));
+      n += 1.0, st += t[i], sz += z, stt += t[i] * t[i], stz += t[i] * z;
+    }
+    const double den = n * stt - st * st, b = n > 1.0 && den != 0.0 ? (n * stz - st * sz) / den : 0.0;
+    if (!(std::isfinite(b) && b != 0.0))
+      throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve's band 0.05 A < y < 0.95 A "
+                                  "does not determine a line in t");
+    const double a = (sz - b * st) / n;
+    inputs[0] = A, inputs[1] = -a / b, inputs[2] = 1.0 / b;
+  }
 };
 
 namespace detail_node {

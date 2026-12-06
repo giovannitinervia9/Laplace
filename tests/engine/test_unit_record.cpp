@@ -100,6 +100,18 @@ std::vector<lb::scalar_bijector_map> links(int k) {
   }
 }
 
+// f applied to case k's instance, the wrapper built by its own factory
+template <class F>
+auto with_instance(int k, F f) {
+  switch (k) {
+    case TRUNC_GAUSS: return f(ld::truncated(ld::gaussian1_distrib{0.0, 1.0}, trunc_lower, trunc_upper));
+    case TRUNC_BINOM: return f(ld::truncated(ld::binomial_distrib{0.5, 10.0}, 0.5, ld::distrib_infinity));
+    case LOG_GAMMA: return f(ld::transformed(ld::gamma1_distrib{1.0, 0.5}, lb::scalar_bijector{lb::scalar_bijector_map::log}));
+    case HELD_MEAN: return f(ld::fixed<ld::coord_of<ld::gamma1_distrib>("mu")>(ld::gamma1_distrib{held_mu, 0.5}, held_mu));
+    default: return f(zero_gamma{.parent = ld::gamma1_distrib{1.0, 0.5}, .atom_alr = {0.0}, .point = {0.0}});
+  }
+}
+
 // Each predictor r reads an intercept (coordinate 2 r) and the covariate x (2 r + 1); predictor 0 also a
 // group intercept when G > 0. The instance the model holds is the wrapper built by its own factory.
 le::row_model_spec wrapper_spec(int k, int n, int G, std::uint64_t seed) {
@@ -162,13 +174,7 @@ le::row_model_spec wrapper_spec(int k, int n, int G, std::uint64_t seed) {
     else s.param_value[p] = R + static_cast<int>(s.nodes.size()), s.nodes.push_back(node(p, lk[p]));
   }
   if (k == TRUNC_BINOM) s.data_column = {size}, s.distrib_data = {0};
-  switch (k) {
-    case TRUNC_GAUSS: s.distrib_instance = le::make_row_distrib_instance(ld::truncated(ld::gaussian1_distrib{0.0, 1.0}, trunc_lower, trunc_upper)); break;
-    case TRUNC_BINOM: s.distrib_instance = le::make_row_distrib_instance(ld::truncated(ld::binomial_distrib{0.5, 10.0}, 0.5, ld::distrib_infinity)); break;
-    case LOG_GAMMA: s.distrib_instance = le::make_row_distrib_instance(ld::transformed(ld::gamma1_distrib{1.0, 0.5}, lb::scalar_bijector{lb::scalar_bijector_map::log})); break;
-    case HELD_MEAN: s.distrib_instance = le::make_row_distrib_instance(ld::fixed<ld::coord_of<ld::gamma1_distrib>("mu")>(ld::gamma1_distrib{held_mu, 0.5}, held_mu)); break;
-    default: s.distrib_instance = le::make_row_distrib_instance(zero_gamma{.parent = ld::gamma1_distrib{1.0, 0.5}, .atom_alr = {0.0}, .point = {0.0}}); break;
-  }
+  s.distrib_instance = with_instance(k, [](const auto& d) { return le::make_row_distrib_instance(d); });
   return s;
 }
 
@@ -392,4 +398,37 @@ TEST_CASE("engine unit record: an instance of another distrib, or none for a wra
   CHECK(none.find("the distrib at index 0 of the list holds more than its parameters and data fields: give "
                   "row_model_spec::distrib_instance") != std::string::npos);
   CHECK_THROWS_AS(le::assemble_row_model<wrapper_distribs>(m0, x, le::row_quantity::value, out), std::invalid_argument);
+}
+
+// The start without x0 (row_model_start_value) through each wrapper: theta^(0) is the wrapper's own start
+// from the sample, read back with distrib_param_values (the free slot only for the held mean, the parent's
+// parameters then the log-ratio for the mixture), each through its link onto its predictor's intercept, the
+// slopes 0; the glm fitted from it reaches the point of the fit from near the simulation's coefficients.
+TEST_CASE("engine unit record: the wrappers' glms started without x0") {
+  for (int k = 0; k < 5; ++k) {
+    const auto s = wrapper_spec(k, 2000, 0, 1201 + k);
+    const auto m = le::build_row_model(s, case_params[k], 16);
+    const int N = m.n_coordinates();
+    const auto x = le::row_model_start_value<wrapper_distribs>(m);
+    REQUIRE(static_cast<int>(x.size()) == N);
+    const std::vector<double> data = k == TRUNC_BINOM ? s.data_column[0] : std::vector<double>{};
+    const auto theta = with_instance(k, [&](const auto& d) {
+      const auto a = ld::distrib_param_values(ld::distrib_start_value(d, s.y, data));
+      return std::vector<double>(a.begin(), a.end());
+    });
+    REQUIRE(static_cast<int>(theta.size()) == case_params[k]);
+    const auto lk = links(k);
+    std::vector<double> want(N, 0.0);
+    for (int p = 0; p < case_params[k]; ++p) want[2 * p] = lb::scalar_bijector{lk[p]}.forward(theta[p]);
+    // the units are summed in the model's order, which is not the data's: the last bits move
+    for (int j = 0; j < N; ++j) CHECK(std::abs(x[j] - want[j]) <= 1e-13 * (1.0 + std::abs(want[j])));
+    le::row_model_objective<wrapper_distribs, lo::sparse_curvature_matrix> o(m, {});
+    const auto rt = le::fit_inner(o, vec(near_truth(k)), tight()).optimizer;
+    const auto r1 = le::fit_inner(o, tight()).optimizer;
+    MESSAGE(std::string(case_name[k]), ": start ", x[0], " ... (theta0 ", theta[0], "), from the start ", r1.iterations,
+            " iterations, from near the truth ", rt.iterations);
+    REQUIRE(lo::optimizer_succeeded(rt.status));
+    REQUIRE(lo::optimizer_succeeded(r1.status));
+    for (int j = 0; j < N; ++j) CHECK(std::abs(r1.point(j) - rt.point(j)) <= 1e-7 * (1.0 + std::abs(rt.point(j))));
+  }
 }

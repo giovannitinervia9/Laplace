@@ -869,3 +869,160 @@ TEST_CASE("engine discrete: negbin2 fits from zero end within a bound") {
     CHECK(q.optimizer.iterations <= 200);
   }
 }
+
+namespace {
+
+// theta^(0) of law D from the sample, through the distrib's own start (the reference of the engine's start)
+template <class D>
+std::vector<double> sample_theta(const std::vector<double>& y, const std::vector<double>& data = {}) {
+  const auto a = ld::distrib_param_values(ld::distrib_start_value(D{}, y, data));
+  return std::vector<double>(a.begin(), a.end());
+}
+
+std::vector<double> start_of(const le::row_model& m) { return le::row_model_start_value<discrete_distribs>(m); }
+
+// the inner fit without penalties from the model's own start (fit_inner without x0)
+lo::optimizer_report fit_from_start(const le::row_model& m) {
+  le::row_model_objective<discrete_distribs, lo::sparse_curvature_matrix> o(m, {});
+  return le::fit_inner(o, tight()).optimizer;
+}
+
+double logit(double p) { return std::log(p / (1.0 - p)); }
+
+}  // namespace
+
+// The start without x0 (row_model_start_value): theta^(0) of the distrib from the sample, through the link onto
+// the intercept, every other coordinate 0; the fit from it reaches the point of the fit from zeros.
+TEST_CASE("engine discrete: the glms started without x0") {
+  for (int distrib : {POISSON, BERNOULLI, NEGBIN2}) {
+    const auto s = distrib == NEGBIN2 ? negbin_spec(3000, 0, 301) : glm_spec(distrib, 2000, 0, 201 + distrib);
+    const auto m = le::build_row_model(s, distrib == NEGBIN2 ? 2 : 1, 7);
+    const int N = m.n_coordinates();
+    const auto x = start_of(m);
+    REQUIRE(static_cast<int>(x.size()) == N);
+    std::vector<double> want(N, 0.0);
+    if (distrib == POISSON) want[0] = std::log(sample_theta<ld::poisson_distrib>(s.y)[0]);
+    else if (distrib == BERNOULLI) want[0] = logit(sample_theta<ld::bernoulli_distrib>(s.y)[0]);
+    else {
+      const auto th = sample_theta<ld::negbin2_distrib>(s.y);
+      want[0] = std::log(th[0]), want[2] = std::log(th[1]);
+    }
+    // the units are summed in the model's order, which is not the data's: the last bits move
+    for (int j = 0; j < N; ++j) CHECK(std::abs(x[j] - want[j]) <= 1e-13 * (1.0 + std::abs(want[j])));
+    double gmax = 0.0;
+    const auto r0 = fit_glm(m, std::vector<double>(N, 0.0), gmax);
+    const auto r1 = fit_from_start(m);
+    MESSAGE("distrib ", distrib, ": from zeros ", r0.iterations, " iterations, from the start ", r1.iterations);
+    REQUIRE(lo::optimizer_succeeded(r0.status));
+    REQUIRE(lo::optimizer_succeeded(r1.status));
+    for (int j = 0; j < N; ++j) CHECK(std::abs(r1.point(j) - r0.point(j)) <= 1e-7);
+    CHECK(r1.iterations <= r0.iterations);
+  }
+}
+
+// The binomial start reads the units' sizes (the data field) beside the responses: the intercept is
+// logit(sum y / sum size), not the mean of y over a prototype's size.
+TEST_CASE("engine discrete: a binomial with unequal sizes started without x0") {
+  const auto s = binomial_spec(2000, 0, 901);
+  const auto m = le::build_row_model(s, 1, 7);
+  double sy = 0.0, sn = 0.0;
+  for (std::size_t i = 0; i < s.y.size(); ++i) sy += s.y[i], sn += s.data_column[0][i];
+  const auto x = start_of(m);
+  CHECK(std::abs(x[0] - logit(sy / sn)) <= 1e-13);
+  CHECK(x[1] == 0.0);
+  double gmax = 0.0, b0 = 0.0, b1 = 0.0;
+  const auto r = fit_from_start(m);
+  REQUIRE(lo::optimizer_succeeded(r.status));
+  irls_binomial(s, b0, b1);
+  CHECK(std::max(std::abs(r.point(0) - b0), std::abs(r.point(1) - b1)) <= 1e-8);
+  (void)gmax;
+}
+
+// A Poisson glm with a large log exposure as the offset: the start's intercept is log(mean y) less the mean of
+// the offset, so that the start's linear predictor has the sample's mean on average.
+TEST_CASE("engine discrete: a Poisson glm with a log exposure started without x0") {
+  rng r(911);
+  const int n = 2000;
+  le::row_model_spec s;
+  s.n_predictors = 1, s.distrib = POISSON, s.n_global = 2;
+  std::vector<double> x(n), one(n, 1.0), off(n);
+  s.y.resize(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = r.norm(), off[i] = std::log(1000.0 + 9000.0 * r.unif());
+    s.y[i] = draw_poisson(r, std::exp(off[i] - 6.0 + 0.5 * x[i]));
+  }
+  s.offset = {off};
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  s.nodes = {node(0, laplace::bijector::scalar_bijector_map::log)};
+  s.param_value = {1};
+  const auto m = le::build_row_model(s, 1, 7);
+  double my = 0.0, mo = 0.0;
+  for (int i = 0; i < n; ++i) my += s.y[i], mo += off[i];
+  my /= n, mo /= n;
+  const auto x0 = start_of(m);
+  CHECK(std::abs(x0[0] - (std::log(my) - mo)) <= 1e-12 * std::abs(std::log(my) - mo));
+  CHECK(x0[1] == 0.0);
+  double gmax = 0.0;
+  const auto rt = fit_glm(m, {-6.0, 0.5}, gmax);  // from the simulation's coefficients
+  const auto r1 = fit_from_start(m);
+  const auto r0 = fit_glm(m, {0.0, 0.0}, gmax);
+  MESSAGE("log exposure: from the start ", r1.iterations, " iterations (status ", static_cast<int>(r1.status),
+          "), from zeros ", r0.iterations, " (status ", static_cast<int>(r0.status), "), from the truth ", rt.iterations);
+  REQUIRE(lo::optimizer_succeeded(rt.status));
+  REQUIRE(lo::optimizer_succeeded(r1.status));
+  for (int j = 0; j < 2; ++j) CHECK(std::abs(r1.point(j) - rt.point(j)) <= 1e-7);
+}
+
+// The criterion without x0 (its first inner fit from the model's start) reaches the marginal fit of the
+// criterion from zeros.
+TEST_CASE("engine discrete: the glmms' criterion without x0") {
+  for (int distrib : {POISSON, BERNOULLI, NEGBIN2}) {
+    const auto s = distrib == NEGBIN2 ? negbin_spec(600, 12, 401) : glm_spec(distrib, 600, 12, 401 + distrib);
+    const auto m = le::build_row_model(s, distrib == NEGBIN2 ? 2 : 1, 7);
+    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+    const std::vector<double> u0 = {std::log(0.8)};
+    lo::newton_optimizer<> outer;
+    outer.stop_rule.tolerance = 1e-12;
+    le::laplace_marginal_criterion<discrete_distribs> c0(m, pen, hyper, {}, {}, std::vector<double>(m.n_coordinates(), 0.0), tight());
+    le::laplace_marginal_criterion<discrete_distribs> c1(m, pen, hyper, {}, {}, tight());
+    const auto r0 = le::fit_marginal(c0, vec(u0), outer), r1 = le::fit_marginal(c1, vec(u0), outer);
+    MESSAGE("distrib ", distrib, ": outer iterations from zeros ", r0.optimizer.iterations, ", from the start ",
+            r1.optimizer.iterations, "; inner fits ", r0.counts.inner_fits, " and ", r1.counts.inner_fits);
+    REQUIRE(lo::optimizer_succeeded(r0.optimizer.status));
+    REQUIRE(lo::optimizer_succeeded(r1.optimizer.status));
+    CHECK(std::abs(r1.optimizer.value - r0.optimizer.value) <= 1e-9 * std::abs(r0.optimizer.value));
+    CHECK(std::abs(r1.optimizer.point(0) - r0.optimizer.point(0)) <= 1e-6);
+  }
+}
+
+// The zero-truncated negbin2 glm and glmm of the non-finite-information test (mean intercept 5), and the
+// negbin2 itself on the same data with its zeros, fitted from the model's own start (fit_inner without x0)
+// under the default curvature: each converges, at the optimum of the fit under the observed curvature.
+TEST_CASE("engine discrete: the zero-truncated negbin2 glm and glmm started without x0" * doctest::test_suite("slow")) {
+  using clk = std::chrono::steady_clock;
+  for (bool zt : {true, false})
+    for (int G : {0, 12}) {
+      const auto s = ztnb_spec(600, G, 401, zt);
+      const auto m = le::build_row_model(s, 2, 7);
+      std::vector<le::penalty_term> pen;
+      std::vector<double> h;
+      if (G > 0) pen = {group_gaussian_prior(s, 0, 0, 1.0)}, h = {0.8};
+      auto run = [&]<class List>(List) {
+        le::row_model_objective<List, lo::sparse_curvature_matrix> o(m, pen, h);
+        const auto t0 = clk::now();
+        const auto r = le::fit_inner(o, tight());
+        const double sec = std::chrono::duration<double>(clk::now() - t0).count();
+        le::row_model_objective<List, lo::sparse_curvature_matrix> obs(m, pen, h, le::row_curvature::observed);
+        const auto q = le::fit_inner(obs, tight());
+        MESSAGE(std::string(zt ? "zero-truncated" : "negbin2"), " G ", G, " from the start: status ", static_cast<int>(r.optimizer.status),
+                " in ", r.optimizer.iterations, " iterations, ", sec, " s, f ", r.optimizer.value, " against ", q.optimizer.value,
+                " (observed curvature, ", q.optimizer.iterations, " iterations)");
+        REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+        REQUIRE(lo::optimizer_succeeded(q.optimizer.status));
+        CHECK(std::abs(r.optimizer.value - q.optimizer.value) <= 1e-10 * std::abs(q.optimizer.value));
+      };
+      if (zt) run(ztnb_distribs{});
+      else run(discrete_distribs{});
+    }
+}

@@ -17984,3 +17984,60 @@ order 2 and refuses order 3. The catalogue's behaviour is unchanged: the engine'
 5 runs (7 on CUDA) in each of 3 rounds, medians of the rounds: gcc on one thread 1.284 against 1.309 s,
 on 16 threads 0.1945 against 0.1956 s, CUDA 0.0784 against 0.0782 s. The gcc results are bit-identical;
 the CUDA ones differ in the last digits from run to run, as the base's own runs do.
+
+## The engine's start without a caller's x0 (2026-12-06)
+
+**What.** The inner fit and the marginal criterion took a start `x0` from the caller, and every test passed
+zeros or a start written by hand. From zeros a Gaussian whose location is 100 and whose log sigma is -4
+did not converge within 200 Newton iterations, and a negbin2 glmm whose mean intercept is 5 did not end
+one iteration in 300 s; a model with a logistic curve was not admissible from zeros (its scale input is 0).
+`row_model_start_value(m)` now reads a start from the model's declarations and its data, without a fit:
+
+- theta^(0) is the distrib's own start from the sample of units (`distrib_start_value` on the responses
+  and the data fields of the unit records, read back with `distrib_param_values`), unweighted;
+- each parameter is placed on the value that feeds it: a linear predictor, or a chain of link nodes
+  down to one, puts g(theta^(0)_p) on that predictor's intercept (a global coordinate whose design entry
+  is 1 on every unit) less the mean of the predictor's offset over the units;
+- a nonlinear node with a start of its own (`pointwise_node::start_from_data`; the logistic curve:
+  A = 1.05 max y, then the least-squares line of logit(y / A) on t over 0.05 A < y < 0.95 A) starts its
+  inputs the same way; its start reads the response on the node's scale, so it is taken only for the
+  location (parameter 0);
+- every other coordinate is 0; a parameter fed by a node without a start, and a node's input fed by a
+  nonlinear node's output, are refused with the reason.
+
+`fit_inner(objective, newton)` and the criterion's constructor without `x0` start from it.
+
+**Test.** Measured on gcc, inner Newton at tolerance 1e-15 (iterations to convergence):
+
+| model | from zeros | from the start |
+|---|---|---|
+| Poisson glm, 2000 units | 4 | 4 |
+| Bernoulli glm, 2000 units | 4 | 4 |
+| negbin2 glm, 3000 units | 7 | 4 |
+| Poisson glm, offset log exposure in [log 1000, log 10000] | 10 | 4 (2 from the simulation's coefficients) |
+| Gaussian, location 100, log sigma -4 | not converged in 200 | 6 (3 from the simulation's coefficients) |
+| gamma with a logistic curve (lk3, 2000 units) | not admissible | 11 (9 from the hand-written start) |
+| zero-truncated negbin2 glm, mean intercept 5, 600 units | line search failed after 1 | 5 |
+| the same with a Gaussian group prior, 12 groups | line search failed after 1 | 6 |
+| negbin2 glm on the same data with its zeros | line search failed after 1 | 6 |
+| the same with a Gaussian group prior, 12 groups | line search failed after 2 | 5 |
+
+Through the wrappers (2000 units, iterations from the start against iterations from near the simulation's
+coefficients): a truncated Gaussian 5 against 5, a zero-truncated binomial with its size per unit 4 against 3,
+a gamma under the log map 5 against 4, a gamma with its mean held 3 against 3, a zero-adjusted gamma 4 against 4.
+
+The four negative binomial fits from the start end at the value of the fit under the observed curvature within
+1e-10 relative (the zero-truncated glmm takes 2.07 s on gcc with 8 threads and 11.6 s on the CUDA build, its
+expected information a generic sum over the support; the other three take under 0.03 s). Each fit from the start reaches the point of the reference fit
+within 1e-7 (1e-9 for the far Gaussian);
+the start itself equals g(theta^(0)) of the distrib's own start within 1e-13 relative (the units are
+summed in the model's order); the binomial with unequal sizes starts at logit(sum y / sum n); the
+criterion of the Poisson, Bernoulli and negbin2 glmms without `x0` reaches the marginal fit from zeros in
+the same outer iterations and inner fits, V within 1e-9 relative. On exact logistic data whose asymptote
+is 1.05 times their largest value, the curve's start recovers (A, x_m, s) within 1e-11 relative.
+
+**Speed.** Not on any kernel's path: the start copies the unit records, the design and the offsets to the
+host once and reads them there. `engine_reml_fit lk` on 100000 rows, which passes its own start, is
+unchanged within noise (best of 5 runs, 7 on CUDA, in each of 3 rounds, processes alternated, best round:
+gcc on 1 thread 1.274 against 1.265 s, on 16 threads 0.1937 against 0.1936 s, CUDA 0.0785 against
+0.0783 s), with the same estimates bit for bit on gcc.

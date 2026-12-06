@@ -33,6 +33,7 @@
 // one that needs no more than it computed runs no kernel (plan, 7.9 point 6).
 // It counts the kernels it runs and the time spent in them.
 
+#include <laplace/distrib/generic_start.hpp>
 #include <laplace/engine/penalty_term.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/optimizers/dense_curvature_solver.hpp>
@@ -50,6 +51,7 @@
 #include <cmath>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -274,6 +276,132 @@ class penalty_set {
   }
 };
 
+namespace detail_inner_start {
+
+// The model an inner objective fits, for the overloads of fit_inner() without x0 (a friend of the objective).
+struct model_access;
+
+// The distrib's parameters theta^(0) from the sample: its own start_value through distrib_start_value(), on
+// the units' responses and data fields, read back with distrib_param_values().
+template <class D>
+std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
+  const D d = distrib::distrib_start_value(detail_rows::model_instance<D>(m), y, data);
+  const auto a = distrib::distrib_param_values(d);
+  return std::vector<double>(a.begin(), a.end());
+}
+
+[[noreturn]] inline void refuse(const std::string& what) {
+  throw std::invalid_argument("row_model_start_value: " + what + "; give x0");
+}
+
+}  // namespace detail_inner_start
+
+/**
+ * \ingroup engine
+ * \brief A start of the inner fit read from the model's declarations and its data, without a fit.
+ *
+ * \f$\theta^{(0)}\f$ is the distrib's own start from the sample of units (distrib::distrib_start_value()
+ * on the responses and the data fields of the unit records, unweighted: the start takes no observation
+ * weights). Each parameter \f$p\f$ is then placed on the value that feeds it:
+ * - a linear predictor \f$r\f$, or a `link` node whose input is \f$r\f$ (through its link
+ *   \f$g\f$, as \f$g(\theta^{(0)}_p)\f$, a chain of links followed down to the predictor): the
+ *   intercept of \f$r\f$ (a global coordinate whose design entry for \f$r\f$ is 1 on every unit) is
+ *   set to that value less the mean of \f$r\f$'s offset over the units, so that the start's linear
+ *   predictor has the value on average (an earlier design ignored the offsets);
+ * - a nonlinear node with a start of its own (pointwise_node::start_from_data(), which reads the
+ *   response on the node's scale and is therefore taken only for parameter 0, the location): each of
+ *   its inputs is placed the same way.
+ *
+ * Every other coordinate, latent ones included, is 0, and so is a predictor's start when it has no
+ * intercept or the value is not finite. Throws `std::invalid_argument`, with the reason, when a
+ * parameter is fed by a node that supplies no start (a nonlinear node feeding a parameter other than the
+ * location, or one whose data do not determine its start), when a node's input is the output of a
+ * nonlinear node, and when the model has no units. Runs on the host; copies the model's data from the
+ * device once.
+ *
+ * \tparam List `distrib_list` of the distribs the model may name.
+ * \param m Built model.
+ * \return The start, \f$N\f$ coordinates.
+ * \see distrib::distrib_start_value(), pointwise_node::start_from_data(), fit_inner(), \ref engine
+ */
+template <class List>
+std::vector<double> row_model_start_value(const row_model& m) {
+  using detail_inner_start::refuse;
+  check_row_model_distrib<List>(m);
+  const auto& V = m.view;
+  const int n = V.n, N = m.n_coordinates(), R = V.R, Q = V.unit_record_size - 1;
+  if (n < 1) refuse("the model has no units");
+  const auto rec = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.unit_record);
+  std::vector<double> y(n), data(static_cast<std::size_t>(n) * Q);
+  for (int i = 0; i < n; ++i) {
+    y[i] = rec(i, 0);
+    for (int j = 0; j < Q; ++j) data[static_cast<std::size_t>(i) * Q + j] = rec(i, 1 + j);
+  }
+  std::vector<double> theta;
+  [&]<class... Ds>(distrib_list<Ds...>) {
+    int k = 0;
+    ((k++ == m.distrib ? (theta = detail_inner_start::distrib_start<Ds>(m, y, data), true) : false), ...);
+  }(List{});
+
+  // the intercept of each predictor and the mean of its offset
+  const auto dv = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_value);
+  const auto ds = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_slot);
+  const auto ep = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.entry_predictor);
+  std::vector<int> intercept(R, -1);
+  for (int e = 0; e < V.width; ++e) {
+    const int r = ep(e), c = ds(0, e);
+    if (intercept[r] >= 0 || c < 0 || c >= V.n_global) continue;
+    bool one = true;
+    for (int i = 0; one && i < n; ++i) one = ds(i, e) == c && dv(i, e) == 1.0;
+    if (one) intercept[r] = c;
+  }
+  std::vector<double> offset_mean(R, 0.0);
+  if (V.has_offset) {
+    const auto off = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.offset);
+    for (int r = 0; r < R; ++r) {
+      for (int i = 0; i < n; ++i) offset_mean[r] += off(i, r);
+      offset_mean[r] /= n;
+    }
+  }
+
+  std::vector<double> x(N, 0.0);
+  // value k at a: on the intercept of its predictor, through the links of a chain of link nodes
+  auto place = [&](auto&& self, int k, double a) -> void {
+    if (k < R) {
+      if (intercept[k] >= 0 && std::isfinite(a)) x[intercept[k]] = a - offset_mean[k];
+      return;
+    }
+    const auto& nd = V.nodes[k - R];
+    if (nd.kind != pointwise_node_kind::link)
+      refuse("a node's input is the output of nonlinear node " + std::to_string(k - R) + ", which has no inverse");
+    self(self, nd.input[0], nd.link.forward(a));
+  };
+  for (int p = 0; p < V.P; ++p) {
+    const int k = V.param_value[p];
+    if (k < R || V.nodes[k - R].kind == pointwise_node_kind::link) {
+      place(place, k, theta[p]);
+      continue;
+    }
+    const auto& nd = V.nodes[k - R];
+    if (p != 0)
+      refuse("parameter " + std::to_string(p) + " is fed by nonlinear node " + std::to_string(k - R) +
+             ", whose start reads the response and so starts the location (parameter 0) only");
+    std::vector<double> t(n);
+    {
+      const auto dc = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.data);
+      for (int i = 0; i < n; ++i) t[i] = dc(i, nd.data_column);
+    }
+    double in[pointwise_node_input_capacity];
+    try {
+      nd.start_from_data(y, t, in);
+    } catch (const std::invalid_argument& e) {
+      refuse("node " + std::to_string(k - R) + ": " + e.what());
+    }
+    for (int j = 0; j < nd.n_inputs(); ++j) place(place, nd.input[j], in[j]);
+  }
+  return x;
+}
+
 /**
  * \ingroup engine
  * \brief Inner objective \f$F(x) = -\sum_i w_i \ell_i(x) + \sum_t \sum_r \mathrm{pen}_t(x_{C_{tr}}; \theta_t)\f$ for the library's optimizers.
@@ -473,6 +601,7 @@ class row_model_objective {
   }
 
  private:
+  friend struct detail_inner_start::model_access;
   const row_model* model_;
   int n_;
   penalty_set pen_;
@@ -841,6 +970,63 @@ inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_poi
   r.optimizer = optimizers::minimize(newton, objective, x0);
   r.kernels = objective.counts();
   return r;
+}
+
+namespace detail_inner_start {
+
+struct model_access {
+  template <class List, class Curvature>
+  static const row_model& of(const row_model_objective<List, Curvature>& o) { return *o.model_; }
+  template <class List, class Curvature>
+  static const row_model& of(const row_model_composite_objective<List, Curvature>& o) { return of(o.smooth()); }
+};
+
+// Options of an optimizer, not a starting point: what tells the overloads without x0 from fit_inner(objective, x0)
+template <class T>
+concept optimizer_options = !std::is_convertible_v<T, optimizers::optimizer_point>;
+
+}  // namespace detail_inner_start
+
+/**
+ * \ingroup engine
+ * \brief As fit_inner(objective, x0, newton), from row_model_start_value() of the objective's model.
+ *
+ * Held coordinates are held at their value in that start.
+ *
+ * \tparam List distrib_list of the objective.
+ * \tparam Curvature Curvature matrix of the objective.
+ * \tparam Newton Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
+ * \param objective Inner objective.
+ * \param newton Configured `newton_optimizer` options.
+ * \return As fit_inner(objective, x0, newton).
+ * \see row_model_start_value(), \ref engine
+ */
+template <class List, class Curvature, detail_inner_start::optimizer_options Newton = optimizers::newton_optimizer<>>
+inner_fit_report fit_inner(row_model_objective<List, Curvature>& objective, const Newton& newton = {}) {
+  const auto x = row_model_start_value<List>(detail_inner_start::model_access::of(objective));
+  optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", x.size());
+  for (std::size_t j = 0; j < x.size(); ++j) x0(j) = x[j];
+  return fit_inner(objective, optimizers::optimizer_point(x0), newton);
+}
+
+/**
+ * \ingroup engine
+ * \brief As fit_inner(objective, x0, newton) for the composite objective, from row_model_start_value() of its model.
+ *
+ * \tparam List distrib_list of the objective.
+ * \tparam Curvature Curvature matrix of the smooth part.
+ * \tparam Newton Optimizer type (a proximal Newton optimizer for this objective).
+ * \param objective Composite inner objective.
+ * \param newton Configured optimizer options.
+ * \return As fit_inner(objective, x0, newton).
+ * \see row_model_start_value(), \ref engine
+ */
+template <class List, class Curvature, detail_inner_start::optimizer_options Newton>
+inner_fit_report fit_inner(row_model_composite_objective<List, Curvature>& objective, const Newton& newton) {
+  const auto x = row_model_start_value<List>(detail_inner_start::model_access::of(objective));
+  optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", x.size());
+  for (std::size_t j = 0; j < x.size(); ++j) x0(j) = x[j];
+  return fit_inner(objective, optimizers::optimizer_point(x0), newton);
 }
 
 }  // namespace laplace::engine

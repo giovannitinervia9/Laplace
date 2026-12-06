@@ -243,6 +243,27 @@ class laplace_marginal_criterion {
 
   /**
    * \ingroup engine
+   * \brief Builds the criterion with the first inner fit started from row_model_start_value() of the model.
+   *
+   * As the constructor with `x0`, which is here row_model_start_value(m): the `fixed` coordinates are held
+   * at their value in that start. Throws `std::invalid_argument` also when the model has no start without
+   * `x0` (row_model_start_value() gives the reason).
+   *
+   * \param m Built model (must outlive the criterion).
+   * \param penalties Penalty terms.
+   * \param hyperparameters One per outer hyperparameter.
+   * \param outer_coordinates Coordinates estimated on the criterion (\f$\psi\f$).
+   * \param fixed Coordinates held at their value in the start and not estimated.
+   * \param inner_newton Options of the inner Newton fits.
+   */
+  laplace_marginal_criterion(const row_model& m, std::vector<penalty_term> penalties,
+                             std::vector<penalty_hyperparameter> hyperparameters, std::vector<int> outer_coordinates,
+                             std::vector<int> fixed, optimizers::newton_optimizer<> inner_newton = {})
+      : laplace_marginal_criterion(m, std::move(penalties), std::move(hyperparameters), std::move(outer_coordinates),
+                                   std::move(fixed), row_model_start_value<List>(m), inner_newton) {}
+
+  /**
+   * \ingroup engine
    * \brief Length \f$K + |\psi|\f$ of the outer vector \f$u\f$.
    * \return Number of outer coordinates.
    */
