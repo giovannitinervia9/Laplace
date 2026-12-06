@@ -17921,17 +17921,25 @@ to 1987, 3800 lines, is identical before and after.
 
 **What it closes.** With the check, an inflated atom at a point outside the parent's support has mass
 pi_j and nothing of the parent: the parent's mass there is exp(-infinity) = 0, so the closed information
-of atom_mixture (the entry on the closed expected information of inflated atoms) takes the branch
-pa = 0 at that atom. Three cells over poisson (3) are added to the references from the definition (tools/reference/distrib_atom_inflated_info.py, now 16 cells and
-3185 components; the 2885 earlier rows are unchanged): one atom at 2.5 (u = 0), one at -1 (u = 0.5), and
-two atoms at 0 and 2.5 (u = 0, -1), the one inside the support and the other off it. The closed form
-against them, in that entry's normalization, by order 0-4: 0.993 2.06 3.92 3.61 3.28 eps on gcc and 0.993
-1.38 2.8 5.41 4.2 on the CUDA build; the test bounds them apart at 1.5 times the worse, 1.49 3.09 5.88
-8.12 6.3. The generic sum on the same cells is within 3.12 6.19 3.85 4.81 6.47 eps on gcc and 1.56 6.19
-4.52 3.37 8.86 on the CUDA build; it is not compared in the test.
+of atom_mixture (the entry on the closed expected information of inflated atoms) takes the branch pa = 0
+at that atom. Three cells over poisson (3) are added to the references from the definition
+(tools/reference/distrib_atom_inflated_info.py, now 16 cells and 3185 components; the 2885 earlier rows
+are unchanged): one atom at 2.5 (u = 0), one at -1 (u = 0.5), and two atoms at 0 and 2.5 (u = 0, -1), the
+one inside the support and the other off it. The closed form against them, in that entry's normalization,
+by order 0-4: 0.993 2.06 3.92 3.61 3.28 eps on gcc and 0.993 1.38 2.8 5.41 4.2 on the CUDA build; the
+test bounds them apart at 1.5 times the worse, 1.49 3.09 5.88 8.12 6.3. The generic sum on the same cells
+is within 3.12 6.19 3.85 4.81 6.47 eps on gcc and 1.56 6.19 4.52 3.37 8.86 on the CUDA build; it is not
+compared in the test.
 
 **The test.** A new test evaluates `logpmf` of the four laws inside a kernel at -1, 2.5, -0.5, 1e-300
 and NaN, each -infinity by an exact comparison, and at 0 and 3, each finite. The references of the
 geometric and negative binomial tests hold the log mass at y = 2.5 as the formula's continuation (they
 were written to exercise the floor of the cumulative functions); those rows now check -infinity exactly,
 and every bound is unchanged.
+
+**Infinity (2026-12-06).** y = +infinity passed the check above (it is >= 0 and equal to its floor), and
+poisson, negbin2 and negbin1 then returned NaN from their formula, on gcc and on the CUDA build alike;
+geometric returned -infinity from its formula, and binomial and betabinom through their upper bound. The
+check of those three now reads `if (!(y >= 0 && y < infinity) || y != floor(y)) return -infinity`, so
+every one of the six laws returns -infinity at +infinity, and the test evaluates the six there by an
+exact comparison. The value at every non-negative integer y is unchanged.

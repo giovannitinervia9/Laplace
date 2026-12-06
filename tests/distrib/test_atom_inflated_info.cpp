@@ -3,10 +3,11 @@
 // mpmath references of tools/reference/distrib_atom_inflated_info.py (from the definition, a sum over
 // the support of truncated power series) and against the library's generic sum, inside a Kokkos kernel
 // on the default execution space. Cells: poisson (3) with one atom at 0 (u = -2, 0, 3, 10) or at 2, and
-// two atoms at 0 and 4, and off its support one atom at 2.5 or at -1 and two at 0 and 2.5; negbin2 (2, 1.5) with one atom at 0 (u = -1, 2) and two at 0 and 1; betabinom
-// (0.3, 0.2, 20) with one atom at 0, at 20 or at 25 (outside the support, where the parent has no mass),
-// and two atoms at 0 and 25. Errors in eps of the largest component of the same
-// parameter pair and order (of the same order when that pair is zero up to rounding). Set LAPLACE_PRINT_ERRORS=1 to print the worst by parent and order.
+// two atoms at 0 and 4, and off its support one atom at 2.5 or at -1 and two at 0 and 2.5; negbin2
+// (2, 1.5) with one atom at 0 (u = -1, 2) and two at 0 and 1; betabinom (0.3, 0.2, 20) with one atom at 0,
+// at 20 or at 25 (outside the support, where the parent has no mass), and two atoms at 0 and 25. Errors
+// in eps of the largest component of the same parameter pair and order (of the same order when that pair
+// is zero up to rounding). Set LAPLACE_PRINT_ERRORS=1 to print the worst by parent and order.
 #include <doctest/doctest.h>
 
 #include <laplace/distrib/atom_mixture.hpp>

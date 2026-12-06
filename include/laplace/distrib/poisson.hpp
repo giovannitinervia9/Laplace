@@ -75,11 +75,11 @@ struct poisson_distrib {
    *
    * Returns \f$-\mu\f$ at \f$y = 0\f$.
    * \param y Integer observation point \f$y \ge 0\f$.
-   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, or NaN.
+   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, infinite, or NaN.
    * \see distrib_poisson, logpmf_dk()
    */
   LAPLACE_HD double logpmf(double y) const {
-    if (!(y >= 0.0) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support: no mass
+    if (!(y >= 0.0 && y < distrib_infinity) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support
     if (y == 0.0) return -mu;
     return -mu * detail_poisson::deviance_unit(y, mu) - 0.5 * math::log(6.28318530717958647693 * y) -
            math::stirling_error(y);

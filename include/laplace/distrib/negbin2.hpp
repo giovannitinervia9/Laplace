@@ -72,11 +72,11 @@ struct negbin2_distrib {
    * count, with the two deviances taken at the single numerator
    * \f$\Delta = \theta(y - \mu)/(\theta + \mu)\f$.
    * \param y Observation point \f$y \ge 0\f$.
-   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, or NaN.
+   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, infinite, or NaN.
    * \see distrib_negbin2, logpmf_dk()
    */
   LAPLACE_HD double logpmf(double y) const {
-    if (!(y >= 0.0) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support: no mass
+    if (!(y >= 0.0 && y < distrib_infinity) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support
     double G[1];
     detail_negbin::negbin2_partials<0>(mu, theta, y, G);
     return G[0];

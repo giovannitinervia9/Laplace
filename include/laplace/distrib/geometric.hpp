@@ -163,7 +163,7 @@ struct geometric_distrib {
    *
    * Both terms are negative, so nothing cancels.
    * \param y Observation point \f$y \ge 0\f$.
-   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, or NaN.
+   * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, infinite, or NaN.
    * \see distrib_geometric, logpmf_dk()
    */
   LAPLACE_HD double logpmf(double y) const {

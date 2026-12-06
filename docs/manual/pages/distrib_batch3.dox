@@ -152,7 +152,7 @@ p(y; \mu) = \frac{1}{1 + \mu} \left(\frac{\mu}{1 + \mu}\right)^y, \qquad y \in \
 
 The struct sets `kind = distrib_kind::discrete` and `n_params = 1`; the descriptor of `mu` gives the open domain \f$(0, \infty)\f$ and declares the log-mass and the cumulative functions infinitely smooth in it, with no kink and a support that does not move. The support runs from \f$0\f$ upwards without an end, `center()` returns \f$\mu\f$ and `scale()` returns \f$\sqrt{\mu(1 + \mu)}\f$.
 
-Off the support, when \f$y\f$ is negative, not an integer, or NaN, `logpmf()` returns \f$-\infty\f$. Below the support \f$F\f$ is \f$0\f$, so `log_cdf()` returns \f$-\infty\f$ with quiet NaN derivatives while `log_ccdf()` returns \f$0\f$ with vanishing ones. The quantile functions return \f$0\f$ at probability \f$0\f$, \f$+\infty\f$ at probability \f$1\f$, and quiet NaN outside \f$[0, 1]\f$ or at a positive log-probability.
+Off the support, when \f$y\f$ is negative, not an integer, infinite, or NaN, `logpmf()` returns \f$-\infty\f$. Below the support \f$F\f$ is \f$0\f$, so `log_cdf()` returns \f$-\infty\f$ with quiet NaN derivatives while `log_ccdf()` returns \f$0\f$ with vanishing ones. The quantile functions return \f$0\f$ at probability \f$0\f$, \f$+\infty\f$ at probability \f$1\f$, and quiet NaN outside \f$[0, 1]\f$ or at a positive log-probability.
 
 ## Formulas and cancellation-free evaluation
 
