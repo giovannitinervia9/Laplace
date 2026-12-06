@@ -164,7 +164,7 @@ class penalty_evaluator {
   /**
    * \ingroup engine
    * \brief Derivatives `J` in \f$\beta\f$ and `K` in \f$\theta\f$ along the sorted tuple `idx`, in the block layout.
-   * \param J Order in \f$\beta\f$, at most `penalty_max_beta_order`.
+   * \param J Order in \f$\beta\f$, at most `penalty_max_beta_order` and at most `beta_regularity()`.
    * \param K Order in \f$\theta\f$, at most `penalty_max_theta_order` and at most `theta_regularity()`.
    * \param idx Sorted tuple of `K` indices of \f$\theta\f$.
    * \param beta `dim()` coefficients.
@@ -253,6 +253,9 @@ class penalty_evaluator_of final : public penalty_evaluator {
   bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
     if (K > penalty_max_theta_order || J > penalty_max_beta_order || K > P::theta_regularity)
       throw std::invalid_argument("penalty_evaluator: a derivative order the engine does not ask for");
+    if (J > P::beta_regularity)
+      throw std::invalid_argument("penalty_evaluator: an order in beta above the penalty's beta_regularity (" +
+                                  std::to_string(J) + " > " + std::to_string(P::beta_regularity) + ")");
     return dispatch_j(J, K, idx, beta, out, std::make_integer_sequence<int, penalty_max_beta_order + 1>{});
   }
   void prox(const double* v, double t, double* out) override {

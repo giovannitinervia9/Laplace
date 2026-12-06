@@ -352,3 +352,64 @@ TEST_CASE("engine marginal criterion: an inner fit that stalled makes the criter
   CHECK(ok.counts().inner_stalls == 0);
   CHECK(ok.counts().inner_failures == 0);
 }
+
+// beta_regularity read by the engine: the Gaussian group prior of gauss_spec declared C^r in beta for r = 1, 2, 3
+// (its derivatives are those of the smooth law, only the declaration changes). Each phase asks one order of every
+// penalty: the inner Newton and the criterion's value 2, its gradient 3, its Hessian 4. A level below the
+// declared regularity gives the numbers of the smooth prior bit for bit; a level above it is refused, naming the
+// order, and so is the evaluator asked for an order above it. Below 2 the penalty is refused by the smooth inner
+// objective and goes to the non-smooth part of the composite one (which refuses it without a proximal operator).
+namespace regularity_test {
+using uam = ld::univariate_as_multivariate<ld::gaussian1_distrib>;
+template <int R>
+struct capped_prior : lpen::distrib_penalty<uam> {
+  using lpen::distrib_penalty<uam>::distrib_penalty;
+  static constexpr int beta_regularity = R;
+};
+template <int R>
+le::penalty_term capped_group_prior(const le::row_model_spec& s, double tau) {
+  std::vector<std::vector<int>> reps;
+  for (int g = 0; g < s.n_groups; ++g) reps.push_back({s.n_global + g * s.group_width});
+  return le::make_penalty_term(capped_prior<R>(uam(ld::gaussian1_distrib{})), reps, {0}, {tau});
+}
+}  // namespace regularity_test
+
+TEST_CASE("engine marginal criterion: each level asks its order in beta of the penalties' beta_regularity") {
+  using namespace regularity_test;
+  const auto s = gauss_spec(400, 10, 31);
+  const auto m = le::build_row_model(s, 2);
+  const std::vector<double> x0(s.n_global + s.n_groups, 0.0);
+  const auto u = vec({-0.5});
+  le::laplace_marginal_criterion<engine_distribs> smooth(m, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {}, {}, x0, tight());
+  le::laplace_marginal_criterion<engine_distribs> c3(m, {capped_group_prior<3>(s, 1.0)}, {log_scale()}, {}, {}, x0, tight());
+  le::laplace_marginal_criterion<engine_distribs> c2(m, {capped_group_prior<2>(s, 1.0)}, {log_scale()}, {}, {}, x0, tight());
+  lo::optimizer_vector g("g", 1), g3("g3", 1);
+  lo::dense_curvature_matrix H("H", 1, 1);
+  const double v = smooth.value_gradient(u, g);
+  CHECK(std::isfinite(v));
+  CHECK(c2.value(u) == v);
+  CHECK(c3.value_gradient(u, g3) == v);
+  CHECK(g3(0) == g(0));
+  CHECK_THROWS_WITH_AS(c2.value_gradient(u, g3), doctest::Contains("asks order 3 in beta"), std::invalid_argument);
+  CHECK_THROWS_WITH_AS(c3.value_gradient_curvature(u, g3, H), doctest::Contains("asks order 4 in beta"), std::invalid_argument);
+  CHECK(std::isfinite(smooth.value_gradient_curvature(u, g, H)));
+  CHECK_THROWS_WITH_AS(le::laplace_marginal_criterion<engine_distribs>(m, {capped_group_prior<1>(s, 1.0)}, {log_scale()}, {}, {}, x0),
+                       doctest::Contains("beta_regularity 1"), std::invalid_argument);
+  CHECK_THROWS_WITH_AS((le::row_model_objective<engine_distribs, lo::dense_curvature_matrix>(m, {capped_group_prior<1>(s, 1.0)}, {1.0})),
+                       doctest::Contains("asks order 2 in beta"), std::invalid_argument);
+  // the composite objective splits by regularity: the C^1 prior (a Gaussian, so with a proximal operator) goes
+  // to the non-smooth part, the C^2 one to the smooth part
+  using composite = le::row_model_composite_objective<engine_distribs, lo::dense_curvature_matrix>;
+  const composite c1obj(m, {capped_group_prior<1>(s, 1.0)}, {1.0}), c2obj(m, {capped_group_prior<2>(s, 1.0)}, {1.0});
+  CHECK(c1obj.kinked().terms().size() == 1);
+  CHECK(c1obj.smooth().penalties().terms().empty());
+  CHECK(c2obj.kinked().terms().empty());
+  CHECK(c2obj.smooth().penalties().terms().size() == 1);
+  // the evaluator itself: order 2 of a C^2 prior answers, order 3 is refused
+  const auto e = capped_group_prior<2>(s, 1.0).penalty->clone();
+  const double tau = 1.0, b = 0.3;
+  e->set_theta(&tau);
+  std::vector<double> out(e->tensor_size(3), 0.0);
+  CHECK_NOTHROW(e->derivative(2, 0, nullptr, &b, out.data()));
+  CHECK_THROWS_WITH_AS(e->derivative(3, 0, nullptr, &b, out.data()), doctest::Contains("3 > 2"), std::invalid_argument);
+}

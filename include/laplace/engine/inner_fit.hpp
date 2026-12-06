@@ -22,8 +22,9 @@
 // keeps the observed one and the optimizer's rule for a matrix without a
 // factor applies: the eigenvalue correction of a dense H, the scaled shift of
 // a sparse one, its decrement certified through the floor). The penalties add their
-// Hessian in beta to every one of them; away from a kink a penalty with kinks
-// has every derivative, and at a kink its derivatives are one-sided.
+// Hessian in beta to every one of them; every penalty of this objective is at
+// least C2 in beta (beta_regularity() >= 2), and a penalty below goes to
+// row_model_composite_objective.
 //
 // Held coordinates keep their value: their gradient is zero and their row
 // and column of H are those of the identity.
@@ -306,7 +307,8 @@ class row_model_objective {
    *
    * Validates that the model fits its distrib (check_row_model_distrib()), held indices in \f$[0, N)\f$
    * and the penalty terms (throwing `std::invalid_argument` on error), and builds the sparse pattern
-   * once when `sparse` is `true`.
+   * once when `sparse` is `true`. Throws `std::invalid_argument` if any penalty has
+   * `beta_regularity()` below \f$2\f$, the order asked by the inner Newton's Hessian.
    *
    * \param m Built model (must outlive the objective).
    * \param penalties Penalty terms.
@@ -320,6 +322,11 @@ class row_model_objective {
       : model_(&m), n_(m.n_coordinates()), pen_(std::move(penalties), std::move(hyperparameters), n_),
         curvature_(curvature), held_(n_, 0), xd_("laplace::engine::row_model_objective::x", n_), check_(n_) {
     check_row_model_distrib<List>(m);
+    for (const auto& t : pen_.terms())
+      if (t.penalty->beta_regularity() < 2)
+        throw std::invalid_argument("row_model_objective: a penalty of beta_regularity " +
+                                    std::to_string(t.penalty->beta_regularity()) +
+                                    " (the inner Newton asks order 2 in beta; a penalty below goes to the composite objective)");
     for (int h : held) {
       if (h < 0 || h >= n_) throw std::invalid_argument("row_model_objective: a held coordinate outside [0, n)");
       held_[h] = 1;
@@ -573,18 +580,20 @@ class row_model_objective {
 
 /**
  * \ingroup engine
- * \brief Inner objective with penalties that have kinks, as a composite objective for `optimizers::proximal_newton_optimizer`.
+ * \brief Inner objective with penalties below \f$C^2\f$ in \f$\beta\f$, as a composite objective for `optimizers::proximal_newton_optimizer`.
  *
- * Splits the penalty terms by their kinks: the smooth ones go with the likelihood into the smooth
- * part, a row_model_objective (sparse curvature by default, dense with `optimizers::dense_curvature_matrix`),
- * which gives the value, the gradient and the curvature; those
- * with kinks form the non-smooth part, with their value and proximal operator. Each coordinate of a
- * separable kinked penalty (a lasso through a product of univariate laws, SCAD, MCP) is a block of its
- * own, so the optimizer runs coordinate descent on its subproblem; any other kinked penalty (a group
- * lasso) is one block per replicate, and the optimizer runs FISTA on the subproblem.
+ * Splits the penalty terms by `beta_regularity()`: those with `beta_regularity()` at least \f$2\f$
+ * go with the likelihood into the smooth part, a row_model_objective (sparse curvature by default,
+ * dense with `optimizers::dense_curvature_matrix`), which gives the value, the gradient and the
+ * curvature; those with `beta_regularity()` below \f$2\f$ form the non-smooth part, with their value
+ * and proximal operator. Each coordinate of a separable non-smooth penalty (a lasso through a product
+ * of univariate laws, SCAD, MCP) is a block of its own, so the optimizer runs coordinate descent on
+ * its subproblem; any other non-smooth penalty (a group lasso) is one block per replicate, and the
+ * optimizer runs FISTA on the subproblem.
  *
- * Refused (std::invalid_argument): a kinked penalty without a proximal operator, two kinked
- * replicates that share a coordinate, and a held coordinate that a kinked penalty reads.
+ * Refused (`std::invalid_argument`): a penalty of `beta_regularity` below \f$2\f$ without a proximal
+ * operator, two non-smooth replicates that share a coordinate, and a held coordinate that a
+ * non-smooth penalty reads.
  *
  * \tparam List distrib_list of the distribs the model may name.
  * \tparam Curvature `optimizers::sparse_curvature_matrix` (default) or `optimizers::dense_curvature_matrix`.
@@ -601,9 +610,9 @@ class row_model_composite_objective {
 
   /**
    * \ingroup engine
-   * \brief Builds the composite objective by splitting smooth and kinked penalty terms.
+   * \brief Builds the composite objective by splitting penalty terms at `beta_regularity()` below \f$2\f$.
    * \param m Built model (must outlive the objective).
-   * \param penalties Penalty terms, with and without kinks.
+   * \param penalties Penalty terms; those with `beta_regularity()` at least \f$2\f$ go to the smooth part and those below \f$2\f$ to the non-smooth part.
    * \param hyperparameters Natural values of the outer hyperparameters the terms read.
    * \param curvature Curvature of the smooth part (observed by default; proximal Newton corrects an indefinite one).
    * \param held Coordinates held at their starting values.
@@ -619,7 +628,10 @@ class row_model_composite_objective {
     const auto& terms = kinked_.terms();
     for (int t = 0; t < static_cast<int>(terms.size()); ++t) {
       const auto& e = kinked_.evaluator(t);
-      if (!e.has_prox()) throw std::invalid_argument("row_model_composite_objective: a penalty with kinks has no proximal operator");
+      if (!e.has_prox())
+        throw std::invalid_argument("row_model_composite_objective: a penalty of beta_regularity " +
+                                    std::to_string(e.beta_regularity()) +
+                                    " (below 2, the order of the inner Newton) has no proximal operator");
       const bool sep = e.structure() == penalty::penalty_structure::separable;
       for (int r = 0; r < static_cast<int>(terms[t].replicates.size()); ++r) {
         const auto& rep = terms[t].replicates[r];
@@ -790,7 +802,7 @@ class row_model_composite_objective {
   static std::vector<penalty_term> split(const std::vector<penalty_term>& p, bool kinked) {
     std::vector<penalty_term> o;
     for (const auto& t : p)
-      if ((t.penalty->kinks() != penalty::penalty_kink_geometry::none) == kinked) o.push_back(t);
+      if ((t.penalty->beta_regularity() < 2) == kinked) o.push_back(t);
     return o;
   }
 };

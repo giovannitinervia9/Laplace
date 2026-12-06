@@ -17943,3 +17943,44 @@ geometric returned -infinity from its formula, and binomial and betabinom throug
 check of those three now reads `if (!(y >= 0 && y < infinity) || y != floor(y)) return -infinity`, so
 every one of the six laws returns -infinity at +infinity, and the test evaluates the six there by an
 exact comparison. The value at every non-negative integer y is unchanged.
+
+## The engine reads the penalties' regularity in beta (2026-12-05)
+
+**What.** Every penalty declares `beta_regularity`, the order r of its continuous derivatives in the
+coefficients (`distrib::infinitely_smooth` for a smooth one). Until now the engine read it nowhere: it
+split the inner objective by the kink geometry (`kinks()`), refused a kinked penalty in the marginal
+criterion by the same descriptor, and asked a penalty for derivatives up to order 4 whatever it declared.
+In today's catalogue a penalty has r = 0 exactly when it has kinks, so the two readings agree; they part
+for a penalty of regularity 1, 2 or 3, which would have been asked for derivatives it does not have and
+would have answered with one-sided values.
+
+Each phase now asks one order of every penalty: the inner Newton 2 (its Hessian), the criterion's value
+2 (log |H|), its gradient 3 (the derivative of log |H|), its Hessian 4. The engine checks these orders
+against the declared regularity:
+
+- the evaluator (`penalty_evaluator_of::derivative`) refuses an order in beta above r, as it already
+  refused an order in theta above `theta_regularity`;
+- the smooth inner objective (`row_model_objective`) refuses a penalty with r < 2 at construction;
+- the composite objective sends a penalty with r < 2 to its non-smooth part and every other one to the
+  smooth part; the non-smooth part still refuses a penalty without a proximal operator. `kinks()` is left
+  to the geometry, which only the proximal operators read;
+- the marginal criterion refuses a penalty with r < 2 at construction (in place of the refusal of any
+  kinked penalty, which r < 2 covers), and its gradient and Hessian refuse a penalty with r < 3 and
+  r < 4 respectively, each message naming the order asked.
+
+Nothing in a kernel changes; the checks are a few comparisons at construction and at each call of the
+gradient or the Hessian.
+
+**Test.** The Gaussian group prior of the engine's Gaussian model, declared C^1, C^2 and C^3 in beta by a
+type local to the test (its derivatives are those of the smooth law, only the declaration changes),
+against the same prior declared smooth. At C^2 the criterion's value is the smooth prior's, bit for bit,
+and the gradient is refused; at C^3 the value and the gradient are the smooth prior's, bit for bit, and
+the Hessian is refused. At C^1 the criterion and the smooth inner objective refuse the penalty, and the
+composite objective puts it in its non-smooth part (the Gaussian prior has a proximal operator); at C^2 the
+composite puts it in the smooth part. The evaluator of the C^2 prior answers
+order 2 and refuses order 3. The catalogue's behaviour is unchanged: the engine's tests pass as before.
+
+**Speed.** `engine_reml_fit lk` on 100000 rows, the base against the change, processes alternated, best of
+5 runs (7 on CUDA) in each of 3 rounds, medians of the rounds: gcc on one thread 1.284 against 1.309 s,
+on 16 threads 0.1945 against 0.1956 s, CUDA 0.0784 against 0.0782 s. The gcc results are bit-identical;
+the CUDA ones differ in the last digits from run to run, as the base's own runs do.

@@ -63,10 +63,11 @@
 // The full Hessian H_full is a list of entries.
 //
 // Refused at construction: an unnormalizable penalty (SCAD, MCP), whose
-// exp(-pen) has no integral, and a penalty with kinks (the hyperparameters of a
-// kinked penalty, by a path or by exact integration across the kink, are not
-// in this version). The Hessian needs every estimated hyperparameter of a
-// penalty to be at least C2 in theta.
+// exp(-pen) has no integral, and a penalty whose beta_regularity is below 2
+// (the value asks order 2 in beta). The gradient asks order 3 in beta of every
+// penalty and the Hessian order 4, refused below with the order named. The
+// Hessian also needs every estimated hyperparameter of a penalty to be at
+// least C2 in theta.
 
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_fit.hpp>
@@ -196,6 +197,10 @@ class laplace_marginal_criterion {
   /**
    * \ingroup engine
    * \brief Builds the criterion.
+   *
+   * Throws `std::invalid_argument` if any penalty is unnormalizable or has `beta_regularity()`
+   * below \f$2\f$, the order asked by the inner fit and the criterion's value.
+   *
    * \param m Built model (must outlive the criterion).
    * \param penalties Penalty terms; a hyperparameter with source \f$a \ge 0\f$ reads outer coordinate \f$a\f$.
    * \param hyperparameters One per outer hyperparameter: the bijector from its natural value to \f$u_a\f$.
@@ -221,8 +226,11 @@ class laplace_marginal_criterion {
       const auto& e = pen.evaluator(t);
       if (e.normalization() == penalty::penalty_normalization::unnormalizable)
         throw std::invalid_argument("laplace_marginal_criterion: an unnormalizable penalty has no marginal likelihood");
-      if (e.kinks() != penalty::penalty_kink_geometry::none)
-        throw std::invalid_argument("laplace_marginal_criterion: a penalty with kinks (its hyperparameters are not in this version)");
+      if (e.beta_regularity() < 2)
+        throw std::invalid_argument("laplace_marginal_criterion: a penalty of beta_regularity " +
+                                    std::to_string(e.beta_regularity()) +
+                                    " (the value asks order 2 in beta; penalties with kinks are not in this version)");
+      beta_regularity_ = std::min(beta_regularity_, e.beta_regularity());
       for (int a : pen.terms()[t].theta_source)
         if (a >= 0) seen[a] = 1;
     }
@@ -307,14 +315,16 @@ class laplace_marginal_criterion {
    * \ingroup engine
    * \brief Evaluates \f$V(u)\f$ and writes its exact gradient into `g`.
    *
-   * If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results when called at the
-   * same `u` as the previous evaluation.
+   * Throws `std::invalid_argument` if any penalty has `beta_regularity()` below \f$3\f$, the order
+   * asked by the gradient. If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results
+   * when called at the same `u` as the previous evaluation.
    *
    * \param u Outer coordinate vector of length `n_outer()`.
    * \param g Writable host vector of length `n_outer()` receiving \f$\nabla V(u)\f$.
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
+    require_beta_order(3, "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
     for (int a = 0; a < n_outer(); ++a) g(a) = std::isfinite(V_) ? grad_[a] : std::numeric_limits<double>::quiet_NaN();
@@ -324,7 +334,8 @@ class laplace_marginal_criterion {
    * \ingroup engine
    * \brief Evaluates \f$V(u)\f$, its exact gradient `g`, and its exact dense Hessian `H`.
    *
-   * Throws `std::invalid_argument` if a penalty with an estimated hyperparameter is not \f$C^2\f$ in
+   * Throws `std::invalid_argument` if any penalty has `beta_regularity()` below \f$4\f$, the order
+   * asked by the Hessian, or if a penalty with an estimated hyperparameter is not \f$C^2\f$ in
    * \f$\theta\f$. If \f$V(u) = +\infty\f$,
    * fills `g` and `H` with quiet NaN. Reuses cached results when called at the same `u` as the
    * previous evaluation.
@@ -336,6 +347,7 @@ class laplace_marginal_criterion {
    */
   double value_gradient_curvature(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g,
                                   curvature_type& H) {
+    require_beta_order(4, "the Hessian");
     ++counts_.evaluations[2];
     evaluate(u, 2);
     const int A = n_outer();
@@ -378,6 +390,15 @@ class laplace_marginal_criterion {
   row_model_view::dview Hinfo_;  // Hi on the information layout, on the device (the passes)
 
   int K() const { return static_cast<int>(hyper_.size()); }
+
+  // the least beta_regularity of the penalties; each evaluation level asks one order in beta of them
+  int beta_regularity_ = distrib::infinitely_smooth;
+  void require_beta_order(int order, const char* level) const {
+    if (beta_regularity_ < order)
+      throw std::invalid_argument(std::string("laplace_marginal_criterion: ") + level + " asks order " +
+                                  std::to_string(order) + " in beta of every penalty, and a penalty has beta_regularity " +
+                                  std::to_string(beta_regularity_));
+  }
 
   static std::vector<int> held_list(const std::vector<int>& a, const std::vector<int>& b) {
     std::vector<int> h = a;
