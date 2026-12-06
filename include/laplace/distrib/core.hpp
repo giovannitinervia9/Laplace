@@ -320,14 +320,25 @@ LAPLACE_HD D distrib_at_unit(const D& instance, const double* theta, const doubl
 template <class D>
 concept declares_param_values = requires(const D d) { d.param_values(); };
 
+namespace detail_param_values {
+// a law whose members are exactly its parameters then its data fields, all doubles: the aggregate that
+// distrib_at_unit() builds, read back from its leading doubles
+template <class D>
+concept leading_doubles_are_params =
+    std::is_trivially_copyable_v<D> && sizeof(D) == sizeof(double) * (D::n_params + distrib_n_data<D>());
+}  // namespace detail_param_values
+
 /**
  * \ingroup distrib_core
  * \brief The parameters of a law, in `params` order: the inverse of distrib_at_unit() in \f$\theta\f$.
  *
  * The law's own `param_values()` when it declares one (declares_param_values); otherwise its leading
- * \f$P\f$ = `D::n_params` doubles, the members that the aggregate of distrib_at_unit() fills. A law that
- * declares `at_unit` and not `param_values` is refused at compile time, since its leading doubles need
- * not be its parameters. For every law and every \f$\theta\f$ of `D::n_params` numbers,
+ * \f$P\f$ = `D::n_params` doubles, the members that the aggregate of distrib_at_unit() fills. A law
+ * without `param_values()` is accepted only when it is exactly its parameters and data fields: trivially
+ * copyable, of size \f$8 (P + Q)\f$ bytes with \f$Q\f$ = distrib_n_data(). Any other law, one that
+ * declares `at_unit` or one that holds anything else (a parent with held values, an integer, a matrix
+ * structure), is refused at compile time, since its leading doubles need not be its parameters.
+ * For every accepted law and every \f$\theta\f$ of `D::n_params` numbers,
  * `distrib_param_values(distrib_at_unit(instance, theta, fields))` returns \f$\theta\f$ exactly. Host code only.
  * \tparam D Distribution type.
  * \param d The law.
@@ -340,8 +351,10 @@ std::array<double, D::n_params> distrib_param_values(const D& d) {
   } else {
     static_assert(!declares_at_unit<D>,
                   "a law that declares at_unit() must declare param_values(), its inverse in theta");
-    static_assert(std::is_trivially_copyable_v<D> && sizeof(D) >= D::n_params * sizeof(double),
-                  "a law without param_values() holds its parameters as its leading doubles");
+    static_assert(detail_param_values::leading_doubles_are_params<D>,
+                  "a law without param_values() must be exactly its parameters and data fields as doubles "
+                  "(trivially copyable, sizeof(D) == sizeof(double) * (n_params + distrib_n_data<D>())); "
+                  "a law that holds anything else must declare param_values()");
     std::array<double, D::n_params> p;
     std::memcpy(static_cast<void*>(p.data()), static_cast<const void*>(&d), sizeof(double) * D::n_params);
     return p;

@@ -1,7 +1,10 @@
 // distrib_param_values, the inverse of distrib_at_unit in theta: for plain laws (their leading doubles,
 // with and without data fields) and for every wrapper that declares at_unit (fixed, a nest of two fixed,
 // truncated, transformed, atom_mixture with one and two atoms, and wrappers over wrappers), reading the
-// parameters of distrib_at_unit(instance, theta, fields) returns theta exactly. Host code.
+// parameters of distrib_at_unit(instance, theta, fields) returns theta exactly; univariate_as_multivariate
+// over a plain law reads the plain law's. The laws whose leading doubles are not their parameters (fixed
+// over a multivariate parent, independent_product, multinomial, the multivariate laws over a matrix
+// structure) are refused at compile time. Host code.
 #include <doctest/doctest.h>
 
 #include <laplace/bijector/scalar.hpp>
@@ -10,11 +13,16 @@
 #include <laplace/distrib/binomial.hpp>
 #include <laplace/distrib/fixed.hpp>
 #include <laplace/distrib/gaussian2.hpp>
+#include <laplace/distrib/independent_product.hpp>
+#include <laplace/distrib/multinomial.hpp>
+#include <laplace/distrib/mvgaussian2.hpp>
 #include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
 #include <laplace/distrib/student_t2.hpp>
 #include <laplace/distrib/transformed.hpp>
 #include <laplace/distrib/truncated.hpp>
+#include <laplace/distrib/univariate_as_multivariate.hpp>
+#include <laplace/pdmat/diagonal.hpp>
 
 namespace ld = laplace::distrib;
 
@@ -42,6 +50,20 @@ static_assert(ld::declares_at_unit<adj_po> && ld::declares_param_values<adj_po>)
 static_assert(ld::declares_at_unit<adj2_ga> && ld::declares_param_values<adj2_ga>);
 static_assert(!ld::declares_at_unit<ld::poisson_distrib> && !ld::declares_param_values<ld::poisson_distrib>);
 
+// a law without either member is read from its leading doubles only when it is exactly its parameters and
+// data fields; these laws are not, and distrib_param_values refuses them ("a law that holds anything else
+// must declare param_values()")
+using mvg = ld::mvgaussian2_distrib<laplace::pdmat::diagonal_pdmat>;
+using fixed_mvg = ld::fixed_distrib<mvg, ld::coord_of<mvg>("mu")>;
+using product = ld::independent_product_distrib<ld::univariate_as_multivariate<ld::poisson_distrib>,
+                                                ld::univariate_as_multivariate<ld::negbin2_distrib>>;
+static_assert(!ld::declares_param_values<fixed_mvg> && !ld::detail_param_values::leading_doubles_are_params<fixed_mvg>);
+static_assert(!ld::declares_param_values<product> && !ld::detail_param_values::leading_doubles_are_params<product>);
+static_assert(!ld::detail_param_values::leading_doubles_are_params<ld::multinomial_distrib>);
+static_assert(!ld::detail_param_values::leading_doubles_are_params<mvg>);
+static_assert(ld::detail_param_values::leading_doubles_are_params<ld::betabinom_distrib> &&
+              ld::detail_param_values::leading_doubles_are_params<ld::univariate_as_multivariate<ld::gaussian2_distrib>>);
+
 // theta_j = 0.37 + 0.11 j + 1e-3 / (j + 3), values with full mantissas; the law is built from the
 // instance by distrib_at_unit and read back
 template <class D>
@@ -60,6 +82,7 @@ void round_trip(const D& instance, const double* fields, const char* name) {
 
 TEST_CASE("distrib_param_values: the inverse of distrib_at_unit in theta, plain laws and every wrapper") {
   // ld::distrib_param_values(unit_only_law{0.0, 1.0});  // refused at compile time (see unit_only_law)
+  // ld::distrib_param_values(ld::multinomial_distrib{});  // refused at compile time (an int before its size)
   const double size20[1] = {20.0};
   const ld::poisson_distrib po{2.0};
   const ld::gaussian2_distrib ga{0.5, 1.0};
@@ -77,6 +100,12 @@ TEST_CASE("distrib_param_values: the inverse of distrib_at_unit in theta, plain 
   {
     const double th[1] = {0.25};
     CHECK(ld::distrib_at_unit(bi, th, size20).size == 20.0);
+  }
+  {  // a plain law seen as a multivariate one is still its parameters (it has a constructor, not the
+     // aggregate of distrib_at_unit, so it is read directly)
+    const auto p = ld::distrib_param_values(ld::univariate_as_multivariate<ld::gaussian2_distrib>(ga));
+    CHECK(p[0] == 0.5);
+    CHECK(p[1] == 1.0);
   }
 
   // the wrappers
