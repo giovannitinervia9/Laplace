@@ -47,6 +47,7 @@
 #include <laplace/math/elementary.hpp>
 
 #include <type_traits>
+#include <utility>
 
 namespace laplace::distrib {
 
@@ -234,50 +235,70 @@ using expected_info_result = std::conditional_t<K == 0, sym_tensor<P, 2>, expect
 // Every component is integrated on the same nodes (or summed over the same terms), so
 // the derivatives of l are evaluated once a node for all of them; a level is refined
 // until every component passes its own stopping test.
-/**
- * \ingroup distrib_generic
- * \brief Expected Fisher information matrix or its parameter derivative by numerical integration.
- *
- * Computes \f$I_{ab}\f$ (\f$K = 0\f$) or \f$\frac{\partial^K}{\partial \theta_C} I_{ab}\f$ (\f$K = 1, \dots, 4\f$)
- * by simultaneous numerical quadrature or summation in one pass:
- * - In hessian form:
- *   \f[
- *   \frac{\partial^K}{\partial \theta_C} I_{ab} = -\mathbb{E}\left[ \sum_{T \subseteq C} l_{ab + (C \setminus T)} B_T \right]
- *   \f]
- * - In score form:
- *   \f[
- *   \frac{\partial^K}{\partial \theta_C} I_{ab} = \mathbb{E}\left[ \sum_{T \subseteq C} S_{C \setminus T} B_T \right], \quad S_U = \sum_{V \subseteq U} l_{a + V} l_{b + (U \setminus V)}
- *   \f]
- * where \f$l = \log f\f$, \f$l_U\f$ is its derivative over the multiset \f$U\f$ of parameter indices,
- * and \f$B_T\f$ is the complete Bell polynomial of these derivatives over the sub-multiset \f$T\f$ of
- * \f$C\f$ (see the module page).
- *
- * \tparam K Derivative order with respect to parameters (\f$0 \le K \le 4\f$, total order up to 6).
- * \tparam F Information representation format (info_form::hessian or info_form::score).
- * \tparam D Distribution type.
- * \param d Distribution object.
- * \return An expected_info_result<D::n_params, K> holding the computed tensor.
- *
- * \par Domain and special values
- * - Returns quiet NaN for components where quadrature or summation fails to converge.
- * - Returns quiet NaN for components violating the finite-regularity kink condition, for some finite
- *   regularity \f$r\f$ among the parameters, with \f$n_a, n_b, n_C\f$ the numbers of indices of \f$a\f$,
- *   \f$b\f$ and \f$C\f$ whose parameter has regularity at most \f$r\f$: hessian form when
- *   \f$n_a + n_b + n_C > r + 1\f$; score form when \f$n_C > 0\f$ and \f$\max(n_a, n_b) + n_C > r + 1\f$.
- *
- * \par Measured accuracy
- * Worst error in eps of the largest component:
- * at most 3.9 eps (hessian) / 3.2 eps (score) on gaussian1;
- * 0.0–4.0 eps (hessian) / 0.7–3.2 eps (score) on gamma1;
- * 0.0–4.7 eps (hessian) / 0.0–10.9 eps (score) on poisson(3.5);
- * on poisson(40) up to 247 eps (hessian, K = 4) and 116 eps (score, K = 3);
- * on laplace, the components that are not NaN within the test bounds 64 eps (K = 0, 1), 256 (K = 2), 1024 (K = 4).
- *
- * \see distrib_expected_info(), generic_info_form(), info_form
- */
+namespace detail_generic {
+
+// A law that supplies the part of its log-density that does not depend on y (a named concept: nvcc
+// misreads a requires-expression written inline in a constraint)
+template <class W>
+concept has_y_free_terms = requires(const W w) { w.template y_free_terms<1>(); };
+
+// The law W with its y-free terms to order N computed once: its log-density and the derivatives to order N
+// read them instead of computing them again at every y; everything else is W's own
+template <class W, int N>
+struct y_free_terms_view : W {
+  using terms_type = decltype(std::declval<const W&>().template y_free_terms<N>());
+  terms_type terms;
+  LAPLACE_HD double logpdf(double y) const requires(W::kind == distrib_kind::continuous) { return W::log_value(y, terms); }
+  LAPLACE_HD double logpmf(double y) const requires(W::kind == distrib_kind::discrete) { return W::log_value(y, terms); }
+  template <int K>
+  LAPLACE_HD sym_tensor<W::n_params, K> logpdf_dk(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<K>(y, terms);
+  }
+  template <int K>
+  LAPLACE_HD sym_tensor<W::n_params, K> logpmf_dk(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<K>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 1> logpdf_d1(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<1>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 2> logpdf_d2(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<2>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 3> logpdf_d3(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<3>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 4> logpdf_d4(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<4>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 5> logpdf_d5(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<5>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 6> logpdf_d6(double y) const requires(W::kind == distrib_kind::continuous) {
+    return W::template log_value_dk<6>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 1> logpmf_d1(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<1>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 2> logpmf_d2(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<2>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 3> logpmf_d3(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<3>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 4> logpmf_d4(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<4>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 5> logpmf_d5(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<5>(y, terms);
+  }
+  LAPLACE_HD sym_tensor<W::n_params, 6> logpmf_d6(double y) const requires(W::kind == distrib_kind::discrete) {
+    return W::template log_value_dk<6>(y, terms);
+  }
+};
+
+// The generic sum or integral of the expected information over the law d
 template <int K, info_form F, class D>
-LAPLACE_HD expected_info_result<D::n_params, K> expected_info_by_integral(const D& d) {
-  static_assert(K >= 0 && K <= 4, "the expected information has total order 6: K <= 4");
+LAPLACE_HD expected_info_result<D::n_params, K> expected_info_sum(const D& d) {
   constexpr int P = D::n_params, KC = K == 0 ? 1 : K;
   constexpr int n_pairs = sym_tensor<P, 2>::size, n_c = K == 0 ? 1 : sym_tensor<P, KC>::size, M = n_pairs * n_c;
   constexpr int N = F == info_form::hessian ? K + 2 : K + 1;
@@ -308,6 +329,65 @@ LAPLACE_HD expected_info_result<D::n_params, K> expected_info_by_integral(const 
       else out.pair[pair][pos] = v;
     }
   return out;
+}
+
+}  // namespace detail_generic
+
+/**
+ * \ingroup distrib_generic
+ * \brief Expected Fisher information matrix or its parameter derivative by numerical integration.
+ *
+ * Computes \f$I_{ab}\f$ (\f$K = 0\f$) or \f$\frac{\partial^K}{\partial \theta_C} I_{ab}\f$ (\f$K = 1, \dots, 4\f$)
+ * by simultaneous numerical quadrature or summation in one pass:
+ * - In hessian form:
+ *   \f[
+ *   \frac{\partial^K}{\partial \theta_C} I_{ab} = -\mathbb{E}\left[ \sum_{T \subseteq C} l_{ab + (C \setminus T)} B_T \right]
+ *   \f]
+ * - In score form:
+ *   \f[
+ *   \frac{\partial^K}{\partial \theta_C} I_{ab} = \mathbb{E}\left[ \sum_{T \subseteq C} S_{C \setminus T} B_T \right], \quad S_U = \sum_{V \subseteq U} l_{a + V} l_{b + (U \setminus V)}
+ *   \f]
+ * where \f$l = \log f\f$, \f$l_U\f$ is its derivative over the multiset \f$U\f$ of parameter indices,
+ * and \f$B_T\f$ is the complete Bell polynomial of these derivatives over the sub-multiset \f$T\f$ of
+ * \f$C\f$ (see the module page).
+ *
+ * When the law declares `y_free_terms<N>()`, the part of its log-density and of its derivatives that
+ * does not depend on \f$y\f$ is computed once per call and read at every point.
+ *
+ * \tparam K Derivative order with respect to parameters (\f$0 \le K \le 4\f$, total order up to 6).
+ * \tparam F Information representation format (info_form::hessian or info_form::score).
+ * \tparam D Distribution type.
+ * \param d Distribution object.
+ * \return An expected_info_result<D::n_params, K> holding the computed tensor.
+ *
+ * \par Domain and special values
+ * - Returns quiet NaN for components where quadrature or summation fails to converge.
+ * - Returns quiet NaN for components violating the finite-regularity kink condition, for some finite
+ *   regularity \f$r\f$ among the parameters, with \f$n_a, n_b, n_C\f$ the numbers of indices of \f$a\f$,
+ *   \f$b\f$ and \f$C\f$ whose parameter has regularity at most \f$r\f$: hessian form when
+ *   \f$n_a + n_b + n_C > r + 1\f$; score form when \f$n_C > 0\f$ and \f$\max(n_a, n_b) + n_C > r + 1\f$.
+ *
+ * \par Measured accuracy
+ * Worst error in eps of the largest component:
+ * at most 3.9 eps (hessian) / 3.2 eps (score) on gaussian1;
+ * 0.0–4.0 eps (hessian) / 0.7–3.2 eps (score) on gamma1;
+ * 0.0–4.7 eps (hessian) / 0.0–10.9 eps (score) on poisson(3.5);
+ * on poisson(40) up to 247 eps (hessian, K = 4) and 116 eps (score, K = 3);
+ * on laplace, the components that are not NaN within the test bounds 64 eps (K = 0, 1), 256 (K = 2), 1024 (K = 4).
+ *
+ * \see distrib_expected_info(), generic_info_form(), info_form
+ */
+template <int K, info_form F, class D>
+LAPLACE_HD expected_info_result<D::n_params, K> expected_info_by_integral(const D& d) {
+  static_assert(K >= 0 && K <= 4, "the expected information has total order 6: K <= 4");
+  constexpr int N = F == info_form::hessian ? K + 2 : K + 1;
+  // a law whose log-density has a part that does not depend on y computes it once for the whole sum
+  if constexpr (detail_generic::has_y_free_terms<D>) {
+    const detail_generic::y_free_terms_view<D, N> v{d, d.template y_free_terms<N>()};
+    return detail_generic::expected_info_sum<K, F>(v);
+  } else {
+    return detail_generic::expected_info_sum<K, F>(d);
+  }
 }
 
 // The default form of the generic route: the score form for every distribution

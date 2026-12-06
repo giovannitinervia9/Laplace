@@ -60,7 +60,8 @@ sources = sorted((ROOT / "docs" / "manual" / "pages").glob("*.md"))
 sources += sorted((ROOT / "docs" / "manual" / "pages").glob("*.dox"))
 headers = sorted((ROOT / "include" / "laplace").rglob("*.hpp"))
 # control characters other than the line ends: a backslash eaten by a shell turns \ref into CR + "ef"
-control = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)")
+# and \tparam into a tab + "param"
+control = re.compile(rb"[\x00-\x09\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)")
 for p in sources + headers:
     for m in control.finditer(p.read_bytes()):
         problems.append(f"{p.relative_to(ROOT).as_posix()}: control character {m.group()!r} at byte {m.start()}")

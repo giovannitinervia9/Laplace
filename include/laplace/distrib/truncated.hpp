@@ -100,6 +100,13 @@ struct log_term {
   }
 };
 
+// What the log value and its derivatives to order N read that does not depend on y: log Z with its
+// derivatives (z.lv is log Z)
+template <int Q, int N>
+struct y_free_values {
+  log_term<Q, N> z;
+};
+
 // log F(y) (upper = false) or log(1 - F(y)) of the parent, an infinite end read
 // as its limit
 template <class D>
@@ -315,7 +322,33 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
    */
   LAPLACE_HD double log_value(double y) const {
     if (!(y >= lower_end() && y <= upper_end())) return -distrib_infinity;
-    return detail_generic::log_density(parent, y) - log_norm();
+    return log_value_given_norm(y, log_norm());
+  }
+
+  /**
+   * \brief Evaluates \f$\log Z\f$ with its derivatives to order \f$N\f$, the part of the log-density
+   * and of its derivatives that does not depend on \f$y\f$.
+   *
+   * A caller that evaluates the law at many points computes it once and passes it to
+   * log_value(double, const T&) and log_value_dk(double, const T&).
+   * \tparam N Highest derivative order, \f$1 \le N \le 6\f$.
+   * \return The terms; their value is \f$\log Z\f$.
+   */
+  template <int N>
+  LAPLACE_HD detail_truncated::y_free_values<n_params, N> y_free_terms() const {
+    return {log_norm_term<N>()};
+  }
+
+  /**
+   * \brief Evaluates the log-density given the terms that do not depend on \f$y\f$.
+   * \tparam N Order of the terms.
+   * \param y Observation point.
+   * \param f The terms, from y_free_terms().
+   * \return \f$\log f(y) - \log Z\f$ on the window, \f$-\infty\f$ outside it.
+   */
+  template <int N>
+  LAPLACE_HD double log_value(double y, const detail_truncated::y_free_values<n_params, N>& f) const {
+    return log_value_given_norm(y, f.z.lv);
   }
 
   /**
@@ -329,11 +362,26 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   template <int K>
   LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y) const {
     static_assert(K >= 1 && K <= 6, "orders one to six");
+    if (!(y >= lower_end() && y <= upper_end())) return sym_tensor<n_params, K>{};
+    return log_value_dk<K>(y, y_free_terms<K>());
+  }
+
+  /**
+   * \brief Evaluates the derivatives of order \f$K\f$ of the log-density given the terms that do not
+   * depend on \f$y\f$.
+   * \tparam K Derivative order, \f$1 \le K \le N\f$.
+   * \tparam N Order of the terms.
+   * \param y Observation point.
+   * \param f The terms, from y_free_terms().
+   * \return The packed symmetric tensor of order \f$K\f$.
+   */
+  template <int K, int N>
+  LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y, const detail_truncated::y_free_values<n_params, N>& f) const {
+    static_assert(K >= 1 && K <= N && N <= 6, "orders one to N, N at most six");
     sym_tensor<n_params, K> t;
     if (!(y >= lower_end() && y <= upper_end())) return t;
     t = detail_generic::log_density_dk<K>(parent, y);
-    const auto z = log_norm_term<K>();
-    for (int i = 0; i < t.size; ++i) t[i] -= z.t.v[z.t.offset(K) + i];
+    for (int i = 0; i < t.size; ++i) t[i] -= f.z.t.v[f.z.t.offset(K) + i];
     return t;
   }
 
@@ -617,6 +665,12 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   }
 
  private:
+  // the log-density given log Z
+  LAPLACE_HD double log_value_given_norm(double y, double lz) const {
+    if (!(y >= lower_end() && y <= upper_end())) return -distrib_infinity;
+    return detail_generic::log_density(parent, y) - lz;
+  }
+
   // the index of the parent's atom sitting at x, or -1
   LAPLACE_HD int atom_at(double x) const {
     for (int i = 0; i < distrib_n_atoms<D>(); ++i)

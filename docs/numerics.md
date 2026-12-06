@@ -18041,3 +18041,73 @@ host once and reads them there. `engine_reml_fit lk` on 100000 rows, which passe
 unchanged within noise (best of 5 runs, 7 on CUDA, in each of 3 rounds, processes alternated, best round:
 gcc on 1 thread 1.274 against 1.265 s, on 16 threads 0.1937 against 0.1936 s, CUDA 0.0785 against
 0.0783 s), with the same estimates bit for bit on gcc.
+
+## The part of a wrapper's log-density that does not depend on y, computed once per expected information (2026-12-06)
+
+**What.** The generic expected information (`expected_info_by_integral`) evaluates the log-density of the law
+and its derivatives to order K + 1 (score form) or K + 2 (Hessian form) at every node or term of its sum.
+For `truncated_distrib` and `atom_mixture_distrib` part of that work does not depend on y: the log of the
+window's mass log Z and its derivatives (truncated); the log weights of the atoms, the log of the parent's
+share, the weights themselves and the tensors of the log of the renormalization (atom_mixture). It was
+computed again at each y. The two wrappers now declare `y_free_terms<N>()`, which returns that part to
+order N, and two overloads `log_value(y, terms)` and `log_value_dk<K>(y, terms)` that read it. The
+arithmetic exists once: the members without the terms build them (only the fields their branch reads) and
+forward to the overloads. `expected_info_by_integral` detects the member through a named concept, builds
+the terms once per call and sums over a view of the law whose log-density members read them; a law without
+the member is summed as before.
+
+**Host.** Bit for bit. The dump of every component of orders 0 to 4 on 114 cells (truncation y >= L at
+L = 1, 2, 4 and an adjusted atom at 0 with alr -3, 0, 3, over poisson, negbin2 and betabinom) is identical
+before and after on gcc. The direct calls `log_value(y)` and `log_value_dk<K>(y)` return identical values.
+
+**Device.** Not bit for bit, within a tolerance. On the CUDA build, one thread per cell inside a kernel, the
+111 cells without the three betabinom (0.001, 0.01, 1000) truncations (which take about 4e11 ns of one
+thread each by the earlier route) agree bit for bit on 94 cells and differ on 17, by at most 7.86 eps of the
+largest component of the cell (8.19 ulp of a component, truncated poisson mu = 0.1, L = 2, order 2). The
+likely cause, not verified, is the contraction of a * b + c into a fused multiply-add across inlined
+calls, which rounds the same function differently inside a different expression. `log_norm_term<K>().lv`
+is bit for bit `log_norm()` on the device (54 truncation cells, K = 1 to 6). Against the mpmath references
+(largest |got - ref| over a cell's rows, in eps of the largest |ref| of the order) the worst error per
+wrapper and parent is unchanged on the device, except truncated poisson at orders 1, 3 and 4:
+
+| truncated poisson, order | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| CUDA, earlier route | 10.7 | 12.8 | 96.8 | 350 | 665 |
+| CUDA, terms once | 10.7 | 12 | 96.8 | 359 | 761 |
+| gcc, both routes | 9.74 | 8 | 26.7 | 158 | 149 |
+
+The worst of orders 3 and 4 is at mu = 50. The earlier route on the device already loses about twice gcc's
+error there (350 and 665 against 158 and 149); that difference between the device and the host is not
+repaired here.
+
+**Cost.** One gcc thread, nothing else running (no compiler, no R), two rounds each. On the 108 cells
+other than the six betabinom truncations with n = 1000, the whole table of orders 0 to 4 per cell takes
+5.9 s by the earlier route and 0.66 s with the terms once; per cell, the earlier time over the new:
+
+| wrapper, parent | cells | min | median | max |
+|---|---|---|---|---|
+| adjusted, betabinom | 18 | 1.31 | 1.42 | 4.4 |
+| adjusted, negbin2 | 21 | 1.18 | 1.27 | 1.42 |
+| adjusted, poisson | 18 | 1.37 | 1.45 | 1.55 |
+| truncated, betabinom | 12 | 8.99 | 11.1 | 14.3 |
+| truncated, negbin2 | 21 | 3.25 | 23.4 | 78.1 |
+| truncated, poisson | 18 | 11.1 | 22.1 | 79.4 |
+
+The single figures of the earlier route vary by up to 0.74 to 1.23 between the two rounds; the ratios are
+far outside that. The six betabinom truncations with n = 1000 take 0.05 to 0.45 s each with the terms once
+(1.26 s in all, quiet); by the earlier route they were timed only while another process was compiling,
+3.5 to 551 s each (1134 s in all), so that figure is an indication, not a measurement on a quiet machine.
+
+**Direct calls.** The members without the terms build only what their branch reads, then forward. Their
+cost was timed against the earlier members on one thread, quiet, in four interleaved rounds with the
+earlier build run twice per round for the noise: 70 rows (adjusted poisson, negbin2 and betabinom and
+inflated negbin2 with an atom at 0, truncated poisson, negbin2 and betabinom; y on and off the atom or the
+window; K = 0 to 4). On the 55 rows above 3 ns the ratio new / earlier has median 1.007 and maximum 1.075,
+against a noise of 0.936 to 1.041 between the two runs of the earlier build. Rows below 3 ns (a y outside
+the window, which returns at once) are below the resolution of the timer.
+
+**The test.** `test_y_free_terms` compares the overloads given the terms of order 4 against the members
+without them, K = 0 to 4, on five y per law (on an atom, off it, at and outside the window's ends) over
+discrete and continuous parents, adjusted and inflated atoms; and the expected information with the terms
+once against the same sum without them, orders 0 to 2 in both forms. Both comparisons are exact (zero) on
+gcc and on the CUDA build, measured.

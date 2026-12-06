@@ -259,6 +259,17 @@ LAPLACE_HD double log_sum_exp(const double* l, int n) {
   return m + math::log(s);
 }
 
+// What the log value and its derivatives to order N read that does not depend on y: the cells' log masses
+// lpi and masses pi, log R, and the derivatives of log R. An evaluation at one point fills only the fields
+// it reads.
+template <int Q, int N>
+struct y_free_values {
+  double lpi[7];
+  double lr;
+  double pi[7];
+  flat_tensors<Q, N> rt;
+};
+
 }  // namespace detail_atom_mixture
 
 /**
@@ -441,22 +452,51 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere.
    */
   LAPLACE_HD double log_value(double y) const {
-    double lpi[7];
-    log_cells(lpi);
+    detail_atom_mixture::y_free_values<D::n_params, 1> f;
+    fill_y_free<1>(f, 0, atom_at(y), false);
+    return log_value(y, f);
+  }
+
+  /**
+   * \brief Evaluates the part of the log-density and of its derivatives to order \f$N\f$ that does not
+   * depend on \f$y\f$: the cells' masses and their logarithms, \f$\log R\f$ and its derivatives.
+   *
+   * A caller that evaluates the law at many points computes it once and passes it to
+   * log_value(double, const T&) and log_value_dk(double, const T&).
+   * \tparam N Highest derivative order, \f$1 \le N \le 6\f$.
+   * \return The terms.
+   */
+  template <int N>
+  LAPLACE_HD detail_atom_mixture::y_free_values<D::n_params, N> y_free_terms() const {
+    static_assert(N >= 1 && N <= 6, "orders one to six");
+    detail_atom_mixture::y_free_values<D::n_params, N> f;
+    fill_y_free<N>(f, 0, -1, true);
+    return f;
+  }
+
+  /**
+   * \brief Evaluates the log-density given the terms that do not depend on \f$y\f$.
+   * \tparam N Order of the terms.
+   * \param y Observation point.
+   * \param f The terms, from y_free_terms().
+   * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere.
+   */
+  template <int N>
+  LAPLACE_HD double log_value(double y, const detail_atom_mixture::y_free_values<D::n_params, N>& f) const {
     const int i = atom_at(y);
-    const double lr = log_renorm();
+    const double lr = f.lr;
     if (i >= 0) {
       if constexpr (!any_inflated) {
-        return lpi[i];
+        return f.lpi[i];
       } else {
         constexpr bool md[] = {(M == atom_mode::inflated)...};
-        if (!md[i]) return lpi[i];
-        const double a = lpi[i], b = lpi[n_atom_points] + parent_log_value(point[i]) - lr;
+        if (!md[i]) return f.lpi[i];
+        const double a = f.lpi[i], b = f.lpi[n_atom_points] + parent_log_value(point[i]) - lr;
         const double term[2] = {a, b};
         return detail_atom_mixture::log_sum_exp(term, 2);
       }
     }
-    return lpi[n_atom_points] + parent_log_value(y) - lr;
+    return f.lpi[n_atom_points] + parent_log_value(y) - lr;
   }
 
   /**
@@ -472,6 +512,23 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   template <int K>
   LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y) const {
     static_assert(K >= 1 && K <= 6, "orders one to six");
+    detail_atom_mixture::y_free_values<D::n_params, K> f;
+    fill_y_free<K>(f, K, atom_at(y), false);
+    return log_value_dk<K>(y, f);
+  }
+
+  /**
+   * \brief Evaluates the derivatives of order \f$K\f$ of the log-density given the terms that do not
+   * depend on \f$y\f$.
+   * \tparam K Derivative order, \f$1 \le K \le N\f$.
+   * \tparam N Order of the terms.
+   * \param y Observation point.
+   * \param f The terms, from y_free_terms().
+   * \return The packed symmetric tensor of order \f$K\f$.
+   */
+  template <int K, int N>
+  LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y, const detail_atom_mixture::y_free_values<D::n_params, N>& f) const {
+    static_assert(K >= 1 && K <= N && N <= 6, "orders one to N, N at most six");
     constexpr int P = n_params, Q = D::n_params;
     sym_tensor<P, K> t;
     const int at = atom_at(y);
@@ -485,21 +542,14 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
         detail_atom_mixture::flat_tensors<Q, K> gt;
         gt.fill_value(parent, point[at]);
         if constexpr (!unit_renormalization) {
-          detail_atom_mixture::flat_tensors<Q, K> rt;
-          fill_log_renorm<K>(rt);
           for (int tt = 1; tt <= K; ++tt)
             for (int i = 0; i < sym_tensor_size(Q, tt); ++i)
-              gt.set(tt, i, gt.v[gt.offset(tt) + i] - rt.v[rt.offset(tt) + i]);
+              gt.set(tt, i, gt.v[gt.offset(tt) + i] - f.rt.v[f.rt.offset(tt) + i]);
         }
-        return log_two_part_dk<K>(in_sum, parent_log_value(point[at]) - log_renorm(), gt);
+        return log_two_part_dk<K>(in_sum, parent_log_value(point[at]) - f.lr, gt);
       }
     }
     const auto b = cell_map();
-    double pi[7];
-    {
-      double w[1];
-      b.inverse(atom_alr, pi, w);
-    }
     const int cell = at >= 0 ? at : n_atom_points;
     double w[detail_atom_mixture::alr_scratch];
     // the parent's tensor, once: away from the atoms it is the whole block in
@@ -510,9 +560,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       if constexpr (D::kind == distrib_kind::continuous) pt = parent.template logpdf_dk<K>(y);
       else pt = parent.template logpmf_dk<K>(y);
       if constexpr (!unit_renormalization) {
-        detail_atom_mixture::flat_tensors<Q, K> rt;
-        fill_log_renorm<K>(rt);
-        for (int i = 0; i < sym_tensor<Q, K>::size; ++i) pt[i] -= rt.v[rt.offset(K) + i];
+        for (int i = 0; i < sym_tensor<Q, K>::size; ++i) pt[i] -= f.rt.v[f.rt.offset(K) + i];
       }
     }
     int idx[K];
@@ -521,7 +569,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       if (idx[0] >= Q) {  // every index a free coordinate
         int u[K];
         for (int j = 0; j < K; ++j) u[j] = idx[j] - Q;
-        t[sym_tensor_position<P, K>(idx)] = detail_atom_mixture::log_cell_dk<K>(b, atom_alr, pi, cell, u, w);
+        t[sym_tensor_position<P, K>(idx)] = detail_atom_mixture::log_cell_dk<K>(b, atom_alr, f.pi, cell, u, w);
       } else if (at < 0 && idx[K - 1] < Q) {  // every index a parent parameter
         t[sym_tensor_position<P, K>(idx)] = pt[sym_tensor_position<Q, K>(idx)];
       }  // mixed, or a parent index at an atom: zero
@@ -1044,6 +1092,25 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   }
 
  private:
+  // The y-free terms: all of them (all = true), or those that the evaluation at y reads, y being
+  // described by its order K (0 for the value) and by the atom at y (at, -1 if none). The value reads the
+  // cells' log masses and log R; an order K >= 1 reads pi and, where the parent's tensor enters (away from
+  // the atoms and at an inflated atom), the derivatives of log R, and at an inflated atom log R.
+  template <int N>
+  LAPLACE_HD void fill_y_free(detail_atom_mixture::y_free_values<D::n_params, N>& f, int K, int at, bool all) const {
+    constexpr bool md[] = {(M == atom_mode::inflated)...};
+    const bool inflated_at = at >= 0 && md[at];
+    if (all || K == 0) log_cells(f.lpi);
+    if (all || K == 0 || inflated_at) f.lr = log_renorm();
+    if (all || (K >= 1 && !inflated_at)) {
+      double w[1];
+      cell_map().inverse(atom_alr, f.pi, w);
+    }
+    if constexpr (!unit_renormalization) {
+      if (all || (K >= 1 && (at < 0 || inflated_at))) fill_log_renorm<N>(f.rt);
+    }
+  }
+
   // The derivatives of log R to every order one to K, where R is the mass the
   // parent keeps once the adjusted points are taken from it. R = 1 - sum_k p_k
   // is a sum, so each component goes through the ratios: d_T R / R is minus the
