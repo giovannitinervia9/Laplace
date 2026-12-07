@@ -18157,7 +18157,7 @@ largest entry for scale):
 | Gaussian, group prior, log sigma coefficients on the criterion | 1.26e-10 of 22.1 | 1.60e-11 of 735 |
 | gamma whose mean is a logistic curve fed by a link | 4.68e-11 of 61.9 | 3.14e-11 of 144 |
 | Student t, log nu on the criterion | 4.57e-11 of 4.12 | 2.44e-12 of 16.4 |
-| negbin2 glmm, size modelled (generic expected information) | 6.26e-11 of 6.97 | 1.84e-12 of 46.3 |
+| negbin2 glmm, size modelled (its own expected information) | 6.26e-11 of 6.97 | 1.84e-12 of 46.3 |
 
 The selected route agrees with the dense one within 6e-15. On the canonical links (Poisson with log,
 Bernoulli with logit, glmms of 600 units in 12 groups) the observed information of a unit is its expected
@@ -18189,3 +18189,29 @@ vector bit for bit on gcc as before the change (six runs, 1 and 16 threads), bes
 1.2876 s (1 thread), 0.2039 against 0.2066 s (16 threads), CUDA 0.0790 against 0.0802 s (CUDA results vary
 in the last digits from run to run, before and after alike). These gate runs were taken with two
 Rscript processes of other work running; the cost runs above were taken with none.
+
+**Cost on discrete laws.** `engine_reml_fit_discrete` fits two negative binomial glmms simulated in the program,
+log mu = b0 + b1 x + u_g and log theta = c0 + c1 w, with u_g ~ N(0, tau^2), outer vector log tau and c0, started
+without x0. nb is negbin2, whose expected information is its own member (`negbin_info.hpp`). ztnb is negbin2
+truncated to y >= 1 with mean intercept 5, whose expected information is the generic sum over the support.
+Best of the repetitions, observed against expected determinant (processes alternated, both build slots held,
+no other R process running):
+
+| model | gcc, 1 thread | gcc, 16 threads | CUDA |
+|---|---|---|---|
+| nb (5000 rows, 30 groups, 4 outer iterations) | 0.273 against 6.70 s (24.5) | 0.0366 against 0.600 s (16.4) | 0.203 against 2.15 s (10.6) |
+| ztnb (300 rows, 10 groups, 5 outer iterations) | 0.0777 against 37.1 s (478) | 0.0168 against 4.77 s (284) | 0.282 against 559 s (1980) |
+
+The inner fits are unchanged (0.12 s and 0.028 s on one gcc thread). Under expected, the assembly of I_E at x^
+and the expected passes, which read the expected information to order 2, take nearly all of the time. On one gcc
+thread the assembly of I_E takes 0.57 s (nb) and 4.0 s (ztnb), and the outer passes take 6.0 against 0.12 s (nb)
+and 33 against 0.041 s (ztnb). Two terms are counted as the evaluation of the expected information: the assembly
+of I_E, and the excess of the passes over twice the observed passes (the second observed pass at the Hessian
+level is part of that twice). On that count the evaluation of the expected information is 94 per cent of the fit
+under expected for nb and more than 99 per cent for ztnb on one gcc thread, and 86 and more than 99 per cent on
+CUDA. On CUDA the generic sum is slower than on one gcc thread (559 against 37 s). The criterion at the optimum
+under V_E is 11655.7963 against 11655.7865 under V (nb) and 1796.4402 against 1796.2772 (ztnb).
+
+**Not covered.** V_E on a unit with a parameter vector is not tested. The row and outer kernels read one double
+per unit as the response and call the law's `logpdf(y)` or `logpmf(y)` on it, while the multivariate laws
+(mvgaussian1, mvgaussian2) take a response vector and a state, so no such unit reaches the criterion.

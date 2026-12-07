@@ -1034,8 +1034,8 @@ TEST_CASE("engine discrete: the zero-truncated negbin2 glm and glmm started with
 // The expected information in the determinant on the canonical links: for Poisson with the log link and
 // Bernoulli with the logit, the observed information of a unit is its expected information, so V_E = V with
 // the same gradient and Hessian up to rounding (the two routes compute them by different formulas, the log-mass
-// derivatives against the expected information and its derivatives). negbin2 (size modelled, its expected
-// information the generic sum over the support): V_E's gradient and Hessian against central differences.
+// derivatives against the expected information and its derivatives). negbin2 (size modelled, its own expected
+// information, negbin_info.hpp): V_E's gradient and Hessian against central differences.
 TEST_CASE("engine discrete: the expected information in the determinant, canonical links and negbin2") {
   const auto ex = le::marginal_determinant_information::expected;
   for (int distrib : {POISSON, BERNOULLI}) {
