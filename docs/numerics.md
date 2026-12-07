@@ -18187,4 +18187,5 @@ agrees within 2e-16 relative. On lk3 the fit under V_E ends at log tau 3.67457 a
 The default path is unchanged: `engine_reml_fit lk` on 100000 rows gives the same criterion and outer
 vector bit for bit on gcc as before the change (six runs, 1 and 16 threads), best times 1.2875 against
 1.2876 s (1 thread), 0.2039 against 0.2066 s (16 threads), CUDA 0.0790 against 0.0802 s (CUDA results vary
-in the last digits from run to run, before and after alike).
+in the last digits from run to run, before and after alike). These gate runs were taken with two
+Rscript processes of other work running; the cost runs above were taken with none.
