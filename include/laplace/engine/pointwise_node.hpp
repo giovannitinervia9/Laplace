@@ -126,8 +126,11 @@ struct logistic_state {
 LAPLACE_HD logistic_state logistic_curve_state(double xm, double s, double t) {
   logistic_state st;
   st.z = (xm - t) / s;
-  st.p = 1.0 / (1.0 + Kokkos::exp(st.z));
-  st.q = st.p * (1.0 - st.p);
+  // one exponential, of -|z|, so that neither p nor q is formed by a difference (q = p (1 - p) loses the digits of q
+  // on the tail z << 0, all of them below z = -36.7, where 1 - p rounds to 0) and neither end overflows
+  const double e = Kokkos::exp(-Kokkos::fabs(st.z)), r = 1.0 / (1.0 + e);
+  st.p = (st.z > 0.0 ? e : 1.0) * r;
+  st.q = e * r * r;
   st.w = 1.0 - 2.0 * st.p;
   st.is = 1.0 / s;
   return st;

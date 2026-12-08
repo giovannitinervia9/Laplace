@@ -145,6 +145,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_accumulators.cpp
   engine/test_inner_fit.cpp
   engine/test_marginal_criterion.cpp
+  engine/test_logistic_curve.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
 )

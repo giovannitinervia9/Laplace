@@ -18215,3 +18215,78 @@ under V_E is 11655.7963 against 11655.7865 under V (nb) and 1796.4402 against 17
 **Not covered.** V_E on a unit with a parameter vector is not tested. The row and outer kernels read one double
 per unit as the response and call the law's `logpdf(y)` or `logpmf(y)` on it, while the multivariate laws
 (mvgaussian1, mvgaussian2) take a response vector and a state, so no such unit reaches the criterion.
+
+## The logistic curve's state without a difference: p and q from one exponential of -|z| (2026-12-08)
+
+**What.** The logistic curve node (`logistic_curve` in `pointwise_node.hpp`) evaluates f(A, x_m, s; t) =
+A / (1 + e^z), z = (x_m - t) / s, and its derivatives to order 4 in (A, x_m, s) through p = 1 / (1 + e^z),
+q = p (1 - p) and w = 1 - 2p. The state was computed as p = 1 / (1 + exp(z)) and q = p (1 - p). On the tail
+z << 0 the factor 1 - p is a difference of two numbers close to 1: it keeps about -z / ln 10 fewer digits than
+q holds, and below z = -36.7, where e^z < eps / 2, it rounds to 0 and q with it. Every derivative of order 1
+or more is proportional to q, so those derivatives lost their digits on that tail, and all of them were 0
+below z = -36.7. The value f (through A p) was accurate, which is why the fits did not show it.
+
+Two candidates were measured:
+
+- (a) q = p / (1 + exp(-z)), the product p (1 - p) written as a quotient;
+- (b) e = exp(-|z|), r = 1 / (1 + e), q = e r^2, p = (z > 0 ? e : 1) r.
+
+Both form q without a difference. Candidate (b) evaluates one exponential, of a non-positive argument, so it
+never overflows: at |z| = 750, e is 0 and the limits p in {0, 1}, q = 0 come out exactly, never NaN. w = 1 - 2p
+is unchanged.
+
+**References.** `tools/reference/engine_logistic_curve.py` (mpmath, 200 bits) evaluates the curve and its 34
+derivatives of orders 1 to 4 from the definition A / (1 + exp(z)), differentiated by SymPy and not through the
+transcribed forms, at 126 points: A in {1.5, -0.75, 12}, s in {0.6, 2.5, -1.3}, t = 0.8, and x_m set so that
+z takes the values 0, 0.37, -1.9, 4.2, -8.5, 17, -30, 30, -40, 40, -700, 700, -750 and 750. It writes
+`tests/data/reference/engine_logistic_curve.csv` (35 values per point, as hi and lo parts). The test
+`test_logistic_curve.cpp` reads them inside a Kokkos kernel.
+
+**Accuracy.** Each order's error is relative to that order's largest value at the point (|z| <= 40 and
+|z| = 700) or absolute (|z| = 750, where every derivative underflows):
+
+| state | order 0 | order 1 | order 2 | order 3 | order 4 | \|z\| = 700 | \|z\| = 750 (absolute) |
+|---|---|---|---|---|---|---|---|
+| before | 2.54e-15 | 5.73e-14 | 1 | 1 | 1 | 1 | 5.5e-313 |
+| (a) | 2.54e-15 | 2.55e-15 | 3.58e-15 | 3.50e-15 | 3.33e-15 | 5.89e-14 | 5.5e-313 |
+| (b) | 2.54e-15 | 2.55e-15 | 3.58e-15 | 3.50e-15 | 3.33e-15 | 5.89e-14 | 5.5e-313 |
+
+The same on gcc and on the CUDA build. The test's bounds are 8e-15 for orders 0 to 4 at |z| <= 40, 1.5e-13 at
+|z| = 700 and 1e-300 at |z| = 750, plus every value finite.
+
+**Cost.** `engine_reml_fit lk3` (a gamma model whose mean is a logistic curve, 2000 rows), the best of 20 fits,
+the least of three rounds with the three builds alternated, both build slots held; the process list and
+the GPU's process list, read at the start and at the end, show no other process compiling, running R or
+running a Laplace program, and no compute process on the GPU:
+
+| state | gcc, 1 thread | gcc, 16 threads | CUDA |
+|---|---|---|---|
+| before | 0.0608 s | 0.0159 s | 0.0599 s |
+| (a) | 0.0712 s | 0.0171 s | 0.0604 s |
+| (b) | 0.0660 s | 0.0165 s | 0.0603 s |
+
+Candidate (b) is as accurate as (a) and faster on one gcc thread. It costs 8.6 per cent on one gcc thread
+against the state before, 3.8 per cent on 16 threads and 0.7 per cent on CUDA. **Chosen: (b).**
+
+**Where the cost on one thread sits.** The evaluation and kernel counts of the fit are the same before and
+after; the extra time is in the observed inner kernel, about 280 ns per row before and 337 ns after. The
+state alone does not explain it: `logistic_curve_d1` and `logistic_curve_d2` compiled from each header with
+the build's flags (-O3, no architecture flag) and timed on the lk3 range of z cost 46 to 48 ns per row before
+and 52 to 53 ns after, 2.8 ns more per state, about 0.5 ms over the fit's row evaluations against the 4.8 ms
+measured. Neither form is vectorized (each state is one scalar exp call); sorting t, which removes any
+misprediction of the select, changes nothing; on lk3 |z| stays below 3.3, so no subnormal arises; and the two
+binaries define the same out-of-line functions. Forcing the inlining of the state recovers about 2 per cent
+(the best fit of 20 on one gcc thread, five rounds alternated: 0.0594 to 0.0629 s before, 0.0659 to 0.0667 s
+with (b), 0.0646 to 0.0659 s with (b) force-inlined). Two other forms of p measured no better on the node
+functions: p = (e s + 1 - s) r with s = 1 when z > 0 and 0 otherwise, without a select (55 to 60 ns per row),
+and p = (z > 0 ? m : r) with m = e r and q = m r (53 ns). The rest of the cost lies in the code generated
+for the observed kernel around the state; it was not localized further. The cost was accepted.
+
+**Effect on the fits.** The lk3 criterion at the optimum is 9177.9715012841825 before and after on one gcc
+thread, and 9177.9715012841771 on 16 threads. On CUDA it takes the values 9177.9715012841789 and 9177.9715012841807
+from one run to the next of the same build, before and after alike; on gcc the outer vector is the same bit
+for bit. The model lk, which has no logistic
+curve, gives the same criterion and outer vector bit for bit. Among the engine tests, only the messages of the
+gamma model whose mean is a logistic curve moved, and all of them toward smaller errors: the criterion's
+gradient error against differences went from 4.68e-11 to 2.98e-11 and its Hessian error from 3.14e-11 to
+2.07e-11 (from 3.14e-11 to 2.37e-11 on the second case). No bound changed.
