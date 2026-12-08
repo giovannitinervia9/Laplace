@@ -125,6 +125,11 @@ LAPLACE_HD auto log_density_d4(const D& d, double y) {
   if constexpr (D::kind == distrib::distrib_kind::continuous) return d.logpdf_d4(y);
   else return d.logpmf_d4(y);
 }
+template <class D>
+LAPLACE_HD auto log_density_d5(const D& d, double y) {
+  if constexpr (D::kind == distrib::distrib_kind::continuous) return d.logpdf_d5(y);
+  else return d.logpmf_d5(y);
+}
 
 // The storage order of the values of a kernel that needs derivatives to order K
 template <int K>
@@ -154,6 +159,10 @@ LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, va
               if constexpr (K >= 4) {
                 const double f4 = nd.link.inverse_d4(u);
                 chain_rule_d4<R, 1>(in, &f1, &f2, &f3, &f4, o);
+                if constexpr (K >= 5) {
+                  const double f5 = nd.link.inverse_d5(u);
+                  chain_rule_d5<R, 1>(in, &f1, &f2, &f3, &f4, &f5, o);
+                }
               }
             }
           }
@@ -180,6 +189,11 @@ LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, va
                 double f4[15];
                 logistic_curve_d4(A, xm, s, t, f4);
                 chain_rule_d4<R, 3>(in, f1, f2, f3, f4, o);
+                if constexpr (K >= 5) {
+                  double f5[21];
+                  logistic_curve_d5(A, xm, s, t, f5);
+                  chain_rule_d5<R, 3>(in, f1, f2, f3, f4, f5, o);
+                }
               }
             }
           }

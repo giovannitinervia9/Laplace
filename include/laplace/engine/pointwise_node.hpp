@@ -15,9 +15,10 @@
 //   f_A = p,  f_xm = -A q / s,  f_s = A q z / s,
 //   f_AA = 0, f_A,xm = -q / s, f_A,s = q z / s,
 //   f_xm,xm = A q w / s^2, f_xm,s = A q (1 - w z) / s^2, f_s,s = A q z (w z - 2) / s^2;
-// orders three and four (logistic_curve_d3, logistic_curve_d4) follow from
+// orders three to five (logistic_curve_d3, logistic_curve_d4, logistic_curve_d5) follow from
 // f = A h(x_m, s), h = g(z), with the derivatives of g = 1 / (1 + e^z)
-//   g1 = -q, g2 = w q, g3 = 2 q^2 - w^2 q, g4 = w^3 q - 8 w q^2
+//   g1 = -q, g2 = w q, g3 = 2 q^2 - w^2 q, g4 = w^3 q - 8 w q^2,
+//   g5 = 22 w^2 q^2 - w^4 q - 16 q^3
 // (all derived by SymPy in tools/reference/engine_nodes.py, which checks them
 // against SymPy's own derivatives).
 
@@ -288,6 +289,57 @@ LAPLACE_HD void logistic_curve_d4(double A, double xm, double s, double t, doubl
   f4[12] = A * (6.0 * g.g2 + z * (6.0 * g.g3 + g.g4 * z)) * is4;                     // xm^2 s^2
   f4[13] = -A * (6.0 * g.g1 + z * (18.0 * g.g2 + z * (9.0 * g.g3 + g.g4 * z))) * is4;  // xm s^3
   f4[14] = A * z * (24.0 * g.g1 + z * (36.0 * g.g2 + z * (12.0 * g.g3 + g.g4 * z))) * is4;  // s^4
+}
+
+namespace detail_node {
+
+// The fifth derivative of g(z) = 1 / (1 + e^z), apart from logistic_curve_g, which the kernels of order four call
+LAPLACE_HD double logistic_curve_g5(const logistic_state& st) {
+  const double q = st.q, w2 = st.w * st.w;
+  return q * (w2 * (22.0 * q - w2) - 16.0 * q * q);
+}
+
+}  // namespace detail_node
+
+/**
+ * \ingroup engine
+ * \brief Evaluates the fifth partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
+ *
+ * Writes the twenty-one derivatives packed on sorted quintuples of the inputs \f$(A, x_m, s)\f$ in
+ * lexicographic order into `f5[0..20]`. In the notation of logistic_curve_d3(), a quintuple with two or
+ * more \f$A\f$ is zero, one with one \f$A\f$ is a fourth derivative of \f$h\f$ (logistic_curve_d4()), and
+ * the others are \f$A\f$ times \f$h_{x_m^5} = g_5/s^5\f$, \f$h_{x_m^4 s} = -(4 g_4 + g_5 z)/s^5\f$,
+ * \f$h_{x_m^3 s^2} = (12 g_3 + 8 g_4 z + g_5 z^2)/s^5\f$,
+ * \f$h_{x_m^2 s^3} = -(24 g_2 + 36 g_3 z + 12 g_4 z^2 + g_5 z^3)/s^5\f$,
+ * \f$h_{x_m s^4} = (24 g_1 + 96 g_2 z + 72 g_3 z^2 + 16 g_4 z^3 + g_5 z^4)/s^5\f$ and
+ * \f$h_{s^5} = -z (120 g_1 + 240 g_2 z + 120 g_3 z^2 + 20 g_4 z^3 + g_5 z^4)/s^5\f$, with
+ * \f$g_5 = 22 w^2 q^2 - w^4 q - 16 q^3\f$ (derived by SymPy in `tools/reference/engine_nodes.py`).
+ *
+ * \param A Asymptote parameter \f$A\f$.
+ * \param xm Inflection point \f$x_m\f$.
+ * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
+ * \param t Data covariate \f$t\f$.
+ * \param f5 Output array of length 21.
+ *
+ * \see logistic_curve_d4(), \ref engine
+ */
+LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, double* f5) {
+  const auto st = detail_node::logistic_curve_state(xm, s, t);
+  const auto g = detail_node::logistic_curve_g(st);
+  const double g5 = detail_node::logistic_curve_g5(st);
+  const double z = st.z, is2 = st.is * st.is, is3 = is2 * st.is, is4 = is3 * st.is, is5 = is4 * st.is;
+  for (int k = 0; k < 10; ++k) f5[k] = 0.0;                                            // two or more A
+  f5[10] = g.g4 * is4;                                                                 // A xm^4
+  f5[11] = -(3.0 * g.g3 + g.g4 * z) * is4;                                             // A xm^3 s
+  f5[12] = (6.0 * g.g2 + z * (6.0 * g.g3 + g.g4 * z)) * is4;                           // A xm^2 s^2
+  f5[13] = -(6.0 * g.g1 + z * (18.0 * g.g2 + z * (9.0 * g.g3 + g.g4 * z))) * is4;      // A xm s^3
+  f5[14] = z * (24.0 * g.g1 + z * (36.0 * g.g2 + z * (12.0 * g.g3 + g.g4 * z))) * is4;  // A s^4
+  f5[15] = A * g5 * is5;                                                               // xm^5
+  f5[16] = -A * (4.0 * g.g4 + g5 * z) * is5;                                           // xm^4 s
+  f5[17] = A * (12.0 * g.g3 + z * (8.0 * g.g4 + g5 * z)) * is5;                        // xm^3 s^2
+  f5[18] = -A * (24.0 * g.g2 + z * (36.0 * g.g3 + z * (12.0 * g.g4 + g5 * z))) * is5;  // xm^2 s^3
+  f5[19] = A * (24.0 * g.g1 + z * (96.0 * g.g2 + z * (72.0 * g.g3 + z * (16.0 * g.g4 + g5 * z)))) * is5;  // xm s^4
+  f5[20] = -A * z * (120.0 * g.g1 + z * (240.0 * g.g2 + z * (120.0 * g.g3 + z * (20.0 * g.g4 + g5 * z)))) * is5;  // s^5
 }
 
 }  // namespace laplace::engine

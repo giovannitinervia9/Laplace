@@ -3,9 +3,10 @@
 The logistic growth curve f = A / (1 + exp((xm - t) / s)) in its inputs (A, xm, s):
 each closed form written in the header (in the variables z = (xm - t) / s,
 p = 1 / (1 + e^z), q = p (1 - p), w = 1 - 2 p) is checked against SymPy's own
-derivative of f. Orders three and four are written through f = A h(xm, s),
+derivative of f. Orders three to five are written through f = A h(xm, s),
 h = g(z), g = 1 / (1 + e^z), whose derivatives are g1 = -q, g2 = w q,
-g3 = 2 q^2 - w^2 q, g4 = w^3 q - 8 w q^2; the derivatives of h in (xm, s) are
+g3 = 2 q^2 - w^2 q, g4 = w^3 q - 8 w q^2, g5 = 22 w^2 q^2 - w^4 q - 16 q^3
+(each checked here against SymPy's derivative of g); the derivatives of h in (xm, s) are
 first derived here from a generic g (SymPy's chain rule) and printed, then the
 closed forms of the header are checked against the derivatives of f itself.
 Run with python -I; prints the forms and "ok".
@@ -21,12 +22,16 @@ p = 1 / (1 + sp.exp(z))
 q = p * (1 - p)
 w = 1 - 2 * p
 g1, g2, g3, g4 = -q, w * q, 2 * q**2 - w**2 * q, w**3 * q - 8 * w * q**2
+g5 = 22 * w**2 * q**2 - w**4 * q - 16 * q**3
+for k, gk in enumerate((g1, g2, g3, g4, g5), start=1):
+    gz = 1 / (1 + sp.exp(Z))
+    assert sp.simplify(sp.diff(gz, Z, k) - gk.subs(xm, Z * s + t)) == 0, k
 
 # the derivatives of h = G((xm - t) / s) for a generic G, in z, s and G^(k)
 G = sp.Function("G")
-gs = sp.symbols("g1:5")
+gs = sp.symbols("g1:6")
 h_generic = G((xm - t) / s)
-for k in range(2, 5):
+for k in range(2, 6):
     for nb in range(k + 1):
         d = sp.diff(h_generic, *([xm] * (k - nb) + [s] * nb))
         d = d.replace(lambda e: isinstance(e, sp.Subs), lambda e: e.doit())
@@ -47,6 +52,12 @@ h = {  # the forms of the header
     (xm, xm, s, s): (6 * g2 + 6 * g3 * z + g4 * z**2) / s**4,
     (xm, s, s, s): -(6 * g1 + 18 * g2 * z + 9 * g3 * z**2 + g4 * z**3) / s**4,
     (s, s, s, s): z * (24 * g1 + 36 * g2 * z + 12 * g3 * z**2 + g4 * z**3) / s**4,
+    (xm, xm, xm, xm, xm): g5 / s**5,
+    (xm, xm, xm, xm, s): -(4 * g4 + g5 * z) / s**5,
+    (xm, xm, xm, s, s): (12 * g3 + 8 * g4 * z + g5 * z**2) / s**5,
+    (xm, xm, s, s, s): -(24 * g2 + 36 * g3 * z + 12 * g4 * z**2 + g5 * z**3) / s**5,
+    (xm, s, s, s, s): (24 * g1 + 96 * g2 * z + 72 * g3 * z**2 + 16 * g4 * z**3 + g5 * z**4) / s**5,
+    (s, s, s, s, s): -z * (120 * g1 + 240 * g2 * z + 120 * g3 * z**2 + 20 * g4 * z**3 + g5 * z**4) / s**5,
 }
 
 closed = {
@@ -63,9 +74,9 @@ closed = {
 for var, form in h.items():
     if len(var) >= 3:
         closed[var] = A * form  # no A: A times a derivative of h
-    if len(var) <= 3:
+    if len(var) <= 4:
         closed[(A,) + var] = form  # one A: a derivative of h of one order less
-for k in (3, 4):
+for k in (3, 4, 5):
     for nA in range(2, k + 1):
         for nb in range(k - nA + 1):
             closed[(A,) * nA + (xm,) * (k - nA - nb) + (s,) * nb] = sp.Integer(0)

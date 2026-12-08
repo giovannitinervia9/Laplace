@@ -36,6 +36,29 @@
 // T[v_a, v_b] (pairs a <= b in lexicographic order) and the A (A + 1) / 2
 // numbers q_ab.
 //
+// Order 5 computes everything order 4 does and, with Q5 the fifth derivatives
+// of the first term of F, a vector m and a symmetric tensor of third cumulants
+// kappa_jkl over J vectors w_1, ..., w_J (the columns of V after the A
+// directions: m, then the w_j), the A (A + 1) / 2 numbers of each of
+//
+//   h_ab = sum_rstuv Q5_rstuv Hi_rs m_t v_a,u v_b,v
+//   k_ab = sum_rstuv Q5_rstuv K_rst v_a,u v_b,v,  K_rst = sum_jkl kappa_jkl w_j,r w_k,s w_l,t
+//
+// For one unit, with m_p = sum_s X_sp m_s, W_pj = sum_s X_sp w_j,s,
+// K_pqt = sum_jkl kappa_jkl W_pj W_qk W_tl and L5 the fifth derivatives of
+// -w_i l_i in the linear predictors,
+//
+//   h_ab += sum_uv (sum_pqt L5_pqtuv M_pq m_t) xi_a,u xi_b,v
+//   k_ab += sum_uv (sum_pqt L5_pqtuv K_pqt) xi_a,u xi_b,v
+//
+// so that the expectation of Q5[v_a, v_b, d, d, d] under a law of d with mean
+// m, second moment S2 = C + m m' (C the covariance) and third cumulant K3 is
+// 3 h_ab + k_ab with Hi = S2 and w = [m, ...]: by the identity
+//   E[d (x) d (x) d] = 3 sym(m (x) S2) - 2 m (x) m (x) m + K3,
+// kappa carries -2 on the entry of m (the mean's cube) beside the law's own
+// third cumulant, and one Hi (S2) serves the order-4 and order-5 blocks.
+// The order-5 pass reads the observed derivatives only.
+//
 // With marginal_determinant_information::expected the passes read, in place of
 // L3 and L4, the first and second derivatives in the linear predictors of the
 // unit's expected information K = J' I(theta) J (J = d theta / d eta through the
@@ -87,6 +110,12 @@ inline constexpr int row_outer_stack_local_capacity = 16;
  * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
 inline constexpr int row_outer_stack_direction_capacity = 4;
+/**
+ * \ingroup engine
+ * \brief Largest number \f$J\f$ of vectors of the third-cumulant tensor that the order-5 pass reads; more are refused.
+ * \see assemble_outer_rows(), assemble_outer_row_model(), \ref engine
+ */
+inline constexpr int outer_cumulant_vector_capacity = 9;
 
 /**
  * \ingroup engine
@@ -154,11 +183,30 @@ struct outer_pass_layout {
   LAPLACE_HD int fourth_pair(int ab) const { return n + n_directions * information + n_pairs() * n + ab; }
   /**
    * \ingroup engine
-   * \brief Total number of scalars in the output of the outer pass of the given order.
-   * \param order Pass order (`3` or `4`).
-   * \return `n` when `order == 3`, otherwise `fourth_pair(n_pairs())`.
+   * \brief Offset of the scalar \f$h_{ab}\f$ (the fifth derivatives against \f$H^{-1}\f$ and the vector \f$m\f$) for
+   *        pair index `ab` in an order-5 pass output.
+   * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
+   * \return Zero-based offset `fourth_pair(n_pairs()) + ab`.
    */
-  LAPLACE_HD int size(int order) const { return order == 3 ? n : fourth_pair(n_pairs()); }
+  LAPLACE_HD int fifth_mean_pair(int ab) const { return fourth_pair(n_pairs()) + ab; }
+  /**
+   * \ingroup engine
+   * \brief Offset of the scalar \f$k_{ab}\f$ (the fifth derivatives against the third-cumulant tensor) for pair
+   *        index `ab` in an order-5 pass output.
+   * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
+   * \return Zero-based offset `fifth_mean_pair(n_pairs()) + ab`.
+   */
+  LAPLACE_HD int fifth_cumulant_pair(int ab) const { return fifth_mean_pair(n_pairs()) + ab; }
+  /**
+   * \ingroup engine
+   * \brief Total number of scalars in the output of the outer pass of the given order.
+   * \param order Pass order (`3`, `4` or `5`).
+   * \return `n` when `order == 3`, `fourth_pair(n_pairs())` when `order == 4`, `fifth_cumulant_pair(n_pairs())` when
+   *         `order == 5`.
+   */
+  LAPLACE_HD int size(int order) const {
+    return order == 3 ? n : order == 4 ? fourth_pair(n_pairs()) : fifth_cumulant_pair(n_pairs());
+  }
 };
 
 namespace detail_outer {
@@ -168,18 +216,21 @@ struct outer_sizes {
   static constexpr int P = D::n_params;
   static constexpr int LC = row_outer_stack_local_capacity;
   static constexpr int AC = row_outer_stack_direction_capacity;
-  static constexpr int NH = Order == 4 ? LC * (LC + 1) / 2 : 1;
-  static constexpr int NA = Order == 4 ? AC : 1;
-  static constexpr int NAA = Order == 4 ? AC * (AC + 1) / 2 : 1;
+  static constexpr int NH = Order >= 4 ? LC * (LC + 1) / 2 : 1;
+  static constexpr int NA = Order >= 4 ? AC : 1;
+  static constexpr int NAA = Order >= 4 ? AC * (AC + 1) / 2 : 1;
+  static constexpr int NAA5 = Order == 5 ? NAA : 1;
 };
 
 // Bytes of team scratch one thread needs for one block of an outer pass on the scratch route: xl and tau (L each);
 // at order 4 the matrices T[v_a] of the block (A L(L+1)/2), the vectors T[v_a, v_b] (A(A+1)/2 L) and the numbers
-// q_ab (A(A+1)/2), the directions (A L) and the unit's xi (A R); then the global indices gi as ints.
+// q_ab (A(A+1)/2), the directions (A L) and the unit's xi (A R); at order 5 the numbers h_ab and k_ab (A(A+1)/2
+// each); then the global indices gi as ints.
 inline std::size_t outer_block_scratch_bytes(int L, int A, int R, int order) {
-  const std::size_t l = static_cast<std::size_t>(L), a = static_cast<std::size_t>(order == 4 ? A : 0);
-  const std::size_t aa = a * (a + 1) / 2;
-  return sizeof(double) * (2 * l + a * l * (l + 1) / 2 + aa * l + aa + a * l + a * static_cast<std::size_t>(R) + (l + 1) / 2);
+  const std::size_t l = static_cast<std::size_t>(L), a = static_cast<std::size_t>(order >= 4 ? A : 0);
+  const std::size_t aa = a * (a + 1) / 2, aa5 = order == 5 ? 2 * aa : 0;
+  return sizeof(double) *
+         (2 * l + a * l * (l + 1) / 2 + aa * l + aa + a * l + a * static_cast<std::size_t>(R) + aa5 + (l + 1) / 2);
 }
 
 // The route the outer passes of model m take with A directions.
@@ -190,13 +241,33 @@ inline row_accumulator_route outer_route(const row_model& m, int A) {
              : row_accumulator_route::stack;
 }
 
-// Refuses an outer pass of order 4 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
-inline void check_outer_scratch(const std::string& who, const row_model& m, int A) {
+// Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
+inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4) {
   if (outer_route(m, A) != row_accumulator_route::scratch) return;
-  detail_scratch::check_scratch(who, "order-four pass of this model (" + std::to_string(m.view.n_local()) + " local slots, " +
-                                         std::to_string(A) + " outer directions, R = " + std::to_string(m.view.R) + ")",
-                                outer_block_scratch_bytes(m.view.n_local(), A, m.view.R, 4), m.view.n_blocks,
-                                m.n_coordinates(), m.scratch_memory_limit);
+  detail_scratch::check_scratch(who, std::string(order == 5 ? "order-five" : "order-four") + " pass of this model (" +
+                                         std::to_string(m.view.n_local()) + " local slots, " + std::to_string(A) +
+                                         " outer directions, R = " + std::to_string(m.view.R) + ")",
+                                outer_block_scratch_bytes(m.view.n_local(), A, m.view.R, order >= 4 ? order : 4),
+                                m.view.n_blocks, m.n_coordinates(), m.scratch_memory_limit);
+}
+
+// The fifth derivatives of a unit, packed on sorted quintuples, unpacked to the full R^5 array times a factor
+template <int R>
+LAPLACE_HD void unpack5_scaled(const double* d5, double factor, double (&L5)[R][R][R][R][R]) {
+  // R^5 doubles on the thread's stack (1024 at R = 4), as L4 holds R^4
+  for (int p = 0; p < R; ++p)
+    for (int q = 0; q < R; ++q)
+      for (int t = 0; t < R; ++t)
+        for (int u = 0; u < R; ++u)
+          for (int v = 0; v < R; ++v) {
+            int x[5] = {p, q, t, u, v};
+            for (int j = 1; j < 5; ++j)  // insertion sort
+              for (int i = j; i > 0 && x[i - 1] > x[i]; --i) {
+                const int z = x[i];
+                x[i] = x[i - 1], x[i - 1] = z;
+              }
+            L5[p][q][t][u][v] = factor * d5[packed_quint<R>(x[0], x[1], x[2], x[3], x[4])];
+          }
 }
 
 // The derivatives in the linear predictors of one unit's weighted expected information w K (header):
@@ -293,11 +364,12 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
 
 /**
  * \ingroup engine
- * \brief Executes the outer pass of order 3 or 4 for distribution `D` and \f$R\f$ predictors, adding into `acc`.
+ * \brief Executes the outer pass of order 3, 4 or 5 for distribution `D` and \f$R\f$ predictors, adding into `acc`.
  *
- * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to order 4.
+ * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to the pass's order.
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
- * \tparam Order 3 (the vector \f$\tau\f$) or 4 (also the direction terms of the header).
+ * \tparam Order 3 (the vector \f$\tau\f$), 4 (also the direction terms of the header) or 5 (also \f$h_{ab}\f$ and
+ *         \f$k_{ab}\f$; observed information only).
  * \tparam Info marginal_determinant_information::observed (the default: the log-density's third and fourth
  *         derivatives) or marginal_determinant_information::expected (the first and second derivatives of the
  *         expected information, which needs the distrib's expected information to order 2; the vectors
@@ -306,9 +378,12 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
  * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
  * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
- * \param V Device \f$N \times A\f$ directions (read when `Order == 4`).
+ * \param V Device directions, \f$N \times A\f$ at order 4; at order 5 \f$N \times (A + 1 + J)\f$, the directions,
+ *          then \f$m\f$, then \f$w_1, \dots, w_J\f$.
  * \param n_directions \f$A\f$ (0 when `Order == 3`).
  * \param acc Device accumulator of length outer_pass_layout::size().
+ * \param n_cumulant_vectors \f$J\f$, \f$0 \le J \le\f$ outer_cumulant_vector_capacity (order 5).
+ * \param third_cumulant Device \f$J^3\f$ numbers, \f$\kappa_{jkl}\f$ at \f$(j J + k) J + l\f$, symmetric (order 5).
  *
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
  */
@@ -318,15 +393,18 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
                          const Kokkos::View<const double*, row_model_view::mem>& x,
                          const outer_information_view& Hi,
                          const outer_matrix_view& V,
-                         int n_directions, const row_model_view::dview& acc) {
-  static_assert(Order == 3 || Order == 4, "an outer pass has order 3 or 4");
+                         int n_directions, const row_model_view::dview& acc, int n_cumulant_vectors = 0,
+                         const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+  static_assert(Order >= 3 && Order <= 5, "an outer pass has order 3, 4 or 5");
+  static_assert(Order < 5 || Info == marginal_determinant_information::observed,
+                "the order-5 pass reads the observed derivatives only");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   using S = detail_outer::outer_sizes<D, R, Order>;
   using Val = predictor_value<R, Order>;
   static_assert(S::P <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
   const outer_pass_layout out{M.n_coordinates(), n_directions, M.information_size};
-  const int nA = n_directions;
+  const int nA = n_directions, nJ = n_cumulant_vectors;
   SV sv(acc);
   const int Lh = M.n_local();
   if (Lh <= S::LC && nA <= S::AC && !detail_scratch::force_scratch_route) {
@@ -335,7 +413,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     Kokkos::parallel_for(
         "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
+          (void)out, (void)nA, (void)V, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
           const int L = M.n_local();
           int gi[S::LC];
           double xl[S::LC], tau[S::LC];
@@ -344,7 +422,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
             xl[s] = x(gi[s]);
             tau[s] = 0.0;
           }
-          double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC];
+          double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC], h5[S::NAA5], k5[S::NAA5];
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/outer_block_body.inc>
 #endif
@@ -365,18 +443,20 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)instance, (void)bytes;
+          (void)out, (void)nA, (void)V, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant;
           const int L = M.n_local();
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
-          // the buffer: xl, tau, hd, rh, qq, vl, xi as doubles, then gi as ints (outer_block_scratch_bytes)
+          // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5 as doubles, then gi as ints (outer_block_scratch_bytes)
           double* const xl = static_cast<double*>(t.thread_scratch(1).get_shmem(bytes));
           double* const tau = xl + L;
           const detail_rows::scratch_rows hd{tau + L, LL};
-          const detail_rows::scratch_rows rh{hd.p + (Order == 4 ? nA * LL : 0), L};
-          double* const qq = rh.p + (Order == 4 ? nAA * L : 0);
-          const detail_rows::scratch_rows vl{qq + (Order == 4 ? nAA : 0), L};
-          double* const xi_buf = vl.p + (Order == 4 ? nA * L : 0);
-          int* const gi = reinterpret_cast<int*>(xi_buf + (Order == 4 ? nA * R : 0));
+          const detail_rows::scratch_rows rh{hd.p + (Order >= 4 ? nA * LL : 0), L};
+          double* const qq = rh.p + (Order >= 4 ? nAA * L : 0);
+          const detail_rows::scratch_rows vl{qq + (Order >= 4 ? nAA : 0), L};
+          double* const xi_buf = vl.p + (Order >= 4 ? nA * L : 0);
+          double* const h5 = xi_buf + (Order >= 4 ? nA * R : 0);
+          double* const k5 = h5 + (Order == 5 ? nAA : 0);
+          int* const gi = reinterpret_cast<int*>(k5 + (Order == 5 ? nAA : 0));
           for (int s = 0; s < L; ++s) {
             gi[s] = M.global_index(s, b);
             xl[s] = x(gi[s]);
@@ -393,28 +473,33 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 
 namespace detail_outer {
 
-template <class D, int R, marginal_determinant_information Info>
+template <class D, int R, marginal_determinant_information Info, int MaxOrder>
 void run_order(const row_model& m, const D& instance, int order,
                const Kokkos::View<const double*, row_model_view::mem>& x,
                const outer_information_view& Hi,
                const outer_matrix_view& V, int nA,
-               const row_model_view::dview& acc) {
+               const row_model_view::dview& acc, int nJ,
+               const Kokkos::View<const double*, row_model_view::mem>& kappa) {
   if (order == 3) assemble_outer_rows<D, R, 3, Info>(m.view, instance, x, Hi, V, nA, acc);
-  else assemble_outer_rows<D, R, 4, Info>(m.view, instance, x, Hi, V, nA, acc);
+  else if (order == 4) assemble_outer_rows<D, R, 4, Info>(m.view, instance, x, Hi, V, nA, acc);
+  else if constexpr (MaxOrder >= 5 && Info == marginal_determinant_information::observed) {
+    assemble_outer_rows<D, R, 5, Info>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+  }
 }
 
-template <class D, marginal_determinant_information Info>
+template <class D, marginal_determinant_information Info, int MaxOrder>
 void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                  const outer_information_view& Hi,
                  const outer_matrix_view& V, int nA,
-                 const row_model_view::dview& acc) {
+                 const row_model_view::dview& acc, int nJ,
+                 const Kokkos::View<const double*, row_model_view::mem>& kappa) {
   detail_rows::check_distrib<D>(m);
   const D instance = detail_rows::model_instance<D>(m);
   switch (m.view.R) {
-    case 1: run_order<D, 1, Info>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 2: run_order<D, 2, Info>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 3: run_order<D, 3, Info>(m, instance, order, x, Hi, V, nA, acc); break;
-    case 4: run_order<D, 4, Info>(m, instance, order, x, Hi, V, nA, acc); break;
+    case 1: run_order<D, 1, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 2: run_order<D, 2, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 3: run_order<D, 3, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 4: run_order<D, 4, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
     default: throw std::invalid_argument("assemble_outer_row_model: R must be 1 to 4");
   }
 }
@@ -423,15 +508,20 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
 
 /**
  * \ingroup engine
- * \brief Runs the outer pass of order 3 or 4 and copies its output (outer_pass_layout) to the host.
+ * \brief Runs the outer pass of order 3, 4 or 5 and copies its output (outer_pass_layout) to the host.
  *
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
- * not 3 or 4, when the number of directions is negative, or when the pass takes the scratch route and its
- * buffers do not fit the device (row_model_spec::scratch_memory_limit), with the bytes in the message.
+ * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when order 5 is asked
+ * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
+ * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns, or when the
+ * pass takes the scratch route and its buffers do not fit the device
+ * (row_model_spec::scratch_memory_limit), with the bytes in the message.
  *
  * \tparam List distrib_list of the distribs the model may name.
+ * \tparam MaxOrder 4 (the default) or 5: the highest order compiled, so that the order-5 pass is
+ *         instantiated only where a caller asks for it.
  * \param m Built model.
- * \param order 3 or 4.
+ * \param order 3, 4 or 5 (5 only with `MaxOrder` 5).
  * \param x Device coordinates.
  * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
  * \param V Device \f$N \times A\f$ directions (order 4).
@@ -439,19 +529,38 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  * \param out Host vector receiving outer_pass_layout::size() numbers.
  * \param info Which tensors the pass reads (assemble_outer_rows(), template parameter `Info`); default
  *        marginal_determinant_information::observed.
+ * \param n_cumulant_vectors \f$J\f$ (order 5; assemble_outer_rows()).
+ * \param third_cumulant Device \f$J^3\f$ numbers (order 5; assemble_outer_rows()).
  *
  * \see assemble_outer_rows(), outer_pass_layout, \ref engine
  */
-template <class List>
+template <class List, int MaxOrder = 4>
 void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                               const outer_information_view& Hi,
                               const outer_matrix_view& V,
                               int n_directions, std::vector<double>& out,
-                              marginal_determinant_information info = marginal_determinant_information::observed) {
-  if (order != 3 && order != 4) throw std::invalid_argument("assemble_outer_row_model: the order must be 3 or 4");
-  const int nA = order == 4 ? n_directions : 0;
+                              marginal_determinant_information info = marginal_determinant_information::observed,
+                              int n_cumulant_vectors = 0,
+                              const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+  static_assert(MaxOrder == 4 || MaxOrder == 5, "MaxOrder is 4 or 5");
+  if (order == 5 && MaxOrder < 5)
+    throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
+  if (order < 3 || order > 5) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
+  const int nA = order >= 4 ? n_directions : 0, nJ = order == 5 ? n_cumulant_vectors : 0;
   if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
-  detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA);
+  if (order == 5) {
+    if (info == marginal_determinant_information::expected)
+      throw std::invalid_argument("assemble_outer_row_model: the order-5 pass reads the observed derivatives only");
+    if (nJ < 0 || nJ > outer_cumulant_vector_capacity)
+      throw std::invalid_argument("assemble_outer_row_model: " + std::to_string(nJ) +
+                                  " vectors of the third cumulant, outside 0 to outer_cumulant_vector_capacity = " +
+                                  std::to_string(outer_cumulant_vector_capacity));
+    if (static_cast<long>(third_cumulant.extent(0)) != static_cast<long>(nJ) * nJ * nJ)
+      throw std::invalid_argument("assemble_outer_row_model: third_cumulant must hold J^3 numbers");
+    if (static_cast<long>(V.extent(1)) < nA + 1 + nJ)
+      throw std::invalid_argument("assemble_outer_row_model: V must hold the directions, m and the J vectors");
+  }
+  detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   row_model_view::dview acc("laplace::engine::outer_pass", lo.size(order));
   bool found = false;
@@ -459,8 +568,11 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
     int k = 0;
     auto run = [&]<class D>() {
       if (info == marginal_determinant_information::expected)
-        detail_outer::run_distrib<D, marginal_determinant_information::expected>(m, order, x, Hi, V, nA, acc);
-      else detail_outer::run_distrib<D, marginal_determinant_information::observed>(m, order, x, Hi, V, nA, acc);
+        detail_outer::run_distrib<D, marginal_determinant_information::expected, MaxOrder>(m, order, x, Hi, V, nA, acc,
+                                                                                           nJ, third_cumulant);
+      else
+        detail_outer::run_distrib<D, marginal_determinant_information::observed, MaxOrder>(m, order, x, Hi, V, nA, acc,
+                                                                                           nJ, third_cumulant);
     };
     ((k++ == m.distrib ? (run.template operator()<Ds>(), found = true) : false), ...);
   }(List{});

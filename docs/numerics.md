@@ -18290,3 +18290,86 @@ curve, gives the same criterion and outer vector bit for bit. Among the engine t
 gamma model whose mean is a logistic curve moved, and all of them toward smaller errors: the criterion's
 gradient error against differences went from 4.68e-11 to 2.98e-11 and its Hessian error from 3.14e-11 to
 2.07e-11 (from 3.14e-11 to 2.37e-11 on the second case). No bound changed.
+
+## The outer pass at order 5 and the node derivatives of order 5 (2026-12-08)
+
+**What.** `assemble_outer_row_model<List, MaxOrder>` with `MaxOrder = 5` and `order = 5` computes, beside
+every output of the order-4 pass, two families of numbers for each sorted pair of directions a <= b:
+
+h_ab = sum_rstuv Q5_rstuv Hi_rs m_t v_a,u v_b,v,  k_ab = sum_rstuv Q5_rstuv K_rst v_a,u v_b,v,
+
+with Q5 the fifth derivatives in x of the likelihood term of F, m a vector, and K_rst = sum_jkl kappa_jkl
+w_j,r w_k,s w_l,t a symmetric tensor over J vectors w_1, ..., w_J with coefficients kappa_jkl (J from 0 to
+`outer_cumulant_vector_capacity` = 9; `n_cumulant_vectors` and `third_cumulant` pass J and the J^3 numbers).
+The columns of V after the A directions hold m, then the w_j. `outer_pass_layout::fifth_mean_pair(ab)` and
+`fifth_cumulant_pair(ab)` place them after the order-4 outputs. For one unit with predictors eta = X x, the pass
+reduces Q5 to the fifth derivatives L5 of -w_i l_i in the linear predictors, contracted with M = X Hi X',
+m_p = (X m)_p and K_pqt = sum_jkl kappa_jkl W_pj W_qk W_tl (W = X w).
+
+These two families give the expectation of Q5[v_a, v_b, d, d, d] under a law of d with mean m, second moment
+S2 = C + m m' (C the covariance) and third cumulant K3: it is 3 h_ab + k_ab with Hi = S2 and kappa carrying -2 on
+the entry of m beside the law's own third cumulant, by the identity
+
+E[d (x) d (x) d] = 3 sym(m (x) S2) - 2 m (x) m (x) m + K3.
+
+The same Hi (S2) serves the order-4 and the order-5 blocks. The order-5 pass reads the observed derivatives only.
+
+The per-unit work needs fifth derivatives at every level: the distrib's `logpdf_d5` or `logpmf_d5` in the
+parameters (`log_density_d5`), the nodes' fifth derivatives (`inverse_d5` of the link node, `logistic_curve_d5`
+of the logistic curve: 21 entries on sorted quintuples of (A, x_m, s), the ten with two or more A equal to zero,
+g5 = 22 w^2 q^2 - w^4 q - 16 q^3, derived and checked with SymPy in `tools/reference/engine_nodes.py`), and
+the chain rule at order 5 (`chain_rule_d5`), which sums over the 52 set partitions of five indices. For a node
+or a distrib with at most four inputs the 52 terms are written out by shape (5; 4+1, five of them; 3+2, ten;
+3+1+1, ten; 2+2+1, fifteen; 2+1+1+1, ten; 1+1+1+1+1, one), derived and checked exactly with SymPy in
+`tools/reference/engine_chain_rule_d5.py` (multilinear random inputs with rational coefficients, M = 1 to 4);
+the node's packed derivatives are unpacked to full arrays, and a product whose index set lies outside every
+input's support is skipped. Above four inputs the partitions are enumerated. `packed_quint<R>` gives the
+position of a sorted quintuple in closed form, checked at compile time against `distrib::sym_tensor_position`.
+
+Refusals (`std::invalid_argument`): order 5 with `MaxOrder = 4`; order 5 with the expected information (also a
+`static_assert` in `assemble_outer_rows`); J outside 0 to 9; a `third_cumulant` whose size is not J^3; V with
+fewer columns than A + 1 + J.
+
+**Accuracy.** Errors on gcc and on the CUDA build (`test_order5.cpp`, `test_outer_order5.cpp`):
+
+| check | gcc | CUDA | bound |
+|---|---|---|---|
+| `logistic_curve_d5` against mpmath (relative to the largest fifth derivative at the point) | 3.6e-15 | 2.5e-15 | 1e-14 |
+| `logistic_curve_d5` against central differences of `logistic_curve_d4` (Richardson, h = 1e-4) | 6.6e-12 | 6.6e-12 | 3e-11 |
+| `chain_rule_d5` through two node levels against differences of `chain_rule_d4` | 4.2e-10 | 4.2e-10 | 2e-9 |
+| `chain_rule_d5` by shapes against the enumeration, M and R = 1 to 4 (relative to the sum of the absolute values of an entry's terms) | 8.2e-15 | 8.2e-15 | 3e-14 |
+| h_ab against central differences of q_ab along m, relative to the largest h_ab: Gaussian with a group prior, gamma with a logistic curve, Student t, Poisson | 5.2e-11, 9.1e-10, 7.7e-10, 4.6e-10 | 2.1e-10, 1.0e-9, 1.0e-9, 7.3e-10 | 1e-8 |
+| k_ab with J = 3 against the polarization sum, relative to the largest k_ab | 3.8e-15, 9.3e-16, 1.1e-15, 1.5e-15 | 3.8e-15, 9.3e-16, 4.4e-16, 1.8e-15 | 3e-14 |
+| the order-4 outputs of the order-5 pass against the order-4 pass | 0 | 0 | 0 |
+
+**Cost.** `benchmarks/engine_outer_order5.cpp` times the order-4 and the order-5 pass (best of 10, J = 3, 16
+rows per block) on lk (a Gaussian with a group prior, a spline and a modelled log sigma, R = 2, A = 4, 100000 rows) and lk3 (a gamma
+whose mean is a logistic curve, R = 4, two nodes, A = 2, 100000 rows), and the per-row derivatives alone with
+the split of the order-5 excess into the log-density's fifth derivatives, the walk of the nodes at order 5 and
+`chain_rule_d5` through the distrib. Median of three rounds, both build slots held; the process list read at
+the start and at the end shows no compiler, R or Laplace program, and the GPU's process list no compute
+process (the CUDA rows were taken in a run of their own):
+
+| model, build | order-4 pass | order-5 pass | ratio | rows to order 4 / 5 (ns per row) | split: l5, nodes, chain rule (ns per row) |
+|---|---|---|---|---|---|
+| lk, gcc 1 thread | 0.0638 s | 0.251 s | 3.94 | 197 / 1487 | 5, 140, 1143 |
+| lk, gcc 16 threads | 0.00877 s | 0.0269 s | 3.13 | 27 / 161 | 0, 16, 118 |
+| lk, CUDA | 0.00316 s | 0.00559 s | 1.80 | 7.6 / 43.3 | 0, 1.8, 33.9 |
+| lk3, gcc 1 thread | 0.298 s | 2.92 s | 9.79 | 2478 / 18793 | 313, 6421, 9589 |
+| lk3, gcc 16 threads | 0.0337 s | 0.283 s | 8.41 | 288 / 1818 | 13, 603, 902 |
+| lk3, CUDA | 0.00550 s | 0.0454 s | 8.25 | 94 / 753 | 0, 350, 309 |
+
+On lk the chain rule through the distrib is most of the excess; on lk3 the walk of the nodes (the logistic
+curve's three inputs, through `chain_rule_d5` as well) is of the same size. A shorter run on 2000 rows (gcc,
+4 threads, not on a quiet machine) put the order-5 pass at 10.3 (lk) and 27.2 (lk3) times the order-4 pass
+with the chain rule by enumeration at every M, against 3.2 and 9.2 by shapes.
+
+On CUDA the largest per-thread stack frame of the order-5 kernels of `test_outer_order5` is 33.5 KB, against
+19 to 21 KB for the order-4 kernels of the marginal-criterion and discrete tests (`cuobjdump
+--dump-resource-usage`). The order-5 kernels run on the stack route and pass; the scratch route was not needed.
+
+**The order-4 path.** `engine_reml_fit lk` on 100000 rows gives the same criterion and outer vector, bit for bit,
+on gcc with 1 and 16 threads; on CUDA the criterion varies in its last digits from run to run in both builds
+(43613.719402283736 to 43613.71940228383). Times, best of 5, three rounds: gcc 1 thread 1.259 to 1.271 s before
+and 1.241 to 1.251 s with the change, 16 threads 0.190 to 0.198 s and 0.191 to 0.195 s, CUDA 0.0779 to 0.0819 s
+and 0.0780 to 0.0833 s.
