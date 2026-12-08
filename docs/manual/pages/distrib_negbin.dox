@@ -133,7 +133,7 @@ differentiated under the sign through the complete Bell polynomials of the parti
 joining the leading term via `expm1` where it does not cancel and taking the partials of
 \f$\theta(z - \operatorname{log1p}(z))\f$ as single rational terms
 \f$u^p \theta^{1-p-q} R_{pq}(z)\f$ for \f$1 \le p + q \le 4\f$ tabulated with SymPy
-(Meurer and others, 2017) rather than by the product rule.
+(Meurer and others, 2017) rather than by the product rule. The struct declares `expected_info_support_free = true` to state that its expected information takes no sum over the support (see \ref distrib_truncated "the truncated distribution page").
 
 ## Accuracy and limits
 

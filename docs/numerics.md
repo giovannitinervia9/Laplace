@@ -18291,6 +18291,126 @@ gamma model whose mean is a logistic curve moved, and all of them toward smaller
 gradient error against differences went from 4.68e-11 to 2.98e-11 and its Hessian error from 3.14e-11 to
 2.07e-11 (from 3.14e-11 to 2.37e-11 on the second case). No bound changed.
 
+## The closed expected information of a law renormalized off a finite set of its points (2026-12-08)
+
+**What.** truncated_distrib over a discrete parent and atom_mixture_distrib with adjusted atoms over a
+discrete parent took the generic sum over the support for their expected information, and the zero-
+truncated negbin2 glmm of engine_reml_fit_discrete spent more than 99 per cent of a REML fit under the
+expected determinant in it. When the parent declares that its own information takes no sum over the
+support (`expected_info_support_free = true`, declared by poisson and negbin2), the information of the
+law renormalized off a finite set E of points and its derivatives of orders 1 to 4 are now taken in closed
+form from the parent's (removed_points_info.hpp): by truncated_distrib for a lower truncation with an
+infinite upper end (E the support points below the window), and by atom_mixture_distrib when every atom is
+adjusted (E the atom points, in the parent block pi_N I_T of the block form). Every other case, and every
+point where the closed form does not pass the cut below, takes the generic sum, chosen at run time.
+betabinom, whose information is a walk over the support, does not declare the property.
+
+**How.** With q(y) = p(y) / R off E, R = 1 - sum_E p_e, and g = d l, the score of q is g + h / R with
+h = sum_E p_e g_e, and in the score form
+
+I_T = [I - S - h h^T / R] / R,   S = sum_E p_e g_e g_e^T,
+
+from sum_(y not in E) p g g^T = I - S and sum_(y not in E) p g = -h. The derivatives of order K in a
+multiset C follow term by term over the sub-multisets of C: d_M p_e = p_e B_M(l_e), d_M r = r B_M(-log R)
+and d_M r^2 = r^2 B_M(-2 log R) with r = 1 / R and B_M the complete Bell polynomial, Leibniz for (I - S) r
+and a triple split for h_a h_b r^2. R and the derivatives of log R come from the points (R = -expm1(l_e)
+for one point, d_M R / R = B_M(log R) solved mask by mask) or, for a truncation with more than one point
+below the window, from the truncation's own log Z (log_norm_term). The cost is the parent's information
+of orders 0 to K and its log-mass derivatives to order K + 2 at the points of E, at most 64 of them.
+
+The form subtracts nearly equal quantities when R is small: A = tr(I) / (R tr(I_T)) bounds the cancellation
+in the bracket (A >= 1 exactly, since R I_T = I - S - h h^T / R), and the closed route is taken where
+0 < A <= 10 (the cut decided on the measured table of 114 cells, 2026-12-08). A = 0 arises where R
+underflows and the trace of I_T overflows (truncation at L = 40, R down to 1e-208); a first guard written
+as A >= 0 let A = -0 through, found by a scan of A over mu in [1e-4, 1e4] at L = 1, 2, 4, 8, 16, 40 for
+poisson and negbin2 with theta 0.01 to 1e4 (72 points accepted with a closed value off by more than
+1e6 eps of the generic sum); with A > 0 no point of the scan is accepted wrongly.
+
+**Which R.** On the cells under the cut, against mpmath, in eps of the largest component of the order
+(orders 0 to 4), the worst over the cells: at L = 1, R from the point 166 at most, R from log Z 760 (negbin2
+theta 0.1 just under the cut); at L > 1, log Z 469, the points 790. The truncation takes R from the point at
+L = 1 and from log Z at L > 1; the adjusted atoms take it from the points.
+
+**Measured.** References from the definition (tools/reference/distrib_removed_points_info.py): I_ab =
+sum_y q(y) (-d_a d_b log q(y)) over the support, from exact truncated power series in the parameter offsets
+to total order 6 at 200 bits, built with the machinery of distrib_atom_inflated_info.py; no information of
+the parent and no Bell polynomial is involved. 3630 components on 42 cells: inside the closed region, the
+truncation of poisson (0.5, L 1; 2, L 2; 10, L 4; 50, L 2) and of negbin2 ((0.5, 1), L 2; (5, 1), L 4;
+(33, 1.6), L 1), adjusted atoms over poisson (2, atom 0; 3, atoms 0 and 3; 3, atoms 0 and 2.5) and negbin2
+((2, 1.5), atom 0; (0.5, 1), atoms 0 and 1); and on the eleven lines along mu where A crosses 10 (poisson at
+L = 1, 2, 4; negbin2 with theta 0.1, 1, 10 at L = 1, 2 and theta 0.1, 1 at L = 4; and the adjusted atom at 0 on
+the four lines at L = 1), the two points mu = mu* (1 -+ 0.01), with A between 9.73 and 9.91 on the closed
+side and between 10.1 and 10.3 on the generic side. 27 cells take the closed route and 15 the generic sum.
+Test inside a Kokkos kernel on each build's default execution space (test_removed_points_info.cpp). In eps
+of the largest component of the same order, the metric of the cut and the one the test bounds:
+
+| law, route | build | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| truncated poisson, closed | gcc | 8.72 | 40.9 | 96.2 | 294 | 775 |
+| truncated poisson, closed | CUDA build | 14.4 | 98.3 | 333 | 755 | 1160 |
+| truncated negbin2, closed | gcc | 21.4 | 62.5 | 208 | 221 | 378 |
+| truncated negbin2, closed | CUDA build | 25.7 | 78.5 | 147 | 150 | 194 |
+| adjusted poisson, closed | gcc | 2.35 | 1.4 | 1.17 | 2.06 | 120 |
+| adjusted poisson, closed | CUDA build | 1.56 | 1.4 | 29.9 | 11.8 | 53.6 |
+| adjusted negbin2, closed | gcc | 10.9 | 25.6 | 54.9 | 132 | 229 |
+| adjusted negbin2, closed | CUDA build | 10.9 | 21.9 | 23.7 | 90.5 | 101 |
+| closed | test bound | 38.6 | 147 | 500 | 1133 | 1740 |
+| every law, generic | gcc | 15.2 | 20.2 | 31.4 | 40.9 | 54.6 |
+| every law, generic | CUDA build | 13.4 | 18.3 | 33.9 | 43.1 | 51.8 |
+| generic | test bound | 22.8 | 30.3 | 50.9 | 64.7 | 81.9 |
+
+In eps of the largest component of the same parameter pair (printed by the test, not bounded):
+
+| law, route | build | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| truncated negbin2, closed | gcc | 34.9 | 130 | 2770 | 8.65e4 | 5.23e6 |
+| truncated negbin2, closed | CUDA build | 52 | 145 | 3130 | 7.17e4 | 6.26e6 |
+| adjusted negbin2, closed | gcc | 11 | 46.2 | 2770 | 3.89e4 | 2.65e6 |
+| adjusted negbin2, closed | CUDA build | 11 | 51.2 | 3130 | 3.22e4 | 3.18e6 |
+| truncated negbin2, generic | gcc | 12.9 | 39.1 | 1360 | 7950 | 3.2e6 |
+| adjusted negbin2, generic | gcc | 15.2 | 39.8 | 4.86e4 | 1150 | 6.62e8 |
+
+The poisson rows are the same in both metrics (one parameter in the truncation). On negbin2's cross pair
+(mu, theta), in the cells just under the cut (A 9.8 to 9.9), the closed route's error reaches 35, 130,
+2.8e3, 8.7e4 and 5.2e6 eps of that pair's largest component at orders 0 to 4 (gcc): the cancellation that A
+measures on the traces falls harder on the small cross pair, up to 6e-11 of it at orders 3 and 4 where the
+generic sum is within about 4e-14 of it. At the orders 0 to 2 that the engine reads the loss is at most
+2.8e3 eps of the pair (6e-13 relative). The cells inside the region are clean in both metrics. The cut was
+kept at A <= 10 on the order's metric (decided 2026-12-08). The generic sum is no cleaner per pair: its 6.6e8
+is on components that are exactly zero (the u block's derivatives in mu), 1e-13 absolute.
+
+**At the cut.** The route changes at A = 10, so the information an optimizer sees jumps there by the
+difference of the two routes. Along the lines that cross it, at the crossing mu*, the closed form (R from
+log Z) against the generic sum differs by up to 1499 eps of the order's largest component at order 4
+(negbin2 theta 10, L 1), 10 to 223 eps at order 0; at L = 1 the library takes R from the point, and there
+the closed side just under the cut is within 166 eps of mpmath against 56 for the generic sum just above.
+Relative to the information the jump is below 4e-13.
+
+**Cost.** engine_reml_fit_discrete ztnb (20000 rows, the benchmark's default; the zero-truncated negbin2
+glmm), a complete REML fit, best of 3, both build slots held, no build, test or R process running (a local language-model server resident), before
+(the generic sum) and after, on the tree before this change and with this change only:
+
+| determinant | build | before (s) | after (s) | before / after |
+|---|---|---|---|---|
+| expected | gcc 1 thread | 3083 | 72.1 | 42.8 |
+| expected | gcc 16 threads | 385 | 6.04 | 63.8 |
+| expected | CUDA build | 1682 | 4.52 | 372 |
+| observed | gcc 1 thread | 5.46 | 5.45 | 1.00 |
+| observed | gcc 16 threads | 0.463 | 0.466 | 0.99 |
+| observed | CUDA build | 0.467 | 0.463 | 1.01 |
+
+The criterion (123550.38910273713 on one gcc thread) and the outer vector are the same before and after to
+the last digit or two; the fit under the expected determinant now costs 13.2, 13.0 and 9.8 times the
+observed one, against 565, 831 and 3600 before. The cost per call of the members alone was not measured
+apart.
+
+**Open.**
+
+- A truncation with a finite upper end, an atom mixture with some atoms inflated and some adjusted, and
+  more than 64 removed points take the generic sum.
+- The jump of the information at A = 10 is not smoothed.
+- negbin2's cross pair loses up to 6e-11 of itself at orders 3 and 4 just under the cut.
+
 ## The outer pass at order 5 and the node derivatives of order 5 (2026-12-08)
 
 **What.** `assemble_outer_row_model<List, MaxOrder>` with `MaxOrder = 5` and `order = 5` computes, beside

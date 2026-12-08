@@ -47,6 +47,7 @@
 #pragma once
 
 #include <laplace/distrib/atom_mixture.hpp>
+#include <laplace/distrib/removed_points_info.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_cdf.hpp>
 #include <laplace/distrib/generic_expectation.hpp>
@@ -662,6 +663,71 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   template <int K>
   LAPLACE_HD detail_truncated::log_term<n_params, K> log_norm_term() const {
     return mass_term<K>(lower, upper_end(), true, from_lower_tail());
+  }
+
+  /**
+   * \brief Evaluates the expected information (\f$K = 0\f$), or its parameter derivatives of order \f$K\f$
+   * (\f$1 \le K \le 4\f$), of a discrete law whose parent declares \c expected_info_support_free.
+   *
+   * When `upper_end()` is \f$+\infty\f$ (`distrib_infinity`), at most \f$64\f$ support points \f$E\f$ lie
+   * below `lower_end()`, and \f$0 < A \le 10\f$ for \f$A = \operatorname{tr} I / (R \operatorname{tr} I_T)\f$
+   * (where \f$I\f$ is the parent's information, \f$R = 1 - \sum_{e \in E} p_e\f$,
+   * \f$h = \sum_{e \in E} p_e \nabla_\theta \log p_e\f$, and
+   * \f$S_E = \sum_{e \in E} p_e (\nabla_\theta \log p_e)(\nabla_\theta \log p_e)^\top\f$), evaluates
+   * \f$I_T = [I - S_E - h h^\top / R] / R\f$ and its order-\f$K\f$ derivatives in closed form via complete
+   * Bell polynomials, taking \f$R\f$ from the point when at most one point is removed and from
+   * log_norm_term() otherwise (\ref distrib_truncated "truncated distribution"); otherwise falls back at run
+   * time to expected_info_by_integral(). The errors stay within the bounds of `tests/distrib/test_removed_points_info.cpp`
+   * against `mpmath` (\f$38.6\f$ to \f$1740\,\varepsilon\f$ closed, \f$22.8\f$ to \f$81.9\,\varepsilon\f$ generic
+   * across orders \f$0\f$ to \f$4\f$ on `gcc` and CUDA).
+   * \tparam K Derivative order, \f$0 \le K \le 4\f$.
+   * \return The information (\f$K = 0\f$) or its derivative tensors (\f$1 \le K \le 4\f$).
+   * \see distrib_truncated, expected_info(), expected_info_by_integral()
+   */
+  template <int K>
+  LAPLACE_HD expected_info_result<n_params, K> expected_info_dk() const
+    requires(detail_removed_info::support_free_parent<D>)
+  {
+    const double a = parent.support_lower(), b = lower_end();
+    if (upper_end() == distrib_infinity && b - a <= detail_removed_info::max_points) {
+      double pts[detail_removed_info::max_points];
+      const int n = b > a ? static_cast<int>(b - a) : 0;
+      for (int i = 0; i < n; ++i) pts[i] = a + i;
+      expected_info_result<n_params, K> out;
+      bool ok;
+      if (n <= 1) {
+        // one removed point: R = -expm1(l) and log R from the point, more accurate there than log Z
+        // (docs/numerics.md)
+        ok = detail_removed_info::removed_info<K>(parent, pts, n, math::detail::quiet_nan(), nullptr, out);
+      } else if constexpr (K == 0) {
+        ok = detail_removed_info::removed_info<0>(parent, pts, n, math::exp(log_norm()), nullptr, out);
+      } else {
+        const auto z = log_norm_term<K>();
+        ok = detail_removed_info::removed_info<K>(parent, pts, n, math::exp(z.lv), z.t.v, out);
+      }
+      if (ok) return out;
+    }
+    return expected_info_by_integral<K, generic_info_form<truncated_distrib>()>(*this);
+  }
+  /// \brief The expected information. \return The packed symmetric matrix of order 2, from expected_info_dk().
+  LAPLACE_HD sym_tensor<n_params, 2> expected_info() const requires(detail_removed_info::support_free_parent<D>) {
+    return expected_info_dk<0>();
+  }
+  /// \brief First derivatives of the expected information. \return Order-1 derivatives, from expected_info_dk().
+  LAPLACE_HD expected_info_tensor<n_params, 1> expected_info_d1() const requires(detail_removed_info::support_free_parent<D>) {
+    return expected_info_dk<1>();
+  }
+  /// \brief Second derivatives of the expected information. \return Order-2 derivatives, from expected_info_dk().
+  LAPLACE_HD expected_info_tensor<n_params, 2> expected_info_d2() const requires(detail_removed_info::support_free_parent<D>) {
+    return expected_info_dk<2>();
+  }
+  /// \brief Third derivatives of the expected information. \return Order-3 derivatives, from expected_info_dk().
+  LAPLACE_HD expected_info_tensor<n_params, 3> expected_info_d3() const requires(detail_removed_info::support_free_parent<D>) {
+    return expected_info_dk<3>();
+  }
+  /// \brief Fourth derivatives of the expected information. \return Order-4 derivatives, from expected_info_dk().
+  LAPLACE_HD expected_info_tensor<n_params, 4> expected_info_d4() const requires(detail_removed_info::support_free_parent<D>) {
+    return expected_info_dk<4>();
   }
 
  private:

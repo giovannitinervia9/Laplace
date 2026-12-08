@@ -211,7 +211,8 @@
  *
  * The scalar expected Fisher information is \f$I(\mu) = 1/\mu\f$, stored in `sym_tensor<1, 2>` with
  * `v[0] = 1 / mu`, and its \f$K\f$-th derivative (\f$K \in \{1, \dots, 4\}\f$) is
- * \f$(-1)^K K! / \mu^{K + 1}\f$.
+ * \f$(-1)^K K! / \mu^{K + 1}\f$. The struct declares `expected_info_support_free = true` to state that
+ * its expected information takes no sum over the support (see \ref distrib_truncated "the truncated distribution page").
  *
  * For \f$y < 0\f$, `cdf()` and `log_ccdf()` return \f$0\f$, `ccdf()` returns \f$1\f$, `log_cdf()` returns
  * \f$-\infty\f$, `log_cdf_dk()` fills quiet NaN, and `log_ccdf_dk()` returns \f$0\f$. For \f$y \ge 0\f$,

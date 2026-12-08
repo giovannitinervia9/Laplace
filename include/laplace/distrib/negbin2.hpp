@@ -59,6 +59,8 @@ struct negbin2_distrib {
   static constexpr distrib_kind kind = distrib_kind::discrete;
   /// Number of natural parameters (2).
   static constexpr int n_params = 2;
+  /// Declares that expected_info() and expected_info_dk() take no sum over the support (see \ref distrib_truncated "the truncated distribution page").
+  static constexpr bool expected_info_support_free = true;
   /// Descriptors of \c mu and \c theta.
   static constexpr distrib_param_info params[2] = {
       {"mu", 0.0, distrib_infinity, false, infinitely_smooth, false, infinitely_smooth},

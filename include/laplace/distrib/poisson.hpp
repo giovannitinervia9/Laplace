@@ -63,6 +63,8 @@ struct poisson_distrib {
   static constexpr distrib_kind kind = distrib_kind::discrete;
   /// Number of natural parameters (1).
   static constexpr int n_params = 1;
+  /// Declares that expected_info() and expected_info_dk() take no sum over the support (see \ref distrib_truncated "the truncated distribution page").
+  static constexpr bool expected_info_support_free = true;
   /// Descriptor of \c mu.
   static constexpr distrib_param_info params[1] = {
       {"mu", 0.0, distrib_infinity, false, infinitely_smooth, false, infinitely_smooth}};

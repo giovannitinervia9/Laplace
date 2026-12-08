@@ -64,6 +64,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_generic_discrete_atoms.cpp
   distrib/test_generic_cdf_atoms.cpp
   distrib/test_atom_inflated_info.cpp
+  distrib/test_removed_points_info.cpp
   distrib/test_discrete_domain.cpp
   distrib/test_param_values.cpp
   distrib/test_y_free_terms.cpp
