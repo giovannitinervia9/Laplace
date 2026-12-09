@@ -18493,3 +18493,122 @@ on gcc with 1 and 16 threads; on CUDA the criterion varies in its last digits fr
 (43613.719402283736 to 43613.71940228383). Times, best of 5, three rounds: gcc 1 thread 1.259 to 1.271 s before
 and 1.241 to 1.251 s with the change, 16 threads 0.190 to 0.198 s and 0.191 to 0.195 s, CUDA 0.0779 to 0.0819 s
 and 0.0780 to 0.0833 s.
+
+## The parameter derivatives of the discrete cdf of negbin2, negbin1 and binomial: three routes measured, the generic sum kept (2026-12-09)
+
+**What.** The derivatives of log F(k) and log(1 - F(k)) in the parameters, at orders K = 1 to 6, for
+negbin2 (mu, theta), negbin1 (mu, theta) and binomial (mu, with the size n fixed). For these three laws
+F(k) is a regularized incomplete beta function I_x(a, b) in which one shape is fixed by the count k.
+The library computes these derivatives by the generic route of `generic_cdf.hpp`: a sum of the mass
+from the point asked toward the nearer tail, with one walk per derivative component (the entry "The
+tail sums of the discrete cdf report their cap"). This entry measures that route against two
+alternatives, on the same points, and records the choice.
+
+**References.** `tools/reference/distrib_ibeta_cdf.py` writes
+`tests/data/reference/distrib_ibeta_cdf.csv` with mpmath from the definition: each mass is carried as
+its Taylor polynomial of degree 6 in the parameters, summed, and log F is the logarithm of the summed
+polynomial. Each value is computed at 300 and at 400 bits and kept when the two agree to 2^-80
+relative; the order-0 value is checked against `mpmath.betainc`. The file has 11,811 rows over 598
+cells (law, side, count k, parameters), placed where the functions are hard: tails far below and above
+the mean, theta from 0.005 to 5000 for negbin2 and from 1e-4 (the Poisson limit) to 200 for negbin1,
+mu near 0, the binomial's mu near 0 and 1 with n from 1 to 1e5, and counts near the mean. The file is
+read by the benchmark below, not by a test.
+
+**Routes.**
+
+- *closed*: closed forms built from the library's shape derivatives of log I_x(a, b), composed with the
+  derivatives of the inner maps of each law. The forms were derived with SymPy and checked against
+  SymPy's own derivatives (`tools/reference/distrib_ibeta_cdf_forms.py`), then evaluated in doubles.
+- *route 1*: the derivatives taken inside the integral that defines I_x(a, b), with the moves of the
+  shape and of x carried into the integrand and the quadrature centered at each node; negbin2 in mean
+  coordinates, negbin1 and binomial in (a, x). It was prototyped in Python doubles, not in C++. Two
+  versions are counted: *route1.rule* takes the frame by a rule a library could apply (the own side
+  when S <= 1/2, the complement otherwise, where S is the side's value); *route1.best* takes, per
+  cell, the better of the two frames chosen with the reference in hand, so it is an upper bound and
+  not a route.
+- *generic*: the library's present route, compiled. `benchmarks/distrib_ibeta_cdf_generic.cpp` runs
+  it on every cell: `acc` on the default execution space, one kernel per cell and one thread per
+  order, on gcc (OpenMP) and on CUDA (RTX 4070 SUPER); `cost` on one host thread.
+
+**Accuracy.** The error of an order is the largest error over its components, in eps of the largest
+reference component of that order. A cell is within when the error of every order K is at most
+100 K eps. Cells within, out of the cells of each row:
+
+| law, side | cells | closed | route1.rule | route1.best | generic gcc | generic CUDA |
+|---|---|---|---|---|---|---|
+| negbin2, log F | 106 | 74 | 63 | 82 | 75 | 68 |
+| negbin2, log(1 - F) | 106 | 93 | 79 | 86 | 83 | 73 |
+| negbin1, log F | 97 | 19 | 20 | 21 | 62 | 61 |
+| negbin1, log(1 - F) | 97 | 42 | 43 | 43 | 82 | 71 |
+| binomial, log F | 96 | 58 | 54 | 71 | 78 | 79 |
+| binomial, log(1 - F) | 96 | 60 | 65 | 76 | 71 | 71 |
+
+The CUDA column counts as not within the 54 cells that the CUDA pass did not finish (below).
+
+The worst error of the generic sum on gcc over each row, in eps, at K = 1 to 6:
+
+| law, side | K = 1 | K = 2 | K = 3 | K = 4 | K = 5 | K = 6 |
+|---|---|---|---|---|---|---|
+| negbin2, log F | 3.0e4 | 1.6e4 | 5.1e4 | 1.6e6 | 1.2e9 | 8.7e11 |
+| negbin2, log(1 - F) | 3.2e3 | 1.0e3 | 8.7e3 | 3.6e5 | 4.5e6 | 2.8e7 |
+| negbin1, log F | 1.0e2 | 1.5e3 | 6.0e8 | 1.3e13 | 1.2e17 | 2.1e21 |
+| negbin1, log(1 - F) | 8.4e2 | 1.7e3 | 5.2e3 | 9.2e4 | 8.4e5 | 4.5e6 |
+| binomial, log F | 46 | 46 | 4.7e5 | 1.4e10 | 2.1e16 | 2.3e28 |
+| binomial, log(1 - F) | 1.3e5 | 5.6e5 | 5.3e11 | 6.8e17 | 1.2e24 | 1.7e30 |
+
+So the generic sum is accurate at orders 1 and 2 nearly everywhere, and it is not accurate at orders 3
+and above in these regions:
+
+- binomial with mu = 0.999999 at every n of the grid: the error reaches 1e11 eps at K = 3 and 1e30 at
+  K = 6, which means no correct digit; mu = 0.999 with n up to 40 loses, on log(1 - F) at the largest
+  counts, 2e5 to 5e5 eps at K = 3 and 7e13 to 1.3e15 at K = 6; mu = 1e-6 with n from 5 to 1000 loses,
+  on log F at k = 1, 9e5 to 1.4e10 eps at K = 4 and 1.5e12 to 1.1e22 at K = 6. On log(1 - F) at k = 0
+  with mu = 1e-6 the error is 2e4 eps at K = 1 for n = 5 and 1.3e5 for n = 1.
+- negbin1 with theta = 200 (mu / theta from 5e-5 to 1.5): 6e8 eps at K = 3, 2e21 at K = 6; with theta =
+  10, 1.7e6 at K = 3 and 1.4e9 at K = 4; with theta = 1e-4 at mu / theta = 100, 9.1e4 at K = 3 and
+  2.8e7 at K = 4.
+- negbin2's log F at mu = 0.001 and k = 1 with theta of 3, 60 and 5000: 4.3e5 to 1.6e6 eps at K = 4
+  and up to 8.7e11 at K = 6; with mu = 500 and theta = 60 near the mean (k = 500, 568), on both sides,
+  2.8e5 to 4.4e5 eps at K = 4 and 2.9e7 at K = 6.
+
+Route 1 under its rule has fewer cells within than the generic sum in every row. It is better in the
+worst case on negbin2's log(1 - F) at K >= 4 (8.5e4 eps against 2.8e7 at K = 6), with fewer cells
+within. Even its upper bound route1.best gains on negbin2 (82 and 86 cells against 75 and 83) and on
+the binomial's log(1 - F) (76 against 71) only, and it loses on negbin1 (21 and 43 against 62 and 82).
+The closed forms are unstable in doubles beyond shapes of order one.
+
+**Cost.** One host thread, gcc, per cell and order the best of up to three batches of at least 20 ms
+each (one batch when a call takes more than 0.1 s; above 1 s per call the higher orders are not timed).
+At order 1, 185 cells cost less than 1 us per call, 293 less than 100 us, 106 less than 10 ms and 14
+cost 10 ms or more. Each order costs about 3 to 4 times the previous one on the negative binomials,
+about 1.5 to 2 times on the binomial. The binomial costs at most 1.1e5 ns at order 1 and 1.1e6 ns at
+order 6 on any cell; negbin2 and negbin1 cost from 200 to 630 ns at k = 0 up to 2.1 s at order 1 and
+2.6 s at order 6.
+
+**The slow cells.** 54 cells cost 1 ms or more per call at order 1 on one gcc thread, and they are
+exactly the 54 cells that the CUDA pass did not finish within 120 s each:
+
+- negbin2, both sides: theta = 0.005 with mu = 1 (k = 1, 15, 58), mu = 20 (k = 20, 302, 1152) and
+  mu = 500 (k = 500); theta = 0.2 with mu = 20 (k = 20, 64, 200) and mu = 500 (k = 500, 1618, 4974);
+  theta = 3 with mu = 500 (k = 500, 789, 1659).
+- negbin1, both sides: theta = 200 with mu = 0.01 (k = 1, 6), 0.5 (k = 1, 10, 41), 10 (k = 10, 54,
+  190) and 300 (k = 300, 545, 1283).
+
+On one gcc thread they cost 2.2 ms to 2.1 s per call at order 1, and 0.72 to 2.6 s at order 6 where
+order 6 was timed. On fourteen negbin2 cells (theta = 0.005 with mu = 20 or 500, theta = 0.2 with
+mu = 500) a call passed 1 s at an order from 1 to 4, and the higher orders were not timed. On CUDA,
+where one thread carries each order's sum alone, each of these cells ran for more than 120 s and was
+stopped. None of them reached the cap of the tail sums: every component is finite on gcc. Their accuracy
+on gcc: 24 of the 54 within. negbin2's log(1 - F) is mostly within; negbin1's log F at theta = 200 loses
+1e8 to 1e21 eps at K >= 3. The other 544 cells took 22.5 minutes of kernels on CUDA in all.
+
+**Chosen.** The generic sum stays the route for the three laws; no closed form, no extension of the
+incomplete beta kernels and no C++ prototype of route 1. Under a rule a library could apply, route 1 is
+less accurate than the generic sum in every row, and route 1 would cost an estimated 12 to 24 new
+kernels and a series of its own for the Poisson limit.
+
+**Open.** The cost of the generic sum on heavy tails: on negbin2 with theta at most 0.2 and mu of 20 or
+more, on negbin2 with theta = 3 and mu = 500, and on negbin1 with theta = 200, one call takes
+milliseconds to seconds on one CPU thread, and more than two minutes on the GPU. A fit over censored
+counts in that region would feel it. The accuracy losses listed above at orders 3 and above are open as
+well; the engine reads orders up to 4.
