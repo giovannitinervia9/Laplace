@@ -8,7 +8,12 @@
 //                      factor, k = 2..6, t = lam sigma to 20);
 //   tvn_general        trivariate rectangles with a general correlation (Plackett);
 //   mvn_trunc_moments  the cumulants of the truncated law (orders 1-2, and 3-4
-//                      for k <= 3).
+//                      for k <= 3);
+//   mvnormal_tail_offset, mvnormal_trunc_deep_tail  the tail route of the
+//                      truncated law's cumulants (their own scripts under
+//                      tools/reference/): the offset into a conditional
+//                      interval, and the cumulants of orders 1..7 on
+//                      rectangles cut deep into the tail.
 // The error of log P is absolute (the relative error of P); in the bins of log P
 // below -2300 it is read relative to |log P|. The cumulants are read in units
 // of the product of the truncated law's standard deviations. The derivatives
@@ -410,4 +415,120 @@ TEST_CASE("mvnormal: the cumulant route of the log-derivatives against log_Phi_d
   }
   INFO("max relative error ", worst);
   CHECK(worst <= 5e-13);
+}
+
+// ---------------------------------------------------------------------------
+// The tail route of log_mvn_trunc_cumulants (orders N >= 3 over one or two
+// outer coordinates): the offset into a conditional interval relative to
+// itself (detail_mvnormal::tail_offset) against tools/reference/
+// mvnormal_tail_offset.py, and the cumulants of orders 1..7 on rectangles cut
+// deep into the tail (correlations to 0.99, truncated means to 6.2e4 times
+// their sd) against tools/reference/mvnormal_trunc_deep_tail.py.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// a row: e, f, t, tc, d (hi, lo); y: the offset
+struct TailOffset {
+  Rows x, y;
+  KOKKOS_INLINE_FUNCTION void operator()(int i) const {
+    const double e = x(i, 0), f = x(i, 1);
+    const double lQe = lm::log_Phi(-e), drop = f == dm::inf() ? dm::inf() : dm::log_tail_drop(e, f - e, lQe);
+    y(i, 0) = dm::tail_offset(e, lQe, drop, x(i, 2), x(i, 3));
+  }
+};
+
+// a row: k, sd[3], l[3], lo[3], hi[3], log P (hi, lo), cumulants[120]; y: log P then the cumulants to order 7
+struct TruncDeepTail {
+  Rows x, y, w;
+  KOKKOS_INLINE_FUNCTION void operator()(int i) const {
+    const int k = int(x(i, 0));
+    double S[6], lo[3], hi[3];
+    for (int p = 0; p < k; ++p) {
+      lo[p] = x(i, 7 + p);
+      hi[p] = x(i, 10 + p);
+      for (int q = 0; q <= p; ++q) S[p * (p + 1) / 2 + q] = x(i, 1 + p) * x(i, 1 + q) * (p == q ? 1.0 : x(i, 4 + p) * x(i, 4 + q));
+    }
+    int m, keep[3];
+    y(i, 0) = lm::log_mvn_trunc_cumulants(k, 7, lo, hi, S, m, keep, &y(i, 1), &w(i, 0));
+  }
+};
+
+}  // namespace
+
+std::vector<double> mvnormal_run_tail_offset(const Rows& x) {
+  Rows y("y", x.extent(0), 1);
+  Kokkos::parallel_for("tail_offset", int(x.extent(0)), TailOffset{x, y});
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y);
+  std::vector<double> o(x.extent(0));
+  for (std::size_t i = 0; i < o.size(); ++i) o[i] = h(i, 0);
+  return o;
+}
+Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace> mvnormal_run_trunc_deep_tail(const Rows& x) {
+  Rows y("y", x.extent(0), 1 + dm::tuples_upto(3, 7)), w("w", x.extent(0), lm::mvn_trunc_scratch(3, 7));
+  Kokkos::parallel_for("trunc_deep_tail", int(x.extent(0)), TruncDeepTail{x, y, w});
+  return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y);
+}
+
+TEST_CASE("mvnormal: the offset into a conditional interval, relative to itself, against mpmath") {
+  const auto rows = read_rows("mvnormal_tail_offset");
+  const auto y = mvnormal_run_tail_offset(to_device(rows));
+  // in units of eps: relative to d for e >= -2, relative to max(d, 1) below (the bulk, where the start
+  // of interval_point is returned)
+  const double eps = 0x1p-52;
+  double worst_tail = 0.0, worst_bulk = 0.0;
+  int n_tail = 0, n_bulk = 0;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const double e = rows[i][0], d = rows[i][4], dlo = rows[i][5];
+    const double err = std::fabs((y[i] - d) - dlo);
+    if (e >= -2.0) {
+      worst_tail = std::fmax(worst_tail, err / d / eps), ++n_tail;
+    } else {
+      worst_bulk = std::fmax(worst_bulk, err / std::fmax(d, 1.0) / eps), ++n_bulk;
+    }
+  }
+  INFO("e >= -2 (", n_tail, " rows): ", worst_tail, " eps of d; e < -2 (", n_bulk, " rows): ", worst_bulk,
+       " eps of max(d, 1)");
+  CHECK(n_tail + n_bulk == int(rows.size()));
+  CHECK(worst_tail <= 6.6);
+  CHECK(worst_bulk <= 1.3);
+}
+
+TEST_CASE("mvnormal: the truncated law's cumulants of orders 1..7 on rectangles deep in the tail against mpmath") {
+  const auto rows = read_rows("mvnormal_trunc_deep_tail");
+  const auto y = mvnormal_run_trunc_deep_tail(to_device(rows));
+  // worst error by k and order: log P relative to max(1, |log P|), order n in units of the product of
+  // the truncated law's standard deviations (from the reference)
+  double worst[4][8] = {};
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto& r = rows[i];
+    const int k = int(r[0]);
+    const double* ref = &r[15];
+    worst[k][0] = std::fmax(worst[k][0], std::fabs((y(i, 0) - r[13]) - r[14]) / std::fmax(1.0, std::fabs(r[13])));
+    double sd[3];
+    for (int p = 0; p < k; ++p) {
+      const int t[2] = {p, p};
+      sd[p] = std::sqrt(ref[dm::tuples_upto(k, 1) + dm::tuple_rank(k, 2, t)]);
+    }
+    for (int n = 1; n <= 7; ++n) {
+      int t[7] = {0, 0, 0, 0, 0, 0, 0};
+      int pos = dm::tuples_upto(k, n - 1);
+      do {
+        double sc = 1.0;
+        for (int p = 0; p < n; ++p) sc *= sd[t[p]];
+        worst[k][n] = std::fmax(worst[k][n], std::fabs(y(i, 1 + pos) - ref[pos]) / sc);
+        ++pos;
+      } while (dm::next_tuple(k, n, t));
+    }
+  }
+  // log P, then orders 1..7
+  const double bound[4][8] = {{0},
+                              {5e-17, 1e-16, 5.3e-16, 2.2e-15, 6.1e-15, 7.4e-14, 2.6e-13, 3.4e-12},
+                              {9.5e-15, 1.25e-11, 2.1e-14, 5.5e-13, 3.6e-13, 2.7e-12, 7.1e-12, 5.2e-11},
+                              {9.3e-15, 8.6e-13, 3e-14, 5.5e-13, 3.7e-13, 2.8e-12, 8.2e-12, 6.5e-11}};
+  for (int k = 1; k <= 3; ++k) {
+    INFO("k = ", k, ": log P ", worst[k][0], ", orders 1..7 ", worst[k][1], " ", worst[k][2], " ", worst[k][3], " ",
+         worst[k][4], " ", worst[k][5], " ", worst[k][6], " ", worst[k][7]);
+    for (int n = 0; n <= 7; ++n) CHECK(worst[k][n] <= bound[k][n]);
+  }
 }

@@ -18612,3 +18612,147 @@ more, on negbin2 with theta = 3 and mu = 500, and on negbin1 with theta = 200, o
 milliseconds to seconds on one CPU thread, and more than two minutes on the GPU. A fit over censored
 counts in that region would feel it. The accuracy losses listed above at orders 3 and above are open as
 well; the engine reads orders up to 4.
+
+## The truncated law's cumulants deep in the tail: a wider outer rule at high orders, and every coordinate written relative to a finite end (2026-12-09)
+
+**What.** `log_mvn_trunc_cumulants` at orders N >= 3 over one or two outer coordinates (k = 2 or 3
+constrained coordinates on the tensor rule), on rectangles cut deep into the tail. Before this change
+the cumulants of orders 5 to 7 at k = 2 and 3 carried errors of 1e-9 to 4e-7 of their scale, while k = 1
+(no outer coordinate) was within 2.3e-12. Two causes were found and repaired in turn: the range of the
+outer tanh-sinh rule, then the rounding of every node on laws whose mean is many times their sd.
+
+**References.** `tools/reference/mvnormal_trunc_deep_tail.py` writes
+`tests/data/reference/mvnormal_trunc_deep_tail.csv` with mpmath from the definition: the covariance is
+one-factor, X_i = sd_i (l_i z + sqrt(1 - l_i^2) e_i), so given z the coordinates are independent normals
+restricted to their intervals, and every expectation is a one-dimensional integral over z of products of
+half-line moments (incomplete gamma), independent of the library's
+nodes. Each row is computed at 60 and 90 digits (cuts 1.3 times wider) and kept when the two agree within
+1e-28 on log P and 1e-24 of each order's scale. 85 rows, none dropped: k = 1 on [a, inf) at a = 5, 10,
+20, 35; k = 2 and 3 with loadings 0.5, 0.9 and 0.99, depths 5, 15 and 35 sd, in three patterns (every
+coordinate in the upper tail; the first in the tail and the others in (-inf, 0]; the first at 4.5 sd
+and the second in the opposite tail). On the loading 0.99 the truncated law has a mean up to 6.2e4 times
+its sd (row 55: mean 35, sd 5.7e-4 in standard units). The error of order n is read in units of the
+product of the truncated law's standard deviations over the tuple; log P relative to max(1, |log P|).
+
+**First cause: the range of the outer rule.** At the range t_max = 3.2 the outermost node of the
+tanh-sinh rule sits at exp(-pi sinh 3.2) = 3e-17 from the end of (0, 1); the mass beyond it, weighted by
+the high powers of the deviation, is the error, and more nodes on the same range make it worse (64 half
+nodes: 1.1e-6 at order 7; 128: 1.6e-6). The rule now takes two values at N >= 3: over one outer
+coordinate range 4.0 with 48 half nodes (`mvn_trunc_tensor_half_nodes_high_order_1`), over two range 4.5
+with 64 (`mvn_trunc_tensor_half_nodes_high_order`); N <= 2 and three outer coordinates keep range 3.2
+with 32 and 16 half nodes. Over one coordinate fewer nodes are used than over two because there the extra
+nodes add rounding noise (the second cause). On the references of `gaussian_laplace_cumulants` the worst
+error at order 7 goes from 6.5e-8 to 4.6e-12 at k = 2, from 6.2e-8 to 1.2e-10 at k = 3, and stays at
+1.5e-10 at k = 4.
+
+**Second cause: rounding per node.** What remained on the 85 rows (orders 1 to 7 at about 1e-10 to
+4e-8, all on the loading 0.99) wandered with the node count instead of converging. A shift of the
+tanh-sinh grid by a fraction of a step moved it at random, which a converged rule does not do. Three
+sources were found, one after the other:
+
+1. *Positions.* The nodes were absolute positions (x near 35 standard units on a law of sd 5.7e-4), so
+   the centring of a node against the mean lost log10(mean / sd) digits, eps 6e4 = 1.4e-11 at order 1
+   and more at the high orders.
+2. *The parts of the log weight.* The weight of a coordinate, log P of its tilted interval plus
+   mu^2 / 2 - y mu (Botev's tilt mu), cancelled terms of size end^2 / 2 and end mu.
+3. *The size of the log weight.* On row 55 the log weight of a node is about -6.1e4 (it is log P), so
+   exp(lw - lmax) carried eps 6.1e4 of noise per node however its parts were formed.
+
+**The tail route.** On the wider rule (N >= 3, one or two outer coordinates) every coordinate is now
+written as a finite end of its conditional interval plus an offset: x_i = a_i + off_i, a_i the end nearer
+the mass of the tilted law, chosen per node (a bit mask records the choice). The offset of an outer
+coordinate comes from `tail_offset`, accurate relative to itself; the last coordinate's mean comes from
+`trunc1_moments`, which returns a base point, the base point's distances from the two ends and the offset
+from it, so that the distance of the mean from an end keeps the relative accuracy of the offset. The
+conditional location is c_i = sum_{p<i} G_ip x_p with G the rows of C L^-1, and
+K_i(mask, end) = end_i - sum_{p<i} G_ip a_p is computed once per call in double-double, so that a node
+subtracts only sum_p G_ip off_p. The weight is written in the mirrored frame (the chosen end is the lower
+end e of (e, e + w)): -e0^2 / 2 + log M(e) + log(1 - Q(e + w) / Q(e)) - log sqrt(2 pi) - (s mu) d, with
+Q(x) = Phi(-x), M = Q / phi the Mills ratio, s = +-1 the mirror, d the offset in standard units, and
+e0 = E - v split into the end's constant E (the same at every node of a mask) and the node's part v,
+so that -e0^2 / 2 = -E^2 / 2 + E v - v^2 / 2. For a negative mapped end log Q(e) is used directly (there
+log M(e) is large). The width w = (K_hi - K_lo) / L does not depend on the node, and
+log(1 - Q(e + w) / Q(e)) = log1mexp(-log_tail_drop(e, w)). The constant sum_i -E_i^2 / 2 of a mask (or
+its negative-end counterpart) is kept out of every node's weight; the first node's constant is added to
+log P at the end. The means are accumulated relative to a fixed end per coordinate (the lower end when
+finite) and the end is added back at the output.
+
+`log_tail_drop(e, d)` is log Q(e) - log Q(e + d), d >= 0, accurate relative to itself: for d <= 2 the
+integral of the hazard phi / Q = exp(-log M) over (e, e + d) by 16-point Gauss-Legendre; beyond, e d +
+d^2 / 2 + log M(e) - log M(e + d) when e >= 1 and the difference of the logs of Q otherwise.
+`tail_offset(e, log Q(e), drop, t, tc)` returns the offset d >= 0 into (e, f), e + f >= 0, at which the
+share of the mass of (e, f) below e + d is t (tc = 1 - t; the exact one of the two is read). It starts
+from `interval_point` (absolute accuracy) and, for e >= -2, takes Newton steps on log Q(e) - log Q(e + d)
+= T, T = -log(1 - t (1 - Q(f) / Q(e))); a start accurate to 1e-7 relative takes one step (Newton is
+quadratic), any other at most eight, stopping at a step within 4 eps of d. Below e = -2 the start is
+returned: the law is in the bulk and the absolute accuracy is the relative one. Two forms were measured
+and refused on the way: the drop log Q(f) passed as a separate difference of rounded logs, and t + tc = 1
+assumed exact; each lost 1e-10 relative on a narrow interval at t near 1. A full Newton loop gives the
+same accuracy as one step (worst per order identical on the 85 rows) at a higher cost (below).
+
+**The offset against mpmath.** `tools/reference/mvnormal_tail_offset.py` writes
+`tests/data/reference/mvnormal_tail_offset.csv`: d from the definition with erfc, by a safeguarded
+Newton at 1000 and 1300 bits, kept when the two agree to 1e-40 relative (1320 rows, none dropped); e from
+-5 to 1e4, f infinite or e plus 1e-6 / max(1, |e|), 1e-2 / max(1, |e|), 1 / max(1, |e|), 1 and 10; t and
+tc from 1e-60 to 1/2. Error in eps, relative to d (relative to max(d, 1) for e < -2):
+
+| e | rows | tail_offset, gcc | tail_offset, CUDA | interval_point - e |
+|---|---|---|---|---|
+| e < -2 | 30 | 0.85 (of max(d, 1)) | 0.85 (of max(d, 1)) | the same (start returned) |
+| -2 <= e | 1290 | 4.41 | 4.35 | up to 1.3e68 |
+
+The old route loses an offset below the rounding of e entirely, and at e = 1e4 keeps about 9 digits of an
+offset of 3e-5.
+
+**Accuracy on the 85 rows.** Worst error per order, in units of the scale:
+
+| rule | order 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| range 3.2, 32 half nodes | 8.8e-11 | 3.8e-11 | 1.7e-10 | 4.4e-10 | 2.6e-9 | 2.4e-8 | 4.3e-7 |
+| two-value rule | 2.2e-10 | 7.9e-11 | 6.7e-10 | 1.9e-9 | 3.9e-9 | 1.05e-8 | 3.8e-8 |
+| two-value rule and tail route, gcc | 8.3e-12 | 2.0e-14 | 3.7e-13 | 2.4e-13 | 1.8e-12 | 5.5e-12 | 4.1e-11 |
+| two-value rule and tail route, CUDA | 8.3e-12 | 1.6e-14 | 3.7e-13 | 2.5e-13 | 1.8e-12 | 5.3e-12 | 4.3e-11 |
+
+By k on the final rule (worst of gcc and CUDA), orders 1 to 7: k = 1 0, 3.5e-16, 1.5e-15, 4.1e-15,
+4.9e-14, 1.7e-13, 2.3e-12; k = 2 8.3e-12, 1.4e-14, 3.7e-13, 2.4e-13, 1.8e-12, 4.7e-12, 3.5e-11; k = 3
+5.7e-13, 2.0e-14, 3.7e-13, 2.5e-13, 1.8e-12, 5.5e-12, 4.3e-11. Rows 47, 52, 55, 83 and 84 at order 7
+go from 1.6e-8, 3.0e-9, 3.8e-8, 8.7e-9 and 1.7e-8 to about 3e-11 each. What is left is the problem's
+own conditioning: a shift of the grid moves order 7 by 2.8e-11 to 4.6e-11 without trend, and one ulp of
+the off-diagonal of the input covariance moves it by about 5.5e-11, linearly in the number of ulps. Row
+55's order-1 error, 4.7e-15 absolute, is below one ulp of its mean, 35. The test bounds are the larger
+of the gcc and CUDA errors with a margin of about half again.
+
+**Other callers.** The tail route is taken only on the tensor rule at N >= 3 with one or two outer
+coordinates. Bit for bit on gcc: every row at N = 1 and 2, k = 1 at N = 1 to 7, one-factor rectangles at
+k = 4 (three outer coordinates) and k = 5 (the lattice) at N = 2, 4 and 7 give the old results, and the
+old caller of `trunc1_moments` computes c + d as before. On the references of `gaussian_laplace_cumulants`
+k = 2 and 3 improve at every order except k = 2 at order 7 (4.6e-12 to 5.6e-12, the rule's own level);
+k = 1, 4 and 5 are unchanged.
+On the references of the truncated law's moments (`mvn_trunc_moments`, order 4 at k = 2 and 3, where
+the tail route is taken), log P, the mean, the covariance, kappa_3 and kappa_4 read, in units of the
+scale: at k = 2 5.7e-14, 1.4e-15, 1.3e-15, 4.8e-15 and 2.2e-14 on gcc, 5.7e-14, 4.1e-14, 1.2e-15, 5.0e-15
+and 2.0e-14 on CUDA; at k = 3 1.6e-12, 2.0e-13, 2.7e-12, 1.8e-12 and 3.2e-11 on gcc, 1.6e-12, 3.1e-13,
+2.7e-12, 1.8e-12 and 3.1e-11 on CUDA. The test's bounds there are unchanged.
+
+**Cost.** Nanoseconds per call on one gcc thread, measured alone with no other build or benchmark
+running; the tree rule and the tail route in the same run (best of three rounds):
+
+| row | k | N | nodes | two-value rule | tail route | ratio |
+|---|---|---|---|---|---|---|
+| 10 | 2 | 4 | 97 | 1.35e5 | 2.41e5 | 1.78 |
+| 10 | 2 | 7 | 97 | 1.47e5 | 2.51e5 | 1.71 |
+| 55 | 2 | 4 | 97 | 1.14e5 | 2.34e5 | 2.06 |
+| 55 | 2 | 7 | 97 | 1.26e5 | 2.42e5 | 1.92 |
+| 64 | 3 | 4 | 16641 | 3.00e7 | 6.77e7 | 2.26 |
+| 64 | 3 | 7 | 16641 | 3.59e7 | 7.24e7 | 2.02 |
+| 84 | 3 | 4 | 16641 | 2.61e7 | 6.53e7 | 2.50 |
+| 84 | 3 | 7 | 16641 | 3.16e7 | 6.97e7 | 2.20 |
+
+The node count does not change; the work per node does (the mirrored weight, `log_tail_drop` and the
+Newton step). At N <= 2 the code path is the old one and the time is unchanged within the run-to-run
+variation. With a full Newton loop in `tail_offset` the ratios were 2.1 to 2.5 at k = 2 and 2.5 to 3.2
+at k = 3, for the same accuracy.
+
+**Open.** Two savings in the cost of the tail route, not measured: a Taylor expansion of
+`log_tail_drop` for small d through the derivatives of the hazard (h' = h^2 - e h), and an 8-point
+Gauss-Legendre rule in place of the 16-point one for d <= 2.

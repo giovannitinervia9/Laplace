@@ -35,6 +35,7 @@
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/normal.hpp>
 #include <laplace/math/quadrature.hpp>
+#include <laplace/math/detail/double_double.hpp>
 
 namespace laplace::math {
 
@@ -153,8 +154,13 @@ LAPLACE_HD_FORCEINLINE double interval_point(double lpa, double lqb, double lE, 
 // The tanh-sinh rule on (0, 1) with 2 M + 1 nodes at step h = t_max / M:
 // node j gives t, tc = 1 - t and the weight.
 constexpr double ts_t_max = 3.2;
-LAPLACE_HD_FORCEINLINE void ts_node(int j, int M, double& t, double& tc, double& w) {
-  const double h = ts_t_max / M, s = j * h;
+// the ranges of the truncated cumulants' tensor rule at orders 3 and above over two outer
+// coordinates and over one: at 3.2 the outermost node is 3e-17 from the end of (0, 1) and the
+// mass beyond it, weighted by the high powers of the deviation, is the error at orders 5 to 7
+constexpr double ts_t_max_high_order = 4.5;
+constexpr double ts_t_max_high_order_1 = 4.0;
+LAPLACE_HD_FORCEINLINE void ts_node(int j, int M, double& t, double& tc, double& w, double t_max = ts_t_max) {
+  const double h = t_max / M, s = j * h;
   const double q = 0.5 * pi * Kokkos::sinh(s);
   const double e = math::exp(-2.0 * Kokkos::fabs(q));
   const double d = e / (1.0 + e);  // distance to the nearer end
@@ -1110,8 +1116,12 @@ LAPLACE_HD_FORCEINLINE void half_moments(double a, double w, int N, double* E) {
   }
 }
 
-// W = Z | lo < Z <= hi: its mean and its central moments mu[0..N] (N <= 6)
-LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& mean, double* mu) {
+// W = Z | lo < Z <= hi: its mean c + d, written as a base point c and the offset d from it, and its
+// central moments mu[0..N] (N <= 6). c_lo = c - lo and c_hi = c - hi are the base point's distances
+// from the ends, exact where c is an end or zero and the half width h where c is the midpoint, so that
+// the mean's distance from a finite end, c_lo + d or c_hi + d, keeps the relative accuracy of d.
+LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& c, double& c_lo, double& c_hi, double& d,
+                               double* mu) {
   if (lo > -inf() && hi < inf()) {
     const double h = 0.5 * (hi - lo), m = lo + h;
     if (h * Kokkos::fmax(1.0, Kokkos::fabs(m)) <= 1.0) {
@@ -1123,8 +1133,8 @@ LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& mean, double
         f[i] = quad::detail::legendre16(16 + i) * math::exp(-(m * x[i] + 0.5 * x[i] * x[i]));
         S0 += f[i], S1 += f[i] * x[i];
       }
-      const double d = S1 / S0;
-      mean = m + d;
+      d = S1 / S0;
+      c = m, c_lo = h, c_hi = -h;
       for (int j = 0; j <= N; ++j) mu[j] = 0.0;
       for (int i = 0; i < 16; ++i) {
         double p = f[i] / S0;
@@ -1136,7 +1146,6 @@ LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& mean, double
     }
   }
   double M[13];  // moments about c
-  double c;
   if (hi <= 0.0 || lo >= 0.0) {
     const bool lower = hi <= 0.0;
     c = lower ? hi : lo;
@@ -1154,8 +1163,8 @@ LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& mean, double
     for (int j = 0; j <= N; ++j) M[j] = (pp * Ep[j] + pm * ((j % 2) ? -Em[j] : Em[j])) / (pp + pm);
   }
   // to the mean: mu_j = sum_i C(j, i) M_i (-d)^(j - i), d = M_1
-  const double d = M[1];
-  mean = c + d;
+  d = M[1];
+  c_lo = c - lo, c_hi = c - hi;
   for (int j = 0; j <= N; ++j) {
     double s = 0.0, cb = 1.0, dp = 1.0;
     for (int i = j; i >= 0; --i) {
@@ -1166,6 +1175,54 @@ LAPLACE_HD void trunc1_moments(double lo, double hi, int N, double& mean, double
     mu[j] = s;
   }
   mu[1] = 0.0;
+}
+
+// log Q(e) - log Q(e + d), Q(x) = Phi(-x), d >= 0, lQe = log Q(e): accurate relative to itself. For
+// d <= 2 the integral of the hazard phi / Q = exp(-log M) over (e, e + d) by 16-point Gauss-Legendre
+// (the hazard is analytic within about 2 of the real axis); beyond, the difference of the logs, through
+// the Mills ratio M = Q / phi when e >= 1 (log Q(x) = -x^2/2 - log sqrt(2 pi) + log M(x)), where the
+// difference of the logs of Q would lose e d against e^2.
+LAPLACE_HD double log_tail_drop(double e, double d, double lQe) {
+  if (d <= 2.0) {
+    const double h = 0.5 * d;
+    double s = 0.0;
+    for (int i = 0; i < 16; ++i)
+      s += quad::detail::legendre16(16 + i) * math::exp(-log_mills(e + h + h * quad::detail::legendre16(i)));
+    return h * s;
+  }
+  if (e >= 1.0) return e * d + 0.5 * d * d + (log_mills(e) - log_mills(e + d));
+  return lQe - log_Phi(-(e + d));
+}
+
+// The offset d >= 0 into (e, f), e < f <= inf, e + f >= 0, at which the share of the mass of Z in
+// (e, e + d) is t: [Q(e) - Q(e + d)] / [Q(e) - Q(f)] = t, tc = 1 - t (t is read when t <= 1/2, tc
+// otherwise), lQe = log Q(e), drop = log Q(e) - log Q(f) (log_tail_drop(e, f - e, lQe); +inf for
+// f = inf), never a difference of rounded logs, which loses the relative accuracy of a narrow interval.
+// The start is interval_point (accurate to about eps (|e| + 1), absolute); for e >= -2 Newton steps on
+// log Q(e) - log Q(e + d) = T, T = -log(1 - t (1 - Q(f) / Q(e))), with the drop accurate relative to d,
+// make d accurate relative to itself; below -2 the start is returned (the law is in the bulk and the
+// absolute accuracy is the relative one). A start accurate to 1e-7 takes one step (Newton is
+// quadratic), any other at most eight, stopping at a step within 4 eps of d.
+LAPLACE_HD double tail_offset(double e, double lQe, double drop, double t, double tc) {
+  constexpr double eps = 0x1p-52;
+  const double rl = -drop;  // log(Q(f) / Q(e)) <= 0
+  // 1 - t r with r = 1 - Q(f) / Q(e), from whichever of t, tc is exact: for t > 1/2 and a narrow
+  // interval (r < 1/2) as 1 - (1 - tc) r, since t + tc = 1 holds only to rounding
+  const double r = -Kokkos::expm1(rl);
+  const double T = t <= 0.5  ? -Kokkos::log1p(-t * r)
+                   : r < 0.5 ? -Kokkos::log1p(-(1.0 - tc) * r)
+                             : -math::log(tc + t * math::exp(rl));
+  double d = interval_point(log_Phi(e), lQe + rl, lQe + log1mexp(rl), t, tc) - e;
+  if (!(e >= -2.0)) return d;
+  int steps = 8;
+  if (!(d > 0.0)) d = T * math::exp(log_mills(e));  // first order: d is below the rounding of e
+  else if (eps * (Kokkos::fabs(e) + 1.0) < 1e-7 * d) steps = 1;
+  for (int it = 0; it < steps; ++it) {
+    const double step = (log_tail_drop(e, d, lQe) - T) * math::exp(log_mills(e + d));
+    d -= step;
+    if (Kokkos::fabs(step) <= 4.0 * eps * d) break;
+  }
+  return d;
 }
 
 }  // namespace detail_mvnormal
@@ -1537,6 +1594,12 @@ inline constexpr int mvn_trunc_tensor_half_nodes = 32;
 /// \ingroup mvnormal
 /// \brief Half the nodes per coordinate of the tensor rule of `log_mvn_trunc_cumulants` over three coordinates (four constrained).
 inline constexpr int mvn_trunc_tensor_half_nodes_3 = 16;
+/// \ingroup mvnormal
+/// \brief Half the nodes per coordinate of the tensor rule of `log_mvn_trunc_cumulants` over two coordinates (three constrained) at orders \f$N \ge 3\f$.
+inline constexpr int mvn_trunc_tensor_half_nodes_high_order = 64;
+/// \ingroup mvnormal
+/// \brief Half the nodes of the tensor rule of `log_mvn_trunc_cumulants` over one coordinate (two constrained) at orders \f$N \ge 3\f$.
+inline constexpr int mvn_trunc_tensor_half_nodes_high_order_1 = 48;
 
 /**
  * \ingroup mvnormal
@@ -1562,7 +1625,11 @@ LAPLACE_HD int mvn_trunc_scratch(int k, int N) {
  *         a lattice size other than 1021, 4093, 16381 or 65521.
  * The nodes are a tensor tanh-sinh rule up to `tensor_max_dim` constrained coordinates (at most
  * `mvn_trunc_tensor_max_dim`, the default; 65 nodes per coordinate over one or two coordinates,
- * 33 over three) and the lattice of `n_lattice` points beyond.
+ * on a wider range at orders \f$N \ge 3\f$ 97 over one and 129 over two, 33 over three) and the lattice of
+ * `n_lattice` points beyond. At orders \f$N \ge 3\f$ over one or two outer coordinates, every
+ * coordinate is taken relative to a finite end of its conditional interval, so that the cumulants
+ * keep their relative accuracy when the mean of \f$T\f$ is many times its standard deviation
+ * (see \ref mvnormal "the module page").
  */
 LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const double* hi, const double* S, int& m,
                                           int* keep, double* kap, double* w, int n_lattice = mvn_trunc_default_lattice,
@@ -1608,7 +1675,47 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   // the nodes: the tensor tanh-sinh rule over the first n coordinates when
   // m <= tensor_max_dim (at most mvn_trunc_tensor_max_dim), else the lattice
   const bool tensor = m <= tensor_max_dim && m <= mvn_trunc_tensor_max_dim;
-  const int Mt = n <= 2 ? mvn_trunc_tensor_half_nodes : mvn_trunc_tensor_half_nodes_3, Nt1 = 2 * Mt + 1;
+  // orders N >= 3 over one or two outer coordinates: a wider range and more nodes (over one, fewer
+  // than over two, since there the extra nodes add rounding noise); N <= 2 and three outer
+  // coordinates keep the rule of the mean and the covariance
+  const bool high_order = N >= 3 && n <= 2;
+  const int Mt = n > 2         ? mvn_trunc_tensor_half_nodes_3
+                 : !high_order ? mvn_trunc_tensor_half_nodes
+                 : n == 2      ? mvn_trunc_tensor_half_nodes_high_order
+                               : mvn_trunc_tensor_half_nodes_high_order_1,
+            Nt1 = 2 * Mt + 1;
+  const double t_max = !high_order ? ts_t_max : n == 2 ? ts_t_max_high_order : ts_t_max_high_order_1;
+  // On the wider rule every coordinate is written as x_i = a_i + off_i, a_i the finite end of its
+  // conditional interval nearer the mass (chosen at the node; bit i of mask set for the upper end) and
+  // off_i an offset computed relative to itself (tail_offset), so that a law far in the tail, whose
+  // mean is many times its sd, keeps the relative accuracy of its spread. The conditional location is
+  // c_i = sum_{p<i} G_ip x_p with G = rows of C L^-1, and K[i][mask][end] = end_i - sum_{p<i} G_ip a_p,
+  // computed once per call in double-double, so that a node subtracts only sum G_ip off_p. The means
+  // are accumulated relative to ref_i (the lower end if finite, else the upper).
+  const bool rel = tensor && high_order && n >= 1;
+  double G[9] = {}, K[3][4][2], ref[3];
+  if (rel) {
+    for (int i = 1; i <= n; ++i)
+      for (int p = i - 1; p >= 0; --p) {
+        double v = C[i * m + p];
+        for (int q = p + 1; q < i; ++q) v -= C[q * m + p] * G[i * 3 + q];
+        G[i * 3 + p] = v / C[p * m + p];
+      }
+    for (int i = 0; i <= n; ++i) {
+      ref[i] = A[i] > -inf() ? A[i] : B[i];
+      for (int mask = 0; mask < (1 << i); ++mask)
+        for (int e = 0; e < 2; ++e) {
+          const double end = e ? B[i] : A[i];
+          if (!(Kokkos::fabs(end) < inf())) {
+            K[i][mask][e] = end;
+            continue;
+          }
+          detail::ddm::dd v(end);
+          for (int p = 0; p < i; ++p) v = v - detail::ddm::two_prod(G[i * 3 + p], (mask >> p) & 1 ? B[p] : A[p]);
+          K[i][mask][e] = v.hi + v.lo;
+        }
+    }
+  }
   long long NP = 1;
   int row = 0;
   if (tensor) {
@@ -1622,7 +1729,69 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   // one node: its log weight, the conditional mean xb and the last
   // coordinate's central moments wm[0..N] (scaled by L_nn^j)
   double wm[mvn_trunc_max_order + 1];
+  // the node of the relative route: its log weight in two parts, lwc (the sum of -E^2/2 or of its
+  // tilted counterpart, the same at every node of a mask and as large as log P) and the returned
+  // remainder, small, so that the rounding of a node's weight is not eps |log P|
+  auto node_rel = [&](long long pt, double& lwc) {
+    double lw = 0.0, off[3];
+    lwc = 0.0;
+    long long rest = pt;
+    int mask = 0;
+    for (int i = 0; i <= n; ++i) {
+      double g = 0.0;
+      for (int p = 0; p < i; ++p) g += G[i * 3 + p] * off[p];
+      const double L = C[i * m + i], kl = K[i][mask][0], kh = K[i][mask][1], u = g / L;
+      const double l0 = kl == -inf() ? -inf() : (kl - g) / L, h0 = kh == inf() ? inf() : (kh - g) / L;
+      // the width h0 - l0 = (kh - kl) / L, free of the node
+      const double wd = kl == -inf() || kh == inf() ? inf() : (kh - kl) / L;
+      const double mi = i < n ? mu[i] : 0.0, ls = l0 - mi, hs = h0 - mi;
+      // the end nearer the mass of the tilted law, mirrored to the lower end e of (e, e + wd); the
+      // unshifted mirrored end e0 = E - v with E = end constant / L (the same at every node of a mask)
+      // and v the node's part, so that -e0^2/2 = -E^2/2 + E v - v^2/2 has no large rounding per node
+      const bool lower = ls + hs >= 0.0;
+      const double e = lower ? ls : -hs, E = lower ? kl / L : -kh / L, v = lower ? u : -u;
+      const double lQe = log_Phi(-e), drop = wd == inf() ? inf() : log_tail_drop(e, wd, lQe);
+      // log Pr(e < Z < e + wd) = log Q(e) + lr
+      const double lr = wd == inf() ? 0.0 : log1mexp(-drop);
+      // with the tilt, le + mu^2/2 - y mu = log Q(e) + lr + mm^2/2 - mm e0 - mm d, mm = +-mu: for
+      // e >= 0 through -e0^2/2 + log M(e) (log Q(e) is large), for e < 0 through log Q(e) (log M(e)
+      // is large)
+      const double mm = lower ? mi : -mi;
+      if (e >= 0.0) {
+        lwc += -0.5 * E * E;
+        lw += E * v - 0.5 * v * v + log_mills(e) + lr - half_log_2pi;
+      } else {
+        lwc += 0.5 * mm * mm - mm * E;
+        lw += lQe + lr + mm * v;
+      }
+      if (i < n) {
+        double t, tc, wt;
+        ts_node(int(rest % Nt1) - Mt, Mt, t, tc, wt, t_max);
+        rest /= Nt1;
+        const double d = tail_offset(e, lQe, drop, lower ? t : tc, lower ? tc : t);
+        lw += math::log(wt) - mm * d;
+        off[i] = lower ? L * d : -L * d;
+      } else {
+        double wc, wc_lo, wc_hi, wo;
+        trunc1_moments(l0, h0, N, wc, wc_lo, wc_hi, wo, wm);
+        off[n] = L * ((lower ? wc_lo : wc_hi) + wo);
+      }
+      if (!lower) mask |= 1 << i;
+      xb[i] = (lower || ref[i] == B[i] ? 0.0 : B[i] - A[i]) + off[i];
+    }
+    double Lj = 1.0;
+    for (int j = 0; j <= N; ++j) wm[j] *= Lj, Lj *= C[n * m + n];
+    return lw;
+  };
+  // lc0: the constant part of the first node, kept out of every weight and added to log P
+  double lc0 = 0.0;
+  if (rel) node_rel(0, lc0);
   auto node = [&](long long pt) {
+    if (rel) {
+      double lc;
+      const double lv = node_rel(pt, lc);
+      return lv + (lc - lc0);
+    }
     double lw = 0.0;
     long long g = 1, rest = pt;
     for (int i = 0; i < n; ++i) {
@@ -1634,7 +1803,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
       double t, tc;
       if (tensor) {
         double wt;
-        ts_node(int(rest % Nt1) - Mt, Mt, t, tc, wt);
+        ts_node(int(rest % Nt1) - Mt, Mt, t, tc, wt, t_max);
         rest /= Nt1;
         lw += math::log(wt);
       } else {
@@ -1659,9 +1828,9 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
     const double L = C[n * m + n];
     const double l0 = A[n] == -inf() ? -inf() : (A[n] - cl) / L, h0 = B[n] == inf() ? inf() : (B[n] - cl) / L;
     lw += log_interval(l0, h0, (B[n] - A[n]) / L);
-    double wmean;
-    trunc1_moments(l0, h0, N, wmean, wm);
-    xb[n] = cl + L * wmean;
+    double wc, wc_lo, wc_hi, wd;
+    trunc1_moments(l0, h0, N, wc, wc_lo, wc_hi, wd, wm);
+    xb[n] = cl + L * (wc + wd);
     double Lj = 1.0;
     for (int j = 0; j <= N; ++j) wm[j] *= Lj, Lj *= L;
     return lw;
@@ -1685,7 +1854,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   }
   if (!(ssum > 0.0)) return -inf();
   for (int i = 0; i < m; ++i) mean[i] /= ssum;
-  const double lP = lmax + math::log(ssum) - (tensor ? 0.0 : math::log(double(NP)));
+  const double lP = lmax + math::log(ssum) - (tensor ? 0.0 : math::log(double(NP))) + lc0;
   // pass two: the central moments of orders 2..N
   for (int q = 0; q < nt; ++q) mom[q] = 0.0;
   if (N >= 2) {
@@ -1724,7 +1893,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   // cumulants (permuted standardized coordinates) into the scratch after mom,
   // then unpermuted and unstandardized into kap
   double* cum = mom + nt;
-  for (int i = 0; i < m; ++i) cum[1 + i] = mean[i];
+  for (int i = 0; i < m; ++i) cum[1 + i] = rel ? ref[i] + mean[i] : mean[i];
   // kappa(S) = m(S) - sum over B containing the first position, B != S, of
   // kappa(B) m(S \ B), with m the central moments (zero on one position) and
   // the cumulants of order one zero for the centred law: 2^(o-1) subsets per
