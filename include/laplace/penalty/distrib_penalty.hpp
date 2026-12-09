@@ -84,6 +84,8 @@ struct distrib_penalty_traits<distrib::mvgaussian2_distrib<S>> {
   static constexpr int beta_regularity = distrib::infinitely_smooth;
   /// Kinks: none.
   static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::none;
+  /// Kink slope: none (smooth).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::none;
   /// Structure: coupled through the precision matrix.
   static constexpr penalty_structure structure = penalty_structure::coupled;
   /// Regularity in \f$\theta\f$: \f$C^\infty\f$.
@@ -112,6 +114,8 @@ struct distrib_penalty_traits<distrib::mvgaussian1_distrib<S>> {
   static constexpr int beta_regularity = distrib::infinitely_smooth;
   /// Kinks: none.
   static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::none;
+  /// Kink slope: none (smooth).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::none;
   /// Structure: coupled through the inverse of the covariance.
   static constexpr penalty_structure structure = penalty_structure::coupled;
   /// Regularity in \f$\theta\f$: \f$C^\infty\f$.
@@ -166,6 +170,10 @@ struct distrib_penalty {
   static constexpr int beta_regularity = traits::beta_regularity;
   /// Kink geometry.
   static constexpr penalty_kink_geometry kinks = traits::kinks;
+  /// Kink slope kind (`none` when `kinks` is `none`).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = traits::kink_slope_kind;
+  static_assert((kinks == penalty_kink_geometry::none) == (kink_slope_kind == penalty_kink_slope_kind::none),
+                "distrib_penalty: kink_slope_kind is none exactly when kinks is none");
   /// Proximal operator availability: `closed_form` when `M` has `prox_y`, `none` otherwise.
   static constexpr penalty_prox_kind prox =
       detail_penalty::has_prox_y<M> ? penalty_prox_kind::closed_form : penalty_prox_kind::none;
@@ -219,6 +227,27 @@ struct distrib_penalty {
       return traits::weak_convexity(distribution, theta);
     else
       return traits::weak_convexity(theta);
+  }
+
+  /**
+   * \brief Position and rate of the kink on coordinate `j` at `theta`.
+   *
+   * Present when `kink_slope_kind` is `penalty_kink_slope_kind::finite`.
+   * Calls `traits::kink_slope(distribution, theta, j)` and adds \f$\mu_{0j}\f$
+   * to the location when `mu0` is non-null and the rate is nonzero.
+   *
+   * \param theta Hyperparameters, length `theta_size()`.
+   * \param j Coordinate index in \f$\beta\f$.
+   * \return Location and rate, or `{0.0, 0.0}` when `j` is out of range or the coordinate has no kink.
+   * \see penalty_kink_slope, \ref penalty_distrib_penalty
+   */
+  LAPLACE_PENALTY_FORWARD_HD penalty_kink_slope kink_slope(const double* theta, int j) const
+    requires(kink_slope_kind == penalty_kink_slope_kind::finite)
+  {
+    if (j < 0 || j >= dim()) return {0.0, 0.0};
+    penalty_kink_slope k = traits::kink_slope(distribution, theta, j);
+    if (k.rate != 0.0 && mu0 != nullptr) k.location += mu0[j];
+    return k;
   }
 
   /**

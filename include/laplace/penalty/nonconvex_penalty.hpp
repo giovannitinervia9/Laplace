@@ -127,6 +127,8 @@ struct separable_nonconvex_penalty {
   static constexpr int beta_regularity = 0;
   /// A kink on each hyperplane \f$\beta_j = 0\f$.
   static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::per_coordinate;
+  /// Kink slope: `finite`; near \f$\beta_j = 0\f$, \f$q(|\beta_j|) - \lambda|\beta_j|\f$ is \f$0\f$ for SCAD (\f$|\beta_j| \le \lambda\f$) and \f$-\beta_j^2/(2\gamma)\f$ for MCP (\f$|\beta_j| \le \gamma\lambda\f$).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::finite;
   /// Firm threshold (MCP) or three-piece threshold (SCAD).
   static constexpr penalty_prox_kind prox = penalty_prox_kind::closed_form;
   /// A sum over coordinates.
@@ -165,6 +167,18 @@ struct separable_nonconvex_penalty {
    * \return \f$\rho\f$.
    */
   LAPLACE_HD double weak_convexity(const double* theta) const { return Shape::rho(theta[1]); }
+
+  /**
+   * \brief Position and rate of the kink on coordinate `j` at `theta`.
+   * \param theta Hyperparameters \f$(\lambda, \gamma)\f$ or \f$(\lambda, a)\f$.
+   * \param j Coordinate index in \f$\beta\f$.
+   * \return Location \f$0\f$ and rate \f$\lambda\f$, or `{0.0, 0.0}` when `j` is out of range.
+   * \see penalty_kink_slope, \ref penalty_nonsmooth
+   */
+  LAPLACE_HD penalty_kink_slope kink_slope(const double* theta, int j) const {
+    if (j < 0 || j >= size) return {0.0, 0.0};
+    return {0.0, theta[0]};
+  }
 
   /**
    * \brief The penalty value \f$\sum_j q(|\beta_j|)\f$.

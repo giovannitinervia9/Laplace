@@ -12,7 +12,9 @@ where \f$c(D)\f$ is the normalizing constant of the map, which does not depend o
 
 The class requires \f$P\f$ to be separable and not intrinsic, and it refuses an intrinsic \f$P\f$ at compile time. A Gaussian on a map is written instead as the intrinsic multivariate Gaussian \ref distrib_mvgaussian2 "mvgaussian2" with precision \f$Q = \lambda D^\top D\f$, where \f$\lambda > 0\f$ is a scalar, through \ref penalty_distrib_penalty "Distribution penalty".
 
-The descriptors of the penalty follow from those of \f$P\f$ and of the map. The kinks are `none` when \f$P\f$ is smooth, `per_coordinate` for a diagonal map over a \f$P\f$ with kinks in each coordinate, and `linear_map` otherwise. The structure is that of \f$P\f$ for the diagonal map and `coupled` for the differences. The scale mixture, the regularity in \f$\theta\f$ and in \f$\beta\f$, and the linearity in \f$\theta\f$ are those of \f$P\f$.
+The descriptors of the penalty follow from those of \f$P\f$ and of the map. The kinks are `none` when \f$P\f$ is smooth, `per_coordinate` for a diagonal map over a \f$P\f$ with kinks in each coordinate, and `linear_map` otherwise. The descriptor `kink_slope_kind` is that of \f$P\f$ (defined on \ref penalty_framework "Framework"), and a `static_assert` checks that it is `none` if and only if `kinks` is `none`. The structure is that of \f$P\f$ for the diagonal map and `coupled` for the differences. The scale mixture, the regularity in \f$\theta\f$ and in \f$\beta\f$, and the linearity in \f$\theta\f$ are those of \f$P\f$.
+
+When `kink_slope_kind` is `finite`, the member `kink_slope(theta, j)` returns a `penalty_kink_slope`. Through `diagonal_map` (`per_coordinate` kinks), \f$j\f$ is a coordinate of \f$\beta\f$: a kink of \f$P\f$ at \f$c\f$ with rate \f$\lambda\f$ on \f$u_j = w_j \beta_j\f$ sits at \f$c / w_j\f$ with rate \f$|w_j| \lambda\f$. Through `difference_map` (`linear_map` kinks), \f$j\f$ is a row of \f$D\f$ (\f$0 \le j < m\f$), and the kink is that of \f$P\f$ on \f$u_j = (D\beta)_j\f$. If \f$j\f$ is out of range or \f$P\f$ has no kink there, both `location` and `rate` are \f$0\f$.
 
 ## The maps
 
@@ -80,7 +82,7 @@ The module has the class \ref laplace::penalty::linear_map_penalty "linear_map_p
 
 ## Accuracy
 
-The tests in `tests/penalty/test_linear_map.cpp` check the class on the gcc build and on the CUDA build, where every value below is the same to the digits shown. The bounds and the measurement conventions are on the page \ref accuracy "How accuracy is measured".
+The tests in `tests/penalty/test_linear_map.cpp` check the class on the gcc build and on the CUDA build, where every value below is the same to the digits shown. Finite-slope kink queries through `diagonal_map` and `difference_map` are tested in `tests/penalty/test_kink_slope.cpp` (see \ref penalty_framework "Framework"). The bounds and the measurement conventions are on the page \ref accuracy "How accuracy is measured".
 
 The Gaussian on differences of orders \f$K = 1, 2, 3\f$, with \f$p\f$ up to 12 and \f$\lambda = 0.3\f$ and \f$2\f$, is compared with the intrinsic multivariate Gaussian of precision \f$\lambda D^\top D\f$. This comparison runs on the host, because the precision type of that law is host only. The table gives the largest relative difference over these cases.
 

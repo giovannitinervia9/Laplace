@@ -293,6 +293,10 @@ struct linear_map_penalty {
       P::kinks == penalty_kink_geometry::none ? penalty_kink_geometry::none
       : (Map::is_diagonal && P::kinks == penalty_kink_geometry::per_coordinate) ? penalty_kink_geometry::per_coordinate
                                                                                 : penalty_kink_geometry::linear_map;
+  /// Kink slope kind: that of \f$P\f$ (the map moves kinks and scales rates without changing the kind).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = P::kink_slope_kind;
+  static_assert((kinks == penalty_kink_geometry::none) == (kink_slope_kind == penalty_kink_slope_kind::none),
+                "linear_map_penalty: kink_slope_kind is none exactly when kinks is none");
   static constexpr penalty_prox_kind prox =
       (Map::is_diagonal && detail_linear_map::has_prox_beta_steps<P>) || uses_condat ? penalty_prox_kind::closed_form
                                                                                      : penalty_prox_kind::none;
@@ -348,6 +352,33 @@ struct linear_map_penalty {
   // non-convex P with weights needs the sharper constant
   LAPLACE_HD double weak_convexity(const double* theta) const {
     return inner_penalty.weak_convexity(theta) * linear_map.norm_squared_bound();
+  }
+
+  /**
+   * \brief Position and rate of kink `j` at `theta`.
+   *
+   * Present when `kink_slope_kind` is `penalty_kink_slope_kind::finite`. Through
+   * `diagonal_map` (`per_coordinate` kinks), `j` is a coordinate of \f$\beta\f$: a
+   * kink of \f$P\f$ at \f$c\f$ with rate \f$\lambda\f$ on \f$u_j = w_j\beta_j\f$ sits
+   * at \f$c / w_j\f$ with rate \f$|w_j|\lambda\f$. Through `difference_map`
+   * (`linear_map` kinks), `j` is a row of \f$D\f$, and the kink is that of \f$P\f$ on
+   * \f$u_j = (D\beta)_j\f$.
+   *
+   * \param theta Hyperparameters of \f$P\f$, length `theta_size()`.
+   * \param j Coordinate index (diagonal map) or row index (difference map).
+   * \return Location and rate, or `{0.0, 0.0}` without a kink or when `j` is out of range.
+   * \see penalty_kink_slope, \ref penalty_linear_map
+   */
+  LAPLACE_PENALTY_FORWARD_HD penalty_kink_slope kink_slope(const double* theta, int j) const
+    requires(kink_slope_kind == penalty_kink_slope_kind::finite)
+  {
+    if (j < 0 || j >= linear_map.m()) return {0.0, 0.0};
+    penalty_kink_slope k = inner_penalty.kink_slope(theta, j);
+    if constexpr (Map::is_diagonal) {
+      const double wj = linear_map.weights[j];
+      if (k.rate != 0.0) k = {k.location / wj, Kokkos::fabs(wj) * k.rate};
+    }
+    return k;
   }
 
   /**

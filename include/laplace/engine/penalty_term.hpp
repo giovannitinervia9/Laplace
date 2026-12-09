@@ -137,6 +137,24 @@ class penalty_evaluator {
   virtual double weak_convexity() const = 0;
   /**
    * \ingroup engine
+   * \brief Kind of the slope of the penalty's kinks (`none`, `finite`, or `infinite`).
+   * \return Kink slope kind.
+   */
+  virtual penalty::penalty_kink_slope_kind kink_slope_kind() const = 0;
+  /**
+   * \ingroup engine
+   * \brief Position and rate of kink `j` at the current \f$\theta\f$.
+   *
+   * Index `j` is a coordinate of \f$\beta\f$ when `kinks()` is `per_coordinate`
+   * and a row of the linear map when `kinks()` is `linear_map`.
+   *
+   * \param j Kink index.
+   * \return Location and rate, or `{0.0, 0.0}` for a penalty without kinks, an index without one, or an out-of-range index.
+   * \throws std::invalid_argument when `kink_slope_kind()` is `infinite`.
+   */
+  virtual penalty::penalty_kink_slope kink_slope(int j) const = 0;
+  /**
+   * \ingroup engine
    * \brief Number of blocks in the penalty's derivative layout.
    * \return Block count.
    */
@@ -234,6 +252,15 @@ class penalty_evaluator_of final : public penalty_evaluator {
   bool has_prox() const override { return detail_penalty_term::has_prox_beta<P>; }
   penalty::penalty_structure structure() const override { return P::structure; }
   double weak_convexity() const override { return p_.weak_convexity(theta_.data()); }
+  penalty::penalty_kink_slope_kind kink_slope_kind() const override { return P::kink_slope_kind; }
+  penalty::penalty_kink_slope kink_slope(int j) const override {
+    if constexpr (P::kink_slope_kind == penalty::penalty_kink_slope_kind::finite)
+      return p_.kink_slope(theta_.data(), j);
+    else if constexpr (P::kink_slope_kind == penalty::penalty_kink_slope_kind::none)
+      return {0.0, 0.0};
+    else
+      throw std::invalid_argument("penalty_evaluator: a kink of infinite slope has no position and rate");
+  }
   int n_blocks() const override {
     if constexpr (detail_penalty_term::has_distribution<P>) return distrib::mv_n_blocks(p_.distribution);
     else if constexpr (separable_layout) return p_.dim();

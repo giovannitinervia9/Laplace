@@ -17,13 +17,14 @@ which is flat along the null space of \f$Q\f$.
 
 ## Properties and the penalty concept
 
-A type modeling \ref laplace::penalty::penalty "penalty" declares eight compile-time static descriptors, the dimension queries `dim()` returning \f$d\f$ and `theta_size()` returning \f$q\f$, and `weak_convexity(theta)`.
+A type modeling \ref laplace::penalty::penalty "penalty" declares nine compile-time static descriptors, the dimension queries `dim()` returning \f$d\f$ and `theta_size()` returning \f$q\f$, and `weak_convexity(theta)`. Penalties whose `kink_slope_kind` is `finite` also provide `kink_slope(theta, j)`.
 
 | Member | Type | Meaning |
 |---|---|---|
 | `normalization` | `penalty_normalization` | `proper`, `intrinsic`, or `unnormalizable` |
 | `beta_regularity` | `int` | Continuity order \f$r\f$ of \f$C^r\f$ in \f$\beta\f$, or \ref laplace::distrib::infinitely_smooth "infinitely_smooth" for \f$C^\infty\f$ |
 | `kinks` | `penalty_kink_geometry` | Non-smooth geometry in \f$\beta\f$: `none` (smooth), `per_coordinate` (\f$\beta_j = c\f$), `radial` (\f$\lVert \beta_g \rVert = 0\f$), or `linear_map` (\f$D\beta = 0\f$) |
+| `kink_slope_kind` | `penalty_kink_slope_kind` | Slope of each kink: `none` (no kink), `finite` (\f$\lambda_j \lvert s_j - c_j \rvert\f$ plus a \f$C^\infty\f$ remainder near \f$c_j\f$), or `infinite` (any other kink) |
 | `prox` | `penalty_prox_kind` | Proximal operator availability: `none`, `closed_form`, or `iterative` |
 | `structure` | `penalty_structure` | Coordinate coupling: `separable` (sum over coordinates), `grouped` (sum over independent blocks), or `coupled` (interaction through a matrix or map) |
 | `theta_regularity` | `int` | Continuity order \f$r\f$ of \f$C^r\f$ in \f$\theta\f$, or `infinitely_smooth` for \f$C^\infty\f$ |
@@ -31,11 +32,27 @@ A type modeling \ref laplace::penalty::penalty "penalty" declares eight compile-
 | `scale_mixture` | `penalty_scale_mixture` | Variance law of \f$\tau\f$ in a scale mixture \f$\beta \mid \tau \sim \mathcal{N}(0, \tau)\f$: `none`, `inverse_gamma_variance`, or `exponential_variance` |
 | `weak_convexity(theta)` | `double` | Weak-convexity constant \f$\sup(-\mathrm{pen}'')\f$ at `theta`: \f$0\f$ for a convex penalty, \f$+\infty\f$ when \f$\mathrm{pen}''\f$ is unbounded below |
 
+## Kinks of finite slope
+
+The enumeration \ref laplace::penalty::penalty_kink_slope_kind "penalty_kink_slope_kind" has three values: `none`, `finite`, and `infinite`. The value `none` holds if and only if `kinks` is `penalty_kink_geometry::none`, which `distrib_penalty` and `linear_map_penalty` check by `static_assert`. The value `infinite` marks any other kink, either a cusp of infinite slope or a kink whose kind depends on a hyperparameter.
+
+Under `finite`, near each kink at position \f$c_j\f$, the penalty equals \f$\lambda_j \lvert s_j - c_j \rvert\f$ plus a remainder that is \f$C^\infty\f$ on a neighbourhood of \f$c_j\f$. Here \f$s_j\f$ is the coordinate \f$\beta_j\f$ when `kinks` is `per_coordinate`, and row \f$j\f$ of \f$D\beta\f$ when `kinks` is `linear_map`. Away from the kinks, the regularity of that remainder is not declared; for example, SCAD and MCP are only \f$C^1\f$ at their knots.
+
+A penalty whose `kink_slope_kind` is `finite` provides `kink_slope(theta, j)`, returning a \ref laplace::penalty::penalty_kink_slope "penalty_kink_slope" struct with fields `location` (\f$c_j\f$) and `rate` (\f$\lambda_j \ge 0\f$) at \f$\theta\f$. At \f$c_j\f$, the one-sided first derivatives of the penalty in \f$s_j\f$ differ by \f$2\lambda_j\f$. A coordinate or row without a kink, or an index \f$j\f$ out of range, gives location \f$0\f$ and rate \f$0\f$.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for test conventions. The four test cases in `tests/penalty/test_kink_slope.cpp` pass on both the gcc and CUDA builds; three of them evaluate the penalties inside a Kokkos kernel. They verify the `kink_slope_kind` descriptor of every catalogue penalty by `static_assert` and check the declared location and rate against expected values within \f$10^{-15}\f$.
+
+For each finite-slope kink, the tests evaluate the penalty at seven points \f$c_j + i h\f$ for \f$i = -3, \dots, 3\f$ with \f$h = 10^{-2}\f$. Errors are measured relative to \f$\max(1, \lvert\mathrm{pen}(c_j)\rvert)\f$. The jump between the second-order one-sided first derivatives differs from \f$2\lambda_j\f$ by at most \f$1.08 \times 10^{-7}\f$ on both gcc and CUDA, against a test bound of \f$2.5 \times 10^{-7}\f$. That worst error occurs on the mixed product containing a smooth pseudo-Huber coordinate, whereas errors are about \f$2 \times 10^{-14}\f$ to \f$8 \times 10^{-14}\f$ where the remainder is a polynomial. The one-sided second derivatives of the remainder \f$\mathrm{pen} - \lambda_j \lvert s_j - c_j \rvert\f$ differ by at most \f$1.45 \times 10^{-5}\f$ on both gcc and CUDA on the same mixed product, against a test bound of \f$3 \times 10^{-5}\f$, and by \f$0\f$ to \f$2.3 \times 10^{-11}\f$ elsewhere. A host test case checks `kink_slope_kind()` and `kink_slope(j)` on `penalty_evaluator`, including rate \f$0\f$ for smooth penalties or out-of-range indices and throwing `std::invalid_argument` for `infinite`.
+
 ## Module types
 
 - \ref laplace::penalty::penalty "penalty" — concept satisfied by penalty types
 - \ref laplace::penalty::penalty_normalization "penalty_normalization" — normalization class (`proper`, `intrinsic`, `unnormalizable`)
 - \ref laplace::penalty::penalty_kink_geometry "penalty_kink_geometry" — geometry of non-smooth points in \f$\beta\f$
+- \ref laplace::penalty::penalty_kink_slope_kind "penalty_kink_slope_kind" — kind of the slope at each kink (`none`, `finite`, or `infinite`)
+- \ref laplace::penalty::penalty_kink_slope "penalty_kink_slope" — position and rate of a kink of finite slope
 - \ref laplace::penalty::penalty_prox_kind "penalty_prox_kind" — availability of a proximal operator
 - \ref laplace::penalty::penalty_structure "penalty_structure" — coordinate coupling structure
 - \ref laplace::penalty::penalty_scale_mixture "penalty_scale_mixture" — variance law of a scale-mixture representation

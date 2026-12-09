@@ -39,10 +39,11 @@ namespace laplace::penalty {
 
 /**
  * \ingroup distrib_independent_product
- * \brief What the declarations of a univariate law `D` do not say about its penalty: the scale mixture.
+ * \brief What the declarations of a univariate law `D` do not say about its penalty: the scale mixture and any finite-slope kink.
  *
  * None for a general `D`; specialized for laplace1, laplace2, enet, student_t1, student_t2,
- * pseudohuber, gaussian1, gaussian2 and powerexp. The weak-convexity constant \f$\rho\f$ is the
+ * pseudohuber, gaussian1, gaussian2 and powerexp. For laplace1, laplace2 and enet the
+ * specialization also supplies `kink_slope(theta)`. The weak-convexity constant \f$\rho\f$ is the
  * law's own, `distrib::distrib_weak_convexity_reading<D>` (distrib/weak_convexity.hpp).
  *
  * \tparam D Univariate distribution.
@@ -61,6 +62,12 @@ struct univariate_penalty_reading<distrib::laplace1_distrib> {
   static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::exponential_variance;
   /// \return The rate \f$1/\sigma\f$ of the kink term \f$|\beta - \mu|/\sigma\f$.
   LAPLACE_HD static double l1_rate(const double* theta) { return 1.0 / theta[0]; }
+  /**
+   * \brief Kink position relative to \f$\mu\f$ and rate of the Laplace1 penalty.
+   * \param theta Hyperparameters holding the scale \f$\sigma\f$.
+   * \return Location \f$0\f$ and rate \f$1/\sigma\f$ (the remainder is constant in \f$\beta\f$).
+   */
+  LAPLACE_HD static penalty_kink_slope kink_slope(const double* theta) { return {0.0, 1.0 / theta[0]}; }
 };
 
 /// \ingroup distrib_independent_product
@@ -71,6 +78,12 @@ struct univariate_penalty_reading<distrib::laplace2_distrib> {
   static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::exponential_variance;
   /// \return The rate \f$\lambda\f$ of the kink term \f$\lambda |\beta - \mu|\f$.
   LAPLACE_HD static double l1_rate(const double* theta) { return theta[0]; }
+  /**
+   * \brief Kink position relative to \f$\mu\f$ and rate of the Laplace2 penalty.
+   * \param theta Hyperparameters holding the rate \f$\lambda\f$.
+   * \return Location \f$0\f$ and rate \f$\lambda\f$ (the remainder is constant in \f$\beta\f$).
+   */
+  LAPLACE_HD static penalty_kink_slope kink_slope(const double* theta) { return {0.0, theta[0]}; }
 };
 
 /// \ingroup distrib_independent_product
@@ -79,6 +92,16 @@ template <>
 struct univariate_penalty_reading<distrib::enet_distrib> {
   /// None declared.
   static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::none;
+  /**
+   * \brief Kink position relative to \f$\mu\f$ and rate of the elastic-net penalty.
+   *
+   * The remainder in \f$\beta\f$ is \f$\frac{1}{2} c z^2\f$ plus a constant, where
+   * \f$c = \lambda(1 - \alpha)\f$ and \f$z = \beta - \mu\f$, which is \f$C^\infty\f$.
+   *
+   * \param theta Hyperparameters \f$(\lambda, \alpha)\f$.
+   * \return Location \f$0\f$ and rate \f$a = \lambda\alpha\f$.
+   */
+  LAPLACE_HD static penalty_kink_slope kink_slope(const double* theta) { return {0.0, theta[0] * theta[1]}; }
 };
 
 /// \ingroup distrib_independent_product
@@ -145,6 +168,11 @@ struct univariate_penalty_reading<distrib::powerexp_distrib> {
 };
 
 namespace detail_penalty {
+// whether univariate_penalty_reading<D> declares a kink of finite slope; a named
+// concept, since nvcc rejects the same requires-expression written inline
+template <class D>
+concept has_kink_slope_reading = requires(const double* t) { univariate_penalty_reading<D>::kink_slope(t); };
+
 template <class D>
 constexpr int least_theta_regularity() {
   int r = distrib::infinitely_smooth;
@@ -166,6 +194,34 @@ struct distrib_penalty_traits<distrib::univariate_as_multivariate<D>> {
   /// Kinks: on the coordinate when \f$\log f_D\f$ is not smooth in \f$y\f$.
   static constexpr penalty_kink_geometry kinks =
       D::y_regularity == distrib::infinitely_smooth ? penalty_kink_geometry::none : penalty_kink_geometry::per_coordinate;
+  /**
+   * \brief Kink slope kind of `univariate_as_multivariate<D>`.
+   *
+   * Equals `finite` when `univariate_penalty_reading<D>` declares `kink_slope`
+   * (`laplace1_distrib`, `laplace2_distrib`, `enet_distrib`), `infinite` for any
+   * other law with kinks, and `none` for a smooth law. For `powerexp_distrib` with
+   * shape \f$p\f$, `kink_slope_kind` is `infinite` for every \f$p\f$, the worst case,
+   * just as `beta_regularity` is: \f$p < 1\f$ has a cusp and \f$1 < p < 2\f$ has an
+   * unbounded second derivative at the location. The lasso is written with
+   * `laplace1_distrib` or `laplace2_distrib`.
+   */
+  static constexpr penalty_kink_slope_kind kink_slope_kind =
+      kinks == penalty_kink_geometry::none   ? penalty_kink_slope_kind::none
+      : detail_penalty::has_kink_slope_reading<D> ? penalty_kink_slope_kind::finite
+                                                  : penalty_kink_slope_kind::infinite;
+  /**
+   * \brief Position relative to \f$\mu\f$ and rate of the kink on coordinate `j`.
+   * \param theta Parameters of `D` after the location.
+   * \param j Coordinate index (\f$0\f$).
+   * \return Location \f$0\f$ and the rate from `univariate_penalty_reading<D>`, or `{0.0, 0.0}` for \f$j \ne 0\f$.
+   */
+  LAPLACE_HD static penalty_kink_slope kink_slope(const distrib::univariate_as_multivariate<D>&, const double* theta,
+                                                  int j)
+    requires detail_penalty::has_kink_slope_reading<D>
+  {
+    if (j != 0) return {0.0, 0.0};
+    return univariate_penalty_reading<D>::kink_slope(theta);
+  }
   /// Structure: one coordinate.
   static constexpr penalty_structure structure = penalty_structure::separable;
   /// Regularity in \f$\theta\f$: the least over the scalar parameters of `D`.
@@ -199,6 +255,8 @@ struct mvpowerexp_penalty_traits {
   static constexpr int beta_regularity = 0;
   /// Kinks: radial, at the location.
   static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::radial;
+  /// Kink slope: `infinite`, the worst case over the shape (a radial kink has no per-coordinate rate).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::infinite;
   /// Structure: coupled through the matrix.
   static constexpr penalty_structure structure = penalty_structure::coupled;
   /// Regularity in \f$\theta\f$: \f$C^\infty\f$.
@@ -256,11 +314,13 @@ constexpr int least(std::initializer_list<int> l) {
  * \brief Descriptors of the penalty of an independent product, from those of its components.
  *
  * Regularities are the least over the components; the kink geometry is the
- * most general one present (none, per coordinate, radial, linear map); the
- * structure is separable when every component is, grouped otherwise; \f$Q\f$
- * is linear in the weights when it is in every component; the scale mixture is
- * that of the component when there is one component type, none otherwise;
- * \f$\rho\f$ is the largest over the parameter sets of all components.
+ * most general one present (none, per coordinate, radial, linear map); the kink
+ * slope kind is `none` when no component has a kink, `infinite` when any is
+ * `infinite`, and `finite` otherwise; the structure is separable when every
+ * component is, grouped otherwise; \f$Q\f$ is linear in the weights when it is
+ * in every component; the scale mixture is that of the component when there is
+ * one component type, none otherwise; \f$\rho\f$ is the largest over the
+ * parameter sets of all components.
  *
  * \tparam M Component distributions, each with its `distrib_penalty_traits`.
  */
@@ -270,6 +330,52 @@ struct distrib_penalty_traits<distrib::independent_product_distrib<M...>> {
   static constexpr int beta_regularity = detail_penalty::least({distrib_penalty_traits<M>::beta_regularity...});
   /// Kinks: the most general geometry among the components.
   static constexpr penalty_kink_geometry kinks = detail_penalty::largest({distrib_penalty_traits<M>::kinks...});
+  /// Kink slope: `none` when no component has a kink, `infinite` when any is `infinite`, `finite` otherwise.
+  static constexpr penalty_kink_slope_kind kink_slope_kind =
+      detail_penalty::largest({distrib_penalty_traits<M>::kink_slope_kind...});
+
+  /**
+   * \brief Position relative to the location and rate of the kink on coordinate `j` at `theta`.
+   *
+   * Present when `kink_slope_kind` is `penalty_kink_slope_kind::finite`. Evaluates the
+   * kink of the component and copy holding coordinate `j` at that copy's parameter set.
+   * Each set's \f$\theta\f$ is gathered into a buffer of 32 doubles; a component with
+   * `theta_size() > 32` gives quiet NaN for both location and rate.
+   *
+   * \param m The product distribution.
+   * \param theta Hyperparameters, param-major, length `m.theta_size()`.
+   * \param j Coordinate index, \f$0 \le j <\f$ `m.dim()`.
+   * \return Kink position relative to the location and rate, or `{0.0, 0.0}` on a component without a kink.
+   */
+  LAPLACE_HD static penalty_kink_slope kink_slope(const distrib::independent_product_distrib<M...>& m,
+                                                  const double* theta, int j)
+    requires(kink_slope_kind == penalty_kink_slope_kind::finite)
+  {
+    penalty_kink_slope k{0.0, 0.0};
+    const double* tk = theta;
+    int start = 0;
+    bool done = false;
+    m.each([&](const auto& c, auto) {
+      using Mk = std::remove_cvref_t<decltype(c.distribution)>;
+      const int dk = c.distribution.dim(), q = c.distribution.theta_size();
+      if (!done && j < start + c.copies * dk) {
+        done = true;
+        if constexpr (distrib_penalty_traits<Mk>::kink_slope_kind == penalty_kink_slope_kind::finite) {
+          const int copy = (j - start) / dk;
+          double buf[32];
+          if (q > 32) {
+            k = {Kokkos::Experimental::quiet_NaN_v<double>, Kokkos::Experimental::quiet_NaN_v<double>};
+          } else {
+            distrib::independent_product_distrib<M...>::gather_set_theta(c, tk, c.set(copy), buf);
+            k = distrib_penalty_traits<Mk>::kink_slope(c.distribution, buf, j - start - copy * dk);
+          }
+        }
+      }
+      start += c.copies * dk;
+      tk += c.n_sets * q;
+    });
+    return k;
+  }
   /// Structure: separable when every component is, grouped by copies otherwise.
   static constexpr penalty_structure structure =
       ((distrib_penalty_traits<M>::structure == penalty_structure::separable) && ...) ? penalty_structure::separable

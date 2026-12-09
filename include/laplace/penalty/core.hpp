@@ -56,6 +56,41 @@ enum class penalty_kink_geometry : int { none, per_coordinate, radial, linear_ma
 
 /**
  * \ingroup penalty_framework
+ * \brief Kind of the slope of a penalty's kinks in \f$\beta\f$.
+ *
+ * - `none`: no kink (`kinks` is `penalty_kink_geometry::none`).
+ * - `finite`: near each kink at \f$c_j\f$, the penalty equals \f$\lambda_j |s_j - c_j|\f$
+ *   plus a function that is \f$C^\infty\f$ on a neighbourhood of \f$c_j\f$. Here \f$s_j\f$
+ *   is \f$\beta_j\f$ for `per_coordinate` kinks and row \f$j\f$ of \f$D\beta\f$ for
+ *   `linear_map` kinks, and `kink_slope(theta, j)` returns \f$c_j\f$ and \f$\lambda_j\f$.
+ *   Away from the kinks, the regularity of that remainder is not declared.
+ * - `infinite`: any other kink, such as a cusp of infinite slope or a kink whose kind
+ *   depends on a hyperparameter.
+ *
+ * \see penalty_kink_slope, penalty_kink_geometry, \ref penalty_framework
+ */
+enum class penalty_kink_slope_kind : int { none, finite, infinite };
+
+/**
+ * \ingroup penalty_framework
+ * \brief Position and rate of a kink of finite slope, \f$\lambda_j |s_j - c_j|\f$.
+ *
+ * Here \f$s_j\f$ is \f$\beta_j\f$ when `kinks` is `per_coordinate` and row \f$j\f$ of
+ * \f$D\beta\f$ when `kinks` is `linear_map`. The one-sided derivatives of the penalty in
+ * \f$s_j\f$ at \f$c_j\f$ differ by \f$2\lambda_j\f$. A coordinate or row without a kink,
+ * or an out-of-range index, has location \f$0\f$ and rate \f$0\f$.
+ *
+ * \see penalty_kink_slope_kind, \ref penalty_framework
+ */
+struct penalty_kink_slope {
+  /// Position \f$c_j\f$ of the kink.
+  double location;
+  /// Rate \f$\lambda_j \ge 0\f$ at \f$\theta\f$, half the jump of the first derivative in \f$s_j\f$ at \f$c_j\f$.
+  double rate;
+};
+
+/**
+ * \ingroup penalty_framework
  * \brief Availability of the proximal operator of a penalty.
  *
  * - `none`: no proximal operator is offered.
@@ -89,9 +124,10 @@ enum class penalty_scale_mixture : int { none, inverse_gamma_variance, exponenti
  * \brief Concept satisfied by penalty types in \c laplace::penalty.
  *
  * Requires the compile-time descriptors `normalization`, `beta_regularity`,
- * `kinks`, `prox`, `structure`, `theta_regularity`, `q_linear_in_theta` and
- * `scale_mixture`, the dimension queries `dim()` and `theta_size()`, and
- * `weak_convexity(theta)`.
+ * `kinks`, `kink_slope_kind`, `prox`, `structure`, `theta_regularity`,
+ * `q_linear_in_theta`, and `scale_mixture`, the dimension queries `dim()` and
+ * `theta_size()`, and `weak_convexity(theta)`. Penalties with `kink_slope_kind`
+ * equal to `penalty_kink_slope_kind::finite` also provide `kink_slope(theta, j)`.
  *
  * \tparam P Penalty type to check.
  */
@@ -100,6 +136,7 @@ concept penalty = requires(const P p, const double* theta) {
   { P::normalization } -> std::convertible_to<penalty_normalization>;
   { P::beta_regularity } -> std::convertible_to<int>;
   { P::kinks } -> std::convertible_to<penalty_kink_geometry>;
+  { P::kink_slope_kind } -> std::convertible_to<penalty_kink_slope_kind>;
   { P::prox } -> std::convertible_to<penalty_prox_kind>;
   { P::structure } -> std::convertible_to<penalty_structure>;
   { P::theta_regularity } -> std::convertible_to<int>;
