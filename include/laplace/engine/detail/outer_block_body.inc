@@ -1,7 +1,7 @@
 // The body of one block of assemble_outer_rows() (outer_rows.hpp), included in the lambda of each route:
 // the stack route (local arrays of fixed capacity) and the scratch route (the same names bound to a buffer
 // of the block's own size in team scratch). Before the include the lambda declares a, out, nA, V, instance,
-// L, gi, xl, tau (filled), hd, rh, qq, vl, h5, k5, nJ, third_cumulant, and defines LAPLACE_ENGINE_OUTER_XI, the
+// L, gi, xl, tau (filled), hd, rh, qq, vl, ph, h5, k5, nJ, third_cumulant, and defines LAPLACE_ENGINE_OUTER_XI, the
 // declaration of the unit's xi; b is the block. Not a header: included only inside those two lambdas.
         if constexpr (Order >= 4) {
           for (int d = 0; d < nA; ++d) {
@@ -12,6 +12,7 @@
             qq[p] = 0.0;
             for (int s = 0; s < L; ++s) rh[p][s] = 0.0;
           }
+          for (int s = 0; nJ > 0 && s < L; ++s) ph[s] = 0.0;
         }
         if constexpr (Order == 5) {
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) h5[p] = 0.0, k5[p] = 0.0;
@@ -164,7 +165,7 @@
                 }
               }
             }
-            if constexpr (Order == 5) {
+            if (Order == 5 || nJ > 0) {
               // m_p and W_pj from the columns of V after the directions, then K_pqt = kappa[W, W, W]
               constexpr int JC = outer_cumulant_vector_capacity;
               double mp[R], Wp[R][JC];
@@ -195,6 +196,23 @@
                         for (int t = 0; t < R; ++t) Kt[p][q][t] += pq * Wp[t][l];
                       }
                   }
+              // the fourth derivatives against the third moment E3_pqt = 3 m_p M_qt + K_pqt (L4 symmetric):
+              // F_u = sum_pqt L4_pqtu E3_pqt, spread on the unit's design entries
+              if (nJ > 0) {
+                double F4[R];
+                for (int u = 0; u < R; ++u) {
+                  double f = 0.0;
+                  for (int p = 0; p < R; ++p)
+                    for (int q = 0; q < R; ++q)
+                      for (int t = 0; t < R; ++t) f += L4[p][q][t][u] * (3.0 * mp[p] * Mq[q][t] + Kt[p][q][t]);
+                  F4[u] = w4 * f;
+                }
+                for (int e = 0; e < M.width; ++e) {
+                  const int s = M.design_slot(i, e);
+                  if (s >= 0) ph[s] += M.design_value(i, e) * F4[M.entry_predictor(e)];
+                }
+              }
+              if constexpr (Order == 5) {
               // G5_uv = sum_pqt L5_pqtuv M_pq m_t and K5_uv = sum_pqt L5_pqtuv K_pqt
               double G5[R][R], K5[R][R];
               for (int u = 0; u < R; ++u)
@@ -220,6 +238,7 @@
                     }
                   h5[ab5] += hv, k5[ab5] += kv;
                 }
+              }
             }
           }
         }
@@ -235,6 +254,7 @@
             for (int s = 0; s < L; ++s) a(out.third_pair(p) + gi[s]) += rh[p][s];
             a(out.fourth_pair(p)) += qq[p];
           }
+          for (int s = 0; nJ > 0 && s < L; ++s) a(out.fourth_third_moment(Order) + gi[s]) += ph[s];
         }
         if constexpr (Order == 5) {
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) {

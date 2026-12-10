@@ -1,6 +1,6 @@
 // The Laplace marginal criterion with penalties that have kinks (route B: the coordinates near a kink
-// integrated by orthants, V_B). Tests of the refusals at construction, of the orthant limit's setter,
-// and of the value and the gradient.
+// integrated by orthants, V_B, and the cubic correction C3). Tests of the refusals at construction, of the
+// orthant limit's setter, and of the value and the gradient with and without C3.
 
 #include <doctest/doctest.h>
 
@@ -11,6 +11,7 @@
 #include <laplace/distrib/univariate_as_multivariate.hpp>
 #include <laplace/penalty/linear_map_penalty.hpp>
 #include <laplace/distrib/poisson.hpp>
+#include <laplace/distrib/student_t1.hpp>
 #include <laplace/distrib/powerexp.hpp>
 #include <laplace/engine/marginal_criterion.hpp>
 #include <laplace/pdmat/scaled_identity.hpp>
@@ -123,7 +124,7 @@ using kinked_criterion = le::laplace_marginal_criterion<kinked_distribs>;
 struct reference_case {
   std::string name, family;
   int n = 0, p = 0, k_near = 0;
-  double psi = 0, log_sigma = 0, lambda = 0, v_b = 0, v_exact = 0;
+  double psi = 0, log_sigma = 0, lambda = 0, v_b = 0, v_exact = 0, c3 = 0;
   std::vector<double> bhat, y;
   std::vector<std::vector<double>> x;  // per slope, n each
 };
@@ -149,6 +150,7 @@ std::map<std::string, reference_case> read_cases() {
     for (const auto& b : split(f[8], '|')) c.bhat.push_back(std::stod(b));
     c.v_b = std::stod(f[9]);
     c.v_exact = f[10] == "nan" ? std::nan("") : std::stod(f[10]);
+    c.c3 = std::stod(f[11]);
     c.x.assign(c.p, {});
     cases[c.name] = c;
   }
@@ -212,13 +214,14 @@ lo::optimizer_vector outer(std::vector<double> u) {
   return v;
 }
 
-TEST_CASE("kinked criterion: V_B against mpmath, and its gradient in psi against differences of the value") {
+TEST_CASE("kinked criterion: V_B and V_B + C3 against mpmath, and their gradients in psi against differences") {
   const auto cases = read_cases();
   REQUIRE(cases.size() == 6);
   for (const auto& [name, c] : cases) {
     INFO(name);
     reference_model rm(c);
     kinked_criterion crit(rm.model, rm.pen, {}, {0}, rm.fixed, rm.x0, tight());
+    crit.set_kink_correction(le::marginal_kink_correction::none);
     const double v = crit.value(outer({c.psi}));
     double db = 0.0;
     for (int k = 0; k < c.p; ++k) db = std::max(db, std::abs(crit.inner_point()[k + 1] - c.bhat[k]));
@@ -235,6 +238,16 @@ TEST_CASE("kinked criterion: V_B against mpmath, and its gradient in psi against
     const double fd = (crit.value(outer({c.psi + h})) - crit.value(outer({c.psi - h}))) / (2 * h);
     MESSAGE(name, ": dV/dpsi ", g(0), " differences ", fd, " error ", std::abs(g(0) - fd));
     CHECK(std::abs(g(0) - fd) <= 1e-8 * std::max(1.0, std::abs(fd)));  // measured 4.6e-10 relative on gcc, 2.2e-10 on CUDA
+    // the cubic correction (the default): V_B + C3, C3 = E_t[T[d, d, d]] / 6 by quadrature in the reference
+    kinked_criterion cub(rm.model, rm.pen, {}, {0}, rm.fixed, rm.x0, tight());
+    const double v3 = cub.value(outer({c.psi}));
+    const double e3 = std::abs(v3 - (c.v_b + c.c3));
+    MESSAGE(name, ": V_B + C3 ", v3, " reference ", c.v_b + c.c3, " (C3 ", c.c3, ") error ", e3);
+    CHECK(e3 <= 1e-13 * std::max(1.0, std::abs(c.v_b)));  // measured 3.4e-16 relative on gcc and CUDA
+    cub.value_gradient(outer({c.psi}), g);
+    const double fd3 = (cub.value(outer({c.psi + h})) - cub.value(outer({c.psi - h}))) / (2 * h);
+    MESSAGE(name, ": dV/dpsi with C3 ", g(0), " differences ", fd3, " error ", std::abs(g(0) - fd3));
+    CHECK(std::abs(g(0) - fd3) <= 1e-8 * std::max(1.0, std::abs(fd3)));  // measured 5.4e-10 relative on gcc and CUDA
   }
 }
 
@@ -311,7 +324,7 @@ std::vector<le::penalty_hyperparameter> one_scale() { return {le::penalty_hyperp
 TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic net, diagonal and fused maps") {
   gradient_model gm(11);
   const std::vector<double> u = {std::log(0.5), 1.0};
-  // measured up to 2.8e-9 on gcc, 3.1e-9 on CUDA; the differences (h = 1e-5) carry about eps V / h = 8e-9 of rounding
+  // measured up to 2.4e-9 on gcc, 2.6e-9 on CUDA (with and without C3); the differences (h = 1e-5) carry about eps V / h = 8e-9 of rounding
   const double bound = 2e-8;
   long near = 0;
   {
@@ -319,6 +332,8 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
     CHECK(gradient_error("lasso", c, u, near) <= bound);
     CHECK(near >= 1);
+    c.set_kink_correction(le::marginal_kink_correction::none);
+    CHECK(gradient_error("lasso without C3", c, u, near) <= bound);
   }
   {
     // the lasso far from its kinks: N empty; the Hessian is refused whatever the near set
@@ -372,23 +387,53 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
   }
 }
 
-TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, a held kinked coordinate") {
-  gradient_model gm(11);
-  const std::vector<double> u = {std::log(0.5), 1.0};
-  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
-  criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
-  const double v3 = c.value(outer(u));
-  const long k = c.counts().kink_coordinates_near;
-  REQUIRE(k >= 1);
-  REQUIRE(std::isfinite(v3));
-  // a limit below k: +inf and one count; back at the default, the same value
-  c.set_kink_orthant_limit(static_cast<int>(k) - 1);
-  CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
-  CHECK(c.counts().kink_limit_exceeded == 1);
-  c.set_kink_orthant_limit(static_cast<int>(k));
-  CHECK(c.value(outer(u)) == v3);
-  // V along psi across every change of the near set or of the pruned set: each change is bracketed by
-  // bisection to a width of 2^-40 and V compared on its two sides (a jump would remain at that width)
+// C3 by itself: the value with the correction less the value without it
+double cubic_term(criterion& c, const std::vector<double>& u) {
+  c.set_kink_correction(le::marginal_kink_correction::none);
+  const double v0 = c.value(outer(u));
+  c.set_kink_correction(le::marginal_kink_correction::cubic);
+  return c.value(outer(u)) - v0;
+}
+
+TEST_CASE("kinked criterion: the cubic correction beside a smooth non-quadratic penalty and through a nonlinear node" *
+          doctest::test_suite("slow")) {
+  const double bound = 2e-8;  // measured up to 1.3e-9 on gcc, 4.0e-9 on CUDA; rounding of the differences as above
+  long near = 0;
+  {
+    // the lasso model with a Student t prior (nu = 4) on c1, its scale estimated: the penalty's third and
+    // fourth derivatives and the derivative in its scale of the third enter C3
+    gradient_model gm(11);
+    const std::vector<double> u = {std::log(0.5), 1.0};
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+    const auto student = univariate_prior(ld::student_t1_distrib{}, 8, 1, 1, {0, -1}, {1.0, 4.0});
+    criterion c(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+    const double c3 = cubic_term(c, u);
+    MESSAGE("Student prior beside the lasso: C3 ", c3);
+    CHECK(c3 != 0.0);
+    CHECK(gradient_error("Student prior beside the lasso", c, u, near) <= bound);
+    CHECK(near >= 1);
+  }
+  {
+    // the gamma model: mean through the logistic curve, a lasso on three of the group effects u_g, the curve's
+    // midpoint and the log scale of phi on the criterion
+    le::row_model model = le::build_row_model(gamma_spec(300, 6, 5), 2);
+    std::vector<double> x0(model.n_coordinates(), 0.0);
+    x0[0] = 3.0, x0[1] = 5.0, x0[2] = std::log(1.5), x0[3] = -2.0;
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 4, 3, 1, {-1}, {1.0 / 20.0});  // u_0 .. u_2: at most three near
+    const auto ridge = univariate_prior(ld::gaussian1_distrib{}, 7, 3, 1, {-1}, {0.3});  // u_3 .. u_5, against the intercept
+    criterion c(model, {lasso, ridge}, {}, {1, 3}, {}, x0, tight());
+    const std::vector<double> u = {5.0, -2.0};
+    const double c3 = cubic_term(c, u);
+    MESSAGE("gamma, logistic curve, lasso on three group effects: C3 ", c3);
+    CHECK(c3 != 0.0);
+    CHECK(gradient_error("gamma, logistic curve", c, u, near) <= bound);
+    CHECK(near >= 1);
+  }
+}
+
+// V along psi across every change of the near set or of the pruned set: each change is bracketed by
+// bisection to a width of 2^-40 and V compared on its two sides (a jump would remain at that width)
+void check_continuity(const char* what, criterion& c, const std::vector<double>& u) {
   c.set_kink_orthant_limit(4);  // all four slopes may come near along the scan
   auto signature = [&](double psi) {
     c.value(outer({u[0] + 0.01, psi}));  // leave the cached point, so that the counts move
@@ -414,15 +459,42 @@ TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, 
       else b = mid, vb = vm, nb = nm, pb = pm;
     }
     const double jump = std::abs(vb - va) / std::max(1.0, std::abs(va));
-    MESSAGE("change at psi ", a, ": near ", na, " -> ", nb, ", pruned ", pa, " -> ", pb, ", relative jump ", jump);
+    MESSAGE(what, ": change at psi ", a, ": near ", na, " -> ", nb, ", pruned ", pa, " -> ", pb, ", relative jump ", jump);
     worst = std::max(worst, jump);
   }
   CHECK(changes >= 2);
-  CHECK(worst <= 1e-12);
+  CHECK(worst <= 1e-12);  // measured 2.1e-14 under none and under cubic on gcc and CUDA
+}
+
+TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, a held kinked coordinate") {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+  criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+  const double v3 = c.value(outer(u));
+  const long k = c.counts().kink_coordinates_near;
+  REQUIRE(k >= 1);
+  REQUIRE(std::isfinite(v3));
+  // a limit below k: +inf and one count; back at the default, the same value
+  c.set_kink_orthant_limit(static_cast<int>(k) - 1);
+  CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
+  CHECK(c.counts().kink_limit_exceeded == 1);
+  c.set_kink_orthant_limit(static_cast<int>(k));
+  CHECK(c.value(outer(u)) == v3);
+  c.set_kink_correction(le::marginal_kink_correction::none);  // the scan under cubic is in the slow suite
+  check_continuity("none", c, u);
   // a held coordinate under a kink: the composite inner fit refuses it
   const auto msg = refusal([&] { criterion h2(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0, 1}, {}, gm.x0); });
   MESSAGE("held kinked coordinate: ", msg);
   CHECK(!msg.empty());
+}
+
+TEST_CASE("kinked criterion: continuity across the near set with the cubic correction" * doctest::test_suite("slow")) {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+  criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+  check_continuity("cubic", c, u);
 }
 
 TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised to 4" * doctest::test_suite("slow")) {
@@ -434,7 +506,7 @@ TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 2, 5, 1, {-1}, {1.0 / 25.0});
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
     c.set_kink_orthant_limit(4);
-    CHECK(gradient_error("k = 4", c, u, near) <= 2e-8);  // measured up to 4.6e-9 on gcc, 3.0e-9 on CUDA
+    CHECK(gradient_error("k = 4", c, u, near) <= 2e-8);  // measured up to 5.2e-9 on gcc, 3.6e-9 on CUDA (with C3)
     CHECK(near == 4);
   }
   {

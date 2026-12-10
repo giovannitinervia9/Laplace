@@ -19088,3 +19088,103 @@ Bounds about 1.5 times the worse of the two at E and orders 0 to 2. No cell of t
 
 **Open.** A repair of the generic sum at large means (a sum centred on the mean, or the parent's closed
 information composed with the wrapper's correction) is not studied here; the 64-point cap is unchanged.
+
+## The cubic correction C3 of the marginal criterion with kinked penalties, its value and gradient (2026-12-10)
+
+**What.** V_B (the entry on the criterion with kinked penalties, 2026-12-10) integrates the near kink functionals exactly against the Gaussian of the
+smooth part, but it keeps that part quadratic: the third derivative T of the smooth part f at x^ (the
+likelihood, the smooth penalties and the kinked penalties' smooth remainders) is left out. Away from the
+kinks the Laplace approximation drops the same term at no first-order cost, because the odd moments of a
+Gaussian vanish. Under the tilted law of delta = x - x^, the Gaussian tilted by exp(-sum_{j in N} rate_j |b_j|)
+on the near functionals, the mean mu_delta is not zero and the cumulants of order 3 are not zero, so the
+cubic term has a first-order expectation. `laplace_marginal_criterion` now adds it:
+
+C3 = E[T[delta, delta, delta]] / 6 = (3 mu_delta' tau - 2 T[mu_delta, mu_delta, mu_delta] + sum_abc kappa3_abc(y) T[B_a, B_b, B_c]) / 6,
+
+with tau = T[., S2], S2 = C + mu_delta mu_delta' the tilted second moment, C = H_f^-1 + Z_N A Z_N' the tilted
+covariance, B = Z_N Sigma^-1 (Sigma the covariance of the near functionals under the Gaussian), and kappa_r(y)
+the cumulants of order r of the tilted law of the k near functionals, so that the cumulants of delta of order
+r >= 3 are B^(x)r kappa_r(y). The criterion is V_B + C3 under `marginal_kink_correction::cubic`, the default,
+and V_B under `none` (`set_kink_correction`). For a Gaussian likelihood with fixed scale T = 0 and C3 = 0.
+
+The value takes one call of `gaussian_laplace_cumulants` at order 5 per point in place of the order-2 call
+(log L, the mean and the covariance that V_B reads come from the same call; the order-5 rule differs from the
+order-2 one by up to 6.0e-12 at k = 3, the cumulants' entry), one outer pass of order 4 over the rows with S2 on
+the information layout and the k + 1 directions w = [mu_delta, B_1, ..., B_k], with a third cumulant over the
+directions (-2 on mu_delta^3, kappa3(y) on the B's), and the penalties' third and fourth derivatives on the
+host against the same objects.
+
+The gradient in the outer coordinates is exact:
+
+dC3/du_a = phi' v_a / 6 - tau' v_a^f / 2 - s_a' sigma - (<E_a, Omega> + T[., Omega]' v_a) / 2 + d_a T_pen[E3] / 6,
+
+with Q the fourth derivative of f, E3 = E[delta (x) delta (x) delta] = 3 sym(mu_delta (x) S2) - 2 mu_delta^3 + K3,
+phi = Q[., E3], R = T[delta, delta, delta] / 6, sigma = Cov(delta, R) and Omega = Cov(delta delta', R):
+
+sigma = T[K4 .] / 6 + T[K3 ., mu] / 2 + C tau / 2,
+6 Omega = T:K5 + (u mu' + mu u') + 3 T[K4 :, mu] + 3 (Y + Y') + 3 K3 . tau + 3 (psi mu' + mu psi') + 6 C T[mu] C + 3 (C tau mu' + mu tau' C),
+
+u = T:K4, Y = sum T_ijl K3_ijm C_ln, psi = sum T_ijl K3_ijm mu_l, mu = mu_delta, K_r the cumulants of delta;
+v_a, v_a^f, s_a and E_a are those of V_B's gradient. The two covariance identities were checked against
+direct moments of a non-Gaussian discrete law (agreement 1e-14). The order-4 pass of the value also returns
+phi, appended to its output at `outer_pass_layout::fourth_third_moment(order)` (N numbers, the observed
+information only); the order-3 pass of the gradient reads S2 - Omega in place of S2, so that V_B's formulas
+carry the Omega terms; the term C T[mu] C of Omega costs one derivative of the selected inverse along T[mu]
+in total (dense products on the dense route, or when an entry of T[mu] falls outside the pattern of H). No
+pass of order 5 is used. The domain is k <= 4, the limit of `set_kink_orthant_limit` already, since
+`gaussian_laplace_cumulants` gives orders 3 to 7 for k <= 4 only.
+
+Under `cubic` with a kinked penalty the value asks order 3 in beta of every penalty and the gradient order 4
+(`std::invalid_argument` otherwise).
+
+**References.** `tools/reference/engine_kinked_criterion.py` gains a column C3: E_t[T[delta, delta, delta]] / 6
+by quadrature of the tilted law in mpmath at 25 and 35 digits (agreeing to 1e-18), a route that does not go
+through the cumulant formula. On the six models of the V_B entry C3 = 0 on the four Gaussian ones, 0.0048652
+on the Poisson (k = 1), -0.0045481 on the Bernoulli (k = 2); the V_B column is unchanged.
+
+**Test.** `test_kinked_criterion` (7 test cases, three in the slow suite: k = 4, the case with the two models below, the continuity scan under `cubic`):
+
+| check | worst error, gcc | CUDA | bound |
+|---|---|---|---|
+| V_B + C3 against mpmath, 6 models | 3.4e-16 relative | 3.4e-16 | 1e-13 |
+| d(V_B + C3)/dpsi against central differences (h = 1e-5) | 5.4e-10 relative | 5.4e-10 | 1e-8 |
+| gradient with C3 against differences, dense, selected, automatic routes: the five models of the V_B entry | 2.4e-9 | 2.6e-9 | 2e-8 |
+| the same at k = 4 | 5.2e-9 | 3.6e-9 | 2e-8 |
+| Student t prior (nu = 4, its scale on the criterion) beside the lasso: C3 = 0.0133 | 1.3e-9 | 4.0e-9 | 2e-8 |
+| gamma, mean through a logistic curve, lasso on three group effects, k = 3: C3 = 0.0336 | 4.3e-10 | 1.6e-9 | 2e-8 |
+| jump of V_B + C3 across a change of the near or pruned set, bracketed to 2^-40 | 2.1e-14 relative | 2.1e-14 | 1e-12 |
+
+The Student prior's third and fourth derivatives, and the derivative of the third in its scale, enter C3; the
+gamma model carries C3 through a nonlinear node and two outer coordinates (the curve's midpoint and the log
+dispersion). Under `none` the value and the gradient are the same bits as before the change (lasso, elastic net
+and lasso at k = 4, two routes, three points, gcc), and the gradient on the lasso is tested under both
+switches.
+
+`test_outer_order5` checks phi itself on four models (Gaussian, gamma with a logistic curve, Student t, Poisson): against central differences (h = 1e-5) of T[3 m (x) H^-1 + sum kappa_jkl w_j (x) w_k (x) w_l], formed on the host from an order-4 pass without the third cumulant, worst 7.1e-10 of the largest entry on gcc and CUDA (bound 1.1e-9); phi of the order-5 pass against that of the order-4 pass, 0 on gcc and 6.9e-17 on CUDA (bound 2e-16). With the expected information the order-4 pass refuses a third cumulant.
+
+**Cost.** Benchmark `engine_kinked_cost` (the model of the V_B entry), now with the paths `none` and
+`cubic`, k = 0 to 4 (the limit raised to 4); value and gradient at one point, best of 5, seconds; "kink" is
+`seconds_kink_integration` (the cumulants' call and the k-dimensional algebra).
+
+| n | build | k = 0 default | k = 0 none / cubic | k = 1 | k = 2 | k = 3 | k = 4 | kink at k = 2 | kink at k = 3 | kink at k = 4 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1e4 | gcc, 1 thread | 0.0153 | 0.0179 / 0.0179 | 0.0184 / 0.0241 | 0.0192 / 0.0300 | 0.193 / 1.70 | 3.26 / 6.54 | 0.0012 / 0.0046 | 0.171 / 1.69 | 3.30 / 6.53 |
+| 1e4 | gcc, 16 threads | 0.0046 | 0.0054 / 0.0054 | 0.0055 / 0.0063 | 0.0066 / 0.0112 | 0.162 / 1.67 | 3.27 / 6.53 | 0.0012 / 0.0049 | 0.173 / 1.65 | 3.29 / 6.54 |
+| 1e4 | CUDA | 0.0051 | 0.0061 / 0.0061 | 0.0056 / 0.0072 | 0.0068 / 0.0120 | 0.142 / 1.62 | 2.90 / 6.27 | 0.0012 / 0.0045 | 0.154 / 1.60 | 2.88 / 6.22 |
+| 1e5 | gcc, 1 thread | 0.149 | 0.161 / 0.161 | 0.161 / 0.215 | 0.161 / 0.228 | 0.284 / 1.46 | 2.59 / 4.87 | 0.0007 / 0.0025 | 0.125 / 1.26 | 2.47 / 4.62 |
+| 1e5 | gcc, 16 threads | 0.0199 | 0.0216 / 0.0217 | 0.0219 / 0.0284 | 0.0227 / 0.0326 | 0.133 / 1.26 | 2.46 / 4.60 | 0.0007 / 0.0028 | 0.110 / 1.26 | 2.44 / 4.57 |
+| 1e5 | CUDA | 0.0062 | 0.0068 / 0.0067 | 0.0062 / 0.0079 | 0.0069 / 0.0108 | 0.110 / 1.13 | 2.12 / 4.37 | 0.0006 / 0.0025 | 0.110 / 1.17 | 2.13 / 4.25 |
+
+At k = 0 the two paths cost the same. At k = 1 and 2 the correction costs its order-4 pass (n = 1e5 on one gcc
+thread: +0.054 s on the value alone, 0.139 -> 0.194 s, against +0.022 s for the default path's whole gradient
+pass) and a few milliseconds of the order-5 call. At k = 3 and 4 the order-5 call dominates every build: 1.1 to
+1.7 s at k = 3 against 0.11 to 0.17 s for the order-2 call, 4.3 to 6.5 s at k = 4 against 2.1 to 3.3 s; it
+runs on the host, one thread, and depends on the point, not on n.
+
+**Gate.** `engine_reml_fit lk` (n 1e5, 513 coordinates, no kinked penalty), HEAD against this change, best of 5:
+on gcc the criterion and the outer coordinates are the same bits at 1 thread (43613.719402283714) and at 16
+(43613.719402283794), times 1.235 -> 1.239 s and 0.1952 -> 0.1950 s. On CUDA 0.0808 -> 0.0797 s, the criterion
+43613.719402283816 -> 43613.719402283743, inside HEAD's own run-to-run spread on CUDA.
+
+**Not covered.** The Hessian of the criterion with a kinked penalty, terms of the expansion beyond the cubic
+one (the quartic term's expectation and the square of the cubic one), k above 4.

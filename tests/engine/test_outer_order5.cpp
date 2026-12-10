@@ -4,6 +4,7 @@
 //   - k_ab with J = 3 and a symmetric third-cumulant tensor that is not rank one, against the polarization
 //     sum of J = 1 calls (k_ab with one vector u and kappa = 1 is Q5[u, u, u, v_a, v_b]);
 //   - the order-4 outputs of the order-5 pass equal those of the order-4 pass;
+//   - phi = Q4[., E3] (the output at fourth_third_moment) against central differences on the host of T[E3];
 //   - the refusals: order 5 with MaxOrder = 4, J outside 0 to the capacity, the expected information at order 5,
 //     a third-cumulant tensor whose size is not J^3, V without room for m and the J vectors.
 // Host code: the kernels are launched by the library's functions.
@@ -110,7 +111,7 @@ std::vector<double> run_pass(const pass_case& c, int order, const std::vector<do
   for (std::size_t q = 0; q < kappa.size(); ++q) hk(q) = kappa[q];
   Kokkos::deep_copy(kd, hk);
   std::vector<double> out;
-  le::assemble_outer_row_model<order5_distribs, MaxOrder>(c.m, order, xd, Hi, V, c.A, out, info, order == 5 ? J : 0,
+  le::assemble_outer_row_model<order5_distribs, MaxOrder>(c.m, order, xd, Hi, V, c.A, out, info, order >= 4 ? J : 0,
                                                           kd);
   return out;
 }
@@ -195,6 +196,70 @@ void report(const char* name, const order5_errors& e) {
   CHECK(e.k_err <= 3e-14 * e.k_scale);  // measured at most 3.8e-15 of the scale (Gaussian)
 }
 
+// phi = Q4[., E] with E = 3 sym(m (x) Hi) + sum_jkl kappa_jkl w_j (x) w_k (x) w_l, the output at
+// fourth_third_moment(order) of an observed pass of order 4 or 5 given m and J vectors, against central
+// differences on the host of G(x) = T(x)[E] = 3 m' tau + sum_jkl kappa_jkl T[w_j, w_k] . w_l along each
+// coordinate; tau and T[w_j, w_k] come from an order-4 pass at x +- eps e_s whose directions are the w_j and
+// which has no third cumulant. Also: phi of the order-5 pass equals that of the order-4 pass.
+struct phi_errors {
+  double err = 0.0, scale = 0.0, orders = 0.0;
+};
+
+phi_errors check_phi(const le::row_model_spec& s, const std::vector<double>& x0) {
+  const int J = 3;
+  const pass_case c = make_case(s, x0, J);
+  std::vector<std::vector<double>> ws(J, std::vector<double>(c.N));
+  for (int k = 0; k < J; ++k)
+    for (int j = 0; j < c.N; ++j) ws[k][j] = c.w[k * c.N + j];
+  std::vector<double> kappa(J * J * J);
+  for (int a = 0; a < J; ++a)
+    for (int b = 0; b < J; ++b)
+      for (int d = 0; d < J; ++d) {
+        int t[3] = {a, b, d};
+        std::sort(t, t + 3);
+        kappa[(a * J + b) * J + d] = 0.3 + 0.7 * t[0] - 0.4 * t[1] * t[2] + 0.2 * (t[0] == t[2]);
+      }
+  const le::outer_pass_layout lo{c.N, c.A, c.I};
+  const std::vector<double> o4 = run_pass(c, 4, c.x, ws, kappa, c.mvec), o5 = run_pass(c, 5, c.x, ws, kappa, c.mvec);
+  REQUIRE(static_cast<int>(o4.size()) == lo.fourth_third_moment(4) + c.N);
+  REQUIRE(static_cast<int>(o5.size()) == lo.fourth_third_moment(5) + c.N);
+  // the twin: directions w, no third cumulant
+  pass_case cw = c;
+  cw.A = J, cw.v = c.w;
+  const le::outer_pass_layout lw{c.N, J, c.I};
+  auto G = [&](const std::vector<double>& x) {
+    const std::vector<double> o = run_pass(cw, 4, x, {}, {}, c.mvec);
+    double g = 0.0;
+    for (int r = 0; r < c.N; ++r) g += 3.0 * c.mvec[r] * o[lw.tau() + r];
+    for (int a = 0; a < J; ++a)
+      for (int b = 0; b < J; ++b) {
+        const int i = std::min(a, b), k = std::max(a, b), ab = i * J - i * (i - 1) / 2 + (k - i);
+        for (int d = 0; d < J; ++d)
+          for (int r = 0; r < c.N; ++r) g += kappa[(a * J + b) * J + d] * o[lw.third_pair(ab) + r] * ws[d][r];
+      }
+    return g;
+  };
+  phi_errors e;
+  const double eps = 1e-5;
+  for (int t = 0; t < c.N; ++t) {
+    std::vector<double> xp = c.x, xm = c.x;
+    xp[t] += eps, xm[t] -= eps;
+    const double fd = (G(xp) - G(xm)) / (2.0 * eps);
+    const double phi = o4[lo.fourth_third_moment(4) + t];
+    e.scale = std::max(e.scale, std::abs(phi));
+    e.err = std::max(e.err, std::abs(phi - fd));
+    e.orders = std::max(e.orders, std::abs(o5[lo.fourth_third_moment(5) + t] - phi));
+  }
+  return e;
+}
+
+void report_phi(const char* name, const phi_errors& e) {
+  MESSAGE(std::string(name), ": phi error ", e.err, " of ", e.scale, "; order 5 against order 4 ", e.orders);
+  CHECK(e.scale > 0.0);
+  CHECK(e.err <= 1.1e-9 * e.scale);  // measured 7.1e-10 of the scale on gcc and CUDA (Student t)
+  CHECK(e.orders <= 2e-16 * e.scale);  // measured 0 on gcc, 6.9e-17 of the scale on CUDA
+}
+
 }  // namespace
 
 TEST_CASE("engine order 5: the order-5 outer pass on a Gaussian with a group effect and a link node") {
@@ -213,6 +278,13 @@ TEST_CASE("engine order 5: the order-5 outer pass on a Poisson with a group effe
   report("poisson", check_case(poisson_spec(150, 6, 14u), {0.4, 0.6}));
 }
 
+TEST_CASE("engine order 5: phi, the fourth derivatives against the third moment, against differences on the host") {
+  report_phi("gaussian", check_phi(gauss_spec(120, 6, 11u), {0.5, 0.3, 0.1, -0.2}));
+  report_phi("gamma logistic", check_phi(gamma_spec(120, 5, 12u), {3.0, 5.0, std::log(1.5), -2.0}));
+  report_phi("student t", check_phi(student_spec(120, 13u), {0.2, 0.4, 0.1, -0.1, 1.0}));
+  report_phi("poisson", check_phi(poisson_spec(150, 6, 14u), {0.4, 0.6}));
+}
+
 TEST_CASE("engine order 5: the refusals of the order-5 pass") {
   const pass_case c = make_case(gauss_spec(40, 4, 15u), {0.5, 0.3, 0.1, -0.2}, 1);
   const std::vector<double> w1(c.N, 0.1);
@@ -224,6 +296,9 @@ TEST_CASE("engine order 5: the refusals of the order-5 pass") {
   CHECK_THROWS_AS(run_pass(c, 5, c.x, wbig, kbig, c.mvec), std::invalid_argument);
   CHECK_THROWS_WITH_AS(run_pass(c, 5, c.x, {w1}, {1.0}, c.mvec, le::marginal_determinant_information::expected),
                        "assemble_outer_row_model: the order-5 pass reads the observed derivatives only",
+                       std::invalid_argument);
+  CHECK_THROWS_WITH_AS(run_pass(c, 4, c.x, {w1}, {1.0}, c.mvec, le::marginal_determinant_information::expected),
+                       "assemble_outer_row_model: the order-4 pass with a third cumulant reads the observed derivatives only",
                        std::invalid_argument);
   CHECK_THROWS_AS(run_pass(c, 5, c.x, {w1}, {1.0, 2.0}, c.mvec), std::invalid_argument);
   // V without room for the J vectors, and a negative J, through the library's function directly

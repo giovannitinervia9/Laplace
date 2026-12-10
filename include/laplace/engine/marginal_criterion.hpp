@@ -220,6 +220,20 @@ enum class latent_inverse_route : int {
 
 /**
  * \ingroup engine
+ * \brief Which criterion laplace_marginal_criterion computes with a penalty whose kinks have a finite slope.
+ *
+ * Without a kinked penalty the switch has no effect. Under `none`, the criterion is \f$V_B\f$ and `value()` asks
+ * order 2 in \f$\beta\f$ (`value_gradient()` asks order 3). Under `cubic` (the default), the criterion is
+ * \f$V_B + C_3\f$ and `value()` asks order 3 in \f$\beta\f$ (`value_gradient()` asks order 4).
+ * \see laplace_marginal_criterion::set_kink_correction(), \ref engine
+ */
+enum class marginal_kink_correction : int {
+  none,   ///< \f$V_B\f$.
+  cubic,  ///< The default: \f$V_B + C_3\f$, \f$C_3\f$ the expectation of the cubic term of the expansion under the tilted law.
+};
+
+/**
+ * \ingroup engine
  * \brief Counts of a laplace_marginal_criterion: evaluations, inner fits, refusals, outer passes and time.
  * \see laplace_marginal_criterion, \ref engine
  */
@@ -445,6 +459,24 @@ class laplace_marginal_criterion {
   }
   /**
    * \ingroup engine
+   * \brief Whether the criterion with a kinked penalty carries the cubic correction \f$C_3\f$ (default
+   *        marginal_kink_correction::cubic).
+   *
+   * With `marginal_kink_correction::none`, the criterion is \f$V_B\f$ (`value()` asks order 2 in \f$\beta\f$ and
+   * `value_gradient()` asks order 3). With `marginal_kink_correction::cubic`, the criterion is \f$V_B + C_3\f$
+   * (`value()` asks order 3 in \f$\beta\f$ and `value_gradient()` asks order 4). Without a kinked penalty the
+   * switch has no effect, and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. Drops the cached
+   * evaluation.
+   * \param correction The correction.
+   * \see marginal_kink_correction, \ref engine
+   */
+  void set_kink_correction(marginal_kink_correction correction) {
+    correction_ = correction;
+    level_ = -1;
+    u_last_.clear();
+  }
+  /**
+   * \ingroup engine
    * \brief The natural values \f$\phi_a(u_a)\f$ of the outer hyperparameters at `u`.
    * \param u Outer vector (its first `n_hyperparameters()` entries are read).
    * \return One natural value per outer hyperparameter.
@@ -463,6 +495,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value(const optimizers::optimizer_point& u) {
+    if (cubic_on()) require_beta_order(3, "the cubic correction of the value");
     ++counts_.evaluations[0];
     evaluate(u, 0);
     return V_;
@@ -472,7 +505,7 @@ class laplace_marginal_criterion {
    * \brief Evaluates \f$V(u)\f$ and writes its exact gradient into `g`.
    *
    * Throws `std::invalid_argument` if any penalty has `beta_regularity()` below \f$3\f$, the order
-   * asked by the gradient. If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results
+   * asked by the gradient (\f$4\f$ under marginal_kink_correction::cubic with a kinked penalty). If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results
    * when called at the same `u` as the previous evaluation.
    *
    * \param u Outer coordinate vector of length `n_outer()`.
@@ -480,7 +513,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
-    require_beta_order(3, "the gradient");
+    require_beta_order(cubic_on() ? 4 : 3, cubic_on() ? "the gradient of the cubic correction" : "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
     for (int a = 0; a < n_outer(); ++a) g(a) = std::isfinite(V_) ? grad_[a] : std::numeric_limits<double>::quiet_NaN();
@@ -535,6 +568,8 @@ class laplace_marginal_criterion {
   std::vector<int> held_list_;
   std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
   int kink_limit_ = 3;
+  marginal_kink_correction correction_ = marginal_kink_correction::cubic;
+  bool cubic_on() const { return correction_ == marginal_kink_correction::cubic && !kinked_terms_.empty(); }
   // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
   // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
   struct kink_functional {
@@ -927,7 +962,7 @@ class laplace_marginal_criterion {
 
   void fit_value_kinked(const std::vector<double>& theta) {
     const double inf = std::numeric_limits<double>::infinity();
-    near_active_ = false;
+    near_active_ = false, cubic_active_ = false, C3_ = 0.0;
     near_.clear(), at_kink_.clear(), zcol_.clear();
     inner_.set_hyperparameters(theta);
     composite_->set_hyperparameters(theta);
@@ -1009,8 +1044,13 @@ class laplace_marginal_criterion {
         lam[i] = kinks_[near_[i]].rate;
         for (int l = 0; l <= i; ++l) Sp[i * (i + 1) / 2 + l] = sig_[i + k * l];
       }
-      std::vector<double> kap((k + 1) * (k + 2) / 2), w(math::gaussian_laplace_scratch(k, 2));
-      logL = math::gaussian_laplace_cumulants(k, 2, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
+      // under the cubic correction one call to order 5 gives log L, the mean and the covariance, and the
+      // cumulants of orders 3 to 5 that C3 and its gradient read (orders 3 to 7 take one rule, orders 1 and 2
+      // another: value and gradient read the same call)
+      const int order = cubic_on() ? 5 : 2;
+      std::vector<double> kap(binom(k + order, order)), w(math::gaussian_laplace_scratch(k, order));
+      logL = math::gaussian_laplace_cumulants(k, order, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
+      if (order == 5) kap_ = kap;
       counts_.kink_orthants += 1L << k;
       if (!std::isfinite(logL)) {
         ++counts_.not_positive_definite;
@@ -1042,6 +1082,10 @@ class laplace_marginal_criterion {
     const double tk = std::chrono::duration<double>(clock::now() - t0).count();
     counts_.seconds_kink_integration += tk, counts_.seconds_algebra += tk;
     V_ = F + Fp - 0.5 * gh + 0.5 * ldlt_.log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi) - logL;
+    if (cubic_on() && k > 0) {
+      cubic_value();
+      V_ += C3_;
+    }
   }
 
   // the second moment of delta under the tilted law, entry (i, j): Hi_ij on the default path and with N
@@ -1127,6 +1171,398 @@ class laplace_marginal_criterion {
     for (int a = 0; a < K(); ++a) d1[a] = hyper_[a].map.inverse_d1(u(a)), d2[a] = hyper_[a].map.inverse_d2(u(a));
   }
 
+  // the cubic correction at the current point (k > 0): the packed cumulants of y to order 5 and their full
+  // tensors of orders 3 to 5, B, tau = T[., S2], phi = Q[., E3], T[w_i, w_j, .], T[mu], Tw, and for the gradient
+  // sigma, Omega's factors and W's
+  bool cubic_active_ = false, w_dense_ = false;
+  double C3_ = 0.0;
+  vec kap_, kap3_, kap4_, kap5_, ctau_, cphi_, tw_, sigma_, omg_, omh_, wg_, w0_;
+  std::vector<vec> bcol_, cww_, omp_, wy_;
+  entry_list tmu_;
+
+  // mhat less Omega = Cov(d d', R) under the cubic correction: the matrix the gradient's order-3 pass, trE and
+  // the penalties' tau read (Hi itself on the default path)
+  double mfill(int i, int j) const { return cubic_active_ ? mhat(i, j) - omega(i, j) : mhat(i, j); }
+
+  // ---------------------------------------------------------------- the cubic correction C3
+  //
+  // d = x - x^ under the tilted law: mean mu (mu_delta_), covariance C = Hi + Z_N Amat Z_N', second moment
+  // S2 = C + mu mu' (mhat), cumulants of order r >= 3 equal to B^(x)r kappa_r(y), B = Z_N Sigma^-1 (bcol_),
+  // kappa_r(y) those of the tilted law of the k near functionals. T and Q are the third and fourth derivatives
+  // of f (the likelihood, the smooth penalties and the kinked ones' smooth remainders), w = [mu, B_1, .., B_k]
+  // (J = k + 1 vectors), Tw_ijl = T[w_i, w_j, w_l], tau = T[., S2], phi = Q[., E3] with
+  // E3 = E[d (x) d (x) d] = 3 sym(mu (x) S2) - 2 mu^3 + K3. Then
+  //   C3 = E[T[d, d, d]] / 6 = (3 mu' tau - 2 Tw_000 + sum kappa3_abc Tw_abc) / 6,
+  //   dC3/du_a = E[dR_a] - Cov(R, dQ_a)
+  //            = phi' v_a / 6 - tau' v_a^f / 2 - s_a' sigma - (<E_a, Omega> + T[., Omega]' v_a) / 2 + d_a T_pen[E3] / 6
+  // with sigma = Cov(d, R) and Omega = Cov(d d', R):
+  //   sigma = T[K4 .] / 6 + T[K3 ., mu] / 2 + C tau / 2,
+  //   6 Omega = T:K5 + (u mu' + mu u') + 3 T[K4 :, mu] + 3 (Y + Y') + 3 K3 . tau + 3 (psi mu' + mu psi')
+  //             + 6 C T[mu] C + 3 (C tau mu' + mu tau' C),
+  //   u = T:K4, Y = sum T_ijl K3_ijm C_ln, psi = sum T_ijl K3_ijm mu_l.
+  // The order-3 pass of the gradient reads S2 - Omega, so that the default formula carries the Omega terms.
+  static int binom(int n, int r) {
+    long v = 1;
+    for (int i = 1; i <= r; ++i) v = v * (n - r + i) / i;
+    return static_cast<int>(v);
+  }
+  // the full tensor (k^n numbers, row-major) of the order-n block of gaussian_laplace_cumulants' packed array
+  static vec unpack_cumulant(int k, int n, const vec& kap) {
+    int size = 1;
+    for (int r = 0; r < n; ++r) size *= k;
+    vec full(size, 0.0);
+    int t[8] = {0, 0, 0, 0, 0, 0, 0, 0}, c[8];
+    int q = binom(k + n - 1, n - 1);
+    while (true) {
+      const double v = kap[q++];
+      std::copy(t, t + n, c);
+      do {
+        int f = 0;
+        for (int r = 0; r < n; ++r) f = f * k + c[r];
+        full[f] = v;
+      } while (std::next_permutation(c, c + n));
+      int i = n - 1;
+      while (i >= 0 && t[i] == k - 1) --i;
+      if (i < 0) break;
+      ++t[i];
+      for (int r = i + 1; r < n; ++r) t[r] = t[i];
+    }
+    return full;
+  }
+  // H^-1 by the route of this point, once per point
+  void ensure_inverse() {
+    const auto t0 = clock::now();
+    // automatic takes the selected route at every level: H^-1 on the pattern of the factor, no dense N x N inverse
+    selected_ = route_ != latent_inverse_route::dense;
+    counts_.latent_inverse_used = selected_ ? latent_inverse_route::selected : latent_inverse_route::dense;
+    if (selected_ ? !have_selected_ : !have_hi_) {
+      if (selected_) have_selected_ = det().compute_selected_inverse();
+      else dense_inverse();
+      counts_.seconds_inverse += std::chrono::duration<double>(clock::now() - t0).count();
+    }
+  }
+  // Hinfo_ = m(r, c) on the information layout, on the device
+  template <class F>
+  void fill_hinfo(F&& m) {
+    const auto td = clock::now();
+    const int I = model_->view.information_size;
+    if (static_cast<int>(Hinfo_.extent(0)) != I) Hinfo_ = row_model_view::dview("laplace::engine::Hi_information", I);
+    auto h = Kokkos::create_mirror_view(Hinfo_);
+    for (int q = 0; q < I; ++q) h(q) = m(model_->information_row[q], model_->information_column[q]);
+    Kokkos::deep_copy(Hinfo_, h);
+    counts_.seconds_to_device += std::chrono::duration<double>(clock::now() - td).count();
+  }
+  const vec& wvec(int j) const { return j == 0 ? mu_delta_ : bcol_[j - 1]; }
+  int wpair(int i, int j) const {  // pair i <= j of the J vectors, lexicographic
+    if (i > j) std::swap(i, j);
+    const int J = static_cast<int>(bcol_.size()) + 1;
+    return i * J - i * (i - 1) / 2 + (j - i);
+  }
+  double tw(int i, int j, int l) const {
+    const int J = static_cast<int>(bcol_.size()) + 1;
+    return tw_[(i * J + j) * J + l];
+  }
+  double k3(int a, int b, int c) const {
+    const int k = static_cast<int>(bcol_.size());
+    return kap3_[(a * k + b) * k + c];
+  }
+  // E3_rst = mu_r S2_st + mu_s S2_rt + mu_t S2_rs - 2 mu_r mu_s mu_t + sum kappa3_abc B_a,r B_b,s B_c,t
+  double e3(int r, int s, int t) const {
+    const auto& m = mu_delta_;
+    double v = m[r] * mhat(s, t) + m[s] * mhat(r, t) + m[t] * mhat(r, s) - 2.0 * m[r] * m[s] * m[t];
+    const int k = static_cast<int>(bcol_.size());
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int c = 0; c < k; ++c) v += k3(a, b, c) * bcol_[a][r] * bcol_[b][s] * bcol_[c][t];
+    return v;
+  }
+  // C w = Hi w + Z_N Amat Z_N' w
+  vec c_times(const vec& w) const {
+    vec o = hi_times(w);
+    const int k = static_cast<int>(near_.size());
+    std::vector<double> zw(k, 0.0);
+    for (int a = 0; a < k; ++a)
+      for (int r = 0; r < n_; ++r) zw[a] += zcol_[a][r] * w[r];
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int r = 0; r < n_; ++r) o[r] += zcol_[a][r] * amat_[a + k * b] * zw[b];
+    return o;
+  }
+
+  // C3 at x^ (k > 0): the order-4 pass with S2 on the layout and the directions w, then the penalties' parts
+  void cubic_value() {
+    const int N = n_, k = static_cast<int>(near_.size()), J = k + 1;
+    ensure_inverse();
+    fill_hinfo([&](int i, int j) { return mhat(i, j); });
+    hinfo_current_ = false;  // the gradient's pass reads S2 - Omega
+    auto t0 = clock::now();
+    bcol_.assign(k, vec(N, 0.0));
+    for (int i = 0; i < k; ++i) {
+      std::vector<double> e(k, 0.0);
+      e[i] = 1.0;
+      const auto si = small_solve(k, sig_, e);  // column i of Sigma^-1
+      for (int j = 0; j < k; ++j)
+        for (int r = 0; r < N; ++r) bcol_[i][r] += zcol_[j][r] * si[j];
+    }
+    kap3_ = unpack_cumulant(k, 3, kap_), kap4_ = unpack_cumulant(k, 4, kap_), kap5_ = unpack_cumulant(k, 5, kap_);
+    counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+    // the pass: directions w, then m = mu, then the vectors w again with the third cumulant kappa' over them
+    // (-2 on mu^3 and kappa3(y) on the B's)
+    t0 = clock::now();
+    dev_matrix Vd("laplace::engine::V_cubic", N, 2 * J + 1);
+    Kokkos::View<double*, row_model_view::mem> kd("laplace::engine::kappa_cubic", J * J * J);
+    {
+      auto hv = Kokkos::create_mirror_view(Vd);
+      for (int i = 0; i < N; ++i) {
+        for (int j = 0; j < J; ++j) hv(i, j) = hv(i, J + 1 + j) = wvec(j)[i];
+        hv(i, J) = mu_delta_[i];
+      }
+      Kokkos::deep_copy(Vd, hv);
+      auto hk = Kokkos::create_mirror_view(kd);
+      for (int i = 0; i < J; ++i)
+        for (int j = 0; j < J; ++j)
+          for (int l = 0; l < J; ++l)
+            hk((i * J + j) * J + l) = i == 0 && j == 0 && l == 0 ? -2.0 : i > 0 && j > 0 && l > 0 ? k3(i - 1, j - 1, l - 1) : 0.0;
+      Kokkos::deep_copy(kd, hk);
+    }
+    row_model_view::dview xd("laplace::engine::xhat", N);
+    {
+      auto h = Kokkos::create_mirror_view(xd);
+      for (int j = 0; j < N; ++j) h(j) = xhat_[j];
+      Kokkos::deep_copy(xd, h);
+    }
+    std::vector<double> pass;
+    assemble_outer_row_model<List>(*model_, 4, xd, Hinfo_, Vd, J, pass, marginal_determinant_information::observed, J, kd);
+    ++counts_.outer_passes[1];
+    counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
+    t0 = clock::now();
+    const outer_pass_layout lo{N, J, model_->view.information_size};
+    ctau_.assign(pass.begin() + lo.tau(), pass.begin() + lo.tau() + N);
+    cphi_.assign(pass.begin() + lo.fourth_third_moment(4), pass.begin() + lo.fourth_third_moment(4) + N);
+    cww_.assign(lo.n_pairs(), {});
+    for (int p = 0; p < lo.n_pairs(); ++p) cww_[p].assign(pass.begin() + lo.third_pair(p), pass.begin() + lo.third_pair(p) + N);
+    // T[mu] (direction 0) as a list of entries, both triangles
+    tmu_ = {};
+    for (int q = 0; q < model_->view.information_size; ++q) {
+      const double v = pass[lo.third_direction(0) + q];
+      if (v == 0.0) continue;
+      const int r = model_->information_row[q], c = model_->information_column[q];
+      tmu_.add(r, c, v);
+      if (r != c) tmu_.add(c, r, v);
+    }
+    // the penalties' third and fourth derivatives against the same objects (every permutation of a tuple)
+    const auto& pen = inner_.penalties();
+    std::vector<double> b, buf;
+    auto x = [&](int j) { return xhat_[j]; };
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      auto& e = pen.evaluator(t);
+      buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
+      for (const auto& rep : pen.terms()[t].replicates) {
+        penalty_set::gather(x, rep, b);
+        if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
+          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
+            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+            ctau_[r2] += mhat(r0, r1) * v;
+            tmu_.add(r0, r1, v * mu_delta_[r2]);
+            for (int i = 0; i < J; ++i)
+              for (int j = i; j < J; ++j) cww_[wpair(i, j)][r2] += v * wvec(i)[r0] * wvec(j)[r1];
+          });
+        if (e.derivative(4, 0, nullptr, b.data(), buf.data()))
+          for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double v) {
+            cphi_[rep[c[3]]] += v * e3(rep[c[0]], rep[c[1]], rep[c[2]]);
+          });
+      }
+    }
+    tw_.assign(static_cast<std::size_t>(J) * J * J, 0.0);
+    for (int i = 0; i < J; ++i)
+      for (int j = 0; j < J; ++j)
+        for (int l = 0; l < J; ++l) {
+          double s = 0.0;
+          for (int r = 0; r < N; ++r) s += cww_[wpair(i, j)][r] * wvec(l)[r];
+          tw_[(i * J + j) * J + l] = s;
+        }
+    double c3 = -2.0 * tw(0, 0, 0);
+    for (int r = 0; r < N; ++r) c3 += 3.0 * mu_delta_[r] * ctau_[r];
+    for (int a = 0; a < k; ++a)
+      for (int bb = 0; bb < k; ++bb)
+        for (int c = 0; c < k; ++c) c3 += k3(a, bb, c) * tw(a + 1, bb + 1, c + 1);
+    C3_ = c3 / 6.0;
+    cubic_active_ = true;
+    counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+  }
+
+  // Omega's factors (comment above cubic_value()) and sigma; W = C T[mu] C through the derivative of the
+  // selected inverse along T[mu] (dense products on the dense route, or when an entry of T[mu] falls outside the
+  // pattern of H)
+  void cubic_omega() {
+    const int N = n_, k = static_cast<int>(near_.size());
+    auto k4 = [&](int a, int b, int c, int d) { return kap4_[((a * k + b) * k + c) * k + d]; };
+    auto k5 = [&](int a, int b, int c, int d, int e) { return kap5_[(((a * k + b) * k + c) * k + d) * k + e]; };
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    vec Bt(k), rho(k, 0.0), rho4(k, 0.0), psik(k, 0.0);
+    for (int a = 0; a < k; ++a) Bt[a] = dot(bcol_[a], ctau_);
+    for (int d = 0; d < k; ++d)
+      for (int a = 0; a < k; ++a)
+        for (int b = 0; b < k; ++b) {
+          psik[d] += k3(a, b, d) * tw(a + 1, b + 1, 0);
+          for (int c = 0; c < k; ++c) rho4[d] += k4(a, b, c, d) * tw(a + 1, b + 1, c + 1);
+        }
+    for (int d = 0; d < k; ++d) rho[d] = rho4[d] / 6.0 + psik[d] / 2.0;
+    const vec Ct = c_times(ctau_);
+    sigma_.assign(N, 0.0);
+    for (int r = 0; r < N; ++r) {
+      double s = 0.5 * Ct[r];
+      for (int d = 0; d < k; ++d) s += bcol_[d][r] * rho[d];
+      sigma_[r] = s;
+    }
+    omg_.assign(static_cast<std::size_t>(k) * k, 0.0);
+    for (int d = 0; d < k; ++d)
+      for (int e = 0; e < k; ++e) {
+        double s = 0.0;
+        for (int a = 0; a < k; ++a) {
+          s += 3.0 * k3(a, d, e) * Bt[a];
+          for (int b = 0; b < k; ++b) {
+            s += 3.0 * k4(a, b, d, e) * tw(a + 1, b + 1, 0);
+            for (int c = 0; c < k; ++c) s += k5(a, b, c, d, e) * tw(a + 1, b + 1, c + 1);
+          }
+        }
+        omg_[d + k * e] = s;
+      }
+    omp_.assign(k, vec(N, 0.0));
+    for (int c = 0; c < k; ++c) {
+      vec r(N, 0.0);
+      for (int a = 0; a < k; ++a)
+        for (int b = 0; b < k; ++b) {
+          const double kk = k3(a, b, c);
+          const auto& v = cww_[wpair(a + 1, b + 1)];
+          for (int i = 0; i < N; ++i) r[i] += kk * v[i];
+        }
+      omp_[c] = c_times(r);
+      for (double& z : omp_[c]) z *= 3.0;
+    }
+    omh_.assign(N, 0.0);
+    for (int r = 0; r < N; ++r) {
+      double s = 3.0 * Ct[r];
+      for (int d = 0; d < k; ++d) s += bcol_[d][r] * (rho4[d] + 3.0 * psik[d]);
+      omh_[r] = s;
+    }
+    // W = C T C = Hi T Hi + Y Amat Z' + Z Amat Y' + Z Amat (Z' T Z) Amat Z', Y = Hi T Z
+    wy_.assign(k, {});
+    for (int a = 0; a < k; ++a) wy_[a] = hi_times(tmu_.times(zcol_[a], N));
+    std::vector<double> ztz(static_cast<std::size_t>(k) * k), tmp(static_cast<std::size_t>(k) * k, 0.0);
+    for (int a = 0; a < k; ++a) {
+      const vec tz = tmu_.times(zcol_[a], N);
+      for (int b = 0; b < k; ++b) ztz[b + k * a] = dot(zcol_[b], tz);
+    }
+    wg_.assign(static_cast<std::size_t>(k) * k, 0.0);  // Amat ZTZ Amat
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int c = 0; c < k; ++c) tmp[a + k * b] += amat_[a + k * c] * ztz[c + k * b];
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int c = 0; c < k; ++c) wg_[a + k * b] += tmp[a + k * c] * amat_[c + k * b];
+    w_dense_ = !selected_;
+    if (selected_) {
+      const auto& Hm = det_matrix();
+      std::vector<double> dv(Hm.values.size(), 0.0);
+      for (std::size_t q = 0; q < tmu_.v.size() && !w_dense_; ++q) {
+        int r = tmu_.r[q], c = tmu_.c[q];
+        if (r < c || held_[r] || held_[c]) continue;
+        const int* first = Hm.row_idx.data() + Hm.col_ptr[c];
+        const int* last = Hm.row_idx.data() + Hm.col_ptr[c + 1];
+        const int* p = std::lower_bound(first, last, r);
+        if (p == last || *p != r) w_dense_ = true;
+        else dv[p - Hm.row_idx.data()] += tmu_.v[q];
+      }
+      if (!w_dense_ && !det().compute_selected_inverse_derivative(dv.data())) w_dense_ = true;
+    }
+    if (w_dense_) {
+      // ponytail: N^3 products, the dense route's reference and the selected route's fallback
+      if (!have_hi_) dense_inverse();
+      vec U(static_cast<std::size_t>(N) * N, 0.0);  // T Hi
+      for (std::size_t q = 0; q < tmu_.v.size(); ++q)
+        for (int j = 0; j < N; ++j) U[tmu_.r[q] + static_cast<std::size_t>(N) * j] += tmu_.v[q] * Hi_[tmu_.c[q] + static_cast<std::size_t>(N) * j];
+      w0_.assign(static_cast<std::size_t>(N) * N, 0.0);
+      for (int j = 0; j < N; ++j)
+        for (int s = 0; s < N; ++s) {
+          const double u = U[s + static_cast<std::size_t>(N) * j];
+          if (u == 0.0) continue;
+          for (int i = 0; i < N; ++i) w0_[i + static_cast<std::size_t>(N) * j] += Hi_[i + static_cast<std::size_t>(N) * s] * u;
+        }
+    }
+  }
+  double wmat(int i, int j) const {
+    double w = 0.0;
+    if (w_dense_) w = w0_[i + static_cast<std::size_t>(n_) * j];
+    else if (!held_[i] && !held_[j]) w = -det().selected_inverse_derivative_entry(i, j);
+    const int k = static_cast<int>(near_.size());
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        w += amat_[a + k * b] * (wy_[a][i] * zcol_[b][j] + zcol_[a][i] * wy_[b][j]) + zcol_[a][i] * wg_[a + k * b] * zcol_[b][j];
+    return w;
+  }
+  double omega(int i, int j) const {
+    const int k = static_cast<int>(near_.size());
+    double s = mu_delta_[i] * omh_[j] + omh_[i] * mu_delta_[j] + 6.0 * wmat(i, j);
+    for (int a = 0; a < k; ++a) {
+      s += bcol_[a][i] * omp_[a][j] + omp_[a][i] * bcol_[a][j];
+      for (int b = 0; b < k; ++b) s += bcol_[a][i] * omg_[a + k * b] * bcol_[b][j];
+    }
+    return s / 6.0;
+  }
+  // the terms of dC3/du_a that the order-3 pass on S2 - Omega does not carry
+  void cubic_gradient(const penalty_parts& pp, const entry_list& Hf, const std::vector<vec>& v) {
+    const int N = n_, A = n_outer(), Kh = K();
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    // d_a T_pen[E3]: the estimated hyperparameters of the penalties
+    vec dT(Kh, 0.0);
+    {
+      optimizers::optimizer_vector uv("u", A);
+      for (int a = 0; a < A; ++a) uv(a) = u_last_[a];
+      vec d1, d2;
+      chain(uv, d1, d2);
+      const auto& pen = inner_.penalties();
+      std::vector<double> b, buf;
+      auto x = [&](int j) { return xhat_[j]; };
+      for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+        const auto& term = pen.terms()[t];
+        auto& e = pen.evaluator(t);
+        buf.resize(std::max(e.tensor_size(3), 1));
+        for (const auto& rep : term.replicates) {
+          penalty_set::gather(x, rep, b);
+          for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
+            const int a = term.theta_source[j];
+            if (a < 0) continue;
+            if (e.derivative(3, 1, &j, b.data(), buf.data()))
+              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
+                dT[a] += d1[a] * w * e3(rep[c[0]], rep[c[1]], rep[c[2]]);
+              });
+          }
+        }
+      }
+    }
+    for (int a = 0; a < A; ++a) {
+      double g = dot(cphi_, v[a]) / 6.0 - 0.5 * dot(ctau_, v[a]);
+      if (a < Kh) {
+        g += dT[a] / 6.0 - dot(pp.s[a], sigma_);
+      } else {
+        const int c = psi_[a - Kh];
+        g += 0.5 * ctau_[c];  // v_a^f = v_a - e_c
+        for (std::size_t q = 0; q < Hf.v.size(); ++q)
+          if (Hf.c[q] == c) g -= Hf.v[q] * sigma_[Hf.r[q]];
+      }
+      grad_[a] += g;
+    }
+  }
+
   // first-order parts (P_a, s_a, E_a, tau^(a)) and the penalties' tau (needs Hi)
   void penalty_first(penalty_parts& pp, int level) const {
     const int N = n_, Kh = K();
@@ -1147,7 +1583,7 @@ class laplace_marginal_criterion {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
           for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
-            pp.tau[rep[c[2]]] += mhat(rep[c[0]], rep[c[1]]) * v;
+            pp.tau[rep[c[2]]] += mfill(rep[c[0]], rep[c[1]]) * v;
           });
         for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
           const int a = term.theta_source[j];
@@ -1245,14 +1681,7 @@ class laplace_marginal_criterion {
                                   "version");
     auto t0 = clock::now();
     // H^-1, padded with zeros on held rows and columns, by the route of this point
-    // automatic: the selected route at every level (Giovanni, 2026-11-26, on the full fits of step 2)
-    selected_ = route_ != latent_inverse_route::dense;
-    counts_.latent_inverse_used = selected_ ? latent_inverse_route::selected : latent_inverse_route::dense;
-    if (selected_ ? !have_selected_ : !have_hi_) {
-      if (selected_) have_selected_ = det().compute_selected_inverse();
-      else dense_inverse();
-      counts_.seconds_inverse += std::chrono::duration<double>(clock::now() - t0).count();
-    }
+    ensure_inverse();
     // the full Hessian (a list of entries, both triangles) and gradient of F at x^, held coordinates included
     const row_assembly& as = inner_.last_assembly();
     entry_list Hf;
@@ -1266,6 +1695,7 @@ class laplace_marginal_criterion {
     auto x = [&](int j) { return xhat_[j]; };
     pen.for_each_hessian_entry(x, [&](int r, int c, double v) { Hf.add(r, c, v); });
     pen.add_gradient(x, [&](int j, double v) { gf[j] += v; });
+    if (cubic_active_) cubic_omega();
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     t0 = clock::now();
     penalty_parts pp;
@@ -1275,7 +1705,7 @@ class laplace_marginal_criterion {
     vec trE(Kh, 0.0);
     for (int a = 0; a < Kh; ++a)
       for (std::size_t k = 0; k < pp.E[a].v.size(); ++k)
-        trE[a] += mhat(pp.E[a].c[k], pp.E[a].r[k]) * pp.E[a].v[k];
+        trE[a] += mfill(pp.E[a].c[k], pp.E[a].r[k]) * pp.E[a].v[k];
     // the directions v_a
     std::vector<vec> v(A);
     for (int a = 0; a < A; ++a) {
@@ -1298,14 +1728,8 @@ class laplace_marginal_criterion {
     t0 = clock::now();
     dev_matrix Vd("laplace::engine::V", N, level == 2 ? A : 1);
     if (!hinfo_current_) {
-      const auto td = clock::now();
-      const int I = model_->view.information_size;
-      if (static_cast<int>(Hinfo_.extent(0)) != I) Hinfo_ = row_model_view::dview("laplace::engine::Hi_information", I);
-      auto h = Kokkos::create_mirror_view(Hinfo_);
-      for (int q = 0; q < I; ++q) h(q) = mhat(model_->information_row[q], model_->information_column[q]);
-      Kokkos::deep_copy(Hinfo_, h);
+      fill_hinfo([&](int i, int j) { return mfill(i, j); });
       hinfo_current_ = true;
-      counts_.seconds_to_device += std::chrono::duration<double>(clock::now() - td).count();
     }
     {
       auto hv = Kokkos::create_mirror_view(Vd);
@@ -1353,6 +1777,7 @@ class laplace_marginal_criterion {
             if (Hf.c[k] == psi_[a - Kh]) grad_[a] += Hf.v[k] * mu_delta_[Hf.r[k]];
       }
     }
+    if (cubic_active_) cubic_gradient(pp, Hf, v);
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     if (level == 2) {
       t0 = clock::now();

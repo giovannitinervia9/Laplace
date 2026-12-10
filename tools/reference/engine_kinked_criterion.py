@@ -196,6 +196,57 @@ def v_b(mod):
     return V, b, z, len(near)
 
 
+def t3(mod, eta):  # the third derivative in eta of minus the log-likelihood of one row
+    if mod.family == "gauss":
+        return mp.mpf(0)
+    if mod.family == "poisson":
+        return mp.e ** eta
+    pr = 1 / (1 + mp.e ** (-eta))
+    return pr * (1 - pr) * (1 - 2 * pr)
+
+
+def c3_def(mod):
+    """C3 = E_t[T[d, d, d]] / 6 from its definition: the tilted law of b is proportional to
+    exp(-g~'d - d'H d / 2 - sum_N lambda |b_k|), d = b - b^, and its moments of order 3 are taken by
+    quadrature over b (p <= 2), split at the kinks and around b^."""
+    b = mod.minimum()
+    p = mod.p
+    _, g, H = mod.f(b, 2)
+    Sig = mp.matrix(H) ** -1
+    z = [abs(b[k]) / mp.sqrt(Sig[k, k]) for k in range(p)]
+    near = [k for k in range(p) if z[k] <= mp.mpf("7.5")]
+    gt = [g[k] + (mod.lam * mp.sign(b[k]) if k not in near else 0) for k in range(p)]
+    T = {}
+    for xi, yi in zip(mod.x, mod.y):
+        t = t3(mod, mod.psi + mp.fsum(b[k] * xi[k] for k in range(p)))
+        for i in range(p):
+            for j in range(p):
+                for l in range(p):
+                    T[i, j, l] = T.get((i, j, l), 0) + t * xi[i] * xi[j] * xi[l]
+    if all(v == 0 for v in T.values()):
+        return mp.mpf(0)
+
+    def q(d):  # the tilted density at d, relative to its value at d = 0
+        e = mp.fsum(gt[k] * d[k] for k in range(p)) + mp.fsum(H[i][j] * d[i] * d[j] for i in range(p) for j in range(p)) / 2
+        e += mp.fsum(mod.lam * (abs(b[k] + d[k]) - abs(b[k])) for k in near)
+        return mp.e ** (-e)
+
+    def cuts(k):
+        sd = mp.sqrt(Sig[k, k])
+        pts = [-40 * sd, -12 * sd, mp.mpf(0), 12 * sd, 40 * sd] + ([-b[k]] if k in near else [])
+        return sorted(set(t for t in pts if -40 * sd <= t <= 40 * sd))
+
+    if p == 1:
+        mom = lambda w: mp.quad(lambda t: w([t]) * q([t]), cuts(0))
+    elif p == 2:
+        mom = lambda w: mp.quad(lambda s, t: w([s, t]) * q([s, t]), cuts(0), cuts(1))
+    else:
+        raise RuntimeError("c3_def: p <= 2 only")
+    Z = mom(lambda d: 1)
+    R = lambda d: mp.fsum(T[i, j, l] * d[i] * d[j] * d[l] for i in range(p) for j in range(p) for l in range(p)) / 6
+    return mom(R) / Z
+
+
 def v_exact(mod, b):
     p = mod.p
     F0 = mod.F(b)
@@ -234,12 +285,21 @@ def compute(case, xs, ys, dps):
     return V, E, b, z, k
 
 
+def c3_at(case, xs, ys, dps):
+    name, family, n, p, beta, seed, psi, ls, lam = case
+    mp.mp.dps = dps
+    return c3_def(model(family, xs, ys, psi, ls, lam))
+
+
 def both(case):
     name, family, n, p, beta, seed, psi, ls, lam = case
     xs, ys = data(family, n, p, beta, seed, sigma=float(mp.e ** ls))
     V40, E40, _, _, _ = compute(case, xs, ys, 40)
     V60, E60, b, z, k = compute(case, xs, ys, 60)
-    return xs, ys, V40, E40, V60, E60, b, z, k
+    C25, C35 = c3_at(case, xs, ys, 25), c3_at(case, xs, ys, 35)
+    if abs(C25 - C35) > mp.mpf("1e-18") * max(1, abs(C35)):
+        raise RuntimeError("25 and 35 digits disagree on C3 of " + name)
+    return xs, ys, V40, E40, V60, E60, b, z, k, C35
 
 
 def main():
@@ -249,22 +309,23 @@ def main():
     rows, drows = [], []
     for case, res in zip(CASES, results):
         name, family, n, p, beta, seed, psi, ls, lam = case
-        xs, ys, V40, E40, V60, E60, b, z, k = res
+        xs, ys, V40, E40, V60, E60, b, z, k, C3 = res
         ok = abs(V40 - V60) < mp.mpf("1e-25") and (E60 is None or abs(E40 - E60) < mp.mpf("1e-25"))
         print(name, "k", k, "z", [mp.nstr(t, 4) for t in z], "b", [mp.nstr(t, 6) for t in b], "V_B", mp.nstr(V60, 20),
               "V", mp.nstr(E60, 20) if E60 is not None else "-",
-              "V_B - V", mp.nstr(V60 - E60, 5) if E60 is not None else "-", "agree" if ok else "DISAGREE")
+              "V_B - V", mp.nstr(V60 - E60, 5) if E60 is not None else "-", "C3", mp.nstr(C3, 20),
+              "agree" if ok else "DISAGREE")
         if not ok:
             raise RuntimeError("40 and 60 digits disagree on " + name)
         mp.mp.dps = 60
         bh = "|".join(repr(float(t)) for t in b)
         rows.append(f"{name},{family},{n},{p},{psi!r},{ls!r},{lam!r},{k},{bh},{mp.nstr(V60, 25)},"
-                    + (mp.nstr(E60, 25) if E60 is not None else "nan"))
+                    + (mp.nstr(E60, 25) if E60 is not None else "nan") + "," + mp.nstr(C3, 20))
         for i in range(n):
             drows.append(f"{name},{i},{ys[i]!r}," + ",".join(repr(v) for v in xs[i]))
     with open(ROOT + "engine_kinked_criterion.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_criterion.py: case,family,n,p,psi,log_sigma,lambda,k_near,"
-                 "bhat (| separated),V_B,V_exact (nan where not computed)\n")
+                 "bhat (| separated),V_B,V_exact (nan where not computed),C3 (E_t[T[d,d,d]]/6 by quadrature)\n")
         fh.write("\n".join(rows) + "\n")
     with open(ROOT + "engine_kinked_criterion_data.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_criterion.py: case,i,y,x_1..x_p\n")
