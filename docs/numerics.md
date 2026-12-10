@@ -18957,3 +18957,134 @@ the criterion is 43613.71940228391 -> 43613.719402283808, inside the run-to-run 
 
 **Not covered.** The Hessian of V_B, the cubic correction of V_B beyond the Gaussian approximation of the smooth part, estimated hyperparameters of
 a kinked penalty, the expected information with kinks, k above 4.
+
+## The expected information of atom mixtures and wide windows over discrete parents, and the generic sum's loss as the mean grows (2026-12-10)
+
+**What.** The accuracy of `distrib_expected_info<K>` (orders 0 to 4) and of E[1], E[Y] on wrapped discrete
+laws: `atom_mixture_distrib` over betabinom, negbin2 and poisson with one or two atoms in every mode
+combination, and `truncated_distrib` over the same parents with windows that remove more than 64 points. Of
+these, only inflated atoms over a parent with a closed information (the entry "The closed expected information
+of inflated atoms over a discrete parent") and adjusted atoms over poisson or negbin2 (the entry "The closed
+expected information of a law renormalized off a finite set of its points") have a member; every other law
+reaches the generic sum over the support (`expected_info_by_integral`, score form), which this entry measures.
+No header changed.
+
+**References.** mpmath from the definition, at 200 bits:
+`tools/reference/distrib_atom_window_grid.py` writes `tests/data/reference/distrib_atom_window_grid.csv`
+(47 cells over 17 laws, 14,354 rows, 2,080,321 bytes); `tools/reference/distrib_atom_window_info.py` writes
+`tests/data/reference/distrib_atom_window_info.csv` (13 cells over the three laws of the tests below, 6,506 rows,
+995,700 bytes); `tools/reference/distrib_generic_info_mean.py` writes
+`tests/data/reference/distrib_generic_info_mean.csv` (19 cells of plain poisson and negbin2, 51,285 bytes).
+
+**Errors.** E[1] and E[Y] in eps of the reference; the information of order k in eps of the order's largest
+reference component.
+
+**The grid.** Benchmark `distrib_atom_window_grid_k<kind>`, one target per law (kinds 0 to 16 of the reference
+script), two routes: the dispatcher (the member where one exists, the generic sum otherwise) and the generic
+sum alone. Worst over E[1], E[Y] and orders 0 to 4, dispatcher / generic sum:
+
+| kind | law | gcc | CUDA |
+|---|---|---|---|
+| 0, 1 | betabinom, one atom (adjusted; inflated) | 11.9 / 11.9; 6.91 / 11.9 | |
+| 2 to 5 | betabinom, two atoms (aa, ii, ai, ia) | 14.5 / 14.5; 1.78 / 14.5; 14.5 / 14.5; 6.17 / 6.17 | ii: 1.61 / 12.2 |
+| 6, 7 | negbin2, one atom (adjusted; inflated) | 8.19 / 1.4e4; 8.62 / 1.4e4 | |
+| 8, 9 | negbin2, two atoms (ia; ai) | 34.8 / 34.8; 5.17 / 5.17 | ai: 6.89 / 6.89 |
+| 10, 11 | poisson, one atom (adjusted; inflated) | 5.48 / 4.7; 54.6 / 24.3 | |
+| 12, 13 | poisson, two atoms (ii; ia) | 39.6 / 33.8; 3.88 / 3.88 | |
+| 14 | poisson truncated, L = 100 at mean 150 | 3.22e3 / 3.55e3 | 2.86e3 / 2.86e3 |
+| 15 | negbin2 (500, 30) truncated, L = 300 | 30.7 / 30.7 | 29.9 / 29.9 |
+| 16 | betabinom (0.3, 0.01, 1000) truncated, L = 200 | 9.12 / 9.12 | 7.21 / 7.21 |
+
+The CUDA column covers the laws compiled on that build (about 12 minutes and a ptxas peak of 4.7 GB per law;
+one translation unit for every law kept ptxas at about 20 GB for over an hour, so each law is its own target and
+none is built by default). The generic sum's 1.4e4 on negbin2 at u = 0 is the metric, not a loss: the order's
+largest component there is 6e-5. The one loss is kind 14, which is the generic sum's own loss on plain poisson
+at a large mean (without a window, at mean 150: 154, 2.07e3, 3.54e3 eps at orders 2 to 4), measured next.
+
+**The generic sum as the mean grows.** Benchmark `distrib_generic_info_mean` sums the expected information of
+plain poisson and negbin2 (which have closed members) through the generic route, in both forms: the score form
+E[s s^T] (the one `generic_info_form()` returns) and the hessian form -E[d^2 log p]; every parameter of these laws
+is infinitely smooth, so both are valid. For each order it prints the error, the number of terms summed and the
+cancellation ratio max_m sum_y |p(y) h_m(y)| / (order's largest), the factor by which the summands exceed the
+result. gcc, one thread, errors in eps at orders 0 to 4, then the ratio at order 4 and the terms at order 0:
+
+Score form:
+
+| law | o0 | o1 | o2 | o3 | o4 | ratio o4 | terms |
+|---|---|---|---|---|---|---|---|
+| poisson (30) | 1.88 | 0 | 9.06 | 246 | 294 | 444 | 98 |
+| poisson (150) | 0.586 | 10.3 | 154 | 2.07e3 | 3.54e3 | 1.1e4 | 232 |
+| poisson (1e3) | 2.93 | 29.6 | 1.26e3 | 6.87e4 | 1.51e6 | 4.86e5 | 597 |
+| poisson (1e4) | 5.49 | 16.4 | 4.42e3 | 9.33e5 | 2.65e7 | 4.86e7 | 1879 |
+| poisson (1e5) | 12.2 | 79.7 | 2.82e4 | 1.95e7 | 5.84e8 | 4.86e9 | 5934 |
+| negbin2 (30, 1000) | 0.966 | 0.88 | 28 | 42.7 | 451 | 409 | 103 |
+| negbin2 (150, 1000) | 2.02 | 5.59 | 37.9 | 1.02e3 | 3.85e3 | 7.26e3 | 260 |
+| negbin2 (1e3, 1000) | 3.91 | 6.36 | 51.1 | 3.22e3 | 6.33e4 | 6.31e4 | 882 |
+| negbin2 (1e4, 1000) | 21.8 | 25.2 | 71.4 | 330 | 251 | 153 | 6513 |
+| negbin2 (1e5, 1000) | 200 | 219 | 82.4 | 63.6 | 168 | 1.41 | 62383 |
+| negbin2 (30, 30) | 0.938 | 3.52 | 1.06 | 20.9 | 15 | 71.3 | 161 |
+| negbin2 (150, 30) | 6.15 | 4.94 | 2.34 | 3.69 | 3.08 | 1.25 | 642 |
+| negbin2 (1e3, 30) | 2.77 | 6.69 | 8.24 | 7.64 | 5.68 | 1.39 | 3954 |
+| negbin2 (1e4, 30) | 40.2 | 91.9 | 51 | 47.1 | 42.1 | 1.42 | 38980 |
+| negbin2 (1e5, 30) | 950 | 790 | 422 | 543 | 643 | 1.42 | 389238 |
+| negbin2 (30, 3) | 3.25 | 0.176 | 0.815 | 1.76 | 0.683 | 1.31 | 623 |
+| negbin2 (150, 3) | 6.42 | 4.53 | 3.61 | 2.61 | 2.42 | 1.4 | 2991 |
+| negbin2 (1e3, 3) | 12.8 | 29.2 | 21.7 | 4.04 | 5.27 | 1.43 | 19765 |
+| negbin2 (1e4, 3) | 328 | 246 | 232 | 157 | 206 | 1.43 | 197374 |
+
+Hessian form:
+
+| law | o0 | o1 | o2 | o3 | o4 | ratio o4 | terms |
+|---|---|---|---|---|---|---|---|
+| poisson (30) | 0.938 | 3.52 | 1.65 | 28.8 | 22.2 | 109 | 94 |
+| poisson (150) | 1.17 | 6.18 | 47.5 | 707 | 1.63e3 | 2.64e3 | 220 |
+| poisson (1e3) | 10.7 | 163 | 5.59 | 2.15e4 | 8.76e4 | 1.17e5 | 566 |
+| poisson (1e4) | 0 | 501 | 2.98e3 | 3.88e5 | 4.15e6 | 1.17e7 | 1782 |
+| poisson (1e5) | 27.5 | 20.4 | 1.35e5 | 2.72e7 | 1.44e9 | 1.17e9 | 5627 |
+| negbin2 (30, 1000) | 1.93 | 0.88 | 4.94 | 17.5 | 66.6 | 101 | 99 |
+| negbin2 (150, 1000) | 2.02 | 8.38 | 40.3 | 159 | 623 | 1.77e3 | 249 |
+| negbin2 (1e3, 1000) | 10.7 | 34.3 | 68.1 | 2.2e3 | 5.77e3 | 1.53e4 | 843 |
+| negbin2 (1e4, 1000) | 37.8 | 4.73 | 96.8 | 20.7 | 71.8 | 37.1 | 6118 |
+| negbin2 (1e5, 1000) | 71 | 72.4 | 138 | 121 | 188 | 1 | 58395 |
+| negbin2 (30, 30) | 0.243 | 1.17 | 6.59 | 10.4 | 7.97 | 22.6 | 152 |
+| negbin2 (150, 30) | 6.15 | 6.43 | 1.76 | 1.05 | 2.31 | 1.04 | 600 |
+| negbin2 (1e3, 30) | 19.4 | 5.86 | 4.63 | 1.91 | 3.55 | 1 | 3682 |
+| negbin2 (1e4, 30) | 86.6 | 47.2 | 33.8 | 50.8 | 77.9 | 1 | 36278 |
+| negbin2 (1e5, 30) | 993 | 956 | 530 | 622 | 747 | 1 | 362261 |
+| negbin2 (30, 3) | 0.949 | 0.176 | 1.63 | 0.586 | 6.14 | 1.14 | 567 |
+| negbin2 (150, 3) | 12.3 | 2.26 | 5.05 | 1.56 | 7.87 | 1.02 | 2724 |
+| negbin2 (1e3, 3) | 33.8 | 29.2 | 42 | 28.3 | 39.3 | 1 | 18005 |
+| negbin2 (1e4, 3) | 293 | 438 | 430 | 356 | 392 | 1 | 179794 |
+
+**What the tables say.** The derivative of order K of the information carries the complete Bell polynomial of
+the derivatives of log p, a polynomial of degree K in (y - mean); its summands exceed the result by about
+(mean / sd)^K, which the ratio column shows. For poisson this is mean^(K/2) (the ratio at order 4 grows by 100
+for every factor 10 in the mean, from 444 at mean 30 to 4.86e9 at 1e5), and the error follows it. For negbin2
+it is (mean theta / (mean + theta))^(K/2), bounded by theta^(K/2): with theta = 1000 it peaks near mean = theta
+(6.33e4 eps at order 4) and falls past it; with theta = 30 or 3 the ratio stays below 1.5. Past that, what
+remains is the rounding of many terms: up to 950 eps at order 0 at mean 1e5, theta 30 (3.9e5 terms). The hessian
+form has the same growth, a constant factor smaller in the ratio (about 4 at order 4), with errors of the same
+size and larger at poisson (1e5); so the choice of form does not repair the loss.
+
+**Who inherits the limit.** Every law whose information reaches the generic sum: windows that remove more than
+64 points (the closed route of `truncated_distrib` stops there), wrappers over parents without a closed
+information, and atom mixtures with mixed atom modes. On these the error at orders 2 to 4 grows with the
+parent's (mean / sd)^K as above; the grid's kind 14 (poisson at mean 150, window from 100) is the case met.
+
+**Tests.** Three units in `laplace_tests`, one translation unit each, the dispatcher route only, against
+`distrib_atom_window_info.csv`: two inflated atoms over betabinom (5 cells; the closed route), an adjusted and an
+inflated atom over negbin2 (4 cells; the generic sum) and negbin2 truncated with L > 64 (4 cells, L = 65 to 300;
+the generic sum at run time). CUDA compilation of each unit at orders 0 to 4, one job: 157 s, 367 s and 358 s,
+ptxas peaks 1.38, 2.57 and 2.69 GB. Two of them exceed 5 minutes, so the tests check orders 0 to 2 and orders 3
+and 4 stay in the benchmark. Worst errors, gcc | CUDA, E then orders 0 to 4:
+
+| unit | gcc | CUDA |
+|---|---|---|
+| betabinom, ii | 1.61; 1.05, 2.13, 2.69, 1.88, 3.5 | 1.61; 1.05, 1.93, 1.79, 1.27, 4.8 |
+| negbin2, ai | 2.5; 2.81, 3.4, 9.18, 5.17, 12.7 | 3; 2.81, 2.98, 9.18, 6.89, 26.5 |
+| negbin2 truncated | 22; 5.62, 11.9, 13.5, 33.9, 44.7 | 22; 6.42, 12.5, 13.5, 15.7, 29.9 |
+
+Bounds about 1.5 times the worse of the two at E and orders 0 to 2. No cell of the tests has a large mean.
+
+**Open.** A repair of the generic sum at large means (a sum centred on the mean, or the parent's closed
+information composed with the wrapper's correction) is not studied here; the 64-point cap is unchanged.

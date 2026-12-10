@@ -1,6 +1,6 @@
 # Measurement tools (accuracy and speed); not part of the test suite.
 
-laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_inner_fit.cpp engine_reml_fit.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_outer_order5.cpp math_gaussian_laplace_cumulants.cpp engine_kinked_cost.cpp)
+laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_inner_fit.cpp engine_reml_fit.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_outer_order5.cpp math_gaussian_laplace_cumulants.cpp distrib_generic_info_mean.cpp distrib_atom_window_grid.cpp engine_kinked_cost.cpp)
 
 add_executable(math_elementary math_elementary.cpp)
 target_link_libraries(math_elementary PRIVATE Laplace::laplace)
@@ -86,6 +86,21 @@ target_link_libraries(distrib_negbin PRIVATE Laplace::laplace)
 # the generic sum for the parameter derivatives of the discrete cdf, against tests/data/reference/distrib_ibeta_cdf.csv
 add_executable(distrib_ibeta_cdf_generic distrib_ibeta_cdf_generic.cpp)
 target_link_libraries(distrib_ibeta_cdf_generic PRIVATE Laplace::laplace)
+
+# the generic sum of the expected information as the mean grows (poisson, negbin2), both forms
+add_executable(distrib_generic_info_mean distrib_generic_info_mean.cpp)
+target_link_libraries(distrib_generic_info_mean PRIVATE Laplace::laplace)
+target_compile_definitions(distrib_generic_info_mean PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+
+# the expected information of atom mixtures and wide windows, one target per law, not built by default
+# (each law costs about 12 minutes of CUDA compilation); build one by name, for example
+# cmake --build <build dir> --target distrib_atom_window_grid_k9
+foreach(kind RANGE 0 16)
+  add_executable(distrib_atom_window_grid_k${kind} EXCLUDE_FROM_ALL distrib_atom_window_grid.cpp)
+  target_link_libraries(distrib_atom_window_grid_k${kind} PRIVATE Laplace::laplace)
+  target_compile_definitions(distrib_atom_window_grid_k${kind} PRIVATE AWG_KIND=${kind}
+                             LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+endforeach()
 
 add_executable(distrib_betabinom distrib_betabinom.cpp)
 target_link_libraries(distrib_betabinom PRIVATE Laplace::laplace)
