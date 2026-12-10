@@ -1,0 +1,450 @@
+// The Laplace marginal criterion with penalties that have kinks (route B: the coordinates near a kink
+// integrated by orthants, V_B). Tests of the refusals at construction, of the orthant limit's setter,
+// and of the value and the gradient.
+
+#include <doctest/doctest.h>
+
+#include <laplace/distrib/bernoulli.hpp>
+#include <laplace/distrib/enet.hpp>
+#include <laplace/distrib/independent_product.hpp>
+#include <laplace/distrib/laplace2.hpp>
+#include <laplace/distrib/univariate_as_multivariate.hpp>
+#include <laplace/penalty/linear_map_penalty.hpp>
+#include <laplace/distrib/poisson.hpp>
+#include <laplace/distrib/powerexp.hpp>
+#include <laplace/engine/marginal_criterion.hpp>
+#include <laplace/pdmat/scaled_identity.hpp>
+#include <laplace/penalty/nonconvex_penalty.hpp>
+
+#include "engine_models.hpp"
+
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#ifndef LAPLACE_REFERENCE_DIR
+#error "LAPLACE_REFERENCE_DIR must point to tests/data/reference"
+#endif
+
+namespace kinked_criterion_test {
+
+namespace le = laplace::engine;
+namespace lo = laplace::optimizers;
+namespace ld = laplace::distrib;
+using namespace engine_test;
+using criterion = le::laplace_marginal_criterion<engine_distribs>;
+
+// the message of the std::invalid_argument thrown by f, or "" when none is thrown
+template <class F>
+std::string refusal(F&& f) {
+  try {
+    f();
+  } catch (const std::invalid_argument& e) {
+    return e.what();
+  }
+  return "";
+}
+
+bool contains(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+TEST_CASE("kinked criterion: refusals at construction and of the setters") {
+  const auto s = lasso_spec(200, 7);
+  const auto m = le::build_row_model(s, 2);
+  const std::vector<double> x0(9, 0.0);
+  const std::vector<int> psi = {0};  // the intercept on the criterion
+  const double scale = 0.1;
+  // a lasso on the six slopes, rate 1/scale, fixed: admitted
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 6, 1, {-1}, {scale});
+  CHECK(refusal([&] { criterion c(m, {lasso}, {}, psi, {}, x0); }).empty());
+
+  // radial kinks: a group lasso (mvpowerexp1 of shape 1/2 over sigma^2 I)
+  {
+    using pe = ld::mvpowerexp1_distrib<laplace::pdmat::scaled_identity_pdmat>;
+    laplace::pdmat::scaled_identity_pdmat I(6);
+    const auto group = le::make_penalty_term(laplace::penalty::distrib_penalty<pe>{pe(I)}, {{1, 2, 3, 4, 5, 6}},
+                                             {-1, -1}, {std::log(0.1), 0.5});
+    const auto msg = refusal([&] { criterion c(m, {group}, {}, psi, {}, x0); });
+    INFO(msg);
+    CHECK(contains(msg, "radial kinks"));
+  }
+  // a kink of infinite slope: powerexp per coordinate
+  {
+    const auto pe = univariate_prior(ld::powerexp_distrib{}, 1, 6, 1, {-1, -1}, {1.0, 0.5});
+    const auto msg = refusal([&] { criterion c(m, {pe}, {}, psi, {}, x0); });
+    INFO(msg);
+    CHECK(contains(msg, "infinite slope"));
+  }
+  // an unnormalizable kinked penalty: SCAD
+  {
+    const auto scad = le::make_penalty_term(laplace::penalty::scad_penalty{6}, {{1, 2, 3, 4, 5, 6}}, {-1, -1}, {1.0, 3.7});
+    const auto msg = refusal([&] { criterion c(m, {scad}, {}, psi, {}, x0); });
+    INFO(msg);
+    CHECK(contains(msg, "unnormalizable"));
+  }
+  // an estimated hyperparameter of a kinked penalty
+  {
+    const auto est = univariate_prior(ld::laplace1_distrib{}, 1, 6, 1, {0}, {scale});
+    const auto msg = refusal([&] { criterion c(m, {est}, {le::penalty_hyperparameter{log_link()}}, psi, {}, x0); });
+    INFO(msg);
+    CHECK(contains(msg, "must be fixed"));
+  }
+  // the expected information with a kinked penalty
+  {
+    criterion c(m, {lasso}, {}, psi, {}, x0);
+    const auto msg = refusal([&] { c.set_determinant_information(le::marginal_determinant_information::expected); });
+    INFO(msg);
+    CHECK(contains(msg, "expected information"));
+    // the orthant limit: 0 to 4
+    for (int k = 0; k <= 4; ++k) CHECK(refusal([&] { c.set_kink_orthant_limit(k); }).empty());
+    CHECK(contains(refusal([&] { c.set_kink_orthant_limit(-1); }), "0 to 4"));
+    CHECK(contains(refusal([&] { c.set_kink_orthant_limit(5); }), "0 to 4"));
+  }
+  // without kinks the expected information stays admitted
+  {
+    const auto ridge = univariate_prior(ld::gaussian1_distrib{}, 1, 6, 1, {-1}, {1.0});
+    criterion c(m, {ridge}, {}, psi, {}, x0);
+    CHECK(refusal([&] { c.set_determinant_information(le::marginal_determinant_information::expected); }).empty());
+  }
+}
+
+// ------------------------------------------------- models of the references
+// (tools/reference/engine_kinked_criterion.py): eta = b0 + sum_k b_k x_k, b0 held at psi (the outer
+// coordinate), slopes b_1 .. b_p under laplace1 of rate lambda, the Gaussian's log sigma c0 fixed
+
+using kinked_distribs = le::distrib_list<ld::gaussian1_distrib, ld::poisson_distrib, ld::bernoulli_distrib>;
+using kinked_criterion = le::laplace_marginal_criterion<kinked_distribs>;
+
+struct reference_case {
+  std::string name, family;
+  int n = 0, p = 0, k_near = 0;
+  double psi = 0, log_sigma = 0, lambda = 0, v_b = 0, v_exact = 0;
+  std::vector<double> bhat, y;
+  std::vector<std::vector<double>> x;  // per slope, n each
+};
+
+std::vector<std::string> split(const std::string& line, char sep) {
+  std::vector<std::string> out;
+  std::stringstream ss(line);
+  std::string f;
+  while (std::getline(ss, f, sep)) out.push_back(f);
+  return out;
+}
+
+std::map<std::string, reference_case> read_cases() {
+  std::map<std::string, reference_case> cases;
+  std::ifstream fc(std::string(LAPLACE_REFERENCE_DIR) + "/engine_kinked_criterion.csv");
+  std::string line;
+  while (std::getline(fc, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    const auto f = split(line, ',');
+    reference_case c;
+    c.name = f[0], c.family = f[1], c.n = std::stoi(f[2]), c.p = std::stoi(f[3]);
+    c.psi = std::stod(f[4]), c.log_sigma = std::stod(f[5]), c.lambda = std::stod(f[6]), c.k_near = std::stoi(f[7]);
+    for (const auto& b : split(f[8], '|')) c.bhat.push_back(std::stod(b));
+    c.v_b = std::stod(f[9]);
+    c.v_exact = f[10] == "nan" ? std::nan("") : std::stod(f[10]);
+    c.x.assign(c.p, {});
+    cases[c.name] = c;
+  }
+  std::ifstream fd(std::string(LAPLACE_REFERENCE_DIR) + "/engine_kinked_criterion_data.csv");
+  while (std::getline(fd, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    const auto f = split(line, ',');
+    auto& c = cases.at(f[0]);
+    c.y.push_back(std::stod(f[2]));
+    for (int k = 0; k < c.p; ++k) c.x[k].push_back(std::stod(f[3 + k]));
+  }
+  return cases;
+}
+
+le::row_model_spec reference_spec(const reference_case& c) {
+  le::row_model_spec m;
+  const bool gauss = c.family == "gauss";
+  m.n_predictors = gauss ? 2 : 1;
+  m.distrib = gauss ? 0 : (c.family == "poisson" ? 1 : 2);
+  m.n_global = c.p + (gauss ? 2 : 1);
+  m.y = c.y;
+  const std::vector<double> one(c.n, 1.0);
+  m.design.push_back(le::design_column(0, one, 0));
+  for (int k = 0; k < c.p; ++k) m.design.push_back(le::design_column(0, c.x[k], k + 1));
+  if (gauss) {
+    m.design.push_back(le::design_column(1, one, c.p + 1));
+    m.nodes = {link_node(1)};
+    m.param_value = {0, 2};
+  } else {
+    le::pointwise_node nd = link_node(0);
+    if (c.family == "bernoulli") nd.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::logit};
+    m.nodes = {nd};
+    m.param_value = {1};
+  }
+  return m;
+}
+
+struct reference_model {
+  le::row_model model;
+  std::vector<le::penalty_term> pen;
+  std::vector<int> fixed;
+  std::vector<double> x0;
+  explicit reference_model(const reference_case& c)
+      : model(le::build_row_model(reference_spec(c), c.family == "gauss" ? 2 : 1)) {
+    pen = {univariate_prior(ld::laplace1_distrib{}, 1, c.p, 1, {-1}, {1.0 / c.lambda})};
+    x0.assign(model.n_coordinates(), 0.0);
+    x0[0] = c.psi;
+    if (c.family == "gauss") fixed = {c.p + 1}, x0[c.p + 1] = c.log_sigma;
+  }
+};
+
+lo::newton_optimizer<> tight() {
+  lo::newton_optimizer<> nt;
+  nt.stop_rule.tolerance = 1e-15;
+  return nt;
+}
+
+lo::optimizer_vector outer(std::vector<double> u) {
+  lo::optimizer_vector v("u", u.size());
+  for (std::size_t i = 0; i < u.size(); ++i) v(i) = u[i];
+  return v;
+}
+
+TEST_CASE("kinked criterion: V_B against mpmath, and its gradient in psi against differences of the value") {
+  const auto cases = read_cases();
+  REQUIRE(cases.size() == 6);
+  for (const auto& [name, c] : cases) {
+    INFO(name);
+    reference_model rm(c);
+    kinked_criterion crit(rm.model, rm.pen, {}, {0}, rm.fixed, rm.x0, tight());
+    const double v = crit.value(outer({c.psi}));
+    double db = 0.0;
+    for (int k = 0; k < c.p; ++k) db = std::max(db, std::abs(crit.inner_point()[k + 1] - c.bhat[k]));
+    const double err = std::abs(v - c.v_b);
+    MESSAGE(name, ": V_B ", v, " reference ", c.v_b, " error ", err, ", |b^ - ref| ", db, ", near ",
+            crit.counts().kink_coordinates_near, " (reference ", c.k_near, "), exact V ", c.v_exact,
+            ", V_B - V ", v - c.v_exact);
+    CHECK(crit.counts().kink_coordinates_near == c.k_near);
+    CHECK(err <= 1e-13 * std::max(1.0, std::abs(c.v_b)));  // measured 3.4e-16 relative on gcc and CUDA
+    // the gradient in psi against central differences of the value
+    lo::optimizer_vector g("g", 1);
+    crit.value_gradient(outer({c.psi}), g);
+    const double h = 1e-5;
+    const double fd = (crit.value(outer({c.psi + h})) - crit.value(outer({c.psi - h}))) / (2 * h);
+    MESSAGE(name, ": dV/dpsi ", g(0), " differences ", fd, " error ", std::abs(g(0) - fd));
+    CHECK(std::abs(g(0) - fd) <= 1e-8 * std::max(1.0, std::abs(fd)));  // measured 4.6e-10 relative on gcc, 2.2e-10 on CUDA
+  }
+}
+
+// ------------------------------------------------- the gradient on the lasso model of engine_models.hpp
+// mu = b0 + sum_k b_k x_k (k = 1 .. 6), log sigma = c0 + c1 w: two modelled parameters per unit. Outer
+// vector u = (log tau, b0): tau the scale of a Gaussian prior on c1 (an estimated hyperparameter), b0 on
+// the criterion. The kinked penalty acts on b1 .. b4 (true values 0.8, 0, 0, -0.5).
+
+template <class D>
+using uam_t = ld::univariate_as_multivariate<D>;
+template <class... M>
+using product_t = ld::independent_product_distrib<M...>;
+
+struct gradient_model {
+  le::row_model model;
+  std::vector<double> x0;
+  explicit gradient_model(std::uint64_t seed) : model(le::build_row_model(lasso_spec(300, seed), 2)), x0(9, 0.0) {
+    x0[0] = 1.0;
+  }
+};
+
+// value_gradient on the dense, selected and automatic routes against central differences of the value
+// in each outer coordinate; returns the worst error relative to max(1, |g|)
+double gradient_error(const char* what, criterion& c, const std::vector<double>& u, long& near) {
+  const int A = static_cast<int>(u.size());
+  const double h = 1e-5;
+  std::vector<double> fd(A);
+  for (int a = 0; a < A; ++a) {
+    auto up = u, dn = u;
+    up[a] += h, dn[a] -= h;
+    fd[a] = (c.value(outer(up)) - c.value(outer(dn))) / (2 * h);
+  }
+  double worst = 0.0;
+  const le::latent_inverse_route routes[3] = {le::latent_inverse_route::dense, le::latent_inverse_route::selected,
+                                              le::latent_inverse_route::automatic};
+  for (auto route : routes) {
+    c.set_latent_inverse_route(route);
+    auto bump = u;
+    bump[0] += 0.01;
+    c.value(outer(bump));  // leave the cached point, so that the route is applied
+    const long near0 = c.counts().kink_coordinates_near;
+    lo::optimizer_vector g("g", A);
+    const double v = c.value_gradient(outer(u), g);
+    near = c.counts().kink_coordinates_near - near0;
+    REQUIRE(std::isfinite(v));
+    for (int a = 0; a < A; ++a) {
+      const double e = std::abs(g(a) - fd[a]) / std::max(1.0, std::abs(fd[a]));
+      MESSAGE(std::string(what), ": route ", static_cast<int>(route), " coordinate ", a, " gradient ", g(a), " differences ", fd[a],
+              " error ", e, " (near ", near, ")");
+      worst = std::max(worst, e);
+    }
+  }
+  return worst;
+}
+
+// the offsets s_j - c_j of the kink functionals at the inner minimum, in units of eps (|c_j| + sum |a_jq x_q|),
+// computed as the engine computes them; returns how many sit within 64 of those units (the engine's Z)
+int at_kink_count(const char* what, const std::vector<double>& x, const std::vector<std::vector<double>>& a,
+                  const std::vector<double>& loc) {
+  int z = 0;
+  for (std::size_t j = 0; j < a.size(); ++j) {
+    double s = 0.0, scale = std::abs(loc[j]);
+    for (std::size_t q = 0; q < a[j].size(); ++q) s += a[j][q] * x[q], scale += std::abs(a[j][q] * x[q]);
+    const double units = std::abs(s - loc[j]) / (std::numeric_limits<double>::epsilon() * scale);
+    MESSAGE(std::string(what), ": functional ", j, " offset ", s - loc[j], " = ", units, " units");
+    z += units <= 64.0;
+  }
+  return z;
+}
+
+le::penalty_term ridge_on_c1() { return univariate_prior(ld::gaussian1_distrib{}, 8, 1, 1, {0}, {1.0}); }
+std::vector<le::penalty_hyperparameter> one_scale() { return {le::penalty_hyperparameter{log_link()}}; }
+
+TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic net, diagonal and fused maps") {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  // measured up to 2.8e-9 on gcc, 3.1e-9 on CUDA; the differences (h = 1e-5) carry about eps V / h = 8e-9 of rounding
+  const double bound = 2e-8;
+  long near = 0;
+  {
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    CHECK(gradient_error("lasso", c, u, near) <= bound);
+    CHECK(near >= 1);
+  }
+  {
+    // the lasso far from its kinks: N empty; the Hessian is refused whatever the near set
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 2, 3, {-1}, {1.0 / 0.5});  // b1, b4
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    CHECK(gradient_error("lasso far from its kinks", c, u, near) <= bound);
+    CHECK(near == 0);
+    lo::optimizer_vector g("g", 2);
+    lo::dense_curvature_matrix H("H", 2, 2);
+    CHECK(contains(refusal([&] { c.value_gradient_curvature(outer(u), g, H); }), "with a penalty with kinks"));
+  }
+  {
+    const auto enet = univariate_prior(ld::enet_distrib{}, 1, 4, 1, {-1, -1}, {25.0, 0.7});
+    criterion c(gm.model, {enet, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    CHECK(gradient_error("elastic net", c, u, near) <= bound);
+    CHECK(near >= 1);
+
+  }
+  {
+    // a diagonal map with a location and unequal weights: kinks at b_j = mu0_j / w_j
+    static const std::vector<double> wts = {0.5, 2.0, 1.3, 0.8}, mu0 = {0.4, -0.1, 0.05, 0.3};
+    using lasso2 = laplace::penalty::distrib_penalty<product_t<uam_t<ld::laplace2_distrib>>>;
+    using diag = laplace::penalty::linear_map_penalty<lasso2, laplace::penalty::diagonal_map>;
+    const diag pen(lasso2(product_t<uam_t<ld::laplace2_distrib>>({{}, 4, 1, nullptr}), mu0.data()),
+                   laplace::penalty::diagonal_map(wts.data(), 4));
+    const auto term = le::make_penalty_term(pen, {{1, 2, 3, 4}}, {-1}, {25.0});
+    criterion c(gm.model, {term, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    CHECK(gradient_error("diagonal map with a location", c, u, near) <= bound);
+    CHECK(near >= 1);
+    // Z is read off the fit: at least one functional at its kink, found within the rounding of the map
+    std::vector<std::vector<double>> a(4, std::vector<double>(9, 0.0));
+    for (int j = 0; j < 4; ++j) a[j][1 + j] = wts[j];
+    CHECK(at_kink_count("diagonal", c.inner_point(), a, mu0) >= 1);
+  }
+  {
+    // first differences b_{k+1} - b_k over b1 .. b4, with a location on the differences
+    static const std::vector<double> mu0 = {-0.8, 0.01, 0.0};
+    using lasso1 = laplace::penalty::distrib_penalty<product_t<uam_t<ld::laplace1_distrib>>>;
+    using fused = laplace::penalty::linear_map_penalty<lasso1, laplace::penalty::difference_map<1>>;
+    const fused pen(lasso1(product_t<uam_t<ld::laplace1_distrib>>({{}, 3, 1, nullptr}), mu0.data()),
+                    laplace::penalty::difference_map<1>(4));
+    const auto term = le::make_penalty_term(pen, {{1, 2, 3, 4}}, {-1}, {1.0 / 25.0});
+    // the fused penalty is intrinsic along the constant: a ridge on b1 makes the prior proper
+    const auto ridge_b1 = univariate_prior(ld::gaussian1_distrib{}, 1, 1, 1, {-1}, {2.0});
+    criterion c(gm.model, {term, ridge_b1, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    CHECK(gradient_error("fused map with a location", c, u, near) <= bound);
+    CHECK(near >= 1);
+    std::vector<std::vector<double>> a(3, std::vector<double>(9, 0.0));
+    for (int j = 0; j < 3; ++j) a[j][1 + j] = -1.0, a[j][2 + j] = 1.0;
+    CHECK(at_kink_count("fused", c.inner_point(), a, mu0) >= 1);
+  }
+}
+
+TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, a held kinked coordinate") {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+  criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+  const double v3 = c.value(outer(u));
+  const long k = c.counts().kink_coordinates_near;
+  REQUIRE(k >= 1);
+  REQUIRE(std::isfinite(v3));
+  // a limit below k: +inf and one count; back at the default, the same value
+  c.set_kink_orthant_limit(static_cast<int>(k) - 1);
+  CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
+  CHECK(c.counts().kink_limit_exceeded == 1);
+  c.set_kink_orthant_limit(static_cast<int>(k));
+  CHECK(c.value(outer(u)) == v3);
+  // V along psi across every change of the near set or of the pruned set: each change is bracketed by
+  // bisection to a width of 2^-40 and V compared on its two sides (a jump would remain at that width)
+  c.set_kink_orthant_limit(4);  // all four slopes may come near along the scan
+  auto signature = [&](double psi) {
+    c.value(outer({u[0] + 0.01, psi}));  // leave the cached point, so that the counts move
+    const auto n0 = c.counts().kink_coordinates_near, p0 = c.counts().kink_coordinates_pruned;
+    const double val = c.value(outer({u[0], psi}));
+    REQUIRE(std::isfinite(val));
+    return std::make_tuple(c.counts().kink_coordinates_near - n0, c.counts().kink_coordinates_pruned - p0, val);
+  };
+  const int steps = 40;
+  const double h = 2.0 / steps;
+  int changes = 0;
+  double worst = 0.0;
+  for (int i = 0; i < steps; ++i) {
+    double a = i * h, b = a + h;
+    auto [na, pa, va] = signature(a);
+    auto [nb, pb, vb] = signature(b);
+    if (na == nb && pa == pb) continue;
+    ++changes;
+    for (int it = 0; it < 40; ++it) {
+      const double mid = 0.5 * (a + b);
+      auto [nm, pm, vm] = signature(mid);
+      if (nm == na && pm == pa) a = mid, va = vm;
+      else b = mid, vb = vm, nb = nm, pb = pm;
+    }
+    const double jump = std::abs(vb - va) / std::max(1.0, std::abs(va));
+    MESSAGE("change at psi ", a, ": near ", na, " -> ", nb, ", pruned ", pa, " -> ", pb, ", relative jump ", jump);
+    worst = std::max(worst, jump);
+  }
+  CHECK(changes >= 2);
+  CHECK(worst <= 1e-12);
+  // a held coordinate under a kink: the composite inner fit refuses it
+  const auto msg = refusal([&] { criterion h2(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0, 1}, {}, gm.x0); });
+  MESSAGE("held kinked coordinate: ", msg);
+  CHECK(!msg.empty());
+}
+
+TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised to 4" * doctest::test_suite("slow")) {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  long near = 0;
+  {
+    // a lasso on b2 .. b6, four of them zero in the data: k = 4, b4 pruned
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 2, 5, 1, {-1}, {1.0 / 25.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_orthant_limit(4);
+    CHECK(gradient_error("k = 4", c, u, near) <= 2e-8);  // measured up to 4.6e-9 on gcc, 3.0e-9 on CUDA
+    CHECK(near == 4);
+  }
+  {
+    // at rate 200 all five sit at their kink: k = 5 is above every admitted limit, +inf and one count
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 2, 5, 1, {-1}, {1.0 / 200.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_orthant_limit(4);
+    CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
+    CHECK(c.counts().kink_limit_exceeded == 1);
+  }
+}
+
+}  // namespace kinked_criterion_test

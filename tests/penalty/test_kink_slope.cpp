@@ -351,4 +351,142 @@ TEST_CASE("penalty kink slope: penalty_evaluator") {
   CHECK_THROWS_AS(pe.kink_slope(0), std::invalid_argument);
 }
 
+// D beta and D' g through the evaluator against the dense D of each penalty (host pointers only: the
+// evaluator's map members run on the host)
+template <class P>
+void check_kink_map(const P& pen, int dim, int rows, const std::vector<double>& D, const char* what) {
+  INFO(what);
+  laplace::engine::penalty_evaluator_of<P> e(pen);
+  REQUIRE(e.kink_map_rows() == rows);
+  const std::vector<double> beta = {0.7, -1.3, 0.25, 2.0, -0.4};
+  const std::vector<double> g = {1.5, -0.2, 0.9, -1.1, 0.3};
+  std::vector<double> s(rows + 1, 0.0), t(dim + 1, 0.0);
+  e.kink_map_apply(beta.data(), s.data());
+  e.kink_map_apply_transpose(g.data(), t.data());
+  for (int i = 0; i < rows; ++i) {
+    double r = 0.0;
+    for (int j = 0; j < dim; ++j) r += D[i * dim + j] * beta[j];
+    CHECK(s[i] == doctest::Approx(r).epsilon(1e-15));
+  }
+  for (int j = 0; j < dim; ++j) {
+    double r = 0.0;
+    for (int i = 0; i < rows; ++i) r += D[i * dim + j] * g[i];
+    CHECK(t[j] == doctest::Approx(r).epsilon(1e-15));
+  }
+}
+
+TEST_CASE("penalty kink slope: the kink map of penalty_evaluator over the catalogue") {
+  auto identity = [](int p) {
+    std::vector<double> D(p * p, 0.0);
+    for (int i = 0; i < p; ++i) D[i * p + i] = 1.0;
+    return D;
+  };
+  check_kink_map(lasso1_pen(product<uam<ld::laplace1_distrib>>({{}, 3, 1, nullptr})), 3, 3, identity(3), "laplace1");
+  check_kink_map(lasso2_pen(product<uam<ld::laplace2_distrib>>({{}, 4, 1, nullptr})), 4, 4, identity(4), "laplace2");
+  check_kink_map(enet_pen(product<uam<ld::enet_distrib>>({{}, 2, 1, nullptr})), 2, 2, identity(2), "enet");
+  check_kink_map(lpen::scad_penalty{3}, 3, 3, identity(3), "scad");
+  check_kink_map(lpen::mcp_penalty{2}, 2, 2, identity(2), "mcp");
+  check_kink_map(powerexp_pen(product<uam<ld::powerexp_distrib>>({{}, 2, 1, nullptr})), 2, 2, identity(2),
+                 "powerexp (infinite slope, per coordinate)");
+  // a diagonal map keeps the kinks per coordinate: the kink map is the identity, not W
+  const std::vector<double> wts = {0.5, 2.0, 1.3};
+  lpen::diagonal_map dmap(wts.data(), 3);
+  check_kink_map(diag_lasso(lasso2_pen(product<uam<ld::laplace2_distrib>>({{}, 3, 1, nullptr})), dmap), 3, 3,
+                 identity(3), "diagonal map over laplace2");
+  // first and second differences: D is (p - K) x p
+  {
+    const int p = 5;
+    std::vector<double> D1(4 * p, 0.0), D2(3 * p, 0.0);
+    for (int k = 0; k < 4; ++k) D1[k * p + k] = -1.0, D1[k * p + k + 1] = 1.0;
+    for (int k = 0; k < 3; ++k) D2[k * p + k] = 1.0, D2[k * p + k + 1] = -2.0, D2[k * p + k + 2] = 1.0;
+    check_kink_map(fused_lasso(lasso1_pen(product<uam<ld::laplace1_distrib>>({{}, 4, 1, nullptr})),
+                               lpen::difference_map<1>(p)),
+                   p, 4, D1, "first differences over laplace1");
+    check_kink_map(fused2_enet(enet_pen(product<uam<ld::enet_distrib>>({{}, 3, 1, nullptr})), lpen::difference_map<2>(p)),
+                   p, 3, D2, "second differences over enet");
+  }
+  // no kinks: no rows
+  check_kink_map(ridge1_pen(product<uam<ld::gaussian1_distrib>>({{}, 3, 1, nullptr})), 3, 0, {}, "gaussian1");
+  // radial kinks have no linear map
+  static_assert(mvpe1_pen::kinks == lpen::penalty_kink_geometry::radial);
+  laplace::engine::penalty_evaluator_of<mvpe1_pen> r(mvpe1_pen(ld::mvpowerexp1_distrib<iso>(iso(3))));
+  double b[3] = {0.1, 0.2, 0.3}, o[3];
+  CHECK_THROWS_AS((void)r.kink_map_rows(), std::invalid_argument);
+  CHECK_THROWS_AS(r.kink_map_apply(b, o), std::invalid_argument);
+  CHECK_THROWS_AS(r.kink_map_apply_transpose(b, o), std::invalid_argument);
+}
+
+// the gradient of the smooth remainder r = pen - sum_j rate_j |s_j - c_j| through kink_remainder_derivative
+// against central differences of r, at points on and off the kinks (r is smooth across them)
+template <class P>
+void check_remainder(const P& pen, const std::vector<double>& theta, const std::vector<double>& beta,
+                     const std::vector<double>& closed, const char* what) {
+  INFO(what);
+  laplace::engine::penalty_evaluator_of<P> e(pen);
+  e.set_theta(theta.data());
+  const int d = e.dim(), rows = e.kink_map_rows();
+  auto r = [&](std::vector<double> b) {
+    std::vector<double> sv(rows);
+    e.kink_map_apply(b.data(), sv.data());
+    double v = e.value(b.data());
+    for (int j = 0; j < rows; ++j) {
+      const auto k = e.kink_slope(j);
+      v -= k.rate * std::abs(sv[j] - k.location);
+    }
+    return v;
+  };
+  std::vector<double> g(d);
+  REQUIRE(e.kink_remainder_derivative(1, 0, nullptr, beta.data(), g.data()));
+  const double h = 1e-6;
+  for (int j = 0; j < d; ++j) {
+    auto up = beta, dn = beta;
+    up[j] += h, dn[j] -= h;
+    const double fd = (r(up) - r(dn)) / (2 * h);
+    INFO("coordinate ", j, " remainder gradient ", g[j], " differences ", fd);
+    CHECK(std::abs(g[j] - fd) <= 1e-7 * std::max(1.0, std::abs(fd)));
+    // the closed form of the remainder's gradient
+    INFO("closed form ", closed[j]);
+    CHECK(std::abs(g[j] - closed[j]) <= 1e-14 * std::max(1.0, std::abs(closed[j])));
+  }
+}
+
+TEST_CASE("penalty kink slope: the smooth remainder's gradient through penalty_evaluator") {
+  // laplace1 with locations, one coordinate at its kink
+  const std::vector<double> mu0 = {0.3, -0.5, 1.1};
+  check_remainder(lasso1_pen(product<uam<ld::laplace1_distrib>>({{}, 3, 1, nullptr}), mu0.data()), {0.7},
+                  {0.3, 0.2, 0.4}, {0.0, 0.0, 0.0}, "laplace1 with a location");
+  check_remainder(enet_pen(product<uam<ld::enet_distrib>>({{}, 2, 1, nullptr})), {3.0, 0.6}, {0.0, -0.8},
+                  {0.0, 3.0 * 0.4 * -0.8}, "enet, one coordinate at 0 (remainder lambda (1 - alpha) beta^2 / 2)");
+  check_remainder(lpen::scad_penalty{2}, {1.2}, {0.0, 0.5}, {0.0, 0.0}, "scad, inside the first branch");
+  // a diagonal map with a location and unequal weights: kinks at mu0_j / w_j, the second one hit
+  static const std::vector<double> wts = {0.5, 2.0, 1.3}, m3 = {0.4, -0.1, 0.05};
+  check_remainder(diag_lasso(lasso2_pen(product<uam<ld::laplace2_distrib>>({{}, 3, 1, nullptr}), m3.data()),
+                             lpen::diagonal_map(wts.data(), 3)),
+                  {25.0}, {0.3, -0.1 / 2.0, 0.6}, {0.0, 0.0, 0.0}, "diagonal map over laplace2");
+  // first differences with a location, the second difference at its kink
+  static const std::vector<double> m4 = {-0.8, 0.1, 0.0};
+  check_remainder(fused_lasso(lasso1_pen(product<uam<ld::laplace1_distrib>>({{}, 3, 1, nullptr}), m4.data()),
+                              lpen::difference_map<1>(4)),
+                  {0.5}, {0.2, -0.3, -0.2, 0.7}, {0.0, 0.0, 0.0, 0.0}, "first differences over laplace1");
+  // second differences over enet with a location: the remainder is c |D beta - mu0|^2 / 2, c = lambda (1 - alpha),
+  // its gradient D' c (D beta - mu0) by the chain rule; the second difference at its kink
+  {
+    static const std::vector<double> m5 = {0.1, 0.0, -0.3};
+    const std::vector<double> b5 = {0.3, -0.1, -0.3, -0.5, 0.4};  // D b5 = {0.2, 0, 1.1}: row 1 at its kink
+    const double c = 2.0 * (1.0 - 0.7);
+    std::vector<double> r(3), closed(5, 0.0);
+    for (int k = 0; k < 3; ++k) r[k] = c * (b5[k] - 2.0 * b5[k + 1] + b5[k + 2] - m5[k]);
+    for (int k = 0; k < 3; ++k) closed[k] += r[k], closed[k + 1] -= 2.0 * r[k], closed[k + 2] += r[k];
+    check_remainder(fused2_enet(enet_pen(product<uam<ld::enet_distrib>>({{}, 3, 1, nullptr}), m5.data()),
+                                lpen::difference_map<2>(5)),
+                    {2.0, 0.7}, b5, closed, "second differences over enet with a location");
+  }
+  // a kink of infinite slope has no smooth remainder
+  laplace::engine::penalty_evaluator_of<powerexp_pen> pe(powerexp_pen(product<uam<ld::powerexp_distrib>>({{}, 2, 1, nullptr})));
+  const double tp[2] = {1.0, 0.5}, b[2] = {0.1, 0.2};
+  double o[2];
+  pe.set_theta(tp);
+  CHECK_THROWS_AS(pe.kink_remainder_derivative(1, 0, nullptr, b, o), std::invalid_argument);
+}
+
 }  // namespace kink_slope_test

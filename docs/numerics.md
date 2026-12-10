@@ -18851,3 +18851,109 @@ took 359 s in the CUDA kernel, hence the cumulants only.
 
 **Open.** The domain at k >= 5 for orders 3 to 7 needs a more accurate rule for the orthants' truncated
 cumulants than the lattice.
+
+## The marginal criterion with penalties that have kinks of finite slope: V_B, its value and gradient (2026-12-10)
+
+**What.** A penalty with kinks of finite slope is, near each kink, rate_j |s_j - c_j| plus a function that is
+smooth there (`kink_slope_kind == finite`, 2026-12-09), with s_j a coordinate beta_j (kinks per coordinate,
+diagonal maps included) or row j of D beta (`linear_map`, the fused lasso). The Laplace criterion of a model
+with such a penalty cannot use the Hessian of the penalty at the inner minimum: the |.| terms have none at
+their kinks, and the coordinates that sit at a kink (the lasso's zeros) are where the posterior is least
+Gaussian. `laplace_marginal_criterion` now integrates the kink functionals near their kinks exactly against
+the Gaussian of the rest:
+
+V_B = F(x^) - (1/2) g~' H_f^-1 g~ + (1/2) log|H_f| - (q/2) log 2 pi - log L,
+
+with x^ the inner minimum of the composite objective (the smooth terms plus the penalties, fitted by proximal
+Newton), F the smooth part of the objective with the |.| terms of the near indices removed and those of the
+other indices kept, H_f the Hessian of the smooth part at x^, g~ its gradient plus the slopes rate_j sign(zeta_j)
+a_j of the indices taken as linear, zeta_j = s_j - c_j, and
+
+L = int_{R^k} N(b; m, S) exp(-sum_{j in N} rate_j |b_j|) db, m_j = zeta_j - a_j' H_f^-1 g~, S = A_N H_f^-1 A_N',
+
+the Gaussian-lasso integral over the near set N of k indices (`gaussian_laplace_cumulants` at order 2,
+2026-12-09, one call per point, kept for the value and the gradient). An index is near when it sits at its kink
+or its kink lies within 7.5 standard deviations of x^, |zeta_j| <= 7.5 sqrt(a_j' H_f^-1 a_j)
+(`kink_coordinates_near`); beyond, its |.| is linear on
+its side and is kept in F and g~ (`kink_coordinates_pruned`). For a Gaussian likelihood with fixed scale V_B is
+the exact log marginal likelihood. Where k exceeds the limit of `set_kink_orthant_limit` (default 3, admitted
+0 to 4) V_B is +inf and the point is counted in `kink_limit_exceeded`; the orthants of the sums are counted
+in `kink_orthants` and their time in `seconds_kink_integration`.
+
+The gradient in the outer coordinates u_a is that of the default path with three changes. The inner
+minimum's derivative v_a = -H_f^-1 (d grad F / d u_a) is projected off the indices at their kink (Z, a subset of
+N): w - Z_Z S_ZZ^-1 A_Z w, since x^ stays on its kinks as u moves. The mean shift of the tilted law
+mu_delta = -H_f^-1 g~ + Z_N S^-1 (mu_b - m) and its covariance through A = S^-1 (C_b - S) S^-1 (mu_b and C_b the
+tilted law's mean and covariance) replace H^-1 in the traces: M = H_f^-1 + Z_N A Z_N' + mu_delta mu_delta'.
+A hyperparameter's derivative gains s_a' mu_delta, a coordinate held on the criterion the column of H_full
+against mu_delta. With N empty these reduce to the default path's formulas.
+
+The smooth remainder r = pen - sum_j rate_j |s_j - c_j| reaches the inner objective as a smooth penalty term;
+its derivatives come from the new member `penalty_evaluator::kink_remainder_derivative`, which takes the
+penalty's own derivatives and, at order 1, removes rate_j sign(s_j - c_j) with sign(0) = 0 in the penalty's
+arithmetic (through a map against the inner penalty's kinks). `derivative` keeps refusing orders above
+`beta_regularity`.
+
+An index is at its kink when s_j = c_j. A kink per coordinate is tested exactly (zeta_j == 0): the proximal
+step sets beta_j to c_j by the same arithmetic that gives c_j (location, or location / w_j through a diagonal
+map), and the polishing step, one Newton step on the coordinates off their kinks, leaves it there. Through
+a map with more than one column per row the offset of a tied pair carries the rounding of the map (0.38 to
+0.64 eps of |c_j| + sum |a_jq x_q| on the fused test below), and the test admits 64 of those units. The set
+at the kink decides only two things: which directions v_a are projected (the gradient), and which
+coordinates the polishing step leaves where they are. The value of V_B does not depend on it: an index at
+its kink is in N either way, and N is decided by the 7.5 standard deviations alone. An index within 64 units
+of its kink but not on it would be taken as fixed there, an error in the gradient of the order of its
+distance to the kink.
+
+Refused at construction: radial kinks (group lasso), kinks of infinite slope (powerexp of shape below 1), an
+unnormalizable kinked penalty, an estimated hyperparameter of a kinked penalty, a map of rank below its rows,
+and a held coordinate under a kink (by the composite objective). Refused at the call: the expected information
+in the determinant with a kinked penalty, and the Hessian of the criterion with a kinked penalty.
+
+**References.** `tools/reference/engine_kinked_criterion.py` computes V_B by the same formula in mpmath at 40
+and 60 digits (they agree to 1e-25), with the orthant probabilities of k = 2 and 3 by one and two quadratures,
+on six models: Gaussian with k = 1, 2, 3, a Gaussian with one index pruned, Poisson with k = 1, Bernoulli with
+k = 2 (n 30 to 60, slopes under laplace1, the intercept on the criterion). Where p = 1 it also computes the exact
+V = -log int exp(-F) by quadrature: on the Gaussian V_B - V = 5e-60, on the Poisson -0.0088 (the approximation).
+
+**Test.** `test_kinked_criterion`:
+
+| check | worst error, gcc | CUDA | bound |
+|---|---|---|---|
+| V_B against mpmath, 6 models | 3.4e-16 relative | 3.4e-16 | 1e-13 |
+| dV_B/dpsi against central differences (h = 1e-5) | 4.6e-10 relative | 2.2e-10 | 1e-8 |
+| gradient against differences, dense, selected, automatic routes: lasso, lasso far from its kinks, elastic net, diagonal map with location and unequal weights, fused map with location | 2.8e-9 | 3.1e-9 | 2e-8 |
+| the same at k = 4 (limit raised) | 4.6e-9 | 3.0e-9 | 2e-8 |
+| jump of V across a change of the near or pruned set, bracketed to 2^-40 | 2.1e-14 relative | 2.1e-14 | 1e-12 |
+
+The differences carry about eps V / h = 8e-9 of rounding. Also tested: the limit (+inf and one count below k,
+the same value back at k; k = 5 above every admitted limit), the refusals with their messages, and in
+`test_kink_slope` the remainder's gradient against differences for laplace1 with locations, enet, SCAD, a
+diagonal map and first differences, at points on their kinks.
+
+**Cost.** Benchmark `engine_kinked_cost`: a Gaussian model with n rows, slopes under laplace1 at the kink (k of
+them, k = 0 to 3) against the same model with the default path; value and gradient of the criterion at one
+point, best of 5, seconds; "kink" is `seconds_kink_integration`.
+
+| n | build | k = 0 default / kinked | k = 1 | k = 2 | k = 3 | kink at k = 2 | kink at k = 3 |
+|---|---|---|---|---|---|---|---|
+| 1e4 | gcc, 1 thread | 0.0150 / 0.0176 | 0.0152 / 0.0186 | 0.0153 / 0.0192 | 0.0153 / 0.163 | 0.0012 | 0.143 |
+| 1e4 | gcc, 16 threads | 0.0045 / 0.0053 | 0.0044 / 0.0052 | 0.0042 / 0.0063 | 0.0045 / 0.150 | 0.0012 | 0.147 |
+| 1e4 | CUDA | 0.0051 / 0.0062 | 0.0052 / 0.0057 | 0.0048 / 0.0074 | 0.0048 / 0.136 | 0.0012 | 0.129 |
+| 1e5 | gcc, 1 thread | 0.149 / 0.160 | 0.147 / 0.158 | 0.147 / 0.160 | 0.147 / 0.263 | 0.0007 | 0.107 |
+| 1e5 | gcc, 16 threads | 0.0196 / 0.0213 | 0.0197 / 0.0214 | 0.0197 / 0.0222 | 0.0199 / 0.132 | 0.0007 | 0.110 |
+| 1e5 | CUDA | 0.0062 / 0.0067 | 0.0062 / 0.0067 | 0.0057 / 0.0069 | 0.0057 / 0.099 | 0.0006 | 0.093 |
+
+The composite inner fit (proximal Newton and polishing) costs 8 to 20 per cent over the default path at k = 0
+and 1. At k = 2 the integral adds about a millisecond; at k = 3 it adds 0.09 to 0.15 s per point on every build
+(the orthant sums run on the host, one thread), which dominates the evaluation. Its time depends on the point,
+not on n.
+
+**Gate.** `engine_reml_fit lk` (n 1e5, 513 coordinates, no kinked penalty), HEAD against this change, best of 5:
+on gcc the criterion and the outer coordinates are the same bits at 1 thread (43613.719402283714) and at 16
+(43613.719402283794), times 1.225 -> 1.218 s and 0.197 -> 0.193 s. On CUDA the times are 0.0777 -> 0.0778 s;
+the criterion is 43613.71940228391 -> 43613.719402283808, inside the run-to-run spread of HEAD itself on CUDA
+(...663 to ...838 over repeated runs, atomic reductions), so the CUDA gate is a spread, not bit identity.
+
+**Not covered.** The Hessian of V_B, the cubic correction of V_B beyond the Gaussian approximation of the smooth part, estimated hyperparameters of
+a kinked penalty, the expected information with kinks, k above 4.

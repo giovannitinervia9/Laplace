@@ -90,6 +90,7 @@
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
+#include <laplace/math/gaussian_laplace.hpp>
 #include <laplace/sparse/sparse_ldlt.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -107,6 +108,62 @@
 namespace laplace::engine {
 
 namespace detail_marginal {
+
+// The smooth remainder r = pen - sum_j rate_j |s_j - c_j| of a penalty whose kinks have a finite slope, as a
+// smooth penalty: its value, and its derivatives in beta from the wrapped evaluator, which gives those of
+// the remainder above beta_regularity. Its hyperparameters are fixed (no derivative in theta is asked).
+class kink_remainder_evaluator final : public penalty_evaluator {
+ public:
+  explicit kink_remainder_evaluator(std::unique_ptr<penalty_evaluator> e) : e_(std::move(e)) {}
+  int dim() const override { return e_->dim(); }
+  int theta_size() const override { return e_->theta_size(); }
+  penalty::penalty_normalization normalization() const override { return e_->normalization(); }
+  penalty::penalty_kink_geometry kinks() const override { return penalty::penalty_kink_geometry::none; }
+  int beta_regularity() const override { return distrib::infinitely_smooth; }
+  int theta_regularity() const override { return e_->theta_regularity(); }
+  bool has_prox() const override { return false; }
+  penalty::penalty_structure structure() const override { return e_->structure(); }
+  double weak_convexity() const override { return 0.0; }
+  penalty::penalty_kink_slope_kind kink_slope_kind() const override { return penalty::penalty_kink_slope_kind::none; }
+  penalty::penalty_kink_slope kink_slope(int) const override { return {0.0, 0.0}; }
+  int kink_map_rows() const override { return 0; }
+  void kink_map_apply(const double*, double*) const override {}
+  void kink_map_apply_transpose(const double*, double*) const override {}
+  int n_blocks() const override { return e_->n_blocks(); }
+  int block_start(int g) const override { return e_->block_start(g); }
+  void set_theta(const double* theta) override { e_->set_theta(theta); }
+  double value(const double* beta) override {
+    const int r = e_->kink_map_rows();
+    std::vector<double> s(r);
+    e_->kink_map_apply(beta, s.data());
+    double v = e_->value(beta);
+    for (int j = 0; j < r; ++j) {
+      const auto k = e_->kink_slope(j);
+      v -= k.rate * std::abs(s[j] - k.location);
+    }
+    return v;
+  }
+  bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
+    if (K > 0) throw std::invalid_argument("kink_remainder_evaluator: the hyperparameters of a kinked penalty are fixed");
+    if (J == 0) {
+      out[0] = value(beta);
+      return true;
+    }
+    return e_->kink_remainder_derivative(J, K, idx, beta, out);
+  }
+  bool kink_remainder_derivative(int, int, const int*, const double*, double*) override {
+    throw std::invalid_argument("kink_remainder_evaluator: the remainder has no kinks");
+  }
+  void prox(const double*, double, double*) override {
+    throw std::invalid_argument("kink_remainder_evaluator: no proximal operator");
+  }
+  std::unique_ptr<penalty_evaluator> clone() const override {
+    return std::make_unique<kink_remainder_evaluator>(e_->clone());
+  }
+
+ private:
+  std::unique_ptr<penalty_evaluator> e_;
+};
 
 // X_a = Hi dH_a (N x N, dense) for the A matrices dH_a given in compressed columns (cp: A blocks of
 // N + 1 offsets into rows and vals), then tr(X_a X_b) = tr(Hi dH_a Hi dH_b) for the pairs a <= b in
@@ -187,6 +244,11 @@ struct marginal_criterion_counts {
   long factor_nonzeros = 0;             ///< entries of the factor of \f$H\f$ below its diagonal, at the last factorization
   latent_inverse_route latent_inverse_used = latent_inverse_route::dense;  ///< the route of the last evaluation of the derivatives (dense or selected)
   row_accumulator_route outer_accumulator_route_used = row_accumulator_route::stack;  ///< where the last outer pass kept a block's sums
+  long kink_coordinates_near = 0;       ///< kink indices in the near set \f$N\f$ (at their kink or within 7.5 standard deviations), summed over the evaluations of the value
+  long kink_coordinates_pruned = 0;     ///< kink indices outside \f$N\f$, taken as linear on their side, summed over the evaluations of the value
+  long kink_orthants = 0;               ///< orthants \f$2^k\f$ of each Gaussian-lasso integral, summed
+  long kink_limit_exceeded = 0;         ///< points where \f$k\f$ or the number of indices at their kink exceeded the limit of set_kink_orthant_limit(): \f$+\infty\f$
+  double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
 };
 
 /**
@@ -233,10 +295,13 @@ class laplace_marginal_criterion {
                              std::vector<penalty_hyperparameter> hyperparameters, std::vector<int> outer_coordinates,
                              std::vector<int> fixed, std::vector<double> x0, optimizers::newton_optimizer<> inner_newton = {})
       : model_(&m), n_(m.n_coordinates()), hyper_(std::move(hyperparameters)), psi_(std::move(outer_coordinates)),
-        inner_(m, penalties, natural_at_zero(hyper_), row_curvature::observed_else_expected, held_list(psi_, fixed)),
+        inner_(m, inner_terms(penalties), natural_at_zero(hyper_), row_curvature::observed_else_expected,
+               held_list(psi_, fixed)),
         newton_(inner_newton), xhat_(std::move(x0)), held_(n_, 0), penalties_(std::move(penalties)),
         held_list_(held_list(psi_, fixed)) {
     if (static_cast<int>(xhat_.size()) != n_) throw std::invalid_argument("laplace_marginal_criterion: x0 must have N entries");
+    for (const auto& t : penalties_)
+      if (t.penalty->kinks() != penalty::penalty_kink_geometry::none) kinked_terms_.push_back(t);
     for (int c : psi_) held_[c] = 1;
     for (int c : fixed) held_[c] = 1;
     q_ = 0;
@@ -260,6 +325,12 @@ class laplace_marginal_criterion {
     if (n_outer() < 1) throw std::invalid_argument("laplace_marginal_criterion: an empty outer vector");
     // the order-four pass on the scratch route must fit the device
     detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
+    if (!kinked_terms_.empty()) {
+      composite_.emplace(m, penalties_, natural_at_zero(hyper_), row_curvature::observed_else_expected, held_list_);
+      prox_.stop_rule.tolerance = inner_newton.stop_rule.tolerance;
+      prox_.max_iterations = std::max(prox_.max_iterations, inner_newton.max_iterations);
+      build_kinks();
+    }
   }
 
   /**
@@ -345,11 +416,32 @@ class laplace_marginal_criterion {
    * \param information The information of the determinant.
    */
   void set_determinant_information(marginal_determinant_information information) {
+    if (information == marginal_determinant_information::expected && !kinked_terms_.empty())
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: the expected information with a penalty with kinks is not in this version");
     info_ = information;
     level_ = -1;
     u_last_.clear();
     if (info_ == marginal_determinant_information::expected && !expected_inner_)
       expected_inner_.emplace(*model_, penalties_, natural_at_zero(hyper_), row_curvature::expected, held_list_);
+  }
+  /**
+   * \ingroup engine
+   * \brief Largest number \f$k\f$ of near kink indices admitted for orthant integration (default 3, admitted 0 to 4).
+   *
+   * At a point where \f$k\f$ or the number of indices at their kink exceeds `limit`, the criterion returns
+   * \f$+\infty\f$ and increments marginal_criterion_counts::kink_limit_exceeded. The Gaussian-lasso integral
+   * sums over \f$2^k\f$ orthants. Drops the cached evaluation.
+   * \param limit The limit, admitted from 0 to 4.
+   * \throws std::invalid_argument when `limit` is outside 0 to 4.
+   * \see marginal_criterion_counts::kink_limit_exceeded, marginal_criterion_counts::kink_orthants, \ref engine
+   */
+  void set_kink_orthant_limit(int limit) {
+    if (limit < 0 || limit > 4)
+      throw std::invalid_argument("laplace_marginal_criterion: the kink orthant limit is admitted from 0 to 4");
+    kink_limit_ = limit;
+    level_ = -1;
+    u_last_.clear();
   }
   /**
    * \ingroup engine
@@ -441,6 +533,26 @@ class laplace_marginal_criterion {
   marginal_criterion_counts counts_;
   std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
   std::vector<int> held_list_;
+  std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
+  int kink_limit_ = 3;
+  // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
+  // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
+  struct kink_functional {
+    double location = 0.0, rate = 0.0;
+    std::vector<int> col;
+    std::vector<double> val;
+    bool unit = false;  // a_j = e_col[0]: a kink per coordinate
+  };
+  std::vector<kink_functional> kinks_;
+  std::optional<row_model_composite_objective<List, optimizers::sparse_curvature_matrix>> composite_;
+  optimizers::proximal_newton_optimizer<> prox_{};
+  // at the last point: the near set N and the indices at their kink Z (Z within N), the columns z_j = Hi a_j
+  // over N, Sigma_NN (k x k, column-major), and for the gradient the tilted mean of delta and
+  // Amat = Sigma^-1 (C - Sigma) Sigma^-1
+  std::vector<int> near_, at_kink_;
+  std::vector<std::vector<double>> zcol_;
+  std::vector<double> sig_, mu_delta_, amat_;
+  bool near_active_ = false;
   marginal_determinant_information info_ = marginal_determinant_information::observed;
   std::optional<row_model_objective<List, optimizers::sparse_curvature_matrix>> expected_inner_;
   sparse::sparse_ldlt ldlt_expected_;               // the factor of I_E
@@ -473,6 +585,69 @@ class laplace_marginal_criterion {
       throw std::invalid_argument(std::string("laplace_marginal_criterion: ") + level + " asks order " +
                                   std::to_string(order) + " in beta of every penalty, and a penalty has beta_regularity " +
                                   std::to_string(beta_regularity_));
+  }
+
+  // the penalties of the inner objective: every term when none has kinks (today's path, the same vector);
+  // otherwise the smooth terms, after the refusals of the kinked ones
+  static std::vector<penalty_term> inner_terms(const std::vector<penalty_term>& p) {
+    std::vector<penalty_term> smooth;
+    bool kinked = false;
+    for (const auto& t : p) {
+      if (!t.penalty) throw std::invalid_argument("laplace_marginal_criterion: a term without a penalty");
+      const auto& e = *t.penalty;
+      if (e.kinks() == penalty::penalty_kink_geometry::none) {
+        smooth.push_back(t);
+        continue;
+      }
+      kinked = true;
+      check_kinked_term(t);
+      penalty_term r = t;
+      r.penalty = std::make_shared<detail_marginal::kink_remainder_evaluator>(t.penalty->clone());
+      smooth.push_back(std::move(r));
+    }
+    return kinked ? smooth : p;
+  }
+  static void check_kinked_term(const penalty_term& t) {
+    const auto& e = *t.penalty;
+    const std::string who = "laplace_marginal_criterion: ";
+    if (e.normalization() == penalty::penalty_normalization::unnormalizable)
+      throw std::invalid_argument(who + "an unnormalizable penalty has no marginal likelihood");
+    if (e.kinks() == penalty::penalty_kink_geometry::radial)
+      throw std::invalid_argument(who + "a penalty with radial kinks (group lasso) has no integral by orthants; give it a "
+                                        "smooth penalty or hold its coordinates");
+    if (e.kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
+      throw std::invalid_argument(who + "a kink of infinite slope (a cusp, such as powerexp of shape below 1) has no "
+                                        "integral by orthants");
+    for (int a : t.theta_source)
+      if (a >= 0) throw std::invalid_argument(who + "a hyperparameter of a penalty with kinks must be fixed in this version");
+    if (e.kinks() == penalty::penalty_kink_geometry::linear_map && kink_map_rank(e) < e.kink_map_rows())
+      throw std::invalid_argument(who + "a linear map with kinks of rank below its number of rows");
+  }
+  // the rank of the kink map D (rows x dim) from its columns D e_j, by elimination with partial pivoting
+  static int kink_map_rank(const penalty_evaluator& e) {
+    const int r = e.kink_map_rows(), d = e.dim();
+    std::vector<double> D(static_cast<std::size_t>(r) * d), u(d, 0.0), s(r);
+    double scale = 0.0;
+    for (int j = 0; j < d; ++j) {
+      u[j] = 1.0;
+      e.kink_map_apply(u.data(), s.data());
+      u[j] = 0.0;
+      for (int i = 0; i < r; ++i) D[i * d + j] = s[i], scale = std::max(scale, std::abs(s[i]));
+    }
+    int rank = 0;
+    for (int j = 0; j < d && rank < r; ++j) {
+      int p = rank;
+      for (int i = rank + 1; i < r; ++i)
+        if (std::abs(D[i * d + j]) > std::abs(D[p * d + j])) p = i;
+      if (std::abs(D[p * d + j]) <= 1e-12 * scale) continue;
+      for (int k = 0; k < d; ++k) std::swap(D[p * d + k], D[rank * d + k]);
+      for (int i = rank + 1; i < r; ++i) {
+        const double f = D[i * d + j] / D[rank * d + j];
+        for (int k = j; k < d; ++k) D[i * d + k] -= f * D[rank * d + k];
+      }
+      ++rank;
+    }
+    return rank;
   }
 
   static std::vector<int> held_list(const std::vector<int>& a, const std::vector<int>& b) {
@@ -508,6 +683,10 @@ class laplace_marginal_criterion {
         V_ = std::numeric_limits<double>::infinity();
         return;
       }
+    if (!kinked_terms_.empty()) {
+      fit_value_kinked(theta);
+      return;
+    }
     inner_.set_hyperparameters(theta);
     optimizers::optimizer_vector x0("x0", n_);
     for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
@@ -580,6 +759,300 @@ class laplace_marginal_criterion {
       }
     }
     V_ = F + 0.5 * det().log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi);
+  }
+
+  // ---------------------------------------------------------------- route B (penalties with kinks)
+  //
+  // The kink functionals of every replicate of every kinked term, from the evaluator's kink map (D by
+  // its columns) and its kink_slope at the fixed hyperparameters; indices of rate 0 carry no kink.
+  void build_kinks() {
+    for (const auto& t : kinked_terms_) {
+      auto e = t.penalty->clone();
+      e->set_theta(t.theta_value.data());
+      const int r = e->kink_map_rows(), d = e->dim();
+      std::vector<double> D(static_cast<std::size_t>(r) * d), unit(d, 0.0), s(r);
+      for (int j = 0; j < d; ++j) {
+        unit[j] = 1.0;
+        e->kink_map_apply(unit.data(), s.data());
+        unit[j] = 0.0;
+        for (int i = 0; i < r; ++i) D[i * d + j] = s[i];
+      }
+      const bool per_coordinate = e->kinks() == penalty::penalty_kink_geometry::per_coordinate;
+      for (const auto& rep : t.replicates)
+        for (int i = 0; i < r; ++i) {
+          const auto ks = e->kink_slope(i);
+          if (ks.rate == 0.0) continue;
+          kink_functional k;
+          k.location = ks.location, k.rate = ks.rate, k.unit = per_coordinate;
+          for (int j = 0; j < d; ++j)
+            if (D[i * d + j] != 0.0) k.col.push_back(rep[j]), k.val.push_back(D[i * d + j]);
+          kinks_.push_back(std::move(k));
+        }
+    }
+  }
+  // s_j - c_j at x^ for every kink index
+  std::vector<double> kink_offsets() const {
+    std::vector<double> z(kinks_.size());
+    for (std::size_t j = 0; j < kinks_.size(); ++j) {
+      double s = 0.0;
+      for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) s += kinks_[j].val[q] * xhat_[kinks_[j].col[q]];
+      z[j] = s - kinks_[j].location;
+    }
+    return z;
+  }
+  // an index sits at its kink when s_j = c_j. A kink per coordinate (s_j = x_q) is tested exactly: the
+  // proximal step sets x_q to c_j by the same arithmetic that gives c_j (location, or location / w_j
+  // through a diagonal map), and the polishing step leaves it there. Through a map with more than one
+  // column per row, s_j - c_j carries the rounding of the map, and the test admits 64 eps of
+  // |c_j| + sum |a_jq x_q|
+  bool at_kink(std::size_t j, double zeta) const {
+    if (kinks_[j].unit) return zeta == 0.0;
+    double scale = std::abs(kinks_[j].location);
+    for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) scale += std::abs(kinks_[j].val[q] * xhat_[kinks_[j].col[q]]);
+    return std::abs(zeta) <= 64.0 * std::numeric_limits<double>::epsilon() * scale;
+  }
+  std::vector<double> kink_dense(std::size_t j) const {
+    std::vector<double> a(n_, 0.0);
+    for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) a[kinks_[j].col[q]] = kinks_[j].val[q];
+    return a;
+  }
+  double kink_dot(std::size_t j, const std::vector<double>& w) const {
+    double s = 0.0;
+    for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) s += kinks_[j].val[q] * w[kinks_[j].col[q]];
+    return s;
+  }
+  // x = A^-1 b for a small dense k x k matrix (column-major), Gaussian elimination with partial pivoting
+  static std::vector<double> small_solve(int k, std::vector<double> A, std::vector<double> b) {
+    for (int c = 0; c < k; ++c) {
+      int p = c;
+      for (int r = c + 1; r < k; ++r)
+        if (std::abs(A[r + k * c]) > std::abs(A[p + k * c])) p = r;
+      for (int q = 0; q < k; ++q) std::swap(A[c + k * q], A[p + k * q]);
+      std::swap(b[c], b[p]);
+      for (int r = c + 1; r < k; ++r) {
+        const double f = A[r + k * c] / A[c + k * c];
+        for (int q = c; q < k; ++q) A[r + k * q] -= f * A[c + k * q];
+        b[r] -= f * b[c];
+      }
+    }
+    for (int c = k - 1; c >= 0; --c) {
+      for (int q = c + 1; q < k; ++q) b[c] -= A[c + k * q] * b[q];
+      b[c] /= A[c + k * c];
+    }
+    return b;
+  }
+  // w - Z_Z Sigma_ZZ^-1 A_Z w: the component of w that leaves the indices at their kink where they are
+  // (the inverse of H restricted to the coordinates off their kink, applied through Hi; part 2.2 of the note)
+  void project_off_kinks(std::vector<double>& w) const {
+    const int z = static_cast<int>(at_kink_.size());
+    if (z == 0) return;
+    std::vector<int> pos(z);
+    for (int i = 0; i < z; ++i)
+      pos[i] = static_cast<int>(std::find(near_.begin(), near_.end(), at_kink_[i]) - near_.begin());
+    std::vector<double> S(static_cast<std::size_t>(z) * z), b(z);
+    const int k = static_cast<int>(near_.size());
+    for (int i = 0; i < z; ++i) {
+      b[i] = kink_dot(at_kink_[i], w);
+      for (int l = 0; l < z; ++l) S[i + z * l] = sig_[pos[i] + k * pos[l]];
+    }
+    const auto y = small_solve(z, S, b);
+    for (int i = 0; i < z; ++i)
+      for (int r = 0; r < n_; ++r) w[r] -= zcol_[pos[i]][r] * y[i];
+  }
+
+  bool record_inner(const inner_fit_report& r) {
+    ++counts_.inner_fits;
+    for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
+    counts_.inner_kernels.seconds += r.kernels.seconds;
+    counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
+    counts_.inner_kernels.reused += r.kernels.reused;
+    counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);
+    if (r.optimizer.status == optimizers::optimizer_status::stalled) ++counts_.inner_stalls;
+    if (!optimizers::optimizer_succeeded(r.optimizer.status)) {
+      ++counts_.inner_failures;
+      counts_.last_inner_failure = r.optimizer.status;
+      return false;
+    }
+    return true;
+  }
+
+  // f and H_f at x^ (f the smooth part: the likelihood, the smooth penalties and the kinked ones' smooth
+  // remainders), then the factor; false when H_f is not positive definite
+  bool observe_kinked(optimizers::optimizer_vector& g, double& F) {
+    const auto xv = point_view();
+    auto t0 = clock::now();
+    F = inner_.observed_value_gradient_curvature(xv, g, Hs_);
+    counts_.seconds_observed += std::chrono::duration<double>(clock::now() - t0).count();
+    t0 = clock::now();
+    const auto out = ldlt_.factorize(n_, Hs_.col_ptr.data(), Hs_.row_idx.data(), Hs_.values.data());
+    const double tf = std::chrono::duration<double>(clock::now() - t0).count();
+    counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
+    counts_.factor_nonzeros = ldlt_.factor_nonzeros();
+    if (out != sparse::sparse_ldlt_outcome::positive_definite) {
+      ++counts_.not_positive_definite;
+      return false;
+    }
+    return true;
+  }
+
+  // the near set N, Z within it, the columns z_j and Sigma_NN at x^; false (+inf, counted) when k or |Z|
+  // exceeds the limit
+  bool near_set(const std::vector<double>& zeta, bool only_at_kink) {
+    near_.clear(), at_kink_.clear(), zcol_.clear();
+    std::vector<int> z;
+    for (std::size_t j = 0; j < kinks_.size(); ++j)
+      if (at_kink(j, zeta[j])) z.push_back(static_cast<int>(j));
+    if (static_cast<int>(z.size()) > kink_limit_) return false;
+    // ponytail: one solve per kink index for its variance a_j' Hi a_j; the selected inverse would give the
+    // per-coordinate ones without solves if many kinked coordinates make this slow
+    for (std::size_t j = 0; j < kinks_.size(); ++j) {
+      const bool isz = std::find(z.begin(), z.end(), static_cast<int>(j)) != z.end();
+      if (only_at_kink && !isz) continue;
+      auto col = hi_times(kink_dense(j));
+      const double var = kink_dot(j, col);
+      if (isz || std::abs(zeta[j]) <= kink_pruning_threshold * std::sqrt(var)) {
+        near_.push_back(static_cast<int>(j));
+        if (isz) at_kink_.push_back(static_cast<int>(j));
+        zcol_.push_back(std::move(col));
+        if (static_cast<int>(near_.size()) > kink_limit_) return false;
+      }
+    }
+    const int k = static_cast<int>(near_.size());
+    sig_.assign(static_cast<std::size_t>(k) * k, 0.0);
+    for (int i = 0; i < k; ++i)
+      for (int l = 0; l < k; ++l) sig_[i + k * l] = kink_dot(near_[i], zcol_[l]);
+    return true;
+  }
+  static constexpr double kink_pruning_threshold = 7.5;  // z*, fixed (decided 2026-12-07)
+
+  void fit_value_kinked(const std::vector<double>& theta) {
+    const double inf = std::numeric_limits<double>::infinity();
+    near_active_ = false;
+    near_.clear(), at_kink_.clear(), zcol_.clear();
+    inner_.set_hyperparameters(theta);
+    composite_->set_hyperparameters(theta);
+    optimizers::optimizer_vector x0("x0", n_);
+    for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
+    for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
+    auto t0 = clock::now();
+    const auto r = fit_inner(*composite_, x0, prox_);
+    counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+    V_ = inf;
+    if (!record_inner(r)) return;
+    for (int j = 0; j < n_; ++j) xhat_[j] = r.optimizer.point(j);
+    optimizers::optimizer_vector g("g", n_);
+    double F = 0.0;
+    std::vector<double> zeta;
+    // the observed f and H_f at x^, then one Newton step on the coordinates off their kink (the
+    // polishing step), the indices at their kink held there
+    for (int step = 0; step < 2; ++step) {
+      if (!observe_kinked(g, F)) return;
+      zeta = kink_offsets();
+      if (step == 1 || !polish_) break;
+      if (!near_set(zeta, true)) {
+        ++counts_.kink_limit_exceeded;
+        return;
+      }
+      std::vector<double> d(n_, 0.0);
+      for (int j = 0; j < n_; ++j) d[j] = held_[j] ? 0.0 : -g(j);
+      for (std::size_t j = 0; j < kinks_.size(); ++j) {
+        if (std::find(at_kink_.begin(), at_kink_.end(), static_cast<int>(j)) != at_kink_.end()) continue;
+        const double sg = zeta[j] > 0.0 ? 1.0 : -1.0;
+        for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) d[kinks_[j].col[q]] -= kinks_[j].rate * sg * kinks_[j].val[q];
+      }
+      d = hi_times(d);
+      project_off_kinks(d);
+      for (int j : at_kink_)
+        if (kinks_[j].unit) d[kinks_[j].col[0]] = 0.0;  // a coordinate at its kink stays exactly there
+      // a step that carries an index across its kink is not taken
+      bool crosses = false;
+      for (std::size_t j = 0; j < kinks_.size(); ++j) {
+        if (std::find(at_kink_.begin(), at_kink_.end(), static_cast<int>(j)) != at_kink_.end()) continue;
+        const double z2 = zeta[j] + kink_dot(j, d);
+        crosses = crosses || z2 * zeta[j] <= 0.0;
+      }
+      if (crosses) break;
+      for (int j = 0; j < n_; ++j)
+        if (!held_[j]) xhat_[j] += d[j];
+      ++counts_.polishing_steps;
+    }
+    t0 = clock::now();
+    if (!near_set(zeta, false)) {
+      ++counts_.kink_limit_exceeded;
+      return;
+    }
+    const int k = static_cast<int>(near_.size());
+    counts_.kink_coordinates_near += k;
+    counts_.kink_coordinates_pruned += static_cast<long>(kinks_.size()) - k;
+    // g~ = g plus the linear parts of the pruned indices, h = Hi g~, and the pruned |.| back into F
+    std::vector<double> gt(n_, 0.0);
+    for (int j = 0; j < n_; ++j) gt[j] = held_[j] ? 0.0 : g(j);
+    double Fp = 0.0;
+    for (std::size_t j = 0; j < kinks_.size(); ++j) {
+      if (std::find(near_.begin(), near_.end(), static_cast<int>(j)) != near_.end()) continue;
+      const double sg = zeta[j] > 0.0 ? 1.0 : -1.0;
+      Fp += kinks_[j].rate * std::abs(zeta[j]);
+      for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) gt[kinks_[j].col[q]] += kinks_[j].rate * sg * kinks_[j].val[q];
+    }
+    const auto h = hi_times(gt);
+    double gh = 0.0;
+    for (int j = 0; j < n_; ++j) gh += gt[j] * h[j];
+    double logL = 0.0;
+    mu_delta_.assign(n_, 0.0);
+    for (int j = 0; j < n_; ++j) mu_delta_[j] = -h[j];
+    amat_.assign(static_cast<std::size_t>(k) * k, 0.0);
+    if (k > 0) {
+      // the law of the k functionals, the kink at 0: b ~ N(m, Sigma_NN) exp(-sum lambda |b|)
+      std::vector<double> m(k), lam(k), Sp(k * (k + 1) / 2);
+      for (int i = 0; i < k; ++i) {
+        m[i] = zeta[near_[i]] - kink_dot(near_[i], h);
+        lam[i] = kinks_[near_[i]].rate;
+        for (int l = 0; l <= i; ++l) Sp[i * (i + 1) / 2 + l] = sig_[i + k * l];
+      }
+      std::vector<double> kap((k + 1) * (k + 2) / 2), w(math::gaussian_laplace_scratch(k, 2));
+      logL = math::gaussian_laplace_cumulants(k, 2, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
+      counts_.kink_orthants += 1L << k;
+      if (!std::isfinite(logL)) {
+        ++counts_.not_positive_definite;
+        return;
+      }
+      // b = Sigma^-1 (mu_b - m), mu_delta = -h + Z_N b; Amat = Sigma^-1 (C - Sigma) Sigma^-1
+      std::vector<double> dm(k), C(static_cast<std::size_t>(k) * k);
+      for (int i = 0; i < k; ++i) dm[i] = kap[1 + i] - m[i];
+      for (int i = 0, q = k + 1; i < k; ++i)
+        for (int l = i; l < k; ++l, ++q) C[i + k * l] = C[l + k * i] = kap[q] - sig_[i + k * l];
+      const auto bb = small_solve(k, sig_, dm);
+      for (int i = 0; i < k; ++i)
+        for (int r2 = 0; r2 < n_; ++r2) mu_delta_[r2] += zcol_[i][r2] * bb[i];
+      std::vector<double> X(static_cast<std::size_t>(k) * k), col(k);
+      for (int l = 0; l < k; ++l) {  // X = Sigma^-1 (C - Sigma), then Amat = X Sigma^-1 = (Sigma^-1 X')'
+        for (int i = 0; i < k; ++i) col[i] = C[i + k * l];
+        const auto x = small_solve(k, sig_, col);
+        for (int i = 0; i < k; ++i) X[i + k * l] = x[i];
+      }
+      for (int l = 0; l < k; ++l) {
+        for (int i = 0; i < k; ++i) col[i] = X[l + k * i];
+        const auto x = small_solve(k, sig_, col);
+        for (int i = 0; i < k; ++i) amat_[i + k * l] = x[i];
+      }
+      near_active_ = true;
+    }
+    // F of inner_ holds the smooth remainders without any |.|: V_B = F_total - sum_N lambda |s - c| - ...
+    // takes back the pruned indices' |.| only
+    const double tk = std::chrono::duration<double>(clock::now() - t0).count();
+    counts_.seconds_kink_integration += tk, counts_.seconds_algebra += tk;
+    V_ = F + Fp - 0.5 * gh + 0.5 * ldlt_.log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi) - logL;
+  }
+
+  // the second moment of delta under the tilted law, entry (i, j): Hi_ij on the default path and with N
+  // empty, Hi_ij + (Z_N Amat Z_N')_ij + mu_i mu_j otherwise
+  double mhat(int i, int j) const {
+    if (!near_active_) return hi(i, j);
+    const int k = static_cast<int>(near_.size());
+    double s = hi(i, j) + mu_delta_[i] * mu_delta_[j];
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b) s += zcol_[a][i] * amat_[a + k * b] * zcol_[b][j];
+    return s;
   }
 
   optimizers::optimizer_vector point_view() const {
@@ -674,7 +1147,7 @@ class laplace_marginal_criterion {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
           for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
-            pp.tau[rep[c[2]]] += hi(rep[c[0]], rep[c[1]]) * v;
+            pp.tau[rep[c[2]]] += mhat(rep[c[0]], rep[c[1]]) * v;
           });
         for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
           const int a = term.theta_source[j];
@@ -767,6 +1240,9 @@ class laplace_marginal_criterion {
 
   void derivatives(int level) {
     const int N = n_, A = n_outer(), Kh = K();
+    if (level == 2 && !kinked_terms_.empty())
+      throw std::invalid_argument("laplace_marginal_criterion: the Hessian with a penalty with kinks is not in this "
+                                  "version");
     auto t0 = clock::now();
     // H^-1, padded with zeros on held rows and columns, by the route of this point
     // automatic: the selected route at every level (Giovanni, 2026-11-26, on the full fits of step 2)
@@ -799,7 +1275,7 @@ class laplace_marginal_criterion {
     vec trE(Kh, 0.0);
     for (int a = 0; a < Kh; ++a)
       for (std::size_t k = 0; k < pp.E[a].v.size(); ++k)
-        trE[a] += hi(pp.E[a].c[k], pp.E[a].r[k]) * pp.E[a].v[k];
+        trE[a] += mhat(pp.E[a].c[k], pp.E[a].r[k]) * pp.E[a].v[k];
     // the directions v_a
     std::vector<vec> v(A);
     for (int a = 0; a < A; ++a) {
@@ -815,6 +1291,7 @@ class laplace_marginal_criterion {
         for (double& z : v[a]) z = -z;
         v[a][c] += 1.0;
       }
+      project_off_kinks(v[a]);  // route B: the indices at their kink do not move (nothing without them)
     }
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     // the pass over the units
@@ -825,7 +1302,7 @@ class laplace_marginal_criterion {
       const int I = model_->view.information_size;
       if (static_cast<int>(Hinfo_.extent(0)) != I) Hinfo_ = row_model_view::dview("laplace::engine::Hi_information", I);
       auto h = Kokkos::create_mirror_view(Hinfo_);
-      for (int q = 0; q < I; ++q) h(q) = hi(model_->information_row[q], model_->information_column[q]);
+      for (int q = 0; q < I; ++q) h(q) = mhat(model_->information_row[q], model_->information_column[q]);
       Kokkos::deep_copy(Hinfo_, h);
       hinfo_current_ = true;
       counts_.seconds_to_device += std::chrono::duration<double>(clock::now() - td).count();
@@ -869,6 +1346,12 @@ class laplace_marginal_criterion {
     for (int a = 0; a < A; ++a) {
       const double tv = dot(tau, v[a]);
       grad_[a] = a < Kh ? pp.P[a] + 0.5 * (trE[a] + tv) : gf[psi_[a - Kh]] + 0.5 * tv;
+      if (near_active_) {  // route B: s_a' mu_delta, with s_a = H_full e_c for psi at c
+        if (a < Kh) grad_[a] += dot(pp.s[a], mu_delta_);
+        else
+          for (std::size_t k = 0; k < Hf.v.size(); ++k)
+            if (Hf.c[k] == psi_[a - Kh]) grad_[a] += Hf.v[k] * mu_delta_[Hf.r[k]];
+      }
     }
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     if (level == 2) {

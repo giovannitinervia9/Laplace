@@ -1,6 +1,6 @@
 # Measurement tools (accuracy and speed); not part of the test suite.
 
-laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_inner_fit.cpp engine_reml_fit.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_outer_order5.cpp math_gaussian_laplace_cumulants.cpp)
+laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_inner_fit.cpp engine_reml_fit.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_outer_order5.cpp math_gaussian_laplace_cumulants.cpp engine_kinked_cost.cpp)
 
 add_executable(math_elementary math_elementary.cpp)
 target_link_libraries(math_elementary PRIVATE Laplace::laplace)
@@ -223,3 +223,6 @@ add_executable(engine_scale engine_scale.cpp)
 target_link_libraries(engine_scale PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
 add_executable(engine_outer_order5 engine_outer_order5.cpp)
 target_link_libraries(engine_outer_order5 PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
+# the cost of the marginal criterion with kinked penalties against the default path (k = 0 to 3)
+add_executable(engine_kinked_cost engine_kinked_cost.cpp)
+target_link_libraries(engine_kinked_cost PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)

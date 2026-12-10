@@ -38,7 +38,7 @@ The enumeration \ref laplace::penalty::penalty_kink_slope_kind "penalty_kink_slo
 
 Under `finite`, near each kink at position \f$c_j\f$, the penalty equals \f$\lambda_j \lvert s_j - c_j \rvert\f$ plus a remainder that is \f$C^\infty\f$ on a neighbourhood of \f$c_j\f$. Here \f$s_j\f$ is the coordinate \f$\beta_j\f$ when `kinks` is `per_coordinate`, and row \f$j\f$ of \f$D\beta\f$ when `kinks` is `linear_map`. Away from the kinks, the regularity of that remainder is not declared; for example, SCAD and MCP are only \f$C^1\f$ at their knots.
 
-A penalty whose `kink_slope_kind` is `finite` provides `kink_slope(theta, j)`, returning a \ref laplace::penalty::penalty_kink_slope "penalty_kink_slope" struct with fields `location` (\f$c_j\f$) and `rate` (\f$\lambda_j \ge 0\f$) at \f$\theta\f$. At \f$c_j\f$, the one-sided first derivatives of the penalty in \f$s_j\f$ differ by \f$2\lambda_j\f$. A coordinate or row without a kink, or an index \f$j\f$ out of range, gives location \f$0\f$ and rate \f$0\f$.
+A penalty whose `kink_slope_kind` is `finite` provides `kink_slope(theta, j)`, returning a \ref laplace::penalty::penalty_kink_slope "penalty_kink_slope" struct with fields `location` (\f$c_j\f$) and `rate` (\f$\lambda_j \ge 0\f$) at \f$\theta\f$. At \f$c_j\f$, the one-sided first derivatives of the penalty in \f$s_j\f$ differ by \f$2\lambda_j\f$. A coordinate or row without a kink, or an index \f$j\f$ out of range, gives location \f$0\f$ and rate \f$0\f$. See \ref engine_kinked_penalties "Penalties with kinks" on the engine page for the marginal criterion with penalties of finite kink slope.
 
 ## Accuracy
 

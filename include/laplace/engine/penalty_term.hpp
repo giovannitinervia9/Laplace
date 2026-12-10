@@ -155,6 +155,58 @@ class penalty_evaluator {
   virtual penalty::penalty_kink_slope kink_slope(int j) const = 0;
   /**
    * \ingroup engine
+   * \brief Number of kink indices: the rows of the linear map \f$s = D\beta\f$ whose entries carry the kinks.
+   *
+   * Returns `dim()` when `kinks()` is `per_coordinate` (\f$D\f$ is the identity, diagonal maps included),
+   * the rows of the linear map when `kinks()` is `linear_map`, and `0` without kinks.
+   * \return Number of kink indices.
+   * \throws std::invalid_argument when `kinks()` is `radial`.
+   * \see kink_map_apply(), kink_map_apply_transpose(), kink_slope()
+   */
+  virtual int kink_map_rows() const = 0;
+  /**
+   * \ingroup engine
+   * \brief Evaluates the kink functionals \f$s = D\beta\f$ (\f$\beta\f$ when `kinks()` is `per_coordinate`, diagonal maps included).
+   * \param beta `dim()` coefficients.
+   * \param s `kink_map_rows()` values receiving \f$D\beta\f$.
+   * \throws std::invalid_argument when `kinks()` is `radial`.
+   * \see kink_map_rows(), kink_map_apply_transpose()
+   */
+  virtual void kink_map_apply(const double* beta, double* s) const = 0;
+  /**
+   * \ingroup engine
+   * \brief Evaluates the transpose \f$D^\top g\f$ of the kink map (\f$g\f$ when `kinks()` is `per_coordinate`, diagonal maps included).
+   * \param g `kink_map_rows()` values.
+   * \param out `dim()` values receiving \f$D^\top g\f$.
+   * \throws std::invalid_argument when `kinks()` is `radial`.
+   * \see kink_map_rows(), kink_map_apply()
+   */
+  virtual void kink_map_apply_transpose(const double* g, double* out) const = 0;
+  /**
+   * \ingroup engine
+   * \brief Derivative of order \f$J\f$ in \f$\beta\f$ of the smooth remainder
+   * \f$r(\beta) = \mathrm{pen}(\beta) - \sum_j \lambda_j \lvert s_j - c_j \rvert\f$ of a penalty with kinks of
+   * finite slope (\f$s = D\beta\f$, location \f$c_j\f$ and rate \f$\lambda_j\f$ from kink_slope()).
+   *
+   * Uses the same block layout and return value as derivative(), at orders \f$J = 1, \dots,\f$
+   * `penalty_max_beta_order` in \f$\beta\f$ and \f$K = 0\f$ in \f$\theta\f$ (derivative() refuses orders
+   * above beta_regularity()). At \f$J = 1\f$, it subtracts
+   * \f$\sum_j \lambda_j \operatorname{sign}(s_j - c_j)\, a_j\f$ (with \f$a_j\f$ row \f$j\f$ of \f$D\f$,
+   * \f$\operatorname{sign}(0) = 0\f$, and \f$s\f$ evaluated in the penalty's own arithmetic against the
+   * inner penalty's kinks through a map) and returns `true`. At \f$J \ge 2\f$ it evaluates the penalty's
+   * derivative.
+   * \param J Derivative order in \f$\beta\f$ (\f$1 \le J \le\f$ `penalty_max_beta_order`).
+   * \param K Derivative order in \f$\theta\f$ (must be `0`).
+   * \param idx Unused (`K` is `0`).
+   * \param beta `dim()` coefficients.
+   * \param out `tensor_size(J)` doubles receiving the derivative in block layout.
+   * \return `false` (`out` untouched) when \f$J \ge 2\f$ and every block is zero by structure; `true` otherwise.
+   * \throws std::invalid_argument when `kink_slope_kind()` is not `finite`, or for any other order.
+   * \see derivative(), kink_slope_kind(), kink_slope(), kink_map_apply()
+   */
+  virtual bool kink_remainder_derivative(int J, int K, const int* idx, const double* beta, double* out) = 0;
+  /**
+   * \ingroup engine
    * \brief Number of blocks in the penalty's derivative layout.
    * \return Block count.
    */
@@ -261,6 +313,24 @@ class penalty_evaluator_of final : public penalty_evaluator {
     else
       throw std::invalid_argument("penalty_evaluator: a kink of infinite slope has no position and rate");
   }
+  int kink_map_rows() const override {
+    if constexpr (P::kinks == penalty::penalty_kink_geometry::none) return 0;
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::per_coordinate) return p_.dim();
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::linear_map) return p_.linear_map.m();
+    else throw std::invalid_argument("penalty_evaluator: radial kinks have no linear kink map");
+  }
+  void kink_map_apply(const double* beta, double* s) const override {
+    if constexpr (P::kinks == penalty::penalty_kink_geometry::per_coordinate) std::copy(beta, beta + p_.dim(), s);
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::linear_map) p_.linear_map.apply(beta, s);
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::radial)
+      throw std::invalid_argument("penalty_evaluator: radial kinks have no linear kink map");
+  }
+  void kink_map_apply_transpose(const double* g, double* out) const override {
+    if constexpr (P::kinks == penalty::penalty_kink_geometry::per_coordinate) std::copy(g, g + p_.dim(), out);
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::linear_map) p_.linear_map.apply_transpose(g, out);
+    else if constexpr (P::kinks == penalty::penalty_kink_geometry::radial)
+      throw std::invalid_argument("penalty_evaluator: radial kinks have no linear kink map");
+  }
   int n_blocks() const override {
     if constexpr (detail_penalty_term::has_distribution<P>) return distrib::mv_n_blocks(p_.distribution);
     else if constexpr (separable_layout) return p_.dim();
@@ -285,6 +355,24 @@ class penalty_evaluator_of final : public penalty_evaluator {
                                   std::to_string(J) + " > " + std::to_string(P::beta_regularity) + ")");
     return dispatch_j(J, K, idx, beta, out, std::make_integer_sequence<int, penalty_max_beta_order + 1>{});
   }
+  bool kink_remainder_derivative(int J, int K, const int* idx, const double* beta, double* out) override {
+    if constexpr (P::kink_slope_kind != penalty::penalty_kink_slope_kind::finite) {
+      throw std::invalid_argument("penalty_evaluator: a smooth remainder exists only for kinks of finite slope");
+    } else {
+      if (J < 1 || K != 0 || J > penalty_max_beta_order)
+        throw std::invalid_argument("penalty_evaluator: the smooth remainder is read at orders 1 to " +
+                                    std::to_string(penalty_max_beta_order) + " in beta and 0 in theta");
+      // orders 2 and above are the penalty's own; at order 1 the kink term is removed with the sign the
+      // penalty itself sees
+      bool r = dispatch_j(J, K, idx, beta, out, std::make_integer_sequence<int, penalty_max_beta_order + 1>{});
+      if (J == 1) {
+        if (!r) std::fill(out, out + p_.dim(), 0.0);
+        subtract_kink_term(beta, out);
+        r = true;
+      }
+      return r;
+    }
+  }
   void prox(const double* v, double t, double* out) override {
     if constexpr (detail_penalty_term::has_prox_beta<P>)
       p_.prox_beta(st_, v, t, out, scratch());
@@ -301,6 +389,28 @@ class penalty_evaluator_of final : public penalty_evaluator {
   bool have_ = false;
 
   double* scratch() { return w_.data() + p_.state_size(); }
+
+  // out -= D' (rate sign(s - c)), s = D beta and the kinks as the penalty computes them: through a linear
+  // map u = D beta against the kinks of the inner penalty, otherwise beta against the penalty's own
+  void subtract_kink_term(const double* beta, double* out) const {
+    auto sgn = [](double z) { return z > 0.0 ? 1.0 : (z < 0.0 ? -1.0 : 0.0); };
+    if constexpr (requires { p_.linear_map; p_.inner_penalty; }) {
+      const int m = p_.linear_map.m();
+      std::vector<double> u(m), gu(m), t(p_.dim());
+      p_.linear_map.apply(beta, u.data());
+      for (int j = 0; j < m; ++j) {
+        const auto k = p_.inner_penalty.kink_slope(theta_.data(), j);
+        gu[j] = k.rate * sgn(u[j] - k.location);
+      }
+      p_.linear_map.apply_transpose(gu.data(), t.data());
+      for (int i = 0; i < p_.dim(); ++i) out[i] -= t[i];
+    } else {
+      for (int j = 0; j < p_.dim(); ++j) {
+        const auto k = p_.kink_slope(theta_.data(), j);
+        out[j] -= k.rate * sgn(beta[j] - k.location);
+      }
+    }
+  }
 
   template <int J, int K>
   bool call(const int* idx, const double* beta, double* out) {
