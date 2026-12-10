@@ -109,6 +109,82 @@ LAPLACE_HD double moments(int k, const double* m, const double* S, const double*
   return L;
 }
 
+// Packed symmetric tensors of orders 0..N over k coordinates, as log_mvn_trunc_cumulants packs
+// them: the block of order n at tuples_upto(k, n - 1), its sorted tuples lexicographic. For a
+// tuple t of length n and a subset of its positions (bit q of mask for position q), the sorted
+// sub-tuple's packed position.
+LAPLACE_HD_FORCEINLINE int sub_position(int k, int n, const int* t, unsigned mask, int& len) {
+  int u[7];
+  len = 0;
+  for (int q = 0; q < n; ++q)
+    if ((mask >> q) & 1u) u[len++] = t[q];
+  return detail_mvnormal::tuples_upto(k, len - 1) + detail_mvnormal::tuple_rank(k, len, u);
+}
+
+// The moments about b of a law from its central moments M about a (M[0] = 1, order 1 zero), for
+// the tuple t of length n: sum over the subsets A of the positions of M(t_A) prod_{q not in A}
+// (a - b)_{t_q}, with a - b = s d.
+LAPLACE_HD double shifted_moment(int k, int n, const int* t, const double* M, const double* d, double s) {
+  double v = 0.0;
+  for (unsigned mask = 0; mask < (1u << n); ++mask) {
+    int len;
+    const int pos = sub_position(k, n, t, mask, len);
+    if (len == 1) continue;
+    double p = M[pos];
+    for (int q = 0; q < n; ++q)
+      if (!((mask >> q) & 1u)) p *= s * d[t[q]];
+    v += p;
+  }
+  return v;
+}
+
+// The central moments mom of a centred law from its cumulants cum (orders 2..N; mom[0] = 1 and
+// order 1 zero on return): m(S) = sum over B containing the first position of kappa(B) m(S \ B).
+LAPLACE_HD void central_from_cumulants(int k, int N, const double* cum, double* mom) {
+  using namespace detail_mvnormal;
+  mom[0] = 1.0;
+  for (int i = 0; i < k; ++i) mom[1 + i] = 0.0;
+  for (int o = 2; o <= N; ++o) {
+    int t[7];
+    for (int q = 0; q < o; ++q) t[q] = 0;
+    int pos = tuples_upto(k, o - 1);
+    do {
+      double v = 0.0;
+      // B = position 0 and the positions q >= 1 with bit q - 1 of mask
+      for (unsigned mask = 0; mask < (1u << (o - 1)); ++mask) {
+        const unsigned b = 1u | (mask << 1), r = ((1u << o) - 1) & ~b;
+        int nb, nr;
+        const int pb = sub_position(k, o, t, b, nb), pr = sub_position(k, o, t, r, nr);
+        if (nb < 2 || nr == 1) continue;
+        v += cum[pb] * mom[pr];
+      }
+      mom[pos++] = v;
+    } while (next_tuple(k, o, t));
+  }
+}
+
+// The cumulants cum of orders 2..N from the central moments mom (mom[0] = 1, order 1 zero):
+// kappa(S) = m(S) - sum over B containing the first position, B != S, of kappa(B) m(S \ B).
+LAPLACE_HD void cumulants_from_central(int k, int N, const double* mom, double* cum) {
+  using namespace detail_mvnormal;
+  for (int o = 2; o <= N; ++o) {
+    int t[7];
+    for (int q = 0; q < o; ++q) t[q] = 0;
+    int pos = tuples_upto(k, o - 1);
+    do {
+      double v = mom[pos];
+      for (unsigned mask = 0; mask + 1 < (1u << (o - 1)); ++mask) {
+        const unsigned b = 1u | (mask << 1), r = ((1u << o) - 1) & ~b;
+        int nb, nr;
+        const int pb = sub_position(k, o, t, b, nb), pr = sub_position(k, o, t, r, nr);
+        if (nb < 2 || nr < 2) continue;
+        v -= cum[pb] * mom[pr];
+      }
+      cum[pos++] = v;
+    } while (next_tuple(k, o, t));
+  }
+}
+
 }  // namespace detail_gaussian_laplace
 
 /**
@@ -118,17 +194,21 @@ LAPLACE_HD double moments(int k, const double* m, const double* S, const double*
  * Returns `3 * k + mvn_rect_scratch(k)` when `order` is `0`, and the workspace size needed by
  * gaussian_laplace_mean() (`order` `1`) or gaussian_laplace_cov() (`order` `2`), comprising
  * \f$5k\f$ doubles, the cumulant array of order `order`, and `mvn_trunc_scratch(k, order)`.
+ * For `order` from `3` to `7` (used by gaussian_laplace_cumulants()), it returns
+ * \f$5k + 3 C(k + n, n)\f$ plus `mvn_trunc_scratch(k, n)` doubles, where \f$n\f$ is `order`.
  *
  * \param k Dimension, \f$1 \le k \le\f$ `mvn_max_dim`.
- * \param order `0` for gaussian_laplace_log_integral(), `1` for gaussian_laplace_mean(), or
- *        `2` for gaussian_laplace_cov().
+ * \param order `0` for gaussian_laplace_log_integral(), `1` for gaussian_laplace_mean(),
+ *        `2` for gaussian_laplace_cov(), or `1` to `7` for gaussian_laplace_cumulants().
  * \return Number of `double` elements required in `w`.
  *
- * \see gaussian_laplace_log_integral(), gaussian_laplace_mean(), gaussian_laplace_cov()
+ * \see gaussian_laplace_log_integral(), gaussian_laplace_mean(), gaussian_laplace_cov(),
+ *      gaussian_laplace_cumulants()
  */
 LAPLACE_HD int gaussian_laplace_scratch(int k, int order) {
   if (order == 0) return 3 * k + mvn_rect_scratch(k);
-  return 5 * k + detail_mvnormal::tuples_upto(k, order) + mvn_trunc_scratch(k, order);
+  // orders 3..7 (gaussian_laplace_cumulants) hold three packed arrays, orders 1 and 2 one
+  return 5 * k + (order >= 3 ? 3 : 1) * detail_mvnormal::tuples_upto(k, order) + mvn_trunc_scratch(k, order);
 }
 
 /**
@@ -236,6 +316,111 @@ LAPLACE_HD double gaussian_laplace_mean(int k, const double* m, const double* S,
 LAPLACE_HD double gaussian_laplace_cov(int k, const double* m, const double* S, const double* lam, double* cov,
                                        double* w, int n_lattice = mvn_trunc_default_lattice) {
   return detail_gaussian_laplace::moments<2>(k, m, S, lam, cov, w, n_lattice);
+}
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Joint cumulants up to order 7 of the law proportional to \f$N(\beta; m, \Sigma) \exp(-\sum_i \lambda_i |\beta_i|)\f$, returning \f$\log I\f$.
+ *
+ * Evaluates each orthant's truncated normal cumulants via log_mvn_trunc_cumulants(), converts them
+ * to central moments, accumulates the mixture around the running mean using log-weight
+ * differences, and converts the final central moments back to cumulants (at `order` `2`, updating
+ * the covariance directly as in gaussian_laplace_cov()). Writes \f$C(k + n, n)\f$ doubles to
+ * `kap`, where \f$n\f$ is `order`: entry `0` is set to `0`, and the block of order \f$j = 1 \dots n\f$
+ * starts at \f$C(k + j - 1, j - 1)\f$ in lexicographic order over sorted tuples
+ * \f$t_1 \le \dots \le t_j\f$, so order `1` is the mean and order `2` is the packed upper triangle
+ * by rows, unlike the packed lower triangle of gaussian_laplace_cov().
+ *
+ * \param k Dimension, \f$1 \le k \le\f$ `mvn_max_dim` (19) for `order` `1` or `2`, and \f$1 \le k \le 4\f$
+ *        for `order` `3` to `7`.
+ * \param order Highest cumulant order, from `1` to `7`.
+ * \param m Mean vector of the Gaussian (\f$k\f$ elements).
+ * \param S Packed lower-triangular covariance matrix \f$\Sigma\f$ (\f$k(k+1)/2\f$ elements), as in
+ *        gaussian_laplace_log_integral().
+ * \param lam Non-negative finite rates \f$\lambda_i \ge 0\f$ (\f$k\f$ elements).
+ * \param kap Output array of at least \f$C(k + n, n)\f$ doubles, where \f$n\f$ is `order`.
+ * \param w Workspace of at least `gaussian_laplace_scratch(k, order)` doubles.
+ * \param n_lattice Lattice size passed to log_mvn_trunc_cumulants() (default
+ *        `mvn_trunc_default_lattice`, 65521).
+ * \return \f$\log I\f$; quiet NaN without writing `kap` if `k` or `order` is out of range, or quiet
+ *         NaN filling `kap` with NaN on invalid `m`, `lam`, or truncated cumulants.
+ *
+ * Measured max error in standard-deviation-product units (default lattice, gcc/OpenMP and CUDA):
+ * up to \f$3.2 \times 10^{-13}\f$ (\f$k = 1\f$), \f$6.5 \times 10^{-12}\f$ (\f$k = 2\f$),
+ * \f$1.2 \times 10^{-10}\f$ (\f$k = 3\f$), and \f$1.5 \times 10^{-10}\f$ (\f$k = 4\f$) at order 7,
+ * and \f$5.3 \times 10^{-5}\f$ at \f$k = 5\f$ (orders 1 and 2).
+ *
+ * \see gaussian_laplace_mean(), gaussian_laplace_cov(), log_mvn_trunc_cumulants(),
+ *      gaussian_laplace_scratch()
+ */
+LAPLACE_HD double gaussian_laplace_cumulants(int k, int order, const double* m, const double* S, const double* lam,
+                                             double* kap, double* w, int n_lattice = mvn_trunc_default_lattice) {
+  using namespace detail_mvnormal;
+  using namespace detail_gaussian_laplace;
+  // orders 3..7 only for k <= 4: beyond, the lattice of the orthants (65521 points) leaves them
+  // noise (at k = 5 the order-3 error 1e-3 of the scale, order 7 above the scale)
+  if (k < 1 || k > mvn_max_dim || order < 1 || order > 7 || (order >= 3 && k > 4)) return nan();
+  const int nt = tuples_upto(k, order);
+  if (bad_arguments(k, m, lam)) {
+    for (int q = 0; q < nt; ++q) kap[q] = nan();
+    return nan();
+  }
+  double* mu = w;
+  double* lo = w + k;
+  double* hi = w + 2 * k;
+  double* mean = w + 3 * k;
+  int* keep = reinterpret_cast<int*>(w + 4 * k);  // k ints in k doubles
+  double* ks = w + 5 * k;                         // the orthant's cumulants
+  // orders 3..7: the orthant's central moments and the mixture's so far; at order 2 the mixture's
+  // covariance is updated in place in kap, as gaussian_laplace_cov does
+  double* ms = ks + nt;
+  double* acc = order >= 3 ? ms + nt : kap;
+  double* ws = order >= 3 ? acc + nt : ks + nt;
+  for (int q = 0; q < nt; ++q) acc[q] = 0.0;
+  acc[0] = 1.0;
+  for (int i = 0; i < k; ++i) mean[i] = 0.0;
+  double L = -inf();
+  for (unsigned s = 0; s < (1u << k); ++s) {
+    const double c = orthant(k, s, m, S, lam, mu, lo, hi);
+    int mm = 0;
+    const double lP = log_mvn_trunc_cumulants(k, order, lo, hi, S, mm, keep, ks, ws, n_lattice);
+    if (lP != lP) {
+      for (int q = 0; q < nt; ++q) kap[q] = nan();
+      return nan();
+    }
+    if (!(lP > -inf())) continue;
+    // every coordinate has one finite limit, so mm == k and keep[p] == p
+    const double lw = c + lP, Ln = logaddexp(L, lw);
+    const double f = math::exp(lw - Ln), g = math::exp(L - Ln);
+    L = Ln;
+    // d (in mu): this orthant's mean minus the running mean
+    for (int i = 0; i < k; ++i) mu[i] += ks[1 + i] - mean[i];
+    if (order == 2) {
+      int t[2] = {0, 0};
+      int pos = 1 + k;
+      do {
+        acc[pos] = g * acc[pos] + f * ks[pos] + f * g * mu[t[0]] * mu[t[1]];
+        ++pos;
+      } while (next_tuple(k, 2, t));
+    } else if (order >= 3) {
+      central_from_cumulants(k, order, ks, ms);
+      // the new moments into kap (scratch here), then back into acc
+      for (int o = 2; o <= order; ++o) {
+        int t[7];
+        for (int q = 0; q < o; ++q) t[q] = 0;
+        int pos = tuples_upto(k, o - 1);
+        do {
+          kap[pos++] = g * shifted_moment(k, o, t, acc, mu, -f) + f * shifted_moment(k, o, t, ms, mu, g);
+        } while (next_tuple(k, o, t));
+      }
+      for (int q = 1 + k; q < nt; ++q) acc[q] = kap[q];
+    }
+    for (int i = 0; i < k; ++i) mean[i] += f * mu[i];
+  }
+  kap[0] = 0.0;
+  for (int i = 0; i < k; ++i) kap[1 + i] = mean[i];
+  if (order >= 3) cumulants_from_central(k, order, acc, kap);
+  return L;
 }
 
 }  // namespace laplace::math

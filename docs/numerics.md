@@ -18756,3 +18756,98 @@ at k = 3, for the same accuracy.
 **Open.** Two savings in the cost of the tail route, not measured: a Taylor expansion of
 `log_tail_drop` for small d through the derivatives of the hazard (h' = h^2 - e h), and an 8-point
 Gauss-Legendre rule in place of the 16-point one for d <= 2.
+
+## The cumulants to order 7 of the Gaussian-lasso law: gaussian_laplace_cumulants (2026-12-09)
+
+**What.** `gaussian_laplace_cumulants(k, order, m, S, lam, kap, w, n_lattice)` in
+`math/gaussian_laplace.hpp` returns log I and the joint cumulants of orders 1 to `order` (at most 7)
+of the law proportional to N(beta; m, Sigma) exp(-sum_i lam_i |beta_i|), the same law as
+`gaussian_laplace_mean` and `gaussian_laplace_cov`. `kap` is packed as `log_mvn_trunc_cumulants` packs
+it: position 0 unused, the block of order n at C(k + n - 1, n - 1), its sorted tuples in lexicographic
+order, so the covariance block is lexicographic and not the packed lower triangle of
+`gaussian_laplace_cov`. `gaussian_laplace_scratch(k, order)` now takes orders 3 to 7
+(5k + 3 C(k + order, order) plus the truncated cumulants' scratch); orders 0, 1 and 2 keep their sizes.
+
+**Domain.** Orders 1 and 2 for k = 1 to 19, as the mean and covariance; orders 3 to 7 for k <= 4 only,
+a quiet NaN at k >= 5 (and for order 0 or above 7, with `kap` not written). From five coordinates on the
+truncated cumulants of each orthant come from the lattice rule (65521 points by default), and on the
+k = 5 references (12 rows) the error in units of the scale defined below was, by order 1 to 7: 5.2e-6,
+5.3e-5, 1.0e-3, 7.9e-3, 0.11, 0.92, 8.5 (gcc, before the NaN was introduced): noise from order 3 on.
+
+**How.** Per orthant s the law is a normal truncated to the orthant, mu_s = m - Sigma (lam o s), with
+log weight c_s + log P_s as for log I; `log_mvn_trunc_cumulants` gives its cumulants to the order asked.
+They become central moments by m(S) = sum over B containing the first position of kappa(B) m(S \ B)
+(kappa of one position is zero, m(empty) = 1); the mixture's central moments are accumulated one orthant
+at a time centred on the running mean, M <- g shift(M, -f d) + f shift(M_s, g d), with f the new
+orthant's weight relative to all so far, g = 1 - f (both exponentials of differences of logs), d its mean
+minus the running mean and shift(M, a - b)(S) = sum over subsets A of S of M(A) prod over q not in A of
+(a - b)_{t_q}; at the end the cumulants follow from kappa(S) = m(S) - sum over B containing the first
+position, B != S, of kappa(B) m(S \ B). At order 2 the covariance is updated as in
+`gaussian_laplace_cov`. The three identities are checked with SymPy in
+`tools/reference/gaussian_laplace_cumulants_forms.py`: (a) and its inverse against the cumulants of the
+log moment generating function in two variables to order 7, the running mixture against a three-component
+mixture formed directly, and at k = 1 the whole pipeline against SymPy's own integrals of the definition,
+to 40 digits.
+
+**References.** `tools/reference/gaussian_laplace_cumulants.py`, mpmath from the definition: with a
+one-factor Sigma the coordinates are independent given the factor, every expectation is an integral over
+the factor of products of one-dimensional integrals evaluated on the two half-lines through incomplete
+gamma functions, the central moments are taken about the mean computed first (never raw moments minus
+powers of the mean), and the cumulants follow by the inverse identity. Each row at 60 digits and at 90 on
+cuts 1.3 times wider, kept when the two agree within 1e-28 relative on log I and 1e-24 of each order's
+scale; at k = 1 the raw moments also against mpmath's quadrature of the definition (1e-20 relative).
+`gaussian_laplace_cumulants.csv`: 235 rows at k = 1 to 3 (lam sd from 0 to 20, loadings 0 to 0.99,
+means at the kinks, random, 4, 7.5 and 10 sd off); `gaussian_laplace_cumulants_k45.csv`: 24 rows at k = 4
+and 5 (loadings 0.5 and 0.9, lam sd 0.5, 2, 8, means at the kinks or random).
+
+**Accuracy** (`tests/math/test_gaussian_laplace_cumulants.cpp` and
+`benchmarks/math_gaussian_laplace_cumulants.cpp acc`; default lattice; the error of order n in units of
+prod_q sd_{t_q}, the law's standard deviations from the reference covariance; log I absolute; worst over
+the rows, gcc | CUDA):
+
+| k | log I | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 3.4e-14 \| 3.4e-14 | 1.4e-14 \| 1.4e-14 | 8.4e-14 \| 8.4e-14 | 8.8e-16 \| 5.4e-16 | 1.9e-14 \| 1.9e-14 | 8.4e-15 \| 7.2e-15 | 1.1e-13 \| 1.1e-13 | 3.2e-13 \| 2.4e-13 |
+| 2 | 1.4e-13 \| 1.4e-13 | 6.1e-14 \| 6.0e-14 | 9.3e-14 \| 6.6e-14 | 5.7e-14 \| 5.6e-14 | 1.4e-13 \| 1.4e-13 | 3.8e-13 \| 3.7e-13 | 1.5e-12 \| 1.5e-12 | 5.6e-12 \| 6.5e-12 |
+| 3 | 1.1e-13 \| 1.1e-13 | 1.6e-13 \| 1.8e-13 | 1.3e-13 \| 1.5e-13 | 4.8e-13 \| 4.9e-13 | 8.2e-13 \| 8.5e-13 | 4.7e-12 \| 4.7e-12 | 2.4e-11 \| 2.4e-11 | 1.2e-10 \| 1.2e-10 |
+| 4 | 3.6e-14 \| 4.4e-14 | 2.8e-13 \| 2.7e-13 | 1.1e-12 \| 1.1e-12 | 4.3e-13 \| 4.3e-13 | 5.3e-12 \| 5.6e-12 | 3.5e-12 \| 3.4e-12 | 2.5e-11 \| 2.5e-11 | 1.5e-10 \| 1.5e-10 |
+| 5 | 4.6e-7 \| 4.6e-7 | 5.2e-6 \| 5.2e-6 | 5.3e-5 \| 5.3e-5 | | | | | |
+
+The worst row at orders 4 to 7 at k = 3 (row 177) has orthant rectangles whose limits
+lie up to 20 sd from the shifted means, where `log_mvn_trunc_cumulants` takes its tail route; these figures agree with
+those quoted in its entry (order 7 at 5.6e-12 for k = 2 and 1.2e-10 for k = 3 on gcc). The test's bounds
+are about 1.5 times the worse of gcc and CUDA. The test checks k = 1 to 3 (with the mean and covariance
+alongside) and k = 4 (cumulants only) against the references, and at k = 5 orders 1 and 2 against the
+mean and covariance on one case on the 1021-point lattice (6.9e-18 on gcc, 8.3e-17 on CUDA, absolute
+with unit sd; bound 1.3e-16); at k = 5 the references are read by the benchmark only.
+
+Orders 1 and 2 against `gaussian_laplace_mean` and `gaussian_laplace_cov` (same units, worst of gcc and
+CUDA): 1.2e-15 at k = 1, 3.4e-13 at k = 2, 6.0e-12 at k = 3, 9.8e-16 at k = 4. The cumulants were called
+at order 7, and at orders N >= 3 the truncated cumulants of k = 2 and 3 take the wider outer rule and the
+tail route while the mean and covariance (N <= 2) keep the other rule: two rules, each within its own
+error of the references. At k = 1 and 4 the rules coincide.
+
+**Cost** (one-factor correlation 0.5, lam sd 2, means at the kinks; ns per call; `time` mode of the
+benchmark, both lock slots held; one gcc thread on 4 copies, 16 gcc threads and CUDA on 64 copies, each
+copy one thread):
+
+| k | order 2 | order 4 | order 7 | `gaussian_laplace_cov` |
+|---|---|---|---|---|
+| 1 | 3.9e3 \| 1.6e3 \| 3.8e3 | 8.1e3 \| 1.5e3 \| 8.6e3 | 2.5e4 \| 3.4e3 \| 2.8e4 | 4.0e3 \| 1.5e3 \| 4.1e3 |
+| 2 | 5.5e5 \| 4.2e4 \| 6.1e5 | 1.7e6 \| 1.4e5 \| 1.9e6 | 1.8e6 \| 1.5e5 \| 1.9e6 | 5.6e5 \| 4.4e4 \| 6.0e5 |
+| 3 | 9.1e7 \| 6.9e6 \| 8.7e7 | 7.7e8 \| 5.9e7 \| 8.3e8 | 7.5e8 \| 6.2e7 \| 8.2e8 | 9.0e7 \| 7.0e6 \| 8.7e7 |
+| 4 | 2.0e9 \| 1.5e8 \| 1.7e9 | 2.9e9 \| 2.2e8 \| 2.7e9 | 2.9e9 \| 2.4e8 \| 3.2e9 | 2.0e9 \| 1.5e8 \| 1.7e9 |
+
+(one gcc thread | 16 gcc threads | CUDA, ns per call.) At order 2 the cost is that of the covariance. At
+orders 4 and 7 it is 3.0 to 3.3 times that at k = 2 and 8.2 to 9.5 times at k = 3, where the truncated
+cumulants at N >= 3 take the wider rule and the tail route, and 1.5 to 1.8 times at k = 4, which keeps its
+rule.
+
+On the device one call is one thread of serial work, and the rows of a test run concurrently, so a
+case lasts as long as its slowest row. The test cases (slow suite), gcc with 8 threads | CUDA: k = 1 to 3
+with the mean and covariance 12.8 s | 75 s; k = 4, cumulants only, 5.8 s | 227 s; k = 5 orders 1 and 2
+against the mean and covariance 0.12 s | 17 s. With the mean and covariance alongside, the k = 4 rows
+took 359 s in the CUDA kernel, hence the cumulants only.
+
+**Open.** The domain at k >= 5 for orders 3 to 7 needs a more accurate rule for the orthants' truncated
+cumulants than the lattice.

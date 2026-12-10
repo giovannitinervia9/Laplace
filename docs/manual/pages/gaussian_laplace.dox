@@ -1,8 +1,8 @@
 /**
 \defgroup gaussian_laplace Gaussian-lasso integral
-\brief Log integral of a multivariate Gaussian density against an exponential absolute-value weight, and the mean and covariance of the resulting law.
+\brief Log integral of a multivariate Gaussian density against an exponential absolute-value weight, and the mean, covariance, and joint cumulants to order 7 of the resulting law.
 
-This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean and covariance of the normalized law proportional to that integrand. Include `<laplace/math/gaussian_laplace.hpp>` and call the functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and each takes a caller-supplied workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()". Across 195 one-factor test cases on gcc/OpenMP and CUDA, \f$\log I\f$ is within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five.
+This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean, covariance, and joint cumulants to order 7 of the normalized law proportional to that integrand. Include `<laplace/math/gaussian_laplace.hpp>` and call the functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and each takes a caller-supplied workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()". Across 195 one-factor test cases on gcc/OpenMP and CUDA, \f$\log I\f$ is within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five.
 
 ## Definitions
 
@@ -14,9 +14,13 @@ where \f$N(\beta; m, \Sigma)\f$ denotes the multivariate Gaussian density and \f
 
 The normalized law has density \f$N(\beta; m, \Sigma) \exp(-\sum_{i=1}^k \lambda_i |\beta_i|) / I(m, \Sigma, \lambda)\f$. \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" computes the \f$k\f$-element mean of this law, and \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" computes its covariance packed lower-triangular; both functions return \f$\log I(m, \Sigma, \lambda)\f$ as their value.
 
+For an integer order \f$1 \le N \le 7\f$, \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" returns \f$\log I(m, \Sigma, \lambda)\f$ and writes the joint cumulants \f$\kappa_{t_1 \dots t_n}\f$ for orders \f$n = 1, \dots, N\f$ over sorted tuples \f$0 \le t_1 \le \dots \le t_n < k\f$ into `kap` (order \f$1\f$ is the mean, order \f$2\f$ the covariance, order \f$3\f$ the third central moments). The array `kap` holds \f$C(k + N, N)\f$ doubles packed as in \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()": entry `0` is \f$0\f$ and unused, and block \f$n\f$ begins at \f$C(k + n - 1, n - 1)\f$ in lexicographic order. The covariance block lists \f$(0,0), (0,1), \dots, (0,k-1), (1,1), \dots\f$, which is the packed upper triangle by rows and not the packed lower triangle written by \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()". The workspace `w` holds `gaussian_laplace_scratch(k, N)` doubles, and `n_lattice` defaults to `mvn_trunc_default_lattice` (65521).
+
 ## Domain and special values
 
 The dimension must satisfy \f$1 \le k \le\f$ `mvn_max_dim` (19). Every function returns quiet NaN when \f$k\f$ is out of range, when any entry of \f$m\f$ is NaN, when any rate \f$\lambda_i\f$ is negative, NaN, or infinite, or when the underlying orthant probabilities return NaN. Under those conditions, \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" and \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" also fill their output arrays with quiet NaN. When every \f$\lambda_i = 0\f$, the integral equals \f$1\f$, so \f$\log I = 0\f$ and the law is \f$N(m, \Sigma)\f$.
+
+For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()", `order` runs from \f$1\f$ to \f$7\f$, with \f$1 \le k \le\f$ `mvn_max_dim` at orders \f$1\f$ and \f$2\f$ and \f$k \le 4\f$ at orders \f$3\f$ to \f$7\f$. Outside these ranges it returns quiet NaN without writing `kap`; on invalid `m`, `lam`, or truncated cumulants, it returns quiet NaN and fills `kap` with NaN. Orders \f$3\f$ to \f$7\f$ exclude \f$k \ge 5\f$ because each orthant uses the 65521-point lattice rule, whose errors on the \f$k = 5\f$ references reach \f$5.2 \times 10^{-6}\f$, \f$5.3 \times 10^{-5}\f$, \f$1.0 \times 10^{-3}\f$, \f$7.9 \times 10^{-3}\f$, \f$0.11\f$, \f$0.92\f$, and \f$8.5\f$ scale units across orders \f$1\f$ to \f$7\f$, leaving orders \f$3\f$ to \f$7\f$ as noise.
 
 ## Method
 
@@ -36,6 +40,17 @@ C \leftarrow g C + f C_s + f g \, d d^\top, \qquad \bar{\beta} \leftarrow \bar{\
 \f]
 with both \f$f\f$ and \f$g\f$ computed as exponentials of differences of logarithms. The covariance is therefore never formed as a second moment minus the square of the mean, which would cancel when the law is narrow compared with its location.
 
+For higher orders, \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" returns each orthant's cumulants, which are turned into central moments, accumulated around the running mean, and inverted once at the end. Over a tuple \f$t = (t_1, \dots, t_r)\f$ with index positions \f$S\f$, three identities checked with SymPy (Meurer and others, 2017) govern the pass: the centred cumulant-to-moment relation and its inverse,
+\f[
+m(S) = \sum_{B \subseteq S,\, \min S \in B} \kappa(B)\, m(S \setminus B), \qquad
+\kappa(S) = m(S) - \sum_{B \subsetneq S,\, \min S \in B} \kappa(B)\, m(S \setminus B),
+\f]
+with \f$m(\emptyset) = 1\f$ and singleton cumulants zero; the moment shift from centre \f$a\f$ to \f$b\f$,
+\f[
+\mathrm{shift}(M_a, a - b)(S) = \sum_{A \subseteq S} M_a(A) \prod_{q \in S \setminus A} (a - b)_{t_q};
+\f]
+and the running update \f$\bar{\beta} \leftarrow \bar{\beta} + f d\f$ and \f$M \leftarrow g\,\mathrm{shift}(M, -f d) + f\,\mathrm{shift}(M_s, g d)\f$, where \f$M_s\f$ holds the new orthant's central moments. At order \f$2\f$, the covariance updates identically to \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()". Because \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" changes quadrature rule at order \f$3\f$ and above (see \ref mvnormal "Multivariate normal probabilities"), orders \f$1\f$ and \f$2\f$ computed at requested order \f$3\f$ or higher differ from the mean and covariance functions by up to \f$6.0 \times 10^{-12}\f$ at \f$k = 3\f$ and \f$3.4 \times 10^{-13}\f$ at \f$k = 2\f$ (\f$1.2 \times 10^{-15}\f$ at \f$k = 1\f$ and \f$9.8 \times 10^{-16}\f$ at \f$k = 4\f$, where the rules coincide), with both within their reference errors.
+
 ## Accuracy
 
 See \ref accuracy "How accuracy is measured" for the reference file layout and backend comparison. Reference values come from mpmath across 195 cases for \f$k = 1\f$ to \f$5\f$, with one-factor correlations up to loadings of \f$0.99\f$, \f$\lambda_i \sqrt{\Sigma_{ii}}\f$ from \f$0.5\f$ to \f$20\f$, and \f$m\f$ at the kink, random, or far from the kink on half the coordinates. Because the coordinates of a one-factor model are independent given the factor and each one-dimensional integral has a closed form, \f$I\f$ and the moments reduce to one-dimensional integrals, evaluated at two precisions that agree on every case.
@@ -50,7 +65,23 @@ Errors are measured as absolute error for \f$\log I\f$, in units of the law's st
 | 4 | \f$3.3 \times 10^{-6}\f$ | \f$5.0 \times 10^{-6}\f$ | \f$3.9 \times 10^{-9}\f$ | \f$5.9 \times 10^{-9}\f$ | \f$3.2 \times 10^{-8}\f$ | \f$4.8 \times 10^{-8}\f$ |
 | 5 | \f$5.8 \times 10^{-6}\f$ | \f$8.7 \times 10^{-6}\f$ | \f$7.9 \times 10^{-5}\f$ | \f$1.2 \times 10^{-4}\f$ | \f$1.2 \times 10^{-3}\f$ | \f$1.8 \times 10^{-3}\f$ |
 
-The \f$\log I\f$ returned by the moment functions has the same maxima as the \f$\log I\f$ column, except at \f$k = 2\f$, where its maximum error is \f$5.5 \times 10^{-14}\f$ against a test bound of \f$8.3 \times 10^{-14}\f$, and at \f$k = 4\f$, where it is \f$4.1 \times 10^{-11}\f$ against a test bound of \f$6.1 \times 10^{-11}\f$. At \f$k = 4\f$ the moment functions evaluate the truncated law by its tensor rule over three coordinates. From \f$k = 3\f$ onward, gcc/OpenMP and CUDA agree to the digits shown; at \f$k = 1\f$, \f$\log I\f$ is \f$9.3 \times 10^{-15}\f$ on gcc/OpenMP and \f$3.6 \times 10^{-14}\f$ on CUDA. The jump at \f$k = 4\f$ in the \f$\log I\f$ column comes from the lattice rule for the orthant probabilities, which \ref laplace::math::gaussian_laplace_log_integral "gaussian_laplace_log_integral()" uses from four coordinates on. The moment functions use the lattice only from \f$k = 5\f$. The test passes 16381 points (`mvn_default_lattice`) to the moment functions, whereas the default for \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" and \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" is 65521 points (`mvn_trunc_default_lattice`). Full measurement records are in `docs/numerics.md`.
+The \f$\log I\f$ returned by the moment functions has the same maxima as the \f$\log I\f$ column, except at \f$k = 2\f$, where its maximum error is \f$5.5 \times 10^{-14}\f$ against a test bound of \f$8.3 \times 10^{-14}\f$, and at \f$k = 4\f$, where it is \f$4.1 \times 10^{-11}\f$ against a test bound of \f$6.1 \times 10^{-11}\f$. At \f$k = 4\f$ the moment functions evaluate the truncated law by its tensor rule over three coordinates. From \f$k = 3\f$ onward, gcc/OpenMP and CUDA agree to the digits shown; at \f$k = 1\f$, \f$\log I\f$ is \f$9.3 \times 10^{-15}\f$ on gcc/OpenMP and \f$3.6 \times 10^{-14}\f$ on CUDA. The jump at \f$k = 4\f$ in the \f$\log I\f$ column comes from the lattice rule for the orthant probabilities, which \ref laplace::math::gaussian_laplace_log_integral "gaussian_laplace_log_integral()" uses from four coordinates on. The moment functions use the lattice only from \f$k = 5\f$. The test passes 16381 points (`mvn_default_lattice`) to the moment functions, whereas the default for \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" and \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" is 65521 points (`mvn_trunc_default_lattice`).
+
+For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()", mpmath references at 60 and 90 digits (agreeing within \f$10^{-28}\f$ on \f$\log I\f$ and \f$10^{-24}\f$ of the scale on cumulants, with \f$k = 1\f$ also checked by quadrature of the definition) evaluate one-factor integrals over 235 cases for \f$k = 1\f$ to \f$3\f$ and 24 for \f$k = 4\f$ and \f$5\f$, with factor correlation up to \f$0.99\f$, \f$\lambda_i \sqrt{\Sigma_{ii}}\f$ from \f$0\f$ to \f$20\f$, and means at the kinks, random, or \f$4\f$, \f$7.5\f$, and \f$10\f$ standard deviations off. Cumulant error is divided by \f$\sigma_{t_1} \cdots \sigma_{t_n}\f$, the product of the law's standard deviations over the tuple. The table lists the larger of the gcc/OpenMP and CUDA maxima on the default lattice with the test bounds in `tests/math/test_gaussian_laplace_cumulants.cpp`:
+
+| \f$k\f$ | \f$\log I\f$ | Order 1 | Order 2 | Order 3 | Order 4 | Order 5 | Order 6 | Order 7 |
+|---|---|---|---|---|---|---|---|---|
+| 1, max | \f$3.4 \times 10^{-14}\f$ | \f$1.4 \times 10^{-14}\f$ | \f$8.4 \times 10^{-14}\f$ | \f$8.8 \times 10^{-16}\f$ | \f$1.9 \times 10^{-14}\f$ | \f$8.4 \times 10^{-15}\f$ | \f$1.1 \times 10^{-13}\f$ | \f$3.2 \times 10^{-13}\f$ |
+| 1, bound | \f$5.1 \times 10^{-14}\f$ | \f$2.1 \times 10^{-14}\f$ | \f$1.3 \times 10^{-13}\f$ | \f$1.4 \times 10^{-15}\f$ | \f$2.9 \times 10^{-14}\f$ | \f$1.3 \times 10^{-14}\f$ | \f$1.7 \times 10^{-13}\f$ | \f$4.9 \times 10^{-13}\f$ |
+| 2, max | \f$1.4 \times 10^{-13}\f$ | \f$6.1 \times 10^{-14}\f$ | \f$9.3 \times 10^{-14}\f$ | \f$5.7 \times 10^{-14}\f$ | \f$1.4 \times 10^{-13}\f$ | \f$3.8 \times 10^{-13}\f$ | \f$1.5 \times 10^{-12}\f$ | \f$6.5 \times 10^{-12}\f$ |
+| 2, bound | \f$2.1 \times 10^{-13}\f$ | \f$9.2 \times 10^{-14}\f$ | \f$1.4 \times 10^{-13}\f$ | \f$8.6 \times 10^{-14}\f$ | \f$2.1 \times 10^{-13}\f$ | \f$5.7 \times 10^{-13}\f$ | \f$2.3 \times 10^{-12}\f$ | \f$9.9 \times 10^{-12}\f$ |
+| 3, max | \f$1.1 \times 10^{-13}\f$ | \f$1.8 \times 10^{-13}\f$ | \f$1.5 \times 10^{-13}\f$ | \f$4.9 \times 10^{-13}\f$ | \f$8.5 \times 10^{-13}\f$ | \f$4.7 \times 10^{-12}\f$ | \f$2.4 \times 10^{-11}\f$ | \f$1.2 \times 10^{-10}\f$ |
+| 3, bound | \f$1.8 \times 10^{-13}\f$ | \f$2.7 \times 10^{-13}\f$ | \f$2.2 \times 10^{-13}\f$ | \f$7.4 \times 10^{-13}\f$ | \f$1.3 \times 10^{-12}\f$ | \f$7.1 \times 10^{-12}\f$ | \f$3.7 \times 10^{-11}\f$ | \f$1.8 \times 10^{-10}\f$ |
+| 4, max | \f$4.4 \times 10^{-14}\f$ | \f$2.8 \times 10^{-13}\f$ | \f$1.1 \times 10^{-12}\f$ | \f$4.3 \times 10^{-13}\f$ | \f$5.6 \times 10^{-12}\f$ | \f$3.5 \times 10^{-12}\f$ | \f$2.5 \times 10^{-11}\f$ | \f$1.5 \times 10^{-10}\f$ |
+| 4, bound | \f$6.6 \times 10^{-14}\f$ | \f$4.3 \times 10^{-13}\f$ | \f$1.8 \times 10^{-12}\f$ | \f$6.5 \times 10^{-13}\f$ | \f$8.5 \times 10^{-12}\f$ | \f$5.3 \times 10^{-12}\f$ | \f$3.8 \times 10^{-11}\f$ | \f$2.3 \times 10^{-10}\f$ |
+| 5, max | \f$4.6 \times 10^{-7}\f$ | \f$5.2 \times 10^{-6}\f$ | \f$5.3 \times 10^{-5}\f$ | - | - | - | - | - |
+
+At \f$k = 5\f$ the references are measured only, while the test checks orders \f$1\f$ and \f$2\f$ against the mean and covariance functions on one 1021-point lattice case (bound \f$1.3 \times 10^{-16}\f$). The worst cases at the highest orders have orthant limits far in the tail, where \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" takes the tail route described in \ref mvnormal "Multivariate normal probabilities". Full measurement records are in `docs/numerics.md`.
 
 ## Speed
 
@@ -67,9 +98,20 @@ Evaluating the integral or its moments requires \f$2^k\f$ orthant probabilities.
 | 7 | 128 | 4.0 | 18 | 38 |
 | 8 | 256 | 9.1 | 38 | 82 |
 
+For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()", nanoseconds per call on one gcc thread for a one-factor correlation \f$0.5\f$, \f$\lambda_i \sqrt{\Sigma_{ii}} = 2\f$, and \f$m = 0\f$ are:
+
+| \f$k\f$ | Order 2 | Order 4 | Order 7 | \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" |
+|---|---|---|---|---|
+| 1 | \f$3.9 \times 10^{3}\f$ | \f$8.1 \times 10^{3}\f$ | \f$2.5 \times 10^{4}\f$ | \f$4.0 \times 10^{3}\f$ |
+| 2 | \f$5.5 \times 10^{5}\f$ | \f$1.7 \times 10^{6}\f$ | \f$1.8 \times 10^{6}\f$ | \f$5.6 \times 10^{5}\f$ |
+| 3 | \f$9.1 \times 10^{7}\f$ | \f$7.7 \times 10^{8}\f$ | \f$7.5 \times 10^{8}\f$ | \f$9.0 \times 10^{7}\f$ |
+| 4 | \f$2.0 \times 10^{9}\f$ | \f$2.9 \times 10^{9}\f$ | \f$2.9 \times 10^{9}\f$ | \f$2.0 \times 10^{9}\f$ |
+
+Order \f$2\f$ costs the same as \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()", while orders \f$4\f$ and \f$7\f$ take about \f$3\f$ times as long at \f$k = 2\f$, \f$8\f$ to \f$9.5\f$ times at \f$k = 3\f$, and \f$1.5\f$ to \f$1.8\f$ times at \f$k = 4\f$. On the GPU one call is one thread of serial work.
+
 ## Example
 
-The following host example evaluates \f$\log I\f$, the mean, and the packed lower-triangular covariance for \f$k = 2\f$:
+The following host example evaluates \f$\log I\f$, the mean, the packed lower-triangular covariance, and the cumulants to order \f$4\f$ for \f$k = 2\f$:
 
 \code{.cpp}
 #include <laplace/math/gaussian_laplace.hpp>
@@ -93,6 +135,14 @@ double eval_gaussian_laplace() {
   laplace::math::gaussian_laplace_cov(k, m, S, lam, cov, w.data());
   // cov = {0.483908, -0.240177, 1.306612}
 
+  w.resize(laplace::math::gaussian_laplace_scratch(k, 4));  // 184 doubles
+  double kap[15];
+  laplace::math::gaussian_laplace_cumulants(k, 4, m, S, lam, kap, w.data());
+  // log I = -1.028904; kap[1..2] = {0.126078, -0.255542} (mean)
+  // kap[3..5] = {0.483908, -0.240177, 1.30661} (covariance: (0,0), (0,1), (1,1))
+  // kap[6..9] = {0.0415592, -0.0267515, 0.0394040, -0.152132} (order 3)
+  // kap[10..14] = {0.152755, -0.0835401, 0.0724019, -0.160695, 0.731710} (order 4)
+
   return log_I;
 }
 \endcode
@@ -105,4 +155,9 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::gaussian_laplace_log_integral "gaussian_laplace_log_integral()" — Log of the Gaussian-lasso integral
 - \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" — Mean of the Gaussian-lasso law
 - \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" — Covariance of the Gaussian-lasso law
+- \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" — Joint cumulants of the Gaussian-lasso law to order 7
+
+## References
+
+- A. Meurer and others (2017), SymPy: symbolic computing in Python, PeerJ Computer Science, 3, e103. https://doi.org/10.7717/peerj-cs.103
 */
