@@ -1,6 +1,7 @@
 // Cost of the kinked criterion, V_B (marginal_kink_correction::none) and V_B + C3 (cubic), against the
-// default path, on the lasso model of tests/engine/engine_models.hpp at n rows: value and value_gradient at
-// one outer point, best of reps, with the phase seconds of marginal_criterion_counts. k = number of kink
+// default path, on the lasso model of tests/engine/engine_models.hpp at n rows: value, value_gradient and
+// value_gradient_curvature at one outer point (the last refused under cubic with a coordinate near its
+// kink), best of reps, with the phase seconds of marginal_criterion_counts. k = number of kink
 // coordinates near their kink (k = 4 with the orthant limit raised to 4).
 //   engine_kinked_cost n [reps]
 
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -32,7 +34,8 @@ lo::optimizer_vector outer(std::vector<double> u) {
 }
 
 struct cost_row {
-  double value = 1e300, gradient = 1e300;
+  double value = 1e300, gradient = 1e300, hessian = 1e300;
+  bool hessian_refused = false;
   le::marginal_criterion_counts c;
   long near = 0;
 };
@@ -65,6 +68,16 @@ cost_row measure(const le::row_model& m, const std::vector<int>& slopes, bool ki
     (void)c2.value_gradient(outer(u), g);
     r.gradient = std::min(r.gradient, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     r.c = c2.counts();
+    criterion c3(m, pen, {le::penalty_hyperparameter{log_link()}}, {0}, {}, x0, nt);
+    c3.set_kink_correction(corr), c3.set_kink_orthant_limit(4);
+    lo::dense_curvature_matrix H("H", 2, 2);
+    t0 = std::chrono::steady_clock::now();
+    try {
+      (void)c3.value_gradient_curvature(outer(u), g, H);
+      r.hessian = std::min(r.hessian, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    } catch (const std::invalid_argument&) {
+      r.hessian_refused = true;
+    }
   }
   return r;
 }
@@ -76,16 +89,22 @@ int run(int argc, char** argv) {
   // the slopes under the prior: b1 (0.8 in the data, far from 0) for k = 0; b2, b3, b5, b6 (0) for k = 1 .. 4
   const std::vector<std::vector<int>> sets = {{1}, {2}, {2, 3}, {2, 3, 5}, {2, 3, 5, 6}};
   std::printf("exec %s, n %d, reps %d (best of)\n", Kokkos::DefaultExecutionSpace::name(), n, reps);
-  std::printf("%-8s %3s %12s %12s %10s %10s %10s %10s %10s\n", "path", "k", "value s", "value+grad s", "inner",
-              "algebra", "kink", "passes", "penalties");
+  std::printf("%-8s %3s %12s %12s %12s %10s %10s %10s %10s %10s\n", "path", "k", "value s", "value+grad s",
+              "value+grad+hess s", "inner", "algebra", "kink", "passes", "penalties");
   for (std::size_t i = 0; i < sets.size(); ++i)
     for (int path = 0; path < 3; ++path) {
       const bool kinked = path > 0;
       const auto corr = path == 2 ? le::marginal_kink_correction::cubic : le::marginal_kink_correction::none;
       const auto r = measure(m, sets[i], kinked, corr, reps);
-      std::printf("%-8s %3ld %12.6f %12.6f %10.6f %10.6f %10.6f %10.6f %10.6f  (slopes %zu)\n",
-                  path == 0 ? "default" : path == 1 ? "none" : "cubic", kinked ? r.near : 0L, r.value, r.gradient, r.c.seconds_inner, r.c.seconds_algebra,
-                  r.c.seconds_kink_integration, r.c.seconds_passes, r.c.seconds_penalties, sets[i].size());
+      char hbuf[32];
+      if (r.hessian_refused)
+        std::snprintf(hbuf, sizeof(hbuf), "%12s", "refused");
+      else
+        std::snprintf(hbuf, sizeof(hbuf), "%12.6f", r.hessian);
+      std::printf("%-8s %3ld %12.6f %12.6f %s %10.6f %10.6f %10.6f %10.6f %10.6f  (slopes %zu)\n",
+                  path == 0 ? "default" : path == 1 ? "none" : "cubic", kinked ? r.near : 0L, r.value, r.gradient, hbuf,
+                  r.c.seconds_inner, r.c.seconds_algebra, r.c.seconds_kink_integration, r.c.seconds_passes,
+                  r.c.seconds_penalties, sets[i].size());
     }
   return 0;
 }

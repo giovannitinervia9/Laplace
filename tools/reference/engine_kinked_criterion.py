@@ -31,6 +31,10 @@ The exact criterion V = -log int exp(-F(b)) db: for the Gaussian it equals V_B (
 it is computed by mpmath's quadrature over R (p = 1) split at the kinks and around b^, as a check
 of the orthant sum, and for the Poisson and the Bernoulli it is the measure of V_B's error.
 
+d2 V_B / d psi^2 is the five-point second difference of V_B in psi with h = 1e-5 (truncation about
+h^4 V^(6) / 90), at 40 and 60 digits; the near set must be the same at the five points, and the two
+precisions must agree within 1e-20 relative.
+
 Each case is computed at 40 digits and again at 60 digits; a row is kept only when V_B and V agree
 within 1e-25 between the two.
 """
@@ -285,6 +289,21 @@ def compute(case, xs, ys, dps):
     return V, E, b, z, k
 
 
+def d2_v_b(case, xs, ys, dps):
+    name, family, n, p, beta, seed, psi, ls, lam = case
+    mp.mp.dps = dps
+    h = mp.mpf("1e-5")
+    psi0 = mp.mpf(psi)
+    vals, ks = {}, []
+    for j in (-2, -1, 0, 1, 2):
+        V, _, _, k = v_b(model(family, xs, ys, psi0 + j * h, ls, lam))
+        vals[j] = V
+        ks.append(k)
+    if len(set(ks)) != 1:
+        raise RuntimeError("near set changes inside the stencil of " + name)
+    return (-vals[2] + 16 * vals[1] - 30 * vals[0] + 16 * vals[-1] - vals[-2]) / (12 * h * h)
+
+
 def c3_at(case, xs, ys, dps):
     name, family, n, p, beta, seed, psi, ls, lam = case
     mp.mp.dps = dps
@@ -299,7 +318,10 @@ def both(case):
     C25, C35 = c3_at(case, xs, ys, 25), c3_at(case, xs, ys, 35)
     if abs(C25 - C35) > mp.mpf("1e-18") * max(1, abs(C35)):
         raise RuntimeError("25 and 35 digits disagree on C3 of " + name)
-    return xs, ys, V40, E40, V60, E60, b, z, k, C35
+    D40, D60 = d2_v_b(case, xs, ys, 40), d2_v_b(case, xs, ys, 60)
+    if abs(D40 - D60) > mp.mpf("1e-20") * max(1, abs(D60)):
+        raise RuntimeError("40 and 60 digits disagree on d2V_B of " + name)
+    return xs, ys, V40, E40, V60, E60, b, z, k, C35, D60
 
 
 def main():
@@ -309,23 +331,25 @@ def main():
     rows, drows = [], []
     for case, res in zip(CASES, results):
         name, family, n, p, beta, seed, psi, ls, lam = case
-        xs, ys, V40, E40, V60, E60, b, z, k, C3 = res
+        xs, ys, V40, E40, V60, E60, b, z, k, C3, D2 = res
         ok = abs(V40 - V60) < mp.mpf("1e-25") and (E60 is None or abs(E40 - E60) < mp.mpf("1e-25"))
         print(name, "k", k, "z", [mp.nstr(t, 4) for t in z], "b", [mp.nstr(t, 6) for t in b], "V_B", mp.nstr(V60, 20),
               "V", mp.nstr(E60, 20) if E60 is not None else "-",
               "V_B - V", mp.nstr(V60 - E60, 5) if E60 is not None else "-", "C3", mp.nstr(C3, 20),
+              "d2V_B", mp.nstr(D2, 20),
               "agree" if ok else "DISAGREE")
         if not ok:
             raise RuntimeError("40 and 60 digits disagree on " + name)
         mp.mp.dps = 60
         bh = "|".join(repr(float(t)) for t in b)
         rows.append(f"{name},{family},{n},{p},{psi!r},{ls!r},{lam!r},{k},{bh},{mp.nstr(V60, 25)},"
-                    + (mp.nstr(E60, 25) if E60 is not None else "nan") + "," + mp.nstr(C3, 20))
+                    + (mp.nstr(E60, 25) if E60 is not None else "nan") + "," + mp.nstr(C3, 20) + "," + mp.nstr(D2, 20))
         for i in range(n):
             drows.append(f"{name},{i},{ys[i]!r}," + ",".join(repr(v) for v in xs[i]))
     with open(ROOT + "engine_kinked_criterion.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_criterion.py: case,family,n,p,psi,log_sigma,lambda,k_near,"
-                 "bhat (| separated),V_B,V_exact (nan where not computed),C3 (E_t[T[d,d,d]]/6 by quadrature)\n")
+                 "bhat (| separated),V_B,V_exact (nan where not computed),C3 (E_t[T[d,d,d]]/6 by quadrature),"
+                 "d2V_B/dpsi2 (five-point differences of V_B at h = 1e-5)\n")
         fh.write("\n".join(rows) + "\n")
     with open(ROOT + "engine_kinked_criterion_data.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_criterion.py: case,i,y,x_1..x_p\n")

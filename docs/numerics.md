@@ -19188,3 +19188,85 @@ on gcc the criterion and the outer coordinates are the same bits at 1 thread (43
 
 **Not covered.** The Hessian of the criterion with a kinked penalty, terms of the expansion beyond the cubic
 one (the quartic term's expectation and the square of the cubic one), k above 4.
+
+## The Hessian of the marginal criterion with kinked penalties: V_B under `none` (2026-12-11)
+
+**What.** `value_gradient_curvature()` of `laplace_marginal_criterion` with a kinked penalty now returns the
+exact Hessian of V_B in the outer coordinates under `marginal_kink_correction::none`, and under `cubic` the
+exact Hessian of V_B + C3 when no index is near its kink (k = 0, where C3 = 0). Under `cubic` with k >= 1 it
+throws `std::invalid_argument` ("the Hessian with the cubic correction and coordinates near their kink is not
+in this version; marginal_kink_correction::none gives the Hessian of V_B"). The expected information with a
+kinked penalty is still refused.
+
+V_B = -log of the integral of exp(-Q), Q the quadratic model of the smooth part plus the kinks kept linear,
+over the tilted law of delta = x - x^ (mean mu = mu_delta, covariance C = H_f^-1 + Z_N A Z_N', second moment
+S2 = C + mu mu', cumulants of order r >= 3 K_r = B^(x)r kappa_r(y), B = Z_N Sigma^-1; the entries of
+2026-12-10). Its second derivative is d2V_B = E[d2Q_ab] - Cov(dQ_a, dQ_b), and with Hd_a = E_a + T[v_a] the
+derivative of the smooth Hessian along u_a, Hd_ab its second derivative, lam_ab = s_ab - T[v_a, v_b] and
+l_a = s_a + Hd_a mu:
+
+H_ab = P_ab + lam_ab' mu + <Hd_ab, S2> / 2 - l_a' C l_b - (K3[l_a, Hd_b] + K3[l_b, Hd_a]) / 2 - K4[Hd_a, Hd_b] / 4 - tr(Hd_a C Hd_b C) / 2,
+
+P_ab the terms of the default path's Hessian at the projected inner derivatives: v_ab, the second derivative
+of the inner minimum, is projected off the indices at their kink as v_a is. The outer pass carries mu as one
+more direction (T[mu], T[v_a, mu]) and the traces read S2 where the default path reads H^-1.
+
+K3 and K4 need the cumulants of y to order 4. At the Hessian level the criterion calls
+`gaussian_laplace_cumulants` once at order 4 per point in place of the order-2 call (log L, the mean and the
+covariance come from the same call), so the value and the gradient returned with the Hessian differ from
+`value()` and `value_gradient()` at the same point. The gap, measured in the test on every model: at most
+1.35e-14 relative on gcc and 1.46e-14 on CUDA (the gamma model, k = 3), about 1e-16 at k <= 2, 0 at k = 4.
+`value()` and `value_gradient()` are the same bits as before the change, under `none` and under `cubic`
+(lasso, elastic net and lasso at k = 4, dense and selected routes, three points, gcc). A Hessian asked at a
+point evaluated before at a lower level refits the cumulants at order 4.
+
+The Hessian is that of V_B for a fixed near set and a fixed set of indices at their kink: it jumps where an
+index enters or leaves its kink and at the edge of the pruning. The tests compare it with differences of the
+gradient at points where both sets are the same at every point of the stencil.
+
+**References.** `tools/reference/engine_kinked_criterion.py` gains the column d2V_B/dpsi2: five-point
+differences of V_B at h = 1e-5, in mpmath at 40 and 60 digits; the other columns are unchanged.
+
+**Test.** `test_kinked_criterion` (8 test cases, three in the slow suite):
+
+| check | worst error, gcc | CUDA | bound |
+|---|---|---|---|
+| d2V_B/dpsi2 against mpmath, 6 models (and under `cubic` where k = 0) | 4.4e-16 relative | 4.4e-16 | 1e-13 |
+| Hessian against central differences of the gradient, dense, selected, automatic routes: lasso | 3.0e-10 | 3.0e-10 | 1.3e-9 |
+| elastic net | 7.5e-10 | 6.5e-10 | 1.3e-9 |
+| lasso through a diagonal map | 3.0e-10 | 7.7e-10 | 1.3e-9 |
+| fused map | 2.9e-10 | 2.9e-10 | 1.3e-9 |
+| lasso far from its kinks, `cubic` and `none` | 3.9e-10 | 8.8e-10 | 1.3e-9 |
+| Student t prior beside the lasso (slow) | 3.0e-10 | 3.0e-10 | 4.5e-10 |
+| gamma with a logistic curve, k = 3 (slow) | 4.4e-10 | 3.9e-10 | 7e-10 |
+| four coordinates near their kinks (slow) | 7.6e-10 | 1.6e-9 | 2.5e-9 |
+| gap of value and gradient, Hessian level against `value_gradient()` | 1.35e-14 relative | 1.46e-14 | 2.2e-14 |
+
+The refusal under `cubic` with k >= 1 is tested with its text on every reference model with a near index and
+on the lasso.
+
+**Cost.** Benchmark `engine_kinked_cost` (the model of the V_B entry) gains the column value, gradient and Hessian at
+one point, best of 5 (3 at n = 1e5), seconds; under `cubic` it reads "refused" for k >= 1. In brackets the
+value and gradient alone under `none`.
+
+| n | build | k = 0 default | k = 0 none / cubic | none k = 1 | none k = 2 | none k = 3 | none k = 4 |
+|---|---|---|---|---|---|---|---|
+| 1e4 | gcc, 1 thread | 0.0182 | 0.0211 / 0.0204 | 0.0223 | 0.0255 | 1.25 (0.166) | 4.58 (2.84) |
+| 1e4 | gcc, 16 threads | 0.0050 | 0.0057 / 0.0058 | 0.0060 | 0.0097 | 1.22 (0.152) | 4.56 (2.80) |
+| 1e4 | CUDA | 0.0061 | 0.0070 / 0.0066 | 0.0068 | 0.0104 | 1.13 (0.138) | 4.34 (2.47) |
+| 1e5 | gcc, 1 thread | 0.177 | 0.186 / 0.186 | 0.194 | 0.195 | 1.14 (0.267) | 3.49 (2.31) |
+| 1e5 | gcc, 16 threads | 0.0281 | 0.0260 / 0.0254 | 0.0262 | 0.0289 | 0.98 (0.133) | 3.30 (2.16) |
+| 1e5 | CUDA | 0.0072 | 0.0077 / 0.0071 | 0.0075 | 0.0096 | 0.85 (0.100) | 3.09 (1.86) |
+
+At k <= 2 the Hessian costs what the default path's Hessian costs, plus a few milliseconds at k = 2. At k = 3
+and 4 the order-4 call of the cumulants dominates: 0.75 to 1.08 s more than the value and gradient at k = 3,
+1.2 to 1.9 s more at k = 4, on every build; it runs on the host, one thread, and depends on the point, not on
+n.
+
+**Gate.** `engine_reml_fit lk` (n 1e5, 513 coordinates, no kinked penalty), HEAD against this change, best of 5:
+on gcc the criterion and the outer coordinates are the same bits at 1 thread (43613.719402283714) and at 16
+(43613.719402283794), times 1.266 -> 1.262 s and 0.1925 -> 0.1912 s. On CUDA 0.0795 -> 0.0795 s, the criterion
+43613.719402283823 -> 43613.719402283787, inside HEAD's own run-to-run spread on CUDA.
+
+**Not covered.** The Hessian of C3 (under `cubic` with k >= 1), the expected information with a kinked penalty,
+k above 4.
