@@ -102,6 +102,92 @@ The table below reports the measured accuracy in `tests/distrib/test_generic_ato
 
 A gamma with shape \f$2\f$ and rate \f$1\f$ carrying mass \f$0.3\f$ at zero, truncated to \f$[0, 3]\f$, has a cumulative distribution function at zero of \f$0.34859553994375395\f$, where an atom-blind route returns zero.
 
+\anchor distrib_generic_poisson_mixture
+## Quadrature over the mixing law
+
+For a discrete law that is a Poisson mixture, `<laplace/distrib/poisson_mixture_cdf.hpp>` (`laplace::distrib`) evaluates the parameter derivatives of \f$\log F(y)\f$ and \f$\log(1 - F(y))\f$ at orders \f$K = 1\f$ to \f$6\f$ by one quadrature over the mixing density. With \f$Y \mid \lambda \sim \mathrm{Poisson}(\lambda)\f$ and mixing density \f$g(\lambda)\f$ of mean \f$\mu\f$ and shape \f$\omega\f$, the upper tail at the integer count \f$k = \lfloor y \rfloor \ge 0\f$ is
+\f[
+S(k) = 1 - F(k) = \int_0^\infty P(k + 1, \lambda)\, g(\lambda)\,\mathrm{d}\lambda,
+\f]
+where \f$P(k + 1, \lambda)\f$ is the regularized lower incomplete gamma function (\ref incomplete_gamma "incomplete gamma") and \f$\lambda > 0\f$ is the Poisson rate. Because the weight \f$P(k + 1, \lambda)\f$ does not depend on the parameters, every parameter derivative falls on \f$g\f$. A law declares its mixing law through \ref laplace::distrib::distrib_poisson_mixing_law "distrib_poisson_mixing_law" (`none`, `gamma`, or `inverse_gaussian`). The two functions \ref laplace::distrib::log_cdf_dk_by_poisson_mixture "log_cdf_dk_by_poisson_mixture\<K\>()" and \ref laplace::distrib::log_ccdf_dk_by_poisson_mixture "log_ccdf_dk_by_poisson_mixture\<K\>()" evaluate the derivatives on both sides.
+
+Both mixing laws take the discrete law's first parameter \f$\mu\f$ as their mean:
+
+- `gamma` has shape \f$\omega\f$ and rate \f$\omega / \mu\f$.
+- `inverse_gaussian` has mean \f$\mu\f$ and shape \f$\mu^2 f(\rho)\f$, where \f$\rho = \omega / \mu\f$ and \f$f(\rho) = \sqrt{1 + \rho^2} - 1\f$.
+
+Here \f$\omega = \theta\f$ for `negbin2` with dispersion \f$\theta\f$, \f$\omega = \mu / \theta\f$ for `negbin1` with dispersion \f$\theta\f$, and \f$\omega = \alpha\f$ for `pig` with shape \f$\alpha\f$. A law supplies \f$\omega\f$ and \f$\omega / \mu\f$ with their partial derivatives in its own parameters in closed form through `poisson_mixing_shape_dk<K>()`.
+
+### Method and selection rule
+
+The mixing density is written \f$g = \omega\, g_{\mathrm{reg}}\f$, so that \f$S = \omega\, S_{\mathrm{reg}}\f$ with \f$S_{\mathrm{reg}}\f$ regular where \f$\omega\f$ vanishes. Relative to \f$\lambda_0 = k + 1\f$, \f$\log g_{\mathrm{reg}}(\lambda) - \log g_{\mathrm{reg}}(\lambda_0)\f$ is a linear form in \f$\log(\lambda / \lambda_0)\f$, \f$\lambda - \lambda_0\f$, and \f$1/\lambda - 1/\lambda_0\f$, whose coefficients and centre \f$\log g_{\mathrm{reg}}(\lambda_0)\f$ hold all parameter dependence. At each node, the complete Bell polynomial (Bell, 1934) of that linear form gives the derivatives of \f$g_{\mathrm{reg}}\f$ divided by \f$g_{\mathrm{reg}}\f$, and moments are summed in ratio space. The integral runs in \f$t = \log \lambda\f$ over Gauss–Legendre panels of \f$16\f$ nodes from the library's Gauss–Legendre table (\ref quadrature "quadrature"). With \f$c = -40 - 6K\f$, it first integrates over the window where \f$P(k + 1, \lambda)\f$ rises from \f$e^c S\f$ to \f$1 - e^c\f$ in panels of width \f$\min(1, 4.5 / \sqrt{k + 1})\f$. It then integrates over the mixing law's tail with weight \f$1\f$ in panels of its peak width, up to the point where \f$\lambda^p e^{-r \lambda}\f$ falls by \f$e^c\f$ below its largest value beyond the window. Here \f$p = \omega - 1 + K\f$ and \f$r = \omega / \mu\f$ for `gamma`, and \f$p = K - 3/2\f$ and \f$r = f(\rho) / 2\f$ for `inverse_gaussian`. Any piece needing more than \f$4096\f$ panels or having an infinite endpoint returns quiet NaN in every component. Since \f$S\f$ is always the side integrated, \f$\log F\f$ follows from \f$F = 1 - \omega S_{\mathrm{reg}}\f$ by Leibniz's rule in ratio space. Below the mean (\f$k < \mu\f$), \f$F\f$ is formed as a difference and the quadrature loses digits, so it is taken only at \f$k \ge \mu\f$.
+
+On the upper tail, the number of terms that the generic sum of the section "Numerical methods" walks is predicted from the limit ratio \f$q = 1 / (1 + r)\f$ of consecutive masses by
+\f[
+w = \frac{38.1 + \ln(1 / (1 - q))}{1 - q},
+\f]
+where \f$r = \theta / \mu\f$ for `negbin2`, \f$r = 1 / \theta\f$ for `negbin1`, and \f$r = f(\alpha / \mu) / 2\f$ for `pig`. The `log_cdf_d1()`–`log_cdf_d6()` and `log_ccdf_d1()`–`log_ccdf_d6()` members of those three laws take the quadrature when \f$k \ge \mu\f$ and \f$w\f$ exceeds the law's `poisson_mixing_walk_cut` (\f$240\f$ for `negbin1`, and \f$150\f$ for `negbin2` and `pig`), and the generic sum otherwise.
+
+### Accuracy and cost
+
+Reference values in `tests/data/reference/distrib_poisson_mixture_cdf.csv` are generated from the definition by `tools/reference/distrib_poisson_mixture_cdf.py` using `mpmath` (The mpmath development team, 2023). Each mass is carried as its Taylor polynomial of degree \f$6\f$ in the parameters, \f$\log F\f$ is the logarithm of the summed polynomial, and values at \f$300\f$ and \f$400\f$ bits are kept where both agree to \f$2^{-80}\f$ relative (\f$15822\f$ rows across \f$293\f$ points and both sides, \f$586\f$ cells). As in \ref accuracy "How accuracy is measured", the error of an order \f$K\f$ is the largest error over its components in eps (\f$2^{-52}\f$) of the largest reference component of that order, and a cell is within when every order \f$K\f$ has error at most \f$100 K\f$ eps. Benchmark `distrib_poisson_mixture_cdf` (mode `err`) runs the members on every cell on `gcc` and CUDA (`RTX 4070 SUPER`, each law alone on the card), grouping cells by the route the rule selects.
+
+Worst measured error on `gcc`, in eps, at \f$K = 1\f$ to \f$6\f$:
+
+| Law, side, route | Cells | Within | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|---|
+| `negbin2`, \f$\log F\f$, quadrature | 48 | 42 | 182 | 223 | 431 | 642 | \f$1.0 \times 10^3\f$ | \f$2.0 \times 10^3\f$ |
+| `negbin2`, \f$\log F\f$, sum | 44 | 24 | 64 | 63 | \f$1.6 \times 10^3\f$ | \f$3.3 \times 10^4\f$ | \f$1.7 \times 10^5\f$ | \f$3.0 \times 10^6\f$ |
+| `negbin2`, \f$\log(1 - F)\f$, quadrature | 48 | 30 | 20 | 202 | \f$1.5 \times 10^4\f$ | \f$6.6 \times 10^5\f$ | \f$3.6 \times 10^7\f$ | \f$4.4 \times 10^8\f$ |
+| `negbin2`, \f$\log(1 - F)\f$, sum | 44 | 12 | 6.0 | 26 | 342 | \f$4.3 \times 10^4\f$ | \f$4.9 \times 10^5\f$ | \f$2.1 \times 10^6\f$ |
+| `negbin1`, \f$\log F\f$, quadrature | 32 | 27 | 201 | 210 | 248 | \f$1.4 \times 10^3\f$ | \f$1.8 \times 10^3\f$ | \f$4.3 \times 10^3\f$ |
+| `negbin1`, \f$\log F\f$, sum | 60 | 56 | 108 | 245 | 425 | 820 | \f$1.3 \times 10^3\f$ | \f$1.8 \times 10^3\f$ |
+| `negbin1`, \f$\log(1 - F)\f$, quadrature | 32 | 27 | 36 | 180 | 258 | \f$1.4 \times 10^3\f$ | \f$1.4 \times 10^4\f$ | \f$5.9 \times 10^4\f$ |
+| `negbin1`, \f$\log(1 - F)\f$, sum | 60 | 58 | 51 | 248 | 427 | 820 | \f$1.3 \times 10^3\f$ | \f$1.8 \times 10^3\f$ |
+| `pig`, \f$\log F\f$, quadrature | 61 | 30 | 406 | \f$1.2 \times 10^3\f$ | \f$2.5 \times 10^4\f$ | \f$7.2 \times 10^8\f$ | \f$5.4 \times 10^{12}\f$ | \f$1.8 \times 10^{16}\f$ |
+| `pig`, \f$\log F\f$, sum | 48 | 20 | \f$1.7 \times 10^3\f$ | \f$1.8 \times 10^3\f$ | \f$2.3 \times 10^4\f$ | \f$2.2 \times 10^4\f$ | \f$1.9 \times 10^5\f$ | \f$1.6 \times 10^6\f$ |
+| `pig`, \f$\log(1 - F)\f$, quadrature | 61 | 39 | 15 | 615 | \f$1.4 \times 10^3\f$ | \f$4.4 \times 10^4\f$ | \f$1.7 \times 10^6\f$ | \f$3.1 \times 10^7\f$ |
+| `pig`, \f$\log(1 - F)\f$, sum | 48 | 16 | 244 | 199 | 371 | \f$1.3 \times 10^5\f$ | \f$1.8 \times 10^5\f$ | \f$2.4 \times 10^7\f$ |
+
+Worst measured error on CUDA (`RTX 4070 SUPER`), in eps, at \f$K = 1\f$ to \f$6\f$:
+
+| Law, side, route | Within | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|
+| `negbin2`, \f$\log F\f$, quadrature | 41 | 212 | 160 | 295 | 668 | 931 | \f$2.9 \times 10^3\f$ |
+| `negbin2`, \f$\log F\f$, sum | 24 | 64 | 63 | \f$1.6 \times 10^3\f$ | \f$3.3 \times 10^4\f$ | \f$1.7 \times 10^5\f$ | \f$3.0 \times 10^6\f$ |
+| `negbin2`, \f$\log(1 - F)\f$, quadrature | 28 | 56 | 232 | \f$1.2 \times 10^4\f$ | \f$6.5 \times 10^5\f$ | \f$1.8 \times 10^7\f$ | \f$3.6 \times 10^8\f$ |
+| `negbin2`, \f$\log(1 - F)\f$, sum | 12 | 5.4 | 26 | 343 | \f$4.3 \times 10^4\f$ | \f$4.9 \times 10^5\f$ | \f$2.1 \times 10^6\f$ |
+| `negbin1`, \f$\log F\f$, quadrature | 27 | 200 | 133 | 275 | \f$1.5 \times 10^3\f$ | \f$1.4 \times 10^3\f$ | \f$1.9 \times 10^3\f$ |
+| `negbin1`, \f$\log F\f$, sum | 56 | 193 | 215 | 373 | 681 | \f$1.2 \times 10^3\f$ | \f$1.6 \times 10^3\f$ |
+| `negbin1`, \f$\log(1 - F)\f$, quadrature | 28 | 50 | 103 | 271 | \f$1.4 \times 10^3\f$ | \f$1.3 \times 10^4\f$ | \f$8.6 \times 10^4\f$ |
+| `negbin1`, \f$\log(1 - F)\f$, sum | 58 | 41 | 218 | 382 | 683 | \f$1.2 \times 10^3\f$ | \f$1.5 \times 10^3\f$ |
+| `pig`, \f$\log F\f$, quadrature | 31 | 317 | \f$1.2 \times 10^3\f$ | \f$2.2 \times 10^4\f$ | \f$4.2 \times 10^8\f$ | \f$5.6 \times 10^{12}\f$ | \f$8.5 \times 10^{16}\f$ |
+| `pig`, \f$\log F\f$, sum | 19 | 713 | \f$1.5 \times 10^3\f$ | \f$1.9 \times 10^4\f$ | \f$2.0 \times 10^4\f$ | \f$2.0 \times 10^5\f$ | \f$1.6 \times 10^6\f$ |
+| `pig`, \f$\log(1 - F)\f$, quadrature | 39 | 16 | 615 | \f$1.4 \times 10^3\f$ | \f$8.6 \times 10^4\f$ | \f$2.2 \times 10^6\f$ | \f$2.9 \times 10^7\f$ |
+| `pig`, \f$\log(1 - F)\f$, sum | 16 | 83 | 86 | 255 | \f$1.1 \times 10^5\f$ | \f$1.8 \times 10^5\f$ | \f$2.4 \times 10^7\f$ |
+
+On CUDA, the cells on each route match `gcc` except at the cut itself, where points placed at \f$w = 150\f$ and \f$w = 240\f$ fall on either side by the last bit of \f$w\f$.
+
+Below \f$w = 100\f$, the quadrature at \f$K = 4\f$ reaches \f$7.1 \times 10^5\f$ eps for `negbin2`, \f$1.5 \times 10^8\f$ eps for `negbin1`, and \f$7.6 \times 10^8\f$ eps for `pig`, while above \f$w = 240\f$ it is within \f$100 K\f$ eps on \f$75\f$ of \f$80\f$ cells of the negative binomials. In the band \f$150 < w \le 240\f$, both routes were measured on the same cells at orders \f$1\f$ to \f$4\f$ (cells within):
+
+| Law, side | Cells | Quadrature | Sum |
+|---|---|---|---|
+| `negbin2`, \f$\log F\f$ | 24 | 19 | 16 |
+| `negbin2`, \f$\log(1 - F)\f$ | 24 | 17 | 9 |
+| `negbin1`, \f$\log F\f$ | 36 | 26 | 33 |
+| `negbin1`, \f$\log(1 - F)\f$ | 36 | 22 | 34 |
+| `pig`, \f$\log F\f$ | 36 | 22 | 18 |
+
+Because the quadrature brings more cells within the bound than the sum for `negbin2` and `pig` in that band while the sum brings more cells within for `negbin1`, the cut is \f$150\f$ for `negbin2` and `pig` and \f$240\f$ for `negbin1`.
+
+Three qualifications apply to these tables:
+
+- The band \f$150 < w \le 240\f$ has cells that neither route brings within \f$100 K\f$ eps at orders \f$1\f$ to \f$4\f$.
+- For `pig`, \f$\log F\f$ at \f$\alpha \le 0.5\f$ (\f$16\f$ cells at the heavy-tailed end) loses up to \f$2.5 \times 10^4\f$, \f$7.2 \times 10^8\f$, \f$5.4 \times 10^{12}\f$, and \f$1.8 \times 10^{16}\f$ eps on `gcc` (\f$2.2 \times 10^4\f$, \f$4.2 \times 10^8\f$, \f$5.6 \times 10^{12}\f$, and \f$8.5 \times 10^{16}\f$ eps on CUDA) at orders \f$3\f$ to \f$6\f$ under the quadrature; without those \f$16\f$ cells, the worst on `gcc` at order \f$4\f$ is \f$4.6 \times 10^4\f$ eps. The generic sum was not measured there, because a walk of \f$10^5\f$ to \f$10^8\f$ terms per call did not finish.
+- The tests (`tests/distrib/test_poisson_mixture_cdf_*.cpp`) check orders \f$1\f$ and \f$2\f$ inside Kokkos kernels against the reference values (with bounds about \f$1.5\f$ times the worse of `gcc` and CUDA, plus checking on `negbin2` and `pig` that a piece beyond \f$4096\f$ panels returns NaN); orders \f$3\f$ to \f$6\f$ are measured by the benchmark only.
+
+On one host thread (`gcc`, benchmark mode `cost`, best of five batches per cell and order), the quadrature takes a median of \f$18\f$ to \f$19\f$ \f$\mu\mathrm{s}\f$ per call at order \f$1\f$, \f$29\f$ to \f$30\f$ \f$\mu\mathrm{s}\f$ at order \f$4\f$, and \f$61\f$ to \f$66\f$ \f$\mu\mathrm{s}\f$ at order \f$6\f$. Its maxima over all \f$586\f$ cells are \f$61\f$ to \f$92\f$ \f$\mu\mathrm{s}\f$ at order \f$1\f$, \f$89\f$ to \f$150\f$ \f$\mu\mathrm{s}\f$ at order \f$4\f$, and \f$152\f$ to \f$261\f$ \f$\mu\mathrm{s}\f$ at order \f$6\f$, regardless of law and side. On the cells below the cut, the generic sum takes a median of \f$95\f$ to \f$157\f$ \f$\mu\mathrm{s}\f$ at order \f$1\f$, \f$1.2\f$ to \f$6.1\f$ ms at order \f$4\f$, and \f$6.6\f$ to \f$52\f$ ms at order \f$6\f$, with maxima of \f$0.53\f$ ms, \f$18\f$ ms, and \f$146\f$ ms. Its cost grows by about three times per order, whereas the quadrature's grows by less than twice. In throughput (benchmark mode `rate`, \f$64\f$ copies of every cell in one launch), the quadrature takes \f$2.1\f$ to \f$2.3\f$ \f$\mu\mathrm{s}\f$ per call at order \f$1\f$ and \f$6.0\f$ to \f$8.3\f$ \f$\mu\mathrm{s}\f$ at order \f$6\f$ on \f$16\f$ OpenMP threads, and \f$1.7\f$ to \f$1.9\f$ \f$\mu\mathrm{s}\f$ at order \f$1\f$ and \f$3.6\f$ to \f$6.2\f$ \f$\mu\mathrm{s}\f$ at order \f$6\f$ on CUDA. On CUDA, where one thread evaluates an order alone, the `negbin1` cells at \f$\mu = 500\f$ with \f$\theta\f$ from \f$1\f$ to \f$4.3\f$ stay on the sum and take \f$12\f$ to \f$21\f$ s per cell at order \f$6\f$, against \f$0.05\f$ to \f$0.15\f$ s on one `gcc` thread (see `docs/numerics.md`).
+
 ## Proximal operator in the observation
 
 The generic proximal operator in the observation \f$y\f$ and the weak-convexity readings of continuous univariate laws live in `<laplace/distrib/generic_prox.hpp>` and `<laplace/distrib/weak_convexity.hpp>` (`laplace::distrib`).
@@ -199,7 +285,7 @@ void sample_and_info(Kokkos::View<double*>& draws, Kokkos::View<double[3]>& info
 
 All symbols below live in `laplace::distrib`. Expectations and moments use \ref laplace::distrib::expectation_by_integral "expectation_by_integral()" and \ref laplace::distrib::moment_by_integral "moment_by_integral()". Expected information uses \ref laplace::distrib::info_form "info_form", \ref laplace::distrib::expected_info_result "expected_info_result", \ref laplace::distrib::expected_info_by_integral "expected_info_by_integral()", \ref laplace::distrib::generic_info_form "generic_info_form()", and \ref laplace::distrib::distrib_expected_info "distrib_expected_info()".
 
-Cumulative summation routes are \ref laplace::distrib::log_cdf_by_sum "log_cdf_by_sum()", \ref laplace::distrib::log_ccdf_by_sum "log_ccdf_by_sum()", \ref laplace::distrib::cdf_by_sum "cdf_by_sum()", \ref laplace::distrib::ccdf_by_sum "ccdf_by_sum()", \ref laplace::distrib::log_cdf_dk_by_sum "log_cdf_dk_by_sum()", and \ref laplace::distrib::log_ccdf_dk_by_sum "log_ccdf_dk_by_sum()"; quadrature routes are \ref laplace::distrib::log_cdf_by_integral "log_cdf_by_integral()", \ref laplace::distrib::log_ccdf_by_integral "log_ccdf_by_integral()", \ref laplace::distrib::cdf_by_integral "cdf_by_integral()", \ref laplace::distrib::ccdf_by_integral "ccdf_by_integral()", \ref laplace::distrib::log_cdf_dk_by_integral "log_cdf_dk_by_integral()", and \ref laplace::distrib::log_ccdf_dk_by_integral "log_ccdf_dk_by_integral()"; dispatchers are \ref laplace::distrib::distrib_cdf "distrib_cdf()", \ref laplace::distrib::distrib_ccdf "distrib_ccdf()", \ref laplace::distrib::distrib_log_cdf "distrib_log_cdf()", \ref laplace::distrib::distrib_log_ccdf "distrib_log_ccdf()", \ref laplace::distrib::distrib_log_cdf_dk "distrib_log_cdf_dk()", and \ref laplace::distrib::distrib_log_ccdf_dk "distrib_log_ccdf_dk()".
+Cumulative summation routes are \ref laplace::distrib::log_cdf_by_sum "log_cdf_by_sum()", \ref laplace::distrib::log_ccdf_by_sum "log_ccdf_by_sum()", \ref laplace::distrib::cdf_by_sum "cdf_by_sum()", \ref laplace::distrib::ccdf_by_sum "ccdf_by_sum()", \ref laplace::distrib::log_cdf_dk_by_sum "log_cdf_dk_by_sum()", and \ref laplace::distrib::log_ccdf_dk_by_sum "log_ccdf_dk_by_sum()"; quadrature routes are \ref laplace::distrib::log_cdf_by_integral "log_cdf_by_integral()", \ref laplace::distrib::log_ccdf_by_integral "log_ccdf_by_integral()", \ref laplace::distrib::cdf_by_integral "cdf_by_integral()", \ref laplace::distrib::ccdf_by_integral "ccdf_by_integral()", \ref laplace::distrib::log_cdf_dk_by_integral "log_cdf_dk_by_integral()", and \ref laplace::distrib::log_ccdf_dk_by_integral "log_ccdf_dk_by_integral()"; Poisson-mixture quadrature uses \ref laplace::distrib::distrib_poisson_mixing_law "distrib_poisson_mixing_law", \ref laplace::distrib::log_cdf_dk_by_poisson_mixture "log_cdf_dk_by_poisson_mixture()", and \ref laplace::distrib::log_ccdf_dk_by_poisson_mixture "log_ccdf_dk_by_poisson_mixture()"; dispatchers are \ref laplace::distrib::distrib_cdf "distrib_cdf()", \ref laplace::distrib::distrib_ccdf "distrib_ccdf()", \ref laplace::distrib::distrib_log_cdf "distrib_log_cdf()", \ref laplace::distrib::distrib_log_ccdf "distrib_log_ccdf()", \ref laplace::distrib::distrib_log_cdf_dk "distrib_log_cdf_dk()", and \ref laplace::distrib::distrib_log_ccdf_dk "distrib_log_ccdf_dk()".
 
 Quantile routes are \ref laplace::distrib::quantile_by_root "quantile_by_root()", \ref laplace::distrib::quantile_by_root_from_log "quantile_by_root_from_log()", \ref laplace::distrib::quantile_by_root_from_log_upper "quantile_by_root_from_log_upper()", \ref laplace::distrib::quantile_by_search "quantile_by_search()", \ref laplace::distrib::quantile_by_search_from_log "quantile_by_search_from_log()", \ref laplace::distrib::quantile_by_search_from_log_upper "quantile_by_search_from_log_upper()", \ref laplace::distrib::distrib_quantile "distrib_quantile()", \ref laplace::distrib::distrib_quantile_from_log "distrib_quantile_from_log()", and \ref laplace::distrib::distrib_quantile_from_log_upper "distrib_quantile_from_log_upper()".
 

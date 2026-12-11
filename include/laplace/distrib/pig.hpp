@@ -88,8 +88,11 @@
 // 2^26 in a direction it reports no convergence. Where the spread asks for more than a thousand of
 // them the member therefore sums the first y_info_cut + 1 counts itself and adds the rest in closed
 // form, by info_alpha_tail below; the derivatives of I_alpha_alpha still come from the generic sum.
-// Both routes agree to 1.6e-11 of the value or better where the generic one converges. The cumulative function has no closed form: it and the
-// derivatives of log F and log(1 - F) come from the generic summation route (generic_cdf.hpp).
+// Both routes agree to 1.6e-11 of the value or better where the generic one converges. The cumulative
+// function has no closed form: it comes from the generic summation route (generic_cdf.hpp), while the
+// derivatives of log F and log(1 - F) come from the members log_cdf_dK and log_ccdf_dK, which take the
+// quadrature over the mixing law of poisson_mixture_cdf.hpp when k >= mu and the predicted walk exceeds
+// poisson_mixing_walk_cut, and the generic sum otherwise.
 // start_value inverts the moments: mu = mean, and from Var = mu + mu^2 / (s - mu),
 // alpha = sqrt(d (d + 2 mu)) with d = s - mu = mu^2 / (Var - mu), the denominator floored at
 // mu / 100 so that an underdispersed sample starts near the Poisson limit.
@@ -97,6 +100,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/poisson_mixture_cdf.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/math/bessel_k.hpp>
 #include <laplace/math/chain_pair.hpp>
@@ -792,6 +796,100 @@ struct pig_distrib {
   /// Fourth-order derivatives of the expected Fisher information.
   LAPLACE_HD expected_info_tensor<2, 4> expected_info_d4() const { return expected_info_dk<4>(); }
   /** @} */
+
+  /// \ingroup distrib_pig
+  /// \brief Declares the law a Poisson mixture over a inverse Gaussian rate (see \ref distrib_poisson_mixing_law).
+  static constexpr distrib_poisson_mixing_law poisson_mixing_law = distrib_poisson_mixing_law::inverse_gaussian;
+  /// The predicted length of the generic sum's walk above which log_cdf_dK and log_ccdf_dK take the quadrature.
+  static constexpr double poisson_mixing_walk_cut = 150.0;
+  /// \ingroup distrib_pig
+  /// \brief Fills \p shape and \p ratio with the factor \f$\omega = \alpha\f$ and \f$\rho = \omega/\mu = \alpha/\mu\f$,
+  /// each with its partials to order \p K in the pair layout of chain_rule_pair_dk() (index 0 the value).
+  template <int K>
+  LAPLACE_HD void poisson_mixing_shape_dk(double* shape, double* ratio) const {
+    for (int i = 0; i < ((K + 1) * (K + 2)) / 2; ++i) shape[i] = ratio[i] = 0.0;
+    shape[0] = alpha;
+    if constexpr (K >= 1) shape[math::detail_chain_pair::pair_index(0, 1)] = 1.0;
+    double f = 1.0, p = 1.0 / mu;  // alpha / mu: (-1)^i i! alpha mu^-(i+1), and (-1)^i i! mu^-(i+1) in alpha
+    for (int i = 0; i <= K; ++i) {
+      ratio[math::detail_chain_pair::pair_index(i, 0)] = alpha * f * p;
+      if (i + 1 <= K) ratio[math::detail_chain_pair::pair_index(i, 1)] = f * p;
+      f *= -(i + 1.0);
+      p /= mu;
+    }
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 1 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 1> log_cdf_d1(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<1>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 2 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 2> log_cdf_d2(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<2>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 3 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 3> log_cdf_d3(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<3>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 4 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 4> log_cdf_d4(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<4>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 5 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 5> log_cdf_d5(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<5>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 6 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_cdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 6> log_cdf_d6(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<6>(*this, y, false);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 1 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 1> log_ccdf_d1(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<1>(*this, y, true);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 2 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 2> log_ccdf_d2(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<2>(*this, y, true);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 3 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 3> log_ccdf_d3(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<3>(*this, y, true);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 4 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 4> log_ccdf_d4(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<4>(*this, y, true);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 5 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 5> log_ccdf_d5(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<5>(*this, y, true);
+  }
+  /// \ingroup distrib_pig
+  /// \brief Derivatives of order 6 of \f$\log(1 - F(y))\f$: by log_ccdf_dk_by_poisson_mixture() where the
+  /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
+  LAPLACE_HD sym_tensor<2, 6> log_ccdf_d6(double y) const {
+    return detail_poisson_mixture::log_side_dk_by_rule<6>(*this, y, true);
+  }
 
   /// \ingroup distrib_pig
   /// \brief Lower bound of the discrete support (0).

@@ -1,6 +1,7 @@
 // Accuracy and cost of the present route for the parameter derivatives of log F and log(1 - F) of
-// negbin2, negbin1 and binomial: the generic sum of the mass (distrib_log_cdf_dk<K>,
-// distrib_log_ccdf_dk<K> of generic_cdf.hpp), orders 1 to 6, on the points of
+// negbin2, negbin1 and binomial: the generic sum of the mass (log_cdf_dk_by_sum<K>,
+// log_ccdf_dk_by_sum<K> of generic_cdf.hpp, called directly, since the laws' own members take the
+// quadrature over the mixing law where the walk is long), orders 1 to 6, on the points of
 // tests/data/reference/distrib_ibeta_cdf.csv.
 //
 //   distrib_ibeta_cdf_generic acc  <csv> <out> [skip]   every component, computed on the default
@@ -44,7 +45,7 @@ KOKKOS_INLINE_FUNCTION int order_offset(int law, int K) { return law == 2 ? K - 
 
 template <int K, class D>
 KOKKOS_INLINE_FUNCTION void side_order(const D& d, double y, int upper, double* o) {
-  const auto t = upper ? ld::distrib_log_ccdf_dk<K>(d, y) : ld::distrib_log_cdf_dk<K>(d, y);
+  const auto t = upper ? ld::log_ccdf_dk_by_sum<K>(d, y) : ld::log_cdf_dk_by_sum<K>(d, y);
   for (int i = 0; i < ld::sym_tensor<D::n_params, K>::size; ++i) o[i] = t[i];
 }
 

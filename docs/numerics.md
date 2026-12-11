@@ -19270,3 +19270,146 @@ on gcc the criterion and the outer coordinates are the same bits at 1 thread (43
 
 **Not covered.** The Hessian of C3 (under `cubic` with k >= 1), the expected information with a kinked penalty,
 k above 4.
+
+## The parameter derivatives of the cdf of the Poisson mixtures negbin2, negbin1 and pig: a quadrature over the mixing law where the generic sum's walk is long (2026-12-11)
+
+**What.** The derivatives of log F(k) and log(1 - F(k)) in the parameters, at orders K = 1 to 6, for
+the three laws of the library that are Poisson mixtures: negbin2 (mu, theta) and negbin1 (mu, theta),
+whose mixing law is a gamma, and pig (mu, alpha), whose mixing law is an inverse Gaussian. Until this
+entry the library computed them by the generic sum of `generic_cdf.hpp` (the entry "The parameter
+derivatives of the discrete cdf of negbin2, negbin1 and binomial"). On the upper tail that sum walks
+the masses until they fall below its stopping tolerance; when the mixing law is wide the masses decay
+slowly and the walk is long, which costs time and, at orders 3 and above, digits. This entry adds a
+second route, a quadrature over the mixing law (`poisson_mixture_cdf.hpp`), and a rule that chooses
+between the two from properties the law declares.
+
+**The quadrature.** With Y | lambda ~ Poisson(lambda) and lambda ~ g(.; mu, omega), the upper tail is
+
+  S(k) = P(Y > k) = int_0^inf P(k + 1, lambda) g(lambda) dlambda,
+
+where P(a, x) is the regularized lower incomplete gamma function. The weight P(k + 1, .) does not
+depend on the parameters, so every parameter derivative falls on the mixing density g. The gamma has
+shape a = omega and rate omega / mu; the inverse Gaussian has mean mu and shape mu^2 f(rho), with
+rho = omega / mu and f(rho) = sqrt(1 + rho^2) - 1. A law gives omega and the ratio omega / mu as
+functions of its own parameters, with their partials, in closed form: omega = theta for negbin2,
+mu / theta for negbin1 and alpha for pig. The density is written g = omega g_reg, so that
+S = omega S_reg with S_reg regular where omega vanishes. Relative to lambda_0 = k + 1, log g_reg is a
+linear form in log(lambda / lambda_0), lambda - lambda_0 and 1 / lambda - 1 / lambda_0, whose
+coefficients carry all the dependence on the parameters; at each node the Bell polynomial of that form
+gives the derivatives of g_reg divided by g_reg. The integral is taken in t = log lambda by
+Gauss-Legendre panels of 16 nodes: first over the window in which the weight rises from e^cut S to
+1 - e^cut, in panels of width min(1, 4.5 / sqrt(k + 1)), then over the mixing law's own tail with
+weight 1, in panels of its peak width, up to the point where lambda^p e^(-r lambda) has fallen e^cut
+below its largest value (p and r from the mixing law and the order). The cut is -40 - 6 K. A piece that
+would take more than 4096 panels, or that has an infinite end, gives NaN in every component. S is
+always the side integrated; log F comes from F = 1 - omega S_reg. For k < mu, F is formed as a
+difference and the route loses digits, so it is used only at k >= mu.
+
+**The rule.** The walk of the generic sum on the upper tail is predicted from the limit ratio
+q = 1 / (1 + rate) of consecutive masses, where rate is the mixing law's exponential rate relative to
+the mean (theta / mu for negbin2, 1 / theta for negbin1, f(alpha / mu) / 2 for pig):
+
+  w = (38.1 + ln(1 / (1 - q))) / (1 - q).
+
+`log_cdf_dK` and `log_ccdf_dK` of the three laws take the quadrature when k >= mu and w exceeds the
+cut that the law declares as `poisson_mixing_walk_cut`, and the generic sum otherwise. The cut is 240
+for negbin1 and 150 for negbin2 and pig, set per law from the measurements below.
+
+**References.** `tools/reference/distrib_poisson_mixture_cdf.py` writes
+`tests/data/reference/distrib_poisson_mixture_cdf.csv` with mpmath from the definition: each mass is
+carried as its Taylor polynomial of degree 6 in the parameters, walking up from y = 0 by the law's
+recurrence (for pig, the recurrence of the Bessel function K), and log F is the logarithm of the summed
+polynomial. The reference shares nothing with either route: no mixing integral and no incomplete gamma
+or beta function. Each value is computed at 300 and at 400 bits and kept when the two agree to 2^-80
+relative; F at order 0 is checked against `mpmath.betainc` for the negative binomials and the mass
+against `mpmath.besselk` for pig. The file has 15,822 rows over 293 points and both sides (586 cells).
+The second parameter is set from w in 80, 100, 125, 150, 200, 240, 1000 and 1e4 at mu = 4.5, 60 and
+500, which places points on both sides of every cut between 100 and 240; the counts are ceil(mu),
+mu + sd, mu + 4 sd and the far tail where 1 - F is near e^-90. pig has also the heavy-tailed end,
+alpha = 0.001, 0.02 and 0.5 at mu = 1 and 20.
+
+**Accuracy.** As in the entry on the generic sum: the error of an order is the largest error over its
+components, in eps of the largest reference component of that order, and a cell is within when the
+error of every order K is at most 100 K eps. `benchmarks/distrib_poisson_mixture_cdf.cpp` (mode `err`)
+runs the library's members on every cell, on the default execution space, and groups the cells by the
+route the rule takes. Worst error on gcc, in eps, at K = 1 to 6:
+
+| law, side, route | cells | within | K = 1 | K = 2 | K = 3 | K = 4 | K = 5 | K = 6 |
+|---|---|---|---|---|---|---|---|---|
+| negbin2, log F, quadrature | 48 | 42 | 182 | 223 | 431 | 642 | 1.0e3 | 2.0e3 |
+| negbin2, log F, sum | 44 | 24 | 64 | 63 | 1.6e3 | 3.3e4 | 1.7e5 | 3.0e6 |
+| negbin2, log(1 - F), quadrature | 48 | 30 | 20 | 202 | 1.5e4 | 6.6e5 | 3.6e7 | 4.4e8 |
+| negbin2, log(1 - F), sum | 44 | 12 | 6.0 | 26 | 342 | 4.3e4 | 4.9e5 | 2.1e6 |
+| negbin1, log F, quadrature | 32 | 27 | 201 | 210 | 248 | 1.4e3 | 1.8e3 | 4.3e3 |
+| negbin1, log F, sum | 60 | 56 | 108 | 245 | 425 | 820 | 1.3e3 | 1.8e3 |
+| negbin1, log(1 - F), quadrature | 32 | 27 | 36 | 180 | 258 | 1.4e3 | 1.4e4 | 5.9e4 |
+| negbin1, log(1 - F), sum | 60 | 58 | 51 | 248 | 427 | 820 | 1.3e3 | 1.8e3 |
+| pig, log F, quadrature | 61 | 30 | 406 | 1.2e3 | 2.5e4 | 7.2e8 | 5.4e12 | 1.8e16 |
+| pig, log F, sum | 48 | 20 | 1.7e3 | 1.8e3 | 2.3e4 | 2.2e4 | 1.9e5 | 1.6e6 |
+| pig, log(1 - F), quadrature | 61 | 39 | 15 | 615 | 1.4e3 | 4.4e4 | 1.7e6 | 3.1e7 |
+| pig, log(1 - F), sum | 48 | 16 | 244 | 199 | 371 | 1.3e5 | 1.8e5 | 2.4e7 |
+
+The worst errors of pig's log F under the quadrature at K >= 3 come from 16 cells at the heavy-tailed
+end (log F with alpha <= 0.5); without them the worst at K = 4 is 4.6e4 eps.
+On CUDA (RTX 4070 SUPER), each law run alone on the card:
+
+| law, side, route | within | K = 1 | K = 2 | K = 3 | K = 4 | K = 5 | K = 6 |
+|---|---|---|---|---|---|---|---|
+| negbin2, log F, quadrature | 41 | 212 | 160 | 295 | 668 | 931 | 2.9e3 |
+| negbin2, log F, sum | 24 | 64 | 63 | 1.6e3 | 3.3e4 | 1.7e5 | 3.0e6 |
+| negbin2, log(1 - F), quadrature | 28 | 56 | 232 | 1.2e4 | 6.5e5 | 1.8e7 | 3.6e8 |
+| negbin2, log(1 - F), sum | 12 | 5.4 | 26 | 343 | 4.3e4 | 4.9e5 | 2.1e6 |
+| negbin1, log F, quadrature | 27 | 200 | 133 | 275 | 1.5e3 | 1.4e3 | 1.9e3 |
+| negbin1, log F, sum | 56 | 193 | 215 | 373 | 681 | 1.2e3 | 1.6e3 |
+| negbin1, log(1 - F), quadrature | 28 | 50 | 103 | 271 | 1.4e3 | 1.3e4 | 8.6e4 |
+| negbin1, log(1 - F), sum | 58 | 41 | 218 | 382 | 683 | 1.2e3 | 1.5e3 |
+| pig, log F, quadrature | 31 | 317 | 1.2e3 | 2.2e4 | 4.2e8 | 5.6e12 | 8.5e16 |
+| pig, log F, sum | 19 | 713 | 1.5e3 | 1.9e4 | 2.0e4 | 2.0e5 | 1.6e6 |
+| pig, log(1 - F), quadrature | 39 | 16 | 615 | 1.4e3 | 8.6e4 | 2.2e6 | 2.9e7 |
+| pig, log(1 - F), sum | 16 | 83 | 86 | 255 | 1.1e5 | 1.8e5 | 2.4e7 |
+
+The cells on each route are the same as on gcc, except at the cut itself: the points placed at w = 150
+and w = 240 exactly fall on either side of the cut by the last bit of w.
+
+**Where the cut comes from.** The quadrature alone, on all 586 cells, is accurate only where w is large:
+below w = 100 its worst error at K = 4 is 7.1e5 eps (negbin2), 1.5e8 (negbin1) and 7.6e8 (pig). Where w
+passes 240 it is within on 75 of 80 cells of the negative binomials. In the band 150 < w <= 240 the two
+routes were measured on the same cells (orders 1 to 4, cells within):
+
+| law, side | cells | quadrature | sum |
+|---|---|---|---|
+| negbin2, log F | 24 | 19 | 16 |
+| negbin2, log(1 - F) | 24 | 17 | 9 |
+| negbin1, log F | 36 | 26 | 33 |
+| negbin1, log(1 - F) | 36 | 22 | 34 |
+| pig, log F | 36 | 22 | 18 |
+
+so negbin2 and pig take the quadrature in the band, and negbin1 keeps the sum.
+
+**Cost.** One host thread, gcc, per cell and order the best of five batches (benchmark mode `cost`).
+The quadrature costs about the same on every cell, whatever the law and the side: over all 586 cells
+the median is 18 to 19 us per call at order 1, 29 to 30 us at order 4 and 61 to 66 us at order 6, and
+the largest 61 to 92 us, 89 to 150 us and 152 to 261 us. The generic sum on the cells below the cut
+costs a median of 95 to 157 us at order 1, 1.2 to 6.1 ms at order 4 and 6.6 to 52 ms at order 6, and
+up to 0.53 ms, 18 ms and 146 ms; its cost grows about three times per order, the quadrature's less
+than twice. Throughput of the quadrature, 64 copies of every cell in one launch (mode `rate`), in us
+per call: 2.1 to 2.3 at order 1 and 6.0 to 8.3 at order 6 on 16 OpenMP threads, 1.7 to 1.9 and 3.6 to
+6.2 on CUDA. On CUDA, where one thread carries an order alone, the generic sum is slow on long walks:
+the negbin1 cells at mu = 500 with theta from 1 to 4.3, which stay on the sum (w below 240), take 12 to
+21 s per cell at order 6 against 0.05 to 0.15 s on one gcc thread.
+
+**Tests.** Three test units, one per law (`tests/distrib/test_poisson_mixture_cdf_*.cpp`), check the
+members against the references inside a Kokkos kernel at orders 1 and 2, with bounds about 1.5 times
+the worse of gcc and CUDA (the members, with the rule, at every cell; each route on its own cells);
+negbin2 and pig also check that a quadrature piece beyond 4096 panels gives NaN. Orders 1 to 6 took 6
+to 11 minutes of CUDA compilation per unit, so orders 3 to 6 are measured by the benchmark only.
+
+**Chosen.** The quadrature on the upper tail above the cut per law, the generic sum elsewhere.
+
+**Open.**
+
+- The band 150 < w <= 240 has cells that neither route brings within at orders 1 to 4.
+- pig's log F at the heavy-tailed end (alpha <= 0.5 at small mu): the quadrature is accurate at orders
+  1 and 2 and loses up to 1.8e16 eps at order 6; the generic sum was not measured there, since a walk
+  of 1e5 to 1e8 terms per call did not finish.
+- Orders 3 to 6 have no test, only the benchmark.

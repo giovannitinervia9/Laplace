@@ -75,6 +75,9 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_generic_cdf_atom_edges.cpp
   distrib/test_start_data.cpp
   distrib/test_pig.cpp
+  distrib/test_poisson_mixture_cdf_negbin2.cpp
+  distrib/test_poisson_mixture_cdf_negbin1.cpp
+  distrib/test_poisson_mixture_cdf_pig.cpp
   distrib/test_location_scale.cpp
   distrib/test_student_t.cpp
   distrib/test_enet.cpp

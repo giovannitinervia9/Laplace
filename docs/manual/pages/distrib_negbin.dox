@@ -7,9 +7,9 @@ mean \f$\mu > 0\f$ and a dispersion \f$\theta > 0\f$, with variance \f$\mu + \mu
 in the mean. As \f$\theta \to \infty\f$ at fixed \f$\mu\f$ it becomes the Poisson distribution of
 the same mean (\ref distrib_poisson "distrib_poisson"), and at \f$\theta = 1\f$ the geometric
 distribution of the same mean (\ref distrib_geometric "distrib_geometric").
-The log-mass and its derivatives to order six, and the expected information and its derivatives to
-order four, are its own; the derivatives of the cumulative functions, the quantile and the random
-numbers come from \ref distrib_generic "the generic routes".
+The log-mass and its derivatives to order six, the expected information and its derivatives to
+order four, and the parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ to order six are
+its own; the quantile and the random numbers come from \ref distrib_generic "the generic routes".
 
 ## Classic form and reparametrization
 
@@ -75,7 +75,11 @@ The cumulative function is the classical incomplete beta identity
 \f$F(k) = I_p(\theta, k + 1)\f$ with \f$k = \lfloor y \rfloor\f$ and \f$p = \theta/(\theta + \mu)\f$,
 taken from `laplace::math::ibeta`, `ibetac`, `log_ibeta` and `log_ibetac`
 (\ref incomplete_beta "incomplete_beta"), each side computed directly so that the small one is
-never a difference.
+never a difference. The parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come from the
+members `log_cdf_d1()` to `log_cdf_d6()` and `log_ccdf_d1()` to `log_ccdf_d6()`, which take the
+quadrature over the gamma mixing law when \f$k \ge \mu\f$ and the predicted walk exceeds \f$150\f$,
+and the generic sum otherwise (see \ref distrib_generic_poisson_mixture "Quadrature over the mixing law"
+on \ref distrib_generic "the generic routes page").
 
 ## Expected information
 
@@ -147,14 +151,19 @@ to \f$2^{-80}\f$), in ulps of the largest component of the same order at the sam
 | --- | --- | --- |
 | `logpmf` | 18.8 | 28 |
 | `logpmf_dk`, orders 1 to 6 | 5.2 to \f$1.6 \times 10^3\f$ | 90, 2340, 23, 9.1, 7.8, 13.5 |
-| `log_cdf` and its generic derivatives | 17.5 to \f$8.1 \times 10^3\f$ | 450, 26, 5640, 800, 1460, 8700, \f$1.2 \times 10^4\f$ |
+| `log_cdf` and its derivatives | 17.5 to \f$8.1 \times 10^3\f$ | 450, 26, 5640, 800, 1460, 8700, \f$1.2 \times 10^4\f$ |
 | `log_ccdf` and its generic derivatives | 45.7 to 519 | 310, 69, 108, 254, 342, 780, 548 |
+
+The worst values in the table above were measured with the generic sum; the members, which take the
+quadrature on the upper tail beyond the cut, pass the same test bounds on that test's points, and their
+accuracy on the upper tail is given in
+\ref distrib_generic_poisson_mixture "Quadrature over the mixing law".
 
 The peak of \f$1.6 \times 10^3\f$ ulp at order two sits at \f$(\mu, \theta, y) = (10^3, 10^6, 1)\f$,
 where \f$\theta = \mu^2/y\f$ makes the exact
 \f$\partial^2 \ell / \partial\mu^2 = -y/\mu^2 + (y+\theta)/(\theta+\mu)^2\f$ a zero to three digits:
-a zero of the quantity asked for, not of the route. The derivatives of \f$\log F\f$ are at the level
-of the summation route that produces them. The cumulative functions inherit the conditioning of
+a zero of the quantity asked for, not of the route. The generic-sum derivatives of \f$\log F\f$ are
+at the level of the summation route that produces them. The cumulative functions inherit the conditioning of
 \f$I_p(\theta, k+1)\f$ in \f$p\f$, which costs \f$\theta\f$ ulp per ulp of \f$p\f$.
 
 For the expected information, `tests/distrib/test_negbin_info.cpp` evaluates every row inside a
@@ -217,6 +226,10 @@ void eval_negbin2(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
   expected Fisher information and its parameter derivatives to order four.
 - `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`: the cumulative functions through the regularized
   incomplete beta; `success_prob()` returns \f$\theta/(\theta + \mu)\f$.
+- `log_cdf_d1()` to `log_cdf_d6()`, `log_ccdf_d1()` to `log_ccdf_d6()`: parameter derivatives of
+  \f$\log F\f$ and \f$\log(1 - F)\f$, taking the quadrature over the gamma mixing law when
+  \f$\lfloor y \rfloor \ge \mu\f$ and the predicted walk exceeds \f$150\f$, and the generic sum
+  otherwise (\ref distrib_generic_poisson_mixture "Quadrature over the mixing law").
 - `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`: the support, the
   location and spread used by the generic routes, and the empty set of non-smooth points.
 - `start_value()`: a starting point for a fit from a sample summary, the moment estimates moved
@@ -297,8 +310,12 @@ above \f$r = 10\f$, where both arguments are in the range of the asymptotic seri
 the shape is a regular variable and the composition is taken in it.
 
 The cumulative function is \f$F(k) = I_p(r, k + 1)\f$ with \f$p = 1/(1 + \theta)\f$ formed directly
-(\ref incomplete_beta "incomplete_beta"), and the derivatives of \f$\log F\f$ and
-\f$\log(1 - F)\f$, the quantile and the random numbers come from
+(\ref incomplete_beta "incomplete_beta"). The derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come
+from the members `log_cdf_d1()` to `log_cdf_d6()` and `log_ccdf_d1()` to `log_ccdf_d6()`, which
+take the quadrature over the gamma mixing law when \f$k \ge \mu\f$ and the predicted walk exceeds
+\f$240\f$, and the generic sum otherwise (see
+\ref distrib_generic_poisson_mixture "Quadrature over the mixing law" on
+\ref distrib_generic "the generic routes page"). The quantile and the random numbers come from
 \ref distrib_generic "the generic routes".
 
 ## Expected information
@@ -346,8 +363,13 @@ largest component of the same order at the same point, with the test's bounds fo
 | --- | --- | --- |
 | `logpmf` | 41.2 | 62 |
 | `logpmf_dk`, orders 1 to 6 | 24.6 to \f$3.1 \times 10^3\f$ | 430, 37, 60, 4600, 660, 2000 |
-| `log_cdf` and its generic derivatives | 39.3 to \f$9.0 \times 10^8\f$ | \f$8.1 \times 10^5\f$, 62, 59, \f$2.5 \times 10^4\f$, \f$4.0 \times 10^5\f$, \f$1.8 \times 10^7\f$, \f$1.4 \times 10^9\f$ |
+| `log_cdf` and its derivatives | 39.3 to \f$9.0 \times 10^8\f$ | \f$8.1 \times 10^5\f$, 62, 59, \f$2.5 \times 10^4\f$, \f$4.0 \times 10^5\f$, \f$1.8 \times 10^7\f$, \f$1.4 \times 10^9\f$ |
 | `log_ccdf` and its generic derivatives | 25 to 272 | 410, 43, 43, 38, 38, 82, 164 |
+
+The worst values in the table above were measured with the generic sum; the members, which take the
+quadrature on the upper tail beyond the cut, pass the same test bounds on that test's points, and their
+accuracy on the upper tail is given in
+\ref distrib_generic_poisson_mixture "Quadrature over the mixing law".
 
 Three corners carry those worst figures. At \f$(\mu, \theta, y) = (10^5, 10^{-3}, 100158)\f$ the
 four pieces of the assembled log-mass are 140 to 700 times the fourth derivative, which is where
@@ -421,6 +443,10 @@ void eval_negbin1(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
 - `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`: the cumulative functions through the regularized
   incomplete beta; `shape()` returns \f$\mu/\theta\f$ and `success_prob()` returns
   \f$1/(1 + \theta)\f$.
+- `log_cdf_d1()` to `log_cdf_d6()`, `log_ccdf_d1()` to `log_ccdf_d6()`: parameter derivatives of
+  \f$\log F\f$ and \f$\log(1 - F)\f$, taking the quadrature over the gamma mixing law when
+  \f$\lfloor y \rfloor \ge \mu\f$ and the predicted walk exceeds \f$240\f$, and the generic sum
+  otherwise (\ref distrib_generic_poisson_mixture "Quadrature over the mixing law").
 - `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`: the support, the
   location and spread used by the generic routes, and the empty set of non-smooth points.
 - `start_value()`: a starting point for a fit from a sample summary, the moment estimates moved
