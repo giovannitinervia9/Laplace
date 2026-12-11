@@ -395,7 +395,7 @@ double hessian_error(const char* what, criterion& c, const std::vector<double>& 
     double gap = std::abs(v - v_u) / std::max(1.0, std::abs(v_u));
     for (int b = 0; b < A; ++b) gap = std::max(gap, std::abs(g(b) - gu[b]) / std::max(1.0, std::abs(gu[b])));
     MESSAGE(std::string(what), ": route ", static_cast<int>(route), " gap of value and gradient with the Hessian ", gap);
-    CHECK(gap <= 2.2e-14);  // measured 1.4e-14 (gcc), 1.5e-14 (CUDA)
+    CHECK(gap <= 6e-14);  // measured 3.5e-14 (gcc, 1 to 16 threads), 1.5e-14 (CUDA)
     for (int a = 0; a < A; ++a) {
       for (int b = 0; b < A; ++b) {
         const double e = std::abs(H(a, b) - fds[a][b]) / std::max(1.0, std::abs(fds[a][b]));

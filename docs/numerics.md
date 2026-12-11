@@ -19215,7 +19215,9 @@ K3 and K4 need the cumulants of y to order 4. At the Hessian level the criterion
 `gaussian_laplace_cumulants` once at order 4 per point in place of the order-2 call (log L, the mean and the
 covariance come from the same call), so the value and the gradient returned with the Hessian differ from
 `value()` and `value_gradient()` at the same point. The gap, measured in the test on every model: at most
-1.35e-14 relative on gcc and 1.46e-14 on CUDA (the gamma model, k = 3), about 1e-16 at k <= 2, 0 at k = 4.
+3.5e-14 relative on gcc and 1.46e-14 on CUDA (the gamma model, k = 3; on gcc the figure moves with the number of
+OpenMP threads, which sets the order of the sums: 4e-15 to 3.5e-14 over 1, 2, 4, 8, 12 and 16 threads, the same
+bits from run to run at each count), about 1e-16 at k <= 2, 0 at k = 4.
 `value()` and `value_gradient()` are the same bits as before the change, under `none` and under `cubic`
 (lasso, elastic net and lasso at k = 4, dense and selected routes, three points, gcc). A Hessian asked at a
 point evaluated before at a lower level refits the cumulants at order 4.
@@ -19240,7 +19242,7 @@ differences of V_B at h = 1e-5, in mpmath at 40 and 60 digits; the other columns
 | Student t prior beside the lasso (slow) | 3.0e-10 | 3.0e-10 | 4.5e-10 |
 | gamma with a logistic curve, k = 3 (slow) | 4.4e-10 | 3.9e-10 | 7e-10 |
 | four coordinates near their kinks (slow) | 7.6e-10 | 1.6e-9 | 2.5e-9 |
-| gap of value and gradient, Hessian level against `value_gradient()` | 1.35e-14 relative | 1.46e-14 | 2.2e-14 |
+| gap of value and gradient, Hessian level against `value_gradient()` | 3.5e-14 relative | 1.46e-14 | 6e-14 |
 
 The refusal under `cubic` with k >= 1 is tested with its text on every reference model with a near index and
 on the lasso.
