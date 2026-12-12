@@ -20,6 +20,7 @@
 
 #include "engine_models.hpp"
 
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -51,6 +52,12 @@ constexpr double bound_k1 = 1e-13;
 constexpr double bound_ep_d2 = 1e-13;
 constexpr double bound_ep_hess_fd = 1.7e-9;
 constexpr double bound_ep_gap = 6e-14;
+// The cubic correction under Expectation Propagation (gcc, 8 threads): V_B + C3 3.3e-16 and C3 alone 2.9e-15
+// relative to max(1, |C3|) against mpmath, d(V_B + C3)/dpsi 8.4e-16 (1e-13, as above); the gradient against
+// differences of the value 3.24e-9 (the differences' own error; 1.5 times).
+constexpr double bound_ep_c3_value = 1e-13;
+constexpr double bound_ep_c3_dpsi = 1e-13;
+constexpr double bound_ep_c3_fd = 5e-9;
 
 namespace le = laplace::engine;
 namespace lo = laplace::optimizers;
@@ -145,6 +152,18 @@ std::map<std::string, reference_case> read_ep_cases() {
     for (int k = 0; k < c.p; ++k) c.x[k].push_back(std::stod(f[3 + k]));
   }
   return cases;
+}
+
+std::map<std::string, std::array<double, 3>> read_ep_c3() {
+  std::map<std::string, std::array<double, 3>> out;
+  std::ifstream fc(std::string(LAPLACE_REFERENCE_DIR) + "/engine_kinked_ep_c3.csv");
+  std::string line;
+  while (std::getline(fc, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    const auto f = split(line, ',');
+    out[f[0]] = {std::stod(f[1]), std::stod(f[2]), std::stod(f[3])};
+  }
+  return out;
 }
 
 le::row_model_spec reference_spec(const reference_case& c) {
@@ -421,26 +440,19 @@ TEST_CASE("kinked criterion, Expectation Propagation: the route and the correcti
   CHECK(c.kink_integral_in_use() == le::marginal_kink_integral::expectation_propagation);
   CHECK(c.kink_correction_in_use() == le::marginal_kink_correction::none);
 
-  // cubic correction under EP is reported in use and refused by value, value_gradient and value_gradient_curvature
+  // cubic correction under EP is reported in use, evaluated by value and value_gradient, refused by
+  // value_gradient_curvature
   const std::vector<double> u = {std::log(0.5), 1.0};
   c.set_kink_correction(le::marginal_kink_correction::cubic);
   CHECK(c.kink_correction_in_use() == le::marginal_kink_correction::cubic);
-  {
-    const auto msg = refusal([&] { c.value(outer(u)); });
-    INFO(msg);
-    CHECK(contains(msg, "the cubic correction with Expectation Propagation"));
-  }
+  CHECK(std::isfinite(c.value(outer(u))));
   lo::optimizer_vector g("g", 2);
-  {
-    const auto msg = refusal([&] { c.value_gradient(outer(u), g); });
-    INFO(msg);
-    CHECK(contains(msg, "the cubic correction with Expectation Propagation"));
-  }
+  CHECK(std::isfinite(c.value_gradient(outer(u), g)));
   lo::dense_curvature_matrix H("H", 2, 2);
   {
     const auto msg = refusal([&] { c.value_gradient_curvature(outer(u), g, H); });
     INFO(msg);
-    CHECK(contains(msg, "the cubic correction with Expectation Propagation"));
+    CHECK(contains(msg, "the Hessian with the cubic correction under Expectation Propagation"));
   }
 
   // none under EP evaluates value and value_gradient_curvature finitely
@@ -533,6 +545,129 @@ TEST_CASE("kinked criterion, Expectation Propagation: the Hessian of V_B against
     MESSAGE("lasso EP (limit 0, psi = 0): Hessian error ", e0);
     CHECK(e0 <= bound_ep_hess_fd);
   }
+}
+
+TEST_CASE("kinked criterion, Expectation Propagation: V_B + C3 and its gradient against mpmath") {
+  const auto cases = read_ep_cases();
+  const auto c3ref = read_ep_c3();
+  REQUIRE(cases.size() == 2);
+  REQUIRE(c3ref.size() == 2);
+  for (const auto& [name, c] : cases) {
+    INFO(name);
+    reference_model rm(c);
+    kinked_criterion crit(rm.model, rm.pen, {}, {0}, rm.fixed, rm.x0, tight());
+    kinked_criterion crit0(rm.model, rm.pen, {}, {0}, rm.fixed, rm.x0, tight());
+    crit.set_kink_correction(le::marginal_kink_correction::cubic);
+    CHECK(crit.kink_integral_in_use() == le::marginal_kink_integral::expectation_propagation);
+    CHECK(crit.kink_correction_in_use() == le::marginal_kink_correction::cubic);
+    const auto& r = c3ref.at(name);
+
+    const double v = crit.value(outer({c.psi}));
+    const double v_ref = c.v_b + r[0];
+    const double err_v = std::abs(v - v_ref) / std::max(1.0, std::abs(v_ref));
+    MESSAGE(name, ": V_B + C3 ", v, " reference ", v_ref, " error ", err_v);
+    CHECK(err_v <= bound_ep_c3_value);
+
+    const double c3 = v - crit0.value(outer({c.psi}));
+    const double err_c3 = std::abs(c3 - r[0]) / std::max(1.0, std::abs(r[0]));
+    MESSAGE(name, ": C3 ", c3, " reference ", r[0], " error ", err_c3);
+    CHECK(err_c3 <= bound_ep_c3_value);
+
+    lo::optimizer_vector g("g", 1);
+    crit.value_gradient(outer({c.psi}), g);
+    const double err_g = std::abs(g(0) - r[1]) / std::max(1.0, std::abs(r[1]));
+    MESSAGE(name, ": d(V_B + C3)/dpsi ", g(0), " reference ", r[1], " error ", err_g);
+    CHECK(err_g <= bound_ep_c3_dpsi);
+
+    const double h = 1e-5;
+    const double fd = (crit.value(outer({c.psi + h})) - crit.value(outer({c.psi - h}))) / (2 * h);
+    const double err_fd = std::abs(g(0) - fd) / std::max(1.0, std::abs(fd));
+    MESSAGE(name, ": d(V_B + C3)/dpsi (differences) ", g(0), " reference ", fd, " error ", err_fd);
+    CHECK(err_fd <= bound_ep_c3_fd);
+
+    CHECK(crit.counts().kink_ep_not_converged == 0);
+  }
+}
+
+TEST_CASE("kinked criterion, Expectation Propagation: the gradient of V_B + C3 against differences on the three latent routes" *
+          doctest::test_suite("slow")) {
+  long near = 0;
+  {
+    gradient_model gm(11);
+    const std::vector<double> u = {std::log(0.5), 1.0};
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+    const auto student = univariate_prior(ld::student_t1_distrib{}, 8, 1, 1, {0, -1}, {1.0, 4.0});
+    criterion c(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_correction(le::marginal_kink_correction::none);
+    const double v0 = c.value(outer(u));
+    c.set_kink_correction(le::marginal_kink_correction::cubic);
+    const double c3 = c.value(outer(u)) - v0;
+    MESSAGE("Student prior beside the lasso, EP, cubic: C3 ", c3);
+    CHECK(c3 != 0.0);
+    const double e = gradient_error("Student prior beside the lasso, EP, cubic", c, u, near);
+    MESSAGE("Student prior beside the lasso, EP, cubic: error ", e, " near ", near);
+    CHECK(near >= 1);
+    CHECK(e <= bound_ep_c3_fd);
+  }
+  {
+    gradient_model gm(11);
+    const std::vector<double> u = {std::log(0.5), 1.0};
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 4.0});
+    const auto student = univariate_prior(ld::student_t1_distrib{}, 8, 1, 1, {0, -1}, {1.0, 4.0});
+    criterion c(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_orthant_limit(0);
+    c.set_kink_correction(le::marginal_kink_correction::none);
+    const double v0 = c.value(outer(u));
+    c.set_kink_correction(le::marginal_kink_correction::cubic);
+    const double c3 = c.value(outer(u)) - v0;
+    MESSAGE("Student prior beside the lasso, EP, cubic, scale 1/4, limit 0: C3 ", c3);
+    CHECK(c3 != 0.0);
+    const double e = gradient_error("Student prior beside the lasso, EP, cubic, scale 1/4, limit 0", c, u, near);
+    MESSAGE("Student prior beside the lasso, EP, cubic, scale 1/4, limit 0: error ", e, " near ", near);
+    CHECK(near >= 1);
+    CHECK(e <= bound_ep_c3_fd);
+  }
+  {
+    le::row_model model = le::build_row_model(gamma_spec(300, 6, 5), 2);
+    std::vector<double> x0(model.n_coordinates(), 0.0);
+    x0[0] = 3.0, x0[1] = 5.0, x0[2] = std::log(1.5), x0[3] = -2.0;
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 4, 3, 1, {-1}, {1.0 / 20.0});
+    const auto ridge = univariate_prior(ld::gaussian1_distrib{}, 7, 3, 1, {-1}, {0.3});
+    criterion c(model, {lasso, ridge}, {}, {1, 3}, {}, x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::expectation_propagation);
+    const std::vector<double> u = {5.0, -2.0};
+    c.set_kink_correction(le::marginal_kink_correction::none);
+    const double v0 = c.value(outer(u));
+    c.set_kink_correction(le::marginal_kink_correction::cubic);
+    const double c3 = c.value(outer(u)) - v0;
+    MESSAGE("gamma, logistic curve, EP, cubic: C3 ", c3);
+    CHECK(c3 != 0.0);
+    const double e = gradient_error("gamma, logistic curve, EP, cubic", c, u, near);
+    MESSAGE("gamma, logistic curve, EP, cubic: error ", e, " near ", near);
+    CHECK(near >= 1);
+    CHECK(e <= bound_ep_c3_fd);
+  }
+}
+
+TEST_CASE("kinked criterion, Expectation Propagation: the cubic correction leaves the orthant route unchanged") {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+  const auto student = univariate_prior(ld::student_t1_distrib{}, 8, 1, 1, {0, -1}, {1.0, 4.0});
+  criterion c1(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+  criterion c2(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+  c1.set_kink_integral(le::marginal_kink_integral::orthant_sum);
+  c1.set_kink_orthant_limit(4);
+  c1.set_kink_correction(le::marginal_kink_correction::cubic);
+  c2.set_kink_integral(le::marginal_kink_integral::orthant_sum);
+  c2.set_kink_orthant_limit(4);
+  c2.set_kink_correction(le::marginal_kink_correction::cubic);
+  CHECK(c1.value(outer(u)) == c2.value(outer(u)));
+  lo::optimizer_vector g1("g1", 2), g2("g2", 2);
+  (void)c1.value_gradient(outer(u), g1);
+  (void)c2.value_gradient(outer(u), g2);
+  CHECK(g1(0) == g2(0));
+  CHECK(g1(1) == g2(1));
 }
 
 }  // namespace kinked_ep_test

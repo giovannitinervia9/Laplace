@@ -239,7 +239,7 @@ enum class latent_inverse_route : int {
 enum class marginal_kink_correction : int {
   automatic,  ///< The default: `cubic` on the orthant route, `none` on the route of Expectation Propagation.
   none,       ///< \f$V_B\f$.
-  cubic,      ///< \f$V_B + C_3\f$, \f$C_3\f$ the expectation of the cubic term of the expansion under the tilted law.
+  cubic,      ///< \f$V_B + C_3\f$, \f$C_3\f$ the expectation of the cubic term under the tilted law, or under EP's Gaussian near law on `marginal_kink_integral::expectation_propagation` (where `value_gradient_curvature()` refuses it).
 };
 
 /**
@@ -501,7 +501,9 @@ class laplace_marginal_criterion {
    * `value_gradient()` asks order 3). With `marginal_kink_correction::cubic`, the criterion is \f$V_B + C_3\f$
    * (`value()` asks order 3 in \f$\beta\f$ and `value_gradient()` asks order 4). With
    * `marginal_kink_correction::automatic`, the correction is `cubic` on the orthant route and `none` on the route
-   * of Expectation Propagation (see kink_correction_in_use()). Without a kinked penalty the switch has no effect,
+   * of Expectation Propagation (see kink_correction_in_use()). On the route of Expectation Propagation, `cubic`
+   * evaluates \f$V_B^{\mathrm{EP}} + C_3^{\mathrm{EP}}\f$ using EP's Gaussian near law in `value()` and
+   * `value_gradient()`, while `value_gradient_curvature()` throws `std::invalid_argument`. Without a kinked penalty the switch has no effect,
    * and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. Drops the cached evaluation.
    * \param correction The correction.
    * \see marginal_kink_correction, \ref engine
@@ -571,11 +573,16 @@ class laplace_marginal_criterion {
    * \ingroup engine
    * \brief Evaluates \f$V(u)\f$, returning \f$+\infty\f$ if the inner fit fails or \f$H\f$ is not positive definite
    *        (or, under marginal_determinant_information::expected, \f$I_E\f$ either).
+   *
+   * Under marginal_kink_correction::cubic with a kinked penalty, asks order 3 in \f$\beta\f$ of every
+   * penalty and evaluates \f$V_B + C_3\f$; on the route of Expectation Propagation
+   * (`marginal_kink_integral::expectation_propagation`), evaluates \f$V_B^{\mathrm{EP}} + C_3^{\mathrm{EP}}\f$
+   * using EP's Gaussian near law.
+   *
    * \param u Outer coordinate vector of length `n_outer()`.
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value(const optimizers::optimizer_point& u) {
-    refuse_on_ep();
     if (cubic_on()) require_beta_order(3, "the cubic correction of the value");
     ++counts_.evaluations[0];
     evaluate(u, 0);
@@ -586,7 +593,10 @@ class laplace_marginal_criterion {
    * \brief Evaluates \f$V(u)\f$ and writes its exact gradient into `g`.
    *
    * Throws `std::invalid_argument` if any penalty has `beta_regularity()` below \f$3\f$, the order
-   * asked by the gradient (\f$4\f$ under marginal_kink_correction::cubic with a kinked penalty). If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results
+   * asked by the gradient (\f$4\f$ under marginal_kink_correction::cubic with a kinked penalty). On the route
+   * of Expectation Propagation (`marginal_kink_integral::expectation_propagation`) under
+   * marginal_kink_correction::cubic, evaluates \f$V_B^{\mathrm{EP}} + C_3^{\mathrm{EP}}\f$ and its exact
+   * gradient using EP's Gaussian near law and one adjoint solve of the EP fixed point. If \f$V(u) = +\infty\f$, fills `g` with quiet NaN. Reuses cached results
    * when called at the same `u` as the previous evaluation.
    *
    * \param u Outer coordinate vector of length `n_outer()`.
@@ -594,7 +604,6 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
-    refuse_on_ep();
     require_beta_order(cubic_on() ? 4 : 3, cubic_on() ? "the gradient of the cubic correction" : "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
@@ -610,8 +619,8 @@ class laplace_marginal_criterion {
    * marginal_kink_correction::cubic, computes the exact Hessian of \f$V_B + C_3\f$ (refitting the cumulants
    * at order 7 when \f$k \ge 1\f$ if the point was evaluated only at a lower level). On the route of
    * Expectation Propagation (`marginal_kink_integral::expectation_propagation`), computes the exact Hessian
-   * of \f$V_B^{\mathrm{EP}}\f$ under `none` and throws `std::invalid_argument` when the correction in use is
-   * `cubic`. Also throws
+   * of \f$V_B^{\mathrm{EP}}\f$ under `none`, and is refused (throwing `std::invalid_argument`) only when the
+   * correction in use is `cubic`. Also throws
    * `std::invalid_argument` if any smooth penalty has `beta_regularity()` below \f$4\f$, the order asked by
    * the Hessian, or if a penalty with an estimated hyperparameter is not \f$C^2\f$ in \f$\theta\f$. If
    * \f$V(u) = +\infty\f$, fills `g` and `H` with quiet NaN. Reuses cached results when called at the same
@@ -663,11 +672,11 @@ class laplace_marginal_criterion {
   bool ep_on() const {
     return !kinked_terms_.empty() && kink_integral_in_use() == marginal_kink_integral::expectation_propagation;
   }
-  // the cubic correction on the route of Expectation Propagation is not in this version
+  // the Hessian with the cubic correction on the route of Expectation Propagation is not in this version
   void refuse_on_ep() const {
     if (ep_on() && cubic_on())
-      throw std::invalid_argument("laplace_marginal_criterion: the cubic correction with Expectation Propagation is "
-                                  "not in this version; use marginal_kink_correction::none");
+      throw std::invalid_argument("laplace_marginal_criterion: the Hessian with the cubic correction under Expectation "
+                                  "Propagation is not in this version; use marginal_kink_correction::none");
   }
   // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
   // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
@@ -1308,6 +1317,10 @@ class laplace_marginal_criterion {
     std::vector<double> wg;
   };
   bool cubic_active_ = false, w_stale_ = false;
+  // C3 with a Gaussian near law (the route of Expectation Propagation): the cumulants of the near functionals of
+  // orders 3 and above are zero, so the passes carry only mu (cubic_J_ = 1 vector w instead of k + 1)
+  bool cubic_gauss_ = false;
+  int cubic_J_ = 1;
   std::vector<double> ep_w_;  // the workspace of the last call of Expectation Propagation (its sites and moments)
   std::vector<double> ep_lam_;  // the rates of that call
   bool want_order4_ = false;  // the next fit calls the cumulants to order 4 (the Hessian of V_B)
@@ -1393,11 +1406,11 @@ class laplace_marginal_criterion {
   const vec& wvec(int j) const { return j == 0 ? mu_delta_ : bcol_[j - 1]; }
   int wpair(int i, int j) const {  // pair i <= j of the J vectors, lexicographic
     if (i > j) std::swap(i, j);
-    const int J = static_cast<int>(bcol_.size()) + 1;
+    const int J = cubic_J_;
     return i * J - i * (i - 1) / 2 + (j - i);
   }
   double tw(int i, int j, int l) const {
-    const int J = static_cast<int>(bcol_.size()) + 1;
+    const int J = cubic_J_;
     return tw_[(i * J + j) * J + l];
   }
   double k3(int a, int b, int c) const {
@@ -1408,7 +1421,7 @@ class laplace_marginal_criterion {
   double e3(int r, int s, int t) const {
     const auto& m = mu_delta_;
     double v = m[r] * mhat(s, t) + m[s] * mhat(r, t) + m[t] * mhat(r, s) - 2.0 * m[r] * m[s] * m[t];
-    const int k = static_cast<int>(bcol_.size());
+    const int k = cubic_gauss_ ? 0 : static_cast<int>(bcol_.size());
     for (int a = 0; a < k; ++a)
       for (int b = 0; b < k; ++b)
         for (int c = 0; c < k; ++c) v += k3(a, b, c) * bcol_[a][r] * bcol_[b][s] * bcol_[c][t];
@@ -1442,14 +1455,19 @@ class laplace_marginal_criterion {
 
   // C3 at x^ (k > 0): the order-4 pass with S2 on the layout and the directions w, then the penalties' parts
   void cubic_value() {
-    const int N = n_, k = static_cast<int>(near_.size()), J = k + 1;
+    const int N = n_, k = static_cast<int>(near_.size());
+    cubic_gauss_ = ep_on();
+    cubic_J_ = cubic_gauss_ ? 1 : k + 1;
+    const int J = cubic_J_;
     ensure_inverse();
     fill_hinfo([&](int i, int j) { return mhat(i, j); });
     hinfo_current_ = false;  // the gradient's pass reads S2 - Omega
     auto t0 = clock::now();
     make_bcol();
-    kap3_ = unpack_cumulant(k, 3, kap_), kap4_ = unpack_cumulant(k, 4, kap_), kap5_ = unpack_cumulant(k, 5, kap_);
-    if (kink_order_ == 7) kap6_ = unpack_cumulant(k, 6, kap_), kap7_ = unpack_cumulant(k, 7, kap_);
+    if (!cubic_gauss_) {
+      kap3_ = unpack_cumulant(k, 3, kap_), kap4_ = unpack_cumulant(k, 4, kap_), kap5_ = unpack_cumulant(k, 5, kap_);
+      if (kink_order_ == 7) kap6_ = unpack_cumulant(k, 6, kap_), kap7_ = unpack_cumulant(k, 7, kap_);
+    }
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     // the pass: directions w, then m = mu, then the vectors w again with the third cumulant kappa' over them
     // (-2 on mu^3 and kappa3(y) on the B's)
@@ -1528,7 +1546,7 @@ class laplace_marginal_criterion {
         }
     double c3 = -2.0 * tw(0, 0, 0);
     for (int r = 0; r < N; ++r) c3 += 3.0 * mu_delta_[r] * ctau_[r];
-    for (int a = 0; a < k; ++a)
+    for (int a = 0; !cubic_gauss_ && a < k; ++a)
       for (int bb = 0; bb < k; ++bb)
         for (int c = 0; c < k; ++c) c3 += k3(a, bb, c) * tw(a + 1, bb + 1, c + 1);
     C3_ = c3 / 6.0;
@@ -1615,6 +1633,10 @@ class laplace_marginal_criterion {
     };
     vec Bt(k), rho(k, 0.0), rho4(k, 0.0), psik(k, 0.0);
     for (int a = 0; a < k; ++a) Bt[a] = dot(bcol_[a], ctau_);
+    if (cubic_gauss_) {
+      cubic_omega_ep(Bt);
+      return;
+    }
     for (int d = 0; d < k; ++d)
       for (int a = 0; a < k; ++a)
         for (int b = 0; b < k; ++b) {
@@ -1663,6 +1685,67 @@ class laplace_marginal_criterion {
     wctc_ = make_ctc(tmu_);
     w_stale_ = false;
   }
+  // sigma and Omega's factors on the route of Expectation Propagation. With the near law Gaussian (cumulants of
+  // orders 3 and above zero) and EP's sites held they are sigma = C tau / 2, Omega = (mu omh' + omh mu') / 6 + W,
+  // omh = 3 C tau. The sites' motion adds the derivative of C3 = Psi(mu_b, V_b) through EP's fixed point: with
+  // g_mu = dPsi/dmu_b = B' tau / 2 and g_V = dPsi/dV_b = B' T[mu] B / 2, one adjoint solve gives (g_c, g_M) on the
+  // tilt (c, M) of the near law; less its part with the sites held, (V g_mu, sym(V g_mu mu_b') + V g_V V), it is the
+  // sites' part (g_c, g_M). Along u_a the tilt is -(c_a, M_a), c_a = B' l_a - B' dH_a B mu_b, M_a = B' dH_a B, so
+  // the term -(g_c' c_a + <g_M, M_a>) = -(B g_c)' s_a - <dH_a, X>, X = sym((B g_c)(mu - B mu_b)') + B g_M B', folds
+  // into sigma (+= B g_c) and Omega (+= 2 X): omh += 6 B g_c, omg += 12 g_M - 6 (g_c mu_b' + mu_b g_c').
+  void cubic_omega_ep(const vec& Bt) {
+    const int N = n_, k = static_cast<int>(near_.size());
+    const vec Ct = c_times(ctau_);
+    sigma_.assign(N, 0.0);
+    omh_.assign(N, 0.0);
+    for (int r = 0; r < N; ++r) sigma_[r] = 0.5 * Ct[r], omh_[r] = 3.0 * Ct[r];
+    omp_.clear();
+    // g_mu, g_V (row-major, symmetric)
+    vec gmu(k), gV(static_cast<std::size_t>(k) * k);
+    for (int c = 0; c < k; ++c) gmu[c] = 0.5 * Bt[c];
+    for (int d = 0; d < k; ++d) {
+      const vec tb = tmu_.times(bcol_[d], N);
+      for (int c = 0; c < k; ++c) {
+        double z = 0.0;
+        for (int r = 0; r < N; ++r) z += bcol_[c][r] * tb[r];
+        gV[c * k + d] = 0.5 * z;
+      }
+    }
+    vec rr(math::gaussian_laplace_ep_response_scratch_size(k));
+    if (!math::gaussian_laplace_ep_response_scratch(k, ep_lam_.data(), ep_w_.data(), rr.data()))
+      throw std::runtime_error("laplace_marginal_criterion: the response of Expectation Propagation is singular");
+    vec gc(k), gM(static_cast<std::size_t>(k) * k);
+    math::gaussian_laplace_ep_adjoint(k, ep_w_.data(), rr.data(), gmu.data(), gV.data(), gc.data(), gM.data());
+    const double* Vq = ep_w_.data() + k * k;
+    const double* muq = ep_w_.data() + 4 * k * k;
+    // less the part with the sites held: g_c -= V g_mu; g_M -= (V g_mu mu' + mu (V g_mu)') / 2 + V g_V V
+    vec vg(k, 0.0), gvv(static_cast<std::size_t>(k) * k, 0.0);
+    for (int c = 0; c < k; ++c)
+      for (int d = 0; d < k; ++d) vg[c] += Vq[c * k + d] * gmu[d];
+    for (int c = 0; c < k; ++c)
+      for (int e = 0; e < k; ++e) {
+        double z = 0.0;
+        for (int d = 0; d < k; ++d) z += gV[c * k + d] * Vq[d * k + e];
+        gvv[c * k + e] = z;  // g_V V
+      }
+    for (int c = 0; c < k; ++c) {
+      gc[c] -= vg[c];
+      for (int e = 0; e < k; ++e) {
+        double z = 0.0;
+        for (int d = 0; d < k; ++d) z += Vq[c * k + d] * gvv[d * k + e];
+        gM[c * k + e] -= z + 0.5 * (vg[c] * muq[e] + muq[c] * vg[e]);
+      }
+    }
+    // fold into sigma, omh and omg
+    omg_.assign(static_cast<std::size_t>(k) * k, 0.0);
+    for (int c = 0; c < k; ++c) {
+      for (int r = 0; r < N; ++r) sigma_[r] += bcol_[c][r] * gc[c], omh_[r] += 6.0 * bcol_[c][r] * gc[c];
+      for (int d = 0; d < k; ++d)
+        omg_[c + k * d] = 6.0 * (gM[c * k + d] + gM[d * k + c]) - 6.0 * (gc[c] * muq[d] + muq[c] * gc[d]);
+    }
+    wctc_ = make_ctc(tmu_);
+    w_stale_ = false;
+  }
   double wmat(int i, int j) const {
     if (w_stale_) throw std::logic_error("marginal criterion: W read after the selected inverse's derivative was replaced");
     return ctc_entry(wctc_, i, j);
@@ -1671,7 +1754,7 @@ class laplace_marginal_criterion {
     const int k = static_cast<int>(near_.size());
     double s = mu_delta_[i] * omh_[j] + omh_[i] * mu_delta_[j] + 6.0 * wmat(i, j);
     for (int a = 0; a < k; ++a) {
-      s += bcol_[a][i] * omp_[a][j] + omp_[a][i] * bcol_[a][j];
+      if (!omp_.empty()) s += bcol_[a][i] * omp_[a][j] + omp_[a][i] * bcol_[a][j];
       for (int b = 0; b < k; ++b) s += bcol_[a][i] * omg_[a + k * b] * bcol_[b][j];
     }
     return s / 6.0;

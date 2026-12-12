@@ -19757,3 +19757,27 @@ The test also checks `kink_integral_in_use()` and `kink_correction_in_use()` acr
 The test also checks exact symmetry `H(a, b) == H(b, a)` and unchanged `near` and `at_kink` counts across each stencil, finite evaluation of `value_gradient_curvature()` under `none` on EP, and `std::invalid_argument` refusal of `value_gradient_curvature()` under `cubic`.
 
 **Open.** CUDA measurements of `test_kinked_ep.cpp`; the cubic correction on the route of Expectation Propagation.
+
+## The cubic correction on the route of Expectation Propagation (2026-12-12)
+
+**What.** `include/laplace/engine/marginal_criterion.hpp`: `value()` and `value_gradient()` of `laplace_marginal_criterion` on the route of Expectation Propagation (`marginal_kink_integral::expectation_propagation`) under `marginal_kink_correction::cubic` now evaluate `V_B^EP + C3^EP` and its exact gradient in the outer coordinates on the `dense`, `selected`, and `automatic` latent inverse routes for any `k >= 0` (equal to `V_B^EP` when `k = 0`, where `C3^EP = 0`). The default correction on this route under `marginal_kink_correction::automatic` remains `none`; `cubic` is chosen explicitly with `set_kink_correction()`. `refuse_on_ep()` now refuses only `value_gradient_curvature()` with `std::invalid_argument` when `cubic` is in use on EP.
+
+**How.** On the route of Expectation Propagation (`cubic_gauss_ = true`, `cubic_J_ = 1`), `cubic_value()` computes `C3^EP` with the near functionals' law replaced by EP's Gaussian `q = N(mu_b, V_b)`. Its cumulants of orders `3` and above are zero, so with `d` the free coordinates' offset from the inner minimum, mean `mu_d = -h + B (mu_b - m)` (`h = H^-1 g~`), and covariance `C = H^-1 + B (V_b - Sigma) B'` (`B = Z_N Sigma^-1`), `C3^EP = E_G[T[d, d, d]] / 6 = (T[mu_d, mu_d, mu_d] + 3 T[mu_d, C]) / 6`, where `T` is the third derivative of the inner objective at its minimum. Only `mu_d` enters the outer order-`4` pass (`1` direction instead of `k + 1`). Viewed as a function `Psi(u, mu_b, V_b)`, the derivative of `C3^EP` with EP's sites held in `cubic_omega_ep()` is the orthant formula with a Gaussian near law: `sigma = C tau / 2` and `Omega` built from `omh = 3 C tau` and `W = C T[mu_d] C` (`tau = T[., S2]`). The motion of the sites adds `g . ds/du_a` with `g = (g_mu, g_V) = (B' tau / 2, B' T[mu_d] B / 2)`, obtained for all outer coordinates with one `gaussian_laplace_ep_adjoint()` call after factoring the `2k x 2k` fixed-point Jacobian via `gaussian_laplace_ep_response_scratch()`: the adjoint's `(g_c, g_M)` less its part with the sites held, `(V_b g_mu, sym(V_b g_mu mu_b') + V_b g_V V_b)`. Along `u_a` the near law is tilted by `-(c_a, M_a)` (`c_a = B' l_a - B' dH_a B mu_b`, `M_a = B' dH_a B`), so the sites' term is `-(B g_c)' s_a - <dH_a, X>` with `X = sym((B g_c)(mu_d - B mu_b)') + B g_M B'`: it adds `B g_c` to `sigma` and `2 X` to `Omega`, and the order-`3` pass and the terms `s_a' sigma` already present carry it. Cost beyond `V_B^EP`'s gradient: one order-`4` pass with one direction, one factorization of the `2k x 2k` Jacobian, and one adjoint solve.
+
+**References.** `tools/reference/engine_kinked_ep.py` writes `tests/data/reference/engine_kinked_ep_c3.csv` with `mpmath` at `40` and `60` digits (agreeing within `1e-25` on `C3^EP` and `1e-18` on the five-point differences at `h = 1e-5`), giving `C3^EP = (T[mu_d, mu_d, mu_d] + 3 T[mu_d, C]) / 6` and the first and second differences of `V_B^EP + C3^EP` in `psi` on `gauss_ep_k6` (`C3^EP = 0`) and `poisson_ep_k5` (`C3^EP = -1.04e-4`).
+
+**Test.** `tests/engine/test_kinked_ep.cpp` (`9` test cases, `1` in the `slow` suite, `gcc` with `8` OpenMP threads; relative errors):
+
+| check | gcc (8 threads) | bound |
+|---|---|---|
+| `V_B + C3` vs mpmath (`gauss_ep_k6` `3.28e-16`, `poisson_ep_k5` `2.21e-16`) | `3.28e-16` | `1e-13` |
+| `C3` alone vs mpmath, rel. to `max(1, \|C3\|)` (`gauss_ep_k6` `0`, `poisson_ep_k5` `2.90e-15`) | `2.90e-15` | `1e-13` |
+| `d(V_B + C3)/dpsi` vs mpmath (`gauss_ep_k6` `8.41e-16`, `poisson_ep_k5` `4.40e-16`) | `8.41e-16` | `1e-13` |
+| `d(V_B + C3)/dpsi` vs central differences (`h = 1e-5`; `gauss_ep_k6` `1.44e-10`, `poisson_ep_k5` `1.36e-10`) | `1.44e-10` | `5e-9` |
+| Gradient of `V_B + C3` vs central differences (`h = 1e-5`, `n = 300`, `dense`, `selected`, `automatic`): Student `t` prior beside a lasso of scale `1/25` (`C3 = 0.0121`, `k = 2`, `5.01e-10`), scale `1/4` with limit `0` (`C3 = 1.19e-4`, `k = 2`, `3.24e-9`), gamma logistic-curve model (`C3 = 0.0286`, `k = 3`, `3.32e-10`) | `3.24e-9` | `5e-9` |
+
+The test also checks `kink_correction_in_use() == cubic` on EP, finite `value()` and `value_gradient()` under `cubic` on EP, `std::invalid_argument` refusal of `value_gradient_curvature()` under `cubic` on EP, and unchanged `value()` and `value_gradient()` (`==`) on `orthant_sum` with `cubic`.
+
+**Benchmark.** `benchmarks/engine_kinked_cost.cpp` also includes the paths `ep-none` and `ep-cubic` (`value_gradient_curvature()` refused under `ep-cubic`) and a table on the gamma logistic-curve model with `G = 20, 50, 100` group effects, a lasso on half of them and a ridge on the others, where EP runs at near-set sizes `k = 10, 25, 50` (converging in `8`, `7`, and `6` sweeps). Timings are omitted because the run was taken on a loaded machine.
+
+**Open.** CUDA measurements of `test_kinked_ep.cpp`; the Hessian with `C3` on the route of Expectation Propagation.

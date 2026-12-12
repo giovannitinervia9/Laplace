@@ -1,0 +1,3 @@
+# tools/reference/engine_kinked_ep.py: case,C3^EP,d(V_B^EP + C3^EP)/dpsi,d2(V_B^EP + C3^EP)/dpsi2 (five-point differences at h = 1e-5)
+gauss_ep_k6,0.0,-2.1124267067516090746,57.725133650374421769
+poisson_ep_k5,-0.0001038927140341966377623291,-12.102183861141424563,100.5579232106364809
