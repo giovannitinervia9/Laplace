@@ -24,6 +24,9 @@ void dense_cholesky_solve_lower(int m, int nrhs, const double* a, int lda, doubl
 // 'L').
 void dense_symmetric_product_right(int m, const double* z, int ldz, const double* b, int ldb, double* c, int ldc);
 
+// C = A B for general m x m blocks (BLAS dgemm, 'N', 'N').
+void dense_general_product(int m, const double* a, int lda, const double* b, int ldb, double* c, int ldc);
+
 // The name of the compiled realization, for reports.
 const char* dense_kernels_realization();
 

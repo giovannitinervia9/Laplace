@@ -1,7 +1,8 @@
 // The selected inverse of laplace::sparse::sparse_ldlt (Takahashi's recursion) against the dense inverse
 // from laplace::dense (an independent Cholesky), on every entry of the pattern of L + L', the fill included;
-// and its derivative along a random direction dA on the pattern of A against the dense -Z dA Z, with the
-// contraction sum dZ_ij V_ij against -tr(Z dA Z V).
+// its derivative along a random direction dA on the pattern of A against the dense -Z dA Z, with the
+// contraction sum dZ_ij V_ij against -tr(Z dA Z V); and its second derivative along random directions dA and
+// dB against the dense Z dA Z dB Z + Z dB Z dA Z, with its contraction against 2 tr(Z dA Z dB Z V).
 #include <doctest/doctest.h>
 
 #include <laplace/dense/dense.hpp>
@@ -20,6 +21,11 @@
 namespace {
 
 namespace ls = laplace::sparse;
+
+// the second derivative's bounds: about ten times the largest relative error measured on gcc (LAPACK and Eigen
+// kernels) and on the CUDA build (2026-12-12): entries 1.38e-15, contraction 2.34e-15
+constexpr double second_entry_bound = 1.5e-14;
+constexpr double second_dot_bound = 2.5e-14;
 
 // a symmetric matrix by its lower triangle, entry (r, c) with r >= c
 struct lower_entries {
@@ -44,6 +50,8 @@ struct check_result {
   long pattern_entries = 0, stored_but_outside = 0;
   double max_error = 0.0, max_z = 0.0;
   double max_derivative_error = 0.0, max_dz = 0.0, dot_error = 0.0, dot_value = 0.0;
+  double max_second_error = 0.0, max_ddz = 0.0, second_dot_error = 0.0, second_dot_value = 0.0;
+  double first_unchanged = 0.0;
 };
 
 check_result compare(const lower_entries& a, double shift) {
@@ -60,6 +68,7 @@ check_result compare(const lower_entries& a, double shift) {
   ls::sparse_ldlt f;
   CHECK_THROWS_AS((void)f.selected_inverse_entry(0, 0), std::out_of_range);
   CHECK_THROWS_AS((void)f.selected_inverse_derivative_entry(0, 0), std::out_of_range);
+  CHECK_THROWS_AS((void)f.selected_inverse_second_derivative_entry(0, 0), std::out_of_range);
   REQUIRE(f.factorize(n, cp.data(), ri.data(), vx.data(), shift) == ls::sparse_ldlt_outcome::positive_definite);
   CHECK_THROWS_AS((void)f.selected_inverse_entry(0, 0), std::out_of_range);
   REQUIRE(f.compute_selected_inverse());
@@ -123,6 +132,62 @@ check_result compare(const lower_entries& a, double shift) {
     }
   out.dot_value = dot;
   out.dot_error = std::abs(f.selected_inverse_derivative_dot(wvx.data()) - dot);
+
+  // the second derivative along dA and a second random symmetric direction dB on the pattern of A
+  std::vector<double> dvx2(vx.size());
+  Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::HostSpace> dB("dB", n, n);
+  for (int c = 0; c < n; ++c)
+    for (int k = cp[c]; k < cp[c + 1]; ++k) {
+      dvx2[k] = unif(rng);
+      dB(ri[k], c) = dB(c, ri[k]) = dvx2[k];
+    }
+  struct saved_entry {
+    int i, j;
+    double value;
+  };
+  std::vector<saved_entry> first_entries;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      try {
+        first_entries.push_back({i, j, f.selected_inverse_derivative_entry(i, j)});
+      } catch (const std::out_of_range&) {
+        continue;
+      }
+    }
+  REQUIRE(f.compute_selected_inverse_second_derivative(dvx.data(), dvx2.data()));
+  // dense Zdd = B dA B dB B + B dB B dA B = (-dZ) (dB B) + (B dB B) (dA B)
+  std::vector<double> U(static_cast<std::size_t>(n) * n, 0.0), Zb(static_cast<std::size_t>(n) * n, 0.0),
+      Zdd(static_cast<std::size_t>(n) * n, 0.0);
+  for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k) {
+      if (dB(i, k) == 0.0) continue;
+      for (int j = 0; j < n; ++j) U[i + n * j] += dB(i, k) * B(k, j);  // U = dB B
+    }
+  for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k)
+      for (int j = 0; j < n; ++j) Zb[i + n * j] += B(i, k) * U[k + n * j];  // Zb = B dB B
+  for (int i = 0; i < n; ++i)
+    for (int k = 0; k < n; ++k)
+      for (int j = 0; j < n; ++j)
+        Zdd[i + n * j] += -dZ[i + n * k] * U[k + n * j] + Zb[i + n * k] * T[k + n * j];
+  double second_dot = 0.0;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j)
+      out.max_ddz = std::max(out.max_ddz, std::abs(Zdd[i + n * j])), second_dot += Zdd[i + n * j] * V(i, j);
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      double z = 0.0;
+      try {
+        z = f.selected_inverse_second_derivative_entry(i, j);
+      } catch (const std::out_of_range&) {
+        continue;
+      }
+      out.max_second_error = std::max(out.max_second_error, std::abs(z - Zdd[i + n * j]));
+    }
+  out.second_dot_value = second_dot;
+  out.second_dot_error = std::abs(f.selected_inverse_second_derivative_dot(wvx.data()) - second_dot);
+  for (const auto& e : first_entries)
+    out.first_unchanged = std::max(out.first_unchanged, std::abs(f.selected_inverse_derivative_entry(e.i, e.j) - e.value));
   return out;
 }
 
@@ -137,6 +202,12 @@ void check(const lower_entries& a, double shift, long min_entries) {
           r.dot_error);
   CHECK(r.max_derivative_error <= 1e-12 * r.max_dz);
   CHECK(r.dot_error <= 1e-11 * (1.0 + std::abs(r.dot_value)));
+  MESSAGE("second derivative: max error ", r.max_second_error, " of max |d2Z| ", r.max_ddz, " (relative ",
+          r.max_ddz > 0.0 ? r.max_second_error / r.max_ddz : 0.0, "); contraction ", r.second_dot_value, ", error ",
+          r.second_dot_error);
+  CHECK(r.first_unchanged == 0.0);
+  CHECK(r.max_second_error <= second_entry_bound * r.max_ddz);
+  CHECK(r.second_dot_error <= second_dot_bound * (1.0 + std::abs(r.second_dot_value)));
 }
 
 }  // namespace

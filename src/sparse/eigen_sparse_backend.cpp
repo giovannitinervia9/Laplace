@@ -30,10 +30,13 @@ struct sparse_ldlt::impl {
   Eigen::SimplicialLDLT<sparse_matrix, Eigen::Lower, Eigen::AMDOrdering<int>> ldlt;
   sparse_matrix A;
   std::vector<int> col_ptr, row_idx;  // the pattern last analyzed
-  bool analyzed = false, factorized = false, have_selected = false, have_derivative = false;
+  bool analyzed = false, factorized = false, have_selected = false, have_derivative = false,
+       have_second_derivative = false;
   std::vector<double> z_lower, z_diag;  // the selected inverse: z_lower on the pattern of L, permuted ordering
   // the derivative along a direction: of the factor (dl on the pattern of L, dd) and of the selected inverse
   std::vector<double> dl, dd, dz_lower, dz_diag;
+  // the second derivative of the selected inverse along two directions
+  std::vector<double> d2z_lower, d2z_diag;
   // for the derivative, built once per pattern: where each stored entry of A sits in the factor's storage
   // (p >= 0 an entry of L, -1 - j the diagonal j), and the rows of L (for row j the columns k < j with
   // L_jk != 0 and the position of L_jk)
@@ -44,6 +47,11 @@ struct sparse_ldlt::impl {
   sparse_ldlt_route requested = sparse_ldlt_route::automatic, in_use = sparse_ldlt_route::automatic;
   std::unique_ptr<detail::supernodal_factor> supernodal;
   bool supernodal_route() const { return in_use == sparse_ldlt_route::supernodal; }
+  // the pieces of the first derivative, shared with the second (defined below)
+  static void ensure_structure(impl& m);
+  static void factor_derivative(const impl& m, const double* dvalues, std::vector<double>& dl, std::vector<double>& dd);
+  static void takahashi_derivative(const impl& m, const std::vector<double>& dl, const std::vector<double>& dd,
+                                   std::vector<double>& dzl, std::vector<double>& dzd);
 };
 
 sparse_ldlt::sparse_ldlt() : impl_(std::make_unique<impl>()) {}
@@ -57,6 +65,7 @@ sparse_ldlt_outcome sparse_ldlt::factorize(int n, const int* col_ptr, const int*
   m.factorized = false;
   m.have_selected = false;
   m.have_derivative = false;
+  m.have_second_derivative = false;
   const int nnz = col_ptr[n];
   for (int k = 0; k < nnz; ++k)
     if (!std::isfinite(values[k])) return sparse_ldlt_outcome::non_finite;
@@ -206,36 +215,39 @@ int factor_position(const sparse_matrix& L, int a, int b) {
 
 }  // namespace
 
-bool sparse_ldlt::compute_selected_inverse_derivative(const double* dvalues) {
-  impl& m = *impl_;
-  m.have_derivative = false;
-  if (!m.have_selected) return false;
-  if (m.supernodal_route()) return m.have_derivative = m.supernodal->compute_selected_inverse_derivative(dvalues);
+void sparse_ldlt::impl::ensure_structure(impl& m) {
+  if (m.structure_ready) return;
+  const auto& L = m.ldlt.matrixL().nestedExpression();
+  const int n = static_cast<int>(L.rows());
+  const int* Lp = L.outerIndexPtr();
+  const int* Li = L.innerIndexPtr();
+  const auto& idx = m.ldlt.permutationP().indices();
+  const int nnz = m.col_ptr[n];
+  m.a_position.resize(nnz);
+  for (int c = 0; c < n; ++c)
+    for (int k = m.col_ptr[c]; k < m.col_ptr[c + 1]; ++k) {
+      const int r = m.row_idx[k];
+      m.a_position[k] = factor_position(L, idx.size() > 0 ? idx[r] : r, idx.size() > 0 ? idx[c] : c);
+    }
+  m.row_ptr.assign(n + 1, 0);
+  for (int p = 0; p < Lp[n]; ++p) ++m.row_ptr[Li[p] + 1];
+  for (int j = 0; j < n; ++j) m.row_ptr[j + 1] += m.row_ptr[j];
+  m.row_col.resize(Lp[n]);
+  m.row_pos.resize(Lp[n]);
+  std::vector<int> next(m.row_ptr.begin(), m.row_ptr.end() - 1);
+  for (int k = 0; k < n; ++k)  // columns in increasing order, so each row lists its columns sorted
+    for (int p = Lp[k]; p < Lp[k + 1]; ++p) m.row_col[next[Li[p]]] = k, m.row_pos[next[Li[p]]++] = p;
+  m.structure_ready = true;
+}
+
+void sparse_ldlt::impl::factor_derivative(const impl& m, const double* dvalues, std::vector<double>& dl,
+                                    std::vector<double>& dd) {
   const auto& L = m.ldlt.matrixL().nestedExpression();
   const int n = static_cast<int>(L.rows());
   const int* Lp = L.outerIndexPtr();
   const int* Li = L.innerIndexPtr();
   const double* Lx = L.valuePtr();
   const auto D = m.ldlt.vectorD();
-  const auto& idx = m.ldlt.permutationP().indices();
-  if (!m.structure_ready) {
-    const int nnz = m.col_ptr[n];
-    m.a_position.resize(nnz);
-    for (int c = 0; c < n; ++c)
-      for (int k = m.col_ptr[c]; k < m.col_ptr[c + 1]; ++k) {
-        const int r = m.row_idx[k];
-        m.a_position[k] = factor_position(L, idx.size() > 0 ? idx[r] : r, idx.size() > 0 ? idx[c] : c);
-      }
-    m.row_ptr.assign(n + 1, 0);
-    for (int p = 0; p < Lp[n]; ++p) ++m.row_ptr[Li[p] + 1];
-    for (int j = 0; j < n; ++j) m.row_ptr[j + 1] += m.row_ptr[j];
-    m.row_col.resize(Lp[n]);
-    m.row_pos.resize(Lp[n]);
-    std::vector<int> next(m.row_ptr.begin(), m.row_ptr.end() - 1);
-    for (int k = 0; k < n; ++k)  // columns in increasing order, so each row lists its columns sorted
-      for (int p = Lp[k]; p < Lp[k + 1]; ++p) m.row_col[next[Li[p]]] = k, m.row_pos[next[Li[p]]++] = p;
-    m.structure_ready = true;
-  }
   // the direction on the factor's storage (permuted ordering, lower triangle)
   std::vector<double> xl(Lp[n], 0.0), xd(n, 0.0);
   for (int k = 0; k < m.col_ptr[n]; ++k) {
@@ -244,52 +256,72 @@ bool sparse_ldlt::compute_selected_inverse_derivative(const double* dvalues) {
     (q >= 0 ? xl[q] : xd[-1 - q]) += dvalues[k];
   }
   // the derivative of the factorization, left-looking: column j from the columns k < j with L_jk != 0
-  m.dl.assign(Lp[n], 0.0);
-  m.dd.assign(n, 0.0);
+  dl.assign(Lp[n], 0.0);
+  dd.assign(n, 0.0);
   std::vector<double> x(n, 0.0);
   for (int j = 0; j < n; ++j) {
     for (int p = Lp[j]; p < Lp[j + 1]; ++p) x[Li[p]] = xl[p];
     double dj = xd[j];
     for (int t = m.row_ptr[j]; t < m.row_ptr[j + 1]; ++t) {
       const int k = m.row_col[t], pjk = m.row_pos[t];
-      const double ljk = Lx[pjk], dljk = m.dl[pjk], Dk = D[k], dDk = m.dd[k];
+      const double ljk = Lx[pjk], dljk = dl[pjk], Dk = D[k], dDk = dd[k];
       dj -= 2.0 * ljk * dljk * Dk + ljk * ljk * dDk;
       const double c1 = ljk * Dk, c2 = dljk * Dk + ljk * dDk;
-      for (int q = pjk + 1; q < Lp[k + 1]; ++q) x[Li[q]] -= m.dl[q] * c1 + Lx[q] * c2;  // rows i > j of column k
+      for (int q = pjk + 1; q < Lp[k + 1]; ++q) x[Li[q]] -= dl[q] * c1 + Lx[q] * c2;  // rows i > j of column k
     }
-    m.dd[j] = dj;
+    dd[j] = dj;
     for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
-      m.dl[p] = (x[Li[p]] - Lx[p] * dj) / D[j];
+      dl[p] = (x[Li[p]] - Lx[p] * dj) / D[j];
       x[Li[p]] = 0.0;
     }
   }
+}
+
+void sparse_ldlt::impl::takahashi_derivative(const impl& m, const std::vector<double>& dl, const std::vector<double>& dd,
+                                       std::vector<double>& dzl, std::vector<double>& dzd) {
+  const auto& L = m.ldlt.matrixL().nestedExpression();
+  const int n = static_cast<int>(L.rows());
+  const int* Lp = L.outerIndexPtr();
+  const int* Li = L.innerIndexPtr();
+  const double* Lx = L.valuePtr();
+  const auto D = m.ldlt.vectorD();
   // the derivative of Takahashi's recursion, the same sweep as compute_selected_inverse()
-  m.dz_lower.assign(Lp[n], 0.0);
-  m.dz_diag.assign(n, 0.0);
+  dzl.assign(Lp[n], 0.0);
+  dzd.assign(n, 0.0);
   std::vector<double> w(n, 0.0), lj(n, 0.0), dlj(n, 0.0);
   std::vector<char> in(n, 0);
   for (int j = n - 1; j >= 0; --j) {
-    for (int p = Lp[j]; p < Lp[j + 1]; ++p) in[Li[p]] = 1, lj[Li[p]] = Lx[p], dlj[Li[p]] = m.dl[p], w[Li[p]] = 0.0;
+    for (int p = Lp[j]; p < Lp[j + 1]; ++p) in[Li[p]] = 1, lj[Li[p]] = Lx[p], dlj[Li[p]] = dl[p], w[Li[p]] = 0.0;
     // w_i = sum_{k in J} (dZ_ik L_kj + Z_ik dL_kj) for i in J
     for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
       const int k = Li[p];
-      const double lkj = Lx[p], dlkj = m.dl[p];
-      w[k] += m.dz_diag[k] * lkj + m.z_diag[k] * dlkj;
+      const double lkj = Lx[p], dlkj = dl[p];
+      w[k] += dzd[k] * lkj + m.z_diag[k] * dlkj;
       for (int q = Lp[k]; q < Lp[k + 1]; ++q) {
         const int r = Li[q];
         if (!in[r]) continue;
-        w[r] += m.dz_lower[q] * lkj + m.z_lower[q] * dlkj;    // i = r > k
-        w[k] += m.dz_lower[q] * lj[r] + m.z_lower[q] * dlj[r];  // i = k < r
+        w[r] += dzl[q] * lkj + m.z_lower[q] * dlkj;    // i = r > k
+        w[k] += dzl[q] * lj[r] + m.z_lower[q] * dlj[r];  // i = k < r
       }
     }
-    double d = -m.dd[j] / (D[j] * D[j]);
+    double d = -dd[j] / (D[j] * D[j]);
     for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
-      m.dz_lower[p] = -w[Li[p]];
-      d -= m.dl[p] * m.z_lower[p] + Lx[p] * m.dz_lower[p];
+      dzl[p] = -w[Li[p]];
+      d -= dl[p] * m.z_lower[p] + Lx[p] * dzl[p];
       in[Li[p]] = 0;
     }
-    m.dz_diag[j] = d;
+    dzd[j] = d;
   }
+}
+
+bool sparse_ldlt::compute_selected_inverse_derivative(const double* dvalues) {
+  impl& m = *impl_;
+  m.have_derivative = false;
+  if (!m.have_selected) return false;
+  if (m.supernodal_route()) return m.have_derivative = m.supernodal->compute_selected_inverse_derivative(dvalues);
+  impl::ensure_structure(m);
+  impl::factor_derivative(m, dvalues, m.dl, m.dd);
+  impl::takahashi_derivative(m, m.dl, m.dd, m.dz_lower, m.dz_diag);
   m.have_derivative = true;
   return true;
 }
@@ -318,6 +350,102 @@ double sparse_ldlt::selected_inverse_derivative_dot(const double* values) const 
     for (int k = m.col_ptr[c]; k < m.col_ptr[c + 1]; ++k) {
       const int q = m.a_position[k];
       s += (q >= 0 ? 2.0 * m.dz_lower[q] : m.dz_diag[-1 - q]) * values[k];
+    }
+  return s;
+}
+
+bool sparse_ldlt::compute_selected_inverse_second_derivative(const double* dvalues_a, const double* dvalues_b) {
+  impl& m = *impl_;
+  m.have_second_derivative = false;
+  if (!m.have_selected) return false;
+  if (m.supernodal_route())
+    return m.have_second_derivative = m.supernodal->compute_selected_inverse_second_derivative(dvalues_a, dvalues_b);
+  impl::ensure_structure(m);
+  std::vector<double> la, da, zal, zad, lb, db, zbl, zbd;
+  impl::factor_derivative(m, dvalues_a, la, da);
+  impl::takahashi_derivative(m, la, da, zal, zad);
+  impl::factor_derivative(m, dvalues_b, lb, db);
+  impl::takahashi_derivative(m, lb, db, zbl, zbd);
+  const auto& L = m.ldlt.matrixL().nestedExpression();
+  const int n = static_cast<int>(L.rows());
+  const int* Lp = L.outerIndexPtr();
+  const int* Li = L.innerIndexPtr();
+  const double* Lx = L.valuePtr();
+  const auto D = m.ldlt.vectorD();
+  // the second derivative of the factorization, left-looking: column j from the columns k < j with L_jk != 0
+  std::vector<double> lab(Lp[n], 0.0), dab(n, 0.0), x(n, 0.0);
+  for (int j = 0; j < n; ++j) {
+    double dj = 0.0;
+    for (int t = m.row_ptr[j]; t < m.row_ptr[j + 1]; ++t) {
+      const int k = m.row_col[t], pjk = m.row_pos[t];
+      const double l = Lx[pjk], la_ = la[pjk], lb_ = lb[pjk], lab_ = lab[pjk];
+      const double Dk = D[k], Da = da[k], Db = db[k], Dab = dab[k];
+      dj -= 2.0 * l * lab_ * Dk + 2.0 * la_ * lb_ * Dk + 2.0 * l * la_ * Db + 2.0 * l * lb_ * Da + l * l * Dab;
+      const double c0 = l * Dk, ca = la_ * Dk + l * Da, cb = lb_ * Dk + l * Db;
+      const double cab = lab_ * Dk + la_ * Db + lb_ * Da + l * Dab;
+      for (int q = pjk + 1; q < Lp[k + 1]; ++q) x[Li[q]] -= Lx[q] * cab + la[q] * cb + lb[q] * ca + lab[q] * c0;
+    }
+    dab[j] = dj;
+    for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
+      lab[p] = (x[Li[p]] - Lx[p] * dab[j] - la[p] * db[j] - lb[p] * da[j]) / D[j];
+      x[Li[p]] = 0.0;
+    }
+  }
+  // the twice differentiated Takahashi sweep
+  m.d2z_lower.assign(Lp[n], 0.0);
+  m.d2z_diag.assign(n, 0.0);
+  std::vector<double> w(n, 0.0), lj(n, 0.0), laj(n, 0.0), lbj(n, 0.0), labj(n, 0.0);
+  std::vector<char> in(n, 0);
+  for (int j = n - 1; j >= 0; --j) {
+    for (int p = Lp[j]; p < Lp[j + 1]; ++p)
+      in[Li[p]] = 1, lj[Li[p]] = Lx[p], laj[Li[p]] = la[p], lbj[Li[p]] = lb[p], labj[Li[p]] = lab[p], w[Li[p]] = 0.0;
+    for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
+      const int k = Li[p];
+      const double l = Lx[p], la_ = la[p], lb_ = lb[p], lab_ = lab[p];
+      w[k] += m.d2z_diag[k] * l + zad[k] * lb_ + zbd[k] * la_ + m.z_diag[k] * lab_;
+      for (int q = Lp[k]; q < Lp[k + 1]; ++q) {
+        const int r = Li[q];
+        if (!in[r]) continue;
+        w[r] += m.d2z_lower[q] * l + zal[q] * lb_ + zbl[q] * la_ + m.z_lower[q] * lab_;
+        w[k] += m.d2z_lower[q] * lj[r] + zal[q] * lbj[r] + zbl[q] * laj[r] + m.z_lower[q] * labj[r];
+      }
+    }
+    double d = -dab[j] / (D[j] * D[j]) + 2.0 * da[j] * db[j] / (D[j] * D[j] * D[j]);
+    for (int p = Lp[j]; p < Lp[j + 1]; ++p) {
+      m.d2z_lower[p] = -w[Li[p]];
+      d -= lab[p] * m.z_lower[p] + la[p] * zbl[p] + lb[p] * zal[p] + Lx[p] * m.d2z_lower[p];
+      in[Li[p]] = 0;
+    }
+    m.d2z_diag[j] = d;
+  }
+  m.have_second_derivative = true;
+  return true;
+}
+
+double sparse_ldlt::selected_inverse_second_derivative_entry(int i, int j) const {
+  const impl& m = *impl_;
+  if (!m.have_second_derivative)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_entry: no second derivative computed");
+  if (m.supernodal_route()) return m.supernodal->selected_inverse_second_derivative_entry(i, j);
+  const auto& L = m.ldlt.matrixL().nestedExpression();
+  const auto& idx = m.ldlt.permutationP().indices();
+  const int q = factor_position(L, idx.size() > 0 ? idx[i] : i, idx.size() > 0 ? idx[j] : j);
+  if (q < -static_cast<int>(L.rows()) - 1)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_entry: outside the pattern of L + L'");
+  return q >= 0 ? m.d2z_lower[q] : m.d2z_diag[-1 - q];
+}
+
+double sparse_ldlt::selected_inverse_second_derivative_dot(const double* values) const {
+  const impl& m = *impl_;
+  if (!m.have_second_derivative)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_dot: no second derivative computed");
+  if (m.supernodal_route()) return m.supernodal->selected_inverse_second_derivative_dot(values);
+  const int n = static_cast<int>(m.col_ptr.size()) - 1;
+  double s = 0.0;
+  for (int c = 0; c < n; ++c)
+    for (int k = m.col_ptr[c]; k < m.col_ptr[c + 1]; ++k) {
+      const int q = m.a_position[k];
+      s += (q >= 0 ? 2.0 * m.d2z_lower[q] : m.d2z_diag[-1 - q]) * values[k];
     }
   return s;
 }

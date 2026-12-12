@@ -28,6 +28,10 @@ void LAPLACE_FORTRAN_NAME(dsymm, DSYMM)(const char* side, const char* uplo, cons
                                         const double* alpha, const double* a, const int* lda, const double* b,
                                         const int* ldb, const double* beta, double* c, const int* ldc,
                                         std::size_t side_length, std::size_t uplo_length);
+void LAPLACE_FORTRAN_NAME(dgemm, DGEMM)(const char* transa, const char* transb, const int* m, const int* n,
+                                        const int* k, const double* alpha, const double* a, const int* lda,
+                                        const double* b, const int* ldb, const double* beta, double* c,
+                                        const int* ldc, std::size_t transa_length, std::size_t transb_length);
 }
 
 namespace laplace::sparse::detail {
@@ -92,6 +96,12 @@ void dense_symmetric_product_right(int m, const double* z, int ldz, const double
   const double one = 1.0, zero = 0.0;
   const block_threads threads(m, 128);
   if (m > 0) LAPLACE_FORTRAN_NAME(dsymm, DSYMM)("R", "L", &m, &m, &one, z, &ldz, b, &ldb, &zero, c, &ldc, 1, 1);
+}
+
+void dense_general_product(int m, const double* a, int lda, const double* b, int ldb, double* c, int ldc) {
+  const double one = 1.0, zero = 0.0;
+  const block_threads threads(m, 128);
+  if (m > 0) LAPLACE_FORTRAN_NAME(dgemm, DGEMM)("N", "N", &m, &m, &m, &one, a, &lda, b, &ldb, &zero, c, &ldc, 1, 1);
 }
 
 const char* dense_kernels_realization() { return "lapack"; }

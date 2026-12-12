@@ -154,6 +154,7 @@ sparse_ldlt_outcome supernodal_factor::factorize(const double* values, double sh
   factorized_ = false;
   have_selected_ = false;
   have_derivative_ = false;
+  have_second_derivative_ = false;
   // not available after a factorization that fails, on either route (sparse_ldlt.hpp)
   min_pivot_ = max_pivot_ = log_abs_det_ = std::numeric_limits<double>::quiet_NaN();
   const int n = n_, nB = nB_, m = m_;
@@ -250,6 +251,7 @@ bool supernodal_factor::compute_selected_inverse() {
   if (!factorized_) return false;
   const int n = n_, nB = nB_, m = m_;
   have_derivative_ = false;
+  have_second_derivative_ = false;
   Z_.resize(static_cast<std::size_t>(m) * m);
   if (block_->invert(m, S_.data(), Z_.data()) != 0) return false;
   // Z_TT held whole (both triangles), so that its columns can be read contiguously
@@ -313,25 +315,24 @@ double supernodal_factor::dz_tt(int a, int b) const {
   return -s;
 }
 
-bool supernodal_factor::compute_selected_inverse_derivative(const double* dvalues) {
-  have_derivative_ = false;
-  if (!have_selected_) return false;
+void supernodal_factor::factor_derivative(const double* dvalues, std::vector<double>& dl, std::vector<double>& dd,
+                                          std::vector<double>& dS) {
   const int n = n_, nB = nB_, m = m_;
   for (std::size_t q = 0; q < a_slot_.size(); ++q) dscatter_[a_slot_[q]] = dvalues[q];
-  dl_.assign(Li_.size(), 0.0);
-  dd_.assign(nB, 0.0);
-  dS_.assign(static_cast<std::size_t>(m) * m, 0.0);
-  double* dS = dS_.data();
-  const auto ds_at = [&](int row, int col) -> double& { return dS[static_cast<std::size_t>(col - nB) * m + (row - nB)]; };
+  dl.assign(Li_.size(), 0.0);
+  dd.assign(nB, 0.0);
+  dS.assign(static_cast<std::size_t>(m) * m, 0.0);
+  double* dSp = dS.data();
+  const auto ds_at = [&](int row, int col) -> double& { return dSp[static_cast<std::size_t>(col - nB) * m + (row - nB)]; };
   // the derivative of the up-looking factorization: with y_i = L_ki D_i the value before the division,
   // dy follows the same triangular recursion, dL_ki = (dy_i - L_ki dD_i) / D_i, and
   // dD_k = dA_kk - sum_i (dL_ki y_i + L_ki dy_i)
   std::vector<double> dx(n, 0.0);
   for (int k = 0; k < n; ++k) {
-    double dd = 0.0;
+    double dk = 0.0;
     for (int s = up_ptr_[k]; s < up_ptr_[k + 1]; ++s) {
       const int i = up_row_[s];
-      if (i == k) dd += dscatter_[s];
+      if (i == k) dk += dscatter_[s];
       else if (i >= nB) ds_at(k, i) += dscatter_[s];
       else dx[i] += dscatter_[s];
     }
@@ -343,32 +344,86 @@ bool supernodal_factor::compute_selected_inverse_derivative(const double* dvalue
       for (long q = Lp_[i]; q < p; ++q) {
         const int r = Li_[q];
         if (r >= nB) break;
-        dx[r] -= dl_[q] * yi + Lx_[q] * dyi;
+        dx[r] -= dl[q] * yi + Lx_[q] * dyi;
       }
-      const double dlki = (dyi - lki * dd_[i]) / D_[i];
-      dl_[p] = dlki;
-      if (k < nB) dd -= dlki * yi + lki * dyi;
+      const double dlki = (dyi - lki * dd[i]) / D_[i];
+      dl[p] = dlki;
+      if (k < nB) dk -= dlki * yi + lki * dyi;
     }
-    if (k < nB) dd_[k] = dd;
-    else ds_at(k, k) += dd;
+    if (k < nB) dd[k] = dk;
+    else ds_at(k, k) += dk;
   }
   // dS = dA_TT - d(L_TB D_B L_TB'), one column per iteration, then both triangles
 #pragma omp parallel for schedule(dynamic, 16) if (parallel_)
   for (int k = nB; k < n; ++k) {
-    double* col = dS + static_cast<std::size_t>(k - nB) * m;
+    double* col = dSp + static_cast<std::size_t>(k - nB) * m;
     for (long t = row_ptr_[k]; t < row_ptr_[k + 1]; ++t) {
       const int i = row_col_[t];
       const long p = row_pos_[t];
-      const double a1 = D_[i] * Lx_[p], a2 = dd_[i] * Lx_[p] + D_[i] * dl_[p];
-      for (long q = p; q < Lp_[i + 1]; ++q) col[Li_[q] - nB] -= Lx_[q] * a2 + dl_[q] * a1;
+      const double a1 = D_[i] * Lx_[p], a2 = dd[i] * Lx_[p] + D_[i] * dl[p];
+      for (long q = p; q < Lp_[i + 1]; ++q) col[Li_[q] - nB] -= Lx_[q] * a2 + dl[q] * a1;
     }
   }
 #pragma omp parallel for schedule(dynamic, 16) if (parallel_)
   for (int c = 0; c < m; ++c)
-    for (int r = c + 1; r < m; ++r) dS[static_cast<std::size_t>(r) * m + c] = dS[static_cast<std::size_t>(c) * m + r];
+    for (int r = c + 1; r < m; ++r) dSp[static_cast<std::size_t>(r) * m + c] = dSp[static_cast<std::size_t>(c) * m + r];
+}
+
+void supernodal_factor::derivative_sweep(const std::vector<double>& dl, const std::vector<double>& dd,
+                                         const double* dztt, std::vector<double>& dzl,
+                                         std::vector<double>& dzd) const {
+  const int n = n_, nB = nB_, m = m_;
+  dzl.assign(Li_.size(), 0.0);
+  dzd.assign(nB, 0.0);
+  const int n_subtrees = static_cast<int>(subtree_ptr_.size()) - 1;
+#pragma omp parallel if (parallel_)
+  {
+    std::vector<double> w(n, 0.0), lj(n, 0.0), dlj(n, 0.0);
+    std::vector<char> in(n, 0);
+#pragma omp for schedule(dynamic, 4)
+    for (int s = 0; s < n_subtrees; ++s)
+      for (int v = subtree_ptr_[s]; v < subtree_ptr_[s + 1]; ++v) {
+        const int j = subtree_nodes_[v];
+        const long p0 = Lp_[j], p1 = Lp_[j + 1], pT = t_start_[j];
+        for (long p = p0; p < p1; ++p) in[Li_[p]] = 1, lj[Li_[p]] = Lx_[p], dlj[Li_[p]] = dl[p], w[Li_[p]] = 0.0;
+        for (long p = p0; p < pT; ++p) {
+          const int k = Li_[p];
+          const double lkj = Lx_[p], dlkj = dl[p];
+          w[k] += dzd[k] * lkj + zd_[k] * dlkj;
+          for (long q = Lp_[k]; q < Lp_[k + 1]; ++q) {
+            const int r = Li_[q];
+            if (!in[r]) continue;
+            w[r] += dzl[q] * lkj + zl_[q] * dlkj;
+            w[k] += dzl[q] * lj[r] + zl_[q] * dlj[r];
+          }
+        }
+        for (long p = pT; p < p1; ++p) {
+          const int i = Li_[p];
+          for (long q = pT; q < p1; ++q) {
+            const int k = Li_[q];
+            const std::size_t e = static_cast<std::size_t>(k - nB) * m + (i - nB);
+            w[i] += dztt[e] * Lx_[q] + Z_[e] * dl[q];
+          }
+        }
+        double d = -dd[j] / (D_[j] * D_[j]);
+        for (long p = p0; p < p1; ++p) {
+          dzl[p] = -w[Li_[p]];
+          d -= dl[p] * zl_[p] + Lx_[p] * dzl[p];
+          in[Li_[p]] = 0;
+        }
+        dzd[j] = d;
+      }
+  }
+}
+
+bool supernodal_factor::compute_selected_inverse_derivative(const double* dvalues) {
+  have_derivative_ = false;
+  if (!have_selected_) return false;
+  const int n = n_, nB = nB_, m = m_;
+  factor_derivative(dvalues, dl_, dd_, dS_);
   // Q = dS Z_TT, so that dZ_TT = -Z_TT dS Z_TT = -Z_TT Q
   Q_.resize(static_cast<std::size_t>(m) * m);
-  block_->symmetric_product(m, Z_.data(), dS, Q_.data());
+  block_->symmetric_product(m, Z_.data(), dS_.data(), Q_.data());
   // the pairs with i and k in T, for every B column j: t_ij = sum_k (dZ_ik L_kj + Z_ik dL_kj)
   // = -Z_TT(:, i)' u_j + sum_k Z_ik dL_kj with u_j = sum_k Q(:, k) L_kj; the columns of a group share
   // their rows k, i in T, so each column of Q and of Z_TT is read once per group
@@ -468,6 +523,167 @@ double supernodal_factor::selected_inverse_derivative_dot(const double* values) 
     const long p = a_position_[q];
     const double dz = a_lo_[q] >= nB_ ? dz_tt(a_hi_[q], a_lo_[q]) : p < 0 ? dzd_[-1 - p] : dzl_[p];
     s += (a_hi_[q] == a_lo_[q] ? 1.0 : 2.0) * dz * values[q];
+  }
+  return s;
+}
+
+bool supernodal_factor::compute_selected_inverse_second_derivative(const double* dvalues_a, const double* dvalues_b) {
+  have_second_derivative_ = false;
+  if (!have_selected_) return false;
+  const int n = n_, nB = nB_, m = m_;
+  const std::size_t mm = static_cast<std::size_t>(m) * m;
+  std::vector<double> la, da, Sa, lb, db, Sb;
+  factor_derivative(dvalues_a, la, da, Sa);
+  factor_derivative(dvalues_b, lb, db, Sb);
+  // the root's first derivatives, explicit: Qa = Sa Z, Za = -Z Sa Z (and the same for b)
+  std::vector<double> Qa(mm), Qb(mm), Za(mm), Zb(mm);
+  if (m > 0) {
+    std::vector<double> tmp(mm);
+    block_->symmetric_product(m, Z_.data(), Sa.data(), Qa.data());
+    for (int c = 0; c < m; ++c)
+      for (int r = 0; r < m; ++r) tmp[static_cast<std::size_t>(c) * m + r] = Qa[static_cast<std::size_t>(r) * m + c];
+    block_->symmetric_product(m, Z_.data(), tmp.data(), Za.data());
+    for (std::size_t i = 0; i < mm; ++i) Za[i] = -Za[i];
+
+    block_->symmetric_product(m, Z_.data(), Sb.data(), Qb.data());
+    for (int c = 0; c < m; ++c)
+      for (int r = 0; r < m; ++r) tmp[static_cast<std::size_t>(c) * m + r] = Qb[static_cast<std::size_t>(r) * m + c];
+    block_->symmetric_product(m, Z_.data(), tmp.data(), Zb.data());
+    for (std::size_t i = 0; i < mm; ++i) Zb[i] = -Zb[i];
+  }
+  // the second derivative of the factor on the B columns, up-looking
+  std::vector<double> lab(Li_.size(), 0.0), dab(nB, 0.0), Sab(mm, 0.0), xab(n, 0.0);
+  for (int k = 0; k < n; ++k) {
+    double dk = 0.0;
+    for (long t = row_ptr_[k]; t < row_ptr_[k + 1]; ++t) {
+      const int i = row_col_[t];
+      const long p = row_pos_[t];
+      const double yab = xab[i];
+      xab[i] = 0.0;
+      const double l = Lx_[p], la_ = la[p], lb_ = lb[p];
+      const double y = l * D_[i], ya = la_ * D_[i] + l * da[i], yb = lb_ * D_[i] + l * db[i];
+      for (long q = Lp_[i]; q < p; ++q) {
+        const int r = Li_[q];
+        if (r >= nB) break;
+        xab[r] -= lab[q] * y + la[q] * yb + lb[q] * ya + Lx_[q] * yab;
+      }
+      const double labki = (yab - la_ * db[i] - lb_ * da[i] - l * dab[i]) / D_[i];
+      lab[p] = labki;
+      if (k < nB) dk -= labki * y + la_ * yb + lb_ * ya + l * yab;
+    }
+    if (k < nB) dab[k] = dk;
+  }
+  // Sab on the root, then copy the lower triangle into the upper
+#pragma omp parallel for schedule(dynamic, 16) if (parallel_)
+  for (int k = nB; k < n; ++k) {
+    double* col = Sab.data() + static_cast<std::size_t>(k - nB) * m;
+    for (long t = row_ptr_[k]; t < row_ptr_[k + 1]; ++t) {
+      const int i = row_col_[t];
+      const long p = row_pos_[t];
+      const double l = Lx_[p], la_ = la[p], lb_ = lb[p], lab_ = lab[p];
+      const double c0 = D_[i] * l;
+      const double ca = da[i] * l + D_[i] * la_;
+      const double cb = db[i] * l + D_[i] * lb_;
+      const double cab = dab[i] * l + D_[i] * lab_ + da[i] * lb_ + db[i] * la_;
+      for (long q = p; q < Lp_[i + 1]; ++q) col[Li_[q] - nB] -= Lx_[q] * cab + la[q] * cb + lb[q] * ca + lab[q] * c0;
+    }
+  }
+#pragma omp parallel for schedule(dynamic, 16) if (parallel_)
+  for (int c = 0; c < m; ++c)
+    for (int r = c + 1; r < m; ++r)
+      Sab[static_cast<std::size_t>(r) * m + c] = Sab[static_cast<std::size_t>(c) * m + r];
+  // the root's second derivative: Z''_TT = Z M Z with M = Sa Z Sb + Sb Z Sa - Sab
+  d2ztt_.resize(mm);
+  if (m > 0) {
+    std::vector<double> G(mm), M(mm), P(mm), tmp(mm);
+    dense_general_product(m, Qa.data(), m, Sb.data(), m, G.data(), m);
+    for (int c = 0; c < m; ++c)
+      for (int r = 0; r < m; ++r)
+        M[static_cast<std::size_t>(c) * m + r] =
+            G[static_cast<std::size_t>(c) * m + r] + G[static_cast<std::size_t>(r) * m + c] -
+            Sab[static_cast<std::size_t>(c) * m + r];
+    block_->symmetric_product(m, Z_.data(), M.data(), P.data());
+    for (int c = 0; c < m; ++c)
+      for (int r = 0; r < m; ++r) tmp[static_cast<std::size_t>(c) * m + r] = P[static_cast<std::size_t>(r) * m + c];
+    block_->symmetric_product(m, Z_.data(), tmp.data(), d2ztt_.data());
+  }
+  // first derivatives on the B columns
+  std::vector<double> zal, zad, zbl, zbd;
+  derivative_sweep(la, da, Za.data(), zal, zad);
+  derivative_sweep(lb, db, Zb.data(), zbl, zbd);
+  // the twice differentiated sweep on the B columns
+  d2zl_.assign(Li_.size(), 0.0);
+  d2zd_.assign(nB, 0.0);
+  const int n_subtrees = static_cast<int>(subtree_ptr_.size()) - 1;
+#pragma omp parallel if (parallel_)
+  {
+    std::vector<double> w(n, 0.0), lj(n, 0.0), laj(n, 0.0), lbj(n, 0.0), labj(n, 0.0);
+    std::vector<char> in(n, 0);
+#pragma omp for schedule(dynamic, 4)
+    for (int s = 0; s < n_subtrees; ++s)
+      for (int v = subtree_ptr_[s]; v < subtree_ptr_[s + 1]; ++v) {
+        const int j = subtree_nodes_[v];
+        const long p0 = Lp_[j], p1 = Lp_[j + 1], pT = t_start_[j];
+        for (long p = p0; p < p1; ++p)
+          in[Li_[p]] = 1, lj[Li_[p]] = Lx_[p], laj[Li_[p]] = la[p], lbj[Li_[p]] = lb[p], labj[Li_[p]] = lab[p],
+          w[Li_[p]] = 0.0;
+        for (long p = p0; p < pT; ++p) {
+          const int k = Li_[p];
+          const double l = Lx_[p], la_ = la[p], lb_ = lb[p], lab_ = lab[p];
+          w[k] += d2zd_[k] * l + zad[k] * lb_ + zbd[k] * la_ + zd_[k] * lab_;
+          for (long q = Lp_[k]; q < Lp_[k + 1]; ++q) {
+            const int r = Li_[q];
+            if (!in[r]) continue;
+            w[r] += d2zl_[q] * l + zal[q] * lb_ + zbl[q] * la_ + zl_[q] * lab_;
+            w[k] += d2zl_[q] * lj[r] + zal[q] * lbj[r] + zbl[q] * laj[r] + zl_[q] * labj[r];
+          }
+        }
+        for (long p = pT; p < p1; ++p) {
+          const int i = Li_[p];
+          for (long q = pT; q < p1; ++q) {
+            const int k = Li_[q];
+            const std::size_t e = static_cast<std::size_t>(k - nB) * m + (i - nB);
+            w[i] += d2ztt_[e] * Lx_[q] + Za[e] * lb[q] + Zb[e] * la[q] + Z_[e] * lab[q];
+          }
+        }
+        double d = -dab[j] / (D_[j] * D_[j]) + 2.0 * da[j] * db[j] / (D_[j] * D_[j] * D_[j]);
+        for (long p = p0; p < p1; ++p) {
+          d2zl_[p] = -w[Li_[p]];
+          d -= lab[p] * zl_[p] + la[p] * zbl[p] + lb[p] * zal[p] + Lx_[p] * d2zl_[p];
+          in[Li_[p]] = 0;
+        }
+        d2zd_[j] = d;
+      }
+  }
+  have_second_derivative_ = true;
+  return true;
+}
+
+double supernodal_factor::selected_inverse_second_derivative_entry(int i, int j) const {
+  if (!have_second_derivative_)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_entry: no second derivative computed");
+  int a = inv_[i], b = inv_[j];
+  if (a < b) std::swap(a, b);
+  if (b >= nB_) return d2ztt_[static_cast<std::size_t>(b - nB_) * m_ + (a - nB_)];
+  if (a == b) return d2zd_[b];
+  const long p = b_position(a, b);
+  if (p < 0)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_entry: outside the pattern of L + L'");
+  return d2zl_[p];
+}
+
+double supernodal_factor::selected_inverse_second_derivative_dot(const double* values) const {
+  if (!have_second_derivative_)
+    throw std::out_of_range("sparse_ldlt::selected_inverse_second_derivative_dot: no second derivative computed");
+  const int nnz = static_cast<int>(a_position_.size());
+  double s = 0.0;
+#pragma omp parallel for schedule(dynamic, 256) reduction(+ : s) if (parallel_)
+  for (int q = 0; q < nnz; ++q) {
+    const long p = a_position_[q];
+    const double d2z = a_lo_[q] >= nB_ ? d2ztt_[static_cast<std::size_t>(a_lo_[q] - nB_) * m_ + (a_hi_[q] - nB_)]
+                       : p < 0         ? d2zd_[-1 - p]
+                                       : d2zl_[p];
+    s += (a_hi_[q] == a_lo_[q] ? 1.0 : 2.0) * d2z * values[q];
   }
   return s;
 }

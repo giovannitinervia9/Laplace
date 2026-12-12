@@ -40,12 +40,24 @@ class supernodal_factor {
   bool compute_selected_inverse_derivative(const double* dvalues);
   double selected_inverse_derivative_entry(int i, int j) const;
   double selected_inverse_derivative_dot(const double* values) const;
+  // the second derivative of the selected inverse along symmetric directions dA and dB (aligned with the
+  // analyzed lower triangle): first derivatives of the factor and root, second derivative of the factor and
+  // Schur complement, Z''_TT = Z (dS_a Z dS_b + dS_b Z dS_a - d2S) Z, then the twice differentiated sweep on B
+  bool compute_selected_inverse_second_derivative(const double* dvalues_a, const double* dvalues_b);
+  double selected_inverse_second_derivative_entry(int i, int j) const;
+  double selected_inverse_second_derivative_dot(const double* values) const;
 
  private:
   // the position of the permuted entry (a, b), a >= b, in the B columns' storage, or -1
   long b_position(int a, int b) const;
   // dZ_TT at permuted (a, b), both in T
   double dz_tt(int a, int b) const;
+  // derivative of the factor (dl, dd on the B columns) and of the Schur complement dS (m x m, both triangles)
+  void factor_derivative(const double* dvalues, std::vector<double>& dl, std::vector<double>& dd,
+                         std::vector<double>& dS);
+  // the explicit sweep of a first derivative with dZ_TT given whole (m x m): dzl, dzd on the B columns
+  void derivative_sweep(const std::vector<double>& dl, const std::vector<double>& dd, const double* dztt,
+                        std::vector<double>& dzl, std::vector<double>& dzd) const;
 
   int n_ = 0, m_ = 0, nB_ = 0;
   std::vector<int> order_, inv_;  // order_[new] = old, inv_[old] = new
@@ -76,7 +88,8 @@ class supernodal_factor {
   std::vector<double> dscatter_, dl_, dd_, dzl_, dzd_, dS_, Q_;
   std::vector<double> dtt_;  // the derivative's sums over pairs in T of each B column, aligned with Li_
   std::vector<long> a_position_;
-  bool factorized_ = false, have_selected_ = false, have_derivative_ = false;
+  std::vector<double> d2zl_, d2zd_, d2ztt_;  // the stored second derivative: B columns and the root, whole
+  bool factorized_ = false, have_selected_ = false, have_derivative_ = false, have_second_derivative_ = false;
   bool parallel_ = false;
   // the root block's dense operations (on the host or the device), created at the first factorization
   std::unique_ptr<dense_root_block> block_;  // whether the loops run in OpenMP regions (a large enough factor)

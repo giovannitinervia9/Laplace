@@ -107,6 +107,28 @@ On `supernodal`, the derivative proceeds in four steps:
 
 `compute_selected_inverse_derivative()` returns `false` unless `compute_selected_inverse()` ran since the last factorization; a new `factorize()` discards it and another call replaces it. \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_entry "selected_inverse_derivative_entry(i, j)" takes original indices in either order and throws `std::out_of_range` outside the pattern or when uncomputed. \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_dot "selected_inverse_derivative_dot(values)" takes a symmetric \f$V\f$ aligned like `dvalues`, returns \f$s = \sum_{i,j} \dot Z_{ij} V_{ij} = -\operatorname{tr}(Z \dot A Z V)\f$ (counting subdiagonal entries twice), and throws `std::out_of_range` when uncomputed. On the six test matrices with random \f$\dot A\f$ and \f$V\f$, errors against dense \f$-Z \dot A Z\f$ and \f$-\operatorname{tr}(Z \dot A Z V)\f$ are at most \f$1.5 \times 10^{-15} \max_{i,j} |\dot Z_{ij}|\f$ and \f$8 \times 10^{-15}\f$ on gcc and CUDA, within bounds \f$10^{-12} \max_{i,j} |\dot Z_{ij}|\f$ and \f$10^{-11}(1 + |s|)\f$.
 
+## Second derivative of the selected inverse
+
+With \f$Z = (A + \lambda I)^{-1}\f$ and two symmetric directions \f$\dot A\f$ (`dvalues_a`) and \f$\dot B\f$ (`dvalues_b`), both given by their lower triangles aligned with `col_ptr` and `row_idx` like `dvalues` of the first derivative, calling \ref laplace::sparse::sparse_ldlt::compute_selected_inverse_second_derivative "compute_selected_inverse_second_derivative(dvalues_a, dvalues_b)" computes the mixed second derivative along \f$A + \lambda I + t_1 \dot A + t_2 \dot B\f$ at \f$t_1 = t_2 = 0\f$,
+\f[
+\ddot Z = Z \dot A Z \dot B Z + Z \dot B Z \dot A Z,
+\f]
+on the pattern of \f$L + L^\top\f$ only. Calling \ref laplace::sparse::sparse_ldlt::selected_inverse_second_derivative_dot "selected_inverse_second_derivative_dot(values)" for a symmetric \f$V\f$ aligned like `dvalues` returns \f$s = \sum_{i,j} \ddot Z_{ij} V_{ij} = 2 \operatorname{tr}(Z \dot A Z \dot B Z V)\f$, counting subdiagonal entries twice.
+
+On `simplicial`, a left-looking sweep differentiates \f$P (A + \lambda I) P^\top = L D L^\top\f$ twice to obtain the first derivatives \f$\dot L^{(a)}, \dot D^{(a)}\f$ and \f$\dot L^{(b)}, \dot D^{(b)}\f$ and the mixed second derivatives \f$\ddot L, \ddot D\f$ on the pattern of \f$L\f$ (with unit diagonal on \f$L\f$, so the diagonal of every derivative of \f$L\f$ is \f$0\f$). For column \f$j\f$,
+\f[
+\ddot D_j = \ddot A_{jj} - \sum_{k < j} \left(2 \ddot L_{jk} L_{jk} D_k + 2 \dot L^{(a)}_{jk} \dot L^{(b)}_{jk} D_k + 2 L_{jk} \dot L^{(a)}_{jk} \dot D^{(b)}_k + 2 L_{jk} \dot L^{(b)}_{jk} \dot D^{(a)}_k + L_{jk}^2 \ddot D_k\right),
+\f]
+with \f$\ddot A = 0\f$, and the off-diagonal entries follow from the twice-differentiated column update divided by \f$D_j\f$. Takahashi's recursion is then differentiated twice in the same order as the first derivative's sweep, with every product differentiated by the product rule.
+
+On `supernodal`, the columns of \f$B\f$ go through the same twice-differentiated sweeps. On the dense root block \f$T\f$ of width \f$m\f$, with \f$S\f$ the Schur complement, \f$\dot S^{(a)}\f$ and \f$\dot S^{(b)}\f$ its first derivatives, \f$\ddot S\f$ its mixed second derivative, and \f$Z_{TT} = S^{-1}\f$,
+\f[
+\ddot Z_{TT} = Z_{TT} M Z_{TT}, \qquad M = \dot S^{(a)} Z_{TT} \dot S^{(b)} + \dot S^{(b)} Z_{TT} \dot S^{(a)} - \ddot S,
+\f]
+formed with dense products of \f$m \times m\f$ blocks using the symmetric product kernel (on BLAS, Eigen, or the device, as for the first derivative) and a general matrix product kernel (on BLAS `dgemm` or Eigen).
+
+`compute_selected_inverse_second_derivative()` returns `false` unless `compute_selected_inverse()` ran since the last factorization; a new `factorize()` discards the result, another call replaces it, and computing it leaves the stored first derivative unchanged. \ref laplace::sparse::sparse_ldlt::selected_inverse_second_derivative_entry "selected_inverse_second_derivative_entry(i, j)" takes original indices in either order and throws `std::out_of_range` outside the pattern or when nothing was computed; `selected_inverse_second_derivative_dot()` throws `std::out_of_range` when nothing was computed. Beyond the factorization and selected inverse, `simplicial` uses at most about \f$6\,\operatorname{nnz}(L)\f$ doubles plus a few vectors of length \f$n\f$ at the peak, of which \f$\operatorname{nnz}(L) + n\f$ stay as the result (where \f$\operatorname{nnz}(L)\f$ is the number of subdiagonal entries of \f$L\f$). On `supernodal`, peak memory is the same on the \f$B\f$-columns plus at most \f$12 m^2\f$ doubles for the root block, of which \f$\operatorname{nnz}(L_B) + n_B + m^2\f$ stay (with \f$\operatorname{nnz}(L_B)\f$ and \f$n_B\f$ the subdiagonal entries and column count of \f$B\f$). In tests with random directions and \f$V\f$ (worst over LAPACK and Eigen kernels on gcc, and CUDA), relative errors against the dense formulas reach at most \f$1.38 \times 10^{-15}\f$ on gcc and \f$1.28 \times 10^{-15}\f$ on CUDA for entries within bound \f$1.5 \times 10^{-14}\f$, and \f$2.34 \times 10^{-15}\f$ on gcc and \f$2.18 \times 10^{-15}\f$ on CUDA for `dot` within bound \f$2.5 \times 10^{-14}\f$; between `supernodal` and `simplicial`, the worst relative differences are \f$3.93 \times 10^{-15}\f$ on gcc and \f$4.33 \times 10^{-15}\f$ on CUDA for entries and \f$2.89 \times 10^{-15}\f$ on gcc and \f$2.16 \times 10^{-15}\f$ on CUDA for `dot`, both within bound \f$4.5 \times 10^{-14}\f$ (relative to \f$\max_{i,j}|\ddot Z_{ij}|\f$ for entries and \f$1 + |s|\f$ for `dot`).
+
 ## Accuracy
 
 In addition to `tests/sparse/test_selected_inverse.cpp`, `tests/sparse/test_supernodal_ldlt.cpp` compares `supernodal` against `simplicial` on \f$13\f$ matrices: a \f$1 \times 1\f$ matrix, tridiagonal (\f$n = 60\f$), dense (\f$n = 40\f$, all in \f$T\f$), a two-block forest (\f$n = 30\f$), random sparse (\f$n = 200\f$, shifts \f$0\f$ and \f$0.75\f$), dense roots of \f$63\f$, \f$64\f$, \f$255\f$, and \f$256\f$ columns, and three crossed groupings (\f$60 \times 50\f$, \f$150 \times 150\f$, and \f$400 \times 300\f$ levels, up to \f$n = 1102\f$). It also checks refactorization on the same pattern and negative pivots in \f$B\f$ or \f$T\f$. During comparisons, the device threshold is lowered to one column so every root runs on the device in a CUDA build; at the default threshold, the test verifies that \f$255\f$ columns stay on the host and \f$256\f$ use the device, and verifies the fallback under a one-byte cap. The table reports each largest error over its bound's scale (\f$1 + |\log|\det||\f$, \f$\max_i |x_i|\f$, \f$\max_{i,j} |Z_{ij}|\f$, \f$\max_{i,j} |\dot Z_{ij}|\f$, \f$1 + |s|\f$; pivots are relative; see `docs/numerics.md`). The \f$255\f$- and \f$256\f$-column dense roots give the largest solve, \f$Z\f$, and \f$\dot Z\f$ errors.
@@ -129,6 +151,19 @@ Measured on gcc with OpenBLAS (\f$12\f$ threads unless noted) on crossed-groupin
 | \f$10^3\f$ | \f$960\f$ | 0.062 s | 0.009 s (1 thread) | 0.34 s | 0.022 s (4 threads) | 0.43 s | 0.016 s |
 | \f$3 \times 10^3\f$ | \f$2878\f$ | 2.3 s | 0.052 s | 9.0 s | 0.16 s (4 threads) | 12.5 s | 0.21 s |
 | \f$10^4\f$ | \f$9585\f$ | 105 s | 0.79 s | 333 s | 4.2 s | 445 s | 4.0 s |
+
+For the second derivative (`benchmarks/sparse_selected_inverse_second.cpp`, best of \f$5\f$ on one gcc thread with the LAPACK backend, times in milliseconds), `crossed a b c` is a crossed two-factor design with \f$a\f$ and \f$b\f$ levels and \f$c\f$ observations, and `dense_root w g` has a dense root block of width \f$w\f$ over \f$g\f$ groups:
+
+| Matrix | \f$n\f$ | \f$\operatorname{nnz}(L)\f$ | Route | Factorization (ms) | Second derivative (ms) | Second / factorization |
+|---|---|---|---|---|---|---|
+| `crossed 400 300 6000` | 702 | 53590 | `simplicial` | 1.92 | 38.5 | 20.1 |
+| | | | `supernodal` | 0.55 | 9.72 | 17.7 |
+| `crossed 2000 1500 30000` | 3502 | 1106993 | `simplicial` | 191 | 4188 | 22.0 |
+| | | | `supernodal` | 23.3 | 251 | 10.8 |
+| `dense_root 256 2000` | 4256 | 1058640 | `simplicial` | 71.0 | 1241 | 17.5 |
+| | | | `supernodal` | 14.8 | 175 | 11.8 |
+| `dense_root 512 4000` | 8512 | 4230816 | `simplicial` | 956 | 11578 | 12.1 |
+| | | | `supernodal` | 75.5 | 1457 | 19.3 |
 
 ## Example
 
@@ -161,7 +196,7 @@ bool solve_tridiagonal_example() {
 In namespace `laplace::sparse`:
 - \ref laplace::sparse::sparse_ldlt_outcome "sparse_ldlt_outcome"
 - \ref laplace::sparse::sparse_ldlt_route "sparse_ldlt_route"
-- \ref laplace::sparse::sparse_ldlt "sparse_ldlt" (including \ref laplace::sparse::sparse_ldlt::set_route "set_route()", \ref laplace::sparse::sparse_ldlt::route "route()", \ref laplace::sparse::sparse_ldlt::factorize "factorize()", \ref laplace::sparse::sparse_ldlt::solve "solve()", \ref laplace::sparse::sparse_ldlt::min_pivot "min_pivot()", \ref laplace::sparse::sparse_ldlt::max_pivot "max_pivot()", \ref laplace::sparse::sparse_ldlt::log_abs_determinant "log_abs_determinant()", \ref laplace::sparse::sparse_ldlt::factor_nonzeros "factor_nonzeros()", \ref laplace::sparse::sparse_ldlt::compute_selected_inverse "compute_selected_inverse()", \ref laplace::sparse::sparse_ldlt::selected_inverse_entry "selected_inverse_entry()", \ref laplace::sparse::sparse_ldlt::compute_selected_inverse_derivative "compute_selected_inverse_derivative()", \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_entry "selected_inverse_derivative_entry()", and \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_dot "selected_inverse_derivative_dot()")
+- \ref laplace::sparse::sparse_ldlt "sparse_ldlt" (including \ref laplace::sparse::sparse_ldlt::set_route "set_route()", \ref laplace::sparse::sparse_ldlt::route "route()", \ref laplace::sparse::sparse_ldlt::factorize "factorize()", \ref laplace::sparse::sparse_ldlt::solve "solve()", \ref laplace::sparse::sparse_ldlt::min_pivot "min_pivot()", \ref laplace::sparse::sparse_ldlt::max_pivot "max_pivot()", \ref laplace::sparse::sparse_ldlt::log_abs_determinant "log_abs_determinant()", \ref laplace::sparse::sparse_ldlt::factor_nonzeros "factor_nonzeros()", \ref laplace::sparse::sparse_ldlt::compute_selected_inverse "compute_selected_inverse()", \ref laplace::sparse::sparse_ldlt::selected_inverse_entry "selected_inverse_entry()", \ref laplace::sparse::sparse_ldlt::compute_selected_inverse_derivative "compute_selected_inverse_derivative()", \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_entry "selected_inverse_derivative_entry()", \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_dot "selected_inverse_derivative_dot()", \ref laplace::sparse::sparse_ldlt::compute_selected_inverse_second_derivative "compute_selected_inverse_second_derivative()", \ref laplace::sparse::sparse_ldlt::selected_inverse_second_derivative_entry "selected_inverse_second_derivative_entry()", and \ref laplace::sparse::sparse_ldlt::selected_inverse_second_derivative_dot "selected_inverse_second_derivative_dot()")
 
 ## References
 

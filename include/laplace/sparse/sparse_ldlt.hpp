@@ -218,6 +218,46 @@ class sparse_ldlt {
    * \return The sum.
    */
   double selected_inverse_derivative_dot(const double* values) const;
+  /**
+   * \ingroup sparse
+   * \brief Computes the second derivative of the selected inverse along symmetric directions \f$\dot A\f$ and \f$\dot B\f$ on the pattern of \f$A\f$.
+   *
+   * For symmetric directions \f$\dot A\f$ (`dvalues_a`) and \f$\dot B\f$ (`dvalues_b`) on the pattern of the last
+   * factorized matrix (both arrays aligned like `dvalues` of compute_selected_inverse_derivative()), computes
+   * \f$\ddot Z = \frac{\partial^2}{\partial s\,\partial t} (A + s \dot A + t \dot B)^{-1}\big|_{s=t=0}
+   * = Z \dot A Z \dot B Z + Z \dot B Z \dot A Z\f$ on the pattern of \f$L + L^\top\f$. Needs
+   * compute_selected_inverse(). It neither uses nor changes the stored first derivative. A later factorize()
+   * or another call of this member replaces the stored second derivative. On `gcc`, its time is 2.5 to 10 times
+   * that of a first derivative (11 to 22 factorizations), and its peak memory beyond the factorization and
+   * selected inverse is about six times the nonzeros of \f$L\f$ (of which one stays; supernodal route: the
+   * same on the leading columns plus at most twelve \f$m \times m\f$ blocks for the dense root of width \f$m\f$,
+   * of which one stays).
+   * \param dvalues_a Array of `col_ptr[n]` lower-triangular entries of \f$\dot A\f$.
+   * \param dvalues_b Array of `col_ptr[n]` lower-triangular entries of \f$\dot B\f$.
+   * \return `true` if the selected inverse was available and the second derivative was computed; `false` otherwise.
+   */
+  bool compute_selected_inverse_second_derivative(const double* dvalues_a, const double* dvalues_b);
+  /**
+   * \ingroup sparse
+   * \brief The entry \f$\ddot Z_{ij}\f$ of the last second derivative of the selected inverse, in the original ordering.
+   *
+   * Throws `std::out_of_range` outside the pattern of \f$L + L^\top\f$ or when no second derivative is stored.
+   * \param i Row, in \f$[0, n)\f$.
+   * \param j Column, in \f$[0, n)\f$.
+   * \return \f$\ddot Z_{ij}\f$.
+   */
+  double selected_inverse_second_derivative_entry(int i, int j) const;
+  /**
+   * \ingroup sparse
+   * \brief The sum \f$\sum_{i,j} \ddot Z_{ij} V_{ij}\f$ for a symmetric \f$V\f$ on the pattern of \f$A\f$.
+   *
+   * \f$V\f$ is given by its lower triangle, aligned like `dvalues`; each entry below the diagonal counts
+   * twice. This is \f$2\operatorname{tr}(Z \dot A Z \dot B Z V)\f$.
+   * Throws `std::out_of_range` when no second derivative is stored.
+   * \param values Array of `col_ptr[n]` lower-triangular entries of \f$V\f$.
+   * \return The sum.
+   */
+  double selected_inverse_second_derivative_dot(const double* values) const;
 
  private:
   struct impl;

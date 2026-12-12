@@ -61,6 +61,13 @@ void dense_symmetric_product_right(int m, const double* z, int ldz, const double
   C.noalias() = B * Z.selfadjointView<Eigen::Lower>();
 }
 
+void dense_general_product(int m, const double* a, int lda, const double* b, int ldb, double* c, int ldc) {
+  if (m <= 0) return;
+  const_block_map A(a, m, m, Eigen::OuterStride<>(lda)), B(b, m, m, Eigen::OuterStride<>(ldb));
+  block_map C(c, m, m, Eigen::OuterStride<>(ldc));
+  C.noalias() = A * B;
+}
+
 const char* dense_kernels_realization() { return "eigen"; }
 
 }  // namespace laplace::sparse::detail

@@ -21,6 +21,10 @@ namespace {
 
 namespace ls = laplace::sparse;
 
+// the second derivative's bound: about ten times the largest relative error between the routes measured on gcc
+// (LAPACK and Eigen kernels) and on the CUDA build with the device block (2026-12-12), 4.33e-15
+constexpr double route_second_bound = 4.5e-14;
+
 struct lower_matrix {
   int n = 0;
   std::map<std::pair<int, int>, double> e;  // (r, c) with r >= c
@@ -53,6 +57,7 @@ struct route_comparison {
   double log_det = 0.0, log_det_error = 0.0, pivot_error = 0.0, solve_error = 0.0, max_x = 0.0;
   double z_error = 0.0, max_z = 0.0;
   double dz_error = 0.0, max_dz = 0.0, dot_value = 0.0, dot_error = 0.0;
+  double d2z_error = 0.0, max_d2z = 0.0, d2_dot_error = 0.0, d2_dot_value = 0.0;
 };
 
 route_comparison compare_routes(const lower_matrix& a, double shift, std::mt19937& rng) {
@@ -118,6 +123,25 @@ route_comparison compare_routes(const lower_matrix& a, double shift, std::mt1993
     }
   out.dot_value = simplicial.selected_inverse_derivative_dot(wvx.data());
   out.dot_error = std::abs(supernodal.selected_inverse_derivative_dot(wvx.data()) - out.dot_value);
+  // the second derivative along dvx and a second random direction dvx2, and its contraction with V
+  std::vector<double> dvx2(vx.size());
+  for (std::size_t k = 0; k < vx.size(); ++k) dvx2[k] = unif(rng);
+  REQUIRE(simplicial.compute_selected_inverse_second_derivative(dvx.data(), dvx2.data()));
+  REQUIRE(supernodal.compute_selected_inverse_second_derivative(dvx.data(), dvx2.data()));
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      double d2z = 0.0;
+      try {
+        d2z = simplicial.selected_inverse_second_derivative_entry(i, j);
+      } catch (const std::out_of_range&) {
+        continue;
+      }
+      out.max_d2z = std::max(out.max_d2z, std::abs(d2z));
+      out.d2z_error =
+          std::max(out.d2z_error, std::abs(supernodal.selected_inverse_second_derivative_entry(i, j) - d2z));
+    }
+  out.d2_dot_value = simplicial.selected_inverse_second_derivative_dot(wvx.data());
+  out.d2_dot_error = std::abs(supernodal.selected_inverse_second_derivative_dot(wvx.data()) - out.d2_dot_value);
   return out;
 }
 
@@ -126,7 +150,8 @@ void check_routes(const lower_matrix& a, double shift, std::mt19937& rng) {
   MESSAGE("n ", a.n, ", factor entries ", r.nonzeros_simplicial, ", log det error ", r.log_det_error, " of ", r.log_det,
           ", pivots ", r.pivot_error, ", solve ", r.solve_error, " of ", r.max_x, ", Z ", r.z_error, " of ", r.max_z,
           " on ", r.entries, " entries; dZ ", r.dz_error, " of ", r.max_dz, ", contraction ", r.dot_error, " of ",
-          r.dot_value);
+          r.dot_value, "; d2Z ", r.d2z_error, " of ", r.max_d2z, ", contraction ", r.d2_dot_error, " of ",
+          r.d2_dot_value);
   CHECK(r.nonzeros_supernodal == r.nonzeros_simplicial);
   CHECK(r.outside == 0);
   // bounds: about ten times the largest error measured over all the matrices on gcc (LAPACK and Eigen
@@ -138,6 +163,8 @@ void check_routes(const lower_matrix& a, double shift, std::mt19937& rng) {
   CHECK(r.z_error <= 3e-14 * r.max_z);
   CHECK(r.dz_error <= 7e-14 * r.max_dz);
   CHECK(r.dot_error <= 5e-14 * (1.0 + std::abs(r.dot_value)));
+  CHECK(r.d2z_error <= route_second_bound * r.max_d2z);
+  CHECK(r.d2_dot_error <= route_second_bound * (1.0 + std::abs(r.d2_dot_value)));
 }
 
 lower_matrix crossed(int G1, int G2, int cells, std::mt19937& rng) {

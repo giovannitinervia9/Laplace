@@ -250,3 +250,5 @@ target_link_libraries(engine_outer_order5 PRIVATE Laplace::laplace Laplace::dens
 # the cost of the marginal criterion with kinked penalties, with and without the cubic correction, against the default path (k = 0 to 4)
 add_executable(engine_kinked_cost engine_kinked_cost.cpp)
 target_link_libraries(engine_kinked_cost PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
+add_executable(sparse_selected_inverse_second sparse_selected_inverse_second.cpp)
+target_link_libraries(sparse_selected_inverse_second PRIVATE Laplace::sparse)

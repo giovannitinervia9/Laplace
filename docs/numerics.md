@@ -19611,3 +19611,37 @@ Order 7 does not use this route and is unchanged; order 5, which the cubic corre
 | 4 | cubic | 5.724 -> 2.270 | 5.476 -> 2.218 | 5.255 -> 1.881 |
 
 The value, gradient, and Hessian under `none` at `k = 4` went from `4.73` to `2.13` s on one `gcc` thread. A model with no kinked penalty does not reach this code: the fit of the reference model (`n = 1e5`) gives the same criterion bits on `gcc` at 1 and 16 threads, and on `CUDA` a criterion within the run-to-run spread of the atomic sums.
+
+## The second derivative of the selected inverse: sparse_ldlt (2026-12-12)
+
+**What changed.** Added the mixed second derivative of the selected inverse to `laplace::sparse::sparse_ldlt` in `include/laplace/sparse/sparse_ldlt.hpp`: `compute_selected_inverse_second_derivative(dvalues_a, dvalues_b)`, `selected_inverse_second_derivative_entry(i, j)`, and `selected_inverse_second_derivative_dot(values)`. The implementation spans `src/sparse/eigen_sparse_backend.cpp` (`simplicial` route), `src/sparse/supernodal_ldlt.cpp` and `src/sparse/detail/supernodal_factor.hpp` (`supernodal` route), and a new internal kernel `dense_general_product` (`C = A B` for `m x m` column-major blocks, `dgemm` on the LAPACK backend and Eigen otherwise) in `src/sparse/detail/dense_kernels.hpp`, `src/sparse/lapack_dense_kernels.cpp`, and `src/sparse/eigen_dense_kernels.cpp`. With `Z = A^-1` (or `(A + lambda I)^-1`) and symmetric directions `dA` (`dvalues_a`) and `dB` (`dvalues_b`) given by their lower triangles aligned with `col_ptr` and `row_idx`, the call computes `Z'' = Z dA Z dB Z + Z dB Z dA Z` on the pattern of `L + L'`; `selected_inverse_second_derivative_dot(values)` for a symmetric `V` aligned like `dvalues` returns `s = sum_{i,j} Z''_ij V_ij = 2 tr(Z dA Z dB Z V)` (subdiagonal entries counted twice). The compute call returns `false` unless `compute_selected_inverse()` ran since the last factorization, a new `factorize()` discards the result, another call replaces it, and the stored first derivative is unchanged (the tests check bit-identical first-derivative entries before and after). `selected_inverse_second_derivative_entry(i, j)` accepts original indices in either order and throws `std::out_of_range` outside the pattern or when uncomputed; `selected_inverse_second_derivative_dot` throws `std::out_of_range` when uncomputed. Covered by `tests/sparse/test_selected_inverse.cpp` and `tests/sparse/test_supernodal_ldlt.cpp`, and timed by `benchmarks/sparse_selected_inverse_second.cpp`.
+
+**How.** On the `simplicial` route, `A = L D L'` is differentiated twice in a left-looking sweep for `dL_a`, `dD_a`, `dL_b`, `dD_b`, and the mixed `d2L_ab`, `d2D_ab` on the pattern of `L` (`diag = 0` on every derivative of `L`). For column `j`, `d2D_j = d2A_jj - sum_{k<j} (2 d2L_jk L_jk D_k + 2 dLa_jk dLb_jk D_k + 2 L_jk dLa_jk dDb_k + 2 L_jk dLb_jk dDa_k + L_jk^2 d2D_k)` with `d2A = 0` (`A` is linear in the two perturbation scalars), and the off-diagonal entries follow from the twice-differentiated column update divided by `D_j`. Takahashi's recursion is then differentiated twice in the same order as the first derivative's sweep, differentiating every product by the product rule. On the `supernodal` route, the columns outside the dense root block (set `B`) go through the same twice-differentiated sweeps. On the dense root block `T` of width `m`, with Schur complement `S`, first derivatives `dS_a` and `dS_b`, mixed second derivative `d2S_ab`, and `Z_TT = S^-1`, the root block computes `d2Z_TT = Z_TT M Z_TT` with `M = dS_a Z_TT dS_b + dS_b Z_TT dS_a - d2S_ab`, formed with `m x m` dense products through the existing symmetric product kernel (on BLAS, Eigen, or the device, as for the first derivative) and `dense_general_product` (on BLAS `dgemm` or Eigen).
+
+**Accuracy.** Relative errors from `tests/sparse/test_selected_inverse.cpp` (six test matrices) and `tests/sparse/test_supernodal_ldlt.cpp` with random directions and `V`, taking the worst over the LAPACK and Eigen kernels on `gcc`, and the `CUDA` build:
+
+| check | gcc | CUDA | bound |
+|---|---|---|---|
+| entries against dense `Z dA Z dB Z + Z dB Z dA Z`, relative to `max |Z''_ij|` | 1.38e-15 | 1.28e-15 | 1.5e-14 |
+| dot against dense `2 tr(Z dA Z dB Z V)`, relative to `1 + |s|` | 2.34e-15 | 2.18e-15 | 2.5e-14 |
+| entries, supernodal against simplicial, relative to `max |Z''_ij|` | 3.93e-15 | 4.33e-15 | 4.5e-14 |
+| dot, supernodal against simplicial, relative to `1 + |s|` | 2.89e-15 | 2.16e-15 | 4.5e-14 |
+
+**Speed.** `benchmarks/sparse_selected_inverse_second.cpp` on one `gcc` thread with the LAPACK backend, best of `5`, times in ms (`crossed a b c` is a crossed two-factor design with `a` and `b` levels and `c` observations, `dense_root w g` has a dense root block of width `w` over `g` groups; `fact` = factorization, `sel` = selected inverse, `d1` = first derivative, `d2` = second derivative):
+
+| matrix | n | nnz(L) | route | fact | sel | d1 | d2 | d2/fact |
+|---|---|---|---|---|---|---|---|---|
+| `crossed 400 300 6000` | 702 | 53590 | `simplicial` | 1.92 | 9.60 | 12.4 | 38.5 | 20.1 |
+| | | | `supernodal` | 0.55 | 1.64 | 3.89 | 9.72 | 17.7 |
+| `crossed 2000 1500 30000` | 3502 | 1106993 | `simplicial` | 191 | 1080 | 1338 | 4188 | 22.0 |
+| | | | `supernodal` | 23.3 | 46.2 | 24.7 | 251 | 10.8 |
+| `dense_root 256 2000` | 4256 | 1058640 | `simplicial` | 71.0 | 277 | 366 | 1241 | 17.5 |
+| | | | `supernodal` | 14.8 | 22.2 | 38.3 | 175 | 11.8 |
+| `dense_root 512 4000` | 8512 | 4230816 | `simplicial` | 956 | 2288 | 3667 | 11578 | 12.1 |
+| | | | `supernodal` | 75.5 | 168 | 258 | 1457 | 19.3 |
+
+The `dot` call costs `0.004` to `10.6` ms. On the `CUDA` build (supernodal root block on the device), `d2` is `15.7`, `353`, `204`, and `1652` ms on the four matrices in the table's order, with the simplicial route running on the host as on `gcc`. At `16` OpenMP threads, the `gcc` figures are the same within `1` to `30` per cent because the sweeps are serial.
+
+**Memory.** Beyond the factorization and the selected inverse (in doubles): `simplicial` allocates at most about `6 nnz(L)` plus a few vectors of length `n` at the peak (the derivatives of `L` along `a`, `b`, and `ab`, the first derivatives of `Z` along `a` and `b`, and the result), of which `nnz(L) + n` stay as the result; `supernodal` allocates the same on the columns of `B` plus at most `12 m^2` for the root block (`m` = width of the root), of which `nnz(L_B) + n_B + m^2` stay.
+
+**What it says.** On `gcc`, the second derivative costs `11` to `22` factorizations and `2.5` to `10` times the first derivative, and the `supernodal` route is `4` to `17` times faster than the `simplicial` route on these matrices.
