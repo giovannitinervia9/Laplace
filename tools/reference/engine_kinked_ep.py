@@ -13,10 +13,10 @@ The models, the inner minimum b^, the near set N and V_B are those of engine_kin
 log Z_EP of N(m, Sigma_NN) prod_N exp(-lambda |b_k|) at the EP fixed point found by
 gaussian_laplace_ep.py (sequential sweeps from the definition, tilted moments by quadrature).
 
-dV_B^EP / dpsi is the five-point first difference of V_B^EP in psi with h = 1e-5 (truncation about
-h^4 V^(5) / 30); the near set must be the same at the five points. Each case is computed at 40 and
-at 60 digits; a case is kept only when V_B^EP agrees within 1e-25 and the difference within 1e-18
-between the two (the 60-digit values are written).
+dV_B^EP / dpsi and d2V_B^EP / dpsi2 are the five-point first and second differences of V_B^EP in psi
+with h = 1e-5 (truncation about h^4 V^(5) / 30 and h^4 V^(6) / 90); the near set must be the same at the
+five points. Each case is computed at 40 and at 60 digits; a case is kept only when V_B^EP agrees within
+1e-25 and the two differences within 1e-18 between the two (the 60-digit values are written).
 """
 
 import os
@@ -94,12 +94,13 @@ def both(case):
         if len(set(ks)) != 1:
             raise RuntimeError("near set changes inside the stencil of " + name)
         d1 = (-vals[2] + 8 * vals[1] - 8 * vals[-1] + vals[-2]) / (12 * h)
-        res[dps] = (vals[0], d1, b0, k0)
-    V40, D40, _, _ = res[40]
-    V60, D60, b, k = res[60]
-    if abs(V40 - V60) > mp.mpf("1e-25") or abs(D40 - D60) > mp.mpf("1e-18"):
+        d2 = (-vals[2] + 16 * vals[1] - 30 * vals[0] + 16 * vals[-1] - vals[-2]) / (12 * h * h)
+        res[dps] = (vals[0], d1, d2, b0, k0)
+    V40, D40, E40, _, _ = res[40]
+    V60, D60, E60, b, k = res[60]
+    if abs(V40 - V60) > mp.mpf("1e-25") or abs(D40 - D60) > mp.mpf("1e-18") or abs(E40 - E60) > mp.mpf("1e-18"):
         raise RuntimeError("40 and 60 digits disagree on " + name)
-    return xs, ys, V60, D60, b, k
+    return xs, ys, V60, D60, E60, b, k
 
 
 def main():
@@ -109,16 +110,16 @@ def main():
     rows, drows = [], []
     for case, res in zip(CASES, results):
         name, family, n, p, beta, seed, psi, ls, lam = case
-        xs, ys, V, D, b, k = res
-        print(name, "k", k, "V_B^EP", mp.nstr(V, 20), "dV/dpsi", mp.nstr(D, 16))
+        xs, ys, V, D, E, b, k = res
+        print(name, "k", k, "V_B^EP", mp.nstr(V, 20), "dV/dpsi", mp.nstr(D, 16), "d2V/dpsi2", mp.nstr(E, 16))
         mp.mp.dps = 60
         bh = "|".join(repr(float(t)) for t in b)
-        rows.append(f"{name},{family},{n},{p},{psi!r},{ls!r},{lam!r},{k},{bh},{mp.nstr(V, 25)},{mp.nstr(D, 20)}")
+        rows.append(f"{name},{family},{n},{p},{psi!r},{ls!r},{lam!r},{k},{bh},{mp.nstr(V, 25)},{mp.nstr(D, 20)},{mp.nstr(E, 20)}")
         for i in range(n):
             drows.append(f"{name},{i},{ys[i]!r}," + ",".join(repr(v) for v in xs[i]))
     with open(ROOT + "engine_kinked_ep.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_ep.py: case,family,n,p,psi,log_sigma,lambda,k_near,"
-                 "bhat (| separated),V_B^EP,dV_B^EP/dpsi (five-point differences at h = 1e-5)\n")
+                 "bhat (| separated),V_B^EP,dV_B^EP/dpsi,d2V_B^EP/dpsi2 (five-point differences at h = 1e-5)\n")
         fh.write("\n".join(rows) + "\n")
     with open(ROOT + "engine_kinked_ep_data.csv", "w", newline="\n") as fh:
         fh.write("# tools/reference/engine_kinked_ep.py: case,i,y,x_1..x_p\n")

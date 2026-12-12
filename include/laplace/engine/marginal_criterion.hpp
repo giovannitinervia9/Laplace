@@ -575,7 +575,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value(const optimizers::optimizer_point& u) {
-    refuse_on_ep(false);
+    refuse_on_ep();
     if (cubic_on()) require_beta_order(3, "the cubic correction of the value");
     ++counts_.evaluations[0];
     evaluate(u, 0);
@@ -594,7 +594,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
-    refuse_on_ep(false);
+    refuse_on_ep();
     require_beta_order(cubic_on() ? 4 : 3, cubic_on() ? "the gradient of the cubic correction" : "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
@@ -608,7 +608,10 @@ class laplace_marginal_criterion {
    * Under marginal_kink_correction::none with a kinked penalty, computes the exact Hessian of \f$V_B\f$
    * (refitting the cumulants at order 4 if the point was evaluated only at a lower level). Under
    * marginal_kink_correction::cubic, computes the exact Hessian of \f$V_B + C_3\f$ (refitting the cumulants
-   * at order 7 when \f$k \ge 1\f$ if the point was evaluated only at a lower level). Also throws
+   * at order 7 when \f$k \ge 1\f$ if the point was evaluated only at a lower level). On the route of
+   * Expectation Propagation (`marginal_kink_integral::expectation_propagation`), computes the exact Hessian
+   * of \f$V_B^{\mathrm{EP}}\f$ under `none` and throws `std::invalid_argument` when the correction in use is
+   * `cubic`. Also throws
    * `std::invalid_argument` if any smooth penalty has `beta_regularity()` below \f$4\f$, the order asked by
    * the Hessian, or if a penalty with an estimated hyperparameter is not \f$C^2\f$ in \f$\theta\f$. If
    * \f$V(u) = +\infty\f$, fills `g` and `H` with quiet NaN. Reuses cached results when called at the same
@@ -621,7 +624,7 @@ class laplace_marginal_criterion {
    */
   double value_gradient_curvature(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g,
                                   curvature_type& H) {
-    refuse_on_ep(true);
+    refuse_on_ep();
     require_beta_order(4, "the Hessian");
     ++counts_.evaluations[2];
     evaluate(u, 2);
@@ -660,15 +663,11 @@ class laplace_marginal_criterion {
   bool ep_on() const {
     return !kinked_terms_.empty() && kink_integral_in_use() == marginal_kink_integral::expectation_propagation;
   }
-  // the cubic correction and the Hessian on the route of Expectation Propagation are not in this version
-  void refuse_on_ep(bool hessian) const {
-    if (!ep_on()) return;
-    if (cubic_on())
+  // the cubic correction on the route of Expectation Propagation is not in this version
+  void refuse_on_ep() const {
+    if (ep_on() && cubic_on())
       throw std::invalid_argument("laplace_marginal_criterion: the cubic correction with Expectation Propagation is "
                                   "not in this version; use marginal_kink_correction::none");
-    if (hessian)
-      throw std::invalid_argument("laplace_marginal_criterion: the Hessian with Expectation Propagation is not in "
-                                  "this version");
   }
   // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
   // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
@@ -1162,6 +1161,7 @@ class laplace_marginal_criterion {
         // start at every point so that V is a function of u; the gradient of V_B reads only these
         kap.assign(binom(k + 2, 2), 0.0);
         ep_w_.assign(math::gaussian_laplace_ep_scratch(k), 0.0);
+        ep_lam_ = lam;
         math::gaussian_laplace_ep_status st;
         logL = math::gaussian_laplace_ep_cumulants(k, m.data(), Sp.data(), lam.data(), kap.data(), ep_w_.data(), &st);
         ++counts_.kink_ep_calls;
@@ -1309,6 +1309,7 @@ class laplace_marginal_criterion {
   };
   bool cubic_active_ = false, w_stale_ = false;
   std::vector<double> ep_w_;  // the workspace of the last call of Expectation Propagation (its sites and moments)
+  std::vector<double> ep_lam_;  // the rates of that call
   bool want_order4_ = false;  // the next fit calls the cumulants to order 4 (the Hessian of V_B)
   int kink_order_ = 2;        // the order of the cumulants' call at the current point
   double C3_ = 0.0;
@@ -3496,6 +3497,63 @@ class laplace_marginal_criterion {
     auto kpair = [&](int a, int b) { return a * Kh - a * (a - 1) / 2 + (b - a); };
     auto k3 = [&](int a, int b, int c) { return kap3_[(a * k + b) * k + c]; };
     auto k4 = [&](int a, int b, int c, int d) { return kap4_[((a * k + b) * k + c) * k + d]; };
+    // Expectation Propagation: the near law is q = N(mu_b, V) (kappa_r = 0 for r >= 3), and its response to the
+    // natural parameters adds the motion of the sites (ep_site_term)
+    const bool ep = ep_on() && k > 0;
+    std::vector<vec> dmu_s, dV_s, cdir(A);
+    const double* Vq = ep ? ep_w_.data() + k * k : nullptr;
+    const double* muq = ep ? ep_w_.data() + 4 * k * k : nullptr;
+    if (ep) {
+      // the direction of u_a in the natural parameters of the near law: p_a(b) = E[dQ_a | b] = bl_a' (b - mu_b) +
+      // (b - mu_b)' bhb_a (b - mu_b) / 2 + const, i.e. the tilt exp(-(c_a' b + b' M_a b / 2)) with c_a = bl_a -
+      // bhb_a mu_b, M_a = bhb_a (the common sign cancels in the bilinear term)
+      vec r(math::gaussian_laplace_ep_response_scratch_size(k));
+      if (!math::gaussian_laplace_ep_response_scratch(k, ep_lam_.data(), ep_w_.data(), r.data()))
+        throw std::runtime_error("laplace_marginal_criterion: the response of Expectation Propagation is singular");
+      dmu_s.assign(A, vec(k)), dV_s.assign(A, vec(static_cast<std::size_t>(k) * k));
+      vec Mmu(k), x(k), VM(static_cast<std::size_t>(k) * k);
+      for (int a = 0; a < A; ++a) {
+        cdir[a] = bl[a];
+        for (int c = 0; c < k; ++c)
+          for (int d = 0; d < k; ++d) cdir[a][c] -= bhb[a][c + k * d] * muq[d];
+        math::gaussian_laplace_ep_tangent(k, ep_w_.data(), r.data(), cdir[a].data(), bhb[a].data(), dmu_s[a].data(),
+                                          dV_s[a].data());
+        // minus the part with the sites held: V (c + M mu), V M V (bhb symmetric, row-major = column-major)
+        for (int c = 0; c < k; ++c) {
+          double z = cdir[a][c];
+          for (int d = 0; d < k; ++d) z += bhb[a][c * k + d] * muq[d];
+          x[c] = z;
+        }
+        for (int c = 0; c < k; ++c) {
+          double z = 0.0;
+          for (int d = 0; d < k; ++d) z += Vq[c * k + d] * x[d];
+          dmu_s[a][c] -= z;
+        }
+        for (int c = 0; c < k; ++c)
+          for (int d = 0; d < k; ++d) {
+            double z = 0.0;
+            for (int e = 0; e < k; ++e) z += bhb[a][c * k + e] * Vq[e * k + d];
+            VM[c * k + d] = z;
+          }
+        for (int c = 0; c < k; ++c)
+          for (int d = 0; d < k; ++d) {
+            double z = 0.0;
+            for (int e = 0; e < k; ++e) z += Vq[c * k + e] * VM[e * k + d];
+            dV_s[a][c * k + d] -= z;
+          }
+      }
+    }
+    // the sites' part of D2 log Z_EP along the directions of u_a and u_b: c_a' dmu_s + <M_a, dV_s + dmu_s mu' + mu
+    // dmu_s'> / 2, with (dmu_s, dV_s) that of u_b
+    auto ep_site_term = [&](int a, int b) {
+      double z = 0.0;
+      for (int c = 0; c < k; ++c) {
+        z += cdir[a][c] * dmu_s[b][c];
+        for (int d = 0; d < k; ++d)
+          z += 0.5 * bhb[a][c * k + d] * (dV_s[b][c * k + d] + dmu_s[b][c] * muq[d] + muq[c] * dmu_s[b][d]);
+      }
+      return z;
+    };
     out.assign(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
     for (int a = 0, ab = 0; a < A; ++a)
       for (int b = a; b < A; ++b, ++ab) {
@@ -3509,14 +3567,15 @@ class laplace_marginal_criterion {
           for (int d = 0; d < k; ++d) {
             tr2 += amat_[c + k * d] * dot(uz[b][d], yz[a][c]);
             for (int e = 0; e < k; ++e) {
-              k3ab += k3(c, d, e) * (bl[a][c] * bhb[b][d + k * e] + bl[b][c] * bhb[a][d + k * e]);
+              if (!ep) k3ab += k3(c, d, e) * (bl[a][c] * bhb[b][d + k * e] + bl[b][c] * bhb[a][d + k * e]);
               for (int f = 0; f < k; ++f) {
-                k4ab += k4(c, d, e, f) * bhb[a][c + k * d] * bhb[b][e + k * f];
+                if (!ep) k4ab += k4(c, d, e, f) * bhb[a][c + k * d] * bhb[b][e + k * f];
                 tr3 += zhz[a][c + k * d] * amat_[d + k * e] * zhz[b][e + k * f] * amat_[f + k * c];
               }
             }
           }
         out[ab] = dot(vf[a], Hvf[b]) + lm - dot(ell[a], cell[b]) - 0.5 * k3ab - 0.25 * k4ab - 0.5 * (2.0 * tr2 + tr3);
+        if (ep) out[ab] -= ep_site_term(a, b);
       }
   }
 

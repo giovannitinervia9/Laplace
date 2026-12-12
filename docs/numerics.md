@@ -19739,3 +19739,21 @@ The test also checks `kink_integral_in_use()` and `kink_correction_in_use()` acr
 **Chosen.** Route selection fixed per criterion from `K` against the orthant limit rather than from the point's near set `N` so that the criterion does not switch routes during optimization; cold start of EP from zero sites at every evaluation point so that `V_B` depends only on `u`; and `marginal_kink_correction::automatic` defaulting to `none` on EP.
 
 **Open.** CUDA measurements of `test_kinked_ep.cpp`; the Hessian and the cubic correction on the route of Expectation Propagation.
+
+## The Hessian of V_B on the route of Expectation Propagation (2026-12-12)
+
+**What.** `include/laplace/engine/marginal_criterion.hpp`: `value_gradient_curvature()` of `laplace_marginal_criterion` on the route of Expectation Propagation (`marginal_kink_integral::expectation_propagation`) under `marginal_kink_correction::none` no longer throws and returns the exact Hessian of `V_B^EP` in the outer coordinates on the `dense`, `selected`, and `automatic` latent inverse routes for any `k >= 0`. `refuse_on_ep()` now refuses only `marginal_kink_correction::cubic` on EP (`value()`, `value_gradient()`, and `value_gradient_curvature()` throw `std::invalid_argument` when `cubic` is in use).
+
+**How.** The Hessian of `V_B` is `E[dQ_ab] - Cov(dQ_a, dQ_b)` under the tilted law. Conditioning on the near functionals `b`, the part of `Cov(dQ_a, dQ_b)` carried by `b` is the second derivative of the near law's log normalizer along the directions `(c_a, M_a)` and `(c_b, M_b)` of `u_a` and `u_b` in its natural parameters, where `p_a(b) = E[dQ_a | b] = c_a' b + b' M_a b / 2 + const`, with `c_a = bl_a - M_a mu_q` and `M_a = B' dH_a B` (`bl_a = B' l_a`, `B = Z_N Sigma^-1` formed from the projections of `l_a` and `dH_a` on the near directions, and `q = N(mu_q, V_q)` EP's Gaussian approximation). On the EP route (`k > 0`) that second derivative is `D2 log Z_EP`, which splits into the response of `q` with the sites held (Gaussian: the same formula in `vb_hessian_terms()` as the orthant route with the third and fourth cumulants `k3` and `k4` of the near law set to zero and `q`'s mean `mu_q` and covariance `V_q` in place of the tilted near law's) and the response of the sites (`ep_site_term`: one `gaussian_laplace_ep_tangent()` call per outer coordinate after one factorization of the `2k x 2k` fixed-point Jacobian `J` via `gaussian_laplace_ep_response_scratch()`, minus its held-sites Gaussian part `(V_q (c_a + M_a mu_q), V_q M_a V_q)`). If `gaussian_laplace_ep_response_scratch()` returns `false`, `vb_hessian_terms()` throws `std::runtime_error`. Thus `H^EP_ab = (the orthant formula with a Gaussian near law) - Delta_ab`, where `Delta_ab = c_a' dmu_s,b + (1/2) <M_a, dV_s,b + dmu_s,b mu_q' + mu_q dmu_s,b'>` with `(dmu_s,b, dV_s,b)` the sites' part of the tangent along `u_b`. Cost beyond the Gaussian formula: one factorization of the `2k x 2k` Jacobian and one tangent per outer coordinate.
+
+**Test.** `tests/engine/test_kinked_ep.cpp` (`6` test cases, `gcc` with `8` OpenMP threads; relative errors):
+
+| check | gcc (8 threads) | bound |
+|---|---|---|
+| `d2V/dpsi2` vs mpmath (`gauss_ep_k6` `0`, `poisson_ep_k5` `2.83e-16`) | `2.83e-16` | `1e-13` |
+| Hessian vs central differences (`h = 1e-5`, `K = 4` lasso, `n = 300`, `dense`, `selected`, `automatic`): rate `25` (`2.97e-10`), rate `4` (`5.77e-10`), orthant limit `0` at `psi = 1` (`2.97e-10`) and `psi = 0` (`k = 3`, `2` at kink, `1.13e-09`) | `1.13e-09` | `1.7e-9` |
+| Value and gradient gap with Hessian vs `value_gradient()` (worst on `selected` at `lasso EP` and `limit 0, psi = 1`) | `6.44e-16` | `6e-14` |
+
+The test also checks exact symmetry `H(a, b) == H(b, a)` and unchanged `near` and `at_kink` counts across each stencil, finite evaluation of `value_gradient_curvature()` under `none` on EP, and `std::invalid_argument` refusal of `value_gradient_curvature()` under `cubic`.
+
+**Open.** CUDA measurements of `test_kinked_ep.cpp`; the cubic correction on the route of Expectation Propagation.

@@ -45,6 +45,12 @@ constexpr double bound_ep_value = 1e-13;
 constexpr double bound_ep_dpsi = 1e-13;
 constexpr double bound_ep_fd = 3e-9;
 constexpr double bound_k1 = 1e-13;
+// The Hessian (gcc, 8 threads): d2V/dpsi2 against mpmath 2.8e-16 relative (1e-13, as above); against central
+// differences of the gradient 1.13e-9 (the differences' own error; 1.5 times); the value and gradient returned
+// with the Hessian against value_gradient()'s 6.4e-16 (6e-14, the bound of the orthant route's gap).
+constexpr double bound_ep_d2 = 1e-13;
+constexpr double bound_ep_hess_fd = 1.7e-9;
+constexpr double bound_ep_gap = 6e-14;
 
 namespace le = laplace::engine;
 namespace lo = laplace::optimizers;
@@ -126,6 +132,7 @@ std::map<std::string, reference_case> read_ep_cases() {
     for (const auto& b : split(f[8], '|')) c.bhat.push_back(std::stod(b));
     c.v_b = std::stod(f[9]);
     c.dv = std::stod(f[10]);
+    c.d2 = std::stod(f[11]);
     c.x.assign(c.p, {});
     cases[c.name] = c;
   }
@@ -234,6 +241,87 @@ double gradient_error(const char* what, criterion& c, const std::vector<double>&
   return worst;
 }
 
+// value_gradient_curvature on the dense, selected and automatic routes against symmetrized central
+// differences of the gradient; checks that the near and at-kink counts do not change along the stencil
+double hessian_error(const char* what, criterion& c, const std::vector<double>& u,
+                     const std::function<int(const std::vector<double>&)>& at_kink) {
+  const int A = static_cast<int>(u.size());
+  const double h = 1e-5;
+  auto bump = u;
+  bump[0] += 0.01;
+  double v_u = 0.0;  // value_gradient's value at u
+  auto eval_grad = [&](const std::vector<double>& pt, std::vector<double>& grad, long& near_out, int& z_out) {
+    c.value(outer(bump));  // leave the cached point, so that the counts move
+    const long near0 = c.counts().kink_coordinates_near;
+    lo::optimizer_vector g("g", A);
+    const double v = c.value_gradient(outer(pt), g);
+    REQUIRE(std::isfinite(v));
+    if (pt == u) v_u = v;
+    near_out = c.counts().kink_coordinates_near - near0;
+    z_out = at_kink(c.inner_point());
+    grad.resize(A);
+    for (int b = 0; b < A; ++b) grad[b] = g(b);
+  };
+  std::vector<double> gu;
+  long near_u = 0;
+  int z_u = 0;
+  eval_grad(u, gu, near_u, z_u);
+  std::vector<std::vector<double>> gp(A), gm(A);
+  for (int a = 0; a < A; ++a) {
+    auto up = u, dn = u;
+    up[a] += h, dn[a] -= h;
+    long near_p = 0, near_m = 0;
+    int z_p = 0, z_m = 0;
+    eval_grad(up, gp[a], near_p, z_p);
+    eval_grad(dn, gm[a], near_m, z_m);
+    MESSAGE(std::string(what), ": coordinate ", a, " near (u, +, -) ", near_u, ", ", near_p, ", ", near_m,
+            ", at_kink (u, +, -) ", z_u, ", ", z_p, ", ", z_m);
+    REQUIRE(near_p == near_u);
+    REQUIRE(near_m == near_u);
+    REQUIRE(z_p == z_u);
+    REQUIRE(z_m == z_u);
+  }
+  std::vector<std::vector<double>> fd(A, std::vector<double>(A, 0.0));
+  for (int a = 0; a < A; ++a)
+    for (int b = 0; b < A; ++b) fd[a][b] = (gp[a][b] - gm[a][b]) / (2 * h);
+  std::vector<std::vector<double>> fds(A, std::vector<double>(A, 0.0));
+  for (int a = 0; a < A; ++a)
+    for (int b = 0; b < A; ++b) fds[a][b] = 0.5 * (fd[a][b] + fd[b][a]);
+  double worst = 0.0;
+  const le::latent_inverse_route routes[3] = {le::latent_inverse_route::dense, le::latent_inverse_route::selected,
+                                              le::latent_inverse_route::automatic};
+  for (auto route : routes) {
+    c.set_latent_inverse_route(route);
+    c.value(outer(bump));  // leave the cached point, so that the route is applied
+    lo::optimizer_vector g("g", A);
+    lo::dense_curvature_matrix H("H", A, A);
+    const double v = c.value_gradient_curvature(outer(u), g, H);
+    REQUIRE(std::isfinite(v));
+    // the value and the gradient that come with the Hessian (the cumulants to order 4, one call) against
+    // value_gradient's (order 2): the gap of the two rules of the truncated cumulants
+    double gap = std::abs(v - v_u) / std::max(1.0, std::abs(v_u));
+    for (int b = 0; b < A; ++b) gap = std::max(gap, std::abs(g(b) - gu[b]) / std::max(1.0, std::abs(gu[b])));
+    MESSAGE(std::string(what), ": route ", static_cast<int>(route), " gap of value and gradient with the Hessian ", gap);
+    CHECK(gap <= bound_ep_gap);
+    for (int a = 0; a < A; ++a) {
+      for (int b = 0; b < A; ++b) {
+        const double e = std::abs(H(a, b) - fds[a][b]) / std::max(1.0, std::abs(fds[a][b]));
+        MESSAGE(std::string(what), ": route ", static_cast<int>(route), " entry (", a, ", ", b, ") H ", H(a, b),
+                " differences ", fds[a][b], " error ", e);
+        CHECK(H(a, b) == H(b, a));
+        worst = std::max(worst, e);
+      }
+    }
+  }
+  return worst;
+}
+
+int zeros_1_to_4(const std::vector<double>& x) {
+  int z = 0;
+  for (int j = 1; j <= 4; ++j) z += x[j] == 0.0;
+  return z;
+}
+
 TEST_CASE("kinked criterion, Expectation Propagation: V_B and its gradient against mpmath") {
   const auto cases = read_ep_cases();
   REQUIRE(cases.size() == 2);
@@ -264,6 +352,12 @@ TEST_CASE("kinked criterion, Expectation Propagation: V_B and its gradient again
     const double err_fd = std::abs(g(0) - fd) / std::max(1.0, std::abs(fd));
     MESSAGE(name, ": dV/dpsi (differences) ", g(0), " reference ", fd, " error ", err_fd);
     CHECK(err_fd <= bound_ep_fd);
+
+    lo::dense_curvature_matrix H("H", 1, 1);
+    crit.value_gradient_curvature(outer({c.psi}), g, H);
+    const double err_d2 = std::abs(H(0, 0) - c.d2) / std::max(1.0, std::abs(c.d2));
+    MESSAGE(name, ": d2V/dpsi2 ", H(0, 0), " reference ", c.d2, " error ", err_d2);
+    CHECK(err_d2 <= bound_ep_d2);
   }
 }
 
@@ -327,7 +421,7 @@ TEST_CASE("kinked criterion, Expectation Propagation: the route and the correcti
   CHECK(c.kink_integral_in_use() == le::marginal_kink_integral::expectation_propagation);
   CHECK(c.kink_correction_in_use() == le::marginal_kink_correction::none);
 
-  // cubic correction under EP is reported in use and refused by value and value_gradient
+  // cubic correction under EP is reported in use and refused by value, value_gradient and value_gradient_curvature
   const std::vector<double> u = {std::log(0.5), 1.0};
   c.set_kink_correction(le::marginal_kink_correction::cubic);
   CHECK(c.kink_correction_in_use() == le::marginal_kink_correction::cubic);
@@ -342,15 +436,22 @@ TEST_CASE("kinked criterion, Expectation Propagation: the route and the correcti
     INFO(msg);
     CHECK(contains(msg, "the cubic correction with Expectation Propagation"));
   }
+  lo::dense_curvature_matrix H("H", 2, 2);
+  {
+    const auto msg = refusal([&] { c.value_gradient_curvature(outer(u), g, H); });
+    INFO(msg);
+    CHECK(contains(msg, "the cubic correction with Expectation Propagation"));
+  }
 
-  // none under EP evaluates value finitely; value_gradient_curvature is refused
+  // none under EP evaluates value and value_gradient_curvature finitely
   c.set_kink_correction(le::marginal_kink_correction::none);
   CHECK(std::isfinite(c.value(outer(u))));
   {
-    lo::dense_curvature_matrix H("H", 2, 2);
-    const auto msg = refusal([&] { c.value_gradient_curvature(outer(u), g, H); });
+    double v_hess = std::numeric_limits<double>::quiet_NaN();
+    const auto msg = refusal([&] { v_hess = c.value_gradient_curvature(outer(u), g, H); });
     INFO(msg);
-    CHECK(contains(msg, "the Hessian with Expectation Propagation"));
+    CHECK(msg.empty());
+    CHECK(std::isfinite(v_hess));
   }
 
   // without a kinked penalty the route is orthant_sum and the correction is none
@@ -400,6 +501,37 @@ TEST_CASE("kinked criterion, Expectation Propagation: no limit on k") {
     CHECK(std::isfinite(c.value(outer(u))));
     CHECK(c.counts().kink_coordinates_near >= 1);
     CHECK(c.counts().kink_limit_exceeded == 0);
+  }
+}
+
+TEST_CASE("kinked criterion, Expectation Propagation: the Hessian of V_B against differences of the gradient on the three latent routes") {
+  gradient_model gm(11);
+  const std::vector<double> u = {std::log(0.5), 1.0};
+  {
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    const double e = hessian_error("lasso EP", c, u, zeros_1_to_4);
+    MESSAGE("lasso EP: Hessian error ", e);
+    CHECK(e <= bound_ep_hess_fd);
+  }
+  {
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 4.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    const double e = hessian_error("lasso EP (scale 1/4)", c, u, zeros_1_to_4);
+    MESSAGE("lasso EP (scale 1/4): Hessian error ", e);
+    CHECK(e <= bound_ep_hess_fd);
+  }
+  {
+    const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
+    criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_orthant_limit(0);
+    const double e1 = hessian_error("lasso EP (limit 0, psi = 1)", c, u, zeros_1_to_4);
+    MESSAGE("lasso EP (limit 0, psi = 1): Hessian error ", e1);
+    CHECK(e1 <= bound_ep_hess_fd);
+    const std::vector<double> u0 = {std::log(0.5), 0.0};
+    const double e0 = hessian_error("lasso EP (limit 0, psi = 0)", c, u0, zeros_1_to_4);
+    MESSAGE("lasso EP (limit 0, psi = 0): Hessian error ", e0);
+    CHECK(e0 <= bound_ep_hess_fd);
   }
 }
 
