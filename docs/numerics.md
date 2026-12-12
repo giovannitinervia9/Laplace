@@ -19415,3 +19415,163 @@ to 11 minutes of CUDA compilation per unit, so orders 3 to 6 are measured by the
   1 and 2 and loses up to 1.8e16 eps at order 6; the generic sum was not measured there, since a walk
   of 1e5 to 1e8 terms per call did not finish.
 - Orders 3 to 6 have no test, only the benchmark.
+
+## Expectation Propagation for the Gaussian-lasso integral: gaussian_laplace_ep_cumulants (2026-12-11)
+
+**What.** `gaussian_laplace_ep_cumulants(k, m, S, lam, kap, w, st)` in
+`include/laplace/math/gaussian_laplace_ep.hpp` computes the Expectation Propagation (EP)
+approximation `log Z_EP` of `log I` and the mean `mu` and covariance `V` of the Gaussian
+approximation `q = N(mu, V)` to `N(s; m, Sigma) exp(-sum_j lam_j |s_j|)` for any `k >= 1`
+(the exact orthant sum of `gaussian_laplace.hpp` costs `2^k` orthants). It writes `kap` in the
+same layout as `gaussian_laplace_cumulants` at order `2` (`0` at entry `0`, `mu` at `1..k`, upper
+triangle of `V` packed by rows). `gaussian_laplace_ep_scratch(k)` returns `4 k^2 + 8 k`;
+`gaussian_laplace_ep_status` records `sweeps`, `damping`, and `converged`. All functions are
+`LAPLACE_HD` and take caller workspace.
+
+**Domain.** Any `k >= 1`, with no upper dimension limit. `k < 1` returns quiet NaN without writing
+`kap` (setting `st` to `{0, 0.0, false}`). Non-finite `m`, negative, NaN, or infinite `lam`, or
+non-finite or non-positive-definite `Sigma` fill `kap` with quiet NaN and return quiet NaN with
+`st` left at `{0, 0.0, false}`. When no damping level converges, `kap` is filled with quiet NaN,
+quiet NaN is returned, and `st` records `sweeps = 500`, `damping = 0.2`, `converged = false`. When
+every `lam_j = 0`, sites stay at zero, `log Z_EP = 0`, `mu = m`, and `V = Sigma`.
+
+**How.** Each factor `exp(-lam_j |s_j|)` is replaced by a Gaussian site
+`exp(-tau_j s_j^2 / 2 + nu_j s_j)` (`tau_j >= 0`). Removing site `j` gives the cavity
+`tc_j = 1 / V_jj - tau_j`, `nc_j = mu_j / V_jj - nu_j`, `vc_j = 1 / tc_j`, `mc_j = nc_j vc_j`.
+The tilted law `N(s_j; mc, vc) exp(-lam |s_j|)` is a mixture of two truncated normals, evaluated
+via `log_mills`, `log_mills_d1`, and `log_mills_d2` at `cp = (lam vc - mc) / sqrt(vc)` and
+`cm = (lam vc + mc) / sqrt(vc)`: `log Z = -mc^2 / (2 vc) - log(2 pi) / 2 + log(M(cp) + M(cm))`,
+mixture weights proportional to `M(cp)` and `M(cm)`, piece means `-sd (log M)'(cp)` and
+`+sd (log M)'(cm)`, piece variances `vc (log M)''(cp)` and `vc (log M)''(cm)`, and mixture
+variance `wp vp + wm vn + wp wm (mp - mn)^2`. Sweeps update `j = 0..k-1` sequentially with
+rank-one Sherman-Morrison updates of `V` and `mu` (`tn = max(1 / k2 - tc, 0)`). A sweep's change
+is `max_j max(|dtau_j| / P_j, |dnu_j| / sqrt(P_j))` with `P_j = 1 / k2_j`, the tilted precision;
+measuring against `P_j` rather than `tc_j` keeps the change above the rounding floor of the
+rank-one updates at large `lam_j sqrt(vc_j)`. Damping levels `1`, `0.5`, `0.2` are tried in order
+from zero sites, stopping at `change <= 1e-12`, and abandoned after `500` sweeps, on an improper or
+non-finite cavity or tilted variance, or when the best change has not halved in `50` sweeps. After
+convergence, `V` and `mu` are rebuilt without `Sigma^-1` via Cholesky of
+`B = I + T^1/2 Sigma T^1/2 = L L'`, `W = L^-1 T^1/2 Sigma`, `V = Sigma - W' W`, and
+`log Z_EP = sum_{j: lam_j > 0} [log Z_j + log(vc_j / V_jj) / 2 - mu_j^2 / (2 V_jj) + mc_j^2 / (2 vc_j)] - log|B| / 2 + [(nu - T m)' r + mu' nu] / 2`
+with `r = m - Sigma T^1/2 B^-1 T^1/2 m`. At the fixed point, `d log Z_EP / dm = Sigma^-1 (mu - m)`
+and `d log Z_EP / dSigma = Sigma^-1 [(mu - m)(mu - m)' + V - Sigma] Sigma^-1 / 2`.
+
+**References.** `tools/reference/gaussian_laplace_ep.py` computes EP's own fixed point in mpmath
+(tilted moments by `mp.quad`, sequential sweeps recomputing `V` and `mu` from `Sigma^-1` via
+`mp.matrix` inverses without clamping or damping), at 40 and 60 digits, keeping rows where the two
+agree within `1e-28` on `log Z_EP` and `1e-25` on `mu` and `V` (damped parallel EP also checked at
+40 digits for `k <= 4`). `tests/data/reference/gaussian_laplace_ep.csv` holds 153 rows (`k = 1`,
+`k = 2..4`, `k = 6, 20`, `k3_lamzero`, `k2_far`). These measure the arithmetic of the implementation,
+not EP's approximation error. For large-`k` approximation checks, `benchmarks/math_gaussian_laplace_ep.cpp`
+contains an exact transfer-recursion oracle with Richardson extrapolation over three one-dimensional
+grids (`h0 = 0.05`, `h0/2`, `h0/4`, `R = 10` prior sd) for `diff` and `gmc` chains.
+
+**Test.** `tests/math/test_gaussian_laplace_ep.cpp` inside a Kokkos kernel (`gcc/OpenMP | CUDA`;
+bounds from `test_gaussian_laplace_ep.cpp`; `log Z` error absolute, mean in reference standard
+deviations, covariance in standard-deviation products, gradients relative):
+
+| check | gcc | CUDA | bound |
+|---|---|---|---|
+| fixed point, `k <= 4` (145 rows), `log Z` (`k2_far`) | 4.496e-12 | 1.119e-11 | 1.7e-11 |
+| fixed point, `k <= 4` (145 rows), mean (`k2_far`) | 2.064e-10 | 8.792e-11 | 3.1e-10 |
+| fixed point, `k <= 4` (145 rows), cov (`k2_far`) | 1.667e-12 | 1.816e-12 | 2.7e-12 |
+| fixed point, `k >= 6` (8 rows), `log Z` (`k20_gmc_ls9_dmix`) | 2.344e-14 | 5.187e-14 | 1.7e-11 |
+| fixed point, `k >= 6` (8 rows), mean (`k6_diff_ls9_dmix`) | 9.565e-14 | 1.366e-13 | 3.1e-10 |
+| fixed point, `k >= 6` (8 rows), cov (`k20_gmc_ls1_dmix`) | 2.497e-14 | 2.532e-14 | 2.7e-12 |
+| `k = 1` vs exact integral (8 rows), `log Z` (`k1_ls9_m2`) | 7.105e-15 | 5.329e-15 | 7e-14 |
+| `k = 1` vs exact integral (8 rows), mean (`k1_ls9_m2`) | 4.009e-14 | 4.533e-14 | 7e-14 |
+| `k = 1` vs exact integral (8 rows), var (`k1_ls9_m2`) | 1.075e-14 | 1.114e-14 | 7e-14 |
+| gradient vs 5-point differences (`h = 1e-3`), case (a) `k = 3` | 1.300e-12 | 9.523e-13 | 4e-11 |
+| gradient vs 5-point differences (`h = 1e-3`), case (b) `k = 4` | 2.512e-11 | 2.650e-11 | 4e-11 |
+| gradient vs 5-point differences (`h = 1e-3`), case (c) `k = 6` | 9.986e-12 | 1.021e-11 | 4e-11 |
+
+Every reference row converged at damping `1` in at most 13 sweeps (`k2_equi0.9_r3_dmix`) on both
+builds. The 7 invalid-argument cases (`k = 0` leaving `kap` untouched; non-finite `m`, negative or
+infinite `lam`, non-PD or NaN `S` filling `kap` with NaN) and the stall test (returning `-1` after
+60 sweeps on both builds) pass.
+
+**Stopping floor.** `benchmarks/math_gaussian_laplace_ep.cpp floor`: one undamped level for 120
+sweeps across 32 chain cells (`gmc` and `diff`, `k` in `{20, 50, 100, 200}`, `lam_sd` in
+`{1, 3, 9, 12}`, mixed means). Every cell crossed `<= 1e-12` in 8 to 12 sweeps on all builds.
+Largest `max(61..120)` change:
+
+| Sigma | gcc host | OpenMP | CUDA-build host | CUDA |
+|---|---|---|---|---|
+| `gmc` | 1.834e-15 | 1.834e-15 | 2.107e-15 | 1.697e-15 |
+| `diff` | 7.508e-16 | 7.508e-16 | 7.508e-16 | 1.137e-15 |
+| all 32 cells | 1.834e-15 | 1.834e-15 | 2.107e-15 | 1.697e-15 |
+
+**The grid.** The benchmark's `grid` mode on the gcc build (276 cells, `k = 2..6`, OpenMP, against `gaussian_laplace_cumulants`
+at order 2; at `k = 5, 6` the exact route's lattice has noise of about `1e-5` to `1e-4`). All 276
+cells converged at damping `1`, largest sweeps `15`:
+
+| k | cells | logZ worst | logZ median | mean worst | mean median | cov worst | cov median | worst cell (`log Z`) |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 60 | 1.655e-02 | 8.684e-05 | 1.685e-02 | 3.576e-05 | 9.555e-02 | 1.110e-03 | `equi 0.9` rate 3 dist mixed |
+| 3 | 60 | 2.049e-02 | 1.584e-04 | 1.505e-02 | 1.015e-04 | 1.178e-01 | 1.595e-03 | `equi 0.9` rate 3 dist 2 |
+| 4 | 60 | 6.221e-03 | 2.557e-04 | 1.857e-03 | 2.520e-05 | 2.641e-02 | 1.777e-03 | `equi 0.9` rate mixed dist 2 |
+| 5 | 48 | 3.505e-02 | 3.215e-04 | 2.212e-02 | 1.150e-05 | 1.595e-01 | 1.808e-03 | `equi 0.9` rate 3 dist 2 |
+| 6 | 48 | 1.226e-02 | 3.976e-04 | 1.714e-02 | 2.537e-05 | 4.056e-02 | 1.982e-03 | `equi 0.9` rate 3 dist 2 |
+
+Worst `|err log Z|` by `Sigma` (`k = 2..6`): `equi 0.1` `8.046e-06`, `7.041e-06`, `1.421e-05`,
+`1.221e-05`, `1.920e-05`; `equi 0.5` `1.641e-03`, `5.646e-04`, `1.231e-03`, `8.633e-04`,
+`1.454e-03`; `equi 0.9` `1.655e-02`, `2.049e-02`, `6.221e-03`, `3.505e-02`, `1.226e-02`;
+`equi -0.3` (`k <= 4`) `2.444e-04`, `2.360e-04`, `1.992e-03`; `tri` `1.236e-03`, `2.476e-03`,
+`4.070e-03`, `5.601e-03`, `7.172e-03`. Pooled across `k` by rate: `0.3` `6.275e-03`, `1` `1.782e-02`,
+`3` `3.505e-02`, `mixed` `1.668e-02`.
+
+**The chain.** The benchmark's `chain` mode on the gcc build (OpenMP). First, the chain oracle checked against
+`gaussian_laplace_cumulants` over 54 cells (`k = 2..4`, `diff`, `gmc0.5`, `gmc0.9`): worst difference
+`log Z` `2.938e-10`, `mean` `8.121e-11`, `cov` `3.649e-10`; worst stated oracle accuracy
+`1.645e-07`, `1.349e-08`, `1.337e-08`. Then EP against the oracle over 144 chain cells (`k = 6..100`;
+all converged at damping `1`, worst stated oracle accuracy `4.1e-06` on `log I` and `1.7e-08` on
+mean and covariance):
+
+| kind | k | logZ worst | logZ med | perIdx worst | perIdx med | mean worst | cov worst | sweeps |
+|---|---|---|---|---|---|---|---|---|
+| `diff` | 6 | 7.17e-03 | 6.63e-04 | 1.19e-03 | 1.10e-04 | 2.06e-03 | 1.33e-02 | 10 |
+| `diff` | 20 | 2.90e-02 | 3.32e-03 | 1.45e-03 | 1.66e-04 | 2.63e-03 | 1.33e-02 | 12 |
+| `diff` | 50 | 7.57e-02 | 9.02e-03 | 1.51e-03 | 1.80e-04 | 2.63e-03 | 1.33e-02 | 12 |
+| `diff` | 100 | 1.54e-01 | 1.85e-02 | 1.54e-03 | 1.85e-04 | 2.63e-03 | 1.33e-02 | 12 |
+| `gmc0.5` | 6 | 6.63e-03 | 3.32e-04 | 1.10e-03 | 5.53e-05 | 1.35e-03 | 1.80e-02 | 11 |
+| `gmc0.5` | 20 | 2.65e-02 | 1.18e-03 | 1.32e-03 | 5.91e-05 | 1.38e-03 | 1.78e-02 | 13 |
+| `gmc0.5` | 50 | 6.91e-02 | 2.99e-03 | 1.38e-03 | 5.98e-05 | 1.38e-03 | 1.78e-02 | 13 |
+| `gmc0.5` | 100 | 1.40e-01 | 5.90e-03 | 1.40e-03 | 5.90e-05 | 1.38e-03 | 1.78e-02 | 13 |
+| `gmc0.9` | 6 | 6.44e-03 | 1.86e-03 | 1.07e-03 | 3.10e-04 | 5.40e-03 | 3.68e-02 | 12 |
+| `gmc0.9` | 20 | 3.25e-02 | 5.06e-03 | 1.62e-03 | 2.53e-04 | 1.38e-02 | 4.94e-02 | 15 |
+| `gmc0.9` | 50 | 5.95e-02 | 1.16e-02 | 1.19e-03 | 2.32e-04 | 2.25e-02 | 5.31e-02 | 17 |
+| `gmc0.9` | 100 | 9.20e-02 | 1.68e-02 | 9.20e-04 | 1.68e-04 | 2.28e-02 | 5.31e-02 | 18 |
+
+**Cost.** The benchmark's `cost` mode on the gcc and CUDA builds (median of 5 repetitions, 1 for `k >= 500`;
+every run converged at damping `1`):
+
+| k | `gmc` lam_sd 1 (s, sw) | `gmc` lam_sd 3 (s, sw) | `gmc` lam_sd 9 (s, sw) | `diff` lam_sd 1 (s, sw) | `diff` lam_sd 3 (s, sw) | `diff` lam_sd 9 (s, sw) |
+|---|---|---|---|---|---|---|
+| 2 (gcc host) | 1.8300e-05, 10 | 1.1000e-05, 13 | 6.0000e-06, 10 | 1.1700e-05, 6 | 9.7000e-06, 6 | 4.1000e-06, 4 |
+| 4 (gcc host) | 3.5100e-05, 9 | 4.0700e-05, 9 | 1.6700e-05, 8 | 2.2500e-05, 8 | 2.6700e-05, 8 | 1.1800e-05, 6 |
+| 6 (gcc host) | 7.7300e-05, 9 | 6.4800e-05, 9 | 2.9300e-05, 8 | 3.3300e-05, 9 | 4.6400e-05, 9 | 2.1500e-05, 7 |
+| 20 (gcc host) | 1.5990e-04, 10 | 2.6160e-04, 9 | 1.3660e-04, 8 | 1.1420e-04, 10 | 2.2880e-04, 12 | 1.1780e-04, 9 |
+| 50 (gcc host) | 6.0260e-04, 11 | 8.1170e-04, 9 | 5.5040e-04, 8 | 4.7790e-04, 10 | 8.2120e-04, 12 | 5.7630e-04, 10 |
+| 100 (gcc host) | 3.4846e-03, 11 | 3.3577e-03, 9 | 2.9819e-03, 8 | 2.7034e-03, 10 | 3.6603e-03, 12 | 2.8023e-03, 10 |
+| 200 (gcc host) | 2.8363e-02, 11 | 2.4994e-02, 9 | 2.1316e-02, 8 | 2.0821e-02, 10 | 2.5254e-02, 12 | 1.9202e-02, 10 |
+| 500 (gcc host) | 3.9715e-01, 11 | 3.1642e-01, 9 | 2.8247e-01, 8 | 4.4564e-01, 10 | 3.6972e-01, 12 | 3.4517e-01, 10 |
+| 1000 (gcc host) | 3.1014, 11 | 2.7783, 9 | 2.4538, 8 | 3.3430, 10 | 3.3046, 12 | 2.5406, 10 |
+| 100 (CUDA GPU 1 thread) | 5.3714e-01, 11 | 5.5178e-01, 9 | 4.1653e-01, 8 | 4.8971e-01, 10 | 6.5074e-01, 12 | 5.2363e-01, 10 |
+
+**What this says.** No case in the test, grid, chain, or cost runs needed damping beyond `1`, and the
+largest number of sweeps observed was `18` (`chain`, `gmc0.9`, `k = 100`). Against the fixed point,
+the implementation matches mpmath to `1.12e-11` on `log Z`, `2.06e-10` sd on `mu`, and `1.82e-12`
+sd products on `V` even at `lam_sd = 100`, and matches the exact integral at `k = 1` within
+`4.53e-14`. As an approximation, `log Z_EP` error grows linearly with `k` on chains (`9.20e-04` to
+`1.62e-03` per index worst, `5.53e-05` to `3.10e-04` median), with worst errors under strong
+equicorrelation (`equi 0.9`) and large rates (`rate 3`). Host runtime scales as `O(k^3)` for large
+`k` (2.5 to 3.3 s on one gcc thread at `k = 1000`), replacing the `2^k` orthants of the exact
+route; one GPU thread at `k = 100` takes `0.42` to `0.65` s.
+
+**Chosen.** Stop at `1e-12` on the scale-relative change (about 470 times the
+measured rounding floor of `<= 2.107e-15` across every build), damping sequence `1`, `0.5`, `0.2`,
+stall rule of `50` sweeps without halving, `500`-sweep cap per level, and the `Sigma^-1`-free
+rebuild through `B`.
+
+**Open.** Real problems that trigger damping `0.5` or `0.2`, and parallelizing across coordinates on
+a GPU block instead of running one call on one GPU thread.

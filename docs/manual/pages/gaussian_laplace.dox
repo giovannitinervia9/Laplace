@@ -1,8 +1,8 @@
 /**
 \defgroup gaussian_laplace Gaussian-lasso integral
-\brief Log integral of a multivariate Gaussian density against an exponential absolute-value weight, and the mean, covariance, and joint cumulants to order 7 of the resulting law.
+\brief Log integral of a multivariate Gaussian density against an exponential absolute-value weight, its exact mean, covariance, and joint cumulants to order 7, and its Expectation Propagation approximation.
 
-This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean, covariance, and joint cumulants to order 7 of the normalized law proportional to that integrand. Include `<laplace/math/gaussian_laplace.hpp>` and call the functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and each takes a caller-supplied workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()". Across 195 one-factor test cases on gcc/OpenMP and CUDA, \f$\log I\f$ is within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five.
+This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean, covariance, and joint cumulants to order 7 of the normalized law proportional to that integrand. Exact orthant-sum routines live in `<laplace/math/gaussian_laplace.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()", and the Expectation Propagation (EP) approximation for any dimension \f$k \ge 1\f$ lives in `<laplace/math/gaussian_laplace_ep.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()". Call all functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and each takes a caller-supplied workspace. Across 195 one-factor test cases on gcc/OpenMP and CUDA, the exact route gives \f$\log I\f$ within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five; against 153 mpmath fixed-point references up to \f$k = 20\f$, the EP route matches its fixed point within \f$1.12 \times 10^{-11}\f$ on \f$\log Z_{\mathrm{EP}}\f$, while its approximation error against \f$\log I\f$ reaches \f$0.0351\f$ on the \f$k \le 6\f$ grid and \f$0.154\f$ on chains of length \f$k = 100\f$.
 
 ## Definitions
 
@@ -16,13 +16,19 @@ The normalized law has density \f$N(\beta; m, \Sigma) \exp(-\sum_{i=1}^k \lambda
 
 For an integer order \f$1 \le N \le 7\f$, \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" returns \f$\log I(m, \Sigma, \lambda)\f$ and writes the joint cumulants \f$\kappa_{t_1 \dots t_n}\f$ for orders \f$n = 1, \dots, N\f$ over sorted tuples \f$0 \le t_1 \le \dots \le t_n < k\f$ into `kap` (order \f$1\f$ is the mean, order \f$2\f$ the covariance, order \f$3\f$ the third central moments). The array `kap` holds \f$C(k + N, N)\f$ doubles packed as in \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()": entry `0` is \f$0\f$ and unused, and block \f$n\f$ begins at \f$C(k + n - 1, n - 1)\f$ in lexicographic order. The covariance block lists \f$(0,0), (0,1), \dots, (0,k-1), (1,1), \dots\f$, which is the packed upper triangle by rows and not the packed lower triangle written by \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()". The workspace `w` holds `gaussian_laplace_scratch(k, N)` doubles, and `n_lattice` defaults to `mvn_trunc_default_lattice` (65521).
 
+For any dimension \f$k \ge 1\f$, \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" computes an Expectation Propagation approximation of \f$\log I(m, \Sigma, \lambda)\f$, denoted \f$\log Z_{\mathrm{EP}}\f$, together with a Gaussian approximation \f$q = N(\mu, V)\f$ to the normalized law. Each factor \f$\exp(-\lambda_j |\beta_j|)\f$ is replaced by a Gaussian site \f$\exp(-\tau_j \beta_j^2 / 2 + \nu_j \beta_j)\f$ with \f$\tau_j \ge 0\f$, yielding \f$V = (\Sigma^{-1} + T)^{-1}\f$ with \f$T = \mathrm{diag}(\tau)\f$ and \f$\mu = m + V(\nu - T m)\f$. The function returns \f$\log Z_{\mathrm{EP}}\f$ and writes `kap` in the same layout as \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" at order `2` (\f$1 + k + k(k + 1)/2\f$ doubles: `0` at entry `0`, \f$\mu\f$ in entries `1` to `k`, and the packed upper triangle of \f$V\f$ by rows thereafter), using a workspace `w` of \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()" (\f$4k^2 + 8k\f$) doubles and an optional \ref laplace::math::gaussian_laplace_ep_status "gaussian_laplace_ep_status" pointer `st` recording `sweeps`, `damping`, and `converged`.
+
 ## Domain and special values
 
 The dimension must satisfy \f$1 \le k \le\f$ `mvn_max_dim` (19). Every function returns quiet NaN when \f$k\f$ is out of range, when any entry of \f$m\f$ is NaN, when any rate \f$\lambda_i\f$ is negative, NaN, or infinite, or when the underlying orthant probabilities return NaN. Under those conditions, \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" and \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" also fill their output arrays with quiet NaN. When every \f$\lambda_i = 0\f$, the integral equals \f$1\f$, so \f$\log I = 0\f$ and the law is \f$N(m, \Sigma)\f$.
 
 For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()", `order` runs from \f$1\f$ to \f$7\f$, with \f$1 \le k \le\f$ `mvn_max_dim` at orders \f$1\f$ and \f$2\f$ and \f$k \le 4\f$ at orders \f$3\f$ to \f$7\f$. Outside these ranges it returns quiet NaN without writing `kap`; on invalid `m`, `lam`, or truncated cumulants, it returns quiet NaN and fills `kap` with NaN. Orders \f$3\f$ to \f$7\f$ exclude \f$k \ge 5\f$ because each orthant uses the 65521-point lattice rule, whose errors on the \f$k = 5\f$ references reach \f$5.2 \times 10^{-6}\f$, \f$5.3 \times 10^{-5}\f$, \f$1.0 \times 10^{-3}\f$, \f$7.9 \times 10^{-3}\f$, \f$0.11\f$, \f$0.92\f$, and \f$8.5\f$ scale units across orders \f$1\f$ to \f$7\f$, leaving orders \f$3\f$ to \f$7\f$ as noise.
 
+For \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()", the dimension admits any \f$k \ge 1\f$ with no upper limit. If \f$k < 1\f$, it returns quiet NaN without writing `kap`, resetting `st` to `sweeps = 0`, `damping = 0.0`, and `converged = false` when `st` is provided. If any entry of `m` is NaN or infinite, any rate \f$\lambda_j\f$ is negative, NaN, or infinite, or `S` is non-finite or not positive definite, it fills every entry of `kap` with quiet NaN and returns quiet NaN, leaving `st` at `sweeps = 0`, `damping = 0.0`, and `converged = false` when `st` is provided. If no damping level converges, it fills every entry of `kap` with quiet NaN, returns quiet NaN, and sets `st` to `sweeps = 500`, `damping = 0.2`, and `converged = false` when `st` is provided. If the post-convergence rebuild encounters a non-positive-definite matrix, an improper cavity, or NaN in \f$\log Z_{\mathrm{EP}}\f$, it likewise fills `kap` with quiet NaN and returns quiet NaN. When \f$\lambda_j = 0\f$, site \f$j\f$ remains at zero; when every \f$\lambda_j = 0\f$, \f$\log Z_{\mathrm{EP}} = 0\f$, \f$\mu = m\f$, and \f$V = \Sigma\f$.
+
 ## Method
+
+### Exact orthant sum
 
 Space is partitioned into the \f$2^k\f$ orthants indexed by sign vectors \f$s \in \{-1, 1\}^k\f$ with \f$s_i \beta_i > 0\f$ for each coordinate \f$i\f$. Putting \f$\ell = \lambda \circ s\f$ for the componentwise product gives \f$|\beta_i| = s_i \beta_i\f$, so on orthant \f$s\f$ the integrand equals \f$\exp(c_s) N(\beta; \mu_s, \Sigma)\f$, where
 \f[
@@ -51,7 +57,44 @@ with \f$m(\emptyset) = 1\f$ and singleton cumulants zero; the moment shift from 
 \f]
 and the running update \f$\bar{\beta} \leftarrow \bar{\beta} + f d\f$ and \f$M \leftarrow g\,\mathrm{shift}(M, -f d) + f\,\mathrm{shift}(M_s, g d)\f$, where \f$M_s\f$ holds the new orthant's central moments. At order \f$2\f$, the covariance updates identically to \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()". Because \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" changes quadrature rule at order \f$3\f$ and above (see \ref mvnormal "Multivariate normal probabilities"), orders \f$1\f$ and \f$2\f$ computed at requested order \f$3\f$ or higher differ from the mean and covariance functions by up to \f$6.0 \times 10^{-12}\f$ at \f$k = 3\f$ and \f$3.4 \times 10^{-13}\f$ at \f$k = 2\f$ (\f$1.2 \times 10^{-15}\f$ at \f$k = 1\f$ and \f$9.8 \times 10^{-16}\f$ at \f$k = 4\f$, where the rules coincide), with both within their reference errors.
 
+### Expectation Propagation
+
+Site parameters are matched sequentially to the marginal moments of \f$q\f$. Removing site \f$j\f$ from \f$q\f$ gives the cavity precision \f$\tau_{c,j} = 1 / V_{jj} - \tau_j\f$ and cavity shift \f$\nu_{c,j} = \mu_j / V_{jj} - \nu_j\f$, hence cavity variance \f$v_{c,j} = 1 / \tau_{c,j}\f$ and cavity mean \f$m_{c,j} = \nu_{c,j} v_{c,j}\f$. Because \f$\exp(-\lambda_j |\beta_j|)\f$ is log-concave, \f$\tau_j \ge 0\f$ and every cavity is proper.
+
+For a site with \f$\lambda > 0\f$, cavity mean \f$m_c\f$, and cavity variance \f$v_c\f$, the tilted law proportional to \f$N(s; m_c, v_c) \exp(-\lambda |s|)\f$ is a mixture of two one-sided truncated normals. Let \f$\sigma_c = \sqrt{v_c}\f$, \f$c_+ = (\lambda v_c - m_c) / \sigma_c\f$, \f$c_- = (\lambda v_c + m_c) / \sigma_c\f$, and \f$M(x) = \Phi(-x) / \phi(x)\f$ be the Mills ratio computed through \ref laplace::math::own::log_mills "log_mills()", \ref laplace::math::own::log_mills_d1 "log_mills_d1()", and \ref laplace::math::own::log_mills_d2 "log_mills_d2()" in \ref normal "Normal distribution functions". The tilted log-normalizer is
+\f[
+\log Z = -\frac{m_c^2}{2 v_c} - \frac{1}{2}\log(2\pi) + \log\bigl(M(c_+) + M(c_-)\bigr),
+\f]
+evaluated by factoring out the larger of \f$\log M(c_+)\f$ and \f$\log M(c_-)\f$. The mixture weights are \f$w_+ = M(c_+) / (M(c_+) + M(c_-))\f$ and \f$w_- = M(c_-) / (M(c_+) + M(c_-))\f$. The piece means are \f$\mu_+ = -\sigma_c (\log M)'(c_+)\f$ and \f$\mu_- = \sigma_c (\log M)'(c_-)\f$, and the piece variances are \f$v_+ = v_c (\log M)''(c_+)\f$ and \f$v_- = v_c (\log M)''(c_-)\f$. The tilted mean and variance are
+\f[
+\kappa_1 = w_+ \mu_+ + w_- \mu_-, \qquad \kappa_2 = w_+ v_+ + w_- v_- + w_+ w_- (\mu_+ - \mu_-)^2,
+\f]
+which is a sum of non-negative terms.
+
+Each sweep visits \f$j = 0, \dots, k - 1\f$ in order, skipping \f$\lambda_j = 0\f$. From the tilted precision \f$P_j = 1 / \kappa_{2,j}\f$, the matched site parameters are \f$\tau_j^{\mathrm{new}} = \max(P_j - \tau_{c,j}, 0)\f$ (clamping negative rounding noise) and \f$\nu_j^{\mathrm{new}} = \kappa_{1,j} P_j - \nu_{c,j}\f$. With damping \f$\delta\f$, the increments are \f$\Delta\tau_j = \delta(\tau_j^{\mathrm{new}} - \tau_j)\f$ and \f$\Delta\nu_j = \delta(\nu_j^{\mathrm{new}} - \nu_j)\f$, and \f$V\f$ and \f$\mu\f$ update via rank-one Sherman-Morrison steps along column \f$j\f$ of \f$V\f$ with denominator \f$1 + \Delta\tau_j V_{jj} > 0\f$.
+
+A sweep's change is
+\f[
+\max_j \max\!\left(\frac{|\Delta\tau_j|}{P_j},\, \frac{|\Delta\nu_j|}{\sqrt{P_j}}\right),
+\f]
+which is dimensionless and scaled by the tilted precision \f$P_j\f$ rather than the cavity precision \f$\tau_{c,j}\f$. At large \f$\lambda_j \sigma_{c,j}\f$, \f$P_j\f$ far exceeds \f$\tau_{c,j}\f$, keeping this measure above the rounding floor of the rank-one updates where a cavity-scaled change is not. Convergence holds when the sweep change is at most \f$10^{-12}\f$. Over sweeps 61 to 120 of an undamped run across 32 chain problems (\f$k = 20\f$ to \f$200\f$, \f$\lambda_j \sqrt{\Sigma_{jj}}\f$ from \f$1\f$ to \f$12\f$), the largest change observed is \f$1.834 \times 10^{-15}\f$ on the gcc host and OpenMP, \f$2.107 \times 10^{-15}\f$ on the CUDA build's host, and \f$1.697 \times 10^{-15}\f$ on CUDA.
+
+Three damping levels are tried in order—\f$1\f$, \f$0.5\f$, and \f$0.2\f$—each starting from zero sites. A level is abandoned after 500 sweeps, upon an improper or non-finite cavity or tilted variance, or when its best sweep change has not halved in 50 sweeps.
+
+After convergence, \f$V\f$ and \f$\mu\f$ are rebuilt without inverting \f$\Sigma\f$ via the Cholesky factor \f$L\f$ of \f$B = I + T^{1/2}\Sigma T^{1/2} = L L^\top\f$: \f$W = L^{-1} T^{1/2}\Sigma\f$, \f$V = \Sigma - W^\top W\f$, and \f$\mu = m + V(\nu - T m)\f$. With \f$r = (I + \Sigma T)^{-1} m = m - \Sigma T^{1/2} B^{-1} T^{1/2} m\f$, the EP log-normalizer is
+\f[
+\log Z_{\mathrm{EP}} = \sum_{j:\, \lambda_j > 0} \left[\log Z_j + \frac{1}{2}\log\frac{v_{c,j}}{V_{jj}} - \frac{\mu_j^2}{2 V_{jj}} + \frac{m_{c,j}^2}{2 v_{c,j}}\right] - \frac{1}{2}\log|B| + \frac{1}{2}\left[(\nu - T m)^\top r + \mu^\top \nu\right],
+\f]
+where \f$v_{c,j}\f$, \f$m_{c,j}\f$, and \f$\log Z_j\f$ are evaluated from the rebuilt \f$V\f$ and \f$\mu\f$. At the fixed point,
+\f[
+\frac{\partial \log Z_{\mathrm{EP}}}{\partial m} = \Sigma^{-1}(\mu - m), \qquad
+\frac{\partial \log Z_{\mathrm{EP}}}{\partial \Sigma} = \frac{1}{2}\Sigma^{-1}\bigl[(\mu - m)(\mu - m)^\top + V - \Sigma\bigr]\Sigma^{-1},
+\f]
+matching the exact integral's gradient identities with \f$\mu\f$ and \f$V\f$ in place of the exact mean and covariance.
+
 ## Accuracy
+
+### Exact orthant sum
 
 See \ref accuracy "How accuracy is measured" for the reference file layout and backend comparison. Reference values come from mpmath across 195 cases for \f$k = 1\f$ to \f$5\f$, with one-factor correlations up to loadings of \f$0.99\f$, \f$\lambda_i \sqrt{\Sigma_{ii}}\f$ from \f$0.5\f$ to \f$20\f$, and \f$m\f$ at the kink, random, or far from the kink on half the coordinates. Because the coordinates of a one-factor model are independent given the factor and each one-dimensional integral has a closed form, \f$I\f$ and the moments reduce to one-dimensional integrals, evaluated at two precisions that agree on every case.
 
@@ -81,9 +124,75 @@ For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()
 | 4, bound | \f$6.6 \times 10^{-14}\f$ | \f$4.3 \times 10^{-13}\f$ | \f$1.8 \times 10^{-12}\f$ | \f$6.5 \times 10^{-13}\f$ | \f$8.5 \times 10^{-12}\f$ | \f$5.3 \times 10^{-12}\f$ | \f$3.8 \times 10^{-11}\f$ | \f$2.3 \times 10^{-10}\f$ |
 | 5, max | \f$4.6 \times 10^{-7}\f$ | \f$5.2 \times 10^{-6}\f$ | \f$5.3 \times 10^{-5}\f$ | - | - | - | - | - |
 
-At \f$k = 5\f$ the references are measured only, while the test checks orders \f$1\f$ and \f$2\f$ against the mean and covariance functions on one 1021-point lattice case (bound \f$1.3 \times 10^{-16}\f$). The worst cases at the highest orders have orthant limits far in the tail, where \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" takes the tail route described in \ref mvnormal "Multivariate normal probabilities". Full measurement records are in `docs/numerics.md`.
+At \f$k = 5\f$ the references are measured only, while the test checks orders \f$1\f$ and \f$2\f$ against the mean and covariance functions on one 1021-point lattice case (bound \f$1.3 \times 10^{-16}\f$). The worst cases at the highest orders have orthant limits far in the tail, where \ref laplace::math::log_mvn_trunc_cumulants "log_mvn_trunc_cumulants()" takes the tail route described in \ref mvnormal "Multivariate normal probabilities".
+
+### Expectation Propagation
+
+#### Implementation against the fixed point
+
+Reference values in `tests/data/reference/gaussian_laplace_ep.csv` are computed by `tools/reference/gaussian_laplace_ep.py` using `mpmath` (mpmath, 2023) at 40 and 60 digits (keeping rows where the two agree within \f$10^{-28}\f$ on \f$\log Z_{\mathrm{EP}}\f$ and \f$10^{-25}\f$ on \f$\mu\f$ and \f$V\f$), integrating tilted moments by quadrature and solving sequential EP with matrix inverses. Across 153 cases (\f$k = 1\f$ to \f$20\f$, including \f$\lambda_i \sqrt{\Sigma_{ii}} = 100\f$ at \f$k = 2\f$), these measure the floating-point arithmetic of the implementation against EP's own fixed point, not the approximation error against \f$\log I\f$.
+
+All 153 rows converge at damping `1` in at most 13 sweeps on both gcc/OpenMP and CUDA in `tests/math/test_gaussian_laplace_ep.cpp`. Errors are absolute for \f$\log Z_{\mathrm{EP}}\f$, in units of the reference \f$V\f$'s standard deviations for \f$\mu\f$, and in standard-deviation products of the reference \f$V\f$ for \f$V\f$:
+
+| Check | Measure | gcc/OpenMP | CUDA | Test bound |
+|---|---|---|---|---|
+| Fixed point, \f$k \le 4\f$ (145 rows) | \f$\log Z_{\mathrm{EP}}\f$ | \f$4.50 \times 10^{-12}\f$ | \f$1.12 \times 10^{-11}\f$ | \f$1.7 \times 10^{-11}\f$ |
+| Fixed point, \f$k \le 4\f$ (145 rows) | Mean | \f$2.06 \times 10^{-10}\f$ | \f$8.79 \times 10^{-11}\f$ | \f$3.1 \times 10^{-10}\f$ |
+| Fixed point, \f$k \le 4\f$ (145 rows) | Covariance | \f$1.67 \times 10^{-12}\f$ | \f$1.82 \times 10^{-12}\f$ | \f$2.7 \times 10^{-12}\f$ |
+| Fixed point, \f$k \ge 6\f$ (8 rows) | \f$\log Z_{\mathrm{EP}}\f$ | \f$2.34 \times 10^{-14}\f$ | \f$5.19 \times 10^{-14}\f$ | \f$1.7 \times 10^{-11}\f$ |
+| Fixed point, \f$k \ge 6\f$ (8 rows) | Mean | \f$9.57 \times 10^{-14}\f$ | \f$1.37 \times 10^{-13}\f$ | \f$3.1 \times 10^{-10}\f$ |
+| Fixed point, \f$k \ge 6\f$ (8 rows) | Covariance | \f$2.50 \times 10^{-14}\f$ | \f$2.53 \times 10^{-14}\f$ | \f$2.7 \times 10^{-12}\f$ |
+| Exact at \f$k = 1\f$ (8 rows) | \f$\log Z\f$ | \f$7.11 \times 10^{-15}\f$ | \f$5.33 \times 10^{-15}\f$ | \f$7 \times 10^{-14}\f$ |
+| Exact at \f$k = 1\f$ (8 rows) | Mean | \f$4.01 \times 10^{-14}\f$ | \f$4.53 \times 10^{-14}\f$ | \f$7 \times 10^{-14}\f$ |
+| Exact at \f$k = 1\f$ (8 rows) | Variance | \f$1.07 \times 10^{-14}\f$ | \f$1.11 \times 10^{-14}\f$ | \f$7 \times 10^{-14}\f$ |
+| Gradient identities (3 cases) | Max relative | \f$2.51 \times 10^{-11}\f$ | \f$2.65 \times 10^{-11}\f$ | \f$4 \times 10^{-11}\f$ |
+
+At \f$k = 1\f$, where EP is exact, the implementation is compared directly against \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()". The gradient identities are checked against five-point central differences of \f$\log Z_{\mathrm{EP}}\f$ (\f$h = 10^{-3}\f$) on three cases at \f$k = 3, 4, 6\f$.
+
+#### Approximation against the exact integral
+
+In `benchmarks/math_gaussian_laplace_ep.cpp`, measured on the gcc/OpenMP build, EP is compared with \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" across 276 cells for \f$k = 2\f$ to \f$6\f$ (five covariance families, four rate patterns, three mean distances; at \f$k = 5\f$ and \f$6\f$, the exact route uses a lattice with noise of about \f$10^{-5}\f$ to \f$10^{-4}\f$). All 276 cells converged at damping `1` in at most 15 sweeps. Errors are absolute for \f$\log Z\f$, in exact standard deviations for the mean, and in exact standard-deviation products for the covariance:
+
+| \f$k\f$ | Cells | \f$\log Z\f$ worst | \f$\log Z\f$ median | Mean worst | Mean median | Covariance worst | Covariance median |
+|---|---|---|---|---|---|---|---|
+| 2 | 60 | \f$1.655 \times 10^{-2}\f$ | \f$8.684 \times 10^{-5}\f$ | \f$1.685 \times 10^{-2}\f$ | \f$3.576 \times 10^{-5}\f$ | \f$9.555 \times 10^{-2}\f$ | \f$1.110 \times 10^{-3}\f$ |
+| 3 | 60 | \f$2.049 \times 10^{-2}\f$ | \f$1.584 \times 10^{-4}\f$ | \f$1.505 \times 10^{-2}\f$ | \f$1.015 \times 10^{-4}\f$ | \f$1.178 \times 10^{-1}\f$ | \f$1.595 \times 10^{-3}\f$ |
+| 4 | 60 | \f$6.221 \times 10^{-3}\f$ | \f$2.557 \times 10^{-4}\f$ | \f$1.857 \times 10^{-3}\f$ | \f$2.520 \times 10^{-5}\f$ | \f$2.641 \times 10^{-2}\f$ | \f$1.777 \times 10^{-3}\f$ |
+| 5 | 48 | \f$3.505 \times 10^{-2}\f$ | \f$3.215 \times 10^{-4}\f$ | \f$2.212 \times 10^{-2}\f$ | \f$1.150 \times 10^{-5}\f$ | \f$1.595 \times 10^{-1}\f$ | \f$1.808 \times 10^{-3}\f$ |
+| 6 | 48 | \f$1.226 \times 10^{-2}\f$ | \f$3.976 \times 10^{-4}\f$ | \f$1.714 \times 10^{-2}\f$ | \f$2.537 \times 10^{-5}\f$ | \f$4.056 \times 10^{-2}\f$ | \f$1.982 \times 10^{-3}\f$ |
+
+By covariance family across \f$k = 2\f$ to \f$6\f$, worst \f$|\log Z_{\mathrm{EP}} - \log I|\f$ is:
+
+| Covariance | \f$k = 2\f$ | \f$k = 3\f$ | \f$k = 4\f$ | \f$k = 5\f$ | \f$k = 6\f$ |
+|---|---|---|---|---|---|
+| `equi 0.1` | \f$8.046 \times 10^{-6}\f$ | \f$7.041 \times 10^{-6}\f$ | \f$1.421 \times 10^{-5}\f$ | \f$1.221 \times 10^{-5}\f$ | \f$1.920 \times 10^{-5}\f$ |
+| `equi 0.5` | \f$1.641 \times 10^{-3}\f$ | \f$5.646 \times 10^{-4}\f$ | \f$1.231 \times 10^{-3}\f$ | \f$8.633 \times 10^{-4}\f$ | \f$1.454 \times 10^{-3}\f$ |
+| `equi 0.9` | \f$1.655 \times 10^{-2}\f$ | \f$2.049 \times 10^{-2}\f$ | \f$6.221 \times 10^{-3}\f$ | \f$3.505 \times 10^{-2}\f$ | \f$1.226 \times 10^{-2}\f$ |
+| `equi -0.3` | \f$2.444 \times 10^{-4}\f$ | \f$2.360 \times 10^{-4}\f$ | \f$1.992 \times 10^{-3}\f$ | - | - |
+| `tri` | \f$1.236 \times 10^{-3}\f$ | \f$2.476 \times 10^{-3}\f$ | \f$4.070 \times 10^{-3}\f$ | \f$5.601 \times 10^{-3}\f$ | \f$7.172 \times 10^{-3}\f$ |
+
+For larger dimensions, the benchmark uses a transfer-recursion oracle with Richardson extrapolation on tridiagonal-precision chains (`diff`, `gmc0.5`, `gmc0.9`). Checked against \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" on 54 chain cells (\f$k = 2\f$ to \f$4\f$) on gcc/OpenMP, the oracle differs by at most \f$2.938 \times 10^{-10}\f$ on \f$\log I\f$, \f$8.121 \times 10^{-11}\f$ on the mean, and \f$3.649 \times 10^{-10}\f$ on the covariance (worst stated oracle accuracy \f$1.645 \times 10^{-7}\f$, \f$1.349 \times 10^{-8}\f$, and \f$1.337 \times 10^{-8}\f$). Over 144 chain cells up to \f$k = 100\f$ (all converged at damping `1`, worst stated oracle accuracy \f$4.1 \times 10^{-6}\f$ on \f$\log I\f$ and \f$1.7 \times 10^{-8}\f$ on mean and covariance), errors on gcc/OpenMP are:
+
+| Chain | \f$k\f$ | \f$\log Z\f$ worst | \f$\log Z\f$ per index worst | \f$\log Z\f$ per index median | Mean worst | Covariance worst | Sweeps |
+|---|---|---|---|---|---|---|---|
+| `diff` | 6 | \f$7.17 \times 10^{-3}\f$ | \f$1.19 \times 10^{-3}\f$ | \f$1.10 \times 10^{-4}\f$ | \f$2.06 \times 10^{-3}\f$ | \f$1.33 \times 10^{-2}\f$ | 10 |
+| `diff` | 20 | \f$2.90 \times 10^{-2}\f$ | \f$1.45 \times 10^{-3}\f$ | \f$1.66 \times 10^{-4}\f$ | \f$2.63 \times 10^{-3}\f$ | \f$1.33 \times 10^{-2}\f$ | 12 |
+| `diff` | 50 | \f$7.57 \times 10^{-2}\f$ | \f$1.51 \times 10^{-3}\f$ | \f$1.80 \times 10^{-4}\f$ | \f$2.63 \times 10^{-3}\f$ | \f$1.33 \times 10^{-2}\f$ | 12 |
+| `diff` | 100 | \f$1.54 \times 10^{-1}\f$ | \f$1.54 \times 10^{-3}\f$ | \f$1.85 \times 10^{-4}\f$ | \f$2.63 \times 10^{-3}\f$ | \f$1.33 \times 10^{-2}\f$ | 12 |
+| `gmc0.5` | 6 | \f$6.63 \times 10^{-3}\f$ | \f$1.10 \times 10^{-3}\f$ | \f$5.53 \times 10^{-5}\f$ | \f$1.35 \times 10^{-3}\f$ | \f$1.80 \times 10^{-2}\f$ | 11 |
+| `gmc0.5` | 20 | \f$2.65 \times 10^{-2}\f$ | \f$1.32 \times 10^{-3}\f$ | \f$5.91 \times 10^{-5}\f$ | \f$1.38 \times 10^{-3}\f$ | \f$1.78 \times 10^{-2}\f$ | 13 |
+| `gmc0.5` | 50 | \f$6.91 \times 10^{-2}\f$ | \f$1.38 \times 10^{-3}\f$ | \f$5.98 \times 10^{-5}\f$ | \f$1.38 \times 10^{-3}\f$ | \f$1.78 \times 10^{-2}\f$ | 13 |
+| `gmc0.5` | 100 | \f$1.40 \times 10^{-1}\f$ | \f$1.40 \times 10^{-3}\f$ | \f$5.90 \times 10^{-5}\f$ | \f$1.38 \times 10^{-3}\f$ | \f$1.78 \times 10^{-2}\f$ | 13 |
+| `gmc0.9` | 6 | \f$6.44 \times 10^{-3}\f$ | \f$1.07 \times 10^{-3}\f$ | \f$3.10 \times 10^{-4}\f$ | \f$5.40 \times 10^{-3}\f$ | \f$3.68 \times 10^{-2}\f$ | 12 |
+| `gmc0.9` | 20 | \f$3.25 \times 10^{-2}\f$ | \f$1.62 \times 10^{-3}\f$ | \f$2.53 \times 10^{-4}\f$ | \f$1.38 \times 10^{-2}\f$ | \f$4.94 \times 10^{-2}\f$ | 15 |
+| `gmc0.9` | 50 | \f$5.95 \times 10^{-2}\f$ | \f$1.19 \times 10^{-3}\f$ | \f$2.32 \times 10^{-4}\f$ | \f$2.25 \times 10^{-2}\f$ | \f$5.31 \times 10^{-2}\f$ | 17 |
+| `gmc0.9` | 100 | \f$9.20 \times 10^{-2}\f$ | \f$9.20 \times 10^{-4}\f$ | \f$1.68 \times 10^{-4}\f$ | \f$2.28 \times 10^{-2}\f$ | \f$5.31 \times 10^{-2}\f$ | 18 |
+
+Full measurement records are in `docs/numerics.md`.
 
 ## Speed
+
+### Exact orthant sum
 
 Evaluating the integral or its moments requires \f$2^k\f$ orthant probabilities. The table reports seconds per evaluation measured on one thread with gcc `-O3`, for a one-factor covariance of correlation \f$0.9\f$, \f$\lambda_i \sqrt{\Sigma_{ii}} = 10\f$, and \f$m\f$ at the kink:
 
@@ -108,6 +217,67 @@ For \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()
 | 4 | \f$2.0 \times 10^{9}\f$ | \f$2.9 \times 10^{9}\f$ | \f$2.9 \times 10^{9}\f$ | \f$2.0 \times 10^{9}\f$ |
 
 Order \f$2\f$ costs the same as \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()", while orders \f$4\f$ and \f$7\f$ take about \f$3\f$ times as long at \f$k = 2\f$, \f$8\f$ to \f$9.5\f$ times at \f$k = 3\f$, and \f$1.5\f$ to \f$1.8\f$ times at \f$k = 4\f$. On the GPU one call is one thread of serial work.
+
+### Expectation Propagation
+
+The table reports median seconds per call (5 repetitions, 1 for \f$k \ge 500\f$) on `gmc` (\f$\Sigma_{ij} = 0.9^{|i-j|}\f$) and `diff` (\f$2\f$ on the diagonal, \f$-1\f$ on first off-diagonals) chain problems with mixed means. Every run converged at the first damping level (`1`).
+
+| Covariance | \f$k\f$ | \f$\lambda_i \sqrt{\Sigma_{ii}}\f$ | Sweeps | gcc host (s) | CUDA host (s) | CUDA GPU 1 thread (s) |
+|---|---|---|---|---|---|---|
+| `gmc` | 2 | 1 | 10 | \f$1.83 \times 10^{-5}\f$ | \f$1.92 \times 10^{-5}\f$ | \f$1.22 \times 10^{-3}\f$ |
+| `gmc` | 2 | 3 | 13 | \f$1.10 \times 10^{-5}\f$ | \f$1.04 \times 10^{-5}\f$ | \f$7.28 \times 10^{-4}\f$ |
+| `gmc` | 2 | 9 | 10 | \f$6.00 \times 10^{-6}\f$ | \f$6.70 \times 10^{-6}\f$ | \f$4.85 \times 10^{-4}\f$ |
+| `gmc` | 4 | 1 | 9 | \f$3.51 \times 10^{-5}\f$ | \f$3.47 \times 10^{-5}\f$ | \f$2.22 \times 10^{-3}\f$ |
+| `gmc` | 4 | 3 | 9 | \f$4.07 \times 10^{-5}\f$ | \f$4.31 \times 10^{-5}\f$ | \f$2.80 \times 10^{-3}\f$ |
+| `gmc` | 4 | 9 | 8 | \f$1.67 \times 10^{-5}\f$ | \f$1.72 \times 10^{-5}\f$ | \f$1.30 \times 10^{-3}\f$ |
+| `gmc` | 6 | 1 | 9 | \f$7.73 \times 10^{-5}\f$ | \f$7.57 \times 10^{-5}\f$ | \f$5.13 \times 10^{-3}\f$ |
+| `gmc` | 6 | 3 | 9 | \f$6.48 \times 10^{-5}\f$ | \f$6.56 \times 10^{-5}\f$ | \f$4.43 \times 10^{-3}\f$ |
+| `gmc` | 6 | 9 | 8 | \f$2.93 \times 10^{-5}\f$ | \f$3.24 \times 10^{-5}\f$ | \f$2.26 \times 10^{-3}\f$ |
+| `gmc` | 20 | 1 | 10 | \f$1.60 \times 10^{-4}\f$ | \f$1.71 \times 10^{-4}\f$ | \f$1.36 \times 10^{-2}\f$ |
+| `gmc` | 20 | 3 | 9 | \f$2.62 \times 10^{-4}\f$ | \f$2.83 \times 10^{-4}\f$ | \f$1.83 \times 10^{-2}\f$ |
+| `gmc` | 20 | 9 | 8 | \f$1.37 \times 10^{-4}\f$ | \f$1.05 \times 10^{-4}\f$ | \f$9.32 \times 10^{-3}\f$ |
+| `gmc` | 50 | 1 | 11 | \f$6.03 \times 10^{-4}\f$ | \f$6.96 \times 10^{-4}\f$ | \f$8.22 \times 10^{-2}\f$ |
+| `gmc` | 50 | 3 | 9 | \f$8.12 \times 10^{-4}\f$ | \f$9.73 \times 10^{-4}\f$ | \f$9.17 \times 10^{-2}\f$ |
+| `gmc` | 50 | 9 | 8 | \f$5.50 \times 10^{-4}\f$ | \f$7.15 \times 10^{-4}\f$ | \f$6.31 \times 10^{-2}\f$ |
+| `gmc` | 100 | 1 | 11 | \f$3.48 \times 10^{-3}\f$ | \f$4.64 \times 10^{-3}\f$ | 0.537 |
+| `gmc` | 100 | 3 | 9 | \f$3.36 \times 10^{-3}\f$ | \f$4.57 \times 10^{-3}\f$ | 0.552 |
+| `gmc` | 100 | 9 | 8 | \f$2.98 \times 10^{-3}\f$ | \f$3.72 \times 10^{-3}\f$ | 0.417 |
+| `gmc` | 200 | 1 | 11 | \f$2.84 \times 10^{-2}\f$ | \f$3.37 \times 10^{-2}\f$ | - |
+| `gmc` | 200 | 3 | 9 | \f$2.50 \times 10^{-2}\f$ | \f$3.32 \times 10^{-2}\f$ | - |
+| `gmc` | 200 | 9 | 8 | \f$2.13 \times 10^{-2}\f$ | \f$2.03 \times 10^{-2}\f$ | - |
+| `gmc` | 500 | 1 | 11 | 0.397 | 0.447 | - |
+| `gmc` | 500 | 3 | 9 | 0.316 | 0.382 | - |
+| `gmc` | 500 | 9 | 8 | 0.282 | 0.352 | - |
+| `gmc` | 1000 | 1 | 11 | 3.10 | 3.64 | - |
+| `gmc` | 1000 | 3 | 9 | 2.78 | 3.21 | - |
+| `gmc` | 1000 | 9 | 8 | 2.45 | 2.81 | - |
+| `diff` | 2 | 1 | 6 | \f$1.17 \times 10^{-5}\f$ | \f$1.19 \times 10^{-5}\f$ | \f$6.87 \times 10^{-4}\f$ |
+| `diff` | 2 | 3 | 6 | \f$9.70 \times 10^{-6}\f$ | \f$1.00 \times 10^{-5}\f$ | \f$6.41 \times 10^{-4}\f$ |
+| `diff` | 2 | 9 | 4 | \f$4.10 \times 10^{-6}\f$ | \f$4.10 \times 10^{-6}\f$ | \f$3.15 \times 10^{-4}\f$ |
+| `diff` | 4 | 1 | 8 | \f$2.25 \times 10^{-5}\f$ | \f$2.28 \times 10^{-5}\f$ | \f$1.36 \times 10^{-3}\f$ |
+| `diff` | 4 | 3 | 8 | \f$2.67 \times 10^{-5}\f$ | \f$2.75 \times 10^{-5}\f$ | \f$1.74 \times 10^{-3}\f$ |
+| `diff` | 4 | 9 | 6 | \f$1.18 \times 10^{-5}\f$ | \f$1.24 \times 10^{-5}\f$ | \f$9.58 \times 10^{-4}\f$ |
+| `diff` | 6 | 1 | 9 | \f$3.33 \times 10^{-5}\f$ | \f$3.40 \times 10^{-5}\f$ | \f$2.08 \times 10^{-3}\f$ |
+| `diff` | 6 | 3 | 9 | \f$4.64 \times 10^{-5}\f$ | \f$4.79 \times 10^{-5}\f$ | \f$3.04 \times 10^{-3}\f$ |
+| `diff` | 6 | 9 | 7 | \f$2.15 \times 10^{-5}\f$ | \f$2.25 \times 10^{-5}\f$ | \f$1.71 \times 10^{-3}\f$ |
+| `diff` | 20 | 1 | 10 | \f$1.14 \times 10^{-4}\f$ | \f$1.21 \times 10^{-4}\f$ | \f$1.06 \times 10^{-2}\f$ |
+| `diff` | 20 | 3 | 12 | \f$2.29 \times 10^{-4}\f$ | \f$2.40 \times 10^{-4}\f$ | \f$1.93 \times 10^{-2}\f$ |
+| `diff` | 20 | 9 | 9 | \f$1.18 \times 10^{-4}\f$ | \f$1.27 \times 10^{-4}\f$ | \f$1.23 \times 10^{-2}\f$ |
+| `diff` | 50 | 1 | 10 | \f$4.78 \times 10^{-4}\f$ | \f$5.54 \times 10^{-4}\f$ | \f$8.16 \times 10^{-2}\f$ |
+| `diff` | 50 | 3 | 12 | \f$8.21 \times 10^{-4}\f$ | \f$9.10 \times 10^{-4}\f$ | 0.115 |
+| `diff` | 50 | 9 | 10 | \f$5.76 \times 10^{-4}\f$ | \f$6.30 \times 10^{-4}\f$ | \f$9.02 \times 10^{-2}\f$ |
+| `diff` | 100 | 1 | 10 | \f$2.70 \times 10^{-3}\f$ | \f$3.07 \times 10^{-3}\f$ | 0.490 |
+| `diff` | 100 | 3 | 12 | \f$3.66 \times 10^{-3}\f$ | \f$4.16 \times 10^{-3}\f$ | 0.651 |
+| `diff` | 100 | 9 | 10 | \f$2.80 \times 10^{-3}\f$ | \f$3.34 \times 10^{-3}\f$ | 0.524 |
+| `diff` | 200 | 1 | 10 | \f$2.08 \times 10^{-2}\f$ | \f$2.32 \times 10^{-2}\f$ | - |
+| `diff` | 200 | 3 | 12 | \f$2.53 \times 10^{-2}\f$ | \f$2.68 \times 10^{-2}\f$ | - |
+| `diff` | 200 | 9 | 10 | \f$1.92 \times 10^{-2}\f$ | \f$2.26 \times 10^{-2}\f$ | - |
+| `diff` | 500 | 1 | 10 | 0.446 | 0.585 | - |
+| `diff` | 500 | 3 | 12 | 0.370 | 0.467 | - |
+| `diff` | 500 | 9 | 10 | 0.345 | 0.410 | - |
+| `diff` | 1000 | 1 | 10 | 3.34 | 4.68 | - |
+| `diff` | 1000 | 3 | 12 | 3.30 | 4.70 | - |
+| `diff` | 1000 | 9 | 10 | 2.54 | 3.47 | - |
 
 ## Example
 
@@ -147,6 +317,29 @@ double eval_gaussian_laplace() {
 }
 \endcode
 
+The next example evaluates the Expectation Propagation approximation on the same problem and reads back the convergence status:
+
+\code{.cpp}
+#include <laplace/math/gaussian_laplace_ep.hpp>
+#include <vector>
+
+double eval_gaussian_laplace_ep(laplace::math::gaussian_laplace_ep_status& status) {
+  const int k = 2;
+  const double m[2] = {0.3, -0.5};
+  const double S[3] = {1.0, -0.72, 2.25};
+  const double lam[2] = {0.9, 0.4};
+  std::vector<double> w(laplace::math::gaussian_laplace_ep_scratch(k));
+  double kap[6];  // 1 + k + k * (k + 1) / 2
+
+  const double log_z_ep = laplace::math::gaussian_laplace_ep_cumulants(
+      k, m, S, lam, kap, w.data(), &status);
+  if (!status.converged) return log_z_ep;
+  // status.sweeps holds the sweep count; status.damping holds 1, 0.5, or 0.2
+  // kap[1..2] holds the mean; kap[3..5] holds the packed upper covariance
+  return log_z_ep;
+}
+\endcode
+
 ## Module functions
 
 Functions in this module are called as `laplace::math::NAME`.
@@ -156,8 +349,12 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" — Mean of the Gaussian-lasso law
 - \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" — Covariance of the Gaussian-lasso law
 - \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" — Joint cumulants of the Gaussian-lasso law to order 7
+- \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()" — Workspace size in doubles for Expectation Propagation
+- \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" — Expectation Propagation approximation of \f$\log I\f$, the mean, and the covariance
+- \ref laplace::math::gaussian_laplace_ep_status "gaussian_laplace_ep_status" — Convergence status of `gaussian_laplace_ep_cumulants()`
 
 ## References
 
 - A. Meurer and others (2017), SymPy: symbolic computing in Python, PeerJ Computer Science, 3, e103. https://doi.org/10.7717/peerj-cs.103
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
 */
