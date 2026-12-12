@@ -170,6 +170,58 @@ LAPLACE_HD tilted_cumulants4 tilted4(double mc, double vc, double lam) {
   return t;
 }
 
+struct tilted_cumulants6 {
+  double k1, k2, k3, k4, k5, k6;
+};
+
+// first six cumulants of the law proportional to N(s; mc, vc) exp(-lam |s|), lam > 0
+LAPLACE_HD tilted_cumulants6 tilted6(double mc, double vc, double lam) {
+  const tilted_cumulants4 t4 = tilted4(mc, vc, lam);
+  const double sd = Kokkos::sqrt(vc);
+  const double cp = (lam * vc - mc) / sd, cm = (lam * vc + mc) / sd;
+  const double lp = log_mills(cp), lm = log_mills(cm);
+  const double d = lm - lp, e = math::exp(-Kokkos::fabs(d));
+  const double big = 1.0 / (1.0 + e), small = e / (1.0 + e);
+  const double wp = d > 0.0 ? small : big, wm = d > 0.0 ? big : small;
+  const double sd_vc = sd * vc, vc2 = vc * vc, sd_vc2 = sd * vc2, vc3 = vc2 * vc;
+  const double kp1 = -sd * log_mills_d1(cp), kn1 = sd * log_mills_d1(cm);
+  const double kp2 = vc * log_mills_d2(cp), kn2 = vc * log_mills_d2(cm);
+  const double kp3 = -sd_vc * log_mills_d3(cp), kn3 = sd_vc * log_mills_d3(cm);
+  const double kp4 = vc2 * log_mills_d4(cp), kn4 = vc2 * log_mills_d4(cm);
+  const double kp5 = -sd_vc2 * log_mills_d5(cp), kn5 = sd_vc2 * log_mills_d5(cm);
+  const double kp6 = vc3 * log_mills_d6(cp), kn6 = vc3 * log_mills_d6(cm);
+  const double D = kp1 - kn1;
+  const double dp = wm * D, dn = -wp * D;
+  const double up2 = kp2;
+  const double up3 = kp3;
+  const double up4 = kp4 + 3.0 * kp2 * kp2;
+  const double up5 = kp5 + 10.0 * kp3 * kp2;
+  const double up6 = kp6 + 15.0 * kp4 * kp2 + 10.0 * kp3 * kp3 + 15.0 * kp2 * kp2 * kp2;
+  const double un2 = kn2;
+  const double un3 = kn3;
+  const double un4 = kn4 + 3.0 * kn2 * kn2;
+  const double un5 = kn5 + 10.0 * kn3 * kn2;
+  const double un6 = kn6 + 15.0 * kn4 * kn2 + 10.0 * kn3 * kn3 + 15.0 * kn2 * kn2 * kn2;
+  const double dp2 = dp * dp, dp3 = dp2 * dp, dp4 = dp2 * dp2, dp5 = dp4 * dp, dp6 = dp3 * dp3;
+  const double dn2 = dn * dn, dn3 = dn2 * dn, dn4 = dn2 * dn2, dn5 = dn4 * dn, dn6 = dn3 * dn3;
+  const double M2 = wp * (dp2 + up2) + wm * (dn2 + un2);
+  const double M3 = wp * (dp3 + 3.0 * up2 * dp + up3) + wm * (dn3 + 3.0 * un2 * dn + un3);
+  const double M4 = wp * (dp4 + 6.0 * up2 * dp2 + 4.0 * up3 * dp + up4) +
+                    wm * (dn4 + 6.0 * un2 * dn2 + 4.0 * un3 * dn + un4);
+  const double M5 = wp * (dp5 + 10.0 * up2 * dp3 + 10.0 * up3 * dp2 + 5.0 * up4 * dp + up5) +
+                    wm * (dn5 + 10.0 * un2 * dn3 + 10.0 * un3 * dn2 + 5.0 * un4 * dn + un5);
+  const double M6 = wp * (dp6 + 15.0 * up2 * dp4 + 20.0 * up3 * dp3 + 15.0 * up4 * dp2 + 6.0 * up5 * dp + up6) +
+                    wm * (dn6 + 15.0 * un2 * dn4 + 20.0 * un3 * dn3 + 15.0 * un4 * dn2 + 6.0 * un5 * dn + un6);
+  tilted_cumulants6 t;
+  t.k1 = t4.k1;
+  t.k2 = t4.k2;
+  t.k3 = t4.k3;
+  t.k4 = t4.k4;
+  t.k5 = M5 - 10.0 * M3 * M2;
+  t.k6 = M6 - 15.0 * M4 * M2 - 10.0 * M3 * M3 + 30.0 * M2 * M2 * M2;
+  return t;
+}
+
 // LU factorization with partial pivoting by rows, in place on row-major n x n matrix A.
 // Stores row permutation indices in piv (length n) as doubles; returns false on a zero or non-finite pivot.
 LAPLACE_HD bool lu_factor(int n, double* A, double* piv) {
@@ -411,17 +463,17 @@ LAPLACE_HD double gaussian_laplace_ep_cumulants(int k, const double* m, const do
 
 /**
  * \ingroup gaussian_laplace
- * \brief Workspace size in doubles of gaussian_laplace_ep_response_scratch(): \f$5k^2 + 12k\f$.
+ * \brief Workspace size in doubles of gaussian_laplace_ep_response_scratch(): \f$8k^2 + 19k\f$.
  *
  * Returns the number of `double` elements required in `r` for dimension `k`.
  *
  * \param k Dimension, \f$k \ge 1\f$.
- * \return \f$5k^2 + 12k\f$, the required length of `r` in doubles.
+ * \return \f$8k^2 + 19k\f$, the required length of `r` in doubles.
  *
  * \see gaussian_laplace_ep_response_scratch(), gaussian_laplace_ep_tangent(),
- *      gaussian_laplace_ep_adjoint()
+ *      gaussian_laplace_ep_second_tangent(), gaussian_laplace_ep_adjoint()
  */
-LAPLACE_HD int gaussian_laplace_ep_response_scratch_size(int k) { return 5 * k * k + 12 * k; }
+LAPLACE_HD int gaussian_laplace_ep_response_scratch_size(int k) { return 8 * k * k + 19 * k; }
 
 /**
  * \ingroup gaussian_laplace
@@ -443,7 +495,7 @@ LAPLACE_HD int gaussian_laplace_ep_response_scratch_size(int k) { return 5 * k *
  * \param w Unmodified workspace of at least `gaussian_laplace_ep_scratch(k)` doubles from a
  *        converged gaussian_laplace_ep_cumulants() call.
  * \param r Response workspace of at least `gaussian_laplace_ep_response_scratch_size(k)`
- *        (\f$5k^2 + 12k\f$) doubles.
+ *        (\f$8k^2 + 19k\f$) doubles.
  * \return `true` if \f$J\f$ was built and factored; `false` on an improper cavity or singular \f$J\f$.
  *
  * \see gaussian_laplace_ep_response_scratch_size(), gaussian_laplace_ep_tangent(),
@@ -527,7 +579,8 @@ LAPLACE_HD bool gaussian_laplace_ep_response_scratch(int k, const double* lam, c
  * \param dV Output derivative \f$\mathrm{d}V / \mathrm{d}\varepsilon\f$ (\f$k \times k\f$, row-major).
  *
  * \see gaussian_laplace_ep_response_scratch_size(), gaussian_laplace_ep_response_scratch(),
- *      gaussian_laplace_ep_adjoint(), gaussian_laplace_ep_cumulants()
+ *      gaussian_laplace_ep_second_tangent(), gaussian_laplace_ep_adjoint(),
+ *      gaussian_laplace_ep_cumulants()
  */
 LAPLACE_HD void gaussian_laplace_ep_tangent(int k, const double* w, double* r, const double* c, const double* M,
                                             double* dmu, double* dV) {
@@ -585,6 +638,169 @@ LAPLACE_HD void gaussian_laplace_ep_tangent(int k, const double* w, double* r, c
     for (int j = 0; j < k; ++j) {
       const double vt = V[i * k + j] * x2[j];
       for (int l = 0; l < k; ++l) dV[i * k + l] -= vt * V[j * k + l];
+    }
+}
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Second directional derivative of EP's mean and covariance along two tilts of the Gaussian
+ *        natural parameters.
+ *
+ * Tilting the Gaussian factor
+ * \f$N(s; m, \Sigma) \to N(s; m, \Sigma) \exp(\varepsilon_a (c_a' s + s' M_a s / 2) + \varepsilon_b (c_b' s + s' M_b s / 2))\f$
+ * with \f$c_a, c_b \in \mathbb{R}^k\f$ and symmetric \f$M_a, M_b \in \mathbb{R}^{k \times k}\f$,
+ * computes \f$(\partial^2 \mu / (\partial \varepsilon_a \partial \varepsilon_b),\, \partial^2 V / (\partial \varepsilon_a \partial \varepsilon_b))\f$
+ * at \f$\varepsilon_a = \varepsilon_b = 0\f$ following EP's fixed point. The result is symmetric in
+ * \f$(a, b)\f$.
+ *
+ * Calls gaussian_laplace_ep_tangent() twice internally to obtain the first-order derivatives along
+ * \f$a\f$ and \f$b\f$, evaluates per-site tilted cumulants to order 6 to form the second-order
+ * residual right-hand side, and solves once with the factored Jacobian in `r`. Cost is
+ * \f$O(k^3)\f$.
+ *
+ * Must be called after a converged gaussian_laplace_ep_cumulants() with `w` unchanged, a `true`
+ * return of gaussian_laplace_ep_response_scratch() on `r` with the same `k`, `lam`, and `w`, and
+ * symmetric `M_a`, `M_b`.
+ *
+ * \param k Dimension, \f$k \ge 1\f$.
+ * \param lam Non-negative finite rates \f$\lambda_j \ge 0\f$ (\f$k\f$ elements, same as in
+ *        gaussian_laplace_ep_cumulants() and gaussian_laplace_ep_response_scratch()).
+ * \param w Unmodified workspace of at least `gaussian_laplace_ep_scratch(k)` doubles from a
+ *        converged gaussian_laplace_ep_cumulants() call.
+ * \param r Response workspace of at least `gaussian_laplace_ep_response_scratch_size(k)` doubles
+ *        prepared by a `true` return of gaussian_laplace_ep_response_scratch() (temporaries inside
+ *        `r` are overwritten; the factored Jacobian and per-site coefficients are preserved).
+ * \param c_a First linear tilt direction \f$c_a\f$ (\f$k\f$ elements).
+ * \param M_a First symmetric quadratic tilt direction \f$M_a\f$ (\f$k \times k\f$, row-major).
+ * \param c_b Second linear tilt direction \f$c_b\f$ (\f$k\f$ elements).
+ * \param M_b Second symmetric quadratic tilt direction \f$M_b\f$ (\f$k \times k\f$, row-major).
+ * \param d2mu Output second derivative \f$\partial^2 \mu / (\partial \varepsilon_a \partial \varepsilon_b)\f$
+ *        (\f$k\f$ elements).
+ * \param d2V Output second derivative \f$\partial^2 V / (\partial \varepsilon_a \partial \varepsilon_b)\f$
+ *        (\f$k \times k\f$, row-major, returned symmetric).
+ *
+ * \see gaussian_laplace_ep_tangent(), gaussian_laplace_ep_adjoint(),
+ *      gaussian_laplace_ep_response_scratch(), gaussian_laplace_ep_response_scratch_size(),
+ *      gaussian_laplace_ep_cumulants()
+ */
+LAPLACE_HD void gaussian_laplace_ep_second_tangent(int k, const double* lam, const double* w, double* r,
+                                                   const double* c_a, const double* M_a, const double* c_b,
+                                                   const double* M_b, double* d2mu, double* d2V) {
+  using namespace detail_gaussian_laplace_ep;
+  const double* V = w + k * k;
+  const double* mu = w + 4 * k * k;
+  const double* tau = mu + k;
+  const double* nu = tau + k;
+  const double* J = r;
+  const double* piv = r + 4 * k * k;
+  double* T = r + 4 * k * k + 2 * k;
+  const double* sa = T + k * k;
+  const double* sb1 = sa + k;
+  const double* sb2 = sb1 + k;
+  double* x1 = T + k * k + 6 * k;
+  double* x2 = x1 + k;
+  double* x3 = x2 + k;
+  double* e = r + 5 * k * k + 12 * k;
+  double* dmu_a = e;
+  double* dV_a = dmu_a + k;
+  double* dtau_a = dV_a + k * k;
+  double* dnu_a = dtau_a + k;
+  double* dmu_b = dnu_a + k;
+  double* dV_b = dmu_b + k;
+  double* dtau_b = dV_b + k * k;
+  double* dnu_b = dtau_b + k;
+  double* Y = dnu_b + k;
+  double* y = Y + k * k;
+  // 1. First-order tangent along a, saving site derivatives (dtau_a, dnu_a) from (x2, x3).
+  gaussian_laplace_ep_tangent(k, w, r, c_a, M_a, dmu_a, dV_a);
+  for (int j = 0; j < k; ++j) {
+    dtau_a[j] = x2[j];
+    dnu_a[j] = x3[j];
+  }
+  // 2. First-order tangent along b, saving site derivatives (dtau_b, dnu_b) from (x2, x3).
+  gaussian_laplace_ep_tangent(k, w, r, c_b, M_b, dmu_b, dV_b);
+  for (int j = 0; j < k; ++j) {
+    dtau_b[j] = x2[j];
+    dnu_b[j] = x3[j];
+  }
+  // 3. Second-order changes with the sites' second derivatives held at zero.
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = dtau_a[i] * dV_b[i * k + l] + dtau_b[i] * dV_a[i * k + l];
+      for (int p = 0; p < k; ++p) s -= M_a[i * k + p] * dV_b[p * k + l] + M_b[i * k + p] * dV_a[p * k + l];
+      Y[i * k + l] = s;
+    }
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = 0.0;
+      for (int p = 0; p < k; ++p) s += V[i * k + p] * Y[p * k + l];
+      d2V[i * k + l] = -s;
+    }
+  for (int i = 0; i < k; ++i) {
+    double s = dtau_a[i] * dmu_b[i] + dtau_b[i] * dmu_a[i];
+    for (int p = 0; p < k; ++p) s -= M_a[i * k + p] * dmu_b[p] + M_b[i * k + p] * dmu_a[p];
+    y[i] = s;
+  }
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int p = 0; p < k; ++p) s += V[i * k + p] * y[p];
+    d2mu[i] = -s;
+  }
+  // 4. Per-site second-order residual right-hand side in contiguous (x2, x3).
+  for (int j = 0; j < k; ++j) {
+    const double m = mu[j], v = V[j * k + j];
+    double k3 = 0.0, k4 = 0.0, k5 = 0.0, k6 = 0.0;
+    if (lam[j] != 0.0) {
+      const double tc = 1.0 / v - tau[j], nc = m / v - nu[j];
+      const double vc = 1.0 / tc, mc = nc * vc;
+      const tilted_cumulants6 t = tilted6(mc, vc, lam[j]);
+      k3 = t.k3;
+      k4 = t.k4;
+      k5 = t.k5;
+      k6 = t.k6;
+    }
+    const double g1 = -0.5 * (k3 + 2.0 * m * v);
+    const double g2 = -0.5 * (k4 + 2.0 * m * k3 + 2.0 * v * v);
+    const double g3 = -0.5 * (k5 + 2.0 * m * k4 + 6.0 * v * k3);
+    const double g4 = -0.5 * (k6 + 2.0 * m * k5 + 8.0 * v * k4 + 6.0 * k3 * k3);
+    const double h1 = -0.5 * (g3 + 2.0 * g1 * v + 2.0 * m * g2);
+    const double h2 = -0.5 * (g4 + 2.0 * g1 * k3 + 2.0 * m * g3 + 4.0 * v * g2);
+    const double v2 = v * v, v3 = v2 * v;
+    const double dm_a = dmu_a[j], dv_a = dV_a[j * k + j];
+    const double dm_b = dmu_b[j], dv_b = dV_b[j * k + j];
+    const double dn_a = dm_a / v - m * dv_a / v2 - dnu_a[j];
+    const double dt_a = -dv_a / v2 - dtau_a[j];
+    const double dn_b = dm_b / v - m * dv_b / v2 - dnu_b[j];
+    const double dt_b = -dv_b / v2 - dtau_b[j];
+    const double n2 = -(dm_a * dv_b + dm_b * dv_a) / v2 + 2.0 * m * dv_a * dv_b / v3;
+    const double t2 = 2.0 * dv_a * dv_b / v3;
+    const double dndt = dn_a * dt_b + dt_a * dn_b;
+    const double F1 = k3 * dn_a * dn_b + g2 * dndt + h1 * dt_a * dt_b + v * n2 + g1 * t2;
+    const double F2 = k4 * dn_a * dn_b + g3 * dndt + h2 * dt_a * dt_b + k3 * n2 + g2 * t2;
+    const double d2vjj = d2V[j * k + j];
+    x2[j] = -(sb1[j] * d2vjj + F1);
+    x3[j] = -(sa[j] * d2mu[j] + sb2[j] * d2vjj + F2);
+  }
+  // 5. Solve J (d2tau, d2nu) = rhs in place on (x2, x3).
+  lu_solve(2 * k, J, piv, x2);
+  // 6. Add the sites' second-order contributions: d2tau = x2, d2nu = x3.
+  for (int j = 0; j < k; ++j) x1[j] = x3[j] - x2[j] * mu[j];
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int j = 0; j < k; ++j) s += V[i * k + j] * x1[j];
+    d2mu[i] += s;
+  }
+  for (int i = 0; i < k; ++i)
+    for (int j = 0; j < k; ++j) {
+      const double vt = V[i * k + j] * x2[j];
+      for (int l = 0; l < k; ++l) d2V[i * k + l] -= vt * V[j * k + l];
+    }
+  // 7. Symmetrize d2V.
+  for (int i = 0; i < k; ++i)
+    for (int l = i + 1; l < k; ++l) {
+      const double sym = 0.5 * (d2V[i * k + l] + d2V[l * k + i]);
+      d2V[i * k + l] = sym;
+      d2V[l * k + i] = sym;
     }
 }
 

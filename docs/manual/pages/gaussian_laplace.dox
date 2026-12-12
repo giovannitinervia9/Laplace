@@ -111,13 +111,34 @@ For each site \f$j\f$ with \f$\lambda_j > 0\f$, the third and fourth tilted cumu
 \f]
 so the sites move by \f$(\mathrm{d}\tau, \mathrm{d}\nu) = -J^{-1} \mathrm{d}R\f$.
 
-\ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" builds \f$J\f$ and factors it in place by Gaussian elimination with partial pivoting inside the response workspace `r`, whose length in doubles is given by \ref laplace::math::gaussian_laplace_ep_response_scratch_size "gaussian_laplace_ep_response_scratch_size()" (\f$5k^2 + 12k\f$). One factorization serves any number of tangent and adjoint calls: \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" solves once with \f$J\f$, and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" solves once with \f$J^\top\f$. Because the gradient of \f$\log Z_{\mathrm{EP}}\f$ in the natural parameters equals the moments of \f$q\f$ at the fixed point, the second directional derivative along two directions \f$(c_a, M_a)\f$ and \f$(c_b, M_b)\f$,
+\ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" builds \f$J\f$ and factors it in place by Gaussian elimination with partial pivoting inside the response workspace `r`, whose length in doubles is given by \ref laplace::math::gaussian_laplace_ep_response_scratch_size "gaussian_laplace_ep_response_scratch_size()" (\f$8k^2 + 19k\f$). One factorization serves any number of tangent, second-tangent, and adjoint calls: \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" and \ref laplace::math::gaussian_laplace_ep_second_tangent "gaussian_laplace_ep_second_tangent()" solve once with \f$J\f$, and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" solves once with \f$J^\top\f$. Because the gradient of \f$\log Z_{\mathrm{EP}}\f$ in the natural parameters equals the moments of \f$q\f$ at the fixed point, the second directional derivative along two directions \f$(c_a, M_a)\f$ and \f$(c_b, M_b)\f$,
 \f[
 \mathrm{D}^2 \log Z_{\mathrm{EP}}[(c_a, M_a), (c_b, M_b)] = c_a^\top \mathrm{d}\mu_b + \frac{1}{2}\bigl\langle M_a,\, \mathrm{d}V_b + \mathrm{d}\mu_b \mu^\top + \mu\,\mathrm{d}\mu_b^\top \bigr\rangle,
 \f]
 is symmetric in \f$a\f$ and \f$b\f$.
 
-Call \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" after a converged call of \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" with the same `k` and `lam` and with the workspace `w` unchanged. It returns `false` if `k < 1`, if any cavity is improper or non-finite, or if \f$J\f$ is singular. Once it returns `true`, \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" can be called repeatedly with the same `k`, `w` unchanged, and `r` preserved across calls.
+Call \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" after a converged call of \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" with the same `k` and `lam` and with the workspace `w` unchanged. It returns `false` if `k < 1`, if any cavity is improper or non-finite, or if \f$J\f$ is singular. Once it returns `true`, \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()", \ref laplace::math::gaussian_laplace_ep_second_tangent "gaussian_laplace_ep_second_tangent()", and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" can be called repeatedly with the same `k`, `w` unchanged, and `r` preserved across calls.
+
+For two tilts \f$(c_a, M_a)\f$ and \f$(c_b, M_b)\f$ of the Gaussian natural parameters, the Gaussian factor \f$N(s; m, \Sigma)\f$ is multiplied by \f$\exp\bigl(\varepsilon_a (c_a^\top s + \frac{1}{2} s^\top M_a s) + \varepsilon_b (c_b^\top s + \frac{1}{2} s^\top M_b s)\bigr)\f$, with \f$c_a, c_b \in \mathbb{R}^k\f$ and symmetric \f$M_a, M_b \in \mathbb{R}^{k \times k}\f$. \ref laplace::math::gaussian_laplace_ep_second_tangent "gaussian_laplace_ep_second_tangent()" computes \f$(\mathrm{d}^2 \mu, \mathrm{d}^2 V) = (\partial^2 \mu / (\partial \varepsilon_a \partial \varepsilon_b),\, \partial^2 V / (\partial \varepsilon_a \partial \varepsilon_b))\f$ at \f$\varepsilon_a = \varepsilon_b = 0\f$ following EP's fixed point, symmetric in \f$a\f$ and \f$b\f$. It first calls \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" along \f$a\f$ and \f$b\f$ to obtain \f$(\mathrm{d}\mu_x, \mathrm{d}V_x)\f$ and the sites' first derivatives \f$(\mathrm{d}\tau_x, \mathrm{d}\nu_x)\f$ for \f$x \in \{a, b\}\f$. With \f$\mathrm{d}P_x = \mathrm{diag}(\mathrm{d}\tau_x) - M_x\f$ denoting the motion of the precision of \f$q\f$, the second-order change with the sites' second derivatives held at zero is
+\f[
+\mathrm{d}^2 \mu_0 = -V\bigl(\mathrm{d}P_a\,\mathrm{d}\mu_b + \mathrm{d}P_b\,\mathrm{d}\mu_a\bigr), \qquad
+\mathrm{d}^2 V_0 = -V\bigl(\mathrm{d}P_a\,\mathrm{d}V_b + \mathrm{d}P_b\,\mathrm{d}V_a\bigr).
+\f]
+Differentiating the fixed-point residuals \f$R_{1,j} = \kappa_{1,j}(n_j, t_j) - \mu_j\f$ and \f$R_{2,j} = \kappa_{2,j}(n_j, t_j) - V_{jj}\f$ twice, where \f$n_j = \mu_j / V_{jj} - \nu_j\f$ and \f$t_j = 1 / V_{jj} - \tau_j\f$ are the cavity's natural parameters, yields
+\f[
+J\,(\mathrm{d}^2 \tau, \mathrm{d}^2 \nu) = -\bigl(\mathrm{D}R[\mathrm{d}^2 \mu_0, \mathrm{d}^2 V_0] + \mathrm{D}^2 R[a, b]\bigr),
+\f]
+where \f$\mathrm{D}R[\mathrm{d}^2 \mu_0, \mathrm{d}^2 V_0]\f$ applies the first derivative of \f$R\f$ in \f$(\mu, V)\f$ to \f$(\mathrm{d}^2 \mu_0, \mathrm{d}^2 V_0)\f$ and \f$\mathrm{D}^2 R[a, b]\f$ is the second derivative of \f$R\f$ along the two first-order changes. That second derivative requires the derivatives of the tilted cumulants \f$\kappa_p\f$ in \f$(n, t)\f$,
+\f[
+\frac{\partial \kappa_p}{\partial n} = \kappa_{p+1}, \qquad
+\frac{\partial \kappa_p}{\partial t} = -\frac{1}{2}\!\left(\kappa_{p+2} + \sum_{i=0}^{p} \binom{p}{i} \kappa_{1+i}\,\kappa_{1+p-i}\right),
+\f]
+and hence the tilted cumulants up to order \f$6\f$. For each site with \f$\lambda_j > 0\f$, those cumulants come from \ref laplace::math::own::log_mills_d1 "log_mills_d1()" through \ref laplace::math::own::log_mills_d6 "log_mills_d6()" in \ref normal "Normal distribution functions" by converting the two truncated normal pieces' cumulants into central moments and combining them into the mixture's cumulants (zero for orders \f$3\f$ to \f$6\f$ when \f$\lambda_j = 0\f$). Solving once with the factored Jacobian \f$J\f$ in `r` gives \f$(\mathrm{d}^2 \tau, \mathrm{d}^2 \nu)\f$, and
+\f[
+\mathrm{d}^2 \mu = \mathrm{d}^2 \mu_0 + V\bigl(\mathrm{d}^2 \nu - \mathrm{d}^2 \tau \circ \mu\bigr), \qquad
+\mathrm{d}^2 V = \mathrm{d}^2 V_0 - V\,\mathrm{diag}(\mathrm{d}^2 \tau)\,V,
+\f]
+with \f$\mathrm{d}^2 V\f$ then symmetrized. Each call costs \f$O(k^3)\f$ operations and uses the \f$8k^2 + 19k\f$ doubles of `r`. For a scalar function \f$\phi(\mu, V)\f$ with gradient \f$(g_\mu, g_V)\f$, its second derivative along \f$(c_a, M_a)\f$ and \f$(c_b, M_b)\f$ is \f$g_\mu^\top \mathrm{d}^2 \mu + \langle g_V, \mathrm{d}^2 V \rangle\f$ plus the second derivative of \f$\phi\f$ contracted with the two tangents \f$(\mathrm{d}\mu_a, \mathrm{d}V_a)\f$ and \f$(\mathrm{d}\mu_b, \mathrm{d}V_b)\f$.
 
 ## Accuracy
 
@@ -227,8 +248,12 @@ In `tests/math/test_gaussian_laplace_ep_response.cpp`, all evaluations run insid
 | Adjoint vs tangent duality (48 cells) | \f$6.55 \times 10^{-16}\f$ | \f$1 \times 10^{-15}\f$ |
 | Symmetry of \f$\mathrm{D}^2 \log Z_{\mathrm{EP}}\f$ (48 cells) | \f$3.56 \times 10^{-15}\f$ | \f$5.4 \times 10^{-15}\f$ |
 | Exact response at \f$k = 1\f$ (8 cases) | \f$1.10 \times 10^{-14}\f$ | \f$1.7 \times 10^{-14}\f$ |
+| Order-6 tilted cumulants vs exact at \f$k = 1\f$ (63 points) | \f$1.36 \times 10^{-14}\f$ | \f$2 \times 10^{-14}\f$ |
+| Second tangent vs five-point differences (\f$h = 10^{-4}\f$, 48 cells) | \f$2.45 \times 10^{-8}\f$ | \f$3.7 \times 10^{-8}\f$ |
+| Second tangent symmetry in \f$(a, b)\f$ (48 cells) | \f$4.71 \times 10^{-16}\f$ | \f$1 \times 10^{-15}\f$ |
+| Exact second response at \f$k = 1\f$ (21 cases) | \f$3.73 \times 10^{-14}\f$ | \f$5.6 \times 10^{-14}\f$ |
 
-The tangent figure is the finite differences' own noise from converging EP to \f$10^{-12}\f$ per sweep and dividing by \f$h\f$, not the error of \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()". The test also verifies exact symmetry of \f$g_M\f$ and that \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" returns `false` on an improper cavity state.
+The tangent figure is the finite differences' own noise from converging EP to \f$10^{-12}\f$ per sweep and dividing by \f$h\f$, not the error of \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()". The test also verifies exact symmetry of \f$g_M\f$ and that \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" returns `false` on an improper cavity state. For the second tangent, the order-6 tilted cumulants are checked against \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" at \f$k = 1\f$ across 63 points (\f$v_c \in \{0.25, 1, 4\}\f$, \f$m_c = z\sqrt{v_c}\f$ with \f$z \in \{-6, -2, -0.5, 0, 0.5, 2, 6\}\f$, and \f$\lambda \sqrt{v_c} \in \{0.1, 1, 5\}\f$), measuring error in units of \f$v_c^{p/2}\f$ for cumulant order \f$p = 1, \dots, 6\f$. The second-tangent difference check tests two pairs of directions per cell on the same 48 problems against five-point central differences of \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" along the second direction at \f$h = 10^{-4}\f$; this figure is likewise the differences' noise, not the error of \ref laplace::math::gaussian_laplace_ep_second_tangent "gaussian_laplace_ep_second_tangent()". Symmetry in \f$(a, b)\f$ is checked on the 48 cells, and the \f$k = 1\f$ check compares against the exact second response computed from \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" to order \f$6\f$ across 21 points.
 
 ## Speed
 
@@ -408,6 +433,7 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::gaussian_laplace_ep_response_scratch_size "gaussian_laplace_ep_response_scratch_size()" — Response workspace size in doubles for EP fixed-point derivatives
 - \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" — Builds and LU-factors the EP fixed-point Jacobian
 - \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" — Forward directional derivative of EP's mean and covariance along a natural-parameter tilt
+- \ref laplace::math::gaussian_laplace_ep_second_tangent "gaussian_laplace_ep_second_tangent()" — Second directional derivative of EP's mean and covariance along two natural-parameter tilts
 - \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" — Reverse-mode derivative of a scalar function of EP's mean and covariance with respect to the Gaussian natural parameters
 
 ## References

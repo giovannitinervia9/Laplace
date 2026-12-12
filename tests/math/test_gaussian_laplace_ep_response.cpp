@@ -1,5 +1,6 @@
-// Tests for the tangent and adjoint of EP's fixed point: gaussian_laplace_ep_response_scratch_size,
-// gaussian_laplace_ep_response_scratch, gaussian_laplace_ep_tangent, and gaussian_laplace_ep_adjoint
+// Tests for the tangent, second tangent, and adjoint of EP's fixed point: gaussian_laplace_ep_response_scratch_size,
+// gaussian_laplace_ep_response_scratch, gaussian_laplace_ep_tangent, gaussian_laplace_ep_second_tangent, and
+// gaussian_laplace_ep_adjoint
 // (include/laplace/math/gaussian_laplace_ep.hpp). Covers: five-point central differences of the EP
 // moments along natural-parameter tilts on 48 problems x 3 directions, tangent-adjoint duality and
 // exact symmetry of g_M, symmetry of the second directional derivative of log Z_EP, exactness at
@@ -44,6 +45,13 @@ constexpr double bound_tangent = 1.1e-7;
 constexpr double bound_dual = 1e-15;
 constexpr double bound_sym = 5.4e-15;
 constexpr double bound_k1 = 1.7e-14;
+
+// Second tangent: about 1.5 times the worst measured on gcc (against differences of the tangent 2.45e-8, the
+// five-point differences' noise at k = 10, AR 0.5, ls 6; symmetry 4.7e-16; k = 1 3.7e-14; tilted6 1.36e-14).
+constexpr double bound_second_fd = 3.7e-8;
+constexpr double bound_second_sym = 1e-15;
+constexpr double bound_second_k1 = 5.6e-14;
+constexpr double bound_tilted6 = 2e-14;
 
 struct Problem {
   int k = 0;
@@ -267,6 +275,121 @@ struct EpImproperScratchKernel {
   }
 };
 
+// tilted6 test: x(i, 0..2) = (mc, vc, lam); y(i, 0..5) = tilted6 k1..k6, y(i, 6..11) = exact k1..k6.
+struct EpTilted6Kernel {
+  Rows x, y, w_ex;
+  KOKKOS_INLINE_FUNCTION void operator()(const int i) const {
+    const double mc = x(i, 0), vc = x(i, 1), lam_val = x(i, 2);
+    const auto t = lm::detail_gaussian_laplace_ep::tilted6(mc, vc, lam_val);
+    y(i, 0) = t.k1;
+    y(i, 1) = t.k2;
+    y(i, 2) = t.k3;
+    y(i, 3) = t.k4;
+    y(i, 4) = t.k5;
+    y(i, 5) = t.k6;
+    const double m[1] = {mc};
+    const double S[1] = {vc};
+    const double lam[1] = {lam_val};
+    double kap[7] = {};
+    lm::gaussian_laplace_cumulants(1, 6, m, S, lam, kap, &w_ex(i, 0));
+    for (int r = 1; r <= 6; ++r) y(i, 5 + r) = kap[r];
+  }
+};
+
+// Base EP + scratch + 2 second-tangent direction pairs per cell.
+// meta(i, 0..1) = converged, scratch_ok.
+// out(2*i + p, 0..k-1) = d2mu, out(2*i + p, KM..KM+k*k-1) = d2V.
+struct EpSecondTangentBaseKernel {
+  Rows x, dirs_a, dirs_b, meta, out, kap, w, r;
+  KOKKOS_INLINE_FUNCTION void operator()(const Team::member_type& t) const {
+    const int i = t.league_rank();
+    const int k = int(x(i, 0));
+    lm::gaussian_laplace_ep_status st;
+    lm::gaussian_laplace_ep_cumulants(k, &x(i, off_m), &x(i, off_S), &x(i, off_lam), &kap(i, 0), &w(i, 0), &st);
+    meta(i, 0) = st.converged ? 1.0 : 0.0;
+    bool ok = false;
+    if (st.converged) ok = lm::gaussian_laplace_ep_response_scratch(k, &x(i, off_lam), &w(i, 0), &r(i, 0));
+    meta(i, 1) = ok ? 1.0 : 0.0;
+    if (!ok) return;
+    for (int p = 0; p < 2; ++p) {
+      const int pidx = 2 * i + p;
+      lm::gaussian_laplace_ep_second_tangent(k, &x(i, off_lam), &w(i, 0), &r(i, 0), &dirs_a(pidx, 0),
+                                             &dirs_a(pidx, KM), &dirs_b(pidx, 0), &dirs_b(pidx, KM), &out(pidx, 0),
+                                             &out(pidx, KM));
+    }
+  }
+};
+
+// Perturbed EP + scratch + first tangent along a for five-point differences of the tangent.
+// meta(idx, 0..1) = converged, scratch_ok; out(idx, ..) = (dmu, dV).
+struct EpPerturbedTangentKernel {
+  Rows x, dirs_a, meta, out, kap, w, r;
+  KOKKOS_INLINE_FUNCTION void operator()(const Team::member_type& t) const {
+    const int idx = t.league_rank();
+    const int pidx = idx / 4;
+    const int k = int(x(idx, 0));
+    lm::gaussian_laplace_ep_status st;
+    lm::gaussian_laplace_ep_cumulants(k, &x(idx, off_m), &x(idx, off_S), &x(idx, off_lam), &kap(idx, 0), &w(idx, 0),
+                                      &st);
+    meta(idx, 0) = st.converged ? 1.0 : 0.0;
+    bool ok = false;
+    if (st.converged) ok = lm::gaussian_laplace_ep_response_scratch(k, &x(idx, off_lam), &w(idx, 0), &r(idx, 0));
+    meta(idx, 1) = ok ? 1.0 : 0.0;
+    if (!ok) return;
+    lm::gaussian_laplace_ep_tangent(k, &w(idx, 0), &r(idx, 0), &dirs_a(pidx, 0), &dirs_a(pidx, KM), &out(idx, 0),
+                                    &out(idx, KM));
+  }
+};
+
+// Symmetry of second tangent in (a, b): EP + scratch + second_tangent(a, b) and second_tangent(b, a).
+struct EpSecondTangentSymKernel {
+  Rows x, dir_a, dir_b, meta, out_ab, out_ba, kap, w, r;
+  KOKKOS_INLINE_FUNCTION void operator()(const Team::member_type& t) const {
+    const int i = t.league_rank();
+    const int k = int(x(i, 0));
+    lm::gaussian_laplace_ep_status st;
+    lm::gaussian_laplace_ep_cumulants(k, &x(i, off_m), &x(i, off_S), &x(i, off_lam), &kap(i, 0), &w(i, 0), &st);
+    meta(i, 0) = st.converged ? 1.0 : 0.0;
+    bool ok = false;
+    if (st.converged) ok = lm::gaussian_laplace_ep_response_scratch(k, &x(i, off_lam), &w(i, 0), &r(i, 0));
+    meta(i, 1) = ok ? 1.0 : 0.0;
+    if (!ok) return;
+    lm::gaussian_laplace_ep_second_tangent(k, &x(i, off_lam), &w(i, 0), &r(i, 0), &dir_a(i, 0), &dir_a(i, KM),
+                                           &dir_b(i, 0), &dir_b(i, KM), &out_ab(i, 0), &out_ab(i, KM));
+    lm::gaussian_laplace_ep_second_tangent(k, &x(i, off_lam), &w(i, 0), &r(i, 0), &dir_b(i, 0), &dir_b(i, KM),
+                                           &dir_a(i, 0), &dir_a(i, KM), &out_ba(i, 0), &out_ba(i, KM));
+  }
+};
+
+// k = 1 exactness test for second tangent:
+// x(i, 0..1) = (m, lam); y(i, 0..9) = converged, scratch_ok, d2mu, d2V, k1..k6.
+struct EpK1SecondResponseKernel {
+  Rows x, y, w_ep, r_ep, w_ex;
+  KOKKOS_INLINE_FUNCTION void operator()(const int i) const {
+    const double m[1] = {x(i, 0)};
+    const double S[1] = {1.0};
+    const double lam[1] = {x(i, 1)};
+    const double c_a[1] = {0.7};
+    const double M_a[1] = {0.4};
+    const double c_b[1] = {-0.3};
+    const double M_b[1] = {0.25};
+    double kap_ep[3] = {};
+    lm::gaussian_laplace_ep_status st;
+    lm::gaussian_laplace_ep_cumulants(1, m, S, lam, kap_ep, &w_ep(i, 0), &st);
+    y(i, 0) = st.converged ? 1.0 : 0.0;
+    bool ok = false;
+    if (st.converged) ok = lm::gaussian_laplace_ep_response_scratch(1, lam, &w_ep(i, 0), &r_ep(i, 0));
+    y(i, 1) = ok ? 1.0 : 0.0;
+    double d2mu[1] = {0.0}, d2V[1] = {0.0};
+    if (ok) lm::gaussian_laplace_ep_second_tangent(1, lam, &w_ep(i, 0), &r_ep(i, 0), c_a, M_a, c_b, M_b, d2mu, d2V);
+    y(i, 2) = d2mu[0];
+    y(i, 3) = d2V[0];
+    double kap_ex[7] = {};
+    lm::gaussian_laplace_cumulants(1, 6, m, S, lam, kap_ex, &w_ex(i, 0));
+    for (int r = 1; r <= 6; ++r) y(i, 3 + r) = kap_ex[r];
+  }
+};
+
 }  // namespace
 
 // Kernel launchers have external linkage for nvcc.
@@ -350,6 +473,76 @@ double ep_improper_scratch_run() {
   Kokkos::parallel_for("ep_improper_scratch", Kokkos::RangePolicy<>(0, 1), EpImproperScratchKernel{w, r, out});
   const auto hout = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
   return hout(0, 0);
+}
+
+HostRows ep_tilted6_run(const HostRows& hx) {
+  const std::size_t n = hx.extent(0);
+  Rows x("x", n, 3), y("y", n, 12);
+  Kokkos::deep_copy(x, hx);
+  Rows w_ex("w_ex", n, lm::gaussian_laplace_scratch(1, 6));
+  Kokkos::parallel_for("ep_tilted6", Kokkos::RangePolicy<>(0, int(n)), EpTilted6Kernel{x, y, w_ex});
+  return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y);
+}
+
+void ep_second_tangent_base_run(const HostRows& hx, const HostRows& hdirs_a, const HostRows& hdirs_b, HostRows& hmeta,
+                                HostRows& hout) {
+  const std::size_t n = hx.extent(0);
+  Rows x("x", n, n_x_cols), dirs_a("dirs_a", 2 * n, n_dir_cols), dirs_b("dirs_b", 2 * n, n_dir_cols);
+  Kokkos::deep_copy(x, hx);
+  Kokkos::deep_copy(dirs_a, hdirs_a);
+  Kokkos::deep_copy(dirs_b, hdirs_b);
+  Rows meta("meta", n, 2), out("out", 2 * n, n_dir_cols), kap("kap", n, n_kap_cols);
+  Rows w("w", n, lm::gaussian_laplace_ep_scratch(KM));
+  Rows r("r", n, lm::gaussian_laplace_ep_response_scratch_size(KM));
+  Kokkos::parallel_for("ep_second_tangent_base", Team(int(n), 1),
+                       EpSecondTangentBaseKernel{x, dirs_a, dirs_b, meta, out, kap, w, r});
+  hmeta = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), meta);
+  hout = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
+}
+
+void ep_perturbed_tangent_run(const HostRows& hx, const HostRows& hdirs_a, HostRows& hmeta, HostRows& hout) {
+  const std::size_t n = hx.extent(0);
+  const std::size_t np = hdirs_a.extent(0);
+  Rows x("x", n, n_x_cols), dirs_a("dirs_a", np, n_dir_cols);
+  Kokkos::deep_copy(x, hx);
+  Kokkos::deep_copy(dirs_a, hdirs_a);
+  Rows meta("meta", n, 2), out("out", n, n_dir_cols), kap("kap", n, n_kap_cols);
+  Rows w("w", n, lm::gaussian_laplace_ep_scratch(KM));
+  Rows r("r", n, lm::gaussian_laplace_ep_response_scratch_size(KM));
+  Kokkos::parallel_for("ep_perturbed_tangent", Team(int(n), 1),
+                       EpPerturbedTangentKernel{x, dirs_a, meta, out, kap, w, r});
+  hmeta = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), meta);
+  hout = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
+}
+
+void ep_second_tangent_sym_run(const HostRows& hx, const HostRows& hdir_a, const HostRows& hdir_b, HostRows& hmeta,
+                               HostRows& hout_ab, HostRows& hout_ba) {
+  const std::size_t n = hx.extent(0);
+  Rows x("x", n, n_x_cols), dir_a("dir_a", n, n_dir_cols), dir_b("dir_b", n, n_dir_cols);
+  Kokkos::deep_copy(x, hx);
+  Kokkos::deep_copy(dir_a, hdir_a);
+  Kokkos::deep_copy(dir_b, hdir_b);
+  Rows meta("meta", n, 2), out_ab("out_ab", n, n_dir_cols), out_ba("out_ba", n, n_dir_cols);
+  Rows kap("kap", n, n_kap_cols);
+  Rows w("w", n, lm::gaussian_laplace_ep_scratch(KM));
+  Rows r("r", n, lm::gaussian_laplace_ep_response_scratch_size(KM));
+  Kokkos::parallel_for("ep_second_tangent_sym", Team(int(n), 1),
+                       EpSecondTangentSymKernel{x, dir_a, dir_b, meta, out_ab, out_ba, kap, w, r});
+  hmeta = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), meta);
+  hout_ab = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out_ab);
+  hout_ba = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out_ba);
+}
+
+HostRows ep_k1_second_response_run(const HostRows& hx) {
+  const std::size_t n = hx.extent(0);
+  Rows x("x", n, 2), y("y", n, 10);
+  Kokkos::deep_copy(x, hx);
+  Rows w_ep("w_ep", n, lm::gaussian_laplace_ep_scratch(1));
+  Rows r_ep("r_ep", n, lm::gaussian_laplace_ep_response_scratch_size(1));
+  Rows w_ex("w_ex", n, lm::gaussian_laplace_scratch(1, 6));
+  Kokkos::parallel_for("ep_k1_second_response", Kokkos::RangePolicy<>(0, int(n)),
+                       EpK1SecondResponseKernel{x, y, w_ep, r_ep, w_ex});
+  return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y);
 }
 
 TEST_CASE("gaussian_laplace_ep_tangent: against differences of the EP moments along the natural parameters") {
@@ -644,4 +837,305 @@ TEST_CASE("gaussian_laplace_ep_tangent: k = 1 equals the exact response") {
 
 TEST_CASE("gaussian_laplace_ep_response_scratch: refuses a singular or improper state") {
   CHECK(ep_improper_scratch_run() == 0.0);
+}
+
+TEST_CASE("gaussian_laplace_ep tilted6: against the exact cumulants at k = 1") {
+  const double vcs[3] = {0.25, 1.0, 4.0};
+  const double zs[7] = {-6.0, -2.0, -0.5, 0.0, 0.5, 2.0, 6.0};
+  const double ls[3] = {0.1, 1.0, 5.0};
+  constexpr int n = 3 * 7 * 3;
+
+  HostRows hx("hx", n, 3);
+  std::vector<double> pt_vc(n), pt_z(n), pt_l(n);
+  int idx = 0;
+  for (double vc : vcs) {
+    const double sd = std::sqrt(vc);
+    for (double z : zs)
+      for (double l : ls) {
+        hx(idx, 0) = z * sd;
+        hx(idx, 1) = vc;
+        hx(idx, 2) = l / sd;
+        pt_vc[idx] = vc;
+        pt_z[idx] = z;
+        pt_l[idx] = l;
+        ++idx;
+      }
+  }
+
+  const auto y = ep_tilted6_run(hx);
+  double worst = 0.0;
+  int worst_i = 0;
+  int bad = 0;
+  for (int i = 0; i < n; ++i) {
+    const double sd = std::sqrt(pt_vc[i]);
+    double scale = 1.0;
+    double err = 0.0;
+    for (int r = 1; r <= 6; ++r) {
+      scale *= sd;
+      const double er = std::fabs(y(i, r - 1) - y(i, 5 + r)) / scale;
+      if (!std::isfinite(er)) {
+        err = er;
+        break;
+      }
+      if (er > err) err = er;
+    }
+    if (!std::isfinite(err)) {
+      ++bad;
+    } else if (err > worst) {
+      worst = err;
+      worst_i = i;
+    }
+  }
+
+  MESSAGE("worst tilted6 error ", worst, " at vc=", pt_vc[worst_i], " z=", pt_z[worst_i], " l=", pt_l[worst_i]);
+  CHECK(bad == 0);
+  CHECK(worst <= bound_tilted6);
+}
+
+TEST_CASE("gaussian_laplace_ep_second_tangent: against differences of the tangent") {
+  constexpr double h = 1e-4;
+  const double eps_vals[4] = {-2.0 * h, -h, h, 2.0 * h};
+  const auto cells = make_cells();
+  const std::size_t nc = cells.size();
+
+  HostRows hx_base("hx_base", nc, n_x_cols);
+  HostRows hdirs_a("hdirs_a", 2 * nc, n_dir_cols);
+  HostRows hdirs_b("hdirs_b", 2 * nc, n_dir_cols);
+  HostRows hx_pert("hx_pert", 8 * nc, n_x_cols);
+
+  std::mt19937_64 dir_rng(5);
+  for (std::size_t ci = 0; ci < nc; ++ci) {
+    const auto& cell = cells[ci];
+    const int k = cell.k;
+    const Problem p = make_problem(cell.kind, cell.phi, k, cell.ls, cell.seed);
+    pack_problem_row(hx_base, ci, k, p.m, p.S_packed, p.lam);
+
+    std::vector<double> L = p.S_full, Q(std::size_t(k) * k, 0.0), q(k, 0.0);
+    double ld = 0.0;
+    REQUIRE(dm::chol(k, L.data(), ld));
+    dm::chol_inverse(k, L.data(), Q.data());
+    for (int i = 0; i < k; ++i) {
+      double s = 0.0;
+      for (int j = 0; j < k; ++j) s += Q[std::size_t(i) * k + j] * p.m[j];
+      q[i] = s;
+    }
+
+    for (int pair = 0; pair < 2; ++pair) {
+      const int type_a = (pair == 0) ? 0 : 2;
+      const int type_b = (pair == 0) ? 1 : 2;
+      std::vector<double> ca, Ma, cb, Mb;
+      make_direction(k, type_a, dir_rng, ca, Ma);
+      make_direction(k, type_b, dir_rng, cb, Mb);
+      const std::size_t pidx = 2 * ci + pair;
+      for (int i = 0; i < k; ++i) {
+        hdirs_a(pidx, i) = ca[i];
+        hdirs_b(pidx, i) = cb[i];
+      }
+      for (int i = 0; i < k * k; ++i) {
+        hdirs_a(pidx, KM + i) = Ma[i];
+        hdirs_b(pidx, KM + i) = Mb[i];
+      }
+
+      for (int s = 0; s < 4; ++s) {
+        const double eps = eps_vals[s];
+        std::vector<double> Qe(std::size_t(k) * k), Se(std::size_t(k) * k);
+        for (int i = 0; i < k * k; ++i) Qe[i] = Q[i] - eps * Mb[i];
+        double lde = 0.0;
+        REQUIRE(dm::chol(k, Qe.data(), lde));
+        dm::chol_inverse(k, Qe.data(), Se.data());
+        std::vector<double> me(k, 0.0);
+        for (int i = 0; i < k; ++i) {
+          double acc = 0.0;
+          for (int j = 0; j < k; ++j) acc += Se[std::size_t(i) * k + j] * (q[j] + eps * cb[j]);
+          me[i] = acc;
+        }
+        std::vector<double> Se_packed(std::size_t(k) * (k + 1) / 2);
+        for (int i = 0; i < k; ++i)
+          for (int j = 0; j <= i; ++j) Se_packed[std::size_t(i) * (i + 1) / 2 + j] = Se[std::size_t(i) * k + j];
+        pack_problem_row(hx_pert, 4 * pidx + s, k, me, Se_packed, p.lam);
+      }
+    }
+  }
+
+  HostRows hmeta_base, hout_base;
+  ep_second_tangent_base_run(hx_base, hdirs_a, hdirs_b, hmeta_base, hout_base);
+  HostRows hmeta_pert, hout_pert;
+  ep_perturbed_tangent_run(hx_pert, hdirs_a, hmeta_pert, hout_pert);
+
+  double worst = 0.0;
+  int worst_ci = 0, worst_pair = 0;
+  int bad = 0;
+
+  for (std::size_t ci = 0; ci < nc; ++ci) {
+    const int k = cells[ci].k;
+    CHECK(hmeta_base(ci, 0) == 1.0);
+    CHECK(hmeta_base(ci, 1) == 1.0);
+
+    for (int pair = 0; pair < 2; ++pair) {
+      const std::size_t pidx = 2 * ci + pair;
+      for (int s = 0; s < 4; ++s) {
+        const std::size_t idx = 4 * pidx + s;
+        CHECK(hmeta_pert(idx, 0) == 1.0);
+        CHECK(hmeta_pert(idx, 1) == 1.0);
+      }
+
+      double scale_mu = 0.0, num_mu = 0.0;
+      for (int i = 0; i < k; ++i) {
+        const double fm2 = hout_pert(4 * pidx + 0, i);
+        const double fm1 = hout_pert(4 * pidx + 1, i);
+        const double fp1 = hout_pert(4 * pidx + 2, i);
+        const double fp2 = hout_pert(4 * pidx + 3, i);
+        const double diff = (fm2 - 8.0 * fm1 + 8.0 * fp1 - fp2) / (12.0 * h);
+        const double t = hout_base(pidx, i);
+        scale_mu = std::fmax(scale_mu, std::fabs(t));
+        num_mu = std::fmax(num_mu, std::fabs(diff - t));
+      }
+      double scale_V = 0.0, num_V = 0.0;
+      for (int i = 0; i < k * k; ++i) {
+        const double fm2 = hout_pert(4 * pidx + 0, KM + i);
+        const double fm1 = hout_pert(4 * pidx + 1, KM + i);
+        const double fp1 = hout_pert(4 * pidx + 2, KM + i);
+        const double fp2 = hout_pert(4 * pidx + 3, KM + i);
+        const double diff = (fm2 - 8.0 * fm1 + 8.0 * fp1 - fp2) / (12.0 * h);
+        const double t = hout_base(pidx, KM + i);
+        scale_V = std::fmax(scale_V, std::fabs(t));
+        num_V = std::fmax(num_V, std::fabs(diff - t));
+      }
+      const double err_mu = num_mu / std::fmax(1e-300, scale_mu);
+      const double err_V = num_V / std::fmax(1e-300, scale_V);
+      const double err = std::fmax(err_mu, err_V);
+      if (!std::isfinite(err)) {
+        ++bad;
+      } else if (err > worst) {
+        worst = err;
+        worst_ci = int(ci);
+        worst_pair = pair;
+      }
+    }
+  }
+
+  const auto& wc = cells[worst_ci];
+  MESSAGE("worst second tangent fd error ", worst, " at kind=", wc.kind, " phi=", wc.phi, " k=", wc.k, " ls=", wc.ls,
+          " pair=", worst_pair);
+  CHECK(bad == 0);
+  CHECK(worst <= bound_second_fd);
+}
+
+TEST_CASE("gaussian_laplace_ep_second_tangent: symmetric in the two directions") {
+  const auto cells = make_cells();
+  const std::size_t nc = cells.size();
+
+  HostRows hx("hx", nc, n_x_cols);
+  HostRows hdir_a("hdir_a", nc, n_dir_cols);
+  HostRows hdir_b("hdir_b", nc, n_dir_cols);
+
+  std::mt19937_64 dir_rng(7);
+  for (std::size_t ci = 0; ci < nc; ++ci) {
+    const auto& cell = cells[ci];
+    const int k = cell.k;
+    const Problem p = make_problem(cell.kind, cell.phi, k, cell.ls, cell.seed);
+    pack_problem_row(hx, ci, k, p.m, p.S_packed, p.lam);
+
+    std::vector<double> ca, Ma, cb, Mb;
+    make_direction(k, 2, dir_rng, ca, Ma);
+    make_direction(k, 2, dir_rng, cb, Mb);
+    for (int i = 0; i < k; ++i) hdir_a(ci, i) = ca[i], hdir_b(ci, i) = cb[i];
+    for (int i = 0; i < k * k; ++i) hdir_a(ci, KM + i) = Ma[i], hdir_b(ci, KM + i) = Mb[i];
+  }
+
+  HostRows hmeta, hout_ab, hout_ba;
+  ep_second_tangent_sym_run(hx, hdir_a, hdir_b, hmeta, hout_ab, hout_ba);
+
+  double worst = 0.0;
+  int worst_ci = 0;
+  int bad = 0;
+  for (std::size_t ci = 0; ci < nc; ++ci) {
+    const int k = cells[ci].k;
+    CHECK(hmeta(ci, 0) == 1.0);
+    CHECK(hmeta(ci, 1) == 1.0);
+
+    double scale = 0.0, num = 0.0;
+    for (int i = 0; i < k; ++i) {
+      const double ab = hout_ab(ci, i), ba = hout_ba(ci, i);
+      scale = std::fmax(scale, std::fabs(ab));
+      num = std::fmax(num, std::fabs(ab - ba));
+    }
+    for (int i = 0; i < k * k; ++i) {
+      const double ab = hout_ab(ci, KM + i), ba = hout_ba(ci, KM + i);
+      scale = std::fmax(scale, std::fabs(ab));
+      num = std::fmax(num, std::fabs(ab - ba));
+    }
+    const double err = num / std::fmax(1e-300, scale);
+    if (!std::isfinite(err)) {
+      ++bad;
+    } else if (err > worst) {
+      worst = err;
+      worst_ci = int(ci);
+    }
+  }
+
+  const auto& wc = cells[worst_ci];
+  MESSAGE("worst second tangent symmetry error ", worst, " at kind=", wc.kind, " phi=", wc.phi, " k=", wc.k,
+          " ls=", wc.ls);
+  CHECK(bad == 0);
+  CHECK(worst <= bound_second_sym);
+}
+
+TEST_CASE("gaussian_laplace_ep_second_tangent: k = 1 equals the exact response") {
+  const double ms[7] = {-3.0, -1.0, -0.2, 0.0, 0.4, 1.5, 4.0};
+  const double lams[3] = {0.3, 1.0, 3.0};
+  constexpr double c_a = 0.7;
+  constexpr double M_a = 0.4;
+  constexpr double c_b = -0.3;
+  constexpr double M_b = 0.25;
+  constexpr int n = 7 * 3;
+
+  HostRows hx("hx", n, 2);
+  int idx = 0;
+  for (double m : ms)
+    for (double lam : lams) {
+      hx(idx, 0) = m;
+      hx(idx, 1) = lam;
+      ++idx;
+    }
+
+  const auto y = ep_k1_second_response_run(hx);
+  double worst = 0.0;
+  int worst_i = 0;
+  int bad = 0;
+  for (int i = 0; i < n; ++i) {
+    CHECK(y(i, 0) == 1.0);
+    CHECK(y(i, 1) == 1.0);
+    const double d2mu = y(i, 2), d2V = y(i, 3);
+    const double k1 = y(i, 4), k2 = y(i, 5), k3 = y(i, 6), k4 = y(i, 7), k5 = y(i, 8), k6 = y(i, 9);
+    const double u2 = k2;
+    const double u3 = k3;
+    const double u4 = k4 + 3.0 * k2 * k2;
+    const double u5 = k5 + 10.0 * k3 * k2;
+    const double u6 = k6 + 15.0 * k4 * k2 + 10.0 * k3 * k3 + 15.0 * k2 * k2 * k2;
+    const double alpha_a = c_a + M_a * k1, beta_a = 0.5 * M_a;
+    const double alpha_b = c_b + M_b * k1, beta_b = 0.5 * M_b;
+    const double d2mu_ref = alpha_a * alpha_b * u3 + (alpha_a * beta_b + alpha_b * beta_a) * (u4 - u2 * u2) +
+                            beta_a * beta_b * (u5 - 2.0 * u2 * u3);
+    const double E_sa = alpha_a * u2 + beta_a * u3;
+    const double E_sb = alpha_b * u2 + beta_b * u3;
+    const double E_ab = alpha_a * alpha_b * u2 + (alpha_a * beta_b + alpha_b * beta_a) * u3 +
+                        beta_a * beta_b * (u4 - u2 * u2);
+    const double E_ssab = alpha_a * alpha_b * u4 + (alpha_a * beta_b + alpha_b * beta_a) * (u5 - u2 * u3) +
+                          beta_a * beta_b * (u6 - 2.0 * u2 * u4 + u2 * u2 * u2);
+    const double d2V_ref = E_ssab - u2 * E_ab - 2.0 * E_sa * E_sb;
+    const double e_mu = std::fabs(d2mu - d2mu_ref) / std::fmax(1e-300, std::fabs(d2mu_ref));
+    const double e_V = std::fabs(d2V - d2V_ref) / std::fmax(1e-300, std::fabs(d2V_ref));
+    const double err = std::fmax(e_mu, e_V);
+    if (!std::isfinite(err)) {
+      ++bad;
+    } else if (err > worst) {
+      worst = err;
+      worst_i = i;
+    }
+  }
+
+  MESSAGE("worst k = 1 second tangent exactness error ", worst, " at m=", hx(worst_i, 0), " lam=", hx(worst_i, 1));
+  CHECK(bad == 0);
+  CHECK(worst <= bound_second_k1);
 }
