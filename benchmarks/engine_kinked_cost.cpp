@@ -1,7 +1,6 @@
 // Cost of the kinked criterion, V_B (marginal_kink_correction::none) and V_B + C3 (cubic), against the
 // default path, on the lasso model of tests/engine/engine_models.hpp at n rows: value, value_gradient and
-// value_gradient_curvature at one outer point (the last refused under cubic with a coordinate near its
-// kink), best of reps, with the phase seconds of marginal_criterion_counts. k = number of kink
+// value_gradient_curvature at one outer point, best of reps, with the phase seconds of marginal_criterion_counts. k = number of kink
 // coordinates near their kink (k = 4 with the orthant limit raised to 4).
 //   engine_kinked_cost n [reps]
 

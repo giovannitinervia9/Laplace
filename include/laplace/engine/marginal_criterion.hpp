@@ -89,10 +89,8 @@
 //
 // With a kinked penalty of finite slope the criterion is V_B under
 // marginal_kink_correction::none and V_B + C3 under cubic, each with its
-// exact gradient. value_gradient_curvature() returns the exact Hessian of V_B
-// under none, and under cubic only when no index is near its kink (k = 0,
-// where C3 = 0); under cubic with k >= 1 it throws std::invalid_argument.
-// The expected information with a kinked penalty is refused.
+// exact gradient and Hessian. The expected information with a kinked penalty
+// is refused.
 
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_fit.hpp>
@@ -532,12 +530,12 @@ class laplace_marginal_criterion {
    *
    * Under marginal_kink_correction::none with a kinked penalty, computes the exact Hessian of \f$V_B\f$
    * (refitting the cumulants at order 4 if the point was evaluated only at a lower level). Under
-   * marginal_kink_correction::cubic, computes the exact Hessian of \f$V_B + C_3\f$ when no index is near
-   * its kink (\f$k = 0\f$) and throws `std::invalid_argument` when \f$k \ge 1\f$. Also throws
+   * marginal_kink_correction::cubic, computes the exact Hessian of \f$V_B + C_3\f$ (refitting the cumulants
+   * at order 7 when \f$k \ge 1\f$ if the point was evaluated only at a lower level). Also throws
    * `std::invalid_argument` if any smooth penalty has `beta_regularity()` below \f$4\f$, the order asked by
    * the Hessian, or if a penalty with an estimated hyperparameter is not \f$C^2\f$ in \f$\theta\f$. If
    * \f$V(u) = +\infty\f$, fills `g` and `H` with quiet NaN. Reuses cached results when called at the same
-   * `u` as the previous evaluation (unless a kinked \f$V_B\f$ point needs refitting at order 4).
+   * `u` as the previous evaluation (unless a kinked point needs refitting at a higher cumulant order).
    *
    * \param u Outer coordinate vector of length `n_outer()`.
    * \param g Writable host vector of length `n_outer()` receiving \f$\nabla V(u)\f$.
@@ -710,10 +708,10 @@ class laplace_marginal_criterion {
     const int A = n_outer();
     bool same = level_ >= 0 && static_cast<int>(u_last_.size()) == A;
     for (int a = 0; same && a < A; ++a) same = u(a) == u_last_[a];
-    // the Hessian of V_B reads the cumulants to order 4, from one call that also gives log L, the mean and the
-    // covariance: a point fitted with the order-2 call is fitted again (value() and value_gradient() keep it)
-    const bool want4 = level == 2 && !kinked_terms_.empty() && !cubic_on();
-    const bool refit = same && want4 && near_active_ && kink_order_ < 4;
+    // the Hessian of V_B reads the cumulants to order 4 (and under the cubic correction to order 7), from one
+    // call that also gives log L, the mean and the covariance: a point fitted at a lower order is fitted again
+    const bool want4 = level == 2 && !kinked_terms_.empty();
+    const bool refit = same && want4 && near_active_ && kink_order_ < (cubic_on() ? 7 : 4);
     if (same && level_ >= level && !refit) return;
     if (!same || refit) {
       u_last_.assign(u.data(), u.data() + A);
@@ -1059,15 +1057,15 @@ class laplace_marginal_criterion {
         lam[i] = kinks_[near_[i]].rate;
         for (int l = 0; l <= i; ++l) Sp[i * (i + 1) / 2 + l] = sig_[i + k * l];
       }
-      // under the cubic correction one call to order 5 gives log L, the mean and the covariance, and the
-      // cumulants of orders 3 to 5 that C3 and its gradient read (orders 3 to 7 take one rule, orders 1 and 2
-      // another: value and gradient read the same call)
+      // under the cubic correction one call to order 5 (or 7 when the Hessian is asked) gives log L, the mean
+      // and the covariance, and the cumulants of orders 3 to 5 (or 7) that C3 and its derivatives read (orders
+      // 3 to 7 take one rule, orders 1 and 2 another: value and gradient read the same call)
       // (the Hessian of V_B, under none, asks order 4: its third and fourth cumulants)
-      const int order = cubic_on() ? 5 : want_order4_ ? 4 : 2;
+      const int order = cubic_on() ? (want_order4_ ? 7 : 5) : want_order4_ ? 4 : 2;
       kink_order_ = order;
       std::vector<double> kap(binom(k + order, order)), w(math::gaussian_laplace_scratch(k, order));
       logL = math::gaussian_laplace_cumulants(k, order, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
-      if (order == 5) kap_ = kap;
+      if (order >= 5) kap_ = kap;
       if (order == 4) kap3_ = unpack_cumulant(k, 3, kap), kap4_ = unpack_cumulant(k, 4, kap);
       counts_.kink_orthants += 1L << k;
       if (!std::isfinite(logL)) {
@@ -1192,13 +1190,20 @@ class laplace_marginal_criterion {
   // the cubic correction at the current point (k > 0): the packed cumulants of y to order 5 and their full
   // tensors of orders 3 to 5, B, tau = T[., S2], phi = Q[., E3], T[w_i, w_j, .], T[mu], Tw, and for the gradient
   // sigma, Omega's factors and W's
-  bool cubic_active_ = false, w_dense_ = false;
+  struct ctc_product {
+    bool dense = false;
+    vec w0;
+    std::vector<vec> wy;
+    std::vector<double> wg;
+  };
+  bool cubic_active_ = false, w_stale_ = false;
   bool want_order4_ = false;  // the next fit calls the cumulants to order 4 (the Hessian of V_B)
   int kink_order_ = 2;        // the order of the cumulants' call at the current point
   double C3_ = 0.0;
-  vec kap_, kap3_, kap4_, kap5_, ctau_, cphi_, tw_, sigma_, omg_, omh_, wg_, w0_;
-  std::vector<vec> bcol_, cww_, omp_, wy_;
+  vec kap_, kap3_, kap4_, kap5_, kap6_, kap7_, ctau_, cphi_, tw_, sigma_, omg_, omh_;
+  std::vector<vec> bcol_, cww_, omp_;
   entry_list tmu_;
+  ctc_product wctc_;
 
   // mhat less Omega = Cov(d d', R) under the cubic correction: the matrix the gradient's order-3 pass, trE and
   // the penalties' tau read (Hi itself on the default path)
@@ -1331,6 +1336,7 @@ class laplace_marginal_criterion {
     auto t0 = clock::now();
     make_bcol();
     kap3_ = unpack_cumulant(k, 3, kap_), kap4_ = unpack_cumulant(k, 4, kap_), kap5_ = unpack_cumulant(k, 5, kap_);
+    if (kink_order_ == 7) kap6_ = unpack_cumulant(k, 6, kap_), kap7_ = unpack_cumulant(k, 7, kap_);
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
     // the pass: directions w, then m = mu, then the vectors w again with the third cumulant kappa' over them
     // (-2 on mu^3 and kappa3(y) on the B's)
@@ -1417,6 +1423,71 @@ class laplace_marginal_criterion {
     counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
   }
 
+  // W = C M C = Hi M Hi + Y Amat Z' + Z Amat Y' + Z Amat (Z' M Z) Amat Z', Y = Hi M Z
+  ctc_product make_ctc(const entry_list& M) {
+    const int N = n_, k = static_cast<int>(near_.size());
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    ctc_product P;
+    P.wy.assign(k, {});
+    for (int a = 0; a < k; ++a) P.wy[a] = hi_times(M.times(zcol_[a], N));
+    std::vector<double> ztz(static_cast<std::size_t>(k) * k), tmp(static_cast<std::size_t>(k) * k, 0.0);
+    for (int a = 0; a < k; ++a) {
+      const vec tz = M.times(zcol_[a], N);
+      for (int b = 0; b < k; ++b) ztz[b + k * a] = dot(zcol_[b], tz);
+    }
+    P.wg.assign(static_cast<std::size_t>(k) * k, 0.0);  // Amat ZTZ Amat
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int c = 0; c < k; ++c) tmp[a + k * b] += amat_[a + k * c] * ztz[c + k * b];
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        for (int c = 0; c < k; ++c) P.wg[a + k * b] += tmp[a + k * c] * amat_[c + k * b];
+    P.dense = !selected_;
+    if (selected_) {
+      const auto& Hm = det_matrix();
+      std::vector<double> dv(Hm.values.size(), 0.0);
+      for (std::size_t q = 0; q < M.v.size() && !P.dense; ++q) {
+        int r = M.r[q], c = M.c[q];
+        if (r < c || held_[r] || held_[c]) continue;
+        const int* first = Hm.row_idx.data() + Hm.col_ptr[c];
+        const int* last = Hm.row_idx.data() + Hm.col_ptr[c + 1];
+        const int* p = std::lower_bound(first, last, r);
+        if (p == last || *p != r) P.dense = true;
+        else dv[p - Hm.row_idx.data()] += M.v[q];
+      }
+      if (!P.dense && !det().compute_selected_inverse_derivative(dv.data())) P.dense = true;
+    }
+    if (P.dense) {
+      // ponytail: N^3 products, the dense route's reference and the selected route's fallback
+      if (!have_hi_) dense_inverse();
+      vec U(static_cast<std::size_t>(N) * N, 0.0);  // M Hi
+      for (std::size_t q = 0; q < M.v.size(); ++q)
+        for (int j = 0; j < N; ++j) U[M.r[q] + static_cast<std::size_t>(N) * j] += M.v[q] * Hi_[M.c[q] + static_cast<std::size_t>(N) * j];
+      P.w0.assign(static_cast<std::size_t>(N) * N, 0.0);
+      for (int j = 0; j < N; ++j)
+        for (int s = 0; s < N; ++s) {
+          const double u = U[s + static_cast<std::size_t>(N) * j];
+          if (u == 0.0) continue;
+          for (int i = 0; i < N; ++i) P.w0[i + static_cast<std::size_t>(N) * j] += Hi_[i + static_cast<std::size_t>(N) * s] * u;
+        }
+    }
+    return P;
+  }
+  double ctc_entry(const ctc_product& P, int i, int j) const {
+    double w = 0.0;
+    if (P.dense) w = P.w0[i + static_cast<std::size_t>(n_) * j];
+    else if (!held_[i] && !held_[j]) w = -det().selected_inverse_derivative_entry(i, j);
+    const int k = static_cast<int>(near_.size());
+    for (int a = 0; a < k; ++a)
+      for (int b = 0; b < k; ++b)
+        w += amat_[a + k * b] * (P.wy[a][i] * zcol_[b][j] + zcol_[a][i] * P.wy[b][j]) + zcol_[a][i] * P.wg[a + k * b] * zcol_[b][j];
+    return w;
+  }
+
   // Omega's factors (comment above cubic_value()) and sigma; W = C T[mu] C through the derivative of the
   // selected inverse along T[mu] (dense products on the dense route, or when an entry of T[mu] falls outside the
   // pattern of H)
@@ -1476,60 +1547,12 @@ class laplace_marginal_criterion {
       for (int d = 0; d < k; ++d) s += bcol_[d][r] * (rho4[d] + 3.0 * psik[d]);
       omh_[r] = s;
     }
-    // W = C T C = Hi T Hi + Y Amat Z' + Z Amat Y' + Z Amat (Z' T Z) Amat Z', Y = Hi T Z
-    wy_.assign(k, {});
-    for (int a = 0; a < k; ++a) wy_[a] = hi_times(tmu_.times(zcol_[a], N));
-    std::vector<double> ztz(static_cast<std::size_t>(k) * k), tmp(static_cast<std::size_t>(k) * k, 0.0);
-    for (int a = 0; a < k; ++a) {
-      const vec tz = tmu_.times(zcol_[a], N);
-      for (int b = 0; b < k; ++b) ztz[b + k * a] = dot(zcol_[b], tz);
-    }
-    wg_.assign(static_cast<std::size_t>(k) * k, 0.0);  // Amat ZTZ Amat
-    for (int a = 0; a < k; ++a)
-      for (int b = 0; b < k; ++b)
-        for (int c = 0; c < k; ++c) tmp[a + k * b] += amat_[a + k * c] * ztz[c + k * b];
-    for (int a = 0; a < k; ++a)
-      for (int b = 0; b < k; ++b)
-        for (int c = 0; c < k; ++c) wg_[a + k * b] += tmp[a + k * c] * amat_[c + k * b];
-    w_dense_ = !selected_;
-    if (selected_) {
-      const auto& Hm = det_matrix();
-      std::vector<double> dv(Hm.values.size(), 0.0);
-      for (std::size_t q = 0; q < tmu_.v.size() && !w_dense_; ++q) {
-        int r = tmu_.r[q], c = tmu_.c[q];
-        if (r < c || held_[r] || held_[c]) continue;
-        const int* first = Hm.row_idx.data() + Hm.col_ptr[c];
-        const int* last = Hm.row_idx.data() + Hm.col_ptr[c + 1];
-        const int* p = std::lower_bound(first, last, r);
-        if (p == last || *p != r) w_dense_ = true;
-        else dv[p - Hm.row_idx.data()] += tmu_.v[q];
-      }
-      if (!w_dense_ && !det().compute_selected_inverse_derivative(dv.data())) w_dense_ = true;
-    }
-    if (w_dense_) {
-      // ponytail: N^3 products, the dense route's reference and the selected route's fallback
-      if (!have_hi_) dense_inverse();
-      vec U(static_cast<std::size_t>(N) * N, 0.0);  // T Hi
-      for (std::size_t q = 0; q < tmu_.v.size(); ++q)
-        for (int j = 0; j < N; ++j) U[tmu_.r[q] + static_cast<std::size_t>(N) * j] += tmu_.v[q] * Hi_[tmu_.c[q] + static_cast<std::size_t>(N) * j];
-      w0_.assign(static_cast<std::size_t>(N) * N, 0.0);
-      for (int j = 0; j < N; ++j)
-        for (int s = 0; s < N; ++s) {
-          const double u = U[s + static_cast<std::size_t>(N) * j];
-          if (u == 0.0) continue;
-          for (int i = 0; i < N; ++i) w0_[i + static_cast<std::size_t>(N) * j] += Hi_[i + static_cast<std::size_t>(N) * s] * u;
-        }
-    }
+    wctc_ = make_ctc(tmu_);
+    w_stale_ = false;
   }
   double wmat(int i, int j) const {
-    double w = 0.0;
-    if (w_dense_) w = w0_[i + static_cast<std::size_t>(n_) * j];
-    else if (!held_[i] && !held_[j]) w = -det().selected_inverse_derivative_entry(i, j);
-    const int k = static_cast<int>(near_.size());
-    for (int a = 0; a < k; ++a)
-      for (int b = 0; b < k; ++b)
-        w += amat_[a + k * b] * (wy_[a][i] * zcol_[b][j] + zcol_[a][i] * wy_[b][j]) + zcol_[a][i] * wg_[a + k * b] * zcol_[b][j];
-    return w;
+    if (w_stale_) throw std::logic_error("marginal criterion: W read after the selected inverse's derivative was replaced");
+    return ctc_entry(wctc_, i, j);
   }
   double omega(int i, int j) const {
     const int k = static_cast<int>(near_.size());
@@ -1587,6 +1610,1394 @@ class laplace_marginal_criterion {
       }
       grad_[a] += g;
     }
+  }
+
+  // dH_a = E_a + T[v_a] as a list of entries holding both triangles
+  entry_list hdot_entries(int a, const std::vector<double>& pass, const outer_pass_layout& lo,
+                          const penalty_parts& pp) const {
+    entry_list out;
+    const double* T = pass.data() + lo.third_direction(a);
+    for (int q = 0; q < model_->view.information_size; ++q) {
+      if (T[q] == 0.0) continue;
+      const int r = model_->information_row[q], c = model_->information_column[q];
+      out.add(r, c, T[q]);
+      if (r != c) out.add(c, r, T[q]);
+    }
+    const auto& tv = pp.Tv[a];
+    for (std::size_t k = 0; k < tv.v.size(); ++k) out.add(tv.r[k], tv.c[k], tv.v[k]);
+    if (a < K()) {
+      const auto& E = pp.E[a];
+      for (std::size_t k = 0; k < E.v.size(); ++k) out.add(E.r[k], E.c[k], E.v[k]);
+    }
+    return out;
+  }
+
+  // intermediate objects and passes of the Hessian of the cubic correction
+  struct cubic_hessian_parts {
+    std::vector<entry_list> hd;
+    std::vector<vec> s, l, cl, ec;  // ec: unit vectors e_c, c = psi_[p], directions of pass alpha after B
+    std::vector<std::vector<vec>> y;
+    std::vector<std::vector<double>> bhb, bl, n, m;
+    std::vector<double> alpha;
+    outer_pass_layout la;
+    int d_sigma = 0;
+    entry_list tsig;
+    std::vector<std::vector<double>> beta;
+    outer_pass_layout lb;
+    std::vector<double> t2_pen;
+  };
+  cubic_hessian_parts chp_;
+
+  // runs the alpha (order-5) and beta_b (order-4) passes of the Hessian of the cubic correction
+  void cubic_hessian_passes(const std::vector<double>& pass, const outer_pass_layout& lo, const entry_list& Hf,
+                            const penalty_parts& pp, const std::vector<vec>& v) {
+    const int N = n_, A = n_outer(), Kh = K(), k = static_cast<int>(near_.size());
+    auto k4 = [&](int a, int b, int c, int d) { return kap4_[((a * k + b) * k + c) * k + d]; };
+    auto k5 = [&](int a, int b, int c, int d, int e) { return kap5_[(((a * k + b) * k + c) * k + d) * k + e]; };
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    auto t0 = clock::now();
+    chp_ = {};
+    chp_.hd.resize(A);
+    chp_.s.assign(A, vec(N, 0.0));
+    chp_.l.assign(A, vec(N, 0.0));
+    chp_.cl.assign(A, vec(N, 0.0));
+    chp_.y.assign(A, std::vector<vec>(k));
+    chp_.bhb.assign(A, std::vector<double>(static_cast<std::size_t>(k) * k, 0.0));
+    chp_.bl.assign(A, std::vector<double>(k, 0.0));
+    chp_.n.assign(A, std::vector<double>(k, 0.0));
+    chp_.m.assign(A, std::vector<double>(static_cast<std::size_t>(k) * k, 0.0));
+    for (int b = 0; b < A; ++b) {
+      chp_.hd[b] = hdot_entries(b, pass, lo, pp);
+      if (b < Kh) {
+        chp_.s[b] = pp.s[b];
+      } else {
+        const int c = psi_[b - Kh];
+        for (std::size_t q = 0; q < Hf.v.size(); ++q)
+          if (Hf.c[q] == c) chp_.s[b][Hf.r[q]] += Hf.v[q];
+      }
+      const vec hm = chp_.hd[b].times(mu_delta_, N);
+      for (int i = 0; i < N; ++i) chp_.l[b][i] = chp_.s[b][i] + hm[i];
+      chp_.cl[b] = c_times(chp_.l[b]);
+      for (int e = 0; e < k; ++e) {
+        chp_.bl[b][e] = dot(bcol_[e], chp_.l[b]);
+        const vec hb = chp_.hd[b].times(bcol_[e], N);
+        chp_.y[b][e] = c_times(hb);
+        for (int d = 0; d < k; ++d) chp_.bhb[b][d * k + e] = dot(bcol_[d], hb);
+      }
+      for (int c = 0; c < k; ++c) {
+        double nc = 0.0;
+        for (int d = 0; d < k; ++d)
+          for (int e = 0; e < k; ++e) nc += k3(c, d, e) * chp_.bhb[b][d * k + e];
+        chp_.n[b][c] = nc;
+        for (int d = 0; d < k; ++d) {
+          double mcd = 0.0;
+          for (int e = 0; e < k; ++e) {
+            mcd += 0.5 * k3(c, d, e) * chp_.bl[b][e];
+            for (int f = 0; f < k; ++f) mcd += 0.25 * k4(c, d, e, f) * chp_.bhb[b][e * k + f];
+          }
+          chp_.m[b][c * k + d] = mcd;
+        }
+      }
+    }
+    counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+
+    // Pass alpha (order 5): S2 on the information layout, directions [v, cl, B, e_c (c = psi), sigma], m = mu, w = [mu, B]
+    fill_hinfo([&](int i, int j) { return mhat(i, j); });
+    hinfo_current_ = false;
+    t0 = clock::now();
+    const int P = A - Kh, D = 2 * A + k + P + 1, J = k + 1;
+    chp_.d_sigma = 2 * A + k + P;
+    chp_.ec.assign(P, vec(N, 0.0));
+    for (int p = 0; p < P; ++p) chp_.ec[p][psi_[p]] = 1.0;
+    dev_matrix Vda("laplace::engine::V_cubic_alpha", N, D + 1 + J);
+    Kokkos::View<double*, row_model_view::mem> kda("laplace::engine::kappa_cubic_alpha", J * J * J);
+    std::vector<double> ka(static_cast<std::size_t>(J) * J * J, 0.0);
+    {
+      auto hv = Kokkos::create_mirror_view(Vda);
+      for (int i = 0; i < N; ++i) {
+        for (int a = 0; a < A; ++a) {
+          hv(i, a) = v[a][i];
+          hv(i, A + a) = chp_.cl[a][i];
+        }
+        for (int c = 0; c < k; ++c) hv(i, 2 * A + c) = bcol_[c][i];
+        for (int p = 0; p < P; ++p) hv(i, 2 * A + k + p) = chp_.ec[p][i];
+        hv(i, chp_.d_sigma) = sigma_[i];
+        hv(i, D) = mu_delta_[i];
+        for (int j = 0; j < J; ++j) hv(i, D + 1 + j) = wvec(j)[i];
+      }
+      Kokkos::deep_copy(Vda, hv);
+      auto hk = Kokkos::create_mirror_view(kda);
+      for (int i = 0; i < J; ++i)
+        for (int j = 0; j < J; ++j)
+          for (int l = 0; l < J; ++l) {
+            const double val =
+                i == 0 && j == 0 && l == 0 ? -2.0 : i > 0 && j > 0 && l > 0 ? k3(i - 1, j - 1, l - 1) : 0.0;
+            ka[(i * J + j) * J + l] = val;
+            hk((i * J + j) * J + l) = val;
+          }
+      Kokkos::deep_copy(kda, hk);
+    }
+    row_model_view::dview xd("laplace::engine::xhat", N);
+    {
+      auto h = Kokkos::create_mirror_view(xd);
+      for (int j = 0; j < N; ++j) h(j) = xhat_[j];
+      Kokkos::deep_copy(xd, h);
+    }
+    std::vector<double> pa;
+    assemble_outer_row_model<List, 5>(*model_, 5, xd, Hinfo_, Vda, D, pa, marginal_determinant_information::observed, J,
+                                      kda);
+    ++counts_.outer_passes[1];
+    counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
+    t0 = clock::now();
+    chp_.la = outer_pass_layout{N, D, model_->view.information_size};
+    // T[sigma] (both triangles): the likelihood's from direction d_sigma of pass alpha, then the penalties'
+    chp_.tsig = {};
+    for (int q = 0; q < model_->view.information_size; ++q) {
+      const double val = pa[chp_.la.third_direction(chp_.d_sigma) + q];
+      if (val == 0.0) continue;
+      const int r = model_->information_row[q], c = model_->information_column[q];
+      chp_.tsig.add(r, c, val);
+      if (r != c) chp_.tsig.add(c, r, val);
+    }
+    auto dir_a = [&](int d) -> const vec& {
+      if (d < A) return v[d];
+      if (d < 2 * A) return chp_.cl[d - A];
+      if (d < 2 * A + k) return bcol_[d - 2 * A];
+      if (d < chp_.d_sigma) return chp_.ec[d - 2 * A - k];
+      return sigma_;
+    };
+    const auto& pen = inner_.penalties();
+    std::vector<double> gb, buf;
+    auto x = [&](int j) { return xhat_[j]; };
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      auto& e = pen.evaluator(t);
+      buf.resize(std::max({e.tensor_size(5), e.tensor_size(4), e.tensor_size(3), 1}));
+      for (const auto& rep : pen.terms()[t].replicates) {
+        penalty_set::gather(x, rep, gb);
+        if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
+          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
+            chp_.tsig.add(rep[c[0]], rep[c[1]], val * sigma_[rep[c[2]]]);
+          });
+        if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
+          for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
+            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
+            const double s2v = val * mhat(r0, r1);
+            for (int da = 0, ab = 0; da < D; ++da) {
+              const double xa = dir_a(da)[r2];
+              for (int db = da; db < D; ++db, ++ab) pa[chp_.la.fourth_pair(ab)] += s2v * xa * dir_a(db)[r3];
+            }
+          });
+        if (e.derivative(5, 0, nullptr, gb.data(), buf.data()))
+          for_each_penalty_entry(e, 5, buf.data(), [&](const int* c, double val) {
+            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]], r4 = rep[c[4]];
+            const double hm = val * mhat(r0, r1) * mu_delta_[r2];
+            double k3v = 0.0;
+            for (int p = 0; p < J; ++p)
+              for (int q = 0; q < J; ++q)
+                for (int s = 0; s < J; ++s) k3v += ka[(p * J + q) * J + s] * wvec(p)[r0] * wvec(q)[r1] * wvec(s)[r2];
+            const double hk = val * k3v;
+            for (int da = 0, ab = 0; da < D; ++da) {
+              const double xa = dir_a(da)[r3];
+              for (int db = da; db < D; ++db, ++ab) {
+                const double yb = dir_a(db)[r4];
+                pa[chp_.la.fifth_mean_pair(ab)] += hm * xa * yb;
+                pa[chp_.la.fifth_cumulant_pair(ab)] += hk * xa * yb;
+              }
+            }
+          });
+      }
+    }
+    chp_.alpha = std::move(pa);
+    counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+
+    // Passes beta_b (order 4), one per outer direction b, after the alpha pass
+    const int Db = A + 1 + 2 * k, Jb = 2 * k;
+    chp_.beta.resize(A);
+    chp_.lb = outer_pass_layout{N, Db, model_->view.information_size};
+    chp_.t2_pen.assign(static_cast<std::size_t>(Kh) * A, 0.0);
+    vec d1_pen, d2_pen;
+    if (Kh > 0) {
+      optimizers::optimizer_vector uv("u", A);
+      for (int a = 0; a < A; ++a) uv(a) = u_last_[a];
+      chain(uv, d1_pen, d2_pen);
+    }
+    dev_matrix Vdb("laplace::engine::V_cubic_beta", N, Db + 1 + Jb);
+    Kokkos::View<double*, row_model_view::mem> kdb("laplace::engine::kappa_cubic_beta", Jb * Jb * Jb);
+    for (int b = 0; b < A; ++b) {
+      t0 = clock::now();
+      const ctc_product P = make_ctc(chp_.hd[b]);
+      if (selected_ && !P.dense) w_stale_ = true;
+      counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+      auto hinfo_b = [&](int i, int j) {
+        double h = 0.5 * ctc_entry(P, i, j);
+        for (int c = 0; c < k; ++c)
+          for (int d = 0; d < k; ++d) h += bcol_[c][i] * chp_.m[b][c * k + d] * bcol_[d][j];
+        return h;
+      };
+      fill_hinfo(hinfo_b);
+      hinfo_current_ = false;
+      t0 = clock::now();
+      std::vector<double> kb(static_cast<std::size_t>(Jb) * Jb * Jb, 0.0);
+      {
+        auto hv = Kokkos::create_mirror_view(Vdb);
+        for (int i = 0; i < N; ++i) {
+          for (int a = 0; a < A; ++a) hv(i, a) = v[a][i];
+          hv(i, A) = mu_delta_[i];
+          for (int c = 0; c < k; ++c) {
+            hv(i, A + 1 + c) = bcol_[c][i];
+            hv(i, A + 1 + k + c) = chp_.y[b][c][i];
+          }
+          hv(i, Db) = 0.0;
+          for (int c = 0; c < k; ++c) {
+            hv(i, Db + 1 + c) = bcol_[c][i];
+            hv(i, Db + 1 + k + c) = chp_.y[b][c][i];
+          }
+        }
+        Kokkos::deep_copy(Vdb, hv);
+        for (int c = 0; c < k; ++c)
+          for (int d = 0; d < k; ++d)
+            for (int e = 0; e < k; ++e) {
+              double v0 = 0.0;
+              for (int f = 0; f < k; ++f) {
+                v0 += k4(c, d, e, f) * chp_.bl[b][f] / 6.0;
+                for (int g = 0; g < k; ++g) v0 += k5(c, d, e, f, g) * chp_.bhb[b][f * k + g] / 12.0;
+              }
+              kb[(c * Jb + d) * Jb + e] += v0;
+              const double t3 = k3(c, d, e) / 6.0;
+              kb[(c * Jb + d) * Jb + (k + e)] += t3;
+              kb[(c * Jb + (k + e)) * Jb + d] += t3;
+              kb[((k + e) * Jb + c) * Jb + d] += t3;
+            }
+        auto hk = Kokkos::create_mirror_view(kdb);
+        for (std::size_t q = 0; q < kb.size(); ++q) hk(q) = kb[q];
+        Kokkos::deep_copy(kdb, hk);
+      }
+      std::vector<double> pb;
+      assemble_outer_row_model<List>(*model_, 4, xd, Hinfo_, Vdb, Db, pb, marginal_determinant_information::observed,
+                                     Jb, kdb);
+      ++counts_.outer_passes[1];
+      counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
+      t0 = clock::now();
+      auto dir_b = [&](int d) -> const vec& {
+        if (d < A) return v[d];
+        if (d == A) return mu_delta_;
+        if (d < A + 1 + k) return bcol_[d - (A + 1)];
+        return chp_.y[b][d - (A + 1 + k)];
+      };
+      auto wvec_b = [&](int p) -> const vec& { return p < k ? bcol_[p] : chp_.y[b][p - k]; };
+      vec xib = chp_.cl[b];
+      for (int c = 0; c < k; ++c) {
+        const double f = 0.5 * chp_.n[b][c];
+        for (int i = 0; i < N; ++i) xib[i] += f * bcol_[c][i];
+      }
+      for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+        const auto& term = pen.terms()[t];
+        auto& e = pen.evaluator(t);
+        const int h = static_cast<int>(term.theta_source.size());
+        buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
+        for (const auto& rep : term.replicates) {
+          penalty_set::gather(x, rep, gb);
+          if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
+            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
+              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+              pb[chp_.lb.tau() + r2] += val * hinfo_b(r0, r1);
+              for (int da = 0, ab = 0; da < Db; ++da) {
+                const double xa = dir_b(da)[r0];
+                for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.third_pair(ab) + r2] += val * xa * dir_b(db)[r1];
+              }
+            });
+          if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
+            for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
+              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
+              double k3b = 0.0;
+              for (int p = 0; p < Jb; ++p)
+                for (int q = 0; q < Jb; ++q)
+                  for (int s = 0; s < Jb; ++s)
+                    k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[r0] * wvec_b(q)[r1] * wvec_b(s)[r2];
+              pb[chp_.lb.fourth_third_moment(4) + r3] += val * k3b;
+              const double hv = val * hinfo_b(r0, r1);
+              for (int da = 0, ab = 0; da < Db; ++da) {
+                const double xa = dir_b(da)[r2];
+                for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.fourth_pair(ab)] += hv * xa * dir_b(db)[r3];
+              }
+            });
+          for (int j = 0; j < h; ++j) {
+            const int a = term.theta_source[j];
+            if (a < 0) continue;
+            if (e.derivative(3, 1, &j, gb.data(), buf.data()))
+              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
+                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+                double k3b = 0.0;
+                for (int p = 0; p < Jb; ++p)
+                  for (int q = 0; q < Jb; ++q)
+                    for (int s = 0; s < Jb; ++s)
+                      k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[r0] * wvec_b(q)[r1] * wvec_b(s)[r2];
+                chp_.t2_pen[a * A + b] +=
+                    d1_pen[a] * val * (0.5 * mhat(r0, r1) * xib[r2] + hinfo_b(r0, r1) * mu_delta_[r2] + k3b);
+              });
+          }
+        }
+      }
+      chp_.beta[b] = std::move(pb);
+      counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+    }
+  }
+
+  // Terms T1, T2 and T4 of the Hessian of the cubic correction: T1 - T2(a, b) - T2(b, a) - T4 for a <= b
+  void cubic_hessian_t124(const std::vector<double>& pass, const outer_pass_layout& lo, const entry_list& Hf,
+                          const penalty_parts& pp, const std::vector<vec>& v, std::vector<double>& out) const {
+    (void)Hf;
+    const int N = n_, A = n_outer(), Kh = K(), k = static_cast<int>(near_.size());
+    const int Da = chp_.la.n_directions, Db = chp_.lb.n_directions, nd = lo.n_directions;
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    auto pair_a = [&](int x, int y) {
+      if (x > y) std::swap(x, y);
+      return x * Da - x * (x - 1) / 2 + (y - x);
+    };
+    auto pair_b = [&](int x, int y) {
+      if (x > y) std::swap(x, y);
+      return x * Db - x * (x - 1) / 2 + (y - x);
+    };
+    auto lp = [&](int a, int b) { return a * nd - a * (a - 1) / 2 + (b - a); };
+    auto kpair = [&](int a, int b) { return a * Kh - a * (a - 1) / 2 + (b - a); };
+    auto qa = [&](int x, int y) { return chp_.alpha[chp_.la.fourth_pair(pair_a(x, y))]; };
+    auto hm = [&](int x, int y) { return chp_.alpha[chp_.la.fifth_mean_pair(pair_a(x, y))]; };
+    auto kc = [&](int x, int y) { return chp_.alpha[chp_.la.fifth_cumulant_pair(pair_a(x, y))]; };
+    auto qb = [&](int b, int x, int y) { return chp_.beta[b][chp_.lb.fourth_pair(pair_b(x, y))]; };
+    auto qf = [&](int a, int y) {
+      double val = qa(a, y);
+      if (a >= Kh) val -= qa(2 * A + k + (a - Kh), y);
+      return val;
+    };
+    std::vector<vec> vf(A), tmuvf(A), tmucl(A), tmub(k), tsigvf(A), esig(Kh);
+    for (int a = 0; a < A; ++a) {
+      vf[a] = v[a];
+      for (int i = 0; i < N; ++i)
+        if (held_[i]) vf[a][i] = 0.0;
+      tmuvf[a] = tmu_.times(vf[a], N);
+      tmucl[a] = tmu_.times(chp_.cl[a], N);
+      tsigvf[a] = chp_.tsig.times(vf[a], N);
+    }
+    for (int c = 0; c < k; ++c) tmub[c] = tmu_.times(bcol_[c], N);
+    for (int a = 0; a < Kh; ++a) esig[a] = pp.E[a].times(sigma_, N);
+    auto tsig_entry = [&](int r, int c) {
+      double z = 0.0;
+      for (std::size_t q = 0; q < chp_.tsig.v.size(); ++q)
+        if (chp_.tsig.r[q] == r && chp_.tsig.c[q] == c) z += chp_.tsig.v[q];
+      return z;
+    };
+    vec phi6tau(N);
+    for (int i = 0; i < N; ++i) phi6tau[i] = cphi_[i] / 6.0 - 0.5 * ctau_[i];
+    vec hx = hi_times(phi6tau);
+    project_off_kinks(hx);
+    auto t2 = [&](int a, int b) {
+      double s = 0.5 * qa(a, A + b) - dot(vf[a], tmucl[b]);
+      for (int c = 0; c < k; ++c) s += chp_.n[b][c] * (0.25 * qa(a, 2 * A + c) - 0.5 * dot(vf[a], tmub[c]));
+      const double* tb = chp_.beta[b].data() + chp_.lb.tau();
+      const double* pb = chp_.beta[b].data() + chp_.lb.fourth_third_moment(4);
+      double vt = 0.0, vp = 0.0;
+      for (int i = 0; i < N; ++i) vt += vf[a][i] * tb[i], vp += v[a][i] * pb[i];
+      if (a < Kh) s += chp_.t2_pen[a * A + b];
+      return s + qb(b, a, A) - vt + vp;
+    };
+    // explicit hyperparameter derivatives of T_pen and Q_pen in T1 = E[d2 R / du_a du_b]
+    vec t1_pen(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
+    if (Kh > 0) {
+      optimizers::optimizer_vector uv("u", A);
+      for (int a = 0; a < A; ++a) uv(a) = u_last_[a];
+      vec d1, d2;
+      chain(uv, d1, d2);
+      auto apair = [&](int a, int b) {
+        if (a > b) std::swap(a, b);
+        return a * A - a * (a - 1) / 2 + (b - a);
+      };
+      const auto& pen = inner_.penalties();
+      std::vector<double> gb, buf;
+      auto x = [&](int j) { return xhat_[j]; };
+      for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+        const auto& term = pen.terms()[t];
+        auto& e = pen.evaluator(t);
+        const int h = static_cast<int>(term.theta_source.size());
+        bool estimated = false;
+        for (int a : term.theta_source) estimated = estimated || a >= 0;
+        if (!estimated) continue;
+        buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
+        for (const auto& rep : term.replicates) {
+          penalty_set::gather(x, rep, gb);
+          for (int j = 0; j < h; ++j) {
+            const int a = term.theta_source[j];
+            if (a < 0) continue;
+            if (e.derivative(3, 1, &j, gb.data(), buf.data()))
+              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
+                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+                t1_pen[apair(a, a)] += d2[a] * w * e3(r0, r1, r2) / 6.0;
+                const double s2w = -0.5 * d1[a] * w * mhat(r0, r1);
+                for (int b = 0; b < A; ++b) {
+                  const double mult = (b == a) ? 2.0 : 1.0;
+                  t1_pen[apair(a, b)] += mult * s2w * vf[b][r2];
+                }
+              });
+            if (e.derivative(4, 1, &j, gb.data(), buf.data()))
+              for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double w) {
+                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
+                const double e3w = d1[a] * w * e3(r0, r1, r2) / 6.0;
+                for (int b = 0; b < A; ++b) {
+                  const double mult = (b == a) ? 2.0 : 1.0;
+                  t1_pen[apair(a, b)] += mult * e3w * v[b][r3];
+                }
+              });
+            for (int k2 = j; k2 < h; ++k2) {
+              const int bh = term.theta_source[k2];
+              if (bh < 0) continue;
+              const int idx[2] = {j, k2};
+              const double f = d1[a] * d1[bh];
+              const double mult = (j != k2 && a == bh) ? 2.0 : 1.0;
+              if (e.derivative(3, 2, idx, gb.data(), buf.data()))
+                for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
+                  t1_pen[apair(a, bh)] += mult * f * w * e3(rep[c[0]], rep[c[1]], rep[c[2]]) / 6.0;
+                });
+            }
+          }
+        }
+      }
+    }
+    out.assign(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
+    for (int a = 0, ab = 0; a < A; ++a)
+      for (int b = a; b < A; ++b, ++ab) {
+        const bool ha = a < Kh, hb = b < Kh;
+        const int kp = ha && hb ? kpair(a, b) : -1;
+        vec rhs(pass.begin() + lo.third_pair(lp(a, b)), pass.begin() + lo.third_pair(lp(a, b)) + N);
+        for (int i = 0; i < N; ++i) rhs[i] += pp.Tvv[ab][i];
+        if (hb) {
+          const auto e = pp.E[b].times(v[a], N);
+          for (int i = 0; i < N; ++i) rhs[i] += e[i];
+        }
+        if (ha) {
+          const auto e = pp.E[a].times(v[b], N);
+          for (int i = 0; i < N; ++i) rhs[i] += e[i];
+        }
+        if (kp >= 0)
+          for (int i = 0; i < N; ++i) rhs[i] += pp.sab[kp][i];
+        const double xt = -dot(hx, rhs);
+        const double t1 = (3.0 * hm(a, b) + kc(a, b)) / 6.0 + xt - 0.5 * qf(b, a) - 0.5 * qf(a, b) + dot(vf[a], tmuvf[b]) + t1_pen[ab];
+        double t4 = -dot(vf[a], tsigvf[b]);
+        if (ha && hb) t4 += dot(pp.sab[kp], sigma_);
+        else if (ha) t4 += esig[a][psi_[b - Kh]];
+        else t4 += tsig_entry(psi_[a - Kh], psi_[b - Kh]);
+        out[ab] = t1 - t2(a, b) - t2(b, a) - t4;
+      }
+  }
+
+  // Term T5 of the Hessian of the cubic correction: Cov(R, dQ_a, dQ_b) for a <= b, from the 36 clusters and
+  // the 70 contraction shapes over cumulants of orders 3 to 7
+  void cubic_hessian_t5(const std::vector<vec>& v, std::vector<double>& out) {
+    (void)v;
+    const int N = n_, A = n_outer(), k = static_cast<int>(near_.size());
+    if (kink_order_ < 7)
+      throw std::logic_error("laplace_marginal_criterion: the Hessian of the cubic correction without the cumulants to order 7");
+    const int Db = chp_.lb.n_directions;
+    auto pair_b = [&](int x, int y) {
+      if (x > y) std::swap(x, y);
+      return x * Db - x * (x - 1) / 2 + (y - x);
+    };
+    auto dot = [&](const vec& a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    auto dot_ptr = [&](const double* a, const vec& b) {
+      double z = 0.0;
+      for (int i = 0; i < N; ++i) z += a[i] * b[i];
+      return z;
+    };
+    auto k4 = [&](int a, int b, int c, int d) { return kap4_[((a * k + b) * k + c) * k + d]; };
+    auto k5 = [&](int a, int b, int c, int d, int e) { return kap5_[(((a * k + b) * k + c) * k + d) * k + e]; };
+    auto k6 = [&](int a, int b, int c, int d, int e, int f) {
+      return kap6_[((((a * k + b) * k + c) * k + d) * k + e) * k + f];
+    };
+    auto k7 = [&](int a, int b, int c, int d, int e, int f, int g) {
+      return kap7_[(((((a * k + b) * k + c) * k + d) * k + e) * k + f) * k + g];
+    };
+    auto idx2 = [&](int x, int y) { return x * k + y; };
+    auto idx3 = [&](int x, int y, int z) { return (x * k + y) * k + z; };
+    auto cww = [&](int i, int j) -> const vec& { return cww_[wpair(i, j)]; };
+    auto apply_W = [&](const vec& x) {
+      std::vector<double> zx(k, 0.0);
+      for (int c = 0; c < k; ++c) zx[c] = dot(zcol_[c], x);
+      vec o(N, 0.0);
+      for (int c = 0; c < k; ++c)
+        for (int d = 0; d < k; ++d) {
+          const double f = amat_[c + k * d] * zx[d];
+          for (int r = 0; r < N; ++r) o[r] += zcol_[c][r] * f;
+        }
+      return o;
+    };
+
+    // common vectors independent of (a, b)
+    vec tauC(N), r1(N);
+    const vec& cww00 = cww(0, 0);
+    for (int i = 0; i < N; ++i) tauC[i] = ctau_[i] - cww00[i], r1[i] = 0.5 * cww00[i];
+    const vec CtauC = c_times(tauC), Cr1 = c_times(r1);
+    std::vector<vec> Ccww(static_cast<std::size_t>(k) * k);
+    for (int i = 0; i < k; ++i)
+      for (int j = i; j < k; ++j) {
+        Ccww[idx2(i, j)] = c_times(cww(i + 1, j + 1));
+        if (i != j) Ccww[idx2(j, i)] = Ccww[idx2(i, j)];
+      }
+    std::vector<vec> tauD(A, vec(N, 0.0));
+    std::vector<std::vector<vec>> hdB(A, std::vector<vec>(k));
+    for (int a = 0; a < A; ++a) {
+      const double* tb = chp_.beta[a].data() + chp_.lb.tau();
+      for (int i = 0; i < N; ++i) tauD[a][i] = tb[i];
+      for (int c = 0; c < k; ++c)
+        for (int d = 0; d < k; ++d) {
+          const double mcd = chp_.m[a][c * k + d];
+          const vec& wcd = cww(c + 1, d + 1);
+          for (int i = 0; i < N; ++i) tauD[a][i] -= mcd * wcd[i];
+        }
+      for (int i = 0; i < N; ++i) tauD[a][i] *= 2.0;
+      for (int c = 0; c < k; ++c) hdB[a][c] = chp_.hd[a].times(bcol_[c], N);
+    }
+
+    // single-index clusters independent of (a, b)
+    std::vector<double> c_R2(static_cast<std::size_t>(k) * k), c_T1(k), c_T3(static_cast<std::size_t>(k) * k * k), c_r1(k);
+    for (int i = 0; i < k; ++i) {
+      c_T1[i] = dot(bcol_[i], tauC);
+      c_r1[i] = 0.5 * tw(0, 0, i + 1);
+      for (int j = 0; j < k; ++j) {
+        c_R2[idx2(i, j)] = tw(0, i + 1, j + 1);
+        for (int l = 0; l < k; ++l) c_T3[idx3(i, j, l)] = tw(i + 1, j + 1, l + 1);
+      }
+    }
+
+    // per-direction clusters
+    std::vector<std::vector<double>> c_R2H(A, std::vector<double>(static_cast<std::size_t>(k) * k));
+    std::vector<std::vector<double>> c_R2l(A, std::vector<double>(k));
+    std::vector<std::vector<double>> c_TH_01(A, std::vector<double>(k)), c_TH_10(A, std::vector<double>(k));
+    std::vector<std::vector<double>> c_TH_21(A, std::vector<double>(static_cast<std::size_t>(k) * k * k));
+    std::vector<std::vector<double>> c_Tl(A, std::vector<double>(static_cast<std::size_t>(k) * k));
+    std::vector<std::vector<double>> c_r1H(A, std::vector<double>(k));
+    for (int a = 0; a < A; ++a) {
+      for (int i = 0; i < k; ++i) {
+        c_R2l[a][i] = dot(cww(0, i + 1), chp_.cl[a]);
+        c_TH_01[a][i] = dot(tauC, chp_.y[a][i]);
+        c_TH_10[a][i] = dot(bcol_[i], tauD[a]);
+        c_r1H[a][i] = dot(r1, chp_.y[a][i]);
+        for (int j = 0; j < k; ++j) {
+          c_R2H[a][idx2(i, j)] = dot(cww(0, i + 1), chp_.y[a][j]);
+          c_Tl[a][idx2(i, j)] = dot(cww(i + 1, j + 1), chp_.cl[a]);
+          for (int l = 0; l < k; ++l) c_TH_21[a][idx3(i, j, l)] = dot(cww(i + 1, j + 1), chp_.y[a][l]);
+        }
+      }
+    }
+
+    // pure part of trace3(a, b) = tr(R2 Hi Ha Hi Hb Hi): selected second derivative or dense fallback
+    std::vector<double> pure_tr3(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
+    bool use_selected = selected_ && !wctc_.dense;
+    if (use_selected) {
+      const auto& Hm = det_matrix();
+      const std::size_t nz = Hm.values.size();
+      auto map_lower = [&](const entry_list& M, std::vector<double>& dv) {
+        dv.assign(nz, 0.0);
+        for (std::size_t q = 0; q < M.v.size(); ++q) {
+          const int r = M.r[q], c = M.c[q];
+          if (r < c || M.v[q] == 0.0 || held_[r] || held_[c]) continue;
+          const int* first = Hm.row_idx.data() + Hm.col_ptr[c];
+          const int* last = Hm.row_idx.data() + Hm.col_ptr[c + 1];
+          const int* p = std::lower_bound(first, last, r);
+          if (p == last || *p != r) return false;
+          dv[p - Hm.row_idx.data()] += M.v[q];
+        }
+        return true;
+      };
+      std::vector<double> dv_r;
+      std::vector<std::vector<double>> dv_hd(A);
+      use_selected = map_lower(tmu_, dv_r);
+      for (int a = 0; use_selected && a < A; ++a) use_selected = map_lower(chp_.hd[a], dv_hd[a]);
+      for (int a = 0, ab = 0; use_selected && a < A; ++a) {
+        if (!det().compute_selected_inverse_second_derivative(dv_hd[a].data(), dv_r.data())) {
+          use_selected = false;
+          break;
+        }
+        w_stale_ = true;
+        for (int b = a; b < A; ++b, ++ab)
+          pure_tr3[ab] = 0.5 * det().selected_inverse_second_derivative_dot(dv_hd[b].data());
+      }
+    }
+    if (!use_selected) {
+      if (!have_hi_) dense_inverse();
+      // HiMR = Hi R2 Hi, then for each a: Va = HiMR Ha Hi, pure_tr3[ab] = tr(Va Hb)
+      vec MR(static_cast<std::size_t>(N) * N, 0.0);
+      for (std::size_t q = 0; q < tmu_.v.size(); ++q) {
+        const int r = tmu_.r[q], c = tmu_.c[q];
+        const double val = tmu_.v[q];
+        for (int j = 0; j < N; ++j) MR[r + static_cast<std::size_t>(N) * j] += val * Hi_[c + static_cast<std::size_t>(N) * j];
+      }
+      vec HiMR(static_cast<std::size_t>(N) * N, 0.0);
+      for (int j = 0; j < N; ++j)
+        for (int s = 0; s < N; ++s) {
+          const double u = MR[s + static_cast<std::size_t>(N) * j];
+          if (u == 0.0) continue;
+          for (int i = 0; i < N; ++i) HiMR[i + static_cast<std::size_t>(N) * j] += Hi_[i + static_cast<std::size_t>(N) * s] * u;
+        }
+      vec Ua(static_cast<std::size_t>(N) * N), Va(static_cast<std::size_t>(N) * N);
+      for (int a = 0, ab = 0; a < A; ++a) {
+        std::fill(Ua.begin(), Ua.end(), 0.0);
+        const auto& Ha = chp_.hd[a];
+        for (std::size_t q = 0; q < Ha.v.size(); ++q) {
+          const int r = Ha.r[q], c = Ha.c[q];
+          const double val = Ha.v[q];
+          for (int i = 0; i < N; ++i) Ua[i + static_cast<std::size_t>(N) * c] += HiMR[i + static_cast<std::size_t>(N) * r] * val;
+        }
+        std::fill(Va.begin(), Va.end(), 0.0);
+        for (int j = 0; j < N; ++j)
+          for (int s = 0; s < N; ++s) {
+            const double u = Hi_[s + static_cast<std::size_t>(N) * j];
+            if (u == 0.0) continue;
+            for (int i = 0; i < N; ++i) Va[i + static_cast<std::size_t>(N) * j] += Ua[i + static_cast<std::size_t>(N) * s] * u;
+          }
+        for (int b = a; b < A; ++b, ++ab) {
+          const auto& Hb = chp_.hd[b];
+          double s = 0.0;
+          for (std::size_t q = 0; q < Hb.v.size(); ++q)
+            s += Va[Hb.c[q] + static_cast<std::size_t>(N) * Hb.r[q]] * Hb.v[q];
+          pure_tr3[ab] = s;
+        }
+      }
+    }
+
+    auto trace3 = [&](int a, int b, int ab) {
+      const auto& Ha = chp_.hd[a];
+      const auto& Hb = chp_.hd[b];
+      double tr = pure_tr3[ab];
+      for (int d = 0; d < k; ++d) {
+        const vec& zd = zcol_[d];
+        const vec hb_z = Hb.times(zd, N);
+        const vec hi_hb_z = hi_times(hb_z);
+        const vec w_hb_z = apply_W(hb_z);
+        const vec ha_z = Ha.times(zd, N);
+        const vec hi_ha_z = hi_times(ha_z);
+        const vec w_ha_z = apply_W(ha_z);
+        const vec r2_z = tmu_.times(zd, N);
+        const vec hi_r2_z = hi_times(r2_z);
+
+        // the 7 terms of tr(R2 X Ha Y Hb Zm) with at least one W, rotated so a W is last
+        const vec t1 = tmu_.times(hi_times(Ha.times(hi_hb_z, N)), N);       // (Hi, Hi, W): R2 Hi Ha Hi Hb W
+        const vec t2 = Hb.times(hi_times(tmu_.times(hi_ha_z, N)), N);       // (Hi, W, Hi): Hb Hi R2 Hi Ha W
+        const vec t3 = Ha.times(hi_times(Hb.times(hi_r2_z, N)), N);         // (W, Hi, Hi): Ha Hi Hb Hi R2 W
+        const vec t4 = tmu_.times(hi_times(Ha.times(w_hb_z, N)), N);        // (Hi, W, W):  R2 Hi Ha W Hb W
+        const vec t5 = tmu_.times(apply_W(Ha.times(hi_hb_z, N)), N);        // (W, Hi, W):  R2 W Ha Hi Hb W
+        const vec t6 = Hb.times(hi_times(tmu_.times(w_ha_z, N)), N);        // (W, W, Hi):  Hb Hi R2 W Ha W
+        const vec t7 = tmu_.times(apply_W(Ha.times(w_hb_z, N)), N);         // (W, W, W):   R2 W Ha W Hb W
+        vec sum(N);
+        for (int i = 0; i < N; ++i) sum[i] = t1[i] + t2[i] + t3[i] + t4[i] + t5[i] + t6[i] + t7[i];
+        for (int c = 0; c < k; ++c) tr += amat_[c + k * d] * dot(zcol_[c], sum);
+      }
+      return tr;
+    };
+
+    out.assign(static_cast<std::size_t>(A) * (A + 1) / 2, 0.0);
+    std::vector<double> c_HaHb(static_cast<std::size_t>(k) * k), c_Halb(k), c_laHb(k);
+    std::vector<double> c_THaHb_111(static_cast<std::size_t>(k) * k * k);
+    std::vector<double> c_THaHb_201(static_cast<std::size_t>(k) * k * k);
+    std::vector<double> c_THaHb_210(static_cast<std::size_t>(k) * k * k);
+    for (int a = 0, ab = 0; a < A; ++a)
+      for (int b = a; b < A; ++b, ++ab) {
+        const auto& c_Ha = chp_.bhb[a];
+        const auto& c_Hb = chp_.bhb[b];
+        const auto& c_la = chp_.bl[a];
+        const auto& c_lb = chp_.bl[b];
+        const auto& c_R2Ha = c_R2H[a];
+        const auto& c_R2Hb = c_R2H[b];
+        const auto& c_R2la = c_R2l[a];
+        const auto& c_R2lb = c_R2l[b];
+        const auto& c_THa_01 = c_TH_01[a];
+        const auto& c_THa_10 = c_TH_10[a];
+        const auto& c_THa_21 = c_TH_21[a];
+        const auto& c_THb_01 = c_TH_01[b];
+        const auto& c_THb_10 = c_TH_10[b];
+        const auto& c_THb_21 = c_TH_21[b];
+        const auto& c_Tla = c_Tl[a];
+        const auto& c_Tlb = c_Tl[b];
+        const auto& c_r1Ha = c_r1H[a];
+        const auto& c_r1Hb = c_r1H[b];
+
+        for (int i = 0; i < k; ++i) {
+          c_Halb[i] = dot(hdB[a][i], chp_.cl[b]);
+          c_laHb[i] = dot(chp_.cl[a], hdB[b][i]);
+          for (int j = 0; j < k; ++j) c_HaHb[idx2(i, j)] = dot(hdB[a][i], chp_.y[b][j]);
+        }
+        const double c_R2HaHb = trace3(a, b, ab);
+        const double c_R2lalb = dot(chp_.cl[a], tmu_.times(chp_.cl[b], N));
+        const vec hd_a_cl_b = chp_.hd[a].times(chp_.cl[b], N);
+        const vec hd_b_cl_a = chp_.hd[b].times(chp_.cl[a], N);
+        const double c_THalb_1 = dot(CtauC, hd_a_cl_b);
+        const double c_THalb_2 = dot(tauD[a], chp_.cl[b]);
+        const double c_TlaHb_1 = dot(CtauC, hd_b_cl_a);
+        const double c_TlaHb_2 = dot(tauD[b], chp_.cl[a]);
+        const double c_r1Halb = dot(Cr1, hd_a_cl_b);
+        const double c_r1laHb = dot(Cr1, hd_b_cl_a);
+        std::vector<vec> hd_a_yb(k), hd_b_ya(k);
+        for (int i = 0; i < k; ++i) {
+          hd_a_yb[i] = chp_.hd[a].times(chp_.y[b][i], N);
+          hd_b_ya[i] = chp_.hd[b].times(chp_.y[a][i], N);
+        }
+        for (int iA = 0; iA < k; ++iA)
+          for (int iB = 0; iB < k; ++iB)
+            for (int iC = 0; iC < k; ++iC) {
+              const double* tby = chp_.beta[b].data() + chp_.lb.third_pair(pair_b(A + 1 + iA, A + 1 + k + iC));
+              c_THaHb_111[idx3(iA, iB, iC)] = dot_ptr(tby, chp_.y[a][iB]);
+              c_THaHb_201[idx3(iA, iB, iC)] = dot(Ccww[idx2(iA, iB)], hd_a_yb[iC]);
+              c_THaHb_210[idx3(iA, iB, iC)] = dot(Ccww[idx2(iA, iB)], hd_b_ya[iC]);
+            }
+
+        double total = 0.0;
+
+        // 1/4    k3[ABC] k3[DEF] (('R2',), (2,), ())[DE] (('Ha',), (2,), ())[AB] (('Hb',), (2,), ())[CF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_R2[idx2(iD, iE)] * c_Ha[idx2(iA, iB)] * c_Hb[idx2(iC, iF)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/8    k6[ABCDEF] (('R2',), (2,), ())[AB] (('Ha',), (2,), ())[CD] (('Hb',), (2,), ())[EF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k6(iA, iB, iC, iD, iE, iF) * c_R2[idx2(iA, iB)] * c_Ha[idx2(iC, iD)] * c_Hb[idx2(iE, iF)];
+          total += (1.0 / 8.0) * s;
+        }
+        // 1/2    k4[ABCD] (('R2', 'Hb'), (1, 1), (((0, 1), 1),))[AD] (('Ha',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_R2Hb[idx2(iA, iD)] * c_Ha[idx2(iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/4    k3[ABC] k3[DEF] (('R2',), (2,), ())[DA] (('Ha',), (2,), ())[BC] (('Hb',), (2,), ())[EF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_R2[idx2(iD, iA)] * c_Ha[idx2(iB, iC)] * c_Hb[idx2(iE, iF)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/2    k4[ABCD] (('R2',), (2,), ())[AB] (('Ha', 'Hb'), (1, 1), (((0, 1), 1),))[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_R2[idx2(iA, iB)] * c_HaHb[idx2(iC, iD)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1      (('R2', 'Ha', 'Hb'), (0, 0, 0), (((0, 1), 1), ((0, 2), 1), ((1, 2), 1)))[]
+        total += c_R2HaHb;
+        // 1/4    k3[ABC] k3[DEF] (('R2',), (2,), ())[AB] (('Ha',), (2,), ())[CD] (('Hb',), (2,), ())[EF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_R2[idx2(iA, iB)] * c_Ha[idx2(iC, iD)] * c_Hb[idx2(iE, iF)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/2    k4[ABCD] (('R2', 'Ha'), (1, 1), (((0, 1), 1),))[AB] (('Hb',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_R2Ha[idx2(iA, iB)] * c_Hb[idx2(iC, iD)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] k3[DEF] (('R2',), (2,), ())[DA] (('Ha',), (2,), ())[EB] (('Hb',), (2,), ())[CF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_R2[idx2(iD, iA)] * c_Ha[idx2(iE, iB)] * c_Hb[idx2(iC, iF)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] (('R2', 'lb'), (1, 0), (((0, 1), 1),))[A] (('Ha',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2lb[iA] * c_Ha[idx2(iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/4    k5[ABCDE] (('R2',), (2,), ())[AB] (('Ha',), (2,), ())[CD] (('lb',), (1,), ())[E]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_R2[idx2(iA, iB)] * c_Ha[idx2(iC, iD)] * c_lb[iE];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1      k3[ABC] (('R2', 'Ha'), (1, 1), (((0, 1), 1),))[AB] (('lb',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2Ha[idx2(iA, iB)] * c_lb[iC];
+          total += s;
+        }
+        // 1/2    k3[ABC] (('R2',), (2,), ())[AB] (('Ha', 'lb'), (1, 0), (((0, 1), 1),))[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2[idx2(iA, iB)] * c_Halb[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] (('R2', 'la'), (1, 0), (((0, 1), 1),))[A] (('Hb',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2la[iA] * c_Hb[idx2(iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/4    k5[ABCDE] (('R2',), (2,), ())[AB] (('la',), (1,), ())[C] (('Hb',), (2,), ())[DE]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_R2[idx2(iA, iB)] * c_la[iC] * c_Hb[idx2(iD, iE)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1      k3[ABC] (('R2', 'Hb'), (1, 1), (((0, 1), 1),))[AC] (('la',), (1,), ())[B]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2Hb[idx2(iA, iC)] * c_la[iB];
+          total += s;
+        }
+        // 1/2    k3[ABC] (('R2',), (2,), ())[AB] (('la', 'Hb'), (0, 1), (((0, 1), 1),))[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_R2[idx2(iA, iB)] * c_laHb[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k4[ABCD] (('R2',), (2,), ())[AB] (('la',), (1,), ())[C] (('lb',), (1,), ())[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_R2[idx2(iA, iB)] * c_la[iC] * c_lb[iD];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1      (('R2', 'la', 'lb'), (0, 0, 0), (((0, 1), 1), ((0, 2), 1)))[]
+        total += c_R2lalb;
+        // 1/4    k3[ABC] (('T', 'Hb'), (0, 1), (((0, 0), 1), ((0, 1), 1)))[C] (('Ha',), (2,), ())[AB]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THb_01[iC] * c_Ha[idx2(iA, iB)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/12   k3[ABC] k4[DEFG] (('T',), (3,), ())[DEF] (('Ha',), (2,), ())[AB] (('Hb',), (2,), ())[CG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k3(iA, iB, iC) * k4(iD, iE, iF, iG) * c_T3[idx3(iD, iE, iF)] * c_Ha[idx2(iA, iB)] * c_Hb[idx2(iC, iG)];
+          total += (1.0 / 12.0) * s;
+        }
+        // 1/8    k5[ABCDE] (('T',), (1,), (((0, 0), 1),))[A] (('Ha',), (2,), ())[BC] (('Hb',), (2,), ())[DE]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_T1[iA] * c_Ha[idx2(iB, iC)] * c_Hb[idx2(iD, iE)];
+          total += (1.0 / 8.0) * s;
+        }
+        // 1/24   k7[ABCDEFG] (('T',), (3,), ())[ABC] (('Ha',), (2,), ())[DE] (('Hb',), (2,), ())[FG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k7(iA, iB, iC, iD, iE, iF, iG) * c_T3[idx3(iA, iB, iC)] * c_Ha[idx2(iD, iE)] * c_Hb[idx2(iF, iG)];
+          total += (1.0 / 24.0) * s;
+        }
+        // 1/4    k4[ABCD] k3[EFG] (('T',), (3,), ())[EFA] (('Ha',), (2,), ())[BC] (('Hb',), (2,), ())[DG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k4(iA, iB, iC, iD) * k3(iE, iF, iG) * c_T3[idx3(iE, iF, iA)] * c_Ha[idx2(iB, iC)] * c_Hb[idx2(iD, iG)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/4    k5[ABCDE] (('T', 'Hb'), (2, 1), (((0, 1), 1),))[ABE] (('Ha',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_THb_21[idx3(iA, iB, iE)] * c_Ha[idx2(iC, iD)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/8    k3[ABC] k4[DEFG] (('T',), (3,), ())[DEA] (('Ha',), (2,), ())[BC] (('Hb',), (2,), ())[FG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k3(iA, iB, iC) * k4(iD, iE, iF, iG) * c_T3[idx3(iD, iE, iA)] * c_Ha[idx2(iB, iC)] * c_Hb[idx2(iF, iG)];
+          total += (1.0 / 8.0) * s;
+        }
+        // 1/4    k3[ABC] (('T', 'Hb'), (1, 0), (((0, 1), 2),))[A] (('Ha',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THb_10[iA] * c_Ha[idx2(iB, iC)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/8    k4[ABCD] k3[EFG] (('T',), (3,), ())[EAB] (('Ha',), (2,), ())[CD] (('Hb',), (2,), ())[FG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k4(iA, iB, iC, iD) * k3(iE, iF, iG) * c_T3[idx3(iE, iA, iB)] * c_Ha[idx2(iC, iD)] * c_Hb[idx2(iF, iG)];
+          total += (1.0 / 8.0) * s;
+        }
+        // 1/2    k3[ABC] (('T',), (1,), (((0, 0), 1),))[A] (('Ha', 'Hb'), (1, 1), (((0, 1), 1),))[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_T1[iA] * c_HaHb[idx2(iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/6    k5[ABCDE] (('T',), (3,), ())[ABC] (('Ha', 'Hb'), (1, 1), (((0, 1), 1),))[DE]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_T3[idx3(iA, iB, iC)] * c_HaHb[idx2(iD, iE)];
+          total += (1.0 / 6.0) * s;
+        }
+        // 1/2    k3[ABC] (('T', 'Ha', 'Hb'), (2, 0, 1), (((0, 1), 1), ((1, 2), 1)))[ABC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THaHb_201[idx3(iA, iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] (('T', 'Ha', 'Hb'), (2, 1, 0), (((0, 2), 1), ((1, 2), 1)))[ABC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THaHb_210[idx3(iA, iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/4    k3[ABC] (('T', 'Ha'), (0, 1), (((0, 0), 1), ((0, 1), 1)))[A] (('Hb',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THa_01[iA] * c_Hb[idx2(iB, iC)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/12   k4[ABCD] k3[EFG] (('T',), (3,), ())[ABC] (('Ha',), (2,), ())[DE] (('Hb',), (2,), ())[FG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k4(iA, iB, iC, iD) * k3(iE, iF, iG) * c_T3[idx3(iA, iB, iC)] * c_Ha[idx2(iD, iE)] * c_Hb[idx2(iF, iG)];
+          total += (1.0 / 12.0) * s;
+        }
+        // 1/4    k3[ABC] k4[DEFG] (('T',), (3,), ())[DAB] (('Ha',), (2,), ())[CE] (('Hb',), (2,), ())[FG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k3(iA, iB, iC) * k4(iD, iE, iF, iG) * c_T3[idx3(iD, iA, iB)] * c_Ha[idx2(iC, iE)] * c_Hb[idx2(iF, iG)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/4    k5[ABCDE] (('T', 'Ha'), (2, 1), (((0, 1), 1),))[ABC] (('Hb',), (2,), ())[DE]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_THa_21[idx3(iA, iB, iC)] * c_Hb[idx2(iD, iE)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/2    k4[ABCD] k3[EFG] (('T',), (3,), ())[EAB] (('Ha',), (2,), ())[FC] (('Hb',), (2,), ())[DG]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      for (int iG = 0; iG < k; ++iG)
+                        s += k4(iA, iB, iC, iD) * k3(iE, iF, iG) * c_T3[idx3(iE, iA, iB)] * c_Ha[idx2(iF, iC)] * c_Hb[idx2(iD, iG)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1      k3[ABC] (('T', 'Ha', 'Hb'), (1, 1, 1), (((0, 1), 1), ((0, 2), 1)))[ABC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THaHb_111[idx3(iA, iB, iC)];
+          total += s;
+        }
+        // 1/4    k3[ABC] (('T', 'Ha'), (1, 0), (((0, 1), 2),))[A] (('Hb',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_THa_10[iA] * c_Hb[idx2(iB, iC)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/4    k3[ABC] k3[DEF] (('T',), (3,), ())[DEA] (('Ha',), (2,), ())[BC] (('lb',), (1,), ())[F]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_T3[idx3(iD, iE, iA)] * c_Ha[idx2(iB, iC)] * c_lb[iF];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/4    k4[ABCD] (('T', 'lb'), (2, 0), (((0, 1), 1),))[AB] (('Ha',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_Tlb[idx2(iA, iB)] * c_Ha[idx2(iC, iD)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/12   k6[ABCDEF] (('T',), (3,), ())[ABC] (('Ha',), (2,), ())[DE] (('lb',), (1,), ())[F]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k6(iA, iB, iC, iD, iE, iF) * c_T3[idx3(iA, iB, iC)] * c_Ha[idx2(iD, iE)] * c_lb[iF];
+          total += (1.0 / 12.0) * s;
+        }
+        // 1/4    k4[ABCD] (('T',), (1,), (((0, 0), 1),))[A] (('Ha',), (2,), ())[BC] (('lb',), (1,), ())[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_T1[iA] * c_Ha[idx2(iB, iC)] * c_lb[iD];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/2    (('T', 'Ha', 'lb'), (0, 0, 0), (((0, 1), 2), ((0, 2), 1)))[]
+        total += (1.0 / 2.0) * c_THalb_2;
+        // 1/2    k4[ABCD] (('T', 'Ha'), (2, 1), (((0, 1), 1),))[ABC] (('lb',), (1,), ())[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_THa_21[idx3(iA, iB, iC)] * c_lb[iD];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    (('T', 'Ha', 'lb'), (0, 0, 0), (((0, 0), 1), ((0, 1), 1), ((1, 2), 1)))[]
+        total += (1.0 / 2.0) * c_THalb_1;
+        // 1/2    k3[ABC] k3[DEF] (('T',), (3,), ())[DAB] (('Ha',), (2,), ())[CE] (('lb',), (1,), ())[F]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_T3[idx3(iD, iA, iB)] * c_Ha[idx2(iC, iE)] * c_lb[iF];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/6    k4[ABCD] (('T',), (3,), ())[ABC] (('Ha', 'lb'), (1, 0), (((0, 1), 1),))[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_T3[idx3(iA, iB, iC)] * c_Halb[iD];
+          total += (1.0 / 6.0) * s;
+        }
+        // 1/4    k3[ABC] k3[DEF] (('T',), (3,), ())[DAB] (('la',), (1,), ())[C] (('Hb',), (2,), ())[EF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_T3[idx3(iD, iA, iB)] * c_la[iC] * c_Hb[idx2(iE, iF)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/4    k4[ABCD] (('T', 'la'), (2, 0), (((0, 1), 1),))[AB] (('Hb',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_Tla[idx2(iA, iB)] * c_Hb[idx2(iC, iD)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/12   k6[ABCDEF] (('T',), (3,), ())[ABC] (('la',), (1,), ())[D] (('Hb',), (2,), ())[EF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k6(iA, iB, iC, iD, iE, iF) * c_T3[idx3(iA, iB, iC)] * c_la[iD] * c_Hb[idx2(iE, iF)];
+          total += (1.0 / 12.0) * s;
+        }
+        // 1/4    k4[ABCD] (('T',), (1,), (((0, 0), 1),))[A] (('la',), (1,), ())[B] (('Hb',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_T1[iA] * c_la[iB] * c_Hb[idx2(iC, iD)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1/2    (('T', 'la', 'Hb'), (0, 0, 0), (((0, 1), 1), ((0, 2), 2)))[]
+        total += (1.0 / 2.0) * c_TlaHb_2;
+        // 1/2    k4[ABCD] (('T', 'Hb'), (2, 1), (((0, 1), 1),))[ABD] (('la',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_THb_21[idx3(iA, iB, iD)] * c_la[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    (('T', 'la', 'Hb'), (0, 0, 0), (((0, 0), 1), ((0, 2), 1), ((1, 2), 1)))[]
+        total += (1.0 / 2.0) * c_TlaHb_1;
+        // 1/2    k3[ABC] k3[DEF] (('T',), (3,), ())[DEA] (('la',), (1,), ())[B] (('Hb',), (2,), ())[CF]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    for (int iF = 0; iF < k; ++iF)
+                      s += k3(iA, iB, iC) * k3(iD, iE, iF) * c_T3[idx3(iD, iE, iA)] * c_la[iB] * c_Hb[idx2(iC, iF)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/6    k4[ABCD] (('T',), (3,), ())[ABC] (('la', 'Hb'), (0, 1), (((0, 1), 1),))[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_T3[idx3(iA, iB, iC)] * c_laHb[iD];
+          total += (1.0 / 6.0) * s;
+        }
+        // 1/2    k3[ABC] (('T',), (1,), (((0, 0), 1),))[A] (('la',), (1,), ())[B] (('lb',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_T1[iA] * c_la[iB] * c_lb[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/6    k5[ABCDE] (('T',), (3,), ())[ABC] (('la',), (1,), ())[D] (('lb',), (1,), ())[E]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_T3[idx3(iA, iB, iC)] * c_la[iD] * c_lb[iE];
+          total += (1.0 / 6.0) * s;
+        }
+        // 1/2    k3[ABC] (('T', 'lb'), (2, 0), (((0, 1), 1),))[AB] (('la',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_Tlb[idx2(iA, iB)] * c_la[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] (('T', 'la'), (2, 0), (((0, 1), 1),))[AB] (('lb',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_Tla[idx2(iA, iB)] * c_lb[iC];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k3[ABC] (('r1', 'Hb'), (0, 1), (((0, 1), 1),))[C] (('Ha',), (2,), ())[AB]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_r1Hb[iC] * c_Ha[idx2(iA, iB)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/4    k5[ABCDE] (('r1',), (1,), ())[A] (('Ha',), (2,), ())[BC] (('Hb',), (2,), ())[DE]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD)
+                  for (int iE = 0; iE < k; ++iE)
+                    s += k5(iA, iB, iC, iD, iE) * c_r1[iA] * c_Ha[idx2(iB, iC)] * c_Hb[idx2(iD, iE)];
+          total += (1.0 / 4.0) * s;
+        }
+        // 1      k3[ABC] (('r1',), (1,), ())[A] (('Ha', 'Hb'), (1, 1), (((0, 1), 1),))[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_r1[iA] * c_HaHb[idx2(iB, iC)];
+          total += s;
+        }
+        // 1/2    k3[ABC] (('r1', 'Ha'), (0, 1), (((0, 1), 1),))[A] (('Hb',), (2,), ())[BC]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_r1Ha[iA] * c_Hb[idx2(iB, iC)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1/2    k4[ABCD] (('r1',), (1,), ())[A] (('Ha',), (2,), ())[BC] (('lb',), (1,), ())[D]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_r1[iA] * c_Ha[idx2(iB, iC)] * c_lb[iD];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1      (('r1', 'Ha', 'lb'), (0, 0, 0), (((0, 1), 1), ((1, 2), 1)))[]
+        total += c_r1Halb;
+        // 1/2    k4[ABCD] (('r1',), (1,), ())[A] (('la',), (1,), ())[B] (('Hb',), (2,), ())[CD]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC)
+                for (int iD = 0; iD < k; ++iD) s += k4(iA, iB, iC, iD) * c_r1[iA] * c_la[iB] * c_Hb[idx2(iC, iD)];
+          total += (1.0 / 2.0) * s;
+        }
+        // 1      (('r1', 'la', 'Hb'), (0, 0, 0), (((0, 2), 1), ((1, 2), 1)))[]
+        total += c_r1laHb;
+        // 1      k3[ABC] (('r1',), (1,), ())[A] (('la',), (1,), ())[B] (('lb',), (1,), ())[C]
+        {
+          double s = 0.0;
+          for (int iA = 0; iA < k; ++iA)
+            for (int iB = 0; iB < k; ++iB)
+              for (int iC = 0; iC < k; ++iC) s += k3(iA, iB, iC) * c_r1[iA] * c_la[iB] * c_lb[iC];
+          total += s;
+        }
+
+        out[ab] = total;
+      }
   }
 
   // first-order parts (P_a, s_a, E_a, tau^(a)) and the penalties' tau (needs Hi)
@@ -1702,10 +3113,6 @@ class laplace_marginal_criterion {
 
   void derivatives(int level) {
     const int N = n_, A = n_outer(), Kh = K();
-    if (level == 2 && cubic_active_)
-      throw std::invalid_argument("laplace_marginal_criterion: the Hessian with the cubic correction and coordinates "
-                                  "near their kink is not in this version; marginal_kink_correction::none gives the "
-                                  "Hessian of V_B");
     auto t0 = clock::now();
     // H^-1, padded with zeros on held rows and columns, by the route of this point
     ensure_inverse();
@@ -1881,7 +3288,7 @@ class laplace_marginal_criterion {
   void vb_hessian_terms(const std::vector<double>& pass, const outer_pass_layout& lo, const entry_list& Hf,
                         const penalty_parts& pp, const std::vector<vec>& v, std::vector<double>& out) {
     const int N = n_, A = n_outer(), Kh = K(), k = static_cast<int>(near_.size()), nd = lo.n_directions;
-    if (kink_order_ != 4)
+    if (kink_order_ < 4)
       throw std::logic_error("laplace_marginal_criterion: the Hessian of V_B without the cumulants to order 4");
     make_bcol();
     const vec& mu = mu_delta_;
@@ -2005,9 +3412,19 @@ class laplace_marginal_criterion {
                const penalty_parts& pp, const std::vector<vec>& v) {
     const int N = n_, A = n_outer(), Kh = K();
     auto kpair = [&](int a, int b) { return a * Kh - a * (a - 1) / 2 + (b - a); };  // a <= b < Kh
+    // tr(mfill E_ab) before selected_traces() or cubic_hessian_passes() replace det()'s selected inverse derivative
+    vec trEab_all(static_cast<std::size_t>(Kh) * (Kh + 1) / 2, 0.0);
+    for (int kp = 0; kp < static_cast<int>(trEab_all.size()); ++kp) {
+      const auto& E = pp.Eab[kp];
+      double s = 0.0;
+      for (std::size_t q = 0; q < E.v.size(); ++q) s += mfill(E.c[q], E.r[q]) * E.v[q];
+      trEab_all[kp] = s;
+    }
     std::vector<double> trxx_all;
     const auto tt = clock::now();
-    if (!(selected_ && selected_traces(pass, lo, pp, trxx_all))) {
+    if (selected_ && selected_traces(pass, lo, pp, trxx_all)) {
+      if (cubic_active_ && !wctc_.dense) w_stale_ = true;
+    } else {
     // dH_a = E_a + T[v_a] in compressed columns (both triangles), for X_a = Hi dH_a and its traces on the device
     // ponytail: A dense N x N products (A N^2 memory, N nnz(dH) time): the dense route, and the
     // selected route's fallback when an entry of dH_a falls outside the pattern of H.
@@ -2057,8 +3474,13 @@ class laplace_marginal_criterion {
     project_off_kinks(ht);
     const int nd = lo.n_directions;  // A, or A + 1 with mu (route B)
     auto lp = [&](int a, int b) { return a * nd - a * (a - 1) / 2 + (b - a); };  // pair of the pass, a <= b
-    std::vector<double> vbx;
+    std::vector<double> vbx, ct124, ct5;
     if (near_active_) vb_hessian_terms(pass, lo, Hf, pp, v, vbx);
+    if (cubic_active_ && !near_.empty()) {
+      cubic_hessian_passes(pass, lo, Hf, pp, v);
+      cubic_hessian_t124(pass, lo, Hf, pp, v, ct124);
+      cubic_hessian_t5(v, ct5);
+    }
     std::vector<vec> Hv(A);        // H_full v_b
     for (int b = 0; b < A; ++b) Hv[b] = Hf.times(v[b], N);
     hess_.assign(static_cast<std::size_t>(A) * A, 0.0);
@@ -2076,11 +3498,7 @@ class laplace_marginal_criterion {
         }
         const double trxx = trxx_all[ab];  // tr(Hi dH_a Hi dH_b)
         // tr(Hi E_ab)
-        double trEab = 0.0;
-        if (kp >= 0) {
-          const auto& E = pp.Eab[kp];
-          for (std::size_t k = 0; k < E.v.size(); ++k) trEab += mfill(E.c[k], E.r[k]) * E.v[k];
-        }
+        const double trEab = kp >= 0 ? trEab_all[kp] : 0.0;
         // tau^(a)' v_b + tau^(b)' v_a
         double ta = 0.0;
         for (int i = 0; i < N; ++i) {
@@ -2105,8 +3523,10 @@ class laplace_marginal_criterion {
         const double q = pass[lo.fourth_pair(lp(a, b))] + pp.Qvv[ab];
         double h = f2 + 0.5 * (-trxx + trEab + ta + q + tx);
         if (near_active_) h += vbx[ab];
+        if (cubic_active_ && !near_.empty()) h += ct124[ab] + ct5[ab];
         hess_[a + A * b] = hess_[b + A * a] = h;
       }
+    if (w_stale_) cubic_omega();
   }
 };
 

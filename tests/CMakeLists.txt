@@ -110,6 +110,7 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_nonconvex.cpp
   penalty/test_power_prox.cpp
   penalty/test_kink_slope.cpp
+  penalty/test_penalty_order5.cpp
   distrib/test_mvstudent_t.cpp
   distrib/test_mvstudent_t_improper.cpp
   distrib/test_mvpowerexp.cpp

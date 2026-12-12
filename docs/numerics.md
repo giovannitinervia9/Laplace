@@ -19645,3 +19645,41 @@ The `dot` call costs `0.004` to `10.6` ms. On the `CUDA` build (supernodal root 
 **Memory.** Beyond the factorization and the selected inverse (in doubles): `simplicial` allocates at most about `6 nnz(L)` plus a few vectors of length `n` at the peak (the derivatives of `L` along `a`, `b`, and `ab`, the first derivatives of `Z` along `a` and `b`, and the result), of which `nnz(L) + n` stay as the result; `supernodal` allocates the same on the columns of `B` plus at most `12 m^2` for the root block (`m` = width of the root), of which `nnz(L_B) + n_B + m^2` stay.
 
 **What it says.** On `gcc`, the second derivative costs `11` to `22` factorizations and `2.5` to `10` times the first derivative, and the `supernodal` route is `4` to `17` times faster than the `simplicial` route on these matrices.
+
+## The Hessian of the marginal criterion with the cubic correction and indices near their kink (2026-12-12)
+
+**What changed.** `include/laplace/engine/penalty_term.hpp`: `penalty_max_beta_order` is raised from `4` to `5`, and `derivative()` refuses `J + K > 6`; the new test `tests/penalty/test_penalty_order5.cpp` checks order `5` against central differences of order `4` at step `1e-3` within `1e-6` relative on Student `t` and pseudo-Huber penalties at `K = 0` and `1`, checks that Gaussian order `5` is `0`, and checks that order `6` is refused. `include/laplace/engine/marginal_criterion.hpp`: `value_gradient_curvature()` of `laplace_marginal_criterion` with a kinked penalty under `marginal_kink_correction::cubic` with `k >= 1` no longer throws and returns the exact Hessian of `V_B + C3` in the outer coordinates on the `dense`, `selected`, and `automatic` routes for every `k` up to the orthant limit (equal to the Hessian of `V_B` when `k = 0`). The expected information with a kinked penalty is still refused.
+
+**How it is computed.** In the notation of the `V_B` and `C3` entries above, write `R` for `T[delta, delta, delta] / 6` minus its mean so that `C3 = E[R]`, and `dQ_a` for the change of the log tilted density along outer coordinate `u_a` with second derivative `dQ_ab`. The Hessian of `C3` is
+
+d2 C3 / (du_a du_b) = T_1 - T_2(a, b) - T_2(b, a) - T_4 + T_5,
+
+where `T_1 = E[d2 R / (du_a du_b)]`, `T_2(a, b) = Cov(dR/du_a, dQ_b)`, `T_4 = Cov(R, dQ_ab)`, and `T_5 = kappa_3(R, dQ_a, dQ_b)` is the joint third cumulant under the tilted law. The part of `T_4` formed by contracting `Hd_ab` against `Omega` is already carried by the default formula whose order-`4` pass reads `S2 - Omega`; the remainder of `T_4` is `lam_ab' sigma`.
+
+When `k >= 1`, the criterion first runs one outer pass of order `5` (`assemble_outer_row_model()` with `MaxOrder = 5`) with `S2 = C + mu_delta mu_delta'` on the information layout, mean vector `mu_delta`, and third-cumulant vectors `w = [mu_delta, B_1, ..., B_k]` as in the pass of `C3`'s gradient, taking as directions `v_0, ..., v_{A - 1}`, `C l_0, ..., C l_{A - 1}`, `B_1, ..., B_k`, unit vectors `e_c` for each coordinate `c` of `psi`, and `sigma` (where `A` is the number of outer coordinates). It is followed by `A` outer passes of order `4`, one per outer coordinate `b`, with `D_b / 2 + M_b` on the information layout and third-cumulant weights over `[B_1, ..., B_k, C Hd_b B_1, ..., C Hd_b B_k]`, where `D_b = C Hd_b C` is formed via the derivative of the selected inverse along `Hd_b` plus a rank-`k` part (just as `W = C T[mu_delta] C` is formed for `Omega`) and `M_b` is a rank-`k` matrix in `B`. The joint cumulant `T_5` is evaluated as a sum of `70` terms built from cumulants of the near-kink law of orders `3` to `7` and `36` distinct contractions of the pieces of `R` and `dQ_a` joined by `C` (enumerated and checked for `T_1`, `T_2`, and `T_5` against brute-force expectations in NumPy, relative agreement `1e-16` to `5e-14`). At the Hessian level, `gaussian_laplace_cumulants` is called once per point at order `7` instead of `5` to supply orders `6` and `7`; orders `3` to `7` come from one rule, so the lower-order cumulants and the value and gradient of `V_B + C3` do not change. The trace `tr(T[mu_delta] C Hd_a C Hd_b C)` uses `sparse_ldlt::compute_selected_inverse_second_derivative` on the `selected` route (or dense products on `dense` and when an entry falls outside the pattern of `H`) plus seven rank-`k` terms. Smooth penalties enter every term on the host through their derivatives up to order `5` in `beta` and their derivatives in their hyperparameters. Overall cost per Hessian at the Hessian level: one outer pass of order `5` and `A` outer passes of order `4` (`A` outer coordinates), plus one call of `gaussian_laplace_cumulants` at order `7` instead of `5`.
+
+**Accuracy.** `tests/penalty/test_penalty_order5.cpp` checks penalty order `5` against central differences of order `4` at step `1e-3` within `1e-6` relative on Student `t` and pseudo-Huber penalties at `K = 0` and `1`, Gaussian order `5` equal to `0`, and refusal of order `6`. On `gcc` in `tests/engine/test_kinked_criterion.cpp` against central differences of the exact gradient at step `1e-5`, the worst entry's absolute error (or relative error where noted) is within the test bounds:
+
+| model | measured error, gcc | test bound |
+|---|---|---|
+| Lasso, `k = 1` | `3.5e-10` | `1.3e-9` |
+| Student `t` prior with estimated scale beside a lasso | `3.0e-10` | `9e-10` |
+| Gamma with a logistic curve, lasso on three group effects | `7.2e-11` | `7e-10` |
+| Lasso, `k = 4` (orthant limit `4`) | `7.1e-10` | `2.5e-9` |
+| Six one-coordinate mpmath reference models (Gaussian `k in {1, 2, 3}`, Gaussian pruned, Bernoulli `k = 2`, Poisson `k = 1`), relative | `2.1e-13` to `1.8e-11` | `5e-11` |
+
+The CUDA build was not run: its measurement follows.
+
+**Cost.** `benchmarks/engine_kinked_cost.cpp` on the lasso model (`n = 10000` rows, `16` OpenMP threads on `gcc`, best of `5`, seconds; taken while another program loaded the machine, so the times are slower than on an idle machine and only their ratios are informative):
+
+| `k` | value + gradient, `cubic` | value + gradient + Hessian, `cubic` | value + gradient + Hessian, `none` |
+|---|---|---|---|
+| `0` | `0.0116` | `0.0120` | `0.0106` |
+| `1` | `0.0128` | `0.0225` | `0.0121` |
+| `2` | `0.0136` | `0.0221` | `0.0138` |
+| `3` | `0.771` | `1.116` | `0.748` |
+| `4` | `2.603` | `4.305` | `2.418` |
+
+At `k = 3` and `4` the time is the integration over the near-kink law (`kink` column of the benchmark: `0.757` s and `2.640` s for value + gradient under `cubic`); the Hessian adds `0.35` s and `1.70` s.
+
+**What is open.** The CUDA measurement; the cost of the `A` order-`4` passes at large `A` (not measured here, `A = 2`).

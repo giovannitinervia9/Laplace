@@ -256,8 +256,15 @@ TEST_CASE("kinked criterion: V_B and V_B + C3 against mpmath, and their gradient
     MESSAGE(name, ": dV/dpsi with C3 ", g(0), " differences ", fd3, " error ", std::abs(g(0) - fd3));
     CHECK(std::abs(g(0) - fd3) <= 1e-8 * std::max(1.0, std::abs(fd3)));  // measured 5.4e-10 relative on gcc and CUDA
     if (c.k_near > 0) {
-      CHECK(contains(refusal([&] { cub.value_gradient_curvature(outer({c.psi}), g, H); }),
-                     "the cubic correction and coordinates near their kink"));
+      // the Hessian of V_B + C3 against central differences of its exact gradient
+      cub.value_gradient_curvature(outer({c.psi}), g, H);
+      lo::optimizer_vector gp("gp", 1), gm("gm", 1);
+      cub.value_gradient(outer({c.psi + h}), gp);
+      cub.value_gradient(outer({c.psi - h}), gm);
+      const double fdh = (gp(0) - gm(0)) / (2 * h);
+      const double eh3 = std::abs(H(0, 0) - fdh) / std::max(1.0, std::abs(fdh));
+      MESSAGE(name, ": d2V/dpsi2 with C3 ", H(0, 0), " differences ", fdh, " error ", eh3);
+      CHECK(eh3 <= 5e-11);  // measured 1.8e-11 relative on gcc (poisson_k1)
     } else {
       cub.value_gradient_curvature(outer({c.psi}), g, H);
       const double eh3 = std::abs(H(0, 0) - c.d2);
@@ -491,10 +498,9 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("lasso", c, u, zeros_1_to_4) <= bound);
     c.set_kink_correction(le::marginal_kink_correction::cubic);
-    lo::optimizer_vector g("g", 2);
-    lo::dense_curvature_matrix H("H", 2, 2);
-    CHECK(contains(refusal([&] { c.value_gradient_curvature(outer(u), g, H); }),
-                   "the cubic correction and coordinates near their kink"));
+    const double e = hessian_error("lasso, cubic", c, u, zeros_1_to_4);
+    MESSAGE("lasso, cubic: Hessian error ", e);
+    CHECK(e <= bound);  // measured 3.5e-10 (gcc)
   }
   {
     // the lasso far from its kinks: N empty
@@ -571,6 +577,11 @@ TEST_CASE(
     CHECK(c3 != 0.0);
     CHECK(gradient_error("Student prior beside the lasso", c, u, near) <= bound);
     CHECK(near >= 1);
+    {
+      const double e = hessian_error("Student prior beside the lasso, cubic", c, u, zeros_1_to_4);
+      MESSAGE("Student prior beside the lasso, cubic: Hessian error ", e);
+      CHECK(e <= 9e-10);  // measured 3.0e-10 (gcc)
+    }
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("Student prior beside the lasso", c, u, zeros_1_to_4) <=
           4.5e-10);  // measured 3.0e-10 (gcc), 3.0e-10 (CUDA)
@@ -590,12 +601,17 @@ TEST_CASE(
     CHECK(c3 != 0.0);
     CHECK(gradient_error("gamma, logistic curve", c, u, near) <= bound);
     CHECK(near >= 1);
-    c.set_kink_correction(le::marginal_kink_correction::none);
     auto zeros_4_to_6 = [](const std::vector<double>& x) {
       int z = 0;
       for (int j = 4; j <= 6; ++j) z += x[j] == 0.0;
       return z;
     };
+    {
+      const double e = hessian_error("gamma, logistic curve, cubic", c, u, zeros_4_to_6);
+      MESSAGE("gamma, logistic curve, cubic: Hessian error ", e);
+      CHECK(e <= 7e-10);  // measured 7.2e-11 (gcc)
+    }
+    c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("gamma, logistic curve", c, u, zeros_4_to_6) <=
           7e-10);  // measured 4.4e-10 (gcc), 3.9e-10 (CUDA)
   }
@@ -684,6 +700,13 @@ TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised
       for (int j = 2; j <= 6; ++j) z += x[j] == 0.0;
       return z;
     };
+    c.set_kink_correction(le::marginal_kink_correction::cubic);
+    {
+      const double e = hessian_error("k = 4, cubic", c, u, zeros_2_to_6);
+      MESSAGE("k = 4, cubic: Hessian error ", e);
+      CHECK(e <= 2.5e-9);  // measured 7.1e-10 (gcc)
+    }
+    c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("k = 4", c, u, zeros_2_to_6) <= 2.5e-9);  // measured 7.6e-10 (gcc), 1.6e-9 (CUDA)
   }
   {

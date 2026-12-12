@@ -56,9 +56,10 @@ constexpr bool separable_layout() {
 
 /**
  * \ingroup engine
- * \brief Highest derivative orders of a penalty that the engine asks for: 4 in \f$\beta\f$ and 2 in \f$\theta\f$.
+ * \brief Highest derivative orders of a penalty that the engine asks for: 5 in \f$\beta\f$ and 2 in \f$\theta\f$, at most 6
+ *        in all.
  */
-inline constexpr int penalty_max_beta_order = 4;
+inline constexpr int penalty_max_beta_order = 5;
 /**
  * \ingroup engine
  * \brief Highest derivative order in \f$\theta\f$ that the engine asks of a penalty.
@@ -348,7 +349,7 @@ class penalty_evaluator_of final : public penalty_evaluator {
   }
   double value(const double* beta) override { return p_.value(st_, beta, scratch()); }
   bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
-    if (K > penalty_max_theta_order || J > penalty_max_beta_order || K > P::theta_regularity)
+    if (K > penalty_max_theta_order || J > penalty_max_beta_order || J + K > 6 || K > P::theta_regularity)
       throw std::invalid_argument("penalty_evaluator: a derivative order the engine does not ask for");
     if (J > P::beta_regularity)
       throw std::invalid_argument("penalty_evaluator: an order in beta above the penalty's beta_regularity (" +
@@ -414,7 +415,8 @@ class penalty_evaluator_of final : public penalty_evaluator {
 
   template <int J, int K>
   bool call(const int* idx, const double* beta, double* out) {
-    if constexpr (K > P::theta_regularity) return false;  // refused in derivative(); never reached
+    // refused in derivative(); never reached (the laws give total orders J + K up to 6)
+    if constexpr (K > P::theta_regularity || J + K > 6) return false;
     else return p_.template value_dbeta_dk<J, K>(st_, beta, idx, out, scratch());
   }
   template <int J, int... Ks>
