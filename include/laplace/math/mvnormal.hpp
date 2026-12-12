@@ -1010,19 +1010,16 @@ LAPLACE_HD_FORCEINLINE void chol_inverse(int n, const double* l, double* q) {
 // exp(-a y - y^2/2) on [0, w], a = |c|, w = hi - lo. With
 //   I_j(a) = int_0^inf y^j exp(-a y - y^2/2) dy = (-1)^j M^(j)(a),
 // M the Mills ratio (normal.hpp's log_mills), the normalized moments are
-//   E_j(a) = I_j / I_0 = (-1)^j B_j(l_1, ..., l_j),  l_i = d^i log M (a),
-// B_j the complete Bell polynomials, whose terms all have the sign of
-// (-1)^j: no cancellation however large a is. A finite w subtracts the part
+// E_j(a) = I_j / I_0, which satisfy E_(j+1) = j E_(j-1) - a E_j. A finite w subtracts the part
 // beyond w, exp(-a w - w^2/2) sum_i C(j, i) w^(j - i) I_i(a + w); a narrow
 // window (w max(1, a) <= 1) is summed by 16-point Gauss-Legendre instead, and
-// a window across zero is the two halves from 0 (a = 0). Orders to six (the
-// derivatives of log M the library has).
+// a window across zero is the two halves from 0 (a = 0).
 // ---------------------------------------------------------------------------
 
 namespace detail_mvnormal {
 
 // E_j(a) = E[Y^j], j = 0..N, Y with density proportional to exp(-a y - y^2/2) on y > 0, a >= 0
-// orders beyond six (the derivatives of log M the library has): for a < 4 by
+// orders beyond six: for a < 4 by
 // 64-point Gauss-Legendre on [0, 12] (the weight is below e^-72 beyond), for
 // a >= 4 by Miller's backward recurrence of E_(j+1) = -a E_j + j E_(j-1), whose
 // minimal solution E_j is (the other grows like a^j), started at j = N + 60 and
@@ -1054,30 +1051,36 @@ LAPLACE_HD_FORCEINLINE void half_moments_inf_high(double a, int N, double* E) {
   for (int j = 0; j <= N; ++j) E[j] /= e0;
 }
 
+// orders to six. For a < 1, upward from the Mills ratio M(a) = I_0(a): E_1 = 1 / M - a and
+// E_(j+1) = j E_(j-1) - a E_j (integration by parts), which grows the error of M to at most
+// 9 eps at order six on [0, 1) (measured with M correctly rounded). For a >= 1, the ratios r_j = E_j / E_(j-1) = I_j / I_(j-1)
+// downward in the scaled form rho_j = a r_j = j / (1 + rho_(j+1) / a^2), started and run as
+// detail_normal::mills_cumulant runs them (K = N + 20 + ceil(300 / a^2) steps), so that one
+// recursion gives every order. Both use one evaluation of the tail where the derivatives of
+// log M took one per order.
 LAPLACE_HD_FORCEINLINE void half_moments_inf(double a, int N, double* E) {
   if (N > 6) {
     half_moments_inf_high(a, N, E);
     return;
   }
-  double l[7];
-  l[1] = log_mills_d1(a);
-  if (N >= 2) l[2] = log_mills_d2(a);
-  if (N >= 3) l[3] = log_mills_d3(a);
-  if (N >= 4) l[4] = log_mills_d4(a);
-  if (N >= 5) l[5] = log_mills_d5(a);
-  if (N >= 6) l[6] = log_mills_d6(a);
-  // complete Bell polynomials: B_(n+1) = sum_i C(n, i) B_(n-i) l_(i+1)
-  double B[7];
-  B[0] = 1.0;
-  for (int n = 0; n < N; ++n) {
-    double s = 0.0, c = 1.0;
-    for (int i = 0; i <= n; ++i) {
-      s += c * B[n - i] * l[i + 1];
-      c = c * (n - i) / (i + 1);
-    }
-    B[n + 1] = s;
+  E[0] = 1.0;
+  if (N < 1) return;
+  if (a < 1.0) {
+    E[1] = 1.0 / math::exp(log_mills(a)) - a;
+    for (int j = 1; j < N; ++j) E[j + 1] = j * E[j - 1] - a * E[j];
+    return;
   }
-  for (int j = 0; j <= N; ++j) E[j] = (j % 2 ? -1.0 : 1.0) * B[j];
+  const double ia = 1.0 / a, w = ia * ia;
+  const double kk = 300.0 * w;  // a >= 1: at most 300
+  const int K = N + 20 + static_cast<int>(Kokkos::ceil(kk));
+  const double K1 = K + 1.0;
+  double rho = 2.0 * K1 / (1.0 + Kokkos::sqrt(1.0 + 4.0 * K1 * w));
+  double r[7] = {0, 0, 0, 0, 0, 0, 0};
+  for (int j = K; j >= 1; --j) {
+    rho = j / (1.0 + w * rho);
+    if (j <= N) r[j] = rho;
+  }
+  for (int j = 1; j <= N; ++j) E[j] = E[j - 1] * r[j] * ia;
 }
 
 // the same on [0, w]

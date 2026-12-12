@@ -19575,3 +19575,39 @@ rebuild through `B`.
 
 **Open.** Real problems that trigger damping `0.5` or `0.2`, and parallelizing across coordinates on
 a GPU block instead of running one call on one GPU thread.
+
+## The half-line moments of the truncated normal from one tail evaluation: math/mvnormal.hpp (2026-12-12)
+
+**What changed.** The moments `E[Y^j]` for `j <= 6` of `Y` with density proportional to `exp(-a y - y^2 / 2)` on `y > 0` (`a >= 0`), which are used by the moments and cumulants of the truncated normal law and through them by `gaussian_laplace_cumulants`, were previously computed as the complete Bell polynomials of the derivatives of `log M`, where `M` is the Mills ratio. Each derivative required its own call, and for `a >= 1` every call ran its own downward recursion of `K = k + 20 + ceil(300 / a^2)` steps. Now, writing `E_j = E[Y^j]` with `E_0 = 1` and using the three-term recurrence `E_(j+1) = j E_(j-1) - a E_j` from integration by parts, orders 1 to 6 are computed from one tail evaluation in two ways: for `a < 1`, upward from `E_1 = 1 / M(a) - a`; for `a >= 1`, by one downward recursion of the scaled ratios `rho_j = a E_j / E_(j-1) = j / (1 + rho_(j+1) / a^2)`, started at `K = N + 20 + ceil(300 / a^2)` (where `N` is the highest order asked) from `rho_(K+1) = 2 (K + 1) / (1 + sqrt(1 + 4 (K + 1) / a^2))`, with `E_j = E_(j-1) rho_j / a`. Orders above six are unchanged. The threshold `a = 1` was chosen from a prototype against mpmath at 200 bits, measuring the error in `eps` over orders 1 to 6: the upward route with `M` correctly rounded reaches at most `1.6` for `a <= 0.5`, `9` at `a = 1`, `41` at `a = 1.5`, `252` at `a = 2`, and `2057` at `a = 3`, while the downward route stays at most `1.3` for `a` from `0.05` to `1000`.
+
+**Accuracy.** Against the existing mpmath references (before -> after) on `gcc` and `CUDA`, every figure printed by the tests of `mvnormal`, `gaussian_laplace`, and `gaussian_laplace_cumulants` and by the accuracy mode of the cumulants benchmark is the same to the printed digits, with three exceptions. On the tail route of the log-derivatives against `log_Phi_dk` (one coordinate, orders 1 to 6), the relative difference moved from `3.27e-13` to `1.77e-13` on both `gcc` and `CUDA`. For `gaussian_laplace_cumulants` at orders 1 and 2 against `gaussian_laplace_mean` and `gaussian_laplace_cov`, the figure moved from `6.73e-16` to `6.40e-16` at `k = 4` on `gcc`, and at `k = 5` from `7.40e-17` to `6.82e-17` on `gcc` and from `6.53e-16` to `5.47e-16` on `CUDA`. No test bound was changed.
+
+**Timings.** Time per call in nanoseconds on one `gcc` thread with `a` uniform in the interval (before -> after):
+
+| N | a in [0, 4) | a in [4, 12) |
+|---|---|---|
+| 4 | 957 -> 267 | 312 -> 88 |
+| 5 | 1244 -> 263 | 455 -> 93 |
+| 6 | 1526 -> 267 | 589 -> 104 |
+| 7 (unchanged route) | 532 -> 533 | 229 -> 230 |
+
+For `gaussian_laplace_cumulants`, time per call in nanoseconds (before -> after), where `k` is the dimension and `order` is the highest cumulant order asked:
+
+| k, order | gcc 1 thread | gcc 16 threads | CUDA |
+|---|---|---|---|
+| 2, 2 | 5.31e5 -> 3.85e5 | 4.10e4 -> 2.92e4 | 2.47e5 -> 1.71e5 |
+| 2, 4 | 1.70e6 -> 9.64e5 | 1.31e5 -> 7.36e4 | 8.62e5 -> 4.88e5 |
+| 3, 4 | 7.46e8 -> 5.04e8 | 5.81e7 -> 3.83e7 | 3.94e8 -> 2.68e8 |
+| 4, 4 | 2.67e9 -> 1.60e9 | 2.04e8 -> 1.21e8 | (not run) |
+| 3, 7 | 6.76e8 -> 6.76e8 | 5.45e7 -> 5.49e7 | 3.91e8 -> 3.91e8 |
+
+Order 7 does not use this route and is unchanged; order 5, which the cubic correction of the kinked marginal criterion asks for, was slower than order 7 before and is now faster. For the kinked marginal criterion, value and gradient in seconds (`n = 10000`, best of 5, before -> after):
+
+| k | path | gcc 1 thread | gcc 16 threads | CUDA |
+|---|---|---|---|---|
+| 3 | none | 0.170 -> 0.116 | 0.151 -> 0.104 | 0.137 -> 0.087 |
+| 3 | cubic | 1.468 -> 0.696 | 1.422 -> 0.670 | 1.417 -> 0.576 |
+| 4 | none | 2.868 -> 2.006 | 2.760 -> 1.959 | 2.436 -> 1.600 |
+| 4 | cubic | 5.724 -> 2.270 | 5.476 -> 2.218 | 5.255 -> 1.881 |
+
+The value, gradient, and Hessian under `none` at `k = 4` went from `4.73` to `2.13` s on one `gcc` thread. A model with no kinked penalty does not reach this code: the fit of the reference model (`n = 1e5`) gives the same criterion bits on `gcc` at 1 and 16 threads, and on `CUDA` a criterion within the run-to-run spread of the atomic sums.
