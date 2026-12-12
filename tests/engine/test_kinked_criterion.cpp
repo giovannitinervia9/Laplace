@@ -434,6 +434,7 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
   {
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(gradient_error("lasso", c, u, near) <= bound);
     CHECK(near >= 1);
     c.set_kink_correction(le::marginal_kink_correction::none);
@@ -443,12 +444,14 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
     // the lasso far from its kinks: N empty
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 2, 3, {-1}, {1.0 / 0.5});  // b1, b4
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(gradient_error("lasso far from its kinks", c, u, near) <= bound);
     CHECK(near == 0);
   }
   {
     const auto enet = univariate_prior(ld::enet_distrib{}, 1, 4, 1, {-1, -1}, {25.0, 0.7});
     criterion c(gm.model, {enet, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(gradient_error("elastic net", c, u, near) <= bound);
     CHECK(near >= 1);
 
@@ -462,6 +465,7 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
                    laplace::penalty::diagonal_map(wts.data(), 4));
     const auto term = le::make_penalty_term(pen, {{1, 2, 3, 4}}, {-1}, {25.0});
     criterion c(gm.model, {term, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(gradient_error("diagonal map with a location", c, u, near) <= bound);
     CHECK(near >= 1);
     // Z is read off the fit: at least one functional at its kink, found within the rounding of the map
@@ -480,6 +484,7 @@ TEST_CASE("kinked criterion: the gradient against differences, lasso, elastic ne
     // the fused penalty is intrinsic along the constant: a ridge on b1 makes the prior proper
     const auto ridge_b1 = univariate_prior(ld::gaussian1_distrib{}, 1, 1, 1, {-1}, {2.0});
     criterion c(gm.model, {term, ridge_b1, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(gradient_error("fused map with a location", c, u, near) <= bound);
     CHECK(near >= 1);
     std::vector<std::vector<double>> a(3, std::vector<double>(9, 0.0));
@@ -495,6 +500,7 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
   {
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("lasso", c, u, zeros_1_to_4) <= bound);
     c.set_kink_correction(le::marginal_kink_correction::cubic);
@@ -506,6 +512,7 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
     // the lasso far from its kinks: N empty
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 2, 3, {-1}, {1.0 / 0.5});  // b1, b4
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     CHECK(hessian_error("lasso far from its kinks, cubic", c, u, zeros_1_to_4) <= bound);
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("lasso far from its kinks, none", c, u, zeros_1_to_4) <= bound);
@@ -513,6 +520,7 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
   {
     const auto enet = univariate_prior(ld::enet_distrib{}, 1, 4, 1, {-1, -1}, {25.0, 0.7});
     criterion c(gm.model, {enet, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("elastic net", c, u, zeros_1_to_4) <= bound);
   }
@@ -525,6 +533,7 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
                    laplace::penalty::diagonal_map(wts.data(), 4));
     const auto term = le::make_penalty_term(pen, {{1, 2, 3, 4}}, {-1}, {25.0});
     criterion c(gm.model, {term, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_correction(le::marginal_kink_correction::none);
     std::vector<std::vector<double>> a(4, std::vector<double>(9, 0.0));
     for (int j = 0; j < 4; ++j) a[j][1 + j] = wts[j];
@@ -542,6 +551,7 @@ TEST_CASE("kinked criterion: the Hessian of V_B against differences of the gradi
     // the fused penalty is intrinsic along the constant: a ridge on b1 makes the prior proper
     const auto ridge_b1 = univariate_prior(ld::gaussian1_distrib{}, 1, 1, 1, {-1}, {2.0});
     criterion c(gm.model, {term, ridge_b1, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_correction(le::marginal_kink_correction::none);
     std::vector<std::vector<double>> a(3, std::vector<double>(9, 0.0));
     for (int j = 0; j < 3; ++j) a[j][1 + j] = -1.0, a[j][2 + j] = 1.0;
@@ -572,6 +582,7 @@ TEST_CASE(
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
     const auto student = univariate_prior(ld::student_t1_distrib{}, 8, 1, 1, {0, -1}, {1.0, 4.0});
     criterion c(gm.model, {lasso, student}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     const double c3 = cubic_term(c, u);
     MESSAGE("Student prior beside the lasso: C3 ", c3);
     CHECK(c3 != 0.0);
@@ -595,6 +606,7 @@ TEST_CASE(
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 4, 3, 1, {-1}, {1.0 / 20.0});  // u_0 .. u_2: at most three near
     const auto ridge = univariate_prior(ld::gaussian1_distrib{}, 7, 3, 1, {-1}, {0.3});  // u_3 .. u_5, against the intercept
     criterion c(model, {lasso, ridge}, {}, {1, 3}, {}, x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     const std::vector<double> u = {5.0, -2.0};
     const double c3 = cubic_term(c, u);
     MESSAGE("gamma, logistic curve, lasso on three group effects: C3 ", c3);
@@ -657,6 +669,7 @@ TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, 
   const std::vector<double> u = {std::log(0.5), 1.0};
   const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
   criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+  c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
   const double v3 = c.value(outer(u));
   const long k = c.counts().kink_coordinates_near;
   REQUIRE(k >= 1);
@@ -680,6 +693,7 @@ TEST_CASE("kinked criterion: continuity across the near set with the cubic corre
   const std::vector<double> u = {std::log(0.5), 1.0};
   const auto lasso = univariate_prior(ld::laplace1_distrib{}, 1, 4, 1, {-1}, {1.0 / 25.0});
   criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+  c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
   check_continuity("cubic", c, u);
 }
 
@@ -691,6 +705,7 @@ TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised
     // a lasso on b2 .. b6, four of them zero in the data: k = 4, b4 pruned
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 2, 5, 1, {-1}, {1.0 / 25.0});
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_orthant_limit(4);
     CHECK(gradient_error("k = 4", c, u, near) <= 2e-8);  // measured up to 5.2e-9 on gcc, 3.6e-9 on CUDA (with C3)
     CHECK(near == 4);
@@ -713,6 +728,7 @@ TEST_CASE("kinked criterion: four coordinates near their kinks, the limit raised
     // at rate 200 all five sit at their kink: k = 5 is above every admitted limit, +inf and one count
     const auto lasso = univariate_prior(ld::laplace1_distrib{}, 2, 5, 1, {-1}, {1.0 / 200.0});
     criterion c(gm.model, {lasso, ridge_on_c1()}, one_scale(), {0}, {}, gm.x0, tight());
+    c.set_kink_integral(le::marginal_kink_integral::orthant_sum);  // the exact route, whatever K
     c.set_kink_orthant_limit(4);
     CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
     CHECK(c.counts().kink_limit_exceeded == 1);

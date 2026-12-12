@@ -96,6 +96,7 @@
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/math/gaussian_laplace.hpp>
+#include <laplace/math/gaussian_laplace_ep.hpp>
 #include <laplace/sparse/sparse_ldlt.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -228,13 +229,36 @@ enum class latent_inverse_route : int {
  * \brief Which criterion laplace_marginal_criterion computes with a penalty whose kinks have a finite slope.
  *
  * Without a kinked penalty the switch has no effect. Under `none`, the criterion is \f$V_B\f$ and `value()` asks
- * order 2 in \f$\beta\f$ (`value_gradient()` asks order 3). Under `cubic` (the default), the criterion is
- * \f$V_B + C_3\f$ and `value()` asks order 3 in \f$\beta\f$ (`value_gradient()` asks order 4).
- * \see laplace_marginal_criterion::set_kink_correction(), \ref engine
+ * order 2 in \f$\beta\f$ (`value_gradient()` asks order 3). Under `cubic`, the criterion is \f$V_B + C_3\f$ and
+ * `value()` asks order 3 in \f$\beta\f$ (`value_gradient()` asks order 4). Under `automatic` (the default), the
+ * correction is `cubic` on the route marginal_kink_integral::orthant_sum and `none` on the route
+ * marginal_kink_integral::expectation_propagation.
+ * \see laplace_marginal_criterion::set_kink_correction(), laplace_marginal_criterion::kink_correction_in_use(),
+ *      \ref engine
  */
 enum class marginal_kink_correction : int {
-  none,   ///< \f$V_B\f$.
-  cubic,  ///< The default: \f$V_B + C_3\f$, \f$C_3\f$ the expectation of the cubic term of the expansion under the tilted law.
+  automatic,  ///< The default: `cubic` on the orthant route, `none` on the route of Expectation Propagation.
+  none,       ///< \f$V_B\f$.
+  cubic,      ///< \f$V_B + C_3\f$, \f$C_3\f$ the expectation of the cubic term of the expansion under the tilted law.
+};
+
+/**
+ * \ingroup engine
+ * \brief How laplace_marginal_criterion computes the Gaussian-lasso integral \f$L\f$ of a penalty whose kinks have a
+ *        finite slope.
+ *
+ * The route is fixed for a criterion by the number \f$K\f$ of kink indices of its kinked penalties and by the
+ * orthant limit, never by the point, so that it does not change during an optimization. Under `automatic` (the
+ * default) it is `orthant_sum` when \f$K\f$ is at most the limit of
+ * laplace_marginal_criterion::set_kink_orthant_limit() and `expectation_propagation` above. Without a kinked
+ * penalty the switch has no effect.
+ * \see laplace_marginal_criterion::set_kink_integral(), laplace_marginal_criterion::kink_integral_in_use(),
+ *      \ref engine
+ */
+enum class marginal_kink_integral : int {
+  automatic,                ///< The default: `orthant_sum` when \f$K\f$ is at most the orthant limit, `expectation_propagation` above.
+  orthant_sum,              ///< The exact sum over the \f$2^k\f$ orthants (math::gaussian_laplace_cumulants()); \f$+\infty\f$ where \f$k\f$ exceeds the orthant limit.
+  expectation_propagation,  ///< Expectation Propagation (math::gaussian_laplace_ep_cumulants()), for any \f$k\f$.
 };
 
 /**
@@ -266,7 +290,11 @@ struct marginal_criterion_counts {
   long kink_coordinates_near = 0;       ///< kink indices in the near set \f$N\f$ (at their kink or within 7.5 standard deviations), summed over the evaluations of the value
   long kink_coordinates_pruned = 0;     ///< kink indices outside \f$N\f$, taken as linear on their side, summed over the evaluations of the value
   long kink_orthants = 0;               ///< orthants \f$2^k\f$ of each Gaussian-lasso integral, summed
-  long kink_limit_exceeded = 0;         ///< points where \f$k\f$ or the number of indices at their kink exceeded the limit of set_kink_orthant_limit(): \f$+\infty\f$
+  long kink_limit_exceeded = 0;         ///< on the orthant route, points where \f$k\f$ or the number of indices at their kink exceeded the limit of set_kink_orthant_limit(): \f$+\infty\f$
+  long kink_ep_calls = 0;               ///< on the route of Expectation Propagation, Gaussian-lasso integrals computed (points with \f$k \ge 1\f$)
+  long kink_ep_sweeps = 0;              ///< sweeps of the damping level that ended each of those calls, summed
+  long kink_ep_damped = 0;              ///< those calls that converged only with damping below 1
+  long kink_ep_not_converged = 0;       ///< those calls that did not converge: \f$+\infty\f$
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
 };
 
@@ -448,9 +476,11 @@ class laplace_marginal_criterion {
    * \ingroup engine
    * \brief Largest number \f$k\f$ of near kink indices admitted for orthant integration (default 3, admitted 0 to 4).
    *
-   * At a point where \f$k\f$ or the number of indices at their kink exceeds `limit`, the criterion returns
-   * \f$+\infty\f$ and increments marginal_criterion_counts::kink_limit_exceeded. The Gaussian-lasso integral
-   * sums over \f$2^k\f$ orthants. Drops the cached evaluation.
+   * On the orthant route, at a point where \f$k\f$ or the number of indices at their kink exceeds `limit`, the
+   * criterion returns \f$+\infty\f$ and increments marginal_criterion_counts::kink_limit_exceeded; the
+   * Gaussian-lasso integral sums over \f$2^k\f$ orthants. Under marginal_kink_integral::automatic the limit also
+   * chooses the route (see kink_integral_in_use()). On the route of Expectation Propagation the limit does not
+   * bound \f$k\f$. Drops the cached evaluation.
    * \param limit The limit, admitted from 0 to 4.
    * \throws std::invalid_argument when `limit` is outside 0 to 4.
    * \see marginal_criterion_counts::kink_limit_exceeded, marginal_criterion_counts::kink_orthants, \ref engine
@@ -465,13 +495,14 @@ class laplace_marginal_criterion {
   /**
    * \ingroup engine
    * \brief Whether the criterion with a kinked penalty carries the cubic correction \f$C_3\f$ (default
-   *        marginal_kink_correction::cubic).
+   *        marginal_kink_correction::automatic).
    *
    * With `marginal_kink_correction::none`, the criterion is \f$V_B\f$ (`value()` asks order 2 in \f$\beta\f$ and
    * `value_gradient()` asks order 3). With `marginal_kink_correction::cubic`, the criterion is \f$V_B + C_3\f$
-   * (`value()` asks order 3 in \f$\beta\f$ and `value_gradient()` asks order 4). Without a kinked penalty the
-   * switch has no effect, and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. Drops the cached
-   * evaluation.
+   * (`value()` asks order 3 in \f$\beta\f$ and `value_gradient()` asks order 4). With
+   * `marginal_kink_correction::automatic`, the correction is `cubic` on the orthant route and `none` on the route
+   * of Expectation Propagation (see kink_correction_in_use()). Without a kinked penalty the switch has no effect,
+   * and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. Drops the cached evaluation.
    * \param correction The correction.
    * \see marginal_kink_correction, \ref engine
    */
@@ -479,6 +510,50 @@ class laplace_marginal_criterion {
     correction_ = correction;
     level_ = -1;
     u_last_.clear();
+  }
+  /**
+   * \ingroup engine
+   * \brief How the Gaussian-lasso integral is computed (default marginal_kink_integral::automatic).
+   *
+   * The route of each evaluation is kink_integral_in_use(). Without a kinked penalty the switch has no effect.
+   * Drops the cached evaluation.
+   * \param integral The route.
+   * \see marginal_kink_integral, \ref engine
+   */
+  void set_kink_integral(marginal_kink_integral integral) {
+    integral_ = integral;
+    level_ = -1;
+    u_last_.clear();
+  }
+  /**
+   * \ingroup engine
+   * \brief The route of the Gaussian-lasso integral in use: marginal_kink_integral::orthant_sum or
+   *        marginal_kink_integral::expectation_propagation, never `automatic`.
+   *
+   * An explicit choice of set_kink_integral() is returned as it is. Under marginal_kink_integral::automatic the
+   * route is `orthant_sum` when the number \f$K\f$ of kink indices is at most the orthant limit and
+   * `expectation_propagation` above. Without a kinked penalty (\f$K = 0\f$) it is `orthant_sum`.
+   * \see set_kink_integral(), set_kink_orthant_limit(), \ref engine
+   */
+  marginal_kink_integral kink_integral_in_use() const {
+    if (integral_ != marginal_kink_integral::automatic) return integral_;
+    return static_cast<int>(kinks_.size()) <= kink_limit_ ? marginal_kink_integral::orthant_sum
+                                                           : marginal_kink_integral::expectation_propagation;
+  }
+  /**
+   * \ingroup engine
+   * \brief The correction in use: marginal_kink_correction::none or marginal_kink_correction::cubic, never
+   *        `automatic`.
+   *
+   * `none` without a kinked penalty. Otherwise an explicit choice of set_kink_correction() is returned as it is,
+   * and marginal_kink_correction::automatic gives `cubic` on the orthant route and `none` on the route of
+   * Expectation Propagation.
+   * \see set_kink_correction(), kink_integral_in_use(), \ref engine
+   */
+  marginal_kink_correction kink_correction_in_use() const {
+    if (kinked_terms_.empty()) return marginal_kink_correction::none;
+    if (correction_ != marginal_kink_correction::automatic) return correction_;
+    return ep_on() ? marginal_kink_correction::none : marginal_kink_correction::cubic;
   }
   /**
    * \ingroup engine
@@ -500,6 +575,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value(const optimizers::optimizer_point& u) {
+    refuse_on_ep(false);
     if (cubic_on()) require_beta_order(3, "the cubic correction of the value");
     ++counts_.evaluations[0];
     evaluate(u, 0);
@@ -518,6 +594,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
+    refuse_on_ep(false);
     require_beta_order(cubic_on() ? 4 : 3, cubic_on() ? "the gradient of the cubic correction" : "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
@@ -544,6 +621,7 @@ class laplace_marginal_criterion {
    */
   double value_gradient_curvature(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g,
                                   curvature_type& H) {
+    refuse_on_ep(true);
     require_beta_order(4, "the Hessian");
     ++counts_.evaluations[2];
     evaluate(u, 2);
@@ -576,8 +654,22 @@ class laplace_marginal_criterion {
   std::vector<int> held_list_;
   std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
   int kink_limit_ = 3;
-  marginal_kink_correction correction_ = marginal_kink_correction::cubic;
-  bool cubic_on() const { return correction_ == marginal_kink_correction::cubic && !kinked_terms_.empty(); }
+  marginal_kink_correction correction_ = marginal_kink_correction::automatic;
+  marginal_kink_integral integral_ = marginal_kink_integral::automatic;
+  bool cubic_on() const { return kink_correction_in_use() == marginal_kink_correction::cubic; }
+  bool ep_on() const {
+    return !kinked_terms_.empty() && kink_integral_in_use() == marginal_kink_integral::expectation_propagation;
+  }
+  // the cubic correction and the Hessian on the route of Expectation Propagation are not in this version
+  void refuse_on_ep(bool hessian) const {
+    if (!ep_on()) return;
+    if (cubic_on())
+      throw std::invalid_argument("laplace_marginal_criterion: the cubic correction with Expectation Propagation is "
+                                  "not in this version; use marginal_kink_correction::none");
+    if (hessian)
+      throw std::invalid_argument("laplace_marginal_criterion: the Hessian with Expectation Propagation is not in "
+                                  "this version");
+  }
   // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
   // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
   struct kink_functional {
@@ -950,7 +1042,8 @@ class laplace_marginal_criterion {
     std::vector<int> z;
     for (std::size_t j = 0; j < kinks_.size(); ++j)
       if (at_kink(j, zeta[j])) z.push_back(static_cast<int>(j));
-    if (static_cast<int>(z.size()) > kink_limit_) return false;
+    const bool limited = !ep_on();  // the orthant limit bounds k on the orthant route only
+    if (limited && static_cast<int>(z.size()) > kink_limit_) return false;
     // ponytail: one solve per kink index for its variance a_j' Hi a_j; the selected inverse would give the
     // per-coordinate ones without solves if many kinked coordinates make this slow
     for (std::size_t j = 0; j < kinks_.size(); ++j) {
@@ -962,7 +1055,7 @@ class laplace_marginal_criterion {
         near_.push_back(static_cast<int>(j));
         if (isz) at_kink_.push_back(static_cast<int>(j));
         zcol_.push_back(std::move(col));
-        if (static_cast<int>(near_.size()) > kink_limit_) return false;
+        if (limited && static_cast<int>(near_.size()) > kink_limit_) return false;
       }
     }
     const int k = static_cast<int>(near_.size());
@@ -1063,14 +1156,32 @@ class laplace_marginal_criterion {
       // (the Hessian of V_B, under none, asks order 4: its third and fourth cumulants)
       const int order = cubic_on() ? (want_order4_ ? 7 : 5) : want_order4_ ? 4 : 2;
       kink_order_ = order;
-      std::vector<double> kap(binom(k + order, order)), w(math::gaussian_laplace_scratch(k, order));
-      logL = math::gaussian_laplace_cumulants(k, order, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
-      if (order >= 5) kap_ = kap;
-      if (order == 4) kap3_ = unpack_cumulant(k, 3, kap), kap4_ = unpack_cumulant(k, 4, kap);
-      counts_.kink_orthants += 1L << k;
-      if (!std::isfinite(logL)) {
-        ++counts_.not_positive_definite;
-        return;
+      std::vector<double> kap;
+      if (ep_on()) {
+        // Expectation Propagation: log Z_EP, mean and covariance in the layout of the order-2 cumulants, cold
+        // start at every point so that V is a function of u; the gradient of V_B reads only these
+        kap.assign(binom(k + 2, 2), 0.0);
+        ep_w_.assign(math::gaussian_laplace_ep_scratch(k), 0.0);
+        math::gaussian_laplace_ep_status st;
+        logL = math::gaussian_laplace_ep_cumulants(k, m.data(), Sp.data(), lam.data(), kap.data(), ep_w_.data(), &st);
+        ++counts_.kink_ep_calls;
+        counts_.kink_ep_sweeps += st.sweeps;
+        if (st.converged && st.damping < 1.0) ++counts_.kink_ep_damped;
+        if (!st.converged || !std::isfinite(logL)) {
+          ++counts_.kink_ep_not_converged;
+          return;
+        }
+      } else {
+        kap.assign(binom(k + order, order), 0.0);
+        std::vector<double> w(math::gaussian_laplace_scratch(k, order));
+        logL = math::gaussian_laplace_cumulants(k, order, m.data(), Sp.data(), lam.data(), kap.data(), w.data());
+        if (order >= 5) kap_ = kap;
+        if (order == 4) kap3_ = unpack_cumulant(k, 3, kap), kap4_ = unpack_cumulant(k, 4, kap);
+        counts_.kink_orthants += 1L << k;
+        if (!std::isfinite(logL)) {
+          ++counts_.not_positive_definite;
+          return;
+        }
       }
       // b = Sigma^-1 (mu_b - m), mu_delta = -h + Z_N b; Amat = Sigma^-1 (C - Sigma) Sigma^-1
       std::vector<double> dm(k), C(static_cast<std::size_t>(k) * k);
@@ -1197,6 +1308,7 @@ class laplace_marginal_criterion {
     std::vector<double> wg;
   };
   bool cubic_active_ = false, w_stale_ = false;
+  std::vector<double> ep_w_;  // the workspace of the last call of Expectation Propagation (its sites and moments)
   bool want_order4_ = false;  // the next fit calls the cumulants to order 4 (the Hessian of V_B)
   int kink_order_ = 2;        // the order of the cumulants' call at the current point
   double C3_ = 0.0;

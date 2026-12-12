@@ -158,6 +158,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_inner_fit.cpp
   engine/test_marginal_criterion.cpp
   engine/test_kinked_criterion.cpp
+  engine/test_kinked_ep.cpp
   engine/test_logistic_curve.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
