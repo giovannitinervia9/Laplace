@@ -19804,3 +19804,29 @@ The worst measured points are `(vc = 0.25, z = 0, lam sqrt(vc) = 0.1)` for `tilt
 **Chosen.** Tilted cumulants of orders `5` and `6` computed via central moments of the two truncated-normal pieces shifted to the mixture mean; growing the existing response scratch to `8 k^2 + 19 k` doubles instead of adding a second size function so callers pass one workspace `r` across all response routines.
 
 **Open.** CUDA measurements of the four checks; the check against five-point differences is limited by their noise; no benchmark of `gaussian_laplace_ep_second_tangent` yet (cost `O(k^3)` per pair of directions).
+
+## The Hessian of V_B + C3 on the route of Expectation Propagation (2026-12-12)
+
+**What.** `include/laplace/engine/marginal_criterion.hpp`: `value_gradient_curvature()` of `laplace_marginal_criterion` on the route of Expectation Propagation (`marginal_kink_integral::expectation_propagation`) under `marginal_kink_correction::cubic` now returns the exact Hessian of `V_B^EP + C3^EP` in the outer coordinates on the `dense`, `selected`, and `automatic` latent inverse routes for any `k >= 0` (equal to the Hessian of `V_B^EP` when `k = 0`, where `C3^EP = 0`). The default correction on this route under `marginal_kink_correction::automatic` remains `none`; `cubic` is chosen explicitly with `set_kink_correction()`. The doc comments on `marginal_kink_correction::cubic` and `set_kink_correction()` are updated accordingly.
+
+**How.** Write `C3^EP = Psi(u, s(u))` with `s = (mu_b, V_b)` EP's moments (`q = N(mu_b, V_b)`). When `k >= 1`, `cubic_hessian_passes()`, `cubic_hessian_t124()`, and `cubic_hessian_t5()` run the cubic Hessian of the orthant route with a Gaussian near law (`cubic_gauss_ = true`, `cubic_J_ = 1`, cumulants of orders `3` and above zero, EP's mean and covariance, the sites held), using the `sigma` and `Omega` already folded with the sites' adjoint for the gradient. `cubic_hessian_ep()` adds the correction computed from EP's tangents: with `ds_a = (dmu_s,a, dV_s,a)` the sites' part of EP's tangent along `u_a` (from `gaussian_laplace_ep_tangent()`, minus the held-sites Gaussian response, stored in `vb_hessian_terms()`), `D2 s` the second tangent (`gaussian_laplace_ep_second_tangent()`), `s^G_a = (V_b r_a, V_b M_a V_b)` the response with the sites held (`r_a = c_a + M_a mu_b`, `c_a = B' l_a - M_a mu_b`, `M_a = B' dH_a B`), `g = (B' tau / 2, B' T[mu_d] B / 2)` the gradient of `Psi` in `s`, and `G_a` the gradient with the sites held (`G_a = Q[v_a, E_3] / 6 + d_a T_pen[E_3] / 6 - T[v_a^f, S_2] / 2 - l_a' C tau / 2 - tr(dH_a C T[mu_d] C) / 2`),
+
+  H_ab - (Gaussian run)_ab = -d_s G_a[ds_b] - d_s G_b[ds_a] + Psi_ss[ds_a, ds_b]
+                             + g . (D2 s[a, b] - D2 s^G[a, b] - d_s s^G_a[ds_b] - d_s s^G_b[ds_a]) + g . (c^cov, M^cov).
+
+The cross terms `d_s G` enter with a minus sign because the folded run already holds them twice (through the fold and through the held-sites response); `d_s G_a[ds_b]` is evaluated through the induced shifts `y_b = B dmu_s,b` of `mu_d` and `X_b = B dV_s,b B'` of `C`. Here `Psi_ss[(m_1, W_1), (m_2, W_2)] = m_1' B' T[mu_d] B m_2 + (T[B m_1, B W_2 B'] + T[B m_2, B W_1 B']) / 2`, `D2 s^G[a, b] = (V_b (M_a dmu^G_b + M_b dmu^G_a), V_b M_a dV^G_b + V_b M_b dV^G_a)` with `s^G_x = (dmu^G_x, dV^G_x)`, and `d_s s^G_a[(m, W)] = (W r_a + V_b M_a m, W M_a V_b + V_b M_a W)`. The last term is the tilt of `-Cov(dQ_a, dQ_b | b)`, the conditional covariance of the two first derivatives of the inner objective given the near functionals, which the fold (built from the conditional mean) does not hold: `M^cov = B' (dH_a P dH_b + dH_b P dH_a) B` and `c^cov = B' (dH_a P l_b + dH_b P l_a) - M^cov mu_b`, with `P = H_f^-1 - B Sigma B'`, evaluated in `cubic_hessian_ep()` through the sites' adjoint `(ep_gc_, ep_gM_)` of `g`; it vanishes when `dH_a = 0` (for example for a penalty's hyperparameter). If `gaussian_laplace_ep_response_scratch()` returns `false`, `cubic_hessian_ep()` throws `std::runtime_error`. Cost beyond the Hessian of `V_B^EP` and the Gaussian run: one order-`4` pass with `S_2` and the directions `[v, y, mu_d]`, one order-`4` pass per outer coordinate with `X_b` (and directions `[v, mu_d]`), and one `gaussian_laplace_ep_second_tangent()` call per pair (`O(k^3)` each).
+
+**References.** `tools/reference/engine_kinked_ep.py`, column `4` (`d2(V_B^EP + C3^EP)/dpsi2`) of `tests/data/reference/engine_kinked_ep_c3.csv`, computed as five-point differences of `V_B^EP + C3^EP` in `psi` at step `h = 1e-5` in `mpmath` at `40` and `60` digits (agreeing within `1e-18`).
+
+**Test.** `tests/engine/test_kinked_ep.cpp` (`11` test cases, `2` in the `slow` suite, `337` assertions, `gcc` with `8` OpenMP threads; relative errors):
+
+| check | gcc (8 threads) | bound |
+|---|---|---|
+| `d2(V_B + C3)/dpsi2` vs mpmath (`gauss_ep_k6` `1.23e-16`, `poisson_ep_k5` `2.83e-16`) | `2.83e-16` | `1e-13` |
+| Value and gradient gap at Hessian level on mpmath cases (`gauss_ep_k6` `0`, `poisson_ep_k5` `0`) | `0` | `6e-14` |
+| Hessian of `V_B + C3` vs central differences (`h = 1e-5`, `dense`, `selected`, `automatic`, `slow` suite): Student `t` prior beside lasso at scale `1/25` (`k = 2`, `3.03e-10`), scale `1/4` with orthant limit `0` (`k = 2`, `2.99e-10`), gamma model with logistic curve (`k = 3`, `1.53e-10`) | `3.03e-10` | `4.6e-10` |
+| Value and gradient gap at Hessian level vs `value_gradient()` across those three models (`Student 1/25` `4.22e-16` to `1.90e-15`, `Student 1/4` `2.03e-16` to `1.02e-15`, `gamma` `4.43e-15` to `1.67e-14`) | `1.67e-14` | `6e-14` |
+
+The test also checks exact symmetry `H(a, b) == H(b, a)`, unchanged `near` and `at_kink` counts across each stencil, and finite evaluation of `value_gradient_curvature()` under `cubic` on EP.
+
+**Open.** CUDA measurements of `tests/engine/test_kinked_ep.cpp`.
