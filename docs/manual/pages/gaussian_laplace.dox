@@ -92,6 +92,33 @@ where \f$v_{c,j}\f$, \f$m_{c,j}\f$, and \f$\log Z_j\f$ are evaluated from the re
 \f]
 matching the exact integral's gradient identities with \f$\mu\f$ and \f$V\f$ in place of the exact mean and covariance.
 
+### Derivatives of the EP fixed point
+
+The functions \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()", \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()", and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" differentiate the fixed-point mean \f$\mu\f$ and covariance \f$V\f$ implicitly with respect to the natural parameters of the Gaussian factor \f$N(s; m, \Sigma)\f$, where \f$s \in \mathbb{R}^k\f$. Tilting that factor to \f$N(s; m, \Sigma) \exp\bigl(\varepsilon(c^\top s + \frac{1}{2} s^\top M s)\bigr)\f$ for a scalar \f$\varepsilon \in \mathbb{R}\f$, a vector \f$c \in \mathbb{R}^k\f$, and a symmetric matrix \f$M \in \mathbb{R}^{k \times k}\f$, \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" computes the tangent \f$(\mathrm{d}\mu, \mathrm{d}V) = (\mathrm{d}\mu / \mathrm{d}\varepsilon, \mathrm{d}V / \mathrm{d}\varepsilon)\f$ at \f$\varepsilon = 0\f$. Given gradients \f$(g_\mu, g_V)\f$ of a scalar \f$\phi(\mu, V)\f$ with \f$\mathrm{d}\phi = g_\mu^\top \mathrm{d}\mu + \langle g_V, \mathrm{d}V \rangle\f$, where \f$\langle A, B \rangle = \sum_{i,j} A_{ij} B_{ij}\f$ and \f$g_V\f$ need not be symmetric, \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" computes \f$(g_c, g_M)\f$ with \f$g_M\f$ symmetric such that \f$\mathrm{d}\phi = g_c^\top c + \langle g_M, M \rangle\f$ for every symmetric tilt \f$(c, M)\f$.
+
+In moment form, the EP fixed point is \f$R_{1,j} = \mathbb{E}_j[s] - \mu_j = 0\f$ and \f$R_{2,j} = \mathrm{Var}_j[s] - V_{jj} = 0\f$ for \f$j = 0, \dots, k - 1\f$, where \f$\mathbb{E}_j[s]\f$ and \f$\mathrm{Var}_j[s]\f$ are the mean and variance of the tilted law \f$N(s; m_{c,j}, v_{c,j}) \exp(-\lambda_j |s|)\f$ at site \f$j\f$. Because the derivatives of a tilted moment with respect to its cavity's natural parameters are the tilted cumulants, the \f$2k \times 2k\f$ Jacobian \f$J = \partial(R_1, R_2) / \partial(\tau, \nu)\f$ follows from the tilted cumulants up to order \f$4\f$ together with
+\f[
+\mathrm{d}V = \mathrm{d}V_0 - V\,\mathrm{d}T\,V, \qquad \mathrm{d}\mu = \mathrm{d}\mu_0 - V(\mathrm{d}\tau \circ \mu) + V\,\mathrm{d}\nu,
+\f]
+where \f$\mathrm{d}T = \mathrm{diag}(\mathrm{d}\tau)\f$, \f$\circ\f$ denotes the componentwise product, and \f$(\mathrm{d}\mu_0, \mathrm{d}V_0)\f$ is the derivative with the sites held fixed:
+\f[
+\mathrm{d}\mu_0 = V(c + M\mu), \qquad \mathrm{d}V_0 = V M V.
+\f]
+For each site \f$j\f$ with \f$\lambda_j > 0\f$, the third and fourth tilted cumulants \f$\kappa_{3,j}\f$ and \f$\kappa_{4,j}\f$ come from \ref laplace::math::own::log_mills_d1 "log_mills_d1()" through \ref laplace::math::own::log_mills_d4 "log_mills_d4()" in \ref normal "Normal distribution functions" combined as the cumulants of a two-component truncated normal mixture; when \f$\lambda_j = 0\f$, \f$\kappa_{3,j} = \kappa_{4,j} = 0\f$. Holding the sites fixed shifts the residuals by
+\f[
+\mathrm{d}R_{1,j} = \frac{\kappa_{3,j}}{2 V_{jj}^2}\, \mathrm{d}V_{0,jj}, \qquad
+\mathrm{d}R_{2,j} = \frac{\kappa_{3,j}}{V_{jj}}\, \mathrm{d}\mu_{0,j} + \frac{\kappa_{4,j}}{2 V_{jj}^2}\, \mathrm{d}V_{0,jj},
+\f]
+so the sites move by \f$(\mathrm{d}\tau, \mathrm{d}\nu) = -J^{-1} \mathrm{d}R\f$.
+
+\ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" builds \f$J\f$ and factors it in place by Gaussian elimination with partial pivoting inside the response workspace `r`, whose length in doubles is given by \ref laplace::math::gaussian_laplace_ep_response_scratch_size "gaussian_laplace_ep_response_scratch_size()" (\f$5k^2 + 12k\f$). One factorization serves any number of tangent and adjoint calls: \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" solves once with \f$J\f$, and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" solves once with \f$J^\top\f$. Because the gradient of \f$\log Z_{\mathrm{EP}}\f$ in the natural parameters equals the moments of \f$q\f$ at the fixed point, the second directional derivative along two directions \f$(c_a, M_a)\f$ and \f$(c_b, M_b)\f$,
+\f[
+\mathrm{D}^2 \log Z_{\mathrm{EP}}[(c_a, M_a), (c_b, M_b)] = c_a^\top \mathrm{d}\mu_b + \frac{1}{2}\bigl\langle M_a,\, \mathrm{d}V_b + \mathrm{d}\mu_b \mu^\top + \mu\,\mathrm{d}\mu_b^\top \bigr\rangle,
+\f]
+is symmetric in \f$a\f$ and \f$b\f$.
+
+Call \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" after a converged call of \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" with the same `k` and `lam` and with the workspace `w` unchanged. It returns `false` if `k < 1`, if any cavity is improper or non-finite, or if \f$J\f$ is singular. Once it returns `true`, \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" and \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" can be called repeatedly with the same `k`, `w` unchanged, and `r` preserved across calls.
+
 ## Accuracy
 
 ### Exact orthant sum
@@ -190,6 +217,19 @@ For larger dimensions, the benchmark uses a transfer-recursion oracle with Richa
 
 Full measurement records are in `docs/numerics.md`.
 
+### Derivatives of the EP fixed point
+
+In `tests/math/test_gaussian_laplace_ep_response.cpp`, all evaluations run inside Kokkos kernels on gcc/OpenMP across 48 problems (\f$k \in \{2, 4, 10, 20\}\f$, covariances AR(1) with \f$\phi = 0.5\f$ and \f$0.9\f$, equicorrelated with \f$0.9\f$, and difference tridiagonal with \f$2\f$ on the diagonal and \f$-1\f$ on the first off-diagonals, and rates \f$0.5\f$, \f$2\f$, and \f$6\f$ in prior standard deviations) and 8 cases at \f$k = 1\f$. The tangent check uses three directions per cell against five-point central differences of the EP moments along \f$(c, M)\f$ with step \f$h = 10^{-4}\f$, where every base and perturbed EP call converged at damping \f$1\f$ in at most 14 sweeps; the duality and symmetry checks use the same 48 cells, and the \f$k = 1\f$ check compares against the exact response from \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" at order \f$4\f$:
+
+| Check | worst (gcc) | Test bound |
+|---|---|---|
+| Tangent vs five-point differences (\f$h = 10^{-4}\f$, 48 cells) | \f$7.06 \times 10^{-8}\f$ | \f$1.1 \times 10^{-7}\f$ |
+| Adjoint vs tangent duality (48 cells) | \f$6.55 \times 10^{-16}\f$ | \f$1 \times 10^{-15}\f$ |
+| Symmetry of \f$\mathrm{D}^2 \log Z_{\mathrm{EP}}\f$ (48 cells) | \f$3.56 \times 10^{-15}\f$ | \f$5.4 \times 10^{-15}\f$ |
+| Exact response at \f$k = 1\f$ (8 cases) | \f$1.10 \times 10^{-14}\f$ | \f$1.7 \times 10^{-14}\f$ |
+
+The tangent figure is the finite differences' own noise from converging EP to \f$10^{-12}\f$ per sweep and dividing by \f$h\f$, not the error of \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()". The test also verifies exact symmetry of \f$g_M\f$ and that \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" returns `false` on an improper cavity state.
+
 ## Speed
 
 ### Exact orthant sum
@@ -279,6 +319,19 @@ The table reports median seconds per call (5 repetitions, 1 for \f$k \ge 500\f$)
 | `diff` | 1000 | 3 | 12 | 3.30 | 4.70 | - |
 | `diff` | 1000 | 9 | 10 | 2.54 | 3.47 | - |
 
+### Derivatives of the EP fixed point
+
+The table reports seconds per call measured on one gcc host thread in a single repetition (`benchmarks/math_gaussian_laplace_ep.cpp`, `response` mode, AR(1) covariance with \f$\phi = 0.5\f$ and \f$\lambda_j \sqrt{\Sigma_{jj}} = 2\f$):
+
+| \f$k\f$ | Sweeps | EP run (s) | Build and factor \f$J\f$ (s) | One tangent (s) | One adjoint (s) |
+|---|---|---|---|---|---|
+| 4 | 7 | \f$7.78 \times 10^{-5}\f$ | \f$2.77 \times 10^{-5}\f$ | \f$1.10 \times 10^{-6}\f$ | \f$1.20 \times 10^{-6}\f$ |
+| 20 | 9 | \f$2.86 \times 10^{-4}\f$ | \f$5.93 \times 10^{-5}\f$ | \f$1.41 \times 10^{-5}\f$ | \f$1.45 \times 10^{-5}\f$ |
+| 100 | 10 | \f$7.07 \times 10^{-3}\f$ | \f$1.47 \times 10^{-3}\f$ | \f$1.62 \times 10^{-3}\f$ | \f$1.50 \times 10^{-3}\f$ |
+| 200 | 10 | \f$3.06 \times 10^{-2}\f$ | \f$5.70 \times 10^{-3}\f$ | \f$1.04 \times 10^{-2}\f$ | \f$9.69 \times 10^{-3}\f$ |
+
+At \f$k = 100\f$ and \f$k = 200\f$ (10 sweeps), building and factoring \f$J\f$ takes \f$0.21\f$ and \f$0.19\f$ of one EP run, and a single tangent or adjoint call takes \f$0.21\f$ to \f$0.23\f$ of one EP run at \f$k = 100\f$ and \f$0.32\f$ to \f$0.34\f$ at \f$k = 200\f$.
+
 ## Example
 
 The following host example evaluates \f$\log I\f$, the mean, the packed lower-triangular covariance, and the cumulants to order \f$4\f$ for \f$k = 2\f$:
@@ -352,6 +405,10 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()" — Workspace size in doubles for Expectation Propagation
 - \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" — Expectation Propagation approximation of \f$\log I\f$, the mean, and the covariance
 - \ref laplace::math::gaussian_laplace_ep_status "gaussian_laplace_ep_status" — Convergence status of `gaussian_laplace_ep_cumulants()`
+- \ref laplace::math::gaussian_laplace_ep_response_scratch_size "gaussian_laplace_ep_response_scratch_size()" — Response workspace size in doubles for EP fixed-point derivatives
+- \ref laplace::math::gaussian_laplace_ep_response_scratch "gaussian_laplace_ep_response_scratch()" — Builds and LU-factors the EP fixed-point Jacobian
+- \ref laplace::math::gaussian_laplace_ep_tangent "gaussian_laplace_ep_tangent()" — Forward directional derivative of EP's mean and covariance along a natural-parameter tilt
+- \ref laplace::math::gaussian_laplace_ep_adjoint "gaussian_laplace_ep_adjoint()" — Reverse-mode derivative of a scalar function of EP's mean and covariance with respect to the Gaussian natural parameters
 
 ## References
 

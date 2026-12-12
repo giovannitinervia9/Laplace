@@ -19683,3 +19683,35 @@ The CUDA build was not run: its measurement follows.
 At `k = 3` and `4` the time is the integration over the near-kink law (`kink` column of the benchmark: `0.757` s and `2.640` s for value + gradient under `cubic`); the Hessian adds `0.35` s and `1.70` s.
 
 **What is open.** The CUDA measurement; the cost of the `A` order-`4` passes at large `A` (not measured here, `A = 2`).
+
+## Derivatives of EP's fixed point: gaussian_laplace_ep_tangent and gaussian_laplace_ep_adjoint (2026-12-12)
+
+**What.** `gaussian_laplace_ep_response_scratch_size(k)`, `gaussian_laplace_ep_response_scratch(k, lam, w, r)`, `gaussian_laplace_ep_tangent(k, w, r, c, M, dmu, dV)`, and `gaussian_laplace_ep_adjoint(k, w, r, g_mu, g_V, g_c, g_M)` in `include/laplace/math/gaussian_laplace_ep.hpp` compute the forward directional derivative (tangent) and reverse-mode derivative (adjoint) of EP's fixed-point mean `mu` and covariance `V` with respect to natural-parameter tilts of the Gaussian factor `N(s; m, Sigma) -> N(s; m, Sigma) exp(eps (c' s + s' M s / 2))` (`c` in `R^k`, symmetric `M` in `R^(k x k)`). `gaussian_laplace_ep_response_scratch_size(k)` returns `5 k^2 + 12 k`. `gaussian_laplace_ep_response_scratch` reads the converged state from `w` left by `gaussian_laplace_ep_cumulants`, builds and LU-factors the `2k x 2k` fixed-point Jacobian `J` in `r`, and returns `false` if `k < 1`, if any cavity is improper or non-finite, or if `J` is singular; one factorization serves repeated calls to `gaussian_laplace_ep_tangent` and `gaussian_laplace_ep_adjoint`. All four functions are `LAPLACE_HD` and allocate nothing.
+
+**How.** In moment form, the fixed point is `R1_j = E_j[s] - mu_j = 0` and `R2_j = Var_j[s] - V_jj = 0` (`E_j`, `Var_j` under the tilted law `N(s; mc_j, vc_j) exp(-lam_j |s|)` of site `j`). Differentiating `V = (Sigma^-1 - eps M + T)^-1` and `mu = V (Sigma^-1 m + eps c + nu)` at `eps = 0` gives `dV = dV0 - V dT V` and `dmu = dmu0 - V (dtau o mu) + V dnu` (`dT = diag(dtau)`), with held-sites part `dmu0 = V (c + M mu)` and `dV0 = V M V`. The derivatives of a tilted moment in its cavity's natural parameters are the tilted cumulants, so `J = d(R1, R2)/d(tau, nu)` comes from the tilted cumulants to order `4` (evaluated via `log_mills`, `log_mills_d1` to `log_mills_d4` combined as the cumulants of a two-component mixture, zero when `lam_j = 0`) and from `dV` and `dmu`. Along `(c, M)` with the sites held, the residuals shift by `dR_1j = (k3_j / (2 V_jj^2)) dV0_jj` and `dR_2j = (k3_j / V_jj) dmu0_j + (k4_j / (2 V_jj^2)) dV0_jj`; the sites move by `-J^-1 dR`, solved from an in-place LU factorization of `J` with partial pivoting by rows. `gaussian_laplace_ep_adjoint` takes `(g_mu, g_V)` (`g_V` need not be symmetric), solves once with `J'`, and returns `(g_c, g_M)` with symmetric `g_M` satisfying `g_mu' dmu + <g_V, dV> = g_c' c + <g_M, M>`. Along two directions `(c_a, M_a)` and `(c_b, M_b)`, `D2 log Z_EP = c_a' dmu_b + (1/2) <M_a, dV_b + dmu_b mu' + mu dmu_b'>` is symmetric because the gradient of `log Z_EP` in the natural parameters equals `q`'s moments at the fixed point.
+
+**Test.** `tests/math/test_gaussian_laplace_ep_response.cpp` inside Kokkos kernels on `gcc/OpenMP` (48 cells over `k in {2, 4, 10, 20}`, covariances `AR(1)` with `phi = 0.5`, `AR(1)` with `phi = 0.9`, equicorrelated `0.9`, and tridiagonal difference `2` / `-1`, and rates `0.5`, `2`, `6` in prior standard deviations; 3 directions per cell for the tangent check; 8 cases at `k = 1`):
+
+| check | gcc | bound |
+|---|---|---|
+| tangent vs 5-point differences (`h = 1e-4`, 48 cells x 3 dirs) | `7.061e-08` | `1.1e-07` |
+| adjoint vs tangent duality (48 cells) | `6.548e-16` | `1.0e-15` |
+| symmetry of `D2 log Z_EP` (48 cells) | `3.562e-15` | `5.4e-15` |
+| `k = 1` vs exact response from cumulants to order 4 (8 cases) | `1.101e-14` | `1.7e-14` |
+
+The worst tangent difference (`7.061e-08`, at `k = 20`, `AR 0.9`, `lam_sd = 6`, quadratic direction) is the five-point differences' own noise from converging EP to `1e-12` per sweep divided by `h = 1e-4`. All 48 base calls and 576 perturbed calls converged at damping `1` in at most `14` sweeps. Exact symmetry `g_M == g_M'` and refusal (`false`) on an improper cavity state at `k = 2` (`tau_0 = 2 / V_00`) also pass.
+
+**Cost.** `benchmarks/math_gaussian_laplace_ep.cpp response` on one `gcc` host thread (`reps = 1`, `AR(1)` with `phi = 0.5`, `lam_sd = 2`, seconds):
+
+| k | ep_s | scratch_s | tangent_s | adjoint_s | dual_err | sweeps |
+|---|---|---|---|---|---|---|
+| 4 | `7.7800e-05` | `2.7700e-05` | `1.1000e-06` | `1.2000e-06` | `1.251e-16` | 7 |
+| 20 | `2.8610e-04` | `5.9300e-05` | `1.4100e-05` | `1.4500e-05` | `1.192e-16` | 9 |
+| 100 | `7.0703e-03` | `1.4665e-03` | `1.6233e-03` | `1.5005e-03` | `3.013e-16` | 10 |
+| 200 | `3.0646e-02` | `5.7015e-03` | `1.0360e-02` | `9.6927e-03` | `9.724e-17` | 10 |
+
+**What this says.** Duality, second-derivative symmetry, and `k = 1` exactness hold to `6.55e-16`, `3.56e-15`, and `1.10e-14`. At `k = 100` and `k = 200` (`10` sweeps), building and factoring `J` takes `0.21` and `0.19` of one EP run, and a single tangent or adjoint call takes `0.21` to `0.23` at `k = 100` and `0.32` to `0.34` at `k = 200`.
+
+**Chosen.** Natural-parameter directions `(c, M)` with symmetric `M`; the centred second residual `R2_j = Var_j[s] - V_jj`; and in-place `2k x 2k` LU factorization with partial pivoting by rows inside `r`.
+
+**Open.** CUDA measurements of the test and benchmark; the tangent check is limited by the finite differences' noise from EP's `1e-12` sweep tolerance divided by `h`.

@@ -46,6 +46,10 @@
 // side the first sweep with change <= 1e-12 and the min and max change over sweeps 61..120, then
 // the largest such max per side.
 //
+// response [reps]: best of reps (default 5) on the host thread for k in {4, 20, 100, 200} (AR
+// phi = 0.5, ls = 2, seed 99) of EP, gaussian_laplace_ep_response_scratch, one tangent and one
+// adjoint (random direction and gradient, seed 1), printing seconds, duality error and EP sweeps.
+//
 // all: runs grid 6, chain, cost 5 and floor in that order.
 #include <laplace/math/gaussian_laplace.hpp>
 #include <laplace/math/gaussian_laplace_ep.hpp>
@@ -55,9 +59,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -952,6 +958,129 @@ int run_floor() {
   return 0;
 }
 
+// ---------- Mode 5: response ----------
+
+struct ResponseProblem {
+  std::vector<double> m;
+  std::vector<double> S_packed;
+  std::vector<double> lam;
+};
+
+ResponseProblem make_response_problem(int kind, double phi, int k, double ls, std::uint64_t seed) {
+  ResponseProblem p;
+  std::vector<double> S_full(static_cast<std::size_t>(k) * k, 0.0);
+  p.S_packed.assign(static_cast<std::size_t>(k) * (k + 1) / 2, 0.0);
+  for (int i = 0; i < k; ++i) {
+    for (int j = 0; j < k; ++j) {
+      double v = 0.0;
+      if (kind == 0) {
+        v = std::pow(phi, static_cast<double>(std::abs(i - j)));
+      } else if (kind == 1) {
+        v = (i == j) ? 1.0 : phi;
+      } else {
+        v = (i == j) ? 2.0 : (std::abs(i - j) == 1 ? -1.0 : 0.0);
+      }
+      S_full[static_cast<std::size_t>(i) * k + j] = v;
+      if (j <= i) p.S_packed[static_cast<std::size_t>(i) * (i + 1) / 2 + j] = v;
+    }
+  }
+  std::vector<double> L = S_full;
+  double ld = 0.0;
+  lm::detail_mvnormal::chol(k, L.data(), ld);
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<double> nd(0.0, 1.0);
+  std::vector<double> e(k);
+  for (int i = 0; i < k; ++i) e[i] = nd(rng);
+  p.m.assign(k, 0.0);
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int j = 0; j <= i; ++j) s += L[static_cast<std::size_t>(i) * k + j] * e[j];
+    p.m[i] = s;
+  }
+  const double lam_val = ls / std::sqrt(S_full[0]);
+  p.lam.assign(k, lam_val);
+  return p;
+}
+
+int run_response(int reps) {
+  if (reps < 1) reps = 1;
+  std::printf("=== response (reps = %d, host thread) ===\n", reps);
+  std::printf("k     ep_s        scratch_s   tangent_s   adjoint_s   dual_err    sweeps\n");
+  for (int k : {4, 20, 100, 200}) {
+    const ResponseProblem p = make_response_problem(0, 0.5, k, 2.0, 99);
+    std::mt19937_64 rng(1);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> c(k), G(static_cast<std::size_t>(k) * k), M(static_cast<std::size_t>(k) * k);
+    std::vector<double> g_mu(k), g_V(static_cast<std::size_t>(k) * k);
+    for (int i = 0; i < k; ++i) c[i] = nd(rng);
+    for (int i = 0; i < k * k; ++i) G[i] = nd(rng);
+    for (int i = 0; i < k; ++i)
+      for (int j = 0; j < k; ++j)
+        M[static_cast<std::size_t>(i) * k + j] =
+            0.2 * 0.5 * (G[static_cast<std::size_t>(i) * k + j] + G[static_cast<std::size_t>(j) * k + i]);
+    for (int i = 0; i < k; ++i) g_mu[i] = nd(rng);
+    for (int i = 0; i < k * k; ++i) g_V[i] = nd(rng);
+
+    std::vector<double> kap(1 + k + k * (k + 1) / 2);
+    std::vector<double> w(lm::gaussian_laplace_ep_scratch(k));
+    std::vector<double> r(lm::gaussian_laplace_ep_response_scratch_size(k));
+    std::vector<double> dmu(k), dV(static_cast<std::size_t>(k) * k);
+    std::vector<double> g_c(k), g_M(static_cast<std::size_t>(k) * k);
+
+    double best_ep = 1e300, best_scr = 1e300, best_tan = 1e300, best_adj = 1e300;
+    lm::gaussian_laplace_ep_status st;
+    for (int rep = 0; rep < reps; ++rep) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const double lz = lm::gaussian_laplace_ep_cumulants(k, p.m.data(), p.S_packed.data(), p.lam.data(), kap.data(),
+                                                          w.data(), &st);
+      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      (void)lz;
+      if (dt < best_ep) best_ep = dt;
+    }
+    bool scr_ok = false;
+    for (int rep = 0; rep < reps; ++rep) {
+      const auto t0 = std::chrono::steady_clock::now();
+      scr_ok = lm::gaussian_laplace_ep_response_scratch(k, p.lam.data(), w.data(), r.data());
+      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      if (dt < best_scr) best_scr = dt;
+    }
+    if (!st.converged || !scr_ok) {
+      std::printf("%4d  FAILED (converged=%d scratch=%d)\n", k, st.converged ? 1 : 0, scr_ok ? 1 : 0);
+      continue;
+    }
+    for (int rep = 0; rep < reps; ++rep) {
+      const auto t0 = std::chrono::steady_clock::now();
+      lm::gaussian_laplace_ep_tangent(k, w.data(), r.data(), c.data(), M.data(), dmu.data(), dV.data());
+      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      if (dt < best_tan) best_tan = dt;
+    }
+    for (int rep = 0; rep < reps; ++rep) {
+      const auto t0 = std::chrono::steady_clock::now();
+      lm::gaussian_laplace_ep_adjoint(k, w.data(), r.data(), g_mu.data(), g_V.data(), g_c.data(), g_M.data());
+      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      if (dt < best_adj) best_adj = dt;
+    }
+
+    double lhs = 0.0, rhs = 0.0, norm_term = 0.0;
+    for (int i = 0; i < k; ++i) {
+      lhs += g_mu[i] * dmu[i];
+      rhs += g_c[i] * c[i];
+      norm_term += std::fabs(g_mu[i] * dmu[i]);
+    }
+    for (int i = 0; i < k * k; ++i) {
+      lhs += g_V[i] * dV[i];
+      rhs += g_M[i] * M[i];
+      norm_term += std::fabs(g_V[i] * dV[i]);
+    }
+    const double dual_err = std::fabs(lhs - rhs) / std::fmax(1e-300, std::fmax(std::fabs(lhs), norm_term));
+    std::printf("%4d  %10.4e  %10.4e  %10.4e  %10.4e  %10.3e  %6d\n", k, best_ep, best_scr, best_tan, best_adj,
+                dual_err, st.sweeps);
+    std::fflush(stdout);
+  }
+  std::printf("\n");
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -960,6 +1089,7 @@ int main(int argc, char** argv) {
   if (argc > 1 && !std::strcmp(argv[1], "chain")) return run_chain();
   if (argc > 1 && !std::strcmp(argv[1], "cost")) return run_cost(argc > 2 ? std::atoi(argv[2]) : 5);
   if (argc > 1 && !std::strcmp(argv[1], "floor")) return run_floor();
+  if (argc > 1 && !std::strcmp(argv[1], "response")) return run_response(argc > 2 ? std::atoi(argv[2]) : 5);
   if (argc > 1 && !std::strcmp(argv[1], "all")) {
     run_grid(6);
     run_chain();
@@ -967,6 +1097,6 @@ int main(int argc, char** argv) {
     run_floor();
     return 0;
   }
-  std::fprintf(stderr, "usage: math_gaussian_laplace_ep grid [kmax] | chain | cost [reps] | floor | all\n");
+  std::fprintf(stderr, "usage: math_gaussian_laplace_ep grid [kmax] | chain | cost [reps] | floor | response [reps] | all\n");
   return 1;
 }

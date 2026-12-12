@@ -34,6 +34,14 @@
 // exact integral with q's mean and covariance in place of the tilted law's.
 //
 // All functions are LAPLACE_HD, allocate nothing, and take their workspace from the caller.
+//
+// The derivative of q's moments along the natural parameters of the Gaussian factor follows EP's fixed point
+// (implicit differentiation). In moment form the fixed point is R1_j = E_j[s] - mu_j = 0 and
+// R2_j = Var_j[s] - V_jj = 0 (E_j, Var_j under the tilted law of site j); J = d(R1, R2)/d(tau, nu) comes from the
+// tilted cumulants to order 4 (the derivatives of a tilted moment in its cavity's natural parameters are
+// cumulants) and from dV = -V dT V, dmu = -V (dtau o mu) + V dnu. Along (c, M), with the sites held,
+// dmu0 = V (c + M mu) and dV0 = V M V; the sites move by -J^-1 dR, dR_1j = (k3_j / (2 V_jj^2)) dV0_jj,
+// dR_2j = (k3_j / V_jj) dmu0_j + (k4_j / (2 V_jj^2)) dV0_jj. The adjoint solves once with J'.
 #pragma once
 
 #include <laplace/math/mvnormal.hpp>
@@ -131,6 +139,108 @@ LAPLACE_HD int level(int k, const double* m, const double* S, const double* lam,
     else if (sw - ref_sweep >= stall) return -1;
   }
   return -1;
+}
+
+struct tilted_cumulants4 {
+  double k1, k2, k3, k4;
+};
+
+// first four cumulants of the law proportional to N(s; mc, vc) exp(-lam |s|), lam > 0
+LAPLACE_HD tilted_cumulants4 tilted4(double mc, double vc, double lam) {
+  const double sd = Kokkos::sqrt(vc);
+  const double cp = (lam * vc - mc) / sd, cm = (lam * vc + mc) / sd;
+  const double lp = log_mills(cp), lm = log_mills(cm);
+  const double d = lm - lp, e = math::exp(-Kokkos::fabs(d));
+  const double big = 1.0 / (1.0 + e), small = e / (1.0 + e);
+  const double wp = d > 0.0 ? small : big, wm = d > 0.0 ? big : small;
+  const double sd_vc = sd * vc, vc2 = vc * vc;
+  const double kp1 = -sd * log_mills_d1(cp), kn1 = sd * log_mills_d1(cm);
+  const double kp2 = vc * log_mills_d2(cp), kn2 = vc * log_mills_d2(cm);
+  const double kp3 = -sd_vc * log_mills_d3(cp), kn3 = sd_vc * log_mills_d3(cm);
+  const double kp4 = vc2 * log_mills_d4(cp), kn4 = vc2 * log_mills_d4(cm);
+  const double D = kp1 - kn1, D2 = D * D;
+  const double w2 = wp * wm, dw = wm - wp;
+  const double dk2 = kp2 - kn2, dk3 = kp3 - kn3;
+  tilted_cumulants4 t;
+  t.k1 = wp * kp1 + wm * kn1;
+  t.k2 = wp * kp2 + wm * kn2 + w2 * D2;
+  t.k3 = wp * kp3 + wm * kn3 + 3.0 * w2 * D * dk2 + w2 * dw * D2 * D;
+  t.k4 = wp * kp4 + wm * kn4 + 3.0 * w2 * dk2 * dk2 + 6.0 * w2 * dw * D2 * dk2 + 4.0 * w2 * D * dk3 +
+         w2 * (1.0 - 6.0 * w2) * D2 * D2;
+  return t;
+}
+
+// LU factorization with partial pivoting by rows, in place on row-major n x n matrix A.
+// Stores row permutation indices in piv (length n) as doubles; returns false on a zero or non-finite pivot.
+LAPLACE_HD bool lu_factor(int n, double* A, double* piv) {
+  for (int p = 0; p < n; ++p) {
+    int q = p;
+    double best = Kokkos::fabs(A[p * n + p]);
+    for (int i = p + 1; i < n; ++i) {
+      const double a = Kokkos::fabs(A[i * n + p]);
+      if (a > best) best = a, q = i;
+    }
+    if (q != p) {
+      for (int j = 0; j < n; ++j) {
+        const double tmp = A[p * n + j];
+        A[p * n + j] = A[q * n + j];
+        A[q * n + j] = tmp;
+      }
+    }
+    piv[p] = double(q);
+    const double pv = A[p * n + p];
+    if (pv == 0.0 || !(pv < detail_mvnormal::inf()) || !(pv > -detail_mvnormal::inf())) return false;
+    for (int i = p + 1; i < n; ++i) {
+      const double mult = A[i * n + p] / pv;
+      A[i * n + p] = mult;
+      for (int j = p + 1; j < n; ++j) A[i * n + j] -= mult * A[p * n + j];
+    }
+  }
+  return true;
+}
+
+// Solves A x = b in place on b (length n) using the LU factors and row swaps from lu_factor().
+LAPLACE_HD void lu_solve(int n, const double* A, const double* piv, double* b) {
+  for (int p = 0; p < n; ++p) {
+    const int q = int(piv[p]);
+    if (q != p) {
+      const double tmp = b[p];
+      b[p] = b[q];
+      b[q] = tmp;
+    }
+  }
+  for (int i = 0; i < n; ++i) {
+    double s = b[i];
+    for (int j = 0; j < i; ++j) s -= A[i * n + j] * b[j];
+    b[i] = s;
+  }
+  for (int i = n - 1; i >= 0; --i) {
+    double s = b[i];
+    for (int j = i + 1; j < n; ++j) s -= A[i * n + j] * b[j];
+    b[i] = s / A[i * n + i];
+  }
+}
+
+// Solves A' y = b in place on b (length n) using the LU factors and row swaps from lu_factor().
+LAPLACE_HD void lu_solve_transpose(int n, const double* A, const double* piv, double* b) {
+  for (int i = 0; i < n; ++i) {
+    double s = b[i];
+    for (int j = 0; j < i; ++j) s -= A[j * n + i] * b[j];
+    b[i] = s / A[i * n + i];
+  }
+  for (int i = n - 1; i >= 0; --i) {
+    double s = b[i];
+    for (int j = i + 1; j < n; ++j) s -= A[j * n + i] * b[j];
+    b[i] = s;
+  }
+  for (int p = n - 1; p >= 0; --p) {
+    const int q = int(piv[p]);
+    if (q != p) {
+      const double tmp = b[p];
+      b[p] = b[q];
+      b[q] = tmp;
+    }
+  }
 }
 
 }  // namespace detail_gaussian_laplace_ep
@@ -297,6 +407,277 @@ LAPLACE_HD double gaussian_laplace_ep_cumulants(int k, const double* m, const do
   for (int i = 0, q = 1 + k; i < k; ++i)
     for (int l = i; l < k; ++l, ++q) kap[q] = V[i * k + l];
   return log_z;
+}
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Workspace size in doubles of gaussian_laplace_ep_response_scratch(): \f$5k^2 + 12k\f$.
+ *
+ * Returns the number of `double` elements required in `r` for dimension `k`.
+ *
+ * \param k Dimension, \f$k \ge 1\f$.
+ * \return \f$5k^2 + 12k\f$, the required length of `r` in doubles.
+ *
+ * \see gaussian_laplace_ep_response_scratch(), gaussian_laplace_ep_tangent(),
+ *      gaussian_laplace_ep_adjoint()
+ */
+LAPLACE_HD int gaussian_laplace_ep_response_scratch_size(int k) { return 5 * k * k + 12 * k; }
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Builds and LU-factors the fixed-point Jacobian \f$J = \partial(R_1, R_2)/\partial(\tau, \nu)\f$
+ *        of the EP moment-matching equations.
+ *
+ * Reads the converged approximation \f$q = N(\mu, V)\f$ and site parameters \f$(\tau, \nu)\f$ from
+ * the workspace `w` left by gaussian_laplace_ep_cumulants(), evaluates per-site tilted cumulants to
+ * order 4, assembles the \f$2k \times 2k\f$ Jacobian \f$J\f$, and factors it in place with partial
+ * pivoting by rows inside `r`.
+ *
+ * Must be called after a converged gaussian_laplace_ep_cumulants() with the same `k` and `lam` and
+ * with `w` unchanged. Returns `false` if `k < 1`, any cavity is improper or non-finite, or \f$J\f$
+ * is singular.
+ *
+ * \param k Dimension, \f$k \ge 1\f$.
+ * \param lam Non-negative finite rates \f$\lambda_j \ge 0\f$ (\f$k\f$ elements, same as in
+ *        gaussian_laplace_ep_cumulants()).
+ * \param w Unmodified workspace of at least `gaussian_laplace_ep_scratch(k)` doubles from a
+ *        converged gaussian_laplace_ep_cumulants() call.
+ * \param r Response workspace of at least `gaussian_laplace_ep_response_scratch_size(k)`
+ *        (\f$5k^2 + 12k\f$) doubles.
+ * \return `true` if \f$J\f$ was built and factored; `false` on an improper cavity or singular \f$J\f$.
+ *
+ * \see gaussian_laplace_ep_response_scratch_size(), gaussian_laplace_ep_tangent(),
+ *      gaussian_laplace_ep_adjoint(), gaussian_laplace_ep_cumulants()
+ */
+LAPLACE_HD bool gaussian_laplace_ep_response_scratch(int k, const double* lam, const double* w, double* r) {
+  using namespace detail_gaussian_laplace_ep;
+  if (k < 1) return false;
+  const double* V = w + k * k;
+  const double* mu = w + 4 * k * k;
+  const double* tau = mu + k;
+  const double* nu = tau + k;
+  double* J = r;
+  double* piv = r + 4 * k * k;
+  double* T = piv + 2 * k;
+  double* sa = T + k * k;
+  double* sb1 = sa + k;
+  double* sb2 = sb1 + k;
+  double* se1 = sb2 + k;
+  double* se2 = se1 + k;
+  double* sk3 = se2 + k;
+  for (int j = 0; j < k; ++j) {
+    const double vjj = V[j * k + j], mj = mu[j];
+    if (!(vjj > 0.0) || !(vjj < detail_mvnormal::inf()) || mj != mj) return false;
+    double k3 = 0.0, k4 = 0.0;
+    if (lam[j] != 0.0) {
+      const double tc = 1.0 / vjj - tau[j], nc = mj / vjj - nu[j];
+      if (!(tc > 0.0) || !(tc < detail_mvnormal::inf()) || nc != nc) return false;
+      const double vc = 1.0 / tc, mc = nc * vc;
+      const tilted_cumulants4 t = tilted4(mc, vc, lam[j]);
+      k3 = t.k3;
+      k4 = t.k4;
+    }
+    const double vjj2 = vjj * vjj;
+    sa[j] = k3 / vjj;
+    sb1[j] = k3 / (2.0 * vjj2);
+    sb2[j] = k4 / (2.0 * vjj2);
+    se1[j] = 0.5 * k3 + mj * vjj;
+    se2[j] = 0.5 * k4 + vjj2 + mj * k3;
+    sk3[j] = k3;
+  }
+  const int n = 2 * k;
+  for (int j = 0; j < k; ++j) {
+    const double vjj = V[j * k + j];
+    for (int l = 0; l < k; ++l) {
+      const double vjl = V[j * k + l];
+      const double vjl2 = vjl * vjl;
+      const bool diag = (j == l);
+      J[j * n + l] = -sb1[j] * vjl2 + (diag ? se1[j] : 0.0);
+      J[j * n + (k + l)] = diag ? -vjj : 0.0;
+      J[(k + j) * n + l] = -sa[j] * vjl * mu[l] - sb2[j] * vjl2 + (diag ? se2[j] : 0.0);
+      J[(k + j) * n + (k + l)] = sa[j] * vjl + (diag ? -sk3[j] : 0.0);
+    }
+  }
+  return lu_factor(n, J, piv);
+}
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Forward directional derivative (tangent) of EP's mean and covariance along a tilt of the
+ *        Gaussian natural parameters.
+ *
+ * Tilting the Gaussian factor \f$N(s; m, \Sigma) \to N(s; m, \Sigma) \exp(\varepsilon (c' s + s' M s / 2))\f$
+ * with \f$c \in \mathbb{R}^k\f$ and symmetric \f$M \in \mathbb{R}^{k \times k}\f$, computes
+ * \f$(\mathrm{d}\mu / \mathrm{d}\varepsilon, \mathrm{d}V / \mathrm{d}\varepsilon)\f$ at
+ * \f$\varepsilon = 0\f$ following EP's fixed point.
+ *
+ * Must be called after a converged gaussian_laplace_ep_cumulants() with `w` unchanged, a `true`
+ * return of gaussian_laplace_ep_response_scratch() on `r` with the same `k` and `w`, and
+ * symmetric `M`.
+ *
+ * \param k Dimension, \f$k \ge 1\f$.
+ * \param w Unmodified workspace of at least `gaussian_laplace_ep_scratch(k)` doubles from a
+ *        converged gaussian_laplace_ep_cumulants() call.
+ * \param r Response workspace of at least `gaussian_laplace_ep_response_scratch_size(k)` doubles
+ *        prepared by a `true` return of gaussian_laplace_ep_response_scratch() (temporaries inside
+ *        `r` are overwritten; the factored Jacobian and per-site coefficients are preserved).
+ * \param c Linear tilt direction \f$c\f$ (\f$k\f$ elements).
+ * \param M Symmetric quadratic tilt direction \f$M\f$ (\f$k \times k\f$, row-major).
+ * \param dmu Output derivative \f$\mathrm{d}\mu / \mathrm{d}\varepsilon\f$ (\f$k\f$ elements).
+ * \param dV Output derivative \f$\mathrm{d}V / \mathrm{d}\varepsilon\f$ (\f$k \times k\f$, row-major).
+ *
+ * \see gaussian_laplace_ep_response_scratch_size(), gaussian_laplace_ep_response_scratch(),
+ *      gaussian_laplace_ep_adjoint(), gaussian_laplace_ep_cumulants()
+ */
+LAPLACE_HD void gaussian_laplace_ep_tangent(int k, const double* w, double* r, const double* c, const double* M,
+                                            double* dmu, double* dV) {
+  using namespace detail_gaussian_laplace_ep;
+  const double* V = w + k * k;
+  const double* mu = w + 4 * k * k;
+  const double* J = r;
+  const double* piv = r + 4 * k * k;
+  double* T = r + 4 * k * k + 2 * k;
+  const double* sa = T + k * k;
+  const double* sb1 = sa + k;
+  const double* sb2 = sb1 + k;
+  double* x1 = T + k * k + 6 * k;
+  double* x2 = x1 + k;
+  double* x3 = x2 + k;
+  // 1. x1 = c + M mu; dmu = V x1
+  for (int i = 0; i < k; ++i) {
+    double s = c[i];
+    for (int l = 0; l < k; ++l) s += M[i * k + l] * mu[l];
+    x1[i] = s;
+  }
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int l = 0; l < k; ++l) s += V[i * k + l] * x1[l];
+    dmu[i] = s;
+  }
+  // 2. T = M V; dV = V T
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = 0.0;
+      for (int p = 0; p < k; ++p) s += M[i * k + p] * V[p * k + l];
+      T[i * k + l] = s;
+    }
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = 0.0;
+      for (int p = 0; p < k; ++p) s += V[i * k + p] * T[p * k + l];
+      dV[i * k + l] = s;
+    }
+  // 3-4. Solve J p = -rhs in place on contiguous (x2, x3)
+  for (int j = 0; j < k; ++j) {
+    const double dvjj = dV[j * k + j];
+    x2[j] = -sb1[j] * dvjj;
+    x3[j] = -(sa[j] * dmu[j] + sb2[j] * dvjj);
+  }
+  lu_solve(2 * k, J, piv, x2);
+  // 5. Add the site-movement contributions: dtau = x2, dnu = x3
+  for (int j = 0; j < k; ++j) x1[j] = x3[j] - x2[j] * mu[j];
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int j = 0; j < k; ++j) s += V[i * k + j] * x1[j];
+    dmu[i] += s;
+  }
+  for (int i = 0; i < k; ++i)
+    for (int j = 0; j < k; ++j) {
+      const double vt = V[i * k + j] * x2[j];
+      for (int l = 0; l < k; ++l) dV[i * k + l] -= vt * V[j * k + l];
+    }
+}
+
+/**
+ * \ingroup gaussian_laplace
+ * \brief Reverse-mode derivative (adjoint) of a scalar function of EP's mean and covariance with
+ *        respect to the Gaussian natural parameters.
+ *
+ * Given gradients \f$(g_\mu, g_V)\f$ of a scalar \f$\phi(\mu, V)\f$ with
+ * \f$\mathrm{d}\phi = g_\mu' \mathrm{d}\mu + \sum_{i,j} g_{V,ij} \mathrm{d}V_{ij}\f$, computes
+ * \f$(g_c, g_M)\f$ with \f$g_M\f$ symmetric such that
+ * \f$\mathrm{d}\phi = g_c' c + \sum_{i,j} g_{M,ij} M_{ij}\f$ for every natural-parameter tilt
+ * \f$(c, M)\f$ with symmetric \f$M\f$.
+ *
+ * Must be called after a converged gaussian_laplace_ep_cumulants() with `w` unchanged and a `true`
+ * return of gaussian_laplace_ep_response_scratch() on `r` with the same `k` and `w`.
+ *
+ * \param k Dimension, \f$k \ge 1\f$.
+ * \param w Unmodified workspace of at least `gaussian_laplace_ep_scratch(k)` doubles from a
+ *        converged gaussian_laplace_ep_cumulants() call.
+ * \param r Response workspace of at least `gaussian_laplace_ep_response_scratch_size(k)` doubles
+ *        prepared by a `true` return of gaussian_laplace_ep_response_scratch() (temporaries inside
+ *        `r` are overwritten; the factored Jacobian and per-site coefficients are preserved).
+ * \param g_mu Gradient \f$g_\mu\f$ with respect to \f$\mu\f$ (\f$k\f$ elements).
+ * \param g_V Gradient \f$g_V\f$ with respect to \f$V\f$ (\f$k \times k\f$, row-major; need not be
+ *        symmetric).
+ * \param g_c Output gradient \f$g_c\f$ with respect to \f$c\f$ (\f$k\f$ elements).
+ * \param g_M Output gradient \f$g_M\f$ with respect to \f$M\f$ (\f$k \times k\f$, row-major,
+ *        returned symmetric).
+ *
+ * \see gaussian_laplace_ep_response_scratch_size(), gaussian_laplace_ep_response_scratch(),
+ *      gaussian_laplace_ep_tangent(), gaussian_laplace_ep_cumulants()
+ */
+LAPLACE_HD void gaussian_laplace_ep_adjoint(int k, const double* w, double* r, const double* g_mu, const double* g_V,
+                                            double* g_c, double* g_M) {
+  using namespace detail_gaussian_laplace_ep;
+  const double* V = w + k * k;
+  const double* mu = w + 4 * k * k;
+  const double* J = r;
+  const double* piv = r + 4 * k * k;
+  double* T = r + 4 * k * k + 2 * k;
+  const double* sa = T + k * k;
+  const double* sb1 = sa + k;
+  const double* sb2 = sb1 + k;
+  double* x1 = T + k * k + 6 * k;
+  double* x2 = x1 + k;
+  double* x3 = x2 + k;
+  // 1. x1 = V g_mu; T = g_V V; g_M = V T
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int l = 0; l < k; ++l) s += V[i * k + l] * g_mu[l];
+    x1[i] = s;
+  }
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = 0.0;
+      for (int p = 0; p < k; ++p) s += g_V[i * k + p] * V[p * k + l];
+      T[i * k + l] = s;
+    }
+  for (int i = 0; i < k; ++i)
+    for (int l = 0; l < k; ++l) {
+      double s = 0.0;
+      for (int p = 0; p < k; ++p) s += V[i * k + p] * T[p * k + l];
+      g_M[i * k + l] = s;
+    }
+  // 2-3. b = (-mu o x1 - diag(g_M), x1); solve J' y = b in place on (x2, x3)
+  for (int l = 0; l < k; ++l) {
+    x2[l] = -mu[l] * x1[l] - g_M[l * k + l];
+    x3[l] = x1[l];
+  }
+  lu_solve_transpose(2 * k, J, piv, x2);
+  // 4-5. ct = Lambda2 o sa, et = Lambda1 o sb1 + Lambda2 o sb2; g_c = V (g_mu - ct)
+  for (int j = 0; j < k; ++j) {
+    x1[j] = g_mu[j] - x3[j] * sa[j];
+    x2[j] = x2[j] * sb1[j] + x3[j] * sb2[j];
+  }
+  for (int i = 0; i < k; ++i) {
+    double s = 0.0;
+    for (int l = 0; l < k; ++l) s += V[i * k + l] * x1[l];
+    g_c[i] = s;
+  }
+  // 6. g_M -= V diag(et) V, then symmetrize and add (g_c mu' + mu g_c') / 2
+  for (int i = 0; i < k; ++i)
+    for (int j = 0; j < k; ++j) {
+      const double ve = V[i * k + j] * x2[j];
+      for (int l = 0; l < k; ++l) g_M[i * k + l] -= ve * V[j * k + l];
+    }
+  for (int i = 0; i < k; ++i)
+    for (int l = i; l < k; ++l) {
+      const double sym = 0.5 * (g_M[i * k + l] + g_M[l * k + i]) + 0.5 * (g_c[i] * mu[l] + mu[i] * g_c[l]);
+      g_M[i * k + l] = sym;
+      g_M[l * k + i] = sym;
+    }
 }
 
 }  // namespace laplace::math

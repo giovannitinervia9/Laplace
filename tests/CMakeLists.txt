@@ -40,6 +40,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_gaussian_laplace.cpp
   math/test_gaussian_laplace_cumulants.cpp
   math/test_gaussian_laplace_ep.cpp
+  math/test_gaussian_laplace_ep_response.cpp
   math/test_psi_remainder.cpp
   distrib/test_pilot.cpp
   distrib/test_generic.cpp
