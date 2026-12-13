@@ -19881,3 +19881,39 @@ Bounds `7.4e-9` and `3.4e-11`; value and gradient returned with the Hessian agai
 The operator penalty matrices are not bit-equal to the earlier ones: the cross Gram routine does not give `G_lk` as the exact transpose of `G_kl` for mixed orders. Over B-spline and Legendre bases and two-margin tensor products (operators `D^2`, `D^2 + 0.5 D - 0.3 I`, thin plate, a mixed operator), the largest difference is `4.7e-17` of the largest entry, below the matrices' own asymmetry (`9.5e-17`, unchanged).
 
 **Open.** Nothing.
+
+## The outer pass reads the unit's derivatives packed (2026-12-13)
+
+**What.** `include/laplace/engine/detail/outer_block_body.inc` and `include/laplace/engine/outer_rows.hpp`: the outer pass over the units no longer unpacks each unit's derivative tensors over the `R` linear predictors into full `R^3`, `R^4`, and `R^5` arrays. On the observed route, the pass reads the packed tensors produced by the chain rule (`o.d3`, `o.d4`, `o.d5`, holding one value per sorted index tuple); `unpack4` and `unpack5_scaled` are no longer used, and `unpack5_scaled` is removed. For predictor indices `p`, `q`, `t`, `u` in `{0, ..., R - 1}`, the third and fourth derivatives of `-w l` (`w` the unit weight, `l` the unit log-density), written `L3` and `L4`, are kept once per unit in pair-major caches: `L3` on `(p <= q, t)` and `L4` on `(p <= q, t <= u)`. Each cache is filled by walking the sorted tuples in packed order and writing each value to its splits (three splits for a triple, six for a quadruple), with no sorting. The fifth-derivative tensor `L5` is read in place through a sorted index. The projected third-cumulant tensor `K_pqt = kappa[W, W, W]` (the third cumulant `kappa` contracted with the unit's projected cumulant vectors `W`) is computed on `p <= q <= t` only and kept in a pair-major cache.
+
+Every contraction uses the symmetry in `(p, q)` shared by the observed and expected routes: sums run over `p <= q` with the factor `2 - delta_pq` (`delta_pq = 1` for `p == q` and `0` otherwise); the symmetric `R x R` intermediate matrices (`M`, the projected inverse Hessian; `N4`, `L4` contracted with `M`; `C`, `L3` contracted with a direction; `G5` and `K5`, `L5` contracted with `M` and the projected mean `m`, and with `K`) are computed on one triangle and mirrored; and `M` is summed over each unordered pair of design entries once. On the expected route, the weighted first and second derivatives of the unit's expected information `K_pq` are kept packed as `K3 = w d_t K_pq` on `(p <= q, t)` and `K4 = w d2_tu K_pq` on `(p <= q, t <= u)`; the third derivatives of the `P` distribution parameters with respect to the linear predictors are read in place instead of copied into an array of `P R^3` doubles; and the symmetric intermediate arrays (`B`, the parameters' second derivatives in the predictors; `A1` and `A2`, the first and second derivatives of the distribution's expected information) are computed on one triangle and mirrored. The pass requires `kappa` to be symmetric (already documented); every caller in the library builds it symmetric, and a debug build now checks this at the entry of `assemble_outer_row_model`.
+
+**Memory.** Per-thread arrays of one unit's tensors, in doubles (`R` linear predictors; `P = 4` distribution parameters on the expected route; `C(n, k)` the binomial coefficient):
+
+| Route | `R = 4` before | `R = 4` after | `R = 7` before | `R = 7` after |
+|---|---|---|---|---|
+| Observed, order `5` | `1408` | `240` | `19894` | `1456` |
+| Observed, order `4` | `384` | `240` | `2744` | `1456` |
+| Expected, order `4` | `576` | `280` | `4116` | `1960` |
+
+Observed before: `R^3 + R^4 + R^5 + R^3` at order `5` and `R^3 + R^4 + R^3` at order `4`; observed after: the `L3` cache `R C(R + 1, 2)`, the `L4` cache `C(R + 1, 2)^2`, `K` packed `C(R + 2, 3)`, and `K` pair-major and the symmetrized third moment at `R C(R + 1, 2)` each. Expected before: `R^3 + R^4 + P R^3`; expected after: `K3` and `K4` packed and their pair-major caches.
+
+**Accuracy.** Results move by rounding only, because the order of the sums changes. Every output of the row kernels and of the outer pass (orders `3`, `4`, and `5` observed; orders `3` and `4` expected) on six test models (Gaussian, two predictors, crossed groupings, lasso, gamma with a logistic curve, and Student), compared with commit `86c3964` on `gcc` at one thread, has a worst relative difference of `2.09e-16` over `6286` numbers (relative to the largest magnitude of each output vector).
+
+**Speed.** On `gcc` at `16` threads, `5` runs each, alternating commit `86c3964` and the change, both build
+slots held and `0` compilers alive at the start and the end of the timing window (2026-12-13, 11:05:45 to
+11:05:54); benchmarks `engine_outer_order5` and `engine_scale`. Each cell lists the five runs in ms, sorted:
+
+| Case | `86c3964` | Packed |
+|---|---|---|
+| Outer pass `lk3` (`R = 4`), order `4` | `0.874 0.878 0.883 0.888 0.888` | `0.871 0.878 0.881 0.890 0.897` |
+| Outer pass `lk3` (`R = 4`), order `5` | `6.459 6.525 6.527 6.554 6.604` | `5.226 5.242 5.250 5.262 5.299` |
+| Outer pass `lk` (`R = 2`), order `4` | `0.340 0.345 0.345 0.358 0.373` | `0.333 0.345 0.348 0.360 0.371` |
+| Outer pass `lk` (`R = 2`), order `5` | `0.714 0.737 0.741 0.741 0.750` | `0.694 0.702 0.709 0.716 0.737` |
+| `engine_scale crossed`, kernels of the passes | `0.364 0.393 0.405 0.411 0.413` | `0.341 0.351 0.386 0.388 0.396` |
+
+Order `4` is level within the spread of the runs; order `5` on `lk3` is `19` per cent faster, well outside it.
+
+A first version that read `L3` and `L4` through a sorted index at every access was `12` to `21` per cent slower at order `4` on `lk3`; filling the pair-major caches from the sorted tuples removed that overhead.
+
+**Open.** Nothing.

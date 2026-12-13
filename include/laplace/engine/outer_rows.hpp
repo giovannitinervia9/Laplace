@@ -275,35 +275,72 @@ inline void check_outer_scratch(const std::string& who, const row_model& m, int 
                                 m.view.n_blocks, m.n_coordinates(), m.scratch_memory_limit);
 }
 
-// The fifth derivatives of a unit, packed on sorted quintuples, unpacked to the full R^5 array times a factor
-template <int R>
-LAPLACE_HD void unpack5_scaled(const double* d5, double factor, double (&L5)[R][R][R][R][R]) {
-  // R^5 doubles on the thread's stack (1024 at R = 4), as L4 holds R^4
-  for (int p = 0; p < R; ++p)
-    for (int q = 0; q < R; ++q)
-      for (int t = 0; t < R; ++t)
-        for (int u = 0; u < R; ++u)
-          for (int v = 0; v < R; ++v) {
-            int x[5] = {p, q, t, u, v};
-            for (int j = 1; j < 5; ++j)  // insertion sort
-              for (int i = j; i > 0 && x[i - 1] > x[i]; --i) {
-                const int z = x[i];
-                x[i] = x[i - 1], x[i - 1] = z;
-              }
-            L5[p][q][t][u][v] = factor * d5[packed_quint<R>(x[0], x[1], x[2], x[3], x[4])];
-          }
+// The packed position of a tuple of 3, 4 or 5 indices in any order: sorted in place, then the position of the
+// sorted tuple (packed_triple, packed_quad, packed_quint)
+template <int R, int N>
+LAPLACE_HD int packed_position(int (&x)[N]) {
+  for (int j = 1; j < N; ++j)
+    for (int i = j; i > 0 && x[i - 1] > x[i]; --i) {
+      const int z = x[i];
+      x[i] = x[i - 1], x[i - 1] = z;
+    }
+  if constexpr (N == 3) {
+    return packed_triple<R>(x[0], x[1], x[2]);
+  } else if constexpr (N == 4) {
+    return packed_quad<R>(x[0], x[1], x[2], x[3]);
+  } else {
+    return packed_quint<R>(x[0], x[1], x[2], x[3], x[4]);
+  }
 }
 
-// The derivatives in the linear predictors of one unit's weighted expected information w K (header):
-// K3[p][q][t] = w d_t K_pq, and at order 4 K4[p][q][t][u] = w d2_tu K_pq.
+template <int R>
+LAPLACE_HD int sorted_triple(int p, int q, int t) {
+  int x[3] = {p, q, t};
+  return packed_position<R>(x);
+}
+
+// The unit's derivative tensors in the predictors, as the outer body reads them; every read has p <= q.
+// Observed: the derivatives of the log-density read in place from the unit's packed tensors (fully symmetric),
+// L3 = s3 d3, L4 = d4, L5 = s5 d5. Expected: K3 on (p <= q, t) at packed_pair(p, q) R + t and K4 on
+// (p <= q, t <= u) at packed_pair(p, q) NP + packed_pair(t, u), NP = R (R + 1) / 2 (expected_info_tensors),
+// symmetric in (p, q) and in (t, u) only.
+template <int R, bool Observed>
+struct outer_unit_tensors {
+  const double* d3 = nullptr;
+  const double* d4 = nullptr;
+  const double* d5 = nullptr;
+  double s3 = 1.0, s5 = 1.0;
+  LAPLACE_HD double l3(int p, int q, int t) const {
+    if constexpr (Observed) {
+      return s3 * d3[sorted_triple<R>(p, q, t)];
+    } else {
+      return d3[packed_pair(p, q, R) * R + t];
+    }
+  }
+  LAPLACE_HD double l4(int p, int q, int t, int u) const {
+    if constexpr (Observed) {
+      int x[4] = {p, q, t, u};
+      return d4[packed_position<R>(x)];
+    } else {
+      return d4[packed_pair(p, q, R) * (R * (R + 1) / 2) + (t <= u ? packed_pair(t, u, R) : packed_pair(u, t, R))];
+    }
+  }
+  LAPLACE_HD double l5(int p, int q, int t, int u, int v) const {
+    int x[5] = {p, q, t, u, v};
+    return s5 * d5[packed_position<R>(x)];
+  }
+};
+
+// The derivatives in the linear predictors of one unit's weighted expected information w K (header), on p <= q
+// since K is symmetric: K3[packed_pair(p, q) R + t] = w d_t K_pq, and at order 4
+// K4[packed_pair(p, q) NP + packed_pair(t, u)] = w d2_tu K_pq with t <= u, NP = R (R + 1) / 2.
 template <int R, int P, int Order, class D, class Val>
-LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double w, double (&K3)[R][R][R],
-                                      double (&K4)[Order == 4 ? R : 1][R][R][R]) {
+LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double w, double* K3, double* K4) {
   double G[P][R], B[P][R][R];
   for (int j = 0; j < P; ++j)
     for (int p = 0; p < R; ++p) {
       G[j][p] = pin[j]->d1[p];
-      for (int t = 0; t < R; ++t) B[j][p][t] = pin[j]->d2[p <= t ? packed_pair(p, t, R) : packed_pair(t, p, R)];
+      for (int t = p; t < R; ++t) B[j][p][t] = B[j][t][p] = pin[j]->d2[packed_pair(p, t, R)];
     }
   const auto I0 = distrib::distrib_expected_info<0>(d);
   const auto I1 = distrib::distrib_expected_info<1>(d);
@@ -311,11 +348,11 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
   // I'_jk,t
   double A1[P][P][R];
   for (int j = 0; j < P; ++j)
-    for (int k = 0; k < P; ++k)
+    for (int k = j; k < P; ++k)
       for (int t = 0; t < R; ++t) {
         double v = 0.0;
         for (int c = 0; c < P; ++c) v += I1.pair[jk(j, k)][c] * G[c][t];
-        A1[j][k][t] = v;
+        A1[j][k][t] = A1[k][j][t] = v;
       }
   // U[j][q] = sum_k I_jk th_k,q and U1[j][q][t] = sum_k I'_jk,t th_k,q, then the pieces of the header
   double U[P][R], U1[P][R][R];
@@ -331,41 +368,33 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
       }
     }
   for (int p = 0; p < R; ++p)
-    for (int q = 0; q < R; ++q)
+    for (int q = p; q < R; ++q)
       for (int t = 0; t < R; ++t) {
         double v = 0.0;
         for (int j = 0; j < P; ++j) v += G[j][p] * U1[j][q][t] + B[j][p][t] * U[j][q] + B[j][q][t] * U[j][p];
-        K3[p][q][t] = w * v;
+        K3[packed_pair(p, q, R) * R + t] = w * v;
       }
   if constexpr (Order == 4) {
     const auto I2 = distrib::distrib_expected_info<2>(d);
-    double C[P][R][R][R];
-    for (int j = 0; j < P; ++j)
-      for (int p = 0; p < R; ++p)
-        for (int t = 0; t < R; ++t)
-          for (int u = 0; u < R; ++u) {
-            int s[3] = {p, t, u};  // sorted, for the packed triple
-            if (s[0] > s[1]) { const int z = s[0]; s[0] = s[1]; s[1] = z; }
-            if (s[1] > s[2]) { const int z = s[1]; s[1] = s[2]; s[2] = z; }
-            if (s[0] > s[1]) { const int z = s[0]; s[0] = s[1]; s[1] = z; }
-            C[j][p][t][u] = pin[j]->d3[packed_triple<R>(s[0], s[1], s[2])];
-          }
+    constexpr int NP = R * (R + 1) / 2;
     for (int t = 0; t < R; ++t)
       for (int u = t; u < R; ++u) {
         // A2_jk = I''_jk,tu
         double A2[P][P];
         for (int j = 0; j < P; ++j)
-          for (int k = 0; k < P; ++k) {
+          for (int k = j; k < P; ++k) {
             double v = 0.0;
             for (int c = 0; c < P; ++c) {
               v += I1.pair[jk(j, k)][c] * B[c][t][u];
               for (int e = 0; e < P; ++e)
                 v += I2.pair[jk(j, k)][c <= e ? packed_pair(c, e, P) : packed_pair(e, c, P)] * G[c][t] * G[e][u];
             }
-            A2[j][k] = v;
+            A2[j][k] = A2[k][j] = v;
           }
         for (int p = 0; p < R; ++p)
           for (int q = p; q < R; ++q) {
+            // C_j,ptu and C_k,qtu, the third derivatives of theta, read in place
+            const int ip = sorted_triple<R>(p, t, u), iq = sorted_triple<R>(q, t, u);
             double v = 0.0;
             for (int j = 0; j < P; ++j)
               for (int k = 0; k < P; ++k) {
@@ -373,10 +402,10 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
                 v += A2[j][k] * G[j][p] * G[k][q];
                 v += A1[j][k][t] * (B[j][p][u] * G[k][q] + G[j][p] * B[k][q][u]);
                 v += A1[j][k][u] * (B[j][p][t] * G[k][q] + G[j][p] * B[k][q][t]);
-                v += i0 * (C[j][p][t][u] * G[k][q] + B[j][p][t] * B[k][q][u] + B[j][p][u] * B[k][q][t] +
-                           G[j][p] * C[k][q][t][u]);
+                v += i0 * (pin[j]->d3[ip] * G[k][q] + B[j][p][t] * B[k][q][u] + B[j][p][u] * B[k][q][t] +
+                           G[j][p] * pin[k]->d3[iq]);
               }
-            K4[p][q][t][u] = K4[q][p][t][u] = K4[p][q][u][t] = K4[q][p][u][t] = w * v;
+            K4[packed_pair(p, q, R) * NP + packed_pair(t, u, R)] = w * v;
           }
       }
   } else {
@@ -586,6 +615,19 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
       throw std::invalid_argument("assemble_outer_row_model: third_cumulant must hold J^3 numbers");
     if (static_cast<long>(V.extent(1)) < nA + 1 + nJ)
       throw std::invalid_argument("assemble_outer_row_model: V must hold the directions, m and the J vectors");
+#ifndef NDEBUG
+    // the pass reads kappa on sorted triples only (Kt packed on p <= q <= t): a debug build checks its symmetry
+    if (nJ > 0) {
+      auto hk = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, third_cumulant);
+      for (int j = 0; j < nJ; ++j)
+        for (int k = 0; k < nJ; ++k)
+          for (int l = 0; l < nJ; ++l) {
+            const double v = hk((j * nJ + k) * nJ + l);
+            if (v != hk((k * nJ + j) * nJ + l) || v != hk((j * nJ + l) * nJ + k))
+              throw std::invalid_argument("assemble_outer_row_model: third_cumulant is not symmetric");
+          }
+    }
+#endif
   }
   detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
