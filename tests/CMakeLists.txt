@@ -112,6 +112,7 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_power_prox.cpp
   penalty/test_kink_slope.cpp
   penalty/test_penalty_order5.cpp
+  penalty/test_penalty_split.cpp
   distrib/test_mvstudent_t.cpp
   distrib/test_mvstudent_t_improper.cpp
   distrib/test_mvpowerexp.cpp
@@ -159,6 +160,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_marginal_criterion.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
+  engine/test_penalty_split_criterion.cpp
   engine/test_logistic_curve.cpp
   engine/test_node_types.cpp
   engine/test_order5.cpp

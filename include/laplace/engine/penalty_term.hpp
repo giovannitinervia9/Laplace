@@ -19,7 +19,10 @@
 // the packed symmetric tensor of order J over the coordinates of the block.
 // for_each_penalty_entry() walks such a tensor and hands every entry, at every
 // distinct permutation of its tuple, with the coordinates in the penalty's own
-// numbering.
+// numbering. for_each_penalty_split() walks the same tensor once per distinct
+// split of each entry into groups of roles, with the number of orderings it
+// stands for as a weight: a contraction symmetric within each group then costs
+// one callback per split instead of one per permutation.
 
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
@@ -513,6 +516,65 @@ void for_each_penalty_entry(const penalty_evaluator& e, int J, const double* t, 
         std::sort(c, c + J);
         do f(static_cast<const int*>(c), v);
         while (std::next_permutation(c, c + J));
+      }
+    } while (distrib::detail_mv::next_block_tuple(n, J, tu));
+  }
+}
+
+/**
+ * \ingroup engine
+ * \brief Calls `f(c, w)` once for every distinct split of every entry of a derivative of order `J` in \f$\beta\f$ into groups of roles.
+ *
+ * The `J` slots of the tensor are cut into consecutive groups of sizes `groups[0]`, `groups[1]`, ...
+ * (summing to `J`). For each entry, `f` is called once for every distinct way of distributing its
+ * index multiset among the groups, with `c` holding the indices of each group sorted, and
+ * \f$w = t \prod_g m_g\f$, where \f$m_g\f$ is the number of distinct orderings of group \f$g\f$.
+ * When `f` is symmetric within every group, the sum of `f` over the calls equals the sum of
+ * for_each_penalty_entry() over every distinct permutation; a callback that is not symmetric within a
+ * group averages over that group's orderings itself.
+ *
+ * \param e The evaluator whose block layout the tensor has.
+ * \param J Order, \f$1 \le J \le\f$ penalty_max_beta_order.
+ * \param t The tensor, `e.tensor_size(J)` doubles.
+ * \param groups Sizes of the groups, each at least 1, summing to `J`.
+ * \param f Callable `(const int* c, double w)`.
+ */
+template <int G, class F>
+void for_each_penalty_split(const penalty_evaluator& e, int J, const double* t, const int (&groups)[G], F&& f) {
+  int sum = 0;
+  for (int g = 0; g < G; ++g) sum += groups[g];
+  if (sum != J) throw std::invalid_argument("for_each_penalty_split: the groups must sum to the order");
+  // the number of distinct orderings of a sorted run x[0..m): m! / prod (run length)!
+  auto orderings = [](const int* x, int m) {
+    int num = 1, den = 1;
+    for (int i = 1, run = 1; i <= m; ++i) {
+      num *= i;
+      if (i < m && x[i] == x[i - 1]) den *= ++run;
+      else run = 1;
+    }
+    return num / den;
+  };
+  int q = 0;
+  for (int b = 0; b < e.n_blocks(); ++b) {
+    const int s = e.block_start(b), n = e.block_start(b + 1) - s;
+    int tu[penalty_max_beta_order] = {}, c[penalty_max_beta_order];
+    do {
+      const double v = t[q++];
+      if (v != 0.0) {
+        for (int r = 0; r < J; ++r) c[r] = s + tu[r];
+        std::sort(c, c + J);
+        // ponytail: walk all J! <= 120 orderings and keep those sorted within each group (one per split);
+        // integer work only, the callback runs once per split
+        do {
+          bool sorted = true;
+          for (int g = 0, o = 0; sorted && g < G; o += groups[g++])
+            for (int r = o + 1; r < o + groups[g]; ++r)
+              if (c[r - 1] > c[r]) sorted = false;
+          if (!sorted) continue;
+          double w = v;
+          for (int g = 0, o = 0; g < G; o += groups[g++]) w *= orderings(c + o, groups[g]);
+          f(static_cast<const int*>(c), w);
+        } while (std::next_permutation(c, c + J));
       }
     } while (distrib::detail_mv::next_block_tuple(n, J, tu));
   }

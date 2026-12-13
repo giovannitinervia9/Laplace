@@ -1266,6 +1266,15 @@ class laplace_marginal_criterion {
     have_hi_ = true;
   }
 
+  // a group of two roles (x, y), x <= y, of weight w from for_each_penalty_split, for a callback g that is not
+  // symmetric in them: g(x, y, w) when x == y, else g(x, y, w / 2) and g(y, x, w / 2) (the halving is exact)
+  template <class G>
+  static void over_pair_orders(int x, int y, double w, G&& g) {
+    if (x == y) return g(x, y, w);
+    g(x, y, 0.5 * w);
+    g(y, x, 0.5 * w);
+  }
+
   // a sparse symmetric matrix as a list of entries (both triangles)
   struct entry_list {
     std::vector<int> r, c;
@@ -1518,15 +1527,17 @@ class laplace_marginal_criterion {
       for (const auto& rep : pen.terms()[t].replicates) {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
-          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
-            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-            ctau_[r2] += mhat(r0, r1) * v;
-            tmu_.add(r0, r1, v * mu_delta_[r2]);
-            for (int i = 0; i < J; ++i)
-              for (int j = i; j < J; ++j) cww_[wpair(i, j)][r2] += v * wvec(i)[r0] * wvec(j)[r1];
+          for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
+            const int r2 = rep[c[2]];
+            ctau_[r2] += mhat(rep[c[0]], rep[c[1]]) * v;
+            over_pair_orders(rep[c[0]], rep[c[1]], v, [&](int r0, int r1, double w) {
+              tmu_.add(r0, r1, w * mu_delta_[r2]);
+              for (int i = 0; i < J; ++i)
+                for (int j = i; j < J; ++j) cww_[wpair(i, j)][r2] += w * wvec(i)[r0] * wvec(j)[r1];
+            });
           });
         if (e.derivative(4, 0, nullptr, b.data(), buf.data()))
-          for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double v) {
+          for_each_penalty_split(e, 4, buf.data(), {3, 1}, [&](const int* c, double v) {
             cphi_[rep[c[3]]] += v * e3(rep[c[0]], rep[c[1]], rep[c[2]]);
           });
       }
@@ -1783,7 +1794,7 @@ class laplace_marginal_criterion {
             const int a = term.theta_source[j];
             if (a < 0) continue;
             if (e.derivative(3, 1, &j, b.data(), buf.data()))
-              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
+              for_each_penalty_split(e, 3, buf.data(), {3}, [&](const int* c, double w) {
                 dT[a] += d1[a] * w * e3(rep[c[0]], rep[c[1]], rep[c[2]]);
               });
           }
@@ -1975,35 +1986,41 @@ class laplace_marginal_criterion {
       for (const auto& rep : pen.terms()[t].replicates) {
         penalty_set::gather(x, rep, gb);
         if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
-          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
-            chp_.tsig.add(rep[c[0]], rep[c[1]], val * sigma_[rep[c[2]]]);
+          for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
+            const double sv = sigma_[rep[c[2]]];
+            over_pair_orders(rep[c[0]], rep[c[1]], val, [&](int r0, int r1, double w) { chp_.tsig.add(r0, r1, w * sv); });
           });
         if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
-          for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
-            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
-            const double s2v = val * mhat(r0, r1);
-            for (int da = 0, ab = 0; da < D; ++da) {
-              const double xa = dir_a(da)[r2];
-              for (int db = da; db < D; ++db, ++ab) pa[chp_.la.fourth_pair(ab)] += s2v * xa * dir_a(db)[r3];
-            }
+          for_each_penalty_split(e, 4, buf.data(), {2, 2}, [&](const int* c, double val) {
+            const double s2v = val * mhat(rep[c[0]], rep[c[1]]);
+            over_pair_orders(rep[c[2]], rep[c[3]], s2v, [&](int r2, int r3, double w) {
+              for (int da = 0, ab = 0; da < D; ++da) {
+                const double xa = dir_a(da)[r2];
+                for (int db = da; db < D; ++db, ++ab) pa[chp_.la.fourth_pair(ab)] += w * xa * dir_a(db)[r3];
+              }
+            });
           });
         if (e.derivative(5, 0, nullptr, gb.data(), buf.data()))
-          for_each_penalty_entry(e, 5, buf.data(), [&](const int* c, double val) {
-            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]], r4 = rep[c[4]];
-            const double hm = val * mhat(r0, r1) * mu_delta_[r2];
+          for_each_penalty_split(e, 5, buf.data(), {3, 2}, [&](const int* c, double val) {
+            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+            // mhat(r0, r1) mu_r2 averaged over the orderings of the group of three (mhat is symmetric)
+            const double hm =
+                val * (mhat(r1, r2) * mu_delta_[r0] + mhat(r0, r2) * mu_delta_[r1] + mhat(r0, r1) * mu_delta_[r2]) / 3.0;
             double k3v = 0.0;
             for (int p = 0; p < J; ++p)
               for (int q = 0; q < J; ++q)
                 for (int s = 0; s < J; ++s) k3v += ka[(p * J + q) * J + s] * wvec(p)[r0] * wvec(q)[r1] * wvec(s)[r2];
             const double hk = val * k3v;
-            for (int da = 0, ab = 0; da < D; ++da) {
-              const double xa = dir_a(da)[r3];
-              for (int db = da; db < D; ++db, ++ab) {
-                const double yb = dir_a(db)[r4];
-                pa[chp_.la.fifth_mean_pair(ab)] += hm * xa * yb;
-                pa[chp_.la.fifth_cumulant_pair(ab)] += hk * xa * yb;
+            over_pair_orders(rep[c[3]], rep[c[4]], 1.0, [&](int r3, int r4, double h) {
+              for (int da = 0, ab = 0; da < D; ++da) {
+                const double xa = dir_a(da)[r3];
+                for (int db = da; db < D; ++db, ++ab) {
+                  const double yb = dir_a(db)[r4];
+                  pa[chp_.la.fifth_mean_pair(ab)] += h * hm * xa * yb;
+                  pa[chp_.la.fifth_cumulant_pair(ab)] += h * hk * xa * yb;
+                }
               }
-            }
+            });
           });
       }
     }
@@ -2099,42 +2116,53 @@ class laplace_marginal_criterion {
         for (const auto& rep : term.replicates) {
           penalty_set::gather(x, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
-              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-              pb[chp_.lb.tau() + r2] += val * hinfo_b(r0, r1);
-              for (int da = 0, ab = 0; da < Db; ++da) {
-                const double xa = dir_b(da)[r0];
-                for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.third_pair(ab) + r2] += val * xa * dir_b(db)[r1];
-              }
+            for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
+              const int r2 = rep[c[2]];
+              pb[chp_.lb.tau() + r2] += val * hinfo_b(rep[c[0]], rep[c[1]]);
+              over_pair_orders(rep[c[0]], rep[c[1]], val, [&](int r0, int r1, double w) {
+                for (int da = 0, ab = 0; da < Db; ++da) {
+                  const double xa = dir_b(da)[r0];
+                  for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.third_pair(ab) + r2] += w * xa * dir_b(db)[r1];
+                }
+              });
             });
           if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
-              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
+            for_each_penalty_split(e, 4, buf.data(), {3, 1}, [&](const int* c, double val) {
+              const int g3[3] = {rep[c[0]], rep[c[1]], rep[c[2]]}, r3 = rep[c[3]];
               double k3b = 0.0;
               for (int p = 0; p < Jb; ++p)
                 for (int q = 0; q < Jb; ++q)
                   for (int s = 0; s < Jb; ++s)
-                    k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[r0] * wvec_b(q)[r1] * wvec_b(s)[r2];
+                    k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[g3[0]] * wvec_b(q)[g3[1]] * wvec_b(s)[g3[2]];
               if (Jb > 0) pb[chp_.lb.fourth_third_moment(4) + r3] += val * k3b;
-              const double hv = val * hinfo_b(r0, r1);
-              for (int da = 0, ab = 0; da < Db; ++da) {
-                const double xa = dir_b(da)[r2];
-                for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.fourth_pair(ab)] += hv * xa * dir_b(db)[r3];
+              // hinfo_b(r0, r1) x[r2]: averaged over which of the group of three is r2 (hinfo_b is symmetric)
+              for (int i = 0; i < 3; ++i) {
+                const int r2 = g3[i];
+                const double hv = val * hinfo_b(g3[(i + 1) % 3], g3[(i + 2) % 3]) / 3.0;
+                for (int da = 0, ab = 0; da < Db; ++da) {
+                  const double xa = dir_b(da)[r2];
+                  for (int db = da; db < Db; ++db, ++ab) pb[chp_.lb.fourth_pair(ab)] += hv * xa * dir_b(db)[r3];
+                }
               }
             });
           for (int j = 0; j < h; ++j) {
             const int a = term.theta_source[j];
             if (a < 0) continue;
             if (e.derivative(3, 1, &j, gb.data(), buf.data()))
-              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
-                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
+              for_each_penalty_split(e, 3, buf.data(), {3}, [&](const int* c, double val) {
+                const int g3[3] = {rep[c[0]], rep[c[1]], rep[c[2]]};
                 double k3b = 0.0;
                 for (int p = 0; p < Jb; ++p)
                   for (int q = 0; q < Jb; ++q)
                     for (int s = 0; s < Jb; ++s)
-                      k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[r0] * wvec_b(q)[r1] * wvec_b(s)[r2];
-                chp_.t2_pen[a * A + b] +=
-                    d1_pen[a] * val * (0.5 * mhat(r0, r1) * xib[r2] + hinfo_b(r0, r1) * mu_delta_[r2] + k3b);
+                      k3b += kb[(p * Jb + q) * Jb + s] * wvec_b(p)[g3[0]] * wvec_b(q)[g3[1]] * wvec_b(s)[g3[2]];
+                // the terms symmetric in two roles, averaged over which of the three is the third
+                double m3 = 0.0;
+                for (int i = 0; i < 3; ++i) {
+                  const int r0 = g3[(i + 1) % 3], r1 = g3[(i + 2) % 3], r2 = g3[i];
+                  m3 += 0.5 * mhat(r0, r1) * xib[r2] + hinfo_b(r0, r1) * mu_delta_[r2];
+                }
+                chp_.t2_pen[a * A + b] += d1_pen[a] * val * (m3 / 3.0 + k3b);
               });
           }
         }
@@ -2234,17 +2262,21 @@ class laplace_marginal_criterion {
             const int a = term.theta_source[j];
             if (a < 0) continue;
             if (e.derivative(3, 1, &j, gb.data(), buf.data()))
-              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
-                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-                t1_pen[apair(a, a)] += d2[a] * w * e3(r0, r1, r2) / 6.0;
-                const double s2w = -0.5 * d1[a] * w * mhat(r0, r1);
-                for (int b = 0; b < A; ++b) {
-                  const double mult = (b == a) ? 2.0 : 1.0;
-                  t1_pen[apair(a, b)] += mult * s2w * vf[b][r2];
+              for_each_penalty_split(e, 3, buf.data(), {3}, [&](const int* c, double w) {
+                const int g3[3] = {rep[c[0]], rep[c[1]], rep[c[2]]};
+                t1_pen[apair(a, a)] += d2[a] * w * e3(g3[0], g3[1], g3[2]) / 6.0;
+                // mhat(r0, r1) vf_b[r2], averaged over which of the three is r2 (mhat is symmetric)
+                for (int i = 0; i < 3; ++i) {
+                  const int r2 = g3[i];
+                  const double s2w = -0.5 * d1[a] * w * mhat(g3[(i + 1) % 3], g3[(i + 2) % 3]) / 3.0;
+                  for (int b = 0; b < A; ++b) {
+                    const double mult = (b == a) ? 2.0 : 1.0;
+                    t1_pen[apair(a, b)] += mult * s2w * vf[b][r2];
+                  }
                 }
               });
             if (e.derivative(4, 1, &j, gb.data(), buf.data()))
-              for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double w) {
+              for_each_penalty_split(e, 4, buf.data(), {3, 1}, [&](const int* c, double w) {
                 const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
                 const double e3w = d1[a] * w * e3(r0, r1, r2) / 6.0;
                 for (int b = 0; b < A; ++b) {
@@ -2259,7 +2291,7 @@ class laplace_marginal_criterion {
               const double f = d1[a] * d1[bh];
               const double mult = (j != k2 && a == bh) ? 2.0 : 1.0;
               if (e.derivative(3, 2, idx, gb.data(), buf.data()))
-                for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
+                for_each_penalty_split(e, 3, buf.data(), {3}, [&](const int* c, double w) {
                   t1_pen[apair(a, bh)] += mult * f * w * e3(rep[c[0]], rep[c[1]], rep[c[2]]) / 6.0;
                 });
             }
@@ -3227,7 +3259,7 @@ class laplace_marginal_criterion {
       for (const auto& rep : term.replicates) {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
-          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
+          for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
             pp.tau[rep[c[2]]] += mfill(rep[c[0]], rep[c[1]]) * v;
           });
         for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
@@ -3240,7 +3272,7 @@ class laplace_marginal_criterion {
           if (e.derivative(2, 1, &j, b.data(), buf.data()))
             for_each_penalty_entry(e, 2, buf.data(), [&](const int* c, double v) { pp.E[a].add(rep[c[0]], rep[c[1]], f * v); });
           if (e.derivative(3, 1, &j, b.data(), buf.data()))
-            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double v) {
+            for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
               pp.tau_a[a][rep[c[2]]] += f * mfill(rep[c[0]], rep[c[1]]) * v;
             });
         }
@@ -3274,19 +3306,29 @@ class laplace_marginal_criterion {
       buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), 1}));
       for (const auto& rep : term.replicates) {
         penalty_set::gather(x, rep, b);
-        if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
-          for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
-            const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-            for (int a = 0; a < A; ++a) pp.Tv[a].add(r0, r1, w * v[a][r2]);
-            for (int a = 0, ab = 0; a < A; ++a)
-              for (int bb = a; bb < A; ++bb, ++ab) pp.Tvv[ab][r0] += w * v[a][r1] * v[bb][r2];
+        if (e.derivative(3, 0, nullptr, b.data(), buf.data())) {
+          // T_pen[v_a] by entries (r0, r1) and r2, then T_pen[v_a, v_b] at r0 by r0 and the pair (r1, r2)
+          for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double w) {
+            const int r2 = rep[c[2]];
+            over_pair_orders(rep[c[0]], rep[c[1]], w, [&](int r0, int r1, double h) {
+              for (int a = 0; a < A; ++a) pp.Tv[a].add(r0, r1, h * v[a][r2]);
+            });
           });
+          for_each_penalty_split(e, 3, buf.data(), {1, 2}, [&](const int* c, double w) {
+            const int r0 = rep[c[0]];
+            over_pair_orders(rep[c[1]], rep[c[2]], w, [&](int r1, int r2, double h) {
+              for (int a = 0, ab = 0; a < A; ++a)
+                for (int bb = a; bb < A; ++bb, ++ab) pp.Tvv[ab][r0] += h * v[a][r1] * v[bb][r2];
+            });
+          });
+        }
         if (e.derivative(4, 0, nullptr, b.data(), buf.data()))
-          for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double w) {
+          for_each_penalty_split(e, 4, buf.data(), {2, 2}, [&](const int* c, double w) {
             const double hw = w * mfill(rep[c[0]], rep[c[1]]);
-            const int r2 = rep[c[2]], r3 = rep[c[3]];
-            for (int a = 0, ab = 0; a < A; ++a)
-              for (int bb = a; bb < A; ++bb, ++ab) pp.Qvv[ab] += hw * v[a][r2] * v[bb][r3];
+            over_pair_orders(rep[c[2]], rep[c[3]], hw, [&](int r2, int r3, double h) {
+              for (int a = 0, ab = 0; a < A; ++a)
+                for (int bb = a; bb < A; ++bb, ++ab) pp.Qvv[ab] += h * v[a][r2] * v[bb][r3];
+            });
           });
         for (int j = 0; j < h; ++j) {
           const int a = term.theta_source[j];
@@ -3540,7 +3582,10 @@ class laplace_marginal_criterion {
         for (const auto& rep : pen.terms()[t].replicates) {
           penalty_set::gather(x, rep, b);
           if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
-            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) { tm.add(rep[c[0]], rep[c[1]], w * mu[rep[c[2]]]); });
+            for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double w) {
+              const double m2 = mu[rep[c[2]]];
+              over_pair_orders(rep[c[0]], rep[c[1]], w, [&](int r0, int r1, double h) { tm.add(r0, r1, h * m2); });
+            });
         }
       }
     }
@@ -3819,19 +3864,22 @@ class laplace_marginal_criterion {
         for (const auto& rep : pen.terms()[t].replicates) {
           penalty_set::gather(x, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
-              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-              for (int b = 0; b < A; ++b) {
-                ty[b].add(r0, r1, val * ys[b][r2]);
-                tmy[b][r2] += val * ys[b][r0] * mu[r1];
-              }
+            for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
+              const int r2 = rep[c[2]];
+              over_pair_orders(rep[c[0]], rep[c[1]], val, [&](int r0, int r1, double h) {
+                for (int b = 0; b < A; ++b) {
+                  ty[b].add(r0, r1, h * ys[b][r2]);
+                  tmy[b][r2] += h * ys[b][r0] * mu[r1];
+                }
+              });
             });
           if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
+            for_each_penalty_split(e, 4, buf.data(), {2, 2}, [&](const int* c, double val) {
               const double s2v = val * mhat(rep[c[0]], rep[c[1]]);
-              const int r2 = rep[c[2]], r3 = rep[c[3]];
-              for (int a = 0; a < A; ++a)
-                for (int b = 0; b < A; ++b) qs[a][b] += s2v * v[a][r2] * ys[b][r3];
+              over_pair_orders(rep[c[2]], rep[c[3]], s2v, [&](int r2, int r3, double h) {
+                for (int a = 0; a < A; ++a)
+                  for (int b = 0; b < A; ++b) qs[a][b] += h * v[a][r2] * ys[b][r3];
+              });
             });
         }
       }
@@ -3873,17 +3921,21 @@ class laplace_marginal_criterion {
         for (const auto& rep : pen.terms()[t].replicates) {
           penalty_set::gather(x, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double val) {
-              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-              for (int b = 0; b < A; ++b) tx[b][r2] += val * xent(b, r0, r1);
+            for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
+              const int r2 = rep[c[2]];
+              over_pair_orders(rep[c[0]], rep[c[1]], val, [&](int r0, int r1, double h) {
+                for (int b = 0; b < A; ++b) tx[b][r2] += h * xent(b, r0, r1);
+              });
             });
           if (e.derivative(4, 0, nullptr, gb.data(), buf.data()))
-            for_each_penalty_entry(e, 4, buf.data(), [&](const int* c, double val) {
-              const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]], r3 = rep[c[3]];
-              for (int b = 0; b < A; ++b) {
-                const double xv = val * xent(b, r0, r1) * mu[r3];
-                for (int a = 0; a < A; ++a) qx[a][b] += xv * v[a][r2];
-              }
+            for_each_penalty_split(e, 4, buf.data(), {2, 1, 1}, [&](const int* c, double val) {
+              const int r2 = rep[c[2]], r3 = rep[c[3]];
+              over_pair_orders(rep[c[0]], rep[c[1]], val, [&](int r0, int r1, double h) {
+                for (int b = 0; b < A; ++b) {
+                  const double xv = h * xent(b, r0, r1) * mu[r3];
+                  for (int a = 0; a < A; ++a) qx[a][b] += xv * v[a][r2];
+                }
+              });
             });
         }
       }
@@ -3907,10 +3959,13 @@ class laplace_marginal_criterion {
             const int a = term.theta_source[j];
             if (a < 0) continue;
             if (e.derivative(3, 1, &j, gb.data(), buf.data()))
-              for_each_penalty_entry(e, 3, buf.data(), [&](const int* c, double w) {
-                const int r0 = rep[c[0]], r1 = rep[c[1]], r2 = rep[c[2]];
-                for (int b = 0; b < A; ++b)
-                  dtp[a][b] += 0.5 * d1[a] * w * (ys[b][r0] * mhat(r1, r2) + mu[r0] * xent(b, r1, r2));
+              for_each_penalty_split(e, 3, buf.data(), {1, 2}, [&](const int* c, double w) {
+                const int r0 = rep[c[0]];
+                const double s2 = mhat(rep[c[1]], rep[c[2]]);
+                for (int b = 0; b < A; ++b) dtp[a][b] += 0.5 * d1[a] * w * ys[b][r0] * s2;
+                over_pair_orders(rep[c[1]], rep[c[2]], w, [&](int r1, int r2, double h) {
+                  for (int b = 0; b < A; ++b) dtp[a][b] += 0.5 * d1[a] * h * mu[r0] * xent(b, r1, r2);
+                });
               });
           }
         }

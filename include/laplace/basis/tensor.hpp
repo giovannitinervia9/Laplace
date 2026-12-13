@@ -646,13 +646,25 @@ void tensor_operator_penalty_matrix(const tensor_product_basis<B...>& basis, con
   }
   const std::size_t KK = static_cast<std::size_t>(basis.dimension()) * basis.dimension();
   std::fill(out, out + KK, 0.0);
+  // G_ba = G_ab': each cross Gram matrix with a < b is computed once and read transposed at (b, a), in the
+  // same order of summation
+  const std::size_t T = terms.size(), K = static_cast<std::size_t>(basis.dimension());
+  std::vector<std::vector<double>> upper(T * T);
   std::vector<double> g(KK);
-  for (const auto& a : terms)
-    for (const auto& b : terms) {
+  for (std::size_t ia = 0; ia < T; ++ia)
+    for (std::size_t ib = 0; ib < T; ++ib) {
+      const auto &a = terms[ia], &b = terms[ib];
       const double w = a.coefficient * b.coefficient;
       if (w == 0.0) continue;
+      if (ib < ia) {
+        const auto& u = upper[ib * T + ia];
+        for (std::size_t i = 0; i < K; ++i)
+          for (std::size_t j = 0; j < K; ++j) out[i + K * j] += w * u[j + K * i];
+        continue;
+      }
       basis.cross_gram(a.order.data(), b.order.data(), g.data());
       for (std::size_t i = 0; i < KK; ++i) out[i] += w * g[i];
+      if (ia < ib) upper[ia * T + ib] = g;
     }
 }
 

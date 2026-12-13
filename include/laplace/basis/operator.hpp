@@ -479,13 +479,23 @@ void operator_penalty_matrix(const B& basis, const differential_operator& op, do
   const auto c = op.coefficients();
   const size_t KK = static_cast<size_t>(K) * K;
   std::fill(out, out + KK, 0.0);
+  // G_lk = G_kl': each cross Gram matrix with k < l is computed once and read transposed at (l, k), in the
+  // same order of summation
+  std::vector<std::vector<double>> upper(static_cast<size_t>(m + 1) * (m + 1));
   std::vector<double> g(KK);
   for (int k = 0; k <= m; ++k)
     for (int l = 0; l <= m; ++l) {
       const double w = c[k] * c[l];
       if (w == 0.0) continue;
+      if (l < k) {
+        const auto& u = upper[static_cast<size_t>(l) * (m + 1) + k];
+        for (int i = 0; i < K; ++i)
+          for (int j = 0; j < K; ++j) out[i + static_cast<size_t>(K) * j] += w * u[j + static_cast<size_t>(K) * i];
+        continue;
+      }
       basis.cross_gram(k, l, g.data());
       for (size_t i = 0; i < KK; ++i) out[i] += w * g[i];
+      if (k < l) upper[static_cast<size_t>(k) * (m + 1) + l] = g;
     }
 }
 

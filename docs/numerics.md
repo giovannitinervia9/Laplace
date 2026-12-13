@@ -19855,3 +19855,29 @@ Each new bound is `1.5` times the worst. The comparisons against mpmath and betw
 | Symmetry of the second tangent | `4.7e-16` | `7.3e-16` | `1e-15` | `1.1e-15` |
 
 **Open.** Nothing.
+
+## Penalty derivatives walked once per split, and the operator penalty matrices from one triangle (2026-12-13)
+
+**What.** `for_each_penalty_entry()` hands each packed entry of a penalty's derivative tensor of order `J` to its callback once per distinct permutation of its indices: up to `J! = 120` calls at `J = 5`, and `n^J` calls against `C(n + J - 1, J)` entries on a block of `n` coordinates. The callbacks of the marginal criterion do real work per call (loops over the directions, `E3` with its `k^3` terms, a `J^3` loop at order `5`). The new `for_each_penalty_split()` (`penalty_term.hpp`) cuts the `J` slots into groups of roles and calls the callback once per distinct split of an entry's indices among the groups, with weight `t prod_g m_g`, `m_g` the number of distinct orderings of group `g`. For a callback symmetric within each group the sum is the full contraction. Every penalty walk of orders `3` to `5` in `marginal_criterion.hpp` (22 callbacks, 23 walks) uses it, with groups chosen by the symmetry of each callback: the contractions with `E3`, `kappa3` and the symmetric second moments take the whole group or a group of three; a pair of roles that the callback does not treat symmetrically (different direction vectors, `X_b`, an entry of a sparse matrix stored in both triangles) is averaged over its two orders, `w/2` each, which is exact. The inner fit's walks of orders `1` and `2` stay on `for_each_penalty_entry()`.
+
+`operator_penalty_matrix()` and `tensor_operator_penalty_matrix()` computed both `G_kl` and `G_lk = G_kl'`; each cross Gram matrix with `k < l` is now computed once and read transposed at `(l, k)`, in the same order of summation.
+
+**Where it applies today.** No penalty of the library reaches the criterion with a block of two or more coordinates and nonzero derivatives of order `3` or more: the Gaussian priors are quadratic, `mvpowerexp1` and `mvpowerexp2` declare a radial kink (refused by the criterion), and the products of univariate laws have blocks of one coordinate. The change is exercised through penalty traits for `mvstudent_t1` over a scaled identity declared in a test-only header (`tests/penalty/mvstudent_penalty_traits.hpp`: smooth, coupled, weak convexity `(nu + d) / (8 nu s^2)`).
+
+**Calls.** A block of `3` coordinates at order `5`: `243` calls of `for_each_penalty_entry()`, `21` of `for_each_penalty_split()` with one group of five. With a throwaway counter at every call site, the tests below reach all 23 walks on blocks of `3`, each with weights above the entry's value (permutations merged).
+
+**Tests.** `tests/penalty/test_penalty_split.cpp`: against the full walk, for every composition of `J = 3, 4, 5` into groups and blocks of `1` to `4`, with a different direction per group: worst relative difference `1.73e-15` (`gcc`), `1.60e-15` (CUDA); bound `2.6e-15`. Calls and weights of the single group exact. `tests/engine/test_penalty_split_criterion.cpp` (lasso model, `300` rows; multivariate Student prior, `nu = 4`, scale read from the outer coordinate): worst over `gcc` at `1` to `16` threads and CUDA:
+
+| Case | Gradient vs differences of the value | Hessian vs differences of the gradient |
+|---|---|---|
+| Two blocks of three, default path | `1.24e-9` | `2.24e-11` (CUDA; `gcc` `1.85e-11`) |
+| One block of three beside a lasso of scale `1/25`, orthant route, cubic (near `2`) | `2.10e-9` | `8.09e-12` |
+| One block of three beside a lasso of scale `1/4`, Expectation Propagation, cubic (near `2`) | `4.92e-9` | `3.03e-12` |
+
+Bounds `7.4e-9` and `3.4e-11`; value and gradient returned with the Hessian against `value_gradient()` `4.12e-16` (bound `6.2e-16`).
+
+**Against 86c3964.** The value, gradient and Hessian of the criterion on the three models above and on one block of five (default path) printed with 17 significant digits are identical before and after. Time of `value_gradient_curvature()` (`gcc`, 16 threads, best of 21 calls, alternating trees): default path `0.650` -> `0.625` ms (blocks of three) and `0.687` -> `0.649` ms (block of five), orthant cubic `4.44` ms both, EP cubic `2.83` ms both. At this size the penalty walks are a small share of the criterion, so the gain is within the noise; the count of callback calls is the measure that matters.
+
+The operator penalty matrices are not bit-equal to the earlier ones: the cross Gram routine does not give `G_lk` as the exact transpose of `G_kl` for mixed orders. Over B-spline and Legendre bases and two-margin tensor products (operators `D^2`, `D^2 + 0.5 D - 0.3 I`, thin plate, a mixed operator), the largest difference is `4.7e-17` of the largest entry, below the matrices' own asymmetry (`9.5e-17`, unchanged).
+
+**Open.** Nothing.
