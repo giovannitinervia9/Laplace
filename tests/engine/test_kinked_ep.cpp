@@ -38,31 +38,33 @@
 
 namespace kinked_ep_test {
 
-// Bounds. Measured on gcc at 8 threads: value 3.3e-16 and gradient 8.4e-16 relative against mpmath, the gradient
-// against differences of the value 1.9e-9 (the differences' own error), and 0 between the two routes at k = 1.
+// Bounds. Measured on gcc at 8 threads: value 3.3e-16 and gradient 8.4e-16 relative against mpmath, and 0 between
+// the two routes at k = 1. The comparisons with central differences are measured at every thread count from 1 to
+// 16, since the differences' own error (the value's rounding over 2h) follows the order of the sums: the gradient
+// against differences of the value 3.43e-9 (0.41e-9 to 3.43e-9 with the thread count, the gradient unchanged).
 // The first, second and fourth take 1e-13, the bound of the orthant route's references in
 // test_kinked_criterion.cpp, since the order of the sums follows the number of threads; the third 1.5 times.
 constexpr double bound_ep_value = 1e-13;
 constexpr double bound_ep_dpsi = 1e-13;
-constexpr double bound_ep_fd = 3e-9;
+constexpr double bound_ep_fd = 5.2e-9;
 constexpr double bound_k1 = 1e-13;
 // The Hessian (gcc, 8 threads): d2V/dpsi2 against mpmath 2.8e-16 relative (1e-13, as above); against central
-// differences of the gradient 1.13e-9 (the differences' own error; 1.5 times); the value and gradient returned
+// differences of the gradient, at 1 to 16 threads, 1.85e-9 (the differences' own error; 1.5 times); the value and gradient returned
 // with the Hessian against value_gradient()'s 6.4e-16 (6e-14, the bound of the orthant route's gap).
 constexpr double bound_ep_d2 = 1e-13;
-constexpr double bound_ep_hess_fd = 1.7e-9;
+constexpr double bound_ep_hess_fd = 2.8e-9;
 constexpr double bound_ep_gap = 6e-14;
 // The cubic correction under Expectation Propagation (gcc, 8 threads): V_B + C3 3.3e-16 and C3 alone 2.9e-15
 // relative to max(1, |C3|) against mpmath, d(V_B + C3)/dpsi 8.4e-16 (1e-13, as above); the gradient against
-// differences of the value 3.24e-9 (the differences' own error; 1.5 times).
+// differences of the value, at 1 to 16 threads, 5.83e-9 (the differences' own error; 1.5 times).
 constexpr double bound_ep_c3_value = 1e-13;
 constexpr double bound_ep_c3_dpsi = 1e-13;
-constexpr double bound_ep_c3_fd = 5e-9;
+constexpr double bound_ep_c3_fd = 8.8e-9;
 // The Hessian of V_B + C3 (gcc, 8 threads): d2(V_B + C3)/dpsi2 against mpmath 2.8e-16 relative (1e-13); against
 // central differences of the gradient, a Student prior beside a lasso of scale 1/25 and 1/4 and the gamma model with
-// a logistic curve, 3.03e-10 (4.6e-10).
+// a logistic curve, at 1 to 16 threads, 4.51e-10 (1.5 times).
 constexpr double bound_ep_c3_d2 = 1e-13;
-constexpr double bound_ep_c3_hess_fd = 4.6e-10;
+constexpr double bound_ep_c3_hess_fd = 6.8e-10;
 
 namespace le = laplace::engine;
 namespace lo = laplace::optimizers;

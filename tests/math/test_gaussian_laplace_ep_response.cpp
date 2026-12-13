@@ -39,17 +39,19 @@ constexpr int n_x_cols = 1 + KM + S_MAX + KM;
 constexpr int n_kap_cols = 1 + KM + S_MAX;
 constexpr int n_dir_cols = KM + M_MAX;
 
-// Bounds: about 1.5 times the worst measured on gcc (tangent 7.06e-8, the five-point differences' noise at
-// k = 20, AR 0.9, ls 6; duality 6.5e-16; symmetry 3.6e-15; k = 1 1.1e-14). CUDA not yet measured.
+// Bounds: about 1.5 times the worst measured on gcc and CUDA (tangent 7.06e-8 on gcc, the five-point differences'
+// noise at k = 20, AR 0.9, ls 6; duality 6.5e-16 on gcc, 1.02e-15 on CUDA; symmetry 3.6e-15 on gcc, 1.12e-14 on
+// CUDA, where FMA contraction moves the rounding; k = 1 1.1e-14 on gcc, 1.28e-14 on CUDA).
 constexpr double bound_tangent = 1.1e-7;
-constexpr double bound_dual = 1e-15;
-constexpr double bound_sym = 5.4e-15;
+constexpr double bound_dual = 1.5e-15;
+constexpr double bound_sym = 1.7e-14;
 constexpr double bound_k1 = 1.7e-14;
 
-// Second tangent: about 1.5 times the worst measured on gcc (against differences of the tangent 2.45e-8, the
-// five-point differences' noise at k = 10, AR 0.5, ls 6; symmetry 4.7e-16; k = 1 3.7e-14; tilted6 1.36e-14).
+// Second tangent: about 1.5 times the worst measured on gcc and CUDA (against differences of the tangent 2.45e-8
+// on gcc, 2.95e-8 on CUDA, the five-point differences' noise; symmetry 4.7e-16 on gcc, 7.3e-16 on CUDA; k = 1
+// 3.7e-14; tilted6 1.36e-14).
 constexpr double bound_second_fd = 3.7e-8;
-constexpr double bound_second_sym = 1e-15;
+constexpr double bound_second_sym = 1.1e-15;
 constexpr double bound_second_k1 = 5.6e-14;
 constexpr double bound_tilted6 = 2e-14;
 

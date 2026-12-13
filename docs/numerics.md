@@ -19830,3 +19830,28 @@ The cross terms `d_s G` enter with a minus sign because the folded run already h
 The test also checks exact symmetry `H(a, b) == H(b, a)`, unchanged `near` and `at_kink` counts across each stencil, and finite evaluation of `value_gradient_curvature()` under `cubic` on EP.
 
 **Open.** CUDA measurements of `tests/engine/test_kinked_ep.cpp`.
+
+## The bounds of the Expectation Propagation tests at 1 to 16 threads (2026-12-13)
+
+**What.** `tests/engine/test_kinked_ep.cpp`: the four bounds on comparisons with central differences (`h = 1e-5`) are set from the worst over every thread count from `1` to `16` on `gcc`, not from `8` threads alone. The whole suite at `16` threads failed `bound_ep_fd` (`3.43e-9` against `3e-9`, lasso of scale `1/4`).
+
+**Why it is noise.** The analytic gradient is the same at every thread count; only the differences move, since the value's rounding over `2h` follows the order of the sums. For the lasso of scale `1/4` the error on the first coordinate is `4.1e-10` at `4` threads and `3.43e-9` at `1` and `16` threads. A defect in the gradient would not depend on the thread count.
+
+| Comparison (worst over `1` to `16` threads) | Worst | Old bound | New bound |
+|---|---|---|---|
+| Gradient of `V_B^EP` vs differences of the value: lasso `1/25` `2.04e-9`, `1/4` `3.43e-9`; `dV/dpsi` `1.99e-10` | `3.43e-9` | `3e-9` | `5.2e-9` |
+| Hessian of `V_B^EP` vs differences of the gradient: rate `25` `7.05e-10`, rate `4` `8.37e-10`, limit `0` at `psi = 1` `7.05e-10` and `psi = 0` `1.85e-9` | `1.85e-9` | `1.7e-9` | `2.8e-9` |
+| Gradient of `V_B + C3` vs differences of the value: Student beside lasso `1/25` `4.78e-9`, `1/4` limit `0` `5.83e-9`, gamma logistic curve `1.21e-9`; `d(V_B + C3)/dpsi` `1.92e-10` | `5.83e-9` | `5e-9` | `8.8e-9` |
+| Hessian of `V_B + C3` vs differences of the gradient: Student beside lasso `1/25` `4.29e-10`, `1/4` limit `0` `3.01e-10`, gamma logistic curve `4.51e-10` | `4.51e-10` | `4.6e-10` | `6.8e-10` |
+
+Each new bound is `1.5` times the worst. The comparisons against mpmath and between routes are unchanged. On CUDA (whole suite on the same tree) the same two gradient comparisons gave the same worst values, `3.43e-9` and `5.83e-9`.
+
+`tests/math/test_gaussian_laplace_ep_response.cpp`, the same day: two bounds measured on `gcc` only failed on CUDA, where FMA contraction moves the rounding. Every other check of the file gives errors of the same order on both builds, so these are rounding:
+
+| Comparison | `gcc` | CUDA | Old bound | New bound |
+|---|---|---|---|---|
+| Duality of tangent and adjoint | `6.5e-16` | `1.02e-15` | `1e-15` | `1.5e-15` |
+| Symmetry of the second derivative of `log Z_EP` | `3.6e-15` | `1.12e-14` | `5.4e-15` | `1.7e-14` |
+| Symmetry of the second tangent | `4.7e-16` | `7.3e-16` | `1e-15` | `1.1e-15` |
+
+**Open.** Nothing.
