@@ -372,13 +372,13 @@ std::vector<double> row_model_start_value(const row_model& m) {
       return;
     }
     const auto& nd = V.nodes[k - R];
-    if (nd.kind != pointwise_node_kind::link)
+    if (!declare_node(nd).has_inverse)
       refuse("a node's input is the output of nonlinear node " + std::to_string(k - R) + ", which has no inverse");
-    self(self, nd.input[0], nd.link.forward(a));
+    self(self, nd.input[0], node_inverse(nd, a));
   };
   for (int p = 0; p < V.P; ++p) {
     const int k = V.param_value[p];
-    if (k < R || V.nodes[k - R].kind == pointwise_node_kind::link) {
+    if (k < R || declare_node(V.nodes[k - R]).has_inverse) {
       place(place, k, theta[p]);
       continue;
     }

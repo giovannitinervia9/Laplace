@@ -602,7 +602,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     const auto& nd = s.nodes[k];
     for (int p = 0; p < nd.n_inputs(); ++p)
       if (nd.input[p] < 0 || nd.input[p] >= R + k) refuse("node " + std::to_string(k) + " reads a value that is not earlier");
-    if (nd.kind == pointwise_node_kind::logistic_curve &&
+    if (declare_node(nd).reads_data_column &&
         (nd.data_column < 0 || nd.data_column >= static_cast<int>(s.data_column.size())))
       refuse("node " + std::to_string(k) + " reads no data column");
   }

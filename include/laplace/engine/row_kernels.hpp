@@ -135,89 +135,86 @@ LAPLACE_HD auto log_density_d5(const D& d, double y) {
 template <int K>
 inline constexpr int value_order = K > 2 ? K : 2;
 
-// The walk of the pointwise nodes of unit i, to derivative order K.
-template <int R, int K>
-LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, value_order<K>>* val) {
+// One node of type T of unit i, to derivative order K: its value, then each order's derivatives in
+// the node's inputs carried to the rows by the chain rule (one order at a time).
+template <class T, int R, int K>
+LAPLACE_HD void walk_node_of_type(const row_model_view& M, int i, const pointwise_node& nd,
+                                  predictor_value<R, value_order<K>>* val, predictor_value<R, value_order<K>>& o) {
+  static_assert(K <= T::max_order, "the node type has no derivatives of this order");
   using V = predictor_value<R, value_order<K>>;
-  for (int k = 0; k < M.n_nodes; ++k) {
-    const pointwise_node& nd = M.nodes[k];
-    V& o = val[M.R + k];
-    switch (nd.kind) {
-      case pointwise_node_kind::link: {
-        const V* in[1] = {&val[nd.input[0]]};
-        const double u = in[0]->v;
-        o.v = nd.link.inverse(u);
-        if constexpr (K >= 1) {
-          const double f1 = nd.link.inverse_d1(u);
-          chain_rule_d1<R, 1>(in, &f1, o);
-          if constexpr (K >= 2) {
-            const double f2 = nd.link.inverse_d2(u);
-            chain_rule_d2<R, 1>(in, &f1, &f2, o);
-            if constexpr (K >= 3) {
-              const double f3 = nd.link.inverse_d3(u);
-              chain_rule_d3<R, 1>(in, &f1, &f2, &f3, o);
-              if constexpr (K >= 4) {
-                const double f4 = nd.link.inverse_d4(u);
-                chain_rule_d4<R, 1>(in, &f1, &f2, &f3, &f4, o);
-                if constexpr (K >= 5) {
-                  const double f5 = nd.link.inverse_d5(u);
-                  chain_rule_d5<R, 1>(in, &f1, &f2, &f3, &f4, &f5, o);
-                }
-              }
-            }
+  constexpr int n = T::n_inputs;
+  const V* in[n];
+  double x[n];
+  for (int j = 0; j < n; ++j) in[j] = &val[nd.input[j]], x[j] = in[j]->v;
+  double t = 0.0;
+  if constexpr (T::reads_data_column) {
+    t = M.data(i, nd.data_column);
+  }
+  o.v = T::value(nd, x, t);
+  if constexpr (K >= 1) {
+    double f1[detail_node::packed_size(n, 1)];
+    T::d1(nd, x, t, f1);
+    chain_rule_d1<R, n>(in, f1, o);
+    if constexpr (K >= 2) {
+      double f2[detail_node::packed_size(n, 2)];
+      T::d2(nd, x, t, f2);
+      chain_rule_d2<R, n>(in, f1, f2, o);
+      if constexpr (K >= 3) {
+        double f3[detail_node::packed_size(n, 3)];
+        T::d3(nd, x, t, f3);
+        chain_rule_d3<R, n>(in, f1, f2, f3, o);
+        if constexpr (K >= 4) {
+          double f4[detail_node::packed_size(n, 4)];
+          T::d4(nd, x, t, f4);
+          chain_rule_d4<R, n>(in, f1, f2, f3, f4, o);
+          if constexpr (K >= 5) {
+            double f5[detail_node::packed_size(n, 5)];
+            T::d5(nd, x, t, f5);
+            chain_rule_d5<R, n>(in, f1, f2, f3, f4, f5, o);
           }
         }
-        break;
-      }
-      case pointwise_node_kind::logistic_curve: {
-        const V* in[3] = {&val[nd.input[0]], &val[nd.input[1]], &val[nd.input[2]]};
-        const double A = in[0]->v, xm = in[1]->v, s = in[2]->v, t = M.data(i, nd.data_column);
-        o.v = logistic_curve_value(A, xm, s, t);
-        if constexpr (K >= 1) {
-          double f1[3];
-          logistic_curve_d1(A, xm, s, t, f1);
-          chain_rule_d1<R, 3>(in, f1, o);
-          if constexpr (K >= 2) {
-            double f2[6];
-            logistic_curve_d2(A, xm, s, t, f2);
-            chain_rule_d2<R, 3>(in, f1, f2, o);
-            if constexpr (K >= 3) {
-              double f3[10];
-              logistic_curve_d3(A, xm, s, t, f3);
-              chain_rule_d3<R, 3>(in, f1, f2, f3, o);
-              if constexpr (K >= 4) {
-                double f4[15];
-                logistic_curve_d4(A, xm, s, t, f4);
-                chain_rule_d4<R, 3>(in, f1, f2, f3, f4, o);
-                if constexpr (K >= 5) {
-                  double f5[21];
-                  logistic_curve_d5(A, xm, s, t, f5);
-                  chain_rule_d5<R, 3>(in, f1, f2, f3, f4, f5, o);
-                }
-              }
-            }
-          }
-        }
-        break;
       }
     }
   }
 }
 
+template <int R, int K, class... Ts>
+LAPLACE_HD void walk_node_in(node_type_list<Ts...>, const row_model_view& M, int i, const pointwise_node& nd,
+                             predictor_value<R, value_order<K>>* val, predictor_value<R, value_order<K>>& o) {
+  (void)((nd.kind == Ts::kind ? (walk_node_of_type<Ts, R, K>(M, i, nd, val, o), true) : false) || ...);
+}
+
+// The walk of the pointwise nodes of unit i, to derivative order K.
+template <int R, int K>
+LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, value_order<K>>* val) {
+  for (int k = 0; k < M.n_nodes; ++k) walk_node_in<R, K>(library_node_types{}, M, i, M.nodes[k], val, val[M.R + k]);
+}
+
 LAPLACE_HD constexpr int lower_index(int r, int c) { return r * (r + 1) / 2 + c; }
+
+template <class T>
+LAPLACE_HD double node_value_of_type(const row_model_view& M, int i, const pointwise_node& nd, const double* v) {
+  double x[T::n_inputs];
+  for (int j = 0; j < T::n_inputs; ++j) x[j] = v[nd.input[j]];
+  double t = 0.0;
+  if constexpr (T::reads_data_column) {
+    t = M.data(i, nd.data_column);
+  }
+  return T::value(nd, x, t);
+}
+
+template <class... Ts>
+LAPLACE_HD double node_value_in(node_type_list<Ts...>, const row_model_view& M, int i, const pointwise_node& nd,
+                                const double* v) {
+  double o = 0.0;
+  (void)((nd.kind == Ts::kind ? (o = node_value_of_type<Ts>(M, i, nd, v), true) : false) || ...);
+  return o;
+}
 
 // The walk of the pointwise nodes of unit i for the values alone (the value kernel): plain numbers,
 // no derivatives and no supports.
 LAPLACE_HD void walk_node_values(const row_model_view& M, int i, double* v) {
-  for (int k = 0; k < M.n_nodes; ++k) {
-    const pointwise_node& nd = M.nodes[k];
-    switch (nd.kind) {
-      case pointwise_node_kind::link: v[M.R + k] = nd.link.inverse(v[nd.input[0]]); break;
-      case pointwise_node_kind::logistic_curve:
-        v[M.R + k] = logistic_curve_value(v[nd.input[0]], v[nd.input[1]], v[nd.input[2]], M.data(i, nd.data_column));
-        break;
-    }
-  }
+  for (int k = 0; k < M.n_nodes; ++k) v[M.R + k] = node_value_in(library_node_types{}, M, i, M.nodes[k], v);
 }
 
 // rows of a run-time length in one flat buffer, p[r][c] = p[r * ld + c]: the scratch route's two-index sums

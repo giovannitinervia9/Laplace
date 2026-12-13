@@ -23,12 +23,15 @@
 // against SymPy's own derivatives).
 
 #include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/core.hpp>
 #include <laplace/core/config.hpp>
 
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 namespace laplace::engine {
@@ -77,7 +80,7 @@ struct pointwise_node {
    * \brief Number of value inputs read by this node (`1` for `link`, `3` for `logistic_curve`).
    * \return Input count for `kind`.
    */
-  LAPLACE_HD int n_inputs() const { return kind == pointwise_node_kind::link ? 1 : 3; }
+  LAPLACE_HD int n_inputs() const;
 
   /**
    * \ingroup engine
@@ -96,27 +99,7 @@ struct pointwise_node {
    * \param inputs Output: the start of each of the node's n_inputs() inputs, \f$(A, x_m, s)\f$.
    * \see pointwise_node_kind, \ref engine
    */
-  void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const {
-    if (kind != pointwise_node_kind::logistic_curve)
-      throw std::invalid_argument("pointwise_node::start_from_data: a link node has no start of its own");
-    double A = 0.0;
-    for (double v : y) A = v > A ? v : A;
-    if (!(A > 0.0)) throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve needs a positive response");
-    A *= 1.05;
-    double n = 0.0, st = 0.0, sz = 0.0, stt = 0.0, stz = 0.0;
-    for (std::size_t i = 0; i < y.size(); ++i) {
-      const double p = y[i] / A;
-      if (!(p > 0.05 && p < 0.95)) continue;
-      const double z = std::log(p / (1.0 - p));
-      n += 1.0, st += t[i], sz += z, stt += t[i] * t[i], stz += t[i] * z;
-    }
-    const double den = n * stt - st * st, b = n > 1.0 && den != 0.0 ? (n * stz - st * sz) / den : 0.0;
-    if (!(std::isfinite(b) && b != 0.0))
-      throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve's band 0.05 A < y < 0.95 A "
-                                  "does not determine a line in t");
-    const double a = (sz - b * st) / n;
-    inputs[0] = A, inputs[1] = -a / b, inputs[2] = 1.0 / b;
-  }
+  void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const;
 };
 
 namespace detail_node {
@@ -340,6 +323,529 @@ LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, doubl
   f5[18] = -A * (24.0 * g.g2 + z * (36.0 * g.g3 + z * (12.0 * g.g4 + g5 * z))) * is5;  // xm^2 s^3
   f5[19] = A * (24.0 * g.g1 + z * (96.0 * g.g2 + z * (72.0 * g.g3 + z * (16.0 * g.g4 + g5 * z)))) * is5;  // xm s^4
   f5[20] = -A * z * (120.0 * g.g1 + z * (240.0 * g.g2 + z * (120.0 * g.g3 + z * (20.0 * g.g4 + g5 * z)))) * is5;  // s^5
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The node types (plan, section 7.13; note/engine/composer_design.md, piece 1a). Each kind of
+// pointwise_node is a type with its declarations and one function per derivative order; the
+// kernels and the host reach a node through the compile-time list library_node_types, never
+// through its kind's name.
+
+/**
+ * \ingroup engine
+ * \brief Where the kinks of a node's input lie.
+ *
+ * Distinguishes smooth inputs (`none`) from kinks at fixed input values (`fixed_axis`),
+ * at values set by the data (`by_data`), or at values set by other inputs (`by_inputs`).
+ *
+ * \see node_input_declaration, \ref engine
+ */
+enum class node_kink_placement : int { none, fixed_axis, by_data, by_inputs };
+/**
+ * \ingroup engine
+ * \brief Behaviour of a node in an input between its kinks.
+ *
+ * Selects whether the node is smooth (`smooth`) or piecewise constant (`constant`) between kinks.
+ *
+ * \see node_input_declaration, \ref engine
+ */
+enum class node_between_kinks : int { smooth, constant };
+/**
+ * \ingroup engine
+ * \brief Whether a node is linear in an input.
+ *
+ * Marks an input as `linear` when the node depends on it affinely and `nonlinear` otherwise.
+ *
+ * \see node_input_declaration, \ref engine
+ */
+enum class node_linearity : int { linear, nonlinear };
+/**
+ * \ingroup engine
+ * \brief Which units a node's output depends on.
+ *
+ * `by_row` means a unit's output depends on that unit's inputs only; `by_group`, `recursive`,
+ * and `whole_sample` form the remaining declared locality vocabulary.
+ *
+ * \see node_declaration, \ref engine
+ */
+enum class node_locality : int { by_row, by_group, recursive, whole_sample };
+
+/**
+ * \ingroup engine
+ * \brief Regularity and linearity declaration of one input of a node.
+ *
+ * Returned by declare_node_input() and by each node type's `input_declaration()`.
+ *
+ * \see declare_node_input(), node_kink_placement, node_between_kinks, node_linearity, \ref engine
+ */
+struct node_input_declaration {
+  int regularity = distrib::infinitely_smooth;                     ///< continuous derivative order at kinks (`distrib::infinitely_smooth` when none)
+  node_kink_placement kink_placement = node_kink_placement::none;  ///< where the input's kinks lie
+  node_between_kinks between_kinks = node_between_kinks::smooth;   ///< behaviour between kinks
+  node_linearity linearity = node_linearity::nonlinear;            ///< whether the node is linear in this input
+};
+
+/**
+ * \ingroup engine
+ * \brief Kind of a joint kink of a group of a node's inputs.
+ *
+ * Selects where the joint kink lies for the inputs in the group taken together: `linear_map`
+ * places a kink on each row of a linear map of the group's inputs, and `radial` places a kink
+ * where the whole image of the map is zero, as for the distance \f$\lVert z_a - z_b \rVert\f$
+ * between two positions at \f$z_a = z_b\f$.
+ *
+ * \see node_group_kink_declaration, declare_node_group_kink(), \ref engine
+ */
+enum class node_group_kink_kind : int { linear_map, radial };
+
+/**
+ * \ingroup engine
+ * \brief Declaration of a joint kink of a group of a node's inputs.
+ *
+ * Returned by declare_node_group_kink() and by `T::group_kink_declaration(nd, g)` for a node type
+ * with `n_group_kinks > 0`. Describes points that are kinks of the group's inputs taken together
+ * and are not visible input by input: `kind` selects `node_group_kink_kind::linear_map` or
+ * `node_group_kink_kind::radial`, `n_inputs` gives the number of inputs in the group, `input`
+ * lists those input indices of the node (up to `pointwise_node_input_capacity`, with unused entries
+ * `-1`), and `regularity` gives the number of continuous derivatives at the kink.
+ *
+ * \see declare_node_group_kink(), node_group_kink_kind, pointwise_node_input_capacity, \ref engine
+ */
+struct node_group_kink_declaration {
+  node_group_kink_kind kind = node_group_kink_kind::radial;
+  int n_inputs = 0;                                       ///< inputs in the group
+  int input[pointwise_node_input_capacity] = {-1, -1, -1};  ///< the node's inputs in the group
+  int regularity = 0;                                     ///< continuous derivatives at the kink
+};
+
+/**
+ * \ingroup engine
+ * \brief Static capability declaration of a node.
+ *
+ * Returned by declare_node() from the static members of the node type matching `pointwise_node::kind`.
+ *
+ * \see declare_node(), node_locality, node_input_declaration, \ref engine
+ */
+struct node_declaration {
+  int n_inputs = 0;                                ///< number of value inputs read by the node
+  int max_order = 0;                               ///< highest derivative order provided by the node type
+  node_locality locality = node_locality::by_row;  ///< which units the node's output depends on
+  bool reads_data_column = false;                  ///< true when the node reads a covariate column from `data_column`
+  bool has_inverse = false;          ///< one input, and the output determines it: inverse()
+  bool has_start_from_data = false;  ///< start_from_data() exists
+  int n_group_kinks = 0;             ///< joint kinks of groups of inputs: declare_node_group_kink()
+};
+
+namespace detail_node {
+// entries of the packed lexicographic tensor of order k in n inputs: C(n + k - 1, k)
+LAPLACE_HD constexpr int packed_size(int n, int k) {
+  int c = 1;
+  for (int j = 1; j <= k; ++j) c = c * (n + j - 1) / j;
+  return c;
+}
+}  // namespace detail_node
+
+/**
+ * \ingroup engine
+ * \brief Node type descriptor for the inverse of a scalar bijector, \f$o = g^{-1}(u)\f$.
+ *
+ * Reads one input \f$u\f$ (`x[0]`) and evaluates `nd.link.inverse()` and its derivatives up to order 5.
+ * Input declarations inspect `nd.link.inverse_kinks()` and `nd.link.map`.
+ *
+ * \see pointwise_node, node_declaration, node_input_declaration, \ref bijector_scalar "Scalar bijectors", \ref engine
+ */
+struct link_node_type {
+  /// Node kind tag matching `pointwise_node_kind::link`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::link;
+  /// Number of value inputs (`1`).
+  static constexpr int n_inputs = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Does not read a data column (`false`).
+  static constexpr bool reads_data_column = false;
+  /// Output determines the single input (`true`).
+  static constexpr bool has_inverse = true;
+  /// No separate start from data (`false`).
+  static constexpr bool has_start_from_data = false;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine
+   * \brief Declares the regularity, kink placement, and linearity of the link input.
+   *
+   * Reads `nd.link.inverse_kinks()`: when no kink is present, `regularity` is
+   * `distrib::infinitely_smooth` and `kink_placement` is `none`; when a kink is present (Yeo-Johnson
+   * with exponent other than 1), `regularity` is `continuous_order` (2) and `kink_placement` is
+   * `fixed_axis`. `linearity` is `linear` when `nd.link.map` is `identity` or `affine`, and
+   * `nonlinear` otherwise.
+   *
+   * \param nd Link node.
+   * \return Input declaration for input 0.
+   */
+  static node_input_declaration input_declaration(const pointwise_node& nd, int) {
+    node_input_declaration d;
+    const bijector::bijector_kinks kk = nd.link.inverse_kinks();
+    if (kk.count > 0) d.regularity = kk.continuous_order, d.kink_placement = node_kink_placement::fixed_axis;
+    if (nd.link.map == bijector::scalar_bijector_map::identity || nd.link.map == bijector::scalar_bijector_map::affine)
+      d.linearity = node_linearity::linear;
+    return d;
+  }
+  /**
+   * \ingroup engine
+   * \brief Returns the input \f$u = g(o)\f$ producing output `o` via `nd.link.forward(o)`.
+   * \param nd Link node.
+   * \param o Output value.
+   * \return Input value \f$g(o)\f$.
+   */
+  static double inverse(const pointwise_node& nd, double o) { return nd.link.forward(o); }
+
+  /**
+   * \ingroup engine
+   * \brief Evaluates `nd.link.inverse(x[0])`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \return Node output \f$g^{-1}(x_0)\f$.
+   */
+  LAPLACE_HD static double value(const pointwise_node& nd, const double* x, double) { return nd.link.inverse(x[0]); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the first derivative `nd.link.inverse_d1(x[0])` into `f[0]`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d1(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d1(x[0]); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the second derivative `nd.link.inverse_d2(x[0])` into `f[0]`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d2(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d2(x[0]); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the third derivative `nd.link.inverse_d3(x[0])` into `f[0]`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d3(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d3(x[0]); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fourth derivative `nd.link.inverse_d4(x[0])` into `f[0]`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d4(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d4(x[0]); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fifth derivative `nd.link.inverse_d5(x[0])` into `f[0]`.
+   * \param nd Link node.
+   * \param x Input array of length 1.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d5(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d5(x[0]); }
+};
+
+/**
+ * \ingroup engine
+ * \brief Node type descriptor for the three-parameter logistic growth curve \f$o = A / (1 + e^{(x_m - t)/s})\f$.
+ *
+ * Reads three inputs \f$(A, x_m, s)\f$ in `x[0..2]` and data covariate \f$t\f$, delegating to
+ * logistic_curve_value() and logistic_curve_d1() through logistic_curve_d5() with packed tensor sizes
+ * 3, 6, 10, 15, and 21.
+ *
+ * \see pointwise_node, logistic_curve_value(), node_declaration, node_input_declaration, \ref engine
+ */
+struct logistic_curve_node_type {
+  /// Node kind tag matching `pointwise_node_kind::logistic_curve`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::logistic_curve;
+  /// Number of value inputs (`3`).
+  static constexpr int n_inputs = 3;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Reads the data column `t` (`true`).
+  static constexpr bool reads_data_column = true;
+  /// Not invertible from the output alone (`false`).
+  static constexpr bool has_inverse = false;
+  /// Provides start_from_data() (`true`).
+  static constexpr bool has_start_from_data = true;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine
+   * \brief Declares input `j` of the logistic curve node.
+   *
+   * Every input is `distrib::infinitely_smooth` with `kink_placement::none` and
+   * `between_kinks::smooth`. Input `0` (\f$A\f$) is `linear` because \f$o = A\,h(x_m, s)\f$, while
+   * inputs `1` (\f$x_m\f$) and `2` (\f$s\f$) are `nonlinear`.
+   *
+   * \param j Zero-based input index (`0`, `1`, or `2`).
+   * \return Input declaration for input `j`.
+   */
+  static node_input_declaration input_declaration(const pointwise_node&, int j) {
+    node_input_declaration d;
+    if (j == 0) d.linearity = node_linearity::linear;  // o = A h(x_m, s)
+    return d;
+  }
+  /**
+   * \ingroup engine
+   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
+   * \return `0.0`.
+   */
+  static double inverse(const pointwise_node&, double) { return 0.0; }  // never called: has_inverse is false
+
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_value() at `(x[0], x[1], x[2], t)`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \return Curve value.
+   */
+  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return logistic_curve_value(x[0], x[1], x[2], t); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_d1() at `(x[0], x[1], x[2], t)` into `f[0..2]`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \param f Output array of length 3.
+   */
+  LAPLACE_HD static void d1(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d1(x[0], x[1], x[2], t, f); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_d2() at `(x[0], x[1], x[2], t)` into `f[0..5]`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \param f Output array of length 6.
+   */
+  LAPLACE_HD static void d2(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d2(x[0], x[1], x[2], t, f); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_d3() at `(x[0], x[1], x[2], t)` into `f[0..9]`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \param f Output array of length 10.
+   */
+  LAPLACE_HD static void d3(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d3(x[0], x[1], x[2], t, f); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_d4() at `(x[0], x[1], x[2], t)` into `f[0..14]`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \param f Output array of length 15.
+   */
+  LAPLACE_HD static void d4(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d4(x[0], x[1], x[2], t, f); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates logistic_curve_d5() at `(x[0], x[1], x[2], t)` into `f[0..20]`.
+   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
+   * \param t Data covariate \f$t\f$.
+   * \param f Output array of length 21.
+   */
+  LAPLACE_HD static void d5(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d5(x[0], x[1], x[2], t, f); }
+
+  /**
+   * \ingroup engine
+   * \brief Computes starting values \f$(A, x_m, s)\f$ from response `y` and covariate `t`.
+   *
+   * Sets \f$A = 1.05 \max_i y_i\f$ and fits the least-squares line \f$z = a + b\,t\f$ of
+   * \f$\operatorname{logit}(y_i / A)\f$ on \f$t_i\f$ over \f$0.05 A < y_i < 0.95 A\f$, returning
+   * `inputs[0] = A`, `inputs[1] = -a / b`, and `inputs[2] = 1 / b`. Throws `std::invalid_argument`
+   * when \f$\max_i y_i \le 0\f$ or when the band does not determine a finite nonzero slope \f$b\f$.
+   *
+   * \param y Unit response vector.
+   * \param t Unit covariate vector matching `y`.
+   * \param inputs Output array of length 3 receiving \f$(A, x_m, s)\f$.
+   */
+  static void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) {
+    double A = 0.0;
+    for (double v : y) A = v > A ? v : A;
+    if (!(A > 0.0)) throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve needs a positive response");
+    A *= 1.05;
+    double n = 0.0, st = 0.0, sz = 0.0, stt = 0.0, stz = 0.0;
+    for (std::size_t i = 0; i < y.size(); ++i) {
+      const double p = y[i] / A;
+      if (!(p > 0.05 && p < 0.95)) continue;
+      const double z = std::log(p / (1.0 - p));
+      n += 1.0, st += t[i], sz += z, stt += t[i] * t[i], stz += t[i] * z;
+    }
+    const double den = n * stt - st * st, b = n > 1.0 && den != 0.0 ? (n * stz - st * sz) / den : 0.0;
+    if (!(std::isfinite(b) && b != 0.0))
+      throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve's band 0.05 A < y < 0.95 A "
+                                  "does not determine a line in t");
+    const double a = (sz - b * st) / n;
+    inputs[0] = A, inputs[1] = -a / b, inputs[2] = 1.0 / b;
+  }
+};
+
+/**
+ * \ingroup engine
+ * \brief Compile-time list of pointwise node types.
+ *
+ * \tparam Ts Node type descriptors.
+ * \see library_node_types, visit_node_type(), \ref engine
+ */
+template <class... Ts>
+struct node_type_list {};
+/**
+ * \ingroup engine
+ * \brief Node types of the library in the order of their `pointwise_node_kind` values.
+ *
+ * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`, then
+ * `logistic_curve_node_type`). Kernels and host helpers dispatch from `pointwise_node::kind`
+ * through this list.
+ *
+ * \see node_type_list, link_node_type, logistic_curve_node_type, visit_node_type(), \ref engine
+ */
+using library_node_types = node_type_list<link_node_type, logistic_curve_node_type>;
+
+namespace detail_node {
+template <class... Ts>
+constexpr bool kinds_in_order(node_type_list<Ts...>) {
+  int k = 0;
+  return ((static_cast<int>(Ts::kind) == k++) && ...);
+}
+static_assert(kinds_in_order(library_node_types{}), "library_node_types must follow pointwise_node_kind");
+
+template <class... Ts>
+LAPLACE_HD int n_inputs_in(node_type_list<Ts...>, pointwise_node_kind kind) {
+  int n = 0;
+  (void)((kind == Ts::kind ? (n = Ts::n_inputs, true) : false) || ...);
+  return n;
+}
+template <class F, class... Ts>
+void visit_in(node_type_list<Ts...>, pointwise_node_kind kind, F&& f) {
+  (void)((kind == Ts::kind ? (f(static_cast<const Ts*>(nullptr)), true) : false) || ...);
+}
+}  // namespace detail_node
+
+/**
+ * \ingroup engine
+ * \brief Calls `f` on the host with a null `const T*` for the node type `T` matching `kind`.
+ *
+ * Folds over `library_node_types` and invokes `f(static_cast<const T*>(nullptr))` for the entry
+ * whose `T::kind == kind`.
+ *
+ * \tparam F Host callable taking a null `const T*` pointer.
+ * \param kind Kind of the node to dispatch on.
+ * \param f Callable invoked with the matching type tag pointer.
+ * \see library_node_types, declare_node(), declare_node_input(), node_inverse(), \ref engine
+ */
+template <class F>
+void visit_node_type(pointwise_node_kind kind, F&& f) {
+  detail_node::visit_in(library_node_types{}, kind, f);
+}
+
+/**
+ * \ingroup engine
+ * \brief Returns the static capability declaration of node `nd`, on the host.
+ *
+ * Dispatches on `nd.kind` via visit_node_type() over `library_node_types`.
+ *
+ * \param nd Pointwise node.
+ * \return `node_declaration` filled from `T::n_inputs`, `T::max_order`, `T::locality`,
+ *         `T::reads_data_column`, `T::has_inverse`, and `T::has_start_from_data`.
+ * \see node_declaration, declare_node_input(), visit_node_type(), \ref engine
+ */
+inline node_declaration declare_node(const pointwise_node& nd) {
+  node_declaration d;
+  visit_node_type(nd.kind, [&](auto p) {
+    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+    d = {T::n_inputs, T::max_order, T::locality, T::reads_data_column, T::has_inverse, T::has_start_from_data,
+         T::n_group_kinks};
+  });
+  return d;
+}
+
+/**
+ * \ingroup engine
+ * \brief Returns the declaration of input `j` of node `nd`, on the host.
+ *
+ * Dispatches on `nd.kind` via visit_node_type() to `T::input_declaration(nd, j)`.
+ *
+ * \param nd Pointwise node.
+ * \param j Zero-based input index in \f$[0,\f$ `nd.n_inputs()`\f$)\f$.
+ * \return `node_input_declaration` for input `j` of `nd`.
+ * \see node_input_declaration, declare_node(), visit_node_type(), \ref engine
+ */
+inline node_input_declaration declare_node_input(const pointwise_node& nd, int j) {
+  node_input_declaration d;
+  visit_node_type(nd.kind, [&](auto p) {
+    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+    d = T::input_declaration(nd, j);
+  });
+  return d;
+}
+
+/**
+ * \ingroup engine
+ * \brief Returns the declaration of joint kink `g` of node `nd`, on the host.
+ *
+ * Dispatches on `nd.kind` via visit_node_type() to `T::group_kink_declaration(nd, g)` when
+ * `T::n_group_kinks > 0`. Throws `std::invalid_argument` when `g` is outside \f$[0,\f$
+ * `declare_node(nd).n_group_kinks`\f$)\f$.
+ *
+ * \param nd Pointwise node.
+ * \param g Zero-based joint kink index, \f$0 \le g <\f$ `declare_node(nd).n_group_kinks`.
+ * \return `node_group_kink_declaration` for joint kink `g` of `nd`.
+ * \see node_group_kink_declaration, declare_node(), visit_node_type(), \ref engine
+ */
+inline node_group_kink_declaration declare_node_group_kink(const pointwise_node& nd, int g) {
+  if (g < 0 || g >= declare_node(nd).n_group_kinks)
+    throw std::invalid_argument("declare_node_group_kink: the node has no joint kink " + std::to_string(g));
+  node_group_kink_declaration d;
+  visit_node_type(nd.kind, [&](auto p) {
+    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+    if constexpr (T::n_group_kinks > 0) {
+      d = T::group_kink_declaration(nd, g);
+    }
+  });
+  return d;
+}
+
+/**
+ * \ingroup engine
+ * \brief Returns the input value producing output `o` for a node with `has_inverse`, on the host.
+ *
+ * Calls `T::inverse(nd, o)` (for a `link` node, `nd.link.forward(o)`). Throws
+ * `std::invalid_argument` when `declare_node(nd).has_inverse` is `false`.
+ *
+ * \param nd Pointwise node.
+ * \param o Node output value.
+ * \return Input value producing `o`.
+ * \see declare_node(), link_node_type::inverse(), \ref engine
+ */
+inline double node_inverse(const pointwise_node& nd, double o) {
+  if (!declare_node(nd).has_inverse) throw std::invalid_argument("node_inverse: the node has no inverse");
+  double u = 0.0;
+  visit_node_type(nd.kind, [&](auto p) {
+    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+    u = T::inverse(nd, o);
+  });
+  return u;
+}
+
+LAPLACE_HD int pointwise_node::n_inputs() const { return detail_node::n_inputs_in(library_node_types{}, kind); }
+
+inline void pointwise_node::start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const {
+  bool done = false;
+  visit_node_type(kind, [&](auto p) {
+    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
+    if constexpr (T::has_start_from_data) {
+      T::start_from_data(y, t, inputs);
+      done = true;
+    }
+  });
+  if (!done) throw std::invalid_argument("pointwise_node::start_from_data: a link node has no start of its own");
 }
 
 }  // namespace laplace::engine
