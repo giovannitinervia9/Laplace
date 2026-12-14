@@ -35,8 +35,8 @@
           // nodes and theta (forward), then the chain rule from theta to eta and the contractions (outer_backward);
           // the body only calls the distrib
           const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
-          const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
-          double th[S::P];
+          const double wi = M.has_weight ? M.weight(i) : 1.0;
+          double th[S::P + 1];  // theta, then with a response node (Resp) the response y and the contribution c
           alignas(double) unsigned char vb[detail_layer::value_buffer_bytes<Order>];
 #if LAPLACE_ENGINE_OUTER_RT
           // the run-time form (scratch route only): the values in the workspace ws, E and P at run time
@@ -48,17 +48,18 @@
 #endif
             detail_layer::forward<S::P, Order, Smooth>(M, i, xl, vb, th);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+          const double y = detail_rows::unit_response<Resp, D>(th, rec);
           detail_layer::outer_distrib_tensors<S::P> F;
           if constexpr (Info == marginal_determinant_information::observed) {
-            const auto l1 = detail_rows::log_density_d1(d, y);
-            const auto l2 = detail_rows::log_density_d2(d, y);
-            const auto l3 = detail_rows::log_density_d3(d, y);
+            const auto l1 = detail_rows::unit_log_density_dk<1, Resp>(M, d, y);
+            const auto l2 = detail_rows::unit_log_density_dk<2, Resp>(M, d, y);
+            const auto l3 = detail_rows::unit_log_density_dk<3, Resp>(M, d, y);
             F.d[0] = l1.v, F.d[1] = l2.v, F.d[2] = l3.v;
             if constexpr (Order >= 4) {
-              const auto l4 = detail_rows::log_density_d4(d, y);
+              const auto l4 = detail_rows::unit_log_density_dk<4, Resp>(M, d, y);
               F.d[3] = l4.v;
               if constexpr (Order == 5) {
-                const auto l5 = detail_rows::log_density_d5(d, y);
+                const auto l5 = detail_rows::unit_log_density_dk<5, Resp>(M, d, y);
                 F.d[4] = l5.v;
                 LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant,
                                                                         nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,

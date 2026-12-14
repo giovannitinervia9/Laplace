@@ -85,6 +85,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
+  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node, which has no expected information, and the observed one was kept
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -316,7 +317,7 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
  * intercept or the value is not finite. Throws `std::invalid_argument`, with the reason, when a
  * parameter is fed by a node that supplies no start (a nonlinear node feeding a parameter other than the
  * location, or one whose data do not determine its start), when a node's input is the output of a
- * nonlinear node, and when the model has no units. Runs on the host; copies the model's data from the
+ * nonlinear node, when the model has no units, and when its response comes through a node. Runs on the host; copies the model's data from the
  * device once.
  *
  * \tparam List `distrib_list` of the distribs the model may name.
@@ -331,6 +332,7 @@ std::vector<double> row_model_start_value(const row_model& m) {
   const auto& V = m.view;
   const int n = V.n, N = m.n_coordinates(), R = V.R, Q = V.unit_record_size - 1;
   if (n < 1) refuse("the model has no units");
+  if (V.has_response) refuse("a model whose response comes through a node has no start from the data in this version");
   const auto rec = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.unit_record);
   std::vector<double> y(n), data(static_cast<std::size_t>(n) * Q);
   for (int i = 0; i < n; ++i) {
@@ -533,7 +535,9 @@ class row_model_objective {
    *
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
    * `positive_definite` factorization, re-assembles `expected_information` and increments
-   * `counts().expected_fallbacks`; when an entry of the expected information is not finite, `H` keeps the
+   * `counts().expected_fallbacks` (in a model whose response comes through a node, which has no expected information,
+   * `H` keeps the observed matrix and `counts().expected_unavailable` is incremented); when an entry of the expected
+   * information is not finite, `H` keeps the
    * observed matrix and `counts().expected_not_finite` is incremented.
    *
    * \param x Host coordinate vector of length \f$N\f$.
@@ -550,6 +554,10 @@ class row_model_objective {
     if (curvature_ == row_curvature::observed_else_expected && last_level_ == 2) {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
+      } else if (model_->view.has_response) {
+        // a response through a node has no expected information in this version: H keeps the observed one,
+        // which the optimizer's own rule for a matrix without a factor then handles
+        ++counts_.expected_unavailable;
       } else {
         assemble(x, 3);
         ++counts_.expected_fallbacks;

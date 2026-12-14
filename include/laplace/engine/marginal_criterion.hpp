@@ -838,6 +838,7 @@ class laplace_marginal_criterion {
     for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
     counts_.inner_kernels.seconds += r.kernels.seconds;
     counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
+    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
     counts_.inner_kernels.reused += r.kernels.reused;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
     // a stall at the resolution of f ends as converged_at_resolution, a success; a status of stalled
@@ -1005,6 +1006,7 @@ class laplace_marginal_criterion {
     for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
     counts_.inner_kernels.seconds += r.kernels.seconds;
     counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
+    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
     counts_.inner_kernels.reused += r.kernels.reused;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);
     if (r.optimizer.status == optimizers::optimizer_status::stalled) ++counts_.inner_stalls;

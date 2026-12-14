@@ -164,6 +164,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_logistic_curve.cpp
   engine/test_node_layer.cpp
   engine/test_smooth_runtime.cpp
+  engine/test_box_cox_node.cpp
+  engine/test_box_cox_response.cpp
   engine/test_node_types.cpp
   engine/test_smooth_of_value.cpp
   engine/test_order5.cpp

@@ -20135,3 +20135,73 @@ Median ratios (this change over `ac47cfc`): `engine_scale one` inner-fit kernels
 A rerun of `engine_scale one`, `9` runs each alternating, sorted ms: `ac47cfc` kernels `0.915 0.995 1.072 1.153 1.196 1.227 1.290 1.308 1.311` and gradient route `2.515 2.844 2.872 2.952 3.053 3.190 3.301 3.396 3.435`; this change kernels `1.018 1.022 1.084 1.237 1.269 1.290 1.382 1.460 1.503` (median ratio `1.061`) and gradient route `2.829 2.865 2.865 3.107 3.193 3.491 3.664 3.900 4.072` (median ratio `1.046`). The runs spread by about `40` per cent and the two rounds disagree in sign on the gradient route (median ratio `0.974` in the first round, `1.046` in the second), so the difference is within the noise of this benchmark; the code of models without a smooth node is byte-equal (`G1`).
 
 **Open.** The CUDA build was not run. Compile time was not measured.
+
+## A response through a node: the Box-Cox transformation (2026-12-14)
+
+**What.** `include/laplace/engine/pointwise_node.hpp` (node kinds `box_cox_of_data` and `box_cox_log_jacobian`, `box_cox_derivatives()`, `box_cox_value()`, `box_cox_series_threshold` = `2.5`), `row_model.hpp` (`row_model_spec::response_value`, `contribution_value`; `row_model_view::has_response`, `has_contribution`, `n_inputs()`; `node_declaration::data_column_positive`), `row_kernels.hpp` (`response_distrib_list`, template flag `Resp` of `assemble_rows`), `outer_rows.hpp` (`Resp` of `assemble_outer_rows`), `inner_fit.hpp` (`row_kernel_counts::expected_unavailable`), `detail/response_input.hpp`, `detail/row_block_body.inc`, `detail/outer_block_body.inc`, `detail/runtime_rows.hpp`, and `detail/runtime_outer.hpp`.
+
+In this model, the distrib (`gaussian1` in the tests) is evaluated at `z = h(lambda; y) = (y^lambda - 1) / lambda` (`log y` at `lambda = 0`), the output of a node, and the unit's log-density receives the log-Jacobian `(lambda - 1) log y`, the output of a second node (the contribution value). The distrib has `P + 1` inputs in the node layer (`theta`, then `z`): `response_input_dk<K>` packs `logpdf_dy_dk<j, K - j>` (`j = 0..K`) into one symmetric tensor of order `K` over `P + 1` inputs. The contribution is not an input: the node walk already holds its derivatives in the unit's `E` directions, and the node layer adds them to the unit's tensor of each order after the distrib's chain rule (rows: orders `1` and `2`; outer passes: orders `3`, `4`, `5`), on both the compile-time form and the run-time form.
+
+Why `P + 1` and not `P + 2` (the contribution as a distrib input, the first design): measured on the Box-Cox Gaussian model (`n = 20000`, `16` threads, medians in ms), outer pass order `5` takes `42.7` (`P + 2`) against `20.8` (`P + 1`), order `4` `5.77` against `4.15`, rows gradient `0.59` against `0.56`, and rows observed information `0.92` against `0.88`.
+
+Kernels of a response model are separate instantiations, compiled only for `response_distrib_list` and a continuous distrib; models without a response node are unchanged.
+
+The Box-Cox node uses a power series below `box_cox_series_threshold` and the closed form above. Worst relative error over `k <= 5` and `y` in `{0.01, 0.5, 1.7, 30}` against `mpmath` (formulas derived and checked with SymPy in `tools/reference/engine_box_cox_node.py`):
+
+| `|lambda L|` | Series | Closed form |
+|---|---|---|
+| `0.5` | `8.63e-16` | `7.77e-12` |
+| `1.0` | `7.62e-16` | `2.72e-13` |
+| `1.5` | `1.18e-15` | `6.46e-14` |
+| `2.0` | `1.97e-15` | `6.80e-15` |
+| `2.5` | `3.46e-15` | `2.75e-15` |
+| `3.0` | `1.06e-14` | `2.13e-15` |
+
+Chosen threshold: `2.5`.
+
+Refused: expected information with a response node; a response node with a `smooth_of_value` node; a discrete distrib; `row_model_start_value()` (needs `x0`); `P + 2 > 32` (`param_value` holds `theta`, the response and the contribution).
+
+**Accuracy.** On `gcc` at `1`, `2`, `4`, `8`, and `16` threads (`MEASURE` lines in `thr4_1.log`, `thr4_2.log`, `thr4_4.log`, `thr4_8.log`, `thr4_16.log`):
+
+| Check | Worst (`1` to `16` threads) | Bound |
+|---|---|---|
+| Box-Cox node, orders `0` to `5`, both branches, against `mpmath` (`60` digits; `series` `2.92306e-15` at `k = 3`, `closed` `4.05616e-15` at `k = 5`) | `4.05616e-15` | `6.1e-15` |
+| Row kernels against `mpmath` (value, gradient, observed information, two points, one at `lambda = 1e-7`; `rows_A_value` `1.209e-16`, `rows_A_gradient` `1.214e-16`, `rows_A_observed` `1.566e-16`, `rows_B_value` `0.000e+00`, `rows_B_gradient` `9.963e-17`, `rows_B_observed` `1.566e-16`) | `1.566e-16` | `2.4e-16` |
+| Run-time form forced against the compile-time form (rows, outer passes of orders `3` to `5`; `forced_BC` `1.468e-17`, `forced_BCG` `7.830e-17`) | `7.830e-17` | `1.2e-16` |
+| Criterion gradient against central differences, `lambda` inner and outer (`criterion_inner_lambda_grad` `1.181e-10`, `criterion_outer_lambda_grad` `4.451e-11`) | `1.181e-10` | `1.8e-10` |
+| Criterion Hessian against central differences (`criterion_inner_lambda_hess` `2.076e-10`, `criterion_outer_lambda_hess` `1.501e-10`) | `2.076e-10` | `3.2e-10` |
+| Outer pass of order `5` against differences of order `4` (`order5_h` `3.782e-10`; also `order5_k` `7.318e-16`, `order5_phi` `1.681e-11`) | `3.782e-10` | `5.7e-10` |
+| Cubic correction with a lasso on a slope, `lambda` held, `cubic` and `none` (`c3_cubic` `1.162e-08`, `c3_none` `1.427e-08`) | `1.427e-08` | `2.2e-8` |
+| Model without a contribution against the same likelihood written by hand (`no_contrib_value` `4.193e-16`, `no_contrib_grad_l0` `2.935e-16`) | `4.193e-16` | `6.3e-16` |
+
+Every worst value equals the one measured with the earlier `P + 2` design or is below it, so the bounds (about `1.5` times the worst) are unchanged.
+
+Models without a response node: every output of the row kernels and of the outer passes and the start on six models (`6286` numbers) are byte-equal (`worst 0`) to `21b06af` on `gcc` at one thread.
+
+**Limit with a kinked penalty.** With a lasso on one slope and `lambda` free, proximal Newton did not converge: the full observed information of the inner problem was indefinite at every point it visited (smallest eigenvalue `-35` at the start, about `-28` along the path, its eigenvector on `lambda`, the penalized slope `b1` and the scale's intercept `s0`); restricted to the coordinates off their kinks (`b1`, pinned at its kink, removed) it was positive definite, smallest eigenvalue `5.6` to `7.6` from the first iteration. Proximal Newton factorizes on every coordinate, and a response model has no expected information to fall back on. Without the lasso the fit with `lambda` free converges (smallest eigenvalue `+7.98`). The test holds `lambda` fixed; the repair (curvature restricted to the coordinates off their kinks, for every kinked model) is not in this change.
+
+**Speed.** On `gcc` at `16` threads, best and median of `20` repetitions in ms (`bench_box_p1.log`), for `box_cox` and `plain` (the plain Gaussian model on the same grouped data, `n = 20000` and `200` groups, without the transformation), and the ratio `box_cox / plain` of the medians:
+
+| Quantity | `box_cox` (best, median) | `plain` (best, median) | `box_cox / plain` (median) |
+|---|---|---|---|
+| `row_gradient` | `0.533`, `0.567` | `0.240`, `0.252` | `2.25` |
+| `row_observed` | `0.803`, `0.832` | `0.325`, `0.331` | `2.51` |
+| `outer_order4` | `3.908`, `4.004` | `0.968`, `1.014` | `3.95` |
+| `outer_order5` | `19.584`, `20.546` | `4.515`, `4.558` | `4.51` |
+
+Against `21b06af`, `gcc`, `16` threads, `5` runs each alternating, both build slots held, `0` compilers alive at the start and end of the window; each cell lists the five runs in ms, sorted:
+
+| Case | `21b06af` | This change |
+|---|---|---|
+| `engine_scale one`, inner-fit kernels | `1.136 1.480 1.577 1.660 1.725` | `1.004 1.399 1.422 1.430 1.587` |
+| `engine_scale one`, gradient route | `3.018 3.338 3.499 3.653 3.671` | `2.848 3.503 3.613 3.655 3.669` |
+| `engine_scale crossed`, inner-fit kernels | `12.196 12.628 12.678 13.228 13.514` | `11.655 12.854 13.006 13.381 13.578` |
+| `engine_scale crossed`, gradient route | `28.583 28.928 29.641 29.716 30.075` | `28.116 28.268 29.098 29.296 29.685` |
+| Outer pass `lk`, order `4` | `0.350 0.351 0.355 0.356 0.365` | `0.351 0.357 0.359 0.367 0.369` |
+| Outer pass `lk`, order `5` | `0.686 0.691 0.693 0.714 0.719` | `0.679 0.694 0.708 0.708 0.720` |
+| Outer pass `lk3`, order `4` | `0.887 0.889 0.891 0.892 0.902` | `0.878 0.902 0.902 0.906 0.912` |
+| Outer pass `lk3`, order `5` | `5.108 5.212 5.392 5.404 5.421` | `5.111 5.306 5.320 5.338 5.362` |
+
+Median ratios (this change over `21b06af`): `engine_scale one` inner-fit kernels `0.902` and gradient route `1.033`, `engine_scale crossed` inner-fit kernels `1.026` and gradient route `0.982`, `lk` order `4` `1.011` and order `5` `1.022`, `lk3` order `4` `1.012` and order `5` `0.987`.
+
+**Open.** CUDA was not run. Compile time was not measured. The proximal Newton repair for kinked models is the next piece.

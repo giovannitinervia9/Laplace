@@ -211,6 +211,8 @@ struct row_model_spec {
   std::vector<pointwise_node> nodes;
   smooth_of_value_block smooth{};  ///< the block of the model's `smooth_of_value` node (read only when a node is `smooth_of_value`)
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
+  int response_value = -1;                      ///< the value that feeds the distrib's response (a node's output), or -1 for the data y
+  int contribution_value = -1;                  ///< a value added to every unit's log-density (the log Jacobian of a transformed response), or -1 for none; needs response_value
   std::vector<int> distrib_data;                ///< the data column that feeds each data field of the distrib
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
   row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
@@ -314,6 +316,8 @@ struct row_model_view {
   int pair_information[pair_capacity] = {};                      ///< first position of each pair of groupings
   int information_size = 0;                                       ///< total number of entries in the information layout
   bool has_weight = false, has_offset = false;
+  bool has_response = false;      ///< the distrib's response is the value param_value[P], not the data y
+  bool has_contribution = false;  ///< the value param_value[P + 1] is added to every unit's log-density, by the node layer
   int unit_record_size = 1;  ///< doubles of a unit's record: the response, then the distrib's data fields
   d2view unit_record;        ///< \f$n \times\f$ unit_record_size, LayoutRight: unit \f$i\f$'s record is contiguous
   dview weight;
@@ -331,6 +335,15 @@ struct row_model_view {
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
   // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
   signed char param_value[row_param_capacity] = {};
+
+  /**
+   * \ingroup engine
+   * \brief Number of the distrib's inputs in the node layer: \f$P\f$, or \f$P + 1\f$ with a response through a
+   *        node (the response). The contribution value is not an input: the layer adds its derivatives to the
+   *        unit's tensors after the distrib's chain rule.
+   * \return The inputs that the chain rule composes.
+   */
+  LAPLACE_HD int n_inputs() const { return P + (has_response ? 1 : 0); }
 
   /**
    * \ingroup engine
@@ -440,14 +453,14 @@ inline bool force_runtime_layer = false;
  * \ingroup engine
  * \brief Whether the kernels of model `M` run the node layer's run-time form: a model whose unit tensors have
  *        more than 4 directions (its linear predictors, plus one in a model with a smooth_of_value node) or whose
- *        distrib has more than 8 parameters (or when the tests force it): above 8 parameters the compile-time chain
+ *        distrib has more than 8 inputs, its parameters plus 1 with a response through a node (or when the tests force it): above 8 parameters the compile-time chain
  *        rules unpack P^3 and P^4 doubles on the stack (435 KB at P = 15). That form always takes the scratch route.
  * \param M Built device model view.
  * \return True when the run-time form runs.
  * \see row_block_scratch_bytes(), \ref engine
  */
 inline bool row_runtime_layer(const row_model_view& M) {
-  return M.R + (M.smooth_node >= 0 ? 1 : 0) > 4 || M.P > 8 || detail_scratch::force_runtime_layer;
+  return M.R + (M.smooth_node >= 0 ? 1 : 0) > 4 || M.n_inputs() > 8 || detail_scratch::force_runtime_layer;
 }
 
 /**
@@ -471,7 +484,7 @@ inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity
   if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
     d += static_cast<std::size_t>(
         detail_runtime::rt_row_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
-                                          q == row_quantity::observed_information ? 2 : 1, M.P, M.smooth_node >= 0));
+                                          q == row_quantity::observed_information ? 2 : 1, M.n_inputs(), M.smooth_node >= 0));
   return sizeof(double) * d;
 }
 
@@ -643,6 +656,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     if (declare_node(nd).reads_data_column &&
         (nd.data_column < 0 || nd.data_column >= static_cast<int>(s.data_column.size())))
       refuse("node " + std::to_string(k) + " reads no data column");
+    if (declare_node(nd).data_column_positive)
+      for (double t : s.data_column[nd.data_column])
+        if (!(t > 0.0)) refuse("node " + std::to_string(k) + " reads a data column with a value that is not > 0");
     if (nd.kind == pointwise_node_kind::smooth_of_value) {
       const std::string w = "node " + std::to_string(k) + " (smooth_of_value) ";
       for (int l = 0; l < k; ++l)
@@ -657,6 +673,18 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
+  const bool resp = s.response_value >= 0;
+  if (s.response_value < -1 || s.contribution_value < -1) refuse("response_value and contribution_value are -1 or a value");
+  if (resp) {
+    if (s.response_value < R || s.response_value >= n_values) refuse("response_value must name a node's output");
+    if (P + 2 > row_param_capacity)  // param_value holds theta, the response and the contribution
+      refuse("a response through a node needs P + 2 <= " + std::to_string(row_param_capacity) + " inputs");
+    for (const auto& nd : s.nodes)
+      if (nd.kind == pointwise_node_kind::smooth_of_value)
+        refuse("a response through a node in a model with a smooth_of_value node is not in this version");
+  }
+  if (s.contribution_value >= 0 && (!resp || s.contribution_value >= n_values))
+    refuse("contribution_value must name a value, in a model with a response_value");
   if (static_cast<int>(s.distrib_data.size()) > row_data_capacity)
     refuse("distrib_data names more than " + std::to_string(row_data_capacity) + " data fields");
   for (int c : s.distrib_data)
@@ -844,6 +872,11 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     }
   }
   for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
+  if (resp) {  // the response is the distrib's input P in the node layer; the contribution (P + 1) a step of the layer
+    v.has_response = true, v.has_contribution = s.contribution_value >= 0;
+    v.param_value[P] = static_cast<signed char>(s.response_value);
+    v.param_value[P + 1] = static_cast<signed char>(v.has_contribution ? s.contribution_value : s.response_value);
+  }
   m.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
   if (v.n_local() > row_stack_local_capacity || row_runtime_layer(v))

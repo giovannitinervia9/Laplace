@@ -587,14 +587,23 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
     }
     double* const d3 = o + rt_block_offset(E, 3);
     rt_chain_rule_order(3, E, P, pin, d, d3, work);
+    // a response model's contribution value (never in a smooth model): its derivatives added order by order
+    const double* const cv = M.has_contribution ? ws + M.param_value[P] * S : nullptr;
+    auto add_c = [&](double* dk, int k) {
+      if (cv)
+        for (int q = 0; q < rt_tensor_size(E, k); ++q) dk[q] += cv[rt_block_offset(E, k) + q];
+    };
+    add_c(d3, 3);
     T.d3 = d3, T.s3 = -wi;
     if constexpr (Order >= 4) {
       double* const d4 = o + rt_block_offset(E, 4);
       rt_chain_rule_order(4, E, P, pin, d, d4, work);
+      add_c(d4, 4);
       T.d4 = d4;
       if constexpr (Order == 5) {
         double* const d5 = o + rt_block_offset(E, 5);
         rt_chain_rule_order(5, E, P, pin, d, d5, work);
+        add_c(d5, 5);
         T.d5 = d5, T.s5 = -wi;
       }
     }

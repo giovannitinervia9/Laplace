@@ -232,9 +232,9 @@ struct outer_pass_layout {
 
 namespace detail_outer {
 
-template <class D, int Order>
+template <class D, int Order, bool Resp = false>
 struct outer_sizes {
-  static constexpr int P = D::n_params;
+  static constexpr int P = D::n_params + (Resp ? 1 : 0);  // the distrib's inputs in the node layer: theta, then y
   static constexpr int LC = row_outer_stack_local_capacity;
   static constexpr int AC = row_outer_stack_direction_capacity;
   static constexpr int NH = Order >= 4 ? LC * (LC + 1) / 2 : 1;
@@ -269,7 +269,7 @@ inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bo
   if (!row_runtime_layer(M)) return 0;
   return sizeof(double) *
          static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
-                                                                      order, M.P, observed, M.smooth_node >= 0));
+                                                                      order, M.n_inputs(), observed, M.smooth_node >= 0));
 }
 
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
@@ -589,12 +589,17 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
     chain_rule_d1<R, P>(pin, F.d[0], o);
     if constexpr (Smooth) chain_rule_d2<R, P>(pin, F.d[0], F.d[1], o);  // the smooth path carries every order
     chain_rule_d3<R, P>(pin, F.d[0], F.d[1], F.d[2], o);
+    // a response model's contribution value (never in a smooth model): its derivatives added order by order
+    const Val* const cv = M.has_contribution ? &val[M.param_value[P]] : nullptr;
+    if (cv) add_contribution(o.d3, cv->d3, Val::n_triples);
     T.d3 = o.d3, T.s3 = -wi;
     if constexpr (Order >= 4) {
       chain_rule_d4<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], o);
+      if (cv) add_contribution(o.d4, cv->d4, Val::n_quads);
       T.d4 = o.d4;
       if constexpr (Order == 5) {
         chain_rule_d5<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], F.d[4], o);
+        if (cv) add_contribution(o.d5, cv->d5, Val::n_quints);
         T.d5 = o.d5, T.s5 = -wi;
       }
     }
@@ -680,7 +685,7 @@ LAPLACE_HD_NOINLINE void outer_backward(const row_model_view& M, int i, int b, c
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
  */
 template <class D, int Order, marginal_determinant_information Info = marginal_determinant_information::observed,
-          bool Smooth = false>
+          bool Smooth = false, bool Resp = false>
 void assemble_outer_rows(const row_model_view& M, const D& instance,
                          const Kokkos::View<const double*, row_model_view::mem>& x,
                          const outer_information_view& Hi,
@@ -690,11 +695,16 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   static_assert(Order >= 3 && Order <= 5, "an outer pass has order 3, 4 or 5");
   if ((M.smooth_node >= 0) != Smooth)
     throw std::invalid_argument("assemble_outer_rows: Smooth must say whether the model has a smooth_of_value node");
+  if (M.has_response != Resp)
+    throw std::invalid_argument("assemble_outer_rows: Resp must say whether the model has a response through a node");
+  static_assert(!(Smooth && Resp), "a response through a node with a smooth_of_value node is not in this version");
+  static_assert(!Resp || Info == marginal_determinant_information::observed,
+                "the expected information with a transformed response is not in this version");
   static_assert(Order < 5 || Info == marginal_determinant_information::observed,
                 "the order-5 pass reads the observed derivatives only");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
-  using S = detail_outer::outer_sizes<D, Order>;
+  using S = detail_outer::outer_sizes<D, Order, Resp>;
   static_assert(S::P <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
   const outer_pass_layout out{M.n_coordinates(), n_directions, M.information_size};
   const int nA = n_directions, nJ = n_cumulant_vectors;
@@ -779,13 +789,28 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 
 namespace detail_outer {
 
-template <class D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth>
+template <class D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth, bool CompileResp = false>
 void run_order(const row_model& m, const D& instance, int order,
                const Kokkos::View<const double*, row_model_view::mem>& x,
                const outer_information_view& Hi,
                const outer_matrix_view& V, int nA,
                const row_model_view::dview& acc, int nJ,
                const Kokkos::View<const double*, row_model_view::mem>& kappa) {
+  if constexpr (CompileResp && D::kind == distrib::distrib_kind::continuous) {
+    if (m.view.has_response) {  // a response through a node: the kernels at P + 1 inputs, observed information only
+      if constexpr (Info == marginal_determinant_information::observed) {
+        if (order == 3) assemble_outer_rows<D, 3, Info, false, true>(m.view, instance, x, Hi, V, nA, acc);
+        else if (order == 4) assemble_outer_rows<D, 4, Info, false, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+        else if constexpr (MaxOrder >= 5) {
+          assemble_outer_rows<D, 5, Info, false, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+        }
+      } else {
+        throw std::invalid_argument("assemble_outer_row_model: the expected information with a transformed response is "
+                                    "not in this version");
+      }
+      return;
+    }
+  }
   if constexpr (CompileSmooth) {
     if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
       if (order == 3) assemble_outer_rows<D, 3, Info, true>(m.view, instance, x, Hi, V, nA, acc);
@@ -803,7 +828,7 @@ void run_order(const row_model& m, const D& instance, int order,
   }
 }
 
-template <class D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth>
+template <class D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth, bool CompileResp = false>
 void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                  const outer_information_view& Hi,
                  const outer_matrix_view& V, int nA,
@@ -811,8 +836,9 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
                  const Kokkos::View<const double*, row_model_view::mem>& kappa) {
   detail_rows::check_distrib<D>(m);
   detail_rows::check_smooth_compiled(m, CompileSmooth, "assemble_outer_row_model");
+  detail_rows::check_response_compiled<D>(m, CompileResp, "assemble_outer_row_model");
   const D instance = detail_rows::model_instance<D>(m);
-  run_order<D, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa);
+  run_order<D, Info, MaxOrder, CompileSmooth, CompileResp>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa);
 }
 
 }  // namespace detail_outer
@@ -897,10 +923,12 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
     int k = 0;
     auto run = [&]<class D>() {
       if (info == marginal_determinant_information::expected)
-        detail_outer::run_distrib<D, marginal_determinant_information::expected, MaxOrder, distrib_list_compiles_smooth_v<List>>(m, order, x, Hi, V, nA, acc,
+        detail_outer::run_distrib<D, marginal_determinant_information::expected, MaxOrder, distrib_list_compiles_smooth_v<List>,
+                                  distrib_list_compiles_response_v<List>>(m, order, x, Hi, V, nA, acc,
                                                                                            nJ, third_cumulant);
       else
-        detail_outer::run_distrib<D, marginal_determinant_information::observed, MaxOrder, distrib_list_compiles_smooth_v<List>>(m, order, x, Hi, V, nA, acc,
+        detail_outer::run_distrib<D, marginal_determinant_information::observed, MaxOrder, distrib_list_compiles_smooth_v<List>,
+                                  distrib_list_compiles_response_v<List>>(m, order, x, Hi, V, nA, acc,
                                                                                            nJ, third_cumulant);
     };
     ((k++ == m.distrib ? (run.template operator()<Ds>(), found = true) : false), ...);

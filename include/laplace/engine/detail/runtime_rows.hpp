@@ -220,6 +220,7 @@ inline LAPLACE_HD_NOINLINE void rt_forward(const row_model_view& M, int i, const
     rt_walk_node_in(library_node_types{}, M, i, E, K, S, M.nodes[k], ws, ws + (M.R + k) * S, work);
   }
   for (int j = 0; j < P; ++j) th[j] = ws[M.param_value[j] * S];
+  if (M.has_contribution) th[P] = ws[M.param_value[P] * S];  // a response model: P = n_params + 1
 }
 
 // zeta = s(u; c) as a flat value z over NB = Rp - 1 + KC bases to order KC (run-time port of
@@ -370,6 +371,10 @@ LAPLACE_HD_NOINLINE void rt_row_backward(const row_model_view& M, int i, const d
   for (int j = 0; j < P; ++j) pin[j] = ws + M.param_value[j] * S;
   const double* const f1[1] = {l1};
   rt_chain_rule_order(1, E, P, pin, f1, o + 1, work);
+  // a response model's contribution value (never in a smooth model): its derivatives added after the chain rule
+  const double* const cv = M.has_contribution ? ws + M.param_value[P] * S : nullptr;
+  if (cv)
+    for (int q = 1; q <= E; ++q) o[q] += cv[q];
   if (M.smooth_node >= 0) {
     const double* const u = ws + M.nodes[M.smooth_node].input[0] * S;
     double* const sw = info + NP;
@@ -402,6 +407,8 @@ LAPLACE_HD_NOINLINE void rt_row_backward(const row_model_view& M, int i, const d
       const double* const f2[2] = {l1, h};
       double* const d2 = o + rt_block_offset(E, 2);
       rt_chain_rule_order(2, E, P, pin, f2, d2, work);
+      if (cv)
+        for (int q = 0; q < NP; ++q) d2[q] += cv[rt_block_offset(E, 2) + q];
       for (int q = 0; q < NP; ++q) info[q] = -wi * d2[q];
     } else {
       for (int ra = 0; ra < E; ++ra)

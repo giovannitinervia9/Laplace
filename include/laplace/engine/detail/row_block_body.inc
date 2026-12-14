@@ -11,12 +11,13 @@
           // nodes and theta (forward), then the chain rule from theta to eta and the spread over the design
           // entries (row_backward); the body only calls the distrib
           const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
-          const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
-          double th[S::P];
+          const double wi = M.has_weight ? M.weight(i) : 1.0;
+          double th[S::P + 1];  // theta, then with a response node (Resp) the response y and the contribution c
           if constexpr (!S::want_g) {
             detail_layer::forward_values<S::P, Smooth>(M, i, xl, th);
             const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-            f -= wi * detail_rows::log_density(d, y);
+            const double y = detail_rows::unit_response<Resp, D>(th, rec);
+            f -= wi * detail_rows::unit_log_density<Resp>(M, d, y, th);
           } else {
             alignas(double) unsigned char vb[detail_layer::value_buffer_bytes<S::K>];
 #if LAPLACE_ENGINE_ROWS_RT
@@ -26,11 +27,12 @@
 #endif
               detail_layer::forward<S::P, S::K, Smooth>(M, i, xl, vb, th);
             const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-            f -= wi * detail_rows::log_density(d, y);
-            const auto l1 = detail_rows::log_density_d1(d, y);
+            const double y = detail_rows::unit_response<Resp, D>(th, rec);
+            f -= wi * detail_rows::unit_log_density<Resp>(M, d, y, th);
+            const auto l1 = detail_rows::unit_log_density_dk<1, Resp>(M, d, y);
             const double* h = nullptr;  // observed: d2 l; expected: the distrib's information I
             if constexpr (Q == row_quantity::observed_information) {
-              const auto l2 = detail_rows::log_density_d2(d, y);
+              const auto l2 = detail_rows::unit_log_density_dk<2, Resp>(M, d, y);
               h = l2.v;
 #if LAPLACE_ENGINE_ROWS_RT
               if (rt) detail_runtime::rt_row_backward<Q>(M, i, xl, S::P, ws, wi, l1.v, h, gl, Hl);

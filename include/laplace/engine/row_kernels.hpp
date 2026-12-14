@@ -86,9 +86,36 @@ struct smooth_distrib_list : distrib_list<Ds...> {};
 template <class List>
 inline constexpr bool distrib_list_compiles_smooth_v = false;
 
+/**
+ * \ingroup engine
+ * \brief Type list of distributions selectable at runtime by row_model_spec::distrib that also compiles the kernels
+ *        of models whose response comes through a node (row_model_spec::response_value).
+ *
+ * Behaves like distrib_list; a model with a response through a node is accepted only with this list, and only for a
+ * continuous distrib, whose kernels are compiled at \f$P + 1\f$ inputs. Name this list only in code that fits such
+ * models.
+ *
+ * \tparam Ds Distribution types satisfying \ref distrib_core.
+ * \see distrib_list, distrib_list_compiles_response_v, \ref engine
+ */
+template <class... Ds>
+struct response_distrib_list : distrib_list<Ds...> {};
+
+/**
+ * \ingroup engine
+ * \brief Whether a type list compiles the kernels of models with a response through a node: `true` for
+ *        response_distrib_list, `false` otherwise.
+ *
+ * \tparam List A distrib list type.
+ */
+template <class List>
+inline constexpr bool distrib_list_compiles_response_v = false;
+
 /// \cond LAPLACE_INTERNAL
 template <class... Ds>
 inline constexpr bool distrib_list_compiles_smooth_v<smooth_distrib_list<Ds...>> = true;
+template <class... Ds>
+inline constexpr bool distrib_list_compiles_response_v<response_distrib_list<Ds...>> = true;
 /// \endcond
 
 /**
@@ -497,9 +524,9 @@ struct scratch_rows {
   KOKKOS_INLINE_FUNCTION double* operator[](int r) const { return p + r * ld; }
 };
 
-template <class D, row_quantity Q>
+template <class D, row_quantity Q, bool Resp = false>
 struct kernel_sizes {
-  static constexpr int P = D::n_params;
+  static constexpr int P = D::n_params + (Resp ? 1 : 0);  // the distrib's inputs in the node layer: theta, then y
   static constexpr int K = Q == row_quantity::value ? 0 : (Q == row_quantity::observed_information ? 2 : 1);
   static constexpr bool want_g = Q != row_quantity::value;
   static constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
@@ -513,6 +540,37 @@ struct kernel_sizes {
 
 // the node layer's run-time form: E, P and the inputs of a node at run time, its arrays in a workspace
 #include <laplace/engine/detail/runtime_rows.hpp>
+// a response through a node: the distrib's tensors at P + 1 inputs (theta, y)
+#include <laplace/engine/detail/response_input.hpp>
+
+namespace laplace::engine::detail_rows {
+
+// The unit's response, log-density and its derivatives of order K, read by the bodies of the row kernels and
+// of the outer pass. Without a response node (Resp false) they are the distrib's own at the data y, the code of
+// every other model; with one, y is the value th[P] and the derivatives are in (theta, y) at P + 1 inputs. The
+// contribution value c = th[P + 1] (forward() writes it when the model has one) enters the value here; its
+// derivatives are added by the node layer after the chain rule (add_contribution).
+template <bool Resp, class D>
+LAPLACE_HD double unit_response(const double* th, const double* rec) {
+  if constexpr (Resp) return th[D::n_params];
+  else return rec[0];
+}
+template <bool Resp, class D>
+LAPLACE_HD double unit_log_density(const row_model_view& M, const D& d, double y, const double* th) {
+  if constexpr (Resp) return log_density(d, y) + (M.has_contribution ? th[D::n_params + 1] : 0.0);
+  else return (void)M, (void)th, log_density(d, y);
+}
+template <int K, bool Resp, class D>
+LAPLACE_HD auto unit_log_density_dk(const row_model_view& M, const D& d, double y) {
+  if constexpr (Resp) return (void)M, response_input_dk<K>(d, y);
+  else if constexpr (K == 1) return (void)M, log_density_d1(d, y);
+  else if constexpr (K == 2) return (void)M, log_density_d2(d, y);
+  else if constexpr (K == 3) return (void)M, log_density_d3(d, y);
+  else if constexpr (K == 4) return (void)M, log_density_d4(d, y);
+  else return (void)M, log_density_d5(d, y);
+}
+
+}  // namespace laplace::engine::detail_rows
 
 namespace laplace::engine {
 
@@ -546,6 +604,7 @@ LAPLACE_HD void forward_at(const row_model_view& M, int i, const double* xl, uns
   for (int r = 0; r < E; ++r) val[r] = linear_predictor_value<E, detail_rows::value_order<K>>(r, eta[r]);
   detail_rows::walk_nodes<E, K, Smooth>(M, i, val, xl);
   for (int j = 0; j < P; ++j) th[j] = val[M.param_value[j]].v;
+  if (M.has_contribution) th[P] = val[M.param_value[P]].v;  // a response model: P = n_params + 1, th has P + 1
 }
 
 // eta, the walk of unit i to order K and theta; the values stay in buf for backward()
@@ -571,6 +630,15 @@ LAPLACE_HD void forward_values(const row_model_view& M, int i, const double* xl,
   }
   detail_rows::walk_node_values<Smooth>(M, i, v, xl);
   for (int j = 0; j < P; ++j) th[j] = v[M.param_value[j]];
+  if (M.has_contribution) th[P] = v[M.param_value[P]];
+}
+
+// A response through a node with a contribution value c (the log Jacobian of the transformed response): c is part
+// of the unit's log-density but not an input of the distrib, so its derivatives in the E directions, which the walk
+// has already computed, are added to the unit's tensor of order k after the distrib's chain rule. c is the value
+// param_value[P], P the layer's inputs (n_params + 1); n is the size of the order-k block.
+LAPLACE_HD void add_contribution(double* out, const double* c, int n) {
+  for (int q = 0; q < n; ++q) out[q] += c[q];
 }
 
 // The row kernels' backward pass of unit i at E directions: l1 = dl/dtheta and h (observed information: d2 l
@@ -587,6 +655,8 @@ LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl
   for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
   V out;
   chain_rule_d1<R, P>(pin, l1, out);
+  const V* const cv = M.has_contribution ? &val[M.param_value[P]] : nullptr;  // never in a smooth model
+  if (cv) add_contribution(out.d1, cv->d1, R);
   if constexpr (Smooth) {
     // a smooth model (route b2): out is in p = (eta, zeta); the spread over the bases and the leaf list does not
     // depend on the distrib (detail_rows::smooth_spread_rows)
@@ -618,6 +688,7 @@ LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl
     double info[NP];  // the information of the unit in eta, packed on sorted pairs
     if constexpr (Q == row_quantity::observed_information) {
       chain_rule_d2<R, P>(pin, l1, h, out);
+      if (cv) add_contribution(out.d2, cv->d2, NP);
       for (int q = 0; q < NP; ++q) info[q] = -wi * out.d2[q];
     } else {
       for (int ra = 0; ra < R; ++ra)
@@ -679,6 +750,8 @@ namespace detail_rows {
  * \tparam Q Quantity to assemble (`row_quantity`).
  * \tparam Smooth Whether the model has a smooth_of_value node (`M.smooth_node >= 0`); a smooth model's kernel is
  *         a separate instantiation, so that the kernels of the other models carry none of its code or stack.
+ * \tparam Resp Whether the model's response comes through a node (`M.has_response`); its kernel composes the
+ *         distrib at \f$P + 1\f$ inputs and is a separate instantiation too (never with `Smooth`).
  * \param M Built device model view.
  * \param instance The distrib the model holds; each unit's law is distrib::distrib_at_unit(instance,
  *        theta, fields), with the fields read from the unit's record after its response.
@@ -687,16 +760,21 @@ namespace detail_rows {
  *
  * \see assemble_row_model(), row_quantity, row_model_view, \ref engine
  */
-template <class D, row_quantity Q, bool Smooth = false>
+template <class D, row_quantity Q, bool Smooth = false, bool Resp = false>
 void assemble_rows(const row_model_view& M, const D& instance,
                    const Kokkos::View<const double*, row_model_view::mem>& x, const row_model_view::dview& acc) {
   if ((M.smooth_node >= 0) != Smooth)
     throw std::invalid_argument("assemble_rows: Smooth must say whether the model has a smooth_of_value node");
+  if (M.has_response != Resp)
+    throw std::invalid_argument("assemble_rows: Resp must say whether the model has a response through a node");
+  static_assert(!(Smooth && Resp), "a response through a node with a smooth_of_value node is not in this version");
+  static_assert(!(Resp && Q == row_quantity::expected_information),
+                "the expected information with a transformed response is not in this version");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   // the sizes are members of a type, not local constants: nvcc refuses a local constant that an
   // extended lambda first reads inside if constexpr
-  using S = detail_rows::kernel_sizes<D, Q>;
+  using S = detail_rows::kernel_sizes<D, Q, Resp>;
   static_assert(S::P <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
   const int N = M.n_coordinates();
   SV sv(acc);
@@ -753,19 +831,36 @@ void assemble_rows(const row_model_view& M, const D& instance,
 
 namespace detail_rows {
 
-template <class D, bool Smooth>
+template <class D, bool Smooth, bool Resp = false>
 void run_quantity_as(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
                      row_quantity q, const row_model_view::dview& acc) {
   switch (q) {
-    case row_quantity::value: assemble_rows<D, row_quantity::value, Smooth>(m.view, instance, x, acc); break;
-    case row_quantity::gradient: assemble_rows<D, row_quantity::gradient, Smooth>(m.view, instance, x, acc); break;
+    case row_quantity::value: assemble_rows<D, row_quantity::value, Smooth, Resp>(m.view, instance, x, acc); break;
+    case row_quantity::gradient: assemble_rows<D, row_quantity::gradient, Smooth, Resp>(m.view, instance, x, acc); break;
     case row_quantity::observed_information:
-      assemble_rows<D, row_quantity::observed_information, Smooth>(m.view, instance, x, acc);
+      assemble_rows<D, row_quantity::observed_information, Smooth, Resp>(m.view, instance, x, acc);
       break;
     case row_quantity::expected_information:
-      assemble_rows<D, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
+      if constexpr (Resp)
+        throw std::invalid_argument("assemble_row_model: the expected information with a transformed response is not "
+                                    "in this version");
+      else
+        assemble_rows<D, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
       break;
   }
+}
+
+// a model with a response through a node needs the kernels that only a response_distrib_list compiles, and a
+// continuous distrib
+template <class D>
+void check_response_compiled(const row_model& m, bool compiled, const char* where) {
+  if (!m.view.has_response) return;
+  if (!compiled)
+    throw std::invalid_argument(std::string(where) +
+                                ": the model has a response through a node, whose kernels are compiled only for a "
+                                "response_distrib_list: name the distribs in a response_distrib_list");
+  if (D::kind != distrib::distrib_kind::continuous)
+    throw std::invalid_argument(std::string(where) + ": a response through a node needs a continuous distrib");
 }
 
 // a model with a smooth_of_value node needs the kernels that only a smooth_distrib_list compiles
@@ -794,12 +889,19 @@ void check_distrib(const row_model& m) {
   }
 }
 
-template <class D, bool CompileSmooth>
+template <class D, bool CompileSmooth, bool CompileResp = false>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
   check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
+  check_response_compiled<D>(m, CompileResp, "assemble_row_model");
   const D instance = model_instance<D>(m);
+  if constexpr (CompileResp && D::kind == distrib::distrib_kind::continuous) {
+    if (m.view.has_response) {  // a response through a node: the kernels at P + 1 inputs
+      run_quantity_as<D, false, true>(m, instance, x, q, acc);
+      return;
+    }
+  }
   if constexpr (CompileSmooth) {
     if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
       run_quantity_as<D, true>(m, instance, x, q, acc);
@@ -831,7 +933,11 @@ void check_row_model_distrib(const row_model& m) {
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((k++ == m.distrib ? (detail_rows::check_distrib<Ds>(m), found = true) : false), ...);
+    ((k++ == m.distrib ? (detail_rows::check_distrib<Ds>(m),
+                          detail_rows::check_response_compiled<Ds>(m, distrib_list_compiles_response_v<List>, "row model"),
+                          found = true)
+                       : false),
+     ...);
   }(List{});
   if (!found) throw std::invalid_argument("row model: the distrib index is outside the list");
   detail_rows::check_smooth_compiled(m, distrib_list_compiles_smooth_v<List>, "row model");
@@ -868,7 +974,9 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>>(m, x, q, acc), found = true)
+    ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>,
+                                                   distrib_list_compiles_response_v<List>>(m, x, q, acc),
+                          found = true)
                         : false),
      ...);
   }(List{});

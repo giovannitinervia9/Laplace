@@ -30,6 +30,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cfloat>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -43,12 +44,22 @@ namespace laplace::engine {
  * \brief Kind of a nonlinear pointwise node.
  *
  * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
- * the three-parameter logistic growth curve (`logistic_curve`), or a basis expansion of one
- * input value (`smooth_of_value`).
+ * the three-parameter logistic growth curve (`logistic_curve`), a basis expansion of one
+ * input value (`smooth_of_value`), the Box-Cox transform of a positive data column
+ * (`box_cox_of_data`), or the log-Jacobian of that transform (`box_cox_log_jacobian`).
+ * A `box_cox_of_data` node evaluates \f$(y^\lambda - 1)/\lambda\f$ for data value \f$y > 0\f$
+ * and input \f$\lambda\f$. A `box_cox_log_jacobian` node evaluates \f$(\lambda - 1)\log y\f$
+ * for data value \f$y > 0\f$ and input \f$\lambda\f$.
  *
- * \see pointwise_node, smooth_of_value_node_type, \ref engine
+ * \see pointwise_node, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, \ref engine
  */
-enum class pointwise_node_kind : int { link = 0, logistic_curve = 1, smooth_of_value = 2 };
+enum class pointwise_node_kind : int {
+  link = 0,
+  logistic_curve = 1,
+  smooth_of_value = 2,
+  box_cox_of_data = 3,
+  box_cox_log_jacobian = 4
+};
 
 /**
  * \ingroup engine
@@ -372,6 +383,96 @@ LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, doubl
 }
 
 
+/**
+ * \ingroup engine
+ * \brief Threshold on \f$|\lambda \log y|\f$ below which the Box-Cox node uses its power series.
+ *
+ * When \f$|\lambda \log y| <\f$ `box_cox_series_threshold`, box_cox_derivatives() and
+ * box_cox_value() evaluate the power series in \f$\lambda\f$ instead of the closed form to avoid
+ * cancellation near \f$\lambda = 0\f$.
+ *
+ * \see box_cox_derivatives(), box_cox_value(), box_cox_of_data_node_type, \ref engine
+ */
+inline constexpr double box_cox_series_threshold = 2.5;
+
+/**
+ * \ingroup engine
+ * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ and its derivatives in \f$\lambda\f$ to order \f$K\f$.
+ *
+ * Writes \f$h^{(0)}(\lambda), \dots, h^{(K)}(\lambda)\f$ into `h[0..K]` for \f$y > 0\f$ and
+ * \f$0 \le K \le 5\f$, with \f$L = \log y\f$. When \f$L = 0\f$, every derivative is zero. When
+ * \f$|\lambda L| <\f$ `box_cox_series_threshold`, each order \f$k\f$ sums the power series
+ * \f$\sum_{m \ge 0} L^{m+k+1}\lambda^m / ((m + k + 1)\,m!)\f$ until the term is at most
+ * \f$4\varepsilon\f$ times the running sum or \f$m = 60\f$. Otherwise it evaluates the closed form
+ * \f$y^\lambda \sum_{j=0}^{k} (-1)^{k-j} (k!/j!) L^j \lambda^{j-k-1} - (-1)^k k! \lambda^{-k-1}\f$
+ * with \f$y^\lambda = \exp(\lambda L)\f$.
+ *
+ * \param lambda Transform exponent \f$\lambda\f$.
+ * \param y Positive data value \f$y > 0\f$.
+ * \param K Highest derivative order to compute (\f$0 \le K \le 5\f$).
+ * \param h Output array of length at least `K + 1`.
+ *
+ * \see box_cox_value(), box_cox_series_threshold, box_cox_of_data_node_type, \ref engine
+ */
+LAPLACE_HD void box_cox_derivatives(double lambda, double y, int K, double* h) {
+  const double L = Kokkos::log(y);
+  if (L == 0.0) {
+    for (int k = 0; k <= K; ++k) h[k] = 0.0;
+    return;
+  }
+  const double u = lambda * L;
+  if (Kokkos::fabs(u) < box_cox_series_threshold) {
+    double Lk1 = L;
+    for (int k = 0; k <= K; ++k) {
+      double a = Lk1;
+      double sum = a / static_cast<double>(k + 1);
+      for (int m = 1; m <= 60; ++m) {
+        a *= u / static_cast<double>(m);
+        const double term = a / static_cast<double>(m + k + 1);
+        sum += term;
+        if (Kokkos::fabs(term) <= 4.0 * DBL_EPSILON * Kokkos::fabs(sum)) break;
+      }
+      h[k] = sum;
+      Lk1 *= L;
+    }
+  } else {
+    const double yl = Kokkos::exp(u);
+    const double inv_lam = 1.0 / lambda;
+    double inv_lam_pow = inv_lam;
+    double u_pow = 1.0;
+    double P = 1.0;
+    double sgn_fact = 1.0;
+    h[0] = (yl - 1.0) * inv_lam_pow;
+    for (int k = 1; k <= K; ++k) {
+      inv_lam_pow *= inv_lam;
+      u_pow *= u;
+      P = u_pow - static_cast<double>(k) * P;
+      sgn_fact *= -static_cast<double>(k);
+      h[k] = (yl * P - sgn_fact) * inv_lam_pow;
+    }
+  }
+}
+
+/**
+ * \ingroup engine
+ * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ for \f$y > 0\f$.
+ *
+ * Extended continuously at \f$\lambda = 0\f$ by \f$\log y\f$, using the same series and closed-form
+ * branches as box_cox_derivatives().
+ *
+ * \param lambda Transform exponent \f$\lambda\f$.
+ * \param y Positive data value \f$y > 0\f$.
+ * \return Transform value \f$h(\lambda)\f$.
+ *
+ * \see box_cox_derivatives(), box_cox_series_threshold, box_cox_of_data_node_type, \ref engine
+ */
+LAPLACE_HD double box_cox_value(double lambda, double y) {
+  double h0 = 0.0;
+  box_cox_derivatives(lambda, y, 0, &h0);
+  return h0;
+}
+
+
 // ---------------------------------------------------------------------------------------------
 // The node types (plan, section 7.13; note/engine/composer_design.md, piece 1a). Each kind of
 // pointwise_node is a type with its declarations and one function per derivative order; the
@@ -478,6 +579,7 @@ struct node_declaration {
   int max_order = 0;                               ///< highest derivative order provided by the node type
   node_locality locality = node_locality::by_row;  ///< which units the node's output depends on
   bool reads_data_column = false;                  ///< true when the node reads a covariate column from `data_column`
+  bool data_column_positive = false;               ///< true when every value of the node's data column must be > 0
   bool has_inverse = false;          ///< one input, and the output determines it: inverse()
   bool has_start_from_data = false;  ///< start_from_data() exists
   int n_group_kinks = 0;             ///< joint kinks of groups of inputs: declare_node_group_kink()
@@ -512,6 +614,8 @@ struct link_node_type {
   static constexpr node_locality locality = node_locality::by_row;
   /// Does not read a data column (`false`).
   static constexpr bool reads_data_column = false;
+  /// Does not require a positive data column (`false`).
+  static constexpr bool data_column_positive = false;
   /// Output determines the single input (`true`).
   static constexpr bool has_inverse = true;
   /// No separate start from data (`false`).
@@ -620,6 +724,8 @@ struct logistic_curve_node_type {
   static constexpr node_locality locality = node_locality::by_row;
   /// Reads the data column `t` (`true`).
   static constexpr bool reads_data_column = true;
+  /// Does not require the data column to be positive (`false`).
+  static constexpr bool data_column_positive = false;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
   /// Provides start_from_data() (`true`).
@@ -767,6 +873,8 @@ struct smooth_of_value_node_type {
   static constexpr node_locality locality = node_locality::by_row;
   /// Does not read a data column (`false`).
   static constexpr bool reads_data_column = false;
+  /// Does not require a positive data column (`false`).
+  static constexpr bool data_column_positive = false;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
   /// No separate start from data (`false`).
@@ -892,6 +1000,210 @@ struct smooth_of_value_node_type {
 
 /**
  * \ingroup engine
+ * \brief Node type descriptor for the Box-Cox transform of a positive data column, \f$o = (t^\lambda - 1)/\lambda\f$.
+ *
+ * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
+ * \f$h(\lambda) = (t^\lambda - 1)/\lambda\f$ (extended at \f$\lambda = 0\f$ by \f$\log t\f$) and
+ * its derivatives in \f$\lambda\f$ up to order 5 through box_cox_value() and
+ * box_cox_derivatives(). Uses the power series when \f$|\lambda \log t| <\f$
+ * `box_cox_series_threshold` and the closed form otherwise.
+ *
+ * \see pointwise_node, box_cox_value(), box_cox_derivatives(), box_cox_series_threshold, node_declaration, node_input_declaration, \ref engine
+ */
+struct box_cox_of_data_node_type {
+  /// Node kind tag matching `pointwise_node_kind::box_cox_of_data`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::box_cox_of_data;
+  /// Number of value inputs (`1`, for \f$\lambda\f$).
+  static constexpr int n_inputs = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Reads the data column `t` (`true`).
+  static constexpr bool reads_data_column = true;
+  /// Requires every value of the data column `t` to be positive (`true`).
+  static constexpr bool data_column_positive = true;
+  /// Not invertible from the output alone (`false`).
+  static constexpr bool has_inverse = false;
+  /// No separate start from data (`false`).
+  static constexpr bool has_start_from_data = false;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine
+   * \brief Declares the single input \f$\lambda\f$ as smooth and nonlinear.
+   * \return Default smooth, nonlinear `node_input_declaration`.
+   */
+  static node_input_declaration input_declaration(const pointwise_node&, int) { return node_input_declaration{}; }
+  /**
+   * \ingroup engine
+   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
+   * \return `0.0`.
+   */
+  static double inverse(const pointwise_node&, double) { return 0.0; }
+
+  /**
+   * \ingroup engine
+   * \brief Evaluates box_cox_value() at `(x[0], t)`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \return Transform value \f$(t^\lambda - 1)/\lambda\f$.
+   */
+  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return box_cox_value(x[0], t); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the first derivative in \f$\lambda\f$ into `f[0]`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d1(const pointwise_node&, const double* x, double t, double* f) {
+    double h[2];
+    box_cox_derivatives(x[0], t, 1, h);
+    f[0] = h[1];
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the second derivative in \f$\lambda\f$ into `f[0]`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d2(const pointwise_node&, const double* x, double t, double* f) {
+    double h[3];
+    box_cox_derivatives(x[0], t, 2, h);
+    f[0] = h[2];
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the third derivative in \f$\lambda\f$ into `f[0]`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d3(const pointwise_node&, const double* x, double t, double* f) {
+    double h[4];
+    box_cox_derivatives(x[0], t, 3, h);
+    f[0] = h[3];
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fourth derivative in \f$\lambda\f$ into `f[0]`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d4(const pointwise_node&, const double* x, double t, double* f) {
+    double h[5];
+    box_cox_derivatives(x[0], t, 4, h);
+    f[0] = h[4];
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fifth derivative in \f$\lambda\f$ into `f[0]`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d5(const pointwise_node&, const double* x, double t, double* f) {
+    double h[6];
+    box_cox_derivatives(x[0], t, 5, h);
+    f[0] = h[5];
+  }
+};
+
+/**
+ * \ingroup engine
+ * \brief Node type descriptor for the log-Jacobian of the Box-Cox transform, \f$o = (\lambda - 1)\log t\f$.
+ *
+ * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
+ * \f$(\lambda - 1)\log t\f$ directly for all \f$\lambda\f$ (no series branch is needed). Its
+ * first derivative in \f$\lambda\f$ is \f$\log t\f$ and all derivatives of orders 2 through 5
+ * are zero; the input is declared linear.
+ *
+ * \see pointwise_node, box_cox_of_data_node_type, node_declaration, node_input_declaration, \ref engine
+ */
+struct box_cox_log_jacobian_node_type {
+  /// Node kind tag matching `pointwise_node_kind::box_cox_log_jacobian`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::box_cox_log_jacobian;
+  /// Number of value inputs (`1`, for \f$\lambda\f$).
+  static constexpr int n_inputs = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Reads the data column `t` (`true`).
+  static constexpr bool reads_data_column = true;
+  /// Requires every value of the data column `t` to be positive (`true`).
+  static constexpr bool data_column_positive = true;
+  /// Not invertible from the output alone (`false`).
+  static constexpr bool has_inverse = false;
+  /// No separate start from data (`false`).
+  static constexpr bool has_start_from_data = false;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine
+   * \brief Declares the single input \f$\lambda\f$ as smooth and linear.
+   * \return Smooth `node_input_declaration` with `linearity = node_linearity::linear`.
+   */
+  static node_input_declaration input_declaration(const pointwise_node&, int) {
+    node_input_declaration d;
+    d.linearity = node_linearity::linear;
+    return d;
+  }
+  /**
+   * \ingroup engine
+   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
+   * \return `0.0`.
+   */
+  static double inverse(const pointwise_node&, double) { return 0.0; }
+
+  /**
+   * \ingroup engine
+   * \brief Evaluates \f$(\lambda - 1)\log t\f$ at `(x[0], t)`.
+   * \param x Input array of length 1 holding \f$\lambda\f$.
+   * \param t Positive data value \f$t > 0\f$.
+   * \return Log-Jacobian \f$(\lambda - 1)\log t\f$.
+   */
+  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return (x[0] - 1.0) * Kokkos::log(t); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the first derivative \f$\log t\f$ into `f[0]`.
+   * \param t Positive data value \f$t > 0\f$.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d1(const pointwise_node&, const double*, double t, double* f) { f[0] = Kokkos::log(t); }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the second derivative (`0.0`) into `f[0]`.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d2(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the third derivative (`0.0`) into `f[0]`.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d3(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fourth derivative (`0.0`) into `f[0]`.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d4(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
+  /**
+   * \ingroup engine
+   * \brief Evaluates the fifth derivative (`0.0`) into `f[0]`.
+   * \param f Output array of length 1.
+   */
+  LAPLACE_HD static void d5(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
+};
+
+/**
+ * \ingroup engine
  * \brief Compile-time list of pointwise node types.
  *
  * \tparam Ts Node type descriptors.
@@ -903,13 +1215,16 @@ struct node_type_list {};
  * \ingroup engine
  * \brief Node types of the library in the order of their `pointwise_node_kind` values.
  *
- * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`, then
- * `logistic_curve_node_type`, then `smooth_of_value_node_type`). Kernels and host helpers dispatch
- * from `pointwise_node::kind` through this list.
+ * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`,
+ * `logistic_curve_node_type`, `smooth_of_value_node_type`, `box_cox_of_data_node_type`,
+ * `box_cox_log_jacobian_node_type`). Kernels and host helpers dispatch from `pointwise_node::kind`
+ * through this list.
  *
- * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, visit_node_type(), \ref engine
+ * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, visit_node_type(), \ref engine
  */
-using library_node_types = node_type_list<link_node_type, logistic_curve_node_type, smooth_of_value_node_type>;
+using library_node_types =
+    node_type_list<link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type,
+                   box_cox_log_jacobian_node_type>;
 
 namespace detail_node {
 template <class... Ts>
@@ -956,15 +1271,16 @@ void visit_node_type(pointwise_node_kind kind, F&& f) {
  *
  * \param nd Pointwise node.
  * \return `node_declaration` filled from `T::n_inputs`, `T::max_order`, `T::locality`,
- *         `T::reads_data_column`, `T::has_inverse`, and `T::has_start_from_data`.
+ *         `T::reads_data_column`, `T::data_column_positive`, `T::has_inverse`,
+ *         `T::has_start_from_data`, and `T::n_group_kinks`.
  * \see node_declaration, declare_node_input(), visit_node_type(), \ref engine
  */
 inline node_declaration declare_node(const pointwise_node& nd) {
   node_declaration d;
   visit_node_type(nd.kind, [&](auto p) {
     using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
-    d = {T::n_inputs, T::max_order, T::locality, T::reads_data_column, T::has_inverse, T::has_start_from_data,
-         T::n_group_kinks};
+    d = {T::n_inputs, T::max_order, T::locality, T::reads_data_column, T::data_column_positive, T::has_inverse,
+         T::has_start_from_data, T::n_group_kinks};
   });
   return d;
 }
