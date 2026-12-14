@@ -37,6 +37,22 @@
 // eigen_modified_iterations in the report counts these iterations. An infinite
 // eigen_floor turns the correction off.
 //
+// Coordinates held at a kink (Giovanni, 2026-12-14, route A): before the correction
+// above, and on the sparse route before the scaled shift below, the held set at x is
+// taken (the test of the free-set route below at z = x: coordinate j sits at a kink
+// and its smooth gradient lies inside the kink's subdifferential by a relative margin
+// of sqrt(eps); for a lasso of rate c at 0, |g_j| (1 + sqrt(eps)) <= c). When it is not
+// empty and H restricted to the other coordinates has a Cholesky factor, H is left as
+// observed: the inner solve keeps the held coordinates at x_j, the inner measure and the
+// decrement (1/2) d'Hd = (1/2) d_F'H_FF d_F read the restricted factor, and the decrement
+// is defined. A point where it is 0 is a strict local minimum of s + r (H_FF positive
+// definite, each held gradient strictly inside its kink). Counted in
+// held_restricted_iterations. The full observed H was indefinite at every point of a
+// Box-Cox response model with a lasso on a slope held at 0 (smallest eigenvalue -28
+// through the held slope, +6.4 on the free block), and each corrected iteration's NaN
+// decrement ran the fit to its budget. Needs coordinate access (the coordinate-descent
+// route); an H that the floor stage repairs, and every H with a factor, are as before.
+//
 // The inner solve stops when its measure at the iterate z, (1/2) G'H^-1 G with
 // G the model's proximal gradient mapping at z (step 1/L), is at most
 // inner_fraction (default 0.01) times the current proximal Newton decrement
@@ -190,7 +206,16 @@ inline double half_curvature(const optimizer_point& z, const optimizer_point& x,
  * Stationarity is the proximal Newton decrement \f$\delta = \frac{1}{2} d^\top H d\f$ in the objective's units.
  * When the Cholesky factorization of \f$H\f$ fails and its smallest eigenvalue is below \f$-\eta\max_i|w_i|\f$
  * from \f$H = V\operatorname{diag}(w)V^\top\f$ (\f$\eta =\f$ `eigen_floor`, default \f$10^{-8}\f$; infinite disables),
- * \f$H\f$ is replaced by \f$V\operatorname{diag}(\max(|w_i|, \eta\max_k|w_k|))V^\top\f$ while leaving positive semidefinite
+ * under coordinate descent `run()` first tests which penalized coordinates are held at a kink at \f$x\f$ (those whose
+ * scalar proximal operator returns \f$x_j\f$ for targets \f$x_j - g_j / a_j\f$ shifted by \f$\sqrt{\varepsilon}\f$ of
+ * their size to both sides, with \f$a_j = H_{jj}\f$ damped when \f$H_{jj} \le \rho_j\f$; \f$|g_j|(1 + \sqrt{\varepsilon}) \le \zeta\f$
+ * for a lasso of rate \f$\zeta\f$ at \f$x_j = 0\f$). If at least one coordinate is held and either the free set \f$F\f$ is
+ * empty or \f$H_{FF}\f$ has a Cholesky factor (or a sparse \f$L D L^\top\f$ factor on `sparse_curvature_matrix`, where
+ * this check sits between \f$H + \delta I\f$ and the scaled shift), \f$H\f$ is left as observed: the inner sweep keeps
+ * held coordinates at \f$x_j\f$, the inner measure reads \f$\frac{1}{2} G_F^\top H_{FF}^{-1} G_F\f$, `decrement` is
+ * \f$\frac{1}{2} d_F^\top H_{FF} d_F\f$, `final_factorization` is `positive_definite`,
+ * `optimizer_report::held_restricted_iterations` is incremented, and \f$\delta = 0\f$ certifies a strict local minimum.
+ * Otherwise, \f$H\f$ is replaced by \f$V\operatorname{diag}(\max(|w_i|, \eta\max_k|w_k|))V^\top\f$ while leaving positive semidefinite
  * singular matrices untouched; corrected iterations report quiet NaN `decrement`, keep the observed `final_factorization`,
  * and increment `optimizer_report::eigen_modified_iterations`.
  * When \f$H\f$ restricted to the free coordinates (those not held at a kink) has no Cholesky factor and \f$H\f$ is finite,
@@ -257,7 +282,12 @@ struct proximal_newton_optimizer {
    * \brief Runs proximal Newton from `x0`.
    *
    * When the Cholesky factorization of \f$H\f$ fails and its smallest eigenvalue is below \f$-\eta\max_i|w_i|\f$
-   * (\f$\eta =\f$ `eigen_floor`, infinite disables), \f$H\f$ is replaced by its eigenvalue-corrected form; an \f$H\f$
+   * (\f$\eta =\f$ `eigen_floor`, infinite disables), under coordinate descent `run()` first checks for coordinates held at
+   * a kink at \f$x\f$ (\ref optimizers_proximal_held): if at least one coordinate is held and the free block \f$H_{FF}\f$
+   * is empty or has a factor, \f$H\f$ is left as observed, the held coordinates stay at \f$x_j\f$, `decrement` and the
+   * inner measure read the restricted factor (`final_factorization` is `positive_definite`), and
+   * `held_restricted_iterations` is incremented. Otherwise \f$H\f$ is replaced by its eigenvalue-corrected form
+   * (on `sparse_curvature_matrix`, this restriction sits between \f$H + \delta I\f$ and the scaled shift); an \f$H\f$
    * without a factor that the correction leaves (positive semidefinite and singular, or without a decomposition) is
    * replaced by \f$H + \delta I\f$ (\f$\delta =\f$ `sparse_floor` \f$\max_j |H_{jj}|\f$) when that has a factor, counted in
    * `floored_iterations`. Corrected iterations report quiet NaN `decrement` and increment
@@ -398,6 +428,95 @@ struct proximal_newton_optimizer {
     if (!std::isfinite(f)) return finish(optimizer_status::start_not_admissible);
 
     for (int k = 0;; ++k) {
+      // Without a Cholesky factor of H, the factor of H restricted to the free
+      // coordinates at z: the unpenalized ones and the penalized ones not held at
+      // a kink (Giovanni, 2026-11-18). Coordinate j is held when its scalar prox
+      // returns z_j for targets on both sides of z_j - (g_j + u_j) / a_j,
+      // perturbed by sqrt(eps) of their size: it lies inside the set that the prox
+      // maps to the kink. A lasso with p > n has a singular X'X but a positive
+      // definite block on its support. Needs coordinate access and a sweep of
+      // coordinate descent (a_j); otherwise every coordinate is free.
+      std::vector<int> free;
+      std::optional<typename curvature_solver_for<dense_curvature_matrix>::type> free_solver;
+      auto compute_free = [&]() {
+        free.clear();
+        for (int j = 0; j < n; ++j) {
+          bool held = false;
+          if constexpr (coordinate_composite_objective<O>) {
+            const int b = block[std::size_t(j)];
+            if (use_cd && b >= 0) {
+              const double a = a_of[std::size_t(j)], target = z(j) - (g(j) + u(j)) / a;
+              const double delta = std::sqrt(std::numeric_limits<double>::epsilon()) * (std::abs(target) + std::abs(z(j))) +
+                                   std::numeric_limits<double>::min();
+              const int jl = local[std::size_t(j)];
+              held = objective.nonsmooth_coordinate_prox(b, jl, target + delta, 1.0 / a) == z(j) &&
+                     objective.nonsmooth_coordinate_prox(b, jl, target - delta, 1.0 / a) == z(j);
+            }
+          }
+          if (!held) free.push_back(j);
+        }
+      };
+      auto factor_free = [&]() {
+        const int m = static_cast<int>(free.size());
+        if constexpr (sparse) {
+          // the principal submatrix in the lower-triangle layout (diagonal first, rows sorted, as in H);
+          // a new solver, and so a new symbolic analysis, only when the free set changed
+          std::vector<int> position(static_cast<std::size_t>(n), -1);
+          for (int r = 0; r < m; ++r) position[std::size_t(free[std::size_t(r)])] = r;
+          H_free_sparse.n = m;
+          H_free_sparse.col_ptr.assign(std::size_t(m) + 1, 0);
+          H_free_sparse.row_idx.clear(), H_free_sparse.values.clear();
+          for (int c = 0; c < m; ++c) {
+            const int j = free[std::size_t(c)];
+            for (int q = H.col_ptr[j]; q < H.col_ptr[j + 1]; ++q)
+              if (position[std::size_t(H.row_idx[q])] >= 0) {
+                H_free_sparse.row_idx.push_back(position[std::size_t(H.row_idx[q])]);
+                H_free_sparse.values.push_back(H.values[std::size_t(q)]);
+              }
+            H_free_sparse.col_ptr[std::size_t(c) + 1] = static_cast<int>(H_free_sparse.row_idx.size());
+          }
+          if (!sparse_free_solver || free != free_previous) sparse_free_solver.emplace(m), free_previous = free;
+          return sparse_free_solver->factorize(H_free_sparse);
+        } else {
+          dense_curvature_matrix H_free("H_free", m, m);
+          for (int c = 0; c < m; ++c)
+            for (int r = 0; r < m; ++r) H_free(r, c) = H(free[std::size_t(r)], free[std::size_t(c)]);
+          free_solver.emplace(m);
+          return free_solver->factorize(H_free);
+        }
+      };
+      auto factorize_free = [&]() {
+        compute_free();
+        return factor_free();
+      };
+      // An indefinite H whose restriction to the coordinates not held at x has a factor (route A,
+      // Giovanni, 2026-12-14): the held set is the one above at z = x, u = 0, with each coordinate's
+      // curvature a_j as the sweep damps it; the step then keeps the held coordinates and its model, the
+      // decrement and the inner measure read the restricted factor. Tried only where the rule below would
+      // correct an indefinite H (the eigenvalue correction, the scaled shift), so every other iteration
+      // is as before (header comment).
+      bool restricted = false;
+      std::vector<char> held_mask;
+      auto try_restrict = [&]() {
+        if (!use_cd) return false;
+        Kokkos::deep_copy(z, x);
+        for (int i = 0; i < n; ++i) u(i) = 0.0;
+        double diag_max = 0.0;
+        for (int j = 0; j < n; ++j) diag_max = std::max(diag_max, std::abs(diagonal(j)));
+        const double floor = std::max(1e-8 * diag_max, std::numeric_limits<double>::min());
+        for (int j = 0; j < n; ++j) {
+          double a = diagonal(j);
+          if (block[std::size_t(j)] >= 0 && a <= rho_of[std::size_t(j)]) a = std::max(rho_of[std::size_t(j)] / rho_safety, floor);
+          a_of[std::size_t(j)] = a;
+        }
+        compute_free();
+        if (static_cast<int>(free.size()) == n) return false;
+        if (!free.empty() && factor_free() != curvature_factorization::positive_definite) return false;
+        held_mask.assign(static_cast<std::size_t>(n), 1);
+        for (int j : free) held_mask[std::size_t(j)] = 0;
+        ++report.held_restricted_iterations;
+        return true;
+      };
       report.final_factorization = solver.factorize(H);
       // an indefinite H gets its eigenvalues corrected (header comment); the report
       // keeps the factorization of the observed H
@@ -408,7 +527,7 @@ struct proximal_newton_optimizer {
             laplace::dense::symmetric_eigen_decomposition(H, eigenvalues, eigenvectors).success) {
           const double w_abs = std::max(std::abs(eigenvalues(0)), std::abs(eigenvalues(n - 1)));
           const double floor = std::max(eigen_floor * w_abs, std::numeric_limits<double>::min());
-          if (eigenvalues(0) < -floor) {
+          if (eigenvalues(0) < -floor && !(restricted = try_restrict())) {
             eigen_modified = true;
             ++report.eigen_modified_iterations;
             for (int c = 0; c < n; ++c)
@@ -422,7 +541,9 @@ struct proximal_newton_optimizer {
         }
       } else if (report.final_factorization == curvature_factorization::not_positive_definite) {
         // the rule for a sparse H without a factor (header comment)
-        const auto repair = detail::sparse_floor_or_shift(solver, H, sparse_floor, sparse_shift_start, sparse_shift_growth, true);
+        auto repair = detail::sparse_floor_or_shift(solver, H, sparse_floor, sparse_shift_start, sparse_shift_growth, true, false);
+        if (repair == detail::sparse_curvature_repair::none && !(restricted = try_restrict()))
+          repair = detail::sparse_floor_or_shift(solver, H, sparse_floor, sparse_shift_start, sparse_shift_growth, false);
         if (repair == detail::sparse_curvature_repair::floored) {
           floored = true;
           ++report.floored_iterations;
@@ -434,7 +555,7 @@ struct proximal_newton_optimizer {
       if constexpr (!sparse) {
         // a dense H without a factor that the eigenvalue correction leaves (its smallest eigenvalue not
         // below the floor, or no decomposition): H + delta I as on the sparse route (header comment)
-        if (!eigen_modified && report.final_factorization == curvature_factorization::not_positive_definite) {
+        if (!eigen_modified && !restricted && report.final_factorization == curvature_factorization::not_positive_definite) {
           double gamma = 0.0;
           for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(H(j, j)));
           const double delta = sparse_floor * gamma;
@@ -471,61 +592,6 @@ struct proximal_newton_optimizer {
       }
       if (rho > 0.0) L = std::max(L, rho / rho_safety);
       const double t = L > 0.0 ? 1.0 / L : 1.0;
-      // Without a Cholesky factor of H, the factor of H restricted to the free
-      // coordinates at z: the unpenalized ones and the penalized ones not held at
-      // a kink (Giovanni, 2026-11-18). Coordinate j is held when its scalar prox
-      // returns z_j for targets on both sides of z_j - (g_j + u_j) / a_j,
-      // perturbed by sqrt(eps) of their size: it lies inside the set that the prox
-      // maps to the kink. A lasso with p > n has a singular X'X but a positive
-      // definite block on its support. Needs coordinate access and a sweep of
-      // coordinate descent (a_j); otherwise every coordinate is free.
-      std::vector<int> free;
-      std::optional<typename curvature_solver_for<dense_curvature_matrix>::type> free_solver;
-      auto factorize_free = [&]() {
-        free.clear();
-        for (int j = 0; j < n; ++j) {
-          bool held = false;
-          if constexpr (coordinate_composite_objective<O>) {
-            const int b = block[std::size_t(j)];
-            if (use_cd && b >= 0) {
-              const double a = a_of[std::size_t(j)], target = z(j) - (g(j) + u(j)) / a;
-              const double delta = std::sqrt(std::numeric_limits<double>::epsilon()) * (std::abs(target) + std::abs(z(j))) +
-                                   std::numeric_limits<double>::min();
-              const int jl = local[std::size_t(j)];
-              held = objective.nonsmooth_coordinate_prox(b, jl, target + delta, 1.0 / a) == z(j) &&
-                     objective.nonsmooth_coordinate_prox(b, jl, target - delta, 1.0 / a) == z(j);
-            }
-          }
-          if (!held) free.push_back(j);
-        }
-        const int m = static_cast<int>(free.size());
-        if constexpr (sparse) {
-          // the principal submatrix in the lower-triangle layout (diagonal first, rows sorted, as in H);
-          // a new solver, and so a new symbolic analysis, only when the free set changed
-          std::vector<int> position(static_cast<std::size_t>(n), -1);
-          for (int r = 0; r < m; ++r) position[std::size_t(free[std::size_t(r)])] = r;
-          H_free_sparse.n = m;
-          H_free_sparse.col_ptr.assign(std::size_t(m) + 1, 0);
-          H_free_sparse.row_idx.clear(), H_free_sparse.values.clear();
-          for (int c = 0; c < m; ++c) {
-            const int j = free[std::size_t(c)];
-            for (int q = H.col_ptr[j]; q < H.col_ptr[j + 1]; ++q)
-              if (position[std::size_t(H.row_idx[q])] >= 0) {
-                H_free_sparse.row_idx.push_back(position[std::size_t(H.row_idx[q])]);
-                H_free_sparse.values.push_back(H.values[std::size_t(q)]);
-              }
-            H_free_sparse.col_ptr[std::size_t(c) + 1] = static_cast<int>(H_free_sparse.row_idx.size());
-          }
-          if (!sparse_free_solver || free != free_previous) sparse_free_solver.emplace(m), free_previous = free;
-          return sparse_free_solver->factorize(H_free_sparse);
-        } else {
-          dense_curvature_matrix H_free("H_free", m, m);
-          for (int c = 0; c < m; ++c)
-            for (int r = 0; r < m; ++r) H_free(r, c) = H(free[std::size_t(r)], free[std::size_t(c)]);
-          free_solver.emplace(m);
-          return free_solver->factorize(H_free);
-        }
-      };
       // The inner measure at z: with G = (z - prox_{t r}(z - t (g + u))) / t the
       // model's gradient mapping, (1/2) G'H^-1 G when H has a Cholesky factor (the
       // suboptimality of z in the model, to first order); without one, the same
@@ -540,6 +606,18 @@ struct proximal_newton_optimizer {
         objective.nonsmooth_prox(v, t, h);
         for (int i = 0; i < n; ++i) v(i) = (z(i) - h(i)) / t;
         if (positive_definite && solver.newton_direction(v, h)) return -0.5 * detail::dot(v, h);
+        if (restricted) {
+          // the model of a restricted iteration is on the free coordinates only
+          const int m = static_cast<int>(free.size());
+          if (m == 0) return 0.0;
+          optimizer_vector gf("gf", m), hf("hf", m);
+          for (int r = 0; r < m; ++r) gf(r) = v(free[std::size_t(r)]);
+          bool solved = false;
+          if constexpr (sparse) solved = sparse_free_solver->newton_direction(gf, hf);
+          else solved = free_solver->newton_direction(gf, hf);
+          if (solved) return -0.5 * detail::dot(gf, hf);
+          return 0.5 * t * detail::dot(gf, gf);
+        }
         if (!positive_definite && use_cd && factorize_free() == curvature_factorization::positive_definite) {
           const int m = static_cast<int>(free.size());
           optimizer_vector gf("gf", m), hf("hf", m);
@@ -566,6 +644,7 @@ struct proximal_newton_optimizer {
           const double floor = std::max(1e-8 * diag_max, std::numeric_limits<double>::min());
           for (int sweep = 0; sweep < max_inner_sweeps && !inner_met; ++sweep) {
             for (int j = 0; j < n; ++j) {
+              if (restricted && held_mask[std::size_t(j)]) continue;
               const int b = block[std::size_t(j)];
               double a = diagonal(j);
               if (b >= 0 && a <= rho_of[std::size_t(j)]) {
@@ -611,8 +690,9 @@ struct proximal_newton_optimizer {
       }
 
       // the factor that decides whether the decrement is defined
-      bool factor_ok = positive_definite;
-      if (!positive_definite && report.final_factorization != curvature_factorization::non_finite) {
+      bool factor_ok = positive_definite || restricted;
+      if (restricted) report.final_factorization = curvature_factorization::positive_definite;
+      else if (!positive_definite && report.final_factorization != curvature_factorization::non_finite) {
         report.final_factorization = factorize_free();
         factor_ok = report.final_factorization == curvature_factorization::positive_definite;
       }

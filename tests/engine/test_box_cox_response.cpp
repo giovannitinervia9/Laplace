@@ -575,13 +575,14 @@ TEST_CASE("engine box_cox response: the cubic correction with a lasso") {
   };
   const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
 
-  // lambda (coordinate 3) is held. With it free, proximal Newton does not converge on this lasso model: the full
-  // observed information of the inner problem is indefinite at every point it visits (smallest eigenvalue -35 at
-  // the start, about -28 along the path, its eigenvector on lambda, b1 and s0), while restricted to the
-  // coordinates off their kinks (b1 pinned at its kink removed) it is positive definite, smallest eigenvalue 5.6
-  // to 7.6 from the first iteration; proximal Newton factorizes the information on every coordinate, and a
-  // response through a node has no expected information to fall back on (row_kernel_counts::expected_unavailable).
-  // Without the lasso the fit with lambda free converges (smallest eigenvalue +7.98).
+  // lambda (coordinate 3) is held. With it free, the inner fit converges (proximal Newton keeps b1 at its kink and
+  // steps on the other coordinates) to b0 = 0.3945, b1 = 0, s0 = -1.4375, lambda = -0.0567, a strict local minimum:
+  // the smooth gradient on b1 is -206.9, inside the rate 250, and the information restricted to the coordinates
+  // off their kinks is positive definite (smallest eigenvalue +6.38). The criterion is still +inf there
+  // (not_positive_definite): the full information is indefinite along a direction that carries b1 (smallest
+  // eigenvalue -28.05, eigenvector -0.35 on b1, 0.74 on s0, 0.57 on lambda), and the Gaussian-lasso integral over
+  // it does not exist. So lambda stays fixed here. Without the lasso the fit with lambda free converges (smallest
+  // eigenvalue +7.98).
   le::laplace_marginal_criterion<bc_distribs> crit(m, pen, hyper, {}, {3}, x0, tight());
   REQUIRE(crit.n_outer() == 1);
 

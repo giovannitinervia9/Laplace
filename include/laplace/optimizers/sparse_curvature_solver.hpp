@@ -192,10 +192,11 @@ enum class sparse_curvature_repair : int { none, floored, shifted };
 // D = diag(max(|H_jj|, delta)), delta the same bound, for t = shift_start multiplied by shift_growth until the
 // factorization succeeds, while t stays finite (from 1e-6 by 10, at most 315 tries before t overflows). The
 // matrix taken is written into H and the solver holds its factor; with none (a non-finite entry, or
-// shift_growth <= 1 after the first try) H is left as given and `none` is returned.
+// shift_growth <= 1 after the first try) H is left as given and `none` is returned. Without shift_stage only the
+// floor stage is tried (proximal Newton tries the restriction to the free coordinates between the two stages).
 inline sparse_curvature_repair sparse_floor_or_shift(sparse_curvature_solver& solver, sparse_curvature_matrix& H,
                                                      double floor_rel, double shift_start, double shift_growth,
-                                                     bool floor_stage) {
+                                                     bool floor_stage, bool shift_stage = true) {
   const int n = H.n;
   double gamma = 0.0;
   for (int j = 0; j < n; ++j) gamma = std::max(gamma, std::abs(H.values[std::size_t(H.col_ptr[j])]));
@@ -204,6 +205,7 @@ inline sparse_curvature_repair sparse_floor_or_shift(sparse_curvature_solver& so
     for (int j = 0; j < n; ++j) H.values[std::size_t(H.col_ptr[j])] += delta;  // the factor is of this H already
     return sparse_curvature_repair::floored;
   }
+  if (!shift_stage) return sparse_curvature_repair::none;
   std::vector<double> d0(static_cast<std::size_t>(n));
   for (int j = 0; j < n; ++j) d0[std::size_t(j)] = H.values[std::size_t(H.col_ptr[j])];
   const double d_min = std::max(delta, std::numeric_limits<double>::min());

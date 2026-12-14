@@ -268,6 +268,91 @@ gaussian_scale_objective make_gaussian_scale_problem(int n, int p) {
   return o;
 }
 
+// Smooth objective on two coordinates whose curvature is indefinite near x1 = 0 when e > 0:
+// s(x) = a x0^2 / 2 + c x0 x1 - e x1^2 / 2 + q x1^4 / 4 + k x0^4 / 4 + b0 x0 + b1 x1.
+struct held_kink_dense {
+  using curvature_type = lo::dense_curvature_matrix;
+  double a, c, e, q, k, b0, b1;
+
+  double value(const lo::optimizer_point& v) {
+    const double x0 = v(0), x1 = v(1);
+    const double x0_2 = x0 * x0, x1_2 = x1 * x1;
+    return 0.5 * a * x0_2 + c * x0 * x1 - 0.5 * e * x1_2 + 0.25 * q * x1_2 * x1_2 + 0.25 * k * x0_2 * x0_2 +
+           b0 * x0 + b1 * x1;
+  }
+  double value_gradient(const lo::optimizer_point& v, const lo::optimizer_vector& g) {
+    const double x0 = v(0), x1 = v(1);
+    g(0) = a * x0 + c * x1 + k * x0 * x0 * x0 + b0;
+    g(1) = c * x0 - e * x1 + q * x1 * x1 * x1 + b1;
+    return value(v);
+  }
+  double value_gradient_curvature(const lo::optimizer_point& v, const lo::optimizer_vector& g, curvature_type& H) {
+    const double x0 = v(0), x1 = v(1);
+    H(0, 0) = a + 3.0 * k * x0 * x0;
+    H(0, 1) = c;
+    H(1, 0) = c;
+    H(1, 1) = -e + 3.0 * q * x1 * x1;
+    return value_gradient(v, g);
+  }
+};
+
+// The same smooth objective with a sparse lower-triangle curvature in compressed columns.
+struct held_kink_sparse {
+  using curvature_type = lo::sparse_curvature_matrix;
+  double a, c, e, q, k, b0, b1;
+
+  double value(const lo::optimizer_point& v) {
+    const double x0 = v(0), x1 = v(1);
+    const double x0_2 = x0 * x0, x1_2 = x1 * x1;
+    return 0.5 * a * x0_2 + c * x0 * x1 - 0.5 * e * x1_2 + 0.25 * q * x1_2 * x1_2 + 0.25 * k * x0_2 * x0_2 +
+           b0 * x0 + b1 * x1;
+  }
+  double value_gradient(const lo::optimizer_point& v, const lo::optimizer_vector& g) {
+    const double x0 = v(0), x1 = v(1);
+    g(0) = a * x0 + c * x1 + k * x0 * x0 * x0 + b0;
+    g(1) = c * x0 - e * x1 + q * x1 * x1 * x1 + b1;
+    return value(v);
+  }
+  double value_gradient_curvature(const lo::optimizer_point& v, const lo::optimizer_vector& g, curvature_type& H) {
+    const double x0 = v(0), x1 = v(1);
+    if (H.row_idx.empty()) H.n = 2, H.col_ptr = {0, 2, 3}, H.row_idx = {0, 1, 1};
+    H.values = {a + 3.0 * k * x0 * x0, c, -e + 3.0 * q * x1 * x1};
+    return value_gradient(v, g);
+  }
+};
+
+template <class S>
+void check_held_kink(const char* label) {
+  S smooth{2.0, 1.0, 3.0, 1.0, 0.0, -1.0, 0.5};
+  const double lam = 5.0;
+  lo::penalized_objective<S, lasso_penalty> objective(smooth, 2, lo::attach_penalty(make_lasso(1), 1, {lam}));
+  lo::proximal_newton_optimizer<> pn;
+  pn.stop_rule.tolerance = 1e-14;
+
+  const double starts[2][2] = {{3.0, 0.0}, {3.0, 1.0}};
+  const char* start_labels[2] = {"(3, 0)", "(3, 1)"};
+  for (int s = 0; s < 2; ++s) {
+    lo::optimizer_vector x0("x0", 2);
+    x0(0) = starts[s][0];
+    x0(1) = starts[s][1];
+    const auto r = lo::minimize(pn, objective, x0);
+    MESSAGE(std::string(label), " start ", std::string(start_labels[s]), ": status ", int(r.status), ", iterations ", r.iterations,
+            ", held_restricted ", r.held_restricted_iterations, ", eigen_modified ", r.eigen_modified_iterations,
+            ", shifted ", r.shifted_iterations, ", floored ", r.floored_iterations, ", decrement ", r.decrement,
+            ", point (", r.point(0), ", ", r.point(1), ")");
+    CHECK(lo::optimizer_succeeded(r.status));
+    CHECK(r.point(1) == 0.0);
+    CHECK(std::abs(r.point(0) - 0.5) <= 1e-12);
+    CHECK(r.held_restricted_iterations >= 1);
+    CHECK(std::isfinite(r.decrement));
+    CHECK(r.final_factorization == lo::curvature_factorization::positive_definite);
+    if (s == 0) {
+      CHECK(r.eigen_modified_iterations == 0);
+      CHECK(r.shifted_iterations == 0);
+    }
+  }
+}
+
 }  // namespace proximal_test
 
 TEST_CASE("proximal methods: an indefinite Hessian (the scale modelled) gets its eigenvalues corrected") {
@@ -542,5 +627,46 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
       CHECK(e3 <= 5e-6);
       CHECK(std::abs(o3) <= 4e-10);
     }
+  }
+}
+
+TEST_CASE("proximal methods: coordinates held at a kink keep an indefinite curvature uncorrected") {
+  using namespace proximal_test;
+  check_held_kink<held_kink_dense>("dense");
+  check_held_kink<held_kink_sparse>("sparse");
+}
+
+TEST_CASE("proximal methods: a held kink whose free block is indefinite keeps the old rule") {
+  using namespace proximal_test;
+  const double lam = 5.0;
+  lo::proximal_newton_optimizer<> pn;
+  pn.stop_rule.tolerance = 1e-14;
+  pn.max_iterations = 0;
+  lo::optimizer_vector x0("x0", 2);
+  x0(0) = 0.2;
+  x0(1) = 0.0;
+
+  {
+    held_kink_dense smooth{-1.0, 1.0, 3.0, 1.0, 1.0, 0.0, 0.5};
+    lo::penalized_objective<held_kink_dense, lasso_penalty> objective(smooth, 2,
+                                                                      lo::attach_penalty(make_lasso(1), 1, {lam}));
+    const auto r = lo::minimize(pn, objective, x0);
+    MESSAGE("dense: status ", int(r.status), ", held_restricted ", r.held_restricted_iterations, ", eigen_modified ",
+            r.eigen_modified_iterations, ", decrement ", r.decrement);
+    CHECK(r.status == lo::optimizer_status::iteration_budget);
+    CHECK(r.held_restricted_iterations == 0);
+    CHECK(r.eigen_modified_iterations == 1);
+    CHECK(std::isnan(r.decrement));
+  }
+  {
+    held_kink_sparse smooth{-1.0, 1.0, 3.0, 1.0, 1.0, 0.0, 0.5};
+    lo::penalized_objective<held_kink_sparse, lasso_penalty> objective(smooth, 2,
+                                                                       lo::attach_penalty(make_lasso(1), 1, {lam}));
+    const auto r = lo::minimize(pn, objective, x0);
+    MESSAGE("sparse: status ", int(r.status), ", held_restricted ", r.held_restricted_iterations, ", shifted ",
+            r.shifted_iterations, ", decrement ", r.decrement);
+    CHECK(r.held_restricted_iterations == 0);
+    CHECK(r.shifted_iterations == 1);
+    CHECK(std::isnan(r.decrement));
   }
 }

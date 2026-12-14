@@ -281,6 +281,11 @@ struct optimizer_report {
   int floor_certified_iterations = 0;
   /**
    * \ingroup optimizers
+   * \brief Iterations of proximal Newton whose indefinite \f$H\f$ was not corrected because its restriction to the coordinates not held at a kink has a Cholesky factor: the step keeps the held coordinates and the decrement is read through that factor; \f$0\f$ otherwise (default \f$0\f$).
+   */
+  int held_restricted_iterations = 0;
+  /**
+   * \ingroup optimizers
    * \brief Whether `decrement` is proximal Newton's fallback measure (default `false`).
    *
    * True when proximal Newton reports the proximal gradient mapping measure in
