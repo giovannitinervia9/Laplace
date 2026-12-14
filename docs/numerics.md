@@ -19985,3 +19985,100 @@ The four row kernels that differ are truncated binomial ones in `test_unit_recor
 Level within the spread, except `lk3` at order `5`, `2` per cent slower in the median (`5.339` against `5.234`).
 
 **Open.** `R` free: a smooth node in a model with more than `3` linear predictors needs the engine's `R` cap raised (a later piece). The compile time of the final tree's units was not measured.
+
+## The node layer: one kernel per distrib at its own P, and a run-time form for any E and P (2026-12-14)
+
+**What.** `include/laplace/engine/row_kernels.hpp`, `outer_rows.hpp`, `row_model.hpp`, `detail/row_block_body.inc`,
+`detail/outer_block_body.inc`, and the new `detail/runtime_layer_sizes.hpp`, `detail/runtime_rows.hpp`,
+`detail/runtime_outer.hpp`. The work of a unit that does not depend on the distrib is a layer of shared functions
+(namespace `detail_layer`): the forward step computes the linear predictors `eta` from the design, walks the
+pointwise nodes and returns `theta`; the backward step carries the distrib's derivatives in `theta` to the `E`
+directions of the unit (`E = R`, or `R + 1` in a model with a `smooth_of_value` node) by the chain rule and spreads
+them over the design entries, or runs the outer pass's contractions. A distrib's kernel is compiled once at its own
+`P` and calls the distrib between the two steps; the kernels no longer switch on `R` (`assemble_rows<D, Q, Smooth>`,
+`assemble_outer_rows<D, Order, Info, Smooth>`). The layer has two forms:
+
+- the compile-time form, `predictor_value<E, K>` for `E = 1` to `4`, chosen by a switch inside the shared
+  functions, which are not inlined and are compiled once per `(P, order)`;
+- the run-time form (namespace `detail_runtime`): `E`, `P` and the number of a node's inputs are run-time
+  integers, every value and array of one unit lives in a workspace per thread on the `scratch` route, after the
+  block's sums, and the chain rule of every order `k <= 5` enumerates the set partitions of the `k` positions over
+  the inputs whose derivative along a block is nonzero. It runs for a model without a `smooth_of_value` node with
+  `R > 4` or `P > 8` (`row_runtime_layer()`); tests force it with `detail_scratch::force_runtime_layer`.
+
+`row_predictor_capacity` goes from `4` to `32` and `row_param_capacity` from `6` to `32`; a model with a
+`smooth_of_value` node keeps `R <= 3`. `row_model_view::param_value` holds the value indices as `signed char`.
+`row_block_scratch_bytes()` and the outer passes' scratch check include the workspace. No chunked launch is
+needed: Kokkos reserves level-1 scratch only for the teams that run at once, which the existing memory check
+already bounds.
+
+**Accuracy.** On `gcc` at `1`, `2`, `4`, `8` and `16` threads (`tests/engine/test_node_layer.cpp`, with the test-only
+distrib `tests/engine/wide_test_distrib.hpp`, a Student t law with `P` parameters whose location is
+`mu0 + sum_{j >= 3} theta_j / (j - 1)`). Relative difference: the largest absolute difference over the largest
+absolute value, at least `1`, over every output of the row kernels and of the outer passes (orders `3` to `5`
+observed, `3` and `4` expected; up to order `4` at `P = 12`):
+
+| Check | Measured | Bound |
+|---|---|---|
+| Run-time form forced against the compile-time form: six models with `R <= 3`, one with `R = P = 4` | `2.86e-16` | `5e-16` |
+| `R = P = 5, 6, 7, 8, 12` (run-time) against the same likelihood written with `R = 3` and `student_t1_distrib` (compile-time) | `1.74e-16` | `5e-16` |
+| Marginal criterion at `R = 6`, gradient against central differences, observed and expected information | `1.25e-8` | `3e-8` |
+| The same, Hessian | `5.02e-11` | `1.5e-10` |
+
+Models on the compile-time form: every output of the row kernels and of the outer passes and the start on the six
+test models of `prototipi/composer/g1_dump.cpp` (Gaussian, two predictors, crossed groupings, lasso, gamma with a
+logistic curve, Student), `6286` numbers, byte-equal to `e39493e` on `gcc` at one thread.
+
+**Stack.** `gcc -fstack-usage`, `location_sum_distrib<P>` at `R = 3` on the compile-time form: the order-4 chain rule,
+which unpacks the distrib's derivatives to `P^4` doubles, takes `38` KB at `P = 8` and `435` KB at `P = 15`; the
+order-3 chain rule `4.9` KB and `29` KB; the distrib's kernel body (its tensors returned by value) `30` KB and `145`
+KB; any function of the run-time form `0.4` KB. A thread's default stack here is `2` MB (the executable's stack
+reserve, inherited by the OpenMP threads). From these frames, the compile-time form would exhaust it near `P = 21`
+and the run-time form near `P = 27` to `29`, where the distrib's own tensors of orders `1` to `5` fill it (estimates,
+not run). Hence the run-time form above `P = 8`.
+
+**Workspace.** Bytes per thread of the run-time form (`benchmarks/engine_node_layer.cpp`):
+
+| `E` | Row observed information (whole buffer) | Outer pass order `4` | Outer pass order `5` |
+|---|---|---|---|
+| `2` | `664` | `1336` | `1592` |
+| `4` | `1424` | `8000` | `11392` |
+| `8` | `5328` | `77320` | `148040` |
+
+**Speed.** Run-time form over compile-time form on the same model (`engine_node_layer`, `gcc`, `4` threads, best of
+`3`): row gradient `1.09` (`E = 2`) and `1.10` (`E = 4`); row observed information `1.25` and `1.27`; outer pass order
+`4` `3.03` and `2.30`; order `5` `3.60` and `2.22`. At `E = 8`: row gradient `0.221` ms, observed information
+`0.986` ms, outer pass order `4` `59.6` ms, order `5` `628` ms.
+
+Against `e39493e`, `gcc`, `16` threads, `5` runs each alternating, both build slots held, `0` compilers alive at the
+start and the end of the timing window; benchmarks `engine_scale` and `engine_outer_order5`. Each cell lists the five
+runs in ms, sorted:
+
+| Case | `e39493e` | Node layer |
+|---|---|---|
+| `engine_scale one`, kernels | `1.302 1.327 1.381 1.383 1.393` | `1.272 1.426 1.431 1.463 1.480` |
+| `engine_scale one`, gradient route | `3.286 3.415 3.535 3.559 3.569` | `3.406 3.522 3.564 3.572 3.713` |
+| `engine_scale crossed`, kernels | `11.105 12.098 12.655 12.689 13.199` | `12.567 12.595 12.796 13.147 13.323` |
+| `engine_scale crossed`, gradient route | `28.450 28.655 28.813 28.831 29.134` | `27.748 29.641 29.642 29.996 30.035` |
+| Outer pass `lk` (`R = 2`), order `4` | `0.341 0.343 0.346 0.346 0.350` | `0.346 0.354 0.356 0.361 0.381` |
+| Outer pass `lk` (`R = 2`), order `5` | `0.682 0.691 0.696 0.700 0.701` | `0.695 0.697 0.698 0.701 0.702` |
+| Outer pass `lk3` (`R = 4`), order `4` | `0.875 0.886 0.886 0.889 0.892` | `0.878 0.888 0.889 0.892 0.897` |
+| Outer pass `lk3` (`R = 4`), order `5` | `5.347 5.352 5.366 5.383 5.392` | `5.178 5.198 5.217 5.386 5.398` |
+
+Medians within `1` per cent except `engine_scale one` kernels (`3.6`), `engine_scale crossed` gradient route (`2.9`)
+and `lk` order `4` (`2.9`); the `lk` order-4 gap was measured at every stage of this work (medians `1.032` and `1.052`
+in two rounds after the first change, `0.994` after the run-time form). Forcing the layer's four functions inline does not remove it (`lk` order 4, median `1.023`,
+best `1.051`), so it is not the cost of the calls.
+
+With `param_value` as `int[32]` the model view grew by `104` bytes, copied into every kernel, and the gradient route
+of `engine_scale one` was `7` per cent slower (medians `3.192` against `2.979` ms, `7` alternating runs); with
+`int[6]` it was level (`3.007`), with the value kernel's buffer back to `12` doubles it was not (`3.221`). As
+`signed char[32]` it is level (table above).
+
+**Compile time.** The `14` engine test units, `gcc`, no cache, two rounds alternating with `e39493e`, after the first
+of the two changes (one kernel per distrib at its own `P`): `1230.8` s to `635.0` s in total; `test_discrete`
+`143.6` to `62.3` s, `test_kinked_criterion` `151.9` to `73.1`, `test_kinked_ep` `147.6` to `69.3`,
+`test_marginal_criterion` `133.0` to `71.9`, `test_outer_order5` `117.4` to `61.6`, `test_smooth_of_value` `142.2` to
+`82.3`, `test_unit_record` `140.4` to `60.7`; the small units unchanged. Not measured again after the run-time form.
+
+**Open.** A model with a `smooth_of_value` node and `E >= 4` on the run-time form. The CUDA build was not run.

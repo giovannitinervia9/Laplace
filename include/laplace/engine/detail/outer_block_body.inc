@@ -1,8 +1,21 @@
 // The body of one block of assemble_outer_rows() (outer_rows.hpp), included in the lambda of each route:
 // the stack route (local arrays of fixed capacity) and the scratch route (the same names bound to a buffer
 // of the block's own size in team scratch). Before the include the lambda declares a, out, nA, V, instance,
-// L, gi, xl, tau (filled), hd, rh, qq, vl, ph, h5, k5, nJ, third_cumulant, and defines LAPLACE_ENGINE_OUTER_XI, the
-// declaration of the unit's xi; b is the block. Not a header: included only inside those two lambdas.
+// L, gi, xl, tau (filled), hd, rh, qq, vl, ph, h5, k5, nJ, third_cumulant, and defines LAPLACE_ENGINE_OUTER_XI_BUF, the
+// scratch route's xi buffer (null on the stack route); b is the block. Not a header: included only inside those two lambdas.
+// LAPLACE_ENGINE_OUTER_RT is 1 on the scratch route, where the lambda also declares rt (whether the node layer's
+// run-time form runs) and ws (its workspace); there each backward step goes to detail_runtime when rt is set.
+#if LAPLACE_ENGINE_OUTER_RT
+#define LAPLACE_ENGINE_OUTER_RT_CALL                                                                               \
+  if (rt)                                                                                                         \
+    detail_runtime::rt_outer_backward<Order, Info>(M, i, b, S::P, ws, wi, F.d, F.i0 ? F.i0->v : nullptr,         \
+                                                   F.i1 ? F.i1->pair[0].v : nullptr,                             \
+                                                   F.i2 ? F.i2->pair[0].v : nullptr, Hi, V, third_cumulant, nA,  \
+                                                   nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf);             \
+  else
+#else
+#define LAPLACE_ENGINE_OUTER_RT_CALL
+#endif
         if constexpr (Order >= 4) {
           for (int d = 0; d < nA; ++d) {
             for (int q = 0; q < L * (L + 1) / 2; ++q) hd[d][q] = 0.0;
@@ -18,93 +31,64 @@
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) h5[p] = 0.0, k5[p] = 0.0;
         }
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-          double eta[R];
-          for (int r = 0; r < R; ++r) eta[r] = M.has_offset && r < M.R ? M.offset(i, r) : 0.0;  // R = M.R + 1 in a smooth model
-          for (int e = 0; e < M.width; ++e) {
-            const int s = M.design_slot(i, e);
-            if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
-          }
+          // the node layer (detail_layer) does every step that does not depend on the distrib: eta, the walk of the
+          // nodes and theta (forward), then the chain rule from theta to eta and the contractions (outer_backward);
+          // the body only calls the distrib
           const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
           const double y = rec[0], wi = M.has_weight ? M.weight(i) : 1.0;
-          Val val[row_value_capacity];
-          for (int r = 0; r < R; ++r) val[r] = linear_predictor_value<R, Order>(r, eta[r]);
-          detail_rows::walk_nodes<R, Order, Smooth>(M, i, val, xl);
-          const Val* pin[S::P];
           double th[S::P];
-          for (int j = 0; j < S::P; ++j) {
-            pin[j] = &val[M.param_value[j]];
-            th[j] = pin[j]->v;
-          }
+          alignas(double) unsigned char vb[detail_layer::value_buffer_bytes<Order>];
+#if LAPLACE_ENGINE_OUTER_RT
+          // the run-time form (scratch route only): the values in the workspace ws, E and P at run time
+          static_assert(sizeof(distrib::sym_tensor<S::P, 1>) == S::P * sizeof(double) &&
+                            sizeof(distrib::sym_tensor<S::P, 2>) == S::P * (S::P + 1) / 2 * sizeof(double),
+                        "the run-time layer reads the expected information's derivatives as one flat array");
+          if (rt) detail_runtime::rt_forward(M, i, xl, Order, S::P, ws, th);
+          else
+#endif
+            detail_layer::forward<S::P, Order, Smooth>(M, i, xl, vb, th);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-          // The unit's derivative tensors (detail_outer::outer_unit_tensors): L3_pqt, the derivative along eta_t of the
-          // unit's information in (eta_p, eta_q), at order 4 L4_pqtu the second along (eta_t, eta_u), times w4, and at
-          // order 5 L5. Observed: the derivatives of -w l, read in place from o (L3 and L5 scaled by -w, w4 = -w).
-          // Expected: w d_t K_pq and w d2_tu K_pq on p <= q (outer_rows.hpp), w4 = 1. Every contraction below runs
-          // over p <= q with the factor 2 - delta_pq, the symmetry in (p, q) that both routes share.
-          constexpr bool observed = Info == marginal_determinant_information::observed;
-          constexpr int NP2 = R * (R + 1) / 2;
-          double K3p[observed ? 1 : NP2 * R];
-          double K4p[observed || Order < 4 ? 1 : NP2 * NP2];
-          Val o;
-          detail_outer::outer_unit_tensors<R, observed> T;
-          double w4 = 1.0;
-          if constexpr (!observed) {
-            (void)y, (void)o;
-            detail_outer::expected_info_tensors<R, S::P, Order>(d, pin, wi, K3p, K4p);
-            T.d3 = K3p, T.d4 = K4p;
-          } else {
-            (void)K3p, (void)K4p;
+          detail_layer::outer_distrib_tensors<S::P> F;
+          if constexpr (Info == marginal_determinant_information::observed) {
             const auto l1 = detail_rows::log_density_d1(d, y);
             const auto l2 = detail_rows::log_density_d2(d, y);
             const auto l3 = detail_rows::log_density_d3(d, y);
-            chain_rule_d1<R, S::P>(pin, l1.v, o);
-            if constexpr (Smooth) chain_rule_d2<R, S::P>(pin, l1.v, l2.v, o);  // the smooth path carries every order
-            chain_rule_d3<R, S::P>(pin, l1.v, l2.v, l3.v, o);
-            T.d3 = o.d3, T.s3 = -wi;
+            F.d[0] = l1.v, F.d[1] = l2.v, F.d[2] = l3.v;
             if constexpr (Order >= 4) {
               const auto l4 = detail_rows::log_density_d4(d, y);
-              chain_rule_d4<R, S::P>(pin, l1.v, l2.v, l3.v, l4.v, o);
-              T.d4 = o.d4;
+              F.d[3] = l4.v;
               if constexpr (Order == 5) {
                 const auto l5 = detail_rows::log_density_d5(d, y);
-                chain_rule_d5<R, S::P>(pin, l1.v, l2.v, l3.v, l4.v, l5.v, o);
-                T.d5 = o.d5, T.s5 = -wi;
+                F.d[4] = l5.v;
+                LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant,
+                                                                        nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
+                                                                        LAPLACE_ENGINE_OUTER_XI_BUF);
+              } else {
+                LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant,
+                                                                        nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
+                                                                        LAPLACE_ENGINE_OUTER_XI_BUF);
               }
+            } else {
+              LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
+                                                                      nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
             }
-            w4 = -wi;
-          }
-          if constexpr (Smooth) {
-            {
-              // a smooth model (route b2): the tensors are in p = (eta, zeta); the chain rule to the bases and the
-              // contractions over the leaf list do not depend on the distrib (detail_outer::smooth_outer_unit)
-              double K2p[observed ? 1 : NP2];
-              if constexpr (!observed) {
-                const auto I0 = distrib::distrib_expected_info<0>(d);
-                for (int p = 0; p < R; ++p)
-                  for (int q = p; q < R; ++q) {
-                    double t = 0.0;
-                    for (int j = 0; j < S::P; ++j)
-                      for (int k = 0; k < S::P; ++k)
-                        t += I0[j <= k ? packed_pair(j, k, S::P) : packed_pair(k, j, S::P)] * pin[j]->d1[p] * pin[k]->d1[q];
-                    K2p[packed_pair(p, q, R)] = wi * t;
-                  }
-              }
-              detail_outer::smooth_outer_unit<R, Order, Info>(M, i, b, xl, val[M.nodes[M.smooth_node].input[0]], wi, o,
-                                                              K2p, K3p, K4p, Hi, V, third_cumulant, nA, nJ, gi, tau,
-                                                              hd, rh, qq, vl, ph, h5, k5, LAPLACE_ENGINE_OUTER_XI_BUF);
-              continue;
+          } else {
+            (void)y;
+            const auto I0 = distrib::distrib_expected_info<0>(d);
+            const auto I1 = distrib::distrib_expected_info<1>(d);
+            F.i0 = &I0, F.i1 = &I1;
+            if constexpr (Order == 4) {
+              const auto I2 = distrib::distrib_expected_info<2>(d);
+              F.i2 = &I2;
+              LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
+                                                                      nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
+            } else {
+              LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
+                                                                      nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
             }
-          }
-          if constexpr (!Smooth) {  // a smooth model's kernel does not compile the contractions over the design entries
-#define LAPLACE_OUTER_N M.width
-#define LAPLACE_OUTER_SLOT(e) M.design_slot(i, e)
-#define LAPLACE_OUTER_VALUE(e) M.design_value(i, e)
-#define LAPLACE_OUTER_BASE(e) M.entry_predictor(e)
-#include <laplace/engine/detail/outer_unit_contract.inc>
-#undef LAPLACE_OUTER_N
-#undef LAPLACE_OUTER_SLOT
-#undef LAPLACE_OUTER_VALUE
-#undef LAPLACE_OUTER_BASE
           }
         }
         for (int s = 0; s < L; ++s) a(out.tau() + gi[s]) += tau[s];
@@ -127,3 +111,4 @@
             a(out.fifth_cumulant_pair(p)) += k5[p];
           }
         }
+#undef LAPLACE_ENGINE_OUTER_RT_CALL

@@ -1,0 +1,124 @@
+// Wide linear-predictor test models (location_sum_distrib<P> and its equivalent student_t1
+// rewrite), shared by tests/engine/test_node_layer.cpp and benchmarks/engine_node_layer.cpp.
+#pragma once
+
+#include "engine_models.hpp"
+#include "wide_test_distrib.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace engine_test {
+
+using wide_distribs =
+    laplace::engine::distrib_list<location_sum_distrib<4>, location_sum_distrib<5>, location_sum_distrib<6>,
+                                  location_sum_distrib<7>, location_sum_distrib<8>, location_sum_distrib<12>,
+                                  laplace::distrib::student_t1_distrib>;
+
+enum : int { WIDE_STUDENT = 6 };
+
+inline int wide_distrib_index(int P) {
+  switch (P) {
+    case 4: return 0;
+    case 5: return 1;
+    case 6: return 2;
+    case 7: return 3;
+    case 8: return 4;
+    case 12: return 5;
+    default: throw std::invalid_argument("wide_distrib_index: unsupported P = " + std::to_string(P));
+  }
+}
+
+struct force_runtime_guard {
+  bool prev;
+  explicit force_runtime_guard(bool enable) : prev(laplace::engine::detail_scratch::force_runtime_layer) {
+    laplace::engine::detail_scratch::force_runtime_layer = enable;
+  }
+  ~force_runtime_guard() { laplace::engine::detail_scratch::force_runtime_layer = prev; }
+  force_runtime_guard(const force_runtime_guard&) = delete;
+  force_runtime_guard& operator=(const force_runtime_guard&) = delete;
+};
+
+namespace detail_wide_models {
+
+struct wide_data {
+  std::vector<double> x0;
+  std::vector<double> w;
+  std::vector<std::vector<double>> xj;
+  std::vector<double> y;
+};
+
+inline wide_data generate_wide_data(int P, int n, std::uint64_t seed) {
+  rng r(seed);
+  wide_data d;
+  d.x0.resize(n);
+  d.w.resize(n);
+  d.xj.assign(P - 3, std::vector<double>(n));
+  d.y.resize(n);
+  const double nu = 5.0;
+  for (int i = 0; i < n; ++i) {
+    d.x0[i] = r.norm();
+    d.w[i] = r.norm();
+    double mu = 1.0 + 0.5 * d.x0[i];
+    for (int j = 3; j < P; ++j) {
+      d.xj[j - 3][i] = r.norm();
+      mu += location_sum_matrix(0, j) * 0.3 * d.xj[j - 3][i];
+    }
+    const double sigma = std::exp(-0.3 + 0.5 * d.w[i]);
+    d.y[i] = mu + sigma * r.norm() / std::sqrt(2.0 * r.gamma(nu / 2.0) / nu);
+  }
+  return d;
+}
+
+}  // namespace detail_wide_models
+
+// E = P linear predictors, location_sum_distrib<P>. Coordinates: b0, b1, c0, c1, d0, g_3 .. g_{P-1}.
+inline laplace::engine::row_model_spec wide_spec(int P, int n, std::uint64_t seed) {
+  const auto d = detail_wide_models::generate_wide_data(P, n, seed);
+  const std::vector<double> one(n, 1.0);
+  laplace::engine::row_model_spec m;
+  m.n_predictors = P;
+  m.distrib = wide_distrib_index(P);
+  m.n_global = 5 + (P - 3);
+  m.y = d.y;
+  m.design = {laplace::engine::design_column(0, one, 0), laplace::engine::design_column(0, d.x0, 1),
+              laplace::engine::design_column(1, one, 2), laplace::engine::design_column(1, d.w, 3),
+              laplace::engine::design_column(2, one, 4)};
+  for (int j = 3; j < P; ++j)
+    m.design.push_back(laplace::engine::design_column(j, d.xj[j - 3], 5 + j - 3));
+  m.nodes = {link_node(1), link_node(2)};  // values P and P + 1
+  m.param_value.resize(P);
+  m.param_value[0] = 0;
+  m.param_value[1] = P;
+  m.param_value[2] = P + 1;
+  for (int j = 3; j < P; ++j) m.param_value[j] = j;
+  return m;
+}
+
+// Equivalent student_t1 model with E = 3 on the same data and coordinates.
+inline laplace::engine::row_model_spec rewrite_spec(int P, int n, std::uint64_t seed) {
+  const auto d = detail_wide_models::generate_wide_data(P, n, seed);
+  const std::vector<double> one(n, 1.0);
+  laplace::engine::row_model_spec m;
+  m.n_predictors = 3;
+  m.distrib = WIDE_STUDENT;
+  m.n_global = 5 + (P - 3);
+  m.y = d.y;
+  m.design = {laplace::engine::design_column(0, one, 0), laplace::engine::design_column(0, d.x0, 1),
+              laplace::engine::design_column(1, one, 2), laplace::engine::design_column(1, d.w, 3),
+              laplace::engine::design_column(2, one, 4)};
+  for (int j = 3; j < P; ++j) {
+    const double aj = location_sum_matrix(0, j);
+    std::vector<double> col(n);
+    for (int i = 0; i < n; ++i) col[i] = aj * d.xj[j - 3][i];
+    m.design.push_back(laplace::engine::design_column(0, col, 5 + j - 3));
+  }
+  m.nodes = {link_node(1), link_node(2)};  // values 3 and 4
+  m.param_value = {0, 3, 4};
+  return m;
+}
+
+}  // namespace engine_test

@@ -43,6 +43,7 @@
 // with the bytes it needs (row_model_spec::scratch_memory_limit).
 
 #include <laplace/core/config.hpp>
+#include <laplace/engine/detail/runtime_layer_sizes.hpp>
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/row_design.hpp>
 
@@ -70,10 +71,12 @@ namespace laplace::engine {
 
 /**
  * \ingroup engine
- * \brief Largest number of linear predictors of a unit; row kernels are instantiated for \f$R = 1, \dots, 4\f$.
+ * \brief Largest number of linear predictors of a unit. The node layer has compile-time forms for
+ *        \f$R = 1, \dots, 4\f$; a model with more runs its run-time form on the scratch route, bounded in practice
+ *        by the scratch its unit tensors need (row_block_scratch_bytes()).
  * \see row_model_spec, \ref engine
  */
-inline constexpr int row_predictor_capacity = 4;
+inline constexpr int row_predictor_capacity = 32;
 /**
  * \ingroup engine
  * \brief Largest number of pointwise nodes allowed in a model.
@@ -91,7 +94,8 @@ inline constexpr int row_value_capacity = row_predictor_capacity + row_node_capa
  * \brief Largest number of natural parameters of a distribution supported by the row kernels.
  * \see row_model_spec, \ref engine
  */
-inline constexpr int row_param_capacity = 6;
+inline constexpr int row_param_capacity = 32;
+static_assert(row_value_capacity <= 127, "row_model_view::param_value holds value indices as signed char");
 /**
  * \ingroup engine
  * \brief Largest number of data fields of a distribution supported by the row kernels
@@ -324,7 +328,9 @@ struct row_model_view {
   pointwise_node nodes[row_node_capacity];
   smooth_of_value_block smooth{};  ///< the model's `smooth_of_value` block on the device, with B-spline knots pointing at `row_model::smooth_knots`
   int smooth_node = -1;  ///< index of the `smooth_of_value` node in `nodes`, or `-1` when the model has none (at most one in a model)
-  int param_value[row_param_capacity] = {};
+  // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
+  // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
+  signed char param_value[row_param_capacity] = {};
 
   /**
    * \ingroup engine
@@ -422,6 +428,28 @@ struct row_model {
   int n_coordinates() const { return view.n_coordinates(); }
 };
 
+namespace detail_scratch {
+
+// Tests set this to run the node layer's run-time form (detail_runtime) on a model that its compile-time forms
+// cover, to compare the two.
+inline bool force_runtime_layer = false;
+
+}  // namespace detail_scratch
+
+/**
+ * \ingroup engine
+ * \brief Whether the kernels of model `M` run the node layer's run-time form: a model without a smooth_of_value
+ *        node and with more than 4 linear predictors or more than 8 distrib parameters (or when the tests force it): above 8
+ *        parameters the compile-time chain rules unpack P^3 and P^4 doubles on the stack (435 KB at P = 15). That
+ *        form always takes the scratch route.
+ * \param M Built device model view.
+ * \return True when the run-time form runs.
+ * \see row_block_scratch_bytes(), \ref engine
+ */
+inline bool row_runtime_layer(const row_model_view& M) {
+  return M.smooth_node < 0 && (M.R > 4 || M.P > 8 || detail_scratch::force_runtime_layer);
+}
+
 /**
  * \ingroup engine
  * \brief Bytes of team scratch memory one thread needs to assemble one block of a row kernel on the scratch route.
@@ -439,7 +467,11 @@ inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity
   const std::size_t L = static_cast<std::size_t>(M.n_local());
   const bool g = q != row_quantity::value;
   const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information;
-  return sizeof(double) * (L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0));
+  std::size_t d = L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0);
+  if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
+    d += static_cast<std::size_t>(
+        detail_runtime::rt_row_ws_doubles(M.R, M.n_nodes, q == row_quantity::observed_information ? 2 : 1, M.P));
+  return sizeof(double) * d;
 }
 
 namespace detail_scratch {
@@ -539,8 +571,9 @@ namespace detail_scratch {
 // The route the row kernels of model m take: the scratch route when a block has more than row_stack_local_capacity
 // local slots (or the tests force it). Reported in row_kernel_counts::accumulator_route_used.
 inline row_accumulator_route rows_route(const row_model& m) {
-  return m.view.n_local() > row_stack_local_capacity || force_scratch_route ? row_accumulator_route::scratch
-                                                                            : row_accumulator_route::stack;
+  return m.view.n_local() > row_stack_local_capacity || force_scratch_route || row_runtime_layer(m.view)
+             ? row_accumulator_route::scratch
+             : row_accumulator_route::stack;
 }
 
 }  // namespace detail_scratch
@@ -575,7 +608,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   using detail_row_model::refuse;
   using V = row_model_view;
   const int n = static_cast<int>(s.y.size()), R = s.n_predictors, nn = static_cast<int>(s.nodes.size());
-  if (R < 1 || R > row_predictor_capacity) refuse("the number of linear predictors must be 1 to 4");
+  if (R < 1 || R > row_predictor_capacity) refuse("the number of linear predictors must be 1 to " + std::to_string(row_predictor_capacity));
   if (nn > row_node_capacity) refuse("more than " + std::to_string(row_node_capacity) + " nodes");
   if (P < 1 || P > row_param_capacity || static_cast<int>(s.param_value.size()) != P)
     refuse("param_value must name one value for each of the distrib's parameters");
@@ -810,10 +843,10 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       v.smooth.spline.knots = m.smooth_knots.data();
     }
   }
-  for (int j = 0; j < P; ++j) v.param_value[j] = s.param_value[j];
+  for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
   m.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
-  if (v.n_local() > row_stack_local_capacity)
+  if (v.n_local() > row_stack_local_capacity || row_runtime_layer(v))
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
                                   " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
                                   v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);

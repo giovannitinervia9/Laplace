@@ -497,7 +497,7 @@ struct scratch_rows {
   KOKKOS_INLINE_FUNCTION double* operator[](int r) const { return p + r * ld; }
 };
 
-template <class D, int R, row_quantity Q>
+template <class D, row_quantity Q>
 struct kernel_sizes {
   static constexpr int P = D::n_params;
   static constexpr int K = Q == row_quantity::value ? 0 : (Q == row_quantity::observed_information ? 2 : 1);
@@ -505,8 +505,163 @@ struct kernel_sizes {
   static constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   static constexpr int LC = row_stack_local_capacity;
   static constexpr int NH = want_h ? LC * (LC + 1) / 2 : 1;
-  static constexpr int NP = R * (R + 1) / 2;
 };
+
+}  // namespace detail_rows
+
+}  // namespace laplace::engine
+
+// the node layer's run-time form: E, P and the inputs of a node at run time, its arrays in a workspace
+#include <laplace/engine/detail/runtime_rows.hpp>
+
+namespace laplace::engine {
+
+namespace detail_layer {
+
+// The node layer (plan composer_1c_plan.md): the part of a unit's work that does not depend on the distrib.
+// forward() computes eta from the design, walks the nodes and returns theta; backward() carries the distrib's
+// derivatives in theta to the E linear predictors (chain rule from P to E) and spreads them over the design
+// entries. Both are compiled once per (P, order) and shared by every distrib with P parameters; E (M.R, plus one
+// in a smooth model, route b2) is chosen by a switch inside them, so that a distrib's body has none. The values
+// of the walk pass from forward() to backward() in a buffer the body keeps on its stack, sized for E = 4.
+inline constexpr int layer_compile_time_capacity = 4;
+
+template <int K>
+inline constexpr std::size_t value_buffer_bytes =
+    (layer_compile_time_capacity + row_node_capacity) * sizeof(predictor_value<layer_compile_time_capacity, detail_rows::value_order<K>>);
+
+// the number E of directions of model M's unit tensors: its linear predictors, plus zeta in a smooth model
+LAPLACE_HD int layer_directions(const row_model_view& M) { return M.R + (M.smooth_node >= 0 ? 1 : 0); }
+
+template <int E, int P, int K, bool Smooth>
+LAPLACE_HD void forward_at(const row_model_view& M, int i, const double* xl, unsigned char* buf, double* th) {
+  using V = predictor_value<E, detail_rows::value_order<K>>;
+  V* const val = reinterpret_cast<V*>(buf);
+  double eta[E];
+  for (int r = 0; r < E; ++r) eta[r] = M.has_offset && r < M.R ? M.offset(i, r) : 0.0;  // E = M.R + 1 in a smooth model
+  for (int e = 0; e < M.width; ++e) {
+    const int s = M.design_slot(i, e);
+    if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
+  }
+  for (int r = 0; r < E; ++r) val[r] = linear_predictor_value<E, detail_rows::value_order<K>>(r, eta[r]);
+  detail_rows::walk_nodes<E, K, Smooth>(M, i, val, xl);
+  for (int j = 0; j < P; ++j) th[j] = val[M.param_value[j]].v;
+}
+
+// eta, the walk of unit i to order K and theta; the values stay in buf for backward()
+template <int P, int K, bool Smooth>
+LAPLACE_HD_NOINLINE void forward(const row_model_view& M, int i, const double* xl, unsigned char* buf, double* th) {
+  switch (layer_directions(M)) {
+    case 1: if constexpr (!Smooth) forward_at<1, P, K, Smooth>(M, i, xl, buf, th); break;
+    case 2: forward_at<2, P, K, Smooth>(M, i, xl, buf, th); break;
+    case 3: forward_at<3, P, K, Smooth>(M, i, xl, buf, th); break;
+    default: forward_at<4, P, K, Smooth>(M, i, xl, buf, th); break;
+  }
+}
+
+// the values alone (the value kernel): plain numbers, no derivatives
+template <int P, bool Smooth>
+LAPLACE_HD void forward_values(const row_model_view& M, int i, const double* xl, double* th) {
+  double v[row_value_capacity];
+  const int E = layer_directions(M);
+  for (int r = 0; r < E; ++r) v[r] = M.has_offset && r < M.R ? M.offset(i, r) : 0.0;
+  for (int e = 0; e < M.width; ++e) {
+    const int s = M.design_slot(i, e);
+    if (s >= 0) v[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
+  }
+  detail_rows::walk_node_values<Smooth>(M, i, v, xl);
+  for (int j = 0; j < P; ++j) th[j] = v[M.param_value[j]];
+}
+
+// The row kernels' backward pass of unit i at E directions: l1 = dl/dtheta and h (observed information: d2 l
+// packed; expected: the distrib's information I packed; else unused) carried to eta, then spread into gl and Hl
+template <int E, int P, row_quantity Q, bool Smooth>
+LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl, const unsigned char* buf,
+                                double wi, const double* l1, const double* h, double* gl, double* Hl) {
+  constexpr int R = E, NP = R * (R + 1) / 2;
+  constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
+  constexpr int K = Q == row_quantity::observed_information ? 2 : 1;
+  using V = predictor_value<R>;
+  const V* const val = reinterpret_cast<const V*>(buf);
+  const V* pin[P];
+  for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+  V out;
+  chain_rule_d1<R, P>(pin, l1, out);
+  if constexpr (Smooth) {
+    // a smooth model (route b2): out is in p = (eta, zeta); the spread over the bases and the leaf list does not
+    // depend on the distrib (detail_rows::smooth_spread_rows)
+    const auto& uv = val[M.nodes[M.smooth_node].input[0]];
+    if constexpr (!want_h) {
+      detail_rows::smooth_spread_rows<R, K, false, false>(M, i, xl, uv, wi, out.d1, nullptr, gl, Hl);
+    } else if constexpr (Q == row_quantity::observed_information) {
+      chain_rule_d2<R, P>(pin, l1, h, out);
+      detail_rows::smooth_spread_rows<R, K, true, true>(M, i, xl, uv, wi, out.d1, out.d2, gl, Hl);
+    } else {
+      double ip[NP];  // the weighted expected information in p
+      for (int ra = 0; ra < R; ++ra)
+        for (int rb = ra; rb < R; ++rb) {
+          double t = 0.0;
+          for (int j = 0; j < P; ++j)
+            for (int k = 0; k < P; ++k)
+              t += h[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j]->d1[ra] * pin[k]->d1[rb];
+          ip[packed_pair(ra, rb, R)] = wi * t;
+        }
+      detail_rows::smooth_spread_rows<R, K, true, false>(M, i, xl, uv, wi, out.d1, ip, gl, Hl);
+    }
+    return;
+  }
+  for (int e = 0; e < M.width; ++e) {
+    const int s = M.design_slot(i, e);
+    if (s >= 0) gl[s] -= wi * M.design_value(i, e) * out.d1[M.entry_predictor(e)];
+  }
+  if constexpr (want_h) {
+    double info[NP];  // the information of the unit in eta, packed on sorted pairs
+    if constexpr (Q == row_quantity::observed_information) {
+      chain_rule_d2<R, P>(pin, l1, h, out);
+      for (int q = 0; q < NP; ++q) info[q] = -wi * out.d2[q];
+    } else {
+      for (int ra = 0; ra < R; ++ra)
+        for (int rb = ra; rb < R; ++rb) {
+          double t = 0.0;
+          for (int j = 0; j < P; ++j)
+            for (int k = 0; k < P; ++k)
+              t += h[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j]->d1[ra] * pin[k]->d1[rb];
+          info[packed_pair(ra, rb, R)] = wi * t;
+        }
+    }
+    for (int e1 = 0; e1 < M.width; ++e1) {
+      const int s1 = M.design_slot(i, e1);
+      if (s1 < 0) continue;
+      const double v1 = M.design_value(i, e1);
+      const int p1 = M.entry_predictor(e1);
+      for (int e2 = 0; e2 <= e1; ++e2) {
+        const int s2 = M.design_slot(i, e2);
+        if (s2 < 0) continue;
+        const int p2 = M.entry_predictor(e2);
+        double c = v1 * M.design_value(i, e2) * info[p1 <= p2 ? packed_pair(p1, p2, R) : packed_pair(p2, p1, R)];
+        if (e1 != e2 && s1 == s2) c *= 2.0;  // both orders of the pair fall on the diagonal
+        Hl[s1 >= s2 ? detail_rows::lower_index(s1, s2) : detail_rows::lower_index(s2, s1)] += c;
+      }
+    }
+  } else {
+    (void)h, (void)Hl;
+  }
+}
+
+template <int P, row_quantity Q, bool Smooth>
+LAPLACE_HD_NOINLINE void row_backward(const row_model_view& M, int i, const double* xl, const unsigned char* buf,
+                                      double wi, const double* l1, const double* h, double* gl, double* Hl) {
+  switch (layer_directions(M)) {
+    case 1: if constexpr (!Smooth) row_backward_at<1, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
+    case 2: row_backward_at<2, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
+    case 3: row_backward_at<3, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
+    default: row_backward_at<4, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
+  }
+}
+
+}  // namespace detail_layer
+
+namespace detail_rows {
 
 }  // namespace detail_rows
 
@@ -521,7 +676,6 @@ struct kernel_sizes {
  * (`observed_information` or `expected_information`), where \f$N = \f$ `M.n_coordinates()`.
  *
  * \tparam D Distribution type satisfying \ref distrib_core (`D::n_params <= row_param_capacity`).
- * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Q Quantity to assemble (`row_quantity`).
  * \tparam Smooth Whether the model has a smooth_of_value node (`M.smooth_node >= 0`); a smooth model's kernel is
  *         a separate instantiation, so that the kernels of the other models carry none of its code or stack.
@@ -533,23 +687,25 @@ struct kernel_sizes {
  *
  * \see assemble_row_model(), row_quantity, row_model_view, \ref engine
  */
-template <class D, int R, row_quantity Q, bool Smooth = false>
+template <class D, row_quantity Q, bool Smooth = false>
 void assemble_rows(const row_model_view& M, const D& instance,
                    const Kokkos::View<const double*, row_model_view::mem>& x, const row_model_view::dview& acc) {
-  static_assert(!Smooth || (R >= 2 && R <= 4), "a smooth model runs at R + 1 = 2 to 4 predictors");
   if ((M.smooth_node >= 0) != Smooth)
     throw std::invalid_argument("assemble_rows: Smooth must say whether the model has a smooth_of_value node");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   // the sizes are members of a type, not local constants: nvcc refuses a local constant that an
   // extended lambda first reads inside if constexpr
-  using S = detail_rows::kernel_sizes<D, R, Q>;
+  using S = detail_rows::kernel_sizes<D, Q>;
   static_assert(S::P <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
   const int N = M.n_coordinates();
   SV sv(acc);
   const int Lh = M.n_local();
-  if (Lh <= S::LC && !detail_scratch::force_scratch_route) {
+  // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace after the sums
+  const bool rt = S::want_g && row_runtime_layer(M);
+  if (Lh <= S::LC && !detail_scratch::force_scratch_route && !rt) {
     // the stack route: the block's sums in arrays of row_stack_local_capacity
+#define LAPLACE_ENGINE_ROWS_RT 0
     Kokkos::parallel_for(
         "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
           auto a = sv.access();
@@ -562,6 +718,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #include <laplace/engine/detail/row_block_body.inc>
 #endif
         });
+#undef LAPLACE_ENGINE_ROWS_RT
   } else {
     // the scratch route: one block per thread, its sums in a buffer of the block's own size in level-1 team scratch
     using team_policy = Kokkos::TeamPolicy<exec>;
@@ -571,55 +728,44 @@ void assemble_rows(const row_model_view& M, const D& instance,
     if (ts == 0) throw std::invalid_argument("assemble_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
     pol.set_scratch_size(1, Kokkos::PerThread(bytes));
+#define LAPLACE_ENGINE_ROWS_RT 1
     Kokkos::parallel_for(
         "laplace::engine::assemble_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)N, (void)instance, (void)bytes;
+          (void)N, (void)instance, (void)bytes, (void)rt;
           const int L = M.n_local();
           double* const xl = static_cast<double*>(t.thread_scratch(1).get_shmem(bytes));
           for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
           double f = 0.0;
           double* const gl = xl + L;
           double* const Hl = gl + (S::want_g ? L : 0);
+          double* const ws = Hl + (S::want_h ? L * (L + 1) / 2 : 0);  // the run-time layer's workspace
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/row_block_body.inc>
 #endif
         });
+#undef LAPLACE_ENGINE_ROWS_RT
   }
   Kokkos::Experimental::contribute(acc, sv);
 }
 
 namespace detail_rows {
 
-template <class D, int R, bool Smooth>
+template <class D, bool Smooth>
 void run_quantity_as(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
                      row_quantity q, const row_model_view::dview& acc) {
   switch (q) {
-    case row_quantity::value: assemble_rows<D, R, row_quantity::value, Smooth>(m.view, instance, x, acc); break;
-    case row_quantity::gradient: assemble_rows<D, R, row_quantity::gradient, Smooth>(m.view, instance, x, acc); break;
+    case row_quantity::value: assemble_rows<D, row_quantity::value, Smooth>(m.view, instance, x, acc); break;
+    case row_quantity::gradient: assemble_rows<D, row_quantity::gradient, Smooth>(m.view, instance, x, acc); break;
     case row_quantity::observed_information:
-      assemble_rows<D, R, row_quantity::observed_information, Smooth>(m.view, instance, x, acc);
+      assemble_rows<D, row_quantity::observed_information, Smooth>(m.view, instance, x, acc);
       break;
     case row_quantity::expected_information:
-      assemble_rows<D, R, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
+      assemble_rows<D, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
       break;
   }
-}
-
-// a smooth model (m.view.smooth_node >= 0) runs the kernels instantiated with Smooth, at R = its R + 1 >= 2;
-// they are instantiated only when the list asks for them (CompileSmooth, from smooth_distrib_list)
-template <class D, int R, bool CompileSmooth>
-void run_quantity(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
-                  row_quantity q, const row_model_view::dview& acc) {
-  if constexpr (R >= 2 && CompileSmooth) {
-    if (m.view.smooth_node >= 0) {
-      run_quantity_as<D, R, true>(m, instance, x, q, acc);
-      return;
-    }
-  }
-  run_quantity_as<D, R, false>(m, instance, x, q, acc);
 }
 
 // a model with a smooth_of_value node needs the kernels that only a smooth_distrib_list compiles
@@ -654,14 +800,17 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
   check_distrib<D>(m);
   check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
   const D instance = model_instance<D>(m);
-  // a smooth model runs at R + 1: p = (eta, zeta) (route b2)
-  switch (m.view.R + (m.view.smooth_node >= 0 ? 1 : 0)) {
-    case 1: run_quantity<D, 1, CompileSmooth>(m, instance, x, q, acc); break;
-    case 2: run_quantity<D, 2, CompileSmooth>(m, instance, x, q, acc); break;
-    case 3: run_quantity<D, 3, CompileSmooth>(m, instance, x, q, acc); break;
-    case 4: run_quantity<D, 4, CompileSmooth>(m, instance, x, q, acc); break;
-    default: throw std::invalid_argument("assemble_row_model: R must be 1 to 4");
+  // the node layer has compile-time forms for E = 1 to 4 directions and a run-time form for more, which a smooth
+  // model (run at E = R + 1, route b2) does not have yet
+  if (m.view.smooth_node >= 0 && detail_layer::layer_directions(m.view) > detail_layer::layer_compile_time_capacity)
+    throw std::invalid_argument("assemble_row_model: a model with a smooth_of_value node has at most 3 linear predictors");
+  if constexpr (CompileSmooth) {
+    if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
+      run_quantity_as<D, true>(m, instance, x, q, acc);
+      return;
+    }
   }
+  run_quantity_as<D, false>(m, instance, x, q, acc);
 }
 
 }  // namespace detail_rows
