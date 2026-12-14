@@ -800,10 +800,6 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
   check_distrib<D>(m);
   check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
   const D instance = model_instance<D>(m);
-  // the node layer has compile-time forms for E = 1 to 4 directions and a run-time form for more, which a smooth
-  // model (run at E = R + 1, route b2) does not have yet
-  if (m.view.smooth_node >= 0 && detail_layer::layer_directions(m.view) > detail_layer::layer_compile_time_capacity)
-    throw std::invalid_argument("assemble_row_model: a model with a smooth_of_value node has at most 3 linear predictors");
   if constexpr (CompileSmooth) {
     if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
       run_quantity_as<D, true>(m, instance, x, q, acc);

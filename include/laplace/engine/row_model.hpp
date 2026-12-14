@@ -438,16 +438,16 @@ inline bool force_runtime_layer = false;
 
 /**
  * \ingroup engine
- * \brief Whether the kernels of model `M` run the node layer's run-time form: a model without a smooth_of_value
- *        node and with more than 4 linear predictors or more than 8 distrib parameters (or when the tests force it): above 8
- *        parameters the compile-time chain rules unpack P^3 and P^4 doubles on the stack (435 KB at P = 15). That
- *        form always takes the scratch route.
+ * \brief Whether the kernels of model `M` run the node layer's run-time form: a model whose unit tensors have
+ *        more than 4 directions (its linear predictors, plus one in a model with a smooth_of_value node) or whose
+ *        distrib has more than 8 parameters (or when the tests force it): above 8 parameters the compile-time chain
+ *        rules unpack P^3 and P^4 doubles on the stack (435 KB at P = 15). That form always takes the scratch route.
  * \param M Built device model view.
  * \return True when the run-time form runs.
  * \see row_block_scratch_bytes(), \ref engine
  */
 inline bool row_runtime_layer(const row_model_view& M) {
-  return M.smooth_node < 0 && (M.R > 4 || M.P > 8 || detail_scratch::force_runtime_layer);
+  return M.R + (M.smooth_node >= 0 ? 1 : 0) > 4 || M.P > 8 || detail_scratch::force_runtime_layer;
 }
 
 /**
@@ -470,7 +470,8 @@ inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity
   std::size_t d = L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0);
   if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
     d += static_cast<std::size_t>(
-        detail_runtime::rt_row_ws_doubles(M.R, M.n_nodes, q == row_quantity::observed_information ? 2 : 1, M.P));
+        detail_runtime::rt_row_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
+                                          q == row_quantity::observed_information ? 2 : 1, M.P, M.smooth_node >= 0));
   return sizeof(double) * d;
 }
 
@@ -646,7 +647,6 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       const std::string w = "node " + std::to_string(k) + " (smooth_of_value) ";
       for (int l = 0; l < k; ++l)
         if (s.nodes[l].kind == pointwise_node_kind::smooth_of_value) refuse(w + "is a second smooth node; a model has at most one");
-      if (R > 3) refuse(w + "is in a model with more than 3 linear predictors");
       const smooth_of_value_block& sb = s.smooth;
       if (sb.basis == smooth_basis_kind::bspline && sb.spline.knots == nullptr) refuse(w + "has no knots");
       if (smooth_of_value_node_type::row_width(sb) > smooth_row_capacity)

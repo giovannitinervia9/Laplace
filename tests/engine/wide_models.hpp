@@ -2,6 +2,8 @@
 // rewrite), shared by tests/engine/test_node_layer.cpp and benchmarks/engine_node_layer.cpp.
 #pragma once
 
+#include <laplace/basis/bspline.hpp>
+
 #include "engine_models.hpp"
 #include "wide_test_distrib.hpp"
 
@@ -118,6 +120,63 @@ inline laplace::engine::row_model_spec rewrite_spec(int P, int n, std::uint64_t 
   }
   m.nodes = {link_node(1), link_node(2)};  // values 3 and 4
   m.param_value = {0, 3, 4};
+  return m;
+}
+
+// The same model with k more linear predictors that nothing reads and that have no design columns (identically
+// 0): every node input and every param_value that names a node (a value >= R) moves up by k; offsets, if any, get
+// k empty columns. Its likelihood and every derivative in the coordinates are those of s.
+inline laplace::engine::row_model_spec pad_predictors(laplace::engine::row_model_spec s, int k) {
+  const int R = s.n_predictors;
+  s.n_predictors = R + k;
+  for (auto& nd : s.nodes) {
+    const int ni = nd.n_inputs();
+    for (int p = 0; p < ni; ++p)
+      if (nd.input[p] >= R) nd.input[p] += k;
+  }
+  for (auto& v : s.param_value)
+    if (v >= R) v += k;
+  if (!s.offset.empty()) {
+    for (int j = 0; j < k; ++j) s.offset.emplace_back();
+  }
+  return s;
+}
+
+using wide_smooth_distribs =
+    laplace::engine::smooth_distrib_list<location_sum_distrib<5>, location_sum_distrib<6>>;
+
+// E = P linear predictors of wide_spec(P) except the last: parameter P - 1 reads a smooth_of_value node of input
+// value 1 (the linear predictor c0 + c1 w) on the B-spline basis of owner, whose J coefficients are the global
+// coordinates 5 + (P - 4) .. 5 + (P - 4) + J - 1. R = P - 1 linear predictors (no design column for j = P - 1),
+// nodes {link_node(1), link_node(2), smooth}, values P - 1, P, P + 1; param_value = {0, P - 1, P, 3, ..., P - 2,
+// P + 1}. distrib = P - 5 (index into wide_smooth_distribs).
+inline laplace::engine::row_model_spec wide_smooth_spec(int P, int n, std::uint64_t seed,
+                                                        const laplace::basis::bspline_basis_owner& owner, int J) {
+  const auto d = detail_wide_models::generate_wide_data(P, n, seed);
+  const std::vector<double> one(n, 1.0);
+  laplace::engine::row_model_spec m;
+  m.n_predictors = P - 1;
+  m.distrib = P - 5;
+  m.n_global = 5 + (P - 4) + J;
+  m.y = d.y;
+  m.design = {laplace::engine::design_column(0, one, 0), laplace::engine::design_column(0, d.x0, 1),
+              laplace::engine::design_column(1, one, 2), laplace::engine::design_column(1, d.w, 3),
+              laplace::engine::design_column(2, one, 4)};
+  for (int j = 3; j <= P - 2; ++j)
+    m.design.push_back(laplace::engine::design_column(j, d.xj[j - 3], 5 + j - 3));
+  laplace::engine::pointwise_node sm;
+  sm.kind = laplace::engine::pointwise_node_kind::smooth_of_value;
+  sm.input[0] = 1;
+  m.smooth.coefficient_first = 5 + (P - 4);
+  m.smooth.basis = laplace::engine::smooth_basis_kind::bspline;
+  m.smooth.spline = owner.host();
+  m.nodes = {link_node(1), link_node(2), sm};  // values P - 1, P, P + 1
+  m.param_value.resize(P);
+  m.param_value[0] = 0;
+  m.param_value[1] = P - 1;
+  m.param_value[2] = P;
+  for (int j = 3; j <= P - 2; ++j) m.param_value[j] = j;
+  m.param_value[P - 1] = P + 1;
   return m;
 }
 

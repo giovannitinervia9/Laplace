@@ -431,8 +431,7 @@ TEST_CASE("engine smooth_of_value: declarations and refusals") {
     s.n_predictors = 4;
     s.nodes[1].input[0] = 4;
     s.param_value = {0, 5};
-    CHECK_THROWS_WITH_AS(le::build_row_model(s, 2), doctest::Contains("more than 3 linear predictors"),
-                         std::invalid_argument);
+    CHECK_NOTHROW(le::build_row_model(s, 2));
   }
   {
     auto s = sg.spec;

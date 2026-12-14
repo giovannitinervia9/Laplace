@@ -40,9 +40,25 @@ LAPLACE_HD constexpr int rt_forward_ws_doubles(int E, int n_nodes, int K, int P)
   return (E + n_nodes) * rt_value_stride(E, K) + rt_chain_work_doubles(Mx);
 }
 
-// Doubles needed by a row kernel unit pass: the forward area, the output value o, and packed info.
-LAPLACE_HD constexpr int rt_row_ws_doubles(int E, int n_nodes, int K, int P) {
-  return rt_forward_ws_doubles(E, n_nodes, K, P) + rt_value_stride(E, K) + E * (E + 1) / 2;
+// Doubles of the smooth unit's zeta step over Rp = E directions to order KC (rt_smooth_zeta): the RL = Rp - 1
+// linear values and z over NB = Rp - 1 + KC bases, g and h_1..h_{KC-1} over Rp, and a chain-rule work area for
+// Rp inputs.
+LAPLACE_HD constexpr int rt_smooth_zeta_ws_doubles(int Rp, int KC) {
+  const int NB = Rp - 1 + KC;
+  return Rp * rt_value_stride(NB, KC) + KC * rt_value_stride(Rp, KC) + rt_chain_work_doubles(Rp > 3 ? Rp : 3);
+}
+
+// Doubles for the smooth row spread: the zeta step, ob over NB at order KC, and packed info over NB.
+LAPLACE_HD constexpr int rt_smooth_rows_ws_doubles(int Rp, int KC) {
+  const int NB = Rp - 1 + KC;
+  return rt_smooth_zeta_ws_doubles(Rp, KC) + rt_value_stride(NB, KC) + NB * (NB + 1) / 2;
+}
+
+// Doubles needed by a row kernel unit pass: the forward area, the output value o, packed info, and (when smooth)
+// the smooth row spread area.
+LAPLACE_HD constexpr int rt_row_ws_doubles(int E, int n_nodes, int K, int P, bool smooth = false) {
+  return rt_forward_ws_doubles(E, n_nodes, K, P) + rt_value_stride(E, K) + E * (E + 1) / 2 +
+         (smooth ? rt_smooth_rows_ws_doubles(E, K) : 0);
 }
 
 // Doubles needed by rt_expected_info_core in declaration order:
@@ -92,13 +108,24 @@ LAPLACE_HD constexpr int rt_outer_contract_ws_doubles(int E, int Order, bool obs
   return n;
 }
 
+// Doubles for the smooth outer unit: K2p packed over Rp, the zeta step at KC = Order, ob over NB at Order,
+// K3b (NP2b * NB), K4b (NP2b^2, Order >= 4), the expected core over (NB, Rp) (expected only), and the contraction
+// area over NB.
+LAPLACE_HD constexpr int rt_smooth_outer_ws_doubles(int Rp, int Order, bool observed) {
+  const int NB = Rp - 1 + Order, NP2b = NB * (NB + 1) / 2;
+  return Rp * (Rp + 1) / 2 + rt_smooth_zeta_ws_doubles(Rp, Order) + rt_value_stride(NB, Order) + NP2b * NB +
+         (Order >= 4 ? NP2b * NP2b : 0) + (observed ? 0 : rt_expected_core_ws_doubles(NB, Rp, Order)) +
+         rt_outer_contract_ws_doubles(NB, Order, observed);
+}
+
 // Doubles needed by an outer pass unit workspace: the forward area, the output value o, K3p, K4p
-// (Order >= 4), the expected-information core area (expected only), and the contraction area.
-LAPLACE_HD constexpr int rt_outer_ws_doubles(int E, int n_nodes, int Order, int P, bool observed) {
+// (Order >= 4), the expected-information core area (expected only), and either the smooth outer area
+// (when smooth) or the contraction area at E.
+LAPLACE_HD constexpr int rt_outer_ws_doubles(int E, int n_nodes, int Order, int P, bool observed, bool smooth = false) {
   const int NP2 = E * (E + 1) / 2;
   return rt_forward_ws_doubles(E, n_nodes, Order, P) + rt_value_stride(E, Order) + NP2 * E +
          (Order >= 4 ? NP2 * NP2 : 0) + (observed ? 0 : rt_expected_core_ws_doubles(E, P, Order)) +
-         rt_outer_contract_ws_doubles(E, Order, observed);
+         (smooth ? rt_smooth_outer_ws_doubles(E, Order, observed) : rt_outer_contract_ws_doubles(E, Order, observed));
 }
 
 }  // namespace detail_runtime

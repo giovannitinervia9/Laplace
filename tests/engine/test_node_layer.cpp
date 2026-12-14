@@ -5,7 +5,7 @@
 //     equivalent E = 3 student_t1 rewrite;
 //   - the Laplace marginal criterion's gradient and Hessian with six linear predictors against
 //     central differences, for both observed and expected information;
-//   - refusals (smooth_of_value models stay off the run-time form; 33 linear predictors refused).
+//   - refusals (forced smooth models run the run-time form; 33 linear predictors refused).
 // Host code: every kernel is launched by the library's host functions.
 
 #include <doctest/doctest.h>
@@ -249,7 +249,7 @@ TEST_CASE("engine node layer: refusals") {
     const le::row_model_spec s = smooth_student_spec(owner);
     const le::row_model m = le::build_row_model(s, 3);
     force_runtime_guard g(true);
-    CHECK_FALSE(le::row_runtime_layer(m.view));
+    CHECK(le::row_runtime_layer(m.view));
   }
   {
     le::row_model_spec bad;

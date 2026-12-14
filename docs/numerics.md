@@ -20082,3 +20082,56 @@ of the two changes (one kernel per distrib at its own `P`): `1230.8` s to `635.0
 `82.3`, `test_unit_record` `140.4` to `60.7`; the small units unchanged. Not measured again after the run-time form.
 
 **Open.** A model with a `smooth_of_value` node and `E >= 4` on the run-time form. The CUDA build was not run.
+
+## smooth_of_value models on the run-time node layer (2026-12-14)
+
+**What.** `include/laplace/engine/detail/runtime_rows.hpp`, `detail/runtime_outer.hpp`, `detail/runtime_layer_sizes.hpp`, `row_model.hpp`, `row_kernels.hpp`, `outer_rows.hpp`, `detail/row_block_body.inc`, and `detail/outer_block_body.inc`. A model with a `smooth_of_value` node runs the run-time form (`detail_runtime`) on the scratch route when its unit tensors have more than `4` directions (`E = R + 1 > 4`) or `P > 8` (`row_runtime_layer()`), or when `detail_scratch::force_runtime_layer` is set; the cap of `3` linear predictors on such a model is removed (`row_predictor_capacity` is `32`). The run-time form carries route b2 as the compile-time smooth path does: in `rt_forward()` node `k` sits at value index `R + k`, and the smooth node's value is a linear value in direction `E - 1`, so that the distrib is evaluated at `R + 1` directions `p = (eta, zeta)`; the zeta step (`rt_smooth_zeta`, `rt_smooth_p_inputs`), the rows' spread over the leaf list (`rt_smooth_spread_rows`), and the outer unit (`rt_smooth_outer_unit`) take `E` and the number of bases `NB = R + K` at run time and `K` (the order carried: `1` or `2` in the row kernels, `Order` in the outer passes) at compile time. The outer contractions read a unit's entries through `rt_unit_leaves` (the design entries via `rt_design_leaves`, or a smooth unit's design and channel entries via `rt_smooth_leaves`), so `rt_outer_contract` remains one instantiation per `(Order, Info)`. Workspace sizing: `rt_smooth_zeta_ws_doubles`, `rt_smooth_rows_ws_doubles`, and `rt_smooth_outer_ws_doubles`; `rt_row_ws_doubles` and `rt_outer_ws_doubles` take a `smooth` flag.
+
+**Accuracy.** On `gcc` at `1`, `2`, `4`, `8`, and `16` threads (`tests/engine/test_smooth_runtime.cpp`, `MEASURE` lines in `thr2_*.log`):
+
+| Check | Worst (`1` to `16` threads) | Bound |
+|---|---|---|
+| Run-time form forced against the compile-time smooth path (`SG` `3.00e-17`, `SL` `6.56e-17`, `GB` `4.01e-17`, `student3` `1.54e-16`) | `1.54e-16` | `2.5e-16` |
+| Padded (`SG`, `GB`, `student3` with `k = 1, 2, 4` unused linear predictors) against the compile-time model | `1.54e-16` | `2.5e-16` |
+| Criterion with a smooth node and `4` or `5` linear predictors (`P = 5, 6`), gradient vs differences (`h = 1e-5`), observed (`P5` `1.04e-8`, `P6` `1.50e-8`) and expected (`P5` `1.54e-8`, `P6` `1.45e-8`) | `1.54e-8` | `2.3e-8` |
+| The same, Hessian vs differences (`h = 1e-5`), observed (`P5` `1.63e-10`, `P6` `4.19e-10`) and expected (`P5` `3.28e-10`, `P6` `3.37e-10`) | `4.19e-10` | `6.3e-10` |
+| Rows of the model with `5` linear predictors (`P = 6`) vs differences (`h = 1e-6`), gradient (`rows grad`) | `7.40e-10` | `2.3e-8` |
+| The same, observed information (`rows info`) | `7.76e-11` | `2.3e-8` |
+
+Models without a smooth node: every output of the row kernels and of the outer passes and the start on six models (`6286` numbers) are byte-equal (`worst 0`) to `ac47cfc` on `gcc` at one thread. Smooth models with at most `3` linear predictors, which keep the compile-time path: the `21` measurements printed by the `smooth_of_value` test cases (against `mpmath` and against differences) are identical to `ac47cfc` at one thread.
+
+**Workspace.** Bytes per thread of a smooth model on the run-time form (`bench1c2.log`, `smooth_E=... scratch_bytes`):
+
+| `E` | Row observed information | Outer pass order `4` | Outer pass order `5` |
+|---|---|---|---|
+| `4` | `3480` | `42936` | `100512` |
+| `5` | `5024` | `73272` | `178304` |
+| `6` | `6880` | `118544` | `301832` |
+
+**Speed.** On `gcc` at `4` threads, best and median of `20` repetitions in ms (`bench1c2.log`), for the smooth model with `E = 4` on the compile-time form (`ct`) and forced run-time form (`rt`), the ratio `rt / ct` of the best times, and the run-time times at `E = 5` and `6`:
+
+| Quantity | `E = 4` `ct` (best, median) | `E = 4` `rt` (best, median) | `rt / ct` (best) | `E = 5` `rt` (best, median) | `E = 6` `rt` (best, median) |
+|---|---|---|---|---|---|
+| `row_gradient` | `0.225`, `0.241` | `0.251`, `0.252` | `1.12` | `0.243`, `0.254` | `0.258`, `0.265` |
+| `row_observed` | `0.697`, `0.706` | `1.020`, `1.041` | `1.46` | `1.267`, `1.275` | `1.493`, `1.522` |
+| `outer_order4` | `11.353`, `11.710` | `44.826`, `46.373` | `3.95` | `79.392`, `80.292` | `129.810`, `131.564` |
+| `outer_order5` | `229.241`, `236.268` | `479.923`, `489.418` | `2.09` | `888.230`, `900.595` | `1551.435`, `1562.348` |
+
+Against `ac47cfc`, `gcc`, `16` threads, `5` runs each alternating, both build slots held, `0` compilers alive at the start and end of the window; each cell lists the five runs in ms, sorted:
+
+| Case | `ac47cfc` | This change |
+|---|---|---|
+| `engine_scale one`, inner-fit kernels | `1.343 1.364 1.402 1.446 1.582` | `1.292 1.510 1.606 1.641 1.665` |
+| `engine_scale one`, gradient route | `3.566 3.584 3.621 3.761 3.777` | `3.469 3.490 3.528 3.591 3.926` |
+| `engine_scale crossed`, inner-fit kernels | `11.833 12.161 12.725 12.730 13.524` | `12.166 12.207 12.247 12.512 13.309` |
+| `engine_scale crossed`, gradient route | `27.718 27.985 28.031 28.814 29.837` | `27.862 28.570 28.672 28.730 32.499` |
+| Outer pass `lk`, order `4` | `0.336 0.356 0.358 0.369 0.371` | `0.351 0.353 0.359 0.366 0.379` |
+| Outer pass `lk`, order `5` | `0.679 0.712 0.716 0.721 0.736` | `0.681 0.684 0.696 0.697 0.703` |
+| Outer pass `lk3`, order `4` | `0.887 0.888 0.890 0.892 0.893` | `0.889 0.892 0.897 0.907 0.908` |
+| Outer pass `lk3`, order `5` | `5.234 5.243 5.386 5.417 5.485` | `5.292 5.363 5.368 5.383 5.437` |
+
+Median ratios (this change over `ac47cfc`): `engine_scale one` inner-fit kernels `1.146` and gradient route `0.974`, `engine_scale crossed` inner-fit kernels `0.962` and gradient route `1.023`, `lk` order `4` `1.003` and order `5` `0.972`, `lk3` order `4` `1.008` and order `5` `0.997`.
+
+A rerun of `engine_scale one`, `9` runs each alternating, sorted ms: `ac47cfc` kernels `0.915 0.995 1.072 1.153 1.196 1.227 1.290 1.308 1.311` and gradient route `2.515 2.844 2.872 2.952 3.053 3.190 3.301 3.396 3.435`; this change kernels `1.018 1.022 1.084 1.237 1.269 1.290 1.382 1.460 1.503` (median ratio `1.061`) and gradient route `2.829 2.865 2.865 3.107 3.193 3.491 3.664 3.900 4.072` (median ratio `1.046`). The runs spread by about `40` per cent and the two rounds disagree in sign on the gradient route (median ratio `0.974` in the first round, `1.046` in the second), so the difference is within the noise of this benchmark; the code of models without a smooth node is byte-equal (`G1`).
+
+**Open.** The CUDA build was not run. Compile time was not measured.

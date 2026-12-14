@@ -8,7 +8,7 @@
 #if LAPLACE_ENGINE_OUTER_RT
 #define LAPLACE_ENGINE_OUTER_RT_CALL                                                                               \
   if (rt)                                                                                                         \
-    detail_runtime::rt_outer_backward<Order, Info>(M, i, b, S::P, ws, wi, F.d, F.i0 ? F.i0->v : nullptr,         \
+    detail_runtime::rt_outer_backward<Order, Info>(M, i, b, xl, S::P, ws, wi, F.d, F.i0 ? F.i0->v : nullptr,     \
                                                    F.i1 ? F.i1->pair[0].v : nullptr,                             \
                                                    F.i2 ? F.i2->pair[0].v : nullptr, Hi, V, third_cumulant, nA,  \
                                                    nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf);             \

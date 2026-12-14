@@ -33,7 +33,7 @@
               const auto l2 = detail_rows::log_density_d2(d, y);
               h = l2.v;
 #if LAPLACE_ENGINE_ROWS_RT
-              if (rt) detail_runtime::rt_row_backward<Q>(M, i, S::P, ws, wi, l1.v, h, gl, Hl);
+              if (rt) detail_runtime::rt_row_backward<Q>(M, i, xl, S::P, ws, wi, l1.v, h, gl, Hl);
               else
 #endif
                 detail_layer::row_backward<S::P, Q, Smooth>(M, i, xl, vb, wi, l1.v, h, gl, Hl);
@@ -41,13 +41,13 @@
               const auto I = distrib::distrib_expected_info<0>(d);
               h = I.v;
 #if LAPLACE_ENGINE_ROWS_RT
-              if (rt) detail_runtime::rt_row_backward<Q>(M, i, S::P, ws, wi, l1.v, h, gl, Hl);
+              if (rt) detail_runtime::rt_row_backward<Q>(M, i, xl, S::P, ws, wi, l1.v, h, gl, Hl);
               else
 #endif
                 detail_layer::row_backward<S::P, Q, Smooth>(M, i, xl, vb, wi, l1.v, h, gl, Hl);
             } else {
 #if LAPLACE_ENGINE_ROWS_RT
-              if (rt) detail_runtime::rt_row_backward<Q>(M, i, S::P, ws, wi, l1.v, h, gl, Hl);
+              if (rt) detail_runtime::rt_row_backward<Q>(M, i, xl, S::P, ws, wi, l1.v, h, gl, Hl);
               else
 #endif
                 detail_layer::row_backward<S::P, Q, Smooth>(M, i, xl, vb, wi, l1.v, h, gl, Hl);

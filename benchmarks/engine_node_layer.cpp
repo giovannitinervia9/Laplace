@@ -1,11 +1,13 @@
 // Timing and scratch-memory benchmark of the engine's run-time node layer against the
-// compile-time forms for E = 2, 4 and 8 linear predictors:
+// compile-time forms for E = 2, 4 and 8 linear predictors, and for smooth_of_value models
+// at E = 4, 5 and 6:
 //
 //   engine_node_layer [reps]
 //
 // Runs each quantity (row gradient, row observed information, outer order 4 observed, outer
 // order 5 observed) reps times (default 20), reporting best and median in ms, and prints the
 // per-thread scratch bytes of the run-time form for each model.
+#include <laplace/basis/bspline.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
 #include "../tests/engine/engine_models.hpp"
@@ -23,12 +25,27 @@
 #include <vector>
 
 namespace le = laplace::engine;
+namespace lb = laplace::basis;
 using mem = le::row_model_view::mem;
 
 namespace {
 
+le::row_model_spec smooth_student_spec(int n, std::uint64_t seed, const lb::bspline_basis_owner& owner) {
+  le::row_model_spec s = engine_test::student_spec(n, seed);
+  s.n_global = 5 + owner.host().dimension();
+  le::pointwise_node sm;
+  sm.kind = le::pointwise_node_kind::smooth_of_value;
+  sm.input[0] = 1;
+  s.smooth.coefficient_first = 5;
+  s.smooth.basis = le::smooth_basis_kind::bspline;
+  s.smooth.spline = owner.host();
+  s.nodes = {sm, engine_test::link_node(3), engine_test::link_node(2)};
+  s.param_value = {0, 4, 5};
+  return s;
+}
+
 template <class Fn>
-void time_and_print(int E, const char* quantity, const char* form, int reps, Fn&& fn) {
+void time_and_print(const char* label, const char* quantity, const char* form, int reps, Fn&& fn) {
   std::vector<double> ms(reps);
   for (int k = 0; k < reps; ++k) {
     Kokkos::fence();
@@ -40,11 +57,11 @@ void time_and_print(int E, const char* quantity, const char* form, int reps, Fn&
   std::sort(ms.begin(), ms.end());
   const double best = ms[0];
   const double median = (reps % 2 == 1) ? ms[reps / 2] : 0.5 * (ms[reps / 2 - 1] + ms[reps / 2]);
-  std::printf("E=%d %s %s best %.3f median %.3f\n", E, quantity, form, best, median);
+  std::printf("%s %s %s best %.3f median %.3f\n", label, quantity, form, best, median);
 }
 
 template <class List>
-void bench_model(const le::row_model& m, int reps, bool run_ct) {
+void bench_model(const le::row_model& m, int reps, bool run_ct, const char* label) {
   const int N = m.n_coordinates(), I = m.view.information_size;
   const int A = 2, J = 3;
   std::vector<double> x0(N, 0.0);
@@ -76,15 +93,15 @@ void bench_model(const le::row_model& m, int reps, bool run_ct) {
   auto run_all = [&](bool rt) {
     engine_test::force_runtime_guard g(rt);
     const char* form = rt ? "rt" : "ct";
-    time_and_print(m.view.R, "row_gradient", form, reps,
+    time_and_print(label, "row_gradient", form, reps,
                    [&]() { le::assemble_row_model<List>(m, x, le::row_quantity::gradient, a); });
-    time_and_print(m.view.R, "row_observed", form, reps,
+    time_and_print(label, "row_observed", form, reps,
                    [&]() { le::assemble_row_model<List>(m, x, le::row_quantity::observed_information, a); });
-    time_and_print(m.view.R, "outer_order4", form, reps, [&]() {
+    time_and_print(label, "outer_order4", form, reps, [&]() {
       le::assemble_outer_row_model<List, 5>(m, 4, x, Hi, V, A, out,
                                             le::marginal_determinant_information::observed);
     });
-    time_and_print(m.view.R, "outer_order5", form, reps, [&]() {
+    time_and_print(label, "outer_order5", form, reps, [&]() {
       le::assemble_outer_row_model<List, 5>(m, 5, x, Hi, V, A, out,
                                             le::marginal_determinant_information::observed, J, kappa);
     });
@@ -102,6 +119,18 @@ void print_scratch(const le::row_model& m) {
               out5_b);
 }
 
+void print_smooth_scratch(const le::row_model& m, const char* label) {
+  engine_test::force_runtime_guard g(true);
+  const int E = m.view.R + 1;
+  const std::size_t row_b = le::row_block_scratch_bytes(m.view, le::row_quantity::observed_information);
+  const std::size_t out4_b =
+      static_cast<std::size_t>(le::detail_runtime::rt_outer_ws_doubles(E, m.view.n_nodes, 4, m.view.P, true, true)) * 8;
+  const std::size_t out5_b =
+      static_cast<std::size_t>(le::detail_runtime::rt_outer_ws_doubles(E, m.view.n_nodes, 5, m.view.P, true, true)) * 8;
+  std::printf("%s scratch_bytes row_observed %zu outer_ws_order4 %zu outer_ws_order5 %zu\n", label, row_b, out4_b,
+              out5_b);
+}
+
 int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 20;
   std::printf("exec %s, reps %d\n", Kokkos::DefaultExecutionSpace::name(), reps);
@@ -110,13 +139,28 @@ int run(int argc, char** argv) {
   const le::row_model m4 = le::build_row_model(engine_test::wide_spec(4, 2000, 31), 4);
   const le::row_model m8 = le::build_row_model(engine_test::wide_spec(8, 2000, 32), 8);
 
-  bench_model<engine_test::engine_distribs>(m2, reps, true);
-  bench_model<engine_test::wide_distribs>(m4, reps, true);
-  bench_model<engine_test::wide_distribs>(m8, reps, false);
+  bench_model<engine_test::engine_distribs>(m2, reps, true, "E=2");
+  bench_model<engine_test::wide_distribs>(m4, reps, true, "E=4");
+  bench_model<engine_test::wide_distribs>(m8, reps, false, "E=8");
 
   print_scratch(m2);
   print_scratch(m4);
   print_scratch(m8);
+
+  const int n_smooth = 2000;
+  const auto owner = lb::bspline_basis_owner::uniform_clamped(-2.0, 2.0, 7, 3);
+  const int J = owner.host().dimension();
+  const le::row_model ms4 = le::build_row_model(smooth_student_spec(n_smooth, 31u, owner), 3);
+  const le::row_model ms5 = le::build_row_model(engine_test::wide_smooth_spec(5, n_smooth, 55u, owner, J), 5);
+  const le::row_model ms6 = le::build_row_model(engine_test::wide_smooth_spec(6, n_smooth, 56u, owner, J), 6);
+
+  bench_model<engine_test::engine_smooth_distribs>(ms4, reps, true, "smooth_E=4");
+  bench_model<engine_test::wide_smooth_distribs>(ms5, reps, false, "smooth_E=5");
+  bench_model<engine_test::wide_smooth_distribs>(ms6, reps, false, "smooth_E=6");
+
+  print_smooth_scratch(ms4, "smooth_E=4");
+  print_smooth_scratch(ms5, "smooth_E=5");
+  print_smooth_scratch(ms6, "smooth_E=6");
   return 0;
 }
 

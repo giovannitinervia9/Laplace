@@ -268,7 +268,8 @@ inline row_accumulator_route outer_route(const row_model& m, int A) {
 inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bool observed) {
   if (!row_runtime_layer(M)) return 0;
   return sizeof(double) *
-         static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R, M.n_nodes, order, M.P, observed));
+         static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
+                                                                      order, M.P, observed, M.smooth_node >= 0));
 }
 
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
@@ -811,10 +812,6 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
   detail_rows::check_distrib<D>(m);
   detail_rows::check_smooth_compiled(m, CompileSmooth, "assemble_outer_row_model");
   const D instance = detail_rows::model_instance<D>(m);
-  // the node layer has compile-time forms for E = 1 to 4 directions and a run-time form for more, which a smooth
-  // model (run at E = R + 1, route b2) does not have yet
-  if (m.view.smooth_node >= 0 && detail_layer::layer_directions(m.view) > detail_layer::layer_compile_time_capacity)
-    throw std::invalid_argument("assemble_outer_row_model: a model with a smooth_of_value node has at most 3 linear predictors");
   run_order<D, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa);
 }
 

@@ -128,15 +128,57 @@ LAPLACE_HD void rt_expected_info_core(int R, int P, const I0F& i0, const I1F& i1
   }
 }
 
+// The entries a unit's contractions run over: the design entries (kc == 0), or a smooth unit's leaf list
+// (detail_rows::smooth_unit_rows): the W design entries, then kc * w channel entries, entry W + k w + m on local
+// slot cf + first[k] + m with value r[k * smooth_row_capacity + m] and base RL + k.
+struct rt_unit_leaves {
+  const row_model_view* M = nullptr;
+  int i = 0, W = 0, kc = 0, w = 1, cf = 0, RL = 0;
+  const int* first = nullptr;
+  const double* r = nullptr;
+  LAPLACE_HD int n() const { return W + kc * w; }
+  LAPLACE_HD int slot(int e) const { return e < W ? M->design_slot(i, e) : cf + first[(e - W) / w] + (e - W) % w; }
+  LAPLACE_HD double value(int e) const {
+    return e < W ? M->design_value(i, e) : r[((e - W) / w) * smooth_row_capacity + (e - W) % w];
+  }
+  LAPLACE_HD int base(int e) const { return e < W ? M->entry_predictor(e) : RL + (e - W) / w; }
+};
+
+LAPLACE_HD rt_unit_leaves rt_design_leaves(const row_model_view& M, int i) {
+  rt_unit_leaves lv;
+  lv.M = &M;
+  lv.i = i;
+  lv.W = M.width;
+  lv.kc = 0;
+  lv.w = 1;
+  return lv;
+}
+
+template <int KC>
+LAPLACE_HD rt_unit_leaves rt_smooth_leaves(const detail_rows::smooth_unit_rows<KC>& SU) {
+  rt_unit_leaves lv;
+  lv.M = SU.M;
+  lv.i = SU.i;
+  lv.W = SU.W;
+  lv.kc = KC;
+  lv.w = SU.w;
+  lv.cf = SU.cf;
+  lv.RL = SU.RL;
+  lv.first = SU.first;
+  lv.r = &SU.r[0][0];
+  return lv;
+}
+
 // Run-time port of the unit contractions for an outer pass: all R-dependent arrays are carved from cw
 // in the order counted by rt_outer_contract_ws_doubles.
 template <int Order, marginal_determinant_information Info>
 LAPLACE_HD_NOINLINE void rt_outer_contract(
-    const row_model_view& M, int i, int b, const rt_unit_tensors& T, double w4, const outer_information_view& Hi,
-    const outer_matrix_view& V, const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA,
-    int nJ, const int* gi, double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh,
-    double* qq, const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf,
-    double* cw) {
+    const row_model_view& M, int i, int b, const rt_unit_leaves& LV, const rt_unit_tensors& T, double w4,
+    const outer_information_view& Hi, const outer_matrix_view& V,
+    const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA, int nJ, const int* gi,
+    double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh, double* qq,
+    const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf, double* cw) {
+  (void)i;
   const int R = T.R;
   const int NP2 = R * (R + 1) / 2;
   constexpr bool observed = Info == marginal_determinant_information::observed;
@@ -166,17 +208,17 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
   // M_pq over the pairs of design entries, each unordered pair once (M is symmetric).
   for (int p = 0; p < R; ++p)
     for (int q = 0; q < R; ++q) Mq[p * R + q] = 0.0;
-  for (int e1 = 0; e1 < M.width; ++e1) {
-    const int s1 = M.design_slot(i, e1);
+  for (int e1 = 0; e1 < LV.n(); ++e1) {
+    const int s1 = LV.slot(e1);
     if (s1 < 0) continue;
-    const double v1 = M.design_value(i, e1);
-    const int p1 = M.entry_predictor(e1);
+    const double v1 = LV.value(e1);
+    const int p1 = LV.base(e1);
     for (int e2 = 0; e2 <= e1; ++e2) {
-      const int s2 = M.design_slot(i, e2);
+      const int s2 = LV.slot(e2);
       if (s2 < 0) continue;
       const double h = Hi(s1 >= s2 ? M.information_position(b, s1, s2) : M.information_position(b, s2, s1));
-      const double c = v1 * M.design_value(i, e2) * h;
-      const int p2 = M.entry_predictor(e2);
+      const double c = v1 * LV.value(e2) * h;
+      const int p2 = LV.base(e2);
       Mq[p1 * R + p2] += c;
       if (e2 != e1) Mq[p2 * R + p1] += c;
     }
@@ -187,19 +229,19 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
       for (int q = p; q < R; ++q) v += (p == q ? 1.0 : 2.0) * L3c[packed_pair(p, q, R) * R + t] * Mq[p * R + q];
     c3[t] = v;
   }
-  for (int e = 0; e < M.width; ++e) {
-    const int s = M.design_slot(i, e);
-    if (s >= 0) tau[s] += M.design_value(i, e) * c3[M.entry_predictor(e)];
+  for (int e = 0; e < LV.n(); ++e) {
+    const int s = LV.slot(e);
+    if (s >= 0) tau[s] += LV.value(e) * c3[LV.base(e)];
   }
   if constexpr (Order >= 4) {
     const detail_rows::scratch_rows xi{xi_buf, R};
     for (int dd = 0; dd < nA; ++dd)
       for (int p = 0; p < R; ++p) xi[dd][p] = 0.0;
-    for (int e = 0; e < M.width; ++e) {
-      const int s = M.design_slot(i, e);
+    for (int e = 0; e < LV.n(); ++e) {
+      const int s = LV.slot(e);
       if (s < 0) continue;
-      const double v = M.design_value(i, e);
-      const int p = M.entry_predictor(e);
+      const double v = LV.value(e);
+      const int p = LV.base(e);
       for (int dd = 0; dd < nA; ++dd) xi[dd][p] += v * vl[dd][s];
     }
     double* const L4c = cur;
@@ -271,9 +313,9 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
         }
         qq[ab] += qv;
         if constexpr (observed) {
-          for (int e = 0; e < M.width; ++e) {
-            const int s = M.design_slot(i, e);
-            if (s >= 0) rh[ab][s] += M.design_value(i, e) * z[M.entry_predictor(e)];
+          for (int e = 0; e < LV.n(); ++e) {
+            const int s = LV.slot(e);
+            if (s >= 0) rh[ab][s] += LV.value(e) * z[LV.base(e)];
           }
         }
       }
@@ -284,15 +326,15 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
           for (int t = 0; t < R; ++t) v += L3c[packed_pair(p, q, R) * R + t] * xi[dd][t];
           C[p * R + q] = C[q * R + p] = v;
         }
-      for (int e1 = 0; e1 < M.width; ++e1) {
-        const int s1 = M.design_slot(i, e1);
+      for (int e1 = 0; e1 < LV.n(); ++e1) {
+        const int s1 = LV.slot(e1);
         if (s1 < 0) continue;
-        const double v1 = M.design_value(i, e1);
-        const int p1 = M.entry_predictor(e1);
+        const double v1 = LV.value(e1);
+        const int p1 = LV.base(e1);
         for (int e2 = 0; e2 <= e1; ++e2) {
-          const int s2 = M.design_slot(i, e2);
+          const int s2 = LV.slot(e2);
           if (s2 < 0) continue;
-          double c = v1 * M.design_value(i, e2) * C[p1 * R + M.entry_predictor(e2)];
+          double c = v1 * LV.value(e2) * C[p1 * R + LV.base(e2)];
           if (e1 != e2 && s1 == s2) c *= 2.0;  // both orders of the pair fall on the diagonal
           hd[dd][s1 >= s2 ? detail_rows::lower_index(s1, s2) : detail_rows::lower_index(s2, s1)] += c;
         }
@@ -304,11 +346,11 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
         mp[p] = 0.0;
         for (int j = 0; j < nJ; ++j) Wp[p * JC + j] = 0.0;
       }
-      for (int e = 0; e < M.width; ++e) {
-        const int s = M.design_slot(i, e);
+      for (int e = 0; e < LV.n(); ++e) {
+        const int s = LV.slot(e);
         if (s < 0) continue;
-        const double v = M.design_value(i, e);
-        const int p = M.entry_predictor(e);
+        const double v = LV.value(e);
+        const int p = LV.base(e);
         mp[p] += v * V(gi[s], nA);
         for (int j = 0; j < nJ; ++j) Wp[p * JC + j] += v * V(gi[s], nA + 1 + j);
       }
@@ -353,9 +395,9 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
               f += L4c[pq * NP2 + (t <= u ? packed_pair(t, u, R) : packed_pair(u, t, R))] * E3s[pq * R + t];
           F4[u] = w4 * f;
         }
-        for (int e = 0; e < M.width; ++e) {
-          const int s = M.design_slot(i, e);
-          if (s >= 0) ph[s] += M.design_value(i, e) * F4[M.entry_predictor(e)];
+        for (int e = 0; e < LV.n(); ++e) {
+          const int s = LV.slot(e);
+          if (s >= 0) ph[s] += LV.value(e) * F4[LV.base(e)];
         }
       }
       if constexpr (Order == 5) {
@@ -406,18 +448,99 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
   }
 }
 
-// Run-time port of detail_layer::outer_backward_at (without the smooth branch): carries the
-// distribution's derivatives or expected information tensors from theta to the E linear predictors,
-// then runs rt_outer_contract in the trailing part of workspace ws.
+// Run-time port of detail_outer::smooth_outer_unit<Rp, Order, Info>: o (observed: the flat value over Rp at Order
+// holding the derivatives of l in p), K2p, K3p, K4p (expected: w K_p and its derivatives in p, as
+// rt_outer_backward lays them out over Rp) to the NB = Rp - 1 + Order bases, then rt_outer_contract over NB with
+// the smooth leaf list. sw is the area after K2p counted by rt_smooth_outer_ws_doubles, carved in this order: pz
+// (Rp values over NB at Order), gh (Order values over Rp at Order), work (rt_chain_work_doubles(Rp > 3 ? Rp : 3)),
+// ob (one value over NB at Order), K3b (NP2b * NB), K4b (NP2b * NP2b, Order >= 4 only), core (expected only:
+// rt_expected_core_ws_doubles(NB, Rp, Order)), cw (rt_outer_contract_ws_doubles(NB, Order, observed)).
+template <int Order, marginal_determinant_information Info>
+LAPLACE_HD_NOINLINE void rt_smooth_outer_unit(
+    const row_model_view& M, int i, int b, const double* xl, const double* u, int Rp, double wi, const double* o,
+    const double* K2p, const double* K3p, const double* K4p, const outer_information_view& Hi,
+    const outer_matrix_view& V, const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA,
+    int nJ, const int* gi, double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh,
+    double* qq, const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf, double* sw) {
+  constexpr bool observed = Info == marginal_determinant_information::observed;
+  const int RL = Rp - 1, NB = RL + Order;
+  const int NP2b = NB * (NB + 1) / 2;
+  const int SNB = rt_value_stride(NB, Order);
+  const int SRp = rt_value_stride(Rp, Order);
+  double* cur = sw;
+  double* const pz = cur;
+  cur += Rp * SNB;
+  double* const gh = cur;
+  cur += Order * SRp;
+  double* const work = cur;
+  cur += rt_chain_work_doubles(Rp > 3 ? Rp : 3);
+  double* const ob = cur;
+  cur += SNB;
+  double* const K3b = cur;
+  cur += NP2b * NB;
+  double* const K4b = cur;
+  if constexpr (Order >= 4) {
+    cur += NP2b * NP2b;
+  }
+  double* const core = cur;
+  if constexpr (!observed) {
+    cur += rt_expected_core_ws_doubles(NB, Rp, Order);
+  }
+  double* const cw = cur;
+  detail_rows::smooth_unit_rows<Order> SU;
+  detail_rows::smooth_unit_rows_at<Order>(M, i, RL, u[0], xl, SU);
+  const double* pin[row_predictor_capacity + 1];
+  rt_smooth_p_inputs<Order>(Rp, u, SU, pz, pin, gh, work);
+  rt_unit_tensors T;
+  T.R = NB;
+  T.observed = observed;
+  double w4 = 1.0;
+  if constexpr (observed) {
+    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b, (void)core;
+    const double* f[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    for (int j = 0; j < Order; ++j) f[j] = o + rt_block_offset(Rp, j + 1);
+    for (int m = 3; m <= Order; ++m)
+      rt_chain_rule_order(m, NB, Rp, pin, f, ob + rt_block_offset(NB, m), work);
+    T.d3 = ob + rt_block_offset(NB, 3), T.s3 = -wi;
+    if constexpr (Order >= 4) {
+      T.d4 = ob + rt_block_offset(NB, 4);
+    }
+    if constexpr (Order == 5) {
+      T.d5 = ob + rt_block_offset(NB, 5), T.s5 = -wi;
+    }
+    w4 = -wi;
+  } else {
+    (void)o, (void)ob;
+    const int NPp = Rp * (Rp + 1) / 2;
+    auto i0 = [K2p](int x) { return K2p[x]; };
+    auto i1 = [K3p, Rp](int x, int c) { return K3p[x * Rp + c]; };
+    if constexpr (Order == 4) {
+      auto i2 = [K4p, NPp](int x, int ce) { return K4p[x * NPp + ce]; };
+      rt_expected_info_core<Order>(NB, Rp, i0, i1, i2, pin, 1.0, K3b, K4b, core);
+    } else {
+      (void)K4p, (void)NPp;
+      auto i2 = [](int, int) { return 0.0; };
+      rt_expected_info_core<Order>(NB, Rp, i0, i1, i2, pin, 1.0, K3b, K4b, core);
+    }
+    T.d3 = K3b, T.d4 = K4b;
+  }
+  rt_outer_contract<Order, Info>(M, i, b, rt_smooth_leaves(SU), T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh,
+                                 qq, vl, ph, h5, k5, xi_buf, cw);
+}
+
+// Run-time port of detail_layer::outer_backward_at: carries the distribution's derivatives or expected
+// information tensors from theta to the E directions, then runs rt_smooth_outer_unit in a smooth model
+// or rt_outer_contract over the design entries otherwise, in the trailing part of workspace ws.
 template <int Order, marginal_determinant_information Info>
 LAPLACE_HD_NOINLINE void rt_outer_backward(
-    const row_model_view& M, int i, int b, int P, double* ws, double wi, const double* const* d, const double* i0,
-    const double* i1, const double* i2, const outer_information_view& Hi, const outer_matrix_view& V,
-    const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA, int nJ, const int* gi,
-    double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh, double* qq,
-    const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf) {
+    const row_model_view& M, int i, int b, const double* xl, int P, double* ws, double wi, const double* const* d,
+    const double* i0, const double* i1, const double* i2, const outer_information_view& Hi,
+    const outer_matrix_view& V, const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA,
+    int nJ, const int* gi, double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh,
+    double* qq, const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf) {
   constexpr bool observed = Info == marginal_determinant_information::observed;
-  const int E = M.R;
+  const bool smooth = M.smooth_node >= 0;
+  const int E = M.R + (smooth ? 1 : 0);
   const int NP2 = E * (E + 1) / 2;
   const int S = rt_value_stride(E, Order);
   double* const work = ws + (E + M.n_nodes) * S;
@@ -458,6 +581,10 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
     T.d4 = K4p;
   } else {
     (void)i0, (void)i1, (void)i2, (void)K3p, (void)K4p, (void)core_ws;
+    if (smooth) {
+      rt_chain_rule_order(1, E, P, pin, d, o + 1, work);
+      rt_chain_rule_order(2, E, P, pin, d, o + rt_block_offset(E, 2), work);
+    }
     double* const d3 = o + rt_block_offset(E, 3);
     rt_chain_rule_order(3, E, P, pin, d, d3, work);
     T.d3 = d3, T.s3 = -wi;
@@ -473,8 +600,25 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
     }
     w4 = -wi;
   }
-  rt_outer_contract<Order, Info>(M, i, b, T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                 xi_buf, cw);
+  if (smooth) {
+    double* const K2p = cw;
+    if constexpr (!observed) {
+      for (int p = 0; p < E; ++p)
+        for (int q = p; q < E; ++q) {
+          double t = 0.0;
+          for (int j = 0; j < P; ++j)
+            for (int k = 0; k < P; ++k)
+              t += i0[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j][1 + p] * pin[k][1 + q];
+          K2p[packed_pair(p, q, E)] = wi * t;
+        }
+    }
+    rt_smooth_outer_unit<Order, Info>(M, i, b, xl, ws + M.nodes[M.smooth_node].input[0] * S, E, wi, o, K2p, K3p, K4p,
+                                      Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf,
+                                      K2p + NP2);
+    return;
+  }
+  rt_outer_contract<Order, Info>(M, i, b, rt_design_leaves(M, i), T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
+                                 rh, qq, vl, ph, h5, k5, xi_buf, cw);
 }
 
 }  // namespace detail_runtime
