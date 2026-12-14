@@ -163,6 +163,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_penalty_split_criterion.cpp
   engine/test_logistic_curve.cpp
   engine/test_node_types.cpp
+  engine/test_smooth_of_value.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
   sparse/test_selected_inverse.cpp

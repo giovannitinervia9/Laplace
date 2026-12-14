@@ -15,6 +15,15 @@
 
 #define LAPLACE_HD KOKKOS_INLINE_FUNCTION
 #define LAPLACE_HD_FORCEINLINE KOKKOS_FORCEINLINE_FUNCTION
+// A host and device function that is never inlined: compiled once per instantiation and called, not copied
+// into every kernel that calls it (the engine's smooth-node paths, which do not depend on the distrib).
+#if defined(__CUDACC__)
+#define LAPLACE_HD_NOINLINE __host__ __device__ __noinline__
+#elif defined(_MSC_VER)
+#define LAPLACE_HD_NOINLINE __declspec(noinline)
+#else
+#define LAPLACE_HD_NOINLINE __attribute__((noinline))
+#endif
 
 // A table in device constant memory. With relocatable device code (-rdc) all
 // units form one device program with one 64 KB constant bank, so the table is

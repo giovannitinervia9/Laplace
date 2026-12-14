@@ -19917,3 +19917,71 @@ Order `4` is level within the spread of the runs; order `5` on `lk3` is `19` per
 A first version that read `L3` and `L4` through a sorted index at every access was `12` to `21` per cent slower at order `4` on `lk3`; filling the pair-major caches from the sorted tuples removed that overhead.
 
 **Open.** Nothing.
+
+## The smooth of a moving value: the smooth_of_value node (2026-12-14)
+
+**What.** `include/laplace/engine/pointwise_node.hpp` (`smooth_of_value_node_type`, `smooth_of_value_block`, `declare_smooth_input`), `row_model.hpp`, `row_kernels.hpp`, `outer_rows.hpp`, `detail/row_block_body.inc`, `detail/outer_block_body.inc`, `detail/outer_unit_contract.inc`, and `inner_fit.hpp`. A `smooth_of_value` node evaluates `zeta = r(u)' c`, where `u` is the value of its input (a linear predictor or an earlier node), `r(u)` is the row of a B-spline or Legendre basis (`laplace::basis`), and `c` is a window of `J` global coordinates.
+
+On the kernels (route b2), a model with the node runs the distrib's kernel at `R + 1` directions `p = (eta, zeta)`, with `R` the number of linear predictors (at most `3`, so `R + 1 <= 4`, the engine's cap); `zeta` is a unit value read from the coefficients. For a pass of order `K <= 5`, at the unit's `u0` the node is the polynomial `f(u, t) = sum_{j=0..K} rho_j (u - u0)^j / j! + sum_{k=0..K-1} t_k (u - u0)^k / k!`, `rho_j = r^(j)(u0)' c`, taken at `t = 0`; each `t_k` is a base whose leaf row is `r^(k)(u0)` on the active columns of `c`. Derivatives in `p` go to the bases `b = (eta, t)` by the one-input chain rule (observed) or the congruence `K_b = J' K_p J` and its derivatives (expected), then over the leaf list: the unit's design entries, then `r^(k)(u0)` for each channel `k`. The spreading and the outer contractions are functions without the distrib (`smooth_spread_rows`, `smooth_outer_unit`, `expected_info_core`), so they are compiled once per `R`, order, and information kind.
+
+The smooth path is separated from the other models in three layers:
+- (`1`) The kernels of a smooth model are separate instantiations (template parameter `Smooth` of `assemble_rows` and `assemble_outer_rows`): with one kernel per distrib and a runtime branch, the outer kernels' stack had reached max `118896` B against `33456` B (mean `22295` against `7139`) on the CUDA build.
+- (`2`) They are compiled only for a `smooth_distrib_list` (`distrib_list_compiles_smooth_v`); with a plain `distrib_list` a smooth model is refused with `std::invalid_argument`. Measured before this layer, on the tree with layer (`1`) only: `test_marginal_criterion` compiled alone by `nvcc` without `ccache` took `1833` and `1813` s against `640` and `639` s on a tree whose outer pass equals `13762d5` (`2.85` times), since every distrib at `R >= 2` compiled a second full kernel per order and information kind; the final tree was not timed again (CUDA builds only on request), and its units with a plain list compile no smooth kernel.
+- (`3`) The node's data (`coefficient_first`, `basis`, `spline`, `legendre`) is in one `smooth_of_value_block` per model (`row_model_spec::smooth`, `row_model_view::smooth`), not in `pointwise_node`: in the node it took `pointwise_node` from `80` to `160` bytes and `row_model_view` from `1232` to `1880` bytes, and the kernels, which index the node array at run time, copied it to the stack (`+640` B in every kernel). Now `pointwise_node` is `80` bytes and `row_model_view` `1320`.
+
+**Accuracy.** On `gcc` and the CUDA build, with references from `mpmath` at `60` digits (`tools/reference/engine_smooth_of_value.py`):
+
+| Check | Measured | Bound |
+|---|---|---|
+| Row kernels against `mpmath`: value | `0` (`gcc`) | `2e-15` |
+| gradient | `2.9e-16` (`gcc`) | `1e-15` |
+| observed information | `1.7e-16` `gcc`, `3.3e-16` CUDA | `1e-15` |
+| expected information | `1.7e-16` (`gcc`) | `1e-15` |
+| Order-`5` outer pass, `h_ab` against central differences of order `4`, relative to the scale: Gaussian (SG) | `2.96e-10` of `3.02` `gcc`, `1.19e-10` CUDA | `1e-8` of the scale |
+| gamma (GB) | `4.36e-10` of `1.33` `gcc`, `7.30e-11` CUDA | same |
+| Student `t`, three linear predictors | `5.31e-10` of `4.10` `gcc`, `7.42e-10` CUDA | same |
+| Criterion gradient against differences, observed | `6.5e-10` `gcc` (`1` to `16` threads), `1.0e-9` CUDA | `2e-9` |
+| Criterion Hessian, observed | `3.8e-10` `gcc`, `6.3e-10` CUDA | `1e-9` |
+| Criterion gradient, expected information | `8.2e-10` `gcc`, `1.0e-9` CUDA | `1.5e-9` |
+| Criterion Hessian, expected information | `4.0e-10` `gcc`, `5.7e-10` CUDA | `9e-10` |
+| Cubic correction `C3` with a lasso, gradient | `2.5e-10` `gcc` and CUDA | `3.8e-10` |
+| Student `t`, three predictors, criterion `V` = `257.474`: gradient | `3.3e-9` `gcc`, `2.4e-9` CUDA | `5e-9` |
+| Hessian | `8.3e-11` `gcc`, `2.8e-11` CUDA | `1.3e-10` |
+
+Against the earlier route b1 (the smooth's coefficients as inputs of the node): `1275` numbers, worst relative difference `1.39e-16`. Models without a smooth node: every output of the row kernels and of the outer pass (orders `3`, `4`, `5` observed, `3` and `4` expected) and the start on six test models, byte-equal to `13762d5` on `gcc` at one thread (`6286` numbers).
+
+**Memory.** Per-thread doubles of the smooth path, observed route (`body(R)` the distrib's unit tensors at `R` directions, `caller body(R + 1)`, the smooth function's own arrays):
+
+| Order | `R` | `body(R)` | `caller body(R + 1)` | smooth function | total | KB |
+|---|---|---|---|---|---|---|
+| `4` | `1` | `86` | `264` | `1263` | `1527` | `11.9` |
+| `4` | `2` | `264` | `621` | `2265` | `2886` | `22.5` |
+| `4` | `3` | `621` | `1250` | `3887` | `5137` | `40.1` |
+| `5` | `1` | `101` | `350` | `2867` | `3217` | `25.1` |
+| `5` | `2` | `350` | `912` | `5522` | `6434` | `50.3` |
+| `5` | `3` | `912` | `2010` | `10125` | `12135` | `94.8` |
+
+**Stack and compile time.** CUDA build, `sm_89`; each engine test object device-linked alone with `nvcc -dlink`, the same way for both trees; kernels matched by name:
+
+| Kernels | Matched | Different | Sum ratio | Change per kernel | Max, `13762d5` / this |
+|---|---|---|---|---|---|
+| Row kernels, models without a smooth node | `580` | `4` | `1.0005` | `0` to `+120` B | `7360` / `7360` B |
+| Outer kernels, models without a smooth node | `640` | `61` | `0.9990` | `-224` to `+32` B | `26664` / `26664` B |
+
+The four row kernels that differ are truncated binomial ones in `test_unit_record` (`+32` to `+120` B). The smooth kernels: outer `105` kernels, max `108680` B, mean `28888` B; rows `36` kernels, max `5304` B, mean `2914` B. Compile time: as under **What**, layer (`2`).
+
+**Speed.** On `gcc`, `16` threads, both build slots held, `0` compilers alive at the start and end of the timing window (2026-12-14 08:01:51 to 08:02:00); `5` runs each alternating `13762d5` and this tree; ms, sorted:
+
+| Case | `13762d5` | This |
+|---|---|---|
+| Outer pass `lk` (`R = 2`), order `4` | `0.339 0.342 0.343 0.352 0.387` | `0.336 0.338 0.344 0.355 0.355` |
+| Outer pass `lk` (`R = 2`), order `5` | `0.695 0.700 0.711 0.717 0.736` | `0.665 0.673 0.675 0.686 0.703` |
+| Outer pass `lk3` (`R = 4`), order `4` | `0.889 0.892 0.895 0.895 0.901` | `0.880 0.883 0.885 0.885 0.886` |
+| Outer pass `lk3` (`R = 4`), order `5` | `5.148 5.205 5.234 5.274 5.281` | `5.256 5.310 5.339 5.399 5.409` |
+| `engine_scale crossed`, kernels of the passes | `0.329 0.349 0.360 0.389 0.481` | `0.329 0.350 0.360 0.393 0.417` |
+| `engine_scale crossed`, inner fit | `22.845 23.360 23.573 23.650 24.099` | `22.248 22.265 22.959 23.056 23.219` |
+| `engine_scale one`, inner fit | `1.808 1.824 1.932 1.950 1.975` | `1.680 1.683 1.930 1.999 2.056` |
+
+Level within the spread, except `lk3` at order `5`, `2` per cent slower in the median (`5.339` against `5.234`).
+
+**Open.** `R` free: a smooth node in a model with more than `3` linear predictors needs the engine's `R` cap raised (a later piece). The compile time of the final tree's units was not measured.

@@ -372,13 +372,24 @@ std::vector<double> row_model_start_value(const row_model& m) {
       return;
     }
     const auto& nd = V.nodes[k - R];
+    if (nd.kind == pointwise_node_kind::smooth_of_value) {
+      // Set the constant smooth s = a: every B-spline coefficient is a (partition of unity),
+      // or the Legendre coefficient of degree 0 is a * sqrt(upper - lower) and the rest are 0.
+      if (!std::isfinite(a)) return;
+      const smooth_of_value_block& sb = V.smooth;
+      const int J = smooth_of_value_node_type::dimension(sb);
+      for (int j = 0; j < J; ++j)
+        x[sb.coefficient_first + j] = sb.basis == smooth_basis_kind::bspline ? a
+                                      : j == 0 ? a * std::sqrt(sb.legendre.upper - sb.legendre.lower) : 0.0;
+      return;
+    }
     if (!declare_node(nd).has_inverse)
       refuse("a node's input is the output of nonlinear node " + std::to_string(k - R) + ", which has no inverse");
     self(self, nd.input[0], node_inverse(nd, a));
   };
   for (int p = 0; p < V.P; ++p) {
     const int k = V.param_value[p];
-    if (k < R || declare_node(V.nodes[k - R]).has_inverse) {
+    if (k < R || declare_node(V.nodes[k - R]).has_inverse || V.nodes[k - R].kind == pointwise_node_kind::smooth_of_value) {
       place(place, k, theta[p]);
       continue;
     }

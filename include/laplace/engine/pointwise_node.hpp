@@ -22,6 +22,8 @@
 // (all derived by SymPy in tools/reference/engine_nodes.py, which checks them
 // against SymPy's own derivatives).
 
+#include <laplace/basis/bspline.hpp>
+#include <laplace/basis/legendre.hpp>
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/core/config.hpp>
@@ -40,22 +42,64 @@ namespace laplace::engine {
  * \ingroup engine
  * \brief Kind of a nonlinear pointwise node.
  *
- * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`)
- * or the three-parameter logistic growth curve (`logistic_curve`).
+ * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
+ * the three-parameter logistic growth curve (`logistic_curve`), or a basis expansion of one
+ * input value (`smooth_of_value`).
  *
- * \see pointwise_node, \ref engine
+ * \see pointwise_node, smooth_of_value_node_type, \ref engine
  */
-enum class pointwise_node_kind : int { link = 0, logistic_curve = 1 };
+enum class pointwise_node_kind : int { link = 0, logistic_curve = 1, smooth_of_value = 2 };
+
+/**
+ * \ingroup engine
+ * \brief Basis kind of a `smooth_of_value` node.
+ *
+ * Selects whether a `smooth_of_value` node evaluates a B-spline basis from `smooth_of_value_block::spline`
+ * (`bspline`) or an orthonormal Legendre polynomial basis from `smooth_of_value_block::legendre`
+ * (`legendre`).
+ *
+ * \see pointwise_node, smooth_of_value_block, smooth_of_value_node_type, \ref basis_bspline "B-splines", \ref basis_legendre "Legendre polynomials", \ref engine
+ */
+enum class smooth_basis_kind : int { bspline = 0, legendre = 1 };
+
+/**
+ * \ingroup engine
+ * \brief Largest number of active columns of a `smooth_of_value` node's basis at one point.
+ *
+ * Set to `32`. Models whose smooth node has `row_width()` above this limit are refused by
+ * build_row_model().
+ *
+ * \see pointwise_node, smooth_of_value_node_type, build_row_model(), \ref engine
+ */
+inline constexpr int smooth_row_capacity = 32;
 
 /**
  * \ingroup engine
  * \brief Largest number of inputs of a pointwise node.
  *
- * Set to 3 for `logistic_curve` inputs \f$(A, x_m, s)\f$; `link` nodes use 1 input.
+ * Set to 3 for `logistic_curve` inputs \f$(A, x_m, s)\f$; `link` and `smooth_of_value` nodes use 1 input.
  *
  * \see pointwise_node, \ref engine
  */
 inline constexpr int pointwise_node_input_capacity = 3;
+
+/**
+ * \ingroup engine
+ * \brief Data of the model's `smooth_of_value` node: its coefficient window and basis.
+ *
+ * Holds the window of \f$J\f$ global coordinates \f$c\f$ starting at `coefficient_first` and the
+ * basis selected by `basis` (`spline` or `legendre`). A model holds at most one block, in
+ * row_model_spec::smooth and row_model_view::smooth; keeping it out of pointwise_node keeps every
+ * node small where the kernels hold the nodes in an array.
+ *
+ * \see pointwise_node, smooth_basis_kind, smooth_of_value_node_type, declare_smooth_input(), \ref engine
+ */
+struct smooth_of_value_block {
+  int coefficient_first = -1;                            ///< first global coordinate of the coefficient window \f$c\f$
+  smooth_basis_kind basis = smooth_basis_kind::bspline;  ///< which basis is evaluated (`bspline` or `legendre`)
+  basis::bspline_basis spline{};                         ///< B-spline basis when `basis` is `bspline` (knots copied to the device by build_row_model())
+  basis::legendre_basis legendre{};                      ///< Legendre basis when `basis` is `legendre`
+};
 
 /**
  * \ingroup engine
@@ -65,9 +109,11 @@ inline constexpr int pointwise_node_input_capacity = 3;
  * output of node \f$k\f$ as value \f$R + k\f$. Every input of node \f$k\f$ must reference an earlier
  * value index \f$< R + k\f$. A `link` node reads `input[0]` and applies `link.inverse()`; a
  * `logistic_curve` node reads `(input[0], input[1], input[2])` as \f$(A, x_m, s)\f$ together with
- * data column `data_column` as \f$t\f$.
+ * data column `data_column` as \f$t\f$; a `smooth_of_value` node reads `input[0]` as \f$u\f$ and
+ * evaluates \f$\zeta = r(u)^\top c\f$ using the model's smooth_of_value_block (basis selected by
+ * `smooth_of_value_block::basis` and coefficients starting at `smooth_of_value_block::coefficient_first`).
  *
- * \see pointwise_node_kind, logistic_curve_value(), \ref bijector_scalar "Scalar bijectors", \ref engine
+ * \see pointwise_node_kind, smooth_basis_kind, smooth_of_value_block, smooth_of_value_node_type, logistic_curve_value(), \ref bijector_scalar "Scalar bijectors", \ref engine
  */
 struct pointwise_node {
   pointwise_node_kind kind = pointwise_node_kind::link;
@@ -77,7 +123,7 @@ struct pointwise_node {
 
   /**
    * \ingroup engine
-   * \brief Number of value inputs read by this node (`1` for `link`, `3` for `logistic_curve`).
+   * \brief Number of value inputs read by this node (`1` for `link` and `smooth_of_value`, `3` for `logistic_curve`).
    * \return Input count for `kind`.
    */
   LAPLACE_HD int n_inputs() const;
@@ -689,6 +735,163 @@ struct logistic_curve_node_type {
 
 /**
  * \ingroup engine
+ * \brief Node type descriptor for the smooth of one value, \f$\zeta = r(u)^\top c\f$.
+ *
+ * Evaluates \f$\zeta = r(u)^\top c\f$, where \f$u\f$ is the node's single input (a linear predictor
+ * or the output of an earlier node), \f$r(u)\f$ is the row of the basis held in
+ * `smooth_of_value_block::spline` (`smooth_basis_kind::bspline`) or `smooth_of_value_block::legendre`
+ * (`smooth_basis_kind::legendre`), and \f$c\f$ is the window of \f$J\f$ global coordinates starting
+ * at `smooth_of_value_block::coefficient_first` (\f$J\f$ is the basis dimension). The coefficients
+ * \f$c\f$ are model coordinates that enter linearly rather than inputs of the node.
+ *
+ * At a unit with input value \f$u_0\f$, writing \f$\rho_j = r^{(j)}(u_0)^\top c\f$ for
+ * \f$j = 0, \dots, K\f$ in a pass of derivative order \f$K \le 5\f$, the kernels represent
+ * \f$\zeta\f$ locally at \f$t = 0\f$ through
+ * \f[
+ * f(u, t_0, \dots, t_{K-1}) = \sum_{j=0}^{K} \rho_j \frac{(u - u_0)^j}{j!} + \sum_{k=0}^{K-1} t_k \frac{(u - u_0)^k}{k!},
+ * \f]
+ * whose nonzero derivatives at \f$(u_0, 0)\f$ are \f$\partial^j f / \partial u^j = \rho_j\f$ and
+ * \f$\partial^{k+1} f / (\partial t_k\, \partial u^k) = 1\f$. Each channel \f$t_k\f$ enters as a
+ * base whose leaf row is \f$r^{(k)}(u_0)\f$ on the active columns of \f$c\f$.
+ *
+ * \see pointwise_node, smooth_of_value_block, smooth_basis_kind, smooth_row_capacity, library_node_types, \ref basis_bspline "B-splines", \ref basis_legendre "Legendre polynomials", \ref engine
+ */
+struct smooth_of_value_node_type {
+  /// Node kind tag matching `pointwise_node_kind::smooth_of_value`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::smooth_of_value;
+  /// Number of value inputs (`1`, for \f$u\f$; the basis coefficients are model coordinates).
+  static constexpr int n_inputs = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Does not read a data column (`false`).
+  static constexpr bool reads_data_column = false;
+  /// Not invertible from the output alone (`false`).
+  static constexpr bool has_inverse = false;
+  /// No separate start from data (`false`).
+  static constexpr bool has_start_from_data = false;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine
+   * \brief Declares the regularity, kink placement, and linearity of the smooth input \f$u\f$.
+   *
+   * Returns `distrib::infinitely_smooth` with `node_kink_placement::none` for a Legendre basis.
+   * For a B-spline basis, takes the minimum `continuity` over `sb.spline.regularity_points()`
+   * and sets `node_kink_placement::fixed_axis` when that minimum is finite. The input is always
+   * declared `node_linearity::nonlinear`.
+   *
+   * \param sb Smooth node block.
+   * \return Input declaration for input 0.
+   */
+  static node_input_declaration input_declaration(const smooth_of_value_block& sb) {
+    node_input_declaration d;
+    if (sb.basis == smooth_basis_kind::bspline) {
+      int c = distrib::infinitely_smooth;
+      for (const auto& q : sb.spline.regularity_points()) c = q.continuity < c ? q.continuity : c;
+      if (c != distrib::infinitely_smooth) d.regularity = c, d.kink_placement = node_kink_placement::fixed_axis;
+    }
+    return d;
+  }
+  /**
+   * \ingroup engine
+   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
+   * \return `0.0`.
+   */
+  static double inverse(const pointwise_node&, double) { return 0.0; }
+  /**
+   * \ingroup engine
+   * \brief Throws `std::invalid_argument`; use declare_smooth_input() instead.
+   *
+   * The regularity of the smooth input depends on the basis, which is held in the model's
+   * smooth_of_value_block rather than in pointwise_node.
+   *
+   * \return Never returns; always throws `std::invalid_argument`.
+   * \see declare_smooth_input(), smooth_of_value_block, \ref engine
+   */
+  static node_input_declaration input_declaration(const pointwise_node&, int) {
+    throw std::invalid_argument(
+        "declare_node_input: the input of a smooth_of_value node is declared from its basis: declare_smooth_input()");
+  }
+
+  /**
+   * \ingroup engine
+   * \brief Returns the total number of basis functions \f$J\f$ of the node's basis.
+   * \param sb Smooth node block.
+   * \return Basis dimension \f$J\f$.
+   */
+  LAPLACE_HD static int dimension(const smooth_of_value_block& sb) {
+    return sb.basis == smooth_basis_kind::bspline ? sb.spline.dimension() : sb.legendre.dimension();
+  }
+  /**
+   * \ingroup engine
+   * \brief Returns the number of active columns of the node's basis at one point.
+   * \param sb Smooth node block.
+   * \return Active row width (`sb.spline.row_width()` or `sb.legendre.row_width()`).
+   */
+  LAPLACE_HD static int row_width(const smooth_of_value_block& sb) {
+    return sb.basis == smooth_basis_kind::bspline ? sb.spline.row_width() : sb.legendre.row_width();
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates \f$r^{(k)}(u)\f$ into `out` on the active columns and returns the first active column.
+   *
+   * Dispatches to `row()`, `row_d1()`, ..., `row_d5()` on `sb.spline` or `sb.legendre` according
+   * to `sb.basis` and derivative order `k`.
+   *
+   * \param sb Smooth node block.
+   * \param k Derivative order (\f$0 \le k \le 5\f$).
+   * \param u Evaluation point.
+   * \param out Output buffer of length at least `row_width(sb)`.
+   * \return Zero-based index of the first active basis column.
+   */
+  LAPLACE_HD static int row(const smooth_of_value_block& sb, int k, double u, double* out) {
+    if (sb.basis == smooth_basis_kind::bspline) {
+      const auto& b = sb.spline;
+      switch (k) {
+        case 0: return b.row(u, out);
+        case 1: return b.row_d1(u, out);
+        case 2: return b.row_d2(u, out);
+        case 3: return b.row_d3(u, out);
+        case 4: return b.row_d4(u, out);
+        default: return b.row_d5(u, out);
+      }
+    }
+    const auto& b = sb.legendre;
+    switch (k) {
+      case 0: return b.row(u, out);
+      case 1: return b.row_d1(u, out);
+      case 2: return b.row_d2(u, out);
+      case 3: return b.row_d3(u, out);
+      case 4: return b.row_d4(u, out);
+      default: return b.row_d5(u, out);
+    }
+  }
+  /**
+   * \ingroup engine
+   * \brief Evaluates \f$r(u)^\top c\f$ from the block's local coordinates `xl`.
+   *
+   * Evaluates the basis row at `u` and contracts the `row_width(sb)` active entries with `xl`
+   * starting at `sb.coefficient_first + f`, where `f` is the first active column.
+   *
+   * \param sb Smooth node block.
+   * \param u Input value.
+   * \param xl Block local coordinates holding the global coordinates in their leading slots.
+   * \return Smooth value \f$r(u)^\top c\f$.
+   */
+  LAPLACE_HD static double value_at(const smooth_of_value_block& sb, double u, const double* xl) {
+    double r[smooth_row_capacity];
+    const int w = row_width(sb), f = row(sb, 0, u, r);
+    double v = 0.0;
+    for (int j = 0; j < w; ++j) v += r[j] * xl[sb.coefficient_first + f + j];
+    return v;
+  }
+};
+
+/**
+ * \ingroup engine
  * \brief Compile-time list of pointwise node types.
  *
  * \tparam Ts Node type descriptors.
@@ -701,12 +904,12 @@ struct node_type_list {};
  * \brief Node types of the library in the order of their `pointwise_node_kind` values.
  *
  * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`, then
- * `logistic_curve_node_type`). Kernels and host helpers dispatch from `pointwise_node::kind`
- * through this list.
+ * `logistic_curve_node_type`, then `smooth_of_value_node_type`). Kernels and host helpers dispatch
+ * from `pointwise_node::kind` through this list.
  *
- * \see node_type_list, link_node_type, logistic_curve_node_type, visit_node_type(), \ref engine
+ * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, visit_node_type(), \ref engine
  */
-using library_node_types = node_type_list<link_node_type, logistic_curve_node_type>;
+using library_node_types = node_type_list<link_node_type, logistic_curve_node_type, smooth_of_value_node_type>;
 
 namespace detail_node {
 template <class... Ts>
@@ -784,6 +987,23 @@ inline node_input_declaration declare_node_input(const pointwise_node& nd, int j
     d = T::input_declaration(nd, j);
   });
   return d;
+}
+
+/**
+ * \ingroup engine
+ * \brief Returns the declaration of the `smooth_of_value` node's input \f$u\f$ from its block, on the host.
+ *
+ * Returns `distrib::infinitely_smooth` with `node_kink_placement::none` for a Legendre basis.
+ * For a B-spline basis, takes the minimum `continuity` over `sb.spline.regularity_points()`
+ * and sets `node_kink_placement::fixed_axis` when that minimum is finite. The input is always
+ * declared `node_linearity::nonlinear`.
+ *
+ * \param sb Smooth node block.
+ * \return `node_input_declaration` for input \f$u\f$.
+ * \see smooth_of_value_block, declare_node_input(), \ref engine
+ */
+inline node_input_declaration declare_smooth_input(const smooth_of_value_block& sb) {
+  return smooth_of_value_node_type::input_declaration(sb);
 }
 
 /**

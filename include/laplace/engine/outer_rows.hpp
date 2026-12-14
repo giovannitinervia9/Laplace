@@ -270,7 +270,9 @@ inline void check_outer_scratch(const std::string& who, const row_model& m, int 
   detail_scratch::check_scratch(who, std::string(order == 5 ? "order-five" : "order-four") + " pass of this model (" +
                                          std::to_string(m.view.n_local()) + " local slots, " + std::to_string(A) +
                                          " outer directions, R = " + std::to_string(m.view.R) + ")",
-                                outer_block_scratch_bytes(m.view.n_local(), A, m.view.R, order >= 4 ? order : 4,
+                                outer_block_scratch_bytes(m.view.n_local(), A,
+                                                          m.view.smooth_node >= 0 ? m.view.R + order : m.view.R,
+                                                          order >= 4 ? order : 4,
                                                           third_moment),
                                 m.view.n_blocks, m.n_coordinates(), m.scratch_memory_limit);
 }
@@ -331,19 +333,18 @@ struct outer_unit_tensors {
   }
 };
 
-// The derivatives in the linear predictors of one unit's weighted expected information w K (header), on p <= q
-// since K is symmetric: K3[packed_pair(p, q) R + t] = w d_t K_pq, and at order 4
-// K4[packed_pair(p, q) NP + packed_pair(t, u)] = w d2_tu K_pq with t <= u, NP = R (R + 1) / 2.
-template <int R, int P, int Order, class D, class Val>
-LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double w, double* K3, double* K4) {
+// The core of expected_info_tensors(), which does not depend on the distrib: the matrix I of the inputs (P of
+// them, with derivatives pin in the R bases) read through i0(jk) = I_jk, i1(jk, c) = d_c I_jk and
+// i2(jk, ce) = d2_ce I_jk (jk, ce packed sorted pairs of inputs; i2 read at order 4 only).
+template <int R, int P, int Order, class I0F, class I1F, class I2F, class Val>
+LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, const Val* const* pin, double w,
+                                   double* K3, double* K4) {
   double G[P][R], B[P][R][R];
   for (int j = 0; j < P; ++j)
     for (int p = 0; p < R; ++p) {
       G[j][p] = pin[j]->d1[p];
       for (int t = p; t < R; ++t) B[j][p][t] = B[j][t][p] = pin[j]->d2[packed_pair(p, t, R)];
     }
-  const auto I0 = distrib::distrib_expected_info<0>(d);
-  const auto I1 = distrib::distrib_expected_info<1>(d);
   auto jk = [](int j, int k) { return j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P); };  // packed (j, k)
   // I'_jk,t
   double A1[P][P][R];
@@ -351,7 +352,7 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
     for (int k = j; k < P; ++k)
       for (int t = 0; t < R; ++t) {
         double v = 0.0;
-        for (int c = 0; c < P; ++c) v += I1.pair[jk(j, k)][c] * G[c][t];
+        for (int c = 0; c < P; ++c) v += i1(jk(j, k), c) * G[c][t];
         A1[j][k][t] = A1[k][j][t] = v;
       }
   // U[j][q] = sum_k I_jk th_k,q and U1[j][q][t] = sum_k I'_jk,t th_k,q, then the pieces of the header
@@ -359,7 +360,7 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
   for (int j = 0; j < P; ++j)
     for (int q = 0; q < R; ++q) {
       double v = 0.0;
-      for (int k = 0; k < P; ++k) v += I0[jk(j, k)] * G[k][q];
+      for (int k = 0; k < P; ++k) v += i0(jk(j, k)) * G[k][q];
       U[j][q] = v;
       for (int t = 0; t < R; ++t) {
         double z = 0.0;
@@ -375,7 +376,6 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
         K3[packed_pair(p, q, R) * R + t] = w * v;
       }
   if constexpr (Order == 4) {
-    const auto I2 = distrib::distrib_expected_info<2>(d);
     constexpr int NP = R * (R + 1) / 2;
     for (int t = 0; t < R; ++t)
       for (int u = t; u < R; ++u) {
@@ -385,9 +385,9 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
           for (int k = j; k < P; ++k) {
             double v = 0.0;
             for (int c = 0; c < P; ++c) {
-              v += I1.pair[jk(j, k)][c] * B[c][t][u];
+              v += i1(jk(j, k), c) * B[c][t][u];
               for (int e = 0; e < P; ++e)
-                v += I2.pair[jk(j, k)][c <= e ? packed_pair(c, e, P) : packed_pair(e, c, P)] * G[c][t] * G[e][u];
+                v += i2(jk(j, k), c <= e ? packed_pair(c, e, P) : packed_pair(e, c, P)) * G[c][t] * G[e][u];
             }
             A2[j][k] = A2[k][j] = v;
           }
@@ -398,19 +398,106 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
             double v = 0.0;
             for (int j = 0; j < P; ++j)
               for (int k = 0; k < P; ++k) {
-                const double i0 = I0[jk(j, k)];
+                const double i0v = i0(jk(j, k));
                 v += A2[j][k] * G[j][p] * G[k][q];
                 v += A1[j][k][t] * (B[j][p][u] * G[k][q] + G[j][p] * B[k][q][u]);
                 v += A1[j][k][u] * (B[j][p][t] * G[k][q] + G[j][p] * B[k][q][t]);
-                v += i0 * (pin[j]->d3[ip] * G[k][q] + B[j][p][t] * B[k][q][u] + B[j][p][u] * B[k][q][t] +
+                v += i0v * (pin[j]->d3[ip] * G[k][q] + B[j][p][t] * B[k][q][u] + B[j][p][u] * B[k][q][t] +
                            G[j][p] * pin[k]->d3[iq]);
               }
             K4[packed_pair(p, q, R) * NP + packed_pair(t, u, R)] = w * v;
           }
       }
   } else {
-    (void)K4;
+    (void)K4, (void)i2;
   }
+}
+
+// The derivatives in the linear predictors of one unit's weighted expected information w K (header), on p <= q
+// since K is symmetric: K3[packed_pair(p, q) R + t] = w d_t K_pq, and at order 4
+// K4[packed_pair(p, q) NP + packed_pair(t, u)] = w d2_tu K_pq with t <= u, NP = R (R + 1) / 2.
+template <int R, int P, int Order, class D, class Val>
+LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double w, double* K3, double* K4) {
+  const auto I0 = distrib::distrib_expected_info<0>(d);
+  const auto I1 = distrib::distrib_expected_info<1>(d);
+  auto i0 = [&](int x) { return I0[x]; };
+  auto i1 = [&](int x, int c) { return I1.pair[x][c]; };
+  if constexpr (Order == 4) {
+    const auto I2 = distrib::distrib_expected_info<2>(d);
+    auto i2 = [&](int x, int ce) { return I2.pair[x][ce]; };
+    expected_info_core<R, P, Order>(i0, i1, i2, pin, w, K3, K4);
+  } else {
+    auto i2 = [](int, int) { return 0.0; };
+    expected_info_core<R, P, Order>(i0, i1, i2, pin, w, K3, K4);
+  }
+}
+
+// One unit of an outer pass of a smooth model (route b2). It does not depend on the distrib, so it is compiled
+// once per (Rp, Order, Info) and called from every distrib's body. Rp = R + 1: p = (eta, zeta). The unit's
+// tensors in p (observed: o.d1 to o.dOrder, the log-density's derivatives; expected: K2p = w K, K3p, K4p, the
+// weighted expected information in p and its derivatives) are carried to the NB = R + Order bases (the linear
+// predictors and the channels t_0..t_{Order-1}) by one chain rule over p as functions of the bases
+// (detail_rows::smooth_p_inputs()), or for the expected information through the congruence K_b = J' K_p J and its
+// derivatives (expected_info_core() with I = K_p). Then the contractions of outer_unit_contract.inc run over
+// the NB bases and the unit's leaf list (detail_rows::smooth_unit_rows). xi_buf is the scratch route's xi
+// (A NB doubles), or null on the stack route.
+template <int Rp, int Order, marginal_determinant_information Info, class UV, class HD, class RH, class VL>
+LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b, const double* xl, const UV& u,
+                                           double wi, const UV& o, const double* K2p, const double* K3p,
+                                           const double* K4p, const outer_information_view& Hi,
+                                           const outer_matrix_view& V,
+                                           const Kokkos::View<const double*, row_model_view::mem>& third_cumulant,
+                                           int nA, int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq,
+                                           VL& vl, double* ph, double* h5, double* k5, double* xi_buf) {
+  constexpr int RL = Rp - 1, R = RL + Order;  // R: the bases, as the contractions read it
+  constexpr int NP2 = R * (R + 1) / 2;
+  constexpr bool observed = Info == marginal_determinant_information::observed;
+  using VB = predictor_value<R, Order>;
+  detail_rows::smooth_unit_rows<Order> SU;
+  detail_rows::smooth_unit_rows_at<Order>(M, i, RL, u.v, xl, SU);
+  VB E[RL > 0 ? RL : 1], z;
+  const VB* pin[Rp];
+  detail_rows::smooth_p_inputs<Rp, Order>(u, SU, E, z, pin);
+  outer_unit_tensors<R, observed> T;
+  double w4 = 1.0;
+  VB ob;
+  double K3b[observed ? 1 : NP2 * R];
+  double K4b[observed || Order < 4 ? 1 : NP2 * NP2];
+  if constexpr (observed) {
+    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b;
+    detail_rows::chain_rule_upto<R, Rp, Order>(pin, o.d1, o.d2, o.d3, o.d4, o.d5, ob);
+    T.d3 = ob.d3, T.s3 = -wi;
+    if constexpr (Order >= 4) {
+      T.d4 = ob.d4;
+    }
+    if constexpr (Order == 5) {
+      T.d5 = ob.d5, T.s5 = -wi;
+    }
+    w4 = -wi;
+  } else {
+    (void)o;
+    constexpr int NPp = Rp * (Rp + 1) / 2;
+    auto i0 = [&](int x) { return K2p[x]; };
+    auto i1 = [&](int x, int c) { return K3p[x * Rp + c]; };
+    auto i2 = [&](int x, int ce) { return K4p[x * NPp + ce]; };
+    expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b);
+    T.d3 = K3b, T.d4 = K4b;
+  }
+  double xis[Order >= 4 ? row_outer_stack_direction_capacity * R : 1];
+  (void)xis;
+#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : xis, R};
+#define LAPLACE_OUTER_N SU.n()
+#define LAPLACE_OUTER_SLOT(e) SU.slot(e)
+#define LAPLACE_OUTER_VALUE(e) SU.value(e)
+#define LAPLACE_OUTER_BASE(e) SU.base(e)
+#ifndef LAPLACE_DOXYGEN  // the body is not documented
+#include <laplace/engine/detail/outer_unit_contract.inc>
+#endif
+#undef LAPLACE_ENGINE_OUTER_XI
+#undef LAPLACE_OUTER_N
+#undef LAPLACE_OUTER_SLOT
+#undef LAPLACE_OUTER_VALUE
+#undef LAPLACE_OUTER_BASE
 }
 
 }  // namespace detail_outer
@@ -427,6 +514,8 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
  *         derivatives) or marginal_determinant_information::expected (the first and second derivatives of the
  *         expected information, which needs the distrib's expected information to order 2; the vectors
  *         \f$T[v_a, v_b]\f$ stay zero).
+ * \tparam Smooth Whether the model has a smooth_of_value node (`M.smooth_node >= 0`); a smooth model's kernel is
+ *         a separate instantiation, so that the kernels of the other models carry none of its code or stack.
  * \param M Built device model view.
  * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
@@ -441,7 +530,7 @@ LAPLACE_HD void expected_info_tensors(const D& d, const Val* const* pin, double 
  * \see outer_pass_layout, assemble_outer_row_model(), \ref engine
  */
 template <class D, int R, int Order,
-          marginal_determinant_information Info = marginal_determinant_information::observed>
+          marginal_determinant_information Info = marginal_determinant_information::observed, bool Smooth = false>
 void assemble_outer_rows(const row_model_view& M, const D& instance,
                          const Kokkos::View<const double*, row_model_view::mem>& x,
                          const outer_information_view& Hi,
@@ -449,6 +538,9 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
                          int n_directions, const row_model_view::dview& acc, int n_cumulant_vectors = 0,
                          const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
   static_assert(Order >= 3 && Order <= 5, "an outer pass has order 3, 4 or 5");
+  static_assert(!Smooth || (R >= 2 && R <= 4), "a smooth model runs at R + 1 = 2 to 4 predictors");
+  if ((M.smooth_node >= 0) != Smooth)
+    throw std::invalid_argument("assemble_outer_rows: Smooth must say whether the model has a smooth_of_value node");
   static_assert(Order < 5 || Info == marginal_determinant_information::observed,
                 "the order-5 pass reads the observed derivatives only");
   using exec = row_model_view::exec;
@@ -463,10 +555,11 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   if (Lh <= S::LC && nA <= S::AC && !detail_scratch::force_scratch_route) {
     // the stack route: the block's sums in arrays of the outer stack capacities
 #define LAPLACE_ENGINE_OUTER_XI double xi[S::NA][R];
+#define LAPLACE_ENGINE_OUTER_XI_BUF nullptr
     Kokkos::parallel_for(
         "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
+          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
           const int L = M.n_local();
           int gi[S::LC];
           double xl[S::LC], tau[S::LC];
@@ -481,22 +574,26 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #endif
         });
 #undef LAPLACE_ENGINE_OUTER_XI
+#undef LAPLACE_ENGINE_OUTER_XI_BUF
   } else {
     // the scratch route: one block per thread, its sums in a buffer of the block's own size in level-1 team scratch
     using team_policy = Kokkos::TeamPolicy<exec>;
     using member = typename team_policy::member_type;
-    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, R, Order, nJ > 0);
+    // a smooth model's xi has the NB = R - 1 + Order bases of its smooth path (route b2)
+    const int RX = Smooth ? R - 1 + Order : R;
+    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0);
     const int ts = row_scratch_team_size(bytes);
     if (ts == 0) throw std::invalid_argument("assemble_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
     pol.set_scratch_size(1, Kokkos::PerThread(bytes));
 #define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf, R};
+#define LAPLACE_ENGINE_OUTER_XI_BUF xi_buf
     Kokkos::parallel_for(
         "laplace::engine::assemble_outer_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant;
+          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX;
           const int L = M.n_local();
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
           // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5, ph as doubles, then gi as ints (outer_block_scratch_bytes)
@@ -507,7 +604,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           double* const qq = rh.p + (Order >= 4 ? nAA * L : 0);
           const detail_rows::scratch_rows vl{qq + (Order >= 4 ? nAA : 0), L};
           double* const xi_buf = vl.p + (Order >= 4 ? nA * L : 0);
-          double* const h5 = xi_buf + (Order >= 4 ? nA * R : 0);
+          double* const h5 = xi_buf + (Order >= 4 ? nA * RX : 0);
           double* const k5 = h5 + (Order == 5 ? nAA : 0);
           double* const ph = k5 + (Order == 5 ? nAA : 0);
           int* const gi = reinterpret_cast<int*>(ph + (Order >= 4 && nJ > 0 ? L : 0));
@@ -521,19 +618,30 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #endif
         });
 #undef LAPLACE_ENGINE_OUTER_XI
+#undef LAPLACE_ENGINE_OUTER_XI_BUF
   }
   Kokkos::Experimental::contribute(acc, sv);
 }
 
 namespace detail_outer {
 
-template <class D, int R, marginal_determinant_information Info, int MaxOrder>
+template <class D, int R, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth>
 void run_order(const row_model& m, const D& instance, int order,
                const Kokkos::View<const double*, row_model_view::mem>& x,
                const outer_information_view& Hi,
                const outer_matrix_view& V, int nA,
                const row_model_view::dview& acc, int nJ,
                const Kokkos::View<const double*, row_model_view::mem>& kappa) {
+  if constexpr (R >= 2 && CompileSmooth) {
+    if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
+      if (order == 3) assemble_outer_rows<D, R, 3, Info, true>(m.view, instance, x, Hi, V, nA, acc);
+      else if (order == 4) assemble_outer_rows<D, R, 4, Info, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+      else if constexpr (MaxOrder >= 5 && Info == marginal_determinant_information::observed) {
+        assemble_outer_rows<D, R, 5, Info, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+      }
+      return;
+    }
+  }
   if (order == 3) assemble_outer_rows<D, R, 3, Info>(m.view, instance, x, Hi, V, nA, acc);
   else if (order == 4) assemble_outer_rows<D, R, 4, Info>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
   else if constexpr (MaxOrder >= 5 && Info == marginal_determinant_information::observed) {
@@ -541,19 +649,21 @@ void run_order(const row_model& m, const D& instance, int order,
   }
 }
 
-template <class D, marginal_determinant_information Info, int MaxOrder>
+template <class D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth>
 void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                  const outer_information_view& Hi,
                  const outer_matrix_view& V, int nA,
                  const row_model_view::dview& acc, int nJ,
                  const Kokkos::View<const double*, row_model_view::mem>& kappa) {
   detail_rows::check_distrib<D>(m);
+  detail_rows::check_smooth_compiled(m, CompileSmooth, "assemble_outer_row_model");
   const D instance = detail_rows::model_instance<D>(m);
-  switch (m.view.R) {
-    case 1: run_order<D, 1, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
-    case 2: run_order<D, 2, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
-    case 3: run_order<D, 3, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
-    case 4: run_order<D, 4, Info, MaxOrder>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+  // a smooth model runs at R + 1: p = (eta, zeta) (route b2)
+  switch (m.view.R + (m.view.smooth_node >= 0 ? 1 : 0)) {
+    case 1: run_order<D, 1, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 2: run_order<D, 2, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 3: run_order<D, 3, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
+    case 4: run_order<D, 4, Info, MaxOrder, CompileSmooth>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa); break;
     default: throw std::invalid_argument("assemble_outer_row_model: R must be 1 to 4");
   }
 }
@@ -567,11 +677,13 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
  * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when order 5 is asked
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
- * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns, or when the
+ * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns, when the
  * pass takes the scratch route and its buffers do not fit the device
- * (row_model_spec::scratch_memory_limit), with the bytes in the message.
+ * (row_model_spec::scratch_memory_limit), with the bytes in the message, or if the model has a
+ * smooth_of_value node and `List` is not a smooth_distrib_list.
  *
- * \tparam List distrib_list of the distribs the model may name.
+ * \tparam List distrib_list of the distribs the model may name (smooth_distrib_list for a model with a
+ *         smooth_of_value node).
  * \tparam MaxOrder 4 (the default) or 5: the highest order compiled, so that the order-5 pass is
  *         instantiated only where a caller asks for it.
  * \param m Built model.
@@ -638,10 +750,10 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
     int k = 0;
     auto run = [&]<class D>() {
       if (info == marginal_determinant_information::expected)
-        detail_outer::run_distrib<D, marginal_determinant_information::expected, MaxOrder>(m, order, x, Hi, V, nA, acc,
+        detail_outer::run_distrib<D, marginal_determinant_information::expected, MaxOrder, distrib_list_compiles_smooth_v<List>>(m, order, x, Hi, V, nA, acc,
                                                                                            nJ, third_cumulant);
       else
-        detail_outer::run_distrib<D, marginal_determinant_information::observed, MaxOrder>(m, order, x, Hi, V, nA, acc,
+        detail_outer::run_distrib<D, marginal_determinant_information::observed, MaxOrder, distrib_list_compiles_smooth_v<List>>(m, order, x, Hi, V, nA, acc,
                                                                                            nJ, third_cumulant);
     };
     ((k++ == m.distrib ? (run.template operator()<Ds>(), found = true) : false), ...);

@@ -38,6 +38,10 @@ namespace engine_test {
 namespace le = laplace::engine;
 using engine_distribs = le::distrib_list<laplace::distrib::gaussian1_distrib, laplace::distrib::gamma1_distrib,
                                          laplace::distrib::student_t1_distrib>;
+// the same distribs, in the same order, with the kernels of smooth_of_value models compiled
+using engine_smooth_distribs = le::smooth_distrib_list<laplace::distrib::gaussian1_distrib,
+                                                       laplace::distrib::gamma1_distrib,
+                                                       laplace::distrib::student_t1_distrib>;
 enum : int { GAUSS = 0, GAMMA = 1, STUDENT = 2 };
 
 struct rng {

@@ -10,6 +10,7 @@
 // Host code: the kernels are launched by the library's functions.
 #include <doctest/doctest.h>
 
+#include <laplace/basis/bspline.hpp>
 #include <laplace/distrib/poisson.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
@@ -25,9 +26,10 @@
 namespace {
 
 namespace le = laplace::engine;
+namespace lb = laplace::basis;
 using namespace engine_test;
-using order5_distribs = le::distrib_list<laplace::distrib::gaussian1_distrib, laplace::distrib::gamma1_distrib,
-                                         laplace::distrib::student_t1_distrib, laplace::distrib::poisson_distrib>;
+using order5_distribs = le::smooth_distrib_list<laplace::distrib::gaussian1_distrib, laplace::distrib::gamma1_distrib,
+                                                laplace::distrib::student_t1_distrib, laplace::distrib::poisson_distrib>;
 enum : int { POISSON5 = 3 };
 using dvec = Kokkos::View<double*, le::row_model_view::mem>;
 using dmat = Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem>;
@@ -57,6 +59,20 @@ le::row_model_spec poisson_spec(int n, int G, std::uint64_t seed) {
   m.nodes = {link_node(0)};
   m.param_value = {1};
   return m;
+}
+
+le::row_model_spec smooth_student_spec(const lb::bspline_basis_owner& owner) {
+  le::row_model_spec s = engine_test::student_spec(200, 31u);
+  s.n_global = 5 + 7;
+  le::pointwise_node sm;
+  sm.kind = le::pointwise_node_kind::smooth_of_value;
+  sm.input[0] = 1;
+  s.smooth.coefficient_first = 5;
+  s.smooth.basis = le::smooth_basis_kind::bspline;
+  s.smooth.spline = owner.host();
+  s.nodes = {sm, link_node(3), link_node(2)};
+  s.param_value = {0, 4, 5};
+  return s;
 }
 
 struct pass_case {
@@ -276,6 +292,80 @@ TEST_CASE("engine order 5: the order-5 outer pass on a Student t") {
 
 TEST_CASE("engine order 5: the order-5 outer pass on a Poisson with a group effect") {
   report("poisson", check_case(poisson_spec(150, 6, 14u), {0.4, 0.6}));
+}
+
+TEST_CASE("engine order 5: the order-5 outer pass on a Gaussian whose scale is a smooth of the mean") {
+  const int n = 40;
+  const int J = 8;
+  std::vector<double> one(n, 1.0), x(n), y(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = -1.0 + 2.0 * static_cast<double>(i) / 39.0;
+    y[i] = 0.3 + 0.8 * x[i] + 0.5 * std::sin(7.0 * static_cast<double>(i));
+  }
+  const auto owner = lb::bspline_basis_owner::uniform_clamped(-1.5, 2.5, J, 3);
+  le::pointwise_node sm;
+  sm.kind = le::pointwise_node_kind::smooth_of_value;
+  sm.input[0] = 0;
+
+  le::row_model_spec s;
+  s.n_predictors = 1;
+  s.distrib = GAUSS;
+  s.n_global = 2 + J;
+  s.y = y;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  s.nodes = {sm, link_node(1)};
+  s.smooth.coefficient_first = 2;
+  s.smooth.basis = le::smooth_basis_kind::bspline;
+  s.smooth.spline = owner.host();
+  s.param_value = {0, 2};
+
+  std::vector<double> x0 = {0.35, 0.8};
+  for (int j = 0; j < J; ++j) x0.push_back(-0.5 + 0.2 * std::sin(static_cast<double>(j + 1)));
+
+  report("smooth Gaussian", check_case(s, x0));
+  report_phi("smooth Gaussian", check_phi(s, x0));
+}
+
+TEST_CASE("engine order 5: the order-5 outer pass on a gamma whose shape is a smooth of a link node") {
+  const int n = 40;
+  const int J = 7;
+  std::vector<double> one(n, 1.0), x(n), y(n);
+  for (int i = 0; i < n; ++i) {
+    x[i] = -1.0 + 2.0 * static_cast<double>(i) / 39.0;
+    y[i] = std::exp(0.3 + 0.5 * x[i]) * (1.0 + 0.4 * std::sin(5.0 * static_cast<double>(i)));
+  }
+  const auto owner = lb::bspline_basis_owner::uniform_clamped(0.2, 4.0, J, 3);
+  le::pointwise_node sm;
+  sm.kind = le::pointwise_node_kind::smooth_of_value;
+  sm.input[0] = 1;
+
+  le::row_model_spec s;
+  s.n_predictors = 1;
+  s.distrib = GAMMA;
+  s.n_global = 2 + J;
+  s.y = y;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  s.nodes = {link_node(0), sm, link_node(2)};
+  s.smooth.coefficient_first = 2;
+  s.smooth.basis = le::smooth_basis_kind::bspline;
+  s.smooth.spline = owner.host();
+  s.param_value = {1, 3};
+
+  std::vector<double> x0 = {0.3, 0.5};
+  for (int j = 0; j < J; ++j) x0.push_back(-1.0 + 0.15 * std::cos(static_cast<double>(j + 1)));
+
+  report("smooth gamma", check_case(s, x0));
+  report_phi("smooth gamma", check_phi(s, x0));
+}
+
+TEST_CASE("engine order 5: the order-5 outer pass on a Student t whose scale is a smooth of a linear predictor (three predictors)") {
+  const auto owner = lb::bspline_basis_owner::uniform_clamped(-2.0, 2.0, 7, 3);
+  const le::row_model_spec s = smooth_student_spec(owner);
+  std::vector<double> x0 = {1.0, 0.5, 0.0, 1.0, 1.6};
+  for (int j = 0; j < 7; ++j) x0.push_back(-0.3 + 0.1 * std::sin(static_cast<double>(j + 1)));
+
+  report("smooth Student", check_case(s, x0));
+  report_phi("smooth Student", check_phi(s, x0));
 }
 
 TEST_CASE("engine order 5: phi, the fourth derivatives against the third moment, against differences on the host") {

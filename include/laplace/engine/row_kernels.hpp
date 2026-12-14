@@ -62,6 +62,37 @@ struct distrib_list {};
 
 /**
  * \ingroup engine
+ * \brief Type list of distributions selectable at runtime by row_model_spec::distrib that also compiles the kernels
+ *        of models with a `smooth_of_value` node.
+ *
+ * Behaves like distrib_list and is selected at runtime by row_model_spec::distrib in the same way, while also
+ * compiling the kernels of models with a pointwise_node_kind::smooth_of_value node. A model with such a node is
+ * accepted only with this list. Compiling those kernels adds one more kernel per distribution, order, and
+ * information kind, so name this list only in code that fits smooth models.
+ *
+ * \tparam Ds Distribution types satisfying \ref distrib_core.
+ * \see distrib_list, distrib_list_compiles_smooth_v, \ref engine
+ */
+template <class... Ds>
+struct smooth_distrib_list : distrib_list<Ds...> {};
+
+/**
+ * \ingroup engine
+ * \brief Whether a type list compiles the kernels of models with a `smooth_of_value` node: `true` for
+ *        smooth_distrib_list, `false` for distrib_list.
+ *
+ * \tparam List `distrib_list` or smooth_distrib_list type.
+ */
+template <class List>
+inline constexpr bool distrib_list_compiles_smooth_v = false;
+
+/// \cond LAPLACE_INTERNAL
+template <class... Ds>
+inline constexpr bool distrib_list_compiles_smooth_v<smooth_distrib_list<Ds...>> = true;
+/// \endcond
+
+/**
+ * \ingroup engine
  * \brief Host result of a row kernel evaluation.
  *
  * Holds the objective value \f$f(x) = -\sum_i w_i \ell_i(x)\f$, and when requested by `row_quantity`,
@@ -178,16 +209,40 @@ LAPLACE_HD void walk_node_of_type(const row_model_view& M, int i, const pointwis
   }
 }
 
+// The smooth node is not walked by its type: walk_nodes() places its value as a unit in p (route b2)
+template <class T, int R, int K>
+LAPLACE_HD void walk_node_or_skip(const row_model_view& M, int i, const pointwise_node& nd,
+                                  predictor_value<R, value_order<K>>* val, predictor_value<R, value_order<K>>& o) {
+  if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
+    walk_node_of_type<T, R, K>(M, i, nd, val, o);
+  }
+}
+
 template <int R, int K, class... Ts>
 LAPLACE_HD void walk_node_in(node_type_list<Ts...>, const row_model_view& M, int i, const pointwise_node& nd,
                              predictor_value<R, value_order<K>>* val, predictor_value<R, value_order<K>>& o) {
-  (void)((nd.kind == Ts::kind ? (walk_node_of_type<Ts, R, K>(M, i, nd, val, o), true) : false) || ...);
+  (void)((nd.kind == Ts::kind ? (walk_node_or_skip<Ts, R, K>(M, i, nd, val, o), true) : false) || ...);
 }
 
-// The walk of the pointwise nodes of unit i, to derivative order K.
-template <int R, int K>
-LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, value_order<K>>* val) {
-  for (int k = 0; k < M.n_nodes; ++k) walk_node_in<R, K>(library_node_types{}, M, i, M.nodes[k], val, val[M.R + k]);
+// The walk of the pointwise nodes of unit i, to derivative order K. In a smooth model (M.smooth_node >= 0,
+// run at R = M.R + 1, route b2) the smooth node's output zeta = r(u)' c, with c read from the block's local
+// coordinates xl, is the unit value of the last direction, p_{R-1}: the walk composes every node in
+// p = (eta, zeta), and smooth_p_inputs() carries p to the bases. Only the kernels instantiated with Smooth
+// compile the smooth node's value.
+template <int R, int K, bool Smooth = false>
+LAPLACE_HD void walk_nodes(const row_model_view& M, int i, predictor_value<R, value_order<K>>* val,
+                           const double* xl = nullptr) {
+  for (int k = 0; k < M.n_nodes; ++k) {
+    if constexpr (Smooth) {
+      if (k == M.smooth_node) {
+        const pointwise_node& nd = M.nodes[k];
+        val[M.R + k] =
+            linear_predictor_value<R, value_order<K>>(R - 1, smooth_of_value_node_type::value_at(M.smooth, val[nd.input[0]].v, xl));
+        continue;
+      }
+    }
+    walk_node_in<R, K>(library_node_types{}, M, i, M.nodes[k], val, val[M.R + k]);
+  }
 }
 
 LAPLACE_HD constexpr int lower_index(int r, int c) { return r * (r + 1) / 2 + c; }
@@ -203,18 +258,236 @@ LAPLACE_HD double node_value_of_type(const row_model_view& M, int i, const point
   return T::value(nd, x, t);
 }
 
+template <class T>
+LAPLACE_HD double node_value_or_skip(const row_model_view& M, int i, const pointwise_node& nd, const double* v) {
+  if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
+    return node_value_of_type<T>(M, i, nd, v);
+  } else {
+    return 0.0;  // never reached: walk_node_values() computes the smooth node
+  }
+}
+
 template <class... Ts>
 LAPLACE_HD double node_value_in(node_type_list<Ts...>, const row_model_view& M, int i, const pointwise_node& nd,
                                 const double* v) {
   double o = 0.0;
-  (void)((nd.kind == Ts::kind ? (o = node_value_of_type<Ts>(M, i, nd, v), true) : false) || ...);
+  (void)((nd.kind == Ts::kind ? (o = node_value_or_skip<Ts>(M, i, nd, v), true) : false) || ...);
   return o;
 }
 
 // The walk of the pointwise nodes of unit i for the values alone (the value kernel): plain numbers,
-// no derivatives and no supports.
-LAPLACE_HD void walk_node_values(const row_model_view& M, int i, double* v) {
-  for (int k = 0; k < M.n_nodes; ++k) v[M.R + k] = node_value_in(library_node_types{}, M, i, M.nodes[k], v);
+// no derivatives and no supports. Only the kernels instantiated with Smooth compile the smooth node's value.
+template <bool Smooth = false>
+LAPLACE_HD void walk_node_values(const row_model_view& M, int i, double* v, const double* xl = nullptr) {
+  for (int k = 0; k < M.n_nodes; ++k) {
+    const pointwise_node& nd = M.nodes[k];
+    if constexpr (Smooth) {
+      if (k == M.smooth_node) {
+        v[M.R + k] = smooth_of_value_node_type::value_at(M.smooth, v[nd.input[0]], xl);
+        continue;
+      }
+    }
+    v[M.R + k] = node_value_in(library_node_types{}, M, i, nd, v);
+  }
+}
+
+// The smooth node of unit i at u0 (route b2), for a pass of order KC: the rows r^(k)(u0), k = 0..KC, of its
+// basis on the active columns, rho_k = r^(k)(u0)' c (rho_0 = zeta), and the leaf list over the bases
+// b = (eta_0..eta_{RL-1}, t_0..t_{KC-1}): the design entries e < W, then the channel entries, entry
+// W + k w + m on coordinate first_k + m of c (a global coordinate, hence a local slot), with value r^(k)_m(u0)
+// and base RL + k.
+template <int KC>
+struct smooth_unit_rows {
+  double r[KC + 1][smooth_row_capacity];
+  double rho[KC + 1];
+  int first[KC + 1];
+  int w, cf, W, RL, i;
+  const row_model_view* M;
+  LAPLACE_HD int n() const { return W + KC * w; }
+  LAPLACE_HD int slot(int e) const { return e < W ? M->design_slot(i, e) : cf + first[(e - W) / w] + (e - W) % w; }
+  LAPLACE_HD double value(int e) const { return e < W ? M->design_value(i, e) : r[(e - W) / w][(e - W) % w]; }
+  LAPLACE_HD int base(int e) const { return e < W ? M->entry_predictor(e) : RL + (e - W) / w; }
+};
+
+template <int KC>
+LAPLACE_HD void smooth_unit_rows_at(const row_model_view& M, int i, int RL, double u0, const double* xl,
+                                    smooth_unit_rows<KC>& S) {
+  const smooth_of_value_block& sb = M.smooth;
+  S.M = &M, S.i = i, S.W = M.width, S.RL = RL, S.cf = sb.coefficient_first;
+  S.w = smooth_of_value_node_type::row_width(sb);
+  for (int k = 0; k <= KC; ++k) {
+    S.first[k] = smooth_of_value_node_type::row(sb, k, u0, S.r[k]);
+    double v = 0.0;
+    for (int m = 0; m < S.w; ++m) v += S.r[k][m] * xl[S.cf + S.first[k] + m];
+    S.rho[k] = v;
+  }
+}
+
+// The chain rule of orders 1 to KC (unused f's may be null)
+template <int R, int n, int KC, class V>
+LAPLACE_HD void chain_rule_upto(const V* const* in, const double* f1, const double* f2, const double* f3,
+                                const double* f4, const double* f5, V& o) {
+  chain_rule_d1<R, n>(in, f1, o);
+  if constexpr (KC >= 2) {
+    chain_rule_d2<R, n>(in, f1, f2, o);
+  }
+  if constexpr (KC >= 3) {
+    chain_rule_d3<R, n>(in, f1, f2, f3, o);
+  }
+  if constexpr (KC >= 4) {
+    chain_rule_d4<R, n>(in, f1, f2, f3, f4, o);
+  }
+  if constexpr (KC >= 5) {
+    chain_rule_d5<R, n>(in, f1, f2, f3, f4, f5, o);
+  }
+}
+
+// The entry of order m (1 to 5) of value v at packed position x
+template <class V>
+LAPLACE_HD double tensor_entry(const V& v, int m, int x) {
+  switch (m) {
+    case 1: return v.d1[x];
+    case 2: return v.d2[x];
+    case 3: return v.d3[x];
+    case 4: return v.d4[x];
+    default: return v.d5[x];
+  }
+}
+
+// The packed position, among the sorted tuples of m indices below N, of the sorted tuple x
+template <int N>
+LAPLACE_HD int packed_entry(const int* x, int m) {
+  switch (m) {
+    case 1: return x[0];
+    case 2: return packed_pair(x[0], x[1], N);
+    case 3: return packed_triple<N>(x[0], x[1], x[2]);
+    case 4: return packed_quad<N>(x[0], x[1], x[2], x[3]);
+    default: return packed_quint<N>(x[0], x[1], x[2], x[3], x[4]);
+  }
+}
+
+// zeta = s(u; c) as a function of the NB = RL + KC bases b = (eta_0..eta_{RL-1}, t_0..t_{KC-1}), RL = Rp - 1, to
+// order KC, written into z (route b2). zeta is the Taylor node f(u, t) = g(u) + sum_k t_k h_k(u) at t = 0, with
+// g(u) = s(u0) + sum_{j >= 1} rho_j (u - u0)^j / j! and h_k(u) = (u - u0)^k / k! (smooth_of_value_node_type),
+// and u, the walk's value in p, depends on eta only (it is below the smooth node). So an entry of zeta over a
+// sorted tuple of bases with no channel is the entry of g(u) over the same eta indices; with one channel t_k
+// (the tuple's last index, the channels being the last bases) it is the entry of h_k(u) over the other indices
+// (h_0 = 1: the entry of t_0 alone is 1, the others 0); with two or more channels it is 0. g(u) and h_k(u)
+// are composed in p by the chain rule of a node of one input (g^(j)(u0) = rho_j, h_k^(j)(u0) = 1 if j = k
+// else 0), in the type of u, so that only z is a value over the NB bases.
+template <int Rp, int KC, class UV>
+LAPLACE_HD void smooth_zeta(const UV& u, const smooth_unit_rows<KC>& S,
+                            predictor_value<Rp - 1 + KC, value_order<KC>>& z) {
+  constexpr int RL = Rp - 1, NB = RL + KC;
+  const UV* in[1] = {&u};
+  double f[5][1];
+  UV g, h[KC];
+  for (int m = 0; m < 5; ++m) f[m][0] = m < KC ? S.rho[m + 1] : 0.0;
+  chain_rule_upto<Rp, 1, KC>(in, f[0], f[1], f[2], f[3], f[4], g);
+  for (int k = 1; k < KC; ++k) {
+    for (int m = 0; m < 5; ++m) f[m][0] = m + 1 == k ? 1.0 : 0.0;
+    chain_rule_upto<Rp, 1, KC>(in, f[0], f[1], f[2], f[3], f[4], h[k]);
+  }
+  z.v = S.rho[0];
+  unsigned channels = 0u;
+  for (int k = 0; k < KC; ++k) channels |= 1u << (RL + k);
+  z.support = u.support | channels;
+  for (int m = 1; m <= KC; ++m) {
+    // the sorted tuples of m bases in lexicographic order, which is the packed order (predictor_tensor.hpp)
+    int x[5] = {0, 0, 0, 0, 0};
+    for (int pos = 0;; ++pos) {
+      int nch = 0;
+      for (int j = 0; j < m; ++j) nch += x[j] >= RL ? 1 : 0;
+      double v = 0.0;
+      if (nch == 0) {
+        v = tensor_entry(g, m, packed_entry<Rp>(x, m));
+      } else if (nch == 1) {
+        const int k = x[m - 1] - RL;
+        if (m == 1) v = k == 0 ? 1.0 : 0.0;
+        else if (k > 0) v = tensor_entry(h[k], m - 1, packed_entry<Rp>(x, m - 1));
+      }
+      switch (m) {
+        case 1: z.d1[pos] = v; break;
+        case 2: z.d2[pos] = v; break;
+        case 3: z.d3[pos] = v; break;
+        case 4: z.d4[pos] = v; break;
+        default: z.d5[pos] = v; break;
+      }
+      int j = m - 1;
+      while (j >= 0 && x[j] == NB - 1) --j;
+      if (j < 0) break;
+      ++x[j];
+      for (int l = j + 1; l < m; ++l) x[l] = x[j];
+    }
+  }
+}
+
+// p = (eta_0..eta_{RL-1}, zeta) over the bases, as the chain rule from p reads it: units for the eta (E, RL of
+// them) and zeta (z)
+template <int Rp, int KC, class UV>
+LAPLACE_HD void smooth_p_inputs(const UV& u, const smooth_unit_rows<KC>& S,
+                                predictor_value<Rp - 1 + KC, value_order<KC>>* E,
+                                predictor_value<Rp - 1 + KC, value_order<KC>>& z,
+                                const predictor_value<Rp - 1 + KC, value_order<KC>>** pin) {
+  constexpr int RL = Rp - 1;
+  for (int r = 0; r < RL; ++r) E[r] = linear_predictor_value<RL + KC, value_order<KC>>(r, 0.0), pin[r] = &E[r];
+  smooth_zeta<Rp, KC>(u, S, z);
+  pin[RL] = &z;
+}
+
+// The row kernels' spread for a unit of a smooth model (route b2), which does not depend on the distrib:
+// g1 = dl/dp and h2 (observed: d2 l / dp2 packed; expected: the weighted information in p, packed) carried
+// to the bases by one chain rule, then spread over the leaf list into gl and Hl as the design entries are in
+// the body of assemble_rows(). KC = 1 (gradient, expected information: only J = dp/db) or 2 (observed).
+template <int Rp, int KC, bool Hess, bool Observed, class UV>
+LAPLACE_HD_NOINLINE void smooth_spread_rows(const row_model_view& M, int i, const double* xl, const UV& u, double wi,
+                                            const double* g1, const double* h2, double* gl, double* Hl) {
+  constexpr int RL = Rp - 1, NB = RL + KC;
+  using VB = predictor_value<NB, value_order<KC>>;
+  smooth_unit_rows<KC> S;
+  smooth_unit_rows_at<KC>(M, i, RL, u.v, xl, S);
+  VB E[RL > 0 ? RL : 1], z;
+  const VB* pin[Rp];
+  smooth_p_inputs<Rp, KC>(u, S, E, z, pin);
+  VB ob;
+  chain_rule_d1<NB, Rp>(pin, g1, ob);
+  for (int e = 0; e < S.n(); ++e) {
+    const int s = S.slot(e);
+    if (s >= 0) gl[s] -= wi * S.value(e) * ob.d1[S.base(e)];
+  }
+  if constexpr (Hess) {
+    double info[NB * (NB + 1) / 2];
+    if constexpr (Observed) {
+      chain_rule_d2<NB, Rp>(pin, g1, h2, ob);
+      for (int q = 0; q < NB * (NB + 1) / 2; ++q) info[q] = -wi * ob.d2[q];
+    } else {
+      // J' I J: the expected information has no term in the second derivatives of p
+      for (int a = 0; a < NB; ++a)
+        for (int c = a; c < NB; ++c) {
+          double t = 0.0;
+          for (int p = 0; p < Rp; ++p)
+            for (int q = 0; q < Rp; ++q)
+              t += h2[p <= q ? packed_pair(p, q, Rp) : packed_pair(q, p, Rp)] * pin[p]->d1[a] * pin[q]->d1[c];
+          info[packed_pair(a, c, NB)] = t;
+        }
+    }
+    for (int e1 = 0; e1 < S.n(); ++e1) {
+      const int s1 = S.slot(e1);
+      if (s1 < 0) continue;
+      const double v1 = S.value(e1);
+      const int p1 = S.base(e1);
+      for (int e2 = 0; e2 <= e1; ++e2) {
+        const int s2 = S.slot(e2);
+        if (s2 < 0) continue;
+        const int p2 = S.base(e2);
+        double c = v1 * S.value(e2) * info[p1 <= p2 ? packed_pair(p1, p2, NB) : packed_pair(p2, p1, NB)];
+        if (e1 != e2 && s1 == s2) c *= 2.0;  // both orders of the pair fall on the diagonal
+        Hl[s1 >= s2 ? lower_index(s1, s2) : lower_index(s2, s1)] += c;
+      }
+    }
+  } else {
+    (void)h2, (void)Hl;
+  }
 }
 
 // rows of a run-time length in one flat buffer, p[r][c] = p[r * ld + c]: the scratch route's two-index sums
@@ -250,6 +523,8 @@ struct kernel_sizes {
  * \tparam D Distribution type satisfying \ref distrib_core (`D::n_params <= row_param_capacity`).
  * \tparam R Number of linear predictors (\f$1 \le R \le 4\f$).
  * \tparam Q Quantity to assemble (`row_quantity`).
+ * \tparam Smooth Whether the model has a smooth_of_value node (`M.smooth_node >= 0`); a smooth model's kernel is
+ *         a separate instantiation, so that the kernels of the other models carry none of its code or stack.
  * \param M Built device model view.
  * \param instance The distrib the model holds; each unit's law is distrib::distrib_at_unit(instance,
  *        theta, fields), with the fields read from the unit's record after its response.
@@ -258,9 +533,12 @@ struct kernel_sizes {
  *
  * \see assemble_row_model(), row_quantity, row_model_view, \ref engine
  */
-template <class D, int R, row_quantity Q>
+template <class D, int R, row_quantity Q, bool Smooth = false>
 void assemble_rows(const row_model_view& M, const D& instance,
                    const Kokkos::View<const double*, row_model_view::mem>& x, const row_model_view::dview& acc) {
+  static_assert(!Smooth || (R >= 2 && R <= 4), "a smooth model runs at R + 1 = 2 to 4 predictors");
+  if ((M.smooth_node >= 0) != Smooth)
+    throw std::invalid_argument("assemble_rows: Smooth must say whether the model has a smooth_of_value node");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   // the sizes are members of a type, not local constants: nvcc refuses a local constant that an
@@ -315,19 +593,41 @@ void assemble_rows(const row_model_view& M, const D& instance,
 
 namespace detail_rows {
 
-template <class D, int R>
-void run_quantity(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
-                  row_quantity q, const row_model_view::dview& acc) {
+template <class D, int R, bool Smooth>
+void run_quantity_as(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
+                     row_quantity q, const row_model_view::dview& acc) {
   switch (q) {
-    case row_quantity::value: assemble_rows<D, R, row_quantity::value>(m.view, instance, x, acc); break;
-    case row_quantity::gradient: assemble_rows<D, R, row_quantity::gradient>(m.view, instance, x, acc); break;
+    case row_quantity::value: assemble_rows<D, R, row_quantity::value, Smooth>(m.view, instance, x, acc); break;
+    case row_quantity::gradient: assemble_rows<D, R, row_quantity::gradient, Smooth>(m.view, instance, x, acc); break;
     case row_quantity::observed_information:
-      assemble_rows<D, R, row_quantity::observed_information>(m.view, instance, x, acc);
+      assemble_rows<D, R, row_quantity::observed_information, Smooth>(m.view, instance, x, acc);
       break;
     case row_quantity::expected_information:
-      assemble_rows<D, R, row_quantity::expected_information>(m.view, instance, x, acc);
+      assemble_rows<D, R, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
       break;
   }
+}
+
+// a smooth model (m.view.smooth_node >= 0) runs the kernels instantiated with Smooth, at R = its R + 1 >= 2;
+// they are instantiated only when the list asks for them (CompileSmooth, from smooth_distrib_list)
+template <class D, int R, bool CompileSmooth>
+void run_quantity(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
+                  row_quantity q, const row_model_view::dview& acc) {
+  if constexpr (R >= 2 && CompileSmooth) {
+    if (m.view.smooth_node >= 0) {
+      run_quantity_as<D, R, true>(m, instance, x, q, acc);
+      return;
+    }
+  }
+  run_quantity_as<D, R, false>(m, instance, x, q, acc);
+}
+
+// a model with a smooth_of_value node needs the kernels that only a smooth_distrib_list compiles
+inline void check_smooth_compiled(const row_model& m, bool compiled, const char* where) {
+  if (m.view.smooth_node >= 0 && !compiled)
+    throw std::invalid_argument(std::string(where) +
+                                ": the model has a smooth_of_value node, whose kernels are compiled only for a "
+                                "smooth_distrib_list: name the distribs in a smooth_distrib_list");
 }
 
 // whether model m was built for distrib D: its parameter count, its data fields (the record's width) and
@@ -348,16 +648,18 @@ void check_distrib(const row_model& m) {
   }
 }
 
-template <class D>
+template <class D, bool CompileSmooth>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
+  check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
   const D instance = model_instance<D>(m);
-  switch (m.view.R) {
-    case 1: run_quantity<D, 1>(m, instance, x, q, acc); break;
-    case 2: run_quantity<D, 2>(m, instance, x, q, acc); break;
-    case 3: run_quantity<D, 3>(m, instance, x, q, acc); break;
-    case 4: run_quantity<D, 4>(m, instance, x, q, acc); break;
+  // a smooth model runs at R + 1: p = (eta, zeta) (route b2)
+  switch (m.view.R + (m.view.smooth_node >= 0 ? 1 : 0)) {
+    case 1: run_quantity<D, 1, CompileSmooth>(m, instance, x, q, acc); break;
+    case 2: run_quantity<D, 2, CompileSmooth>(m, instance, x, q, acc); break;
+    case 3: run_quantity<D, 3, CompileSmooth>(m, instance, x, q, acc); break;
+    case 4: run_quantity<D, 4, CompileSmooth>(m, instance, x, q, acc); break;
     default: throw std::invalid_argument("assemble_row_model: R must be 1 to 4");
   }
 }
@@ -369,11 +671,13 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
  * \brief Checks that a built model fits the distrib it indexes in `List`.
  *
  * Throws `std::invalid_argument`, with the reason, if `m.distrib` is outside `List`, if `m.view.P` is not
- * the distrib's `n_params`, or if the number of data fields the model gives (`row_model_spec::distrib_data`)
- * is not the number the distrib declares (distrib::distrib_n_data(), 0 when it declares none). The
- * objectives call it at construction and assemble_row_model() before every launch. Runs on the host.
+ * the distrib's `n_params`, if the number of data fields the model gives (`row_model_spec::distrib_data`)
+ * is not the number the distrib declares (distrib::distrib_n_data(), 0 when it declares none), or if the
+ * model has a smooth_of_value node and `List` is not a smooth_distrib_list. The objectives call it at
+ * construction and assemble_row_model() before every launch. Runs on the host.
  *
- * \tparam List `distrib_list` of distribution types that `m.distrib` may index.
+ * \tparam List `distrib_list` of distribution types that `m.distrib` may index (smooth_distrib_list for a model
+ *         with a smooth_of_value node).
  * \param m Built model from build_row_model().
  * \see assemble_row_model(), row_model_spec, \ref engine
  */
@@ -385,6 +689,7 @@ void check_row_model_distrib(const row_model& m) {
     ((k++ == m.distrib ? (detail_rows::check_distrib<Ds>(m), found = true) : false), ...);
   }(List{});
   if (!found) throw std::invalid_argument("row model: the distrib index is outside the list");
+  detail_rows::check_smooth_compiled(m, distrib_list_compiles_smooth_v<List>, "row model");
 }
 
 /**
@@ -394,10 +699,11 @@ void check_row_model_distrib(const row_model& m) {
  * Switches on `m.distrib` within `List` and on `m.view.R` in \f$\{1, 2, 3, 4\}\f$, allocates a zeroed
  * device accumulator, launches assemble_rows(), and copies the assembled value, gradient, and
  * arrowhead information into `out`. Throws `std::invalid_argument` if `m.distrib` is out of range,
- * the model does not fit the distrib (check_row_model_distrib()), or `m.view.R` is outside \f$[1, 4]\f$.
- * Runs on the host.
+ * the model does not fit the distrib (check_row_model_distrib()), `m.view.R` is outside \f$[1, 4]\f$,
+ * or if the model has a smooth_of_value node and `List` is not a smooth_distrib_list. Runs on the host.
  *
- * \tparam List `distrib_list` of distribution types that `m.distrib` may index.
+ * \tparam List `distrib_list` of distribution types that `m.distrib` may index (smooth_distrib_list for a model
+ *         with a smooth_of_value node).
  * \param m Built model from build_row_model().
  * \param x Device view of coordinates of length `m.n_coordinates()`.
  * \param q Quantity to evaluate.
@@ -417,7 +723,9 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((k++ == m.distrib ? (detail_rows::run_distrib<Ds>(m, x, q, acc), found = true) : false), ...);
+    ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>>(m, x, q, acc), found = true)
+                        : false),
+     ...);
   }(List{});
   if (!found) throw std::invalid_argument("assemble_row_model: the distrib index is outside the list");
   auto hacc = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), acc);

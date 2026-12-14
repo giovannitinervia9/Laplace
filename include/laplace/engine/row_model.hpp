@@ -205,6 +205,7 @@ struct row_model_spec {
   std::vector<design_entries> design;
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
   std::vector<pointwise_node> nodes;
+  smooth_of_value_block smooth{};  ///< the block of the model's `smooth_of_value` node (read only when a node is `smooth_of_value`)
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
   std::vector<int> distrib_data;                ///< the data column that feeds each data field of the distrib
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
@@ -321,6 +322,8 @@ struct row_model_view {
   i2view block_groups;  ///< blocks \f$\times\f$ groupings: the group of the block's units in each grouping
   i2view block_pairs;   ///< blocks \f$\times\f$ pairs: the index of its pair of groups in each pair of groupings
   pointwise_node nodes[row_node_capacity];
+  smooth_of_value_block smooth{};  ///< the model's `smooth_of_value` block on the device, with B-spline knots pointing at `row_model::smooth_knots`
+  int smooth_node = -1;  ///< index of the `smooth_of_value` node in `nodes`, or `-1` when the model has none (at most one in a model)
   int param_value[row_param_capacity] = {};
 
   /**
@@ -410,6 +413,7 @@ struct row_model {
   std::vector<int> information_row;     ///< the coordinate of the row of each position of the information
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
+  Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
   /**
    * \ingroup engine
    * \brief Total number of model coordinates (`view.n_coordinates()`).
@@ -605,6 +609,18 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     if (declare_node(nd).reads_data_column &&
         (nd.data_column < 0 || nd.data_column >= static_cast<int>(s.data_column.size())))
       refuse("node " + std::to_string(k) + " reads no data column");
+    if (nd.kind == pointwise_node_kind::smooth_of_value) {
+      const std::string w = "node " + std::to_string(k) + " (smooth_of_value) ";
+      for (int l = 0; l < k; ++l)
+        if (s.nodes[l].kind == pointwise_node_kind::smooth_of_value) refuse(w + "is a second smooth node; a model has at most one");
+      if (R > 3) refuse(w + "is in a model with more than 3 linear predictors");
+      const smooth_of_value_block& sb = s.smooth;
+      if (sb.basis == smooth_basis_kind::bspline && sb.spline.knots == nullptr) refuse(w + "has no knots");
+      if (smooth_of_value_node_type::row_width(sb) > smooth_row_capacity)
+        refuse(w + "has more than " + std::to_string(smooth_row_capacity) + " active columns");
+      if (sb.coefficient_first < 0 || sb.coefficient_first + smooth_of_value_node_type::dimension(sb) > s.n_global)
+        refuse(w + "has coefficients outside the global coordinates");
+    }
   }
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
@@ -779,7 +795,21 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   v.block_groups = Kokkos::create_mirror_view_and_copy(V::mem(), bgr);
   v.block_pairs = Kokkos::create_mirror_view_and_copy(V::mem(), bpr);
 
-  for (int k = 0; k < nn; ++k) v.nodes[k] = s.nodes[k];
+  for (int k = 0; k < nn; ++k) {
+    v.nodes[k] = s.nodes[k];
+    const auto& nd = s.nodes[k];
+    if (nd.kind != pointwise_node_kind::smooth_of_value) continue;
+    v.smooth_node = k;
+    v.smooth = s.smooth;
+    if (s.smooth.basis == smooth_basis_kind::bspline) {
+      const int nk = s.smooth.spline.dim + s.smooth.spline.degree + 1;
+      m.smooth_knots = Kokkos::View<double*, V::mem>("laplace::engine::smooth_knots", nk);
+      auto hk = Kokkos::create_mirror_view(m.smooth_knots);
+      for (int j = 0; j < nk; ++j) hk(j) = s.smooth.spline.knots[j];
+      Kokkos::deep_copy(m.smooth_knots, hk);
+      v.smooth.spline.knots = m.smooth_knots.data();
+    }
+  }
   for (int j = 0; j < P; ++j) v.param_value[j] = s.param_value[j];
   m.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
