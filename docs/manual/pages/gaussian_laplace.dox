@@ -2,7 +2,7 @@
 \defgroup gaussian_laplace Gaussian-lasso integral
 \brief Log integral of a multivariate Gaussian density against an exponential absolute-value weight, its exact mean, covariance, and joint cumulants to order 7, and its Expectation Propagation approximation.
 
-This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean, covariance, and joint cumulants to order 7 of the normalized law proportional to that integrand. Exact orthant-sum routines live in `<laplace/math/gaussian_laplace.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()", and the Expectation Propagation (EP) approximation for any dimension \f$k \ge 1\f$ lives in `<laplace/math/gaussian_laplace_ep.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()". Call all functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and each takes a caller-supplied workspace. Across 195 one-factor test cases on gcc/OpenMP and CUDA, the exact route gives \f$\log I\f$ within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five; against 153 mpmath fixed-point references up to \f$k = 20\f$, the EP route matches its fixed point within \f$1.12 \times 10^{-11}\f$ on \f$\log Z_{\mathrm{EP}}\f$, while its approximation error against \f$\log I\f$ reaches \f$0.0351\f$ on the \f$k \le 6\f$ grid and \f$0.154\f$ on chains of length \f$k = 100\f$.
+This module computes the logarithm of the integral of a multivariate normal density multiplied by \f$\exp(-\sum_i \lambda_i |\beta_i|)\f$, together with the mean, covariance, and joint cumulants to order 7 of the normalized law proportional to that integrand. Exact orthant-sum routines live in `<laplace/math/gaussian_laplace.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_scratch "gaussian_laplace_scratch()", the Expectation Propagation (EP) approximation for any dimension \f$k \ge 1\f$ lives in `<laplace/math/gaussian_laplace_ep.hpp>` with workspace sized by \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()", and the one-dimensional continuation to a negative variance lives in `<laplace/math/gaussian_laplace_basin.hpp>` (\ref laplace::math::gaussian_laplace_basin_cumulants "gaussian_laplace_basin_cumulants()"). Call all functions in namespace `laplace::math`. Every function is marked `LAPLACE_HD`, so it runs on the host and inside Kokkos kernels on the device; none allocates memory, and the multivariate routines take a caller-supplied workspace. Across 195 one-factor test cases on gcc/OpenMP and CUDA, the exact route gives \f$\log I\f$ within \f$1.1 \times 10^{-13}\f$ for dimension at most three and within \f$5.8 \times 10^{-6}\f$ for dimensions four and five; against 153 mpmath fixed-point references up to \f$k = 20\f$, the EP route matches its fixed point within \f$1.12 \times 10^{-11}\f$ on \f$\log Z_{\mathrm{EP}}\f$, while its approximation error against \f$\log I\f$ reaches \f$0.0351\f$ on the \f$k \le 6\f$ grid and \f$0.154\f$ on chains of length \f$k = 100\f$; and the basin continuation matches 26 mpmath references on gcc with 8 threads within \f$5.59 \times 10^{-15}\f$ relative on \f$\log I\f$ and \f$5.18 \times 10^{-15}\f$ of the scale across orders 1 to 7.
 
 ## Definitions
 
@@ -357,6 +357,49 @@ The table reports seconds per call measured on one gcc host thread in a single r
 
 At \f$k = 100\f$ and \f$k = 200\f$ (10 sweeps), building and factoring \f$J\f$ takes \f$0.21\f$ and \f$0.19\f$ of one EP run, and a single tangent or adjoint call takes \f$0.21\f$ to \f$0.23\f$ of one EP run at \f$k = 100\f$ and \f$0.32\f$ to \f$0.34\f$ at \f$k = 200\f$.
 
+## The integral continued to a negative variance
+
+For dimension \f$k = 1\f$ and a negative variance \f$\Sigma < 0\f$, \ref laplace::math::gaussian_laplace_basin_cumulants "gaussian_laplace_basin_cumulants(order, m, sigma, lam, kap)" in `<laplace/math/gaussian_laplace_basin.hpp>` computes the basin continuation of the one-dimensional Gaussian-lasso integral and its derivatives up to order \f$7\f$.
+
+Let \f$s = -S = -1 / \Sigma > 0\f$ and define the slacks \f$a_+ = \lambda + s m\f$ and \f$a_- = \lambda - s m\f$ for a finite rate \f$\lambda\f$ and mean \f$m \in \mathbb{R}\f$. When \f$\Sigma > 0\f$ (\f$S = 1 / \Sigma > 0\f$), the half-line integral is \f$J(a, S) = \int_0^\infty \exp(-a t - \frac{1}{2} S t^2)\, \mathrm{d}t\f$. For \f$\Sigma < 0\f$, the integral over the whole real line diverges, so the basin form integrates each half line up to the saddle \f$a_\pm / s\f$ of its quadratic exponent:
+\f[
+J(a, S) = \int_0^{a/s} \exp\!\left(-a t + \frac{1}{2} s t^2\right) \mathrm{d}t = \sqrt{\frac{2}{s}}\, F(x), \qquad x = \frac{a}{\sqrt{2s}},
+\f]
+where \f$F\f$ is Dawson's integral (\ref dawson "Dawson's integral"). Summing the two half lines gives
+\f[
+I(m, \Sigma) = \sqrt{\frac{s}{2\pi}} e^{s m^2 / 2} \bigl(J(a_+, S) + J(a_-, S)\bigr) = \frac{e^{s m^2 / 2}}{\sqrt{\pi}} \bigl(F(x_+) + F(x_-)\bigr),
+\f]
+with \f$x_\pm = a_\pm / \sqrt{2s}\f$. Because \f$\operatorname{erfcx}(-i x) = e^{-x^2} + \frac{2i}{\sqrt{\pi}} F(x)\f$, this \f$I(m, \Sigma)\f$ is the imaginary part of the analytic continuation of \f$\int_{-\infty}^\infty N(b; m, \Sigma) e^{-\lambda |b|}\, \mathrm{d}b\f$ from \f$\Sigma > 0\f$. It therefore satisfies the same heat equation,
+\f[
+\frac{\partial I}{\partial \Sigma} = \frac{1}{2} \frac{\partial^2 I}{\partial m^2},
+\f]
+and joins the \f$\Sigma > 0\f$ branch with all its derivatives at \f$S = 0\f$, as a power series in the signed precision \f$S\f$ (the deviations from the limit at \f$S = 0\f$ measured below change sign with \f$S\f$).
+
+Writing \f$l = \log I(m, \Sigma)\f$, the function returns \f$l\f$ and writes \f$\kappa_1, \dots, \kappa_N\f$ for `order` \f$N \in \{1, \dots, 7\}\f$, defined as the \f$m\f$-derivatives of \f$\log I\f$ written in the same form as the cumulants of the \f$\Sigma > 0\f$ branch:
+\f[
+\kappa_1 = m + \Sigma\, l', \qquad
+\kappa_2 = \Sigma + \Sigma^2\, l'', \qquad
+\kappa_r = \Sigma^r\, l^{(r)} \quad (r \ge 3).
+\f]
+Near a saddle, \f$\kappa_2\f$ is negative, so these quantities are not the cumulants of a probability law. Because \f$I\f$ satisfies the same heat equation, the identities among them and their derivatives in \f$m\f$ and \f$\Sigma\f$ match those of the \f$\Sigma > 0\f$ branch. Writing \f$G(m) = F(x_+) + F(x_-)\f$, \f$F\f$ and its first six derivatives come from `<laplace/math/dawson.hpp>`, and \f$F^{(7)}(x) = -2x F^{(6)}(x) - 12 F^{(5)}(x)\f$ follows from \f$F'(x) = 1 - 2x F(x)\f$. The ratios \f$g_r = G^{(r)} / G\f$ give the derivatives of \f$\log G\f$ by recursion, with \f$l' = s m + (\log G)'\f$, \f$l'' = s + (\log G)''\f$, and \f$l^{(r)} = (\log G)^{(r)}\f$ for \f$r \ge 3\f$.
+
+The output array `kap` has length `order + 1` and uses the layout of \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" at \f$k = 1\f$: `kap[0] = 0.0` and `kap[r]` holds \f$\kappa_r\f$ for \f$r = 1, \dots, N\f$. The function returns quiet NaN when `order` is outside `1` to `7`, when `sigma` is not negative and finite, when `lam` is not finite, or when either slack \f$a_+\f$ or \f$a_-\f$ is not positive (no basin). For invalid inputs with `order` in `1` to `7`, every entry `kap[0..order]` is set to quiet NaN; when `order` is out of range, `kap[0]` is set to quiet NaN.
+
+In `tests/math/test_gaussian_laplace_basin.cpp` on gcc with \f$8\f$ threads, values are checked against references computed with `mpmath` (The mpmath development team, 2023) in `tools/reference/gaussian_laplace_basin.py`. That script evaluates \f$I\f$ from its definition by `mpmath.quad` on the two pieces \f$[-a_- / s, 0]\f$ and \f$[0, a_+ / s]\f$ and computes the derivatives by `mpmath.diff` at \f$50\f$ and \f$70\f$ digits, keeping each row only when the two precisions agree. The \f$26\f$ reference rows comprise all \f$25\f$ pairs \f$(x_+, x_-) \in \{0.05, 0.3, 1, 2.5, 6\}^2\f$ at \f$\lambda = 1\f$ plus the point \f$\lambda = 250\f$, \f$a_+ = 43.0751\f$, \f$a_- = 456.925\f$, \f$s = 899.3\f$. Errors are relative to \f$|\log I|\f$ for \f$\log I\f$ and relative to \f$\max(|\Sigma|^{r/2}, |\kappa_r|)\f$ for \f$\kappa_r\f$. The larger of the two scales is needed when the slacks are lopsided: at \f$x_+ = 6\f$ and \f$x_- = 0.05\f$, \f$\kappa_7\f$ is about \f$10^9\f$ times \f$|\Sigma|^{7/2}\f$.
+
+| Quantity | Measured max (gcc, 8 threads) | Test bound |
+|---|---|---|
+| \f$\log I\f$ | \f$5.59 \times 10^{-15}\f$ | \f$8.4 \times 10^{-15}\f$ |
+| \f$\kappa_1\f$ | \f$6.26 \times 10^{-16}\f$ | \f$9.4 \times 10^{-16}\f$ |
+| \f$\kappa_2\f$ | \f$1.50 \times 10^{-15}\f$ | \f$2.3 \times 10^{-15}\f$ |
+| \f$\kappa_3\f$ | \f$2.17 \times 10^{-15}\f$ | \f$3.3 \times 10^{-15}\f$ |
+| \f$\kappa_4\f$ | \f$2.90 \times 10^{-15}\f$ | \f$4.4 \times 10^{-15}\f$ |
+| \f$\kappa_5\f$ | \f$3.68 \times 10^{-15}\f$ | \f$5.5 \times 10^{-15}\f$ |
+| \f$\kappa_6\f$ | \f$4.37 \times 10^{-15}\f$ | \f$6.6 \times 10^{-15}\f$ |
+| \f$\kappa_7\f$ | \f$5.18 \times 10^{-15}\f$ | \f$7.8 \times 10^{-15}\f$ |
+
+The test suite also checks that calling with `order` from \f$1\f$ to \f$6\f$ matches `order = 7` bit for bit on \f$\log I\f$ and `kap[0..order]`. It checks the join with \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" at \f$S = 0\f$ for \f$\lambda = 1\f$, \f$a_+ = 0.7\f$, and \f$a_- = 1.3\f$ held fixed while precision \f$\varepsilon\f$ tends to \f$0\f$ from both sides. Both branches tend to the cumulants of the two-sided exponential law, \f$\kappa_r = (r - 1)!\,(a_+^{-r} + (-1)^r a_-^{-r})\f$, and deviate in opposite directions: \f$\kappa_1\f$ deviates by \f$+4.24 \times 10^{-3}\f$ and \f$-4.15 \times 10^{-3}\f$ at \f$\varepsilon = 10^{-3}\f$, and by \f$+4.20 \times 10^{-4}\f$ and \f$-4.19 \times 10^{-4}\f$ at \f$\varepsilon = 10^{-4}\f$. The remainder of the sum of the two deviations relative to one of them falls from \f$2.1 \times 10^{-2}\f$ to \f$2.1 \times 10^{-3}\f$ (second order).
+
 ## Example
 
 The following host example evaluates \f$\log I\f$, the mean, the packed lower-triangular covariance, and the cumulants to order \f$4\f$ for \f$k = 2\f$:
@@ -427,6 +470,7 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::gaussian_laplace_mean "gaussian_laplace_mean()" — Mean of the Gaussian-lasso law
 - \ref laplace::math::gaussian_laplace_cov "gaussian_laplace_cov()" — Covariance of the Gaussian-lasso law
 - \ref laplace::math::gaussian_laplace_cumulants "gaussian_laplace_cumulants()" — Joint cumulants of the Gaussian-lasso law to order 7
+- \ref laplace::math::gaussian_laplace_basin_cumulants "gaussian_laplace_basin_cumulants()" — Cumulants to order 7 of the one-dimensional Gaussian-lasso integral continued to a negative variance
 - \ref laplace::math::gaussian_laplace_ep_scratch "gaussian_laplace_ep_scratch()" — Workspace size in doubles for Expectation Propagation
 - \ref laplace::math::gaussian_laplace_ep_cumulants "gaussian_laplace_ep_cumulants()" — Expectation Propagation approximation of \f$\log I\f$, the mean, and the covariance
 - \ref laplace::math::gaussian_laplace_ep_status "gaussian_laplace_ep_status" — Convergence status of `gaussian_laplace_ep_cumulants()`

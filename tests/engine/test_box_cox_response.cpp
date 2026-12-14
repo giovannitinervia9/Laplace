@@ -29,6 +29,7 @@
 #include "wide_models.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -64,7 +65,8 @@ constexpr double bound_forced = 1.2e-16;   // measured 7.83e-17
 constexpr double bound_fd_grad = 1.8e-10;  // measured 1.18e-10
 constexpr double bound_fd_hess = 3.2e-10;  // measured 2.08e-10
 constexpr double bound_order5 = 5.7e-10;   // measured 3.78e-10
-constexpr double bound_c3 = 2.2e-8;        // measured 1.43e-8
+constexpr double bound_lasso_grad = 5.5e-8;  // measured 3.69e-8 (continuity, V_B side)
+constexpr double bound_lasso_hess = 1.3e-8;  // measured 8.31e-9 (continuity, V_B side)
 
 double relative_error(const std::vector<double>& a, const std::vector<double>& b) {
   REQUIRE(a.size() == b.size());
@@ -575,48 +577,196 @@ TEST_CASE("engine box_cox response: the cubic correction with a lasso") {
   };
   const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
 
-  // lambda (coordinate 3) is held. With it free, the inner fit converges (proximal Newton keeps b1 at its kink and
-  // steps on the other coordinates) to b0 = 0.3945, b1 = 0, s0 = -1.4375, lambda = -0.0567, a strict local minimum:
-  // the smooth gradient on b1 is -206.9, inside the rate 250, and the information restricted to the coordinates
-  // off their kinks is positive definite (smallest eigenvalue +6.38). The criterion is still +inf there
-  // (not_positive_definite): the full information is indefinite along a direction that carries b1 (smallest
-  // eigenvalue -28.05, eigenvector -0.35 on b1, 0.74 on s0, 0.57 on lambda), and the Gaussian-lasso integral over
-  // it does not exist. So lambda stays fixed here. Without the lasso the fit with lambda free converges (smallest
-  // eigenvalue +7.98).
-  le::laplace_marginal_criterion<bc_distribs> crit(m, pen, hyper, {}, {3}, x0, tight());
-  REQUIRE(crit.n_outer() == 1);
+  // With lambda (coordinate 3) free the inner fit converges to b1 = 0 held at its kink, and the full information
+  // is indefinite only through the Schur complement S of b1 (S < 0; the block of the other coordinates is
+  // positive definite): the criterion takes route (ii), the integral over b1 continued to the variance 1/S. With
+  // lambda held the information is positive definite and the criterion is V_B (the control).
+  le::laplace_marginal_criterion<bc_distribs> crit_free(m, pen, hyper, {}, {}, x0, tight());
+  le::laplace_marginal_criterion<bc_distribs> crit_held(m, pen, hyper, {}, {3}, x0, tight());
+  REQUIRE(crit_free.n_outer() == 1);
+  REQUIRE(crit_held.n_outer() == 1);
 
-  auto check_correction = [&](const char* label, le::marginal_kink_correction corr) {
+  auto check = [&](le::laplace_marginal_criterion<bc_distribs>& crit, const char* label,
+                   le::marginal_kink_correction corr, double expected, double tol, bool indefinite) {
     INFO(label);
     crit.set_kink_correction(corr);
     const double h = 1e-5;
-    const double vp = crit.value(vec({tau0 + h}));
-    const double vm = crit.value(vec({tau0 - h}));
+    lo::optimizer_vector gp("gp", 1), gm("gm", 1);
+    const double vp = crit.value_gradient(vec({tau0 + h}), gp);
+    const double vm = crit.value_gradient(vec({tau0 - h}), gm);
     REQUIRE(std::isfinite(vp));
     REQUIRE(std::isfinite(vm));
     const double fd = (vp - vm) / (2.0 * h);
+    const double fdh = (gp(0) - gm(0)) / (2.0 * h);
 
-    double worst = 0.0;
+    double worst_v = 0.0, worst_g = 0.0, worst_h = 0.0;
     const le::latent_inverse_route routes[3] = {le::latent_inverse_route::dense, le::latent_inverse_route::selected,
                                                 le::latent_inverse_route::automatic};
     for (auto route : routes) {
       crit.set_latent_inverse_route(route);
       crit.value(vec({tau0 + 0.01}));
-      const long near0 = crit.counts().kink_coordinates_near;
-      lo::optimizer_vector gr("g", 1);
-      const double v = crit.value_gradient(vec({tau0}), gr);
-      const long near = crit.counts().kink_coordinates_near - near0;
+      const long p0 = crit.counts().kink_indefinite_points;
+      lo::optimizer_vector g("g", 1);
+      lo::dense_curvature_matrix H("H", 1, 1);
+      const double v = crit.value_gradient_curvature(vec({tau0}), g, H);
       REQUIRE(std::isfinite(v));
-      REQUIRE(near >= 1);
-      const double e = relative_error_scalar(gr(0), fd);
-      worst = std::max(worst, e);
+      if (indefinite) CHECK(crit.counts().kink_indefinite_points > p0);
+      else CHECK(crit.counts().kink_indefinite_points == p0);
+      CHECK(crit.counts().kink_indefinite_refused == 0);
+      worst_v = std::max(worst_v, std::abs(v - expected));
+      worst_g = std::max(worst_g, relative_error_scalar(g(0), fd));
+      worst_h = std::max(worst_h, relative_error_scalar(H(0, 0), fdh));
     }
-    std::printf("MEASURE c3_%s %.3e\n", label, worst);
-    CHECK(worst <= bound_c3);
+    std::printf("MEASURE lasso_%s_value %.3e\n", label, worst_v);
+    std::printf("MEASURE lasso_%s_grad %.3e\n", label, worst_g);
+    std::printf("MEASURE lasso_%s_hess %.3e\n", label, worst_h);
+    CHECK(worst_v <= tol);
+    CHECK(worst_g <= bound_lasso_grad);
+    CHECK(worst_h <= bound_lasso_hess);
   };
 
-  check_correction("cubic", le::marginal_kink_correction::cubic);
-  check_correction("none", le::marginal_kink_correction::none);
+  check(crit_free, "free_none", le::marginal_kink_correction::none, 63.76675205, 5e-8, true);
+  check(crit_free, "free_cubic", le::marginal_kink_correction::cubic, 64.016745, 5e-4, true);
+  check(crit_held, "held_none", le::marginal_kink_correction::none, 63.14332886, 5e-8, false);
+  check(crit_held, "held_cubic", le::marginal_kink_correction::cubic, 63.32501253, 5e-8, false);
+
+  auto time_median_ms = [&](le::laplace_marginal_criterion<bc_distribs>& crit) {
+    crit.set_kink_correction(le::marginal_kink_correction::cubic);
+    std::vector<double> ms(5);
+    lo::optimizer_vector g("g", 1);
+    for (int i = 0; i < 5; ++i) {
+      crit.value(vec({tau0 + 0.01}));
+      const auto t0 = std::chrono::steady_clock::now();
+      const double v = crit.value_gradient(vec({tau0}), g);
+      const auto t1 = std::chrono::steady_clock::now();
+      REQUIRE(std::isfinite(v));
+      ms[i] = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    }
+    std::sort(ms.begin(), ms.end());
+    return ms[2];
+  };
+  std::printf("MEASURE lasso_time_free_ms %.3f\n", time_median_ms(crit_free));
+  std::printf("MEASURE lasso_time_held_ms %.3f\n", time_median_ms(crit_held));
+}
+
+TEST_CASE("engine box_cox response: the criterion is continuous across S = 0") {
+  const le::row_model_spec spec = bcg_spec(120, 12);
+  const le::row_model m = le::build_row_model(spec, 2);
+
+  std::vector<double> x0(m.n_coordinates(), 0.0);
+  x0[0] = 0.6;
+  x0[1] = 0.35;
+  x0[2] = -0.9;
+  x0[3] = 0.3;
+
+  const double tau0 = std::log(0.2);
+  const std::vector<le::penalty_term> pen = {
+      group_gaussian_prior(spec, 0, 0, std::exp(tau0)),
+      univariate_prior(ld::laplace1_distrib{}, 1, 1, 1, {-1}, {1.0 / 250.0}),
+      univariate_prior(ld::gaussian1_distrib{}, 3, 1, 1, {1}, {1.0}),
+  };
+  const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}, {log_link()}};
+  le::laplace_marginal_criterion<bc_distribs> crit(m, pen, hyper, {}, {}, x0, tight());
+  REQUIRE(crit.n_outer() == 2);
+
+  auto side = [&](double r) {
+    crit.value(vec({tau0, r + 0.5}));
+    const long p0 = crit.counts().kink_indefinite_points;
+    const double v = crit.value(vec({tau0, r}));
+    REQUIRE(std::isfinite(v));
+    return crit.counts().kink_indefinite_points > p0;
+  };
+
+  crit.set_kink_correction(le::marginal_kink_correction::none);
+  CHECK(side(-4.10) == false);
+  CHECK(side(-3.95) == true);
+
+  double lo_r = -4.10, hi_r = -3.95;
+  for (int it = 0; it < 45; ++it) {
+    const double mid = 0.5 * (lo_r + hi_r);
+    if (side(mid)) hi_r = mid;
+    else lo_r = mid;
+  }
+  const double r_star = 0.5 * (lo_r + hi_r);
+  MESSAGE("r_star = ", r_star);
+
+  const std::pair<const char*, le::marginal_kink_correction> corrs[2] = {
+      {"none", le::marginal_kink_correction::none},
+      {"cubic", le::marginal_kink_correction::cubic},
+  };
+  const std::pair<const char*, double> ds[2] = {
+      {"1e-3", 1e-3},
+      {"1e-4", 1e-4},
+  };
+  for (const auto& [cname, corr] : corrs) {
+    INFO(cname);
+    crit.set_kink_correction(corr);
+    double jump_v[2] = {}, jump_g[2] = {};
+    for (int k = 0; k < 2; ++k) {
+      const char* dname = ds[k].first;
+      const double d = ds[k].second;
+      CHECK_FALSE(side(r_star - d));
+      CHECK(side(r_star + d));
+      lo::optimizer_vector g_lo("g_lo", 2), g_hi("g_hi", 2);
+      const double v_lo = crit.value_gradient(vec({tau0, r_star - d}), g_lo);
+      const double v_hi = crit.value_gradient(vec({tau0, r_star + d}), g_hi);
+      REQUIRE(std::isfinite(v_lo));
+      REQUIRE(std::isfinite(v_hi));
+      jump_v[k] = std::abs(v_hi - v_lo);
+      jump_g[k] = std::max(std::abs(g_hi(0) - g_lo(0)), std::abs(g_hi(1) - g_lo(1)));
+      std::printf("MEASURE continuity_%s_v_%s %.3e\n", cname, dname, jump_v[k]);
+      std::printf("MEASURE continuity_%s_g_%s %.3e\n", cname, dname, jump_g[k]);
+    }
+    CHECK(jump_v[1] <= jump_v[0] / 5.0);
+    CHECK(jump_g[1] <= jump_g[0] / 5.0);
+    CHECK(jump_v[1] <= 1e-3);
+  }
+
+  auto check_fd = [&](const char* tag, const std::vector<double>& u0) {
+    INFO(tag);
+    const int A = 2;
+    le::laplace_marginal_criterion<bc_distribs> c0(m, pen, hyper, {}, {}, x0, tight());
+    c0.set_kink_correction(le::marginal_kink_correction::cubic);
+    lo::optimizer_vector g("g", A);
+    lo::dense_curvature_matrix H("H", A, A);
+    const double v0 = c0.value_gradient_curvature(vec(u0), g, H);
+    REQUIRE(std::isfinite(v0));
+    std::vector<double> g0(A), H0(A * A);
+    for (int a = 0; a < A; ++a) {
+      g0[a] = g(a);
+      for (int b = 0; b < A; ++b) H0[a * A + b] = H(a, b);
+    }
+    const std::vector<double> xhat0 = c0.inner_point();
+
+    const double h = 1e-5;
+    std::vector<double> fd_g(A, 0.0), fd_H(A * A, 0.0);
+    for (int a = 0; a < A; ++a) {
+      std::vector<double> up = u0, um = u0;
+      up[a] += h;
+      um[a] -= h;
+      le::laplace_marginal_criterion<bc_distribs> cp(m, pen, hyper, {}, {}, xhat0, tight());
+      le::laplace_marginal_criterion<bc_distribs> cm(m, pen, hyper, {}, {}, xhat0, tight());
+      cp.set_kink_correction(le::marginal_kink_correction::cubic);
+      cm.set_kink_correction(le::marginal_kink_correction::cubic);
+      lo::optimizer_vector gp("gp", A), gm("gm", A);
+      const double vp = cp.value_gradient(vec(up), gp);
+      const double vm = cm.value_gradient(vec(um), gm);
+      REQUIRE(std::isfinite(vp));
+      REQUIRE(std::isfinite(vm));
+      fd_g[a] = (vp - vm) / (2.0 * h);
+      for (int b = 0; b < A; ++b) fd_H[a * A + b] = (gp(b) - gm(b)) / (2.0 * h);
+    }
+
+    const double err_g = relative_error(g0, fd_g);
+    const double err_H = relative_error(H0, fd_H);
+    std::printf("MEASURE continuity_grad_%s %.3e\n", tag, err_g);
+    std::printf("MEASURE continuity_hess_%s %.3e\n", tag, err_H);
+    CHECK(err_g <= bound_lasso_grad);
+    CHECK(err_H <= bound_lasso_hess);
+  };
+
+  check_fd("ii", {tau0, -3.0});
+  check_fd("vb", {tau0, -4.5});
 }
 
 TEST_CASE("engine box_cox response: refusals") {

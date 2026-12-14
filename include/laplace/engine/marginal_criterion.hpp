@@ -91,11 +91,27 @@
 // marginal_kink_correction::none and V_B + C3 under cubic, each with its
 // exact gradient and Hessian. The expected information with a kinked penalty
 // is refused.
+//
+// Route (ii), where H is not positive definite at a strict local minimum with
+// one index z held at its kink (a kink per coordinate): the block H_FF of the
+// other coordinates is positive definite and the negative curvature is the
+// Schur complement S = H_zz - h' H_FF^-1 h < 0. Then H^-1 = P + v v' / S
+// (P = H_FF^-1, v = e_z - H_FF^-1 h), log|H| = log|H_FF| + log|S|, and the
+// one-dimensional integral of the held index is continued to the variance
+// 1/S < 0 by its basin (each side up to the saddle of the quadratic model,
+// math/gaussian_laplace_basin.hpp), whose cumulants are the m-derivatives of
+// its log. That continuation satisfies the same heat equation as the integral
+// for S > 0, so V_B and C3, value, gradient and Hessian, keep their formulas
+// and join those of S > 0 with all their derivatives at S = 0. Such a point
+// takes the dense inverse. Refused (+inf, counted): two or more indices at
+// their kink, one through a linear map, a near index off its kink that is not
+// far, a slack not positive, and the route of Expectation Propagation.
 
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/math/gaussian_laplace.hpp>
+#include <laplace/math/gaussian_laplace_basin.hpp>
 #include <laplace/math/gaussian_laplace_ep.hpp>
 #include <laplace/sparse/sparse_ldlt.hpp>
 
@@ -295,6 +311,8 @@ struct marginal_criterion_counts {
   long kink_ep_sweeps = 0;              ///< sweeps of the damping level that ended each of those calls, summed
   long kink_ep_damped = 0;              ///< those calls that converged only with damping below 1
   long kink_ep_not_converged = 0;       ///< those calls that did not converge: \f$+\infty\f$
+  long kink_indefinite_points = 0;      ///< evaluations of the value at a mode where \f$H\f$ is indefinite only through the Schur complement \f$S < 0\f$ of one index at its kink: the continued integral (route (ii))
+  long kink_indefinite_refused = 0;     ///< points where \f$H\f$ is not positive definite and route (ii) does not apply: two or more indices at their kink, one through a linear map, a near index off its kink that is not far, a slack not positive, \f$S \ge 0\f$, or the route of Expectation Propagation: \f$+\infty\f$
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
 };
 
@@ -688,6 +706,11 @@ class laplace_marginal_criterion {
   std::vector<std::vector<double>> zcol_;
   std::vector<double> sig_, mu_delta_, amat_;
   bool near_active_ = false;
+  // route (ii) at the current point (observe_indefinite): ldlt_ holds H_FF, H^-1 = P + ind_sigma_ ind_v_ ind_v_'
+  bool indefinite_ = false, ind_near_refused_ = false;
+  int ind_z_ = -1;
+  double ind_sigma_ = 0.0, ind_log_s_ = 0.0;
+  std::vector<double> ind_v_;
   marginal_determinant_information info_ = marginal_determinant_information::observed;
   std::optional<row_model_objective<List, optimizers::sparse_curvature_matrix>> expected_inner_;
   sparse::sparse_ldlt ldlt_expected_;               // the factor of I_E
@@ -1030,17 +1053,66 @@ class laplace_marginal_criterion {
     const double tf = std::chrono::duration<double>(clock::now() - t0).count();
     counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
     counts_.factor_nonzeros = ldlt_.factor_nonzeros();
+    indefinite_ = false;
     if (out != sparse::sparse_ldlt_outcome::positive_definite) {
-      ++counts_.not_positive_definite;
+      const int r = observe_indefinite();
+      if (r > 0) return true;
+      if (r == 0) ++counts_.not_positive_definite;
+      else ++counts_.kink_indefinite_refused;
       return false;
     }
     return true;
+  }
+
+  // Route (ii): H failed to factor. When exactly one index sits at its kink, a kink per coordinate z, and H_FF (H
+  // with row and column z replaced by the identity, same pattern) is positive definite, the factor of H_FF goes in
+  // ldlt_ and H^-1 = P + sigma v v' (P = H_FF^-1, zero on z and on held rows; v = e_z - H_FF^-1 h, h = H[F, z];
+  // sigma = 1/S, S = H_zz - h' H_FF^-1 h). Every formula of V_B and C3 then holds with this inverse, the
+  // one-dimensional integral continued to sigma < 0 (math/gaussian_laplace_basin.hpp). 1: taken; 0: not positive
+  // definite as before (no index at its kink, or H_FF not positive definite); -1: refused.
+  int observe_indefinite() {
+    const auto zeta = kink_offsets();
+    std::vector<int> z;
+    for (std::size_t j = 0; j < kinks_.size(); ++j)
+      if (at_kink(j, zeta[j])) z.push_back(static_cast<int>(j));
+    if (z.empty()) return 0;
+    if (z.size() > 1 || !kinks_[z[0]].unit || ep_on()) return -1;
+    const int c = kinks_[z[0]].col[0];
+    std::vector<double> vals = Hs_.values, h(n_, 0.0);
+    double hcc = 0.0;
+    for (int col = 0; col < n_; ++col)
+      for (int p = Hs_.col_ptr[col]; p < Hs_.col_ptr[col + 1]; ++p) {
+        const int row = Hs_.row_idx[p];
+        if (row != c && col != c) continue;
+        if (row == col) hcc = vals[p], vals[p] = 1.0;
+        else h[row == c ? col : row] = vals[p], vals[p] = 0.0;
+      }
+    const auto t0 = clock::now();
+    const auto out = ldlt_.factorize(n_, Hs_.col_ptr.data(), Hs_.row_idx.data(), vals.data());
+    const double tf = std::chrono::duration<double>(clock::now() - t0).count();
+    counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
+    if (out != sparse::sparse_ldlt_outcome::positive_definite) return 0;
+    for (int j = 0; j < n_; ++j)
+      if (held_[j]) h[j] = 0.0;
+    std::vector<double> w = h;
+    ldlt_.solve(w.data());
+    w[c] = 0.0;
+    double S = hcc;
+    for (int j = 0; j < n_; ++j) S -= h[j] * w[j];
+    if (!(S < 0.0)) return -1;  // S >= 0 where H failed to factor: singular, or the two factors disagree
+    ind_v_.assign(n_, 0.0);
+    for (int j = 0; j < n_; ++j) ind_v_[j] = held_[j] ? 0.0 : -w[j];
+    ind_v_[c] = 1.0;
+    ind_z_ = c, ind_sigma_ = 1.0 / S, ind_log_s_ = std::log(-S);
+    indefinite_ = true;
+    return 1;
   }
 
   // the near set N, Z within it, the columns z_j and Sigma_NN at x^; false (+inf, counted) when k or |Z|
   // exceeds the limit
   bool near_set(const std::vector<double>& zeta, bool only_at_kink) {
     near_.clear(), at_kink_.clear(), zcol_.clear();
+    ind_near_refused_ = false;
     std::vector<int> z;
     for (std::size_t j = 0; j < kinks_.size(); ++j)
       if (at_kink(j, zeta[j])) z.push_back(static_cast<int>(j));
@@ -1053,6 +1125,14 @@ class laplace_marginal_criterion {
       if (only_at_kink && !isz) continue;
       auto col = hi_times(kink_dense(j));
       const double var = kink_dot(j, col);
+      if (indefinite_ && !isz) {
+        // beside the index with S < 0: pruned when far in the variance with that index held, a_j' P a_j
+        // (positive, since H_FF is), refused otherwise (first version)
+        const double av = kink_dot(j, ind_v_), varF = var - ind_sigma_ * av * av;
+        if (std::abs(zeta[j]) > kink_pruning_threshold * std::sqrt(varF)) continue;
+        ind_near_refused_ = true;
+        return false;
+      }
       if (isz || std::abs(zeta[j]) <= kink_pruning_threshold * std::sqrt(var)) {
         near_.push_back(static_cast<int>(j));
         if (isz) at_kink_.push_back(static_cast<int>(j));
@@ -1070,7 +1150,7 @@ class laplace_marginal_criterion {
 
   void fit_value_kinked(const std::vector<double>& theta) {
     const double inf = std::numeric_limits<double>::infinity();
-    near_active_ = false, cubic_active_ = false, C3_ = 0.0;
+    near_active_ = false, cubic_active_ = false, C3_ = 0.0, indefinite_ = false;
     near_.clear(), at_kink_.clear(), zcol_.clear();
     inner_.set_hyperparameters(theta);
     composite_->set_hyperparameters(theta);
@@ -1093,7 +1173,7 @@ class laplace_marginal_criterion {
       zeta = kink_offsets();
       if (step == 1 || !polish_) break;
       if (!near_set(zeta, true)) {
-        ++counts_.kink_limit_exceeded;
+        ++(ind_near_refused_ ? counts_.kink_indefinite_refused : counts_.kink_limit_exceeded);
         return;
       }
       std::vector<double> d(n_, 0.0);
@@ -1121,7 +1201,7 @@ class laplace_marginal_criterion {
     }
     t0 = clock::now();
     if (!near_set(zeta, false)) {
-      ++counts_.kink_limit_exceeded;
+      ++(ind_near_refused_ ? counts_.kink_indefinite_refused : counts_.kink_limit_exceeded);
       return;
     }
     const int k = static_cast<int>(near_.size());
@@ -1159,7 +1239,18 @@ class laplace_marginal_criterion {
       const int order = cubic_on() ? (want_order4_ ? 7 : 5) : want_order4_ ? 4 : 2;
       kink_order_ = order;
       std::vector<double> kap;
-      if (ep_on()) {
+      if (indefinite_) {
+        // route (ii): k = 1, sigma = 1/S < 0, the integral continued (its cumulants are the m-derivatives of log L,
+        // so V_B's and C3's formulas hold unchanged); no basin when a slack is not positive
+        kap.assign(order + 1, 0.0);
+        logL = math::gaussian_laplace_basin_cumulants(order, m[0], Sp[0], lam[0], kap.data());
+        if (order >= 5) kap_ = kap;
+        if (order == 4) kap3_ = unpack_cumulant(k, 3, kap), kap4_ = unpack_cumulant(k, 4, kap);
+        if (!std::isfinite(logL)) {
+          ++counts_.kink_indefinite_refused;
+          return;
+        }
+      } else if (ep_on()) {
         // Expectation Propagation: log Z_EP, mean and covariance in the layout of the order-2 cumulants, cold
         // start at every point so that V is a function of u; the gradient of V_B reads only these
         kap.assign(binom(k + 2, 2), 0.0);
@@ -1211,11 +1302,14 @@ class laplace_marginal_criterion {
     // takes back the pruned indices' |.| only
     const double tk = std::chrono::duration<double>(clock::now() - t0).count();
     counts_.seconds_kink_integration += tk, counts_.seconds_algebra += tk;
-    V_ = F + Fp - 0.5 * gh + 0.5 * ldlt_.log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi) - logL;
+    // on route (ii) the factor is that of H_FF: log|H| = log|H_FF| + log|S|
+    const double logdet = ldlt_.log_abs_determinant() + (indefinite_ ? ind_log_s_ : 0.0);
+    V_ = F + Fp - 0.5 * gh + 0.5 * logdet - 0.5 * q_ * std::log(2.0 * std::numbers::pi) - logL;
     if (cubic_on() && k > 0) {
       cubic_value();
       V_ += C3_;
     }
+    if (indefinite_ && std::isfinite(V_)) ++counts_.kink_indefinite_points;
   }
 
   // the second moment of delta under the tilted law, entry (i, j): Hi_ij on the default path and with N
@@ -1247,7 +1341,16 @@ class laplace_marginal_criterion {
   std::vector<double> hi_times(std::vector<double> w) const {
     for (int j = 0; j < n_; ++j)
       if (held_[j]) w[j] = 0.0;
+    double vw = 0.0;  // route (ii): Hi w = P w + sigma v (v' w), P w by the factor of H_FF with w_z = 0
+    if (indefinite_) {
+      for (int j = 0; j < n_; ++j) vw += ind_v_[j] * w[j];
+      w[ind_z_] = 0.0;
+    }
     ldlt_.solve(w.data());
+    if (indefinite_) {
+      w[ind_z_] = 0.0;
+      for (int j = 0; j < n_; ++j) w[j] += ind_sigma_ * ind_v_[j] * vw;
+    }
     for (int j = 0; j < n_; ++j)
       if (held_[j]) w[j] = 0.0;
     return w;
@@ -1262,7 +1365,8 @@ class laplace_marginal_criterion {
       if (held_[j]) continue;
       std::fill(b.begin(), b.end(), 0.0);
       b[j] = 1.0;
-      det().solve(b.data());
+      if (indefinite_) b = hi_times(b);  // route (ii): the rank-one term
+      else det().solve(b.data());
       for (int i = 0; i < N; ++i) Hi_[i + static_cast<std::size_t>(N) * j] = held_[i] ? 0.0 : b[i];
     }
     have_hi_ = true;
@@ -1390,7 +1494,9 @@ class laplace_marginal_criterion {
   void ensure_inverse() {
     const auto t0 = clock::now();
     // automatic takes the selected route at every level: H^-1 on the pattern of the factor, no dense N x N inverse
-    selected_ = route_ != latent_inverse_route::dense;
+    // ponytail: route (ii) takes the dense route (N solves, N^2 memory): the selected inverse of the H_FF factor
+    // would need the rank-one term in every selected derivative; worth it only if such points meet large models
+    selected_ = route_ != latent_inverse_route::dense && !indefinite_;
     counts_.latent_inverse_used = selected_ ? latent_inverse_route::selected : latent_inverse_route::dense;
     if (selected_ ? !have_selected_ : !have_hi_) {
       if (selected_) have_selected_ = det().compute_selected_inverse();

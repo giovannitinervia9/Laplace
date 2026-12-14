@@ -39,6 +39,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_mvnormal.cpp
   math/test_gaussian_laplace.cpp
   math/test_gaussian_laplace_cumulants.cpp
+  math/test_gaussian_laplace_basin.cpp
   math/test_gaussian_laplace_ep.cpp
   math/test_gaussian_laplace_ep_response.cpp
   math/test_psi_remainder.cpp
