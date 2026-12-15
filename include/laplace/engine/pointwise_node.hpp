@@ -40,7 +40,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Kind of a nonlinear pointwise node.
  *
  * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
@@ -62,7 +62,7 @@ enum class pointwise_node_kind : int {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_smooth
  * \brief Basis kind of a `smooth_of_value` node.
  *
  * Selects whether a `smooth_of_value` node evaluates a B-spline basis from `smooth_of_value_block::spline`
@@ -74,7 +74,7 @@ enum class pointwise_node_kind : int {
 enum class smooth_basis_kind : int { bspline = 0, legendre = 1 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_smooth
  * \brief Largest number of active columns of a `smooth_of_value` node's basis at one point.
  *
  * Set to `32`. Models whose smooth node has `row_width()` above this limit are refused by
@@ -85,7 +85,7 @@ enum class smooth_basis_kind : int { bspline = 0, legendre = 1 };
 inline constexpr int smooth_row_capacity = 32;
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Largest number of inputs of a pointwise node.
  *
  * Set to 3 for `logistic_curve` inputs \f$(A, x_m, s)\f$; `link` and `smooth_of_value` nodes use 1 input.
@@ -95,7 +95,7 @@ inline constexpr int smooth_row_capacity = 32;
 inline constexpr int pointwise_node_input_capacity = 3;
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_smooth
  * \brief Data of the model's `smooth_of_value` node: its coefficient window and basis.
  *
  * Holds the window of \f$J\f$ global coordinates \f$c\f$ starting at `coefficient_first` and the
@@ -113,7 +113,7 @@ struct smooth_of_value_block {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief A nonlinear pointwise node: its kind, the values that feed its inputs, and its data column.
  *
  * Values are numbered as in row_model_spec: the linear predictors \f$0, \dots, R - 1\f$, then the
@@ -133,14 +133,14 @@ struct pointwise_node {
   bijector::scalar_bijector link{};   ///< link: g, whose inverse is applied
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Number of value inputs read by this node (`1` for `link` and `smooth_of_value`, `3` for `logistic_curve`).
    * \return Input count for `kind`.
    */
   LAPLACE_HD int n_inputs() const;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief A start of the node's inputs from the response and the node's data column, on the host.
    *
    * Only `logistic_curve` has one: \f$A = 1.05 \max_i y_i\f$, then the least-squares line
@@ -180,7 +180,7 @@ LAPLACE_HD logistic_state logistic_curve_state(double xm, double s, double t) {
 }  // namespace detail_node
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the three-parameter logistic growth curve \f$f(A, x_m, s; t) = A / (1 + e^{(x_m - t)/s})\f$.
  *
  * Requires \f$s \ne 0\f$; division by zero or non-finite inputs follow IEEE 754 arithmetic.
@@ -197,7 +197,7 @@ LAPLACE_HD double logistic_curve_value(double A, double xm, double s, double t) 
   return A / (1.0 + Kokkos::exp((xm - t) / s));
 }
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the first partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
  *
  * With \f$z = (x_m - t)/s\f$, \f$p = 1/(1 + e^z)\f$, and \f$q = p(1 - p)\f$, writes
@@ -218,7 +218,7 @@ LAPLACE_HD void logistic_curve_d1(double A, double xm, double s, double t, doubl
   f1[2] = A * st.q * st.z * st.is;
 }
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the second partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
  *
  * With \f$z = (x_m - t)/s\f$, \f$p = 1/(1 + e^z)\f$, \f$q = p(1 - p)\f$, and \f$w = 1 - 2p\f$,
@@ -260,7 +260,7 @@ LAPLACE_HD logistic_g logistic_curve_g(const logistic_state& st) {
 }  // namespace detail_node
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the third partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
  *
  * Writes the ten derivatives packed on sorted triples of the inputs \f$(A, x_m, s)\f$ in lexicographic
@@ -295,7 +295,7 @@ LAPLACE_HD void logistic_curve_d3(double A, double xm, double s, double t, doubl
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the fourth partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
  *
  * Writes the fifteen derivatives packed on sorted quadruples of the inputs \f$(A, x_m, s)\f$ in
@@ -342,7 +342,7 @@ LAPLACE_HD double logistic_curve_g5(const logistic_state& st) {
 }  // namespace detail_node
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Evaluates the fifth partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
  *
  * Writes the twenty-one derivatives packed on sorted quintuples of the inputs \f$(A, x_m, s)\f$ in
@@ -384,7 +384,7 @@ LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, doubl
 
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_response
  * \brief Threshold on \f$|\lambda \log y|\f$ below which the Box-Cox node uses its power series.
  *
  * When \f$|\lambda \log y| <\f$ `box_cox_series_threshold`, box_cox_derivatives() and
@@ -396,7 +396,7 @@ LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, doubl
 inline constexpr double box_cox_series_threshold = 2.5;
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_response
  * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ and its derivatives in \f$\lambda\f$ to order \f$K\f$.
  *
  * Writes \f$h^{(0)}(\lambda), \dots, h^{(K)}(\lambda)\f$ into `h[0..K]` for \f$y > 0\f$ and
@@ -454,7 +454,7 @@ LAPLACE_HD void box_cox_derivatives(double lambda, double y, int K, double* h) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_response
  * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ for \f$y > 0\f$.
  *
  * Extended continuously at \f$\lambda = 0\f$ by \f$\log y\f$, using the same series and closed-form
@@ -480,7 +480,7 @@ LAPLACE_HD double box_cox_value(double lambda, double y) {
 // through its kind's name.
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Where the kinks of a node's input lie.
  *
  * Distinguishes smooth inputs (`none`) from kinks at fixed input values (`fixed_axis`),
@@ -490,7 +490,7 @@ LAPLACE_HD double box_cox_value(double lambda, double y) {
  */
 enum class node_kink_placement : int { none, fixed_axis, by_data, by_inputs };
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Behaviour of a node in an input between its kinks.
  *
  * Selects whether the node is smooth (`smooth`) or piecewise constant (`constant`) between kinks.
@@ -499,7 +499,7 @@ enum class node_kink_placement : int { none, fixed_axis, by_data, by_inputs };
  */
 enum class node_between_kinks : int { smooth, constant };
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Whether a node is linear in an input.
  *
  * Marks an input as `linear` when the node depends on it affinely and `nonlinear` otherwise.
@@ -508,7 +508,7 @@ enum class node_between_kinks : int { smooth, constant };
  */
 enum class node_linearity : int { linear, nonlinear };
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Which units a node's output depends on.
  *
  * `by_row` means a unit's output depends on that unit's inputs only; `by_group`, `recursive`,
@@ -519,7 +519,7 @@ enum class node_linearity : int { linear, nonlinear };
 enum class node_locality : int { by_row, by_group, recursive, whole_sample };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Regularity and linearity declaration of one input of a node.
  *
  * Returned by declare_node_input() and by each node type's `input_declaration()`.
@@ -534,7 +534,7 @@ struct node_input_declaration {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Kind of a joint kink of a group of a node's inputs.
  *
  * Selects where the joint kink lies for the inputs in the group taken together: `linear_map`
@@ -547,7 +547,7 @@ struct node_input_declaration {
 enum class node_group_kink_kind : int { linear_map, radial };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Declaration of a joint kink of a group of a node's inputs.
  *
  * Returned by declare_node_group_kink() and by `T::group_kink_declaration(nd, g)` for a node type
@@ -567,7 +567,7 @@ struct node_group_kink_declaration {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Static capability declaration of a node.
  *
  * Returned by declare_node() from the static members of the node type matching `pointwise_node::kind`.
@@ -595,7 +595,7 @@ LAPLACE_HD constexpr int packed_size(int n, int k) {
 }  // namespace detail_node
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Node type descriptor for the inverse of a scalar bijector, \f$o = g^{-1}(u)\f$.
  *
  * Reads one input \f$u\f$ (`x[0]`) and evaluates `nd.link.inverse()` and its derivatives up to order 5.
@@ -624,7 +624,7 @@ struct link_node_type {
   static constexpr int n_group_kinks = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Declares the regularity, kink placement, and linearity of the link input.
    *
    * Reads `nd.link.inverse_kinks()`: when no kink is present, `regularity` is
@@ -645,7 +645,7 @@ struct link_node_type {
     return d;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Returns the input \f$u = g(o)\f$ producing output `o` via `nd.link.forward(o)`.
    * \param nd Link node.
    * \param o Output value.
@@ -654,7 +654,7 @@ struct link_node_type {
   static double inverse(const pointwise_node& nd, double o) { return nd.link.forward(o); }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates `nd.link.inverse(x[0])`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -662,7 +662,7 @@ struct link_node_type {
    */
   LAPLACE_HD static double value(const pointwise_node& nd, const double* x, double) { return nd.link.inverse(x[0]); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates the first derivative `nd.link.inverse_d1(x[0])` into `f[0]`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -670,7 +670,7 @@ struct link_node_type {
    */
   LAPLACE_HD static void d1(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d1(x[0]); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates the second derivative `nd.link.inverse_d2(x[0])` into `f[0]`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -678,7 +678,7 @@ struct link_node_type {
    */
   LAPLACE_HD static void d2(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d2(x[0]); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates the third derivative `nd.link.inverse_d3(x[0])` into `f[0]`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -686,7 +686,7 @@ struct link_node_type {
    */
   LAPLACE_HD static void d3(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d3(x[0]); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates the fourth derivative `nd.link.inverse_d4(x[0])` into `f[0]`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -694,7 +694,7 @@ struct link_node_type {
    */
   LAPLACE_HD static void d4(const pointwise_node& nd, const double* x, double, double* f) { f[0] = nd.link.inverse_d4(x[0]); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates the fifth derivative `nd.link.inverse_d5(x[0])` into `f[0]`.
    * \param nd Link node.
    * \param x Input array of length 1.
@@ -704,7 +704,7 @@ struct link_node_type {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Node type descriptor for the three-parameter logistic growth curve \f$o = A / (1 + e^{(x_m - t)/s})\f$.
  *
  * Reads three inputs \f$(A, x_m, s)\f$ in `x[0..2]` and data covariate \f$t\f$, delegating to
@@ -734,7 +734,7 @@ struct logistic_curve_node_type {
   static constexpr int n_group_kinks = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Declares input `j` of the logistic curve node.
    *
    * Every input is `distrib::infinitely_smooth` with `kink_placement::none` and
@@ -750,14 +750,14 @@ struct logistic_curve_node_type {
     return d;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
    * \return `0.0`.
    */
   static double inverse(const pointwise_node&, double) { return 0.0; }  // never called: has_inverse is false
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_value() at `(x[0], x[1], x[2], t)`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -765,7 +765,7 @@ struct logistic_curve_node_type {
    */
   LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return logistic_curve_value(x[0], x[1], x[2], t); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_d1() at `(x[0], x[1], x[2], t)` into `f[0..2]`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -773,7 +773,7 @@ struct logistic_curve_node_type {
    */
   LAPLACE_HD static void d1(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d1(x[0], x[1], x[2], t, f); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_d2() at `(x[0], x[1], x[2], t)` into `f[0..5]`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -781,7 +781,7 @@ struct logistic_curve_node_type {
    */
   LAPLACE_HD static void d2(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d2(x[0], x[1], x[2], t, f); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_d3() at `(x[0], x[1], x[2], t)` into `f[0..9]`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -789,7 +789,7 @@ struct logistic_curve_node_type {
    */
   LAPLACE_HD static void d3(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d3(x[0], x[1], x[2], t, f); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_d4() at `(x[0], x[1], x[2], t)` into `f[0..14]`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -797,7 +797,7 @@ struct logistic_curve_node_type {
    */
   LAPLACE_HD static void d4(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d4(x[0], x[1], x[2], t, f); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Evaluates logistic_curve_d5() at `(x[0], x[1], x[2], t)` into `f[0..20]`.
    * \param x Input array \f$(A, x_m, s)\f$ of length 3.
    * \param t Data covariate \f$t\f$.
@@ -806,7 +806,7 @@ struct logistic_curve_node_type {
   LAPLACE_HD static void d5(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d5(x[0], x[1], x[2], t, f); }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes
    * \brief Computes starting values \f$(A, x_m, s)\f$ from response `y` and covariate `t`.
    *
    * Sets \f$A = 1.05 \max_i y_i\f$ and fits the least-squares line \f$z = a + b\,t\f$ of
@@ -840,7 +840,7 @@ struct logistic_curve_node_type {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_smooth
  * \brief Node type descriptor for the smooth of one value, \f$\zeta = r(u)^\top c\f$.
  *
  * Evaluates \f$\zeta = r(u)^\top c\f$, where \f$u\f$ is the node's single input (a linear predictor
@@ -883,7 +883,7 @@ struct smooth_of_value_node_type {
   static constexpr int n_group_kinks = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Declares the regularity, kink placement, and linearity of the smooth input \f$u\f$.
    *
    * Returns `distrib::infinitely_smooth` with `node_kink_placement::none` for a Legendre basis.
@@ -904,13 +904,13 @@ struct smooth_of_value_node_type {
     return d;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
    * \return `0.0`.
    */
   static double inverse(const pointwise_node&, double) { return 0.0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Throws `std::invalid_argument`; use declare_smooth_input() instead.
    *
    * The regularity of the smooth input depends on the basis, which is held in the model's
@@ -925,7 +925,7 @@ struct smooth_of_value_node_type {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Returns the total number of basis functions \f$J\f$ of the node's basis.
    * \param sb Smooth node block.
    * \return Basis dimension \f$J\f$.
@@ -934,7 +934,7 @@ struct smooth_of_value_node_type {
     return sb.basis == smooth_basis_kind::bspline ? sb.spline.dimension() : sb.legendre.dimension();
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Returns the number of active columns of the node's basis at one point.
    * \param sb Smooth node block.
    * \return Active row width (`sb.spline.row_width()` or `sb.legendre.row_width()`).
@@ -943,7 +943,7 @@ struct smooth_of_value_node_type {
     return sb.basis == smooth_basis_kind::bspline ? sb.spline.row_width() : sb.legendre.row_width();
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Evaluates \f$r^{(k)}(u)\f$ into `out` on the active columns and returns the first active column.
    *
    * Dispatches to `row()`, `row_d1()`, ..., `row_d5()` on `sb.spline` or `sb.legendre` according
@@ -978,7 +978,7 @@ struct smooth_of_value_node_type {
     }
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_smooth
    * \brief Evaluates \f$r(u)^\top c\f$ from the block's local coordinates `xl`.
    *
    * Evaluates the basis row at `u` and contracts the `row_width(sb)` active entries with `xl`
@@ -999,7 +999,7 @@ struct smooth_of_value_node_type {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_response
  * \brief Node type descriptor for the Box-Cox transform of a positive data column, \f$o = (t^\lambda - 1)/\lambda\f$.
  *
  * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
@@ -1031,20 +1031,20 @@ struct box_cox_of_data_node_type {
   static constexpr int n_group_kinks = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Declares the single input \f$\lambda\f$ as smooth and nonlinear.
    * \return Default smooth, nonlinear `node_input_declaration`.
    */
   static node_input_declaration input_declaration(const pointwise_node&, int) { return node_input_declaration{}; }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
    * \return `0.0`.
    */
   static double inverse(const pointwise_node&, double) { return 0.0; }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates box_cox_value() at `(x[0], t)`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1052,7 +1052,7 @@ struct box_cox_of_data_node_type {
    */
   LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return box_cox_value(x[0], t); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the first derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1064,7 +1064,7 @@ struct box_cox_of_data_node_type {
     f[0] = h[1];
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the second derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1076,7 +1076,7 @@ struct box_cox_of_data_node_type {
     f[0] = h[2];
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the third derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1088,7 +1088,7 @@ struct box_cox_of_data_node_type {
     f[0] = h[3];
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the fourth derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1100,7 +1100,7 @@ struct box_cox_of_data_node_type {
     f[0] = h[4];
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the fifth derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1114,7 +1114,7 @@ struct box_cox_of_data_node_type {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_response
  * \brief Node type descriptor for the log-Jacobian of the Box-Cox transform, \f$o = (\lambda - 1)\log t\f$.
  *
  * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
@@ -1145,7 +1145,7 @@ struct box_cox_log_jacobian_node_type {
   static constexpr int n_group_kinks = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Declares the single input \f$\lambda\f$ as smooth and linear.
    * \return Smooth `node_input_declaration` with `linearity = node_linearity::linear`.
    */
@@ -1155,14 +1155,14 @@ struct box_cox_log_jacobian_node_type {
     return d;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
    * \return `0.0`.
    */
   static double inverse(const pointwise_node&, double) { return 0.0; }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates \f$(\lambda - 1)\log t\f$ at `(x[0], t)`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
    * \param t Positive data value \f$t > 0\f$.
@@ -1170,32 +1170,32 @@ struct box_cox_log_jacobian_node_type {
    */
   LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return (x[0] - 1.0) * Kokkos::log(t); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the first derivative \f$\log t\f$ into `f[0]`.
    * \param t Positive data value \f$t > 0\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d1(const pointwise_node&, const double*, double t, double* f) { f[0] = Kokkos::log(t); }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the second derivative (`0.0`) into `f[0]`.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d2(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the third derivative (`0.0`) into `f[0]`.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d3(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the fourth derivative (`0.0`) into `f[0]`.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d4(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_nodes_response
    * \brief Evaluates the fifth derivative (`0.0`) into `f[0]`.
    * \param f Output array of length 1.
    */
@@ -1203,7 +1203,7 @@ struct box_cox_log_jacobian_node_type {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Compile-time list of pointwise node types.
  *
  * \tparam Ts Node type descriptors.
@@ -1212,7 +1212,7 @@ struct box_cox_log_jacobian_node_type {
 template <class... Ts>
 struct node_type_list {};
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Node types of the library in the order of their `pointwise_node_kind` values.
  *
  * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`,
@@ -1247,7 +1247,7 @@ void visit_in(node_type_list<Ts...>, pointwise_node_kind kind, F&& f) {
 }  // namespace detail_node
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Calls `f` on the host with a null `const T*` for the node type `T` matching `kind`.
  *
  * Folds over `library_node_types` and invokes `f(static_cast<const T*>(nullptr))` for the entry
@@ -1264,7 +1264,7 @@ void visit_node_type(pointwise_node_kind kind, F&& f) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Returns the static capability declaration of node `nd`, on the host.
  *
  * Dispatches on `nd.kind` via visit_node_type() over `library_node_types`.
@@ -1286,7 +1286,7 @@ inline node_declaration declare_node(const pointwise_node& nd) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Returns the declaration of input `j` of node `nd`, on the host.
  *
  * Dispatches on `nd.kind` via visit_node_type() to `T::input_declaration(nd, j)`.
@@ -1306,7 +1306,7 @@ inline node_input_declaration declare_node_input(const pointwise_node& nd, int j
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes_smooth
  * \brief Returns the declaration of the `smooth_of_value` node's input \f$u\f$ from its block, on the host.
  *
  * Returns `distrib::infinitely_smooth` with `node_kink_placement::none` for a Legendre basis.
@@ -1323,7 +1323,7 @@ inline node_input_declaration declare_smooth_input(const smooth_of_value_block& 
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Returns the declaration of joint kink `g` of node `nd`, on the host.
  *
  * Dispatches on `nd.kind` via visit_node_type() to `T::group_kink_declaration(nd, g)` when
@@ -1349,7 +1349,7 @@ inline node_group_kink_declaration declare_node_group_kink(const pointwise_node&
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Returns the input value producing output `o` for a node with `has_inverse`, on the host.
  *
  * Calls `T::inverse(nd, o)` (for a `link` node, `nd.link.forward(o)`). Throws

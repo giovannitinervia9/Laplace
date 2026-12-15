@@ -70,7 +70,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of linear predictors of a unit. The node layer has compile-time forms for
  *        \f$R = 1, \dots, 4\f$; a model with more runs its run-time form on the scratch route, bounded in practice
  *        by the scratch its unit tensors need (row_block_scratch_bytes()).
@@ -78,39 +78,39 @@ namespace laplace::engine {
  */
 inline constexpr int row_predictor_capacity = 32;
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of pointwise nodes allowed in a model.
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_node_capacity = 8;
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of values of a unit (`row_predictor_capacity + row_node_capacity`).
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_value_capacity = row_predictor_capacity + row_node_capacity;
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of natural parameters of a distribution supported by the row kernels.
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_param_capacity = 32;
 static_assert(row_value_capacity <= 127, "row_model_view::param_value holds value indices as signed char");
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of data fields of a distribution supported by the row kernels
  *        (distrib::distrib_n_data()).
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_data_capacity = 4;
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of groupings of a model (the first and those crossed with it).
  * \see row_model_spec, row_grouping, \ref engine
  */
 inline constexpr int row_grouping_capacity = 4;
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Largest number of local coordinate slots of a block (`n_global` plus the width of every grouping) whose
  *        sums the row kernels keep on the thread's stack; a block with more takes the scratch route.
  * \see row_accumulator_route, row_block_scratch_bytes(), build_row_model(), \ref engine
@@ -118,7 +118,7 @@ inline constexpr int row_grouping_capacity = 4;
 inline constexpr int row_stack_local_capacity = 32;
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Where a kernel keeps the sums of a block: on the thread's stack, in arrays of fixed capacity, or in a
  *        buffer of the block's own size per thread in Kokkos team scratch memory of level 1.
  * \see row_stack_local_capacity, row_block_scratch_bytes(), row_scratch_team_size(), \ref engine
@@ -126,7 +126,7 @@ inline constexpr int row_stack_local_capacity = 32;
 enum class row_accumulator_route : int { stack = 0, scratch = 1 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Selects what quantity a row kernel evaluates.
  *
  * Each value computes the requested quantity and no higher-order node derivatives:
@@ -139,7 +139,7 @@ enum class row_accumulator_route : int { stack = 0, scratch = 1 };
 enum class row_quantity : int { value = 0, gradient = 1, observed_information = 2, expected_information = 3 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief A grouping crossed with the first one of a row_model_spec: the group of each unit, the number of groups and their width.
  * \see row_model_spec, design_crossed_effect(), \ref engine
  */
@@ -150,7 +150,7 @@ struct row_grouping {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief The distrib a model holds: the bytes of one instance and its type.
  *
  * Made by make_row_distrib_instance(). The row kernels build each unit's law from it
@@ -165,7 +165,7 @@ struct row_distrib_instance {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief The distrib instance a model holds, from a law built on the host.
  *
  * A law that is not trivially copyable is refused at compile time: the instance is copied by value into
@@ -188,7 +188,7 @@ row_distrib_instance make_row_distrib_instance(const D& law) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Host specification of a model for build_row_model().
  *
  * Collects the response `y`, optional observation weights and offsets, global and group coordinate
@@ -220,7 +220,7 @@ struct row_model_spec {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Builds a width-1 design block for a group-level coordinate.
  *
  * Unit \f$i\f$ contributes `v[i]` to linear predictor `predictor` at coordinate
@@ -245,7 +245,7 @@ inline design_entries design_group_effect(const row_model_spec& m, int predictor
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief The first coordinate of the groups of grouping `k` (0 the first grouping, \f$k \ge 1\f$ `m.crossed[k - 1]`).
  * \param m Model specification.
  * \param k Grouping.
@@ -259,7 +259,7 @@ inline int grouping_first_coordinate(const row_model_spec& m, int k) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Builds a width-1 design block for a coordinate of a crossed grouping.
  *
  * Unit \f$i\f$ contributes `v[i]` to linear predictor `predictor` at coordinate `j` of its group in
@@ -286,7 +286,7 @@ inline design_entries design_crossed_effect(const row_model_spec& m, int k, int 
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Device-space representation of a built model, copied by value into row kernels.
  *
  * Holds Kokkos Views in `Kokkos::DefaultExecutionSpace::memory_space` for the sorted units, block
@@ -337,7 +337,7 @@ struct row_model_view {
   signed char param_value[row_param_capacity] = {};
 
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief Number of the distrib's inputs in the node layer: \f$P\f$, or \f$P + 1\f$ with a response through a
    *        node (the response). The contribution value is not an input: the layer adds its derivatives to the
    *        unit's tensors after the distrib's chain rule.
@@ -346,7 +346,7 @@ struct row_model_view {
   LAPLACE_HD int n_inputs() const { return P + (has_response ? 1 : 0); }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief The index of the pair of groupings \f$(l, k)\f$, \f$l < k\f$.
    * \param l First grouping.
    * \param k Second grouping.
@@ -354,7 +354,7 @@ struct row_model_view {
    */
   LAPLACE_HD static int pair_index(int l, int k) { return k * (k - 1) / 2 + l; }
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief Number of local coordinate slots per block (`n_global` plus every grouping's width).
    * \return Local slot count \f$L\f$.
    */
@@ -364,7 +364,7 @@ struct row_model_view {
     return L;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief The grouping of a local slot.
    * \param s Local slot, at least `n_global`.
    * \return The grouping \f$k\f$ whose slots hold `s`.
@@ -375,7 +375,7 @@ struct row_model_view {
     return k;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief Maps local slot \f$s\f$ of block \f$b\f$ to its global coordinate index.
    * \param s Local slot index in \f$[0, L)\f$, where \f$L = \f$ `n_local()`.
    * \param b Block.
@@ -387,7 +387,7 @@ struct row_model_view {
     return grouping_coordinate[k] + block_groups(b, k) * grouping_width[k] + (s - grouping_slot[k]);
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief The position in the information of the entry \f$(r, c)\f$, \f$r \ge c\f$, of the local slots of block \f$b\f$.
    * \param b Block.
    * \param r Local slot of the row.
@@ -405,7 +405,7 @@ struct row_model_view {
     return pair_information[p] + block_pairs(b, p) * grouping_width[l] * w + jl * w + j;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief Total number of model coordinates.
    * \return Coordinate count \f$N\f$.
    */
@@ -417,7 +417,7 @@ struct row_model_view {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Built model combining the device view, unit permutation, and distribution index.
  *
  * Returned by build_row_model() and consumed by assemble_row_model() and row_model_objective.
@@ -434,7 +434,7 @@ struct row_model {
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
   /**
-   * \ingroup engine
+   * \ingroup engine_model_spec
    * \brief Total number of model coordinates (`view.n_coordinates()`).
    * \return Coordinate count \f$N\f$.
    */
@@ -450,7 +450,7 @@ inline bool force_runtime_layer = false;
 }  // namespace detail_scratch
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Whether the kernels of model `M` run the node layer's run-time form: a model whose unit tensors have
  *        more than 4 directions (its linear predictors, plus one in a model with a smooth_of_value node) or whose
  *        distrib has more than 8 inputs, its parameters plus 1 with a response through a node (or when the tests force it): above 8 parameters the compile-time chain
@@ -464,7 +464,7 @@ inline bool row_runtime_layer(const row_model_view& M) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Bytes of team scratch memory one thread needs to assemble one block of a row kernel on the scratch route.
  *
  * The block's local coordinates \f$x_l\f$ (\f$L\f$ numbers), and for `gradient` and the two informations the local
@@ -527,7 +527,7 @@ inline std::size_t memory_figure(std::size_t limit, int N) {
 }  // namespace detail_scratch
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Team size of the scratch route for buffers of `bytes` per thread: on a device 16, halved while a team
  *        would hold more than Kokkos's level-1 scratch limit; one on the host.
  * \param bytes Bytes of scratch per thread (row_block_scratch_bytes()).
@@ -599,7 +599,7 @@ namespace detail_row_model {
 }  // namespace detail_row_model
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Validates a model specification, sorts and blocks units by group, and copies data to the device.
  *
  * Checks predictor, node and parameter capacities, topological node ordering, array lengths, and group

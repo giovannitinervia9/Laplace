@@ -230,7 +230,7 @@ inline void trace_products(const Kokkos::View<double**, Kokkos::LayoutLeft, row_
 }  // namespace detail_marginal
 
 /**
- * \ingroup engine
+ * \ingroup engine_marginal_laplace
  * \brief How laplace_marginal_criterion forms \f$H^{-1}\f$, at the user's choice; the route used is reported in marginal_criterion_counts.
  * \see laplace_marginal_criterion::set_latent_inverse_route(), \ref engine
  */
@@ -241,7 +241,7 @@ enum class latent_inverse_route : int {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_kinked
  * \brief Which criterion laplace_marginal_criterion computes with a penalty whose kinks have a finite slope.
  *
  * Without a kinked penalty the switch has no effect. Under `none`, the criterion is \f$V_B\f$ and `value()` asks
@@ -259,7 +259,7 @@ enum class marginal_kink_correction : int {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_kinked
  * \brief How laplace_marginal_criterion computes the Gaussian-lasso integral \f$L\f$ of a penalty whose kinks have a
  *        finite slope.
  *
@@ -278,7 +278,7 @@ enum class marginal_kink_integral : int {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_marginal_laplace
  * \brief Counts of a laplace_marginal_criterion: evaluations, inner fits, refusals, outer passes and time.
  * \see laplace_marginal_criterion, \ref engine
  */
@@ -317,7 +317,7 @@ struct marginal_criterion_counts {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_marginal_laplace
  * \brief The Laplace marginal criterion \f$V(u)\f$ of a smooth model, with exact gradient and Hessian.
  *
  * A `curvature_objective` (dense) over the outer vector \f$u\f$ (the free values of the outer
@@ -331,18 +331,18 @@ template <class List>
 class laplace_marginal_criterion {
  public:
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Outer curvature matrix type exposed to `optimizers::curvature_objective`.
    */
   using curvature_type = optimizers::dense_curvature_matrix;
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Sparse inner objective type minimized at each outer vector \f$u\f$.
    */
   using inner_objective = row_model_objective<List, optimizers::sparse_curvature_matrix>;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Builds the criterion.
    *
    * Throws `std::invalid_argument` if any penalty is unnormalizable or has `beta_regularity()`
@@ -399,7 +399,7 @@ class laplace_marginal_criterion {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Builds the criterion with the first inner fit started from row_model_start_value() of the model.
    *
    * As the constructor with `x0`, which is here row_model_start_value(m): the `fixed` coordinates are held
@@ -420,37 +420,37 @@ class laplace_marginal_criterion {
                                    std::move(fixed), row_model_start_value<List>(m), inner_newton) {}
 
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Length \f$K + |\psi|\f$ of the outer vector \f$u\f$.
    * \return Number of outer coordinates.
    */
   int n_outer() const { return K() + static_cast<int>(psi_.size()); }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Number \f$K\f$ of outer hyperparameters.
    * \return Number of hyperparameters.
    */
   int n_hyperparameters() const { return K(); }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Last inner minimum \f$\hat x\f$ computed by the criterion.
    * \return Const reference to the inner coordinate vector of length \f$N\f$.
    */
   const std::vector<double>& inner_point() const { return xhat_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Accumulated evaluation, inner-fit, refusal, outer-pass, and timing counters.
    * \return Const reference to `marginal_criterion_counts`.
    */
   const marginal_criterion_counts& counts() const { return counts_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Inner sparse objective holding the penalty terms at the last hyperparameters, and the last assembly.
    * \return Const reference to `inner_objective`.
    */
   const inner_objective& inner() const { return inner_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Whether each inner fit ends with one Newton step taken with the factor of \f$H\f$ (default `true`).
    *
    * The inner residual \f$d\f$ enters \f$\tfrac12\log|H|\f$ at first order; the step leaves a
@@ -459,7 +459,7 @@ class laplace_marginal_criterion {
    */
   void set_polishing(bool on) { polish_ = on; }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief How \f$H^{-1}\f$ is formed for the gradient, the passes and the Hessian (default latent_inverse_route::automatic).
    *
    * Both routes give the same criterion and derivatives up to rounding; they differ in memory and time.
@@ -467,7 +467,7 @@ class laplace_marginal_criterion {
    */
   void set_latent_inverse_route(latent_inverse_route route) { route_ = route; }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Which information enters \f$\tfrac12\log|\cdot|\f$ (default marginal_determinant_information::observed).
    *
    * With marginal_determinant_information::expected the criterion is \f$V_E(u) = F(\hat x; u) +
@@ -491,7 +491,7 @@ class laplace_marginal_criterion {
       expected_inner_.emplace(*model_, penalties_, natural_at_zero(hyper_), row_curvature::expected, held_list_);
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Largest number \f$k\f$ of near kink indices admitted for orthant integration (default 3, admitted 0 to 4).
    *
    * On the orthant route, at a point where \f$k\f$ or the number of indices at their kink exceeds `limit`, the
@@ -511,7 +511,7 @@ class laplace_marginal_criterion {
     u_last_.clear();
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Whether the criterion with a kinked penalty carries the cubic correction \f$C_3\f$ (default
    *        marginal_kink_correction::automatic).
    *
@@ -532,7 +532,7 @@ class laplace_marginal_criterion {
     u_last_.clear();
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief How the Gaussian-lasso integral is computed (default marginal_kink_integral::automatic).
    *
    * The route of each evaluation is kink_integral_in_use(). Without a kinked penalty the switch has no effect.
@@ -546,7 +546,7 @@ class laplace_marginal_criterion {
     u_last_.clear();
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief The route of the Gaussian-lasso integral in use: marginal_kink_integral::orthant_sum or
    *        marginal_kink_integral::expectation_propagation, never `automatic`.
    *
@@ -561,7 +561,7 @@ class laplace_marginal_criterion {
                                                            : marginal_kink_integral::expectation_propagation;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief The correction in use: marginal_kink_correction::none or marginal_kink_correction::cubic, never
    *        `automatic`.
    *
@@ -576,7 +576,7 @@ class laplace_marginal_criterion {
     return ep_on() ? marginal_kink_correction::none : marginal_kink_correction::cubic;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief The natural values \f$\phi_a(u_a)\f$ of the outer hyperparameters at `u`.
    * \param u Outer vector (its first `n_hyperparameters()` entries are read).
    * \return One natural value per outer hyperparameter.
@@ -588,7 +588,7 @@ class laplace_marginal_criterion {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Evaluates \f$V(u)\f$, returning \f$+\infty\f$ if the inner fit fails or \f$H\f$ is not positive definite
    *        (or, under marginal_determinant_information::expected, \f$I_E\f$ either).
    *
@@ -607,7 +607,7 @@ class laplace_marginal_criterion {
     return V_;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Evaluates \f$V(u)\f$ and writes its exact gradient into `g`.
    *
    * Throws `std::invalid_argument` if any penalty has `beta_regularity()` below \f$3\f$, the order
@@ -629,7 +629,7 @@ class laplace_marginal_criterion {
     return V_;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_marginal_laplace
    * \brief Evaluates \f$V(u)\f$, its exact gradient `g`, and its exact dense Hessian `H`.
    *
    * Under marginal_kink_correction::none with a kinked penalty, computes the exact Hessian of \f$V_B\f$
@@ -4298,7 +4298,7 @@ class laplace_marginal_criterion {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_marginal_laplace
  * \brief Result of fit_marginal(): the outer optimizer's report, the counts and the final inner point.
  * \see fit_marginal(), \ref engine
  */
@@ -4309,7 +4309,7 @@ struct marginal_fit_report {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_marginal_laplace
  * \brief Minimizes the Laplace marginal criterion from `u0` with Newton's method on its exact Hessian.
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
  * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).

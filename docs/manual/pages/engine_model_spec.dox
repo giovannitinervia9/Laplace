@@ -1,0 +1,53 @@
+/**
+\addtogroup engine_model_spec
+
+## Model specification and design rows
+
+A model operates on \f$n\f$ observation units, \f$1 \le R \le 32\f$ linear predictors per unit (`row_predictor_capacity = 32`), and a distribution with \f$1 \le P \le 32\f$ natural parameters (`row_param_capacity = 32`). Each unit \f$i \in \{0, \dots, n - 1\}\f$ has linear predictors
+\f[
+\eta_r(i) = o_r(i) + \sum_{e=0}^{W - 1} v_{ie}\, x_{c(i, e)}, \qquad r = 0, \dots, R - 1,
+\f]
+where \f$o_r(i)\f$ is an optional offset (zero if `offset` or `offset[r]` is empty), \f$v_{ie}\f$ is entry \f$e\f$ of the stored design row of unit \f$i\f$, \f$c(i, e)\f$ is its index in the vector of coordinates \f$x \in \mathbb{R}^N\f$, and entries with `coefficient == -1` are empty. All blocks of \ref laplace::engine::design_entries "design_entries" are stacked to a uniform row width \f$W\f$, the sum of the individual block widths, so that device threads executing across units do not diverge.
+
+Four host helpers build `design_entries` blocks:
+- \ref laplace::engine::design_column "design_column()" creates a width-1 block mapping a covariate vector to a single coordinate.
+- \ref laplace::engine::design_basis "design_basis()" evaluates any basis satisfying \ref basis at a covariate vector, filling `width = basis.row_width()` entries per unit starting at `first_coefficient` and setting indices listed in `dropped` to `-1` for identifiability.
+- \ref laplace::engine::design_group_effect "design_group_effect()" creates a width-1 block in which unit \f$i\f$ reads coordinate \f$j\f$ of its own group in the first grouping.
+- \ref laplace::engine::design_crossed_effect "design_crossed_effect()" creates a width-1 block in which unit \f$i\f$ reads coordinate \f$j\f$ of its own group in crossed grouping \f$k \ge 1\f$ (`row_model_spec::crossed[k - 1]`).
+
+A model supports up to `row_grouping_capacity = 4` groupings (\f$0 \le m \le 4\f$): an optional first grouping given by `group`, `n_groups`, and `group_width`, and further groupings crossed with it in `row_model_spec::crossed`, each a \ref laplace::engine::row_grouping "row_grouping" holding `group`, `n_groups`, and `width` (a crossed grouping requires a first grouping). Coordinates \f$x\f$ are partitioned into \f$n_{\mathrm{global}}\f$ global coordinates shared by all units, followed by the blocks of grouping \f$0\f$ and then each crossed grouping \f$k = 1, \dots, m - 1\f$, where grouping \f$k\f$ has \f$G_k\f$ groups of width \f$d_k\f$ starting at \ref laplace::engine::grouping_first_coordinate "grouping_first_coordinate(spec, k)" (\f$c_k\f$), giving
+\f[
+N = n_{\mathrm{global}} + \sum_{k=0}^{m-1} G_k d_k
+\f]
+total coordinates. In grouping \f$k\f$, group \f$\gamma \in \{0, \dots, G_k - 1\}\f$ occupies indices \f$c_k + \gamma d_k, \dots, c_k + (\gamma + 1) d_k - 1\f$. Each unit may reference only global coordinates and, in each grouping, the coordinates of its own group.
+
+\ref laplace::engine::build_row_model "build_row_model(spec, P, rows_per_block)" validates the specification, stably sorts units by their tuple of groups across all \f$m\f$ groupings (preserving the original index mapping in `row_model::order`), partitions each tuple into contiguous blocks of at most `rows_per_block` units (default \f$16\f$), remaps every design entry coordinate to a local slot \f$s \in \{0, \dots, L - 1\}\f$ with \f$L = n_{\mathrm{global}} + \sum_{k=0}^{m-1} d_k\f$ (or `-1` for empty entries), computes the information coordinate maps (`row_model::information_row`, `row_model::information_column`), and copies the arrays to `row_model_view` in `Kokkos::DefaultExecutionSpace::memory_space`. A model whose blocks have more than `row_stack_local_capacity` (\f$32\f$) local slots is refused with `std::invalid_argument` when the buffers of its information kernel on the scratch route do not fit the device, with the required bytes and the memory limit in the message (see \ref engine_row_kernels "Row kernels and the node layer").
+
+Each unit's record is its response followed by its distrib's data fields, stored as one row of `unit_record` holding `unit_record_size` doubles. For a univariate distrib the response is one number, so \ref laplace::distrib::distrib_unit_record_size "distrib_unit_record_size()" is \f$1\f$ plus the number of fields. In `row_model_spec`, `y` gives the response and `distrib_data` names a column of `data_column` for each field in order, up to `row_data_capacity`; `build_row_model()` writes both into the record, which travels with its unit. The model holds one distrib instance, `row_model_spec::distrib_instance`, made by \ref laplace::engine::make_row_distrib_instance "make_row_distrib_instance()" from a host law: a truncated law with its window, a transformed one with its map, a law with held parameters, or an atom mixture with its points. The distrib must be trivially copyable, which is checked at compile time, and an empty `distrib_instance` means the distrib's default value `D{}`, which is allowed only for a distrib built as the aggregate of its parameters and data fields. Each unit's law is \ref laplace::distrib::distrib_at_unit "distrib::distrib_at_unit()" of the instance, the unit's parameters, and its record's fields: the aggregate of parameters and fields for a plain distrib, or `at_unit()` otherwise. At objective construction and before every launch, \ref laplace::engine::check_row_model_distrib "check_row_model_distrib()" refuses with the reason a wrong parameter or field count, an empty instance for a law declaring `at_unit()`, or an instance of another type. `tests/engine/test_unit_record.cpp` checks values, derivative and criterion differences, GLM fits, and refusals on a truncated `gaussian1_distrib`, a zero-truncated `binomial_distrib`, a `gamma1_distrib` under `log`, a `gamma1_distrib` with its mean held, and a zero-adjusted `gamma1_distrib`. For a binomial model with per-unit trial counts `size`, the specification sets:
+
+```cpp
+spec.data_column = {size};
+spec.distrib_data = {0};
+```
+
+For a truncated Gaussian on \f$[-0.5, 3.0]\f$, the specification sets:
+
+```cpp
+spec.distrib_instance = make_row_distrib_instance(distrib::truncated(distrib::gaussian1_distrib{0.0, 1.0}, -0.5, 3.0));
+```
+
+## Information layout and sparse curvature
+
+Because units read only global coordinates and, in each grouping, the coordinates of their own group, the assembled information matrix has a structured lower-triangular layout of size `row_model_view::information_size`, indexed on the device by \ref laplace::engine::row_model_view::information_position "row_model_view::information_position(b, r, c)" and paired on the host with coordinate arrays `row_model::information_row` and `row_model::information_column` (`row` \f$\ge\f$ `column`):
+1. The \f$n_{\mathrm{global}} \times n_{\mathrm{global}}\f$ global block, lower triangle stored by rows.
+2. For each grouping \f$k = 0, \dots, m - 1\f$ (starting at `grouping_information[k]`), group \f$\gamma = 0, \dots, G_k - 1\f$ after group: its \f$d_k \times d_k\f$ square block lower triangle by rows, followed by its \f$d_k \times n_{\mathrm{global}}\f$ cross block with the globals by rows. With a single grouping, parts 1 and 2 form an arrowhead matrix.
+3. For each pair of groupings \f$(l, k)\f$ with \f$0 \le l < k < m\f$ (at `pair_index(l, k)`, starting at `pair_information[p]`): one \f$d_k \times d_l\f$ block stored by rows (the coordinate of \f$k\f$ as row and that of \f$l\f$ as column) for each pair of groups \f$(\gamma_l, \gamma_k)\f$ met by at least one unit (`block_pairs`).
+
+When `row_model_objective` is instantiated with `optimizers::sparse_curvature_matrix`, it builds the compressed-sparse-column lower-triangle pattern once at construction by joining the positions of this information layout with the diagonal and with every pair of coordinates \f$(a, b)\f$ (\f$a > b\f$) belonging to a replicate of any penalty term (so replicates spanning groups or mixing globals and groups contribute their entries outside the layout), rows sorted in each column with the diagonal entry first. It passes the pattern to `optimizers::sparse_curvature_solver`, which factorizes it via \ref sparse "sparse_ldlt". Unlike `optimizers::dense_curvature_matrix`, sparse curvature has no eigendecomposition route and no negative-curvature search in `optimizers::newton_optimizer` (\ref optimizers_second_order "Newton and trust region"): if an assembled sparse matrix is not positive definite, Newton falls back to steepest descent.
+
+## Accuracy and tests
+
+| Test suite and model | Reference or check | Tolerance |
+|---|---|---|
+| Data fields: a binomial without its size, a Poisson given a field, a missing column, more than `row_data_capacity` fields | Refused with `std::invalid_argument` (by the objective, `build_row_model` or `assemble_row_model`) | exact |
+*/

@@ -1,0 +1,7 @@
+/**
+\addtogroup engine_assembly
+
+The derivative assembly stage evaluates derivatives of the unpenalized log-likelihood over the observation units in Kokkos kernels on the device. Given a built model and a point \f$x\f$, \ref laplace::engine::assemble_row_model "assemble_row_model()" launches the row kernels for a chosen \ref laplace::engine::row_quantity "row_quantity" and writes a \ref laplace::engine::row_assembly "row_assembly" holding the value \f$f(x) = -\sum_{i=0}^{n-1} w_i \ell_i(x)\f$, where \f$w_i\f$ is the weight and \f$\ell_i\f$ is the log-density or log-mass of unit \f$i\f$, together with the gradient \f$\nabla f(x)\f$ and either the observed Hessian \f$\nabla^2 f(x)\f$ or the expected information on the information layout; see \ref engine_row_kernels "Row kernels and the node layer".
+
+For the outer passes of orders \f$3\f$, \f$4\f$, and \f$5\f$, \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()" takes the model, a point \f$x\f$, the symmetric inverse \f$H_I\f$ on the information layout, and direction vectors \f$v_0, \dots, v_{n_u - 1}\f$ (plus a mean vector and third-cumulant vectors when used). It outputs the contractions of the third to fifth derivatives of \f$-\sum_{i=0}^{n-1} w_i \ell_i(x)\f$ laid out by \ref laplace::engine::outer_pass_layout "outer_pass_layout"; see \ref engine_outer_passes "Outer passes".
+*/

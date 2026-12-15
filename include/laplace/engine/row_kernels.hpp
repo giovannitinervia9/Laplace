@@ -51,7 +51,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Type list of distributions selectable at runtime by row_model_spec::distrib.
  *
  * \tparam Ds Distribution types satisfying \ref distrib_core.
@@ -61,7 +61,7 @@ template <class... Ds>
 struct distrib_list {};
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Type list of distributions selectable at runtime by row_model_spec::distrib that also compiles the kernels
  *        of models with a `smooth_of_value` node.
  *
@@ -77,7 +77,7 @@ template <class... Ds>
 struct smooth_distrib_list : distrib_list<Ds...> {};
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Whether a type list compiles the kernels of models with a `smooth_of_value` node: `true` for
  *        smooth_distrib_list, `false` for distrib_list.
  *
@@ -87,7 +87,7 @@ template <class List>
 inline constexpr bool distrib_list_compiles_smooth_v = false;
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Type list of distributions selectable at runtime by row_model_spec::distrib that also compiles the kernels
  *        of models whose response comes through a node (row_model_spec::response_value).
  *
@@ -102,7 +102,7 @@ template <class... Ds>
 struct response_distrib_list : distrib_list<Ds...> {};
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Whether a type list compiles the kernels of models with a response through a node: `true` for
  *        response_distrib_list, `false` otherwise.
  *
@@ -119,7 +119,7 @@ inline constexpr bool distrib_list_compiles_response_v<response_distrib_list<Ds.
 /// \endcond
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Host result of a row kernel evaluation.
  *
  * Holds the objective value \f$f(x) = -\sum_i w_i \ell_i(x)\f$, and when requested by `row_quantity`,
@@ -737,7 +737,7 @@ namespace detail_rows {
 }  // namespace detail_rows
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Executes the Kokkos row kernel for distribution `D`, \f$R\f$ predictors, and quantity `Q`, adding into `acc`.
  *
  * Launches one work item per unit block over `M.n_blocks` on `row_model_view::exec` using
@@ -914,7 +914,7 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
 }  // namespace detail_rows
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Checks that a built model fits the distrib it indexes in `List`.
  *
  * Throws `std::invalid_argument`, with the reason, if `m.distrib` is outside `List`, if `m.view.P` is not
@@ -944,7 +944,7 @@ void check_row_model_distrib(const row_model& m) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_row_kernels
  * \brief Runs the row kernel of quantity `q` at device coordinates `x` and copies the result to the host.
  *
  * Switches on `m.distrib` within `List` and on `m.view.R` in \f$\{1, 2, 3, 4\}\f$, allocates a zeroed

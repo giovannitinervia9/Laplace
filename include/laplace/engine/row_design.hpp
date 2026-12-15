@@ -21,7 +21,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief A block of design entries of fixed width that feeds one linear predictor.
  *
  * Stores \f$n \times w\f$ entries in row-major order, where \f$n\f$ is the number of units and
@@ -39,7 +39,7 @@ struct design_entries {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Builds a width-1 design block for a single covariate column.
  *
  * Unit \f$i\f$ contributes `x[i]` to linear predictor `predictor` at coordinate `coefficient`.
@@ -61,7 +61,7 @@ inline design_entries design_column(int predictor, const std::vector<double>& x,
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_model_spec
  * \brief Evaluates a univariate basis at a covariate vector into a fixed-width design block.
  *
  * Calls `basis.row(x[i], ...)` for each unit \f$i\f$, giving width `basis.row_width()`.

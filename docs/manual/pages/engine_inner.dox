@@ -1,0 +1,11 @@
+/**
+\addtogroup engine_inner
+
+The inner fit stage forms and minimizes the penalized objective at fixed hyperparameters,
+\f[
+F(x) = -\sum_{i=0}^{n-1} w_i \ell_i(x) + \sum_{t} \sum_{r} \mathrm{pen}_t(x_{C_{t,r}}; \theta_t),
+\f]
+where \f$w_i\f$ and \f$\ell_i\f$ are the weight and log-density or log-mass of unit \f$i\f$, \f$C_{t,r}\f$ is replicate \f$r\f$ of penalty term \f$t\f$, and \f$\theta_t\f$ are its current natural hyperparameters. Given a built model, penalty terms, held coordinates, and a curvature storage choice, \ref laplace::engine::row_model_objective "row_model_objective" provides the smooth objective, gradient, and observed or expected curvature when every penalty is at least \f$C^2\f$ in \f$\beta\f$. Penalties below \f$C^2\f$ in \f$\beta\f$ go to the non-smooth part of \ref laplace::engine::row_model_composite_objective "row_model_composite_objective" for `optimizers::proximal_newton_optimizer`; see \ref engine_inner_objective "Objective and penalty terms".
+
+To minimize either objective, \ref laplace::engine::fit_inner "fit_inner()" takes the objective, an optional starting point `x0`, and optimizer settings, and returns an \ref laplace::engine::inner_fit_report "inner_fit_report". When `x0` is omitted, it starts from \ref laplace::engine::row_model_start_value "row_model_start_value()" computed from the model's responses, design, and node declarations; see \ref engine_inner_fit "Start and inner optimization".
+*/

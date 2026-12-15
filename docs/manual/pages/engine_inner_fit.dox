@@ -1,0 +1,98 @@
+/**
+\addtogroup engine_inner_fit
+
+\ref laplace::engine::fit_inner "fit_inner(objective, x0, newton)" resets the objective's counts, runs `optimizers::minimize()`, and returns an \ref laplace::engine::inner_fit_report "inner_fit_report". The overloads \ref laplace::engine::fit_inner "fit_inner(objective, newton)" on `row_model_objective` (default `newton`) and on `row_model_composite_objective` (`newton` required) start from `row_model_start_value<List>()` of the objective's model, and held coordinates keep their value in that start.
+
+### Start without x0
+
+On the host, \ref laplace::engine::row_model_start_value "row_model_start_value\<List\>(m)" computes an inner-fit start of length \f$N\f$ from the model's declarations and data without running a fit. It copies the unit records, the design, and the offsets from the device once.
+
+First, \f$\theta^{(0)}\f$ is the distribution's own start from the sample of units, obtained through \ref laplace::distrib::distrib_start_value "distrib::distrib_start_value()" on the responses and the unit records' data fields and read back as numbers with \ref laplace::distrib::distrib_param_values "distrib::distrib_param_values()". This sample start is unweighted and takes no observation weights.
+
+Each parameter \f$p\f$ of the distribution is then placed on the value that feeds it:
+- When parameter \f$p\f$ is fed by a linear predictor \f$r\f$, or by a chain of `link` nodes down to \f$r\f$, \f$g(\theta^{(0)}_p)\f$ is placed on the intercept of \f$r\f$, where \f$g\f$ applies each link's `forward` map from the natural parameter to the predictor's scale in turn. An intercept is a global coordinate whose design entry for \f$r\f$ is \f$1\f$ on every unit. The mean over the units of \f$r\f$'s offset is subtracted from that value once so that the start's linear predictor has the value on average.
+- When parameter \f$0\f$ (the location) is fed by a nonlinear node with a start of its own (\ref laplace::engine::pointwise_node::start_from_data "pointwise_node::start_from_data()", for `logistic_curve`), each of the node's inputs is placed the same way.
+
+Every other coordinate, including slopes and latent coordinates, is \f$0\f$, and a predictor's start also stays \f$0\f$ when it has no intercept or the value is not finite. `row_model_start_value<List>(m)` throws `std::invalid_argument`, with the reason and `"; give x0"`, when a parameter other than the location is fed by a nonlinear node, when a node's input is the output of a nonlinear node (it has no inverse), when the node's own start throws, or when the model has no units. A model whose response comes through a node has no start from the data in this version and needs `x0`.
+
+## Example
+
+The host function below builds a Gaussian model with \f$\mu_i = \beta_0 + \beta_1 x_i\f$ and \f$\log \sigma_i = \gamma_0\f$ using a `link` node and fits it with `fit_inner()`:
+
+```cpp
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/inner_fit.hpp>
+
+#include <vector>
+
+laplace::engine::inner_fit_report fit_gaussian_log_scale(
+    const std::vector<double>& x_cov,
+    const std::vector<double>& y) {
+  const int n = static_cast<int>(y.size());
+  const std::vector<double> ones(n, 1.0);
+
+  laplace::engine::row_model_spec spec;
+  spec.n_predictors = 2;
+  spec.n_global = 3;  // coordinates: 0 = beta0, 1 = beta1, 2 = gamma0
+  spec.y = y;
+  spec.design = {
+      laplace::engine::design_column(0, ones, 0),
+      laplace::engine::design_column(0, x_cov, 1),
+      laplace::engine::design_column(1, ones, 2),
+  };
+
+  laplace::engine::pointwise_node sigma_node;
+  sigma_node.kind = laplace::engine::pointwise_node_kind::link;
+  sigma_node.input[0] = 1;  // linear predictor 1 -> value 2
+  sigma_node.link = laplace::bijector::scalar_bijector{
+      laplace::bijector::scalar_bijector_map::log};
+  spec.nodes = {sigma_node};
+  spec.param_value = {0, 2};  // mu = value 0, sigma = value 2
+  spec.distrib = 0;
+
+  using list = laplace::engine::distrib_list<laplace::distrib::gaussian1_distrib>;
+  const laplace::engine::row_model model =
+      laplace::engine::build_row_model(spec, laplace::distrib::gaussian1_distrib::n_params);
+  laplace::engine::row_model_objective<list> obj(model, {});
+
+  laplace::optimizers::optimizer_vector x0("x0", model.n_coordinates());
+  x0(0) = 0.0;
+  x0(1) = 0.0;
+  x0(2) = 0.0;
+  return laplace::engine::fit_inner(obj, x0);
+}
+```
+
+## Accuracy and tests
+
+| Test suite and model | Reference or check | Tolerance |
+|---|---|---|
+| Inner fit: Gaussian with group prior (\f$n=2000\f$, \f$G=40\f$) | Dense vs sparse curvature point, gradient norm, cache reuse (`reused == 2`) | \f$10^{-7}\f$, \f$\|\nabla F\|_\infty \le 10^{-4}\f$ |
+| Inner fit: Gaussian with cross-group random-walk penalty (\f$n=1500\f$, \f$G=15\f$) | Dense vs sparse value, gradient, Hessian, and fitted point | \f$10^{-14}\f$ rel. (value), \f$10^{-13}\f$ of scale (grad, Hess), \f$10^{-7}\f$ (point) |
+| Inner fit: Gaussian with held coordinates (\f$n=1000\f$, \f$G=20\f$) | Exact preservation of held coordinates, gradient norm | exact, \f$\|\nabla F\|_\infty \le 10^{-4}\f$ |
+| Inner fit: Gamma logistic curve (\f$n=3000\f$, \f$G=30\f$, sparse) | Stationarity and parameter recovery | \f$\|\nabla F\|_\infty \le 10^{-4}\f$ |
+| Inner fit: Gaussian B-spline + group effect (\f$n=2000\f$, \f$G=20\f$) | Frozen reference inner-fit coordinates (`kokkos_fit_2000.csv`) | \f$10^{-9}\f$ absolute |
+| Inner fit: Gamma logistic curve + asymptote (\f$n=2000\f$, \f$G=20\f$) | Frozen reference inner-fit coordinates (`lk3_gamma_2000.csv`) | \f$10^{-9}(1 + |x_{\mathrm{ref}, j}|)\f$ |
+| Inner fit: Student \f$t\f$ (\f$n=3000\f$, dense) | Observed vs expected curvature point, gradient norm | \f$10^{-5}\f$, \f$\|\nabla F\|_\infty \le 10^{-4}\f$ |
+| Inner fit: Lasso on 6 Gaussian location slopes (\f$n=2000\f$, `laplace1`, \f$s = 1/60\f$) | `row_model_composite_objective` (coordinate descent): optimality conditions (measured \f$2.5 \times 10^{-8}\f$ of \f$1/s\f$, 2 zeros, 1 eigenvalue correction) | \f$10^{-7} / s\f$ (nonzero), \f$(1 + 10^{-7}) / s\f$ (zero), \f$10^{-6}\f$ (unpenalized) |
+| Inner fit: Group lasso on 6 Gaussian location slopes (\f$n=2000\f$, `mvpowerexp1` shape \f$1/2\f$) | `row_model_composite_objective` (FISTA): optimality condition (measured \f$7.7 \times 10^{-6}\f$ against \f$1/(2\sigma) = 50\f$ in 8 iterations) | \f$10^{-6} / (2\sigma)\f$ |
+| Inner fit: Sparse lasso on 100 Gaussian location-scale group effects (\f$n=2000\f$, \f$G=100\f$, `laplace1`, \f$s = 0.05\f$, indefinite start \f$c_0 = -1.5\f$) | Sparse vs dense `row_model_composite_objective`: point difference at most \f$2.2 \times 10^{-8}\f$, same \f$75\f$ zeros, \f$9\f$ iterations (\f$2\f$ to \f$8\f$ floored, \f$1\f$ shifted) vs \f$8\f$ to \f$9\f$ dense, KKT residual at most \f$8.8 \times 10^{-8}\f$ of \f$1/s\f$ | \f$10^{-6}\f$ rel. (point), exact zeros, \f$10^{-6}\f$ of \f$1/s\f$ (KKT), at least \f$1\f$ shifted, \f$1\f$ floored, and \f$1\f$ unmodified curvature |
+| Inner fit: Sparse group lasso on 100 Gaussian location-scale group effects (\f$n=2000\f$, \f$G=100\f$, `mvpowerexp1` shape \f$1/2\f$, \f$\sigma = 0.1\f$, blocks of 5, start \f$c_0 = -1.5\f$) | Sparse vs dense `row_model_composite_objective` (FISTA): point difference at most \f$9.5 \times 10^{-8}\f$, \f$8\f$ to \f$9\f$ iterations vs \f$9\f$ to \f$17\f$ dense, stationarity at most \f$9.6 \times 10^{-7}\f$ of \f$1/(2\sigma)\f$ | \f$10^{-6}\f$ rel. (point), exact zeros, \f$10^{-5}\f$ of \f$1/(2\sigma)\f$, at least \f$1\f$ shifted |
+| Inner fit: Gamma logistic curve (34 coords, sparse) and Student \f$t\f$ (5 coords, dense, `observed_else_expected`) | Newton with vs without `factorized_curvature()` (6 handed over of 7 curvatures, 1 fallback, 0 point diff on gcc; `observed` returns `nullptr`) | \f$10^{-12}(1 + |F|)\f$ (value), \f$10^{-10}\f$ rel. (point), exact status and counts |
+| Inner fit: Poisson, Bernoulli, `negbin2` (\f$n=60\f$, \f$G=4\f$, a zero count and a count of \f$40\f$ or \f$60\f$) | Gradient vs differences of the value, observed curvature vs differences of the gradient (largest \f$3.9 \times 10^{-11}\f$ of \f$97\f$, \f$3.2 \times 10^{-11}\f$ of \f$103\f$) | \f$10^{-8}(1 + \mathrm{scale})\f$ |
+| Inner fit: Poisson and Bernoulli glms (\f$n=2000\f$, from \f$0\f$) | Point vs an IRLS written in the test (\f$3.3 \times 10^{-16}\f$ Poisson, \f$3.0 \times 10^{-10}\f$ Bernoulli; gradient at most \f$9.4 \times 10^{-8}\f$) | \f$10^{-8}\f$, \f$\|\nabla F\|_\infty \le 10^{-6}\f$ |
+| Inner fit: `negbin2` with its mean and its size on two predictors (\f$n=3000\f$) | Value vs the log-likelihood written with `lgamma`; that form's central differences at the fitted point (\f$1.7 \times 10^{-6}\f$); gradient \f$2.0 \times 10^{-10}\f$ | \f$10^{-9}\f$ rel., \f$10^{-4}\f$, \f$10^{-8}\f$ |
+| Inner fit: `negbin2` expected curvature (\f$n=200\f$, through `expected_info()`) | Mean block vs \f$\sum_i z_a z_b \mu_i\theta_i/(\theta_i+\mu_i)\f$ (\f$2.8 \times 10^{-14}\f$ of \f$205\f$), mean-size block \f$0\f$ | \f$10^{-10}\f$ of scale |
+| Inner fit: binomial glm with sizes \f$1\f$ to \f$20\f$ (\f$n=2000\f$, units at \f$y = 0\f$, \f$y = n_i\f$ and \f$n_i = 1\f$) | Point vs an IRLS written in the test (\f$7.8 \times 10^{-12}\f$, gradient \f$2.9 \times 10^{-8}\f$) | \f$10^{-8}\f$, \f$\|\nabla F\|_\infty \le 10^{-6}\f$ |
+| Inner fit: `betabinom` with \f$\mathrm{logit}\,\mu\f$ and \f$\log\sigma\f$ on two predictors (\f$n=3000\f$, sizes \f$1\f$ to \f$30\f$) | Value vs the log-likelihood written with `lgamma`; that form's central differences at the fitted point (up to \f$9.5 \times 10^{-7}\f$); gradient up to \f$3.9 \times 10^{-10}\f$ | \f$10^{-9}\f$ rel., \f$10^{-4}\f$, \f$10^{-6}\f$ |
+| Inner fit and marginal criterion: binomial and `betabinom` glmms (\f$n=600\f$, \f$G=12\f$, \f$\log\tau\f$) | Objective derivatives vs differences (largest \f$8.0 \times 10^{-10}\f$ of \f$708\f$); Richardson differences of the criterion (\f$8.4 \times 10^{-10}\f$ / \f$6.0\f$ grad, \f$3.3 \times 10^{-11}\f$ / \f$9.2\f$ Hess.); marginal fit, final gradient up to \f$1.5 \times 10^{-6}\f$ | \f$10^{-8}(1 + \mathrm{scale})\f$, \f$|\nabla V| \le 10^{-5}\f$ |
+| Inner fit: zero-truncated `negbin2` glm and glmm (\f$n=600\f$, \f$G \in \{0, 12\}\f$, from \f$0\f$) | Non-finite expected information under `observed_else_expected` counted and not written; under `observed`, both fits converge taking the scaled shift | Within \f$60\f$ s, `expected_not_finite` \f$\ge 1\f$ and \f$\le\f$ `expected_fallbacks`; `observed` succeeds with `shifted_iterations` \f$\ge 1\f$ and `expected_not_finite == 0` |
+| Inner fit without `x0`: Gaussian with group prior (\f$n=2000\f$, \f$G=40\f$) | Start vs \f$g(\theta^{(0)})\f$ and \f$0\f$; fit from start vs fit from \f$0\f$ | \f$10^{-13}(1 + |\cdot|)\f$ (start), exact \f$0\f$ (slopes, groups), \f$10^{-7}\f$ (point) |
+| Inner fit without `x0`: far Gaussian (\f$n=2000\f$, location \f$100\f$, \f$\log\sigma = -4\f$) | From \f$0\f$: does not converge in \f$200\f$ iterations; from start: converges in \f$6\f$ iterations on gcc (\f$3\f$ from simulation's coefficients) | failure from \f$0\f$ in \f$200\f$ iterations; \f$10^{-9}(1 + |x_{\mathrm{ref}, j}|)\f$ (point) |
+| Inner fit without `x0`: gamma logistic curve (`lk3_gamma_2000.csv`, \f$n=2000\f$, \f$G=20\f$, all free) and curve through `link` (\f$n=1500\f$, \f$G=15\f$) | Not admissible from \f$0\f$; converges from start in \f$11\f$ iterations on gcc (\f$9\f$ from caller's start); `link`-chain model converges; curve on parameter \f$1\f$ and `link` over curve refused with `give x0` | \f$10^{-12}\f$ rel. (\f$A, x_m, s\f$), \f$10^{-12}(1 + |\log\sigma|)\f$, \f$10^{-7}(1 + |x_{\mathrm{ref}, j}|)\f$ (point); exact refusal |
+| Inner fit without `x0`: Poisson (\f$n=2000\f$), Bernoulli (\f$n=2000\f$), and `negbin2` (\f$n=3000\f$) glms | Start vs \f$g(\theta^{(0)})\f$; fit from start vs from \f$0\f$ (on gcc: \f$4\f$ vs \f$4\f$, \f$4\f$ vs \f$4\f$, and \f$4\f$ vs \f$7\f$ iterations) | \f$10^{-13}(1 + |\cdot|)\f$ (start), \f$10^{-7}\f$ (point), iterations \f$\le\f$ from \f$0\f$ |
+| Inner fit without `x0`: binomial glm with unequal sizes (\f$n=2000\f$, sizes \f$1\f$ to \f$20\f$) and Poisson glm with log-exposure offset (\f$n=2000\f$, offset in \f$[\log 1000, \log 10000]\f$) | Binomial starts at \f$\operatorname{logit}(\sum y_i / \sum n_i)\f$ and matches IRLS; Poisson starts at \f$\log \bar y - \bar o\f$ and converges in \f$4\f$ iterations on gcc (\f$10\f$ from \f$0\f$, \f$2\f$ from simulation's coefficients) | \f$10^{-13}\f$ (binomial start), \f$10^{-8}\f$ (binomial point); \f$10^{-12}|\log \bar y - \bar o|\f$ (Poisson start), \f$10^{-7}\f$ (Poisson point) |
+| Inner fit without `x0`: zero-truncated `negbin2` and `negbin2` glms and glmms (\f$n=600\f$, \f$G \in \{0, 12\}\f$, mean intercept \f$5\f$, default curvature) | From \f$0\f$: line search fails after \f$1\f$, \f$1\f$, \f$1\f$, and \f$2\f$ iterations on gcc; from start: \f$5\f$, \f$6\f$, \f$6\f$, and \f$5\f$ iterations on gcc (\f$2.07\f$ s on 8-thread gcc, \f$11.6\f$ s on CUDA for zero-truncated glmm; under \f$0.03\f$ s for the other three) vs `observed` fit | \f$10^{-10}\f$ rel. (value vs `observed` fit) |
+| Inner fit without `x0`: the five wrapper glms (\f$n=2000\f$: truncated `gaussian1`, zero-truncated `binomial`, `gamma1` under `log`, `gamma1` with held mean, zero-adjusted `gamma1`) | Start vs \f$g(\theta^{(0)})\f$; fit from start vs near simulation's coefficients (on gcc: \f$5\f$ vs \f$5\f$, \f$4\f$ vs \f$3\f$, \f$5\f$ vs \f$4\f$, \f$3\f$ vs \f$3\f$, and \f$4\f$ vs \f$4\f$ iterations) | \f$10^{-13}(1 + |\cdot|)\f$ (start), \f$10^{-7}(1 + |x_{\mathrm{ref}, j}|)\f$ (point) |
+*/

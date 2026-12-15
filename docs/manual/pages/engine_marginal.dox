@@ -1,0 +1,11 @@
+/**
+\addtogroup engine_marginal
+
+The marginal criterion stage evaluates and minimizes the Laplace approximation of the marginal likelihood over the outer parameter vector \f$u = (u_0, \dots, u_{n_{\mathrm{hyp}} - 1}, \psi)\f$, consisting of \f$n_{\mathrm{hyp}}\f$ hyperparameter coordinates and coordinates \f$\psi\f$ of \f$x\f$ held in the inner fit and estimated on the criterion. For a smooth model, \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" computes the criterion
+\f[
+V(u) = F(\hat x; u) + \frac{1}{2} \log|H| - \frac{q}{2} \log 2\pi,
+\f]
+where \f$\hat x\f$ is the inner minimum at \f$u\f$, \f$q\f$ is the number of free inner coordinates, and \f$H\f$ is the observed Hessian of \f$F\f$ in those coordinates (or the expected information \f$I_E\f$ when selected), together with its exact gradient and exact dense Hessian. Calling \ref laplace::engine::fit_marginal "fit_marginal()" minimizes the criterion with Newton's method and returns a \ref laplace::engine::marginal_fit_report "marginal_fit_report"; see \ref engine_marginal_laplace "Laplace criterion".
+
+When the model includes penalties with finite-slope kinks, the criterion becomes \f$V_B(u)\f$ (with an optional cubic correction \f$C_3\f$), combining a proximal Newton inner fit with a Gaussian-lasso integral over indices near their kinks via the orthant sum or Expectation Propagation; see \ref engine_kinked "Penalties with kinks".
+*/

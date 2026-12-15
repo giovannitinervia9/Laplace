@@ -1,0 +1,64 @@
+/**
+\addtogroup engine_nodes_response
+
+### A response through a node
+
+A model's response may be the output of a pointwise node instead of the data value \f$y\f$. Setting \ref laplace::engine::row_model_spec::response_value "row_model_spec::response_value" to a node output index \f$v\f$ evaluates the distribution at \f$z = \mathrm{val}[v]\f$ from the node walk (\ref laplace::engine::row_model_view::has_response "row_model_view::has_response" is `true`). Setting \ref laplace::engine::row_model_spec::contribution_value "row_model_spec::contribution_value" to an index \f$c\f$ adds at most one node value \f$\mathrm{val}[c]\f$ to the unit's log-density, carrying the log-Jacobian of the transformation (\ref laplace::engine::row_model_view::has_contribution "row_model_view::has_contribution" is `true`). The unit's log-density is
+\f[
+\ell(\theta; z) + \mathrm{val}[c],
+\f]
+with the second term omitted when `contribution_value` is `-1`.
+
+In the node layer, the distribution takes \f$P + 1\f$ inputs \f$(\theta_0, \dots, \theta_{P-1}, z)\f$, and \ref laplace::engine::row_model_view::n_inputs "row_model_view::n_inputs()" returns \f$P + 1\f$. Slot `param_value[P]` holds `response_value` and slot `param_value[P + 1]` holds `contribution_value`. At derivative order \f$K \le 5\f$, the distribution's mixed derivatives `logpdf_dy_dk<j, K - j>` of order \f$j\f$ in \f$y\f$ and \f$K - j\f$ in the parameters are packed into one symmetric tensor of order \f$K\f$ over the \f$P + 1\f$ inputs, and the chain rule carries it to the unit's \f$E\f$ directions as for any other model. The contribution value is not an input of the distribution: the node walk already holds its derivatives in the \f$E\f$ directions, and the node layer adds them to the unit's tensor of each order after the chain rule, on the compile-time and on the run-time form, in the row kernels and in the outer passes. Orders \f$1\f$ to \f$5\f$ and the cubic correction \f$C_3\f$ therefore apply to a response model. The run-time form is chosen by \ref laplace::engine::row_runtime_layer "row_runtime_layer()" when \f$E > 4\f$ or \f$P + 1 > 8\f$.
+
+The kernels of a response model are separate instantiations via the `Resp` template flag of \ref laplace::engine::assemble_rows "assemble_rows()" and \ref laplace::engine::assemble_outer_rows "assemble_outer_rows()". They are compiled only for \ref laplace::engine::response_distrib_list "response_distrib_list\<Ds...\>" (\ref laplace::engine::distrib_list_compiles_response_v "distrib_list_compiles_response_v\<List\>" is `true`) and only for continuous distributions. A plain `distrib_list` refuses a response model with `std::invalid_argument` naming `response_distrib_list`. In the inner fit under `row_curvature::observed_else_expected`, when the observed information has no positive definite factor, a response model has no expected information to fall back on. The curvature matrix keeps the observed one, the optimizer's rule for a matrix without a factor handles it, and \ref laplace::engine::row_kernel_counts::expected_unavailable "row_kernel_counts::expected_unavailable" is incremented.
+
+The library provides two Box-Cox node kinds in `<laplace/engine/pointwise_node.hpp>`, both reading a data column \f$y\f$ whose values must satisfy \f$y > 0\f$ (`data_column_positive` checked by `build_row_model()`):
+- `box_cox_of_data` (\ref laplace::engine::box_cox_of_data_node_type "box_cox_of_data_node_type"): takes input \f$\lambda\f$ and evaluates \f$h(\lambda; y) = (y^\lambda - 1)/\lambda\f$, extended by \f$\log y\f$ at \f$\lambda = 0\f$.
+- `box_cox_log_jacobian` (\ref laplace::engine::box_cox_log_jacobian_node_type "box_cox_log_jacobian_node_type"): takes input \f$\lambda\f$ and evaluates \f$(\lambda - 1)\log y\f$, which is linear in \f$\lambda\f$.
+
+With \f$L = \log y\f$, \ref laplace::engine::box_cox_derivatives "box_cox_derivatives()" and \ref laplace::engine::box_cox_value "box_cox_value()" evaluate the derivatives \f$h^{(k)}\f$ in \f$\lambda\f$ of orders \f$k = 0\f$ to \f$5\f$ (all \f$0\f$ when \f$L = 0\f$). Where \f$|\lambda L| <\f$ \ref laplace::engine::box_cox_series_threshold "box_cox_series_threshold" \f$= 2.5\f$, they sum the power series; elsewhere they evaluate the closed form:
+\f[
+\begin{aligned}
+h^{(k)}(\lambda; y) &= \sum_{m \ge 0} \frac{L^{m+k+1} \lambda^m}{(m + k + 1)\, m!}, & |\lambda L| &< 2.5, \\
+h^{(k)}(\lambda; y) &= y^\lambda \sum_{j=0}^{k} (-1)^{k-j} \frac{k!}{j!} L^j \lambda^{j-k-1} - (-1)^k k!\, \lambda^{-k-1}, & |\lambda L| &\ge 2.5.
+\end{aligned}
+\f]
+Both forms were derived and checked with SymPy (Meurer and others, 2017) in `tools/reference/engine_box_cox_node.py` for orders \f$0\f$ to \f$5\f$. The threshold \f$2.5\f$ was chosen by measuring both branches in double precision against mpmath (The mpmath development team, 2023) over \f$k \le 5\f$ and \f$y \in \{0.01, 0.5, 1.7, 30\}\f$; at \f$2.5\f$ the worst relative error across the two branches is smallest:
+
+| \f$|\lambda L|\f$ | Series worst | Closed form worst |
+|---|---|---|
+| \f$0.5\f$ | \f$8.63 \times 10^{-16}\f$ | \f$7.77 \times 10^{-12}\f$ |
+| \f$2.0\f$ | \f$1.97 \times 10^{-15}\f$ | \f$6.80 \times 10^{-15}\f$ |
+| \f$2.5\f$ | \f$3.46 \times 10^{-15}\f$ | \f$2.75 \times 10^{-15}\f$ |
+| \f$3.0\f$ | \f$1.06 \times 10^{-14}\f$ | \f$2.13 \times 10^{-15}\f$ |
+
+The engine refuses the following cases with `std::invalid_argument` or `std::logic_error` and a message:
+- expected information with a response through a node (in both the row kernels and the outer passes);
+- a response node combined with a `smooth_of_value` node;
+- a discrete distribution;
+- `row_model_start_value()` called without `x0` (message includes `"give x0"`);
+- `response_value` that does not name a node's output, or `contribution_value` set without `response_value`;
+- a data column value \f$\le 0\f$ for a Box-Cox node;
+- \f$P + 2 > 32\f$ (`row_param_capacity`), since `param_value` holds the \f$P\f$ parameters, the response and the contribution.
+
+On the Box-Cox Gaussian model with a group random intercept (\f$n = 120\f$, \f$12\f$ groups), a lasso of rate \f$250\f$ on the slope \f$b_1\f$, and \f$\lambda\f$ free at \f$\tau = \log 0.2\f$, the inner mode holds \f$b_1\f$ at its kink with \f$S < 0\f$, so the criterion takes \ref engine_kinked_indefinite "route (ii)". On gcc with \f$8\f$ threads, that point gives \f$V = 63.76675208\f$ under `none` and \f$64.01687\f$ under `cubic` (against \f$63.14332886\f$ and \f$63.32501253\f$ with \f$\lambda\f$ held), gradient and Hessian within \f$1.54 \times 10^{-10}\f$ and \f$6.38 \times 10^{-11}\f$ of differences, and a median value-and-gradient cost of \f$2.86\f$ ms under `cubic` against \f$1.54\f$ ms held.
+
+## Accuracy and tests
+
+The test suites `tests/engine/test_box_cox_node.cpp` and `tests/engine/test_box_cox_response.cpp` run on gcc with \f$1, 2, 4, 8\f$, and \f$16\f$ threads and measure relative errors. The response tests use a Gaussian model with response \f$h(\lambda; y)\f$, mean on a linear predictor, log standard deviation on a second predictor, \f$\lambda\f$ on a third coordinate, and the `box_cox_log_jacobian` node as contribution, checking \f$30\f$ units against mpmath at \f$60\f$ digits (`tools/reference/engine_box_cox.py`) and \f$120\f$ units in \f$12\f$ groups with a Gaussian prior for the marginal criterion.
+
+| Check | Measured | Bound |
+|---|---|---|
+| Box-Cox node, orders \f$0\f$ to \f$5\f$, both branches, against mpmath | \f$4.06 \times 10^{-15}\f$ | \f$6.1 \times 10^{-15}\f$ |
+| Row kernels (value, gradient, observed information) against mpmath, two points (one with \f$\lambda = 10^{-7}\f$) | \f$1.57 \times 10^{-16}\f$ | \f$2.4 \times 10^{-16}\f$ |
+| Run-time form forced against the compile-time form (rows, outer passes of orders \f$3\f$ to \f$5\f$) | \f$7.83 \times 10^{-17}\f$ | \f$1.2 \times 10^{-16}\f$ |
+| Marginal criterion, \f$\lambda\f$ inner or outer, gradient against central differences | \f$1.18 \times 10^{-10}\f$ | \f$1.8 \times 10^{-10}\f$ |
+| The same, Hessian | \f$2.08 \times 10^{-10}\f$ | \f$3.2 \times 10^{-10}\f$ |
+| Outer pass of order \f$5\f$ against differences of order \f$4\f$ | \f$3.78 \times 10^{-10}\f$ | \f$5.7 \times 10^{-10}\f$ |
+| Cubic correction with a lasso on slope \f$b_1\f$ (rate \f$250\f$, \f$\tau = \log 0.2\f$, `dense`, `selected`, `automatic`, gcc with \f$8\f$ threads): \f$\lambda\f$ free (route (ii)) and \f$\lambda\f$ held | Route (ii) values \f$63.76675208\f$ (`none`) and \f$64.01687\f$ (`cubic`), against \f$63.76675205\f$ and \f$64.016745\f$ from a one-dimensional computation in \f$b_1\f$ alone (the second differs by \f$1.26 \times 10^{-4}\f$, since it leaves out the other coordinates); held values \f$63.14332886\f$ (`none`) and \f$63.32501253\f$ (`cubic`); route (ii) gradient \f$1.54 \times 10^{-10}\f$, Hessian \f$6.38 \times 10^{-11}\f$ vs central differences | \f$5 \times 10^{-8}\f$ abs. (`none`, `cubic` held), \f$5 \times 10^{-4}\f$ abs. (`cubic` free), \f$5.5 \times 10^{-8}\f$ rel. (grad), \f$1.3 \times 10^{-8}\f$ rel. (Hess), `kink_indefinite_refused == 0` |
+| Continuity across \f$S = 0\f$ (Gaussian prior on \f$\lambda\f$ with log std. dev. \f$r\f$, sign change at \f$r^* = -3.97379\f$, gcc with \f$8\f$ threads) | Jumps across \f$r^* \pm d\f$: \f$3.12 \times 10^{-6}\f$ (\f$d = 10^{-3}\f$) and \f$2.83 \times 10^{-7}\f$ (\f$d = 10^{-4}\f$) under `none`, \f$1.63 \times 10^{-5}\f$ and \f$1.65 \times 10^{-6}\f$ under `cubic` (slope times \f$2d\f$); differences under `cubic`: \f$1.61 \times 10^{-9}\f$ (grad) and \f$1.52 \times 10^{-10}\f$ (Hess) at \f$r = -3.0\f$ (route (ii)), \f$3.69 \times 10^{-8}\f$ and \f$8.31 \times 10^{-9}\f$ at \f$r = -4.5\f$ (\f$V_B\f$) | \f$d = 10^{-4}\f$ jump \f$\le 10^{-3}\f$ and \f$\le\f$ fifth of \f$d = 10^{-3}\f$ jump (`V` and grad); \f$5.5 \times 10^{-8}\f$ rel. (grad), \f$1.3 \times 10^{-8}\f$ rel. (Hess) |
+| Model without a contribution against the same likelihood written by hand | \f$4.19 \times 10^{-16}\f$ | \f$6.3 \times 10^{-16}\f$ |
+
+On models without a response node, every output of the row kernels and of the outer passes and the start across six models (\f$6286\f$ numbers) are byte-equal to the previous version on gcc at one thread.
+*/

@@ -45,7 +45,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Position of the sorted pair \f$(a, b)\f$, \f$0 \le a \le b < n\f$, in lexicographic order.
  *
  * Evaluates \f$a n - a(a - 1)/2 + (b - a)\f$, matching the packed symmetric storage of \ref distrib_core.
@@ -60,7 +60,7 @@ namespace laplace::engine {
 LAPLACE_HD constexpr int packed_pair(int a, int b, int n) { return a * n - a * (a - 1) / 2 + (b - a); }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Position of the sorted triple \f$(a, b, c)\f$, \f$0 \le a \le b \le c < n\f$, in lexicographic order.
  *
  * Matches the packed symmetric tensor layout `distrib::sym_tensor_position<n, 3>()` of \ref distrib_core "distrib_core".
@@ -82,7 +82,7 @@ LAPLACE_HD constexpr int packed_triple(int a, int b, int c) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Position of the sorted quadruple \f$(a, b, c, d)\f$, \f$0 \le a \le b \le c \le d < n\f$, in lexicographic order.
  *
  * Matches the packed symmetric tensor layout `distrib::sym_tensor_position<n, 4>()` of \ref distrib_core "distrib_core".
@@ -107,7 +107,7 @@ LAPLACE_HD constexpr int packed_quad(int a, int b, int c, int d) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Position of the sorted quintuple \f$(a, b, c, d, e)\f$, \f$0 \le a \le \dots \le e < n\f$, in lexicographic order.
  *
  * The position `distrib::sym_tensor_position<n, 5>()` of \ref distrib_core "distrib_core".
@@ -160,7 +160,7 @@ static_assert(packed_positions_agree<1>() && packed_positions_agree<2>() && pack
 }  // namespace detail_tensor
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief A value with its predictor support mask and derivatives in the \f$R\f$ linear predictors.
  *
  * Holds the scalar value `v`, a bit mask `support` whose bit \f$r\f$ is set when the value depends
@@ -192,7 +192,7 @@ struct predictor_value {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Initializes a predictor_value representing the linear predictor \f$\eta_r\f$ itself.
  *
  * Sets `v = eta`, `support = 1u << r`, `d1[r] = 1.0`, and all other derivatives to zero.
@@ -223,7 +223,7 @@ LAPLACE_HD predictor_value<R, K> linear_predictor_value(int r, double eta) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Propagates first-order derivatives through a node via the chain rule.
  *
  * Sets `o.support` to the bitwise union of `in[p]->support` for \f$0 \le p < M\f$, zeroes the
@@ -262,7 +262,7 @@ LAPLACE_HD void chain_rule_d1(const predictor_value<R, K>* const* in, const doub
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Propagates second-order derivatives through a node via the chain rule.
  *
  * Requires `o.support` to be set (for example by a preceding chain_rule_d1() call) and writes
@@ -344,7 +344,7 @@ LAPLACE_HD void unpack4(const double* f4, double (&F)[M][M][M][M]) {
 }  // namespace detail_tensor
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Propagates third-order derivatives through a node via the chain rule.
  *
  * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 3\f$; writes `o.d3` for the sorted
@@ -410,7 +410,7 @@ LAPLACE_HD void chain_rule_d3(const predictor_value<R, K>* const* in, const doub
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Propagates fourth-order derivatives through a node via the chain rule.
  *
  * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 4\f$; writes `o.d4` for the sorted
@@ -763,7 +763,7 @@ LAPLACE_HD void chain_rule_d5_shapes(const predictor_value<R, K>* const* in, con
 }  // namespace detail_tensor
 
 /**
- * \ingroup engine
+ * \ingroup engine_nodes
  * \brief Propagates fifth-order derivatives through a node via the chain rule.
  *
  * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 5\f$; writes `o.d5` for the sorted

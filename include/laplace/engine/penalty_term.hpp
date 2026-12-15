@@ -58,19 +58,19 @@ constexpr bool separable_layout() {
 }  // namespace detail_penalty_term
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Highest derivative orders of a penalty that the engine asks for: 5 in \f$\beta\f$ and 2 in \f$\theta\f$, at most 6
  *        in all.
  */
 inline constexpr int penalty_max_beta_order = 5;
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Highest derivative order in \f$\theta\f$ that the engine asks of a penalty.
  */
 inline constexpr int penalty_max_theta_order = 2;
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Host evaluator of one penalty at fixed hyperparameters, behind a virtual interface.
  *
  * Holds a copy of the penalty, its natural hyperparameters \f$\theta\f$ and the state computed
@@ -81,72 +81,72 @@ inline constexpr int penalty_max_theta_order = 2;
 class penalty_evaluator {
  public:
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Virtual destructor.
    */
   virtual ~penalty_evaluator() = default;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Dimension \f$d\f$ of the coefficient vector \f$\beta\f$.
    * \return Coefficient count \f$d\f$.
    */
   virtual int dim() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Number of natural hyperparameters \f$\theta\f$ of the penalty.
    * \return Hyperparameter count.
    */
   virtual int theta_size() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Normalization class of the penalty (`proper`, `intrinsic`, or `unnormalizable`).
    * \return Normalization class.
    */
   virtual penalty::penalty_normalization normalization() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Geometry of kinks in \f$\beta\f$.
    * \return Kink geometry.
    */
   virtual penalty::penalty_kink_geometry kinks() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Regularity in \f$\beta\f$ (`distrib::infinitely_smooth` or the continuous derivative order \f$r\f$).
    * \return Regularity order in \f$\beta\f$.
    */
   virtual int beta_regularity() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Regularity in \f$\theta\f$ (`distrib::infinitely_smooth` or the continuous derivative order \f$r\f$).
    * \return Regularity order in \f$\theta\f$.
    */
   virtual int theta_regularity() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Whether the underlying penalty provides a single-step proximal operator in \f$\beta\f$.
    * \return `true` if `prox()` is supported.
    */
   virtual bool has_prox() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Coupling structure across coordinates (`separable`, `grouped`, or `coupled`).
    * \return Penalty structure.
    */
   virtual penalty::penalty_structure structure() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Weak-convexity constant \f$\rho = \sup(-\mathrm{pen}'')\f$ at the current \f$\theta\f$.
    * \return Non-negative weak-convexity constant (0 for a convex penalty).
    */
   virtual double weak_convexity() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Kind of the slope of the penalty's kinks (`none`, `finite`, or `infinite`).
    * \return Kink slope kind.
    */
   virtual penalty::penalty_kink_slope_kind kink_slope_kind() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Position and rate of kink `j` at the current \f$\theta\f$.
    *
    * Index `j` is a coordinate of \f$\beta\f$ when `kinks()` is `per_coordinate`
@@ -158,7 +158,7 @@ class penalty_evaluator {
    */
   virtual penalty::penalty_kink_slope kink_slope(int j) const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Number of kink indices: the rows of the linear map \f$s = D\beta\f$ whose entries carry the kinks.
    *
    * Returns `dim()` when `kinks()` is `per_coordinate` (\f$D\f$ is the identity, diagonal maps included),
@@ -169,7 +169,7 @@ class penalty_evaluator {
    */
   virtual int kink_map_rows() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the kink functionals \f$s = D\beta\f$ (\f$\beta\f$ when `kinks()` is `per_coordinate`, diagonal maps included).
    * \param beta `dim()` coefficients.
    * \param s `kink_map_rows()` values receiving \f$D\beta\f$.
@@ -178,7 +178,7 @@ class penalty_evaluator {
    */
   virtual void kink_map_apply(const double* beta, double* s) const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the transpose \f$D^\top g\f$ of the kink map (\f$g\f$ when `kinks()` is `per_coordinate`, diagonal maps included).
    * \param g `kink_map_rows()` values.
    * \param out `dim()` values receiving \f$D^\top g\f$.
@@ -187,7 +187,7 @@ class penalty_evaluator {
    */
   virtual void kink_map_apply_transpose(const double* g, double* out) const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Derivative of order \f$J\f$ in \f$\beta\f$ of the smooth remainder
    * \f$r(\beta) = \mathrm{pen}(\beta) - \sum_j \lambda_j \lvert s_j - c_j \rvert\f$ of a penalty with kinks of
    * finite slope (\f$s = D\beta\f$, location \f$c_j\f$ and rate \f$\lambda_j\f$ from kink_slope()).
@@ -210,33 +210,33 @@ class penalty_evaluator {
    */
   virtual bool kink_remainder_derivative(int J, int K, const int* idx, const double* beta, double* out) = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Number of blocks in the penalty's derivative layout.
    * \return Block count.
    */
   virtual int n_blocks() const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief First coordinate of block `g` in the penalty's numbering (`dim()` when `g == n_blocks()`).
    * \param g Block index in \f$[0,\f$ `n_blocks()`\f$]\f$.
    * \return Starting coordinate index.
    */
   virtual int block_start(int g) const = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Sets the natural hyperparameters and computes the state.
    * \param theta `theta_size()` values, copied.
    */
   virtual void set_theta(const double* theta) = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the penalty at \f$\beta\f$ and the current \f$\theta\f$.
    * \param beta `dim()` coefficients.
    * \return The penalty value, its normalizing constant included.
    */
   virtual double value(const double* beta) = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Derivatives `J` in \f$\beta\f$ and `K` in \f$\theta\f$ along the sorted tuple `idx`, in the block layout.
    * \param J Order in \f$\beta\f$, at most `penalty_max_beta_order` and at most `beta_regularity()`.
    * \param K Order in \f$\theta\f$, at most `penalty_max_theta_order` and at most `theta_regularity()`.
@@ -247,7 +247,7 @@ class penalty_evaluator {
    */
   virtual bool derivative(int J, int K, const int* idx, const double* beta, double* out) = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Proximal operator \f$\arg\min_b \{\mathrm{pen}(b) + \lVert b - v\rVert^2/(2t)\}\f$ at the current \f$\theta\f$.
    * \param v `dim()` values.
    * \param t Step.
@@ -255,14 +255,14 @@ class penalty_evaluator {
    */
   virtual void prox(const double* v, double t, double* out) = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Clones the evaluator, preserving its current \f$\theta\f$ and state.
    * \return Owning pointer to a copy.
    */
   virtual std::unique_ptr<penalty_evaluator> clone() const = 0;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Number of doubles in a block-layout derivative tensor of order `J` in \f$\beta\f$.
    * \param J Derivative order in \f$\beta\f$ (`0` returns `1`).
    * \return Total scalar entries summed across all blocks.
@@ -276,7 +276,7 @@ class penalty_evaluator {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief The penalty_evaluator of a penalty type `P` of laplace::penalty.
  *
  * The block layout is that of `P`: the blocks of its distribution for a `distrib_penalty`, one
@@ -439,7 +439,7 @@ class penalty_evaluator_of final : public penalty_evaluator {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief An outer coordinate that carries a hyperparameter: the bijector from its natural value to the free scale.
  *
  * The natural value is \f$\theta = \phi(u)\f$, \f$\phi\f$ the inverse of `map`: `scalar_bijector::lower_bounded(0)`
@@ -453,7 +453,7 @@ struct penalty_hyperparameter {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief One penalty applied to several gathered lists of model coordinates, sharing its hyperparameters.
  *
  * \see make_penalty_term(), penalty_evaluator, \ref engine
@@ -466,7 +466,7 @@ struct penalty_term {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Builds a penalty_term from a penalty of laplace::penalty.
  * \tparam P Penalty type.
  * \param p The penalty.
@@ -492,7 +492,7 @@ penalty_term make_penalty_term(const P& p, std::vector<std::vector<int>> replica
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Calls `f(c, value)` for every entry of a derivative of order `J` in \f$\beta\f$, at every distinct permutation of its tuple.
  *
  * `c` holds `J` coordinates in the penalty's numbering; the sum of `f` over the calls is the full
@@ -522,7 +522,7 @@ void for_each_penalty_entry(const penalty_evaluator& e, int J, const double* t, 
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Calls `f(c, w)` once for every distinct split of every entry of a derivative of order `J` in \f$\beta\f$ into groups of roles.
  *
  * The `J` slots of the tensor are cut into consecutive groups of sizes `groups[0]`, `groups[1]`, ...

@@ -58,7 +58,7 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Selects the curvature matrix provided by row_model_objective.
  *
  * `observed` supplies the observed Hessian; `expected` supplies the expected Fisher information
@@ -71,7 +71,7 @@ namespace laplace::engine {
 enum class row_curvature : int { observed = 0, expected = 1, observed_else_expected = 2 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Counts of row-kernel calls, elapsed assembly time, fallbacks, and cache hits on a row_model_objective.
  *
  * `calls` is indexed by `static_cast<int>(row_quantity)`: `[0]` value, `[1]` gradient,
@@ -91,7 +91,7 @@ struct row_kernel_counts {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief The penalty terms of a model with their current hyperparameters, evaluated on the host.
  *
  * Holds one evaluator per term, keeps it at the natural hyperparameters \f$\theta_t\f$ (the fixed
@@ -103,12 +103,12 @@ struct row_kernel_counts {
 class penalty_set {
  public:
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Constructs an empty penalty set with no terms or hyperparameters.
    */
   penalty_set() = default;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Takes the terms and the natural values of the outer hyperparameters they read.
    * \param terms The penalty terms.
    * \param hyperparameters One natural value per outer hyperparameter (at least one more than the largest source).
@@ -150,33 +150,33 @@ class penalty_set {
   penalty_set& operator=(penalty_set&&) = default;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the penalty terms held by this set.
    * \return Const reference to the vector of `penalty_term`.
    */
   const std::vector<penalty_term>& terms() const { return terms_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the natural values of the outer hyperparameters.
    * \return Const reference to the hyperparameter vector.
    */
   const std::vector<double>& hyperparameters() const { return hyper_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the current natural hyperparameters of term `t`.
    * \param t Term index in \f$[0,\f$ `terms().size()`\f$)\f$.
    * \return Const reference to term `t`'s natural hyperparameter vector.
    */
   const std::vector<double>& theta(int t) const { return theta_[t]; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the host evaluator of term `t` at its current hyperparameters.
    * \param t Term index in \f$[0,\f$ `terms().size()`\f$)\f$.
    * \return Reference to the term's `penalty_evaluator`.
    */
   penalty_evaluator& evaluator(int t) const { return *eval_[t]; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Sets the natural values of the outer hyperparameters and recomputes the states.
    * \param h One value per outer hyperparameter.
    */
@@ -187,7 +187,7 @@ class penalty_set {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Sums the penalty values over all terms and replicates at `x`.
    * \tparam X Callable supporting `x(j)` for coordinate index `j`.
    * \param x Model coordinate vector.
@@ -205,7 +205,7 @@ class penalty_set {
     return v;
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Accumulates the gradient in \f$x\f$ of all penalty terms into `g`.
    * \tparam X Callable supporting `x(j)` for coordinate index `j`.
    * \tparam G Callable `g(j, v)` adding `v` to coordinate `j` of the gradient.
@@ -226,7 +226,7 @@ class penalty_set {
     }
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Invokes `h(row, column, value)` for every nonzero Hessian entry of the penalties, visiting both triangles.
    * \tparam X Callable supporting `x(j)` for coordinate index `j`.
    * \tparam H Callable `h(row, column, value)` receiving model coordinates and Hessian entry.
@@ -248,7 +248,7 @@ class penalty_set {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Gathers the coordinates `r` from `x` into `b`.
    * \tparam X Callable supporting `x(j)` for coordinate index `j`.
    * \param x Model coordinate vector.
@@ -298,7 +298,7 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
 }  // namespace detail_inner_start
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_fit
  * \brief A start of the inner fit read from the model's declarations and its data, without a fit.
  *
  * \f$\theta^{(0)}\f$ is the distrib's own start from the sample of units (distrib::distrib_start_value()
@@ -416,7 +416,7 @@ std::vector<double> row_model_start_value(const row_model& m) {
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Inner objective \f$F(x) = -\sum_i w_i \ell_i(x) + \sum_t \sum_r \mathrm{pen}_t(x_{C_{tr}}; \theta_t)\f$ for the library's optimizers.
  *
  * Satisfies `optimizers::curvature_objective` on the host, assembling the log-likelihood term on
@@ -432,18 +432,18 @@ template <class List, class Curvature = optimizers::dense_curvature_matrix>
 class row_model_objective {
  public:
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Curvature matrix type exposed to `optimizers::curvature_objective`.
    */
   using curvature_type = Curvature;
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief `true` when `Curvature` is `optimizers::sparse_curvature_matrix`, `false` for dense.
    */
   static constexpr bool sparse = std::is_same_v<Curvature, optimizers::sparse_curvature_matrix>;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Constructs an inner objective from a built model, penalty terms, curvature choice, and held indices.
    *
    * Validates that the model fits its distrib (check_row_model_distrib()), held indices in \f$[0, N)\f$
@@ -476,37 +476,37 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the accumulated row-kernel call counts, wall time, fallbacks, and cache hits.
    * \return Const reference to `row_kernel_counts`.
    */
   const row_kernel_counts& counts() const { return counts_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Resets all counters in counts() to zero without clearing the cached assembly.
    */
   void reset_counts() { counts_ = row_kernel_counts{}; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the last unpenalized row_assembly, its information in the layout of row_model.hpp.
    * \return Const reference to the cached `row_assembly`.
    */
   const row_assembly& last_assembly() const { return last_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief The penalty terms at their current hyperparameters.
    * \return Const reference to the penalty_set.
    */
   const penalty_set& penalties() const { return pen_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Sets the natural values of the outer hyperparameters; the cached assembly stays valid.
    * \param h One value per outer hyperparameter.
    */
   void set_hyperparameters(const std::vector<double>& h) { pen_.set_hyperparameters(h); }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the penalized objective \f$F(x)\f$, reusing the cached assembly if `x` matches.
    * \param x Host coordinate vector of length \f$N\f$.
    * \return Objective value \f$F(x)\f$.
@@ -517,7 +517,7 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates \f$F(x)\f$ and writes \f$\nabla F(x)\f$ into `g`, zeroing held coordinates.
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -530,7 +530,7 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates \f$F(x)\f$, \f$\nabla F(x)\f$, and curvature `H`, applying `row_curvature` and held identity rows/columns.
    *
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
@@ -573,7 +573,7 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief The positive definite factor of the curvature written by the last value_gradient_curvature(), or `nullptr`.
    *
    * Not null only when that call checked the observed information (`row_curvature::observed_else_expected`)
@@ -589,7 +589,7 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief As value_gradient_curvature(), with the observed information whatever curvature was chosen.
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -606,7 +606,7 @@ class row_model_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief The position of entry \f$(r, c)\f$, \f$r \ge c\f$, in the sparse pattern (sparse objectives only).
    * \param r Row.
    * \param c Column.
@@ -727,7 +727,7 @@ class row_model_objective {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_objective
  * \brief Inner objective with penalties below \f$C^2\f$ in \f$\beta\f$, as a composite objective for `optimizers::proximal_newton_optimizer`.
  *
  * Splits the penalty terms by `beta_regularity()`: those with `beta_regularity()` at least \f$2\f$
@@ -751,13 +751,13 @@ template <class List, class Curvature = optimizers::sparse_curvature_matrix>
 class row_model_composite_objective {
  public:
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Curvature matrix type of the smooth part (dense or sparse).
    */
   using curvature_type = Curvature;
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Builds the composite objective by splitting penalty terms at `beta_regularity()` below \f$2\f$.
    * \param m Built model (must outlive the objective).
    * \param penalties Penalty terms; those with `beta_regularity()` at least \f$2\f$ go to the smooth part and those below \f$2\f$ to the non-smooth part.
@@ -797,30 +797,30 @@ class row_model_composite_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the row-kernel counts of the smooth objective.
    * \return Const reference to `row_kernel_counts`.
    */
   const row_kernel_counts& counts() const { return smooth_.counts(); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Resets the row-kernel counts of the smooth objective without clearing its cached assembly.
    */
   void reset_counts() { smooth_.reset_counts(); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the smooth part of the composite objective.
    * \return Const reference to the `row_model_objective`.
    */
   const row_model_objective<List, curvature_type>& smooth() const { return smooth_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Returns the penalty set holding the kinked penalty terms.
    * \return Const reference to `penalty_set`.
    */
   const penalty_set& kinked() const { return kinked_; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Sets the natural values of the outer hyperparameters in both the smooth and kinked parts.
    * \param h One value per outer hyperparameter.
    */
@@ -830,14 +830,14 @@ class row_model_composite_objective {
   }
 
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the smooth part at `x`.
    * \param x Host coordinate vector of length \f$N\f$.
    * \return Value of the likelihood plus smooth penalties.
    */
   double value(const optimizers::optimizer_point& x) { return smooth_.value(x); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the smooth part at `x` and writes its gradient into `g`.
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -847,7 +847,7 @@ class row_model_composite_objective {
     return smooth_.value_gradient(x, g);
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the smooth part at `x`, its gradient in `g`, and its curvature in `H`.
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -859,14 +859,14 @@ class row_model_composite_objective {
     return smooth_.value_gradient_curvature(x, g, H);
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the sum of the kinked penalties at `x`.
    * \param x Host coordinate vector of length \f$N\f$.
    * \return Non-smooth penalty value.
    */
   double nonsmooth_value(const optimizers::optimizer_point& x) { return kinked_.value(x); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Applies the proximal operator of the kinked penalties to `v`, leaving unpenalized coordinates unchanged.
    * \param v Input host point of length \f$N\f$.
    * \param t Proximal step size.
@@ -885,20 +885,20 @@ class row_model_composite_objective {
       }
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Number of non-smooth blocks exposed to `optimizers::proximal_newton_optimizer`.
    * \return One block per coordinate for separable kinked penalties, one block per replicate otherwise.
    */
   int nonsmooth_block_count() const { return static_cast<int>(blocks_.size()); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Weak-convexity constant \f$\rho = \sup(-\mathrm{pen}'')\f$ of the penalty of block `b`.
    * \param b Block index in \f$[0,\f$ `nonsmooth_block_count()`\f$)\f$.
    * \return Weak-convexity constant at the current hyperparameters.
    */
   double weak_convexity_constant(int b) { return kinked_.evaluator(blocks_[b].term).weak_convexity(); }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Coordinate range `(start, length)` of block `b`: `(coordinate, 1)` when separable, length `0` otherwise.
    *
    * A block of a penalty that is not separable reads gathered coordinates, which a range cannot
@@ -911,14 +911,14 @@ class row_model_composite_objective {
     return blocks_[b].position >= 0 ? std::pair<int, int>{blocks_[b].coordinate, 1} : std::pair<int, int>{blocks_[b].coordinate, 0};
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Reports whether block `b` is a single coordinate of a separable kinked penalty.
    * \param b Block index in \f$[0,\f$ `nonsmooth_block_count()`\f$)\f$.
    * \return `true` for a separable coordinate block, `false` for a multi-coordinate replicate block.
    */
   bool nonsmooth_block_separable(int b) const { return blocks_[b].position >= 0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_inner_objective
    * \brief Evaluates the proximal operator of block `b` on its single coordinate.
    * \param b Separable block index.
    * \param j Coordinate offset within the block (unused, always `0`).
@@ -956,7 +956,7 @@ class row_model_composite_objective {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_fit
  * \brief Result of an inner fit combining the optimizer's report and the kernel counts.
  *
  * \see fit_inner(), \ref engine
@@ -967,7 +967,7 @@ struct inner_fit_report {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_fit
  * \brief Minimizes `objective` from starting point `x0` using Newton's method on the host.
  *
  * Calls `objective.reset_counts()`, runs `optimizers::minimize(newton, objective, x0)`, and
@@ -1007,7 +1007,7 @@ concept optimizer_options = !std::is_convertible_v<T, optimizers::optimizer_poin
 }  // namespace detail_inner_start
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_fit
  * \brief As fit_inner(objective, x0, newton), from row_model_start_value() of the objective's model.
  *
  * Held coordinates are held at their value in that start.
@@ -1029,7 +1029,7 @@ inner_fit_report fit_inner(row_model_objective<List, Curvature>& objective, cons
 }
 
 /**
- * \ingroup engine
+ * \ingroup engine_inner_fit
  * \brief As fit_inner(objective, x0, newton) for the composite objective, from row_model_start_value() of its model.
  *
  * \tparam List distrib_list of the objective.

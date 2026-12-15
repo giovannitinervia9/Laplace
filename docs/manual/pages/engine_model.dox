@@ -1,0 +1,7 @@
+/**
+\addtogroup engine_model
+
+The model stage turns a host \ref laplace::engine::row_model_spec "row_model_spec" into a device-accessible \ref laplace::engine::row_model "row_model" through \ref laplace::engine::build_row_model "build_row_model()". A model has \f$n\f$ observation units, \f$R\f$ linear predictors per unit, and one distribution with \f$P\f$ natural parameters. Each linear predictor \f$\eta_r(i) = o_r(i) + \sum_{e=0}^{W - 1} v_{ie}\, x_{c(i, e)}\f$ adds an optional offset \f$o_r(i)\f$ to a stored design row \f$v_{ie}\f$ of width \f$W\f$ times the coordinate vector \f$x \in \mathbb{R}^N\f$, whose coordinates are global or belong to a group of a grouping. Building the model validates the specification, sorts units into blocks by group tuple, builds the unit records and information layout, and copies them to the device; see \ref engine_model_spec "Specification and data".
+
+Within each unit, values are numbered sequentially with linear predictors \f$0, \dots, R - 1\f$ first and node outputs \f$R + k\f$ next, and `param_value` maps each parameter to one value index. Pointwise nodes map values to values with packed derivatives and declare the regularity, linearity, and locality of each input; see \ref engine_nodes "Nodes". Basis smooths of a predictor or node output are documented on \ref engine_nodes_smooth "Smooth of a moving value", and responses transformed through a node are documented on \ref engine_nodes_response "Response through a node".
+*/

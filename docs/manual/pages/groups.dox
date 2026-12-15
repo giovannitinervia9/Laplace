@@ -349,4 +349,46 @@ parent here, in tree order; the module pages define their groups without
 \brief Primal-dual minimization of a smooth objective plus a convex penalty through a linear map. */
 
 /** \defgroup engine Fitting engine
-\brief Row-level model representation, Kokkos derivative assembly kernels, and inner objective for fixed-hyperparameter optimization. */
+\brief Row-level model representation, Kokkos derivative assembly kernels, and inner and marginal criteria for fitting. */
+/** \defgroup engine_model Model
+\ingroup engine
+\brief The model's specification, data and nodes. */
+/** \defgroup engine_model_spec Specification and data
+\ingroup engine_model
+\brief Units, design rows, groupings, the response and the information layout. */
+/** \defgroup engine_nodes Nodes
+\ingroup engine_model
+\brief Pointwise nodes, their declarations, and the chain rule on packed tensors. */
+/** \defgroup engine_nodes_smooth Smooth of a moving value
+\ingroup engine_nodes
+\brief A basis row of a linear predictor or of a node's output, times coefficients. */
+/** \defgroup engine_nodes_response Response through a node
+\ingroup engine_nodes
+\brief A response transformed by a node, with Box-Cox as the first transformation. */
+/** \defgroup engine_assembly Derivative assembly
+\ingroup engine
+\brief Kokkos kernels that assemble the derivatives of the log-likelihood over the units. */
+/** \defgroup engine_row_kernels Row kernels and the node layer
+\ingroup engine_assembly
+\brief Value, gradient and information over the units, in the compile-time and run-time forms. */
+/** \defgroup engine_outer_passes Outer passes
+\ingroup engine_assembly
+\brief Contractions of the third to fifth derivatives for the marginal criterion. */
+/** \defgroup engine_inner Inner fit
+\ingroup engine
+\brief The penalized objective in the model coordinates and its minimization. */
+/** \defgroup engine_inner_objective Objective and penalty terms
+\ingroup engine_inner
+\brief Penalty terms and the smooth and composite inner objectives. */
+/** \defgroup engine_inner_fit Start and inner optimization
+\ingroup engine_inner
+\brief The start from the data and the inner fit. */
+/** \defgroup engine_marginal Marginal criterion
+\ingroup engine
+\brief The Laplace approximation of the marginal likelihood in the outer coordinates. */
+/** \defgroup engine_marginal_laplace Laplace criterion
+\ingroup engine_marginal
+\brief The criterion with its exact gradient and Hessian, the information kind and the inverse routes. */
+/** \defgroup engine_kinked Penalties with kinks
+\ingroup engine_marginal
+\brief The criterion with finite-slope kinked penalties: the Gaussian-lasso integral, the cubic correction, Expectation Propagation and the indefinite route. */

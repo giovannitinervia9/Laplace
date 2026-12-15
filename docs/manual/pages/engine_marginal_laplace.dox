@@ -1,0 +1,208 @@
+/**
+\addtogroup engine_marginal_laplace
+
+## Marginal criterion
+
+\ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion\<List\>" (in `<laplace/engine/marginal_criterion.hpp>`) exposes the Laplace approximation of the marginal likelihood of a smooth model, together with its exact gradient and exact dense Hessian, as a `curvature_objective` for the library's optimizers. Its inner objective uses `row_model_objective` with `optimizers::sparse_curvature_matrix` and minimizes
+\f[
+F(x; u) = -\sum_{i=0}^{n-1} w_i \ell_i(x) + \sum_{t} \sum_{r} \mathrm{pen}_t\bigl(x_{C_{t,r}}; \theta_t(u)\bigr),
+\f]
+where each penalty is minus the logarithm of a prior with its normalizing constant included (proper, or intrinsic with the pseudo-determinant over its range).
+
+The outer parameter vector is \f$u = (u_0, \dots, u_{n_{\mathrm{hyp}} - 1}, \psi)\f$ of length \f$n_u = n_{\mathrm{hyp}} + |\psi|\f$, where \f$u_0, \dots, u_{n_{\mathrm{hyp}} - 1}\f$ are the \f$n_{\mathrm{hyp}}\f$ free outer hyperparameter coordinates (`hyperparameters`, whose natural values \f$\phi_a(u_a)\f$ are returned by \ref laplace::engine::laplace_marginal_criterion::natural_hyperparameters "natural_hyperparameters()") and \f$\psi\f$ are coordinates of \f$x\f$ (`outer_coordinates`) held in the inner fit and estimated on the criterion. Any coordinates passed in `fixed` stay fixed at their initial values in `x0` (or at their value in the start when constructed without `x0`) and are not estimated; the remaining \f$q\f$ coordinates are free and integrated by the Laplace approximation. With \f$\hat x\f$ the inner minimum at \f$u\f$ and \f$H\f$ the observed Hessian of \f$F\f$ in the \f$q\f$ free coordinates at \f$\hat x\f$ (factorized by `sparse::sparse_ldlt`, whose `log_abs_determinant()` gives \f$\log|H|\f$), the criterion minimized is
+\f[
+V(u) = F(\hat x; u) + \frac{1}{2} \log|H| - \frac{q}{2} \log 2\pi,
+\f]
+which is minus the logarithm of the Laplace approximation of the marginal likelihood, with no constant left out (an intrinsic penalty is flat along its null space, so those directions are integrated against Lebesgue measure).
+
+### Expected information in the determinant
+
+Calling \ref laplace::engine::laplace_marginal_criterion::set_determinant_information "set_determinant_information()" with \ref laplace::engine::marginal_determinant_information "marginal_determinant_information::expected" replaces \f$H\f$ in the determinant with the expected information \f$I_E\f$. The default is `observed`, which gives \f$V\f$. Setting the determinant information drops the cached evaluation. Under `expected`, the criterion minimized is
+\f[
+V_E(u) = F(\hat x; u) + \frac{1}{2} \log|I_E| - \frac{q}{2} \log 2\pi,
+\f]
+where
+\f[
+I_E = \sum_{i=0}^{n-1} w_i X_i^\top K_i X_i + \nabla^2 \mathrm{pen}
+\f]
+is formed in the \f$q\f$ free coordinates at the same inner minimum \f$\hat x\f$ as \f$H\f$. Here \f$X_i\f$ maps \f$x\f$ to unit \f$i\f$'s linear predictors \f$\eta\f$, and \f$\nabla^2 \mathrm{pen}\f$ is the Hessian of the penalties. Unit \f$i\f$'s expected information in its predictors is \f$K_i = J_i^\top I(\theta_i) J_i\f$, where \f$J_i = \partial\theta_i / \partial\eta\f$ through the nodes and \f$I(\theta_i)\f$ is evaluated via \ref laplace::distrib::distrib_expected_info "distrib_expected_info()". This \f$I_E\f$ is the matrix assembled by the inner objective under `row_curvature::expected` on \ref engine_inner_objective "Objective and penalty terms".
+
+The inner fit, the polishing step (one Newton step with the factor of \f$H\f$), and the sensitivity directions \f$v_a\f$ (solves with \f$H\f$) stay unchanged under `expected`. The observed Hessian \f$H\f$ must still be positive definite at \f$\hat x\f$: if it is not, \f$V_E(u) = +\infty\f$ and `not_positive_definite` is incremented, as for \f$V\f$.
+
+The gradient and Hessian of \f$V_E\f$ are those of \f$V\f$ with \f$H^{-1}\f$ replaced by \f$I_E^{-1}\f$ in the traces of the determinant's derivative and in \f$\tau\f$, and with the third and fourth predictor derivatives of \f$-w\ell_i\f$ replaced by \f$w\,\partial_t K_{pq}\f$ and \f$w\,\partial^2_{tu} K_{pq}\f$ for a unit of weight \f$w\f$. With predictor indices \f$p, q, t, u \in \{0, \dots, R - 1\}\f$ and parameter indices \f$j, k, c, d \in \{0, \dots, P - 1\}\f$ (dropping the unit subscript on \f$K\f$ and \f$\theta\f$),
+\f[
+\begin{aligned}
+\partial_t K_{pq} &= \sum_{j, k=0}^{P-1} \Bigl( I'_{jk, t}\, \theta_{j, p}\, \theta_{k, q} + I_{jk}(\theta_{j, pt}\, \theta_{k, q} + \theta_{j, p}\, \theta_{k, qt}) \Bigr), \\
+\partial^2_{tu} K_{pq} &= \sum_{j, k=0}^{P-1} \Bigl( I''_{jk, tu}\, \theta_{j, p}\, \theta_{k, q} + I'_{jk, t}(\theta_{j, pu}\, \theta_{k, q} + \theta_{j, p}\, \theta_{k, qu}) + I'_{jk, u}(\theta_{j, pt}\, \theta_{k, q} + \theta_{j, p}\, \theta_{k, qt}) \\
+&\qquad\quad + I_{jk}(\theta_{j, ptu}\, \theta_{k, q} + \theta_{j, pt}\, \theta_{k, qu} + \theta_{j, pu}\, \theta_{k, qt} + \theta_{j, p}\, \theta_{k, qtu}) \Bigr),
+\end{aligned}
+\f]
+where \f$\theta_{j, p} = \partial\theta_j / \partial\eta_p\f$, \f$\theta_{j, pt} = \partial^2\theta_j / \partial\eta_p \partial\eta_t\f$, \f$\theta_{j, ptu} = \partial^3\theta_j / \partial\eta_p \partial\eta_t \partial\eta_u\f$, and
+\f[
+I'_{jk, t} = \sum_{c=0}^{P-1} \frac{\partial I_{jk}}{\partial\theta_c}\, \theta_{c, t}, \qquad
+I''_{jk, tu} = \sum_{c, d=0}^{P-1} \frac{\partial^2 I_{jk}}{\partial\theta_c \partial\theta_d}\, \theta_{c, t}\, \theta_{d, u} + \sum_{c=0}^{P-1} \frac{\partial I_{jk}}{\partial\theta_c}\, \theta_{c, tu}.
+\f]
+The expected passes read the nodes to order \f$3\f$ and the distribution's expected information to order \f$2\f$. Because the term from the inner minimum's second derivative in \f$u\f$ (the third derivative of \f$F\f$ along \f$v_a\f$ and \f$v_b\f$) stays observed, at the Hessian level the order-\f$4\f$ pass runs twice, once on the expected information and once on the observed log-density. On the two models measured in `docs/numerics.md`, a complete REML fit under `expected` costs \f$1.30\f$ to \f$1.58\f$ times the observed one across gcc with \f$1\f$ or \f$16\f$ threads and CUDA. Those models are a \f$100000\f$-row Gaussian model and a \f$2000\f$-row gamma model with a logistic curve; on both, the outer passes double while the inner fits do not change. On two negative binomial glmms the expected information itself dominates the cost: a REML fit under `expected` costs \f$10.6\f$ to \f$24.5\f$ times the observed one on a \f$5000\f$-row `negbin2` glmm, whose expected information is its own member, and \f$284\f$ to \f$1980\f$ times on a \f$300\f$-row zero-truncated `negbin2` glmm, whose expected information is the generic sum over the support.
+
+The constructor `laplace_marginal_criterion(m, penalties, hyperparameters, outer_coordinates, fixed, inner_newton)` without `x0` delegates to the constructor with `x0`, passing `row_model_start_value<List>(m)`. Either constructor throws `std::invalid_argument` if `x0` does not have length \f$N\f$ (when given) or if `row_model_start_value<List>(m)` throws (when `x0` is omitted), if any penalty is unnormalizable (`penalty_normalization::unnormalizable`, such as SCAD or MCP), if any smooth penalty has `beta_regularity()` below \f$2\f$ (for penalties with kinks, see \ref engine_kinked_penalties "Penalties with kinks"), if any hyperparameter index in \f$0, \dots, n_{\mathrm{hyp}} - 1\f$ is unused, if the outer vector is empty (`n_outer() < 1`), or if `penalty_set` or `row_model_objective` validation fails. Evaluating the gradient (`value_gradient()`) throws `std::invalid_argument` if any smooth penalty has `beta_regularity()` below \f$3\f$, and evaluating the Hessian (`value_gradient_curvature()`) throws `std::invalid_argument` if any smooth penalty has `beta_regularity()` below \f$4\f$ (or below \f$5\f$ under `marginal_kink_correction::cubic` when at least one index is near its kink) or if any estimated hyperparameter belongs to a penalty that is not \f$C^2\f$ in \f$\theta\f$ (`theta_regularity() < 2`).
+
+Each evaluation at a new \f$u\f$ maps \f$u_a\f$ to natural hyperparameters (returning \f$V(u) = +\infty\f$ if any natural value is non-finite), updates the inner objective, and starts `fit_inner()` from the previous inner minimum \f$\hat x\f$ (with \f$\psi\f$ set from \f$u\f$). An inner fit that does not succeed, a `stalled` one included, gives \f$V(u) = +\infty\f$, increments `inner_failures`, and records its status in `last_inner_failure`; a stalled one is also counted in `inner_stalls`. A stall at the resolution of the objective already ends as `converged_at_resolution`, a success (see \ref optimizers_second_order "Newton and trust region"), so a `stalled` status is a point the optimizer could not certify. After `fit_inner()`, the criterion always assembles the observed Hessian via `observed_value_gradient_curvature()` with no fallback to expected information, and factorizes \f$H\f$ with `sparse_ldlt::factorize()`. When polishing is enabled (the default; controlled by \ref laplace::engine::laplace_marginal_criterion::set_polishing "set_polishing()"), one Newton step \f$d = -H^{-1} g\f$ is taken on the free coordinates using that factor, `polishing_steps` is incremented, and the observed Hessian and objective are assembled and factorized again at the polished \f$\hat x\f$. Because the inner residual \f$d\f$ enters \f$\frac{1}{2}\log|H|\f$ at first order through \f$\tau^\top d\f$, polishing reduces the residual to \f$\|d\|^2\f$ at the cost of one extra order-2 assembly and one sparse factorization per evaluation. If `sparse_ldlt::factorize()` does not return `positive_definite`, \f$V(u) = +\infty\f$ and `not_positive_definite` is incremented, except on \ref engine_kinked_indefinite "route (ii)" of a kinked penalty. Under `marginal_determinant_information::expected`, after the polishing step and the factorization of \f$H\f$, the criterion assembles \f$I_E\f$ at \f$\hat x\f$ and factorizes it with `sparse_ldlt::factorize()`. If any entry of \f$I_E\f$ is not finite or its factorization does not return `positive_definite`, \f$V_E(u) = +\infty\f$, the derivatives are not evaluated, and `expected_not_positive_definite` is incremented. Whenever \f$V(u) = +\infty\f$, `value_gradient()` and `value_gradient_curvature()` fill the output gradient and Hessian with quiet NaN. Repeated calls at the same \f$u\f$ reuse cached values and derivatives.
+
+For the penalty contributions, write \f$P_a = \partial F / \partial u_a\f$ and \f$P_{ab} = \partial^2 F / \partial u_a \partial u_b\f$ at fixed \f$x\f$ (both zero for \f$\psi\f$). Through the bijectors \f$\theta_j = \phi_a(u_a)\f$, summed over all penalty terms and their replicates,
+\f[
+\begin{aligned}
+P_a &= \sum_{j:\, \mathrm{src}(j) = a} \phi_a'(u_a) \frac{\partial\,\mathrm{pen}}{\partial \theta_j}, \\
+P_{ab} &= \sum_{\substack{j:\, \mathrm{src}(j) = a \\ k:\, \mathrm{src}(k) = b}} \phi_a'(u_a)\,\phi_b'(u_b) \frac{\partial^2\,\mathrm{pen}}{\partial \theta_j \partial \theta_k} + \delta_{ab}\,\phi_a''(u_a) \sum_{j:\, \mathrm{src}(j) = a} \frac{\partial\,\mathrm{pen}}{\partial \theta_j},
+\end{aligned}
+\f]
+where \f$\mathrm{src}(j)\f$ is `theta_source[j]` and \f$\delta_{ab}\f$ is the Kronecker delta. Their spatial derivatives are \f$s_a = \nabla_x P_a\f$, \f$s_{ab} = \nabla_x P_{ab}\f$, \f$E_a = \nabla_x^2 P_a\f$, \f$E_{ab} = \nabla_x^2 P_{ab}\f$, and \f$\tau^{(a)}_c = \sum_{r, s=0}^{N-1} (H_I)_{rs}\, \partial^3 P_a / \partial x_r \partial x_s \partial x_c\f$ (all zero for \f$\psi\f$). Let \f$H_{\mathrm{full}}\f$ be the observed Hessian of \f$F\f$ in all \f$N\f$ coordinates, \f$g_{\mathrm{full}} = \nabla_x F(\hat x; u)\f$, and \f$\tau_c = \sum_{r, s=0}^{N-1} (H_I)_{rs}\, T_{rsc}\f$. With sensitivity \f$v_a = \mathrm{d}\hat x / \mathrm{d}u_a\f$ given by \f$v_a = -H_I s_a\f$ for a hyperparameter \f$a < n_{\mathrm{hyp}}\f$ and \f$v_a = e_c - H_I H_{\mathrm{full}} e_c\f$ for an outer coordinate \f$\psi_{a - n_{\mathrm{hyp}}}\f$ at index \f$c\f$ (\f$e_c\f$ the \f$c\f$-th coordinate unit vector), and with \f$\dot H_a = E_a + T[v_a]\f$, the gradient and Hessian of \f$V(u)\f$ are
+\f[
+\begin{aligned}
+(\nabla V)_a &= P_a + [a \ge n_{\mathrm{hyp}}]\, g_{\mathrm{full}}^\top e_c + \frac{1}{2}\bigl(\operatorname{tr}(H_I E_a) + \tau^\top v_a\bigr), \\
+(\nabla^2 V)_{ab} &= F_{2, ab} + \frac{1}{2}\Bigl(-\operatorname{tr}(H_I \dot H_a H_I \dot H_b) + \operatorname{tr}(H_I E_{ab}) + {\tau^{(a)}}^\top v_b + {\tau^{(b)}}^\top v_a + Q[H_I; v_a, v_b] + \tau^\top \hat x_{ab}\Bigr),
+\end{aligned}
+\f]
+where \f$[a \ge n_{\mathrm{hyp}}]\f$ is \f$1\f$ for \f$\psi\f$ and \f$0\f$ otherwise, \f$Q[H_I; v_a, v_b] = \sum_{r, s, t, w=0}^{N-1} (H_I)_{rs}\, Q_{rstw}\, v_{a, t}\, v_{b, w}\f$, and
+\f[
+\begin{aligned}
+F_{2, ab} &= P_{ab} + s_a^\top v_b + s_b^\top v_a + v_a^\top H_{\mathrm{full}} v_b, \\
+\hat x_{ab} &= -H_I \bigl(T[v_a, v_b] + E_b v_a + E_a v_b + s_{ab}\bigr).
+\end{aligned}
+\f]
+
+\ref laplace::engine::laplace_marginal_criterion::set_latent_inverse_route "set_latent_inverse_route()" selects how \f$H_I\f$ is formed via \ref laplace::engine::latent_inverse_route "latent_inverse_route". On `dense`, \f$H_I\f$ is formed as a dense \f$N \times N\f$ matrix by one sparse triangular solve per free coordinate, costing \f$8N^2\f$ bytes of memory on host and device and up to \f$N\f$ solves per new \f$u\f$. For the outer Hessian on `dense`, the term \f$\operatorname{tr}(H_I \dot H_a H_I \dot H_b)\f$ computes the dense \f$N \times N \times n_u\f$ device array \f$X_a = H_I \dot H_a\f$ (\f$n_u N^2\f$ doubles and \f$O(N\,\mathrm{nnz}(\dot H_a))\f$ work per direction), followed by \f$n_u(n_u + 1)/2\f$ device trace reductions. On `selected`, \ref laplace::sparse::sparse_ldlt::compute_selected_inverse "compute_selected_inverse()" (\ref sparse "Sparse linear algebra") computes \f$H^{-1}\f$ only on the sparsity pattern of the \f$L D L^\top\f$ factor, read through \ref laplace::sparse::sparse_ldlt::selected_inverse_entry "selected_inverse_entry()" with held rows and columns zeroed. Because the value, the gradient, and the outer passes read \f$H_I\f$ only at pairs of coordinates that meet in one block of rows or in one replicate of a penalty—all inside the factor's pattern—and every product \f$H_I w\f$ is a solve with the factor, these need nothing dense. For the outer Hessian on `selected`, each \f$\dot H_a\f$ is scattered onto the lower triangle of \f$H\f$ (with held rows and columns left out, since \f$H_I\f$ is zero there), one call to \ref laplace::sparse::sparse_ldlt::compute_selected_inverse_derivative "compute_selected_inverse_derivative()" per outer coordinate computes \f$\dot Z_a = -H_I \dot H_a H_I\f$, and \ref laplace::sparse::sparse_ldlt::selected_inverse_derivative_dot "selected_inverse_derivative_dot()" evaluates \f$\operatorname{tr}(H_I \dot H_a H_I \dot H_b) = -\sum_{ij} (\dot Z_a)_{ij} (\dot H_b)_{ij}\f$ for \f$a \le b\f$, forming nothing of size \f$N^2\f$. If an entry of \f$\dot H_a\f$ falls outside the pattern of \f$H\f$, the Hessian falls back to the dense trace products and increments `dense_trace_evaluations` (this never occurs on the tested models). The default route `automatic` uses `selected` for the value, the gradient and the outer Hessian; `dense` is used only when it is asked for. Under `marginal_determinant_information::expected`, both routes form \f$I_E^{-1}\f$ in place of \f$H_I\f$, while the solves \f$H^{-1} w\f$ stay on \f$H\f$.
+
+\ref laplace::engine::fit_marginal "fit_marginal(criterion, u0, newton)" runs `optimizers::minimize()` with `optimizers::newton_optimizer` on the dense \f$n_u \times n_u\f$ Hessian and returns a \ref laplace::engine::marginal_fit_report "marginal_fit_report" containing the optimizer report, \ref laplace::engine::marginal_criterion_counts "marginal_criterion_counts", and the final `inner_point`. In `marginal_criterion_counts`, `latent_inverse_used` records the route of the last evaluation of the derivatives (`dense` or `selected`, never `automatic`), `factor_nonzeros` records the entries of the factor of \f$H\f$ below its diagonal at the last factorization, `dense_trace_evaluations` counts outer Hessians whose traces formed the dense \f$H_I\f$ (on `dense`, or on `selected` as a fallback when an entry of \f$\dot H_a\f$ falls outside the pattern of \f$H\f$), and `seconds_factorization`, `seconds_inverse`, `seconds_to_device`, and `seconds_trace_products` record the time spent factorizing \f$H\f$, forming \f$H^{-1}\f$, copying \f$H_I\f$ on the information layout to the device, and computing the traces \f$\operatorname{tr}(H_I \dot H_a H_I \dot H_b)\f$ by dense products on the device or derivatives of the selected inverse (alongside `polishing_steps`, `seconds_observed`, and `seconds_penalties`).
+
+In `benchmarks/engine_scale.cpp` (gcc with 12 threads and CUDA on an RTX 4070 SUPER; \f$G\f$ groups of 20 rows, one grouping with \f$A = 3\f$ outer coordinates or two crossed groupings with \f$A = 4\f$), one evaluation of the value and gradient at the start compares the two routes as follows (`compute_selected_inverse()` itself takes 25 ms at one grouping with \f$G = 10^6\f$, \f$N \approx 10^6\f$, and 17.4 ms for the crossed case at \f$G = 10^3\f$):
+
+| Case | gcc `dense` | gcc `selected` | CUDA `dense` | CUDA `selected` |
+|---|---|---|---|---|
+| One grouping, \f$G = 10^3\f$ | 11.5 ms | 5.4 ms | 10.5 ms | 2.8 ms |
+| One grouping, \f$G = 10^4\f$ | 684 ms (0.85 GB) | 34 ms (0.05 GB) | 764 ms | 20 ms |
+| One grouping, \f$G = 10^5\f$ | (80 GB) | 306 ms (0.43 GB) | — | 191 ms |
+| One grouping, \f$G = 10^6\f$ | — | 2.96 s (4.25 GB) | — | — |
+| Crossed groupings, \f$G = 10^3\f$ | 1.06 s | 0.204 s | 1.23 s | 0.146 s |
+
+For the outer Hessian on `selected` (`engine_scale <case> parts`, gcc, 12 threads; second call, as the first also builds the factor's row structure once per pattern), one direction and contraction compare against factorization and selected inversion as follows:
+
+| Case | \f$N\f$ | Numeric factorization | Selected inverse | Derivative per direction | Contraction |
+|---|---|---|---|---|---|
+| One grouping, \f$G = 10^4\f$ | \f$10^4\f$ | 0.38 ms | 0.28 ms | 0.42 ms | 32 µs |
+| One grouping, \f$G = 10^5\f$ | \f$10^5\f$ | 5.0 ms | 2.4 ms | 5.0 ms | 0.33 ms |
+| One grouping, \f$G = 10^6\f$ | \f$10^6\f$ | 64 ms | 23 ms | 61 ms | 5.3 ms |
+| Crossed groupings, \f$G = 10^3\f$ | 3004 | 6.7 ms | 17.4 ms | 11.9 ms | 0.38 ms |
+| Crossed groupings, \f$G = 3 \times 10^3\f$ | 9004 | 49.6 ms | 0.192 s | 0.195 s | 3.5 ms |
+
+A direction costs \f$0.65\f$ to \f$1.1\f$ times a numeric factorization plus a selected inverse on one grouping, and \f$0.5\f$ to \f$0.8\f$ times on crossed groupings. One outer Hessian (\f$n_u = 3\f$ directions for one grouping, \f$4\f$ for crossed groupings, plus the selected inverse) costs 1.6 ms at one grouping with \f$G = 10^4\f$ (against about 2.1 s and 4.8 GB on `dense`), 17 ms at \f$G = 10^5\f$, and 0.21 s at \f$G = 10^6\f$ (where `dense` does not fit in memory). For crossed groupings (\f$n_u = 4\f$ directions), the parts cost 6.7 ms (numeric factorization), 17.4 ms (selected inverse), 11.9 ms (one derivative direction), and 0.38 ms (one contraction) at \f$G = 10^3\f$, and 49.6 ms, 0.192 s, 0.195 s, and 3.5 ms at \f$G = 3 \times 10^3\f$. Complete outer fits on gcc (12 threads) give the same criterion and outer point to the last digit on both routes; time and peak working set of the process:
+
+| Case | `dense` | `selected` |
+|---|---|---|
+| One grouping, \f$G = 10^4\f$ | 12.8 s, 4.06 GB | 0.20 s, 0.07 GB |
+| One grouping, \f$G = 10^5\f$ | does not fit | 1.73 s, 0.64 GB |
+| One grouping, \f$G = 10^6\f$ | does not fit | 17.6 s, 6.3 GB |
+| Crossed groupings, \f$G = 10^3\f$ | 7.19 s, 0.50 GB | 0.91 s, 0.11 GB |
+| Crossed groupings, \f$G = 3 \times 10^3\f$ | 205 s, 4.15 GB | 9.12 s, 0.51 GB |
+
+On crossed groupings `selected` is about 8 times faster than `dense` at \f$G = 10^3\f$ and about 22 times faster at \f$G = 3 \times 10^3\f$, with a fifth and about an eighth of the memory. For the inner fit from the start on gcc (12 threads), crossed groupings take 0.156 s at \f$G = 10^3\f$ (\f$N = 3004\f$) and 1.33 s at \f$G = 3 \times 10^3\f$ (\f$N = 9004\f$); for one grouping at \f$G = 10^4\f$, handing over the checked curvature factor instead of factorizing each curvature again reduces time and factorizations from 16 ms (4 factorizations) to 13 ms (2 factorizations). On the \f$10^6\f$-row gamma model with logistic curve, a complete outer fit takes 3.83 s on gcc, against 4.13–4.17 s before the selected inverse and the handed factor were introduced, with the same criterion and iterations.
+
+## Marginal fit example
+
+The host function below extends the Gaussian model of the example on \ref engine_inner_fit "Start and inner optimization" with a random group intercept \f$\alpha_g \sim \mathcal{N}(0, \sigma_\alpha^2)\f$, \f$\sigma_\alpha = e^{u_0}\f$, using a `distrib_penalty` over `univariate_as_multivariate<gaussian1_distrib>` reading outer coordinate `0` through `scalar_bijector::lower_bounded(0.0)`, and minimizes \f$V(u_0)\f$ with `fit_marginal()`:
+
+```cpp
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/univariate_as_multivariate.hpp>
+#include <laplace/engine/marginal_criterion.hpp>
+#include <laplace/penalty/distrib_penalty.hpp>
+#include <laplace/penalty/independent_product_penalty.hpp>
+
+#include <vector>
+
+laplace::engine::marginal_fit_report fit_gaussian_marginal(
+    const std::vector<double>& x_cov,
+    const std::vector<int>& group,
+    int n_groups,
+    const std::vector<double>& y) {
+  const int n = static_cast<int>(y.size());
+  const std::vector<double> ones(n, 1.0);
+
+  laplace::engine::row_model_spec spec;
+  spec.n_predictors = 2;
+  spec.n_global = 3;  // coordinates: 0 = beta0, 1 = beta1, 2 = gamma0, 3.. = alpha_g
+  spec.n_groups = n_groups;
+  spec.group_width = 1;
+  spec.group = group;
+  spec.y = y;
+  spec.design = {
+      laplace::engine::design_column(0, ones, 0),
+      laplace::engine::design_column(0, x_cov, 1),
+      laplace::engine::design_column(1, ones, 2),
+      laplace::engine::design_group_effect(spec, 0, ones, 0),
+  };
+
+  laplace::engine::pointwise_node sigma_node;
+  sigma_node.kind = laplace::engine::pointwise_node_kind::link;
+  sigma_node.input[0] = 1;
+  sigma_node.link = laplace::bijector::scalar_bijector{
+      laplace::bijector::scalar_bijector_map::log};
+  spec.nodes = {sigma_node};
+  spec.param_value = {0, 2};
+  spec.distrib = 0;
+
+  using list = laplace::engine::distrib_list<laplace::distrib::gaussian1_distrib>;
+  const laplace::engine::row_model model =
+      laplace::engine::build_row_model(spec, laplace::distrib::gaussian1_distrib::n_params);
+
+  using prior_law = laplace::distrib::univariate_as_multivariate<laplace::distrib::gaussian1_distrib>;
+  const laplace::penalty::distrib_penalty<prior_law> prior{prior_law(laplace::distrib::gaussian1_distrib{})};
+  std::vector<std::vector<int>> reps;
+  reps.reserve(n_groups);
+  for (int g = 0; g < n_groups; ++g) reps.push_back({spec.n_global + g});
+  const laplace::engine::penalty_term group_prior =
+      laplace::engine::make_penalty_term(prior, std::move(reps), {0});
+
+  const std::vector<laplace::engine::penalty_hyperparameter> hyper = {
+      {laplace::bijector::scalar_bijector::lower_bounded(0.0)},
+  };
+  std::vector<double> x0(model.n_coordinates(), 0.0);
+  laplace::engine::laplace_marginal_criterion<list> criterion(
+      model, {group_prior}, hyper, {}, {}, x0);
+
+  laplace::optimizers::optimizer_vector u0("u0", criterion.n_outer());
+  u0(0) = 0.0;
+  return laplace::engine::fit_marginal(criterion, u0);
+}
+```
+
+In `tests/engine/test_marginal_criterion.cpp`, central differences of \f$V\f$ and of \f$\nabla V\f$ at steps \f$h = 10^{-3}\f$ and \f$h/2\f$ (Richardson-extrapolated) start every evaluation from the inner minimum of the centre \f$u_0\f$. With polishing disabled, three cases (the Student \f$t\f$ prior, the shared hyperparameter, and the unstructured covariance) differ at \f$h = 10^{-3}\f$ by \f$10^{-7}\f$ because a decrement of \f$10^{-15}\f$ leaves an inner residual of about \f$10^{-8}\f$ in \f$x\f$ (entering \f$\frac{1}{2}\log|H|\f$ at first order through \f$\tau^\top d\f$), and the criterion of the frozen gamma reference fit (\f$V \approx 9178\f$) differs from the reference by \f$3.8 \times 10^{-8}\f$ in absolute value; with polishing enabled, every simulated case matches Richardson differences within \f$2.0 \times 10^{-10}\f$ (gradient) and \f$6.1 \times 10^{-11}\f$ (Hessian) on gcc, and within \f$5.7 \times 10^{-10}\f$ (gradient) and \f$1.2 \times 10^{-10}\f$ (Hessian) on CUDA, while that criterion matches the reference to \f$4.5 \times 10^{-11}\f$ in absolute value. An inner Newton that cannot certify any point ends `stalled` on the gamma model with a logistic curve, making the criterion \f$+\infty\f$ with one failure and one stall, whereas with the tests' inner options the same point is finite.
+
+## Accuracy and tests
+
+| Test suite and model | Reference or check | Tolerance |
+|---|---|---|
+| Marginal criterion: Gaussian (\f$n=400\f$, \f$G=10\f$, \f$\log\tau\f$ and scale coefficients) | Richardson differences (gcc error \f$1.3 \times 10^{-10}\f$ / \f$22\f$ grad, \f$1.6 \times 10^{-11}\f$ / \f$735\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Gamma logistic curve (\f$n=400\f$, \f$G=10\f$, \f$\log\tau, \log\phi\f$) | Richardson differences (gcc error \f$4.0 \times 10^{-11}\f$ / \f$62\f$ grad, \f$3.1 \times 10^{-11}\f$ / \f$144\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Student \f$t\f$ (\f$n=300\f$, no penalty, \f$\log\nu\f$) | Richardson differences (gcc error \f$3.4 \times 10^{-11}\f$ / \f$4.2\f$ grad, \f$2.7 \times 10^{-12}\f$ / \f$16\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Student \f$t\f$ prior (\f$n=400\f$, \f$\log\sigma, \log\nu\f$, 1 coeff.) | Richardson differences (gcc error \f$1.2 \times 10^{-10}\f$ / \f$60\f$ grad, \f$2.5 \times 10^{-11}\f$ / \f$653\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Pseudo-Huber prior (\f$n=400\f$, \f$\log\sigma, \log\nu\f$) | Richardson differences (gcc error \f$5.7 \times 10^{-11}\f$ / \f$0.24\f$ grad, \f$7.4 \times 10^{-12}\f$ / \f$10\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Shared \f$\tau\f$ across two predictors' effects (\f$n=500\f$, \f$G=12\f$) | Richardson differences (gcc error \f$9.6 \times 10^{-11}\f$ / \f$14\f$ grad, \f$3.8 \times 10^{-11}\f$ / \f$116\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Unstructured covariance over two predictors (\f$n=500\f$, log-Cholesky) | Richardson differences (gcc error \f$2.0 \times 10^{-10}\f$ / \f$8.2\f$ grad, \f$3.3 \times 10^{-11}\f$ / \f$196\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Two crossed groupings (\f$n=600\f$, widths 2 and 1, 3 \f$\log\tau\f$, 1 coeff.) | Richardson differences (gcc error \f$1.6 \times 10^{-10}\f$ / \f$4.9\f$ grad, \f$5.0 \times 10^{-11}\f$ / \f$115\f$ Hess) | \f$10^{-8}(1 + \text{scale})\f$ |
+| Marginal criterion: Covariance and precision forms (\f$n=400\f$, `mvgaussian1` vs `mvgaussian2`) | Richardson differences (gcc \f$7.3 \times 10^{-11}\f$ / \f$112\f$, \f$6.1 \times 10^{-11}\f$ / \f$542\f$); agreement at opposite \f$\theta\f$ | \f$10^{-8}(1 + \text{scale})\f$; \f$10^{-10}\f$ rel. (\f$V\f$), \f$10^{-8}(1 + |\nabla V|_a)\f$ (grad) |
+| Marginal criterion: the ten models of the nine simulated cases (routes) | `selected` and `automatic` against `dense` (`dense_trace_evaluations` 0 on `selected` and `automatic`); grad difference relative to \f$1 +\f$ scale at most \f$9.0 \times 10^{-16}\f$ (gcc) and \f$6.3 \times 10^{-15}\f$ (CUDA), value identical on gcc and within \f$3.4 \times 10^{-13}\f$ on CUDA; selected vs dense Hess difference at most \f$2 \times 10^{-16}\f$ of scale (\f$1.1 \times 10^{-13}\f$ abs.) on gcc and \f$1.8 \times 10^{-15}\f$ of scale (\f$2.3 \times 10^{-13}\f$ abs.) on CUDA | \f$10^{-12}(1 + |V|)\f$ (value), \f$10^{-10}(1 + \text{scale})\f$ (grad, Hess), exact `dense_trace_evaluations` |
+| Marginal criterion: Gaussian B-spline + group prior + scale (\f$n=2000\f$, 4 outer coordinates) | Frozen reference optimum (matches \f$V \approx 952\f$ within \f$9 \times 10^{-13}\f$ absolute; full fit from \f$u = 0\f$ within \f$3.8 \times 10^{-8}\f$ in 8 iterations) | \f$10^{-10}\f$ rel. (\f$V\f$), \f$\|\nabla V\|_\infty \le 10^{-5}\f$, \f$\|u - u_{\mathrm{ref}}\|_\infty \le 10^{-5}\f$ |
+| Marginal criterion: Gamma logistic curve + asymptote (\f$n=2000\f$, 2 outer coordinates) | Frozen reference optimum (matches \f$V \approx 9178\f$ within \f$4.5 \times 10^{-11}\f$ absolute; full fit within \f$6 \times 10^{-8}\f$ in 5 steps) | \f$10^{-10}\f$ rel. (\f$V\f$), \f$\|\nabla V\|_\infty \le 10^{-5}\f$, \f$\|u - u_{\mathrm{ref}}\|_\infty \le 10^{-5}\f$ |
+| Marginal criterion: Poisson, Bernoulli, `negbin2` glmms (\f$n=600\f$, \f$G=12\f$, \f$\log\tau\f$) | Richardson differences (largest \f$5.8 \times 10^{-10}\f$ / \f$7.0\f$ grad, \f$2.4 \times 10^{-11}\f$ / \f$7.6\f$ Hess.); marginal fit in \f$4\f$ or \f$5\f$ outer iterations, final gradient at most \f$1.2 \times 10^{-9}\f$ | \f$10^{-8}(1 + \mathrm{scale})\f$, \f$|\nabla V| \le 10^{-6}\f$ |
+| Marginal criterion: Poisson with two crossed groupings (\f$n=500\f$, \f$G=8\f$, \f$H=6\f$, 2 \f$\log\tau\f$) | Richardson differences (\f$6.6 \times 10^{-10}\f$ / \f$2.6\f$ grad, \f$3.5 \times 10^{-11}\f$ / \f$11\f$ Hess.) | \f$10^{-8}(1 + \mathrm{scale})\f$ |
+| Marginal criterion: Poisson B-spline under a second-difference prior (\f$n=400\f$, 9 columns, \f$\log\lambda\f$) | Richardson differences (\f$5.4 \times 10^{-10}\f$ / \f$0.42\f$ grad, \f$4.5 \times 10^{-12}\f$ / \f$1.0\f$ Hess.) | \f$10^{-8}(1 + \mathrm{scale})\f$ |
+| Marginal criterion without `x0`: Poisson, Bernoulli, `negbin2` glmms (\f$n=600\f$, \f$G=12\f$, \f$\log\tau\f$) | Same marginal fit as from \f$0\f$ (on gcc in the same outer iterations and inner fits) | \f$10^{-9}\f$ rel. (\f$V\f$), \f$10^{-6}\f$ (outer coordinate) |
+| Expected determinant: Gaussian (\f$n=400\f$, \f$G=10\f$, \f$\log\tau\f$ and scale coefficients) | Richardson differences of \f$V_E\f$ and \f$\nabla V_E\f$, agreement with \f$V\f$, and `selected` / `automatic` vs `dense` (gcc error \f$1.26 \times 10^{-10}\f$ / \f$22.1\f$ grad, \f$1.60 \times 10^{-11}\f$ / \f$735\f$ Hess; routes within \f$6 \times 10^{-15}\f$ across the three models) | \f$10^{-8}(1 + \mathrm{scale})\f$ (diff.), \f$10^{-12}\f$ rel. (\f$V_E = V\f$), \f$10^{-12}(1 + |V_E|)\f$ and \f$10^{-10}(1 + \mathrm{scale})\f$ (routes) |
+| Expected determinant: Gamma logistic curve (\f$n=400\f$, \f$G=10\f$, \f$\log\tau, \log\phi\f$) | Richardson differences of \f$V_E\f$ and \f$\nabla V_E\f$, and `selected` / `automatic` vs `dense` (gcc error \f$4.68 \times 10^{-11}\f$ / \f$61.9\f$ grad, \f$3.14 \times 10^{-11}\f$ / \f$144\f$ Hess) | \f$10^{-8}(1 + \mathrm{scale})\f$ (diff.), \f$10^{-12}(1 + |V_E|)\f$ and \f$10^{-10}(1 + \mathrm{scale})\f$ (routes) |
+| Expected determinant: Student \f$t\f$ (\f$n=300\f$, separable, \f$\log\nu\f$) | Richardson differences of \f$V_E\f$ and \f$\nabla V_E\f$, and `selected` / `automatic` vs `dense` (gcc error \f$4.57 \times 10^{-11}\f$ / \f$4.12\f$ grad, \f$2.44 \times 10^{-12}\f$ / \f$16.4\f$ Hess) | \f$10^{-8}(1 + \mathrm{scale})\f$ (diff.), \f$10^{-12}(1 + |V_E|)\f$ and \f$10^{-10}(1 + \mathrm{scale})\f$ (routes) |
+| Expected determinant: `negbin2` glmm (\f$n=300\f$, \f$G=8\f$, \f$\log\tau\f$ and size intercept, its own expected information) | Richardson differences of \f$V_E\f$ and \f$\nabla V_E\f$ (gcc error \f$6.26 \times 10^{-11}\f$ / \f$6.97\f$ grad, \f$1.84 \times 10^{-12}\f$ / \f$46.3\f$ Hess) | \f$10^{-8}(1 + \mathrm{scale})\f$ |
+| Expected determinant: Poisson and Bernoulli glmms (\f$n=600\f$, \f$G=12\f$, canonical links, \f$\log\tau\f$) | \f$V_E\f$, \f$\nabla V_E\f$, and \f$\nabla^2 V_E\f$ against \f$V\f$ (value difference \f$0\f$ on gcc) | \f$10^{-12}\f$ rel. (\f$V_E\f$), \f$10^{-10}(1 + \mathrm{scale})\f$ (grad, Hess) |
+| Expected determinant: Gaussian with expected information scaled by \f$1\f$, \f$-1\f$, and NaN (\f$n=400\f$, \f$G=10\f$) | Factor \f$1\f$: \f$V_E\f$ vs `gaussian1`; factors \f$-1\f$ and NaN: \f$+\infty\f$, NaN gradient, `expected_not_positive_definite == 1`, `not_positive_definite == 0` | bit-for-bit (\f$1\f$), exact (\f$-1\f$, NaN), \f$10^{-12}\f$ rel. (back to `observed`) |
+| Expected determinant: Gamma logistic curve marginal fit under \f$V_E\f$ (\f$n=400\f$, \f$G=10\f$, \f$\log\tau, \log\phi\f$) | Marginal fit from same start as observed fit (gcc gradient below \f$10^{-9}\f$ in \f$4\f$ outer iterations, \f$\log\tau = -1.30865\f$ vs \f$-1.31015\f$ under \f$V\f$, \f$10\f$ outer passes vs \f$5\f$) | \f$\|\nabla V_E\|_\infty \le 10^{-6}\f$ |
+*/

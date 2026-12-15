@@ -1,0 +1,82 @@
+/**
+\addtogroup engine_row_kernels
+
+## Row kernels and blocking
+
+On the host, \ref laplace::engine::assemble_row_model "assemble_row_model\<List\>(m, x, q, out)" switches on `m.distrib` within `distrib_list<Ds...>` only and launches `assemble_rows<D, Q, Smooth>()` over the blocks using `Kokkos::Experimental::ScatterView`, then copies the result into `row_assembly`; the kernel of a distrib is compiled once at its own \f$P\f$ and holds no switch on \f$R\f$. Inside each kernel, the per-unit node walk evaluates nodes in topological order up to the derivative order required by `q` and no higher. Each block accumulates its local value, local gradient, and local lower-triangular Hessian in thread-local buffers of size at most \f$L\f$ and \f$L(L+1)/2\f$ and contributes its sums once.
+
+Let \f$\ell_i = \log f(y_i; \theta_i)\f$ denote the log-density (or log-mass) of unit \f$i\f$ at parameter vector \f$\theta_i = (\theta_{i,0}, \dots, \theta_{i,P-1})\f$ and \f$w_i\f$ its weight (`1.0` when `weight` is empty). The four values of \ref laplace::engine::row_quantity "row_quantity" compute:
+- `value`: node order \f$0\f$, returning \f$f(x) = -\sum_{i=0}^{n-1} w_i \ell_i\f$.
+- `gradient`: node order \f$1\f$, returning \f$f(x)\f$ and \f$\nabla f(x)\f$.
+- `observed_information`: node order \f$2\f$, returning \f$f(x)\f$, \f$\nabla f(x)\f$, and the observed Hessian \f$\nabla^2 f(x)\f$.
+- `expected_information`: node order \f$1\f$, returning \f$f(x)\f$, \f$\nabla f(x)\f$, and \f$\sum_{i=0}^{n-1} w_i J_i^\top I(\theta_i) J_i\f$, where \f$J_i = \mathrm{d}\theta_i / \mathrm{d}x\f$ and \f$I(\theta_i)\f$ is the distribution's expected information matrix.
+
+With \f$\theta = \theta(\eta)\f$, the chain rule from parameters \f$\theta\f$ to linear predictors \f$\eta\f$ gives
+\f[
+\begin{aligned}
+\frac{\partial \ell}{\partial \eta_a} &= \sum_{j=0}^{P-1} \ell_j\, \theta_{j, a}, \\
+\frac{\partial^2 \ell}{\partial \eta_a \partial \eta_b} &= \sum_{j=0}^{P-1} \ell_j\, \theta_{j, ab} + \sum_{j=0}^{P-1} \sum_{k=0}^{P-1} \ell_{jk}\, \theta_{j, a}\, \theta_{k, b}, \\
+\mathbb{E}\!\left[-\frac{\partial^2 \ell}{\partial \eta_a \partial \eta_b}\right] &= \sum_{j=0}^{P-1} \sum_{k=0}^{P-1} I_{jk}\, \theta_{j, a}\, \theta_{k, b},
+\end{aligned}
+\f]
+where \f$\ell_j = \partial \ell / \partial \theta_j\f$, \f$\ell_{jk} = \partial^2 \ell / \partial \theta_j \partial \theta_k\f$, and \f$I_{jk} = \mathbb{E}[-\ell_{jk}]\f$. In the expected information, the second derivatives \f$\theta_{j, ab}\f$ of the nodes multiply the score \f$\ell_j\f$, whose expectation under the model is zero; those terms drop out, so `expected_information` requires the nodes to order one only. Because \f$\eta_r(i)\f$ is affine in \f$x\f$, derivatives in \f$x\f$ follow by multiplying those in \f$\eta\f$ by the stored design entries \f$v_{ie}\f$.
+
+In the row kernels and outer passes, \f$\ell\f$ is `logpdf()` for a continuous distrib and `logpmf()` for a discrete one, chosen at compile time from `D::kind`. At order five in the outer pass, the log-density's fifth derivatives in the parameters come from `logpdf_d5()` or `logpmf_d5()`, and the per-unit node walk at \f$K = 5\f$ propagates fifth derivatives through each node via `chain_rule_d5()`. A Poisson, Bernoulli, or negative binomial response therefore goes through the same kernels, inner fit, and marginal criterion. The expected information \f$I(\theta)\f$ is evaluated by \ref laplace::distrib::distrib_expected_info "distrib_expected_info()" in \ref distrib_generic "the generic routes", which calls the distrib's `expected_info()` member when it has one and the library's generic route otherwise. For a discrete distrib without an `expected_info()` member, that generic route sums over the support; \ref laplace::distrib::negbin2_distrib "negbin2_distrib" provides its own `expected_info()` member (\ref distrib_negbin2 "distrib_negbin2"). The accuracy table below summarizes checks of derivatives, expected curvature, and fits on GLMs, GLMMs with a Gaussian prior on a group intercept, two crossed groupings, and a B-spline term for Poisson with a log link, Bernoulli with a logit link, and `negbin2` with its mean and size on separate predictors.
+
+### Where a block's sums live
+
+Each row kernel and outer pass gathers a block's \f$L\f$ local coordinates \f$x_l\f$, accumulates the block's unit contributions in local sums, and adds them to the output once per block. Those local sums are the local gradient and lower-triangular Hessian in the row kernels, and \f$\tau_{\mathrm{lik}}\f$ together with the order-\f$4\f$ arrays \f$T_{\mathrm{lik}}[v_a]\f$, \f$T_{\mathrm{lik}}[v_a, v_b]\f$, \f$q_{\mathrm{lik}, ab}\f$, and local directions (defined on \ref engine_outer_passes "Outer passes") in the outer passes. On the `stack` route (one of the two values of \ref laplace::engine::row_accumulator_route "row_accumulator_route"), they sit in fixed-size arrays on the thread's stack. Row kernels use it when \f$L \le \f$ \ref laplace::engine::row_stack_local_capacity "row_stack_local_capacity" (\f$32\f$), and outer passes when \f$L \le \f$ \ref laplace::engine::row_outer_stack_local_capacity "row_outer_stack_local_capacity" (\f$16\f$) and the number of outer directions \f$A \le \f$ \ref laplace::engine::row_outer_stack_direction_capacity "row_outer_stack_direction_capacity" (\f$4\f$). Otherwise the kernel takes the `scratch` route, launching a `Kokkos::TeamPolicy` with one block per thread and keeping the same sums in a buffer of the block's own size per thread in level-\f$1\f$ team scratch memory (`set_scratch_size(1, Kokkos::PerThread(bytes))`). For a row kernel, \ref laplace::engine::row_block_scratch_bytes "row_block_scratch_bytes()" returns \f$8L\f$ bytes for `value`, \f$16L\f$ bytes for `gradient`, and \f$8\bigl(2L + L(L + 1)/2\bigr)\f$ bytes for `observed_information` or `expected_information`, holding \f$x_l\f$ and the requested local gradient and lower-triangular Hessian. The route is chosen on the host from \f$L\f$ and \f$A\f$ alone, never from the distribution. Each kernel's body is written once and included in the lambda of each route, so the two routes carry out the same arithmetic and differ only in where the sums are stored. The team size \f$T\f$ returned by \ref laplace::engine::row_scratch_team_size "row_scratch_team_size()" is \f$16\f$ on a device, halved while \f$T\f$ times the per-thread bytes exceeds Kokkos's level-\f$1\f$ scratch limit per team (and \f$0\f$ if one thread alone exceeds it), and \f$1\f$ on the host. \ref laplace::engine::row_kernel_counts "row_kernel_counts::accumulator_route_used" and \ref laplace::engine::marginal_criterion_counts "marginal_criterion_counts::outer_accumulator_route_used" record which route the last row kernel and the last outer pass took.
+
+On the `scratch` route, the threads holding a buffer at once are the teams launched times the team size \f$T\f$, capped at the device's resident threads. Their total scratch bytes must fit \ref laplace::engine::row_model_spec "row_model_spec::scratch_memory_limit" when nonzero, or on a CUDA device the free memory less \f$8N^2\f$ bytes, \f$170\f$ MB, and \f$10\f$ per cent (with no bound on the host or other devices unless the limit is set). Beyond the device's free memory the driver pages instead of failing, with the measured slowdown reported in `docs/numerics.md`, so the engine checks this bound itself. \ref laplace::engine::build_row_model "build_row_model()" checks the observed-information kernel when \f$L > 32\f$, while the \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" constructor and \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()" check the order-\f$4\f$ pass when \f$L > 16\f$ or \f$A > 4\f$. A model that exceeds the limit is refused with `std::invalid_argument` naming the kernel, bytes per thread, team count and size, and memory figure, for example: `build_row_model: the information kernel of this model (40 local slots) needs 7200 bytes of scratch per thread; 12 teams of 16 threads need 1.38 MB and the scratch_memory_limit is 0.00100 MB`. A kernel whose per-thread buffer exceeds a team's level-\f$1\f$ scratch limit by itself is refused with `std::invalid_argument` as well.
+
+On MSVC with CUDA, a translation unit that instantiates the row kernels for many distribs may need the compiler option `/bigobj` (`-Xcompiler=/bigobj` for `nvcc`), which the project's own build sets for its tests and benchmarks.
+
+### The node layer
+
+The node layer performs every step of a unit that does not depend on the distrib, in functions shared by every distrib with the same \f$P\f$. In the forward step, it computes the linear predictors \f$\eta\f$ from the design, walks the pointwise nodes, and evaluates \f$\theta\f$. A distrib's kernel calls the distrib between the forward and backward steps. In the backward step, the node layer applies the chain rule from \f$\theta\f$ to \f$\eta\f$ and spreads the result over the design entries, or runs the outer pass's contractions. Let \f$E\f$ denote the number of directions of a unit's tensors: \f$R\f$, or \f$R + 1\f$ in a model with a `smooth_of_value` node.
+
+The node layer has a compile-time form and a run-time form. The compile-time form holds the unit values as `predictor_value<E, K>` for \f$E = 1, \dots, 4\f$, chosen by a switch inside the shared functions. The run-time form takes \f$E\f$, \f$P\f$, and the number of a node's inputs at run time, and keeps every value and array in a per-thread workspace for one unit on the `scratch` route after the block's sums. A value at order \f$K\f$ is the run \f$(v, \partial^1, \dots, \partial^K)\f$, where the block of order \f$k\f$ holds \f$\binom{E + k - 1}{k}\f$ numbers packed on sorted tuples as in the compile-time form. For every order \f$k \le 5\f$, it evaluates the chain rule by enumerating the set partitions of the \f$k\f$ positions and summing only over the inputs whose derivative along a block is nonzero.
+
+On the host, \ref laplace::engine::row_runtime_layer "row_runtime_layer(view)" is `true` when \f$E > 4\f$ or \f$P > 8\f$, where \f$E\f$ is the number of directions (\f$R\f$, plus one with a `smooth_of_value` node), and `false` otherwise. The run-time form runs when it is `true`, and the compile-time form runs otherwise. Above \f$P = 8\f$, the compile-time chain rules of orders \f$3\f$ and \f$4\f$ unpack the distrib's derivatives into \f$P^3\f$ and \f$P^4\f$ doubles on the thread's stack. Measured with gcc `-fstack-usage`, the stack frame of the order-\f$4\f$ chain rule is \f$38\f$ KB at \f$P = 8\f$ and \f$435\f$ KB at \f$P = 15\f$, against \f$0.4\f$ KB for any function of the run-time form.
+
+The size returned by \ref laplace::engine::row_block_scratch_bytes "row_block_scratch_bytes()" includes the workspace, and the same memory check applies. The bytes per thread of the workspace measured with `benchmarks/engine_node_layer.cpp` are:
+
+| Directions | Row observed information (whole buffer) | Outer pass order 4 | Outer pass order 5 |
+|---|---|---|---|
+| \f$E = 2\f$ | 664 | 1336 | 1592 |
+| \f$E = 4\f$ | 1424 | 8000 | 11392 |
+| \f$E = 8\f$ | 5328 | 77320 | 148040 |
+
+Measured on gcc with \f$4\f$ threads (best of \f$3\f$ runs), the wall-time ratio of the run-time form to the compile-time form on the same model is:
+
+| Kernel | \f$E = 2\f$ | \f$E = 4\f$ |
+|---|---|---|
+| Row gradient | 1.09 | 1.10 |
+| Row observed information | 1.25 | 1.27 |
+| Outer pass order 4 | 3.03 | 2.30 |
+| Outer pass order 5 | 3.60 | 2.22 |
+
+## Accuracy and tests
+
+| Test suite and model | Reference or check | Tolerance |
+|---|---|---|
+| Row kernels: Gaussian (\f$n=300\f$, \f$G=10\f$, log link on \f$\sigma\f$) | Dense hand-written reference (value, gradient, observed, expected) | \f$10^{-12}\f$ of max scale |
+| Row kernels: Gamma (\f$n=300\f$, \f$G=10\f$, logistic curve with log link) | Dense hand-written reference (value, gradient, observed, expected) | \f$10^{-12}\f$ of max scale |
+| Row kernels: Gaussian with two crossed groupings (\f$n=300\f$, \f$G=6\f$ width \f$2\f$, \f$H=5\f$ width \f$1\f$) | Dense hand-written reference (value, gradient, observed, expected) | \f$10^{-12}\f$ of max scale |
+| Row kernels: Student \f$t\f$ (\f$n=300\f$, separable) | Dense hand-written reference (value, gradient, observed, expected) | \f$10^{-12}\f$ of max scale |
+| Row kernels: all four models | Value of every kernel and gradient of the three that give it vs `observed_information`; central differences (\f$h_j = 10^{-5}(1 + |x_j|)\f$) | \f$10^{-13}\f$ relative or of largest gradient entry; \f$10^{-7}\f$ of `scale + 1` |
+| Log-mass orders \f$1\f$ to \f$4\f$ of binomial, `betabinom`, Poisson, Bernoulli, `negbin2` at edge units (\f$y = 0\f$, \f$y = n\f$, sizes up to \f$1000\f$, counts up to \f$500\f$) | Richardson differences of the order below, relative to \f$1 + |\cdot|\f$ (largest \f$1.8 \times 10^{-9}\f$) | \f$10^{-7}\f$ |
+| Accumulator routes: Gaussian location-scale at the stack capacities (\f$32\f$ local slots in row kernels, \f$16\f$ slots and \f$4\f$ directions in outer passes, \f$n=4000\f$) | Stack vs forced scratch route on every output (identical on one host thread: \f$0\f$ of \f$37264\f$ and \f$0\f$ of \f$19192\f$ numbers differ; at most \f$1.6 \times 10^{-16}\f$ rel. on gcc at \f$8\f$ and \f$16\f$ threads, \f$8.9 \times 10^{-16}\f$ on CUDA) | exact on one host thread; \f$10^{-14}\f$ rel. |
+| Accumulator routes: Gaussian location-scale beyond the stack capacities (\f$40\f$ local slots, \f$6\f$ directions, \f$n=3000\f$) | Value, gradient, information, \f$\tau_{\mathrm{lik}}\f$, \f$T_{\mathrm{lik}}[v_a]\f$, \f$T_{\mathrm{lik}}[v_a, v_b]\f$, and \f$q_{\mathrm{lik}, ab}\f$ vs closed-form host reference on dense \f$N \times N\f$ arrays (largest \f$8.5 \times 10^{-15}\f$ rel.) | \f$10^{-13}\f$ rel. |
+| Accumulator routes: Gaussian linear model (\f$41\f$ local slots, \f$5\f$ blocks of \f$8\f$ coefficients, \f$\sigma\f$ held, \f$n=300\f$, \f$5\f$ outer coordinates) | Laplace criterion (\f$1.3 \times 10^{-15}\f$ rel.), its gradient (\f$6.9 \times 10^{-16}\f$ rel.), and REML fit (\f$1.3 \times 10^{-15}\f$ rel., dense gradient \f$2.3 \times 10^{-12}\f$ at optimum) vs dense Cholesky log marginal likelihood | \f$10^{-13}\f$ rel. (\f$V\f$, grad); \f$10^{-10}\f$ (dense grad at optimum) |
+| Accumulator routes: scratch refusals (`scratch_memory_limit` below the information kernel or order-4 pass; one thread above team level-1 scratch) | Refused with `std::invalid_argument` naming kernel, bytes, teams, and figure | exact |
+
+The test suite `tests/engine/test_node_layer.cpp` checks the run-time node layer on gcc with \f$1\f$ to \f$16\f$ threads, using the test-only distrib `tests/engine/wide_test_distrib.hpp`, a Student \f$t\f$ law with \f$P\f$ parameters whose location is \f$\mu_0 + \sum_{j \ge 3} \theta_j / (j - 1)\f$. Differences are measured as the largest absolute difference divided by the maximum of \f$1\f$ and the largest absolute reference value, over every output of the row kernels and of the outer passes of orders \f$3\f$ to \f$5\f$ observed and \f$3\f$ to \f$4\f$ expected (up to order \f$4\f$ at \f$R = P = 12\f$). The suite also verifies that a model with a `smooth_of_value` node keeps the compile-time form and that `build_row_model()` refuses \f$33\f$ linear predictors with `std::invalid_argument`.
+
+| Check | Measured | Bound |
+|---|---|---|
+| Run-time form forced against the compile-time form, six models with \f$R \le 3\f$ and one with \f$R = P = 4\f$ | \f$2.86 \times 10^{-16}\f$ | \f$5 \times 10^{-16}\f$ |
+| \f$R = P = 5, 6, 7, 8, 12\f$ (run-time) against the same likelihood written with \f$R = 3\f$ and `student_t1_distrib` (compile-time) | \f$1.74 \times 10^{-16}\f$ | \f$5 \times 10^{-16}\f$ |
+| Marginal criterion at \f$R = 6\f$, gradient against central differences, observed and expected information | \f$1.25 \times 10^{-8}\f$ | \f$3 \times 10^{-8}\f$ |
+| The same, Hessian | \f$5.02 \times 10^{-11}\f$ | \f$1.5 \times 10^{-10}\f$ |
+*/

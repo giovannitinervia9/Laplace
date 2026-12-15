@@ -104,28 +104,28 @@
 namespace laplace::engine {
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Largest number of local slots of a block whose sums the outer passes keep on the thread's stack; a block
  *        with more takes the scratch route.
  * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
 inline constexpr int row_outer_stack_local_capacity = 16;
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Largest number of outer directions for which the order-4 pass keeps its sums on the thread's stack; more
  *        take the scratch route.
  * \see row_accumulator_route, assemble_outer_rows(), \ref engine
  */
 inline constexpr int row_outer_stack_direction_capacity = 4;
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Largest number \f$J\f$ of vectors of the third-cumulant tensor that the order-5 pass reads; more are refused.
  * \see assemble_outer_rows(), assemble_outer_row_model(), \ref engine
  */
 inline constexpr int outer_cumulant_vector_capacity = 9;
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Which information enters \f$\log|\cdot|\f$ of laplace_marginal_criterion, and which tensors the outer passes read.
  * \see laplace_marginal_criterion::set_determinant_information(), assemble_outer_rows(), \ref engine
  */
@@ -135,61 +135,61 @@ enum class marginal_determinant_information : int {
 };
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Device matrix read by the outer passes: the directions (\f$N \times A\f$), column-major.
  * \see assemble_outer_rows(), \ref engine
  */
 using outer_matrix_view = Kokkos::View<const double**, Kokkos::LayoutLeft, row_model_view::mem>;
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Device vector read by the outer passes as \f$H^{-1}\f$ on the information layout: the entry at position \f$q\f$ is \f$H^{-1}_{rc}\f$ with \f$r\f$ = `row_model::information_row[q]` and \f$c\f$ = `information_column[q]`.
  * \see assemble_outer_rows(), \ref engine
  */
 using outer_information_view = Kokkos::View<const double*, row_model_view::mem>;
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Sizes of the output of an outer pass: \f$N\f$ coordinates, \f$A\f$ directions, the information layout.
  * \see assemble_outer_rows(), \ref engine
  */
 struct outer_pass_layout {
   int n = 0, n_directions = 0, information = 0;
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Number of sorted pairs \f$0 \le a \le b < A\f$ of outer directions.
    * \return \f$A(A + 1)/2\f$, where \f$A = \f$ `n_directions`.
    */
   LAPLACE_HD int n_pairs() const { return n_directions * (n_directions + 1) / 2; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the vector \f$\tau\f$ of length \f$N\f$ in the pass output.
    * \return Zero.
    */
   LAPLACE_HD int tau() const { return 0; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the matrix \f$T[v_a]\f$, in the information layout, for direction `a` in an order-4 pass output.
    * \param a Direction index \f$0 \le a < \f$ `n_directions`.
    * \return Zero-based offset \f$N + a \cdot \f$ `information`.
    */
   LAPLACE_HD int third_direction(int a) const { return n + a * information; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the vector \f$T[v_a, v_b]\f$ of length \f$N\f$ for pair index `ab` in an order-4 pass output.
    * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
    * \return Zero-based offset \f$N + A \cdot \f$ `information` \f$+ \mathrm{ab} \cdot N\f$.
    */
   LAPLACE_HD int third_pair(int ab) const { return n + n_directions * information + ab * n; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the scalar \f$q_{ab}\f$ for pair index `ab` in an order-4 pass output.
    * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
    * \return Zero-based offset \f$N + A \cdot \f$ `information` \f$+ \f$ `n_pairs()` \f$\cdot N + \mathrm{ab}\f$.
    */
   LAPLACE_HD int fourth_pair(int ab) const { return n + n_directions * information + n_pairs() * n + ab; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the scalar \f$h_{ab}\f$ (the fifth derivatives against \f$H^{-1}\f$ and the vector \f$m\f$) for
    *        pair index `ab` in an order-5 pass output.
    * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
@@ -197,7 +197,7 @@ struct outer_pass_layout {
    */
   LAPLACE_HD int fifth_mean_pair(int ab) const { return fourth_pair(n_pairs()) + ab; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the scalar \f$k_{ab}\f$ (the fifth derivatives against the third-cumulant tensor) for pair
    *        index `ab` in an order-5 pass output.
    * \param ab Lexicographic pair index \f$0 \le \mathrm{ab} < \f$ `n_pairs()`.
@@ -205,7 +205,7 @@ struct outer_pass_layout {
    */
   LAPLACE_HD int fifth_cumulant_pair(int ab) const { return fifth_mean_pair(n_pairs()) + ab; }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Total number of scalars in the output of the outer pass of the given order.
    * \param order Pass order (`3`, `4` or `5`).
    * \return `n` when `order == 3`, `fourth_pair(n_pairs())` when `order == 4`, `fifth_cumulant_pair(n_pairs())` when
@@ -215,7 +215,7 @@ struct outer_pass_layout {
     return order == 3 ? n : order == 4 ? fourth_pair(n_pairs()) : fifth_cumulant_pair(n_pairs());
   }
   /**
-   * \ingroup engine
+   * \ingroup engine_outer_passes
    * \brief Offset of the vector \f$\varphi = Q[\cdot, E_3]\f$ of length \f$N\f$ (the fourth derivatives against the
    *        third moment \f$E_3 = \mathrm{E}[\delta\otimes\delta\otimes\delta]\f$) in the output of an observed outer
    *        pass of order 4 or 5 given a third cumulant over its directions.
@@ -659,7 +659,7 @@ LAPLACE_HD_NOINLINE void outer_backward(const row_model_view& M, int i, int b, c
 }  // namespace detail_layer
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Executes the outer pass of order 3, 4 or 5 for distribution `D` and \f$R\f$ predictors, adding into `acc`.
  *
  * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to the pass's order.
@@ -844,7 +844,7 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
 }  // namespace detail_outer
 
 /**
- * \ingroup engine
+ * \ingroup engine_outer_passes
  * \brief Runs the outer pass of order 3, 4 or 5 and copies its output (outer_pass_layout) to the host.
  *
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
