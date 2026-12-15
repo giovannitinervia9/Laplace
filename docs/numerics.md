@@ -20280,3 +20280,46 @@ Points where `H` is not positive definite are refused (`+inf`, counted in `kink_
 | `crossed 700 gradient` | `1.011` | `1.011` | `0.957` |
 
 The kernel times are `0.7` to `33` ms, and the signs are mixed; criterion values are identical.
+
+## The scratch route's buffers held by the model, and the CUDA failures of the weekly round (2026-12-15)
+
+What. The CUDA round on d3ca6b2 failed 7 test cases (32 assertions), all of them in code added since the previous
+round. One of them came from device memory and the other six were test bounds.
+
+The scratch route (row_accumulator_route::scratch) of the row kernels and of the outer passes kept each block's sums
+in Kokkos level-1 team scratch. On CUDA, Kokkos 5.2.2 only grows that pool and frees it at Kokkos::finalize. The route
+now keeps them in a device View held by the model, row_model_view::scratch_buffer. A launch has one slot per block
+while the blocks are at most the size of a global Kokkos UniqueToken (the device's concurrency), and otherwise one
+slot per token, which a thread acquires and then releases. The buffer grows when a launch needs more, is never shrunk,
+and is freed with the model. The arithmetic, the team sizes and the memory checks are unchanged.
+
+Cost on gcc, engine_node_layer, 16 threads, 3 alternating runs with both build slots held: the median ratios new/old
+over the 24 timings of the run-time form (row gradient, row information, outer orders 4 and 5; E = 2, 4, 8 and the
+smooth models with E = 4, 5, 6) lie between 0.92 and 1.035.
+
+What remains: the CUDA stack reservation. This change does not repair the memory failure of the round
+(test_supernodal_ldlt.cpp:338: after test_node_layer, the 256-column root block found less than its 258 MB free
+and went to the host). The CUDA driver reserves the largest per-thread stack frame launched so far for every resident
+thread (about 86k on the test card) and never shrinks that reservation. The outer passes have frames of 109 to 130 KB
+at order 5 with library distribs, and up to 293 KB with the wide test distribs (cuobjdump -res-usage). Peak device
+memory, each test file alone on a 12.3 GB card: test_outer_order5 10.2 GB, test_smooth_runtime 10.3 GB,
+test_node_layer 11.7 GB. After one order-5 outer pass, about 10 GB therefore stay reserved for the life of the
+process. This is a library issue and is still open. The planned repair moves the outer kernels' large local arrays
+into the model's buffer. For now two tests put cudaLimitStackSize back to 1 KB, which releases the reservation:
+test_node_layer at the end of its cases (device memory falls from 11.75 to 0.82 GB), and test_supernodal_ldlt
+before its device-threshold case. The second reset is needed because the other order-5 engine tests raise the
+reservation to about 10 GB again later in the run.
+
+The bounds:
+
+- test_shared_block: the position table against the arithmetic layout. Over 4 runs on CUDA, 21, 20, 18 and 21
+  exact checks failed: the difference changes from run to run, so it comes from the order of the atomic accumulation,
+  not from the layout. The checks stay exact on the host. On CUDA the relative difference is bounded by 1.4e-14
+  (worst 9.33e-15 over 20 runs, times 1.5).
+- test_node_layer: run-time against compile-time forms 1.1e-15 on CUDA (worst 6.79e-16 over 10 runs); against the
+  rewritten model 1.1e-15 (worst 6.96e-16).
+- test_smooth_runtime: forced and padded 4.7e-16 on CUDA (worst 3.07e-16 over 10 runs).
+- test_box_cox_node: the response input against the distrib's own entries stays 0 on the host and is 2.7e-15 on
+  CUDA (worst 1.78e-15, from FMA in the kernel against a reference computed on the host).
+
+The gcc bounds are unchanged.

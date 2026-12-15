@@ -89,7 +89,7 @@
 // local sums of a block live on the thread's stack when the block has at most
 // row_outer_stack_local_capacity local slots and there are at most
 // row_outer_stack_direction_capacity directions, and otherwise in a buffer of
-// their own size per thread in team scratch memory (row_accumulator_route).
+// their own size per thread in the model's scratch buffer (row_model_view::scratch_buffer, row_accumulator_route).
 
 #include <laplace/engine/row_kernels.hpp>
 
@@ -736,7 +736,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #undef LAPLACE_ENGINE_OUTER_XI_BUF
 #undef LAPLACE_ENGINE_OUTER_RT
   } else {
-    // the scratch route: one block per thread, its sums in a buffer of the block's own size in level-1 team scratch
+    // the scratch route: one block per thread, its sums in a slot of the model's scratch buffer (row_model_view::scratch_buffer)
     using team_policy = Kokkos::TeamPolicy<exec>;
     using member = typename team_policy::member_type;
     // a smooth model's xi has the NB = R - 1 + Order bases of its smooth path (route b2)
@@ -747,7 +747,12 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     const int ts = row_scratch_team_size(bytes);
     if (ts == 0) throw std::invalid_argument("assemble_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
-    pol.set_scratch_size(1, Kokkos::PerThread(bytes));
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < M.n_blocks;
 #define LAPLACE_ENGINE_OUTER_XI_BUF xi_buf
 #define LAPLACE_ENGINE_OUTER_RT 1
     Kokkos::parallel_for(
@@ -755,12 +760,13 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws;
+          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws, (void)stride, (void)by_token;
           const int L = M.n_local();
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
           // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5, ph as doubles, the run-time layer's workspace ws (nws
           // doubles, none for the compile-time forms), then gi as ints (outer_block_scratch_bytes)
-          double* const xl = static_cast<double*>(t.thread_scratch(1).get_shmem(bytes));
+          const int slot = by_token ? token.acquire() : b;
+          double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
           double* const tau = xl + L;
           const detail_rows::scratch_rows hd{tau + L, LL};
           const detail_rows::scratch_rows rh{hd.p + (Order >= 4 ? nA * LL : 0), L};
@@ -780,6 +786,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/outer_block_body.inc>
 #endif
+          if (by_token) token.release(slot);
         });
 #undef LAPLACE_ENGINE_OUTER_XI_BUF
 #undef LAPLACE_ENGINE_OUTER_RT

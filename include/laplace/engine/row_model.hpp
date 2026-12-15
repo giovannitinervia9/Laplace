@@ -37,8 +37,8 @@
 // sizes row_stack_local_capacity (and, in the outer passes,
 // row_outer_stack_local_capacity and row_outer_stack_direction_capacity),
 // when the model's local slots and outer directions fit them; otherwise in a
-// buffer of run-time size per thread, in Kokkos team scratch memory of level 1
-// (row_accumulator_route). The route is chosen on the host from the model's
+// buffer of run-time size per thread, in a device buffer held by the model
+// (row_model_view::scratch_buffer, row_accumulator_route). The route is chosen on the host from the model's
 // sizes. A model whose buffers would not fit the device's memory is refused
 // with the bytes it needs (row_model_spec::scratch_memory_limit).
 
@@ -342,6 +342,10 @@ struct row_model_view {
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
   // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
   signed char param_value[row_param_capacity] = {};
+  /// The scratch route's buffers (row_accumulator_route::scratch): one slot of a block's sums per thread that
+  /// holds one, grown on the host by the launch that needs more and never shrunk; freed with this view, so a
+  /// model's device memory goes when the model goes. Empty until the first launch on the scratch route.
+  mutable dview scratch_buffer;
 
   /**
    * \ingroup engine_model_spec
@@ -584,6 +588,28 @@ inline void check_scratch(const std::string& who, const std::string& what, std::
                                 std::to_string(threads / T) + " teams of " + std::to_string(T) + " threads need " +
                                 megabytes(need) + " and " + (limit > 0 ? "the scratch_memory_limit is " : "the device has ") +
                                 megabytes(have) + (limit > 0 ? "" : " for them (free memory less 8 N^2 bytes, 170 MB and 10 per cent)"));
+}
+
+// One token per thread that holds a slot of the scratch buffer when the blocks outnumber the slots.
+using scratch_token = Kokkos::Experimental::UniqueToken<exec, Kokkos::Experimental::UniqueTokenScope::Global>;
+
+// Doubles of one slot for a buffer of `bytes` (the outer pass's buffer ends with ints, so bytes is rounded up).
+inline std::size_t slot_doubles(std::size_t bytes) { return (bytes + sizeof(double) - 1) / sizeof(double); }
+
+// The slots of a launch over n_blocks blocks: one per block while they are at most the token's size, else one per
+// token.
+inline int scratch_slots(int n_blocks, const scratch_token& token) {
+  return std::min(n_blocks, static_cast<int>(token.size()));
+}
+
+// Grows M's scratch buffer to slots x slot_doubles(bytes) doubles; the old buffer is released before the new one
+// is allocated, so the two are never held together.
+inline void reserve_scratch(const row_model_view& M, std::size_t bytes, int slots) {
+  const std::size_t need = static_cast<std::size_t>(slots) * slot_doubles(bytes);
+  if (M.scratch_buffer.extent(0) >= need) return;
+  M.scratch_buffer = row_model_view::dview();
+  M.scratch_buffer = row_model_view::dview(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "laplace::engine::scratch_buffer"), need);
 }
 
 }  // namespace detail_scratch

@@ -83,7 +83,11 @@ template <int K, class HostView>
 void check_response_input_order(const laplace::distrib::gaussian1_distrib& d, double y, const HostView& got) {
   constexpr int P = laplace::distrib::gaussian1_distrib::n_params;
   constexpr int N = P + 1;
-  constexpr double bound_adaptor = 0.0;
+  // 0 on the host, where the adaptor and the direct entry are the same arithmetic; on CUDA the kernel contracts
+  // into FMA and the reference is computed on the host: worst 1.78e-15 on the CUDA build of d3ca6b2 (2026-12-15),
+  // times 1.5
+  constexpr double bound_adaptor =
+      std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace> ? 0.0 : 2.7e-15;
   int total = 1;
   for (int a = 0; a < K; ++a) total *= N;
   std::vector<double> full(total, 0.0);

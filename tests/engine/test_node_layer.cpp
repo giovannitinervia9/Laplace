@@ -27,6 +27,10 @@
 #include <string>
 #include <vector>
 
+#if defined(KOKKOS_ENABLE_CUDA)
+#include <cuda_runtime_api.h>
+#endif
+
 namespace node_layer_test {
 
 namespace le = laplace::engine;
@@ -36,8 +40,11 @@ namespace lb = laplace::basis;
 using mem = le::row_model_view::mem;
 using namespace engine_test;
 
-constexpr double bound_forced = 5e-16;    // worst 2.86e-16, gcc 1 to 16 threads
-constexpr double bound_rewrite = 5e-16;   // worst 1.74e-16, gcc 1 to 16 threads
+constexpr bool on_device = !std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+// CUDA bounds (2026-12-15): the worst over 10 runs of the CUDA build of d3ca6b2, times 1.5; the order of the
+// atomic accumulation changes from run to run there
+constexpr double bound_forced = on_device ? 1.1e-15 : 5e-16;   // worst 2.86e-16, gcc 1 to 16 threads; 6.79e-16 CUDA
+constexpr double bound_rewrite = on_device ? 1.1e-15 : 5e-16;  // worst 1.74e-16, gcc 1 to 16 threads; 6.96e-16 CUDA
 constexpr double bound_fd_grad = 3e-8;    // worst 1.25e-8, gcc 1 to 16 threads
 constexpr double bound_fd_hess = 1.5e-10; // worst 5.02e-11, gcc 1 to 16 threads
 
@@ -130,7 +137,22 @@ le::row_model_spec smooth_student_spec(const lb::bspline_basis_owner& owner) {
   return s;
 }
 
+// On CUDA the driver reserves each kernel's per-thread stack frame for every resident thread and never shrinks the
+// reservation by itself. The outer passes of this file's wide test distribs have frames of up to 293 KB (cuobjdump,
+// 2026-12-15), which kept 11.7 GB of a 12.3 GB card for the rest of the run. Each case below puts the stack limit
+// back to CUDA's default of 1 KB at its end, which releases that reservation. The reservation itself is a library
+// issue of the outer kernels' frames, not repaired here.
+struct release_cuda_stack {
+  ~release_cuda_stack() {
+#if defined(KOKKOS_ENABLE_CUDA)
+    Kokkos::fence();
+    cudaDeviceSetLimit(cudaLimitStackSize, 1024);
+#endif
+  }
+};
+
 TEST_CASE("engine node layer: the run-time form against the compile-time forms on the engine's models") {
+  const release_cuda_stack release_at_end;
   auto check_model = [](const char* name, const le::row_model_spec& spec, int P, auto tag) {
     using List = decltype(tag);
     INFO(name);
@@ -161,6 +183,7 @@ TEST_CASE("engine node layer: the run-time form against the compile-time forms o
 }
 
 TEST_CASE("engine node layer: more linear predictors than the compile-time forms, against the rewritten model") {
+  const release_cuda_stack release_at_end;
   const auto t0 = std::chrono::steady_clock::now();
   const int ps[5] = {5, 6, 7, 8, 12};
   for (int P : ps) {
@@ -183,6 +206,7 @@ TEST_CASE("engine node layer: more linear predictors than the compile-time forms
 }
 
 TEST_CASE("engine node layer: the criterion with six linear predictors against differences") {
+  const release_cuda_stack release_at_end;
   const le::row_model_spec spec = wide_spec(6, 400, 33);
   const le::row_model m = le::build_row_model(spec, 6, 7);
   CHECK(le::row_runtime_layer(m.view));

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <stdexcept>
 #include <type_traits>
@@ -367,6 +368,19 @@ TEST_CASE("engine shared block: a self-pair game adds to alpha only") {
   CHECK(std::abs(diff - expected) <= 1e-13 * expected);
 }
 
+// The two layouts run the same arithmetic per row. On the host the sums go in the same order and agree bit for
+// bit; on CUDA the order of the atomic accumulation changes from run to run (18 to 21 of the exact checks failed in
+// each of 4 runs of the CUDA build of d3ca6b2, 2026-12-15), so there the relative difference is bounded instead.
+static constexpr bool layout_on_device = !std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+// worst 9.33e-15 over 20 runs of the CUDA build of d3ca6b2 with this change (2026-12-15), times 1.5
+static constexpr double bound_layout_device = 1.4e-14;
+static double worst_layout = 0.0;
+static bool same_layout(double a, double b) {
+  const double r = std::abs(a - b) / std::max(1.0, std::abs(b));
+  worst_layout = std::max(worst_layout, r);
+  return layout_on_device ? r <= bound_layout_device : a == b;
+}
+
 TEST_CASE("engine shared block: the position table on the crossed model is the arithmetic layout") {
   const auto s_arith = crossed_spec(300, 6, 5, 14);
   auto s_table = s_arith;
@@ -386,9 +400,9 @@ TEST_CASE("engine shared block: the position table on the crossed model is the a
     le::row_assembly a_arith, a_table;
     le::assemble_row_model<engine_distribs>(m_arith, xd, q, a_arith);
     le::assemble_row_model<engine_distribs>(m_table, xd, q, a_table);
-    CHECK(a_arith.value == a_table.value);
+    CHECK(same_layout(a_arith.value, a_table.value));
     REQUIRE(a_arith.gradient.size() == a_table.gradient.size());
-    for (std::size_t j = 0; j < a_arith.gradient.size(); ++j) CHECK(a_arith.gradient[j] == a_table.gradient[j]);
+    for (std::size_t j = 0; j < a_arith.gradient.size(); ++j) CHECK(same_layout(a_arith.gradient[j], a_table.gradient[j]));
 
     std::map<std::pair<int, int>, double> map_arith, map_table;
     for (int k = 0; k < m_arith.view.information_size; ++k)
@@ -397,7 +411,7 @@ TEST_CASE("engine shared block: the position table on the crossed model is the a
       map_table[{m_table.information_row[k], m_table.information_column[k]}] = a_table.information[k];
     for (const auto& [key, val] : map_table) {
       REQUIRE(map_arith.count(key) == 1);
-      CHECK(map_arith.at(key) == val);
+      CHECK(same_layout(map_arith.at(key), val));
     }
     for (const auto& [key, val] : map_arith)
       if (map_table.count(key) == 0) CHECK(val == 0.0);
@@ -421,8 +435,9 @@ TEST_CASE("engine shared block: the position table on the crossed model is the a
   lo::optimizer_vector g_arith("ga", u.size()), g_table("gt", u.size());
   const double v_arith = c_arith.value_gradient(vec(u), g_arith);
   const double v_table = c_table.value_gradient(vec(u), g_table);
-  CHECK(v_arith == v_table);
-  for (std::size_t a = 0; a < u.size(); ++a) CHECK(g_arith(a) == g_table(a));
+  CHECK(same_layout(v_arith, v_table));
+  for (std::size_t a = 0; a < u.size(); ++a) CHECK(same_layout(g_arith(a), g_table(a)));
+  std::printf("MEASURE layout worst relative difference %.3e\n", worst_layout);
 }
 
 TEST_CASE("engine shared block: refusals") {

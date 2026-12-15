@@ -25,6 +25,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -455,4 +456,42 @@ TEST_CASE("engine accumulators: the refusals of the scratch route") {
   CHECK(le::row_scratch_team_size(cap + 8) == 0);
   CHECK_THROWS_WITH_AS(le::detail_scratch::check_scratch("probe", "information kernel", cap + 8, 1, 1, 0),
                        doctest::Contains("probe: one thread of the information kernel needs"), std::invalid_argument);
+}
+
+TEST_CASE("engine scratch route: the buffer is the model's, sized by the launch, and freed with the model") {
+  auto c = make_wide(40, 6, 2000);
+  const auto& m = c.m;
+  CHECK(m.view.scratch_buffer.extent(0) == 0);
+
+  Kokkos::View<double*, le::row_model_view::mem> x("x", m.n_coordinates());
+  le::row_assembly a;
+  le::assemble_row_model<engine_distribs>(m, x, le::row_quantity::observed_information, a);
+  const std::size_t bytes = le::row_block_scratch_bytes(m.view, le::row_quantity::observed_information);
+  const int slots = le::detail_scratch::scratch_slots(m.view.n_blocks, le::detail_scratch::scratch_token());
+  const std::size_t expected = static_cast<std::size_t>(slots) * le::detail_scratch::slot_doubles(bytes);
+  CHECK(m.view.scratch_buffer.extent(0) == expected);
+
+  Kokkos::View<double*, le::row_model_view::mem> Hi("Hi", m.view.information_size);
+  Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> V("V", m.n_coordinates(), 6);
+  std::vector<double> out;
+  le::assemble_outer_row_model<engine_distribs>(m, 4, x, Hi, V, 6, out);
+  CHECK(m.view.scratch_buffer.extent(0) >= expected);
+
+  const double* const before = m.view.scratch_buffer.data();
+  le::row_assembly a2;
+  le::assemble_row_model<engine_distribs>(m, x, le::row_quantity::observed_information, a2);
+  CHECK(m.view.scratch_buffer.data() == before);
+  if (std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>) {
+    CHECK(a2.value == a.value);
+    REQUIRE(a2.gradient.size() == a.gradient.size());
+    for (std::size_t j = 0; j < a.gradient.size(); ++j) CHECK(a2.gradient[j] == a.gradient[j]);
+    REQUIRE(a2.information.size() == a.information.size());
+    for (std::size_t k = 0; k < a.information.size(); ++k) CHECK(a2.information[k] == a.information[k]);
+  }
+
+  {
+    le::row_model_view w = m.view;
+    const auto* p = m.view.scratch_buffer.data();
+    CHECK(w.scratch_buffer.data() == p);
+  }
 }

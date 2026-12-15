@@ -46,8 +46,10 @@ namespace lb = laplace::basis;
 using mem = le::row_model_view::mem;
 using namespace engine_test;
 
-constexpr double bound_forced = 2.5e-16;   // worst 1.54e-16, gcc 1 to 16 threads
-constexpr double bound_pad = 2.5e-16;      // worst 1.54e-16, gcc 1 to 16 threads
+constexpr bool on_device = !std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+// CUDA bounds (2026-12-15): the worst over 10 runs of the CUDA build of d3ca6b2, times 1.5
+constexpr double bound_forced = on_device ? 4.7e-16 : 2.5e-16;  // worst 1.54e-16, gcc 1 to 16 threads; 3.07e-16 CUDA
+constexpr double bound_pad = on_device ? 4.7e-16 : 2.5e-16;     // worst 1.54e-16, gcc 1 to 16 threads; 3.07e-16 CUDA
 constexpr double bound_fd_grad = 2.3e-8;   // worst 1.54e-8, gcc 1 to 16 threads
 constexpr double bound_fd_hess = 6.3e-10;  // worst 4.19e-10, gcc 1 to 16 threads
 

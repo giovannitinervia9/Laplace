@@ -798,23 +798,29 @@ void assemble_rows(const row_model_view& M, const D& instance,
         });
 #undef LAPLACE_ENGINE_ROWS_RT
   } else {
-    // the scratch route: one block per thread, its sums in a buffer of the block's own size in level-1 team scratch
+    // the scratch route: one block per thread, its sums in a slot of the model's scratch buffer (row_model_view::scratch_buffer)
     using team_policy = Kokkos::TeamPolicy<exec>;
     using member = typename team_policy::member_type;
     const std::size_t bytes = row_block_scratch_bytes(M, Q);
     const int ts = row_scratch_team_size(bytes);
     if (ts == 0) throw std::invalid_argument("assemble_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
-    pol.set_scratch_size(1, Kokkos::PerThread(bytes));
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < M.n_blocks;
 #define LAPLACE_ENGINE_ROWS_RT 1
     Kokkos::parallel_for(
         "laplace::engine::assemble_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)N, (void)instance, (void)bytes, (void)rt;
+          (void)N, (void)instance, (void)bytes, (void)rt, (void)stride, (void)by_token;
           const int L = M.n_local();
-          double* const xl = static_cast<double*>(t.thread_scratch(1).get_shmem(bytes));
+          const int slot = by_token ? token.acquire() : b;
+          double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
           for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
           double f = 0.0;
           double* const gl = xl + L;
@@ -823,6 +829,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/row_block_body.inc>
 #endif
+          if (by_token) token.release(slot);
         });
 #undef LAPLACE_ENGINE_ROWS_RT
   }

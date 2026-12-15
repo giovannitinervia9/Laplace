@@ -17,6 +17,11 @@
 #include <utility>
 #include <vector>
 
+#include <Kokkos_Core.hpp>
+#if defined(KOKKOS_ENABLE_CUDA)
+#include <cuda_runtime_api.h>
+#endif
+
 namespace {
 
 namespace ls = laplace::sparse;
@@ -329,6 +334,14 @@ TEST_CASE("sparse_ldlt supernodal route: the threshold of automatic, and the den
 TEST_CASE("sparse_ldlt supernodal route: root blocks below and at the device threshold of 256 columns") {
   // the default threshold, not lowered: 255 columns stay on the host block, 256 go to the device in a build
   // that has it
+  // The CUDA driver keeps the largest per-thread stack frame launched so far reserved for every resident thread,
+  // and the engine's outer passes earlier in a run have frames of 109 to 293 KB (about 10 GB on a 12 GB card,
+  // 2026-12-15). That is a library issue of the outer kernels, still open. This case tests the device threshold, so
+  // it first puts the stack limit back to CUDA's default of 1 KB, which releases that reservation.
+#if defined(KOKKOS_ENABLE_CUDA)
+  Kokkos::fence();
+  cudaDeviceSetLimit(cudaLimitStackSize, 1024);
+#endif
   namespace lsd = laplace::sparse::detail;
   std::mt19937 rng(20261129);
   std::uniform_real_distribution<double> unif(-1.0, 1.0);
