@@ -1,0 +1,13 @@
+// Device kernel for poisson with one inflated atom in test_atom_inflated_info.cpp.
+#include "atom_inflated_info_common.hpp"
+
+void infl_launch_po1(const infl_view& par, const infl_view& m, const infl_view& g) {
+  Kokkos::parallel_for(
+      "atom_inflated_info_po1", int(par.extent(0)), KOKKOS_LAMBDA(const int i) {
+        const int parent = int(par(i, 0)), na = int(par(i, 1));
+        if (!(parent == 0 && na == 1)) return;
+        const double p1 = par(i, 2);
+        const double c[2] = {par(i, 5), par(i, 6)}, u[2] = {par(i, 7), par(i, 8)};
+        infl_law(infl_po1{.parent = {p1}, .atom_alr = {u[0]}, .point = {c[0]}}, &m(i, 0), &g(i, 0));
+      });
+}

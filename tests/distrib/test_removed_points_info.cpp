@@ -8,7 +8,9 @@
 // ratio A, and a cell beyond the cut must equal the generic sum (within 4 eps). The bounds are on errors in eps
 // of the largest component of the same order; the errors in eps of the largest component of the same
 // parameter pair, much larger on negbin2's pair (mu, theta) just under the cut, are printed only (numerics
-// entry). Set LAPLACE_PRINT_ERRORS=1 to print the worst by wrapper, parent, route and order.
+// entry). Set LAPLACE_PRINT_ERRORS=1 to print the worst by wrapper, parent, route and order. The kernels
+// are in test_removed_points_info_<law>.cpp, one law type per translation unit, so that no compilation of this
+// test holds every law.
 #include <doctest/doctest.h>
 
 #include <laplace/distrib/atom_mixture.hpp>
@@ -17,6 +19,7 @@
 #include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
 #include <laplace/distrib/truncated.hpp>
+#include "removed_points_info_common.hpp"
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
@@ -24,15 +27,6 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
-
-namespace ld = laplace::distrib;
-
-using rp_tpo = ld::truncated_distrib<ld::poisson_distrib>;
-using rp_tnb = ld::truncated_distrib<ld::negbin2_distrib>;
-using rp_apo1 = ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::adjusted>;
-using rp_apo2 = ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::adjusted, ld::atom_mode::adjusted>;
-using rp_anb1 = ld::atom_mixture_distrib<ld::negbin2_distrib, ld::atom_mode::adjusted>;
-using rp_anb2 = ld::atom_mixture_distrib<ld::negbin2_distrib, ld::atom_mode::adjusted, ld::atom_mode::adjusted>;
 
 // declared on the parents whose information takes no sum over the support, and only on those
 template <class W>
@@ -101,42 +95,6 @@ std::vector<rp_cell> read_rp_cells() {
 
 }  // namespace
 
-// orders 0 .. 4 of one law by the member and by the generic sum, flat in the order of the reference file.
-// Named functions with external linkage, called from the kernel below (not a lambda in a TEST_CASE: see
-// the comment on gaussian3_kernel_case in test_gaussian3.cpp).
-template <int K, class W>
-LAPLACE_HD void rp_order(const W& w, double*& m, double*& g) {
-  constexpr int P = W::n_params, NP = ld::sym_tensor<P, 2>::size;
-  const auto a = ld::distrib_expected_info<K>(w);
-  const auto b = ld::expected_info_by_integral<K, ld::generic_info_form<W>()>(w);
-  if constexpr (K == 0) {
-    for (int pr = 0; pr < NP; ++pr) *m++ = a[pr], *g++ = b[pr];
-  } else {
-    for (int pr = 0; pr < NP; ++pr)
-      for (int c = 0; c < ld::sym_tensor<P, K>::size; ++c) *m++ = a.pair[pr][c], *g++ = b.pair[pr][c];
-  }
-}
-
-template <class W>
-LAPLACE_HD void rp_law(const W& w, double* m, double* g) {
-  rp_order<0>(w, m, g);
-  rp_order<1>(w, m, g);
-  rp_order<2>(w, m, g);
-  rp_order<3>(w, m, g);
-  rp_order<4>(w, m, g);
-}
-
-LAPLACE_HD void rp_on_device(const double* q, double* m, double* g) {
-  const int wrapper = int(q[0]), parent = int(q[1]), na = int(q[2]);
-  const double p1 = q[3], p2 = q[4], L = q[5];
-  if (wrapper == 0 && parent == 0) rp_law(rp_tpo{.parent = {p1}, .lower = L, .upper = ld::distrib_infinity}, m, g);
-  else if (wrapper == 0) rp_law(rp_tnb{.parent = {p1, p2}, .lower = L, .upper = ld::distrib_infinity}, m, g);
-  else if (parent == 0 && na == 1) rp_law(rp_apo1{.parent = {p1}, .atom_alr = {q[8]}, .point = {q[6]}}, m, g);
-  else if (parent == 0) rp_law(rp_apo2{.parent = {p1}, .atom_alr = {q[8], q[9]}, .point = {q[6], q[7]}}, m, g);
-  else if (na == 1) rp_law(rp_anb1{.parent = {p1, p2}, .atom_alr = {q[8]}, .point = {q[6]}}, m, g);
-  else rp_law(rp_anb2{.parent = {p1, p2}, .atom_alr = {q[8], q[9]}, .point = {q[6], q[7]}}, m, g);
-}
-
 void rp_cells_on_device(const std::vector<rp_cell>& cells, std::vector<double>& mem, std::vector<double>& gen) {
   const int nc = int(cells.size());
   Kokkos::View<double**, Kokkos::LayoutRight> par("par", nc, 10), m("m", nc, rp_max_buf), g("g", nc, rp_max_buf);
@@ -148,8 +106,12 @@ void rp_cells_on_device(const std::vector<rp_cell>& cells, std::vector<double>& 
     for (int k = 0; k < 10; ++k) hp(i, k) = row[k];
   }
   Kokkos::deep_copy(par, hp);
-  Kokkos::parallel_for(
-      "removed_points_info", nc, KOKKOS_LAMBDA(const int i) { rp_on_device(&par(i, 0), &m(i, 0), &g(i, 0)); });
+  rp_launch_tpo(par, m, g);
+  rp_launch_tnb(par, m, g);
+  rp_launch_apo1(par, m, g);
+  rp_launch_apo2(par, m, g);
+  rp_launch_anb1(par, m, g);
+  rp_launch_anb2(par, m, g);
   auto hm = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m);
   auto hg = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), g);
   mem.assign(nc * rp_max_buf, 0.0), gen.assign(nc * rp_max_buf, 0.0);

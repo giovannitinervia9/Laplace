@@ -7,7 +7,9 @@
 // (2, 1.5) with one atom at 0 (u = -1, 2) and two at 0 and 1; betabinom (0.3, 0.2, 20) with one atom at 0,
 // at 20 or at 25 (outside the support, where the parent has no mass), and two atoms at 0 and 25. Errors
 // in eps of the largest component of the same parameter pair and order (of the same order when that pair
-// is zero up to rounding). Set LAPLACE_PRINT_ERRORS=1 to print the worst by parent and order.
+// is zero up to rounding). Set LAPLACE_PRINT_ERRORS=1 to print the worst by parent and order. The kernels
+// are in test_atom_inflated_info_<law>.cpp, one law type per translation unit, so that no compilation of this
+// test holds every law.
 #include <doctest/doctest.h>
 
 #include <laplace/distrib/atom_mixture.hpp>
@@ -15,6 +17,7 @@
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
+#include "atom_inflated_info_common.hpp"
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
@@ -24,14 +27,6 @@
 #include <string>
 #include <vector>
 
-namespace ld = laplace::distrib;
-
-using infl_po1 = ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::inflated>;
-using infl_po2 = ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::inflated, ld::atom_mode::inflated>;
-using infl_nb1 = ld::atom_mixture_distrib<ld::negbin2_distrib, ld::atom_mode::inflated>;
-using infl_nb2 = ld::atom_mixture_distrib<ld::negbin2_distrib, ld::atom_mode::inflated, ld::atom_mode::inflated>;
-using infl_bb1 = ld::atom_mixture_distrib<ld::betabinom_distrib, ld::atom_mode::inflated>;
-using infl_bb2 = ld::atom_mixture_distrib<ld::betabinom_distrib, ld::atom_mode::inflated, ld::atom_mode::inflated>;
 static_assert(infl_po1::inflated_info_closed && infl_po2::inflated_info_closed && infl_nb1::inflated_info_closed &&
               infl_nb2::inflated_info_closed && infl_bb1::inflated_info_closed && infl_bb2::inflated_info_closed);
 static_assert(!ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::adjusted>::inflated_info_closed);
@@ -92,42 +87,6 @@ std::vector<infl_cell> read_infl_cells() {
 
 }  // namespace
 
-// orders 0 .. 4 of one law by the member (through distrib_expected_info) and by the generic sum, flat
-// in the order of the reference file. Named functions with external linkage, called from the kernel
-// below (not a lambda in a TEST_CASE: see the comment on gaussian3_kernel_case in test_gaussian3.cpp).
-template <int K, class W>
-LAPLACE_HD void infl_order(const W& w, double*& m, double*& g) {
-  constexpr int P = W::n_params, NP = ld::sym_tensor<P, 2>::size;
-  const auto a = ld::distrib_expected_info<K>(w);
-  const auto b = ld::expected_info_by_integral<K, ld::generic_info_form<W>()>(w);
-  if constexpr (K == 0) {
-    for (int pr = 0; pr < NP; ++pr) *m++ = a[pr], *g++ = b[pr];
-  } else {
-    for (int pr = 0; pr < NP; ++pr)
-      for (int c = 0; c < ld::sym_tensor<P, K>::size; ++c) *m++ = a.pair[pr][c], *g++ = b.pair[pr][c];
-  }
-}
-
-template <class W>
-LAPLACE_HD void infl_law(const W& w, double* m, double* g) {
-  infl_order<0>(w, m, g);
-  infl_order<1>(w, m, g);
-  infl_order<2>(w, m, g);
-  infl_order<3>(w, m, g);
-  infl_order<4>(w, m, g);
-}
-
-LAPLACE_HD void infl_on_device(int parent, int na, double p1, double p2, double n, const double* c, const double* u,
-                               double* m, double* g) {
-  if (parent == 0 && na == 1) infl_law(infl_po1{.parent = {p1}, .atom_alr = {u[0]}, .point = {c[0]}}, m, g);
-  else if (parent == 0) infl_law(infl_po2{.parent = {p1}, .atom_alr = {u[0], u[1]}, .point = {c[0], c[1]}}, m, g);
-  else if (parent == 1 && na == 1) infl_law(infl_nb1{.parent = {p1, p2}, .atom_alr = {u[0]}, .point = {c[0]}}, m, g);
-  else if (parent == 1)
-    infl_law(infl_nb2{.parent = {p1, p2}, .atom_alr = {u[0], u[1]}, .point = {c[0], c[1]}}, m, g);
-  else if (na == 1) infl_law(infl_bb1{.parent = {p1, p2, n}, .atom_alr = {u[0]}, .point = {c[0]}}, m, g);
-  else infl_law(infl_bb2{.parent = {p1, p2, n}, .atom_alr = {u[0], u[1]}, .point = {c[0], c[1]}}, m, g);
-}
-
 void infl_cells_on_device(const std::vector<infl_cell>& cells, std::vector<double>& mem, std::vector<double>& gen) {
   const int nc = int(cells.size());
   Kokkos::View<double**, Kokkos::LayoutRight> par("par", nc, 9), m("m", nc, max_buf), g("g", nc, max_buf);
@@ -138,11 +97,12 @@ void infl_cells_on_device(const std::vector<infl_cell>& cells, std::vector<doubl
     for (int k = 0; k < 9; ++k) hp(i, k) = row[k];
   }
   Kokkos::deep_copy(par, hp);
-  Kokkos::parallel_for(
-      "atom_inflated_info", nc, KOKKOS_LAMBDA(const int i) {
-        const double c[2] = {par(i, 5), par(i, 6)}, u[2] = {par(i, 7), par(i, 8)};
-        infl_on_device(int(par(i, 0)), int(par(i, 1)), par(i, 2), par(i, 3), par(i, 4), c, u, &m(i, 0), &g(i, 0));
-      });
+  infl_launch_po1(par, m, g);
+  infl_launch_po2(par, m, g);
+  infl_launch_nb1(par, m, g);
+  infl_launch_nb2(par, m, g);
+  infl_launch_bb1(par, m, g);
+  infl_launch_bb2(par, m, g);
   auto hm = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m);
   auto hg = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), g);
   mem.assign(nc * max_buf, 0.0), gen.assign(nc * max_buf, 0.0);

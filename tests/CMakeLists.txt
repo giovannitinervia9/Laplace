@@ -67,8 +67,27 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_betabinom_info.cpp
   distrib/test_generic_discrete_atoms.cpp
   distrib/test_generic_cdf_atoms.cpp
+  distrib/test_generic_cdf_atoms_bb_adj.cpp
+  distrib/test_generic_cdf_atoms_bb_infl.cpp
+  distrib/test_generic_cdf_atoms_nb_adj.cpp
+  distrib/test_generic_cdf_atoms_nb_infl.cpp
+  distrib/test_generic_cdf_atoms_po_adj.cpp
+  distrib/test_generic_cdf_atoms_po_infl.cpp
+  distrib/test_generic_cdf_atoms_po_two.cpp
   distrib/test_atom_inflated_info.cpp
+  distrib/test_atom_inflated_info_po1.cpp
+  distrib/test_atom_inflated_info_po2.cpp
+  distrib/test_atom_inflated_info_nb1.cpp
+  distrib/test_atom_inflated_info_nb2.cpp
+  distrib/test_atom_inflated_info_bb1.cpp
+  distrib/test_atom_inflated_info_bb2.cpp
   distrib/test_removed_points_info.cpp
+  distrib/test_removed_points_info_tpo.cpp
+  distrib/test_removed_points_info_tnb.cpp
+  distrib/test_removed_points_info_apo1.cpp
+  distrib/test_removed_points_info_apo2.cpp
+  distrib/test_removed_points_info_anb1.cpp
+  distrib/test_removed_points_info_anb2.cpp
   distrib/test_atom_window_info_bb_ii.cpp
   distrib/test_atom_window_info_nb2_ai.cpp
   distrib/test_atom_window_info_nb2_trunc.cpp

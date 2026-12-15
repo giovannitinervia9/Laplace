@@ -27,7 +27,9 @@
 //   quantiles on both sides of each quantile_by_search, on log F below 1/2 and log(1 - F) above it.
 //   atom's jump
 // A missed atom moves log F at the betabinom cells by up to log 2 and the quantiles below the jump to
-// 260-300; a doubled one moves log F by up to log 2 at the negbin2 cells.
+// 260-300; a doubled one moves log F by up to log 2 at the negbin2 cells. The kernels are in
+// test_generic_cdf_atoms_<law>.cpp, one law type per translation unit, so that no compilation of this test
+// holds every law.
 #include <doctest/doctest.h>
 
 #include <laplace/distrib/atom_mixture.hpp>
@@ -36,27 +38,21 @@
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
+#include "generic_cdf_atoms_common.hpp"
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <type_traits>
 #include <vector>
-
-namespace ld = laplace::distrib;
 
 namespace {
 
-constexpr int cdf_atoms_order = 6;
-constexpr int cdf_atoms_width = 28;  // the largest tensor, order 6 over 3 parameters
 constexpr int cdf_atoms_parents = 5;
 const char* const cdf_atoms_parent_name[cdf_atoms_parents] = {"betabinom", "negbin2", "poisson (30)",
                                                               "poisson (1000)", "two atoms over poisson (30)"};
-
-// the size of a tensor of order k over the parameters of the wrapper: 2 over poisson with one atom
-// (parents 2 and 3), 3 otherwise
-LAPLACE_HD int tensor_size(int k, int parent) { return parent == 2 || parent == 3 ? k + 1 : (k + 1) * (k + 2) / 2; }
 
 int parent_index(const std::string& p) {
   return p == "nb2" ? 1 : p == "po" ? 2 : p == "pok" ? 3 : p == "po2" ? 4 : 0;
@@ -125,96 +121,26 @@ void read_cdf_atom_cells(std::vector<cdf_atom_point>& pts, std::vector<cdf_atom_
 
 }  // namespace
 
-// One order of one side of one point by the generic routes: order 0 writes log F or log(1 - F), order k
-// its tensor. Named functions with external linkage, called from the kernels below
-// (not a lambda in a TEST_CASE: see the comment on gaussian3_kernel_case in test_gaussian3.cpp).
-template <int K, class W>
-LAPLACE_HD void cdf_atom_order(const W& w, double y, int side, double* out) {
-  const auto a = side ? ld::distrib_log_ccdf_dk<K>(w, y) : ld::distrib_log_cdf_dk<K>(w, y);
-  for (int i = 0; i < ld::sym_tensor<W::n_params, K>::size; ++i) out[i] = a[i];
-}
-
-template <class W>
-LAPLACE_HD void cdf_atom_law(const W& w, double y, int order, int side, double* out) {
-  switch (order) {
-    case 0: out[0] = side ? ld::distrib_log_ccdf(w, y) : ld::distrib_log_cdf(w, y); break;
-    case 1: cdf_atom_order<1>(w, y, side, out); break;
-    case 2: cdf_atom_order<2>(w, y, side, out); break;
-    case 3: cdf_atom_order<3>(w, y, side, out); break;
-    case 4: cdf_atom_order<4>(w, y, side, out); break;
-    case 5: cdf_atom_order<5>(w, y, side, out); break;
-    default: cdf_atom_order<6>(w, y, side, out); break;
-  }
-}
-
-template <class P>
-LAPLACE_HD void cdf_atom_typed(const P& parent, int mode, double c, double u, double y, int order, int side, double* out) {
-  if (mode == 0)
-    cdf_atom_law(ld::atom_mixture_distrib<P, ld::atom_mode::adjusted>{.parent = parent, .atom_alr = {u}, .point = {c}}, y,
-                 order, side, out);
-  else
-    cdf_atom_law(ld::atom_mixture_distrib<P, ld::atom_mode::inflated>{.parent = parent, .atom_alr = {u}, .point = {c}}, y,
-                 order, side, out);
-}
-
-LAPLACE_HD void cdf_atom_on_device(int parent, int mode, double c, double u, double c2, double u2, double y, int order,
-                                   int side, double* out) {
-  if (parent == 0) cdf_atom_typed(ld::betabinom_distrib{0.3, 0.01, 1000.0}, mode, c, u, y, order, side, out);
-  else if (parent == 1) cdf_atom_typed(ld::negbin2_distrib{0.5, 1.0}, mode, c, u, y, order, side, out);
-  else if (parent == 2) cdf_atom_typed(ld::poisson_distrib{30.0}, mode, c, u, y, order, side, out);
-  else if (parent == 3) cdf_atom_typed(ld::poisson_distrib{1000.0}, mode, c, u, y, order, side, out);
-  else
-    cdf_atom_law(ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::inflated, ld::atom_mode::inflated>{
-                     .parent = ld::poisson_distrib{30.0}, .atom_alr = {u, u2}, .point = {c, c2}},
-                 y, order, side, out);
-}
-
-template <class P>
-LAPLACE_HD double quantile_atom_typed(const P& parent, int mode, double c, double u, double p) {
-  if (mode == 0)
-    return ld::distrib_quantile(
-        ld::atom_mixture_distrib<P, ld::atom_mode::adjusted>{.parent = parent, .atom_alr = {u}, .point = {c}}, p);
-  return ld::distrib_quantile(
-      ld::atom_mixture_distrib<P, ld::atom_mode::inflated>{.parent = parent, .atom_alr = {u}, .point = {c}}, p);
-}
-
-LAPLACE_HD double quantile_atom_on_device(int parent, int mode, double c, double u, double c2, double u2, double p) {
-  if (parent == 0) return quantile_atom_typed(ld::betabinom_distrib{0.3, 0.01, 1000.0}, mode, c, u, p);
-  if (parent == 1) return quantile_atom_typed(ld::negbin2_distrib{0.5, 1.0}, mode, c, u, p);
-  if (parent == 2) return quantile_atom_typed(ld::poisson_distrib{30.0}, mode, c, u, p);
-  if (parent == 3) return quantile_atom_typed(ld::poisson_distrib{1000.0}, mode, c, u, p);
-  return ld::distrib_quantile(ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::inflated, ld::atom_mode::inflated>{
-                                  .parent = ld::poisson_distrib{30.0}, .atom_alr = {u, u2}, .point = {c, c2}},
-                              p);
-}
-
 // one work item per (point, order, side), every item in one launch on the execution space Space;
 // items[j] = {point, order, side}
 template <class Space>
 std::vector<double> cdf_atoms_in_space(const std::vector<cdf_atom_point>& pts, const std::vector<int>& items) {
   const int n = int(items.size()) / 3;
-  using view = Kokkos::View<double**, Kokkos::LayoutRight, typename Space::memory_space>;
-  view par("par", n, 9), out("out", n, cdf_atoms_width);
-  auto hp = Kokkos::create_mirror_view(par);
+  std::vector<double> par(std::size_t(n) * 9), v(std::size_t(n) * cdf_atoms_width, 0.0);
   for (int j = 0; j < n; ++j) {
     const auto& z = pts[items[3 * j]];
-    hp(j, 0) = z.parent, hp(j, 1) = z.mode, hp(j, 2) = z.c, hp(j, 3) = z.u, hp(j, 4) = z.c2, hp(j, 5) = z.u2;
-    hp(j, 6) = z.y, hp(j, 7) = items[3 * j + 1], hp(j, 8) = items[3 * j + 2];
+    const double row[9] = {double(z.parent), double(z.mode), z.c, z.u, z.c2, z.u2, z.y,
+                           double(items[3 * j + 1]), double(items[3 * j + 2])};
+    for (int m = 0; m < 9; ++m) par[std::size_t(j) * 9 + m] = row[m];
   }
-  Kokkos::deep_copy(par, hp);
-  Kokkos::parallel_for(
-      "cdf_atoms", Kokkos::RangePolicy<Space>(0, n), KOKKOS_LAMBDA(const int j) {
-        double v[cdf_atoms_width];
-        const int k = int(par(j, 7)), parent = int(par(j, 0));
-        cdf_atom_on_device(parent, int(par(j, 1)), par(j, 2), par(j, 3), par(j, 4), par(j, 5), par(j, 6), k,
-                           int(par(j, 8)), v);
-        const int w = k == 0 ? 1 : tensor_size(k, parent);
-        for (int m = 0; m < w; ++m) out(j, m) = v[m];
-      });
-  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
-  std::vector<double> v(std::size_t(n) * cdf_atoms_width);
-  for (int j = 0; j < n; ++j)
-    for (int m = 0; m < cdf_atoms_width; ++m) v[std::size_t(j) * cdf_atoms_width + m] = h(j, m);
+  constexpr bool on_host = std::is_same_v<Space, Kokkos::DefaultHostExecutionSpace>;
+  cdf_atoms_launch_bb_adj(par, v, on_host);
+  cdf_atoms_launch_bb_infl(par, v, on_host);
+  cdf_atoms_launch_nb_adj(par, v, on_host);
+  cdf_atoms_launch_nb_infl(par, v, on_host);
+  cdf_atoms_launch_po_adj(par, v, on_host);
+  cdf_atoms_launch_po_infl(par, v, on_host);
+  cdf_atoms_launch_po_two(par, v, on_host);
   return v;
 }
 
@@ -247,21 +173,20 @@ bool cdf_atom_high_order_point(const cdf_atom_point& z) {
 
 std::vector<double> quantile_atoms_on_device(const std::vector<cdf_atom_level>& lev) {
   const int n = int(lev.size());
-  Kokkos::View<double**, Kokkos::LayoutRight> par("par", n, 7);
-  Kokkos::View<double*> out("out", n);
-  auto hp = Kokkos::create_mirror_view(par);
+  std::vector<double> par(std::size_t(n) * 7), q(n, 0.0);
   for (int i = 0; i < n; ++i) {
-    hp(i, 0) = lev[i].parent, hp(i, 1) = lev[i].mode, hp(i, 2) = lev[i].c, hp(i, 3) = lev[i].u;
-    hp(i, 4) = lev[i].c2, hp(i, 5) = lev[i].u2, hp(i, 6) = lev[i].p;
+    const double row[7] = {double(lev[i].parent), double(lev[i].mode), lev[i].c, lev[i].u, lev[i].c2, lev[i].u2,
+                           lev[i].p};
+    for (int m = 0; m < 7; ++m) par[std::size_t(i) * 7 + m] = row[m];
   }
-  Kokkos::deep_copy(par, hp);
-  Kokkos::parallel_for(
-      "quantile_atoms", n, KOKKOS_LAMBDA(const int i) {
-        out(i) = quantile_atom_on_device(int(par(i, 0)), int(par(i, 1)), par(i, 2), par(i, 3), par(i, 4), par(i, 5),
-                                         par(i, 6));
-      });
-  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
-  return std::vector<double>(h.data(), h.data() + n);
+  quantile_atoms_launch_bb_adj(par, q);
+  quantile_atoms_launch_bb_infl(par, q);
+  quantile_atoms_launch_nb_adj(par, q);
+  quantile_atoms_launch_nb_infl(par, q);
+  quantile_atoms_launch_po_adj(par, q);
+  quantile_atoms_launch_po_infl(par, q);
+  quantile_atoms_launch_po_two(par, q);
+  return q;
 }
 
 std::string cdf_atom_cell_name(int parent, int mode, double c, double u, double c2, double u2) {
