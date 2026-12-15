@@ -98,7 +98,7 @@
             for (int r = 0; r < L; ++r)
               for (int c = 0; c <= r; ++c) {
                 const int pos = M.information_position(b, r, c);
-                a(out.third_direction(dd) + pos) += hd[dd][detail_rows::lower_index(r, c)];
+                if (pos >= 0) a(out.third_direction(dd) + pos) += hd[dd][detail_rows::lower_index(r, c)];
               }
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) {
             for (int s = 0; s < L; ++s) a(out.third_pair(p) + gi[s]) += rh[p][s];

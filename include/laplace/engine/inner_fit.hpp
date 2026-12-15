@@ -663,7 +663,8 @@ class row_model_objective {
       if (held_[j]) g(j) = 0.0;
   }
 
-  // the lower triangle of the information joined with the pairs of every replicate and the diagonal,
+  // the lower triangle of the information joined with the diagonal and the pairs of every replicate whose penalty
+  // couples its coordinates (penalty_evaluator::couples_coordinates),
   // column by column, the rows sorted (the diagonal first)
   void build_pattern() {
     const auto& ir = model_->information_row;
@@ -677,10 +678,11 @@ class row_model_objective {
     }
     for (int c = 0; c < n_; ++c) rows[c].push_back(c);
     for (const auto& t : pen_.terms())
-      for (const auto& r : t.replicates)
-        for (int a : r)
-          for (int b : r)
-            if (a > b) rows[b].push_back(a);
+      if (t.penalty->couples_coordinates())  // a separable penalty adds its diagonal only, which is there
+        for (const auto& r : t.replicates)
+          for (int a : r)
+            for (int b : r)
+              if (a > b) rows[b].push_back(a);
     col_ptr_.assign(1, 0);
     for (int c = 0; c < n_; ++c) {
       auto& rc = rows[c];

@@ -145,6 +145,7 @@ class kink_remainder_evaluator final : public penalty_evaluator {
   int theta_regularity() const override { return e_->theta_regularity(); }
   bool has_prox() const override { return false; }
   penalty::penalty_structure structure() const override { return e_->structure(); }
+  bool couples_coordinates() const override { return e_->couples_coordinates(); }
   double weak_convexity() const override { return 0.0; }
   penalty::penalty_kink_slope_kind kink_slope_kind() const override { return penalty::penalty_kink_slope_kind::none; }
   penalty::penalty_kink_slope kink_slope(int) const override { return {0.0, 0.0}; }

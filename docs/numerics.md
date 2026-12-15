@@ -20246,3 +20246,37 @@ Points where `H` is not positive definite are refused (`+inf`, counted in `kink_
 - Against `a27735d` on `gcc` at one thread, every line the engine, optimizer, and penalty test cases print (`1305121` lines: messages, measurements, and the values of the checks, run with `-s`) is the same outside `tests/engine/test_box_cox_response.cpp`, apart from wall times. The whole `gcc` suite without the slow cases: `1051` test cases, `1911081` assertions, `0` failed; the engine, optimizer, and penalty cases with the slow ones: `257` test cases, `431214` assertions, `0` failed.
 
 **Open.** No correction beyond `C3` is made for the indefinite direction; more than one index at its kink with an indefinite block, and an index through a linear map of several columns, are refused.
+
+## The engine composer, piece 2: a block read through several maps, the position table and the penalty query (2026-12-15)
+
+**What changed.** `include/laplace/engine/row_model.hpp`, `include/laplace/engine/penalty_term.hpp`, `include/laplace/engine/inner_fit.hpp`, `include/laplace/engine/marginal_criterion.hpp` (its wrapper evaluator forwards the query), `include/laplace/engine/detail/row_block_body.inc`, `include/laplace/engine/detail/outer_block_body.inc`, `docs/manual/pages/engine_model_spec.dox`, and new tests `tests/engine/test_shared_block.cpp` (`7` cases) and `tests/engine/test_coupled_pairs.cpp` (`2` cases):
+
+- **Shared coordinate block (`row_grouping::block`).** A crossed grouping with `block = k` (`k >= 0`) reads the coordinates of grouping `k` (`0` for the first grouping; `k` must be an earlier grouping that owns its coordinates, with the same `n_groups` and `width`, otherwise `build_row_model()` throws `std::invalid_argument`) through its own map `group`. It owns no coordinates: `n_coordinates()` does not count it (`grouping_groups[k]` is `0`), and `grouping_first_coordinate(spec, i)` returns grouping `k`'s first coordinate, so `design_crossed_effect()` on it writes coefficients into grouping `k`'s block.
+- **Local slots.** Within a block of units (one tuple of groups), a unit's coefficient goes to the slot of the first grouping whose current group holds it. When two groupings read the same group of the same block in a block of units (such as a game of a player against itself), the later grouping's local slots are unused.
+- **Position table.** When some grouping has `block >= 0`, or when `row_model_spec::force_position_table` is set, `row_model_view::has_position_table` is `true`, the information's positions are the global pairs (`row >= column`) met by the used slots of the blocks, sorted by column then row (`information_row`, `information_column`, `information_size`), and `row_model_view::position_table` (`n_blocks` by `L(L + 1)/2`, `L` the local slots) gives `information_position(b, r, c)`, returning `-1` where `r` or `c` is unused. `detail/row_block_body.inc` and `detail/outer_block_body.inc` skip positions equal to `-1`. Every other model keeps the arithmetic layout (global block, per-grouping blocks, blocks of the pairs of groups met). `global_index()` is unchanged: a reading grouping's first coordinate is that of its block.
+- **Penalty query.** `penalty_evaluator::couples_coordinates()` is `true` by default; it is `false` for a penalty whose derivatives have one block per coordinate (a separable penalty: an `independent_product_penalty` of univariate laws, a lasso, SCAD, MCP, or a diagonal linear map of one of these). `row_model_objective::build_pattern()` adds every pair `(a, b)` (`a > b`) of a replicate's coordinates only when `couples_coordinates()` is `true`; for `false`, it adds the diagonal only (already in the pattern). The answer is either a clique or the diagonal: a penalty that couples a subset of a replicate's coordinates, such as a group lasso whose replicate holds several groups, answers `true` and adds the clique.
+
+**Why.** A crossed grouping reading an earlier grouping's block allows paired-comparison and similar models (such as Bradley-Terry, where the first grouping maps each game to its winner with design value `+1` and a crossed grouping with `block = 0` maps it to its loser with `-1`, both reading one block of player abilities) without duplicating coordinates. The position table maps only the active global pairs actually met and omits unused slots on self-pairs. Querying `couples_coordinates()` avoids adding unnecessary off-diagonal fill to the sparse curvature pattern when a separable penalty replicate spans multiple coordinates.
+
+**Accuracy.** On `gcc` (`CUDA` was not run):
+
+- `tests/engine/test_shared_block.cpp` (`7` cases):
+  - Bradley-Terry (`12` players, `60` games plus `6` self-pair games): observed information and gradient against a dense twin written in the test have largest error `8.88e-16` at `8` threads and `3.55e-15` at `1` thread (bound `1e-13` relative);
+  - inner objective against central differences (`h = 1e-3`): gradient error `1.90e-11` to `3.29e-11` of `5.77`, curvature error `4.54e-12` to `5.58e-12` of `16.1`, sparse and dense alike (bounds `1e-8` relative);
+  - marginal criterion in `log tau`, dense and selected inverse: gradient error `9.21e-12` of `0.631`, Hessian error `3.91e-12` to `5.10e-12` of `5.23` (bounds `1e-8` relative), `V = 43.1359` on both routes;
+  - self-pair games change only the `(alpha, alpha)` entry, by the sum of `p (1 - p)` over them (checked within `1e-13` relative on `(alpha, alpha)` and `1e-14` elsewhere);
+  - crossed Gaussian model with `force_position_table` set: row-kernel value, gradient, observed and expected information, and the criterion's value and gradient are equal (`==`) to the arithmetic layout at `1` and `8` threads;
+  - invalid `block` references and mismatched `width` throw `std::invalid_argument`.
+- `tests/engine/test_coupled_pairs.cpp` (`2` cases):
+  - `couples_coordinates()` returns `true` on a multivariate Gaussian prior and `false` on an independent-product lasso, a univariate Gaussian prior, and SCAD;
+  - a separable penalty on `5` group intercepts as one replicate leaves `0` off-diagonal entries among them in the sparse curvature (agreeing with the dense objective within `1e-14` relative), while a coupled one leaves `10`.
+- Against `331c099` at `1` thread: every line printed by the engine, optimizer, and penalty test cases (`1306550` lines) is the same apart from wall times; the separable-pattern change moved no existing test because their separable replicates of several coordinates are on global coordinates, which the information already couples.
+
+**Cost.** Cost of the `pos < 0` check in the information writers (`benchmarks/engine_scale`, `gcc`, `16` threads, `5` runs alternating with `331c099`, both build slots held; medians, new over old):
+
+| Case | Criterion and gradient | Inner-fit kernels | Outer-pass kernels |
+|---|---|---|---|
+| `one 2000 gradient` | `0.994` | `1.034` | `1.062` |
+| `crossed 700 gradient` | `1.011` | `1.011` | `0.957` |
+
+The kernel times are `0.7` to `33` ms, and the signs are mixed; criterion values are identical.

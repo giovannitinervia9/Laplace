@@ -135,6 +135,13 @@ class penalty_evaluator {
   virtual penalty::penalty_structure structure() const = 0;
   /**
    * \ingroup engine_inner_objective
+   * \brief Whether the penalty's Hessian may couple two coordinates of a replicate.
+   * \return `true` (the default): the sparse pattern holds every pair of the replicate's coordinates; `false`:
+   *         the penalty's derivatives have one block per coordinate, and the pattern holds its diagonal only.
+   */
+  virtual bool couples_coordinates() const { return true; }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Weak-convexity constant \f$\rho = \sup(-\mathrm{pen}'')\f$ at the current \f$\theta\f$.
    * \return Non-negative weak-convexity constant (0 for a convex penalty).
    */
@@ -307,6 +314,7 @@ class penalty_evaluator_of final : public penalty_evaluator {
   int theta_regularity() const override { return P::theta_regularity; }
   bool has_prox() const override { return detail_penalty_term::has_prox_beta<P>; }
   penalty::penalty_structure structure() const override { return P::structure; }
+  bool couples_coordinates() const override { return !detail_penalty_term::separable_layout<P>(); }
   double weak_convexity() const override { return p_.weak_convexity(theta_.data()); }
   penalty::penalty_kink_slope_kind kink_slope_kind() const override { return P::kink_slope_kind; }
   penalty::penalty_kink_slope kink_slope(int j) const override {

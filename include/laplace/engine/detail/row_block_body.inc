@@ -61,5 +61,8 @@
           for (int s = 0; s < L; ++s) a(1 + M.global_index(s, b)) += gl[s];
         if constexpr (S::want_h) {
           for (int r = 0; r < L; ++r)
-            for (int c = 0; c <= r; ++c) a(1 + N + M.information_position(b, r, c)) += Hl[detail_rows::lower_index(r, c)];
+            for (int c = 0; c <= r; ++c) {
+              const int pos = M.information_position(b, r, c);
+              if (pos >= 0) a(1 + N + pos) += Hl[detail_rows::lower_index(r, c)];
+            }
         }

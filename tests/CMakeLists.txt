@@ -158,6 +158,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_record.cpp
   engine/test_unit_accumulators.cpp
   engine/test_inner_fit.cpp
+  engine/test_shared_block.cpp
+  engine/test_coupled_pairs.cpp
   engine/test_marginal_criterion.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp

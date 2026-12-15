@@ -147,6 +147,7 @@ struct row_grouping {
   std::vector<int> group;  ///< group of each unit in \f$[0, G)\f$
   int n_groups = 0;        ///< \f$G\f$
   int width = 0;           ///< coordinates of one group
+  int block = -1;          ///< \f$-1\f$: the grouping owns its coordinates; \f$k \ge 0\f$: it reads those of grouping \f$k\f$ (0 the first, an earlier one that owns its coordinates, with the same `n_groups` and `width`) through its own map
 };
 
 /**
@@ -205,7 +206,7 @@ struct row_model_spec {
   int n_global = 0;                             ///< global coordinates
   std::vector<int> group;                       ///< group of each unit in \f$[0, G)\f$, or empty
   int n_groups = 0, group_width = 0;            ///< \f$G\f$ and the coordinates of one group
-  std::vector<row_grouping> crossed;            ///< further groupings, their coordinates after the first's
+  std::vector<row_grouping> crossed;            ///< further groupings; those with `block == -1` own coordinates after the first grouping's
   std::vector<design_entries> design;
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
   std::vector<pointwise_node> nodes;
@@ -217,6 +218,7 @@ struct row_model_spec {
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
   row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
   std::size_t scratch_memory_limit = 0;         ///< a number of bytes: what the buffers of the scratch route (row_accumulator_route) may take on the device; 0, the default, means the device's free memory less \f$8N^2\f$ bytes, 170 MB and 10 per cent on a CUDA device, and no bound on the host or on another device, whose free memory is not read
+  bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
 };
 
 /**
@@ -249,12 +251,14 @@ inline design_entries design_group_effect(const row_model_spec& m, int predictor
  * \brief The first coordinate of the groups of grouping `k` (0 the first grouping, \f$k \ge 1\f$ `m.crossed[k - 1]`).
  * \param m Model specification.
  * \param k Grouping.
- * \return `n_global` plus the coordinates of the groupings before `k`.
+ * \return `n_global` plus the coordinates of the earlier groupings that own their coordinates, or the block owner's first coordinate when `k` has `block >= 0`.
  * \see design_crossed_effect(), \ref engine
  */
 inline int grouping_first_coordinate(const row_model_spec& m, int k) {
+  if (k > 0 && m.crossed[k - 1].block >= 0) return grouping_first_coordinate(m, m.crossed[k - 1].block);
   int c = m.n_global + (k > 0 ? m.n_groups * m.group_width : 0);
-  for (int l = 1; l < k; ++l) c += m.crossed[l - 1].n_groups * m.crossed[l - 1].width;
+  for (int l = 1; l < k; ++l)
+    if (m.crossed[l - 1].block < 0) c += m.crossed[l - 1].n_groups * m.crossed[l - 1].width;
   return c;
 }
 
@@ -263,7 +267,8 @@ inline int grouping_first_coordinate(const row_model_spec& m, int k) {
  * \brief Builds a width-1 design block for a coordinate of a crossed grouping.
  *
  * Unit \f$i\f$ contributes `v[i]` to linear predictor `predictor` at coordinate `j` of its group in
- * grouping `k` (\f$k \ge 1\f$, `m.crossed[k - 1]`). Runs on the host.
+ * grouping `k` (\f$k \ge 1\f$, `m.crossed[k - 1]`), in grouping `k`'s own block when `block == -1` or
+ * in the block of `m.crossed[k - 1].block` when `block >= 0`. Runs on the host.
  *
  * \param m Model specification.
  * \param k Grouping, \f$1 \le k \le\f$ `m.crossed.size()`.
@@ -308,13 +313,15 @@ struct row_model_view {
   int n = 0, R = 1, P = 0, n_nodes = 0, width = 0;
   int n_global = 0, n_groups = 0, group_width = 0, n_blocks = 0;  ///< n_groups, group_width: the first grouping's
   int n_groupings = 0;                                           ///< 0 without groups
-  int grouping_groups[row_grouping_capacity] = {};               ///< groups of each grouping
+  int grouping_groups[row_grouping_capacity] = {};               ///< groups each grouping owns (0 for one that reads another's block)
   int grouping_width[row_grouping_capacity] = {};                ///< coordinates of one group
   int grouping_coordinate[row_grouping_capacity] = {};           ///< its first coordinate
   int grouping_slot[row_grouping_capacity] = {};                 ///< its first local slot
   int grouping_information[row_grouping_capacity] = {};          ///< its first position in the information
   int pair_information[pair_capacity] = {};                      ///< first position of each pair of groupings
   int information_size = 0;                                       ///< total number of entries in the information layout
+  bool has_position_table = false;  ///< the information's positions come from position_table, not from the arithmetic layout
+  i2view position_table;            ///< blocks \f$\times L(L+1)/2\f$: the position of the local pair \f$(r, c)\f$, \f$r \ge c\f$, at \f$r(r+1)/2 + c\f$; \f$-1\f$ when a slot is unused
   bool has_weight = false, has_offset = false;
   bool has_response = false;      ///< the distrib's response is the value param_value[P], not the data y
   bool has_contribution = false;  ///< the value param_value[P + 1] is added to every unit's log-density, by the node layer
@@ -392,9 +399,10 @@ struct row_model_view {
    * \param b Block.
    * \param r Local slot of the row.
    * \param c Local slot of the column, \f$c \le r\f$.
-   * \return Position in \f$[0,\f$ `information_size`\f$)\f$.
+   * \return Position in \f$[0,\f$ `information_size`\f$)\f$, or \f$-1\f$ when `r` or `c` is a slot left unused (position table only).
    */
   LAPLACE_HD int information_position(int b, int r, int c) const {
+    if (has_position_table) return position_table(b, r * (r + 1) / 2 + c);
     if (r < n_global) return r * (r + 1) / 2 + c;
     const int k = slot_grouping(r), j = r - grouping_slot[k], w = grouping_width[k];
     const int start = grouping_information[k] + block_groups(b, k) * (w * (w + 1) / 2 + w * n_global);
@@ -638,8 +646,15 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   for (const auto& c : s.crossed) {
     if (static_cast<int>(c.group.size()) != n || c.n_groups < 1 || c.width < 1)
       refuse("a crossed grouping needs a group for every unit, n_groups >= 1 and width >= 1");
+    const int j = c.block;
+    if (j >= static_cast<int>(gr.size()) || j < -1 || (j >= 0 && gr[j].block >= 0))
+      refuse("a crossed grouping's block must be -1 or an earlier grouping that owns its coordinates");
+    if (j >= 0 && (gr[j].n_groups != c.n_groups || gr[j].width != c.width))
+      refuse("a grouping that reads another's block must have its n_groups and width");
     gr.push_back(c);
   }
+  bool any_reader = false;
+  for (const auto& c : gr) any_reader = any_reader || c.block >= 0;
   const int K = static_cast<int>(gr.size());
   if (K > row_grouping_capacity) refuse("more than " + std::to_string(row_grouping_capacity) + " groupings");
   if (!s.weight.empty() && static_cast<int>(s.weight.size()) != n) refuse("weight must have n entries");
@@ -728,10 +743,11 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   {
     int coord = s.n_global, slot = s.n_global, info = s.n_global * (s.n_global + 1) / 2;
     for (int k = 0; k < K; ++k) {
-      const int w = gr[k].width;
-      v.grouping_groups[k] = gr[k].n_groups, v.grouping_width[k] = w;
-      v.grouping_coordinate[k] = coord, v.grouping_slot[k] = slot, v.grouping_information[k] = info;
-      coord += gr[k].n_groups * w, slot += w, info += gr[k].n_groups * (w * (w + 1) / 2 + w * s.n_global);
+      const int w = gr[k].width, j = gr[k].block;
+      v.grouping_groups[k] = j < 0 ? gr[k].n_groups : 0, v.grouping_width[k] = w;
+      v.grouping_coordinate[k] = j < 0 ? coord : v.grouping_coordinate[j], v.grouping_slot[k] = slot, v.grouping_information[k] = info;
+      if (j < 0) coord += gr[k].n_groups * w;
+      slot += w, info += gr[k].n_groups * (w * (w + 1) / 2 + w * s.n_global);
     }
     v.information_size = info;
   }
@@ -835,6 +851,47 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
         ds(i, e) = slot;
         if (i == 0) ep(e) = d.predictor;
       }
+  }
+  // the position table: with a grouping that reads another's block (or on request), the positions of the
+  // information are the global pairs met by the blocks, sorted by column then row. A slot of grouping k is unused
+  // in a block where an earlier grouping reads the same group of the same block (the coefficients map to the
+  // earlier one's slots), and its pairs get -1.
+  if (any_reader || s.force_position_table) {
+    const int L = v.n_local();
+    auto pt = Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace>("position_table", nb, std::max(L * (L + 1) / 2, 1));
+    auto owner = [&](int k) { return gr[k].block >= 0 ? gr[k].block : k; };
+    std::vector<int> gi(static_cast<std::size_t>(nb) * L);
+    std::map<std::pair<int, int>, int> where;  // (column, row) -> position
+    for (int b = 0; b < nb; ++b)
+      for (int t = 0; t < L; ++t) {
+        int g = t;
+        if (t >= s.n_global) {
+          const int k = v.slot_grouping(t);
+          g = v.grouping_coordinate[k] + bgr(b, k) * gr[k].width + (t - v.grouping_slot[k]);
+          for (int l = 0; l < k; ++l)
+            if (owner(l) == owner(k) && bgr(b, l) == bgr(b, k)) g = -1;
+        }
+        gi[static_cast<std::size_t>(b) * L + t] = g;
+        if (g >= 0)
+          for (int c = 0; c <= t; ++c) {
+            const int h = gi[static_cast<std::size_t>(b) * L + c];
+            if (h >= 0) where.emplace(std::make_pair(std::min(g, h), std::max(g, h)), 0);
+          }
+      }
+    m.information_row.clear(), m.information_column.clear();
+    for (auto& [key, q] : where) {
+      q = static_cast<int>(m.information_row.size());
+      m.information_column.push_back(key.first), m.information_row.push_back(key.second);
+    }
+    for (int b = 0; b < nb; ++b)
+      for (int r = 0; r < L; ++r)
+        for (int c = 0; c <= r; ++c) {
+          const int g = gi[static_cast<std::size_t>(b) * L + r], h = gi[static_cast<std::size_t>(b) * L + c];
+          pt(b, r * (r + 1) / 2 + c) = g < 0 || h < 0 ? -1 : where.at(std::make_pair(std::min(g, h), std::max(g, h)));
+        }
+    v.information_size = static_cast<int>(where.size());
+    v.has_position_table = true;
+    v.position_table = Kokkos::create_mirror_view_and_copy(V::mem(), pt);
   }
   v.has_weight = !s.weight.empty();
   v.has_offset = !s.offset.empty();
