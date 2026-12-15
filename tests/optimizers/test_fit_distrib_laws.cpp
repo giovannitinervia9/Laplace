@@ -19,8 +19,9 @@ namespace {
 using namespace fit_distrib_runs;
 
 // the relative difference between the objective's log-likelihood and R's at R's MLE: measured at
-// most 1.2e-13 (pig, n = 1e5, 2026-11-19), times 1.5
-constexpr double laws_parametrization_tol = 1.8e-13;
+// most 6.18e-13 over 1 to 16 threads (negbin1, n = 1e5, one thread, 2026-12-15; the sum's order
+// changes with the thread count), times 1.5
+constexpr double laws_parametrization_tol = 9.3e-13;
 
 const std::vector<fb::laws_reference_row>& laws_reference_rows() {
   static const auto rows =
