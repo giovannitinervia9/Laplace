@@ -879,7 +879,8 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  * \brief Runs the outer pass of order 3, 4 or 5 and copies its output (outer_pass_layout) to the host.
  *
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
- * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when order 5 is asked
+ * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
+ * recursion (row_reduction_kind::recursion), when order 5 is asked
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
  * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns, when the
  * pass takes the scratch route and its buffers do not fit the device
@@ -916,6 +917,9 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
   if (order == 5 && MaxOrder < 5)
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
   if (order < 3 || order > 5) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
+  if (m.rec.n_series > 0)
+    throw std::invalid_argument("assemble_outer_row_model: the outer passes of a model with a recursion "
+                                "(row_reduction_kind::recursion) are not in this version");
   const int nA = order >= 4 ? n_directions : 0, nJ = order >= 4 ? n_cumulant_vectors : 0;
   if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
   if (order == 5 || nJ != 0) {

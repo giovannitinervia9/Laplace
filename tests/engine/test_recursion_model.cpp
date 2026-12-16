@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include <laplace/engine/outer_rows.hpp>
+
 #include "recursion_models.hpp"
 
 #include <algorithm>
@@ -85,6 +87,17 @@ TEST_CASE("engine: recursion refusals") {
     le::row_assembly a;
     CHECK_THROWS_AS((le::assemble_row_model<le::distrib_list<held_student>>(m, xd, le::row_quantity::value, a)),
                     std::invalid_argument);
+  }
+  {
+    const le::row_model m = le::build_row_model(gas_reference_spec(false), 2, 16);
+    const int N = m.n_coordinates();
+    Kokkos::View<double*, le::row_model_view::mem> xd("x", N);
+    Kokkos::View<double*, le::row_model_view::mem> hi("hi", m.view.information_size);
+    Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> v("v", N, 1);
+    std::vector<double> out;
+    for (int order : {3, 4})
+      CHECK_THROWS_WITH_AS((le::assemble_outer_row_model<recursive_distribs>(m, order, xd, hi, v, 1, out)),
+                           doctest::Contains("recursion"), std::invalid_argument);
   }
 }
 
