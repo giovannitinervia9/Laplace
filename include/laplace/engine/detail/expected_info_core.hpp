@@ -7,6 +7,7 @@
 // the recursion's scaled score (recursion_score.hpp) use them.
 
 #include <laplace/core/config.hpp>
+#include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 
 namespace laplace::engine::detail_outer {
@@ -126,6 +127,154 @@ LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, 
   } else {
     (void)K4, (void)i2, (void)A2;
   }
+}
+
+// The derivative of f at the n indices idx (any order, 0 <= n <= 5): n = 0 is f.v, 1 is f.d1[idx[0]], 2 to 5 the
+// packed d2 .. d5; 0.0 when n > K
+template <int R, int K>
+LAPLACE_HD double derivative_at(const predictor_value<R, K>& f, const int* idx, int n) {
+  if (n > K) return 0.0;
+  if (n == 0) return f.v;
+  if (n == 1) return f.d1[idx[0]];
+  if (n == 2) {
+    const int a = idx[0], b = idx[1];
+    return f.d2[a <= b ? packed_pair(a, b, R) : packed_pair(b, a, R)];
+  }
+  if (n == 3) {
+    if constexpr (K >= 3) {
+      int x[3] = {idx[0], idx[1], idx[2]};
+      return f.d3[packed_position<R>(x)];
+    }
+  }
+  if (n == 4) {
+    if constexpr (K >= 4) {
+      int x[4] = {idx[0], idx[1], idx[2], idx[3]};
+      return f.d4[packed_position<R>(x)];
+    }
+  }
+  if (n == 5) {
+    if constexpr (K >= 5) {
+      int x[5] = {idx[0], idx[1], idx[2], idx[3], idx[4]};
+      return f.d5[packed_position<R>(x)];
+    }
+  }
+  return 0.0;
+}
+
+// K_abc on the GG entry for every sorted triple a <= b <= c of the E predictors, at
+// K3g[packed_triple<E>(a, b, c)]; reads theta to order 4 (Val's K >= 4)
+template <int E, int P, class D, int K>
+LAPLACE_HD void expected_info_gg_d3(int G, const D& dist, const predictor_value<E, K>* const* pin, double* K3g) {
+  static_assert(K >= 4, "expected_info_gg_d3 needs values of order 4");
+  constexpr int n_triples = E * (E + 1) * (E + 2) / 6;
+  for (int q = 0; q < n_triples; ++q) K3g[q] = 0.0;
+  const auto I0 = distrib::distrib_expected_info<0>(dist);
+  const auto I1 = distrib::distrib_expected_info<1>(dist);
+  const auto I2 = distrib::distrib_expected_info<2>(dist);
+  const auto I3 = distrib::distrib_expected_info<3>(dist);
+  for (int j = 0; j < P; ++j)
+    for (int k = j; k < P; ++k) {
+      const int jk = packed_pair(j, k, P);
+      predictor_value<E, K> A;
+      A.v = I0.v[jk];
+      chain_rule_d1<E, P>(pin, I1.pair[jk].v, A);
+      chain_rule_d2<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, A);
+      chain_rule_d3<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, I3.pair[jk].v, A);
+      for (int a = 0; a < E; ++a)
+        for (int b = a; b < E; ++b)
+          for (int c = b; c < E; ++c) {
+            const int T[3] = {a, b, c};
+            double sum = 0.0;
+            for (int code = 0; code < 27; ++code) {
+              int s1[4], s2[5], s3[5];
+              int n1 = 0, n2 = 1, n3 = 1;
+              s2[0] = G;
+              s3[0] = G;
+              int m = code;
+              for (int p = 0; p < 3; ++p) {
+                const int f = m % 3;
+                m /= 3;
+                if (f == 0) {
+                  s1[n1++] = T[p];
+                } else if (f == 1) {
+                  s2[n2++] = T[p];
+                } else {
+                  s3[n3++] = T[p];
+                }
+              }
+              const double a_val = derivative_at<E, K>(A, s1, n1);
+              const double bj2 = derivative_at<E, K>(*pin[j], s2, n2);
+              const double bk3 = derivative_at<E, K>(*pin[k], s3, n3);
+              double prod = bj2 * bk3;
+              if (j < k) {
+                const double bk2 = derivative_at<E, K>(*pin[k], s2, n2);
+                const double bj3 = derivative_at<E, K>(*pin[j], s3, n3);
+                prod += bk2 * bj3;
+              }
+              sum += a_val * prod;
+            }
+            K3g[packed_triple<E>(a, b, c)] += sum;
+          }
+    }
+}
+
+// K_abcd at K4g[packed_quad<E>(a, b, c, d)] for every sorted quad; reads theta to order 5 (K >= 5)
+template <int E, int P, class D, int K>
+LAPLACE_HD void expected_info_gg_d4(int G, const D& dist, const predictor_value<E, K>* const* pin, double* K4g) {
+  static_assert(K >= 5, "expected_info_gg_d4 needs values of order 5");
+  constexpr int n_quads = E * (E + 1) * (E + 2) * (E + 3) / 24;
+  for (int q = 0; q < n_quads; ++q) K4g[q] = 0.0;
+  const auto I0 = distrib::distrib_expected_info<0>(dist);
+  const auto I1 = distrib::distrib_expected_info<1>(dist);
+  const auto I2 = distrib::distrib_expected_info<2>(dist);
+  const auto I3 = distrib::distrib_expected_info<3>(dist);
+  const auto I4 = distrib::distrib_expected_info<4>(dist);
+  for (int j = 0; j < P; ++j)
+    for (int k = j; k < P; ++k) {
+      const int jk = packed_pair(j, k, P);
+      predictor_value<E, K> A;
+      A.v = I0.v[jk];
+      chain_rule_d1<E, P>(pin, I1.pair[jk].v, A);
+      chain_rule_d2<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, A);
+      chain_rule_d3<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, I3.pair[jk].v, A);
+      chain_rule_d4<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, I3.pair[jk].v, I4.pair[jk].v, A);
+      for (int a = 0; a < E; ++a)
+        for (int b = a; b < E; ++b)
+          for (int c = b; c < E; ++c)
+            for (int d = c; d < E; ++d) {
+              const int T[4] = {a, b, c, d};
+              double sum = 0.0;
+              for (int code = 0; code < 81; ++code) {
+                int s1[4], s2[5], s3[5];
+                int n1 = 0, n2 = 1, n3 = 1;
+                s2[0] = G;
+                s3[0] = G;
+                int m = code;
+                for (int p = 0; p < 4; ++p) {
+                  const int f = m % 3;
+                  m /= 3;
+                  if (f == 0) {
+                    s1[n1++] = T[p];
+                  } else if (f == 1) {
+                    s2[n2++] = T[p];
+                  } else {
+                    s3[n3++] = T[p];
+                  }
+                }
+                const double a_val = derivative_at<E, K>(A, s1, n1);
+                const double bj2 = derivative_at<E, K>(*pin[j], s2, n2);
+                const double bk3 = derivative_at<E, K>(*pin[k], s3, n3);
+                double prod = bj2 * bk3;
+                if (j < k) {
+                  const double bk2 = derivative_at<E, K>(*pin[k], s2, n2);
+                  const double bj3 = derivative_at<E, K>(*pin[j], s3, n3);
+                  prod += bk2 * bj3;
+                }
+                sum += a_val * prod;
+              }
+              K4g[packed_quad<E>(a, b, c, d)] += sum;
+            }
+    }
 }
 
 }  // namespace laplace::engine::detail_outer

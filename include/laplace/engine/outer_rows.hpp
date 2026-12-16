@@ -486,6 +486,7 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
 
 // the node layer's run-time form of the outer passes (E, P at run time, arrays in a workspace)
 #include <laplace/engine/detail/runtime_outer.hpp>
+#include <laplace/engine/detail/recursion_outer.hpp>
 
 namespace laplace::engine {
 
@@ -872,6 +873,31 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
   run_order<D, Info, MaxOrder, CompileSmooth, CompileResp>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa);
 }
 
+// T[v_a, v_b] = T[v_a] v_b for every pair a <= b (lexicographic), from the T[v_a] in out (information layout of m),
+// written into out at lo.third_pair(ab); V read on the host
+inline void third_pairs_from_directions(const row_model& m, const outer_matrix_view& V, int nA,
+                                        std::vector<double>& out) {
+  const int N = m.n_coordinates();
+  const outer_pass_layout lo{N, nA, m.view.information_size};
+  auto hV = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V);
+  const int n_pos = static_cast<int>(m.information_row.size());
+  for (int a = 0; a < nA; ++a) {
+    const int ta = lo.third_direction(a);
+    for (int b = a; b < nA; ++b) {
+      const int ab = packed_pair(a, b, nA);
+      const int tp = lo.third_pair(ab);
+      for (int c = 0; c < N; ++c) out[static_cast<std::size_t>(tp + c)] = 0.0;
+      for (int q = 0; q < n_pos; ++q) {
+        const int r = m.information_row[static_cast<std::size_t>(q)];
+        const int c = m.information_column[static_cast<std::size_t>(q)];
+        const double tq = out[static_cast<std::size_t>(ta + q)];
+        out[static_cast<std::size_t>(tp + r)] += tq * hV(c, b);
+        if (r != c) out[static_cast<std::size_t>(tp + c)] += tq * hV(r, b);
+      }
+    }
+  }
+}
+
 }  // namespace detail_outer
 
 /**
@@ -880,11 +906,17 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
  *
  * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
  * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
- * recursion (row_reduction_kind::recursion), when order 5 is asked
+ * recursion (row_reduction_kind::recursion) and the order is 5, a third cumulant is given
+ * (`n_cumulant_vectors != 0`), the information is the expected one, `List` is not a
+ * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), the block has
+ * more than row_stack_local_capacity (32) local slots, the largest series slot set on the union route
+ * exceeds 32, \f$A\f$ exceeds row_outer_stack_direction_capacity (4), the execution space is a device, or
+ * the recursion outer store does not fit row_model_spec::scratch_memory_limit (with the bytes in the
+ * message); when order 5 is asked
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
- * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns, when the
+ * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns; when the
  * pass takes the scratch route and its buffers do not fit the device
- * (row_model_spec::scratch_memory_limit), with the bytes in the message, or if the model has a
+ * (row_model_spec::scratch_memory_limit), with the bytes in the message; or if the model has a
  * smooth_of_value node and `List` is not a smooth_distrib_list.
  *
  * \tparam List distrib_list of the distribs the model may name (smooth_distrib_list for a model with a
@@ -917,9 +949,44 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
   if (order == 5 && MaxOrder < 5)
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
   if (order < 3 || order > 5) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
-  if (m.rec.n_series > 0)
-    throw std::invalid_argument("assemble_outer_row_model: the outer passes of a model with a recursion "
-                                "(row_reduction_kind::recursion) are not in this version");
+  if (m.rec.n_series > 0) {
+    if (order == 5)
+      throw std::invalid_argument("assemble_outer_row_model: on a model with a recursion order 5 is not in this "
+                                  "version");
+    if (n_cumulant_vectors != 0)
+      throw std::invalid_argument("assemble_outer_row_model: on a model with a recursion a third cumulant is not in "
+                                  "this version");
+    if (info == marginal_determinant_information::expected)
+      throw std::invalid_argument("assemble_outer_row_model: the expected information of a model with a recursion is "
+                                  "not in this version");
+    const int nA = order >= 4 ? n_directions : 0;
+    if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
+    if (nA > 0 && static_cast<long>(V.extent(1)) < nA)
+      throw std::invalid_argument("assemble_outer_row_model: V must hold at least n_directions columns");
+    if constexpr (!distrib_list_compiles_recursion_v<List>) {
+      throw std::invalid_argument("assemble_outer_row_model: the model has a recursion, whose kernels are compiled "
+                                  "only for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
+    } else {
+      const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
+      const int total = lo.size(order);
+      row_model_view::dview acc("laplace::engine::outer_pass", total);
+      bool found = false;
+      [&]<class... Ds>(distrib_list<Ds...>) {
+        int k = 0;
+        ((k++ == m.distrib
+              ? (detail_rows::check_distrib<Ds>(m),
+                 detail_recursion::outer_recursive<Ds>(m, detail_rows::model_instance<Ds>(m), x, Hi, V, nA, acc),
+                 found = true)
+              : false),
+         ...);
+      }(List{});
+      if (!found) throw std::invalid_argument("assemble_outer_row_model: the distrib index is outside the list");
+      auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), acc);
+      out.assign(h.data(), h.data() + total);
+      if (order == 4) detail_outer::third_pairs_from_directions(m, V, nA, out);
+      return;
+    }
+  }
   const int nA = order >= 4 ? n_directions : 0, nJ = order >= 4 ? n_cumulant_vectors : 0;
   if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
   if (order == 5 || nJ != 0) {

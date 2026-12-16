@@ -95,9 +95,8 @@ TEST_CASE("engine: recursion refusals") {
     Kokkos::View<double*, le::row_model_view::mem> hi("hi", m.view.information_size);
     Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> v("v", N, 1);
     std::vector<double> out;
-    for (int order : {3, 4})
-      CHECK_THROWS_WITH_AS((le::assemble_outer_row_model<recursive_distribs>(m, order, xd, hi, v, 1, out)),
-                           doctest::Contains("recursion"), std::invalid_argument);
+    CHECK_THROWS_WITH_AS((le::assemble_outer_row_model<recursive_distribs, 5>(m, 5, xd, hi, v, 1, out)),
+                         doctest::Contains("recursion"), std::invalid_argument);
   }
 }
 

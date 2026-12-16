@@ -478,10 +478,14 @@ class laplace_marginal_criterion {
    * with it); where \f$I_E\f$ is not positive definite or has an entry that is not finite the criterion is
    * \f$+\infty\f$ and marginal_criterion_counts::expected_not_positive_definite counts the point. The passes then
    * need the distrib's expected information to order 2 in its parameters, and the Hessian level runs two
-   * order-four passes. Drops the cached evaluation.
+   * order-four passes. Throws `std::invalid_argument` on a model with a recursion (`row_reduction_kind::recursion`),
+   * whose expected information is not in this version. Drops the cached evaluation.
    * \param information The information of the determinant.
    */
   void set_determinant_information(marginal_determinant_information information) {
+    if (information == marginal_determinant_information::expected && model_->rec.n_series > 0)
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: the expected information of a model with a recursion is not in this version");
     if (information == marginal_determinant_information::expected && !kinked_terms_.empty())
       throw std::invalid_argument(
           "laplace_marginal_criterion: the expected information with a penalty with kinks is not in this version");
@@ -566,9 +570,11 @@ class laplace_marginal_criterion {
    * \brief The correction in use: marginal_kink_correction::none or marginal_kink_correction::cubic, never
    *        `automatic`.
    *
-   * `none` without a kinked penalty. Otherwise an explicit choice of set_kink_correction() is returned as it is,
-   * and marginal_kink_correction::automatic gives `cubic` on the orthant route and `none` on the route of
-   * Expectation Propagation.
+   * `none` without a kinked penalty. Otherwise an explicit choice of set_kink_correction() is returned as it is, and
+   * marginal_kink_correction::automatic gives `cubic` on the orthant route and `none` on the route of
+   * Expectation Propagation. On a model with a recursion (row_reduction_kind::recursion) with a kinked penalty, an
+   * evaluation throws `std::invalid_argument` when this is `cubic` (the cubic correction reads fifth derivatives,
+   * which the recursion's outer passes do not give): set marginal_kink_correction::none there.
    * \see set_kink_correction(), kink_integral_in_use(), \ref engine
    */
   marginal_kink_correction kink_correction_in_use() const {
@@ -685,7 +691,13 @@ class laplace_marginal_criterion {
   int kink_limit_ = 3;
   marginal_kink_correction correction_ = marginal_kink_correction::automatic;
   marginal_kink_integral integral_ = marginal_kink_integral::automatic;
-  bool cubic_on() const { return kink_correction_in_use() == marginal_kink_correction::cubic; }
+  bool cubic_on() const {
+    if (kink_correction_in_use() != marginal_kink_correction::cubic) return false;
+    if (model_->rec.n_series > 0)
+      throw std::invalid_argument("laplace_marginal_criterion: the cubic correction on a model with a recursion is not "
+                                  "in this version; set marginal_kink_correction::none");
+    return true;
+  }
   bool ep_on() const {
     return !kinked_terms_.empty() && kink_integral_in_use() == marginal_kink_integral::expectation_propagation;
   }

@@ -70,6 +70,14 @@ LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const D& d, double y
     if constexpr (K >= 3) {
       const auto l3 = detail_rows::log_density_d3(d, y);
       chain_rule_d3<E, P>(pin, l1.v, l2.v, l3.v, out);
+      if constexpr (K >= 4) {
+        const auto l4 = detail_rows::log_density_d4(d, y);
+        chain_rule_d4<E, P>(pin, l1.v, l2.v, l3.v, l4.v, out);
+        if constexpr (K >= 5) {
+          const auto l5 = detail_rows::log_density_d5(d, y);
+          chain_rule_d5<E, P>(pin, l1.v, l2.v, l3.v, l4.v, l5.v, out);
+        }
+      }
     }
   }
   return f;

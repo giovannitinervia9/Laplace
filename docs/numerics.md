@@ -20517,3 +20517,113 @@ Other checks in `tests/math/test_matrix_power.cpp` (all passing on `gcc`):
 **Speed.** `benchmarks/math_matrix_power.cpp` on `gcc` against `matrix_log_bijector::forward` / `forward_dk` on the same tuple (`d = 0.37`), ns per call on one thread at `p = 3`: order `0` `1217` against `498`, order `1` `2504` against `1522`, order `2` (mixed) `9227` against `6152`, order `4` (mixed) `130815` against `103200`, order `6` (pure) `70341` against `60019`. Over `p = 2, 3, 4`, ratios are `1.16` to `1.65` for orders `1` to `6` (from the exponential after the logarithm) and `2.4` to `4.3` at order `0`; with OpenMP on `16` threads, ratios are `1.11` to `1.85`.
 
 **Open.** CUDA measurements of the tests and benchmark.
+
+## The engine composer, piece 5a: outer passes and the marginal criterion on a recursive model (2026-12-17)
+
+**What changed.** `include/laplace/engine/detail/recursion_outer.hpp` (new: `detail_recursion::outer_slot_map`, `outer_state_rows_pass()`, `sorted_quad()`, `recursion_outer_columns`, `step_leaf_d3()`, `step_leaf_d4()`, `outer_unit_pass()`, `outer_series_pass()`, `outer_final_pass()`, `outer_recursive_at()`, `outer_recursive()`), `include/laplace/engine/outer_rows.hpp` (recursion dispatch and refusals in `assemble_outer_row_model<List, MaxOrder>()`, and `detail_outer::third_pairs_from_directions()` forming `T[v_a, v_b] = T[v_a] v_b` on the host), `include/laplace/engine/recursion_score.hpp` (`detail_recursion::scaled_score_d34_ws_doubles()`, `scaled_score_d3()`, and `scaled_score_d4()`), `include/laplace/engine/detail/expected_info_core.hpp` (`detail_outer::derivative_at()`, `expected_info_gg_d3()`, and `expected_info_gg_d4()`), `include/laplace/engine/detail/recursion_passes.hpp` (`leaf_value`, `leaf_predictor()`, `unit_forward()`, `unit_eta_tensors()`, `sorted_pair()`, `step_inputs()`), `include/laplace/engine/marginal_criterion.hpp` (`laplace_marginal_criterion::set_determinant_information()` and `cubic_on()` refusals on recursive models), tests `tests/engine/test_recursion_score_d34.cpp`, `test_recursion_outer.cpp`, `test_recursion_outer4.cpp`, `test_recursion_outer_crossed.cpp`, `test_recursion_criterion.cpp`, and `test_recursion_model.cpp` (its order-4 refusal became an order-5 refusal), reference scripts `tools/reference/engine_recursive_score_d34.py`, `engine_recursive_outer.py`, `engine_recursive_outer4.py`, and `engine_recursive_criterion.py` with their CSV files under `tests/data/reference/`, benchmarks `benchmarks/engine_recursion_outer.cpp`, `engine_recursion_starts.cpp`, and `engine_recursion_path.cpp`, and `docs/manual/pages/engine_recursion.dox`.
+
+- **Scaled score orders 3 and 4 (`recursion_score.hpp`, `detail/expected_info_core.hpp`).** `scaled_score_d3()` and `scaled_score_d4()` evaluate the third and fourth predictor derivatives of `u = K^{-d} s` at `u3[packed_triple<E>(a, b, c)]` and `u4[packed_quad<E>(a, b, c, e)]`. At `d == 0`, they return `l^(4)_{Gabc}` and `l^(5)_{Gabce}` without reading expected information. At `d != 0`, when `K0` is not finite or not positive, they return `false` and fill `u3` or `u4` with quiet `NaN` (and `outer_unit_pass()` fills the unit's row of the outer store `os` with quiet `NaN`). Otherwise, with `h = K0^{-d}` and `h_m = (-d - m + 1) h_{m-1} / K0`, `expected_info_core<E, P, 4>()` gives `K3` and `K4`, `expected_info_gg_d3()` evaluates `K_{GG,abc}` over the `27` assignments of `(a, b, c)` to the three factors of `J' I J` (using `I` to order `3` and `theta` to order `4`), and `expected_info_gg_d4()` evaluates `K_{GG,abce}` over the `81` assignments (using `I` to order `4` and `theta` to order `5`). `scaled_score_d3()` and `scaled_score_d4()` apply the Leibniz rule over the `8` subsets of `(a, b, c)` and `16` subsets of `(a, b, c, e)`, pairing the Faa di Bruno expansion of the derivative of `h` with the complementary derivatives of `s = l^(1)_G`. Working storage `scaled_score_d34_ws_doubles(E, P)` (`scaled_score_ws_doubles(E, P) + E(E + 1)(E + 2)/6 + E(E + 1)(E + 2)(E + 3)/24` doubles) lives on the thread's stack.
+- **Outer passes (`detail/recursion_outer.hpp`, `outer_rows.hpp`).** For `F(x) = -sum_t l_t(eta_t)`, symmetric `W = Hi` on the information layout, and `A` directions `v_0, ..., v_{A-1}` (`A = 0` at order `3`), `assemble_outer_row_model<List, MaxOrder>()` dispatches recursive models to `outer_recursive_at()`. After running `path_pass()`, `step_gradient_pass()`, `forward_backward_pass<E>(M, rv, !rv.crossed, true)`, and on the crossed route `outer_state_rows_pass()` (which stores each unit's state row `Z_t` over `S_s` in the ragged array `zr`), the outer computation runs in up to three stages: (1) `outer_unit_pass()` (one thread per unit) evaluates leaves and `l_t` to order `4` (or `5` when `A > 0`), `u_t` to order `3` (or `4`), step leaf derivatives `Phi2`, `Phi3` (`step_leaf_d3()`, and `Phi4` via `step_leaf_d4()` when `A > 0`), `Me_t`, `Bh_t = K_t W K_t'`, `alpha_t`, `beta_t`, `gamma_t`, and when `A > 0` the per-direction and per-pair contractions (`k^a`, `dp^a`, `Dp^a`, `phib^a`, `P3kk^ab`, `c4^ab`, `e^ab`) into `os`; (2) `outer_series_pass()` (one thread per series) fuses the forward sweeps for `mu` (and `zeta^a`, `zeta^ab`, `sig_ab` when `A > 0`) and the backward sweeps for `Gam` (scattering `K_t' at_t` into `tau`) and `dlam^a`, `dlam^ab` when `A > 0`; (3) at order `4` (`A > 0`), `outer_final_pass()` (one thread per unit) scatters `T[v_a]` on the information layout and `q_ab` into the accumulator before `third_pairs_from_directions()` forms `T[v_a, v_b] = T[v_a] v_b` on the host.
+- **Refusals and the marginal criterion (`outer_rows.hpp`, `detail/recursion_outer.hpp`, `marginal_criterion.hpp`).** On a recursive model, `assemble_outer_row_model()` and `outer_recursive_at()` throw `std::invalid_argument` when `order == 5` (for `MaxOrder` equal to `4` or `5`) or outside `{3, 4, 5}`, when `n_cumulant_vectors != 0`, when `info == marginal_determinant_information::expected`, when `n_directions < 0` or `V` has fewer than `n_directions` columns, when `List` is not a `recursive_distrib_list` or `m.distrib` is outside `List`, when `n_local() > 32` (`row_stack_local_capacity`), when `max_slots > 32` on the union route, when `A > 4` (`row_outer_stack_direction_capacity`), when `exec` is not `Kokkos::DefaultHostExecutionSpace`, or when the outer store (`8 * n * cols.total` bytes, plus `8 * ztotal + 16 * n` bytes on the crossed route) exceeds `scratch_memory_limit` (or device memory when `0`). `laplace_marginal_criterion` runs with the observed information in its determinant on the `dense`, `selected`, and `automatic` inverse routes, with or without a kinked penalty; `set_determinant_information(marginal_determinant_information::expected)` throws `std::invalid_argument`, and on a recursive model with a kinked penalty, evaluating the criterion throws `std::invalid_argument` when `kink_correction_in_use()` is `marginal_kink_correction::cubic` (including `automatic` on `orthant_sum`), requiring `marginal_kink_correction::none` (under which `V_B` and its exact gradient and Hessian run).
+
+**Accuracy and tests.** On `gcc`:
+
+- `tests/engine/test_recursion_score_d34.cpp`:
+  - Against `mpmath` (`tools/reference/engine_recursive_score_d34.py`, `tests/data/reference/engine_recursive_score_d34.csv`, `40` and `60` digits agreeing within `1e-20 * max(1, |value|)`): Student `t` (`nu = 5`), `gamma1_distrib`, and Poisson at `3` points each, `d in {0, 1, 0.37, -0.5}`, orders `3` and `4` inside Kokkos kernels; worst relative error `7.8e-14` (`gamma`, order `4`; `1.49e-14` at order `3` on `t`), bound `2e-13`.
+  - Richardson-extrapolated central differences (`h = 1e-4`): worst `2.6e-10` (`gamma`, order `4`; `4.00e-11` at order `3` on `gamma`), bound `1e-9`.
+  - Exact equality at `d = 0` (`u3 == out.d4`, `u4 == out.d5`); non-positive expected information (`eta0 = -800`, Poisson, `d = 1`) returns `false` and quiet `NaN`.
+- `tests/engine/test_recursion_outer.cpp`:
+  - Against `mpmath` (`tools/reference/engine_recursive_outer.py`, `tests/data/reference/engine_recursive_outer.csv`, `40` and `60` digits agreeing within `1e-20`): order-3 `tau` on `t`, `gamma1_distrib`, and Poisson at `d in {0, 1, 0.37}`, worst relative error `3.1e-15` (`gamma`, `d = 1`), bound `2e-14`.
+  - Central differences (`h = 1e-5`) of `tr(W H(x))` on `6 x 40` simulated models (`d in {0, 1, 0.37}`): worst `7.5e-9` (Poisson, `d = 0.37`) relative to `max |tau_c|`, bound `3e-8`.
+  - Switched-off filter (`kappa = xi = 0`, `d = 1`, `t`, `6 x 40`) vs non-recursive `sum` model on the first `4` coordinates: bound `1e-13` rel.; refusals (`std::invalid_argument`) for order `5` (nested and crossed), expected information, plain `distrib_list`, and `scratch_memory_limit = 1000`.
+- `tests/engine/test_recursion_outer4.cpp`:
+  - Against `mpmath` (`tools/reference/engine_recursive_outer4.py`, `tests/data/reference/engine_recursive_outer4.csv`): `tau`, `T[v_a]`, `T[v_a, v_b]`, and `q_ab` on `t`, `gamma1_distrib`, and Poisson (`d in {0, 1, 0.37}`), worst relative error `9.0e-15`, bound `5e-14`.
+  - Central differences (`h = 1e-5`) on `6 x 40` simulated models (`t`, `gamma`, `poisson` at `d in {0, 1, 0.37}`, plus `t` with a random intercept per series at `d = 0`): `T[v_a]` worst `1.6e-9` (bound `1e-8`), `q_ab` worst `1.4e-8` (bound `5e-8`).
+  - `T[v_a, v_b]` vs dense `T[v_a] v_b`: worst `1.3e-17` (bound `1e-14`); `tau` vs order-3 pass: bit-identical; refusals (`std::invalid_argument`) for order `5`, nonzero `n_cumulant_vectors`, and `5` directions.
+- `tests/engine/test_recursion_outer_crossed.cpp`:
+  - Union route (`force_union`) vs per-block route on `6 x 40` Student `t`: worst relative difference `4.0e-16` across order-3 and order-4 outputs, bound `1e-14`.
+  - Crossed panel (`10` firms, `20` years, runs `3` to `10`, with and without a firm effect) vs central differences (`h = 1e-5`) and `T[v_a] v_b`: worst `1.3e-8` (`q_ab`, with firm effect), `5.0e-9` (`tau`), `4.2e-9` (`T[v_a]`), bound `5e-8`; `tau` matches the order-3 pass bit-identically; refusals (`std::invalid_argument`) for order `5` and `5` directions.
+- `tests/engine/test_recursion_criterion.cpp`:
+  - Against `mpmath` (`tools/reference/engine_recursive_criterion.py`, `tests/data/reference/engine_recursive_criterion.csv` and `engine_recursive_criterion_data.csv`, `40` and `60` digits agreeing within `6.6e-42`): three-series, `20`-unit Student `t` model (`N = 9`, random intercept with std. dev. `e^u`, `d in {0, 1}`) at `u0 = log 0.4` across `dense`, `selected`, and `automatic` routes: `V` worst `2.13e-14` abs (ref `40.1374`), `V'` `2.55e-14` abs (ref `1.27272`), `xhat` `7.22e-16` (bounds `1e-13 * max(1, |ref|)`), `V''` `5.42e-14` abs (ref `1.388`, bound `1e-12 * max(1, |ref|)`).
+  - Central differences (`h = 1e-4`, `6 x 40` Student `t`) for `u = (log tau)` and `u = (log tau, g0, g1)` across the three inverse routes: worst relative errors `2.3e-8` (gradient) and `2.0e-8` (Hessian) (bounds `1e-7 * (1 + scale)`), routes agree within `1.4e-14` (bounds `1e-10 * (1 + scale)`).
+  - Lasso on `kappa` (`kappa = 0.02`, `6 x 40` Student `t`): `cubic` and `automatic` on `orthant_sum` throw `std::invalid_argument` naming `"recursion"`; under `none` on `orthant_sum` and `expectation_propagation`, gradient `9.46e-9` and Hessian `3.51e-8` against differences (`h = 1e-4`, bounds `5e-7 * (1 + |.|)`), `kappa_hat == 0`.
+  - Outer Newton from `log 0.1` and `log 1.0` converges in `5` iterations from both starts (`|u1 - u2| = 4.97e-7`, bound `1e-6`); `set_determinant_information(marginal_determinant_information::expected)` throws `std::invalid_argument`.
+- `tests/engine/test_recursion_model.cpp`: its order-4 refusal became an order-5 refusal (`assemble_outer_row_model<recursive_distribs, 5>()` throws `std::invalid_argument` naming `"recursion"`).
+- Existing models against base `80a6aac` (`gcc`, OpenMP, `16` threads, median of `5` alternated runs): `engine_scale one 500 gradient` inner fit `1.564 / 1.663` ms (ratio `1.063`; per-run ranges `1.494-2.090` and `1.547-1.897` overlap), `engine_scale crossed 200 gradient` `0.987`, `engine_outer_order5 lk` order `4` `1.000` and order `5` `1.007`, `lk3` `1.020` and `0.990`, `engine_inner_fit lk` `0.995`, `lk3` `0.985`; every number other than times identical.
+- Byte comparison at one thread (`8` processes over `52` engine, optimizer and penalty test files against `80a6aac`): equal apart from paths, times and addresses.
+- Full-tree regression on the commit's tree (gcc): `-tse=slow` passes `1117/1117` test cases (`1939484` assertions, `0` failed); every engine case with the slow ones passes `201/201` (`33670` assertions, `0` failed). CUDA was not run.
+
+**Speed.** `benchmarks/engine_recursion_outer.cpp` (`gcc`, OpenMP, `1` and `8` threads, `5` repetitions, medians; `results/outer.t1.txt` and `results/outer.t8.txt`). Shapes: `nested40` = `100` series of `40` units, `many` = `100 x 1000`, `one` = `1 x 100000`, `crossed` = `200` firms over `80` years with runs of `10` to `24` years and a firm effect; `sum` is the same model without the recursion; `ratio` = recursive over `sum`.
+
+1 thread (`results/outer.t1.txt`):
+
+| Shape / criterion | Order / call | `A` | Recursive ns/unit (or ms) | Ratio |
+|---|---|---|---|---|
+| `nested40` | `3` | `0` | `6320.9` | `3.785` |
+| `nested40` | `4` | `1` | `20383.6` | `4.526` |
+| `nested40` | `4` | `2` | `30571.5` | `6.909` |
+| `nested40` | `4` | `4` | `70595.4` | `14.619` |
+| `many` | `3` | `0` | `5933.1` | `3.674` |
+| `many` | `4` | `1` | `19939.2` | `4.598` |
+| `many` | `4` | `2` | `31114.7` | `7.051` |
+| `many` | `4` | `4` | `69519.8` | `14.890` |
+| `one` | `3` | `0` | `5853.9` | `3.479` |
+| `one` | `4` | `1` | `20214.0` | `4.667` |
+| `one` | `4` | `2` | `31106.5` | `7.090` |
+| `one` | `4` | `4` | `69693.5` | `14.648` |
+| `crossed` | `3` | `0` | `7694.8` | `4.251` |
+| `crossed` | `4` | `1` | `22670.4` | `4.846` |
+| `crossed` | `4` | `2` | `35207.7` | `7.393` |
+| `crossed` | `4` | `4` | `79631.2` | `15.097` |
+| Criterion `nested40` | `value_gradient` | | `36.167` ms (`sum` `8.894` ms) | `4.066` |
+| Criterion `nested40` | `value_gradient_curvature` | | `89.898` ms (`sum` `19.136` ms) | `4.698` |
+
+8 threads (`results/outer.t8.txt`):
+
+| Shape / criterion | Order / call | `A` | Recursive ns/unit (or ms) | Ratio |
+|---|---|---|---|---|
+| `nested40` | `3` | `0` | `1066.4` | `1.805` |
+| `nested40` | `4` | `1` | `3195.6` | `4.727` |
+| `nested40` | `4` | `2` | `4765.8` | `7.220` |
+| `nested40` | `4` | `4` | `10277.1` | `13.755` |
+| `many` | `3` | `0` | `909.3` | `3.793` |
+| `many` | `4` | `1` | `3200.5` | `4.998` |
+| `many` | `4` | `2` | `5124.0` | `7.891` |
+| `many` | `4` | `4` | `9942.7` | `14.525` |
+| `one` | `3` | `0` | `1151.0` | `4.949` |
+| `one` | `4` | `1` | `3823.4` | `6.421` |
+| `one` | `4` | `2` | `5776.1` | `8.516` |
+| `one` | `4` | `4` | `10940.0` | `16.393` |
+| `crossed` | `3` | `0` | `1487.8` | `4.300` |
+| `crossed` | `4` | `1` | `3748.5` | `4.995` |
+| `crossed` | `4` | `2` | `5587.9` | `7.315` |
+| `crossed` | `4` | `4` | `11639.7` | `12.905` |
+| Criterion `nested40` | `value_gradient` | | `6.366` ms (`sum` `1.672` ms) | `3.808` |
+| Criterion `nested40` | `value_gradient_curvature` | | `14.422` ms (`sum` `3.282` ms) | `4.394` |
+
+Store sizes (`store_bytes`): `nested40` `1088000` (`A = 0`), `2688000` (`1`), `4800000` (`2`), `10560000` (`4`); `many` and `one` `26400000`, `64800000`, `115200000`, `252000000`; `crossed` `2240288`, `4887856`, `8616064`, `19314400` bytes (with the ragged state array `zr` included). At order `4`, doubling `A` from `1` to `2` multiplies the recursive time per unit by `1.49` to `1.60` and doubling from `2` to `4` multiplies it by `1.89` to `2.31` (taking the ratio over `sum` from `4.5`–`6.4` at `A = 1` to `12.9`–`16.4` at `A = 4`) as the per-pair work and store grow quadratically in `A` while the `sum` cost varies little.
+
+**Starts of the inner fit on a recursive model.**
+
+- **Cold starts (`benchmarks/engine_recursion_starts.cpp`, `results/starts_t.csv`, `starts_poisson.csv`, and their `_sets` files).** Data simulated from `gas(1, 1)` (Student `t` with `nu = 5`, and Poisson), truths `(kappa, xi)` in `{(0.1, 0.5), (0.1, 0.9), (0.05, 0.98), (0.3, 0.3), (0, -)}`, `T` in `{100, 500}`, `1` and `10` series, `50` replicates per cell, `8` starts: `xi0` in `{0, 0.5, 0.9, 0.98}` (`atanh` chart) times `kappa0` in `{0.05, 0.2}` (`kappa0 = 0` is not a start: `xi`'s row of the gradient and of `H` is zero there). Hit rate = how often a set of starts reaches the best `F` of the `8`. Measured (mean / worst cell / worst cell with `kappa > 0`):
+  - `S4 = (kappa0, xi0)` in `{(0.05, 0), (0.05, 0.5), (0.2, 0), (0.2, 0.9)}`: `t` `0.99 / 0.96 / 0.96`, Poisson `0.98 / 0.90 / 0.94`;
+  - `(0.05, 0.5) + (0.2, 0)`: `t` `0.95 / 0.70 / 0.86`, Poisson `0.96 / 0.74 / 0.90`;
+  - `(0.05, 0) + (0.05, 0.9)`: `t` `0.92 / 0.64 / 0.67`, Poisson `0.91 / 0.44 / 0.78`.
+  All `8` starts cost about twice the Newton iterations of `S4`. Chosen: `S4`.
+- **Warm start along the outer path (`benchmarks/engine_recursion_path.cpp`, `results/path.csv`).** The criterion's model of `test_recursion_criterion.cpp`, outer Newton from `u = log 0.1`, `30` seeds per cell; at each evaluation the warm start (the previous inner optimum, polished to `1e-12`) against the best `S4` cold start, cold lower when `F` is lower by more than `1e-6`:
+
+  | Cell | Seeds with a cold start lower | Evaluations with a cold start lower | Largest gap in `F` | Outer stalls |
+  |---|---|---|---|---|
+  | `base` (`6 x 40`) | `0/30` | `0/342` | `1.7e-13` | `1` |
+  | `long` (`10 x 100`) | `0/30` | `0/235` | `4.5e-13` | `0` |
+  | `kappa = 0.02` (`weak`) | `19/30` | `80/258` | `2.8` | `7` |
+  | `kappa = 0` (`none`) | `18/30` | `152/373` | `3.5` | `10` (plus `1` seed `start_not_admissible`) |
+
+  About half of the lower cold optima have `|xi| > 1` (`xi` on the identity chart in this benchmark). The warm start was lower than every cold start at `16` and `29` evaluations in the two weak cells.
+- **Choice.** Where the filter is identified the warm start is never beaten; where `kappa` is weak or zero the inner optimum has several branches and the warm start can stay on a worse one. Chosen: the criterion runs the warm start and the four `S4` starts at every evaluation and keeps the lowest `F`, counting and flagging an evaluation where the kept optimum is not the warm one (`V` is not smooth in the outer coordinates there); `xi` on the `atanh` chart by default in the `gas` models built by the specification builders, the `identity` chart only when declared.
+
+**Open.**
+
+- The `S4` starts in `fit_inner` and at every evaluation of the criterion with the branch-switch flag, and the `atanh` default for `xi` in the specification builders (implemented in the next commit).
+- CUDA measurements of the tests and benchmarks.
+- The scratch and device routes of the outer passes on a recursive model.
