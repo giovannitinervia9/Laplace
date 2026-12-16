@@ -253,10 +253,38 @@ TEST_CASE("engine accumulators: the stack and the scratch routes agree at the st
   }
   {
     const auto c = make_wide(16, 4, 4000);  // the passes at 16 slots and 4 directions
-    CHECK(le::detail_outer::outer_route(c.m, 4) == le::row_accumulator_route::stack);
+    // on a device the stack route is taken when the frame fits the share of memory; a share of 0 sends it to the buffer
+    auto m0 = c.m;
+    m0.view.device_stack_memory_share = 0.0;
+    CHECK(le::detail_outer::outer_route(m0, 4) == (le::detail_outer::outer_host_exec ? le::row_accumulator_route::stack : le::row_accumulator_route::scratch));
+    MESSAGE("outer route at the default share: ", le::detail_outer::outer_route(c.m, 4) == le::row_accumulator_route::stack ? "stack" : "scratch");
     compare_routes(c, "outer passes at 16 local slots and 4 directions");
   }
 }
+
+#if defined(KOKKOS_ENABLE_CUDA)
+TEST_CASE("engine accumulators: an outer pass after a release raises the stack limit again") {
+  auto c = make_wide(5, 1, 4000);  // the smallest L the wide model allows
+  // the whole memory as the share: at 0.25 this kernel's frame does not fit an RTX 4070 SUPER beside the suite
+  c.m.view.device_stack_memory_share = 1.0;
+  laplace::release_device_stack_reservation();  // both passes start from the default limit
+  run_wide(c);
+  if (c.m.view.outer_route_taken != le::row_accumulator_route::stack) {
+    MESSAGE("the pass takes the scratch route on this device: the raise after a release is not exercised");
+    return;
+  }
+  std::size_t lim1 = 0, lim2 = 0;
+  cudaDeviceGetLimit(&lim1, cudaLimitStackSize);
+  CHECK(lim1 > laplace::detail_device_stack::cuda_default_stack_bytes);
+  CHECK(laplace::release_device_stack_reservation());
+  run_wide(c);
+  cudaDeviceGetLimit(&lim2, cudaLimitStackSize);
+  MESSAGE("stack limit after the first pass ", lim1, ", after the pass that follows a release ", lim2);
+  CHECK(lim2 == lim1);
+  CHECK(c.m.view.outer_route_taken == le::row_accumulator_route::stack);
+  laplace::release_device_stack_reservation();  // give the reservation back to the cases that follow
+}
+#endif
 
 TEST_CASE("engine accumulators: a model beyond the stack capacities against the closed-form host reference") {
   const auto c = make_wide(40, 6, 3000);

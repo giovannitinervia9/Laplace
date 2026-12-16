@@ -3550,7 +3550,7 @@ class laplace_marginal_criterion {
       const outer_pass_layout lp{N, A, model_->view.information_size};
       std::copy(po.begin() + lp.third_pair(0), po.begin() + lp.fourth_pair(0), pass.begin() + lp.third_pair(0));
     }
-    counts_.outer_accumulator_route_used = detail_outer::outer_route(*model_, level == 2 ? A : 0);
+    counts_.outer_accumulator_route_used = model_->view.outer_route_taken;  // the route the last pass took
     counts_.seconds_passes += std::chrono::duration<double>(clock::now() - t0).count();
     t0 = clock::now();
     const outer_pass_layout lo{N, nd, model_->view.information_size};

@@ -90,12 +90,19 @@
 // row_outer_stack_local_capacity local slots and there are at most
 // row_outer_stack_direction_capacity directions, and otherwise in a buffer of
 // their own size per thread in the model's scratch buffer (row_model_view::scratch_buffer, row_accumulator_route).
+// On a device the stack route is not compiled: every outer pass takes the
+// scratch route, and the unit's working arrays (the walk's values, the unit
+// tensors, the chain rule's unpacked derivatives, the contractions' arrays)
+// live in the thread's slot of the model's buffer, sized at run time from the
+// model (outer_unit_ws_doubles), so that a thread's stack holds no array whose
+// size grows with the model. On a host they stay on the thread's stack.
 
 #include <laplace/engine/row_kernels.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_ScatterView.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -255,12 +262,94 @@ inline std::size_t outer_block_scratch_bytes(int L, int A, int R, int order, boo
          (2 * l + a * l * (l + 1) / 2 + aa * l + aa + a * l + a * static_cast<std::size_t>(R) + aa5 + ph + (l + 1) / 2);
 }
 
-// The route the outer passes of model m take with A directions.
-inline row_accumulator_route outer_route(const row_model& m, int A) {
-  return m.view.n_local() > row_outer_stack_local_capacity || A > row_outer_stack_direction_capacity ||
-                 detail_scratch::force_scratch_route || row_runtime_layer(m.view)
-             ? row_accumulator_route::scratch
-             : row_accumulator_route::stack;
+// Whether the engine's kernels run on a host execution space: there a unit's arrays stay on the thread's stack
+inline constexpr bool outer_host_exec =
+    Kokkos::SpaceAccessibility<Kokkos::HostSpace, typename row_model_view::exec::memory_space>::accessible;
+
+// Doubles of one predictor_value<R, K> (K >= 2): v and support (2 doubles with the padding), d1, d2, then d3, d4,
+// d5 of their packed sizes when K reaches them, else 1 each (predictor_tensor.hpp)
+LAPLACE_HD constexpr int predictor_value_doubles(int R, int K) {
+  const int t3 = R * (R + 1) * (R + 2) / 6, t4 = t3 * (R + 3) / 4, t5 = t4 * (R + 4) / 5;
+  return 2 + R + R * (R + 1) / 2 + (K >= 3 ? t3 : 1) + (K >= 4 ? t4 : 1) + (K >= 5 ? t5 : 1);
+}
+
+// Doubles of expected_info_core's work buffer over R directions and P inputs
+LAPLACE_HD constexpr int expected_core_ws_doubles(int R, int P) {
+  return P * R + P * R * R + P * P * R + P * R + P * R * R + P * P;
+}
+
+// Doubles of the contraction area of one unit (outer_unit_contract.inc) over R bases
+LAPLACE_HD constexpr int outer_contract_ws_doubles(int R) {
+  const int NP2 = R * (R + 1) / 2, NT3 = (R + 2) * (R + 1) * R / 6;
+  return NP2 * R + R * R + R + NP2 * NP2 + R * R + R + R * R + R + R * outer_cumulant_vector_capacity + NT3 +
+         NP2 * R + NP2 * R + R + R * R + R * R + row_outer_stack_direction_capacity * R;
+}
+
+// Doubles of the backward step's area bw of the unit workspace (outer_unit_ws_doubles)
+LAPLACE_HD constexpr int outer_backward_ws_doubles(int E, int P, int order, bool observed) {
+  const int NP2 = E * (E + 1) / 2;
+  return predictor_value_doubles(E, order) +
+         (observed ? detail_tensor::chain_rule_work_doubles(P, order)
+                   : NP2 * E + NP2 * NP2 + NP2 + expected_core_ws_doubles(E, P));
+}
+
+// the smooth path's area (0 without a smooth node); Rp = E
+LAPLACE_HD constexpr int outer_smooth_ws_doubles(int E, int order, bool observed, bool smooth) {
+  if (!smooth) return 0;
+  const int R = E - 1 + order, NP2 = R * (R + 1) / 2;
+  return ((E - 1 > 1 ? E - 1 : 1) + 2) * predictor_value_doubles(R, order) +
+         (observed ? detail_tensor::chain_rule_work_doubles(E, order)
+                   : NP2 * R + NP2 * NP2 + expected_core_ws_doubles(R, E));
+}
+
+// Doubles of the unit workspace uw = [vb | bw | sw | tw] of one thread of an outer pass of the given order on the
+// compile-time node layer: the walk's values vb ((E + n_nodes) predictor_value<E, order> with E = layer_directions(M)),
+// the backward step's area bw (outer_backward_ws_doubles), the smooth path's area sw (outer_smooth_ws_doubles, 0
+// without a smooth node) and the contraction area tw (outer_contract_ws_doubles over R = E - 1 + order in a smooth
+// model, else E). 0 on the run-time form (its workspace is counted by outer_runtime_ws_bytes) and on a host space
+// (where uw stays on the thread's stack).
+LAPLACE_HD constexpr int outer_unit_ws_doubles(int E, int P, int n_nodes, int order, bool observed, bool smooth) {
+  return (E + n_nodes) * predictor_value_doubles(E, order) + outer_backward_ws_doubles(E, P, order, observed) +
+         outer_smooth_ws_doubles(E, order, observed, smooth) + outer_contract_ws_doubles(smooth ? E - 1 + order : E);
+}
+
+// The same for model M; 0 on a host execution space and on the run-time form
+inline std::size_t outer_unit_ws_bytes(const row_model_view& M, int order, bool observed) {
+  if constexpr (detail_outer::outer_host_exec) return 0;
+  if (row_runtime_layer(M)) return 0;
+  return sizeof(double) *
+         static_cast<std::size_t>(outer_unit_ws_doubles(detail_layer::layer_directions(M), M.n_inputs(), M.n_nodes,
+                                                        order, observed, M.smooth_node >= 0));
+}
+
+// Bytes of the arrays one thread of an outer pass holds on its stack on the stack route, over P inputs: the unit
+// workspace at the compile-time capacities and the block's sums (outer_sizes). An estimate of the kernel's frame,
+// which also holds the kernel's other locals.
+inline std::size_t outer_stack_frame_bytes(int P, int order, bool observed, bool smooth) {
+  constexpr int LC = row_outer_stack_local_capacity, AC = row_outer_stack_direction_capacity;
+  const int NH = order >= 4 ? LC * (LC + 1) / 2 : 1, NA = order >= 4 ? AC : 1, NAA = order >= 4 ? AC * (AC + 1) / 2 : 1;
+  const int NAA5 = order == 5 ? NAA : 1, NPH = order >= 4 ? LC : 1;
+  return sizeof(double) *
+         static_cast<std::size_t>(outer_unit_ws_doubles(detail_layer::layer_compile_time_capacity, P, row_node_capacity,
+                                                        order, observed, smooth) +
+                                  3 * LC + NA * NH + NAA * LC + NAA + NA * LC + 2 * NAA5 + NPH);
+}
+
+// Whether an outer pass of model M of the given order with A directions takes the stack route: within the stack
+// capacities on the compile-time node layer, and on a device only when its frame fits
+// row_model_spec::device_stack_memory_share of the device's memory.
+inline bool outer_stack_route(const row_model_view& M, int A, int order, bool observed) {
+  if (M.n_local() > row_outer_stack_local_capacity || A > row_outer_stack_direction_capacity ||
+      detail_scratch::force_scratch_route || row_runtime_layer(M))
+    return false;
+  if constexpr (outer_host_exec) return true;
+  return detail_scratch::device_stack_fits(outer_stack_frame_bytes(M.n_inputs(), order, observed, M.smooth_node >= 0),
+                                         M.device_stack_memory_share);
+}
+
+// The route the outer passes of model m take with A directions (order 4 and the observed information by default).
+inline row_accumulator_route outer_route(const row_model& m, int A, int order = 4, bool observed = true) {
+  return outer_stack_route(m.view, A, order, observed) ? row_accumulator_route::stack : row_accumulator_route::scratch;
 }
 
 // Bytes of the run-time node layer's workspace of one unit in an outer pass of the given order (0 when the
@@ -275,17 +364,19 @@ inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bo
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
 inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4,
                                 bool third_moment = false) {
-  if (outer_route(m, A) != row_accumulator_route::scratch) return;
+  const int ord = order >= 4 ? order : 4;
+  const std::size_t uw = std::max(outer_unit_ws_bytes(m.view, ord, true), outer_unit_ws_bytes(m.view, ord, false));
+  const bool scratch = outer_route(m, A, ord) == row_accumulator_route::scratch;
+  if (!scratch) return;
+  const std::size_t bytes =
+      uw + (scratch ? outer_block_scratch_bytes(m.view.n_local(), A, m.view.smooth_node >= 0 ? m.view.R + order : m.view.R,
+                                                ord, third_moment) +
+                          std::max(outer_runtime_ws_bytes(m.view, ord, true), outer_runtime_ws_bytes(m.view, ord, false))
+                    : 0);
   detail_scratch::check_scratch(who, std::string(order == 5 ? "order-five" : "order-four") + " pass of this model (" +
                                          std::to_string(m.view.n_local()) + " local slots, " + std::to_string(A) +
                                          " outer directions, R = " + std::to_string(m.view.R) + ")",
-                                outer_block_scratch_bytes(m.view.n_local(), A,
-                                                          m.view.smooth_node >= 0 ? m.view.R + order : m.view.R,
-                                                          order >= 4 ? order : 4,
-                                                          third_moment) +
-                                    std::max(outer_runtime_ws_bytes(m.view, order >= 4 ? order : 4, true),
-                                             outer_runtime_ws_bytes(m.view, order >= 4 ? order : 4, false)),
-                                m.view.n_blocks, m.n_coordinates(), m.scratch_memory_limit);
+                                bytes, m.view.n_blocks, m.n_coordinates(), m.scratch_memory_limit);
 }
 
 // The packed position of a tuple of 3, 4 or 5 indices in any order: sorted in place, then the position of the
@@ -351,8 +442,17 @@ struct outer_unit_tensors {
 // i2(jk, ce) = d2_ce I_jk (jk, ce packed sorted pairs of inputs; i2 read at order 4 only).
 template <int R, int P, int Order, class I0F, class I1F, class I2F, class Val>
 LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, const Val* const* pin, double w,
-                                   double* K3, double* K4) {
-  double G[P][R], B[P][R][R];
+                                   double* K3, double* K4, double* work) {
+  constexpr int oG = 0, oB = oG + P * R, oA1 = oB + P * R * R, oU = oA1 + P * P * R, oU1 = oU + P * R,
+                oA2 = oU1 + P * R * R;
+  static_assert(oA2 + P * P == expected_core_ws_doubles(R, P),
+                "expected_core_ws_doubles must match expected_info_core's work layout");
+  double (&G)[P][R] = *reinterpret_cast<double (*)[P][R]>(work + oG);
+  double (&B)[P][R][R] = *reinterpret_cast<double (*)[P][R][R]>(work + oB);
+  double (&A1)[P][P][R] = *reinterpret_cast<double (*)[P][P][R]>(work + oA1);
+  double (&U)[P][R] = *reinterpret_cast<double (*)[P][R]>(work + oU);
+  double (&U1)[P][R][R] = *reinterpret_cast<double (*)[P][R][R]>(work + oU1);
+  double (&A2)[P][P] = *reinterpret_cast<double (*)[P][P]>(work + oA2);
   for (int j = 0; j < P; ++j)
     for (int p = 0; p < R; ++p) {
       G[j][p] = pin[j]->d1[p];
@@ -360,7 +460,6 @@ LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, 
     }
   auto jk = [](int j, int k) { return j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P); };  // packed (j, k)
   // I'_jk,t
-  double A1[P][P][R];
   for (int j = 0; j < P; ++j)
     for (int k = j; k < P; ++k)
       for (int t = 0; t < R; ++t) {
@@ -369,7 +468,6 @@ LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, 
         A1[j][k][t] = A1[k][j][t] = v;
       }
   // U[j][q] = sum_k I_jk th_k,q and U1[j][q][t] = sum_k I'_jk,t th_k,q, then the pieces of the header
-  double U[P][R], U1[P][R][R];
   for (int j = 0; j < P; ++j)
     for (int q = 0; q < R; ++q) {
       double v = 0.0;
@@ -393,7 +491,6 @@ LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, 
     for (int t = 0; t < R; ++t)
       for (int u = t; u < R; ++u) {
         // A2_jk = I''_jk,tu
-        double A2[P][P];
         for (int j = 0; j < P; ++j)
           for (int k = j; k < P; ++k) {
             double v = 0.0;
@@ -422,7 +519,7 @@ LAPLACE_HD void expected_info_core(const I0F& i0, const I1F& i1, const I2F& i2, 
           }
       }
   } else {
-    (void)K4, (void)i2;
+    (void)K4, (void)i2, (void)A2;
   }
 }
 
@@ -442,24 +539,31 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
                                            const outer_matrix_view& V,
                                            const Kokkos::View<const double*, row_model_view::mem>& third_cumulant,
                                            int nA, int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq,
-                                           VL& vl, double* ph, double* h5, double* k5, double* xi_buf) {
+                                           VL& vl, double* ph, double* h5, double* k5, double* xi_buf, double* sw,
+                                           double* tw) {
   constexpr int RL = Rp - 1, R = RL + Order;  // R: the bases, as the contractions read it
   constexpr int NP2 = R * (R + 1) / 2;
   constexpr bool observed = Info == marginal_determinant_information::observed;
   using VB = predictor_value<R, Order>;
   detail_rows::smooth_unit_rows<Order> SU;
   detail_rows::smooth_unit_rows_at<Order>(M, i, RL, u.v, xl, SU);
-  VB E[RL > 0 ? RL : 1], z;
+  constexpr int NV = (RL > 1 ? RL : 1) + 2;  // E, z, ob
+  static_assert(sizeof(VB) == sizeof(double) * predictor_value_doubles(R, Order),
+                "outer_unit_ws_doubles counts predictor_value<R, Order> as predictor_value_doubles(R, Order) doubles");
+  VB* const E = reinterpret_cast<VB*>(sw);
+  VB& z = E[NV - 2];
+  VB& ob = E[NV - 1];
+  double* const cws = sw + NV * predictor_value_doubles(R, Order);           // chain_rule_upto's work (observed)
+  double* const K3b = cws;                                                   // expected: K3b, K4b, expected_info_core work
+  double* const K4b = K3b + NP2 * R;
+  double* const ews = K4b + NP2 * NP2;
   const VB* pin[Rp];
   detail_rows::smooth_p_inputs<Rp, Order>(u, SU, E, z, pin);
   outer_unit_tensors<R, observed> T;
   double w4 = 1.0;
-  VB ob;
-  double K3b[observed ? 1 : NP2 * R];
-  double K4b[observed || Order < 4 ? 1 : NP2 * NP2];
   if constexpr (observed) {
-    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b;
-    detail_rows::chain_rule_upto<R, Rp, Order>(pin, o.d1, o.d2, o.d3, o.d4, o.d5, ob);
+    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b, (void)ews;
+    detail_rows::chain_rule_upto<R, Rp, Order>(pin, o.d1, o.d2, o.d3, o.d4, o.d5, ob, cws);
     T.d3 = ob.d3, T.s3 = -wi;
     if constexpr (Order >= 4) {
       T.d4 = ob.d4;
@@ -474,12 +578,10 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
     auto i0 = [&](int x) { return K2p[x]; };
     auto i1 = [&](int x, int c) { return K3p[x * Rp + c]; };
     auto i2 = [&](int x, int ce) { return K4p[x * NPp + ce]; };
-    expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b);
+    expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b, ews);
     T.d3 = K3b, T.d4 = K4b;
   }
-  double xis[Order >= 4 ? row_outer_stack_direction_capacity * R : 1];
-  (void)xis;
-#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : xis, R};
+#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : tw + detail_outer::outer_contract_ws_doubles(R) - row_outer_stack_direction_capacity * R, R};
 #define LAPLACE_OUTER_N SU.n()
 #define LAPLACE_OUTER_SLOT(e) SU.slot(e)
 #define LAPLACE_OUTER_VALUE(e) SU.value(e)
@@ -514,14 +616,12 @@ LAPLACE_HD_NOINLINE void outer_contract(const row_model_view& M, int i, int b,
                                         double w4, const outer_information_view& Hi, const outer_matrix_view& V,
                                         const Kokkos::View<const double*, row_model_view::mem>& third_cumulant,
                                         int nA, int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq,
-                                        VL& vl, double* ph, double* h5, double* k5, double* xi_buf) {
+                                        VL& vl, double* ph, double* h5, double* k5, double* xi_buf, double* tw) {
   constexpr int R = E;
   constexpr int NP2 = R * (R + 1) / 2;
   constexpr bool observed = Info == marginal_determinant_information::observed;
   (void)NP2, (void)observed;
-  double xis[Order >= 4 ? row_outer_stack_direction_capacity * R : 1];
-  (void)xis;
-#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : xis, R};
+#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : tw + detail_outer::outer_contract_ws_doubles(R) - row_outer_stack_direction_capacity * R, R};
 #define LAPLACE_OUTER_N M.width
 #define LAPLACE_OUTER_SLOT(e) M.design_slot(i, e)
 #define LAPLACE_OUTER_VALUE(e) M.design_value(i, e)
@@ -555,7 +655,7 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
                                   const outer_matrix_view& V,
                                   const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA,
                                   int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq, VL& vl, double* ph,
-                                  double* h5, double* k5, double* xi_buf) {
+                                  double* h5, double* k5, double* xi_buf, double* bw, double* sw, double* tw) {
   constexpr int R = E;
   using Val = predictor_value<R, Order>;
   const Val* const val = reinterpret_cast<const Val*>(buf);
@@ -567,9 +667,14 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
   // Expected: w d_t K_pq and w d2_tu K_pq on p <= q (outer_rows.hpp), w4 = 1.
   constexpr bool observed = Info == marginal_determinant_information::observed;
   constexpr int NP2 = R * (R + 1) / 2;
-  double K3p[observed ? 1 : NP2 * R];
-  double K4p[observed || Order < 4 ? 1 : NP2 * NP2];
-  Val o;
+  static_assert(sizeof(Val) == sizeof(double) * detail_outer::predictor_value_doubles(R, Order),
+                "the unit workspace counts predictor_value<E, Order> as predictor_value_doubles(E, Order) doubles");
+  Val& o = *reinterpret_cast<Val*>(bw);
+  double* const cw = bw + detail_outer::predictor_value_doubles(R, Order);  // the chain rule's work (observed)
+  double* const K3p = cw;                                                   // expected: K3p, K4p, K2p, expected_info_core work
+  double* const K4p = K3p + NP2 * R;
+  double* const K2p = K4p + NP2 * NP2;
+  double* const ew = K2p + NP2;
   detail_outer::outer_unit_tensors<R, observed> T;
   double w4 = 1.0;
   if constexpr (!observed) {
@@ -578,27 +683,27 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
     auto i1 = [&](int x, int c) { return F.i1->pair[x][c]; };
     if constexpr (Order == 4) {
       auto i2 = [&](int x, int ce) { return F.i2->pair[x][ce]; };
-      detail_outer::expected_info_core<R, P, Order>(i0, i1, i2, pin, wi, K3p, K4p);
+      detail_outer::expected_info_core<R, P, Order>(i0, i1, i2, pin, wi, K3p, K4p, ew);
     } else {
       auto i2 = [](int, int) { return 0.0; };
-      detail_outer::expected_info_core<R, P, Order>(i0, i1, i2, pin, wi, K3p, K4p);
+      detail_outer::expected_info_core<R, P, Order>(i0, i1, i2, pin, wi, K3p, K4p, ew);
     }
     T.d3 = K3p, T.d4 = K4p;
   } else {
-    (void)K3p, (void)K4p;
+    (void)K3p, (void)K4p, (void)K2p, (void)ew;
     chain_rule_d1<R, P>(pin, F.d[0], o);
     if constexpr (Smooth) chain_rule_d2<R, P>(pin, F.d[0], F.d[1], o);  // the smooth path carries every order
-    chain_rule_d3<R, P>(pin, F.d[0], F.d[1], F.d[2], o);
+    chain_rule_d3<R, P>(pin, F.d[0], F.d[1], F.d[2], o, cw);
     // a response model's contribution value (never in a smooth model): its derivatives added order by order
     const Val* const cv = M.has_contribution ? &val[M.param_value[P]] : nullptr;
     if (cv) add_contribution(o.d3, cv->d3, Val::n_triples);
     T.d3 = o.d3, T.s3 = -wi;
     if constexpr (Order >= 4) {
-      chain_rule_d4<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], o);
+      chain_rule_d4<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], o, cw);
       if (cv) add_contribution(o.d4, cv->d4, Val::n_quads);
       T.d4 = o.d4;
       if constexpr (Order == 5) {
-        chain_rule_d5<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], F.d[4], o);
+        chain_rule_d5<R, P>(pin, F.d[0], F.d[1], F.d[2], F.d[3], F.d[4], o, cw);
         if (cv) add_contribution(o.d5, cv->d5, Val::n_quints);
         T.d5 = o.d5, T.s5 = -wi;
       }
@@ -608,7 +713,6 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
   if constexpr (Smooth) {
     // a smooth model (route b2): the tensors are in p = (eta, zeta); the chain rule to the bases and the
     // contractions over the leaf list do not depend on the distrib (detail_outer::smooth_outer_unit)
-    double K2p[observed ? 1 : NP2];
     if constexpr (!observed) {
       for (int p = 0; p < R; ++p)
         for (int q = p; q < R; ++q) {
@@ -621,10 +725,11 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
     }
     detail_outer::smooth_outer_unit<R, Order, Info>(M, i, b, xl, val[M.nodes[M.smooth_node].input[0]], wi, o, K2p,
                                                     K3p, K4p, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl,
-                                                    ph, h5, k5, xi_buf);
+                                                    ph, h5, k5, xi_buf, sw, tw);
   } else {
+    (void)sw, (void)K2p;
     outer_contract<R, Order, Info>(M, i, b, T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5,
-                                   k5, xi_buf);
+                                   k5, xi_buf, tw);
   }
 }
 
@@ -634,24 +739,25 @@ LAPLACE_HD_NOINLINE void outer_backward(const row_model_view& M, int i, int b, c
                                         const outer_information_view& Hi, const outer_matrix_view& V,
                                         const Kokkos::View<const double*, row_model_view::mem>& third_cumulant,
                                         int nA, int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq,
-                                        VL& vl, double* ph, double* h5, double* k5, double* xi_buf) {
+                                        VL& vl, double* ph, double* h5, double* k5, double* xi_buf, double* bw,
+                                        double* sw, double* tw) {
   switch (layer_directions(M)) {
     case 1:
       if constexpr (!Smooth)
         outer_backward_at<1, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau,
-                                                     hd, rh, qq, vl, ph, h5, k5, xi_buf);
+                                                     hd, rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
       break;
     case 2:
       outer_backward_at<2, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf);
+                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
       break;
     case 3:
       outer_backward_at<3, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf);
+                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
       break;
     default:
       outer_backward_at<4, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf);
+                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
       break;
   }
 }
@@ -712,30 +818,53 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   const int Lh = M.n_local();
   // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace before gi
   const bool rt = row_runtime_layer(M);
-  if (Lh <= S::LC && nA <= S::AC && !detail_scratch::force_scratch_route && !rt) {
-    // the stack route: the block's sums in arrays of the outer stack capacities
+  const std::size_t nuw = detail_outer::outer_unit_ws_bytes(M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
+  bool stack = detail_outer::outer_stack_route(M, nA, Order, Info == marginal_determinant_information::observed);
+  if (stack) {
+    {
+      // the stack route: the block's sums and the unit's working arrays on the thread's stack (on a device only when
+      // the frame fits row_model_spec::device_stack_memory_share of its memory)
 #define LAPLACE_ENGINE_OUTER_XI_BUF nullptr
 #define LAPLACE_ENGINE_OUTER_RT 0
-    Kokkos::parallel_for(
-        "laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
-          auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
-          const int L = M.n_local();
-          int gi[S::LC];
-          double xl[S::LC], tau[S::LC];
-          for (int s = 0; s < L; ++s) {
-            gi[s] = M.global_index(s, b);
-            xl[s] = x(gi[s]);
-            tau[s] = 0.0;
-          }
-          double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC], h5[S::NAA5], k5[S::NAA5], ph[S::NPH];
+      const auto body = KOKKOS_LAMBDA(const int b) {
+            auto a = sv.access();
+            (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
+            // the unit's working arrays on the thread's stack
+            double uwl[detail_outer::outer_unit_ws_doubles(detail_layer::layer_compile_time_capacity, S::P, row_node_capacity,
+                                                           Order, Info == marginal_determinant_information::observed, Smooth)];
+            double* const uw = uwl;
+            const int L = M.n_local();
+            int gi[S::LC];
+            double xl[S::LC], tau[S::LC];
+            for (int s = 0; s < L; ++s) {
+              gi[s] = M.global_index(s, b);
+              xl[s] = x(gi[s]);
+              tau[s] = 0.0;
+            }
+            double hd[S::NA][S::NH], rh[S::NAA][S::LC], qq[S::NAA], vl[S::NA][S::LC], h5[S::NAA5], k5[S::NAA5], ph[S::NPH];
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/outer_block_body.inc>
 #endif
-        });
+          };
+#if defined(KOKKOS_ENABLE_CUDA)
+      if constexpr (std::is_same_v<exec, Kokkos::Cuda>) {
+        // the stack limit is raised once, before the launch, to the next power of two above the larger of the kernel's
+        // own frame and the estimate of its arrays: below the frame with its callees the driver resizes the reservation
+        // at every launch. A frame that cannot be read, or a limit that no longer fits the share, takes the scratch route.
+        const std::size_t own = detail_scratch::cuda_range_kernel_local_bytes<std::decay_t<decltype(body)>>();
+        const std::size_t need = detail_scratch::power_of_two_above(std::max(
+            own, detail_outer::outer_stack_frame_bytes(S::P, Order, Info == marginal_determinant_information::observed, Smooth)));
+        stack = own > 0 && detail_scratch::device_stack_fits(need, M.device_stack_memory_share);
+        if (stack) detail_device_stack::raise_device_stack(need);
+      }
+#endif
+      if (stack) Kokkos::parallel_for("laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), body);
 #undef LAPLACE_ENGINE_OUTER_XI_BUF
 #undef LAPLACE_ENGINE_OUTER_RT
-  } else {
+    }
+  }
+  M.outer_route_taken = stack ? row_accumulator_route::stack : row_accumulator_route::scratch;
+  if (!stack) {
     // the scratch route: one block per thread, its sums in a slot of the model's scratch buffer (row_model_view::scratch_buffer)
     using team_policy = Kokkos::TeamPolicy<exec>;
     using member = typename team_policy::member_type;
@@ -743,12 +872,16 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     const int RX = Smooth ? M.R + Order : M.R;
     const std::size_t nws = detail_outer::outer_runtime_ws_bytes(
                               M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
-    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0) + nws * sizeof(double);
-    const int ts = row_scratch_team_size(bytes);
+    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0) + nws * sizeof(double) + nuw * sizeof(double);
+    // the team size from the block's sums alone: the unit workspace lives in the global buffer, not in level-1 scratch
+    const int ts = row_scratch_team_size(bytes - nuw * sizeof(double));
     if (ts == 0) throw std::invalid_argument("assemble_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
     const detail_scratch::scratch_token token;
     const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
+    // checked here, where the route is final (a device pass whose stack frame does not fit lands here too)
+    detail_scratch::check_scratch("assemble_outer_rows", "outer pass of order " + std::to_string(Order) + " of this model",
+                                  bytes, M.n_blocks, M.n_coordinates(), M.scratch_memory_limit);
     detail_scratch::reserve_scratch(M, bytes, slots);
     const row_model_view::dview buf = M.scratch_buffer;
     const std::size_t stride = detail_scratch::slot_doubles(bytes);
@@ -760,11 +893,12 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws, (void)stride, (void)by_token;
+          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws, (void)nuw, (void)stride, (void)by_token;
           const int L = M.n_local();
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
           // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5, ph as doubles, the run-time layer's workspace ws (nws
-          // doubles, none for the compile-time forms), then gi as ints (outer_block_scratch_bytes)
+          // doubles, none for the compile-time forms), the compile-time layer's unit workspace uw (nuw doubles, none on
+          // the run-time form), then gi as ints (outer_block_scratch_bytes)
           const int slot = by_token ? token.acquire() : b;
           double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
           double* const tau = xl + L;
@@ -777,7 +911,13 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           double* const k5 = h5 + (Order == 5 ? nAA : 0);
           double* const ph = k5 + (Order == 5 ? nAA : 0);
           double* const ws = ph + (Order >= 4 && nJ > 0 ? L : 0);
-          int* const gi = reinterpret_cast<int*>(ws + nws);
+          // the unit's working arrays: on the thread's stack on a host, in the model's buffer on a device
+          double uwl[detail_outer::outer_host_exec ? detail_outer::outer_unit_ws_doubles(
+                                                         detail_layer::layer_compile_time_capacity, S::P, row_node_capacity,
+                                                         Order, Info == marginal_determinant_information::observed, Smooth)
+                                                   : 1];
+          double* const uw = detail_outer::outer_host_exec ? uwl : ws + nws;
+          int* const gi = reinterpret_cast<int*>(ws + nws + nuw);
           for (int s = 0; s < L; ++s) {
             gi[s] = M.global_index(s, b);
             xl[s] = x(gi[s]);

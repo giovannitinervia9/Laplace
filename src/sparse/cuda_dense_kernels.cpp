@@ -15,6 +15,9 @@
 #include "detail/dense_kernels.hpp"
 #include "detail/dense_root_block.hpp"
 
+#define LAPLACE_DEVICE_STACK_CUDA 1
+#include <laplace/core/device_stack.hpp>
+
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
 #include <cusolverDn.h>
@@ -183,6 +186,12 @@ std::unique_ptr<dense_root_block> make_dense_root_block(int m) {
   unsigned long long available = free_bytes;
   const unsigned long long cap = device_memory_cap.load();
   if (cap > 0 && cap < available) available = cap;
+  if (device_bytes(m) > available && laplace::release_device_stack_reservation()) {
+    // short of memory: a raised stack reservation of the engine's kernels is given back first
+    check_cuda(cudaMemGetInfo(&free_bytes, &total_bytes), "cudaMemGetInfo");
+    available = free_bytes;
+    if (cap > 0 && cap < available) available = cap;
+  }
   if (device_bytes(m) > available) {
     ++device_fallbacks;
     return make_host_dense_root_block("host fallback of the cuda block");

@@ -1,8 +1,8 @@
 // The body of one block of assemble_outer_rows() (outer_rows.hpp), included in the lambda of each route:
 // the stack route (local arrays of fixed capacity) and the scratch route (the same names bound to a buffer
 // of the block's own size in team scratch). Before the include the lambda declares a, out, nA, V, instance,
-// L, gi, xl, tau (filled), hd, rh, qq, vl, ph, h5, k5, nJ, third_cumulant, and defines LAPLACE_ENGINE_OUTER_XI_BUF, the
-// scratch route's xi buffer (null on the stack route); b is the block. Not a header: included only inside those two lambdas.
+// L, gi, xl, tau (filled), hd, rh, qq, vl, ph, h5, k5, nJ, third_cumulant, uw, and defines LAPLACE_ENGINE_OUTER_XI_BUF, the
+// scratch route's xi buffer (null on the stack route, where xi lives in tw); b is the block. Not a header: included only inside those two lambdas.
 // LAPLACE_ENGINE_OUTER_RT is 1 on the scratch route, where the lambda also declares rt (whether the node layer's
 // run-time form runs) and ws (its workspace); there each backward step goes to detail_runtime when rt is set.
 #if LAPLACE_ENGINE_OUTER_RT
@@ -37,7 +37,13 @@
           const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
           const double wi = M.has_weight ? M.weight(i) : 1.0;
           double th[S::P + 1];  // theta, then with a response node (Resp) the response y and the contribution c
-          alignas(double) unsigned char vb[detail_layer::value_buffer_bytes<Order>];
+          unsigned char* const vb = reinterpret_cast<unsigned char*>(uw);  // the walk's values (outer_unit_ws_doubles)
+          const int Ew = detail_layer::layer_directions(M);
+          double* const bw = uw + (Ew + M.n_nodes) * detail_outer::predictor_value_doubles(Ew, Order);
+          double* const sw = bw + detail_outer::outer_backward_ws_doubles(
+                                      Ew, S::P, Order, Info == marginal_determinant_information::observed);
+          double* const tw = sw + detail_outer::outer_smooth_ws_doubles(
+                                      Ew, Order, Info == marginal_determinant_information::observed, Smooth);
 #if LAPLACE_ENGINE_OUTER_RT
           // the run-time form (scratch route only): the values in the workspace ws, E and P at run time
           static_assert(sizeof(distrib::sym_tensor<S::P, 1>) == S::P * sizeof(double) &&
@@ -63,16 +69,16 @@
                 F.d[4] = l5.v;
                 LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant,
                                                                         nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                                                        LAPLACE_ENGINE_OUTER_XI_BUF);
+                                                                        LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);
               } else {
                 LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant,
                                                                         nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                                                        LAPLACE_ENGINE_OUTER_XI_BUF);
+                                                                        LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);
               }
             } else {
               LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
                                                                       nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);
             }
           } else {
             (void)y;
@@ -84,11 +90,11 @@
               F.i2 = &I2;
               LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
                                                                       nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);
             } else {
               LAPLACE_ENGINE_OUTER_RT_CALL detail_layer::outer_backward<S::P, Order, Info, Smooth>(M, i, b, xl, vb, wi, F, Hi, V, third_cumulant, nA,
                                                                       nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5,
-                                                                      LAPLACE_ENGINE_OUTER_XI_BUF);
+                                                                      LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);
             }
           }
         }

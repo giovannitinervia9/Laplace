@@ -20323,3 +20323,44 @@ The bounds:
   CUDA (worst 1.78e-15, from FMA in the kernel against a reference computed on the host).
 
 The gcc bounds are unchanged.
+
+## The outer passes' stack frames on CUDA (2026-12-16)
+
+**What changed.** `include/laplace/core/device_stack.hpp` (`laplace::release_device_stack_reservation()`, `detail_device_stack::raise_device_stack()`), `include/laplace/engine/row_model.hpp` (`row_model_spec::device_stack_memory_share`, `row_model_view::outer_route_taken`, `detail_scratch::device_stack_fits()`, `power_of_two_above()`, `cuda_range_kernel_local_bytes()`, `check_scratch()`), `include/laplace/engine/outer_rows.hpp` (`detail_outer::outer_host_exec`, `outer_unit_ws_doubles()`, `outer_stack_frame_bytes()`, `outer_stack_route()`, and the two routes and launch in `assemble_outer_rows()`), and `include/laplace/engine/predictor_tensor.hpp` (`chain_rule_d3()`, `chain_rule_d4()`, `chain_rule_d5()` taking a `work` pointer).
+
+- **Unit workspace on the scratch route.** In an outer pass, the unit's working arrays (the node walk's values, the chain rule's unpacked derivative tensors, the backward step, the smooth path, and the contraction area) are one workspace `uw` of `outer_unit_ws_doubles(...)` doubles per thread. `chain_rule_d3()`, `chain_rule_d4()`, and `chain_rule_d5()` write their unpacked tensors into `work` (order `5` above `4` inputs unpacks nothing). On a host execution space `uw` stays on the thread's stack. On the `scratch` route on a device it sits in the thread's slot of `row_model_view::scratch_buffer` after the block's sums, sized at run time from the model and counted in `check_scratch()`. The outer `scratch` route's team size is computed from the block's sums alone, without `uw` (which lives in the global buffer, not in Kokkos level-`1` team scratch).
+- **CUDA stack-frame gate.** On a host, outer passes take the `stack` route under the existing conditions (`L <= 16`, `A <= 4`, compile-time node layer). On a CUDA device, they take the `stack` route only when, in addition, the kernel's own local memory `own` (read from `cudaFuncAttributes::localSizeBytes` through Kokkos `5.2.2`'s internal `CudaParallelLaunch` interface; when it cannot be read, the pass takes `scratch`) is nonzero and the frame `need = power_of_two_above(max(own, outer_stack_frame_bytes(...)))` fits `device_stack_fits()`: `need` times the resident threads is at most `row_model_spec::device_stack_memory_share` (default `0.25`) times the free memory plus the stack already reserved. A share of `0` sends every device outer pass to `scratch`. Thus on a device the outer route depends on the distribution (through the frame), while the row kernels' route still depends on `L` alone. `marginal_criterion_counts::outer_accumulator_route_used` reads `row_model_view::outer_route_taken`, the route the last pass actually took.
+- **Per-thread stack limit.** Before a CUDA `stack`-route launch, `raise_device_stack()` raises `cudaLimitStackSize` once to `need` (never lowers it) and keeps it raised across passes and models. The driver also raises the limit by itself, and keeps it raised, when it launches any kernel whose frame exceeds it (a `scratch`-route kernel of `P = 12` raised it to `116976` bytes, about `9.6` GB at `86016` threads). `laplace::release_device_stack_reservation()` puts the limit back to CUDA's default of `1024` bytes when it is above it, whoever raised it, and so releases the reservation; Laplace calls it itself where the engine's `check_scratch()` or the device block of the supernodal factorization finds free memory short, and then looks again.
+
+**Why and limit costs.** CUDA's local memory (the stack) is interleaved across the threads of a warp, whereas a thread's slot of `scratch_buffer` is contiguous, so a small model reading many short arrays runs faster on the stack. On `engine_scale` (gradient of the criterion, `2000` groups, one CUDA device), the outer kernels took `3.3` ms on the `scratch` route against `1.9` ms on the `stack` route. A kernel whose frame exceeds `cudaLimitStackSize` makes the driver resize the reservation at every launch: the same pass took `19.2` ms that way, against `1.9` ms after raising `cudaLimitStackSize` once before the launch. Raising the limit costs once (measured on the following launch): `28` ms for `16` KB, `56` ms for `32` KB, and `111` ms for `64` KB. Because the raised limit is process-wide and kept across passes and models, a sequence of fits pays it once.
+
+**Frames per kernel class** (`cuobjdump` on the linked tests, CUDA `13.1`, `sm_89`; reservation at `86016` resident threads):
+
+| Kernel class | Before | After |
+|---|---|---|
+| Outer order `5`, plain, `P = 12` | `293` KB (`25.2` GB) | `106` KB (`9.1` GB) (scratch-route kernel) |
+| Outer order `5`, smooth, library distribs | `115` KB (`9.9` GB) | `16` KB (`1.38` GB) |
+| Outer order `5`, plain, library distribs | `33` KB (`2.86` GB) | `14` KB (`1.24` GB) |
+| Outer order `4`, observed, `P = 12` | `223` KB | `32` KB |
+| Row kernels | `11.4` KB (`0.98` GB) | `11.4` KB (`0.98` GB) (unchanged) |
+
+The stack-route kernels keep frames of the old size, but they are launched on a device only when they fit the share. The largest remaining scratch-route frames (`P = 12`) hold the distribution's derivative tensors returned by value.
+
+**Timings** (medians, new over `796e072`):
+
+| Build and runs | Benchmark and case | Median ratio or time |
+|---|---|---|
+| `gcc`, `16` threads, `5` runs | `engine_scale` outer kernels (`one`, `2000` groups; `crossed`, `700`) | `1.030`; `0.997` |
+| `gcc`, `16` threads, `5` runs | `engine_scale` criterion gradient (`one`, `2000` groups; `crossed`, `700`) | `0.998`; `0.997` |
+| `gcc`, `16` threads, `5` runs | Node-layer benchmark | `0.93` to `1.06` |
+| CUDA, `3` runs | Node-layer outer passes, compile-time form (`E = 4` order `5`; smooth `E = 4` orders `5` and `4`; `E = 2` order `5`; elsewhere) | `0.50`; `0.64` and `0.77`; `0.79`; `1.03` to `1.08` |
+| CUDA, `3` runs | Whole fits of `engine_scale` (`one`, `2000` groups; `crossed`, `700`) | `0.064` s to `0.089` s (the one-time `27` ms raise of the limit); `0.542` s to `0.567` s (`1.05`) |
+
+Per pass, the stack-route time on CUDA equals the old one.
+
+**Chosen.** Keep the `stack` route for small models whose frame fits `device_stack_memory_share` (default `0.25`) of device memory, raise `cudaLimitStackSize` once before a stack-route launch and keep it across passes and models with `release_device_stack_reservation()` as fallback, and place the outer `scratch` route's unit workspace `uw` in `row_model_view::scratch_buffer` after the block's sums with contiguous per-thread slots.
+
+**Open.**
+
+- An interleaved layout of `scratch_buffer` (element `i` of slot `s` at index `i * slots + s`), which would make the `scratch` route as fast as the stack and remove the stack reservation, was not taken: every pointer walk of the outer pass would become a strided access.
+- The largest remaining scratch-route frames (`P = 12`) hold the distribution's derivative tensors returned by value.

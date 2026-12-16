@@ -304,8 +304,9 @@ LAPLACE_HD void chain_rule_d2(const predictor_value<R, K>* const* in, const doub
 namespace detail_tensor {
 
 // a node's packed derivatives of orders two to four unpacked to full arrays over its M inputs
-// ponytail: M^4 numbers on the thread's stack (1296 for a distrib of six parameters); a symmetric
-// sum over the sorted input tuples avoids them if a distrib with many parameters is slow here.
+// ponytail: M^4 numbers on the caller's work buffer when it passes one (or on the thread's stack, 1296 for a
+// distrib of six parameters); a symmetric sum over the sorted input tuples avoids them if a distrib with many
+// parameters is slow here.
 template <int M>
 LAPLACE_HD void unpack2(const double* f2, double (&F)[M][M]) {
   for (int p = 0; p < M; ++p)
@@ -341,31 +342,24 @@ LAPLACE_HD void unpack4(const double* f4, double (&F)[M][M][M][M]) {
         }
 }
 
+// Doubles of the work buffer of the order-k chain rule over M inputs: the unpacked F2, F3, then F4 from order 4,
+// then F5 at order 5 in the shapes form (M <= 4); chain_rule_d5_partitions unpacks nothing, but chain_rule_d4 runs
+// before it, so order 5 above M = 4 needs order 4's buffer.
+LAPLACE_HD constexpr int chain_rule_work_doubles(int M, int k) {
+  const int m2 = M * M, m3 = m2 * M, m4 = m3 * M;
+  return m2 + m3 + (k >= 4 ? m4 : 0) + (k >= 5 && M <= 4 ? m4 * M : 0);
+}
+
 }  // namespace detail_tensor
 
-/**
- * \ingroup engine_nodes
- * \brief Propagates third-order derivatives through a node via the chain rule.
- *
- * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 3\f$; writes `o.d3` for the sorted
- * triples \f$a \le b \le c\f$ inside `o.support` by the third-order formula of the header.
- *
- * \tparam R Number of linear predictors.
- * \tparam M Number of node inputs.
- * \tparam K Highest derivative order stored (\f$\ge 3\f$).
- * \param in Array of \f$M\f$ pointers to the inputs.
- * \param f1 \f$f_p\f$, \f$M\f$ numbers.
- * \param f2 \f$f_{pq}\f$ packed on sorted input pairs.
- * \param f3 \f$f_{pqr}\f$ packed on sorted input triples.
- * \param o Output whose `d3` is written.
- *
- * \see chain_rule_d2(), packed_triple(), \ref engine
- */
+#ifndef LAPLACE_DOXYGEN  // one documented chain_rule_dk per order: the manual's \ref finds it
+// The overload with the unpacked arrays in work (detail_tensor::chain_rule_work_doubles(M, 3) doubles).
 template <int R, int M, int K>
 LAPLACE_HD void chain_rule_d3(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
-                              const double* f3, predictor_value<R, K>& o) {
+                              const double* f3, predictor_value<R, K>& o, double* work) {
   static_assert(K >= 3, "chain_rule_d3 needs values of order 3");
-  double F2[M][M], F3[M][M][M];
+  double (&F2)[M][M] = *reinterpret_cast<double (*)[M][M]>(work);
+  double (&F3)[M][M][M] = *reinterpret_cast<double (*)[M][M][M]>(work + M * M);
   detail_tensor::unpack2<M>(f2, F2);
   detail_tensor::unpack3<M>(f3, F3);
   unsigned su[M];
@@ -408,31 +402,42 @@ LAPLACE_HD void chain_rule_d3(const predictor_value<R, K>* const* in, const doub
     }
   }
 }
+#endif
 
 /**
  * \ingroup engine_nodes
- * \brief Propagates fourth-order derivatives through a node via the chain rule.
+ * \brief Propagates third-order derivatives through a node via the chain rule.
  *
- * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 4\f$; writes `o.d4` for the sorted
- * quadruples \f$a \le b \le c \le d\f$ inside `o.support` by the fourth-order formula of the header.
+ * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 3\f$; writes `o.d3` for the sorted
+ * triples \f$a \le b \le c\f$ inside `o.support` by the third-order formula of the header.
  *
  * \tparam R Number of linear predictors.
  * \tparam M Number of node inputs.
- * \tparam K Highest derivative order stored (\f$\ge 4\f$).
+ * \tparam K Highest derivative order stored (\f$\ge 3\f$).
  * \param in Array of \f$M\f$ pointers to the inputs.
  * \param f1 \f$f_p\f$, \f$M\f$ numbers.
  * \param f2 \f$f_{pq}\f$ packed on sorted input pairs.
  * \param f3 \f$f_{pqr}\f$ packed on sorted input triples.
- * \param f4 \f$f_{pqrs}\f$ packed on sorted input quadruples.
- * \param o Output whose `d4` is written.
+ * \param o Output whose `d3` is written.
  *
- * \see chain_rule_d3(), packed_quad(), \ref engine
+ * \see chain_rule_d2(), packed_triple(), \ref engine
  */
 template <int R, int M, int K>
+LAPLACE_HD void chain_rule_d3(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
+                              const double* f3, predictor_value<R, K>& o) {
+  double w[detail_tensor::chain_rule_work_doubles(M, 3)];
+  chain_rule_d3<R, M, K>(in, f1, f2, f3, o, w);
+}
+
+#ifndef LAPLACE_DOXYGEN  // one documented chain_rule_dk per order: the manual's \ref finds it
+// The overload with the unpacked arrays in work (detail_tensor::chain_rule_work_doubles(M, 4) doubles).
+template <int R, int M, int K>
 LAPLACE_HD void chain_rule_d4(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
-                              const double* f3, const double* f4, predictor_value<R, K>& o) {
+                              const double* f3, const double* f4, predictor_value<R, K>& o, double* work) {
   static_assert(K >= 4, "chain_rule_d4 needs values of order 4");
-  double F2[M][M], F3[M][M][M], F4[M][M][M][M];
+  double (&F2)[M][M] = *reinterpret_cast<double (*)[M][M]>(work);
+  double (&F3)[M][M][M] = *reinterpret_cast<double (*)[M][M][M]>(work + M * M);
+  double (&F4)[M][M][M][M] = *reinterpret_cast<double (*)[M][M][M][M]>(work + M * M + M * M * M);
   detail_tensor::unpack2<M>(f2, F2);
   detail_tensor::unpack3<M>(f3, F3);
   detail_tensor::unpack4<M>(f4, F4);
@@ -499,6 +504,33 @@ LAPLACE_HD void chain_rule_d4(const predictor_value<R, K>* const* in, const doub
       }
     }
   }
+}
+#endif
+
+/**
+ * \ingroup engine_nodes
+ * \brief Propagates fourth-order derivatives through a node via the chain rule.
+ *
+ * Requires `o.support` to be set (chain_rule_d1()) and \f$K \ge 4\f$; writes `o.d4` for the sorted
+ * quadruples \f$a \le b \le c \le d\f$ inside `o.support` by the fourth-order formula of the header.
+ *
+ * \tparam R Number of linear predictors.
+ * \tparam M Number of node inputs.
+ * \tparam K Highest derivative order stored (\f$\ge 4\f$).
+ * \param in Array of \f$M\f$ pointers to the inputs.
+ * \param f1 \f$f_p\f$, \f$M\f$ numbers.
+ * \param f2 \f$f_{pq}\f$ packed on sorted input pairs.
+ * \param f3 \f$f_{pqr}\f$ packed on sorted input triples.
+ * \param f4 \f$f_{pqrs}\f$ packed on sorted input quadruples.
+ * \param o Output whose `d4` is written.
+ *
+ * \see chain_rule_d3(), packed_quad(), \ref engine
+ */
+template <int R, int M, int K>
+LAPLACE_HD void chain_rule_d4(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
+                              const double* f3, const double* f4, predictor_value<R, K>& o) {
+  double w[detail_tensor::chain_rule_work_doubles(M, 4)];
+  chain_rule_d4<R, M, K>(in, f1, f2, f3, f4, o, w);
 }
 
 namespace detail_tensor {
@@ -652,8 +684,11 @@ LAPLACE_HD void chain_rule_d5_partitions(const predictor_value<R, K>* const* in,
 template <int R, int M, int K>
 LAPLACE_HD void chain_rule_d5_shapes(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
                                      const double* f3, const double* f4, const double* f5,
-                                     predictor_value<R, K>& o) {
-  double F2[M][M], F3[M][M][M], F4[M][M][M][M], F5[M][M][M][M][M];
+                                     predictor_value<R, K>& o, double* work) {
+  double (&F2)[M][M] = *reinterpret_cast<double (*)[M][M]>(work);
+  double (&F3)[M][M][M] = *reinterpret_cast<double (*)[M][M][M]>(work + M * M);
+  double (&F4)[M][M][M][M] = *reinterpret_cast<double (*)[M][M][M][M]>(work + M * M + M * M * M);
+  double (&F5)[M][M][M][M][M] = *reinterpret_cast<double (*)[M][M][M][M][M]>(work + M * M + M * M * M + M * M * M * M);
   unpack2<M>(f2, F2);
   unpack3<M>(f3, F3);
   unpack4<M>(f4, F4);
@@ -760,7 +795,31 @@ LAPLACE_HD void chain_rule_d5_shapes(const predictor_value<R, K>* const* in, con
   }
 }
 
+template <int R, int M, int K>
+LAPLACE_HD void chain_rule_d5_shapes(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
+                                     const double* f3, const double* f4, const double* f5,
+                                     predictor_value<R, K>& o) {
+  double w[chain_rule_work_doubles(M, 5)];
+  chain_rule_d5_shapes<R, M, K>(in, f1, f2, f3, f4, f5, o, w);
+}
+
 }  // namespace detail_tensor
+
+#ifndef LAPLACE_DOXYGEN  // one documented chain_rule_dk per order: the manual's \ref finds it
+// The overload with the unpacked arrays in work (detail_tensor::chain_rule_work_doubles(M, 5) doubles).
+template <int R, int M, int K>
+LAPLACE_HD void chain_rule_d5(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
+                              const double* f3, const double* f4, const double* f5, predictor_value<R, K>& o,
+                              double* work) {
+  static_assert(K >= 5, "chain_rule_d5 needs values of order 5");
+  if constexpr (M <= 4) {
+    detail_tensor::chain_rule_d5_shapes<R, M, K>(in, f1, f2, f3, f4, f5, o, work);
+  } else {
+    (void)work;
+    detail_tensor::chain_rule_d5_partitions<R, M, K>(in, f1, f2, f3, f4, f5, o);
+  }
+}
+#endif
 
 /**
  * \ingroup engine_nodes
@@ -792,11 +851,12 @@ LAPLACE_HD void chain_rule_d5_shapes(const predictor_value<R, K>* const* in, con
 template <int R, int M, int K>
 LAPLACE_HD void chain_rule_d5(const predictor_value<R, K>* const* in, const double* f1, const double* f2,
                               const double* f3, const double* f4, const double* f5, predictor_value<R, K>& o) {
-  static_assert(K >= 5, "chain_rule_d5 needs values of order 5");
   if constexpr (M <= 4) {
-    detail_tensor::chain_rule_d5_shapes<R, M, K>(in, f1, f2, f3, f4, f5, o);
+    double w[detail_tensor::chain_rule_work_doubles(M, 5)];
+    chain_rule_d5<R, M, K>(in, f1, f2, f3, f4, f5, o, w);
   } else {
-    detail_tensor::chain_rule_d5_partitions<R, M, K>(in, f1, f2, f3, f4, f5, o);
+    static_assert(K >= 5, "chain_rule_d5 needs values of order 5");
+    detail_tensor::chain_rule_d5_partitions<R, M, K>(in, f1, f2, f3, f4, f5, o);  // unpacks nothing
   }
 }
 

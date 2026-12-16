@@ -2,12 +2,20 @@
 // the R bases are ready: in the body of assemble_outer_rows() (the bases are the linear predictors, the entries
 // the unit's design entries) and in detail_outer::smooth_outer_unit() (route b2: the bases are the linear
 // predictors and the channels of the smooth node, the entries its leaf list). Before the include the includer
-// declares R, NP2, observed, T, w4, M, i, b, Hi, V, nA, nJ, third_cumulant, gi, tau, hd, rh, qq, vl, ph, h5, k5
+// declares R, NP2, observed, T, w4, M, i, b, Hi, V, nA, nJ, third_cumulant, gi, tau, hd, rh, qq, vl, ph, h5, k5, tw
 // and defines LAPLACE_ENGINE_OUTER_XI and the entry accessors LAPLACE_OUTER_N, LAPLACE_OUTER_SLOT(e),
 // LAPLACE_OUTER_VALUE(e), LAPLACE_OUTER_BASE(e). Not a header.
+          constexpr int JC = outer_cumulant_vector_capacity;
+          constexpr int NT3 = (R + 2) * (R + 1) * R / 6;
+          constexpr int oL3c = 0, oMq = oL3c + NP2 * R, oc3 = oMq + R * R, oL4c = oc3 + R, oN4 = oL4c + NP2 * NP2,
+                        oz = oN4 + R * R, oC = oz + R, omp = oC + R * R, oWp = omp + R, oKt = oWp + R * JC,
+                        oKtc = oKt + NT3, oE3s = oKtc + NP2 * R, oF4 = oE3s + NP2 * R, oG5 = oF4 + R, oK5 = oG5 + R * R,
+                        oxis = oK5 + R * R;
+          static_assert(oxis + row_outer_stack_direction_capacity * R == detail_outer::outer_contract_ws_doubles(R),
+                        "outer_contract_ws_doubles must match the contraction area layout");
           // L3 once per unit on (p <= q, t), pair-major: the contractions below read it several times per unit
           // (observed: each sorted triple a <= b <= c of o.d3 scattered to its three splits (pair | t), no sort)
-          double L3c[NP2 * R];
+          double* const L3c = tw + oL3c;
           if constexpr (observed) {
             for (int a3 = 0; a3 < R; ++a3)
               for (int b3 = a3; b3 < R; ++b3)
@@ -23,7 +31,7 @@
                 for (int t = 0; t < R; ++t) L3c[packed_pair(p, q, R) * R + t] = T.l3(p, q, t);
           }
           // M_pq over the pairs of design entries, each unordered pair once (M is symmetric)
-          double Mq[R][R];
+          double (&Mq)[R][R] = *reinterpret_cast<double (*)[R][R]>(tw + oMq);
           for (int p = 0; p < R; ++p)
             for (int q = 0; q < R; ++q) Mq[p][q] = 0.0;
           for (int e1 = 0; e1 < LAPLACE_OUTER_N; ++e1) {
@@ -41,7 +49,7 @@
               if (e2 != e1) Mq[p2][p1] += c;
             }
           }
-          double c3[R];
+          double* const c3 = tw + oc3;
           for (int t = 0; t < R; ++t) {
             double v = 0.0;
             for (int p = 0; p < R; ++p)
@@ -67,7 +75,7 @@
             // L4 once per unit on (p <= q, t <= u), pair-major, read by N4 and F4
             // (observed: each sorted quadruple x0 <= x1 <= x2 <= x3 of o.d4 scattered to its six splits
             // (pair | pair), no sort)
-            double L4c[NP2 * NP2];
+            double* const L4c = tw + oL4c;
             if constexpr (observed) {
               for (int x0 = 0; x0 < R; ++x0)
                 for (int x1 = x0; x1 < R; ++x1)
@@ -88,7 +96,7 @@
                     for (int u = t; u < R; ++u) L4c[packed_pair(p, q, R) * NP2 + packed_pair(t, u, R)] = T.l4(p, q, t, u);
             }
             // N4_tu = sum_pq L4_pqtu M_pq, on t <= u (L4 is symmetric in (t, u) on both routes)
-            double N4[R][R];
+            double (&N4)[R][R] = *reinterpret_cast<double (*)[R][R]>(tw + oN4);
             for (int t = 0; t < R; ++t)
               for (int u = t; u < R; ++u) {
                 double v = 0.0;
@@ -100,7 +108,8 @@
             int ab = 0;
             for (int da = 0; da < nA; ++da)
               for (int db = da; db < nA; ++db, ++ab) {
-                double z[R], qv = 0.0;
+                double* const z = tw + oz;
+                double qv = 0.0;
                 for (int t = 0; t < R; ++t) {
                   double v = 0.0;
                   // T[v_a, v_b]: the observed pass only (the expected one leaves rh zero)
@@ -119,7 +128,7 @@
                   }
               }
             for (int dd = 0; dd < nA; ++dd) {
-              double C[R][R];
+              double (&C)[R][R] = *reinterpret_cast<double (*)[R][R]>(tw + oC);
               for (int p = 0; p < R; ++p)
                 for (int q = p; q < R; ++q) {
                   double v = 0.0;
@@ -142,8 +151,8 @@
             }
             if (Order == 5 || nJ > 0) {
               // m_p and W_pj from the columns of V after the directions, then K_pqt = kappa[W, W, W]
-              constexpr int JC = outer_cumulant_vector_capacity;
-              double mp[R], Wp[R][JC];
+              double* const mp = tw + omp;
+              double (&Wp)[R][JC] = *reinterpret_cast<double (*)[R][JC]>(tw + oWp);
               for (int p = 0; p < R; ++p) {
                 mp[p] = 0.0;
                 for (int j = 0; j < nJ; ++j) Wp[p][j] = 0.0;
@@ -156,8 +165,7 @@
                 mp[p] += v * V(gi[s], nA);
                 for (int j = 0; j < nJ; ++j) Wp[p][j] += v * V(gi[s], nA + 1 + j);
               }
-              constexpr int NT3 = (R + 2) * (R + 1) * R / 6;
-              double Kt[NT3];  // packed on p <= q <= t, then pair-major in Ktc
+              double* const Kt = tw + oKt;  // packed on p <= q <= t, then pair-major in Ktc
               for (int x = 0; x < NT3; ++x) Kt[x] = 0.0;
               for (int j = 0; j < nJ; ++j)
                 for (int k = 0; k < nJ; ++k)
@@ -171,7 +179,7 @@
                       }
                   }
               // Kt pair-major once per unit, each sorted triple scattered to its three splits
-              double Ktc[NP2 * R];
+              double* const Ktc = tw + oKtc;
               for (int a3 = 0; a3 < R; ++a3)
                 for (int b3 = a3; b3 < R; ++b3)
                   for (int c3i = b3; c3i < R; ++c3i) {
@@ -185,7 +193,7 @@
               // symmetrized in (p, q)
               if (nJ > 0) {
                 // E3 symmetrized in (p, q) once per unit, then F_u over (p <= q, t)
-                double E3s[NP2 * R];
+                double* const E3s = tw + oE3s;
                 for (int p = 0; p < R; ++p)
                   for (int q = p; q < R; ++q)
                     for (int t = 0; t < R; ++t) {
@@ -193,7 +201,7 @@
                       E3s[packed_pair(p, q, R) * R + t] = p == q ? 3.0 * mp[p] * Mq[p][t] + kt
                                                                  : 3.0 * (mp[p] * Mq[q][t] + mp[q] * Mq[p][t]) + 2.0 * kt;
                     }
-                double F4[R];
+                double* const F4 = tw + oF4;
                 for (int u = 0; u < R; ++u) {
                   double f = 0.0;
                   for (int pq = 0; pq < NP2; ++pq)
@@ -208,7 +216,8 @@
               }
               if constexpr (Order == 5) {
               // G5_uv = sum_pqt L5_pqtuv M_pq m_t and K5_uv = sum_pqt L5_pqtuv K_pqt, on u <= v and p <= q
-              double G5[R][R], K5[R][R];
+              double (&G5)[R][R] = *reinterpret_cast<double (*)[R][R]>(tw + oG5);
+              double (&K5)[R][R] = *reinterpret_cast<double (*)[R][R]>(tw + oK5);
               for (int u = 0; u < R; ++u)
                 for (int v = u; v < R; ++v) {
                   double g = 0.0, k = 0.0;

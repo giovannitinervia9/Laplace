@@ -369,6 +369,26 @@ LAPLACE_HD void chain_rule_upto(const V* const* in, const double* f1, const doub
   }
 }
 
+// The same with the unpacked arrays of orders 3 to KC in work (detail_tensor::chain_rule_work_doubles(n, KC) doubles)
+template <int R, int n, int KC, class V>
+LAPLACE_HD void chain_rule_upto(const V* const* in, const double* f1, const double* f2, const double* f3,
+                                const double* f4, const double* f5, V& o, double* work) {
+  (void)work;
+  chain_rule_d1<R, n>(in, f1, o);
+  if constexpr (KC >= 2) {
+    chain_rule_d2<R, n>(in, f1, f2, o);
+  }
+  if constexpr (KC >= 3) {
+    chain_rule_d3<R, n>(in, f1, f2, f3, o, work);
+  }
+  if constexpr (KC >= 4) {
+    chain_rule_d4<R, n>(in, f1, f2, f3, f4, o, work);
+  }
+  if constexpr (KC >= 5) {
+    chain_rule_d5<R, n>(in, f1, f2, f3, f4, f5, o, work);
+  }
+}
+
 // The entry of order m (1 to 5) of value v at packed position x
 template <class V>
 LAPLACE_HD double tensor_entry(const V& v, int m, int x) {

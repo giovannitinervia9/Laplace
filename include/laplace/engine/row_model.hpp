@@ -43,6 +43,7 @@
 // with the bytes it needs (row_model_spec::scratch_memory_limit).
 
 #include <laplace/core/config.hpp>
+#include <laplace/core/device_stack.hpp>
 #include <laplace/engine/detail/runtime_layer_sizes.hpp>
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/row_design.hpp>
@@ -218,6 +219,7 @@ struct row_model_spec {
   int distrib = 0;                              ///< index of the distrib in the dispatch list (row_kernels.hpp)
   row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
   std::size_t scratch_memory_limit = 0;         ///< a number of bytes: what the buffers of the scratch route (row_accumulator_route) may take on the device; 0, the default, means the device's free memory less \f$8N^2\f$ bytes, 170 MB and 10 per cent on a CUDA device, and no bound on the host or on another device, whose free memory is not read
+  double device_stack_memory_share = 0.25;     ///< on a CUDA device, the share of the device's memory (free memory plus the stack already reserved) that an outer pass's stack frames may take over the resident threads; a pass whose frame needs more runs on the scratch route. 0 sends every outer pass on a device to the scratch route; the host ignores it
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
 };
 
@@ -346,6 +348,11 @@ struct row_model_view {
   /// holds one, grown on the host by the launch that needs more and never shrunk; freed with this view, so a
   /// model's device memory goes when the model goes. Empty until the first launch on the scratch route.
   mutable dview scratch_buffer;
+  double device_stack_memory_share = 0.25;  ///< row_model_spec::device_stack_memory_share
+  std::size_t scratch_memory_limit = 0;     ///< row_model_spec::scratch_memory_limit
+  /// The route the last outer pass took (assemble_outer_rows decides it at the launch, from the kernel's frame on a
+  /// device); stack until a pass runs.
+  mutable row_accumulator_route outer_route_taken = row_accumulator_route::stack;
 
   /**
    * \ingroup engine_model_spec
@@ -524,6 +531,51 @@ inline std::size_t device_free_bytes() {
 #endif
 }
 
+// Whether a stack frame of `frame` bytes over the device's resident threads fits `share` of its memory (the free
+// memory plus the stack already reserved, read with cudaMemGetInfo and cudaDeviceGetLimit); true at once when the
+// reserved stack already holds the frame. False on a device whose memory is not read (not CUDA).
+inline bool device_stack_fits(std::size_t frame, double share) {
+#if defined(KOKKOS_ENABLE_CUDA)
+  if (!(share > 0.0)) return false;
+  std::size_t lim = 0;
+  if (cudaDeviceGetLimit(&lim, cudaLimitStackSize) != cudaSuccess) return false;
+  if (frame <= lim) return true;
+  const double threads = static_cast<double>(exec().concurrency());
+  return threads * static_cast<double>(frame) <=
+         share * (static_cast<double>(device_free_bytes()) + threads * static_cast<double>(lim));
+#else
+  (void)frame, (void)share;
+  return false;
+#endif
+}
+
+// The smallest power of two not below n (n >= 1).
+inline std::size_t power_of_two_above(std::size_t n) {
+  std::size_t p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
+
+#if defined(KOKKOS_ENABLE_CUDA)
+// The local memory per thread (cudaFuncAttributes::localSizeBytes) of the kernel Kokkos launches for functor F over
+// a RangePolicy on Kokkos::Cuda; 0 when it cannot be read. It is the kernel's own frame: the stack of the functions it
+// calls is not in it. Written against Kokkos 5.2.2 through its internal API
+// Kokkos::Impl::CudaParallelLaunch<Kokkos::Impl::ParallelFor<F, RangePolicy<Cuda>, Cuda>, LaunchBounds<>>::
+// get_cuda_func_attributes(CudaInternal*), which may change in another release; a test (test_stack_frame_read.cpp)
+// checks it on a kernel of known frame.
+template <class F>
+std::size_t cuda_range_kernel_local_bytes() {
+  try {
+    using launch = Kokkos::Impl::CudaParallelLaunch<
+        Kokkos::Impl::ParallelFor<F, Kokkos::RangePolicy<Kokkos::Cuda>, Kokkos::Cuda>, Kokkos::LaunchBounds<>>;
+    return static_cast<std::size_t>(
+        launch::get_cuda_func_attributes(Kokkos::Cuda().impl_internal_space_instance()).localSizeBytes);
+  } catch (...) {
+    return 0;
+  }
+}
+#endif
+
 // The bytes the scratch route may reserve: the model's limit when set; otherwise the free device memory less
 // 8 N^2 bytes, the fixed reserve and 10 per cent; no bound where the free memory is not read (the host, a device
 // that is not CUDA).
@@ -582,7 +634,10 @@ inline void check_scratch(const std::string& who, const std::string& what, std::
     throw std::invalid_argument(who + ": one thread of the " + what + " needs " + megabytes(bytes) +
                                 " of scratch, above the " + megabytes(team_scratch_max()) + " a team may hold");
   const std::size_t threads = holding_threads(n_blocks, T);
-  const std::size_t need = threads * bytes, have = memory_figure(limit, N);
+  const std::size_t need = threads * bytes;
+  std::size_t have = memory_figure(limit, N);
+  // short of memory: give back a raised stack reservation (release_device_stack_reservation) and look again
+  if (need > have && limit == 0 && release_device_stack_reservation()) have = memory_figure(limit, N);
   if (need > have)
     throw std::invalid_argument(who + ": the " + what + " needs " + std::to_string(bytes) + " bytes of scratch per thread; " +
                                 std::to_string(threads / T) + " teams of " + std::to_string(T) + " threads need " +
@@ -961,6 +1016,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     v.param_value[P + 1] = static_cast<signed char>(v.has_contribution ? s.contribution_value : s.response_value);
   }
   m.scratch_memory_limit = s.scratch_memory_limit;
+  v.device_stack_memory_share = s.device_stack_memory_share;
+  v.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
   if (v.n_local() > row_stack_local_capacity || row_runtime_layer(v))
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +

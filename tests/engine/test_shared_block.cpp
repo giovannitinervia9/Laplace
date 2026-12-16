@@ -372,8 +372,9 @@ TEST_CASE("engine shared block: a self-pair game adds to alpha only") {
 // bit; on CUDA the order of the atomic accumulation changes from run to run (18 to 21 of the exact checks failed in
 // each of 4 runs of the CUDA build of d3ca6b2, 2026-12-15), so there the relative difference is bounded instead.
 static constexpr bool layout_on_device = !std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
-// worst 9.33e-15 over 20 runs of the CUDA build of d3ca6b2 with this change (2026-12-15), times 1.5
-static constexpr double bound_layout_device = 1.4e-14;
+// worst 1.421e-14 on the CUDA build of the outer passes' stack frames change (2026-12-16; 20 further runs reached
+// 1.044e-14, and 20 runs of the build of d3ca6b2 9.33e-15), times 1.5
+static constexpr double bound_layout_device = 2.2e-14;
 static double worst_layout = 0.0;
 static bool same_layout(double a, double b) {
   const double r = std::abs(a - b) / std::max(1.0, std::abs(b));
