@@ -56,11 +56,6 @@ TEST_CASE("engine: recursion refusals") {
   }
   {
     auto s = gas_reference_spec(false);
-    s.reduction.recursion.score_power = 1.0;
-    CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
-  }
-  {
-    auto s = gas_reference_spec(false);
     s.reduction.recursion.start = le::row_recursion_start::free;
     CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
   }

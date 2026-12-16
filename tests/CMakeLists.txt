@@ -187,6 +187,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_logistic_curve.cpp
   engine/test_recursion_step.cpp
   engine/test_recursion_crossed.cpp
+  engine/test_recursion_score.cpp
   engine/test_recursion_reference.cpp
   engine/test_recursion_differences.cpp
   engine/test_recursion_model.cpp

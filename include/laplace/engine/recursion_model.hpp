@@ -8,6 +8,7 @@
 #include <laplace/core/config.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <numeric>
@@ -65,7 +66,7 @@ struct row_recursion {
   int step = 0;                 ///< the step type (recursion_step_kind): 0, `gas`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
   std::vector<int> step_value;  ///< the values feeding the step's coordinate inputs (`gas`: \f$\kappa\f$, \f$\xi\f$)
-  double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}^{-d}\nabla\ell\f$; only 0
+  double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
   row_recursion_start start = row_recursion_start::stationary;      ///< the start of the state
   row_leaf_matrix expected = row_leaf_matrix::expected_given_past;  ///< what the expected information computes
   bool force_union = false;  ///< take the route of series that cross a grouping on a model where none does (for tests)
@@ -96,6 +97,7 @@ using mem = Kokkos::DefaultExecutionSpace::memory_space;
 struct recursion_view {
   int n_series = 0;  // 0: no recursion
   int step = 0, state_predictor = 0;
+  double score_power = 0.0;
   int step_value[2] = {0, 0};
   int stride = 0;
   bool crossed = false;
@@ -144,7 +146,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (c.step_value.size() != 2) refuse_recursion("gas reads two step values (kappa, xi)");
   for (int v : c.step_value)
     if (v < 0 || v >= n_values) refuse_recursion("a step value must name a value of the model");
-  if (c.score_power != 0.0) refuse_recursion("a scaled score (score_power != 0) is not in this version");
+  if (!std::isfinite(c.score_power)) refuse_recursion("score_power must be finite");
   if (c.start != row_recursion_start::stationary) refuse_recursion("only the stationary start is in this version");
   if (c.expected != row_leaf_matrix::expected_given_past)
     refuse_recursion("the expected information is expected_given_past; gauss_newton and complete_data are not in this "
@@ -153,7 +155,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (s.response_value >= 0) refuse_recursion("a response through a node is not in this version");
   for (const auto& nd : s.nodes)
     if (static_cast<int>(nd.kind) == 2) refuse_recursion("a smooth_of_value node is not in this version");  // pointwise_node_kind::smooth_of_value
-  if (R > 4) refuse_recursion("at most 4 linear predictors in this version");
+  if (R > 5) refuse_recursion("at most 5 linear predictors in this version");
   if (L > 32) refuse_recursion("at most 32 local slots in this version");
   int S = 0;
   for (int k : c.series) {
@@ -188,6 +190,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.n_series = S;
   rv.step = c.step;
   rv.state_predictor = c.state_predictor;
+  rv.score_power = c.score_power;
   rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
   rv.series_begin = to_dev(sb, "laplace::engine::series_begin");
   rv.units = to_dev(units, "laplace::engine::series_units");

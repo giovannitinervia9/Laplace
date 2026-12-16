@@ -155,6 +155,16 @@ int run(int argc, char** argv) {
   }
   bench_shape("crossed", spec_crossed, truth_crossed, reps);
   bench_shape("nested40", spec_nested40, truth_nested40, reps);
+  {
+    le::row_model_spec spec = spec_nested40;
+    spec.reduction.recursion.score_power = 1.0;
+    bench_shape("nested40_d1", spec, truth_nested40, reps);
+  }
+  {
+    le::row_model_spec spec = spec_nested40;
+    spec.reduction.recursion.score_power = 0.37;
+    bench_shape("nested40_d037", spec, truth_nested40, reps);
+  }
   return 0;
 }
 

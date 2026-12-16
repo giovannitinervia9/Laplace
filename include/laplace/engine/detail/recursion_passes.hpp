@@ -4,8 +4,8 @@
 // F(x) = -sum_t l_t over the leaves q_t = (eta_lin_t, z_t) of each unit, E + 1 of them, with E the linear
 // predictors. Every node value and the distrib read eta = eta_lin + e_G z, so a value's derivative in the leaf a
 // is its derivative in the predictor c(a) = a (a < E) or G (a = E, the state). The step Phi(z, u, kappa, xi)
-// declares its partials (gas_step_type); the score u = dl/deta_G (d = 0) and the two step values are composed by
-// the chain rule:
+// declares its partials (gas_step_type); the scaled score u = K^{-d} dl/deta_G (recursion_score.hpp) and the two
+// step values are composed by the chain rule:
 //   grad_q Phi   = sum_j Phi_j grad_q w_j,
 //   hess_q Phi   = sum_j Phi_j hess_q w_j + sum_jk Phi_jk grad_q w_j grad_q w_k'.
 // A (one thread per series, in order): z_1 = 0, z_{t+1} = Phi; B (one thread per unit): p_t = grad_q Phi_t and
@@ -18,6 +18,7 @@
 // unit of its series reads: D then runs one thread per series over the series' slot set S_s, carrying Z_t itself
 // (C keeps only its backward sweep), and writes the clique of S_s through pair_position.
 
+#include <laplace/engine/recursion_score.hpp>
 #include <laplace/engine/recursion_step.hpp>
 #include <laplace/engine/row_kernels.hpp>
 
@@ -76,29 +77,22 @@ LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const D& d, double y
 
 LAPLACE_HD int sorted_pair(int a, int b, int n) { return a <= b ? packed_pair(a, b, n) : packed_pair(b, a, n); }
 
-template <int E>
-LAPLACE_HD int sorted_triple(int a, int b, int c) {
-  if (a > b) { const int t = a; a = b; b = t; }
-  if (b > c) { const int t = b; b = c; c = t; }
-  if (a > b) { const int t = a; a = b; b = t; }
-  return packed_triple<E>(a, b, c);
-}
-
 // The step's inputs w = (z, u, kappa, xi) and their gradients in the E + 1 leaves (dw[j][a]); with Hess, their
-// Hessians packed on sorted leaf pairs (hw[j][.]). out holds the log-density's derivatives in eta to order 2
-// (3 with Hess), val the walk's values.
+// Hessians packed on sorted leaf pairs (hw[j][.]). u, du (E) and hu (E(E + 1)/2 packed, with Hess) are the scaled
+// score and its derivatives in the E predictors (recursion_score.hpp); val holds the walk's values.
 template <int E, int K, bool Hess>
-LAPLACE_HD void step_inputs(const recursion_view& rv, double z, const leaf_value<E, K>* val,
-                            const leaf_value<E, K>& out, double* w, double (*dw)[E + 1], double (*hw)[(E + 1) * (E + 2) / 2]) {
+LAPLACE_HD void step_inputs(const recursion_view& rv, double z, double u, const double* du, const double* hu,
+                            const leaf_value<E, K>* val, double* w, double (*dw)[E + 1],
+                            double (*hw)[(E + 1) * (E + 2) / 2]) {
   constexpr int NQ = E + 1;
   const int G = rv.state_predictor;
   const leaf_value<E, K>& kv = val[rv.step_value[0]];
   const leaf_value<E, K>& xv = val[rv.step_value[1]];
-  w[0] = z, w[1] = out.d1[G], w[2] = kv.v, w[3] = xv.v;
+  w[0] = z, w[1] = u, w[2] = kv.v, w[3] = xv.v;
   for (int a = 0; a < NQ; ++a) {
     const int ca = leaf_predictor(a, E, G);
     dw[0][a] = a == E ? 1.0 : 0.0;
-    dw[1][a] = out.d2[sorted_pair(G, ca, E)];
+    dw[1][a] = du[ca];
     dw[2][a] = kv.d1[ca];
     dw[3][a] = xv.d1[ca];
   }
@@ -107,10 +101,12 @@ LAPLACE_HD void step_inputs(const recursion_view& rv, double z, const leaf_value
       for (int b = a; b < NQ; ++b) {
         const int ca = leaf_predictor(a, E, G), cb = leaf_predictor(b, E, G), q = packed_pair(a, b, NQ);
         hw[0][q] = 0.0;
-        hw[1][q] = out.d3[sorted_triple<E>(G, ca, cb)];
+        hw[1][q] = hu[sorted_pair(ca, cb, E)];
         hw[2][q] = kv.d2[sorted_pair(ca, cb, E)];
         hw[3][q] = xv.d2[sorted_pair(ca, cb, E)];
       }
+  } else {
+    (void)hu;
   }
 }
 
@@ -122,7 +118,7 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
   Kokkos::parallel_reduce(
       "laplace::engine::recursion_path", Kokkos::RangePolicy<exec>(0, rv.n_series),
       KOKKOS_LAMBDA(const int s, double& fs) {
-        double xl[row_stack_local_capacity], th[P];
+        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
         double z = 0.0;  // the stationary start with the level held at zero
@@ -133,7 +129,16 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           const double* rec = &M.unit_record(i, 0);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
           fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
-          const double w[4] = {z, out.d1[rv.state_predictor], val[rv.step_value[0]].v, val[rv.step_value[1]].v};
+          const leaf_value<E, 1>* pin[P];
+          for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+          double u;
+          const bool ok =
+              scaled_score<E, P, 0>(rv.score_power, rv.state_predictor, d, pin, out, u, nullptr, nullptr, sw);
+          if (!ok) {
+            fs += Kokkos::Experimental::infinity_v<double>;
+            break;
+          }
+          const double w[4] = {z, u, val[rv.step_value[0]].v, val[rv.step_value[1]].v};
           z = gas_step_type::value(w);
         }
       },
@@ -147,7 +152,7 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
   constexpr int P = D::n_params, NQ = E + 1, NQP = NQ * (NQ + 1) / 2;
   Kokkos::parallel_for(
       "laplace::engine::recursion_step_gradient", Kokkos::RangePolicy<exec>(0, M.n), KOKKOS_LAMBDA(const int i) {
-        double xl[row_stack_local_capacity], th[P];
+        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 2> val[E + row_node_capacity];
         leaf_value<E, 2> out;
         const double z = rv.store(i, 0);
@@ -155,9 +160,13 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
         const double* rec = &M.unit_record(i, 0);
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
         (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+        const leaf_value<E, 2>* pin[P];
+        for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+        double u, du[E];
+        (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
         double w[4], dw[4][NQ], f1[4];
         double (*hw)[NQP] = nullptr;
-        step_inputs<E, 2, false>(rv, z, val, out, w, dw, hw);
+        step_inputs<E, 2, false>(rv, z, u, du, nullptr, val, w, dw, hw);
         gas_step_type::d1(w, f1);
         for (int a = 0; a < NQ; ++a) {
           double p = 0.0;
@@ -223,8 +232,12 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
   for (int q = 0; q < NQ; ++q) g[q] = -out.d1[leaf_predictor(q, E, G)];
   if constexpr (want_h) {
     if constexpr (observed) {
+      const leaf_value<E, K>* pin[P];
+      for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+      double u, du[E], hu[E * (E + 1) / 2], sw[scaled_score_ws_doubles(E, P)];
+      (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
-      step_inputs<E, K, true>(rv, z, val, out, w, dw, hw);
+      step_inputs<E, K, true>(rv, z, u, du, hu, val, w, dw, hw);
       gas_step_type::d1(w, f1);
       gas_step_type::d2(w, f2);
       const double lam = rv.store(i, E + 3);
@@ -394,6 +407,7 @@ void accumulate_series_pass(const row_model_view& M, const recursion_view& rv, c
   constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   constexpr int K = Q == row_quantity::observed_information ? 3 : 1;
   const std::size_t frame = sizeof(double) * static_cast<std::size_t>(recursion_series_doubles(LC, LC, E, want_h)) +
+                            sizeof(double) * static_cast<std::size_t>(scaled_score_ws_doubles(E, D::n_params)) +
                             sizeof(leaf_value<E, K>) * (E + row_node_capacity + 1);
   if (recursion_stack_route(M, rv.max_slots, frame)) {
     Kokkos::parallel_for(
@@ -454,6 +468,7 @@ void accumulate_pass(const row_model_view& M, const recursion_view& rv, const D&
     return;
   }
   const std::size_t frame = sizeof(double) * static_cast<std::size_t>(recursion_block_doubles(LC, NQ, want_h)) +
+                            sizeof(double) * static_cast<std::size_t>(scaled_score_ws_doubles(E, D::n_params)) +
                             sizeof(leaf_value<E, K>) * (E + row_node_capacity + 1);
   if (recursion_stack_route(M, M.n_local(), frame)) {
     Kokkos::parallel_for(
