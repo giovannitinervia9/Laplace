@@ -20488,3 +20488,32 @@ At one thread, every line printed by the engine, optimizer, and penalty test cas
 
   Thus `d != 0` costs about `1.1` times `d = 0` on value and expected information, `1.2` times on the gradient, and `1.5` to `1.6` times on the observed information (which needs the second derivatives of `K`).
 - **Open.** CUDA measurements of the tests and benchmark.
+
+## The matrix power A^{-d} and its derivatives (2026-12-16)
+
+**What changed.** A new header `include/laplace/math/matrix_power.hpp` (`laplace::math::matrix_power()`, `laplace::math::matrix_power_dk<K>()` for `1 <= K <= 6`, `laplace::math::matrix_power_scratch()`, and `detail_matrix_taylor::power_element()`), a new shared detail header `include/laplace/math/detail/matrix_taylor.hpp` (moving the truncated Taylor arithmetic out of `include/laplace/bijector/matrix_log.hpp`: `taylor_index`, `jacobi()`, `dd_exp()`, `log_dd_exp()`, `spectral()`, `mat_mul()`, `mat_exp()`, and `log_newton_element()`, leaving `matrix_taylor.hpp` as a matrix-only detail rather than a general jet type), `tests/math/test_matrix_power.cpp` (four test cases), `tools/reference/math_matrix_power.py` (`tests/data/reference/math_matrix_power.csv` and `math_matrix_power_points.csv`), and `benchmarks/math_matrix_power.cpp`.
+
+- **Value and derivatives.** For a symmetric positive definite `p x p` matrix `A` stored as its packed lower triangle (`n = p(p + 1)/2` entries, `k = i(i + 1)/2 + j` for `0 <= j <= i < p`) and any real exponent `d`, `matrix_power()` evaluates `F(A) = A^(-d) = V diag(lambda_i^(-d)) V^T` via cyclic Jacobi eigendecomposition. For partial derivatives of order `K` (`1 <= K <= 6`) along a sorted tuple `idx` of packed coordinates (moving `(i, j)` perturbs `A_ij` and, when `i != j`, `A_ji` too), `matrix_power_dk<K>()` forms `A(e) = A + sum_v e_v E_v` in the truncated Taylor arithmetic, solves `X(e) = log A(e)` by `K` Newton steps `X += L^-1 [A(e) - exp(X)]` in the eigenbasis (`log_newton_element()`, dividing by `f[s_i, s_j] = exp(max(s_i, s_j)) exprel(-|s_i - s_j|)`), evaluates `F(e) = exp(-d X(e))` by scaling and squaring (`mat_exp()`, Taylor degree `12 + K` after scaling the constant part to infinity norm `<= 1/4`), and scales the top coefficient by `prod_v m_v!`. One route handles every `d` and every spectrum, including repeated eigenvalues, without divided differences of `lambda^(-d)`.
+- **Special values and scratch.** At `d == 0`, `matrix_power()` writes the packed identity and `matrix_power_dk<K>()` writes zeros without decomposing `A`. Any non-finite entry or eigenvalue `<= 0` (including NaN) returns `false` and fills every output entry with quiet NaN. Caller scratch is `matrix_power_scratch(p) = 8 * 64 * p^2 + 4 * p^2 + p` doubles (no dynamic allocation).
+
+**References and error measure.** `tools/reference/math_matrix_power.py` generates 90 cases (`p in {2, 3, 4}`, spectrum classes `separated`, clusters with gap `1e-4`, `1e-8`, and `1e-12`, `diag_equal`, and `scalar` `c I`, and `d in {1, 0.5, 0.37, -0.5, 2.5}`; orders `0` to `4` everywhere, orders `5` and `6` for `p = 3`, classes `separated` and `gap8`, `d in {0.37, -0.5}`) using `mpmath` at `1000` bits (`mp.eigsy` for order `0`, mixed central differences with step `2^-100` for orders `1` to `6`, checked against step `2^-110` to `7.0e-60` relative to `1 + max |entry|`). In `tests/math/test_matrix_power.cpp`, per case and tuple at order `K`, `ulpN = max_e |(y_e - hi_e) - lo_e| / (S * 2^-52)`, where `S` is the largest `|hi|` over every tuple and output of the same case and order (`1.0` if zero). Near a cluster or at `c I`, a mixed derivative is `O(gap)` and its absolute error is what rounding `A` to doubles permits.
+
+**Accuracy and tests.** On `gcc` (`CUDA` was not measured):
+
+| `p` | Order `0` | Order `1` | Order `2` | Order `3` | Order `4` | Order `5` | Order `6` |
+|---|---|---|---|---|---|---|---|
+| `2` | `2.5` | `3.69` | `20.0` | `48.5` | `96.7` | | |
+| `3` | `7.15` | `12.1` | `52.7` | `151` | `307` | `528` | `813` |
+| `4` | `15.2` | `41.1` | `50.6` | `105` | `164` | | |
+| Bound | `32` | `64` | `96` | `256` | `512` | `1024` | `1536` |
+
+Other checks in `tests/math/test_matrix_power.cpp` (all passing on `gcc`):
+
+- Derivatives of orders `1` to `4` against central differences of the order below: worst `6.8e-10` (order `4`), bound `1e-8`.
+- `d = -1` (`F(A) = A`, orders `0` to `4`): value within `7.2 ulpN` (bound `16`), order `1` equal to the unit direction within `2.7e-15` (bound `1e-14`), orders `2` to `4` zero within `1.5e-14` relative to `max |a|` (bound `5e-14`).
+- `d = 0` exact; non-finite entries, zero eigenvalues, and negative eigenvalues return `false` with quiet NaN outputs.
+- Moving the arithmetic to `detail/matrix_taylor.hpp` changed no output of `matrix_log_bijector`: every bijector, `pdmat`, `math`, `distrib`, `engine`, and `penalty` test output that reaches it was compared byte for byte at one thread before and after and differs only in printed timings.
+
+**Speed.** `benchmarks/math_matrix_power.cpp` on `gcc` against `matrix_log_bijector::forward` / `forward_dk` on the same tuple (`d = 0.37`), ns per call on one thread at `p = 3`: order `0` `1217` against `498`, order `1` `2504` against `1522`, order `2` (mixed) `9227` against `6152`, order `4` (mixed) `130815` against `103200`, order `6` (pure) `70341` against `60019`. Over `p = 2, 3, 4`, ratios are `1.16` to `1.65` for orders `1` to `6` (from the exponential after the logarithm) and `2.4` to `4.3` at order `0`; with OpenMP on `16` threads, ratios are `1.11` to `1.85`.
+
+**Open.** CUDA measurements of the tests and benchmark.

@@ -1,0 +1,106 @@
+/**
+\defgroup matrix_power Matrix power
+\brief Matrix power \f$F(A) = A^{-d}\f$ and its partial derivatives to order 6 for a symmetric positive definite matrix \f$A\f$.
+
+This module provides the matrix power \f$F(A) = A^{-d}\f$ and its partial derivatives to order 6 in `<laplace/math/matrix_power.hpp>`. Functions are marked `LAPLACE_HD`, run on the host and inside Kokkos kernels on the device, and are called as `laplace::math::matrix_power`, `laplace::math::matrix_power_dk<K>`, and `laplace::math::matrix_power_scratch`. Across orders 0 to 6 on gcc, the largest measured normwise error against `mpmath` is 813 ulpN at order 6.
+
+## Definitions
+
+Here \f$A\f$ is a \f$p \times p\f$ symmetric positive definite matrix with dimension \f$p \ge 1\f$, and \f$d \in \mathbb{R}\f$ is a real exponent. The matrix \f$A\f$ and every matrix output are stored as packed lower triangles of length \f$n = p(p + 1)/2\f$, with entry \f$(i, j)\f$ for \f$0 \le j \le i < p\f$ at packed index \f$k = i(i + 1)/2 + j\f$.
+
+The function \ref laplace::math::matrix_power "matrix_power()" computes the packed lower triangle of
+\f[
+F(A) = A^{-d}.
+\f]
+For derivative order \f$K \in \{1, \dots, 6\}\f$, \ref laplace::math::matrix_power_dk "matrix_power_dk()" computes the order-\f$K\f$ partial derivative of \f$F(A)\f$ along a sorted tuple `idx` of \f$K\f$ packed coordinates in \f$\{0, \dots, n - 1\}\f$. Moving packed coordinate \f$k = (i, j)\f$ perturbs \f$A_{ij}\f$ and, when \f$i \ne j\f$, \f$A_{ji}\f$ as well, which is the symmetric unit direction.
+
+Both functions take a caller-provided scratch buffer of at least \ref laplace::math::matrix_power_scratch "matrix_power_scratch()" doubles, equal to \f$8 \cdot 64\, p^2 + 4p^2 + p\f$, and perform no dynamic allocation.
+
+## Domain and special values
+
+The functions are defined for symmetric positive definite \f$A\f$ and any finite real exponent \f$d\f$. When \f$d = 0\f$, \ref laplace::math::matrix_power "matrix_power()" writes the packed \f$p \times p\f$ identity matrix, \ref laplace::math::matrix_power_dk "matrix_power_dk()" writes all zeros, and both return `true` without decomposing \f$A\f$.
+
+If \f$A\f$ has any non-finite entry or an eigenvalue \f$\lambda_i \le 0\f$ (including a NaN eigenvalue), both functions return `false` and fill every entry of the output with quiet NaN, throwing no exception.
+
+## Method
+
+For \f$d \ne 0\f$, \ref laplace::math::matrix_power "matrix_power()" computes the cyclic Jacobi eigendecomposition \f$A = V \operatorname{diag}(\lambda) V^\top\f$ (Forsythe and Henrici, 1960), where \f$V\f$ is orthogonal and \f$\lambda = (\lambda_0, \dots, \lambda_{p-1})\f$ are the eigenvalues of \f$A\f$, and evaluates
+\f[
+F(A) = V \operatorname{diag}(\lambda_i^{-d}) V^\top.
+\f]
+
+Partial derivatives of order \f$K \in \{1, \dots, 6\}\f$ use truncated Taylor arithmetic over the monomials of the coordinate tuple `idx`. Each distinct coordinate \f$v\f$ in `idx` with multiplicity \f$m_v\f$ receives a nilpotent symbol \f$\epsilon_v\f$ satisfying \f$\epsilon_v^{m_v + 1} = 0\f$, with symmetric unit direction \f$E_v\f$. An element stores one \f$p \times p\f$ matrix for each monomial \f$\prod_v \epsilon_v^{\gamma_v}\f$ with \f$0 \le \gamma_v \le m_v\f$. Starting from \f$A(\epsilon) = A + \sum_v \epsilon_v E_v\f$, \ref laplace::math::matrix_power_dk "matrix_power_dk()" computes
+\f[
+X(\epsilon) = \log A(\epsilon), \qquad F(\epsilon) = \exp(-d X(\epsilon)).
+\f]
+First, \f$X(\epsilon)\f$ is found by \f$K\f$ Newton steps \f$X \mathrel{+}= \mathcal{L}^{-1}[A(\epsilon) - \exp(X)]\f$ starting from \f$X_0 = \log A\f$ (Higham, 2008). Here \f$\mathcal{L}^{-1}\f$ is the inverse Fréchet derivative of \f$\exp\f$ at \f$X_0\f$, which in the eigenbasis \f$V\f$ divides entry \f$(i, j)\f$ by the divided difference
+\f[
+f[s_i, s_j] = \exp(\max(s_i, s_j)) \operatorname{exprel}(-|s_i - s_j|),
+\f]
+where \f$s_i = \log \lambda_i\f$ and \ref laplace::math::exprel "exprel()" is the relative exponential. Next, \f$\exp(-d X(\epsilon))\f$ and the intermediate matrix exponentials in Newton's iteration are evaluated by scaling and squaring with a Taylor polynomial of degree \f$12 + K\f$ after scaling the constant part to norm at most \f$1/4\f$ (Higham, 2009). The requested derivative is the top monomial coefficient of \f$F(\epsilon)\f$ multiplied by \f$\prod_v m_v!\f$.
+
+This single route serves every exponent \f$d\f$ and every spectrum, including repeated and clustered eigenvalues. No divided differences of \f$\lambda^{-d}\f$ appear; only the divided differences \f$f[x, y]\f$ of \f$\exp\f$ (\f$x, y \in \mathbb{R}\f$) are formed, and they remain accurate as \f$x \to y\f$. The truncated Taylor arithmetic in `<laplace/math/detail/matrix_taylor.hpp>` is shared with \ref laplace::bijector::matrix_log_bijector "matrix_log_bijector" and is an internal facility for matrix functions only, not a general jet type.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for reference storage, backend details, and test bounds. Reference values in `tests/data/reference/math_matrix_power.csv` are generated by `tools/reference/math_matrix_power.py` using `mpmath` (mpmath, 2023) at 1000-bit precision across 90 cases. The cases cover \f$p \in \{2, 3, 4\}\f$, exponents \f$d \in \{1, 0.5, 0.37, -0.5, 2.5\}\f$, and six spectral classes: separated, clusters with gaps \f$10^{-4}\f$, \f$10^{-8}\f$, and \f$10^{-12}\f$, a diagonal matrix with equal entries, and a scalar matrix \f$cI\f$. Orders 0 to 4 are evaluated on all 90 cases, while orders 5 and 6 are evaluated for \f$p = 3\f$ on separated and \f$10^{-8}\f$-gap matrices at \f$d \in \{0.37, -0.5\}\f$. Order 0 evaluates \f$Q \operatorname{diag}(\lambda_i^{-d}) Q^\top\f$ from `mp.eigsy`, and orders 1 to 6 use mixed central differences with step \f$2^{-100}\f$, checked against step \f$2^{-110}\f$ to within \f$7.0 \times 10^{-60}\f$ relative.
+
+In `tests/math/test_matrix_power.cpp`, error for each case and tuple at order \f$K\f$ is measured normwise over the whole order-\f$K\f$ derivative (\ref accuracy_matrix "ulpN"):
+\f[
+\mathrm{ulpN} = \frac{\max_e |(y_e - \mathrm{hi}_e) - \mathrm{lo}_e|}{S \cdot 2^{-52}},
+\f]
+where \f$y_e\f$ is output entry \f$e\f$, \f$(\mathrm{hi}_e, \mathrm{lo}_e)\f$ is its double-double reference, and \f$S\f$ is the largest \f$|\mathrm{hi}|\f$ over every tuple and output entry of the same case and order (or \f$1.0\f$ if zero). Near an eigenvalue cluster or at \f$cI\f$, a mixed derivative is of the order of the eigenvalue gap, and its absolute error is what rounding \f$A\f$ to doubles permits.
+
+Worst errors measured on gcc (in `ulpN`) and test bounds in `tests/math/test_matrix_power.cpp` (CUDA was not measured):
+
+| Dimension \f$p\f$ | Order 0 | Order 1 | Order 2 | Order 3 | Order 4 | Order 5 | Order 6 |
+|---|---|---|---|---|---|---|---|
+| 2 | 2.5 | 3.69 | 20.0 | 48.5 | 96.7 | | |
+| 3 | 7.15 | 12.1 | 52.7 | 151 | 307 | 528 | 813 |
+| 4 | 15.2 | 41.1 | 50.6 | 105 | 164 | | |
+| Test bound | 32 | 64 | 96 | 256 | 512 | 1024 | 1536 |
+
+Additional checks in `tests/math/test_matrix_power.cpp` on gcc pass within their bounds. Derivatives of orders 1 to 4 against central differences of the order below have worst relative error \f$6.8 \times 10^{-10}\f$ at order 4 (bound \f$10^{-8}\f$). At \f$d = -1\f$ (\f$F(A) = A\f$), the value is within 7.2 `ulpN` (bound 16), the first derivative equals the unit direction within \f$2.7 \times 10^{-15}\f$ (bound \f$10^{-14}\f$), and orders 2 to 4 are zero within \f$1.5 \times 10^{-14}\f$ relative to \f$\max |a|\f$ (bound \f$5 \times 10^{-14}\f$). At \f$d = 0\f$ outputs are exact, and non-finite entries, zero eigenvalues, and negative eigenvalues return `false` with quiet NaN outputs. See `docs/numerics.md` for full records and comparisons.
+
+## Speed
+
+Timings were measured in `benchmarks/math_matrix_power.cpp` on gcc against `matrix_log_bijector::forward()` and `matrix_log_bijector::forward_dk()` on the same tuple. On one thread at \f$p = 3\f$, `matrix_power()` takes 1217 ns per call against 498 ns, and `matrix_power_dk()` takes 2504 ns against 1522 ns at order 1. On the remaining \f$p = 3\f$ tuples, `matrix_power_dk()` takes 9227 ns against 6152 ns at order 2 (mixed), 130815 ns against 103200 ns at order 4 (mixed), and 70341 ns against 60019 ns at order 6 (pure). Across \f$p \in \{2, 3, 4\}\f$, ratios are 1.16 to 1.65 for orders 1 to 6 (from the exponential after the logarithm) and 2.4 to 4.3 at order 0; with OpenMP on 16 threads, ratios are 1.11 to 1.85.
+
+## Example
+
+The following example evaluates \f$A^{-d}\f$ and a first partial derivative inside a `Kokkos::parallel_for` kernel:
+
+\code{.cpp}
+#include <laplace/math/matrix_power.hpp>
+#include <Kokkos_Core.hpp>
+
+void compute_matrix_power(const Kokkos::View<const double**, Kokkos::LayoutRight>& a,
+                          Kokkos::View<double**, Kokkos::LayoutRight>& val,
+                          Kokkos::View<double**, Kokkos::LayoutRight>& d1,
+                          int p, double d, int num_items) {
+  const int ws = laplace::math::matrix_power_scratch(p);
+  Kokkos::View<double**, Kokkos::LayoutRight> scratch("scratch", num_items, ws);
+  Kokkos::parallel_for("eval_matrix_power", num_items, KOKKOS_LAMBDA(const int i) {
+    double* w = &scratch(i, 0);
+    laplace::math::matrix_power(p, d, &a(i, 0), &val(i, 0), w);
+    const int idx[1] = {0};
+    laplace::math::matrix_power_dk<1>(p, d, &a(i, 0), idx, &d1(i, 0), w);
+  });
+}
+\endcode
+
+## Module functions
+
+Functions in this module are called as `laplace::math::NAME`.
+
+- \ref laplace::math::matrix_power "matrix_power()" — matrix power \f$F(A) = A^{-d}\f$
+- \ref laplace::math::matrix_power_dk "matrix_power_dk()" — partial derivative of order \f$K \in \{1, \dots, 6\}\f$ along packed coordinate tuple `idx`
+- \ref laplace::math::matrix_power_scratch "matrix_power_scratch()" — required scratch buffer capacity in doubles
+
+## References
+
+- G. E. Forsythe and P. Henrici (1960), The cyclic Jacobi method for computing the principal values of a complex matrix, Transactions of the American Mathematical Society, 94(1), 1–23. https://doi.org/10.1090/s0002-9947-1960-0109825-2
+- N. J. Higham (2008), Functions of Matrices: Theory and Computation, SIAM. https://doi.org/10.1137/1.9780898717778
+- N. J. Higham (2009), The Scaling and Squaring Method for the Matrix Exponential Revisited, SIAM Review, 51(4), 747–764. https://doi.org/10.1137/090768539
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

@@ -36,9 +36,12 @@
 // (3^K p^3 for K distinct coordinates), the log-Jacobians n times more; the
 // Daleckii-Krein sum over the K! orderings and p^(K+1) eigenvalue chains is not
 // used (20 ms at p = 4, order 6, and up to 1554 ulp in the prototype).
+// The Taylor arithmetic lives in math/detail/matrix_taylor.hpp, shared with
+// math::matrix_power.
 #pragma once
 
 #include <laplace/bijector/coupled.hpp>
+#include <laplace/math/detail/matrix_taylor.hpp>
 #include <laplace/math/exprel.hpp>
 
 namespace laplace::bijector {
@@ -46,54 +49,17 @@ namespace laplace::bijector {
 namespace detail_matrix_log {
 
 namespace m = laplace::math;
-constexpr int max_vars = detail_coupled::max_order + 1;  // the tuple's coordinates and d
-constexpr int max_terms = 2 * detail_coupled::max_masks;  // prod (m_v + 1) with d, order 6
-
-// the monomials of the truncated arithmetic, in mixed radix
-struct taylor_index {
-  int nv = 0, size = 1;
-  int mult[max_vars], radix[max_vars], coord[max_vars];
-  template <int K>
-  LAPLACE_HD void from_tuple(const int (&idx)[K]) {
-    nv = 0;
-    for (int q = 0; q < K; ++q)
-      if (q == 0 || idx[q] != idx[q - 1]) coord[nv] = idx[q], mult[nv++] = 1;
-      else ++mult[nv - 1];
-    finish();
-  }
-  LAPLACE_HD void add(int c, int mlt) {
-    coord[nv] = c, mult[nv++] = mlt;
-    finish();
-  }
-  LAPLACE_HD void finish() {
-    size = 1;
-    for (int v = 0; v < nv; ++v) radix[v] = size, size *= mult[v] + 1;
-  }
-  LAPLACE_HD int digit(int T, int v) const { return (T / radix[v]) % (mult[v] + 1); }
-  // f(U) for every U <= T componentwise (T - U is then the complementary monomial)
-  template <class F>
-  LAPLACE_HD void below(int T, F&& f) const {
-    int u[max_vars] = {}, U = 0;
-    for (;;) {
-      f(U);
-      int v = 0;
-      for (; v < nv; ++v) {
-        if (u[v] < digit(T, v)) {
-          ++u[v], U += radix[v];
-          break;
-        }
-        U -= u[v] * radix[v], u[v] = 0;
-      }
-      if (v == nv) return;
-    }
-  }
-  LAPLACE_HD double factorials() const {
-    double f = 1.0;
-    for (int v = 0; v < nv; ++v)
-      for (int k = 2; k <= mult[v]; ++k) f *= k;
-    return f;
-  }
-};
+namespace mt = laplace::math::detail_matrix_taylor;
+static_assert(mt::max_order == detail_coupled::max_order && mt::max_masks == detail_coupled::max_masks);
+constexpr int max_vars = mt::max_vars;
+constexpr int max_terms = mt::max_terms;
+using mt::taylor_index;
+using mt::jacobi;
+using mt::dd_exp;
+using mt::log_dd_exp;
+using mt::spectral;
+using mt::mat_mul;
+using mt::mat_exp;
 
 LAPLACE_HD int packed(int i, int j) { return detail_coupled::packed(i, j); }
 
@@ -105,116 +71,9 @@ LAPLACE_HD void add_direction(int p, int k, double* M) {
   if (a != b) M[b * p + a] += 1.0;
 }
 
-// cyclic Jacobi: A (p x p, destroyed) = V diag(lam) V^T
-LAPLACE_HD void jacobi(int p, double* A, double* V, double* lam) {
-  for (int i = 0; i < p * p; ++i) V[i] = 0.0;
-  for (int i = 0; i < p; ++i) V[i * p + i] = 1.0;
-  for (int sweep = 0; sweep < 64; ++sweep) {
-    double off = 0.0, dia = 0.0;
-    for (int i = 0; i < p; ++i) {
-      dia += A[i * p + i] * A[i * p + i];
-      for (int j = i + 1; j < p; ++j) off += A[i * p + j] * A[i * p + j];
-    }
-    if (!(off > 1e-34 * dia) || off < 1e-300) break;
-    for (int i = 0; i < p; ++i)
-      for (int j = i + 1; j < p; ++j) {
-        const double aij = A[i * p + j];
-        if (aij == 0.0) continue;
-        const double th = (A[j * p + j] - A[i * p + i]) / (2.0 * aij);
-        const double t = (th >= 0.0 ? 1.0 : -1.0) / (Kokkos::fabs(th) + Kokkos::sqrt(th * th + 1.0));
-        const double c = 1.0 / Kokkos::sqrt(t * t + 1.0), s = t * c;
-        for (int k = 0; k < p; ++k) {
-          const double aki = A[k * p + i], akj = A[k * p + j];
-          A[k * p + i] = c * aki - s * akj, A[k * p + j] = s * aki + c * akj;
-        }
-        for (int k = 0; k < p; ++k) {
-          const double aik = A[i * p + k], ajk = A[j * p + k];
-          A[i * p + k] = c * aik - s * ajk, A[j * p + k] = s * aik + c * ajk;
-        }
-        for (int k = 0; k < p; ++k) {
-          const double vki = V[k * p + i], vkj = V[k * p + j];
-          V[k * p + i] = c * vki - s * vkj, V[k * p + j] = s * vki + c * vkj;
-        }
-      }
-  }
-  for (int i = 0; i < p; ++i) lam[i] = A[i * p + i];
-}
-
-// f[x, y] of exp and its logarithm
-LAPLACE_HD double dd_exp(double x, double y) {
-  const double hi = x > y ? x : y, d = Kokkos::fabs(x - y);
-  return m::exp(hi) * m::exprel(-d);
-}
-LAPLACE_HD double log_dd_exp(double x, double y) {
-  const double hi = x > y ? x : y, d = Kokkos::fabs(x - y);
-  return hi + m::log(m::exprel(-d));
-}
-
-// out = V diag(g(lam)) V^T, packed or full
-template <class G>
-LAPLACE_HD void spectral(int p, const double* V, const double* lam, G&& g, double* out, bool pack) {
-  for (int i = 0; i < p; ++i)
-    for (int j = 0; j <= i; ++j) {
-      double s = 0.0;
-      for (int k = 0; k < p; ++k) s += V[i * p + k] * g(lam[k]) * V[j * p + k];
-      if (pack) out[packed(i, j)] = s;
-      else out[i * p + j] = out[j * p + i] = s;
-    }
-}
-
 LAPLACE_HD void unpack_matrix(int p, const double* v, double* M) {
   for (int i = 0; i < p; ++i)
     for (int j = 0; j <= i; ++j) M[i * p + j] = M[j * p + i] = v[packed(i, j)];
-}
-
-// C = A B over the arithmetic; elements are g.size blocks of p x p
-LAPLACE_HD void mat_mul(int p, const taylor_index& g, const double* A, const double* B, double* C) {
-  const int pp = p * p;
-  for (int T = 0; T < g.size; ++T) {
-    double* c = C + T * pp;
-    for (int i = 0; i < pp; ++i) c[i] = 0.0;
-    g.below(T, [&](int U) {
-      const double* a = A + U * pp;
-      const double* b = B + (T - U) * pp;
-      for (int i = 0; i < p; ++i)
-        for (int k = 0; k < p; ++k) {
-          const double aik = a[i * p + k];
-          if (aik == 0.0) continue;
-          for (int j = 0; j < p; ++j) c[i * p + j] += aik * b[k * p + j];
-        }
-    });
-  }
-}
-
-// E = exp(X); w: 3 g.size p^2 doubles. Taylor degree 12 + K after scaling the
-// constant part to norm <= 1/4 (the coefficient of order K is then exact to
-// about 0.25^13/13!)
-LAPLACE_HD void mat_exp(int p, const taylor_index& g, int K, const double* X, double* E, double* w) {
-  const int pp = p * p, N = g.size * pp;
-  double* Y = w;
-  double* P = w + N;
-  double* T = w + 2 * N;
-  double nrm = 0.0;
-  for (int i = 0; i < p; ++i) {
-    double r = 0.0;
-    for (int j = 0; j < p; ++j) r += Kokkos::fabs(X[i * p + j]);
-    nrm = r > nrm ? r : nrm;
-  }
-  int s = 0;
-  while (nrm > 0.25) nrm *= 0.5, ++s;
-  const double sc = Kokkos::ldexp(1.0, -s);
-  for (int i = 0; i < N; ++i) Y[i] = X[i] * sc, P[i] = 0.0;
-  for (int i = 0; i < p; ++i) P[i * p + i] = 1.0;
-  for (int k = 12 + K; k >= 1; --k) {  // P = I + Y P / k
-    mat_mul(p, g, Y, P, T);
-    for (int i = 0; i < N; ++i) P[i] = T[i] / k;
-    for (int i = 0; i < p; ++i) P[i * p + i] += 1.0;
-  }
-  for (int k = 0; k < s; ++k) {
-    mat_mul(p, g, P, P, T);
-    for (int i = 0; i < N; ++i) P[i] = T[i];
-  }
-  for (int i = 0; i < N; ++i) E[i] = P[i];
 }
 
 // scalar arithmetic (elements of g.size doubles)
@@ -641,58 +500,11 @@ struct matrix_log_bijector : coupled_bijector_orders<matrix_log_bijector> {
   // X(e) = log(Sigma + sum_v e_v E_v) over g, written at w[0, g.size p^2)
   template <int K>
   LAPLACE_HD void log_newton(const double* v, const detail_matrix_log::taylor_index& g, double* w) const {
-    namespace d = detail_matrix_log;
     const int pp = dim * dim, N = g.size * pp;
     double* X = w;
     double* Sg = w + N;
-    double* E = w + 2 * N;
-    double* we = w + 3 * N;  // 3 N
-    double* V = w + 6 * N;
-    double* lam = V + pp;
-    double* f = lam + dim;  // p p: 1/f[s_i, s_j]
-    double* R = f + pp;
-    double* T = R + pp;
-    d::unpack_matrix(dim, v, R);
-    d::jacobi(dim, R, V, lam);
-    for (int i = 0; i < dim; ++i) lam[i] = d::m::log(lam[i]);
-    for (int i = 0; i < dim; ++i)
-      for (int j = 0; j < dim; ++j) f[i * dim + j] = 1.0 / d::dd_exp(lam[i], lam[j]);
-    for (int i = 0; i < N; ++i) X[i] = 0.0;
-    d::spectral(dim, V, lam, [](double x) { return x; }, X, false);
     seed(v, g, Sg);
-    for (int it = 0; it < K; ++it) {
-      d::mat_exp(dim, g, K, X, E, we);
-      for (int Tm = 1; Tm < g.size; ++Tm) {
-        // X[Tm] += V ((V^T (Sigma[Tm] - E[Tm]) V) .* f) V^T
-        const double* sg = Sg + Tm * pp;
-        const double* e = E + Tm * pp;
-        for (int i = 0; i < dim; ++i)
-          for (int j = 0; j < dim; ++j) {
-            double s = 0.0;
-            for (int k = 0; k < dim; ++k) s += (sg[i * dim + k] - e[i * dim + k]) * V[k * dim + j];
-            T[i * dim + j] = s;
-          }
-        for (int i = 0; i < dim; ++i)
-          for (int j = 0; j < dim; ++j) {
-            double s = 0.0;
-            for (int k = 0; k < dim; ++k) s += V[k * dim + i] * T[k * dim + j];
-            R[i * dim + j] = s * f[i * dim + j];
-          }
-        for (int i = 0; i < dim; ++i)
-          for (int j = 0; j < dim; ++j) {
-            double s = 0.0;
-            for (int k = 0; k < dim; ++k) s += R[i * dim + k] * V[j * dim + k];
-            T[i * dim + j] = s;
-          }
-        double* x = X + Tm * pp;
-        for (int i = 0; i < dim; ++i)
-          for (int j = 0; j < dim; ++j) {
-            double s = 0.0;
-            for (int k = 0; k < dim; ++k) s += V[i * dim + k] * T[k * dim + j];
-            x[i * dim + j] += s;
-          }
-      }
-    }
+    detail_matrix_log::mt::log_newton_element(dim, g, K, Sg, X, w + 2 * N);
   }
 };
 

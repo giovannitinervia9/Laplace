@@ -33,6 +33,7 @@ set(LAPLACE_TEST_SOURCES
   bijector/param_common.cpp
   bijector/test_coupled.cpp
   math/test_exprel.cpp
+  math/test_matrix_power.cpp
   math/test_log1prel.cpp
   math/test_stirling.cpp
   math/test_dawson.cpp
