@@ -194,6 +194,166 @@ inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_eff
   return s;
 }
 
+namespace detail {
+
+inline std::vector<double> read_gas_crossed_x0() {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_gas_crossed.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_gas_crossed.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<double> x0(14, 0.0);
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = split_csv(line);
+    if (c[0] == "x0") x0[std::stoi(c[1])] = parse_hex(c[3]) + parse_hex(c[4]);
+  }
+  return x0;
+}
+
+}  // namespace detail
+
+// Reference gas(1, 1) Student t (nu = 5) specification on the crossed three-firm, five-year panel.
+inline le::row_model_spec gas_crossed_reference_spec() {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_gas_crossed_data.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_gas_crossed_data.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<int> firm, year;
+  std::vector<double> ord, y, z, w;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = detail::split_csv(line);
+    firm.push_back(std::stoi(c[0]));
+    const int yr = std::stoi(c[1]);
+    year.push_back(yr);
+    ord.push_back(static_cast<double>(yr));
+    y.push_back(detail::parse_hex(c[2]));
+    z.push_back(detail::parse_hex(c[3]));
+    w.push_back(detail::parse_hex(c[4]));
+  }
+  const int n = static_cast<int>(y.size());
+  const std::vector<double> one(n, 1.0);
+  le::row_model_spec s;
+  s.n_predictors = 4;
+  s.y = y;
+  s.n_global = 6;
+  s.group = year;
+  s.n_groups = 5;
+  s.group_width = 1;
+  s.crossed.resize(1);
+  s.crossed[0].group = firm;
+  s.crossed[0].n_groups = 3;
+  s.crossed[0].width = 1;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3),   le::design_column(2, one, 4), le::design_column(3, one, 5)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  s.design.push_back(le::design_crossed_effect(s, 1, 0, one, 0));
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 4
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = firm;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, 3};
+  return s;
+}
+
+// Simulated crossed-panel gas(1, 1) Student t (nu = 5) specification with identity chart for xi.
+// Firms are the series, years are the first grouping, and firm effects are an optional crossed grouping.
+// When truth is non-null, writes the true parameter vector (six globals, years year effects, and firms firm effects when firm_effect is true).
+inline le::row_model_spec gas_crossed_spec(int firms, int years, int run_min, int run_max, bool firm_effect,
+                                           std::uint64_t seed, std::vector<double>* truth = nullptr) {
+  if (run_min < 1 || run_min > run_max || run_max > years)
+    throw std::invalid_argument("gas_crossed_spec: require 1 <= run_min <= run_max <= years");
+
+  constexpr double b0 = 0.3;
+  constexpr double b1 = -0.4;
+  constexpr double g0 = -0.2;
+  constexpr double g1 = 0.25;
+  constexpr double kappa = 0.6;
+  constexpr double xi = 0.7;
+
+  rng r(seed);
+  std::vector<double> a_year(years);
+  for (int yr = 0; yr < years; ++yr) a_year[yr] = 0.3 * r.norm();
+  std::vector<double> u_firm;
+  if (firm_effect) {
+    u_firm.resize(firms);
+    for (int f_idx = 0; f_idx < firms; ++f_idx) u_firm[f_idx] = 0.3 * r.norm();
+  }
+  if (truth != nullptr) {
+    *truth = {b0, b1, g0, g1, kappa, xi};
+    truth->insert(truth->end(), a_year.begin(), a_year.end());
+    if (firm_effect) truth->insert(truth->end(), u_firm.begin(), u_firm.end());
+  }
+
+  std::vector<int> firm, year;
+  std::vector<double> ord, y, z, w;
+  for (int f_idx = 0; f_idx < firms; ++f_idx) {
+    const int T_f = run_min + static_cast<int>(r.next() % static_cast<std::uint64_t>(run_max - run_min + 1));
+    const int start = static_cast<int>(r.next() % static_cast<std::uint64_t>(years - T_f + 1));
+    double state = 0.0;
+    const double uf = firm_effect ? u_firm[f_idx] : 0.0;
+    for (int yr = start; yr < start + T_f; ++yr) {
+      const double zv = r.norm();
+      const double wv = r.norm();
+      const double mu = b0 + b1 * zv + a_year[yr] + uf + state;
+      const double sigma = std::exp(g0 + g1 * wv);
+      const double e = r.norm() / std::sqrt(2.0 * r.gamma(2.5) / 5.0);
+      const double yv = mu + sigma * e;
+      const double res = yv - mu;
+      const double score = 6.0 * res / (5.0 * sigma * sigma + res * res);
+      state = kappa * score + xi * state;
+      firm.push_back(f_idx);
+      year.push_back(yr);
+      ord.push_back(static_cast<double>(yr));
+      y.push_back(yv);
+      z.push_back(zv);
+      w.push_back(wv);
+    }
+  }
+
+  const int n = static_cast<int>(y.size());
+  const std::vector<double> one(n, 1.0);
+  le::row_model_spec s;
+  s.n_predictors = 4;
+  s.y = y;
+  s.n_global = 6;
+  s.group = year;
+  s.n_groups = years;
+  s.group_width = 1;
+  if (firm_effect) {
+    s.crossed.resize(1);
+    s.crossed[0].group = firm;
+    s.crossed[0].n_groups = firms;
+    s.crossed[0].width = 1;
+  }
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3),   le::design_column(2, one, 4), le::design_column(3, one, 5)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  if (firm_effect) s.design.push_back(le::design_crossed_effect(s, 1, 0, one, 0));
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 4
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = firm;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, 3};
+  return s;
+}
+
 // Evaluates a recursive row model at host coordinates x for the requested quantity.
 inline le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
   Kokkos::View<double*, le::row_model_view::mem> xd("x", x.size());

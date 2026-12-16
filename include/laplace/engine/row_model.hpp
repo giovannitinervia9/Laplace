@@ -939,8 +939,11 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   // the position table: with a grouping that reads another's block (or on request), the positions of the
   // information are the global pairs met by the blocks, sorted by column then row. A slot of grouping k is unused
   // in a block where an earlier grouping reads the same group of the same block (the coefficients map to the
-  // earlier one's slots), and its pairs get -1.
-  if (any_reader || s.force_position_table) {
+  // earlier one's slots), and its pairs get -1. A recursion whose series cross a grouping takes the table too, with
+  // the clique of each series' slot set among the pairs.
+  detail_recursion::recursion_series rs;
+  m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs);
+  if (any_reader || s.force_position_table || m.rec.crossed) {
     const int L = v.n_local();
     auto pt = Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace>("position_table", nb, std::max(L * (L + 1) / 2, 1));
     auto owner = [&](int k) { return gr[k].block >= 0 ? gr[k].block : k; };
@@ -962,6 +965,13 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
             if (h >= 0) where.emplace(std::make_pair(std::min(g, h), std::max(g, h)), 0);
           }
       }
+    std::vector<std::vector<int>> sets;
+    if (m.rec.crossed) {  // z_t depends on every coordinate that an earlier unit of its series reads
+      sets = detail_recursion::series_slot_sets(rs, gi, L);
+      for (const auto& a : sets)
+        for (std::size_t r = 0; r < a.size(); ++r)
+          for (std::size_t c = 0; c <= r; ++c) where.emplace(std::make_pair(a[c], a[r]), 0);
+    }
     m.information_row.clear(), m.information_column.clear();
     for (auto& [key, q] : where) {
       q = static_cast<int>(m.information_row.size());
@@ -976,6 +986,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     v.information_size = static_cast<int>(where.size());
     v.has_position_table = true;
     v.position_table = Kokkos::create_mirror_view_and_copy(V::mem(), pt);
+    if (m.rec.crossed) detail_recursion::attach_series_slots(m.rec, rs, sets, gi, L, where);
   }
   v.has_weight = !s.weight.empty();
   v.has_offset = !s.offset.empty();
@@ -1026,7 +1037,11 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
                                   " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
                                   v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);
-  m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local());
+  if (m.rec.crossed && m.rec.max_slots > row_stack_local_capacity)
+    detail_scratch::check_scratch("build_row_model", "recursion's series pass (" + std::to_string(m.rec.max_slots) +
+                                  " series slots)", sizeof(double) * static_cast<std::size_t>(
+                                  detail_recursion::recursion_series_doubles(m.rec.max_slots, v.n_local(), R, true)),
+                                  m.rec.n_series, v.n_coordinates(), s.scratch_memory_limit);
   if (m.rec.n_series > 0 && row_runtime_layer(v))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
   return m;

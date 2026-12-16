@@ -1,7 +1,7 @@
 // Timing benchmark of the row kernels of a recursive row model (score-driven filter
 // gas(1, 1), row_reduction_kind::recursion) against the same model without the recursion
-// (row_reduction_kind::sum), on two shapes of 1e5 units (100 series of 1000 units and
-// one series of 1e5 units):
+// (row_reduction_kind::sum), on four shapes (100 series of 1000 units, one series of
+// 1e5 units, a crossed panel of 100 firms over 80 years, and 100 nested series of 40 units):
 //
 //   engine_recursion [reps]
 //
@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -59,9 +60,24 @@ timing measure(int reps, Fn&& fn) {
   return {best, median};
 }
 
-void bench_shape(const char* shape, int n_series, int T, std::uint64_t seed, int reps) {
-  std::vector<double> truth;
-  le::row_model_spec spec_rec = engine_test::gas_simulated_spec(n_series, T, false, seed, &truth);
+std::uint64_t crossed_hessian_madds(const le::row_model_spec& spec, int n_series) {
+  std::vector<std::set<int>> firm_years(static_cast<std::size_t>(n_series));
+  std::vector<std::uint64_t> firm_units(static_cast<std::size_t>(n_series), 0);
+  for (std::size_t i = 0; i < spec.y.size(); ++i) {
+    const std::size_t f = static_cast<std::size_t>(spec.reduction.recursion.series[i]);
+    firm_years[f].insert(spec.group[i]);
+    ++firm_units[f];
+  }
+  constexpr std::uint64_t E_plus_1 = 5;
+  std::uint64_t total = 0;
+  for (int f = 0; f < n_series; ++f) {
+    const std::uint64_t m_s = 6 + static_cast<std::uint64_t>(firm_years[static_cast<std::size_t>(f)].size()) + 1;
+    total += firm_units[static_cast<std::size_t>(f)] * E_plus_1 * m_s * (m_s + 1) / 2;
+  }
+  return total;
+}
+
+void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const std::vector<double>& truth, int reps) {
   le::row_model_spec spec_sum = spec_rec;
   spec_sum.reduction.kind = le::row_reduction_kind::sum;
 
@@ -74,7 +90,7 @@ void bench_shape(const char* shape, int n_series, int T, std::uint64_t seed, int
   for (int j = 0; j < N; ++j) hx(j) = truth[static_cast<std::size_t>(j)];
   Kokkos::deep_copy(x, hx);
 
-  const double n_units = static_cast<double>(n_series) * static_cast<double>(T);
+  const double n_units = static_cast<double>(spec_rec.y.size());
   struct quantity_entry {
     const char* name;
     le::row_quantity q;
@@ -97,7 +113,7 @@ void bench_shape(const char* shape, int n_series, int T, std::uint64_t seed, int
     });
     const double rec_ns_per_unit = (t_rec.median_ms * 1e6) / n_units;
     const double ratio = t_rec.median_ms / t_sum.median_ms;
-    std::printf("%-6s %-22s %11.3f %13.3f %17.3f %19.3f %17.3f %10.3f\n",
+    std::printf("%-8s %-22s %11.3f %13.3f %17.3f %19.3f %17.3f %10.3f\n",
                 shape, qe.name, t_sum.best_ms, t_sum.median_ms, t_rec.best_ms, t_rec.median_ms,
                 rec_ns_per_unit, ratio);
   }
@@ -107,11 +123,38 @@ int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 10;
   std::printf("exec %s, concurrency %d, reps %d\n", Kokkos::DefaultExecutionSpace::name(),
               Kokkos::DefaultExecutionSpace().concurrency(), reps);
-  std::printf("%-6s %-22s %11s %13s %17s %19s %17s %10s\n",
+
+  std::vector<double> truth_crossed;
+  const le::row_model_spec spec_crossed = engine_test::gas_crossed_spec(100, 80, 20, 60, true, 23, &truth_crossed);
+  const le::row_model m_crossed = le::build_row_model(spec_crossed, 2, 16);
+  const std::uint64_t M_crossed = crossed_hessian_madds(spec_crossed, m_crossed.rec.n_series);
+  std::printf("info shape crossed units %zu series %d max_slots %d hessian_madds %llu\n",
+              spec_crossed.y.size(), m_crossed.rec.n_series, m_crossed.rec.max_slots,
+              static_cast<unsigned long long>(M_crossed));
+
+  std::vector<double> truth_nested40;
+  const le::row_model_spec spec_nested40 = engine_test::gas_simulated_spec(100, 40, true, 24, &truth_nested40);
+  constexpr std::uint64_t m_nested = 7;
+  const std::uint64_t M_nested =
+      static_cast<std::uint64_t>(spec_nested40.y.size()) * 5 * m_nested * (m_nested + 1) / 2;
+  std::printf("info shape nested40 units %zu series %d hessian_madds %llu\n",
+              spec_nested40.y.size(), 100, static_cast<unsigned long long>(M_nested));
+
+  std::printf("%-8s %-22s %11s %13s %17s %19s %17s %10s\n",
               "shape", "quantity", "sum_best_ms", "sum_median_ms", "recursive_best_ms",
               "recursive_median_ms", "recursive_ns/unit", "ratio");
-  bench_shape("many", 100, 1000, 21, reps);
-  bench_shape("one", 1, 100000, 22, reps);
+  {
+    std::vector<double> truth;
+    const le::row_model_spec spec = engine_test::gas_simulated_spec(100, 1000, false, 21, &truth);
+    bench_shape("many", spec, truth, reps);
+  }
+  {
+    std::vector<double> truth;
+    const le::row_model_spec spec = engine_test::gas_simulated_spec(1, 100000, false, 22, &truth);
+    bench_shape("one", spec, truth, reps);
+  }
+  bench_shape("crossed", spec_crossed, truth_crossed, reps);
+  bench_shape("nested40", spec_nested40, truth_nested40, reps);
   return 0;
 }
 

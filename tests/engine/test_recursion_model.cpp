@@ -85,12 +85,6 @@ TEST_CASE("engine: recursion refusals") {
     CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
   }
   {
-    auto s = gas_reference_spec(false);
-    s.group[0] = 1;
-    s.design.back() = le::design_group_effect(s, 0, std::vector<double>(s.y.size(), 1.0), 0);
-    CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
-  }
-  {
     const le::row_model m = le::build_row_model(gas_reference_spec(false), 2, 16);
     Kokkos::View<double*, le::row_model_view::mem> xd("x", m.n_coordinates());
     le::row_assembly a;

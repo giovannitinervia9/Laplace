@@ -14,6 +14,9 @@
 // M_t = -hess_q l_t + lambda_{t+1} hess_q Phi_t (observed) or C' J' I J C (expected given the past), then
 // gl += K_t' g_t, Hl += K_t' M_t K_t with K_t = (X_t; Z_t). Passes A to C keep their arrays (at most 2 x 32
 // doubles) on the thread's stack; D takes the stack route or the scratch route as the row kernels do.
+// When a grouping varies within a series (recursion_view::crossed), Z_t depends on every coordinate that an earlier
+// unit of its series reads: D then runs one thread per series over the series' slot set S_s, carrying Z_t itself
+// (C keeps only its backward sweep), and writes the clique of S_s through pair_position.
 
 #include <laplace/engine/recursion_step.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -165,24 +168,28 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
       });
 }
 
-// Pass C: the state's rows Z_t forward and, with Backward, the adjoint lambda_{t+1} backward
+// Pass C: with forward, the state's rows Z_t forward over the block's slots (the nested route); with backward, the
+// adjoint lambda_{t+1} backward
 template <int E>
-void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bool backward) {
+void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bool forward, bool backward) {
+  if (!forward && !backward) return;
   Kokkos::parallel_for(
       "laplace::engine::recursion_rows", Kokkos::RangePolicy<exec>(0, rv.n_series), KOKKOS_LAMBDA(const int s) {
-        const int L = M.n_local();
-        double Z[row_stack_local_capacity], Zn[row_stack_local_capacity];
-        for (int l = 0; l < L; ++l) Z[l] = 0.0;  // the stationary start depends on no coordinate
-        for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
-          const int i = rv.units(k);
-          for (int l = 0; l < L; ++l) rv.store(i, E + 4 + l) = Z[l];
-          const double pz = rv.store(i, 1 + E);
-          for (int l = 0; l < L; ++l) Zn[l] = pz * Z[l];
-          for (int e = 0; e < M.width; ++e) {
-            const int l = M.design_slot(i, e);
-            if (l >= 0) Zn[l] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
+        if (forward) {
+          const int L = M.n_local();
+          double Z[row_stack_local_capacity], Zn[row_stack_local_capacity];
+          for (int l = 0; l < L; ++l) Z[l] = 0.0;  // the stationary start depends on no coordinate
+          for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
+            const int i = rv.units(k);
+            for (int l = 0; l < L; ++l) rv.store(i, E + 4 + l) = Z[l];
+            const double pz = rv.store(i, 1 + E);
+            for (int l = 0; l < L; ++l) Zn[l] = pz * Z[l];
+            for (int e = 0; e < M.width; ++e) {
+              const int l = M.design_slot(i, e);
+              if (l >= 0) Zn[l] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
+            }
+            for (int l = 0; l < L; ++l) Z[l] = Zn[l];
           }
-          for (int l = 0; l < L; ++l) Z[l] = Zn[l];
         }
         if (!backward) return;
         double lam = 0.0;  // lambda_{T+1}
@@ -194,33 +201,107 @@ void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bo
       });
 }
 
-// Pass D on block b: the block's sums gl (L), Hl (L(L+1)/2, with the information), the leaves' rows Kt (NQ x L,
-// row q at Kt + q L), T (L) and the slots' values xl (L), on the thread's stack or in a scratch slot; written into a
-// as assemble_rows() writes them
-template <class D, int E, row_quantity Q, class Access>
-LAPLACE_HD void accumulate_block(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
-                                 int b, Access& a, double* xl, double* gl, double* Hl, double* Kt, double* T) {
+// The contribution of the unit at sorted position i: returns its log-density l_t, writes g (NQ) = -grad_q l_t and,
+// with the information, Mt (packed on sorted leaf pairs) = -hess_q l_t + lambda_{t+1} hess_q Phi_t (observed) or
+// C' J' I J C (expected given the past); xl receives the values of the block's local slots
+template <class D, int E, row_quantity Q>
+LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                             int i, double* xl, double* g, double* Mt) {
   constexpr int P = D::n_params, NQ = E + 1, NQP = NQ * (NQ + 1) / 2;
   constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   constexpr bool observed = Q == row_quantity::observed_information;
   constexpr int K = observed ? 3 : 1;
-  const int N = M.n_coordinates();
-  const int L = M.n_local();
+  const int G = rv.state_predictor;
   double th[P];
   leaf_value<E, K> val[E + row_node_capacity];
   leaf_value<E, K> out;
-  double f = 0.0;
+  const double z = rv.store(i, 0);
+  unit_forward<E, P, K>(M, rv, x, i, z, xl, val, th);
+  const double* rec = &M.unit_record(i, 0);
+  const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+  const double l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+  for (int q = 0; q < NQ; ++q) g[q] = -out.d1[leaf_predictor(q, E, G)];
+  if constexpr (want_h) {
+    if constexpr (observed) {
+      double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
+      step_inputs<E, K, true>(rv, z, val, out, w, dw, hw);
+      gas_step_type::d1(w, f1);
+      gas_step_type::d2(w, f2);
+      const double lam = rv.store(i, E + 3);
+      for (int p = 0; p < NQ; ++p)
+        for (int q = p; q < NQ; ++q) {
+          const int pq = packed_pair(p, q, NQ);
+          double h = 0.0;
+          for (int j = 0; j < 4; ++j) h += f1[j] * hw[j][pq];
+          for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k) h += f2[sorted_pair(j, k, 4)] * dw[j][p] * dw[k][q];
+          Mt[pq] = -out.d2[sorted_pair(leaf_predictor(p, E, G), leaf_predictor(q, E, G), E)] + lam * h;
+        }
+    } else {
+      const auto I = distrib::distrib_expected_info<0>(d);
+      const leaf_value<E, K>* pin[P];
+      for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+      for (int p = 0; p < NQ; ++p)
+        for (int q = p; q < NQ; ++q) {
+          const int cp = leaf_predictor(p, E, G), cq = leaf_predictor(q, E, G);
+          double t = 0.0;
+          for (int j = 0; j < P; ++j)
+            for (int k = 0; k < P; ++k) t += I.v[sorted_pair(j, k, P)] * pin[j]->d1[cp] * pin[k]->d1[cq];
+          Mt[packed_pair(p, q, NQ)] = t;
+        }
+    }
+  } else {
+    (void)Mt;
+  }
+  return l;
+}
+
+// gl += K' g and, with the information, Hl += K' Mt K over m columns; row(q) is the leaf q's row of K (m doubles)
+template <int E, bool WantH, class Row>
+LAPLACE_HD void leaf_rows_update(int m, const Row& row, const double* g, const double* Mt, double* gl, double* Hl,
+                                 double* T) {
+  constexpr int NQ = E + 1;
+  for (int q = 0; q < NQ; ++q) {
+    const double* kq = row(q);
+    for (int l = 0; l < m; ++l) gl[l] += kq[l] * g[q];
+  }
+  if constexpr (WantH) {
+    // T = M K, then Hl(r, c) += sum_p K(p, r) T(p, c)
+    for (int p = 0; p < NQ; ++p) {
+      for (int l = 0; l < m; ++l) {
+        double t = 0.0;
+        for (int q = 0; q < NQ; ++q) t += Mt[sorted_pair(p, q, NQ)] * row(q)[l];
+        T[l] = t;
+      }
+      const double* kp = row(p);
+      for (int r = 0; r < m; ++r) {
+        const double kr = kp[r];
+        if (kr == 0.0) continue;
+        for (int c = 0; c <= r; ++c) Hl[detail_rows::lower_index(r, c)] += kr * T[c];
+      }
+    }
+  } else {
+    (void)Mt, (void)Hl, (void)T;
+  }
+}
+
+// Pass D on block b (the nested route): the block's sums gl (L), Hl (L(L+1)/2, with the information), the leaves'
+// rows Kt (NQ x L, row q at Kt + q L), T (L) and the slots' values xl (L), on the thread's stack or in a scratch
+// slot; written into a as assemble_rows() writes them
+template <class D, int E, row_quantity Q, class Access>
+LAPLACE_HD void accumulate_block(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                                 int b, Access& a, double* xl, double* gl, double* Hl, double* Kt, double* T) {
+  constexpr int NQ = E + 1, NQP = NQ * (NQ + 1) / 2;
+  constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
+  const int N = M.n_coordinates();
+  const int L = M.n_local();
+  double f = 0.0, g[NQ], Mt[NQP];
   for (int l = 0; l < L; ++l) gl[l] = 0.0;
   if constexpr (want_h) {
     for (int l = 0; l < L * (L + 1) / 2; ++l) Hl[l] = 0.0;
   }
-  const int G = rv.state_predictor;
   for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-    const double z = rv.store(i, 0);
-    unit_forward<E, P, K>(M, rv, x, i, z, xl, val, th);
-    const double* rec = &M.unit_record(i, 0);
-    const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-    f -= unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    f -= unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
     // the rows of the leaves over the local slots: the design rows, then Z_t
     for (int q = 0; q < E; ++q)
       for (int l = 0; l < L; ++l) Kt[q * L + l] = 0.0;
@@ -229,54 +310,7 @@ LAPLACE_HD void accumulate_block(const row_model_view& M, const recursion_view& 
       if (l >= 0) Kt[(M.entry_predictor(e)) * L + l] += M.design_value(i, e);
     }
     for (int l = 0; l < L; ++l) Kt[E * L + l] = rv.store(i, E + 4 + l);
-    for (int q = 0; q < NQ; ++q) {
-      const double g = -out.d1[leaf_predictor(q, E, G)];
-      for (int l = 0; l < L; ++l) gl[l] += Kt[q * L + l] * g;
-    }
-    if constexpr (want_h) {
-      double Mt[NQP];
-      if constexpr (observed) {
-        double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
-        step_inputs<E, K, true>(rv, z, val, out, w, dw, hw);
-        gas_step_type::d1(w, f1);
-        gas_step_type::d2(w, f2);
-        const double lam = rv.store(i, E + 3);
-        for (int p = 0; p < NQ; ++p)
-          for (int q = p; q < NQ; ++q) {
-            const int pq = packed_pair(p, q, NQ);
-            double h = 0.0;
-            for (int j = 0; j < 4; ++j) h += f1[j] * hw[j][pq];
-            for (int j = 0; j < 4; ++j)
-              for (int k = 0; k < 4; ++k) h += f2[sorted_pair(j, k, 4)] * dw[j][p] * dw[k][q];
-            Mt[pq] = -out.d2[sorted_pair(leaf_predictor(p, E, G), leaf_predictor(q, E, G), E)] + lam * h;
-          }
-      } else {
-        const auto I = distrib::distrib_expected_info<0>(d);
-        const leaf_value<E, K>* pin[P];
-        for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-        for (int p = 0; p < NQ; ++p)
-          for (int q = p; q < NQ; ++q) {
-            const int cp = leaf_predictor(p, E, G), cq = leaf_predictor(q, E, G);
-            double t = 0.0;
-            for (int j = 0; j < P; ++j)
-              for (int k = 0; k < P; ++k) t += I.v[sorted_pair(j, k, P)] * pin[j]->d1[cp] * pin[k]->d1[cq];
-            Mt[packed_pair(p, q, NQ)] = t;
-          }
-      }
-      // Hl += K' M K: T = M K, then Hl(r, c) += sum_p K(p, r) T(p, c)
-      for (int p = 0; p < NQ; ++p) {
-        for (int l = 0; l < L; ++l) {
-          double t = 0.0;
-          for (int q = 0; q < NQ; ++q) t += Mt[sorted_pair(p, q, NQ)] * Kt[q * L + l];
-          T[l] = t;
-        }
-        for (int r = 0; r < L; ++r) {
-          const double kr = Kt[p * L + r];
-          if (kr == 0.0) continue;
-          for (int c = 0; c <= r; ++c) Hl[detail_rows::lower_index(r, c)] += kr * T[c];
-        }
-      }
-    }
+    leaf_rows_update<E, want_h>(L, [&](int q) { return Kt + q * L; }, g, Mt, gl, Hl, T);
   }
   a(0) += f;
   for (int l = 0; l < L; ++l) a(1 + M.global_index(l, b)) += gl[l];
@@ -289,26 +323,123 @@ LAPLACE_HD void accumulate_block(const row_model_view& M, const recursion_view& 
   }
 }
 
+// Pass D on series s (the crossed route), its units in order: the series' sums gl (m) and Hl (m(m+1)/2) over its
+// m = |S_s| slots, the design rows Kt (E x m), T (m), the state's row Z (m) carried from unit to unit
+// (Z_{t+1} = p_E Z_t + sum_{a<E} p_a X_a, so the forward part of pass C is fused here) and xl (L); written into a
+// through slots and pair_position
+template <class D, int E, row_quantity Q, class Access>
+LAPLACE_HD void accumulate_series(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                                  int s, Access& a, double* xl, double* gl, double* Hl, double* Kt, double* T,
+                                  double* Z) {
+  constexpr int NQ = E + 1, NQP = NQ * (NQ + 1) / 2;
+  constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
+  const int N = M.n_coordinates();
+  const int sb = rv.slot_begin(s), m = rv.slot_begin(s + 1) - sb;
+  double f = 0.0, g[NQ], Mt[NQP];
+  for (int l = 0; l < m; ++l) gl[l] = 0.0, Z[l] = 0.0;  // the stationary start depends on no coordinate
+  if constexpr (want_h) {
+    for (int l = 0; l < m * (m + 1) / 2; ++l) Hl[l] = 0.0;
+  }
+  for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
+    const int i = rv.units(k);
+    f -= unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
+    for (int l = 0; l < E * m; ++l) Kt[l] = 0.0;
+    for (int e = 0; e < M.width; ++e) {
+      const int l = M.design_slot(i, e);
+      if (l >= 0) Kt[M.entry_predictor(e) * m + rv.unit_slot(i, l)] += M.design_value(i, e);
+    }
+    leaf_rows_update<E, want_h>(m, [&](int q) { return q < E ? Kt + q * m : Z; }, g, Mt, gl, Hl, T);
+    const double pz = rv.store(i, 1 + E);
+    for (int l = 0; l < m; ++l) Z[l] *= pz;
+    for (int e = 0; e < M.width; ++e) {
+      const int l = M.design_slot(i, e);
+      if (l >= 0) Z[rv.unit_slot(i, l)] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
+    }
+  }
+  a(0) += f;
+  for (int l = 0; l < m; ++l) a(1 + rv.slots(sb + l)) += gl[l];
+  if constexpr (want_h) {
+    const std::size_t pb = rv.pair_begin(s);
+    for (int r = 0; r < m; ++r)
+      for (int c = 0; c <= r; ++c)
+        a(1 + N + rv.pair_position(pb + detail_rows::lower_index(r, c))) += Hl[detail_rows::lower_index(r, c)];
+  }
+}
+
 // Doubles of pass D's block arrays over L local slots and NQ leaves: xl, gl, T, Kt and, with the information, Hl
 LAPLACE_HD constexpr int recursion_block_doubles(int L, int NQ, bool want_h) {
   return L * (3 + NQ) + (want_h ? L * (L + 1) / 2 : 0);
 }
 
-// Whether pass D takes the stack route: within row_stack_local_capacity and not forced to the scratch route; on a
-// device only when a frame of `frame` bytes fits row_model_spec::device_stack_memory_share of its memory
-inline bool recursion_stack_route(const row_model_view& M, std::size_t frame) {
-  if (M.n_local() > row_stack_local_capacity || detail_scratch::force_scratch_route) return false;
+// Whether pass D takes the stack route: `width` slots (the block's, or the largest series slot set) within
+// row_stack_local_capacity and not forced to the scratch route; on a device only when a frame of `frame` bytes fits
+// row_model_spec::device_stack_memory_share of its memory
+inline bool recursion_stack_route(const row_model_view& M, int width, std::size_t frame) {
+  if (width > row_stack_local_capacity || detail_scratch::force_scratch_route) return false;
   if constexpr (std::is_same_v<exec, Kokkos::DefaultHostExecutionSpace>) return true;
 #if defined(KOKKOS_ENABLE_CUDA)
   return detail_scratch::device_stack_fits(frame, M.device_stack_memory_share);
 #else
-  (void)frame;
+  (void)M, (void)frame;
   return false;
 #endif
 }
 
-// Pass D: the gradient and the information, block by block, written into acc as assemble_rows() writes them; the
-// block's arrays on the thread's stack (stack route) or in a slot of the model's scratch buffer (scratch route)
+// Pass D on the crossed route: one thread per series, its arrays on the stack (stack route) or in a slot of the
+// model's scratch buffer (scratch route, sized by the largest slot set)
+template <class D, int E, row_quantity Q, class SV>
+void accumulate_series_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                            SV& sv) {
+  constexpr int LC = row_stack_local_capacity;
+  constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
+  constexpr int K = Q == row_quantity::observed_information ? 3 : 1;
+  const std::size_t frame = sizeof(double) * static_cast<std::size_t>(recursion_series_doubles(LC, LC, E, want_h)) +
+                            sizeof(leaf_value<E, K>) * (E + row_node_capacity + 1);
+  if (recursion_stack_route(M, rv.max_slots, frame)) {
+    Kokkos::parallel_for(
+        "laplace::engine::recursion_accumulate_series", Kokkos::RangePolicy<exec>(0, rv.n_series),
+        KOKKOS_LAMBDA(const int s) {
+          auto a = sv.access();
+          double xl[LC], gl[LC], Hl[want_h ? LC * (LC + 1) / 2 : 1], Kt[E * LC], T[LC], Z[LC];
+          accumulate_series<D, E, Q>(M, rv, instance, x, s, a, xl, gl, Hl, Kt, T, Z);
+        });
+  } else {
+    using team_policy = Kokkos::TeamPolicy<exec>;
+    using member = typename team_policy::member_type;
+    const int S = rv.n_series;
+    const std::size_t bytes =
+        sizeof(double) * static_cast<std::size_t>(recursion_series_doubles(rv.max_slots, M.n_local(), E, want_h));
+    const int ts = row_scratch_team_size(bytes);
+    if (ts == 0) throw std::invalid_argument("assemble_row_model: a thread's scratch buffer exceeds a team's level-1 scratch");
+    team_policy pol((S + ts - 1) / ts, ts);
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(S, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < S;
+    Kokkos::parallel_for(
+        "laplace::engine::recursion_accumulate_series_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+          const int s = t.league_rank() * t.team_size() + t.team_rank();
+          if (s >= S) return;
+          auto a = sv.access();
+          const int L = M.n_local(), m = rv.max_slots;
+          const int slot = by_token ? token.acquire() : s;
+          double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
+          double* const gl = xl + L;
+          double* const T = gl + m;
+          double* const Z = T + m;
+          double* const Kt = Z + m;
+          double* const Hl = Kt + E * m;
+          accumulate_series<D, E, Q>(M, rv, instance, x, s, a, xl, gl, Hl, Kt, T, Z);
+          if (by_token) token.release(slot);
+        });
+  }
+}
+
+// Pass D: the gradient and the information, written into acc as assemble_rows() writes them; block by block
+// (nested route) or series by series (crossed route), the arrays on the thread's stack (stack route) or in a slot
+// of the model's scratch buffer (scratch route)
 template <class D, int E, row_quantity Q>
 void accumulate_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
                      const row_model_view::dview& acc) {
@@ -317,9 +448,14 @@ void accumulate_pass(const row_model_view& M, const recursion_view& rv, const D&
   constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   constexpr int K = Q == row_quantity::observed_information ? 3 : 1;
   SV sv(acc);
+  if (rv.crossed) {
+    accumulate_series_pass<D, E, Q>(M, rv, instance, x, sv);
+    Kokkos::Experimental::contribute(acc, sv);
+    return;
+  }
   const std::size_t frame = sizeof(double) * static_cast<std::size_t>(recursion_block_doubles(LC, NQ, want_h)) +
                             sizeof(leaf_value<E, K>) * (E + row_node_capacity + 1);
-  if (recursion_stack_route(M, frame)) {
+  if (recursion_stack_route(M, M.n_local(), frame)) {
     Kokkos::parallel_for(
         "laplace::engine::recursion_accumulate", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
           auto a = sv.access();
@@ -371,7 +507,7 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
     return;
   }
   step_gradient_pass<D, E>(M, rv, instance, x);
-  forward_backward_pass<E>(M, rv, q == row_quantity::observed_information);
+  forward_backward_pass<E>(M, rv, !rv.crossed, q == row_quantity::observed_information);
   switch (q) {
     case row_quantity::gradient: accumulate_pass<D, E, row_quantity::gradient>(M, rv, instance, x, acc); break;
     case row_quantity::observed_information:
