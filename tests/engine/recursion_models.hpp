@@ -1,0 +1,220 @@
+// Shared models and host helpers for the tests of recursive row models (gas(1, 1) with Student t).
+#pragma once
+
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/fixed.hpp>
+#include <laplace/distrib/student_t1.hpp>
+#include <laplace/engine/row_kernels.hpp>
+
+#include "engine_models.hpp"
+
+#include <Kokkos_Core.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#ifndef LAPLACE_REFERENCE_DIR
+#error "LAPLACE_REFERENCE_DIR must point to tests/data/reference"
+#endif
+
+namespace engine_test {
+
+namespace ld = laplace::distrib;
+
+using held_student =
+    decltype(ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+using recursive_distribs = le::recursive_distrib_list<held_student>;
+
+namespace detail {
+
+inline std::vector<std::string> split_csv(const std::string& s) {
+  std::vector<std::string> out;
+  std::stringstream ss(s);
+  std::string token;
+  while (std::getline(ss, token, ',')) out.push_back(token);
+  return out;
+}
+
+inline double parse_hex(const std::string& s) { return std::strtod(s.c_str(), nullptr); }
+
+inline std::vector<double> read_gas_reference_x0() {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_gas.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_gas.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<double> x0(8, 0.0);
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = split_csv(line);
+    if (c[1] == "x0") x0[std::stoi(c[2])] = parse_hex(c[4]) + parse_hex(c[5]);
+  }
+  return x0;
+}
+
+}  // namespace detail
+
+// Reference gas(1, 1) Student t (nu = 5) specification on the two-series dataset.
+inline le::row_model_spec gas_reference_spec(bool atanh) {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_gas_data.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_gas_data.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<int> ser;
+  std::vector<double> t, y, z, w;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = detail::split_csv(line);
+    ser.push_back(std::stoi(c[0]));
+    t.push_back(std::stod(c[1]));
+    y.push_back(detail::parse_hex(c[2]));
+    z.push_back(detail::parse_hex(c[3]));
+    w.push_back(detail::parse_hex(c[4]));
+  }
+  const int n = static_cast<int>(y.size());
+  const std::vector<double> one(n, 1.0);
+  le::row_model_spec s;
+  s.n_predictors = 4;
+  s.y = y;
+  s.n_global = 6;
+  s.group = ser;
+  s.n_groups = 2;
+  s.group_width = 1;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3),   le::design_column(2, one, 4), le::design_column(3, one, 5)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 4
+  int xi = 3;
+  if (atanh) {
+    le::pointwise_node ch;
+    ch.kind = le::pointwise_node_kind::link;
+    ch.input[0] = 3;
+    ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+    s.nodes.push_back(ch);  // value 5
+    xi = 5;
+  }
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = t;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, xi};
+  return s;
+}
+
+// Simulated gas(1, 1) Student t (nu = 5) specification with identity chart for xi.
+// When truth is non-null, writes the true parameter vector (six globals, then u_g when group_effect is true).
+inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_effect, std::uint64_t seed,
+                                             std::vector<double>* truth = nullptr) {
+  constexpr double b0 = 0.3;
+  constexpr double b1 = -0.4;
+  constexpr double g0 = -0.2;
+  constexpr double g1 = 0.25;
+  constexpr double kappa = 0.6;
+  constexpr double xi = 0.7;
+
+  rng r(seed);
+  std::vector<double> u_group;
+  if (group_effect) {
+    u_group.resize(n_series);
+    for (int g = 0; g < n_series; ++g) u_group[g] = 0.3 * r.norm();
+  }
+  if (truth != nullptr) {
+    *truth = {b0, b1, g0, g1, kappa, xi};
+    if (group_effect) truth->insert(truth->end(), u_group.begin(), u_group.end());
+  }
+
+  const int n = n_series * T;
+  std::vector<int> ser;
+  std::vector<double> ord, y, z, w;
+  ser.reserve(n);
+  ord.reserve(n);
+  y.reserve(n);
+  z.reserve(n);
+  w.reserve(n);
+
+  for (int s_idx = 0; s_idx < n_series; ++s_idx) {
+    double f = 0.0;
+    const double ug = group_effect ? u_group[s_idx] : 0.0;
+    for (int t = 0; t < T; ++t) {
+      const double zv = r.norm();
+      const double wv = r.norm();
+      const double mu = b0 + b1 * zv + ug + f;
+      const double sigma = std::exp(g0 + g1 * wv);
+      const double e = r.norm() / std::sqrt(2.0 * r.gamma(2.5) / 5.0);
+      const double yv = mu + sigma * e;
+      const double res = yv - mu;
+      const double score = 6.0 * res / (5.0 * sigma * sigma + res * res);
+      f = kappa * score + xi * f;
+      ser.push_back(s_idx);
+      ord.push_back(static_cast<double>(t));
+      y.push_back(yv);
+      z.push_back(zv);
+      w.push_back(wv);
+    }
+  }
+
+  const std::vector<double> one(n, 1.0);
+  le::row_model_spec s;
+  s.n_predictors = 4;
+  s.y = y;
+  s.n_global = 6;
+  if (group_effect) {
+    s.group = ser;
+    s.n_groups = n_series;
+    s.group_width = 1;
+  }
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3),   le::design_column(2, one, 4), le::design_column(3, one, 5)};
+  if (group_effect) s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 4
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, 3};
+  return s;
+}
+
+// Evaluates a recursive row model at host coordinates x for the requested quantity.
+inline le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
+  Kokkos::View<double*, le::row_model_view::mem> xd("x", x.size());
+  auto h = Kokkos::create_mirror_view(xd);
+  for (std::size_t k = 0; k < x.size(); ++k) h(k) = x[k];
+  Kokkos::deep_copy(xd, h);
+  le::row_assembly a;
+  le::assemble_row_model<recursive_distribs>(m, xd, q, a);
+  return a;
+}
+
+// Scatters the packed lower triangle of assembly.information into an N x N row-major symmetric matrix.
+inline std::vector<double> dense_information(const le::row_model& m, const le::row_assembly& assembly) {
+  const int N = m.n_coordinates();
+  std::vector<double> H(static_cast<std::size_t>(N) * N, 0.0);
+  for (std::size_t q = 0; q < m.information_row.size(); ++q) {
+    const int r = m.information_row[q], c = m.information_column[q];
+    H[static_cast<std::size_t>(r) * N + c] += assembly.information[q];
+    if (r != c) H[static_cast<std::size_t>(c) * N + r] += assembly.information[q];
+  }
+  return H;
+}
+
+}  // namespace engine_test

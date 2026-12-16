@@ -1,0 +1,99 @@
+/**
+\addtogroup engine_nodes_recursion
+
+### Score-driven recursion
+
+A model may link the units of ordered series through a recursive scalar state instead of summing independent unit contributions. Setting \ref laplace::engine::row_model_spec::reduction "row_model_spec::reduction" (of type \ref laplace::engine::row_reduction "row_reduction") to \ref laplace::engine::row_reduction_kind "row_reduction_kind::recursion" enables the recursive assembly passes in `<laplace/engine/recursion_model.hpp>` and `<laplace/engine/recursion_step.hpp>`. The default reduction kind `row_reduction_kind::sum` sums the unit log-densities independently, while `weighted_sum` and `log_sum_exp` are declared and refused.
+
+The fields of \ref laplace::engine::row_recursion "row_recursion" specify the series partition and step. Each unit belongs to a series in `series` and has a position within its series in `order`, distinct within the series (the units of a series are taken in increasing `order`). `lag` must be `1`, `step` must be `0` (`gas`), `state_predictor` names the linear predictor \f$G \in \{0, \dots, E - 1\}\f$ that receives the state, `step_value` names the two model value indices for loading and persistence, `score_power` must be `0`, `start` must be \ref laplace::engine::row_recursion_start "row_recursion_start::stationary", and `expected` must be \ref laplace::engine::row_leaf_matrix "row_leaf_matrix::expected_given_past".
+
+Consider \f$n\f$ units partitioned into \f$S\f$ series, with series \f$s \in \{0, \dots, S - 1\}\f$ of length \f$T_s\f$ ordered as \f$t = 1, \dots, T_s\f$. Write \f$x \in \mathbb{R}^N\f$ for the model coordinates, \f$L\f$ for the local coordinate slots of a block, \f$x_l \in \mathbb{R}^L\f$ for the block's local coordinate values, \f$E\f$ for the number of linear predictors (\f$1\f$ to \f$4\f$), and \f$P\f$ for the number of natural distribution parameters (\f$1\f$ to \f$8\f$). At unit \f$t\f$, let \f$\eta^{\mathrm{lin}}_t \in \mathbb{R}^E\f$ denote the linear predictors (offset plus the \f$E \times L\f$ design rows \f$X_t\f$ times \f$x_l\f$), and let \f$e_G \in \mathbb{R}^E\f$ be the \f$G\f$-th standard basis vector. The state \f$z_t \in \mathbb{R}\f$ enters predictor \f$G\f$ with coefficient \f$1\f$, so every pointwise node and the distribution read
+\f[
+\eta_t = \eta^{\mathrm{lin}}_t + e_G z_t.
+\f]
+With \f$\ell_t(\eta_t)\f$ denoting the unit's log-density (or log-mass) composed with the pointwise nodes, the unpenalized objective is \f$F(x) = -\sum_t \ell_t(\eta_t)\f$. Under `row_recursion_start::stationary` (level held at zero), each series starts at \f$z_1 = 0\f$ and advances by
+\f[
+z_{t+1} = \Phi(z_t, u_t, \kappa_t, \xi_t) = \kappa_t u_t + \xi_t z_t, \qquad u_t = \frac{\partial \ell_t}{\partial \eta_G}(\eta_t),
+\f]
+where \f$u_t\f$ is the unscaled score in predictor \f$G\f$ (`score_power = 0`) and \f$(\kappa_t, \xi_t)\f$ are the model values indexed by `step_value`. Because `build_row_model()` requires every grouping to remain constant within a series, all units of a series share the same local coordinate slots, and `recursion_path<List>(m, x)` returns the filtered states \f$z_t\f$ on the host in input unit order.
+
+The recursive kernels are compiled only for \ref laplace::engine::recursive_distrib_list "recursive_distrib_list\<Ds...\>" (\ref laplace::engine::distrib_list_compiles_recursion_v "distrib_list_compiles_recursion_v" is `true`). A recursive model passed to \ref laplace::engine::assemble_row_model "assemble_row_model()" with a plain `distrib_list` is refused with `std::invalid_argument` naming `recursive_distrib_list`.
+
+### Step type and partial derivatives
+
+The step descriptor \ref laplace::engine::gas_step_type "gas_step_type" corresponds to \ref laplace::engine::recursion_step_kind "recursion_step_kind::gas" in `<laplace/engine/recursion_step.hpp>`. It declares `n_inputs = 4`, `n_states = 1`, `n_coordinate_inputs = 2`, `lag = 1`, `max_order = 5`, `max_nonzero_order = 2`, and `locality = node_locality::recursive`. Its `input_declaration(j)` marks inputs \f$0\f$ (\f$z\f$) and \f$1\f$ (\f$u\f$) as `node_linearity::linear` and inputs \f$2\f$ (\f$\kappa\f$) and \f$3\f$ (\f$\xi\f$) as `node_linearity::nonlinear`, with all four inputs `distrib::infinitely_smooth`, `node_kink_placement::none`, and `node_between_kinks::smooth`.
+
+For input vector \f$w = (z, u, \kappa, \xi)\f$, `gas_step_type::value(w)` returns \f$\kappa u + \xi z\f$, `d1(w, f)` writes \f$(\xi, \kappa, u, z)\f$, `d2` writes \f$1\f$ at sorted pairs \f$(0, 3)\f$ for \f$(z, \xi)\f$ and \f$(1, 2)\f$ for \f$(u, \kappa)\f$ and \f$0\f$ elsewhere in the \f$10\f$ packed entries, and `d3` through `d5` fill their packed arrays of lengths \f$20\f$, \f$35\f$, and \f$56\f$ with zeros. Host code dispatches on `recursion_step_kind` over \ref laplace::engine::library_step_types "library_step_types" (of type \ref laplace::engine::step_type_list "step_type_list") via \ref laplace::engine::visit_step_type "visit_step_type()", \ref laplace::engine::declare_step "declare_step()", and \ref laplace::engine::declare_step_input "declare_step_input()".
+
+### Four-pass derivative assembly
+
+Write \f$q_t = (\eta^{\mathrm{lin}}_t, z_t) \in \mathbb{R}^{E+1}\f$ for the \f$E + 1\f$ leaves of unit \f$t\f$, whose \f$(E + 1) \times L\f$ Jacobian in the block's local slots is \f$K_t = (X_t;\, Z_t)\f$ with \f$Z_t = \partial z_t / \partial x_l \in \mathbb{R}^L\f$. Since \f$\eta_t = C q_t\f$ with \f$C = [I_E \mid e_G]\f$, a value's derivative in leaf \f$a \in \{0, \dots, E\}\f$ equals its derivative in predictor \f$c(a)\f$, where \f$c(a) = a\f$ for \f$a < E\f$ and \f$c(E) = G\f$. Let \f$\ell^{(k)}\f$ denote the packed predictor-space derivative tensors of \f$\ell_t\f$ at \f$\eta_t\f$. Then \f$u_t = \ell^{(1)}_G\f$, \f$\partial_a u_t = \ell^{(2)}_{G\, c(a)}\f$, and \f$\partial^2_{ab} u_t = \ell^{(3)}_{G\, c(a)\, c(b)}\f$, while \f$\partial_a z_t = \delta_{aE}\f$ and \f$\partial^2_{ab} z_t = 0\f$. Composing the step partials \f$\Phi_j\f$ and \f$\Phi_{jk}\f$ over \f$w_t = (z_t, u_t, \kappa_t, \xi_t)\f$ by the chain rule gives
+\f[
+\begin{aligned}
+\nabla_q \Phi_t &= \sum_{j=0}^{3} \Phi_j\, \nabla_q w_{t,j}, \\
+\nabla_q^2 \Phi_t &= \sum_{j=0}^{3} \Phi_j\, \nabla_q^2 w_{t,j} + \sum_{j=0}^{3} \sum_{k=0}^{3} \Phi_{jk}\, \nabla_q w_{t,j}\, (\nabla_q w_{t,k})^\top.
+\end{aligned}
+\f]
+
+Depending on the requested \ref laplace::engine::row_quantity "row_quantity", `assemble_row_model()` evaluates \f$F(x) = \sum_t (-\ell_t)\f$, \f$\nabla F(x) = \sum_t K_t^\top g_t\f$, and the information \f$\sum_t K_t^\top M_t K_t\f$ through up to four passes (`value` runs Pass A; `gradient` and `expected_information` run Passes A, B, C forward, and D; `observed_information` runs Passes A, B, C forward and backward, and D):
+- Pass A (one thread per series, \f$t = 1, \dots, T_s\f$ in order): starts at \f$z_1 = 0\f$, walks nodes to order \f$1\f$ at \f$\eta_t\f$, computes \f$u_t\f$, \f$\kappa_t\f$, \f$\xi_t\f$, and \f$z_{t+1} = \Phi(w_t)\f$, stores \f$z_t\f$, and sums \f$F = -\sum_t \ell_t\f$.
+- Pass B (one thread per unit): at the stored \f$z_t\f$, walks nodes to order \f$2\f$ and stores \f$p_t = \nabla_q \Phi_t \in \mathbb{R}^{E+1}\f$ and \f$\ell_{z,t} = \ell^{(1)}_G\f$.
+- Pass C (one thread per series): sweeps forward from \f$Z_1 = 0\f$ via \f$Z_{t+1} = \sum_{a=0}^{E-1} p_{t,a} X_{t,a} + p_{t,E} Z_t\f$ (with \f$X_{t,a}\f$ row \f$a\f$ of \f$X_t\f$) and stores \f$Z_t\f$; for `observed_information`, sweeps backward from \f$\lambda_{T_s + 1} = 0\f$ via \f$\lambda_t = -\ell_{z,t} + p_{t,E} \lambda_{t+1}\f$ and stores \f$\lambda_{t+1}\f$.
+- Pass D (one thread per block): forms \f$g_t = -\nabla_q \ell_t\f$ and the \f$(E + 1) \times (E + 1)\f$ matrix \f$M_t\f$ at order \f$3\f$ (`observed_information`) or order \f$1\f$ (`expected_information`),
+\f[
+M_t = \begin{cases}
+-\nabla_q^2 \ell_t + \lambda_{t+1}\, \nabla_q^2 \Phi_t, & \text{observed information}, \\
+C^\top J_t^\top \mathcal{I}(\theta_t) J_t C, & \text{expected given the past},
+\end{cases}
+\f]
+where \f$J_t = \partial \theta_t / \partial \eta_t\f$ and \f$\mathcal{I}(\theta_t)\f$ is the distribution's expected information, then accumulates \f$g_l \mathrel{+}= K_t^\top g_t\f$ and \f$H_l \mathrel{+}= K_t^\top M_t K_t\f$ into the block sums and writes them to the global gradient and information layout (\ref engine_model_spec "Specification and data").
+
+Pass D takes the same two accumulator routes as the row kernels: the `stack` route when \f$L \le\f$ \ref laplace::engine::row_stack_local_capacity "row_stack_local_capacity" (\f$32\f$) and, on a device, when the frame fits `row_model_spec::device_stack_memory_share`; otherwise the `scratch` route in a slot of the model's scratch buffer (see \ref engine_row_kernels "Row kernels and the node layer").
+
+### Refusals
+
+\ref laplace::engine::build_row_model "build_row_model()" throws `std::invalid_argument` when a recursive model has any of the following:
+- `reduction.kind` equal to `weighted_sum` or `log_sum_exp`;
+- `series` or `order` whose length is not \f$n\f$;
+- `lag` other than `1`;
+- `step` other than `0` (`gas`);
+- `state_predictor` outside \f$\{0, \dots, E - 1\}\f$;
+- `step_value` with length other than `2`;
+- an entry of `step_value` outside \f$\{0, \dots, E + n_{\mathrm{nodes}} - 1\}\f$;
+- `score_power` other than `0.0`;
+- `start` other than `row_recursion_start::stationary`;
+- `expected` other than `row_leaf_matrix::expected_given_past`;
+- nonempty unit weights `row_model_spec::weight`;
+- a response through a node (`response_value >= 0`);
+- a `smooth_of_value` node;
+- more than \f$4\f$ linear predictors;
+- more than \f$32\f$ local coordinate slots per block;
+- a negative index in `series`;
+- two units of the same series that share an `order` value;
+- a grouping that varies within a series;
+- the node layer's run-time form active (\ref laplace::engine::row_runtime_layer "row_runtime_layer()" with \f$E > 4\f$ or \f$P > 8\f$).
+
+In addition, `assemble_row_model()` throws `std::invalid_argument` when given a plain `distrib_list` instead of `recursive_distrib_list`, and `recursion_path<List>(m, x)` throws `std::invalid_argument` if `m` has no recursion, if `x.size()` differs from `m.n_coordinates()`, or if `m.distrib` is outside `List`.
+
+## Accuracy and tests
+
+The recursive model tests run on gcc across four suites. `tests/engine/test_recursion_reference.cpp` checks `assemble_row_model()` on a two-series, \f$5\f$-unit-per-series Student \f$t\f$ model (\f$\nu = 5\f$ held, \f$E = 4\f$, \f$8\f$ coordinates, block sizes \f$3\f$ and \f$16\f$) against \f$60\f$-digit mpmath values (The mpmath development team, 2023) generated by `tools/reference/engine_recursive_gas.py` (`engine_recursive_gas.csv` and `engine_recursive_gas_data.csv`), on both the `identity` and `atanh` charts for \f$\xi\f$. `tests/engine/test_recursion_step.cpp` checks `gas_step_type` against \f$200\f$-bit mpmath references in `tools/reference/engine_recursion_step.py`, where symbolic derivatives were generated with SymPy (Meurer and others, 2017). `tests/engine/test_recursion_differences.cpp` checks gradient, observed information, expected information, and \ref laplace::engine::fit_inner "fit_inner()" on \f$6\f$ series of \f$40\f$ units, and `tests/engine/test_recursion_model.cpp` checks validation refusals, `recursion_path()`, zero-step equivalence, block-size invariance, and route agreement.
+
+| Check | Measured | Bound |
+|---|---|---|
+| `test_recursion_reference.cpp`: `identity` chart vs mpmath | Value \f$0\f$, gradient \f$3.33 \times 10^{-16}\f$, observed information \f$1.67 \times 10^{-15}\f$ | \f$2 \times 10^{-14}\f$ rel. |
+| `test_recursion_reference.cpp`: `atanh` chart vs mpmath | Value \f$1.13 \times 10^{-16}\f$, gradient \f$4.44 \times 10^{-16}\f$, observed information \f$2.33 \times 10^{-15}\f$ | \f$2 \times 10^{-14}\f$ rel. |
+| `test_recursion_step.cpp`: `gas_step_type` value and orders \f$1\f$ to \f$5\f$ vs mpmath (\f$81\f$ points) | Checked inside Kokkos kernel; declarations verified | \f$4 \cdot 2^{-52} (\lvert\kappa u\rvert + \lvert\xi z\rvert)\f$ (value), exact (`d1`–`d5`) |
+| `test_recursion_differences.cpp`: gradient vs value differences (\f$h = 10^{-5}\f$) | Checked on \f$6 \times 40\f$ simulated series | \f$10^{-8}\f$ of max gradient entry |
+| `test_recursion_differences.cpp`: observed information vs gradient differences (\f$h = 10^{-5}\f$) and symmetry | Checked on \f$6 \times 40\f$ simulated series | \f$10^{-6}\f$ of max entry, exact symmetry |
+| `test_recursion_differences.cpp`: expected information vs host twin from `recursion_path()` (\f$h = 10^{-6}\f$) | Checked on \f$6 \times 40\f$ simulated series | \f$10^{-7}\f$ of max entry |
+| `test_recursion_differences.cpp`: `fit_inner()` from given `x0` | Value central differences at \f$\hat x\f$ (\f$h = 10^{-5}\f$) | \f$< 10^{-6}\f$ |
+| `test_recursion_model.cpp`: switched-off recursion (\f$\kappa = \xi = 0\f$) vs `sum` model | Value, gradient, observed information | \f$10^{-14}\f$ rel. |
+| `test_recursion_model.cpp`: `rows_per_block` \f$1\f$ vs \f$16\f$ (\f$2 \times 200\f$ units) | Value, gradient, observed and expected information | \f$10^{-12}\f$ rel. |
+| `test_recursion_model.cpp`: forced scratch route vs stack route | Worst relative difference \f$1.6 \times 10^{-16}\f$ | \f$10^{-13}\f$ rel. |
+
+## References
+
+- A. Meurer and others (2017), SymPy: symbolic computing in Python, PeerJ Computer Science, 3, e103. https://doi.org/10.7717/peerj-cs.103
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

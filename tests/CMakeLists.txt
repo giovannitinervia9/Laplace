@@ -185,6 +185,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_kinked_ep.cpp
   engine/test_penalty_split_criterion.cpp
   engine/test_logistic_curve.cpp
+  engine/test_recursion_step.cpp
+  engine/test_recursion_reference.cpp
+  engine/test_recursion_differences.cpp
+  engine/test_recursion_model.cpp
   engine/test_node_layer.cpp
   engine/test_smooth_runtime.cpp
   engine/test_box_cox_node.cpp

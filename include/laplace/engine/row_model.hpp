@@ -46,6 +46,7 @@
 #include <laplace/core/device_stack.hpp>
 #include <laplace/engine/detail/runtime_layer_sizes.hpp>
 #include <laplace/engine/pointwise_node.hpp>
+#include <laplace/engine/recursion_model.hpp>
 #include <laplace/engine/row_design.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -220,6 +221,7 @@ struct row_model_spec {
   row_distrib_instance distrib_instance;        ///< the distrib held by the model (make_row_distrib_instance()), or empty for D{} (aggregate distribs only)
   std::size_t scratch_memory_limit = 0;         ///< a number of bytes: what the buffers of the scratch route (row_accumulator_route) may take on the device; 0, the default, means the device's free memory less \f$8N^2\f$ bytes, 170 MB and 10 per cent on a CUDA device, and no bound on the host or on another device, whose free memory is not read
   double device_stack_memory_share = 0.25;     ///< on a CUDA device, the share of the device's memory (free memory plus the stack already reserved) that an outer pass's stack frames may take over the resident threads; a pass whose frame needs more runs on the scratch route. 0 sends every outer pass on a device to the scratch route; the host ignores it
+  row_reduction reduction;                      ///< how the units combine: a sum (default) or a recursion along series
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
 };
 
@@ -451,6 +453,7 @@ struct row_model {
   std::vector<int> information_row;     ///< the coordinate of the row of each position of the information
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
+  detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
   /**
    * \ingroup engine_model_spec
@@ -1023,6 +1026,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
                                   " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
                                   v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);
+  m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local());
+  if (m.rec.n_series > 0 && row_runtime_layer(v))
+    detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
   return m;
 }
 

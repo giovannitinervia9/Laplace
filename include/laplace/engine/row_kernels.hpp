@@ -111,11 +111,43 @@ struct response_distrib_list : distrib_list<Ds...> {};
 template <class List>
 inline constexpr bool distrib_list_compiles_response_v = false;
 
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief A distrib_list whose distribs also get the kernels of a recursive model (row_reduction_kind::recursion).
+ *
+ * The passes of a recursion are compiled only for the distribs of such a list, so that the kernels of every other
+ * model carry none of their code; a recursive model assembled through a plain distrib_list is refused.
+ * \tparam Ds Distribution types satisfying \ref distrib_core.
+ * \see distrib_list, distrib_list_compiles_recursion_v, row_reduction, \ref engine_nodes_recursion
+ */
+template <class... Ds>
+struct recursive_distrib_list : distrib_list<Ds...> {};
+
+struct row_model;
+namespace detail_recursion {
+template <class D>
+void assemble_recursive(const row_model& m, const D& instance, const Kokkos::View<const double*, Kokkos::DefaultExecutionSpace::memory_space>& x,
+                        row_quantity q, const Kokkos::View<double*, Kokkos::DefaultExecutionSpace::memory_space>& acc);
+}  // namespace detail_recursion
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief Whether a type list compiles the kernels of models with a recursion: `true` for
+ *        recursive_distrib_list, `false` otherwise.
+ *
+ * \tparam List A distrib list type.
+ * \see recursive_distrib_list, \ref engine_nodes_recursion
+ */
+template <class List>
+inline constexpr bool distrib_list_compiles_recursion_v = false;
+
 /// \cond LAPLACE_INTERNAL
 template <class... Ds>
 inline constexpr bool distrib_list_compiles_smooth_v<smooth_distrib_list<Ds...>> = true;
 template <class... Ds>
 inline constexpr bool distrib_list_compiles_response_v<response_distrib_list<Ds...>> = true;
+template <class... Ds>
+inline constexpr bool distrib_list_compiles_recursion_v<recursive_distrib_list<Ds...>> = true;
 /// \endcond
 
 /**
@@ -916,10 +948,19 @@ void check_distrib(const row_model& m) {
   }
 }
 
-template <class D, bool CompileSmooth, bool CompileResp = false>
+template <class D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
+  if (m.rec.n_series > 0) {  // a recursive model: the passes of detail/recursion_passes.hpp
+    if constexpr (CompileRec) {
+      detail_recursion::assemble_recursive<D>(m, model_instance<D>(m), x, q, acc);
+      return;
+    } else {
+      throw std::invalid_argument("assemble_row_model: the model has a recursion, whose kernels are compiled only "
+                                  "for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
+    }
+  }
   check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
   check_response_compiled<D>(m, CompileResp, "assemble_row_model");
   const D instance = model_instance<D>(m);
@@ -1002,7 +1043,8 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
     ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>,
-                                                   distrib_list_compiles_response_v<List>>(m, x, q, acc),
+                                                   distrib_list_compiles_response_v<List>,
+                                                   distrib_list_compiles_recursion_v<List>>(m, x, q, acc),
                           found = true)
                         : false),
      ...);
@@ -1017,3 +1059,5 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
 }
 
 }  // namespace laplace::engine
+
+#include <laplace/engine/detail/recursion_passes.hpp>

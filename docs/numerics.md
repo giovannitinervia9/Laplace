@@ -20364,3 +20364,58 @@ Per pass, the stack-route time on CUDA equals the old one.
 
 - An interleaved layout of `scratch_buffer` (element `i` of slot `s` at index `i * slots + s`), which would make the `scratch` route as fast as the stack and remove the stack reservation, was not taken: every pointer walk of the outer pass would become a strided access.
 - The largest remaining scratch-route frames (`P = 12`) hold the distribution's derivative tensors returned by value.
+
+## The engine composer, piece 3: the recursive node gas(1, 1) (2026-12-16)
+
+**What changed.** `include/laplace/engine/recursion_model.hpp` (new: `row_reduction_kind`, `row_reduction`, `row_recursion`, `row_recursion_start`, `row_leaf_matrix`, `detail_recursion::recursion_view`, `build_recursion_view()`), `include/laplace/engine/recursion_step.hpp` (new: `gas_step_type`, `recursion_step_kind`, `library_step_types`, `visit_step_type()`, `declare_step()`, `declare_step_input()`), `include/laplace/engine/detail/recursion_passes.hpp` (new: passes A to D, `assemble_recursive`, `recursion_path<List>(m, x)`), `include/laplace/engine/row_model.hpp` (`row_model_spec::reduction`, `row_model::rec`, the call to `build_recursion_view()` at the end of `build_row_model()`), and `include/laplace/engine/row_kernels.hpp` (`recursive_distrib_list<Ds...>`, `distrib_list_compiles_recursion_v`, the dispatch to the recursive passes).
+
+- **Model.** Units are partitioned into ordered series, with series `s` of length `T_s` indexed by `t = 1, ..., T_s`. Let `x` be the vector of model coordinates, `E` the number of linear predictors, `L` the number of local coordinate slots in a block, `x_l` the block's local coordinates, and `eta_lin_t` the linear predictor vector of unit `t` formed from the offset and the `E x L` design rows `X_t` times `x_l`. A scalar state `z_t` enters the state's linear predictor `G` (`0 <= G < E`), so the pointwise nodes and distribution read `eta_t = eta_lin_t + e_G z_t`, where `e_G` is the `G`-th standard basis vector. Each series starts at `z_1 = 0` and advances by `z_{t+1} = Phi_t = Phi(z_t, u_t, kappa_t, xi_t) = kappa_t u_t + xi_t z_t`, where `u_t = d ell_t / d eta_G` is the score of unit `t` in predictor `G` (`ell_t` is the unit log-density or log-mass), and `kappa_t` and `xi_t` are model values for loading and persistence. The unpenalized objective is `F(x) = -sum_t ell_t(eta_t)`, and `recursion_path<List>(m, x)` returns the filtered states `z_t` on the host for a model `m` at coordinates `x`.
+- **Four passes.** Unit `t` has `E + 1` leaves `q_t = (eta_lin_t, z_t)`, with `eta_t = C q_t` where `C = [I_E | e_G]` (`I_E` is the `E x E` identity matrix), and local Jacobian `K_t = (X_t; Z_t)` where `Z_t = d z_t / d x_l`. Pass A (one thread per series) starts at `z_1 = 0`, evaluates `u_t`, `kappa_t`, `xi_t`, and `z_{t+1}`, stores `z_t`, and accumulates `F`. Pass B (one thread per unit) walks the nodes to order `2` at the stored `z_t` and stores `p_t = grad_q Phi_t` (the gradient of the step in `q_t`) and the score `u_t`. Pass C (one thread per series) sweeps forward from `Z_1 = 0` via `Z_{t+1} = sum_{a=0..E-1} p_{t,a} X_{t,a} + p_{t,E} Z_t` (`X_{t,a}` row `a` of `X_t`) to store `Z_t`, and for the observed information sweeps backward from `lambda_{T_s + 1} = 0` via `lambda_t = -u_t + p_{t,E} lambda_{t+1}` to store the adjoint state `lambda_{t+1}`. Because series units keep their group tuple, pass D (one thread per block) runs over the existing blocks, forms `g_t = -grad_q ell_t` and the `(E + 1) x (E + 1)` leaf matrix `M_t` (either the observed form `-grad_q^2 ell_t + lambda_{t+1} grad_q^2 Phi_t`, or the expected information given the past `C' J_t' I_t J_t C`, where `J_t = d theta_t / d eta_t` is the Jacobian of the distribution parameters `theta_t` in `eta_t` and `I_t` is the distribution's expected information), and accumulates the block gradient `g_l += K_t' g_t` and block information `H_l += K_t' M_t K_t`.
+- **Routes and stack.** Pass D takes the `stack` route when `L <= 32` and, on a device, the frame fits `row_model_spec::device_stack_memory_share`, or the `scratch` route in a slot of the model's scratch buffer. Passes A to C keep at most `2 x 32` doubles per thread on the stack.
+
+**Accuracy.** On `gcc` at `8` threads (relative errors; bound in parentheses):
+
+| Test | Value | Gradient | Information |
+|---|---|---|---|
+| Against `mpmath` (`200` bits), chart `identity` | `0` | `3.33e-16` | observed `1.67e-15` (all `2e-14`) |
+| Against `mpmath` (`200` bits), chart `atanh` | `1.13e-16` | `4.44e-16` | observed `2.33e-15` (all `2e-14`) |
+| Scratch route against stack route, simulated model | `0` | `9.56e-17` | observed `7.10e-17`, expected `1.60e-16` (`1e-13`) |
+| Scratch route against stack route, reference model | `0` | `0` | `0` (`1e-13`) |
+
+Other checks: the gradient agrees with central differences of the value (step `h = 1e-5`, bound `1e-8` relative); the observed information agrees with differences of the gradient (`h = 1e-5`, bound `1e-6`); the expected information agrees with a host twin (bound `1e-7`); switching off the recursion (`kappa = xi = 0`) equals the summed model (`1e-14`); blocks of `1` and `16` units agree (`1e-12`); and the step `gas_step_type` agrees with `mpmath` at orders `0` to `5` over `81` points within `4 eps (|kappa u| + |xi z|)`, where `eps` is machine epsilon. The `mpmath` reference itself agrees between `40` and `60` digits to `1.6e-40`.
+
+**Speed.** `benchmarks/engine_recursion.cpp` on `gcc` with OpenMP at `16` threads, both build slots held, `5` repetitions, medians in ms (`Sum ms` is the same model without the recursion; `ns/unit` is the recursive median per unit; `Ratio` is recursive over sum):
+
+| Shape | Quantity | Sum ms | Recursive ms | ns/unit | Ratio |
+|---|---|---|---|---|---|
+| `100` series x `1000` | value | `1.359` | `2.672` | `26.7` | `1.97` |
+| `100` series x `1000` | gradient | `2.253` | `12.217` | `122.2` | `5.42` |
+| `100` series x `1000` | observed information | `7.040` | `30.535` | `305.4` | `4.34` |
+| `100` series x `1000` | expected information | `3.285` | `13.550` | `135.5` | `4.12` |
+| `1` series x `1e5` | value | `1.374` | `20.626` | `206.3` | `15.0` |
+| `1` series x `1e5` | gradient | `2.533` | `34.350` | `343.5` | `13.6` |
+| `1` series x `1e5` | observed information | `7.011` | `52.619` | `526.2` | `7.51` |
+| `1` series x `1e5` | expected information | `3.261` | `35.609` | `356.1` | `10.9` |
+
+On one series, pass A is sequential and costs about `200` ns per unit (the node walk and the distribution's first derivative at every step); with `100` series it runs in parallel over the series.
+
+**Models without the recursion.** On `gcc` at `16` threads, both build slots held, `5` runs alternating, medians new over `9e1d2e1` (criterion values, gradients, and coefficients are identical):
+
+| Benchmark and case | Ratio |
+|---|---|
+| `engine_scale` `one`, `2000` groups: criterion gradient; inner kernels; outer kernels | `0.957`; `0.949`; `0.977` |
+| `engine_scale` `crossed`, `700` groups: criterion gradient; inner kernels; outer kernels | `0.997`; `0.950`; `1.15` (`0.58` ms to `0.67` ms) |
+| `engine_inner_fit` `lk`; `lk3` | `1.003`; `0.973` |
+| `engine_outer_order5` `lk` order `4`, order `5`; `lk3` order `4`, order `5` | `0.963`, `0.999`; `0.984`, `0.992` |
+
+At one thread, every line printed by the engine, optimizer, and penalty test cases equals `9e1d2e1`'s, apart from wall times, file paths, and printed addresses.
+
+**Chosen.** The recursion is a reduction of the row model (`row_model_spec::reduction`), compiled only for a `recursive_distrib_list`, and pass D shares the row kernels' two accumulator routes.
+
+**Open.**
+
+- Series that cross a grouping (a block whose slots are a union over series) are refused in this version.
+- `weighted_sum` and `log_sum_exp` reductions, lags above `1`, steps other than `gas`, `score_power` other than `0`, and starts other than `stationary` are declared and refused.
+- On one long series, pass A is the main cost; a pass A that evaluates only the score, and pass B merged into pass C's forward sweep, were not pursued.
+- The crossed model's outer kernels took `0.09` ms more (`1.15`) while its whole gradient took `0.997`, which was not investigated.
+- CUDA was not run.
