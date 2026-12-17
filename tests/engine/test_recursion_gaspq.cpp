@@ -42,7 +42,7 @@ constexpr double route_bound = 1e-13;       // nested against crossed (force_uni
 constexpr double fd_grad_bound = 1e-8;
 constexpr double fd_hess_bound = 1e-6;
 constexpr double twin_expected_bound = 1e-7;
-constexpr double inner_fit_grad_bound = 1e-5;
+constexpr double inner_fit_grad_bound = 1e-10;  // measured at most 2.2e-13 (gcc, 1/8/16 threads), polished
 
 std::vector<double> perturbed_point(const std::vector<double>& truth) {
   rng r(5);
@@ -534,9 +534,11 @@ TEST_CASE("engine: gas_pq inner fit") {
       gnorm += g.gradient[static_cast<std::size_t>(k)] * g.gradient[static_cast<std::size_t>(k)];
     const double grad_norm = std::sqrt(gnorm);
     CHECK(grad_norm < inner_fit_grad_bound);
+    CHECK(rep.polishing_steps == 1);
     MESSAGE("gas_pq inner fit (p=", cfg.p, ", q=", cfg.q, ", start=", cfg.start,
             ", level=", std::string(cfg.level ? "true" : "false"), "): ||g||=", grad_norm,
-            ", iterations=", rep.optimizer.iterations);
+            ", iterations=", rep.optimizer.iterations, ", polishing=", rep.polishing_steps,
+            ", before=", rep.gradient_norm_before_polishing, ", after=", rep.gradient_norm_after_polishing);
   }
 }
 

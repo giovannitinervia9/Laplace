@@ -20745,3 +20745,42 @@ Store sizes (`store_bytes`): `nested40` `1088000` (`A = 0`), `2688000` (`1`), `4
   | `pq44` | `1000` | `38.726` | `210.740` | `725.582` | `432.319` |
 
 **Open.** The outer passes and the marginal criterion of a `gas_pq` recursion are not in this version; stationarity of the filter is not enforced.
+
+## fit_inner's polishing step (2026-12-17)
+
+**What changed.** `include/laplace/engine/inner_fit.hpp` (`inner_fit_report` members `polishing_steps`, `gradient_norm_before_polishing`, and `gradient_norm_after_polishing`; `detail_inner_polish::polish()`, `detail_inner_polish::is_row_model_objective`, `detail_inner_polish::is_newton_optimizer`; and `fit_inner(objective, x0, newton)`), `tests/engine/test_inner_fit.cpp`, `tests/engine/test_recursion_gaspq.cpp`, `tests/engine/test_recursion_start_level.cpp`, `tests/engine/test_smooth_of_value.cpp`, `docs/manual/pages/engine_inner_fit.dox`, `docs/manual/pages/engine_recursion.dox`, and `docs/manual/pages/engine_nodes_smooth.dox`:
+
+- **Polishing step (`inner_fit.hpp`).** After `optimizers::minimize(newton, objective, x0)` succeeds, `fit_inner(objective, x0, newton)` on a `row_model_objective` with `optimizers::newton_optimizer` calls `detail_inner_polish::polish()`. At Newton's optimum `x`, it evaluates `objective.value_gradient_curvature(x, g, H)` (answered from the objective's cache), records `gradient_norm_before_polishing = ||g||_2`, solves `d = -H^{-1} g` with the factor that `value_gradient_curvature()` has just computed (`row_model_objective::factorized_curvature()`, present under `row_curvature::observed_else_expected` with a positive definite observed information; otherwise a factorization of its own), and forms the trial point `x1 = x + d` without a line search. It evaluates `f1 = objective.value_gradient_curvature(x1, g1, H1)` so the objective's cache holds the returned point to order two, increments `value_evaluations`, `gradient_evaluations`, and `curvature_evaluations` in `optimizer`, records `gradient_norm_after_polishing = ||g1||_2` (`NaN` when no step was attempted), and keeps `x1`, `f1`, `g1` with `polishing_steps = 1` when `std::isfinite(f1) && ||g1||_2 < ||g||_2`. The optimizer report's `status`, `iterations`, and `decrement` stay Newton's. No polishing step is taken for `row_model_composite_objective` or a proximal optimizer. `laplace_marginal_criterion` (`include/laplace/engine/marginal_criterion.hpp`) keeps its own polishing step (`set_polishing()`, one Newton step with the sparse factor of `H`).
+- **Why.** Newton's Armijo line search accepts a step only when it sees `F` decrease. Near the optimum, the predicted decrease `(1/2) g' H^{-1} g` falls below the rounding resolution of `F` (about `eps |F|`), so Newton stops with a gradient that is still away from zero.
+
+**Accuracy and tests.** On gcc with 8 threads, bounds from `tests/engine/test_inner_fit.cpp`, `tests/engine/test_recursion_gaspq.cpp`, and `tests/engine/test_recursion_start_level.cpp`:
+
+- **Gradient norms and reference comparisons:**
+
+  | Test case | Before polishing | After polishing | Polishing | Bound |
+  |---|---|---|---|---|
+  | `test_inner_fit.cpp`: Gaussian with group prior (dense, sup norm) | — | `1.15463e-13` | `1` | `<= 1e-10` |
+  | `test_inner_fit.cpp`: held coordinates (sup norm) | — | `2.30926e-14` | `1` | `<= 1e-10` |
+  | `test_inner_fit.cpp`: gamma with logistic curve (sup norm) | — | `3.00204e-12` | `1` | `<= 1e-10` |
+  | `test_inner_fit.cpp`: Student `t`, observed (sup norm) | — | `1.42997e-13` | `1` | `<= 1e-10` |
+  | `test_inner_fit.cpp`: lasso and group lasso (`row_model_composite_objective`, proximal Newton) | — | — | `0` | `polishing_steps == 0` |
+  | `test_inner_fit.cpp`: `lk3` reference (`lk3_gamma_2000.csv`, prototype inner fit) | `2.6144e-08` (sup); ref `2.5369e-08` | `6.91114e-15` (sup); rel point diff `2.60046e-09` | — | `<= 1e-8 * (1 + |x_ref,j|)` |
+  | `test_inner_fit.cpp`: `lk` reference (`kokkos_fit_2000.csv`) | `2.23744e-12` (sup); ref `9.57812e-12` | `1.12976e-12` (sup); abs point diff `1.33227e-14` | — | `<= 1e-9` |
+  | `test_recursion_gaspq.cpp`: `p=2, q=2, start=1, level=true` (Euclidean, `14` iters) | `8.98649e-08` | `2.23484e-13` | `1` | `< 1e-10` |
+  | `test_recursion_gaspq.cpp`: `p=3, q=1, start=0, level=false` (Euclidean, `16` iters) | `7.58797e-10` | `3.35475e-14` | `1` | `< 1e-10` |
+  | `test_recursion_start_level.cpp`: `start=1` (Euclidean, `13` iters) | `2.05713e-06` | `1.42617e-13` | `1` | `< 1e-10` |
+  | `test_recursion_start_level.cpp`: `start=3` (Euclidean, `10` iters) | `9.22164e-07` | `7.74297e-14` | `1` | `< 1e-10` |
+
+- **The `lk3` reference bound** goes from `1e-9 (1 + |x_ref,j|)` to `1e-8 (1 + |x_ref,j|)`. The reference is the prototype's own inner fit (`prototipi/node_dispatch`), whose Newton loop stops when the decrement falls below `1e-15 (1 + |F|)` without taking the last step; its gradient is `2.5e-8` in sup norm, against `6.9e-15` at the polished point, so the two points differ by `2.6e-9` relative and the difference is the reference's. Regenerating the reference at a polished point would mean changing that prototype's generated inner loop (`lk3_hook_gen.cpp`, written by SymEngine through `nl_emit`) and rerunning its REML fit, and the reference would then no longer be the prototype's algorithm; it is left as it is.
+
+- **Line-search stall probe (`fit_inner()` without `x0` on the two `gas_pq` models of `test_recursion_gaspq.cpp`, Hessian by central differences of the exact gradient):**
+  - `p=2, q=2`: Newton stopped at `iters = 14` with `F = 319.56570538487273`, `||g|| = 8.986e-08`, and `decrement = 9.652e-17` below `eps|F| = 7.096e-14`; further Newton runs from that point (tolerance 0) stop at once with `status = converged_at_resolution`. Plain Newton steps from there gave `||g|| = 1.423e-13` (`|step| = 1.477e-08`, `F = 319.56570538487279`), `2.436e-13` (`|step| = 1.161e-15`, `F = 319.56570538487279`), and `2.819e-13` (`|step| = 2.591e-15`, `F = 319.56570538487279`).
+  - `p=3, q=1`: Newton stopped at `iters = 12` with `F = 340.33767088624552`, `||g|| = 7.779e-06`, and `decrement = 2.141e-14` below `eps|F| = 7.557e-14`; further Newton runs from that point (tolerance 0) stop at once with `status = converged_at_resolution`. Plain Newton steps from there gave `||g|| = 1.785e-12` (`|step| = 3.539e-08`, `F = 340.33767088624552`), `1.253e-13` (`|step| = 1.593e-14`, `F = 340.33767088624558`), and `7.817e-14` (`|step| = 1.613e-16`, `F = 340.33767088624558`).
+
+- **`test_smooth_of_value.cpp`.** The smooth Student criterion's Hessian against central differences (`h = 1e-5`), whose inner fits are now polished, measures `1.6e-11` to `1.7e-10` over 1, 2, 4, 8, 12 and 16 threads (unpolished: `1.6e-11` to `8.3e-11`); its bound goes from `1.3e-10` to `3e-10`.
+
+- **Why after every succeeded run.** A gate on Newton's status was tried (polish only at `optimizer_status::converged_at_resolution`) and never fired: over the 40 inner fits of `test_inner_fit.cpp`, `test_recursion_gaspq.cpp` and `test_recursion_start_level.cpp`, every run ended with status `converged`, the stalled ones included (decrement `5.0e-15` with `||g|| = 2.06e-6`; `9.7e-17` with `8.99e-8`) as well as the clean ones (`1.7e-22` with `9.6e-10`), and every decrement was below `eps |F|` (about `7e-14`). The decrement falls below the stopping rule's absolute tolerance before the resolution test, so neither the status nor the decrement tells a stall from a clean finish.
+
+- **Cost.** One curvature evaluation and one gradient at the trial point per fit (the evaluation at `x` is answered from the objective's cache). Benchmarks at 16 OpenMP threads, 5 alternating runs, median, polished against unpolished: `engine_inner_fit` lk `1.31`, lk3 `1.08`; `engine_scale` one 500 gradient route `1.11`, inner `1.20`; crossed 200 gradient route `1.06`, inner `1.10`; one 500 full inner `1.36` (the unpolished tree ran first in each pair, which on rows below 3 ms measured about `1.1` by itself). The curvature at the trial point stays in the objective's cache, where the marginal criterion reads it next.
+
+**Open.** The polishing step is not taken on a composite objective (`row_model_composite_objective`) or with a proximal optimizer.

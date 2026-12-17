@@ -56,7 +56,7 @@ constexpr double bound_criterion_grad_expected = 1.5e-9;  // measured 1.0e-9 on 
 constexpr double bound_criterion_hess_expected = 9e-10;  // measured 5.7e-10 on CUDA, 4.0e-10 on gcc 1 to 16 threads (GB)
 constexpr double bound_c3_grad = 3.8e-10;  // measured 2.5e-10 on gcc 1 to 16 threads and on CUDA (none)
 constexpr double bound_r3_criterion_grad = 5e-9;  // measured 3.3e-9 on gcc 1 to 16 threads, 2.4e-9 on CUDA; the differences' rounding (V 257)
-constexpr double bound_r3_criterion_hess = 1.3e-10;  // measured 8.3e-11 on gcc 1 to 16 threads, 2.8e-11 on CUDA
+constexpr double bound_r3_criterion_hess = 3e-10;  // measured 1.6e-11 to 1.7e-10 on gcc 1 to 16 threads (fit_inner polished), 2.8e-11 on CUDA
 
 std::vector<std::string> split(const std::string& line, char sep) {
   std::vector<std::string> out;

@@ -69,7 +69,9 @@ TEST_CASE("engine inner fit: Gaussian with a group prior, dense and sparse curva
   REQUIRE(lo::optimizer_succeeded(rd.optimizer.status));
   REQUIRE(lo::optimizer_succeeded(rs.optimizer.status));
   for (int j = 0; j < N; ++j) CHECK(std::abs(rd.optimizer.point(j) - rs.optimizer.point(j)) <= 1e-7);
-  CHECK(gradient_norm(dense, rd.optimizer.point) <= 1e-4);
+  CHECK(gradient_norm(dense, rd.optimizer.point) <= 1e-10);  // polished: at most 3.1e-12 (gcc, 1/8/16 thr.)
+  MESSAGE("inner fit gradient norm (Gaussian with a group prior, dense): ", gradient_norm(dense, rd.optimizer.point),
+          ", polishing=", rd.polishing_steps);
   CHECK(rd.optimizer.point(1) == doctest::Approx(0.5).epsilon(0.1));   // the slope of x
   CHECK(rd.optimizer.point(3) == doctest::Approx(0.8).epsilon(0.25));  // the slope of w in log sigma
   // every curvature call of the sparse fit ran one kernel of order two, or two with a fallback
@@ -144,7 +146,9 @@ TEST_CASE("engine inner fit: held coordinates keep their value") {
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
   CHECK(r.optimizer.point(2) == -0.25);
   CHECK(r.optimizer.point(3) == 0.5);
-  CHECK(gradient_norm(obj, r.optimizer.point) <= 1e-4);
+  CHECK(gradient_norm(obj, r.optimizer.point) <= 1e-10);  // polished: at most 3.1e-12 (gcc, 1/8/16 thr.)
+  MESSAGE("inner fit gradient norm (held coordinates): ", gradient_norm(obj, r.optimizer.point),
+          ", polishing=", r.polishing_steps);
 }
 
 TEST_CASE("engine inner fit: gamma with a logistic curve and a group prior, sparse curvature") {
@@ -155,7 +159,9 @@ TEST_CASE("engine inner fit: gamma with a logistic curve and a group prior, spar
   le::row_model_objective<engine_distribs, lo::sparse_curvature_matrix> obj(m, group_prior(s, 0.3));
   const auto r = le::fit_inner(obj, point(x0), tight());
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
-  CHECK(gradient_norm(obj, r.optimizer.point) <= 1e-4);
+  CHECK(gradient_norm(obj, r.optimizer.point) <= 1e-10);  // polished: at most 3.1e-12 (gcc, 1/8/16 thr.)
+  MESSAGE("inner fit gradient norm (gamma with a logistic curve): ", gradient_norm(obj, r.optimizer.point),
+          ", polishing=", r.polishing_steps);
   CHECK(r.optimizer.point(0) == doctest::Approx(3.0).epsilon(0.1));
   CHECK(r.optimizer.point(1) == doctest::Approx(5.0).epsilon(0.1));
   CHECK(std::exp(r.optimizer.point(2)) == doctest::Approx(1.5).epsilon(0.15));
@@ -203,8 +209,10 @@ TEST_CASE("engine inner fit: the gamma model with a logistic curve of the lk3 pr
       m, pf.penalties, {}, le::row_curvature::observed_else_expected, pf.held);
   const auto r = le::fit_inner(obj, point(pf.x0), tight());
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+  // measured 2.6e-9: the reference is the prototype's inner fit, whose gradient is 2.5e-8 (sup norm); the
+  // polished point's is 6.9e-15
   for (std::size_t j = 0; j < ref.size(); ++j)
-    CHECK(std::abs(r.optimizer.point(j) - ref[j]) <= 1e-9 * (1.0 + std::abs(ref[j])));
+    CHECK(std::abs(r.optimizer.point(j) - ref[j]) <= 1e-8 * (1.0 + std::abs(ref[j])));
 }
 
 TEST_CASE("engine inner fit: Student t, dense curvature, observed and expected information reach one point") {
@@ -218,7 +226,9 @@ TEST_CASE("engine inner fit: Student t, dense curvature, observed and expected i
   REQUIRE(lo::optimizer_succeeded(ro.optimizer.status));
   REQUIRE(lo::optimizer_succeeded(re.optimizer.status));
   for (int j = 0; j < 5; ++j) CHECK(std::abs(ro.optimizer.point(j) - re.optimizer.point(j)) <= 1e-5);
-  CHECK(gradient_norm(obs, ro.optimizer.point) <= 1e-4);
+  CHECK(gradient_norm(obs, ro.optimizer.point) <= 1e-10);  // polished: at most 3.1e-12 (gcc, 1/8/16 thr.)
+  MESSAGE("inner fit gradient norm (Student t, observed): ", gradient_norm(obs, ro.optimizer.point),
+          ", polishing=", ro.polishing_steps);
   CHECK(std::exp(ro.optimizer.point(4)) == doctest::Approx(5.0).epsilon(0.4));
 }
 
@@ -246,6 +256,7 @@ TEST_CASE("engine inner fit: a lasso on the location, proximal Newton, against t
   const std::vector<double> x0(9, 0.0);
   const auto r = le::fit_inner(obj, point(x0), tight_proximal());
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+  CHECK(r.polishing_steps == 0);
   lo::optimizer_vector g("g", 9);
   obj.value_gradient(r.optimizer.point, g);
   int zeros = 0;
@@ -283,6 +294,7 @@ TEST_CASE("engine inner fit: a group lasso on the location, proximal Newton, aga
   const std::vector<double> x0(9, 0.0);
   const auto r = le::fit_inner(obj, point(x0), tight_proximal());
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+  CHECK(r.polishing_steps == 0);
   lo::optimizer_vector g("g", 9);
   obj.value_gradient(r.optimizer.point, g);
   double nb = 0.0;

@@ -44,7 +44,7 @@ constexpr double fd_grad_bound = 1e-8;
 constexpr double fd_hess_bound = 1e-6;
 constexpr double twin_expected_bound = 1e-7;
 constexpr double fd_tau_bound = 3e-8;
-constexpr double inner_fit_grad_bound = 1e-5;  // measured 2.1e-6: the decrement rule at tolerance 1e-14 with F ~ 1e2
+constexpr double inner_fit_grad_bound = 1e-10;  // at most 2.6e-13 (gcc, 1/8/16 threads), polished; 2.1e-6 before
 constexpr double criterion_fd_grad_bound = 1e-7;
 constexpr double criterion_fd_hess_bound = 1e-7;
 constexpr double criterion_route_bound = 1e-10;
@@ -533,7 +533,12 @@ TEST_CASE("engine: recursion starts inner fit") {
     const auto g = run(m, xhat, le::row_quantity::gradient);
     double gnorm = 0.0;
     for (int k = 0; k < N; ++k) gnorm += g.gradient[static_cast<std::size_t>(k)] * g.gradient[static_cast<std::size_t>(k)];
-    CHECK(std::sqrt(gnorm) < inner_fit_grad_bound);
+    const double grad_norm = std::sqrt(gnorm);
+    CHECK(grad_norm < inner_fit_grad_bound);
+    CHECK(rep.polishing_steps == 1);
+    MESSAGE("recursion starts inner fit (start=", start, "): ||g||=", grad_norm,
+            ", iterations=", rep.optimizer.iterations, ", polishing=", rep.polishing_steps,
+            ", before=", rep.gradient_norm_before_polishing, ", after=", rep.gradient_norm_after_polishing);
   }
 }
 

@@ -49,7 +49,9 @@
 #include <chrono>
 #include <unordered_map>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -1059,14 +1061,89 @@ struct inner_fit_report {
   row_kernel_counts kernels;
   int starts = 1;      ///< starts run (4 on a recursive model without x0)
   int start_kept = 0;  ///< index of the start whose optimum was kept
+  int polishing_steps = 0;  ///< 1 when the polishing step after Newton was kept, else 0
+  double gradient_norm_before_polishing = std::numeric_limits<double>::quiet_NaN();  ///< ||g|| at Newton's optimum
+  double gradient_norm_after_polishing = std::numeric_limits<double>::quiet_NaN();   ///< ||g|| at the trial point
 };
+
+namespace detail_inner_polish {
+
+template <class T> struct is_row_model_objective : std::false_type {};
+template <class List, class Curvature>
+struct is_row_model_objective<row_model_objective<List, Curvature>> : std::true_type {};
+
+template <class T> struct is_newton_optimizer : std::false_type {};
+template <class StopRule, class LineSearch>
+struct is_newton_optimizer<optimizers::newton_optimizer<StopRule, LineSearch>> : std::true_type {};
+
+// The polishing step: one plain Newton step x1 = x - H(x)^-1 g(x) from Newton's optimum x, with no line search,
+// kept when ||g(x1)|| < ||g(x)|| (Euclidean) and F(x1) is finite. Taken after every succeeded run: Newton's stop
+// does not tell a stall of its line search at the resolution of F from a clean finish (both end with status
+// converged and a decrement below eps |F|). A run that did not succeed is returned unchanged and nothing is
+// evaluated (gradient_norm_before_polishing and gradient_norm_after_polishing stay NaN).
+template <class Objective>
+void polish(Objective& objective, inner_fit_report& r) {
+  if (!optimizers::optimizer_succeeded(r.optimizer.status)) return;
+  const int n = static_cast<int>(r.optimizer.point.extent(0));
+  optimizers::optimizer_vector x("laplace::engine::polish::x", n);
+  optimizers::optimizer_vector g("laplace::engine::polish::g", n);
+  optimizers::optimizer_vector d("laplace::engine::polish::d", n);
+  optimizers::optimizer_vector x1("laplace::engine::polish::x1", n);
+  optimizers::optimizer_vector g1("laplace::engine::polish::g1", n);
+  Kokkos::deep_copy(x, r.optimizer.point);
+  typename Objective::curvature_type H("laplace::engine::polish::H", n, n);
+  const double f0 = objective.value_gradient_curvature(x, g, H);
+  if (!std::isfinite(f0)) return;
+  double g0_sq = 0.0;
+  for (int j = 0; j < n; ++j) g0_sq += g(j) * g(j);
+  const double n0 = std::sqrt(g0_sq);
+  r.gradient_norm_before_polishing = n0;
+  // the factor of H that value_gradient_curvature() has just computed (row_curvature::observed_else_expected with
+  // a positive definite observed information); otherwise a factorization of its own
+  using solver_type = typename optimizers::curvature_solver_for<typename Objective::curvature_type>::type;
+  solver_type* factor = objective.factorized_curvature();
+  std::optional<solver_type> own;
+  if (factor == nullptr) {
+    own.emplace(n);
+    if (own->factorize(H) != optimizers::curvature_factorization::positive_definite) return;
+    factor = &*own;
+  }
+  if (!factor->newton_direction(g, d)) return;
+  for (int j = 0; j < n; ++j) x1(j) = x(j) + d(j);
+  // the curvature at x1 too: the objective's cache then holds the returned point to order two, which the
+  // marginal criterion reads next; the evaluation at x was answered from that cache (Newton's last point)
+  typename Objective::curvature_type H1("laplace::engine::polish::H1", n, n);
+  const double f1 = objective.value_gradient_curvature(x1, g1, H1);
+  ++r.optimizer.value_evaluations, ++r.optimizer.gradient_evaluations, ++r.optimizer.curvature_evaluations;
+  double g1_sq = 0.0;
+  for (int j = 0; j < n; ++j) g1_sq += g1(j) * g1(j);
+  const double n1 = std::sqrt(g1_sq);
+  r.gradient_norm_after_polishing = n1;
+  if (!(std::isfinite(f1) && n1 < n0)) return;
+  r.optimizer.point = x1;
+  r.optimizer.value = f1;
+  r.optimizer.gradient = g1;
+  r.polishing_steps = 1;
+}
+
+}  // namespace detail_inner_polish
 
 /**
  * \ingroup engine_inner_fit
  * \brief Minimizes `objective` from starting point `x0` using Newton's method on the host.
  *
- * Calls `objective.reset_counts()`, runs `optimizers::minimize(newton, objective, x0)`, and
- * returns the resulting `optimizer_report` together with `objective.counts()`.
+ * Calls `objective.reset_counts()`, runs `optimizers::minimize(newton, objective, x0)`, and then,
+ * for a `row_model_objective` with a `newton_optimizer` whose run succeeded, takes one polishing step
+ * (a plain Newton step with the curvature at the optimum, kept only when it lowers the Euclidean
+ * norm of the gradient), because Newton's line search stops once the predicted decrease is below
+ * the resolution of the objective. The step solves with the factor of the curvature that the
+ * objective computed at the optimum (`row_model_objective::factorized_curvature()`) when it has
+ * one, and factorizes the curvature itself otherwise. `polishing_steps`,
+ * `gradient_norm_before_polishing` and `gradient_norm_after_polishing` report the step; the
+ * optimizer report's `decrement`, `iterations` and `status` are those of Newton's run, and its
+ * evaluation counts include the step's evaluation at the trial point, with the curvature, so that
+ * the objective's cache holds the returned point. Returns the resulting report together with
+ * `objective.counts()`.
  *
  * \tparam Objective Curvature objective type (typically row_model_objective).
  * \tparam Newton Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
@@ -1082,6 +1159,9 @@ inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_poi
   objective.reset_counts();
   inner_fit_report r;
   r.optimizer = optimizers::minimize(newton, objective, x0);
+  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value &&
+                detail_inner_polish::is_newton_optimizer<Newton>::value)
+    detail_inner_polish::polish(objective, r);
   r.kernels = objective.counts();
   return r;
 }
