@@ -438,7 +438,9 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  * with a recursion (`m.rec.n_series > 0`), returns four vectors: each starts from row_model_start_value()
  * and places the natural values \f$(\kappa_0, \xi_0)\f$ of row_recursion_start_values onto the recursion's
  * two step values (`m.rec.step_value[0]` and `m.rec.step_value[1]`) through the same placing rule
- * (intercept less offset mean, following any chain of link nodes through their inverses).
+ * (intercept less offset mean, following any chain of link nodes through their inverses). With `gas_pq`
+ * (`m.rec.step == 1`), the natural values go directly onto the coordinates of \f$\kappa_1\f$ and \f$\xi_1\f$,
+ * which carry no chart.
  *
  * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
  * ends on a linear predictor that has no intercept.
@@ -452,6 +454,28 @@ template <class List>
 std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   std::vector<double> base = row_model_start_value<List>(m);
   if (m.rec.n_series <= 0) return {std::move(base)};
+  if (m.rec.step == 1) {
+    const auto& V = m.view;
+    const int slots[2] = {m.rec.step_slot[0], m.rec.step_slot[m.rec.score_lags]};
+    auto set_slot = [&](std::vector<double>& x, int l, double val) {
+      if (l < V.n_global) {
+        x[static_cast<std::size_t>(l)] = val;
+        return;
+      }
+      const int k = V.slot_grouping(l);
+      if (V.grouping_groups[k] == 0)
+        detail_inner_start::refuse("a gas_pq step slot of a grouping that reads another grouping's coordinates");
+      const int offset = l - V.grouping_slot[k];
+      for (int g = 0; g < V.grouping_groups[k]; ++g)
+        x[static_cast<std::size_t>(V.grouping_coordinate[k] + g * V.grouping_width[k] + offset)] = val;
+    };
+    std::vector<std::vector<double>> xs(4, base);
+    for (int s = 0; s < 4; ++s) {
+      set_slot(xs[s], slots[0], row_recursion_start_values[s][0]);
+      set_slot(xs[s], slots[1], row_recursion_start_values[s][1]);
+    }
+    return xs;
+  }
   std::vector<int> intercept;
   std::vector<double> offset_mean;
   detail_inner_start::model_intercepts(m, intercept, offset_mean);

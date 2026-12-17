@@ -59,15 +59,18 @@ enum class row_leaf_matrix : int { full = 0, gauss_newton = 1, expected_given_pa
  * moves by \f$z_{t+1} = \Phi(z_t, u_t, \kappa_t, \xi_t)\f$, with \f$u_t = \partial\ell_t/\partial\eta_G\f$ the score
  * of the unit's log-density in predictor \f$G\f$ and \f$(\kappa_t, \xi_t)\f$ the values named by `step_value`.
  * With `level_slot` >= 0 the step adds the level \f$\omega_t\f$, the coordinate of that slot in the unit's block.
- * \see row_reduction, gas_step_type, \ref engine_nodes_recursion
+ * With `step` = 1 (`gas_pq`), `score_lags` is \f$p\f$ and `state_lags` is \f$q\f$ (each 1 to 4), the state is a vector
+ * of \f$S = \max(p, q)\f$ numbers whose first enters \f$G\f$, and the step reads its \f$p + q\f$ coordinates
+ * \f$(\kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$ from `step_slot` (gas_pq_step_type), leaving `step_value` empty.
+ * \see row_reduction, gas_step_type, gas_pq_step_type, \ref engine_nodes_recursion
  */
 struct row_recursion {
   std::vector<int> series;      ///< series of each unit in \f$[0, S)\f$
   std::vector<double> order;    ///< position of each unit in its series, strictly increasing within a series
   int lag = 1;                  ///< the lag of the state; only 1
-  int step = 0;                 ///< the step type (recursion_step_kind): 0, `gas`
+  int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
-  std::vector<int> step_value;  ///< the values feeding the step's coordinate inputs (`gas`: \f$\kappa\f$, \f$\xi\f$)
+  std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; empty with `gas_pq`
   double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
   row_recursion_start start = row_recursion_start::stationary;      ///< the start of the state
   row_leaf_matrix expected = row_leaf_matrix::expected_given_past;  ///< what the expected information computes
@@ -75,6 +78,9 @@ struct row_recursion {
   int start_slot = -1;              ///< free start: the local slot whose coordinate is \f$z_1\f$, read in the block of the series' first unit
   std::vector<double> start_given;  ///< given start: \f$z_1\f$ of each series, one finite entry per series
   int level_slot = -1;              ///< the step's level \f$\omega\f$: the local slot read at every unit, added to the step; -1 holds it at 0
+  int score_lags = 1;               ///< gas_pq: \f$p\f$, the lags of the score, 1 to 4
+  int state_lags = 1;               ///< gas_pq: \f$q\f$, the lags of the state, 1 to 4
+  std::vector<int> step_slot;       ///< gas_pq: \f$p + q\f$ local slots, \f$\kappa_1 .. \kappa_p\f$ then \f$\xi_1 .. \xi_q\f$
 };
 
 /**
@@ -101,6 +107,8 @@ using mem = Kokkos::DefaultExecutionSpace::memory_space;
 // information position of the pair (r, c), r >= c, of S_s at pair_begin(s) + r(r + 1)/2 + c), max_slots (max |S_s|).
 // start, start_slot, level_slot and start_given hold the recursion's start kind, the start and level local slots, and
 // the given z_1 per series.
+// With gas_pq the store's row of a unit is laid out by recursion_store_columns (z_t (S), P_t (S x NQ), l_z,
+// lambda_{t+1} (S), Z_t (S x L)), which reduces to the scalar layout at S = 1 and NQ = E + 1.
 struct recursion_view {
   int n_series = 0;  // 0: no recursion
   int step = 0, state_predictor = 0;
@@ -109,6 +117,9 @@ struct recursion_view {
   int start = 0;          // row_recursion_start as an int
   int start_slot = -1;    // free start: local slot of z_1
   int level_slot = -1;    // the level's local slot, or -1
+  int score_lags = 1, state_lags = 1, n_states = 1;  // gas_pq: p, q, S = max(p, q); 1, 1, 1 with gas
+  int n_step_slots = 0;                               // gas_pq: p + q
+  int step_slot[8] = {0, 0, 0, 0, 0, 0, 0, 0};        // gas_pq: the local slots of kappa_1 .. kappa_p, xi_1 .. xi_q
   Kokkos::View<double*, mem> start_given;  // given start: z_1 per series (empty otherwise)
   int stride = 0;
   bool crossed = false;
@@ -132,6 +143,29 @@ LAPLACE_HD constexpr int recursion_series_doubles(int m, int L, int E, bool want
   return L + m * (3 + E) + (want_h ? m * (m + 1) / 2 : 0);
 }
 
+// The store's columns with a vector state: S states, NQ = E + S + n_theta leaves, L local slots (or the largest series
+// slot set on the crossed route, where Z is not stored). At S = 1 and NQ = E + 1 they are the scalar passes' columns.
+struct recursion_store_columns {
+  int S = 1, NQ = 1, L = 0;
+  int z = 0, P = 0, lz = 0, lam = 0, Z = 0, total = 0;
+  LAPLACE_HD recursion_store_columns(int E, int n_states, int n_theta, int n_local)
+      : S(n_states), NQ(E + n_states + n_theta), L(n_local) {
+    z = 0;
+    P = S;
+    lz = P + S * NQ;
+    lam = lz + 1;
+    Z = lam + S;
+    total = Z + S * L;
+  }
+};
+
+// Doubles of the vector pass D's arrays on the crossed route for m series slots, L local slots, E predictors, S states
+// and n_theta step coordinates: xl (L), gl, T (m each), the rows of the design and of theta over S_s ((E + n_theta) m),
+// Z (S m) and, with the information, Hl (m(m + 1)/2)
+LAPLACE_HD constexpr int recursion_vector_series_doubles(int m, int L, int E, int S, int n_theta, bool want_h) {
+  return L + m * (2 + E + n_theta + S) + (want_h ? m * (m + 1) / 2 : 0);
+}
+
 inline void refuse_recursion(const std::string& why) {
   throw std::invalid_argument("build_row_model: recursion: " + why);
 }
@@ -152,11 +186,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (static_cast<int>(c.series.size()) != n || static_cast<int>(c.order.size()) != n)
     refuse_recursion("series and order need one entry per unit");
   if (c.lag != 1) refuse_recursion("only lag 1 is in this version");
-  if (c.step != 0) refuse_recursion("the step must be gas (recursion_step_kind::gas)");
   if (c.state_predictor < 0 || c.state_predictor >= R) refuse_recursion("state_predictor must name a linear predictor");
-  if (c.step_value.size() != 2) refuse_recursion("gas reads two step values (kappa, xi)");
-  for (int v : c.step_value)
-    if (v < 0 || v >= n_values) refuse_recursion("a step value must name a value of the model");
   if (!std::isfinite(c.score_power)) refuse_recursion("score_power must be finite");
   if (c.start != row_recursion_start::stationary && c.start != row_recursion_start::free &&
       c.start != row_recursion_start::given)
@@ -174,6 +204,22 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
   }
   if (c.level_slot < -1 || c.level_slot >= L) refuse_recursion("level_slot must be -1 or name a local slot");
+  if (c.step != 0 && c.step != 1) refuse_recursion("the step must be gas or gas_pq (recursion_step_kind)");
+  if (c.step == 0) {
+    if (c.step_value.size() != 2) refuse_recursion("gas reads two step values (kappa, xi)");
+    for (int v : c.step_value)
+      if (v < 0 || v >= n_values) refuse_recursion("a step value must name a value of the model");
+    if (!c.step_slot.empty()) refuse_recursion("step_slot is read only by gas_pq");
+    if (c.score_lags != 1 || c.state_lags != 1) refuse_recursion("score_lags and state_lags are read only by gas_pq");
+  } else {
+    if (c.score_lags < 1 || c.score_lags > 4 || c.state_lags < 1 || c.state_lags > 4)
+      refuse_recursion("score_lags and state_lags must be 1 to 4");
+    if (!c.step_value.empty()) refuse_recursion("gas_pq reads its coordinates from step_slot: leave step_value empty");
+    if (static_cast<int>(c.step_slot.size()) != c.score_lags + c.state_lags)
+      refuse_recursion("step_slot needs score_lags + state_lags local slots");
+    for (int sl : c.step_slot)
+      if (sl < 0 || sl >= L) refuse_recursion("a step slot must name a local slot");
+  }
   if (c.expected != row_leaf_matrix::expected_given_past)
     refuse_recursion("the expected information is expected_given_past; gauss_newton and complete_data are not in this "
                      "version");
@@ -222,7 +268,15 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.step = c.step;
   rv.state_predictor = c.state_predictor;
   rv.score_power = c.score_power;
-  rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
+  if (c.step == 0) {
+    rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
+  } else {
+    rv.score_lags = c.score_lags;
+    rv.state_lags = c.state_lags;
+    rv.n_states = std::max(c.score_lags, c.state_lags);
+    rv.n_step_slots = c.score_lags + c.state_lags;
+    for (int k = 0; k < rv.n_step_slots; ++k) rv.step_slot[k] = c.step_slot[k];
+  }
   rv.start = static_cast<int>(c.start);
   rv.start_slot = c.start_slot;
   rv.level_slot = c.level_slot;
@@ -234,7 +288,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.series_begin = to_dev(sb, "laplace::engine::series_begin");
   rv.units = to_dev(units, "laplace::engine::series_units");
   rv.block_of = to_dev(blk, "laplace::engine::block_of");
-  rv.stride = R + 4 + L;
+  rv.stride = recursion_store_columns(R, rv.n_states, rv.n_step_slots, L).total;
   rv.store = Kokkos::View<double**, Kokkos::LayoutRight, mem>("laplace::engine::recursion_store", n, rv.stride);
   rv.crossed = crossed;
   host.begin = sb, host.units = units, host.block = blk;

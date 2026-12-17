@@ -540,6 +540,12 @@ void accumulate_pass(const row_model_view& M, const recursion_view& rv, const D&
   Kokkos::Experimental::contribute(acc, sv);
 }
 
+template <class D>
+void assemble_recursive_vector(const row_model& m, const D& instance, const xview& x, row_quantity q,
+                               const row_model_view::dview& acc);
+template <class D>
+std::vector<double> recursive_vector_path(const row_model& m, const D& instance, const xview& x);
+
 template <class D, int E>
 void assemble_recursive_at(const row_model& m, const D& instance, const xview& x, row_quantity q,
                            const row_model_view::dview& acc) {
@@ -566,6 +572,10 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
                         const row_model_view::dview& acc) {
+  if (m.rec.step == 1) {
+    assemble_recursive_vector<D>(m, instance, x, q, acc);
+    return;
+  }
   switch (m.view.R) {
     case 1: assemble_recursive_at<D, 1>(m, instance, x, q, acc); break;
     case 2: assemble_recursive_at<D, 2>(m, instance, x, q, acc); break;
@@ -577,6 +587,7 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
 // the filtered path alone, in the units' input order
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
+  if (m.rec.step == 1) return recursive_vector_path<D>(m, instance, x);
   switch (m.view.R) {
     case 1: path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: path_pass<D, 2>(m.view, m.rec, instance, x); break;
@@ -595,8 +606,8 @@ namespace laplace::engine {
 
 /**
  * \ingroup engine_nodes_recursion
- * \brief The filtered states \f$z_t\f$ of a recursive model at coordinates `x`, one per unit in the order of the
- *        data.
+ * \brief The filtered states \f$z_t\f$ (with `gas_pq`, the first component \f$z_{t,0}\f$, the one that enters
+ *        \f$G\f$) of a recursive model at coordinates `x`, one per unit in the order of the data.
  *
  * Runs the recursion's path alone (its first pass). Throws `std::invalid_argument` when the model has no recursion,
  * when `x` does not have `m.n_coordinates()` entries, when `m.distrib` is outside `List`, or when `m` does not
@@ -631,3 +642,5 @@ std::vector<double> recursion_path(const row_model& m, const std::vector<double>
 }
 
 }  // namespace laplace::engine
+
+#include <laplace/engine/detail/recursion_vector_passes.hpp>

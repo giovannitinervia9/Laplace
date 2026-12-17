@@ -18,10 +18,12 @@ namespace laplace::engine {
  * Selects which recursion step type descriptor is used to advance the state along a series.
  * `gas` is the score-driven filter with one lag in the state and one in the score,
  * \f$\Phi(z, u, \kappa, \xi) = \kappa u + \xi z\f$.
+ * `gas_pq` is the score-driven filter with \f$p\f$ lags of the score and \f$q\f$ of the state, in observer form
+ * (gas_pq_step_type).
  *
- * \see gas_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
+ * \see gas_step_type, gas_pq_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
  */
-enum class recursion_step_kind : int { gas = 0 };
+enum class recursion_step_kind : int { gas = 0, gas_pq = 1 };
 
 /**
  * \ingroup engine_nodes_recursion
@@ -150,6 +152,155 @@ struct gas_step_type {
 
 /**
  * \ingroup engine_nodes_recursion
+ * \brief Step type descriptor for the score-driven filter with \f$p\f$ score lags and \f$q\f$ state lags in observer form.
+ *
+ * With \f$S = \max(p, q)\f$ states \f$z = (z_0, \dots, z_{S-1})\f$, driving score \f$u\f$, and coordinate inputs
+ * \f$(\kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$, reads \f$n_{\mathrm{in}} = S + 1 + p + q\f$ inputs in the
+ * order \f$w = (z_0, \dots, z_{S-1}, u, \kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$ and computes, for
+ * \f$k = 0, \dots, S - 1\f$ (with \f$\kappa_{k+1} = 0\f$ for \f$k \ge p\f$, \f$\xi_{k+1} = 0\f$ for \f$k \ge q\f$,
+ * and \f$z_S = 0\f$),
+ * \f$\Phi_k(w) = \xi_{k+1} z_0 + z_{k+1} + \kappa_{k+1} u\f$.
+ *
+ * First partial derivatives are written densely as an \f$S \times n_{\mathrm{in}}\f$ row-major array, second partial
+ * derivatives are given as a sparse list of nonzero entries, and orders 3 to 5 are identically zero.
+ *
+ * \see recursion_step_kind, library_step_types, node_declaration, node_input_declaration, \ref engine_nodes_recursion
+ */
+struct gas_pq_step_type {
+  /// Step kind tag matching `recursion_step_kind::gas_pq`.
+  static constexpr recursion_step_kind kind = recursion_step_kind::gas_pq;
+  /// Maximum number of lags for \f$p\f$ and \f$q\f$, each in \f$[1, \mathrm{max\_lags}]\f$.
+  static constexpr int max_lags = 4;
+  /// Maximum state dimension \f$S = \max(p, q)\f$.
+  static constexpr int max_states = 4;
+  /// Maximum number of step inputs at the lag caps (\f$S + 1 + p + q \le 4 + 1 + 4 + 4\f$).
+  static constexpr int n_inputs = 13;
+  /// Maximum number of nonzero second partial derivatives (\f$p + q \le 2 S \le 8\f$).
+  static constexpr int max_d2_entries = 8;
+  /// Number of state lags (`1`).
+  static constexpr int lag = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Highest derivative order with nonzero entries (`2`); orders 3 to 5 are identically zero.
+  static constexpr int max_nonzero_order = 2;
+  /// Locality of the step (`node_locality::recursive`).
+  static constexpr node_locality locality = node_locality::recursive;
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Declares input `j` of the `gas_pq` recursion step.
+   *
+   * Every input is `distrib::infinitely_smooth` with `node_kink_placement::none`, `node_between_kinks::smooth`,
+   * and `node_linearity::linear` because the step is linear in each input when the others are held fixed.
+   *
+   * \param j Zero-based input index.
+   * \return Input declaration for input `j`.
+   */
+  static node_input_declaration input_declaration(int j) {
+    (void)j;
+    node_input_declaration d;
+    d.linearity = node_linearity::linear;
+    return d;
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the state dimension \f$S = \max(p, q)\f$.
+   * \param p Number of score lags, \f$1 \le p \le\f$ `max_lags`.
+   * \param q Number of state lags, \f$1 \le q \le\f$ `max_lags`.
+   * \return State dimension \f$S\f$.
+   */
+  LAPLACE_HD static int n_states(int p, int q) { return p > q ? p : q; }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the number of step inputs \f$S + 1 + p + q\f$.
+   * \param p Number of score lags, \f$1 \le p \le\f$ `max_lags`.
+   * \param q Number of state lags, \f$1 \le q \le\f$ `max_lags`.
+   * \return Number of inputs \f$n_{\mathrm{in}}\f$.
+   */
+  LAPLACE_HD static int n_step_inputs(int p, int q) { return n_states(p, q) + 1 + p + q; }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Evaluates \f$\Phi_k(w)\f$ for \f$k = 0, \dots, S - 1\f$ into `phi[0..S-1]`.
+   * \param p Number of score lags.
+   * \param q Number of state lags.
+   * \param w Input array \f$(z_0, \dots, z_{S-1}, u, \kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$.
+   * \param phi Output array of length \f$S\f$.
+   */
+  LAPLACE_HD static void value(int p, int q, const double* w, double* phi) {
+    const int S = n_states(p, q);
+    for (int k = 0; k < S; ++k) {
+      phi[k] = (k < q ? w[S + 1 + p + k] * w[0] : 0.0) + (k + 1 < S ? w[k + 1] : 0.0) +
+               (k < p ? w[S + 1 + k] * w[S] : 0.0);
+    }
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Evaluates the first partial derivatives \f$\partial \Phi_k / \partial w_j\f$ into `f[k * n + j]`.
+   *
+   * Every entry of the \f$S \times n\f$ array (`n = n_step_inputs(p, q)`) is written, including zeros.
+   *
+   * \param p Number of score lags.
+   * \param q Number of state lags.
+   * \param w Input array of length \f$n\f$.
+   * \param f Output array of length \f$S \cdot n\f$, row-major by output \f$k\f$.
+   */
+  LAPLACE_HD static void d1(int p, int q, const double* w, double* f) {
+    const int S = n_states(p, q);
+    const int n = n_step_inputs(p, q);
+    for (int k = 0; k < S * n; ++k) f[k] = 0.0;
+    for (int k = 0; k < S; ++k) {
+      if (k < q) {
+        f[k * n + 0] += w[S + 1 + p + k];
+        f[k * n + S + 1 + p + k] = w[0];
+      }
+      if (k + 1 < S) f[k * n + k + 1] = 1.0;
+      if (k < p) {
+        f[k * n + S] = w[S + 1 + k];
+        f[k * n + S + 1 + k] = w[S];
+      }
+    }
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Writes the nonzero second partial derivatives of \f$\Phi\f$ as a sparse list of `(k, j, l, v)` with `j < l`.
+   * \param p Number of score lags.
+   * \param q Number of state lags.
+   * \param k Output array of output component indices (length at least `max_d2_entries`).
+   * \param j Output array of first input indices (length at least `max_d2_entries`).
+   * \param l Output array of second input indices, `j[m] < l[m]` (length at least `max_d2_entries`).
+   * \param v Output array of partial derivative values (length at least `max_d2_entries`).
+   * \return Number of nonzero second partial entries written (`p + q`).
+   */
+  LAPLACE_HD static int d2_sparse(int p, int q, int* k, int* j, int* l, double* v) {
+    const int S = n_states(p, q);
+    int count = 0;
+    for (int r = 0; r < S; ++r) {
+      if (r < q) {
+        k[count] = r;
+        j[count] = 0;
+        l[count] = S + 1 + p + r;
+        v[count] = 1.0;
+        ++count;
+      }
+      if (r < p) {
+        k[count] = r;
+        j[count] = S;
+        l[count] = S + 1 + r;
+        v[count] = 1.0;
+        ++count;
+      }
+    }
+    return count;
+  }
+};
+
+/**
+ * \ingroup engine_nodes_recursion
  * \brief Compile-time list of recursion step types.
  *
  * \tparam Ts Step type descriptors.
@@ -162,12 +313,12 @@ struct step_type_list {};
  * \ingroup engine_nodes_recursion
  * \brief Recursion step types of the library in the order of their `recursion_step_kind` values.
  *
- * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`). Host helpers
+ * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`, `gas_pq_step_type`). Host helpers
  * dispatch from `recursion_step_kind` through this list.
  *
- * \see step_type_list, gas_step_type, visit_step_type(), \ref engine_nodes_recursion
+ * \see step_type_list, gas_step_type, gas_pq_step_type, visit_step_type(), \ref engine_nodes_recursion
  */
-using library_step_types = step_type_list<gas_step_type>;
+using library_step_types = step_type_list<gas_step_type, gas_pq_step_type>;
 
 namespace detail_step {
 template <class... Ts>
