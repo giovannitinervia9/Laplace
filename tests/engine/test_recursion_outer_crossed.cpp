@@ -137,6 +137,10 @@ std::vector<double> scatter_layout_dense(const le::row_model& m, const double* m
 }  // namespace
 
 TEST_CASE("engine: recursion outer crossed union route equals the nested route") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   std::vector<double> truth;
   const le::row_model_spec s = gas_simulated_spec(6, 40, true, 31, &truth);
   le::row_model_spec s_union = s;
@@ -221,6 +225,10 @@ TEST_CASE("engine: recursion outer crossed union route equals the nested route")
 }
 
 TEST_CASE("engine: recursion outer crossed against differences") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   constexpr double h = 1e-5;
   constexpr double tol = 5e-8;  // worst measured 1.3e-8 (q, firm effect), 5.0e-9 (tau), 4.2e-9 (T)
 

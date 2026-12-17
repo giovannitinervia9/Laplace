@@ -247,6 +247,10 @@ void check_order4_differences(const std::string& model_label, const std::string&
 }  // namespace
 
 TEST_CASE("engine: recursion outer order 4 against mpmath") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   std::map<std::tuple<std::string, std::string, int>, double> ref_vec;
   std::map<std::tuple<std::string, std::string, int, int>, double> ref_T;
   std::map<std::tuple<std::string, std::string, int, int>, double> ref_TT;
@@ -362,6 +366,10 @@ TEST_CASE("engine: recursion outer order 4 against mpmath") {
 }
 
 TEST_CASE("engine: recursion outer order 4 against differences") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   const std::pair<const char*, double> d_cases[] = {{"0", 0.0}, {"1", 1.0}, {"0.37", 0.37}};
   for (const char* model : {"t", "gamma", "poisson"}) {
     const std::string mname(model);

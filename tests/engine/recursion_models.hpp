@@ -21,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #ifndef LAPLACE_REFERENCE_DIR
@@ -28,6 +29,11 @@
 #endif
 
 namespace engine_test {
+
+// The outer passes of a recursion run on the host execution space only (assemble_outer_row_model refuses them on
+// a device); the tests that reach them skip on a device build.
+inline constexpr bool recursion_outer_on_host =
+    std::is_same_v<laplace::engine::row_model_view::exec, Kokkos::DefaultHostExecutionSpace>;
 
 namespace ld = laplace::distrib;
 

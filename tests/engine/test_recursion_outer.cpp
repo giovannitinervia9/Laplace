@@ -110,6 +110,10 @@ double trace_w_h(const le::row_model& m, const std::vector<double>& W_dense, con
 }  // namespace
 
 TEST_CASE("engine: recursion outer tau against mpmath") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_outer.csv");
   REQUIRE(f.good());
   std::string line;
@@ -157,6 +161,10 @@ TEST_CASE("engine: recursion outer tau against mpmath") {
 }
 
 TEST_CASE("engine: recursion outer tau against differences") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   constexpr double h = 1e-5;
   for (const char* model : {"t", "gamma", "poisson"}) {
     const std::string mname(model);
@@ -192,6 +200,10 @@ TEST_CASE("engine: recursion outer tau against differences") {
 }
 
 TEST_CASE("engine: recursion outer tau with the filter switched off") {
+  if (!engine_test::recursion_outer_on_host) {
+    MESSAGE("skipped: the outer passes of a recursion run on the host only");
+    return;
+  }
   std::vector<double> truth;
   const le::row_model_spec s_rec = score_simulated_spec("t", 6, 40, 1.0, 31, &truth);
   le::row_model_spec s_sum = s_rec;
