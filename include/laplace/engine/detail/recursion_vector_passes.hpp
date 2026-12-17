@@ -116,11 +116,10 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
   constexpr int P = D::n_params;
   constexpr int SC = vector_caps<E>::SC, TC = vector_caps<E>::TC, INC = vector_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_step_slots, M.n_local());
-  double F = 0.0;
-  Kokkos::parallel_reduce(
-      "laplace::engine::recursion_vector_path", Kokkos::RangePolicy<exec>(0, rv.n_series),
-      KOKKOS_LAMBDA(const int s, double& fs) {
-        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
+  return recursion_reduce_with_xl(
+      M, "laplace::engine::recursion_vector_path", rv.n_series,
+      KOKKOS_LAMBDA(const int s, double* xl, double& fs) {
+        double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
         const int S = rv.n_states, n_theta = rv.n_step_slots;
@@ -154,9 +153,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           if (rv.level_slot >= 0) zn[0] += slot_coordinate(M, x, rv.level_slot, bi);
           for (int j = 0; j < S; ++j) z[j] = zn[j];
         }
-      },
-      F);
-  return F;
+      });
 }
 
 // Pass B: P_t = dPhi_t/dq (columns cols.P .. cols.P + S * NQ - 1) and the score l_z,t (column cols.lz) at the stored path
@@ -166,9 +163,9 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
   constexpr int SC = vector_caps<E>::SC, TC = vector_caps<E>::TC;
   constexpr int NQC = vector_caps<E>::NQC, INC = vector_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_step_slots, M.n_local());
-  Kokkos::parallel_for(
-      "laplace::engine::recursion_vector_step_gradient", Kokkos::RangePolicy<exec>(0, M.n), KOKKOS_LAMBDA(const int i) {
-        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
+  recursion_for_with_xl(
+      M, "laplace::engine::recursion_vector_step_gradient", M.n, KOKKOS_LAMBDA(const int i, double* xl) {
+        double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 2> val[E + row_node_capacity];
         leaf_value<E, 2> out;
         const int S = rv.n_states, n_theta = rv.n_step_slots, NQ = cols.NQ;
@@ -205,29 +202,32 @@ void vector_forward_backward_pass(const row_model_view& M, const recursion_view&
         const int S = rv.n_states, n_theta = rv.n_step_slots, NQ = cols.NQ;
         if (forward) {
           const int L = M.n_local();
-          double Z[SC][row_stack_local_capacity], Zn[SC][row_stack_local_capacity];
-          for (int j = 0; j < S; ++j)
-            for (int l = 0; l < L; ++l) Z[j][l] = 0.0;  // stationary and given starts depend on no coordinate
-          if (rv.start == 1) Z[0][rv.start_slot] = 1.0;  // free start: row 0 is e_{start_slot}
-          for (int idx = rv.series_begin(s); idx < rv.series_begin(s + 1); ++idx) {
-            const int i = rv.units(idx);
+          const int k0 = rv.series_begin(s), k1 = rv.series_begin(s + 1);
+          if (k0 < k1) {  // Z_1: 0 (stationary, given) or row 0 = e_{start_slot} (free)
+            const int i0 = rv.units(k0);
             for (int j = 0; j < S; ++j)
-              for (int l = 0; l < L; ++l) rv.store(i, cols.Z + j * L + l) = Z[j][l];
-            for (int k = 0; k < S; ++k) {
+              for (int l = 0; l < L; ++l) rv.store(i0, cols.Z + j * L + l) = 0.0;
+            if (rv.start == 1) rv.store(i0, cols.Z + 0 * L + rv.start_slot) = 1.0;
+          }
+          // Z_{t+1}, written into the next unit's row from Z_t in this unit's row
+          for (int k = k0; k + 1 < k1; ++k) {
+            const int i = rv.units(k), in = rv.units(k + 1);
+            for (int kk = 0; kk < S; ++kk) {
               for (int l = 0; l < L; ++l) {
                 double v = 0.0;
-                for (int j = 0; j < S; ++j) v += rv.store(i, cols.P + k * NQ + E + j) * Z[j][l];
-                Zn[k][l] = v;
+                for (int j = 0; j < S; ++j) v += rv.store(i, cols.P + kk * NQ + E + j) * rv.store(i, cols.Z + j * L + l);
+                rv.store(in, cols.Z + kk * L + l) = v;
               }
               for (int e = 0; e < M.width; ++e) {
                 const int l = M.design_slot(i, e);
-                if (l >= 0) Zn[k][l] += rv.store(i, cols.P + k * NQ + M.entry_predictor(e)) * M.design_value(i, e);
+                if (l >= 0)
+                  rv.store(in, cols.Z + kk * L + l) +=
+                      rv.store(i, cols.P + kk * NQ + M.entry_predictor(e)) * M.design_value(i, e);
               }
-              for (int t = 0; t < n_theta; ++t) Zn[k][rv.step_slot[t]] += rv.store(i, cols.P + k * NQ + E + S + t);
-              if (k == 0 && rv.level_slot >= 0) Zn[0][rv.level_slot] += 1.0;
+              for (int t = 0; t < n_theta; ++t)
+                rv.store(in, cols.Z + kk * L + rv.step_slot[t]) += rv.store(i, cols.P + kk * NQ + E + S + t);
+              if (kk == 0 && rv.level_slot >= 0) rv.store(in, cols.Z + rv.level_slot) += 1.0;
             }
-            for (int k = 0; k < S; ++k)
-              for (int l = 0; l < L; ++l) Z[k][l] = Zn[k][l];
           }
         }
         if (!backward) return;

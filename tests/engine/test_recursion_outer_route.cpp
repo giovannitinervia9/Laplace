@@ -374,3 +374,23 @@ TEST_CASE("engine: recursion outer with 5 directions against differences") {
     check_order4_route_differences<recursive_distribs>(std::string("crossed 5 dirs"), m, x, 5, false);
   }
 }
+
+TEST_CASE("engine: recursion outer with 34 local slots against differences") {
+  std::vector<double> truth;
+  le::row_model_spec s = score_simulated_spec("poisson", 6, 40, 0.37, 31, &truth);
+  const int n = static_cast<int>(s.y.size());
+  for (int j = 0; j < 30; ++j) {
+    std::vector<double> c_j(static_cast<std::size_t>(n));
+    for (int k = 0; k < n; ++k)
+      c_j[static_cast<std::size_t>(k)] =
+          0.05 * std::sin(0.37 * static_cast<double>(j + 1) * static_cast<double>(k + 1));
+    s.design.push_back(le::design_column(0, c_j, 4 + j));
+  }
+  s.n_global = 34;
+  truth.insert(truth.end(), 30, 0.0);
+
+  const le::row_model m = le::build_row_model(s, 1, 16);
+  REQUIRE(m.view.n_local() == 34);
+  const std::vector<double> x = perturbed_point(truth);
+  check_order4_route_differences<score_distribs>(std::string("poisson 34 slots"), m, x, 2, true);
+}

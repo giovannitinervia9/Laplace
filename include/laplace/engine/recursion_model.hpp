@@ -228,7 +228,6 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   for (const auto& nd : s.nodes)
     if (static_cast<int>(nd.kind) == 2) refuse_recursion("a smooth_of_value node is not in this version");  // pointwise_node_kind::smooth_of_value
   if (R > 4) refuse_recursion("at most 4 linear predictors in this version");
-  if (L > 32) refuse_recursion("at most 32 local slots in this version");
   int S = 0;
   for (int k : c.series) {
     if (k < 0) refuse_recursion("a series index below 0");

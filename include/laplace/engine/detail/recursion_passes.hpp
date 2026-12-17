@@ -12,8 +12,9 @@
 // l_z,t; C (one thread per series): Z_{t+1} = sum_{a<E} p_a X_a + p_E Z_t forward, lambda_t = -l_z,t +
 // p_E lambda_{t+1} backward; D (one thread per block, as the row kernels): g_t = -grad_q l_t and
 // M_t = -hess_q l_t + lambda_{t+1} hess_q Phi_t (observed) or C' J' I J C (expected given the past), then
-// gl += K_t' g_t, Hl += K_t' M_t K_t with K_t = (X_t; Z_t). Passes A to C keep their arrays (at most 2 x 32
-// doubles) on the thread's stack; D takes the stack route or the scratch route as the row kernels do.
+// gl += K_t' g_t, Hl += K_t' M_t K_t with K_t = (X_t; Z_t). Passes A and B keep the unit's slot values on the
+// thread's stack or in a scratch slot (the stack or the scratch route, as the row kernels); C writes Z_{t+1}
+// straight into the store; D takes the stack route or the scratch route as the row kernels do.
 // When a grouping varies within a series (recursion_view::crossed), Z_t depends on every coordinate that an earlier
 // unit of its series reads: D then runs one thread per series over the series' slot set S_s, carrying Z_t itself
 // (C keeps only its backward sweep), and writes the clique of S_s through pair_position.
@@ -124,15 +125,86 @@ LAPLACE_HD double slot_coordinate(const row_model_view& M, const xview& x, int l
   return x(M.global_index(l, b));
 }
 
+// Runs body(k, xl) for k in [0, n), where xl holds L = M.n_local() doubles for the thread: on its stack (the stack
+// route, L <= row_stack_local_capacity and the scratch route not forced) or in a slot of the model's scratch buffer
+// (the scratch route)
+template <class Body>
+void recursion_for_with_xl(const row_model_view& M, const char* name, int n, const Body& body) {
+  if (n == 0) return;
+  if (M.n_local() <= row_stack_local_capacity && !detail_scratch::force_scratch_route) {
+    Kokkos::parallel_for(name, Kokkos::RangePolicy<exec>(0, n), KOKKOS_LAMBDA(const int k) {
+      double xl[row_stack_local_capacity];
+      body(k, xl);
+    });
+  } else {
+    using team_policy = Kokkos::TeamPolicy<exec>;
+    using member = typename team_policy::member_type;
+    const std::size_t bytes = sizeof(double) * static_cast<std::size_t>(M.n_local());
+    const int ts = row_scratch_team_size(bytes);
+    if (ts == 0)
+      throw std::invalid_argument("assemble_row_model: a thread's scratch buffer exceeds a team's level-1 scratch");
+    team_policy pol((n + ts - 1) / ts, ts);
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(n, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < n;
+    Kokkos::parallel_for(name, pol, KOKKOS_LAMBDA(const member& t) {
+      const int k = t.league_rank() * t.team_size() + t.team_rank();
+      if (k >= n) return;
+      const int slot = by_token ? token.acquire() : k;
+      double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
+      body(k, xl);
+      if (by_token) token.release(slot);
+    });
+  }
+}
+
+// The same, with body(k, xl, fs) accumulating into the reduction fs; returns the reduced sum
+template <class Body>
+double recursion_reduce_with_xl(const row_model_view& M, const char* name, int n, const Body& body) {
+  if (n == 0) return 0.0;
+  double F = 0.0;
+  if (M.n_local() <= row_stack_local_capacity && !detail_scratch::force_scratch_route) {
+    Kokkos::parallel_reduce(
+        name, Kokkos::RangePolicy<exec>(0, n),
+        KOKKOS_LAMBDA(const int k, double& fs) {
+          double xl[row_stack_local_capacity];
+          body(k, xl, fs);
+        },
+        F);
+  } else {
+    const std::size_t bytes = sizeof(double) * static_cast<std::size_t>(M.n_local());
+    const int ts = row_scratch_team_size(bytes);
+    if (ts == 0)
+      throw std::invalid_argument("assemble_row_model: a thread's scratch buffer exceeds a team's level-1 scratch");
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(n, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < n;
+    Kokkos::parallel_reduce(
+        name, Kokkos::RangePolicy<exec>(0, n),
+        KOKKOS_LAMBDA(const int k, double& fs) {
+          const int slot = by_token ? token.acquire() : k;
+          double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
+          body(k, xl, fs);
+          if (by_token) token.release(slot);
+        },
+        F);
+  }
+  return F;
+}
+
 // Pass A: the path z_t of every series, stored at the store's column 0; returns F = -sum_t l_t
 template <class D, int E>
 double path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
   constexpr int P = D::n_params;
-  double F = 0.0;
-  Kokkos::parallel_reduce(
-      "laplace::engine::recursion_path", Kokkos::RangePolicy<exec>(0, rv.n_series),
-      KOKKOS_LAMBDA(const int s, double& fs) {
-        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
+  return recursion_reduce_with_xl(
+      M, "laplace::engine::recursion_path", rv.n_series, KOKKOS_LAMBDA(const int s, double* xl, double& fs) {
+        double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
         // z_1: 0 (stationary), the start slot's coordinate in the first unit's block (free), or data (given)
@@ -161,18 +233,16 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           z = gas_step_type::value(w);
           if (rv.level_slot >= 0) z += slot_coordinate(M, x, rv.level_slot, rv.block_of(i));
         }
-      },
-      F);
-  return F;
+      });
 }
 
 // Pass B: p_t = grad_q Phi_t (columns 1 .. E + 1) and the score l_z,t (column E + 2) at the stored path
 template <class D, int E>
 void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
   constexpr int P = D::n_params, NQ = E + 1, NQP = NQ * (NQ + 1) / 2;
-  Kokkos::parallel_for(
-      "laplace::engine::recursion_step_gradient", Kokkos::RangePolicy<exec>(0, M.n), KOKKOS_LAMBDA(const int i) {
-        double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
+  recursion_for_with_xl(
+      M, "laplace::engine::recursion_step_gradient", M.n, KOKKOS_LAMBDA(const int i, double* xl) {
+        double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 2> val[E + row_node_capacity];
         leaf_value<E, 2> out;
         const double z = rv.store(i, 0);
@@ -206,20 +276,22 @@ void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bo
       "laplace::engine::recursion_rows", Kokkos::RangePolicy<exec>(0, rv.n_series), KOKKOS_LAMBDA(const int s) {
         if (forward) {
           const int L = M.n_local();
-          double Z[row_stack_local_capacity], Zn[row_stack_local_capacity];
-          for (int l = 0; l < L; ++l) Z[l] = 0.0;  // the stationary and the given start depend on no coordinate
-          if (rv.start == 1) Z[rv.start_slot] = 1.0;  // the free start: Z_1 = e_{start_slot}
-          for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
-            const int i = rv.units(k);
-            for (int l = 0; l < L; ++l) rv.store(i, E + 4 + l) = Z[l];
+          const int k0 = rv.series_begin(s), k1 = rv.series_begin(s + 1);
+          if (k0 < k1) {  // Z_1: 0 (stationary, given) or e_{start_slot} (free)
+            const int i0 = rv.units(k0);
+            for (int l = 0; l < L; ++l) rv.store(i0, E + 4 + l) = 0.0;
+            if (rv.start == 1) rv.store(i0, E + 4 + rv.start_slot) = 1.0;
+          }
+          // Z_{t+1}, written into the next unit's row from Z_t in this unit's row
+          for (int k = k0; k + 1 < k1; ++k) {
+            const int i = rv.units(k), in = rv.units(k + 1);
             const double pz = rv.store(i, 1 + E);
-            for (int l = 0; l < L; ++l) Zn[l] = pz * Z[l];
+            for (int l = 0; l < L; ++l) rv.store(in, E + 4 + l) = pz * rv.store(i, E + 4 + l);
             for (int e = 0; e < M.width; ++e) {
               const int l = M.design_slot(i, e);
-              if (l >= 0) Zn[l] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
+              if (l >= 0) rv.store(in, E + 4 + l) += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
             }
-            if (rv.level_slot >= 0) Zn[rv.level_slot] += 1.0;
-            for (int l = 0; l < L; ++l) Z[l] = Zn[l];
+            if (rv.level_slot >= 0) rv.store(in, E + 4 + rv.level_slot) += 1.0;
           }
         }
         if (!backward) return;

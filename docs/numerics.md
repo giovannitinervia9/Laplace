@@ -20849,3 +20849,22 @@ On the restarted seeds `V` goes from `341.182` to `341.377` (seed 4), `354.546` 
 The bound on `u` is wider than on `V` because both outer fits stop on Newton's decrement at `1e-10`, and on a flat criterion that leaves `u` agreeing to the square root of that tolerance while `V` agrees to rounding.
 
 **Speed.** `engine_recursion` and `engine_recursion_outer` on OpenMP (the benchmarks reported a concurrency of 24), 5 alternating runs against the parent, median of the recursive kernels: every row within `0.91` to `1.06` (median `0.99`) and `0.95` to `1.03` (median `1.00`); the kernels are unchanged. A complete REML fit of a Student t `gas(1, 1)` model on 20 series of 100 units (outer vector of 3), median of 5: `8.0` s and 70 inner fits with the starts at every evaluation, `0.99` s and 28 inner fits through `fit_marginal` (23 warm fits along 11 outer iterations, then the check's 5), the same `V = 867.4813422`; the check found no lower start.
+
+## The inner passes of a recursion with more than 32 local slots (2026-12-17)
+
+**What changed.** `build_row_model` no longer refuses a recursive model whose blocks have more than 32 local slots. Passes A and B of a recursion (`include/laplace/engine/detail/recursion_passes.hpp` for `gas`, `recursion_vector_passes.hpp` for `gas_pq`) keep the unit's local coordinate values `x_l` (`L` doubles) per thread, and now take the same two routes as Pass D and the row kernels: the `stack` route, `x_l` on the thread's stack, when `L <= row_stack_local_capacity` (32) and the scratch route is not forced; otherwise the `scratch` route, `x_l` in a slot of the model's scratch buffer. On the scratch route Pass B runs one thread per unit over a team policy, as the other scratch passes; Pass A, a reduction of `F` over series, runs over a range policy and takes its slot through the unique token, since it uses no team scratch. Pass C keeps no per-thread array: its forward sweep reads `Z_t` from unit `t`'s row of the outer store and writes `Z_{t+1}` straight into the next unit's row, with the same order of operations as before, so it has no bound on `L` (for `gas_pq`, the `S x L` rows of `Z_t`). A new refusal: on the scratch route, one thread's `L` doubles larger than a team's level-1 scratch. The arithmetic of the stack route is unchanged.
+
+**Accuracy and tests.** A new case in `tests/engine/test_recursion_outer_route.cpp`: a Poisson `gas(1, 1)` model on 6 series of 40 units (`d = 0.37`) with 30 extra design columns `0.05 sin(0.37 (j + 1)(k + 1))` on slots 4 to 33, so `L = 34` and every pass, inner and outer, takes the scratch route; the order-4 outer quantities with `A = 2` against central differences (`h = 1e-5`):
+
+| Quantity | gcc | CUDA | Bound |
+|---|---|---|---|
+| `tau` | `8.31e-9` | `8.30e-9` | `3e-8` of the largest entry |
+| `T[v_a]` | `4.03e-10` | `4.00e-10` | `1e-8` |
+| `q_ab` | `5.04e-10` | `5.03e-10` | `5e-8` |
+| `T[v_a, v_b]` against `T[v_a] v_b` | `0` | `0` | `1e-14` relative |
+
+The forced-scratch tests of the recursion suites (`test_recursion_model`, `_crossed`, `_gaspq`, `_score`, `_start_level`, `_outer_route`, bound `1e-13` relative against the stack route) now also run Passes A and B on the scratch route; all pass. The recursion tests, 74 cases, pass on gcc and on the CUDA build. One-thread outputs of the engine, optimizer and penalty tests are identical to the parent's except timings and the new test.
+
+**Speed.** `engine_recursion` at 16 OpenMP threads, 5 alternating runs against the parent, ratio of the median ms of the recursive kernels per row, over the rows whose parent time is at least 1 ms: default mode 48 rows, `0.920` to `1.061`, median `0.999`; `start` 33 rows, `0.957` to `1.075`, median `1.003`; `gaspq` 28 rows, `0.776` to `1.137`, median `1.004`. The extremes are run-to-run noise: on the `gaspq` row of 1000 units the parent's five medians span `3.30` to `4.79` ms and the new ones `3.40` to `5.15` ms.
+
+**Open.** `gas_pq` in the outer passes (piece 6b-2) takes the scratch route with widths that carry the state dimension `S`.
