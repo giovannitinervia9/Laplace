@@ -71,9 +71,9 @@ const char* status_name(lo::optimizer_status status) {
   return "unknown";
 }
 
-// Simulated gas(1, 1) Student t (nu = 5) specification with group effects and identity chart for kappa and xi.
+// Simulated gas(1, 1) Student t (nu = 5) specification with group effects (atanh chart for xi when xi_atanh is true, identity otherwise).
 le::row_model_spec path_spec(int n_series, int T, double kappa, double xi, std::uint64_t seed,
-                             std::vector<double>* truth) {
+                             std::vector<double>* truth, bool xi_atanh = true) {
   constexpr double b0 = 0.3;
   constexpr double b1 = -0.4;
   constexpr double g0 = -0.2;
@@ -83,7 +83,7 @@ le::row_model_spec path_spec(int n_series, int T, double kappa, double xi, std::
   std::vector<double> u_group(static_cast<std::size_t>(n_series));
   for (int g = 0; g < n_series; ++g) u_group[static_cast<std::size_t>(g)] = 0.3 * r.norm();
   if (truth != nullptr) {
-    *truth = {b0, b1, g0, g1, kappa, xi};
+    *truth = {b0, b1, g0, g1, kappa, xi_atanh ? std::atanh(xi) : xi};
     truth->insert(truth->end(), u_group.begin(), u_group.end());
   }
 
@@ -133,6 +133,15 @@ le::row_model_spec path_spec(int n_series, int T, double kappa, double xi, std::
   sig.input[0] = 1;
   sig.link = engine_test::log_link();
   s.nodes = {sig};  // value 4
+  int xi_val = 3;
+  if (xi_atanh) {
+    le::pointwise_node ch;
+    ch.kind = le::pointwise_node_kind::link;
+    ch.input[0] = 3;
+    ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+    s.nodes.push_back(ch);  // value 5
+    xi_val = 5;
+  }
   s.param_value = {0, 4};
   s.distrib_instance = le::make_row_distrib_instance(
       ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
@@ -140,7 +149,7 @@ le::row_model_spec path_spec(int n_series, int T, double kappa, double xi, std::
   s.reduction.recursion.series = ser;
   s.reduction.recursion.order = ord;
   s.reduction.recursion.state_predictor = 0;
-  s.reduction.recursion.step_value = {2, 3};
+  s.reduction.recursion.step_value = {2, xi_val};
   return s;
 }
 
@@ -187,11 +196,6 @@ struct cell_spec {
   double xi;
 };
 
-struct start_pair {
-  double kappa0;
-  double xi0;
-};
-
 struct cold_lower_record {
   std::size_t k;
   double u;
@@ -210,13 +214,6 @@ int run(int argc, char** argv) {
       {"weak", 6, 40, 0.02, 0.7},
       {"long", 10, 100, 0.6, 0.7},
       {"none", 6, 40, 0.0, 0.7},
-  }};
-
-  const std::array<start_pair, 4> cold_starts = {{
-      {0.05, 0.0},
-      {0.05, 0.5},
-      {0.2, 0.0},
-      {0.2, 0.9},
   }};
 
   lo::newton_optimizer<> outer;
@@ -249,16 +246,9 @@ int run(int argc, char** argv) {
       const std::vector<le::penalty_term> pen = {engine_test::group_gaussian_prior(s, 0, 0, 1.0)};
       const std::vector<le::penalty_hyperparameter> hyper = {{engine_test::log_link()}};
 
-      std::vector<double> x_start;
-      try {
-        x_start = le::row_model_start_value<engine_test::recursive_distribs>(m);
-        x_start[4] = 0.05;
-        x_start[5] = 0.5;
-        for (std::size_t j = 6; j < x_start.size(); ++j) x_start[j] = 0.0;
-      } catch (const std::exception&) {
-        x_start = truth;
-        for (std::size_t j = 6; j < x_start.size(); ++j) x_start[j] = 0.0;
-      }
+      const std::vector<std::vector<double>> cold_starts =
+          le::row_model_start_values<engine_test::recursive_distribs>(m);
+      const std::vector<double>& x_start = cold_starts[1];
 
       le::laplace_marginal_criterion<engine_test::recursive_distribs> crit(m, pen, hyper, {}, {}, x_start, tight());
       recording_criterion rec{crit, {}, {}, {}};
@@ -318,10 +308,7 @@ int run(int argc, char** argv) {
         double F_cold_best = std::numeric_limits<double>::infinity();
         double kappa_cold_best = std::numeric_limits<double>::quiet_NaN();
         double xi_cold_best = std::numeric_limits<double>::quiet_NaN();
-        for (const auto& sp : cold_starts) {
-          std::vector<double> x0 = x_start;
-          x0[4] = sp.kappa0;
-          x0[5] = sp.xi0;
+        for (const auto& x0 : cold_starts) {
           try {
             const auto cold_rep = le::fit_inner(obj, point(x0), newton);
             if (lo::optimizer_succeeded(cold_rep.optimizer.status) && std::isfinite(cold_rep.optimizer.value)) {

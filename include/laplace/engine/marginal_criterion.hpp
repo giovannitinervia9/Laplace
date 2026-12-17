@@ -315,6 +315,7 @@ struct marginal_criterion_counts {
   long kink_indefinite_points = 0;      ///< evaluations of the value at a mode where \f$H\f$ is indefinite only through the Schur complement \f$S < 0\f$ of one index at its kink: the continued integral (route (ii))
   long kink_indefinite_refused = 0;     ///< points where \f$H\f$ is not positive definite and route (ii) does not apply: two or more indices at their kink, one through a linear map, a near index off its kink that is not far, a slack not positive, \f$S \ge 0\f$, or the route of Expectation Propagation: \f$+\infty\f$
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
+  long branch_switches = 0;  ///< evaluations on a recursive model whose kept inner optimum came from one of the four cold starts, lower than the warm start's by more than 1e-6: V is not smooth in u there
 };
 
 /**
@@ -323,7 +324,8 @@ struct marginal_criterion_counts {
  *
  * A `curvature_objective` (dense) over the outer vector \f$u\f$ (the free values of the outer
  * hyperparameters, then the coordinates \f$\psi\f$ estimated on the criterion) for the library's
- * optimizers; each new \f$u\f$ runs an inner fit from the previous inner minimum.
+ * optimizers; each new \f$u\f$ runs an inner fit from the previous inner minimum. On a model with
+ * a recursion, every evaluation runs the warm start and the four starts of row_model_start_values().
  *
  * \tparam List distrib_list of the distribs the model may name.
  * \see fit_marginal(), marginal_criterion_counts, penalty_term, penalty_hyperparameter, \ref engine
@@ -397,6 +399,9 @@ class laplace_marginal_criterion {
       prox_.max_iterations = std::max(prox_.max_iterations, inner_newton.max_iterations);
       build_kinks();
     }
+    if constexpr (distrib_list_compiles_recursion_v<List>) {
+      if (m.rec.n_series > 0) cold_ = row_model_start_values<List>(m);
+    }
   }
 
   /**
@@ -444,6 +449,12 @@ class laplace_marginal_criterion {
    * \return Const reference to `marginal_criterion_counts`.
    */
   const marginal_criterion_counts& counts() const { return counts_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether the last evaluation of the value kept a cold start's optimum.
+   * \return `true` when the last evaluation replaced the warm start with one of the cold starts.
+   */
+  bool last_branch_switch() const { return switched_; }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Inner sparse objective holding the penalty terms at the last hyperparameters, and the last assembly.
@@ -681,6 +692,8 @@ class laplace_marginal_criterion {
   inner_objective inner_;
   optimizers::newton_optimizer<> newton_;
   std::vector<double> xhat_;
+  std::vector<std::vector<double>> cold_;
+  bool switched_ = false;
   std::vector<int> held_;
   int q_ = 0;  // integrated coordinates
   bool polish_ = true;
@@ -852,7 +865,18 @@ class laplace_marginal_criterion {
     level_ = std::max(level_, level);
   }
 
+  void add_inner_counts(const inner_fit_report& r) {
+    ++counts_.inner_fits;
+    for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
+    counts_.inner_kernels.seconds += r.kernels.seconds;
+    counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
+    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
+    counts_.inner_kernels.reused += r.kernels.reused;
+    counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
+  }
+
   void fit_value(const optimizers::optimizer_point& u) {
+    switched_ = false;
     const auto theta = natural_hyperparameters(u);
     for (double t : theta)
       if (!std::isfinite(t)) {
@@ -868,15 +892,34 @@ class laplace_marginal_criterion {
     for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
     for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
     auto t0 = clock::now();
-    const auto r = fit_inner(inner_, x0, newton_);
+    inner_fit_report r = fit_inner(inner_, x0, newton_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
-    ++counts_.inner_fits;
-    for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
-    counts_.inner_kernels.seconds += r.kernels.seconds;
-    counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
-    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
-    counts_.inner_kernels.reused += r.kernels.reused;
-    counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
+    add_inner_counts(r);
+    if (!cold_.empty()) {
+      const double inf = std::numeric_limits<double>::infinity();
+      const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
+      double best_cold_val = inf;
+      inner_fit_report best_cold;
+      bool have_cold = false;
+      for (const auto& cs : cold_) {
+        for (int j = 0; j < n_; ++j) x0(j) = held_[j] ? xhat_[j] : cs[j];
+        for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
+        t0 = clock::now();
+        inner_fit_report rc = fit_inner(inner_, x0, newton_);
+        counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+        add_inner_counts(rc);
+        if (optimizers::optimizer_succeeded(rc.optimizer.status) && rc.optimizer.value < best_cold_val) {
+          best_cold_val = rc.optimizer.value;
+          best_cold = std::move(rc);
+          have_cold = true;
+        }
+      }
+      if (have_cold && best_cold_val < warm_val - 1e-6) {
+        r = std::move(best_cold);
+        switched_ = true;
+        ++counts_.branch_switches;
+      }
+    }
     // a stall at the resolution of f ends as converged_at_resolution, a success; a status of stalled
     // is a point the optimizer could not certify, a failure like the others
     if (r.optimizer.status == optimizers::optimizer_status::stalled) ++counts_.inner_stalls;
@@ -1038,13 +1081,7 @@ class laplace_marginal_criterion {
   }
 
   bool record_inner(const inner_fit_report& r) {
-    ++counts_.inner_fits;
-    for (int k = 0; k < 4; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
-    counts_.inner_kernels.seconds += r.kernels.seconds;
-    counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
-    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
-    counts_.inner_kernels.reused += r.kernels.reused;
-    counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);
+    add_inner_counts(r);
     if (r.optimizer.status == optimizers::optimizer_status::stalled) ++counts_.inner_stalls;
     if (!optimizers::optimizer_succeeded(r.optimizer.status)) {
       ++counts_.inner_failures;
@@ -1162,6 +1199,7 @@ class laplace_marginal_criterion {
   static constexpr double kink_pruning_threshold = 7.5;  // z*, fixed (decided 2026-12-07)
 
   void fit_value_kinked(const std::vector<double>& theta) {
+    switched_ = false;
     const double inf = std::numeric_limits<double>::infinity();
     near_active_ = false, cubic_active_ = false, C3_ = 0.0, indefinite_ = false;
     near_.clear(), at_kink_.clear(), zcol_.clear();
@@ -1171,8 +1209,37 @@ class laplace_marginal_criterion {
     for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
     for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
     auto t0 = clock::now();
-    const auto r = fit_inner(*composite_, x0, prox_);
+    inner_fit_report r = fit_inner(*composite_, x0, prox_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+    if (!cold_.empty()) {
+      const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
+      double best_cold_val = inf;
+      inner_fit_report best_cold;
+      bool have_cold = false;
+      for (const auto& cs : cold_) {
+        for (int j = 0; j < n_; ++j) x0(j) = held_[j] ? xhat_[j] : cs[j];
+        for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
+        t0 = clock::now();
+        inner_fit_report rc = fit_inner(*composite_, x0, prox_);
+        counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+        if (optimizers::optimizer_succeeded(rc.optimizer.status) && rc.optimizer.value < best_cold_val) {
+          if (have_cold) add_inner_counts(best_cold);
+          best_cold_val = rc.optimizer.value;
+          best_cold = std::move(rc);
+          have_cold = true;
+        } else {
+          add_inner_counts(rc);
+        }
+      }
+      if (have_cold && best_cold_val < warm_val - 1e-6) {
+        add_inner_counts(r);
+        r = std::move(best_cold);
+        switched_ = true;
+        ++counts_.branch_switches;
+      } else if (have_cold) {
+        add_inner_counts(best_cold);
+      }
+    }
     V_ = inf;
     if (!record_inner(r)) return;
     for (int j = 0; j < n_; ++j) xhat_[j] = r.optimizer.point(j);

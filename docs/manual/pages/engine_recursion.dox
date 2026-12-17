@@ -88,6 +88,8 @@ Both the per-block route and the union route of "Series that cross a grouping" a
 
 \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" (see \ref engine_marginal_laplace "Laplace criterion") runs on a model with a recursion and returns \f$V\f$, its exact gradient, and its exact Hessian in the outer coordinates \f$u\f$ with the observed information in its determinant, on the `dense`, `selected`, and `automatic` inverse routes, with or without a kinked penalty. Setting the determinant information to expected via `set_determinant_information()` throws `std::invalid_argument`. On a recursive model with a kinked penalty, evaluating the criterion throws `std::invalid_argument` when `kink_correction_in_use()` is `marginal_kink_correction::cubic` (the default on the `orthant_sum` route), asking for `marginal_kink_correction::none`, because \f$C_3\f$ needs the order-\f$5\f$ outer pass; under `marginal_kink_correction::none`, \f$V_B\f$ and its derivatives run. Without a kinked penalty, \f$C_3\f$ is zero and nothing is refused.
 
+For inner optimization without a caller-supplied start, a recursive model uses four predefined starts (see \ref engine_inner_fit_recursion_starts "Starts of a recursive model"), and `laplace_marginal_criterion` evaluates the warm start together with those four starts at every new outer point, counting and flagging branch switches (see \ref engine_marginal_branch_switches "Branch switches on a recursive model").
+
 ### Refusals
 
 \ref laplace::engine::build_row_model "build_row_model()" throws `std::invalid_argument` when a recursive model has any of the following:

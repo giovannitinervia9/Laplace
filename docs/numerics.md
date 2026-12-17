@@ -20627,3 +20627,32 @@ Store sizes (`store_bytes`): `nested40` `1088000` (`A = 0`), `2688000` (`1`), `4
 - The `S4` starts in `fit_inner` and at every evaluation of the criterion with the branch-switch flag, and the `atanh` default for `xi` in the specification builders (implemented in the next commit).
 - CUDA measurements of the tests and benchmarks.
 - The scratch and device routes of the outer passes on a recursive model.
+
+## The engine composer, piece 5b: the starts of a recursive model (2026-12-17)
+
+**What changed.** `include/laplace/engine/inner_fit.hpp` (`row_recursion_start_values`, `row_model_start_values<List>()`, `inner_fit_report::starts`, `inner_fit_report::start_kept`, and the `fit_inner(objective, newton)` overloads without `x0` on `row_model_objective` and `row_model_composite_objective`), `include/laplace/engine/marginal_criterion.hpp` (`laplace_marginal_criterion` multistart at every evaluation on recursive models on both the smooth and kinked routes, `marginal_criterion_counts::branch_switches`, and `laplace_marginal_criterion::last_branch_switch()`), and the manual pages `docs/manual/pages/engine_inner_fit.dox`, `docs/manual/pages/engine_marginal_laplace.dox`, and `docs/manual/pages/engine_recursion.dox`.
+
+- **Starts (`inner_fit.hpp`).** `row_recursion_start_values[4][2]` holds the natural values `(kappa0, xi0)` of the four starts of a recursive model in order: `(0.05, 0)`, `(0.05, 0.5)`, `(0.2, 0)`, and `(0.2, 0.9)`. `row_model_start_values<List>(m)` returns the single vector of `row_model_start_value<List>(m)` on a model without a recursion; on a model with a recursion, it returns four starts, each `row_model_start_value<List>(m)` with `(kappa0, xi0)` placed on the recursion's step values through the declared nodes (intercept less offset mean, then the node's inverse map: on the `atanh` chart `xi0` becomes `atanh(xi0)`, and on the `identity` chart `xi0` itself), throwing `std::invalid_argument` when a step value's predictor has no intercept (or reaches a nonlinear node). Called without `x0`, `fit_inner(objective, newton)` on a recursive model runs all four starts and keeps the succeeded optimum with the lowest objective value `F`, recording `inner_fit_report::starts` (starts run) and `start_kept` (index of the kept start) and summing kernel counts over the starts.
+- **Criterion evaluations and branch switches (`marginal_criterion.hpp`).** On a recursive model, at every evaluation of `V(u)`, `laplace_marginal_criterion` fits both the warm start (the previous inner optimum `x^`) and the four starts of `row_model_start_values<List>(m)` (with `fixed` coordinates held at `x^` and `psi` set from `u`), and keeps the succeeded optimum with the lowest `F`. When a cold start is lower than the warm one by more than `1e-6`, the inner optimum has switched branch (`V` is not smooth in `u` there); `counts().branch_switches` counts such evaluations and `last_branch_switch()` says whether the last evaluation was one. The same holds on the kinked route (proximal Newton).
+
+**Measurements and reference.** The inner objective of a `gas` model can have several local minima in `(kappa, xi)`.
+
+- **Cold starts (`benchmarks/engine_recursion_starts.cpp`).** `gas(1, 1)` Student `t` (`nu = 5`) and Poisson, `50` replicates per cell, `20` cells per distrib (`8` starts, `kappa0` in `{0.05, 0.2}` times `xi0` in `{0, 0.5, 0.9, 0.98}` on the `atanh` chart); hit = reaches the best of the `8` starts (`mean / worst cell / worst cell with kappa > 0`):
+
+  | Start set | Student `t` (`mean / worst / worst kappa > 0`) | Poisson (`mean / worst / worst kappa > 0`) |
+  |---|---|---|
+  | Four starts `(0.05, 0), (0.05, 0.5), (0.2, 0), (0.2, 0.9)` | `0.99 / 0.96 / 0.96` | `0.98 / 0.90 / 0.94` |
+  | Pair `(0.05, 0.5) + (0.2, 0)` | `0.95 / 0.70 / 0.86` | `0.96 / 0.74 / 0.90` |
+  | Pair `(0.05, 0) + (0.05, 0.9)` | `0.92 / 0.64 / 0.67` | `0.91 / 0.44 / 0.78` |
+
+  All `8` starts cost about twice the Newton iterations of the four.
+- **Along the outer path (`benchmarks/engine_recursion_path.cpp`).** `6` series of `40`, Student `t` (`nu = 5`), outer Newton from `u = log 0.1`, `30` seeds per cell, `identity` chart; cold lower = an `F` gap above `1e-6`:
+  - `kappa = 0.6`, `xi = 0.7` (`base`): `0/30` seeds and `0/342` evaluations, gap at most `1.7e-13`;
+  - `10` series of `100` (`long`, `kappa = 0.6`, `xi = 0.7`): `0/30` seeds, `0/235` evaluations, gap at most `4.5e-13`;
+  - `kappa = 0.02`: `19/30` seeds, `80/258` evaluations, gap up to `2.8`, `7` outer stalls;
+  - `kappa = 0`: `18/30` seeds, `152/373` evaluations, gap up to `3.5`, `10` outer stalls.
+  About half of the lower cold optima have `|xi| > 1`.
+- **Chart of `xi`.** The engine has no chart of its own for `xi` (it is the link node declared by whoever builds the specification); the specification builders of the tests and benchmarks now declare the `atanh` chart by default and the `identity` chart only when asked, and the starts are given as natural values. Under the `atanh` chart the central-difference check of the inner optimum's stationarity (`h = 1e-5`) measures at most `1.84e-6`, bound `5e-6`.
+- **Reference (`tools/reference/engine_recursive_criterion.py`).** The reference of the criterion against `mpmath` takes the lowest `F` over two inner starts: at `d = 1` a second local minimum has `F = 19.2298030245125` against `24.8214413548652` from the first start.
+
+**Chosen.** The four starts `row_recursion_start_values` in `fit_inner` without `x0` on recursive models, fitting the warm start and the four starts at every evaluation of `laplace_marginal_criterion` on a recursive model (both smooth and kinked routes), and counting and flagging branch switches (`counts().branch_switches` and `last_branch_switch()`) when a cold start beats the warm start by more than `1e-6`.

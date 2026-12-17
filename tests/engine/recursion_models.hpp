@@ -117,10 +117,10 @@ inline le::row_model_spec gas_reference_spec(bool atanh) {
   return s;
 }
 
-// Simulated gas(1, 1) Student t (nu = 5) specification with identity chart for xi.
+// Simulated gas(1, 1) Student t (nu = 5) specification (atanh chart for xi when xi_atanh is true, identity otherwise).
 // When truth is non-null, writes the true parameter vector (six globals, then u_g when group_effect is true).
 inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_effect, std::uint64_t seed,
-                                             std::vector<double>* truth = nullptr) {
+                                             std::vector<double>* truth = nullptr, bool xi_atanh = true) {
   constexpr double b0 = 0.3;
   constexpr double b1 = -0.4;
   constexpr double g0 = -0.2;
@@ -135,7 +135,7 @@ inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_eff
     for (int g = 0; g < n_series; ++g) u_group[g] = 0.3 * r.norm();
   }
   if (truth != nullptr) {
-    *truth = {b0, b1, g0, g1, kappa, xi};
+    *truth = {b0, b1, g0, g1, kappa, xi_atanh ? std::atanh(xi) : xi};
     if (group_effect) truth->insert(truth->end(), u_group.begin(), u_group.end());
   }
 
@@ -187,6 +187,15 @@ inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_eff
   sig.input[0] = 1;
   sig.link = log_link();
   s.nodes = {sig};  // value 4
+  int xi_val = 3;
+  if (xi_atanh) {
+    le::pointwise_node ch;
+    ch.kind = le::pointwise_node_kind::link;
+    ch.input[0] = 3;
+    ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+    s.nodes.push_back(ch);  // value 5
+    xi_val = 5;
+  }
   s.param_value = {0, 4};
   s.distrib_instance = le::make_row_distrib_instance(
       ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
@@ -194,7 +203,7 @@ inline le::row_model_spec gas_simulated_spec(int n_series, int T, bool group_eff
   s.reduction.recursion.series = ser;
   s.reduction.recursion.order = ord;
   s.reduction.recursion.state_predictor = 0;
-  s.reduction.recursion.step_value = {2, 3};
+  s.reduction.recursion.step_value = {2, xi_val};
   return s;
 }
 
@@ -268,11 +277,12 @@ inline le::row_model_spec gas_crossed_reference_spec() {
   return s;
 }
 
-// Simulated crossed-panel gas(1, 1) Student t (nu = 5) specification with identity chart for xi.
+// Simulated crossed-panel gas(1, 1) Student t (nu = 5) specification (atanh chart for xi when xi_atanh is true, identity otherwise).
 // Firms are the series, years are the first grouping, and firm effects are an optional crossed grouping.
 // When truth is non-null, writes the true parameter vector (six globals, years year effects, and firms firm effects when firm_effect is true).
 inline le::row_model_spec gas_crossed_spec(int firms, int years, int run_min, int run_max, bool firm_effect,
-                                           std::uint64_t seed, std::vector<double>* truth = nullptr) {
+                                           std::uint64_t seed, std::vector<double>* truth = nullptr,
+                                           bool xi_atanh = true) {
   if (run_min < 1 || run_min > run_max || run_max > years)
     throw std::invalid_argument("gas_crossed_spec: require 1 <= run_min <= run_max <= years");
 
@@ -292,7 +302,7 @@ inline le::row_model_spec gas_crossed_spec(int firms, int years, int run_min, in
     for (int f_idx = 0; f_idx < firms; ++f_idx) u_firm[f_idx] = 0.3 * r.norm();
   }
   if (truth != nullptr) {
-    *truth = {b0, b1, g0, g1, kappa, xi};
+    *truth = {b0, b1, g0, g1, kappa, xi_atanh ? std::atanh(xi) : xi};
     truth->insert(truth->end(), a_year.begin(), a_year.end());
     if (firm_effect) truth->insert(truth->end(), u_firm.begin(), u_firm.end());
   }
@@ -347,6 +357,15 @@ inline le::row_model_spec gas_crossed_spec(int firms, int years, int run_min, in
   sig.input[0] = 1;
   sig.link = log_link();
   s.nodes = {sig};  // value 4
+  int xi_val = 3;
+  if (xi_atanh) {
+    le::pointwise_node ch;
+    ch.kind = le::pointwise_node_kind::link;
+    ch.input[0] = 3;
+    ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+    s.nodes.push_back(ch);  // value 5
+    xi_val = 5;
+  }
   s.param_value = {0, 4};
   s.distrib_instance = le::make_row_distrib_instance(
       ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
@@ -354,7 +373,7 @@ inline le::row_model_spec gas_crossed_spec(int firms, int years, int run_min, in
   s.reduction.recursion.series = firm;
   s.reduction.recursion.order = ord;
   s.reduction.recursion.state_predictor = 0;
-  s.reduction.recursion.step_value = {2, 3};
+  s.reduction.recursion.step_value = {2, xi_val};
   return s;
 }
 
@@ -463,7 +482,8 @@ inline le::row_model_spec score_reference_spec(const std::string& model, double 
 
 // Simulated scaled-score GAS(1, 1) specification (t, gamma, or poisson) without a group effect.
 inline le::row_model_spec score_simulated_spec(const std::string& model, int n_series, int T, double d,
-                                               std::uint64_t seed, std::vector<double>* truth = nullptr) {
+                                               std::uint64_t seed, std::vector<double>* truth = nullptr,
+                                               bool xi_atanh = true) {
   rng r(seed);
   std::mt19937_64 mt(seed);
   const int n = n_series * T;
@@ -477,7 +497,7 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
 
   if (model == "t") {
     constexpr double b0 = 0.3, b1 = -0.4, g0 = -0.2, g1 = 0.25, kappa = 0.3, xi = 0.8;
-    if (truth != nullptr) *truth = {b0, b1, g0, g1, kappa, xi};
+    if (truth != nullptr) *truth = {b0, b1, g0, g1, kappa, xi_atanh ? std::atanh(xi) : xi};
     for (int s_idx = 0; s_idx < n_series; ++s_idx) {
       double f = 0.0;
       for (int t = 0; t < T; ++t) {
@@ -501,7 +521,7 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
     }
   } else if (model == "gamma") {
     constexpr double b0 = 0.2, b1 = 0.3, g0 = -0.5, g1 = 0.2, kappa = 0.2, xi = 0.8;
-    if (truth != nullptr) *truth = {b0, b1, g0, g1, kappa, xi};
+    if (truth != nullptr) *truth = {b0, b1, g0, g1, kappa, xi_atanh ? std::atanh(xi) : xi};
     for (int s_idx = 0; s_idx < n_series; ++s_idx) {
       double f = 0.0;
       for (int t = 0; t < T; ++t) {
@@ -524,7 +544,7 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
     }
   } else if (model == "poisson") {
     constexpr double b0 = 0.4, b1 = 0.3, kappa = 0.15, xi = 0.8;
-    if (truth != nullptr) *truth = {b0, b1, kappa, xi};
+    if (truth != nullptr) *truth = {b0, b1, kappa, xi_atanh ? std::atanh(xi) : xi};
     for (int s_idx = 0; s_idx < n_series; ++s_idx) {
       double f = 0.0;
       for (int t = 0; t < T; ++t) {
@@ -567,10 +587,19 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
     sig.input[0] = 1;
     sig.link = log_link();
     s.nodes = {sig};  // value 4
+    int xi_val = 3;
+    if (xi_atanh) {
+      le::pointwise_node ch;
+      ch.kind = le::pointwise_node_kind::link;
+      ch.input[0] = 3;
+      ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+      s.nodes.push_back(ch);  // value 5
+      xi_val = 5;
+    }
     s.param_value = {0, 4};
     s.distrib_instance = le::make_row_distrib_instance(
         ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
-    s.reduction.recursion.step_value = {2, 3};
+    s.reduction.recursion.step_value = {2, xi_val};
   } else if (model == "gamma") {
     s.distrib = 1;
     s.n_predictors = 4;
@@ -586,8 +615,17 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
     phi_node.input[0] = 1;
     phi_node.link = log_link();
     s.nodes = {mu_node, phi_node};  // values 4, 5
+    int xi_val = 3;
+    if (xi_atanh) {
+      le::pointwise_node ch;
+      ch.kind = le::pointwise_node_kind::link;
+      ch.input[0] = 3;
+      ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+      s.nodes.push_back(ch);  // value 6
+      xi_val = 6;
+    }
     s.param_value = {4, 5};
-    s.reduction.recursion.step_value = {2, 3};
+    s.reduction.recursion.step_value = {2, xi_val};
   } else {
     s.distrib = 2;
     s.n_predictors = 3;
@@ -599,8 +637,17 @@ inline le::row_model_spec score_simulated_spec(const std::string& model, int n_s
     mu_node.input[0] = 0;
     mu_node.link = log_link();
     s.nodes = {mu_node};  // value 3
+    int xi_val = 2;
+    if (xi_atanh) {
+      le::pointwise_node ch;
+      ch.kind = le::pointwise_node_kind::link;
+      ch.input[0] = 2;
+      ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+      s.nodes.push_back(ch);  // value 4
+      xi_val = 4;
+    }
     s.param_value = {3};
-    s.reduction.recursion.step_value = {1, 2};
+    s.reduction.recursion.step_value = {1, xi_val};
   }
   return s;
 }

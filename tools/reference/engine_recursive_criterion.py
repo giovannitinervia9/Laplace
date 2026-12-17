@@ -10,10 +10,11 @@ on the identity chart (N = 9).
 
 Inner objective F(x; u) = -sum l_t + sum_s (r_s^2 / (2 * tau^2) + log(tau) + log(2 * pi) / 2)
 with tau = exp(u). Marginal criterion V(u) = F(xhat; u) + (1/2) * log det H - (9/2) * log(2 * pi),
-where H is the 9 x 9 Hessian of F in x at the inner minimum xhat.
+where H is the 9 x 9 Hessian of F in x at the inner minimum xhat. The inner optimum is the lowest F
+over the starts in X_STARTS_STR, the second of which lies in the basin of a lower minimum at d = 1.
 
 Evaluated at u0 = log(0.4) for d in {0, 1} at 40 and 60 decimal digits (inner solve at working
-precision at least dps + 20); exits with status 1 if any inner solve fails, if H at xhat is not
+precision at least dps + 20); exits with status 1 if no start converges, if H at xhat is not
 positive definite, or if V, V', or V'' differ by more than 1e-20 * max(1, |value|) between the two
 precisions.
 
@@ -28,7 +29,11 @@ import mpmath as mp
 
 N_SERIES = 3
 T_POINTS = 20
-X_START_STR = ("0.3", "-0.4", "-0.2", "0.25", "0.1", "0.5", "0.0", "0.0", "0.0")
+X_STARTS_STR = (
+    ("0.3", "-0.4", "-0.2", "0.25", "0.1", "0.5", "0.0", "0.0", "0.0"),
+    ("0.4", "-0.17", "-1.5", "0.1", "0.9", "-0.5", "-0.4", "0.1", "0.3"),
+)
+N_COORD = 9
 SCORE_POWERS = (0, 1)
 
 
@@ -233,8 +238,21 @@ def solve_inner(u, d, data, x_init, L_init, inner_dps):
 def compute_for_d(d, data, dps):
     with mp.workdps(dps):
         u0 = mp.log(mp.mpf("0.4"))
-        x_start = [mp.mpf(float(s)) for s in X_START_STR]
-        v0, xhat0, L0 = solve_inner(u0, d, data, x_start, None, dps + 20)
+        best = None
+        for k, start_str in enumerate(X_STARTS_STR):
+            x_start = [mp.mpf(float(s)) for s in start_str]
+            try:
+                v, xhat, L = solve_inner(u0, d, data, x_start, None, dps + 20)
+            except RuntimeError as exc:
+                print("d=%d start %d failed: %s" % (d, k, exc), file=sys.stderr)
+                continue
+            f = objective(xhat, u0, d, data)
+            print("d=%d start %d: F %s V %s" % (d, k, mp.nstr(f, 20), mp.nstr(v, 20)), file=sys.stderr)
+            if best is None or f < best[0]:
+                best = (f, v, xhat, L)
+        if best is None:
+            raise RuntimeError("d=%d no start converged" % d)
+        _, v0, xhat0, L0 = best
 
         def v_of_u(u):
             inner_dps = max(mp.mp.dps, dps + 20)
@@ -272,7 +290,7 @@ def main():
                     if abs(a60 - a40) > tol * scale:
                         print("FAIL d=%d %s diff %s (scale %s)" % (d, name, abs(a60 - a40), scale), file=sys.stderr)
                         sys.exit(1)
-                for i in range(len(X_START_STR)):
+                for i in range(N_COORD):
                     scale = max(mp.mpf(1), abs(x60[i]))
                     if abs(x60[i] - x40[i]) > tol * scale:
                         print("FAIL d=%d xhat[%d] diff %s" % (d, i, abs(x60[i] - x40[i])), file=sys.stderr)

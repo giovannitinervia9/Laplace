@@ -295,6 +295,55 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
   throw std::invalid_argument("row_model_start_value: " + what + "; give x0");
 }
 
+inline void model_intercepts(const row_model& m, std::vector<int>& intercept, std::vector<double>& offset_mean) {
+  const auto& V = m.view;
+  const int n = V.n, R = V.R;
+  const auto dv = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_value);
+  const auto ds = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_slot);
+  const auto ep = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.entry_predictor);
+  intercept.assign(R, -1);
+  for (int e = 0; e < V.width; ++e) {
+    const int r = ep(e), c = ds(0, e);
+    if (intercept[r] >= 0 || c < 0 || c >= V.n_global) continue;
+    bool one = true;
+    for (int i = 0; one && i < n; ++i) one = ds(i, e) == c && dv(i, e) == 1.0;
+    if (one) intercept[r] = c;
+  }
+  offset_mean.assign(R, 0.0);
+  if (V.has_offset) {
+    const auto off = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.offset);
+    for (int r = 0; r < R; ++r) {
+      for (int i = 0; i < n; ++i) offset_mean[r] += off(i, r);
+      offset_mean[r] /= n;
+    }
+  }
+}
+
+// Place value k at a: on the intercept of its predictor, through the links of a chain of link nodes.
+inline void place_model_value(const row_model_view& V, const std::vector<int>& intercept,
+                              const std::vector<double>& offset_mean, std::vector<double>& x, int k, double a) {
+  const int R = V.R;
+  if (k < R) {
+    if (intercept[k] >= 0 && std::isfinite(a)) x[intercept[k]] = a - offset_mean[k];
+    return;
+  }
+  const auto& nd = V.nodes[k - R];
+  if (nd.kind == pointwise_node_kind::smooth_of_value) {
+    // Set the constant smooth s = a: every B-spline coefficient is a (partition of unity),
+    // or the Legendre coefficient of degree 0 is a * sqrt(upper - lower) and the rest are 0.
+    if (!std::isfinite(a)) return;
+    const smooth_of_value_block& sb = V.smooth;
+    const int J = smooth_of_value_node_type::dimension(sb);
+    for (int j = 0; j < J; ++j)
+      x[sb.coefficient_first + j] = sb.basis == smooth_basis_kind::bspline ? a
+                                    : j == 0 ? a * std::sqrt(sb.legendre.upper - sb.legendre.lower) : 0.0;
+    return;
+  }
+  if (!declare_node(nd).has_inverse)
+    refuse("a node's input is the output of nonlinear node " + std::to_string(k - R) + ", which has no inverse");
+  place_model_value(V, intercept, offset_mean, x, nd.input[0], node_inverse(nd, a));
+}
+
 }  // namespace detail_inner_start
 
 /**
@@ -346,53 +395,15 @@ std::vector<double> row_model_start_value(const row_model& m) {
   }(List{});
 
   // the intercept of each predictor and the mean of its offset
-  const auto dv = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_value);
-  const auto ds = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.design_slot);
-  const auto ep = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.entry_predictor);
-  std::vector<int> intercept(R, -1);
-  for (int e = 0; e < V.width; ++e) {
-    const int r = ep(e), c = ds(0, e);
-    if (intercept[r] >= 0 || c < 0 || c >= V.n_global) continue;
-    bool one = true;
-    for (int i = 0; one && i < n; ++i) one = ds(i, e) == c && dv(i, e) == 1.0;
-    if (one) intercept[r] = c;
-  }
-  std::vector<double> offset_mean(R, 0.0);
-  if (V.has_offset) {
-    const auto off = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.offset);
-    for (int r = 0; r < R; ++r) {
-      for (int i = 0; i < n; ++i) offset_mean[r] += off(i, r);
-      offset_mean[r] /= n;
-    }
-  }
+  std::vector<int> intercept;
+  std::vector<double> offset_mean;
+  detail_inner_start::model_intercepts(m, intercept, offset_mean);
 
   std::vector<double> x(N, 0.0);
-  // value k at a: on the intercept of its predictor, through the links of a chain of link nodes
-  auto place = [&](auto&& self, int k, double a) -> void {
-    if (k < R) {
-      if (intercept[k] >= 0 && std::isfinite(a)) x[intercept[k]] = a - offset_mean[k];
-      return;
-    }
-    const auto& nd = V.nodes[k - R];
-    if (nd.kind == pointwise_node_kind::smooth_of_value) {
-      // Set the constant smooth s = a: every B-spline coefficient is a (partition of unity),
-      // or the Legendre coefficient of degree 0 is a * sqrt(upper - lower) and the rest are 0.
-      if (!std::isfinite(a)) return;
-      const smooth_of_value_block& sb = V.smooth;
-      const int J = smooth_of_value_node_type::dimension(sb);
-      for (int j = 0; j < J; ++j)
-        x[sb.coefficient_first + j] = sb.basis == smooth_basis_kind::bspline ? a
-                                      : j == 0 ? a * std::sqrt(sb.legendre.upper - sb.legendre.lower) : 0.0;
-      return;
-    }
-    if (!declare_node(nd).has_inverse)
-      refuse("a node's input is the output of nonlinear node " + std::to_string(k - R) + ", which has no inverse");
-    self(self, nd.input[0], node_inverse(nd, a));
-  };
   for (int p = 0; p < V.P; ++p) {
     const int k = V.param_value[p];
     if (k < R || declare_node(V.nodes[k - R]).has_inverse || V.nodes[k - R].kind == pointwise_node_kind::smooth_of_value) {
-      place(place, k, theta[p]);
+      detail_inner_start::place_model_value(V, intercept, offset_mean, x, k, theta[p]);
       continue;
     }
     const auto& nd = V.nodes[k - R];
@@ -410,9 +421,65 @@ std::vector<double> row_model_start_value(const row_model& m) {
     } catch (const std::invalid_argument& e) {
       refuse("node " + std::to_string(k - R) + ": " + e.what());
     }
-    for (int j = 0; j < nd.n_inputs(); ++j) place(place, nd.input[j], in[j]);
+    for (int j = 0; j < nd.n_inputs(); ++j)
+      detail_inner_start::place_model_value(V, intercept, offset_mean, x, nd.input[j], in[j]);
   }
   return x;
+}
+
+/// The natural values (kappa0, xi0) of the four starts of a recursive model, in order.
+inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 0.5}, {0.2, 0.0}, {0.2, 0.9}};
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief Starting vectors of the inner fit read from the model's declarations and its data, without a fit.
+ *
+ * Returns a single vector equal to row_model_start_value() on a model without a recursion. On a model
+ * with a recursion (`m.rec.n_series > 0`), returns four vectors: each starts from row_model_start_value()
+ * and places the natural values \f$(\kappa_0, \xi_0)\f$ of row_recursion_start_values onto the recursion's
+ * two step values (`m.rec.step_value[0]` and `m.rec.step_value[1]`) through the same placing rule
+ * (intercept less offset mean, following any chain of link nodes through their inverses).
+ *
+ * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
+ * ends on a linear predictor that has no intercept.
+ *
+ * \tparam List `distrib_list` of the distribs the model may name.
+ * \param m Built model.
+ * \return One start on a non-recursive model, four starts on a recursive model; each of length \f$N\f$.
+ * \see row_model_start_value(), row_recursion_start_values, fit_inner(), \ref engine
+ */
+template <class List>
+std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
+  std::vector<double> base = row_model_start_value<List>(m);
+  if (m.rec.n_series <= 0) return {std::move(base)};
+  std::vector<int> intercept;
+  std::vector<double> offset_mean;
+  detail_inner_start::model_intercepts(m, intercept, offset_mean);
+  const auto& V = m.view;
+  const int R = V.R;
+  for (int j = 0; j < 2; ++j) {
+    const int k = m.rec.step_value[j];
+    int cur = k;
+    while (cur >= R) {
+      const auto& nd = V.nodes[cur - R];
+      if (nd.kind == pointwise_node_kind::smooth_of_value) break;
+      if (!declare_node(nd).has_inverse)
+        detail_inner_start::refuse("a node's input is the output of nonlinear node " + std::to_string(cur - R) +
+                                   ", which has no inverse");
+      cur = nd.input[0];
+    }
+    if (cur < R && intercept[cur] < 0)
+      detail_inner_start::refuse("the recursion's step value " + std::to_string(k) + " reaches linear predictor " +
+                                 std::to_string(cur) + ", which has no intercept to start from");
+  }
+  std::vector<std::vector<double>> xs(4, base);
+  for (int s = 0; s < 4; ++s) {
+    detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[0],
+                                          row_recursion_start_values[s][0]);
+    detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[1],
+                                          row_recursion_start_values[s][1]);
+  }
+  return xs;
 }
 
 /**
@@ -966,6 +1033,8 @@ class row_model_composite_objective {
 struct inner_fit_report {
   optimizers::optimizer_report optimizer;
   row_kernel_counts kernels;
+  int starts = 1;      ///< starts run (4 on a recursive model without x0)
+  int start_kept = 0;  ///< index of the start whose optimum was kept
 };
 
 /**
@@ -1006,48 +1075,87 @@ struct model_access {
 template <class T>
 concept optimizer_options = !std::is_convertible_v<T, optimizers::optimizer_point>;
 
+template <class List, class Objective, class Newton>
+inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
+  const auto xs = row_model_start_values<List>(model_access::of(objective));
+  const int n_starts = static_cast<int>(xs.size());
+  inner_fit_report kept;
+  bool have_success = false;
+  int kept_idx = 0;
+  row_kernel_counts total;
+  for (int s = 0; s < n_starts; ++s) {
+    optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", xs[s].size());
+    for (std::size_t j = 0; j < xs[s].size(); ++j) x0(j) = xs[s][j];
+    inner_fit_report r = laplace::engine::fit_inner(objective, optimizers::optimizer_point(x0), newton);
+    if (s == 0) {
+      total = r.kernels;
+      kept = std::move(r);
+      have_success = optimizers::optimizer_succeeded(kept.optimizer.status);
+      kept_idx = 0;
+    } else {
+      for (int k = 0; k < 4; ++k) total.calls[k] += r.kernels.calls[k];
+      total.seconds += r.kernels.seconds;
+      total.expected_fallbacks += r.kernels.expected_fallbacks;
+      total.expected_not_finite += r.kernels.expected_not_finite;
+      total.expected_unavailable += r.kernels.expected_unavailable;
+      total.reused += r.kernels.reused;
+      total.accumulator_route_used = r.kernels.accumulator_route_used;
+      const bool ok = optimizers::optimizer_succeeded(r.optimizer.status);
+      if (ok && (!have_success || r.optimizer.value < kept.optimizer.value)) {
+        kept = std::move(r);
+        have_success = true;
+        kept_idx = s;
+      }
+    }
+  }
+  kept.kernels = total;
+  kept.starts = n_starts;
+  kept.start_kept = kept_idx;
+  return kept;
+}
+
 }  // namespace detail_inner_start
 
 /**
  * \ingroup engine_inner_fit
- * \brief As fit_inner(objective, x0, newton), from row_model_start_value() of the objective's model.
+ * \brief As fit_inner(objective, x0, newton), from row_model_start_values() of the objective's model.
  *
- * Held coordinates are held at their value in that start.
+ * On a model without a recursion, runs the single start of row_model_start_value(); on a recursive
+ * model, runs all four starts of row_model_start_values() and keeps the succeeded optimum with the
+ * lowest objective value. Held coordinates are held at their value in each start.
  *
  * \tparam List distrib_list of the objective.
  * \tparam Curvature Curvature matrix of the objective.
  * \tparam Newton Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param objective Inner objective.
  * \param newton Configured `newton_optimizer` options.
- * \return As fit_inner(objective, x0, newton).
- * \see row_model_start_value(), \ref engine
+ * \return As fit_inner(objective, x0, newton), with `starts`, `start_kept`, and summed kernel counts.
+ * \see row_model_start_values(), \ref engine
  */
 template <class List, class Curvature, detail_inner_start::optimizer_options Newton = optimizers::newton_optimizer<>>
 inner_fit_report fit_inner(row_model_objective<List, Curvature>& objective, const Newton& newton = {}) {
-  const auto x = row_model_start_value<List>(detail_inner_start::model_access::of(objective));
-  optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", x.size());
-  for (std::size_t j = 0; j < x.size(); ++j) x0(j) = x[j];
-  return fit_inner(objective, optimizers::optimizer_point(x0), newton);
+  return detail_inner_start::fit_inner_starts<List>(objective, newton);
 }
 
 /**
  * \ingroup engine_inner_fit
- * \brief As fit_inner(objective, x0, newton) for the composite objective, from row_model_start_value() of its model.
+ * \brief As fit_inner(objective, x0, newton) for the composite objective, from row_model_start_values() of its model.
+ *
+ * On a model without a recursion, runs the single start of row_model_start_value(); on a recursive
+ * model, runs all four starts of row_model_start_values() and keeps the succeeded optimum with the
+ * lowest objective value.
  *
  * \tparam List distrib_list of the objective.
  * \tparam Curvature Curvature matrix of the smooth part.
  * \tparam Newton Optimizer type (a proximal Newton optimizer for this objective).
  * \param objective Composite inner objective.
  * \param newton Configured optimizer options.
- * \return As fit_inner(objective, x0, newton).
- * \see row_model_start_value(), \ref engine
+ * \return As fit_inner(objective, x0, newton), with `starts`, `start_kept`, and summed kernel counts.
+ * \see row_model_start_values(), \ref engine
  */
 template <class List, class Curvature, detail_inner_start::optimizer_options Newton>
 inner_fit_report fit_inner(row_model_composite_objective<List, Curvature>& objective, const Newton& newton) {
-  const auto x = row_model_start_value<List>(detail_inner_start::model_access::of(objective));
-  optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", x.size());
-  for (std::size_t j = 0; j < x.size(); ++j) x0(j) = x[j];
-  return fit_inner(objective, optimizers::optimizer_point(x0), newton);
+  return detail_inner_start::fit_inner_starts<List>(objective, newton);
 }
 
 }  // namespace laplace::engine
