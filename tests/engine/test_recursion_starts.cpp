@@ -1,6 +1,7 @@
 // Tests for starting values and multistart inner fits on recursive row models:
 // row_model_start_values on atanh, identity, and non-recursive models,
 // fit_inner without x0 over the four starts, branch switches in laplace_marginal_criterion,
+// fit_marginal's final check of the starts, the criterion's switch,
 // and refusal when a step value's predictor has no intercept.
 // Host code: the kernels are launched by the library's functions.
 
@@ -205,6 +206,151 @@ TEST_CASE("engine: recursion criterion branch switch at kappa = 0") {
     MESSAGE(std::string("base seed 1: branch_switches="), crit.counts().branch_switches);
     CHECK(crit.counts().branch_switches == 0);
   }
+}
+
+// Per-step S4 reference: the same criterion with the starts at every evaluation, minimized directly.
+lo::optimizer_report fit_with_starts_every_step(const le::row_model& m, const std::vector<le::penalty_term>& pen,
+                                                const std::vector<le::penalty_hyperparameter>& hyper,
+                                                const std::vector<double>& x0, const lo::newton_optimizer<>& outer) {
+  le::laplace_marginal_criterion<recursive_distribs> c(m, pen, hyper, {}, {}, x0, tight());
+  return lo::minimize(outer, c, vec({std::log(0.1)}));
+}
+
+// Weak kappa (6 x 40, kappa 0.02): seed 4 restarts after a converged first fit, seed 22 after a stalled one
+// (measured over seeds 1 to 30). The restarted V is higher than the first fit's (the inner optimum moves to the
+// lower branch); it equals the fit with the starts at every step.
+TEST_CASE("engine: fit_marginal checks the recursion starts at the end, weak kappa") {
+  for (const std::uint64_t seed : {std::uint64_t{4}, std::uint64_t{22}}) {
+    const le::row_model_spec s = path_spec(6, 40, 0.02, 0.7, seed, nullptr, false);
+    const le::row_model m = le::build_row_model(s, 2, 16);
+    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+    const std::vector<std::vector<double>> starts = le::row_model_start_values<recursive_distribs>(m);
+    le::laplace_marginal_criterion<recursive_distribs> crit(m, pen, hyper, {}, {}, starts[1], tight());
+    lo::newton_optimizer<> outer;
+    outer.stop_rule.tolerance = 1e-10;
+
+    const le::marginal_fit_report r = le::fit_marginal(crit, vec({std::log(0.1)}), outer);
+    const lo::optimizer_report ref = fit_with_starts_every_step(m, pen, hyper, starts[1], outer);
+    le::laplace_marginal_criterion<recursive_distribs> crit2(m, pen, hyper, {}, {}, r.inner_point, tight());
+    const double v2 = crit2.value(r.optimizer.point);
+    const double eV = std::abs(r.optimizer.value - ref.value) / (1.0 + std::abs(ref.value));
+    const double eu = std::abs(r.optimizer.point(0) - ref.point(0)) / (1.0 + std::abs(ref.point(0)));
+    const double e2 = std::abs(v2 - r.optimizer.value) / (1.0 + std::abs(r.optimizer.value));
+    MESSAGE("weak kappa seed ", seed, ": F warm ", r.inner_value_warm_at_check, " F start ", r.inner_value_start_at_check,
+            ", V before restart ", r.value_before_restart, " (", r.outer_iterations_before_restart, " iterations), V ",
+            r.optimizer.value, " (", r.optimizer.iterations, "), per-step starts V ", ref.value, " u ", ref.point(0),
+            ": rel errors V ", eV, " u ", eu, ", recheck ", e2, ", inner fits ", r.counts.inner_fits);
+    REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+    REQUIRE(lo::optimizer_succeeded(ref.status));
+    CHECK(r.recursion_start_checked);
+    REQUIRE(r.recursion_start_restarted);
+    CHECK(r.inner_value_start_at_check < r.inner_value_warm_at_check - 1e-6);
+    CHECK(std::isfinite(r.value_before_restart));
+    CHECK(crit.recursion_starts());
+    CHECK(!crit2.last_branch_switch());  // no start beats the restarted point
+    CHECK(e2 <= 1e-8);  // measured 0 and 1.7e-16
+    CHECK(eV <= 1e-8);  // measured 1.1e-14 and 3.3e-14
+    // both outer fits stop on Newton's decrement at 1e-10, which leaves u known to about its square root:
+    // measured 5.0e-7 (seed 4) and 7.9e-7 (seed 22), while V agrees to 3.3e-14
+    CHECK(eu <= 2e-6);
+  }
+}
+
+TEST_CASE("engine: fit_marginal checks the recursion starts at the end, identified") {
+  const le::row_model_spec s = path_spec(10, 100, 0.6, 0.7, 1, nullptr, false);
+  const le::row_model m = le::build_row_model(s, 2, 16);
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+  const std::vector<std::vector<double>> starts = le::row_model_start_values<recursive_distribs>(m);
+  le::laplace_marginal_criterion<recursive_distribs> c_on(m, pen, hyper, {}, {}, starts[1], tight());
+  le::laplace_marginal_criterion<recursive_distribs> c_off(m, pen, hyper, {}, {}, starts[1], tight());
+  c_off.set_recursion_starts(false);
+  lo::newton_optimizer<> outer;
+  outer.stop_rule.tolerance = 1e-10;
+  const lo::optimizer_vector u0 = vec({std::log(0.1)});
+
+  const le::marginal_fit_report ron = le::fit_marginal(c_on, u0, outer);
+  const le::marginal_fit_report roff = le::fit_marginal(c_off, u0, outer);
+  REQUIRE(lo::optimizer_succeeded(ron.optimizer.status));
+  REQUIRE(lo::optimizer_succeeded(roff.optimizer.status));
+  CHECK(ron.recursion_start_checked);
+  CHECK(!ron.recursion_start_restarted);
+  CHECK(!roff.recursion_start_checked);
+  CHECK(!roff.recursion_start_restarted);
+  CHECK(!c_off.recursion_starts());
+  CHECK(ron.inner_value_start_at_check >= ron.inner_value_warm_at_check - 1e-6);
+
+  CHECK(ron.optimizer.value == roff.optimizer.value);
+  CHECK(ron.optimizer.point(0) == roff.optimizer.point(0));
+  CHECK(ron.optimizer.iterations == roff.optimizer.iterations);
+  CHECK(ron.inner_point == roff.inner_point);
+
+  CHECK(c_on.n_recursion_starts() == 4);
+  CHECK(ron.counts.inner_fits == roff.counts.inner_fits + 1 + c_on.n_recursion_starts());
+  CHECK(ron.counts.branch_switches == 0);
+
+  MESSAGE(std::string("identified: inner_fits_on="), ron.counts.inner_fits,
+          std::string(" inner_fits_off="), roff.counts.inner_fits,
+          std::string(" branch_switches="), ron.counts.branch_switches,
+          std::string(" value_on="), ron.optimizer.value,
+          std::string(" value_off="), roff.optimizer.value,
+          std::string(" inner_warm="), ron.inner_value_warm_at_check,
+          std::string(" inner_start="), ron.inner_value_start_at_check);
+}
+
+TEST_CASE("engine: recursion starts switch of the criterion") {
+  const le::row_model_spec s = path_spec(6, 40, 0.6, 0.7, 1, nullptr, false);
+  const le::row_model m = le::build_row_model(s, 2, 16);
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
+  const std::vector<std::vector<double>> starts = le::row_model_start_values<recursive_distribs>(m);
+  le::laplace_marginal_criterion<recursive_distribs> crit(m, pen, hyper, {}, {}, starts[1], tight());
+
+  CHECK(crit.recursion_starts());
+  CHECK(crit.n_recursion_starts() == 4);
+
+  const double v1 = crit.value(vec({std::log(0.2)}));
+  CHECK(crit.counts().inner_fits == 5);
+  CHECK(std::isfinite(crit.last_warm_inner_value()));
+  CHECK(std::isfinite(crit.last_start_inner_value()));
+  const double warm1 = crit.last_warm_inner_value();
+  const double start1 = crit.last_start_inner_value();
+
+  crit.set_recursion_starts(false);
+  const double v2 = crit.value(vec({std::log(0.3)}));
+  CHECK(crit.counts().inner_fits == 6);
+  CHECK(std::isnan(crit.last_warm_inner_value()));
+  CHECK(std::isnan(crit.last_start_inner_value()));
+
+  (void)crit.value(vec({std::log(0.3)}));
+  CHECK(crit.counts().inner_fits == 6);
+
+  crit.set_recursion_starts(true);
+  const double v3 = crit.value(vec({std::log(0.3)}));
+  CHECK(crit.counts().inner_fits == 11);
+
+  MESSAGE(std::string("switch: v1="), v1,
+          std::string(" warm1="), warm1,
+          std::string(" start1="), start1,
+          std::string(" v2="), v2,
+          std::string(" v3="), v3,
+          std::string(" inner_fits="), crit.counts().inner_fits);
+
+  const le::row_model_spec sg = gauss_spec(400, 10, 31);
+  const le::row_model mg = le::build_row_model(sg, 2, 16);
+  const std::vector<le::penalty_term> peng = {group_gaussian_prior(sg, 0, 0, 1.0)};
+  const std::vector<double> x0g(static_cast<std::size_t>(sg.n_global + sg.n_groups), 0.0);
+  le::laplace_marginal_criterion<engine_distribs> critg(mg, peng, hyper, {}, {}, x0g, tight());
+  CHECK(critg.n_recursion_starts() == 0);
+  lo::newton_optimizer<> outer;
+  outer.stop_rule.tolerance = 1e-10;
+  const le::marginal_fit_report rg = le::fit_marginal(critg, vec({std::log(0.1)}), outer);
+  REQUIRE(lo::optimizer_succeeded(rg.optimizer.status));
+  CHECK(!rg.recursion_start_checked);
+  CHECK(!rg.recursion_start_restarted);
+  MESSAGE(std::string("non-recursive gauss: value="), rg.optimizer.value,
+          std::string(" inner_fits="), rg.counts.inner_fits);
 }
 
 TEST_CASE("engine: recursion start refusal") {

@@ -20819,3 +20819,33 @@ On the crossed panels the contributions of the passes are added through a `Scatt
 With many series the device is 1.5 to 4.4 times faster; a single long series is 7 to 22 times slower, because the sweep of one series is sequential and runs on one device thread. A complete REML fit of a Student t `gas(1, 1)` model on 20 series of 100 units (2000 rows, outer vector of 3) takes `14.4` s on CUDA against `3.9` s on gcc (median of 3), with 11 outer iterations and 70 inner fits (the warm start and the four starts at each of 14 evaluations), the same criterion `V = 867.4813422` and outer gradient below `3e-9` on both.
 
 **Open.** A long single series on a device needs a parallel sweep (a scan over the units of a series). `gas_pq` in the outer passes (piece 6b-2) is to take the scratch route with widths that carry the state dimension `S`. The local slot count stays at most 32 in `build_row_model` until the inner passes have a scratch route.
+
+## The four starts of a recursion checked once, at the end of the outer fit (2026-12-17)
+
+**What.** For a model with a recursion, `laplace_marginal_criterion` fits the inner problem from the warm start and from the four starts of `row_model_start_values()` and keeps a start's optimum when its inner value `F` is lower by more than `1e-6` (a branch switch). Until now this ran at every evaluation of the criterion. `fit_marginal` now runs the outer Newton with the starts turned off (`set_recursion_starts(false)`), so that the criterion along the path is the warm-start criterion and each evaluation costs one inner fit. At the final point of the first outer fit, converged or not, it evaluates the criterion once with the four starts. If a start gives a lower `F`, the outer fit is restarted once from that point, with the starts off, and the restarted fit's result is returned, whatever its status. There is no second check at the end of the restart. The report says what happened: `recursion_start_checked`, `recursion_start_restarted`, `inner_value_warm_at_check`, `inner_value_start_at_check`, `value_before_restart` and `outer_iterations_before_restart`. A criterion with the starts on (the default when it is used outside `fit_marginal`) keeps the previous behaviour. A model without a recursion has no starts (`n_recursion_starts() == 0`), and `fit_marginal` does not change for it.
+
+**Why a lower `F` can raise `V`.** A start that switches the branch gives the global inner optimum at the current outer point, not a lower criterion: the criterion `V` of the restarted fit is higher than the warm path's `V` on every restart measured below. The check therefore moves the fit to the branch of the global inner optimum and does not promise a lower `V`.
+
+**Probe.** A weak cell, 6 series of 40 units, `gas(1, 1)` Student t with `kappa = 0.02`, `xi = 0.7`, seeds 1 to 30, gcc at 8 threads. Status 3 is stalled.
+
+| Path | Stalled seeds | Restarted seeds |
+|---|---|---|
+| Starts at every evaluation (previous) | 8, 9, 25, 28, 29, 30 | (branch switches inside the path) |
+| Final check, after a converged first fit only | 1, 3, 13, 19, 22, 25, 29 | 4, 8, 9, 18, 28 |
+| Final check also after a failed first fit (adopted) | 1, 3, 13, 19, 29 | 4, 8, 9, 18, 28, 22, 25, 3 |
+
+On the restarted seeds `V` goes from `341.182` to `341.377` (seed 4), `354.546` to `360.485` (8), `365.053` to `367.258` (9), `360.999` to `363.711` (18) and `353.297` to `354.672` (28). On seeds 4 and 18 the restarted `V` equals the previous path's. The check after a failed first fit rescues seed 22 (`V` `335.142` stalled, then `341.098` converged in 3 iterations, the previous path's value) and seed 25 (`374.392` stalled, then `383.262` converged); on seed 3 a start is lower and the restart stalls again; on seeds 1, 13, 19 and 29 no start is lower. The previous path converged on seeds 1, 12, 13, 20 and 21 at `log kappa` between `-15` and `-11.7`, the edge of the parameter space.
+
+**Tests** (`test_recursion_starts.cpp`, gcc):
+
+| Case | Measured | Bound |
+|---|---|---|
+| Weak cell, seeds 4 and 22: restarted `V` against the previous path's | `1.1e-14`, `3.3e-14` relative | `1e-8` |
+| The same, outer point `u` | `5.0e-7`, `7.9e-7` relative | `2e-6` |
+| The restarted point re-checked: no start lower, `F` against the fit's | `0`, `1.7e-16` | `1e-8` |
+| Identified cell (10 x 100, `kappa = 0.6`): `V`, `u`, iterations, inner point with the check against without | identical | exact |
+| The same, inner fits | `28` against `23` (`23 + 1 + 4`) | exact |
+
+The bound on `u` is wider than on `V` because both outer fits stop on Newton's decrement at `1e-10`, and on a flat criterion that leaves `u` agreeing to the square root of that tolerance while `V` agrees to rounding.
+
+**Speed.** `engine_recursion` and `engine_recursion_outer` on OpenMP (the benchmarks reported a concurrency of 24), 5 alternating runs against the parent, median of the recursive kernels: every row within `0.91` to `1.06` (median `0.99`) and `0.95` to `1.03` (median `1.00`); the kernels are unchanged. A complete REML fit of a Student t `gas(1, 1)` model on 20 series of 100 units (outer vector of 3), median of 5: `8.0` s and 70 inner fits with the starts at every evaluation, `0.99` s and 28 inner fits through `fit_marginal` (23 warm fits along 11 outer iterations, then the check's 5), the same `V = 867.4813422`; the check found no lower start.

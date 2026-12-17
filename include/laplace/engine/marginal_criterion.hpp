@@ -120,6 +120,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -325,7 +326,8 @@ struct marginal_criterion_counts {
  * A `curvature_objective` (dense) over the outer vector \f$u\f$ (the free values of the outer
  * hyperparameters, then the coordinates \f$\psi\f$ estimated on the criterion) for the library's
  * optimizers; each new \f$u\f$ runs an inner fit from the previous inner minimum. On a model with
- * a recursion, every evaluation runs the warm start and the four starts of row_model_start_values().
+ * a recursion, every evaluation runs the warm start and the four starts of row_model_start_values(),
+ * unless set_recursion_starts() turned them off.
  *
  * \tparam List distrib_list of the distribs the model may name.
  * \see fit_marginal(), marginal_criterion_counts, penalty_term, penalty_hyperparameter, \ref engine
@@ -455,6 +457,45 @@ class laplace_marginal_criterion {
    * \return `true` when the last evaluation replaced the warm start with one of the cold starts.
    */
   bool last_branch_switch() const { return switched_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether every evaluation of the value on a model with a recursion also runs the inner
+   *        fit from the four starts of row_model_start_values() and keeps the lowest optimum (default `true`).
+   *
+   * With `false` only the warm start runs, and V is smooth in u along a path. fit_marginal() turns it
+   * off during its iterations and checks the starts once at the end. Drops the cached evaluation. No
+   * effect without a recursion.
+   * \param on `false` to run only the warm start.
+   */
+  void set_recursion_starts(bool on) {
+    starts_ = on;
+    level_ = -1;
+    u_last_.clear();
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether the starts run at every evaluation (set_recursion_starts()).
+   * \return `true` when the starts run at every evaluation of the value.
+   */
+  bool recursion_starts() const { return starts_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Number of starts run beside the warm one: 4 on a model with a recursion, else 0.
+   * \return Number of cold starts.
+   */
+  int n_recursion_starts() const { return static_cast<int>(cold_.size()); }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Inner value F of the warm fit at the last evaluation that ran the starts (+inf if that fit failed); NaN when the last evaluation did not run them.
+   * \return Inner value F of the warm fit, or NaN.
+   */
+  double last_warm_inner_value() const { return last_warm_inner_value_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Lowest inner value F of the starts at the last evaluation that ran them (+inf if none succeeded); NaN when the last evaluation did not run them.
+   * \return Lowest inner value F of the starts, or NaN.
+   */
+  double last_start_inner_value() const { return last_start_inner_value_; }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Inner sparse objective holding the penalty terms at the last hyperparameters, and the last assembly.
@@ -694,6 +735,9 @@ class laplace_marginal_criterion {
   std::vector<double> xhat_;
   std::vector<std::vector<double>> cold_;
   bool switched_ = false;
+  bool starts_ = true;  // run cold_ at every evaluation of the value (set_recursion_starts)
+  double last_warm_inner_value_ = std::numeric_limits<double>::quiet_NaN();
+  double last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
   std::vector<int> held_;
   int q_ = 0;  // integrated coordinates
   bool polish_ = true;
@@ -877,6 +921,7 @@ class laplace_marginal_criterion {
 
   void fit_value(const optimizers::optimizer_point& u) {
     switched_ = false;
+    last_warm_inner_value_ = last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
     const auto theta = natural_hyperparameters(u);
     for (double t : theta)
       if (!std::isfinite(t)) {
@@ -895,7 +940,7 @@ class laplace_marginal_criterion {
     inner_fit_report r = fit_inner(inner_, x0, newton_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
     add_inner_counts(r);
-    if (!cold_.empty()) {
+    if (starts_ && !cold_.empty()) {
       const double inf = std::numeric_limits<double>::infinity();
       const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
       double best_cold_val = inf;
@@ -914,6 +959,8 @@ class laplace_marginal_criterion {
           have_cold = true;
         }
       }
+      last_warm_inner_value_ = warm_val;
+      last_start_inner_value_ = best_cold_val;
       if (have_cold && best_cold_val < warm_val - 1e-6) {
         r = std::move(best_cold);
         switched_ = true;
@@ -1200,6 +1247,7 @@ class laplace_marginal_criterion {
 
   void fit_value_kinked(const std::vector<double>& theta) {
     switched_ = false;
+    last_warm_inner_value_ = last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
     near_active_ = false, cubic_active_ = false, C3_ = 0.0, indefinite_ = false;
     near_.clear(), at_kink_.clear(), zcol_.clear();
@@ -1211,7 +1259,7 @@ class laplace_marginal_criterion {
     auto t0 = clock::now();
     inner_fit_report r = fit_inner(*composite_, x0, prox_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
-    if (!cold_.empty()) {
+    if (starts_ && !cold_.empty()) {
       const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
       double best_cold_val = inf;
       inner_fit_report best_cold;
@@ -1231,6 +1279,8 @@ class laplace_marginal_criterion {
           add_inner_counts(rc);
         }
       }
+      last_warm_inner_value_ = warm_val;
+      last_start_inner_value_ = best_cold_val;
       if (have_cold && best_cold_val < warm_val - 1e-6) {
         add_inner_counts(r);
         r = std::move(best_cold);
@@ -4380,17 +4430,45 @@ class laplace_marginal_criterion {
 /**
  * \ingroup engine_marginal_laplace
  * \brief Result of fit_marginal(): the outer optimizer's report, the counts and the final inner point.
+ *
+ * On a model with a recursion, V along the outer path is the criterion of the warm start; the four
+ * starts are checked only at the final point.
  * \see fit_marginal(), \ref engine
  */
 struct marginal_fit_report {
   optimizers::optimizer_report optimizer;
   marginal_criterion_counts counts;
   std::vector<double> inner_point;
+  bool recursion_start_checked = false;    ///< the starts of a recursion were run once at the final outer point
+  bool recursion_start_restarted = false;  ///< a start gave a lower inner optimum there, and the outer fit restarted from that point
+  double inner_value_warm_at_check = std::numeric_limits<double>::quiet_NaN();   ///< inner F of the warm fit at the check
+  double inner_value_start_at_check = std::numeric_limits<double>::quiet_NaN();  ///< lowest inner F of the starts at the check
+  double value_before_restart = std::numeric_limits<double>::quiet_NaN();  ///< V at the end of the first outer fit, when it restarted
+  long outer_iterations_before_restart = 0;  ///< iterations of the first outer fit, when it restarted
 };
+
+namespace detail_marginal_fit {
+template <class C>
+concept criterion_with_recursion_starts = requires(C& c, const C& cc) {
+  c.set_recursion_starts(true);
+  { cc.recursion_starts() } -> std::convertible_to<bool>;
+  { cc.n_recursion_starts() } -> std::convertible_to<int>;
+  { cc.last_branch_switch() } -> std::convertible_to<bool>;
+  { cc.last_warm_inner_value() } -> std::convertible_to<double>;
+  { cc.last_start_inner_value() } -> std::convertible_to<double>;
+};
+}  // namespace detail_marginal_fit
 
 /**
  * \ingroup engine_marginal_laplace
  * \brief Minimizes the Laplace marginal criterion from `u0` with Newton's method on its exact Hessian.
+ *
+ * On a criterion with the starts of a recursion turned on (the default), the outer iterations run only
+ * the warm start (set_recursion_starts(false)), so V is smooth along the path; at the final point of the
+ * first fit, succeeded or not, the four starts run once, and when one of them gives a lower inner optimum the outer
+ * fit restarts once from that point, its inner fits warm from that optimum. The report carries the
+ * check and the restart; the switch is turned on again before the return. A failed restart is returned
+ * as it is.
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
  * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param criterion The criterion (its counts accumulate).
@@ -4402,6 +4480,31 @@ struct marginal_fit_report {
 template <class Criterion, class Newton = optimizers::newton_optimizer<>>
 marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimizer_point& u0, const Newton& newton = {}) {
   marginal_fit_report r;
+  if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
+    if (criterion.n_recursion_starts() > 0 && criterion.recursion_starts()) {
+      criterion.set_recursion_starts(false);
+      r.optimizer = optimizers::minimize(newton, criterion, u0);
+      r.inner_point = criterion.inner_point();
+      {  // also after a failed first fit, from its last point
+        criterion.set_recursion_starts(true);
+        (void)criterion.value(r.optimizer.point);
+        r.recursion_start_checked = true;
+        r.inner_value_warm_at_check = criterion.last_warm_inner_value();
+        r.inner_value_start_at_check = criterion.last_start_inner_value();
+        if (criterion.last_branch_switch()) {
+          r.recursion_start_restarted = true;
+          r.value_before_restart = r.optimizer.value;
+          r.outer_iterations_before_restart = r.optimizer.iterations;
+          criterion.set_recursion_starts(false);
+          r.optimizer = optimizers::minimize(newton, criterion, r.optimizer.point);
+          r.inner_point = criterion.inner_point();
+        }
+      }
+      criterion.set_recursion_starts(true);
+      r.counts = criterion.counts();
+      return r;
+    }
+  }
   r.optimizer = optimizers::minimize(newton, criterion, u0);
   r.counts = criterion.counts();
   r.inner_point = criterion.inner_point();
