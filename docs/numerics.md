@@ -20656,3 +20656,45 @@ Store sizes (`store_bytes`): `nested40` `1088000` (`A = 0`), `2688000` (`1`), `4
 - **Reference (`tools/reference/engine_recursive_criterion.py`).** The reference of the criterion against `mpmath` takes the lowest `F` over two inner starts: at `d = 1` a second local minimum has `F = 19.2298030245125` against `24.8214413548652` from the first start.
 
 **Chosen.** The four starts `row_recursion_start_values` in `fit_inner` without `x0` on recursive models, fitting the warm start and the four starts at every evaluation of `laplace_marginal_criterion` on a recursive model (both smooth and kinked routes), and counting and flagging branch switches (`counts().branch_switches` and `last_branch_switch()`) when a cold start beats the warm start by more than `1e-6`.
+
+## The engine composer, piece 6a: the free and given starts and the level of a recursion (2026-12-17)
+
+**What changed.** `include/laplace/engine/recursion_model.hpp`, `include/laplace/engine/detail/recursion_passes.hpp`, `include/laplace/engine/detail/recursion_outer.hpp`, `tests/engine/test_recursion_start_level.cpp`, `tests/engine/recursion_models.hpp`, `tools/reference/engine_recursive_starts.py`, `tests/data/reference/engine_recursive_starts.csv`, and `docs/manual/pages/engine_recursion.dox`:
+
+- **Fields of `row_recursion` and `recursion_view` (`recursion_model.hpp`).** Three new fields on `row_recursion` (mirrored on `detail_recursion::recursion_view`): `start_slot` (default `-1`, the local slot read by the free start), `start_given` (default empty, the given start with one finite `z_1` per series), and `level_slot` (default `-1`, the local slot of the level `omega`).
+- **Free and given starts (`recursion_model.hpp`, `detail/recursion_passes.hpp`).** Under `row_recursion_start::free`, `z_1` is the coordinate of `start_slot` in the block of the series' first unit: a start per series is a grouping by series with width `1` and `start_slot` on its slot, and a start shared by every series is a global slot. Under `row_recursion_start::given`, `z_1 = start_given[s]` for series `s`; it is data, so `z_1` depends on no coordinate.
+- **Level (`recursion_model.hpp`, `detail/recursion_passes.hpp`).** With `level_slot >= 0`, the step in `path_pass()` becomes `z_{t+1} = Phi(z_t, u_t, kappa_t, xi_t) + omega_t`, where `omega_t` is the coordinate of `level_slot` in the block of unit `t`. With `level_slot == -1` nothing is added, and the arithmetic is that of the earlier version.
+- **Derivatives (`detail/recursion_passes.hpp`, `detail/recursion_outer.hpp`).** In Pass C (`forward_backward_pass()`), the forward sensitivity `Z_t = dz_t / dx` starts at `Z_1 = e_{start_slot}` under the free start and at `Z_1 = 0` under the stationary and given starts, and each step adds `e_{level_slot}` to `Z_{t+1}` when the level is on. On the crossed route (`accumulate_series()`) and in the outer passes' state rows (`outer_state_rows_pass()`), the same two changes are made over the series' slot set `S_s`.
+- **Refusals (`recursion_model.hpp`).** `build_row_model()` throws `std::invalid_argument` on: `start` outside `{stationary, free, given}` (`"start must be stationary, free or given"`); `start_slot` set (`!= -1`) under a start other than `free` (`"start_slot is read only by the free start"`); `start_given` nonempty under a start other than `given` (`"start_given is read only by the given start"`); a `free` start whose `start_slot` names no local slot (`"start_slot must name a local slot"`); a `given` start whose `start_given` does not have one entry per series or has an entry that is not finite (`"start_given needs one entry per series"`, `"start_given must be finite"`); `level_slot` outside `-1` and the local slots (`"level_slot must be -1 or name a local slot"`); `level_slot >= 0` under the stationary start (`"with the stationary start the level is an intercept on the state's predictor (omega = level x (1 - xi)): put the intercept in its design and leave level_slot at -1"`); and more than `4` linear predictors (`"at most 4 linear predictors in this version"` — the earlier bound was `5`, and a model with `5` predictors wrote past the end of the kernels' predictor array, so the bound now matches the kernels).
+
+**Accuracy and tests.** On `gcc` (`tests/engine/test_recursion_start_level.cpp`):
+
+- **Reference (`tools/reference/engine_recursive_starts.py`).** Uses `mpmath` (The mpmath development team, 2023) to write `tests/data/reference/engine_recursive_starts.csv`: two series of `5` units each, a Student `t` response (`nu = 5`), `mu = b0 + b1 z + state`, `log sigma = g0 + g1 w`, and `d in {0, 1}`, for three models:
+  - `free`: `x = (b0, b1, g0, g1, kappa, xi, c1, c2) = (0.3, -0.4, -0.2, 0.25, 0.6, 0.7, 0.2, -0.35)`, with a free start per series (`c1` and `c2`);
+  - `given_level`: no `b0`, `x = (b1, g0, g1, kappa, xi, omega) = (-0.4, -0.2, 0.25, 0.6, 0.7, 0.15)`, given starts `(0.3, -0.2)`;
+  - `shared_level`: `x = (b1, g0, g1, kappa, xi, omega, c) = (-0.4, -0.2, 0.25, 0.6, 0.7, 0.15, 0.1)`, a free start `c` shared by both series.
+  The objective `F` is written from its definition (the filter run forward in `mpmath`, not the engine's formulas), and its derivatives are taken with `mp.diff` for `F`, the gradient `g`, the Hessian `H`, and the outer quantities `tau`, `T[v_a]`, `T[v_a, v_b]`, and `q_ab`, with `W = w1 w1' + w2 w2'`. The values at `40` and `60` digits agree to a relative `4.6e-41`.
+- **Measured worst error against the bound** (relative to `max(1, |reference|)` unless noted):
+
+  | Check | Measured | Bound |
+  |---|---|---|
+  | `F` against `mpmath` (both routes, `3` models, `d = 0, 1`) | `2.21e-16` | `2e-14` |
+  | `g` against `mpmath` | `2.44e-15` | `2e-14` |
+  | `H` against `mpmath` | `1.74e-15` | `2e-14` |
+  | `tau` against `mpmath` | `1.62e-15` | `3e-14` |
+  | `T[v_a]` against `mpmath` | `6.24e-15` | `3e-14` |
+  | `T[v_a, v_b]` against `mpmath` | `3.38e-15` | `3e-14` |
+  | `q_ab` against `mpmath` | `5.25e-15` | `3e-14` |
+  | Gradient against central differences of `F` (relative to the largest entry) | `1.36e-9` | `1e-8` |
+  | Observed information against differences of the gradient | `1.26e-9` | `1e-6` |
+  | Expected information against its host twin | `4.28e-11` | `1e-7` |
+  | `tau` against central differences of `tr(W H)` (relative to the largest entry) | `2.70e-9` | `3e-8` |
+  | Nested route against the crossed route (`force_union`): value, gradient, observed and expected information | `0`, `3.59e-15`, `5.77e-15`, `4.76e-15` | `1e-13` |
+  | Scratch route against the stack route: gradient, information | `2.70e-16`, `2.97e-15` | `1e-13` |
+  | Norm of the gradient at the inner optimum from the four starts (free start per series and shared free start, both with a level), `6` series of `40` | `2.06e-6` | `1e-5` |
+  | Marginal criterion with a free start per series under a Gaussian prior (a random start): `V'` and `V''` against central differences, `h = 1e-4` | `3.77e-9`, `1.10e-8` (scales `0.0484`, `0.350`) | `1e-7 x (1 + scale)` |
+  | The same: the `dense` and `selected` inverse routes against each other | `0` | `1e-10 x (1 + scale)` |
+
+- **Exact checks and stopping-rule note.** A given start of zeros gives the same value, gradient, observed and expected information as the stationary start, bit for bit (`==`); every refusal above throws `std::invalid_argument` with its message. The gradient-norm bound follows the stopping rule: the Newton decrement rule at tolerance `1e-14` stops with a gradient norm of about `2e-6` when `F` is about `1e2`.
+
+**Open.** `p, q > 1`, a step other than `gas`, and step coordinates as leaves come in pieces 6b and 6c.

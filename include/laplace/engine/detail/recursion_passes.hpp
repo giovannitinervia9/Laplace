@@ -17,6 +17,7 @@
 // When a grouping varies within a series (recursion_view::crossed), Z_t depends on every coordinate that an earlier
 // unit of its series reads: D then runs one thread per series over the series' slot set S_s, carrying Z_t itself
 // (C keeps only its backward sweep), and writes the clique of S_s through pair_position.
+// The start and the level enter only z_1, Z_1 and the +1 of the level's slot in each Z update.
 
 #include <laplace/engine/recursion_score.hpp>
 #include <laplace/engine/recursion_step.hpp>
@@ -118,6 +119,11 @@ LAPLACE_HD void step_inputs(const recursion_view& rv, double z, double u, const 
   }
 }
 
+// The coordinate of local slot l in block b
+LAPLACE_HD double slot_coordinate(const row_model_view& M, const xview& x, int l, int b) {
+  return x(M.global_index(l, b));
+}
+
 // Pass A: the path z_t of every series, stored at the store's column 0; returns F = -sum_t l_t
 template <class D, int E>
 double path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
@@ -129,7 +135,12 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
         double xl[row_stack_local_capacity], th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
-        double z = 0.0;  // the stationary start with the level held at zero
+        // z_1: 0 (stationary), the start slot's coordinate in the first unit's block (free), or data (given)
+        double z = 0.0;
+        if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1))
+          z = slot_coordinate(M, x, rv.start_slot, rv.block_of(rv.units(rv.series_begin(s))));
+        else if (rv.start == 2)
+          z = rv.start_given(s);
         for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
           const int i = rv.units(k);
           rv.store(i, 0) = z;
@@ -148,6 +159,7 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           }
           const double w[4] = {z, u, val[rv.step_value[0]].v, val[rv.step_value[1]].v};
           z = gas_step_type::value(w);
+          if (rv.level_slot >= 0) z += slot_coordinate(M, x, rv.level_slot, rv.block_of(i));
         }
       },
       F);
@@ -195,7 +207,8 @@ void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bo
         if (forward) {
           const int L = M.n_local();
           double Z[row_stack_local_capacity], Zn[row_stack_local_capacity];
-          for (int l = 0; l < L; ++l) Z[l] = 0.0;  // the stationary start depends on no coordinate
+          for (int l = 0; l < L; ++l) Z[l] = 0.0;  // the stationary and the given start depend on no coordinate
+          if (rv.start == 1) Z[rv.start_slot] = 1.0;  // the free start: Z_1 = e_{start_slot}
           for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
             const int i = rv.units(k);
             for (int l = 0; l < L; ++l) rv.store(i, E + 4 + l) = Z[l];
@@ -205,6 +218,7 @@ void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bo
               const int l = M.design_slot(i, e);
               if (l >= 0) Zn[l] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
             }
+            if (rv.level_slot >= 0) Zn[rv.level_slot] += 1.0;
             for (int l = 0; l < L; ++l) Z[l] = Zn[l];
           }
         }
@@ -357,7 +371,11 @@ LAPLACE_HD void accumulate_series(const row_model_view& M, const recursion_view&
   const int N = M.n_coordinates();
   const int sb = rv.slot_begin(s), m = rv.slot_begin(s + 1) - sb;
   double f = 0.0, g[NQ], Mt[NQP];
-  for (int l = 0; l < m; ++l) gl[l] = 0.0, Z[l] = 0.0;  // the stationary start depends on no coordinate
+  for (int l = 0; l < m; ++l) gl[l] = 0.0, Z[l] = 0.0;  // the stationary and the given start depend on no coordinate
+  if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
+    const int p = rv.unit_slot(rv.units(rv.series_begin(s)), rv.start_slot);
+    if (p >= 0) Z[p] = 1.0;  // the free start: Z_1 = e_{start_slot} over S_s
+  }
   if constexpr (want_h) {
     for (int l = 0; l < m * (m + 1) / 2; ++l) Hl[l] = 0.0;
   }
@@ -375,6 +393,10 @@ LAPLACE_HD void accumulate_series(const row_model_view& M, const recursion_view&
     for (int e = 0; e < M.width; ++e) {
       const int l = M.design_slot(i, e);
       if (l >= 0) Z[rv.unit_slot(i, l)] += rv.store(i, 1 + M.entry_predictor(e)) * M.design_value(i, e);
+    }
+    if (rv.level_slot >= 0) {
+      const int p = rv.unit_slot(i, rv.level_slot);
+      if (p >= 0) Z[p] += 1.0;
     }
   }
   a(0) += f;
@@ -582,7 +604,7 @@ namespace laplace::engine {
  * \tparam List `distrib_list` (such as recursive_distrib_list) that `m.distrib` indexes.
  * \param m Built model with a recursion (row_reduction_kind::recursion).
  * \param x Coordinates, `m.n_coordinates()` of them.
- * \return The state of each unit, in the input order of the units, with \f$z_1 = 0\f$ at the first unit of every series.
+ * \return The state of each unit, in the input order of the units, with \f$z_1\f$ the start of its series (row_recursion_start).
  * \see row_recursion, assemble_row_model(), \ref engine_nodes_recursion
  */
 template <class List>

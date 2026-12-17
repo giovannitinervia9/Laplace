@@ -724,4 +724,196 @@ inline std::vector<double> dense_information(const le::row_model& m, const le::r
   return H;
 }
 
+// The start of a recursion in the start tests: 0 stationary, 1 free per series (a grouping of the series,
+// width 1, its slot the start), 2 given (start_given), 3 free and shared by every series (a global slot).
+// Reference gas(1, 1) Student t (nu = 5) specification on the two-series dataset of engine_recursive_starts.csv:
+// model is "free", "given_level" or "shared_level" (the coordinates of the script, in its order).
+inline le::row_model_spec start_reference_spec(const std::string& model, double d) {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_score_data.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_score_data.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<int> ser;
+  std::vector<double> ord, z, w, y_t;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = detail::split_csv(line);
+    ser.push_back(std::stoi(c[0]));
+    ord.push_back(std::stod(c[1]));
+    z.push_back(detail::parse_hex(c[2]));
+    w.push_back(detail::parse_hex(c[3]));
+    y_t.push_back(detail::parse_hex(c[4]));
+  }
+  const int n = static_cast<int>(ser.size());
+  const std::vector<double> one(static_cast<std::size_t>(n), 1.0);
+  le::row_model_spec s;
+  s.distrib = 0;
+  s.n_predictors = 4;
+  s.y = y_t;
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 4
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, 3};
+  s.reduction.recursion.score_power = d;
+  if (model == "free") {
+    s.n_global = 6;
+    s.group = ser;
+    s.n_groups = 2;
+    s.group_width = 1;
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3),   le::design_column(2, one, 4), le::design_column(3, one, 5)};
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slot = 6;
+  } else if (model == "given_level") {
+    s.n_global = 6;
+    s.design = {le::design_column(0, z, 0), le::design_column(1, one, 1), le::design_column(1, w, 2),
+                le::design_column(2, one, 3), le::design_column(3, one, 4)};
+    s.reduction.recursion.start = le::row_recursion_start::given;
+    s.reduction.recursion.start_given = {0.3, -0.2};
+    s.reduction.recursion.level_slot = 5;
+  } else if (model == "shared_level") {
+    s.n_global = 7;
+    s.design = {le::design_column(0, z, 0), le::design_column(1, one, 1), le::design_column(1, w, 2),
+                le::design_column(2, one, 3), le::design_column(3, one, 4)};
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slot = 6;
+    s.reduction.recursion.level_slot = 5;
+  } else {
+    throw std::invalid_argument("start_reference_spec: unknown model " + model);
+  }
+  return s;
+}
+
+// Simulated gas(1, 1) Student t (nu = 5), atanh chart for xi, with the given start kind (0 to 3) and, when level is
+// true, a level omega and no intercept on mu. Coordinates: b0 (only without level), b1, g0, g1, kappa, eta_xi, then
+// omega (with level), then c (start 3); the grouping of the series with width 1 (start 1) comes after the globals.
+// When truth is non-null, writes the true coordinates in that order.
+inline le::row_model_spec start_simulated_spec(int n_series, int T, int start, bool level, std::uint64_t seed,
+                                               std::vector<double>* truth = nullptr) {
+  if (start < 0 || start > 3) throw std::invalid_argument("start_simulated_spec: start must be 0 to 3");
+  constexpr double b0 = 0.3;
+  constexpr double b1 = -0.4;
+  constexpr double g0 = -0.2;
+  constexpr double g1 = 0.25;
+  constexpr double kappa = 0.6;
+  constexpr double xi = 0.7;
+  const double omega = level ? 0.1 : 0.0;
+  constexpr double c_shared = 0.25;
+
+  rng r(seed);
+  const int n = n_series * T;
+  std::vector<int> ser;
+  std::vector<double> ord, y, z, w;
+  ser.reserve(static_cast<std::size_t>(n));
+  ord.reserve(static_cast<std::size_t>(n));
+  y.reserve(static_cast<std::size_t>(n));
+  z.reserve(static_cast<std::size_t>(n));
+  w.reserve(static_cast<std::size_t>(n));
+
+  std::vector<double> c_series;
+  if (start == 1 || start == 2) c_series.resize(static_cast<std::size_t>(n_series), 0.0);
+
+  for (int s_idx = 0; s_idx < n_series; ++s_idx) {
+    double f = 0.0;
+    if (start == 1 || start == 2) {
+      c_series[static_cast<std::size_t>(s_idx)] = 0.4 * r.norm();
+      f = c_series[static_cast<std::size_t>(s_idx)];
+    } else if (start == 3) {
+      f = c_shared;
+    }
+    for (int t = 0; t < T; ++t) {
+      const double zv = r.norm();
+      const double wv = r.norm();
+      const double mu = (level ? 0.0 : b0) + b1 * zv + f;
+      const double sigma = std::exp(g0 + g1 * wv);
+      const double e = r.norm() / std::sqrt(2.0 * r.gamma(2.5) / 5.0);
+      const double yv = mu + sigma * e;
+      const double res = yv - mu;
+      const double score = 6.0 * res / (5.0 * sigma * sigma + res * res);
+      f = kappa * score + xi * f + omega;
+      ser.push_back(s_idx);
+      ord.push_back(static_cast<double>(t));
+      y.push_back(yv);
+      z.push_back(zv);
+      w.push_back(wv);
+    }
+  }
+
+  if (truth != nullptr) {
+    truth->clear();
+    if (!level) truth->push_back(b0);
+    truth->push_back(b1);
+    truth->push_back(g0);
+    truth->push_back(g1);
+    truth->push_back(kappa);
+    truth->push_back(std::atanh(xi));
+    if (level) truth->push_back(omega);
+    if (start == 3) truth->push_back(c_shared);
+    if (start == 1) truth->insert(truth->end(), c_series.begin(), c_series.end());
+  }
+
+  const std::vector<double> one(static_cast<std::size_t>(n), 1.0);
+  le::row_model_spec s;
+  s.n_predictors = 4;
+  s.y = y;
+  int next_g = 0;
+  if (!level) s.design.push_back(le::design_column(0, one, next_g++));
+  s.design.push_back(le::design_column(0, z, next_g++));
+  s.design.push_back(le::design_column(1, one, next_g++));
+  s.design.push_back(le::design_column(1, w, next_g++));
+  s.design.push_back(le::design_column(2, one, next_g++));
+  s.design.push_back(le::design_column(3, one, next_g++));
+  int level_slot = -1;
+  if (level) level_slot = next_g++;
+  int c_slot = -1;
+  if (start == 3) c_slot = next_g++;
+  s.n_global = next_g;
+  if (start == 1) {
+    s.group = ser;
+    s.n_groups = n_series;
+    s.group_width = 1;
+  }
+
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  le::pointwise_node ch;
+  ch.kind = le::pointwise_node_kind::link;
+  ch.input[0] = 3;
+  ch.link = laplace::bijector::scalar_bijector{laplace::bijector::scalar_bijector_map::atanh};
+  s.nodes = {sig, ch};  // values 4, 5
+  s.param_value = {0, 4};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.step_value = {2, 5};
+  s.reduction.recursion.level_slot = level_slot;
+  if (start == 0) {
+    s.reduction.recursion.start = le::row_recursion_start::stationary;
+  } else if (start == 1) {
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slot = s.n_global;
+  } else if (start == 2) {
+    s.reduction.recursion.start = le::row_recursion_start::given;
+    s.reduction.recursion.start_given = c_series;
+  } else {
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slot = c_slot;
+  }
+  return s;
+}
+
 }  // namespace engine_test

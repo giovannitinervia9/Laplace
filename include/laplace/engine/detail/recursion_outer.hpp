@@ -78,6 +78,10 @@ void outer_state_rows_pass(const outer_slot_map& map) {
         const int m = map.rv.slot_begin(s + 1) - map.rv.slot_begin(s);
         double Z[LC];
         for (int l = 0; l < m; ++l) Z[l] = 0.0;
+        if (map.rv.start == 1 && map.rv.series_begin(s) < map.rv.series_begin(s + 1)) {
+          const int p = map.rv.unit_slot(map.rv.units(map.rv.series_begin(s)), map.rv.start_slot);
+          if (p >= 0) Z[p] = 1.0;  // the free start: Z_1 = e_{start_slot} over S_s
+        }
         for (int k = map.rv.series_begin(s); k < map.rv.series_begin(s + 1); ++k) {
           const int i = map.rv.units(k);
           const int off = map.zoff(i);
@@ -90,6 +94,10 @@ void outer_state_rows_pass(const outer_slot_map& map) {
               const int p = map.rv.unit_slot(i, l);
               if (p >= 0) Z[p] += map.rv.store(i, 1 + map.M.entry_predictor(e)) * map.M.design_value(i, e);
             }
+          }
+          if (map.rv.level_slot >= 0) {
+            const int p = map.rv.unit_slot(i, map.rv.level_slot);
+            if (p >= 0) Z[p] += 1.0;
           }
         }
       });

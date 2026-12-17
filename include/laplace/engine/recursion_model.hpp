@@ -33,7 +33,8 @@ enum class row_reduction_kind : int { sum = 0, recursion = 1, weighted_sum = 2, 
  * \brief The start of a recursion's state at the first unit of every series.
  *
  * `stationary`: the fixed point of the step at zero input, \f$z_1 = 0\f$ with the step's level held at zero.
- * `free` and `given` are declared and refused.
+ * `free`: reads `row_recursion::start_slot` in the block of the series' first unit.
+ * `given`: reads `row_recursion::start_given`.
  * \see row_recursion, \ref engine_nodes_recursion
  */
 enum class row_recursion_start : int { stationary = 0, free = 1, given = 2 };
@@ -57,6 +58,7 @@ enum class row_leaf_matrix : int { full = 0, gauss_newton = 1, expected_given_pa
  * The state \f$z_t\f$ of a series is added to the linear predictor \f$G =\f$ `state_predictor` at unit \f$t\f$ and
  * moves by \f$z_{t+1} = \Phi(z_t, u_t, \kappa_t, \xi_t)\f$, with \f$u_t = \partial\ell_t/\partial\eta_G\f$ the score
  * of the unit's log-density in predictor \f$G\f$ and \f$(\kappa_t, \xi_t)\f$ the values named by `step_value`.
+ * With `level_slot` >= 0 the step adds the level \f$\omega_t\f$, the coordinate of that slot in the unit's block.
  * \see row_reduction, gas_step_type, \ref engine_nodes_recursion
  */
 struct row_recursion {
@@ -70,6 +72,9 @@ struct row_recursion {
   row_recursion_start start = row_recursion_start::stationary;      ///< the start of the state
   row_leaf_matrix expected = row_leaf_matrix::expected_given_past;  ///< what the expected information computes
   bool force_union = false;  ///< take the route of series that cross a grouping on a model where none does (for tests)
+  int start_slot = -1;              ///< free start: the local slot whose coordinate is \f$z_1\f$, read in the block of the series' first unit
+  std::vector<double> start_given;  ///< given start: \f$z_1\f$ of each series, one finite entry per series
+  int level_slot = -1;              ///< the step's level \f$\omega\f$: the local slot read at every unit, added to the step; -1 holds it at 0
 };
 
 /**
@@ -94,11 +99,17 @@ using mem = Kokkos::DefaultExecutionSpace::memory_space;
 // set S_s, the sorted global indices met by its units' blocks: slots (S_s concatenated, slot_begin S + 1 offsets),
 // unit_slot (sorted position x L: local slot -> position in S_s, -1 for a slot left unused), pair_position (the
 // information position of the pair (r, c), r >= c, of S_s at pair_begin(s) + r(r + 1)/2 + c), max_slots (max |S_s|).
+// start, start_slot, level_slot and start_given hold the recursion's start kind, the start and level local slots, and
+// the given z_1 per series.
 struct recursion_view {
   int n_series = 0;  // 0: no recursion
   int step = 0, state_predictor = 0;
   double score_power = 0.0;
   int step_value[2] = {0, 0};
+  int start = 0;          // row_recursion_start as an int
+  int start_slot = -1;    // free start: local slot of z_1
+  int level_slot = -1;    // the level's local slot, or -1
+  Kokkos::View<double*, mem> start_given;  // given start: z_1 per series (empty otherwise)
   int stride = 0;
   bool crossed = false;
   int max_slots = 0;
@@ -147,7 +158,22 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   for (int v : c.step_value)
     if (v < 0 || v >= n_values) refuse_recursion("a step value must name a value of the model");
   if (!std::isfinite(c.score_power)) refuse_recursion("score_power must be finite");
-  if (c.start != row_recursion_start::stationary) refuse_recursion("only the stationary start is in this version");
+  if (c.start != row_recursion_start::stationary && c.start != row_recursion_start::free &&
+      c.start != row_recursion_start::given)
+    refuse_recursion("start must be stationary, free or given");
+  if (c.start == row_recursion_start::stationary) {
+    if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
+    if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
+    if (c.level_slot != -1)
+      refuse_recursion("with the stationary start the level is an intercept on the state's predictor "
+                       "(omega = level x (1 - xi)): put the intercept in its design and leave level_slot at -1");
+  } else if (c.start == row_recursion_start::free) {
+    if (c.start_slot < 0 || c.start_slot >= L) refuse_recursion("start_slot must name a local slot");
+    if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
+  } else {
+    if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
+  }
+  if (c.level_slot < -1 || c.level_slot >= L) refuse_recursion("level_slot must be -1 or name a local slot");
   if (c.expected != row_leaf_matrix::expected_given_past)
     refuse_recursion("the expected information is expected_given_past; gauss_newton and complete_data are not in this "
                      "version");
@@ -155,12 +181,17 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (s.response_value >= 0) refuse_recursion("a response through a node is not in this version");
   for (const auto& nd : s.nodes)
     if (static_cast<int>(nd.kind) == 2) refuse_recursion("a smooth_of_value node is not in this version");  // pointwise_node_kind::smooth_of_value
-  if (R > 5) refuse_recursion("at most 5 linear predictors in this version");
+  if (R > 4) refuse_recursion("at most 4 linear predictors in this version");
   if (L > 32) refuse_recursion("at most 32 local slots in this version");
   int S = 0;
   for (int k : c.series) {
     if (k < 0) refuse_recursion("a series index below 0");
     S = std::max(S, k + 1);
+  }
+  if (c.start == row_recursion_start::given) {
+    if (static_cast<int>(c.start_given.size()) != S) refuse_recursion("start_given needs one entry per series");
+    for (double v : c.start_given)
+      if (!std::isfinite(v)) refuse_recursion("start_given must be finite");
   }
   std::vector<int> pos(n);
   for (int p = 0; p < n; ++p) pos[order[p]] = p;
@@ -192,6 +223,14 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.state_predictor = c.state_predictor;
   rv.score_power = c.score_power;
   rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
+  rv.start = static_cast<int>(c.start);
+  rv.start_slot = c.start_slot;
+  rv.level_slot = c.level_slot;
+  if (c.start == row_recursion_start::given) {
+    Kokkos::View<double*, Kokkos::HostSpace> h("laplace::engine::recursion_start_given", c.start_given.size());
+    for (std::size_t k = 0; k < c.start_given.size(); ++k) h(k) = c.start_given[k];
+    rv.start_given = Kokkos::create_mirror_view_and_copy(mem(), h);
+  }
   rv.series_begin = to_dev(sb, "laplace::engine::series_begin");
   rv.units = to_dev(units, "laplace::engine::series_units");
   rv.block_of = to_dev(blk, "laplace::engine::block_of");
