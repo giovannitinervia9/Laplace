@@ -3,7 +3,7 @@
 // (row_reduction_kind::sum), on four shapes (100 series of 1000 units, one series of
 // 1e5 units, a crossed panel of 100 firms over 80 years, and 100 nested series of 40 units):
 //
-//   engine_recursion [reps] [gaspq]
+//   engine_recursion [reps] [gaspq|start]
 //
 // Runs each quantity (value, gradient, observed_information, expected_information) once
 // untimed and then reps times timed (default 10), reporting best and median in ms,
@@ -11,6 +11,9 @@
 // With a second argument gaspq, only the gas(p, q) shapes run: 100 series of 40 units
 // and 100 series of 1000 units with a free start per series and a level, for gas(1, 1)
 // as gas_step_type and as gas_pq (p, q) = (1, 1), (2, 2), (4, 4).
+// With a second argument start, only the start rows run: for 100 series of 1000 units,
+// one series of 1e5 units and 100 series of 40 units, the stationary start, a free start
+// per series with a level, and a given start (gas(1, 1) Student t, no group effect).
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/row_model.hpp>
 
@@ -126,6 +129,7 @@ void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const st
 int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 10;
   const bool only_gaspq = argc > 2 && std::string(argv[2]) == "gaspq";
+  const bool only_start = argc > 2 && std::string(argv[2]) == "start";
   std::printf("exec %s, concurrency %d, reps %d\n", Kokkos::DefaultExecutionSpace::name(),
               Kokkos::DefaultExecutionSpace().concurrency(), reps);
 
@@ -133,7 +137,7 @@ int run(int argc, char** argv) {
   le::row_model_spec spec_crossed;
   std::vector<double> truth_nested40;
   le::row_model_spec spec_nested40;
-  if (!only_gaspq) {
+  if (!only_gaspq && !only_start) {
     spec_crossed = engine_test::gas_crossed_spec(100, 80, 20, 60, true, 23, &truth_crossed);
     const le::row_model m_crossed = le::build_row_model(spec_crossed, 2, 16);
     const std::uint64_t M_crossed = crossed_hessian_madds(spec_crossed, m_crossed.rec.n_series);
@@ -152,7 +156,7 @@ int run(int argc, char** argv) {
   std::printf("%-8s %-22s %11s %13s %17s %19s %17s %10s\n",
               "shape", "quantity", "sum_best_ms", "sum_median_ms", "recursive_best_ms",
               "recursive_median_ms", "recursive_ns/unit", "ratio");
-  if (!only_gaspq) {
+  if (!only_gaspq && !only_start) {
     {
       std::vector<double> truth;
       const le::row_model_spec spec = engine_test::gas_simulated_spec(100, 1000, false, 21, &truth);
@@ -177,21 +181,56 @@ int run(int argc, char** argv) {
     }
   }
 
-  const int gaspq_lengths[] = {40, 1000};
-  const int gaspq_orders[] = {1, 2, 4};
-  for (const int T : gaspq_lengths) {
-    const std::string suffix = "_" + std::to_string(T);
-    {
-      std::vector<double> truth;
-      const le::row_model_spec spec = engine_test::start_simulated_spec(100, T, 1, true, 31, &truth);
-      const std::string name = "gas11" + suffix;
-      bench_shape(name.c_str(), spec, truth, reps);
+  if (!only_start) {
+    const int gaspq_lengths[] = {40, 1000};
+    const int gaspq_orders[] = {1, 2, 4};
+    for (const int T : gaspq_lengths) {
+      const std::string suffix = "_" + std::to_string(T);
+      {
+        std::vector<double> truth;
+        const le::row_model_spec spec = engine_test::start_simulated_spec(100, T, 1, true, 31, &truth);
+        const std::string name = "gas11" + suffix;
+        bench_shape(name.c_str(), spec, truth, reps);
+      }
+      for (const int pq : gaspq_orders) {
+        std::vector<double> truth;
+        const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, T, pq, pq, 1, true, 31, &truth);
+        const std::string name = "pq" + std::to_string(pq) + std::to_string(pq) + suffix;
+        bench_shape(name.c_str(), spec, truth, reps);
+      }
     }
-    for (const int pq : gaspq_orders) {
-      std::vector<double> truth;
-      const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, T, pq, pq, 1, true, 31, &truth);
-      const std::string name = "pq" + std::to_string(pq) + std::to_string(pq) + suffix;
-      bench_shape(name.c_str(), spec, truth, reps);
+  }
+
+  if (only_start) {
+    struct start_shape {
+      const char* prefix;
+      int n_series;
+      int T;
+      std::uint64_t seed;
+    };
+    struct start_variant {
+      const char* suffix;
+      int start;
+      bool level;
+    };
+    const start_shape shapes[] = {
+        {"many", 100, 1000, 41},
+        {"one", 1, 100000, 42},
+        {"nested40", 100, 40, 43},
+    };
+    const start_variant variants[] = {
+        {"_stat", 0, false},
+        {"_free_lv", 1, true},
+        {"_given", 2, false},
+    };
+    for (const auto& sh : shapes) {
+      for (const auto& v : variants) {
+        std::vector<double> truth;
+        const le::row_model_spec spec =
+            engine_test::start_simulated_spec(sh.n_series, sh.T, v.start, v.level, sh.seed, &truth);
+        const std::string name = std::string(sh.prefix) + v.suffix;
+        bench_shape(name.c_str(), spec, truth, reps);
+      }
     }
   }
   return 0;
