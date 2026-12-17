@@ -193,6 +193,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_outer.cpp
   engine/test_recursion_outer4.cpp
   engine/test_recursion_outer_crossed.cpp
+  engine/test_recursion_outer_route.cpp
   engine/test_recursion_start_level.cpp
   engine/test_recursion_gaspq.cpp
   engine/test_recursion_criterion.cpp

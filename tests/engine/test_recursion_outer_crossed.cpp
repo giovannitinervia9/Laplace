@@ -137,10 +137,6 @@ std::vector<double> scatter_layout_dense(const le::row_model& m, const double* m
 }  // namespace
 
 TEST_CASE("engine: recursion outer crossed union route equals the nested route") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::vector<double> truth;
   const le::row_model_spec s = gas_simulated_spec(6, 40, true, 31, &truth);
   le::row_model_spec s_union = s;
@@ -161,7 +157,9 @@ TEST_CASE("engine: recursion outer crossed union route equals the nested route")
   const std::vector<double> W_dense = dense_outer_w(w1, w2);
   const std::vector<std::vector<double>> dirs = {v1, v2};
 
-  constexpr double tol = 1e-14;  // worst measured 4.0e-16
+  // worst measured 8.9e-16 on gcc; 4.4e-15 and 2.5e-14 in two CUDA runs (atomic
+  // ScatterView, the order of the additions varies from run to run)
+  constexpr double tol = 2e-13;
   double worst_rel = 0.0;
 
   const std::vector<double> tau3_nested = run_outer_tau<recursive_distribs>(m_nested, x, W_dense);
@@ -225,10 +223,6 @@ TEST_CASE("engine: recursion outer crossed union route equals the nested route")
 }
 
 TEST_CASE("engine: recursion outer crossed against differences") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   constexpr double h = 1e-5;
   constexpr double tol = 5e-8;  // worst measured 1.3e-8 (q, firm effect), 5.0e-9 (tau), 4.2e-9 (T)
 
@@ -360,9 +354,5 @@ TEST_CASE("engine: recursion outer crossed refusals") {
 
   Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> v5("v5", N, 3);
   CHECK_THROWS_AS((le::assemble_outer_row_model<recursive_distribs, 5>(m, 5, xd, hi, v5, 1, out)),
-                  std::invalid_argument);
-
-  Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> v_many("v_many", N, 5);
-  CHECK_THROWS_AS((le::assemble_outer_row_model<recursive_distribs>(m, 4, xd, hi, v_many, 5, out)),
                   std::invalid_argument);
 }

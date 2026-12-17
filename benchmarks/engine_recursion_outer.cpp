@@ -142,6 +142,8 @@ void bench_outer_shape(const char* shape, const le::row_model_spec& spec_rec, co
                   shape, pc.order, pc.A, t_sum.best_ms, t_sum.median_ms, t_rec.best_ms, t_rec.median_ms,
                   rec_ns_per_unit, ratio, static_cast<unsigned long long>(store_bytes));
     }
+    std::printf("# %s order %d A %d route %s\n", shape, pc.order, pc.A,
+                m_rec.view.outer_route_taken == le::row_accumulator_route::stack ? "stack" : "scratch");
   }
 }
 

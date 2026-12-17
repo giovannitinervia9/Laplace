@@ -193,10 +193,6 @@ double worst_relative_diff(const std::vector<double>& a, const std::vector<doubl
 }  // namespace
 
 TEST_CASE("engine: recursion starts against mpmath") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::map<std::tuple<std::string, std::string, int>, double> ref_vec;
   std::map<std::tuple<std::string, std::string>, double> ref_F;
   std::map<std::tuple<std::string, std::string, int>, double> ref_g;
@@ -480,10 +476,6 @@ TEST_CASE("engine: recursion starts gradient and information against differences
 }
 
 TEST_CASE("engine: recursion starts outer tau against differences") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   constexpr double h = 1e-5;
   const std::pair<int, bool> cases[] = {{1, true}, {2, true}, {3, true}, {1, false}};
   for (const auto& cfg : cases) {
@@ -633,10 +625,6 @@ TEST_CASE("engine: recursion starts scratch route equals stack route") {
 }
 
 TEST_CASE("engine: recursion random start criterion against differences") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::vector<double> truth;
   const auto s = start_simulated_spec(6, 40, 1, false, 24, &truth);
   std::vector<double> x0 = truth;

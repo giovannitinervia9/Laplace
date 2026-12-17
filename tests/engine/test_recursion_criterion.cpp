@@ -266,10 +266,6 @@ void check_recursion_differences(const std::string& label, const le::row_model& 
 }  // namespace
 
 TEST_CASE("engine: recursion criterion against mpmath") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   double ref_V[2] = {};
   double ref_dV[2] = {};
   double ref_d2V[2] = {};
@@ -352,10 +348,6 @@ TEST_CASE("engine: recursion criterion against mpmath") {
 }
 
 TEST_CASE("engine: recursion criterion against differences") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::vector<double> truth;
   const auto s = gas_simulated_spec(6, 40, true, 24, &truth);
   std::vector<double> x0 = truth;
@@ -369,10 +361,6 @@ TEST_CASE("engine: recursion criterion against differences") {
 }
 
 TEST_CASE("engine: recursion criterion with a lasso on kappa") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::vector<double> truth;
   const auto s = gas_simulated_weak_kappa_spec(6, 40, true, 24, &truth);
   std::vector<double> x0 = truth;
@@ -442,10 +430,6 @@ TEST_CASE("engine: recursion criterion with a lasso on kappa") {
 }
 
 TEST_CASE("engine: recursion criterion optimizer from two starts") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   std::vector<double> truth;
   const auto s = gas_simulated_spec(6, 40, true, 24, &truth);
   std::vector<double> x0 = truth;

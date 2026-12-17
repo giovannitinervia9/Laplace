@@ -179,10 +179,6 @@ TEST_CASE("engine: recursion fit_inner from the four starts") {
 }
 
 TEST_CASE("engine: recursion criterion branch switch at kappa = 0") {
-  if (!engine_test::recursion_outer_on_host) {
-    MESSAGE("skipped: the outer passes of a recursion run on the host only");
-    return;
-  }
   lo::newton_optimizer<> outer;
   outer.stop_rule.tolerance = 1e-10;
 

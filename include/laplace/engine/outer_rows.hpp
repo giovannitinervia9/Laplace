@@ -910,11 +910,9 @@ inline void third_pairs_from_directions(const row_model& m, const outer_matrix_v
  * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
  * recursion (row_reduction_kind::recursion) and the order is 5, a third cumulant is given
  * (`n_cumulant_vectors != 0`), the information is the expected one, `List` is not a
- * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), the block has
- * more than row_stack_local_capacity (32) local slots, the largest series slot set on the union route
- * exceeds 32, \f$A\f$ exceeds row_outer_stack_direction_capacity (4), the execution space is a device, or
- * the recursion outer store does not fit row_model_spec::scratch_memory_limit (with the bytes in the
- * message); when order 5 is asked
+ * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), a thread's
+ * scratch buffer on a recursion outer pass exceeds a team's level-1 scratch, or the recursion outer
+ * store does not fit row_model_spec::scratch_memory_limit (with the bytes in the message); when order 5 is asked
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
  * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns; when the
  * pass takes the scratch route and its buffers do not fit the device

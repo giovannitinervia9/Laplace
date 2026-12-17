@@ -20784,3 +20784,38 @@ Store sizes (`store_bytes`): `nested40` `1088000` (`A = 0`), `2688000` (`1`), `4
 - **Cost.** One curvature evaluation and one gradient at the trial point per fit (the evaluation at `x` is answered from the objective's cache). Benchmarks at 16 OpenMP threads, 5 alternating runs, median, polished against unpolished: `engine_inner_fit` lk `1.31`, lk3 `1.08`; `engine_scale` one 500 gradient route `1.11`, inner `1.20`; crossed 200 gradient route `1.06`, inner `1.10`; one 500 full inner `1.36` (the unpolished tree ran first in each pair, which on rows below 3 ms measured about `1.1` by itself). The curvature at the trial point stays in the objective's cache, where the marginal criterion reads it next.
 
 **Open.** The polishing step is not taken on a composite objective (`row_model_composite_objective`) or with a proximal optimizer.
+
+
+## The outer passes of a recursion on a device, and more than four directions (2026-12-17)
+
+**What changed.** The outer passes of a recursive model (`include/laplace/engine/detail/recursion_outer.hpp`: the per-unit pass, the sweeps per series, the final per-unit pass at order 4 and, on the union route, the pass that forms the state rows) run on the default execution space, so on a CUDA build they run on the device; until now `assemble_outer_row_model` refused a recursion there. Each pass takes one of two routes. The `stack` route keeps a thread's workspace on its stack at fixed capacities and is taken when the slot count is at most `row_stack_local_capacity` (32), the direction count `A` is at most `row_outer_stack_direction_capacity` (4) and, on CUDA, the kernel's frame fits `row_model_spec::device_stack_memory_share` of the device. Otherwise the pass takes the `scratch` route, where each thread works in a slot of the model's scratch buffer sized at the model's own widths (slots, directions, leaves), so `A` has no upper bound there; the refusal of `A > 4` is removed on the host and on the device. `row_model_view::outer_route_taken` reports `scratch` when any pass took the scratch route. A new refusal: a thread's scratch workspace larger than a team's level-1 scratch. The arithmetic of the stack route is unchanged. A `gas_pq` recursion is still refused by the outer passes.
+
+**Accuracy and tests.** The recursion tests (73 cases) now run on gcc and on the CUDA build; the skips that kept the outer passes on the host are removed.
+
+| Check | gcc | CUDA | Bound |
+|---|---|---|---|
+| Forced scratch route against the stack route, orders 3 and 4 (`A = 2`), Student t `d = 1`, Poisson `d = 0.37`, crossed | `2.47e-16` (crossed) | `1.87e-14` (Poisson, order 4) | `1e-13` relative |
+| `A = 5`, Student t, `T[v_a]` against central differences (`h = 1e-5`) | `1.21e-10` | `1.22e-10` | `1e-8` of the largest entry |
+| `A = 5`, Student t, `q_ab` against differences | `1.33e-9` | `1.35e-9` | `5e-8` |
+| `A = 5`, crossed, `T[v_a]` | `9.63e-10` | `2.99e-10` | `1e-8` |
+| `A = 5`, crossed, `q_ab` | `1.69e-9` | `1.67e-9` | `5e-8` |
+| `A = 5`, `T[v_a, v_b]` against `T[v_a] v_b` | `0` | `0` | `1e-14` relative |
+| Union route against the per-block route (crossed outer test) | `8.9e-16` | `4.4e-15` to `2.5e-14` over 8 runs | `2e-13` relative (was `1e-14`) |
+
+On the crossed panels the contributions of the passes are added through a `ScatterView`, whose order of additions varies with the threads on the host (8 threads) and from run to run on the device, where the additions are atomic: the union route against the nested route measured `4.4e-15`, `2.5e-14`, `8.7e-15`, `1.03e-14`, `9.2e-15`, `1.90e-14`, `5.1e-15` and `1.76e-14` in eight CUDA runs, which is why its bound goes to `2e-13`, and the comparison of the routes in the new test is relative (`1e-13`) rather than exact. Routes taken on CUDA in the tests: the stack route at order 3, the scratch route at order 4 (the order-4 frame does not fit the device stack share). One-thread outputs of the engine, optimizer and penalty tests are identical to the parent's except timings and the new test.
+
+**Speed.** `engine_recursion_outer` at 16 OpenMP threads, 5 alternating runs, median ms of the recursive kernels, against the parent: every row within `0.986` to `1.033` (nested40, many, one and crossed, orders 3 and 4, `A` from 0 to 4). `engine_scale` one 500 gradient route `3.62` to `3.59` ms (median of 5, ratio `0.99`), crossed 200 gradient route `34.5` to `36.1` ms (`1.05`; the outer passes `0.489` to `0.487` ms, the rest is the inner fit and the algebra, which this change does not touch). On the CUDA build (RTX 4070 SUPER, FP64 at 1/64 of FP32) against gcc at 16 threads, median ms of the recursive kernels:
+
+| Shape | Order, `A` | Route on CUDA | gcc | CUDA |
+|---|---|---|---|---|
+| 100 series of 1000 units | 3, 0 | stack | `72.9` | `47.8` |
+| | 4, 1 | scratch | `216.5` | `90.4` |
+| | 4, 2 | scratch | `328.2` | `109.1` |
+| | 4, 4 | scratch | `724.6` | `163.4` |
+| 1 series of 100000 units | 3, 0 | stack | `102.8` | `2306` |
+| | 4, 1 | scratch | `256.1` | `2869` |
+| | 4, 4 | scratch | `797.3` | `5339` |
+
+With many series the device is 1.5 to 4.4 times faster; a single long series is 7 to 22 times slower, because the sweep of one series is sequential and runs on one device thread. A complete REML fit of a Student t `gas(1, 1)` model on 20 series of 100 units (2000 rows, outer vector of 3) takes `14.4` s on CUDA against `3.9` s on gcc (median of 3), with 11 outer iterations and 70 inner fits (the warm start and the four starts at each of 14 evaluations), the same criterion `V = 867.4813422` and outer gradient below `3e-9` on both.
+
+**Open.** A long single series on a device needs a parallel sweep (a scan over the units of a series). `gas_pq` in the outer passes (piece 6b-2) is to take the scratch route with widths that carry the state dimension `S`. The local slot count stays at most 32 in `build_row_model` until the inner passes have a scratch route.
