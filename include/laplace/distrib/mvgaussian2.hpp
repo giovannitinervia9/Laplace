@@ -520,7 +520,7 @@ struct mvgaussian2_distrib<S> {
    * \param j Parameter index in `params`.
    * \return `dim()` for \f$\mu\f$, `structure.n_params()` for the matrix.
    */
-  LAPLACE_HD int param_size(int j) const { return j == 0 ? structure.dim : structure.n_params(); }
+  int param_size(int j) const { return j == 0 ? structure.dim : structure.n_params(); }
   /**
    * \brief Return where the coordinates of parameter `j` start in their array (\f$x\f$ for the dense, \f$\theta\f$ for the indexed).
    * \param j Parameter index in `params`.
@@ -531,7 +531,7 @@ struct mvgaussian2_distrib<S> {
    * \brief Return the number of indexed coordinates, the parameters \f$\theta\f$ of the structure.
    * \return `structure.n_params()`.
    */
-  LAPLACE_HD int theta_size() const { return structure.n_params(); }
+  int theta_size() const { return structure.n_params(); }
   /**
    * \ingroup distrib_mvgaussian2
    * \brief Return the constant rank \f$\rho\f$ of \f$Q(\theta)\f$.

@@ -29,6 +29,9 @@ if(Kokkos_ENABLE_CUDA)
     set(CMAKE_CUDA_SEPARABLE_COMPILATION ON)
     add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:SHELL:-Xptxas --disable-optimizer-constants>")
   endif()
+  # A call from device code to a host function (nvcc warning 20011) makes nvcc drop the rest of the kernel body
+  # without an error at run time; it is an error here.
+  add_compile_options("$<$<COMPILE_LANGUAGE:CUDA>:--diag-error=20011>")
 endif()
 function(laplace_kokkos_sources)
   if(Kokkos_ENABLE_CUDA)

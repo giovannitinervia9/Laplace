@@ -57,6 +57,15 @@
 #include <utility>
 #include <vector>
 
+// mv_slot_size() and mv_logpdf_dy_dk_blocks() forward to members of D, which are host only for a host-only law (the
+// rank-deficient mvgaussian2 over weighted_sum_psdmat). Such an instantiation is never called on the device, so
+// nvcc's check of host calls is switched off on these two templates.
+#if defined(__CUDACC__)
+#define LAPLACE_MV_NO_EXEC_CHECK _Pragma("nv_exec_check_disable")
+#else
+#define LAPLACE_MV_NO_EXEC_CHECK
+#endif
+
 namespace laplace::distrib {
 
 /**
@@ -312,6 +321,7 @@ inline double mv_coord_upper(const D& d, int j, int i) {  // host: reads D::para
  * \return Number of coordinates in `slot`.
  * \see y_slot, mv_block_start(), mv_block_tensor_size(), distrib_multivariate
  */
+LAPLACE_MV_NO_EXEC_CHECK
 template <class D>
 LAPLACE_HD int mv_slot_size(const D& d, int slot) {
   return slot == y_slot ? d.y_coord_size() : d.param_size(slot);
@@ -494,6 +504,7 @@ LAPLACE_HD bool mv_logpdf_dk_blocks(const D& d, const typename D::state_type& st
  * \return `true` if the block may be nonzero, `false` if it vanishes identically by structure (leaving `out` untouched).
  * \see mv_n_blocks(), mv_block_tensor_size(), mv_logpdf_dk_blocks(), y_slot, distrib_multivariate
  */
+LAPLACE_MV_NO_EXEC_CHECK
 template <int J, int K, int... A, class D>
 LAPLACE_HD bool mv_logpdf_dy_dk_blocks(const D& d, const typename D::state_type& st, const double* y, const double* x,
                                        const int* idx, double* out, double* w) {

@@ -20,7 +20,6 @@
 #include <map>
 #include <string>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -91,9 +90,16 @@ LAPLACE_HD void eval_unit_score_dist(const D& dist, const pv<5>* const* pin, dou
   }
 }
 
+// The held Student t (nu = 5), built on the host: fixed() is a host function.
+engine_test::held_student make_held_student() {
+  namespace ld = laplace::distrib;
+  return ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0);
+}
+
 template <int ModelId>
-LAPLACE_HD void eval_unit_score(double eta0, double eta1, double y, double d, double* hu_out, double* u3_out,
-                                double* u4_out, double* d4_ref_out, double* d5_ref_out, int* ok3_out, int* ok4_out) {
+LAPLACE_HD void eval_unit_score(const engine_test::held_student& t_inst, double eta0, double eta1, double y, double d,
+                                double* hu_out, double* u3_out, double* u4_out, double* d4_ref_out, double* d5_ref_out,
+                                int* ok3_out, int* ok4_out) {
   using namespace laplace::engine;
   namespace ld = laplace::distrib;
   constexpr int P = ModelId == 2 ? 1 : 2;
@@ -108,9 +114,7 @@ LAPLACE_HD void eval_unit_score(double eta0, double eta1, double y, double d, do
     pin[1] = &t1;
     th[0] = v0.v;
     th[1] = t1.v;
-    const engine_test::held_student inst =
-        ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0);
-    const auto dist = ld::distrib_at_unit(inst, th, nullptr);
+    const auto dist = ld::distrib_at_unit(t_inst, th, nullptr);
     eval_unit_score_dist<P>(dist, pin, y, d, hu_out, u3_out, u4_out, d4_ref_out, d5_ref_out, ok3_out, ok4_out);
   } else if constexpr (ModelId == 1) {
     exp_node<5>(v0, t0);
@@ -132,9 +136,6 @@ LAPLACE_HD void eval_unit_score(double eta0, double eta1, double y, double d, do
   }
 }
 
-// The Student t instantiations exit early on CUDA (open defect); only the host runs them.
-constexpr bool k_score_d34_on_host = std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
-
 struct score_point {
   double eta0;
   double eta1;
@@ -151,13 +152,15 @@ const score_point k_points[3][3] = {
 
 // Evaluates scaled_score_d3, scaled_score_d4 and the unscaled out.d4/out.d5 references at each row (eta0, eta1, y, d).
 template <int ModelId>
-void score_d34_eval_kernel(const score_d34_view& in, const score_d34_view& u3, const score_d34_view& u4,
-                           const score_d34_view& d4_ref, const score_d34_view& d5_ref, const score_d34_iview& ok) {
+void score_d34_eval_kernel(const engine_test::held_student& t_inst, const score_d34_view& in, const score_d34_view& u3,
+                           const score_d34_view& u4, const score_d34_view& d4_ref, const score_d34_view& d5_ref,
+                           const score_d34_iview& ok) {
+  const engine_test::held_student ti = t_inst;
   Kokkos::parallel_for(
       "test_recursion_score_d34::eval", in.extent(0), KOKKOS_LAMBDA(const int i) {
         double v3[4], v4[5], r4[4], r5[5];
         int ok3 = 0, ok4 = 0;
-        eval_unit_score<ModelId>(in(i, 0), in(i, 1), in(i, 2), in(i, 3), nullptr, v3, v4, r4, r5, &ok3, &ok4);
+        eval_unit_score<ModelId>(ti, in(i, 0), in(i, 1), in(i, 2), in(i, 3), nullptr, v3, v4, r4, r5, &ok3, &ok4);
         for (int k = 0; k < 4; ++k) {
           u3(i, k) = v3[k];
           d4_ref(i, k) = r4[k];
@@ -173,15 +176,16 @@ void score_d34_eval_kernel(const score_d34_view& in, const score_d34_view& u3, c
 
 // Evaluates u3 and u4 together with Richardson-extrapolated central differences of hu (for u3) and u3 (for u4).
 template <int ModelId>
-void score_d34_fd_kernel(const score_d34_view& in, const score_d34_view& u3, const score_d34_view& fd3,
-                         const score_d34_view& u4, const score_d34_view& fd4, double h) {
+void score_d34_fd_kernel(const engine_test::held_student& t_inst, const score_d34_view& in, const score_d34_view& u3,
+                         const score_d34_view& fd3, const score_d34_view& u4, const score_d34_view& fd4, double h) {
+  const engine_test::held_student ti = t_inst;
   Kokkos::parallel_for(
       "test_recursion_score_d34::fd", in.extent(0), KOKKOS_LAMBDA(const int i) {
         using namespace laplace::engine;
         const double eta[2] = {in(i, 0), in(i, 1)};
         const double y = in(i, 2), d = in(i, 3);
         double v3[4], v4[5];
-        eval_unit_score<ModelId>(eta[0], eta[1], y, d, nullptr, v3, v4, nullptr, nullptr, nullptr, nullptr);
+        eval_unit_score<ModelId>(ti, eta[0], eta[1], y, d, nullptr, v3, v4, nullptr, nullptr, nullptr, nullptr);
         for (int k = 0; k < 4; ++k) u3(i, k) = v3[k];
         for (int k = 0; k < 5; ++k) u4(i, k) = v4[k];
 
@@ -197,8 +201,8 @@ void score_d34_fd_kernel(const score_d34_view& in, const score_d34_view& u3, con
                 ep[c] += st;
                 em[c] -= st;
                 double hup[3], hum[3];
-                eval_unit_score<ModelId>(ep[0], ep[1], y, d, hup, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-                eval_unit_score<ModelId>(em[0], em[1], y, d, hum, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+                eval_unit_score<ModelId>(ti, ep[0], ep[1], y, d, hup, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+                eval_unit_score<ModelId>(ti, em[0], em[1], y, d, hum, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
                 cd[r] = (hup[ab] - hum[ab]) / (2.0 * st);
               }
               fd3(i, pos) = (4.0 * cd[0] - cd[1]) / 3.0;
@@ -217,8 +221,8 @@ void score_d34_fd_kernel(const score_d34_view& in, const score_d34_view& u3, con
                   ep[e] += st;
                   em[e] -= st;
                   double u3p[4], u3m[4];
-                  eval_unit_score<ModelId>(ep[0], ep[1], y, d, nullptr, u3p, nullptr, nullptr, nullptr, nullptr, nullptr);
-                  eval_unit_score<ModelId>(em[0], em[1], y, d, nullptr, u3m, nullptr, nullptr, nullptr, nullptr, nullptr);
+                  eval_unit_score<ModelId>(ti, ep[0], ep[1], y, d, nullptr, u3p, nullptr, nullptr, nullptr, nullptr, nullptr);
+                  eval_unit_score<ModelId>(ti, em[0], em[1], y, d, nullptr, u3m, nullptr, nullptr, nullptr, nullptr, nullptr);
                   cd[r] = (u3p[abc] - u3m[abc]) / (2.0 * st);
                 }
                 fd4(i, pos) = (4.0 * cd[0] - cd[1]) / 3.0;
@@ -230,23 +234,25 @@ namespace {
 
 void dispatch_eval_kernel(int model_id, const score_d34_view& in, const score_d34_view& u3, const score_d34_view& u4,
                           const score_d34_view& d4_ref, const score_d34_view& d5_ref, const score_d34_iview& ok) {
+  const engine_test::held_student t_inst = make_held_student();
   if (model_id == 0) {
-    score_d34_eval_kernel<0>(in, u3, u4, d4_ref, d5_ref, ok);
+    score_d34_eval_kernel<0>(t_inst, in, u3, u4, d4_ref, d5_ref, ok);
   } else if (model_id == 1) {
-    score_d34_eval_kernel<1>(in, u3, u4, d4_ref, d5_ref, ok);
+    score_d34_eval_kernel<1>(t_inst, in, u3, u4, d4_ref, d5_ref, ok);
   } else {
-    score_d34_eval_kernel<2>(in, u3, u4, d4_ref, d5_ref, ok);
+    score_d34_eval_kernel<2>(t_inst, in, u3, u4, d4_ref, d5_ref, ok);
   }
 }
 
 void dispatch_fd_kernel(int model_id, const score_d34_view& in, const score_d34_view& u3, const score_d34_view& fd3,
                         const score_d34_view& u4, const score_d34_view& fd4, double h) {
+  const engine_test::held_student t_inst = make_held_student();
   if (model_id == 0) {
-    score_d34_fd_kernel<0>(in, u3, fd3, u4, fd4, h);
+    score_d34_fd_kernel<0>(t_inst, in, u3, fd3, u4, fd4, h);
   } else if (model_id == 1) {
-    score_d34_fd_kernel<1>(in, u3, fd3, u4, fd4, h);
+    score_d34_fd_kernel<1>(t_inst, in, u3, fd3, u4, fd4, h);
   } else {
-    score_d34_fd_kernel<2>(in, u3, fd3, u4, fd4, h);
+    score_d34_fd_kernel<2>(t_inst, in, u3, fd3, u4, fd4, h);
   }
 }
 
@@ -272,11 +278,6 @@ TEST_CASE("engine: recursion scaled score orders 3 and 4 against mpmath") {
   constexpr double bound = 2e-13;  // worst measured 7.8e-14 (gamma, order 4), gcc
 
   for (int m = 0; m < 3; ++m) {
-    if (m == 0 && !k_score_d34_on_host) {
-      MESSAGE("skipped: the Student t kernel does not complete on CUDA (it exits before its writes, with no CUDA "
-              "error); the cause is not yet known");
-      continue;
-    }
     const std::string mname(models[m]);
     score_d34_view in("in", n_rows, 4), u3("u3", n_rows, 4), u4("u4", n_rows, 5), d4_ref("d4_ref", n_rows, 4),
         d5_ref("d5_ref", n_rows, 5);
@@ -330,11 +331,6 @@ TEST_CASE("engine: recursion scaled score orders 3 and 4 against differences") {
   constexpr double bound = 1e-9;  // worst measured 2.6e-10 (gamma, order 4), the differences' error
 
   for (int m = 0; m < 3; ++m) {
-    if (m == 0 && !k_score_d34_on_host) {
-      MESSAGE("skipped: the Student t kernel does not complete on CUDA (it exits before its writes, with no CUDA "
-              "error); the cause is not yet known");
-      continue;
-    }
     const std::string mname(models[m]);
     score_d34_view in("in", n_rows, 4), u3("u3", n_rows, 4), fd3("fd3", n_rows, 4), u4("u4", n_rows, 5),
         fd4("fd4", n_rows, 5);
@@ -382,11 +378,6 @@ TEST_CASE("engine: recursion scaled score orders 3 and 4 against differences") {
 TEST_CASE("engine: recursion scaled score orders 3 and 4 at d = 0") {
   constexpr int n_rows = 3;
   for (int m = 0; m < 3; ++m) {
-    if (m == 0 && !k_score_d34_on_host) {
-      MESSAGE("skipped: the Student t kernel does not complete on CUDA (it exits before its writes, with no CUDA "
-              "error); the cause is not yet known");
-      continue;
-    }
     score_d34_view in("in", n_rows, 4), u3("u3", n_rows, 4), u4("u4", n_rows, 5), d4_ref("d4_ref", n_rows, 4),
         d5_ref("d5_ref", n_rows, 5);
     score_d34_iview ok("ok", n_rows, 2);
@@ -423,7 +414,7 @@ TEST_CASE("engine: recursion scaled score orders 3 and 4 at a non-positive infor
   hin(0, 2) = 0.0;
   hin(0, 3) = 1.0;
   Kokkos::deep_copy(in, hin);
-  score_d34_eval_kernel<2>(in, u3, u4, d4_ref, d5_ref, ok);
+  score_d34_eval_kernel<2>(make_held_student(), in, u3, u4, d4_ref, d5_ref, ok);
   auto hu3 = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), u3);
   auto hu4 = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), u4);
   auto hok = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ok);
