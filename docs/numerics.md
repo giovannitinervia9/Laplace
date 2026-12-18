@@ -20843,7 +20843,7 @@ On the restarted seeds `V` goes from `341.182` to `341.377` (seed 4), `354.546` 
 | Weak cell, seeds 4 and 22: restarted `V` against the previous path's | `1.1e-14`, `3.3e-14` relative | `1e-8` |
 | The same, outer point `u` | `5.0e-7`, `7.9e-7` relative | `2e-6` |
 | The restarted point re-checked: no start lower, `F` against the fit's | `0`, `1.7e-16` | `1e-8` |
-| Identified cell (10 x 100, `kappa = 0.6`): `V`, `u`, iterations, inner point with the check against without | identical | exact |
+| Identified cell (10 x 100, `kappa = 0.6`): `V`, `u`, iterations, inner point with the check against without | identical on gcc; CUDA, 8 runs: V within 7.8e-16 and the inner point within 3.7e-16 relative, u within 6.3e-7 (atomic additions in the outer passes, flat criterion at u near -13.2) | V and inner point 1e-14, u 2e-6 relative; iterations exact |
 | The same, inner fits | `28` against `23` (`23 + 1 + 4`) | exact |
 
 The bound on `u` is wider than on `V` because both outer fits stop on Newton's decrement at `1e-10`, and on a flat criterion that leaves `u` agreeing to the square root of that tolerance while `V` agrees to rounding.

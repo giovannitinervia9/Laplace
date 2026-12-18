@@ -133,7 +133,7 @@ In `tests/engine/test_recursion_starts.cpp` (gcc, \f$8\f$ threads; outer toleran
 |---|---|---|---|---|
 | Weak \f$\kappa\f$ (\f$6 \times 40\f$, \f$\kappa = 0.02\f$, seed \f$4\f$) | \f$326.009\f$, \f$325.936\f$ | \f$341.182\f$, \f$341.377\f$ | \f$V\f$ \f$1.1 \times 10^{-14}\f$, \f$u\f$ \f$5.0 \times 10^{-7}\f$ (relative), recheck \f$0\f$ | \f$10^{-8}\f$ (\f$V\f$, recheck), \f$2 \times 10^{-6}\f$ (\f$u\f$) |
 | Weak \f$\kappa\f$ (\f$6 \times 40\f$, \f$\kappa = 0.02\f$, seed \f$22\f$, stalled first fit) | \f$319.778\f$, \f$319.614\f$ | \f$335.142\f$, \f$341.098\f$ | \f$V\f$ \f$3.3 \times 10^{-14}\f$, \f$u\f$ \f$7.9 \times 10^{-7}\f$ (relative), recheck \f$1.7 \times 10^{-16}\f$ | \f$10^{-8}\f$ (\f$V\f$, recheck), \f$2 \times 10^{-6}\f$ (\f$u\f$) |
-| Identified (\f$10 \times 100\f$, \f$\kappa = 0.6\f$, seed \f$1\f$) | \f$1324.83\f$, \f$1324.83\f$ | \f$1464.05\f$, no restart | \f$28\f$ vs \f$23\f$ inner fits (\f$1 + 4\f$ at check); \f$V\f$ and \f$u\f$ bit-identical | exact (`==`), exact fit count |
+| Identified (\f$10 \times 100\f$, \f$\kappa = 0.6\f$, seed \f$1\f$) | \f$1324.83\f$, \f$1324.83\f$ | \f$1464.05\f$, no restart | \f$28\f$ vs \f$23\f$ inner fits (\f$1 + 4\f$ at check); \f$V\f$, \f$u\f$ and the inner point identical on gcc; on CUDA, 8 runs, \f$V\f$ and the inner point within \f$7.8 \times 10^{-16}\f$ relative, \f$u\f$ within \f$6.3 \times 10^{-7}\f$ (atomic additions in the outer passes; flat criterion at \f$u \approx -13.2\f$) | \f$10^{-14}\f$ (\f$V\f$, inner point), \f$2 \times 10^{-6}\f$ (\f$u\f$) relative, exact iterations and fit count |
 
 ## Marginal fit example
 

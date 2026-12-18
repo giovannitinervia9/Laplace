@@ -12,6 +12,7 @@
 
 #include "recursion_models.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -281,10 +282,21 @@ TEST_CASE("engine: fit_marginal checks the recursion starts at the end, identifi
   CHECK(!c_off.recursion_starts());
   CHECK(ron.inner_value_start_at_check >= ron.inner_value_warm_at_check - 1e-6);
 
-  CHECK(ron.optimizer.value == roff.optimizer.value);
-  CHECK(ron.optimizer.point(0) == roff.optimizer.point(0));
+  // the two fits run the same outer path; on CUDA the outer passes add through atomics whose order
+  // varies between runs, so the results agree to rounding, not bit for bit (gcc: identical)
+  const double dV = std::abs(ron.optimizer.value - roff.optimizer.value) / (1.0 + std::abs(roff.optimizer.value));
+  const double du = std::abs(ron.optimizer.point(0) - roff.optimizer.point(0)) / (1.0 + std::abs(roff.optimizer.point(0)));
+  REQUIRE(ron.inner_point.size() == roff.inner_point.size());
+  double dx = 0.0;
+  for (std::size_t i = 0; i < ron.inner_point.size(); ++i)
+    dx = std::max(dx, std::abs(ron.inner_point[i] - roff.inner_point[i]) / (1.0 + std::abs(roff.inner_point[i])));
+  MESSAGE("identified: rel differences V ", dV, " u ", du, " inner point ", dx);
+  // CUDA, 8 runs: V at most 7.8e-16, inner point at most 3.7e-16, u 4.7e-8 to 6.3e-7 (u, the log variance of the
+  // group effect, ends near -13.2, where the criterion is flat and Newton's stop on its decrement leaves u loose)
+  CHECK(dV <= 1e-14);
+  CHECK(du <= 2e-6);
   CHECK(ron.optimizer.iterations == roff.optimizer.iterations);
-  CHECK(ron.inner_point == roff.inner_point);
+  CHECK(dx <= 1e-14);
 
   CHECK(c_on.n_recursion_starts() == 4);
   CHECK(ron.counts.inner_fits == roff.counts.inner_fits + 1 + c_on.n_recursion_starts());
