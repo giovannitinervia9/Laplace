@@ -20923,3 +20923,49 @@ The forced-scratch tests of the recursion suites (`test_recursion_model`, `_cros
 - The third and fourth leaf derivatives of the step and of the log-density are not stored packed over the `NQ` leaves (`NQ(NQ+1)(NQ+2)/6` numbers, `816` at `NQ = 16`, and `3876` for the fourth order) but contracted in structured form: a block on the predictor leaves plus symmetrized outer products with a vector on the coefficient leaves.
 
 **Open.** The CUDA build has not run the new cases; order `5` and the expected information stay refused on a recursion, as for `gas`.
+
+## The partial-autocorrelation bijector pacf_ar (2026-12-18)
+
+**What.** `include/laplace/bijector/pacf_ar.hpp` (`laplace::bijector::pacf_ar_bijector`, deriving from `coupled_bijector_orders<pacf_ar_bijector>`, `LAPLACE_HD` for host and Kokkos device execution). A coupled bijector between the unconstrained vector `y` in `R^q` and the stationary autoregression coefficients `xi` in `R^q` of order `q >= 1` (`dim`, all roots of `1 - sum_{j=0}^{q-1} xi_j z^{j+1}` outside the unit circle), through the partial autocorrelations `r_a = tanh y_a` (`a = 0..q-1`, 0-based; Barndorff-Nielsen and Schou, 1973; Monahan, 1984). It provides a stationary chart for the persistence coefficients of an autoregressive recursion. `free_size() = value_size() = q`, `scratch_size() = (3q + 6) * 64` doubles, reference coordinates are `xi` itself, and every derivative function (`inverse_dk`, `forward_dk`, `k = 1..6`) has no structural zeros and returns `true`. At `q = 1`, `xi_0 = tanh y_0`, the scalar `atanh` link.
+
+**How.**
+- Inverse `h` (`y -> xi`): Durbin-Levinson recursion (Durbin, 1960), `c_{0,0} = r_0`, `c_{a,a} = r_a`, `c_{a,j} = c_{a-1,j} - r_a c_{a-1,a-1-j}` (`j < a`), `xi_j = c_{q-1,j}`. Every `y` in `R^q` maps to a stationary `xi`, and the coefficients satisfy the unit-root identity `1 - sum_j xi_j = prod_a (1 - r_a)`.
+- Forward `g` (`xi -> y`): step-down recursion from `c_{q-1,j} = xi_j` for `a = q - 1` down to `1`, `r_a = c_{a,a}`, `c_{a-1,j} = (c_{a,j} + r_a c_{a,a-1-j}) / (1 - r_a^2)` (`j < a`), `r_0 = c_{0,0}`, `y_a = atanh r_a`. Every stationary `xi` has one `y`; outside the stationary region (`|r_a| >= 1` or `NaN`), the forward map and its derivatives write quiet `NaN` to all outputs and the forward log-Jacobian and its derivatives return `NaN`.
+- Log-Jacobians: inverse `log|det J_h(y)| = sum_a ( -(a + 2) log cosh y_a - [a odd] y_a )` (`[a odd] = 1` when `a` is odd), closed and separable (mixed derivatives vanish; on a pure tuple of index `a`, order `1` gives `-(a + 2) tanh y_a - [a odd]` and order `k >= 2` gives `-(a + 2) tanh^(k-1)(y_a)`); forward `log|det J_g(xi)| = sum_a ( -((a + 2)/2) log(1 - r_a^2) + [a odd] y_a )` with `r_a` and `y_a` from the step-down.
+- Derivatives to order `6` along a sorted tuple over the `2^K` sub-masks of the tuple, as the other coupled bijectors:
+  - Inverse: the recursion is written in sums and differences `(c_{a-1,j} + c_{a-1,a-1-j})(1 - r_a)` and `(c_{a-1,j} - c_{a-1,a-1-j})(1 + r_a)` (and `c_{a-1,j}(1 - r_a)` for the middle entry `j = (a - 1)/2` when `a` is odd), with `1 - r_a` and `1 + r_a` at order `0` computed as `2e/(1 + e)` and `2/(1 + e)` (signs exchanged for `y_a < 0`), `e = exp(-2|y_a|)`, so no `1 - tanh` is formed by subtraction.
+  - Forward: the step-down in the same pairs `(c_{a,j} + c_{a,a-1-j}) / (1 - r_a)` and `(c_{a,j} - c_{a,a-1-j}) / (1 + r_a)` (and `c_{a,j} / (1 - r_a)` for the middle entry when `a` is odd), so `(1 - r_a)(1 + r_a)` is never formed by subtraction near `|r_a| = 1`; `y_a` and `log(1 - r_a^2)` are formed from `log(1 - r_a)` and `log(1 + r_a)` when `|r_a| >= 1/2`.
+- Reference (`tools/reference/bijector_pacf_ar.py`): writes `bijector_pacf_ar.csv` and `bijector_pacf_ar_points.csv` with SymPy `1.14.0` and mpmath `1.3.0` for `q = 1..5` at four points each (`y = 0`, `y_a = (-1)^a (0.3 + 0.2a)`, `y_a = (-1)^a (1.5 + 0.25a)`, and a point with `y_{q-1} = 6`). The inverse map, its derivatives, and the inverse log-Jacobian come from the definitions evaluated by mpmath at `300` bits (the log-Jacobian through the symbolic determinant of `d xi / d r`, not through the closed form); the forward direction is computed by mixed central differences at `1200` bits with step `2^-130`, repeated with `2^-140` (worst disagreement `1.55e-67`).
+
+**Measured.** Accuracy on `gcc` (`tests/bijector/test_pacf_ar.cpp`, `ulpN` as on the coupled bijector page, worst over `q = 1..5` and all points, by order `k = 0..6`, and the largest per-order test bound; CUDA was not measured):
+
+| quantity | `k = 0` | `1` | `2` | `3` | `4` | `5` | `6` | largest bound |
+|---|---|---|---|---|---|---|---|---|
+| inverse map | `0.95` | `1.48` | `2.44` | `3.26` | `5.86` | `15.71` | `15.48` | `32` |
+| inverse log-Jacobian | `1.23` | `1.41` | `1.16` | `1.73` | `1.94` | `5.36` | `14.69` | `32` |
+| forward map | `412` | `6528` | `11151` | `20422` | `17929` | `32590` | `25999` | `70000` |
+| forward log-Jacobian | `146` | `5541` | `8111` | `19199` | `17061` | `37729` | `25696` | `80000` |
+
+The worst forward errors are at `q = 5` on the third point (`y_a = (-1)^a (1.5 + 0.25a)`), where the forward derivatives divide by `1 - r_a^2` down a chain of `q` steps with `r_a` up to `tanh(2.5) = 0.987` and the reference itself is the step-down at `1200` bits; the forward map at order `0` is within `412 ulpN`.
+
+Other checks in `tests/bijector/test_pacf_ar.cpp`, all on `gcc`:
+- Round trips `g(h(y))` and `h(g(xi))`: worst absolute error `2.46e-11` in `y` (bound `1e-10`; the point with `y = 6`, where `atanh` amplifies one ulp of `r`) and `3.55e-15` in `xi` (bound `1e-14`);
+- `q = 1` against the scalar `atanh` link: `4.94e-16` relative (bound `2e-15`);
+- Unit-root identity: `2.34e-15` absolute (bound `1e-14`);
+- Against the inverse of the Toeplitz autocorrelation matrix (`toeplitz_pdmat`), `xi_j = -M^{-1}(q, q-1-j) / M^{-1}(q, q)`: `4.83e-12` relative (bound `1e-11`; the error is the Toeplitz route's own);
+- Non-stationary `xi` gives `NaN`.
+
+Speed (`benchmarks/bijector_coupled.cpp`, `gcc`, one thread and OpenMP with `16` threads, ns per call; CUDA was not measured):
+
+| quantity | `q = 2` (1 thread / 16 threads) | `q = 4` (1 thread / 16 threads) | `q = 6` (1 thread / 16 threads) |
+|---|---|---|---|
+| inverse map `k = 0` | `100 / 19.0` | `191 / 43.5` | `294 / 67.9` |
+| inverse map `k = 6` | `852 / 113` | `2714 / 369` | `5829 / 755` |
+| inverse log-Jacobian `k = 6` | `31.7 / 7.5` | `30.5 / 7.5` | `30.7 / 8.1` |
+| forward map `k = 0` | `181 / 22.0` | `294 / 36.0` | `420 / 63.5` |
+| forward map `k = 6` | `1614 / 206` | `4263 / 525` | `7970 / 894` |
+| forward log-Jacobian `k = 6` | `1842 / 253` | `4644 / 597` | `8615 / 1026` |
+
+**Chosen.** The sum/difference form of the inverse recursion (same work as the direct recursion), which took the inverse map from `3.3e4` ulpN at `q = 2` with `y_1 = 6` (where `1 - r` was formed by subtraction) to `16` ulpN (`15.71` worst across all orders and points).
+
+**Open.** CUDA was not run; the Toeplitz route (`toeplitz_pdmat`) forms `1 - r^2` by subtraction in its own recursion and could gain from the same form (its `4.83e-12` against this map).

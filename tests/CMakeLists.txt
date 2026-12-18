@@ -32,6 +32,7 @@ set(LAPLACE_TEST_SOURCES
   bijector/test_yeo_johnson.cpp
   bijector/param_common.cpp
   bijector/test_coupled.cpp
+  bijector/test_pacf_ar.cpp
   math/test_exprel.cpp
   math/test_matrix_power.cpp
   math/test_log1prel.cpp

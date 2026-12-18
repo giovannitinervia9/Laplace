@@ -2,13 +2,13 @@
 \defgroup bijector_coupled Coupled bijectors
 \brief Coupled bijections between constrained vectors or matrices and Euclidean space, their inverses, log-Jacobians, and derivatives to order 6.
 
-Functions in this module are marked `LAPLACE_HD` for host and Kokkos device execution. Include `<laplace/bijector/alr.hpp>`, `<laplace/bijector/log_cholesky.hpp>`, `<laplace/bijector/partial_corr.hpp>`, or `<laplace/bijector/matrix_log.hpp>`; each includes `<laplace/bijector/coupled.hpp>`. Every map is a lightweight parameter-free struct in `laplace::bijector` constructed from runtime `dim`: `alr_bijector(K)`, `log_cholesky_bijector(p)`, `partial_corr_bijector(p)`, and `matrix_log_bijector(p)`. Across orders 0 to 6, `alr_bijector` stays within 93.9 ulp, `log_cholesky_bijector` within 1.03 ulpN (inverse) and 1984 ulpN (forward), `partial_corr_bijector` within 2839 ulpN (inverse) and 7361 ulpN (forward), and `matrix_log_bijector` within 210 ulpN on the maps.
+Functions in this module are marked `LAPLACE_HD` for host and Kokkos device execution. Include `<laplace/bijector/alr.hpp>`, `<laplace/bijector/log_cholesky.hpp>`, `<laplace/bijector/partial_corr.hpp>`, `<laplace/bijector/matrix_log.hpp>`, or `<laplace/bijector/pacf_ar.hpp>`; each includes `<laplace/bijector/coupled.hpp>`. Every map is a lightweight parameter-free struct in `laplace::bijector` constructed from runtime `dim`: `alr_bijector(K)`, `log_cholesky_bijector(p)`, `partial_corr_bijector(p)`, `matrix_log_bijector(p)`, and `pacf_ar_bijector(q)`. Across orders 0 to 6, `alr_bijector` stays within 93.9 ulp, `log_cholesky_bijector` within 1.03 ulpN (inverse) and 1984 ulpN (forward), `partial_corr_bijector` within 2839 ulpN (inverse) and 7361 ulpN (forward), `matrix_log_bijector` within 210 ulpN on the maps, and `pacf_ar_bijector` within 16 ulpN (inverse) and 37729 ulpN (forward).
 
 ## Definitions and conventions
 
-A coupled bijector maps a constrained set—the open \f$K\f$-simplex, symmetric positive definite \f$p \times p\f$ matrices \f$\Sigma\f$, or \f$p \times p\f$ correlation matrices \f$R\f$—one to one onto \f$\mathbb{R}^n\f$. Following \ref bijector_scalar "the scalar bijectors", forward \f$g(v)\f$ maps constrained \f$v\f$ to \f$u \in \mathbb{R}^n\f$, and inverse \f$h(u) = g^{-1}(u)\f$ returns \f$v\f$.
+A coupled bijector maps a constrained set—the open \f$K\f$-simplex, symmetric positive definite \f$p \times p\f$ matrices \f$\Sigma\f$, \f$p \times p\f$ correlation matrices \f$R\f$, or stationary AR(\f$q\f$) coefficient vectors \f$\xi\f$—one to one onto \f$\mathbb{R}^n\f$. Following \ref bijector_scalar "the scalar bijectors", forward \f$g(v)\f$ maps constrained \f$v\f$ to \f$u \in \mathbb{R}^n\f$, and inverse \f$h(u) = g^{-1}(u)\f$ returns \f$v\f$.
 
-Because simplex sums and correlation diagonals are constrained, forward derivatives and the log-Jacobians \f$\log\lvert\det J_g(v)\rvert\f$ and \f$\log\lvert\det J_h(u)\rvert\f$ use open reference coordinates with 0-based indices. For \ref laplace::bijector::alr_bijector "alr_bijector", \f$v = \pi \in \mathbb{R}^K\f$ stores all \f$K\f$ probabilities, while reference coordinates are \f$\pi_0, \dots, \pi_{K-2}\f$ (\f$\pi_{K-1} = 1 - \sum_{b=0}^{K-2}\pi_b\f$). Symmetric matrices \f$\Sigma\f$, \f$R\f$, and Cholesky factors \f$L\f$ use row-major packed lower-triangular storage (\ref pdmat), entry \f$(i, j)\f$ (\f$0 \le j \le i < p\f$) at \f$i(i + 1)/2 + j\f$; moving \f$(i, j)\f$ (\f$i > j\f$) moves both symmetric entries. For \ref laplace::bijector::partial_corr_bijector "partial_corr_bijector", \f$u\f$ and reference coordinates use strict lower-triangular packing, entry \f$(a, b)\f$ (\f$0 \le b < a < p\f$) at \f$a(a - 1)/2 + b\f$.
+Because simplex sums and correlation diagonals are constrained, forward derivatives and the log-Jacobians \f$\log\lvert\det J_g(v)\rvert\f$ and \f$\log\lvert\det J_h(u)\rvert\f$ use open reference coordinates with 0-based indices. For \ref laplace::bijector::alr_bijector "alr_bijector", \f$v = \pi \in \mathbb{R}^K\f$ stores all \f$K\f$ probabilities, while reference coordinates are \f$\pi_0, \dots, \pi_{K-2}\f$ (\f$\pi_{K-1} = 1 - \sum_{b=0}^{K-2}\pi_b\f$). Symmetric matrices \f$\Sigma\f$, \f$R\f$, and Cholesky factors \f$L\f$ use row-major packed lower-triangular storage (\ref pdmat), entry \f$(i, j)\f$ (\f$0 \le j \le i < p\f$) at \f$i(i + 1)/2 + j\f$; moving \f$(i, j)\f$ (\f$i > j\f$) moves both symmetric entries. For \ref laplace::bijector::partial_corr_bijector "partial_corr_bijector", \f$u\f$ and reference coordinates use strict lower-triangular packing, entry \f$(a, b)\f$ (\f$0 \le b < a < p\f$) at \f$a(a - 1)/2 + b\f$. For \ref laplace::bijector::pacf_ar_bijector "pacf_ar_bijector", the free vector is \f$y \in \mathbb{R}^q\f$ and the reference coordinates are \f$\xi\f$ itself with 0-based indices.
 
 Each struct stores `dim` and provides `free_size()` (\f$n\f$), `value_size()` (\f$m\f$), and `scratch_size()` (caller scratch doubles `w`, no dynamic allocation; `matrix_log_bijector` uses \f$O(p^4)\f$, 23360 doubles at \f$p = 4\f$). Order-0 functions are `forward()`, `inverse()`, `forward_log_jacobian()`, and `inverse_log_jacobian()`, plus `inverse_log()` on `alr_bijector` and `inverse_cholesky()` (\f$M = L L^\top\f$) on `log_cholesky_bijector` and `partial_corr_bijector`. For order \f$k \in \{1, \dots, 6\}\f$ and sorted `idx` (\f$i_1 \le \dots \le i_k\f$), `forward_dk<k>()`, `inverse_dk<k>()`, and `inverse_cholesky_dk<k>()` return `false` without touching the output when structurally zero, while `forward_log_jacobian_dk<k>()` and `inverse_log_jacobian_dk<k>()` return `double` (`0.0` when zero). Bases \ref laplace::bijector::coupled_bijector_orders "coupled_bijector_orders" and \ref laplace::bijector::cholesky_bijector_orders "cholesky_bijector_orders" expose named wrappers `*_d1()`–`*_d6()`.
 
@@ -18,12 +18,13 @@ Each struct stores `dim` and provides `free_size()` (\f$n\f$), `value_size()` (\
 | `log_cholesky_bijector` | Positive definite \f$\Sigma\f$ | Lower triangle of \f$\Sigma\f$ | \f$p(p + 1)/2\f$ | \f$p(p + 1)/2\f$ | Yes |
 | `partial_corr_bijector` | Correlation \f$R\f$ (\f$R_{ii} = 1\f$) | Strict lower triangle of \f$R\f$ | \f$p(p - 1)/2\f$ | \f$p(p + 1)/2\f$ | Yes |
 | `matrix_log_bijector` | Positive definite \f$\Sigma\f$ | Lower triangle of \f$\Sigma\f$ | \f$p(p + 1)/2\f$ | \f$p(p + 1)/2\f$ | No |
+| `pacf_ar_bijector` | Stationary AR(\f$q\f$) coefficients \f$\xi\f$ | \f$\xi\f$ itself | \f$q\f$ | \f$q\f$ | No |
 
 ## Domain and preconditions
 
-Dimensions, domains, and sorted indices \f$0 \le i_1 \le \dots \le i_k < n\f$ are unchecked preconditions. `alr_bijector` requires \f$K \ge 2\f$ and \f$\pi\f$ on the open simplex (\f$\pi_a > 0\f$, \f$\sum_a \pi_a = 1\f$); matrix bijectors require \f$p \ge 1\f$, positive definite \f$\Sigma\f$, and positive definite correlation \f$R\f$. At \f$p = 1\f$, `partial_corr_bijector` has \f$n = 0\f$, \f$m = 1\f$, writes \f$R_{00} = 1\f$, and returns \f$0.0\f$ for log-Jacobians.
+Dimensions, domains, and sorted indices \f$0 \le i_1 \le \dots \le i_k < n\f$ are unchecked preconditions. `alr_bijector` requires \f$K \ge 2\f$ and \f$\pi\f$ on the open simplex (\f$\pi_a > 0\f$, \f$\sum_a \pi_a = 1\f$); matrix bijectors require \f$p \ge 1\f$, positive definite \f$\Sigma\f$, and positive definite correlation \f$R\f$. At \f$p = 1\f$, `partial_corr_bijector` has \f$n = 0\f$, \f$m = 1\f$, writes \f$R_{00} = 1\f$, and returns \f$0.0\f$ for log-Jacobians. `pacf_ar_bijector` requires \f$q \ge 1\f$; every \f$y \in \mathbb{R}^q\f$ maps to a stationary \f$\xi\f$, and the forward map writes quiet NaN in all outputs when \f$\xi\f$ is not stationary.
 
-`alr_bijector`, `matrix_log_bijector`, and forward derivatives of `log_cholesky_bijector` and `partial_corr_bijector` are dense (`true`). At order 6 for \f$p = 4\f$ (\f$K = 4\f$), nonzero inverse tuples number 10 of 5005 for `log_cholesky_bijector` (16 nonzero components of 50050), 251 of 462 for `partial_corr_bijector`, and 28 of 28 for `alr_bijector`.
+`alr_bijector`, `matrix_log_bijector`, `pacf_ar_bijector` (both `forward_dk()` and `inverse_dk()`), and forward derivatives of `log_cholesky_bijector` and `partial_corr_bijector` are dense (`true`). At order 6 for \f$p = 4\f$ (\f$K = 4\f$), nonzero inverse tuples number 10 of 5005 for `log_cholesky_bijector` (16 nonzero components of 50050), 251 of 462 for `partial_corr_bijector`, and 28 of 28 for `alr_bijector`.
 
 ## Mathematical definitions and methods
 
@@ -70,6 +71,41 @@ giving \f$R = L L^\top\f$ (\f$R_{aa} = 1\f$) and \f$\log\lvert\det J_h(u)\rvert 
 
 Inverse derivatives multiply \f$\tanh^{(k)}\f$ and \f$\operatorname{sech}^{(k)} u = \operatorname{sech}(u) P_k\f$ along rows, with SymPy 1.14.0 polynomials \f$P_k\f$ (Meurer and others, 2017) in \f$T^2\f$ (\f$T^2 < 1/2\f$) or \f$\operatorname{sech}^2 u\f$ beyond (\f$T = \tanh u\f$). Derivatives of \f$R\f$ vanish beyond two rows: on \f$i_0 < i_1\f$, only \f$R_{i_1, i_0}\f$ is nonzero when all tuple columns in \f$i_1\f$ are \f$\le i_0\f$; on row \f$a\f$, derivatives affect \f$R_{aj}\f$ (\f$j \ne a\f$). Inverse Cholesky derivatives require one row; inverse log-Jacobian derivatives are \f$-(p - b)\tanh^{(k-1)}(u_{ab})\f$ on pure tuples and 0 otherwise. Forward derivatives recurse over subsets \f$A\f$ for unit-diagonal \f$L\f$, \f$Q_{ab}\f$, \f$w_{ab} = L_{ab}/Q_{ab}\f$, \f$r_{ab}\f$, \f$r_{ab}\,\partial u_{ab} = \partial w_{ab}\f$, and \f$\sum_{a>b}(p - b)\log r_{ab}[A_{\mathrm{full}}]\f$.
 
+### Partial autocorrelations
+
+\ref laplace::bijector::pacf_ar_bijector "pacf_ar_bijector" maps the vector \f$\xi \in \mathbb{R}^q\f$ of stationary autoregression coefficients of order \f$q \ge 1\f$ onto \f$y \in \mathbb{R}^q\f$ through the partial autocorrelations \f$r_a = \tanh y_a \in (-1, 1)\f$ for \f$a = 0, \dots, q - 1\f$ (Barndorff-Nielsen and Schou, 1973; Monahan, 1984). Stationarity means that all roots of \f$1 - \sum_{j=0}^{q-1} \xi_j z^{j+1}\f$ in the complex variable \f$z\f$ lie outside the unit circle. Every \f$y \in \mathbb{R}^q\f$ maps to a stationary \f$\xi\f$, and every stationary \f$\xi\f$ has a unique \f$y \in \mathbb{R}^q\f$. At \f$q = 1\f$, \f$\xi_0 = \tanh y_0\f$, reducing to the scalar `atanh` bijector (\ref bijector_scalar).
+
+The inverse map \f$\xi = h(y)\f$ evaluates the Durbin-Levinson recursion (Durbin, 1960) with intermediate coefficients \f$c_{a,j}\f$:
+\f[
+c_{0,0} = r_0, \qquad c_{a,a} = r_a, \qquad c_{a,j} = c_{a-1,j} - r_a c_{a-1,a-1-j} \quad (0 \le j < a), \qquad \xi_j = c_{q-1,j}.
+\f]
+The forward map \f$y = g(\xi)\f$ runs the step-down recursion from \f$c_{q-1,j} = \xi_j\f$ for \f$a = q - 1\f$ down to \f$1\f$,
+\f[
+r_a = c_{a,a}, \qquad c_{a-1,j} = \frac{c_{a,j} + r_a c_{a,a-1-j}}{1 - r_a^2} \quad (0 \le j < a), \qquad r_0 = c_{0,0},
+\f]
+and returns \f$y_a = \operatorname{atanh} r_a\f$ for each \f$a = 0, \dots, q - 1\f$. If any stage produces \f$\lvert r_a\rvert \ge 1\f$ or NaN, \f$\xi\f$ is outside the stationary region and the forward map writes NaN. The coefficients satisfy the unit-root identity
+\f[
+1 - \sum_{j=0}^{q-1} \xi_j = \prod_{a=0}^{q-1} (1 - r_a).
+\f]
+
+The inverse log-Jacobian is closed and separable, and the forward log-Jacobian uses \f$r_a\f$ and \f$y_a\f$ from the step-down recursion:
+\f[
+\log\lvert\det J_h(y)\rvert = \sum_{a=0}^{q-1} \left(-(a + 2)\log\cosh y_a - [a\text{ odd}]\,y_a\right),
+\qquad
+\log\lvert\det J_g(\xi)\rvert = \sum_{a=0}^{q-1} \left(-\frac{a + 2}{2}\log(1 - r_a^2) + [a\text{ odd}]\,y_a\right),
+\f]
+where \f$[a\text{ odd}] = 1\f$ when \f$a\f$ is odd and \f$0\f$ otherwise.
+
+Derivatives to order \f$k = 6\f$ along a sorted tuple recurse over the \f$2^k\f$ sub-masks of the tuple via Leibniz's rule. For the inverse map, each stage \f$a \ge 1\f$ is written in symmetric and antisymmetric pairs
+\f[
+(c_{a-1,j} + c_{a-1,a-1-j})(1 - r_a) \quad \text{and} \quad (c_{a-1,j} - c_{a-1,a-1-j})(1 + r_a)
+\f]
+for \f$2j + 1 < a\f$, with \f$c_{a-1,j}(1 - r_a)\f$ for the middle entry \f$j = (a - 1)/2\f$ when \f$a\f$ is odd. At order \f$0\f$, \f$1 - r_a\f$ and \f$1 + r_a\f$ are formed from \f$e = \exp(-2\lvert y_a\rvert)\f$ as \f$2e/(1 + e)\f$ and \f$2/(1 + e)\f$ for \f$y_a \ge 0\f$ (and exchanged for \f$y_a < 0\f$), so \f$1 - \tanh y_a\f$ is never formed by subtraction. The inverse log-Jacobian derivatives vanish on mixed tuples; on a pure tuple of index \f$a\f$, order \f$k = 1\f$ gives \f$-(a + 2)\tanh y_a - [a\text{ odd}]\f$ and order \f$k \ge 2\f$ gives \f$-(a + 2)\tanh^{(k-1)}(y_a)\f$. For the forward map, the step-down recursion is written in the corresponding pairs
+\f[
+\frac{c_{a,j} + c_{a,a-1-j}}{1 - r_a} \quad \text{and} \quad \frac{c_{a,j} - c_{a,a-1-j}}{1 + r_a}
+\f]
+(and \f$c_{a,j}/(1 - r_a)\f$ for the middle entry when \f$a\f$ is odd), so \f$(1 - r_a)(1 + r_a)\f$ is never formed by subtraction near \f$\lvert r_a\rvert = 1\f$. When \f$\lvert r_a\rvert \ge 1/2\f$, derivatives of \f$y_a\f$ and \f$\log(1 - r_a^2)\f$ are formed from \f$\log(1 - r_a)\f$ and \f$\log(1 + r_a)\f$.
+
 ### Matrix logarithm
 
 \ref laplace::bijector::matrix_log_bijector "matrix_log_bijector" maps positive definite \f$\Sigma\f$ via \f$S = \log\Sigma\f$ (Chiu and others, 1996). Cyclic Jacobi eigendecomposition (Forsythe and Henrici, 1960) evaluates \f$S = V\operatorname{diag}(\log\sigma)V^\top\f$ (forward) and \f$\Sigma = \exp(S) = V\operatorname{diag}(\exp(s))V^\top\f$ (inverse). Log-Jacobians are \f$\sum_{i\le j}\log f[s_i, s_j]\f$ (inverse) and \f$-\sum_{i\le j}\log f[\log\sigma_i, \log\sigma_j]\f$ (forward), where \f$f[x, y] = e^{\max(x, y)}\operatorname{exprel}(-|x - y|)\f$ (\ref laplace::math::exprel "exprel()").
@@ -78,9 +114,9 @@ Derivatives use truncated Taylor arithmetic: each distinct coordinate \f$\alpha\
 
 ## Measured accuracy
 
-See \ref accuracy "How accuracy is measured" for metrics and bounds. Coupled errors use normwise `ulpN` (\ref accuracy_mixed): order-0 log-Jacobians scale by \f$\max(|\mathrm{ref}|, 1.0)\f$, mixed tuples by the geometric mean of pure derivatives, and vanishing derivatives by the largest derivative of their order (or nearest nonvanishing lower order). `tools/reference/bijector_coupled.py` writes `bijector_coupled.csv` using SymPy/mpmath (mpmath) at 300 bits and mixed central differences at 1200 bits.
+See \ref accuracy "How accuracy is measured" for metrics and bounds. Coupled errors use normwise `ulpN` (\ref accuracy_mixed): order-0 log-Jacobians scale by \f$\max(|\mathrm{ref}|, 1.0)\f$, mixed tuples by the geometric mean of pure derivatives, and vanishing derivatives by the largest derivative of their order (or nearest nonvanishing lower order). `tools/reference/bijector_coupled.py` writes `bijector_coupled.csv` using SymPy/mpmath (mpmath) at 300 bits and mixed central differences at 1200 bits. For `pacf_ar_bijector`, `tools/reference/bijector_pacf_ar.py` writes `bijector_pacf_ar.csv` and `bijector_pacf_ar_points.csv` with SymPy 1.14.0 (Meurer and others, 2017) and mpmath 1.3.0 (The mpmath development team, 2023), evaluating the inverse direction at 300 bits from the definitions and the forward direction by mixed central differences at 1200 bits with step \f$2^{-130}\f$ repeated with step \f$2^{-140}\f$ (worst disagreement \f$1.55 \times 10^{-67}\f$).
 
-Maximum errors over orders 0 to 6 on gcc/OpenMP and CUDA (RTX 4070 SUPER), with the largest per-order test bound across orders 0 to 6 in `tests/bijector/test_coupled.cpp` (`ulpN` for maps and \f$L(u)\f$, `ulp` for log-Jacobians):
+Maximum errors over orders 0 to 6 on gcc/OpenMP and CUDA (RTX 4070 SUPER), with the largest per-order test bound across orders 0 to 6 in `tests/bijector/test_coupled.cpp` and `tests/bijector/test_pacf_ar.cpp` (`ulpN` for maps and \f$L(u)\f$, `ulp` for log-Jacobians):
 
 | Map | Quantity | gcc | CUDA | Test bound |
 |---|---|---|---|---|
@@ -102,12 +138,16 @@ Maximum errors over orders 0 to 6 on gcc/OpenMP and CUDA (RTX 4070 SUPER), with 
 | `matrix_log` | Inverse log-Jacobian | 102794 (\f$k = 6\f$) | 291832 (\f$k = 6\f$) | 437749 |
 | `matrix_log` | Forward | 199 (\f$k = 6\f$) | 210 (\f$k = 6\f$) | 316 |
 | `matrix_log` | Forward log-Jacobian | 3293 (\f$k = 3\f$) | 2364 (\f$k = 3\f$) | 4939 |
+| `pacf_ar` | Inverse | 15.71 (\f$k = 5\f$) | not measured | 32 |
+| `pacf_ar` | Inverse log-Jacobian | 14.69 (\f$k = 6\f$) | not measured | 32 |
+| `pacf_ar` | Forward | 32590 (\f$k = 5\f$) | not measured | 70000 |
+| `pacf_ar` | Forward log-Jacobian | 37729 (\f$k = 5\f$) | not measured | 80000 |
 
-`partial_corr_bijector` inverse errors at orders 5–6 occur in \f$\tanh^{(k)}\f$ near a polynomial root (\f$u = -1.57\f$). Forward Cholesky derivatives amplify pivot error by \f$k\f$: `partial_corr_bijector` scales roughly as \f$0.3 k\operatorname{cond}(R)\f$ ulp (7305 at \f$\operatorname{cond}(R) = 2.4 \times 10^4\f$, at most 21 for \f$\operatorname{cond}(R) \le 64\f$), while `log_cholesky_bijector` stays below 2000 ulpN up to \f$\operatorname{cond}(\Sigma) = 3.4 \times 10^9\f$. `matrix_log_bijector` loses about 30 ulpN per Newton step on spread points, and order-6 log-Jacobians cancel among LU pivot logarithms where exact values are \f$1/24\f$ to \f$1/70\f$ of the order's maximum (absolute error \f$\approx 10^{-14}\f$). See `docs/numerics.md` for full records.
+`partial_corr_bijector` inverse errors at orders 5–6 occur in \f$\tanh^{(k)}\f$ near a polynomial root (\f$u = -1.57\f$). Forward Cholesky derivatives amplify pivot error by \f$k\f$: `partial_corr_bijector` scales roughly as \f$0.3 k\operatorname{cond}(R)\f$ ulp (7305 at \f$\operatorname{cond}(R) = 2.4 \times 10^4\f$, at most 21 for \f$\operatorname{cond}(R) \le 64\f$), while `log_cholesky_bijector` stays below 2000 ulpN up to \f$\operatorname{cond}(\Sigma) = 3.4 \times 10^9\f$. `matrix_log_bijector` loses about 30 ulpN per Newton step on spread points, and order-6 log-Jacobians cancel among LU pivot logarithms where exact values are \f$1/24\f$ to \f$1/70\f$ of the order's maximum (absolute error \f$\approx 10^{-14}\f$). The forward errors of `pacf_ar_bijector` occur at \f$q = 5\f$ on the third test point because the step-down derivatives divide by \f$1 - r_a^2\f$ across \f$q\f$ stages with \f$r_a\f$ up to \f$\tanh(2.5) = 0.987\f$ against a 1200-bit step-down reference, while the order-0 forward map stays within 412 ulpN. See `docs/numerics.md` for full records.
 
 ## Execution times
 
-Order-0 maps and closed inverses of `alr_bijector`, `log_cholesky_bijector`, and `partial_corr_bijector` take 19 to 525 ns on one gcc thread, 5.0 to 75 ns on 8 OpenMP threads, and 1.1 to 7.9 ns on CUDA (RTX 4070 SUPER), while `alr_bijector` order-6 inverse takes 616 to 704 ns on one thread and 31 to 33 ns on CUDA. Order-6 forward Cholesky derivatives take 3.8 to 49 \f$\mu\mathrm{s}\f$ on one thread and 261 to 3446 ns on CUDA across all 64 subsets. On pure tuples of `matrix_log_bijector` (\f$p = 3, 4\f$), order-0 maps take 361 to 886 ns on one thread and 52 to 128 ns on CUDA, while order-6 derivatives take 8.0 to 612 \f$\mu\mathrm{s}\f$ on one thread and 1.7 to 188 \f$\mu\mathrm{s}\f$ on CUDA.
+Order-0 maps and closed inverses of `alr_bijector`, `log_cholesky_bijector`, and `partial_corr_bijector` take 19 to 525 ns on one gcc thread, 5.0 to 75 ns on 8 OpenMP threads, and 1.1 to 7.9 ns on CUDA (RTX 4070 SUPER), while `alr_bijector` order-6 inverse takes 616 to 704 ns on one thread and 31 to 33 ns on CUDA. Order-6 forward Cholesky derivatives take 3.8 to 49 \f$\mu\mathrm{s}\f$ on one thread and 261 to 3446 ns on CUDA across all 64 subsets. On pure tuples of `matrix_log_bijector` (\f$p = 3, 4\f$), order-0 maps take 361 to 886 ns on one thread and 52 to 128 ns on CUDA, while order-6 derivatives take 8.0 to 612 \f$\mu\mathrm{s}\f$ on one thread and 1.7 to 188 \f$\mu\mathrm{s}\f$ on CUDA. On gcc for `pacf_ar_bijector` at \f$q = 2, 4, 6\f$ (CUDA was not measured), order-0 inverse and forward maps take 100, 191, and 294 ns and 181, 294, and 420 ns on one thread (19.0, 43.5, and 67.9 ns and 22.0, 36.0, and 63.5 ns on 16 OpenMP threads), order-6 inverse log-Jacobian takes 31.7, 30.5, and 30.7 ns on one thread (7.5, 7.5, and 8.1 ns on 16 threads), and order-6 inverse, forward, and forward log-Jacobian take 852, 2714, and 5829 ns, 1614, 4263, and 7970 ns, and 1842, 4644, and 8615 ns on one thread (113, 369, and 755 ns, 206, 525, and 894 ns, and 253, 597, and 1026 ns on 16 threads).
 
 ## Parallel evaluation in Kokkos
 
@@ -135,19 +175,23 @@ Kokkos::parallel_for("eval_log_cholesky", num_items, KOKKOS_LAMBDA(int i) {
 - \ref laplace::bijector::log_cholesky_bijector "log_cholesky_bijector": Log-Cholesky bijector on positive definite matrices.
 - \ref laplace::bijector::partial_corr_bijector "partial_corr_bijector": Partial correlation bijector on correlation matrices.
 - \ref laplace::bijector::matrix_log_bijector "matrix_log_bijector": Matrix logarithm bijector on positive definite matrices.
+- \ref laplace::bijector::pacf_ar_bijector "pacf_ar_bijector": Partial-autocorrelation bijector on stationary autoregression coefficients.
 - \ref laplace::bijector::coupled_bijector_orders "coupled_bijector_orders": CRTP base adding `forward_d1()`–`forward_d6()`, `inverse_d1()`–`inverse_d6()`, `forward_log_jacobian_d1()`–`forward_log_jacobian_d6()`, and `inverse_log_jacobian_d1()`–`inverse_log_jacobian_d6()`.
 - \ref laplace::bijector::cholesky_bijector_orders "cholesky_bijector_orders": CRTP base adding `inverse_cholesky_d1()`–`inverse_cholesky_d6()`.
 
 ## References
 
 - J. Aitchison (1986), The Statistical Analysis of Compositional Data. https://doi.org/10.1007/978-94-009-4109-0
+- O. Barndorff-Nielsen and G. Schou (1973), On the parametrization of autoregressive models by partial autocorrelations, Journal of Multivariate Analysis, 3(4), 408-419. https://doi.org/10.1016/0047-259X(73)90030-4
 - T. Y. M. Chiu, T. Leonard and K. Tsui (1996), The Matrix-Logarithmic Covariance Model, Journal of the American Statistical Association, 91(433), 198–210. https://doi.org/10.1080/01621459.1996.10476677
+- J. Durbin (1960), The fitting of time-series models, Revue de l'Institut International de Statistique, 28(3), 233-244. https://doi.org/10.2307/1401322
 - G. E. Forsythe and P. Henrici (1960), The cyclic Jacobi method for computing the principal values of a complex matrix, Transactions of the American Mathematical Society, 94(1), 1–23. https://doi.org/10.1090/s0002-9947-1960-0109825-2
 - N. J. Higham (2008), Functions of Matrices: Theory and Computation, SIAM. https://doi.org/10.1137/1.9780898717778
 - N. J. Higham (2009), The Scaling and Squaring Method for the Matrix Exponential Revisited, SIAM Review, 51(4), 747–764. https://doi.org/10.1137/090768539
 - H. Joe (2006), Generating random correlation matrices based on partial correlations, Journal of Multivariate Analysis, 97(10), 2177–2189. https://doi.org/10.1016/j.jmva.2005.05.010
 - D. Lewandowski, D. Kurowicka and H. Joe (2009), Generating random correlation matrices based on vines and extended onion method, Journal of Multivariate Analysis, 100(9), 1989–2001. https://doi.org/10.1016/j.jmva.2009.04.008
 - A. Meurer and others (2017), SymPy: symbolic computing in Python, PeerJ Computer Science, 3, e103. https://doi.org/10.7717/peerj-cs.103
+- J. F. Monahan (1984), A note on enforcing stationarity in autoregressive-moving average models, Biometrika, 71(2), 403-404. https://doi.org/10.1093/biomet/71.2.403
 - The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
 - J. C. Pinheiro and D. M. Bates (1996), Unconstrained parametrizations for variance-covariance matrices, Statistics and Computing, 6(3), 289–296. https://doi.org/10.1007/bf00140873
 */

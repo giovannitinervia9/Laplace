@@ -1,5 +1,5 @@
 // Speed of the coupled bijectors (include/laplace/bijector/: alr,
-// log_cholesky, partial_corr, matrix_log): ns per call of the map, of its derivative of
+// log_cholesky, partial_corr, matrix_log, pacf_ar): ns per call of the map, of its derivative of
 // orders 1, 3, 6 along the tuple (0, ..., 0), and of the log-Jacobian and its
 // order-6 derivative, in both directions, on one host thread (Serial) and on
 // the default execution space (OpenMP or CUDA). One call writes every output
@@ -12,6 +12,7 @@
 #include <laplace/bijector/alr.hpp>
 #include <laplace/bijector/log_cholesky.hpp>
 #include <laplace/bijector/matrix_log.hpp>
+#include <laplace/bijector/pacf_ar.hpp>
 #include <laplace/bijector/partial_corr.hpp>
 
 #include <algorithm>
@@ -46,6 +47,8 @@ struct Bench {
         in[n - 1] -= 1e-3 * x * v0[0];
       } else if constexpr (std::is_same_v<B, lb::log_cholesky_bijector> || std::is_same_v<B, lb::matrix_log_bijector>) {
         for (int i = 0; i < b.dim; ++i) in[i * (i + 3) / 2] += 1e-3 * x;
+      } else if constexpr (std::is_same_v<B, lb::pacf_ar_bijector>) {
+        for (int k = 0; k < n; ++k) in[k] *= 1.0 + 1e-3 * x;
       } else {
         for (int k = 0; k < n; ++k) in[k] *= 1.0 + 1e-3 * x;
         for (int i = 0; i < b.dim; ++i) in[i * (i + 3) / 2] = 1.0;
@@ -137,6 +140,7 @@ int main(int argc, char** argv) {
     for (int K : {3, 10}) all("alr", lb::alr_bijector(K), xs);
     for (int p : {3, 6}) all("log_cholesky", lb::log_cholesky_bijector(p), xs);
     for (int p : {3, 6}) all("partial_corr", lb::partial_corr_bijector(p), xs);
+    for (int q : {2, 4, 6}) all("pacf_ar", lb::pacf_ar_bijector(q), xs);
     const std::vector<double> few(xs.begin(), xs.begin() + calls / 10);
     for (int p : {3, 4}) all("matrix_log", lb::matrix_log_bijector(p), few);
   }
