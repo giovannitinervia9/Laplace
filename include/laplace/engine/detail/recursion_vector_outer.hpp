@@ -1,0 +1,1053 @@
+#pragma once
+
+// Order-3 and order-4 outer passes of a gas_pq recursive model (vector state) on the nested and crossed routes
+// (row_reduction_kind::recursion, recursion_step_kind::gas_pq). For F(x) = -sum_t l_t(q_t(x)), a symmetric matrix
+// W = Hi on the information layout, and directions v_0, ..., v_{A-1} (columns of V, A = 0 at order 3), computes
+// tau_c = sum_{r,s} Hi_rs T_rsc = d/dx_c tr(W H(x)) and, when A > 0, T[v_a]_rs = dH[v_a]_rs on the information
+// layout and q_ab = tr(W d2H[v_a, v_b]) for pairs a <= b in lexicographic order, after the vector recursion's
+// forward-backward passes (vector_path_pass, vector_step_gradient_pass, vector_forward_backward_pass):
+//   V0 (crossed route only, one thread per series): state rows Z_{t,j} over the series' slot set into map.base.zr.
+//   V1 (one thread per unit): leaf derivatives Phi2_k, order-3 and order-4 leaf contractions, Bh_t = K_t W K_t',
+//      alpha_t, Ms_t, beta_t, gamma_t, and when A > 0 the per-direction and per-pair contractions k^a, dP^a, Dp^a,
+//      phib^a, P3kk^ab, c4^ab, e^ab written to the vector outer store.
+//   V2-V3 fused (one thread per series): forward sweeps for mu (and zeta^a, zeta^ab, sig_ab when A > 0) and
+//      backward sweeps for Gam (scattering K_t' at_t into tau) and dlam^a, dlam^ab when A > 0.
+//   V4 (one thread per unit, when A > 0): scatters T[v_a] and q_ab into the pass accumulator.
+//
+// Each pass runs on the stack route (per-thread workspace arrays on the thread's stack at the stack capacities) when
+// the slot counts and direction count fit row_stack_local_capacity and row_outer_stack_direction_capacity and, on
+// CUDA, the kernel's frame fits row_model_spec::device_stack_memory_share of the device; otherwise it runs on the
+// scratch route (a slot of M.scratch_buffer sized at the model's actual widths). Devices are supported on both routes.
+
+#include <laplace/engine/detail/recursion_outer.hpp>
+#include <laplace/engine/detail/recursion_vector_passes.hpp>
+
+#include <Kokkos_Core.hpp>
+#include <Kokkos_ScatterView.hpp>
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+namespace laplace::engine::detail_recursion {
+
+// X3[x, y] (NQ numbers into out)
+template <int E>
+LAPLACE_HD void vector_leaf_d3_pair(int NQ, int G, double cl, const double* l3, double cu, const double* u3,
+                                    const double* u2, const double* v, const double* x, const double* y, double* out) {
+  double vx = 0.0, vy = 0.0;
+  for (int a = 0; a < NQ; ++a) {
+    vx += v[a] * x[a];
+    vy += v[a] * y[a];
+  }
+  double u2xy = 0.0;
+  for (int p = 0; p <= E; ++p) {
+    const int cp = leaf_predictor(p, E, G);
+    for (int q = 0; q <= E; ++q) {
+      const int cq = leaf_predictor(q, E, G);
+      u2xy += u2[sorted_pair(cp, cq, E)] * x[p] * y[q];
+    }
+  }
+  for (int r = 0; r <= E; ++r) {
+    const int cr = leaf_predictor(r, E, G);
+    double s = 0.0;
+    double u2y = 0.0, u2x = 0.0;
+    for (int p = 0; p <= E; ++p) {
+      const int cp = leaf_predictor(p, E, G);
+      const double u2rp = u2[sorted_pair(cr, cp, E)];
+      u2x += u2rp * x[p];
+      u2y += u2rp * y[p];
+      for (int q = 0; q <= E; ++q) {
+        const int cq = leaf_predictor(q, E, G);
+        const int idx = detail_outer::sorted_triple<E>(cp, cq, cr);
+        s += (cl * l3[idx] + cu * u3[idx]) * x[p] * y[q];
+      }
+    }
+    out[r] = s + vx * u2y + vy * u2x;
+  }
+  for (int r = E + 1; r < NQ; ++r) out[r] = v[r] * u2xy;
+}
+
+// X3[x] (packed NQP, packed_pair(a, b, NQ), a <= b)
+template <int E>
+LAPLACE_HD void vector_leaf_d3_matrix(int NQ, int G, double cl, const double* l3, double cu, const double* u3,
+                                      const double* u2, const double* v, const double* x, double* out) {
+  double vx = 0.0;
+  for (int a = 0; a < NQ; ++a) vx += v[a] * x[a];
+  double u2x[E + 1];
+  for (int a = 0; a <= E; ++a) {
+    const int ca = leaf_predictor(a, E, G);
+    double s = 0.0;
+    for (int r = 0; r <= E; ++r) s += u2[sorted_pair(ca, leaf_predictor(r, E, G), E)] * x[r];
+    u2x[a] = s;
+  }
+  for (int a = 0; a <= E; ++a) {
+    const int ca = leaf_predictor(a, E, G);
+    for (int b = a; b <= E; ++b) {
+      const int cb = leaf_predictor(b, E, G);
+      double s = 0.0;
+      for (int r = 0; r <= E; ++r) {
+        const int cr = leaf_predictor(r, E, G);
+        const int idx = detail_outer::sorted_triple<E>(ca, cb, cr);
+        s += (cl * l3[idx] + cu * u3[idx]) * x[r];
+      }
+      out[packed_pair(a, b, NQ)] = s + vx * u2[sorted_pair(ca, cb, E)];
+    }
+    for (int b = E + 1; b < NQ; ++b) out[packed_pair(a, b, NQ)] = v[b] * u2x[a];
+  }
+  for (int a = E + 1; a < NQ; ++a)
+    for (int b = a; b < NQ; ++b) out[packed_pair(a, b, NQ)] = 0.0;
+}
+
+// X3 : B (NQ numbers into out): out[r] = sum_{a, b} X3(a, b, r) B[a][b]
+template <int E>
+LAPLACE_HD void vector_leaf_d3_trace(int NQ, int G, double cl, const double* l3, double cu, const double* u3,
+                                     const double* u2, const double* v, const double* B, double* out) {
+  double Bv[E + 1];
+  for (int q = 0; q <= E; ++q) {
+    double s = 0.0;
+    for (int s_idx = 0; s_idx < NQ; ++s_idx) s += B[q * NQ + s_idx] * v[s_idx];
+    Bv[q] = s;
+  }
+  double u2B = 0.0;
+  for (int p = 0; p <= E; ++p) {
+    const int cp = leaf_predictor(p, E, G);
+    for (int q = 0; q <= E; ++q) {
+      const int cq = leaf_predictor(q, E, G);
+      u2B += u2[sorted_pair(cp, cq, E)] * B[p * NQ + q];
+    }
+  }
+  for (int r = 0; r <= E; ++r) {
+    const int cr = leaf_predictor(r, E, G);
+    double s = 0.0;
+    double u2Bv = 0.0;
+    for (int q = 0; q <= E; ++q) {
+      const int cq = leaf_predictor(q, E, G);
+      u2Bv += u2[sorted_pair(cr, cq, E)] * Bv[q];
+      for (int p = 0; p <= E; ++p) {
+        const int cp = leaf_predictor(p, E, G);
+        const int idx = detail_outer::sorted_triple<E>(cp, cq, cr);
+        s += (cl * l3[idx] + cu * u3[idx]) * B[p * NQ + q];
+      }
+    }
+    out[r] = s + 2.0 * u2Bv;
+  }
+  for (int r = E + 1; r < NQ; ++r) out[r] = v[r] * u2B;
+}
+
+// X4[x, y] : B = sum_{a, b, c, d} X4(a, b, c, d) B[a][b] x_c y_d
+template <int E>
+LAPLACE_HD double vector_leaf_d4_trace(int NQ, int G, double cl, const double* l4, double cu, const double* u4,
+                                       const double* u3, const double* v, const double* x, const double* y,
+                                       const double* B) {
+  double vx = 0.0, vy = 0.0;
+  for (int a = 0; a < NQ; ++a) {
+    vx += v[a] * x[a];
+    vy += v[a] * y[a];
+  }
+  double Bv[E + 1];
+  for (int q = 0; q <= E; ++q) {
+    double s = 0.0;
+    for (int s_idx = 0; s_idx < NQ; ++s_idx) s += B[q * NQ + s_idx] * v[s_idx];
+    Bv[q] = s;
+  }
+  double t_a4 = 0.0;
+  double t_bv = 0.0;
+  double t_vx = 0.0;
+  double t_vy = 0.0;
+  for (int p = 0; p <= E; ++p) {
+    const int cp = leaf_predictor(p, E, G);
+    for (int q = 0; q <= E; ++q) {
+      const int cq = leaf_predictor(q, E, G);
+      const double bpq = B[p * NQ + q];
+      for (int r = 0; r <= E; ++r) {
+        const int cr = leaf_predictor(r, E, G);
+        const double u3pqr = u3[detail_outer::sorted_triple<E>(cp, cq, cr)];
+        t_vx += u3pqr * bpq * y[r];
+        t_vy += u3pqr * bpq * x[r];
+        for (int s_idx = 0; s_idx <= E; ++s_idx) {
+          const int cs = leaf_predictor(s_idx, E, G);
+          const int idx4 = sorted_quad<E>(cp, cq, cr, cs);
+          t_a4 += (cl * l4[idx4] + cu * u4[idx4]) * bpq * x[r] * y[s_idx];
+        }
+      }
+    }
+  }
+  for (int q = 0; q <= E; ++q) {
+    const int cq = leaf_predictor(q, E, G);
+    double s = 0.0;
+    for (int r = 0; r <= E; ++r) {
+      const int cr = leaf_predictor(r, E, G);
+      for (int s_idx = 0; s_idx <= E; ++s_idx) {
+        const int cs = leaf_predictor(s_idx, E, G);
+        s += u3[detail_outer::sorted_triple<E>(cq, cr, cs)] * x[r] * y[s_idx];
+      }
+    }
+    t_bv += Bv[q] * s;
+  }
+  return t_a4 + 2.0 * t_bv + vx * t_vx + vy * t_vy;
+}
+
+// The slots of a unit in the vector outer passes (outer_slot_map), and its state rows Z_{t,j}: from the store on the
+// nested route, from the ragged array zr (S rows of the series' slot count per unit, at zoff(i)) on the crossed route.
+struct vector_outer_slot_map {
+  outer_slot_map base;
+  int S = 1;
+  int Zcol = 0;  // recursion_store_columns::Z
+  LAPLACE_HD double z(int i, int j, int l) const {
+    if (!base.rv.crossed) return base.rv.store(i, Zcol + j * base.M.n_local() + l);
+    return base.zr(base.zoff(i) + j * base.width(i) + l);
+  }
+};
+
+// Doubles of each vector pass's per-thread workspace: NQ leaves, S states, Ll = M.n_local() (the unit's xl),
+// L slots (L_w), A directions, AA = A(A+1)/2.
+LAPLACE_HD constexpr int recursion_vector_outer_rows_doubles(int S, int L) { return S * L; }
+LAPLACE_HD constexpr int recursion_vector_outer_unit_doubles(int NQ, int S, int Ll, int L, int A) {
+  return Ll + NQ * L + L * L + L + 2 * S * L + A * NQ + A * (NQ * (NQ + 1) / 2);
+}
+LAPLACE_HD constexpr int recursion_vector_outer_series_doubles(int NQ, int S, int L, int A) {
+  return A * S * L + (A * (A + 1) / 2) * S * L + (A * (A + 1) / 2) * S + S * L + NQ * L + A * S + (A * (A + 1) / 2) * S;
+}
+LAPLACE_HD constexpr int recursion_vector_outer_final_doubles(int NQ, int S, int L, int A) {
+  return NQ * L + L * L + S * L + A * (NQ * (NQ + 1) / 2) + A * S * L + A * S * NQ + NQ * L;
+}
+
+// Column offsets of the vector outer store: NQ leaves, S states, L slots (L_w), A directions (0 at order 3).
+struct recursion_vector_outer_columns {
+  int NQ = 0, NQP = 0, S = 0, L = 0, A = 0, AA = 0;
+  int alpha = 0;   // NQ
+  int Ms = 0;      // S * NQ        Ms_j[p] at Ms + j * NQ + p
+  int Phi2 = 0;    // S * NQP       Phi2_k at Phi2 + k * NQP
+  int beta = 0;    // S
+  int mu = 0;      // S
+  int gamma = 0;   // S * L         gamma_j[l] at gamma + j * L + l
+  int k = 0;       // A * NQ
+  int dp = 0;      // A * S * NQ    dP^a[k][p] at dp + (a * S + k) * NQ + p
+  int Dp = 0;      // A * NQP
+  int phib = 0;    // A * S
+  int P3kk = 0;    // AA * S * NQ   at P3kk + (ab * S + k) * NQ + p
+  int c4 = 0;      // AA
+  int e = 0;       // AA * S
+  int zeta = 0;    // A * S * L     zeta^a_j[l] at zeta + (a * S + j) * L + l
+  int zetaab = 0;  // AA * S * L
+  int sig = 0;     // AA * S
+  int dlam = 0;    // A * S
+  int dlamab = 0;  // AA * S
+  int total = 0;
+
+  LAPLACE_HD recursion_vector_outer_columns(int E, int n_states, int n_theta, int n_local, int n_directions)
+      : NQ(E + n_states + n_theta),
+        NQP((E + n_states + n_theta) * (E + n_states + n_theta + 1) / 2),
+        S(n_states),
+        L(n_local),
+        A(n_directions),
+        AA(n_directions * (n_directions + 1) / 2) {
+    int c = 0;
+    alpha = c;
+    c += NQ;
+    Ms = c;
+    c += S * NQ;
+    Phi2 = c;
+    c += S * NQP;
+    beta = c;
+    c += S;
+    mu = c;
+    c += S;
+    gamma = c;
+    c += S * L;
+    k = c;
+    c += A * NQ;
+    dp = c;
+    c += A * S * NQ;
+    Dp = c;
+    c += A * NQP;
+    phib = c;
+    c += A * S;
+    P3kk = c;
+    c += AA * S * NQ;
+    c4 = c;
+    c += AA;
+    e = c;
+    c += AA * S;
+    zeta = c;
+    c += A * S * L;
+    zetaab = c;
+    c += AA * S * L;
+    sig = c;
+    c += AA * S;
+    dlam = c;
+    c += A * S;
+    dlamab = c;
+    c += AA * S;
+    total = c;
+  }
+};
+
+// Pass V0: state's rows Z_{t,j} on the crossed route, stored into map.base.zr per series in unit order.
+template <int E>
+row_accumulator_route vector_outer_state_rows_pass(const vector_outer_slot_map& map) {
+  constexpr int LC = row_stack_local_capacity;
+  constexpr int SC = vector_caps<E>::SC;
+  const int S = map.S;
+  const int Ll = map.base.M.n_local();
+  const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
+  const recursion_store_columns rc(E, S, map.base.rv.n_step_slots, Ll);
+  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+    const row_model_view& M = map.base.M;
+    const recursion_view& rv = map.base.rv;
+    const int n_theta = rv.n_step_slots;
+    const int NQ = rc.NQ;
+    const int m = rv.slot_begin(s + 1) - rv.slot_begin(s);
+    double* const Z = ws;
+    for (int l = 0; l < S * m; ++l) Z[l] = 0.0;
+    if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
+      const int p = rv.unit_slot(rv.units(rv.series_begin(s)), rv.start_slot);
+      if (p >= 0) Z[p] = 1.0;  // free start: row 0 is e_{start_slot} over S_s
+    }
+    for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
+      const int i = rv.units(k);
+      const int off = map.base.zoff(i);
+      for (int j = 0; j < S; ++j)
+        for (int l = 0; l < m; ++l) map.base.zr(off + j * m + l) = Z[j * m + l];
+      for (int l = 0; l < m; ++l) {
+        double zn[SC];
+        for (int kk = 0; kk < S; ++kk) {
+          double v = 0.0;
+          for (int j = 0; j < S; ++j) v += rv.store(i, rc.P + kk * NQ + E + j) * Z[j * m + l];
+          zn[kk] = v;
+        }
+        for (int kk = 0; kk < S; ++kk) Z[kk * m + l] = zn[kk];
+      }
+      for (int kk = 0; kk < S; ++kk) {
+        for (int e = 0; e < M.width; ++e) {
+          const int l = M.design_slot(i, e);
+          if (l >= 0) {
+            const int p = rv.unit_slot(i, l);
+            if (p >= 0) Z[kk * m + p] += rv.store(i, rc.P + kk * NQ + M.entry_predictor(e)) * M.design_value(i, e);
+          }
+        }
+        for (int t = 0; t < n_theta; ++t) {
+          const int p = rv.unit_slot(i, rv.step_slot[t]);
+          if (p >= 0) Z[kk * m + p] += rv.store(i, rc.P + kk * NQ + E + S + t);
+        }
+        if (kk == 0 && rv.level_slot >= 0) {
+          const int p = rv.unit_slot(i, rv.level_slot);
+          if (p >= 0) Z[p] += 1.0;
+        }
+      }
+    }
+  };
+  return recursion_outer_launch<recursion_vector_outer_rows_doubles(SC, LC)>(
+      "laplace::engine::recursion_vector_outer_state_rows", map.base.M, map.base.rv.n_series,
+      recursion_vector_outer_rows_doubles(S, Lw), Lw <= LC && Ll <= LC, map.base.M.n_coordinates(), body);
+}
+
+// Pass V1: per-unit leaf tensors, Bh_t = K_t W K_t', alpha_t, Ms_t, Phi2_k, beta_t, gamma_t and, when Order4 is true,
+// the per-direction and per-pair contractions into os.
+template <class D, int E, bool Order4>
+row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, const D& instance, const xview& x,
+                                             const Kokkos::View<const double*, row_model_view::mem>& Hi,
+                                             const outer_matrix_view& V, int A,
+                                             const recursion_vector_outer_columns& cols, const ostore& os) {
+  constexpr int WalkOrder = Order4 ? 5 : 4;
+  constexpr int P = D::n_params;
+  constexpr int ET = E * (E + 1) * (E + 2) / 6;
+  constexpr int EQ = E * (E + 1) * (E + 2) * (E + 3) / 24;
+  constexpr int LC = row_stack_local_capacity;
+  constexpr int AC = row_outer_stack_direction_capacity;
+  constexpr int SC = vector_caps<E>::SC;
+  constexpr int TC = vector_caps<E>::TC;
+  constexpr int NQC = vector_caps<E>::NQC;
+  constexpr int NQPC = vector_caps<E>::NQPC;
+  constexpr int INC = vector_caps<E>::INC;
+  const int S = map.S;
+  const int n_theta = map.base.rv.n_step_slots;
+  const int NQ = cols.NQ;
+  const int Ll = map.base.M.n_local();
+  const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
+  const recursion_store_columns rc(E, S, n_theta, Ll);
+  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+    (void)V, (void)A;
+    const row_model_view& M = map.base.M;
+    const recursion_view& rv = map.base.rv;
+    const int G = rv.state_predictor;
+    const int L = map.base.width(i);
+    const int NQP = cols.NQP;
+    const int p_lags = rv.score_lags;
+    double* const xl = ws;
+    double* const Kt = xl + Ll;
+    double* const W = Kt + NQ * L;
+    double* const tmp = W + L * L;
+    double* const kme = tmp + L;
+    double* const gamma = kme + S * L;
+    double* const ka = gamma + S * L;
+    double* const Dp = ka + A * NQ;
+    (void)ka, (void)Dp;
+
+    double th[P];
+    leaf_value<E, WalkOrder> val[E + row_node_capacity];
+    leaf_value<E, WalkOrder> out;
+    double sw[scaled_score_ws_doubles(E, P)];
+    double sw3[scaled_score_d34_ws_doubles(E, P)];
+
+    const double z0 = rv.store(i, rc.z);
+    unit_forward<E, P, WalkOrder>(M, rv, x, i, z0, xl, val, th);
+    const double* rec = &M.unit_record(i, 0);
+    const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+    (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+
+    const leaf_value<E, WalkOrder>* pin[P];
+    for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
+    double u, du[E], hu[E * (E + 1) / 2], u3[ET];
+    double u4[Order4 ? EQ : 1];
+    const bool ok2 = scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
+    bool ok = ok2 && scaled_score_d3<E, P>(rv.score_power, G, d, pin, out, u3, sw3);
+    if constexpr (Order4) {
+      ok = ok && scaled_score_d4<E, P>(rv.score_power, G, d, pin, out, u4, sw3);
+    } else {
+      (void)u4;
+    }
+    if (!ok) {
+      const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
+      for (int c = 0; c < cols.total; ++c) os(i, c) = nan;
+      return;
+    }
+
+    double x_theta[TC], z[SC], w[INC], f1[SC * INC];
+    const int bi = rv.block_of(i);
+    for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.step_slot[t], bi);
+    for (int j = 0; j < S; ++j) z[j] = rv.store(i, rc.z + j);
+    vector_step_inputs<E, 1>(rv, z, u, x_theta, w);
+    gas_pq_step_type::d1(rv.score_lags, rv.state_lags, w, f1);
+
+    double Phi2[SC * NQPC];
+    for (int k = 0; k < S; ++k) vector_step_leaf_d2<E>(rv, f1, du, hu, G, k, Phi2 + k * NQP);
+
+    double kap[SC], lam[SC];
+    double Lam = 0.0;
+    double lk[NQC];
+    for (int a = 0; a < NQ; ++a) lk[a] = 0.0;
+    for (int k = 0; k < S; ++k) {
+      kap[k] = k < p_lags ? x_theta[k] : 0.0;
+      lam[k] = rv.store(i, rc.lam + k);
+      if (k < p_lags) {
+        Lam += lam[k] * kap[k];
+        lk[E + S + k] = lam[k];
+      }
+    }
+
+    double Mt[NQPC];
+    for (int q = 0; q < NQP; ++q) Mt[q] = 0.0;
+    for (int a = 0; a <= E; ++a) {
+      const int ca = leaf_predictor(a, E, G);
+      for (int b = a; b <= E; ++b) Mt[packed_pair(a, b, NQ)] = -out.d2[sorted_pair(ca, leaf_predictor(b, E, G), E)];
+    }
+    for (int k = 0; k < S; ++k) {
+      const double lamk = lam[k];
+      for (int q = 0; q < NQP; ++q) Mt[q] += lamk * Phi2[k * NQP + q];
+    }
+
+    double Ms[SC * NQC];
+    for (int j = 0; j < S; ++j)
+      for (int p = 0; p < NQ; ++p) Ms[j * NQ + p] = Mt[sorted_pair(E + j, p, NQ)];
+
+    for (int q = 0; q < E; ++q)
+      for (int l = 0; l < L; ++l) Kt[q * L + l] = 0.0;
+    for (int e = 0; e < M.width; ++e) {
+      const int l = map.base.slot(i, M.design_slot(i, e));
+      if (l >= 0) Kt[M.entry_predictor(e) * L + l] += M.design_value(i, e);
+    }
+    for (int j = 0; j < S; ++j)
+      for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
+    for (int t = 0; t < n_theta; ++t) {
+      for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
+      const int l = map.base.slot(i, rv.step_slot[t]);
+      if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+    }
+
+    for (int r = 0; r < L; ++r)
+      for (int c = 0; c <= r; ++c) {
+        const int pos = map.base.position(i, r, c);
+        const double v = pos >= 0 ? Hi(pos) : 0.0;
+        W[r * L + c] = v;
+        W[c * L + r] = v;
+      }
+
+    double Bh[NQC * NQC];
+    for (int p = 0; p < NQ; ++p) {
+      for (int l = 0; l < L; ++l) {
+        double s = 0.0;
+        for (int m = 0; m < L; ++m) s += W[l * L + m] * Kt[p * L + m];
+        tmp[l] = s;
+      }
+      for (int q = p; q < NQ; ++q) {
+        double s = 0.0;
+        for (int l = 0; l < L; ++l) s += Kt[q * L + l] * tmp[l];
+        Bh[p * NQ + q] = s;
+        Bh[q * NQ + p] = s;
+      }
+    }
+
+    double alpha[NQC];
+    vector_leaf_d3_trace<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, Bh, alpha);
+
+    double beta[SC];
+    for (int k = 0; k < S; ++k) {
+      double s = 0.0;
+      for (int p = 0; p < NQ; ++p)
+        for (int q = 0; q < NQ; ++q) s += Phi2[k * NQP + sorted_pair(p, q, NQ)] * Bh[p * NQ + q];
+      beta[k] = s;
+    }
+
+    for (int j = 0; j < S; ++j) {
+      for (int l = 0; l < L; ++l) {
+        double s = 0.0;
+        for (int p = 0; p < NQ; ++p) s += Kt[p * L + l] * Ms[j * NQ + p];
+        kme[j * L + l] = s;
+      }
+      for (int l = 0; l < L; ++l) {
+        double s = 0.0;
+        for (int m = 0; m < L; ++m) s += W[l * L + m] * kme[j * L + m];
+        gamma[j * L + l] = 2.0 * s;
+      }
+    }
+
+    for (int a = 0; a < NQ; ++a) os(i, cols.alpha + a) = alpha[a];
+    for (int j = 0; j < S; ++j)
+      for (int p = 0; p < NQ; ++p) os(i, cols.Ms + j * NQ + p) = Ms[j * NQ + p];
+    for (int k = 0; k < S; ++k)
+      for (int q = 0; q < NQP; ++q) os(i, cols.Phi2 + k * NQP + q) = Phi2[k * NQP + q];
+    for (int k = 0; k < S; ++k) {
+      os(i, cols.beta + k) = beta[k];
+      os(i, cols.mu + k) = 0.0;
+    }
+    for (int j = 0; j < S; ++j)
+      for (int l = 0; l < L; ++l) os(i, cols.gamma + j * cols.L + l) = gamma[j * L + l];
+
+    if constexpr (Order4) {
+      double ek[NQC];
+      double t3[SC * NQC];
+      for (int k = 0; k < S; ++k) {
+        for (int a = 0; a < NQ; ++a) ek[a] = 0.0;
+        if (k < p_lags) ek[E + S + k] = 1.0;
+        vector_leaf_d3_trace<E>(NQ, G, 0.0, out.d3, kap[k], u3, hu, ek, Bh, t3 + k * NQ);
+      }
+
+      for (int ad = 0; ad < A; ++ad) {
+        for (int p = 0; p < NQ; ++p) {
+          double s = 0.0;
+          for (int l = 0; l < L; ++l) s += Kt[p * L + l] * V(map.base.global(i, l), ad);
+          ka[ad * NQ + p] = s;
+          os(i, cols.k + ad * NQ + p) = s;
+        }
+        for (int k = 0; k < S; ++k) {
+          for (int p = 0; p < NQ; ++p) {
+            double s = 0.0;
+            for (int q = 0; q < NQ; ++q) s += Phi2[k * NQP + sorted_pair(p, q, NQ)] * ka[ad * NQ + q];
+            os(i, cols.dp + (ad * S + k) * NQ + p) = s;
+          }
+        }
+        vector_leaf_d3_matrix<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, ka + ad * NQ, Dp + ad * NQP);
+        for (int q = 0; q < NQP; ++q) os(i, cols.Dp + ad * NQP + q) = Dp[ad * NQP + q];
+        for (int k = 0; k < S; ++k) {
+          double s = 0.0;
+          for (int r = 0; r < NQ; ++r) s += t3[k * NQ + r] * ka[ad * NQ + r];
+          os(i, cols.phib + ad * S + k) = s;
+        }
+      }
+
+      double p3_buf[NQC];
+      for (int ad = 0; ad < A; ++ad) {
+        for (int bd = ad; bd < A; ++bd) {
+          const int ab = packed_pair(ad, bd, A);
+          for (int k = 0; k < S; ++k) {
+            for (int a = 0; a < NQ; ++a) ek[a] = 0.0;
+            if (k < p_lags) ek[E + S + k] = 1.0;
+            vector_leaf_d3_pair<E>(NQ, G, 0.0, out.d3, kap[k], u3, hu, ek, ka + ad * NQ, ka + bd * NQ, p3_buf);
+            for (int p = 0; p < NQ; ++p) os(i, cols.P3kk + (ab * S + k) * NQ + p) = p3_buf[p];
+          }
+          os(i, cols.c4 + ab) =
+              vector_leaf_d4_trace<E>(NQ, G, -1.0, out.d4, Lam, u4, u3, lk, ka + ad * NQ, ka + bd * NQ, Bh);
+          for (int j = 0; j < S; ++j) {
+            double s = 0.0;
+            for (int q = 0; q < NQ; ++q) s += Dp[bd * NQP + sorted_pair(q, E + j, NQ)] * ka[ad * NQ + q];
+            os(i, cols.e + ab * S + j) = s;
+          }
+        }
+      }
+    }
+  };
+  return recursion_outer_launch<recursion_vector_outer_unit_doubles(NQC, SC, LC, LC, AC)>(
+      "laplace::engine::recursion_vector_outer_unit", map.base.M, map.base.M.n,
+      recursion_vector_outer_unit_doubles(NQ, S, Ll, Lw, cols.A), Lw <= LC && Ll <= LC && cols.A <= AC,
+      map.base.M.n_coordinates(), body);
+}
+
+// Pass V2-V3 fused: forward mu (and zeta^a, zeta^ab when A > 0) sweep and backward Gam (and dlam^a, dlam^ab when
+// A > 0) sweep per series, scattering K_t' at_t into tau.
+template <int E, class SV>
+row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map, const outer_matrix_view& V,
+                                               const recursion_vector_outer_columns& cols, const ostore& os,
+                                               SV& tau_scatter) {
+  constexpr int LC = row_stack_local_capacity;
+  constexpr int AC = row_outer_stack_direction_capacity;
+  constexpr int SC = vector_caps<E>::SC;
+  constexpr int NQC = vector_caps<E>::NQC;
+  const int S = map.S;
+  const int n_theta = map.base.rv.n_step_slots;
+  const int NQ = cols.NQ;
+  const int Ll = map.base.M.n_local();
+  const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
+  const recursion_store_columns rc(E, S, n_theta, Ll);
+  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+    const row_model_view& M = map.base.M;
+    const recursion_view& rv = map.base.rv;
+    const int k0 = rv.series_begin(s);
+    const int k1 = rv.series_begin(s + 1);
+    if (k0 == k1) return;
+    const int L = map.base.width(rv.units(k0));
+    const int A = cols.A;
+    const int AA = cols.AA;
+    double* const zeta = ws;
+    double* const zetaab = zeta + A * S * L;
+    double* const sig = zetaab + AA * S * L;
+    double* const Gam = sig + AA * S;
+    double* const Kt = Gam + S * L;
+    double* const dl = Kt + NQ * L;
+    double* const dlab = dl + A * S;
+
+    double mu[SC], nz[SC];
+    for (int j = 0; j < S; ++j) mu[j] = 0.0;
+    for (int idx = 0; idx < A * S * L; ++idx) zeta[idx] = 0.0;
+    for (int idx = 0; idx < AA * S * L; ++idx) zetaab[idx] = 0.0;
+
+    for (int k = k0; k < k1; ++k) {
+      const int i = rv.units(k);
+      for (int j = 0; j < S; ++j) os(i, cols.mu + j) = mu[j];
+      for (int kk = 0; kk < S; ++kk) {
+        double v = os(i, cols.beta + kk);
+        for (int j = 0; j < S; ++j) v += rv.store(i, rc.P + kk * NQ + E + j) * mu[j];
+        nz[kk] = v;
+      }
+      for (int kk = 0; kk < S; ++kk) mu[kk] = nz[kk];
+
+      if (A > 0) {
+        for (int ad = 0; ad < A; ++ad)
+          for (int j = 0; j < S; ++j)
+            for (int l = 0; l < L; ++l) os(i, cols.zeta + (ad * S + j) * cols.L + l) = zeta[(ad * S + j) * L + l];
+        for (int ab = 0; ab < AA; ++ab)
+          for (int j = 0; j < S; ++j)
+            for (int l = 0; l < L; ++l) os(i, cols.zetaab + (ab * S + j) * cols.L + l) = zetaab[(ab * S + j) * L + l];
+
+        for (int ad = 0; ad < A; ++ad) {
+          for (int bd = ad; bd < A; ++bd) {
+            const int ab = packed_pair(ad, bd, A);
+            for (int j = 0; j < S; ++j) {
+              double sg = 0.0;
+              for (int l = 0; l < L; ++l) sg += zeta[(bd * S + j) * L + l] * V(map.base.global(i, l), ad);
+              sig[ab * S + j] = sg;
+              os(i, cols.sig + ab * S + j) = sg;
+            }
+          }
+        }
+
+        // Update zetaab before zeta: it reads zeta_t.
+        for (int ad = 0; ad < A; ++ad) {
+          for (int bd = ad; bd < A; ++bd) {
+            const int ab = packed_pair(ad, bd, A);
+            double d2P[SC * NQC];
+            for (int kk = 0; kk < S; ++kk) {
+              for (int p = 0; p < NQ; ++p) {
+                double v = os(i, cols.P3kk + (ab * S + kk) * NQ + p);
+                for (int j = 0; j < S; ++j)
+                  v += sig[ab * S + j] * os(i, cols.Phi2 + kk * cols.NQP + sorted_pair(p, E + j, NQ));
+                d2P[kk * NQ + p] = v;
+              }
+            }
+            for (int l = 0; l < L; ++l) {
+              for (int kk = 0; kk < S; ++kk) {
+                double v = 0.0;
+                for (int j = 0; j < S; ++j) {
+                  v += rv.store(i, rc.P + kk * NQ + E + j) * zetaab[(ab * S + j) * L + l] +
+                       d2P[kk * NQ + E + j] * map.z(i, j, l) +
+                       os(i, cols.dp + (ad * S + kk) * NQ + E + j) * zeta[(bd * S + j) * L + l] +
+                       os(i, cols.dp + (bd * S + kk) * NQ + E + j) * zeta[(ad * S + j) * L + l];
+                }
+                nz[kk] = v;
+              }
+              for (int kk = 0; kk < S; ++kk) zetaab[(ab * S + kk) * L + l] = nz[kk];
+            }
+            for (int kk = 0; kk < S; ++kk) {
+              for (int e = 0; e < M.width; ++e) {
+                const int l = map.base.slot(i, M.design_slot(i, e));
+                if (l >= 0) zetaab[(ab * S + kk) * L + l] += d2P[kk * NQ + M.entry_predictor(e)] * M.design_value(i, e);
+              }
+              for (int t = 0; t < n_theta; ++t) {
+                const int l = map.base.slot(i, rv.step_slot[t]);
+                if (l >= 0) zetaab[(ab * S + kk) * L + l] += d2P[kk * NQ + E + S + t];
+              }
+            }
+          }
+        }
+
+        for (int ad = 0; ad < A; ++ad) {
+          for (int l = 0; l < L; ++l) {
+            for (int kk = 0; kk < S; ++kk) {
+              double v = 0.0;
+              for (int j = 0; j < S; ++j) {
+                v += rv.store(i, rc.P + kk * NQ + E + j) * zeta[(ad * S + j) * L + l] +
+                     os(i, cols.dp + (ad * S + kk) * NQ + E + j) * map.z(i, j, l);
+              }
+              nz[kk] = v;
+            }
+            for (int kk = 0; kk < S; ++kk) zeta[(ad * S + kk) * L + l] = nz[kk];
+          }
+          for (int kk = 0; kk < S; ++kk) {
+            for (int e = 0; e < M.width; ++e) {
+              const int l = map.base.slot(i, M.design_slot(i, e));
+              if (l >= 0)
+                zeta[(ad * S + kk) * L + l] +=
+                    os(i, cols.dp + (ad * S + kk) * NQ + M.entry_predictor(e)) * M.design_value(i, e);
+            }
+            for (int t = 0; t < n_theta; ++t) {
+              const int l = map.base.slot(i, rv.step_slot[t]);
+              if (l >= 0) zeta[(ad * S + kk) * L + l] += os(i, cols.dp + (ad * S + kk) * NQ + E + S + t);
+            }
+          }
+        }
+      }
+    }
+
+    auto acc = tau_scatter.access();
+    double kg[SC * NQC], at[NQC];
+    for (int idx = 0; idx < S * L; ++idx) Gam[idx] = 0.0;
+    for (int idx = 0; idx < A * S; ++idx) dl[idx] = 0.0;
+    for (int idx = 0; idx < AA * S; ++idx) dlab[idx] = 0.0;
+
+    for (int k = k1 - 1; k >= k0; --k) {
+      const int i = rv.units(k);
+      for (int q = 0; q < E; ++q)
+        for (int l = 0; l < L; ++l) Kt[q * L + l] = 0.0;
+      for (int e = 0; e < M.width; ++e) {
+        const int l = map.base.slot(i, M.design_slot(i, e));
+        if (l >= 0) Kt[M.entry_predictor(e) * L + l] += M.design_value(i, e);
+      }
+      for (int j = 0; j < S; ++j)
+        for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
+      for (int t = 0; t < n_theta; ++t) {
+        for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
+        const int l = map.base.slot(i, rv.step_slot[t]);
+        if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+      }
+
+      for (int kk = 0; kk < S; ++kk) {
+        for (int p = 0; p < NQ; ++p) {
+          double sum = 0.0;
+          for (int l = 0; l < L; ++l) sum += Kt[p * L + l] * Gam[kk * L + l];
+          kg[kk * NQ + p] = sum;
+        }
+      }
+
+      for (int p = 0; p < NQ; ++p) {
+        double v = os(i, cols.alpha + p);
+        for (int j = 0; j < S; ++j) v += os(i, cols.Ms + j * NQ + p) * os(i, cols.mu + j);
+        for (int kk = 0; kk < S; ++kk)
+          for (int q = 0; q < NQ; ++q)
+            v += os(i, cols.Phi2 + kk * cols.NQP + sorted_pair(p, q, NQ)) * kg[kk * NQ + q];
+        at[p] = v;
+      }
+
+      for (int l = 0; l < L; ++l) {
+        double sum = 0.0;
+        for (int p = 0; p < NQ; ++p) sum += Kt[p * L + l] * at[p];
+        acc(map.base.global(i, l)) += sum;
+      }
+
+      for (int l = 0; l < L; ++l) {
+        for (int j = 0; j < S; ++j) {
+          double v = os(i, cols.gamma + j * cols.L + l);
+          for (int kk = 0; kk < S; ++kk) v += Gam[kk * L + l] * rv.store(i, rc.P + kk * NQ + E + j);
+          nz[j] = v;
+        }
+        for (int j = 0; j < S; ++j) Gam[j * L + l] = nz[j];
+      }
+
+      if (A > 0) {
+        for (int ad = 0; ad < A; ++ad)
+          for (int kk = 0; kk < S; ++kk) os(i, cols.dlam + ad * S + kk) = dl[ad * S + kk];
+        for (int ab = 0; ab < AA; ++ab)
+          for (int kk = 0; kk < S; ++kk) os(i, cols.dlamab + ab * S + kk) = dlab[ab * S + kk];
+
+        // Update dlab before dl: it reads the old dl.
+        for (int ad = 0; ad < A; ++ad) {
+          for (int bd = ad; bd < A; ++bd) {
+            const int ab = packed_pair(ad, bd, A);
+            for (int j = 0; j < S; ++j) {
+              double v = os(i, cols.e + ab * S + j);
+              for (int kk = 0; kk < S; ++kk) {
+                v += dl[bd * S + kk] * os(i, cols.dp + (ad * S + kk) * NQ + E + j) +
+                     os(i, cols.dp + (bd * S + kk) * NQ + E + j) * dl[ad * S + kk] +
+                     rv.store(i, rc.P + kk * NQ + E + j) * dlab[ab * S + kk];
+              }
+              for (int jp = 0; jp < S; ++jp) v += os(i, cols.Ms + j * NQ + E + jp) * os(i, cols.sig + ab * S + jp);
+              nz[j] = v;
+            }
+            for (int j = 0; j < S; ++j) dlab[ab * S + j] = nz[j];
+          }
+        }
+
+        for (int ad = 0; ad < A; ++ad) {
+          for (int j = 0; j < S; ++j) {
+            double v = 0.0;
+            for (int p = 0; p < NQ; ++p) v += os(i, cols.Ms + j * NQ + p) * os(i, cols.k + ad * NQ + p);
+            for (int kk = 0; kk < S; ++kk) v += rv.store(i, rc.P + kk * NQ + E + j) * dl[ad * S + kk];
+            nz[j] = v;
+          }
+          for (int j = 0; j < S; ++j) dl[ad * S + j] = nz[j];
+        }
+      }
+    }
+  };
+  return recursion_outer_launch<recursion_vector_outer_series_doubles(NQC, SC, LC, AC)>(
+      "laplace::engine::recursion_vector_outer_series", map.base.M, map.base.rv.n_series,
+      recursion_vector_outer_series_doubles(NQ, S, Lw, cols.A), Lw <= LC && Ll <= LC && cols.A <= AC,
+      map.base.M.n_coordinates(), body);
+}
+
+// Pass V4: per-unit accumulation of T[v_a] (at lo.third_direction(a) + pos) and q_ab (at lo.fourth_pair(ab)).
+template <int E, class SV>
+row_accumulator_route vector_outer_final_pass(const vector_outer_slot_map& map,
+                                              const Kokkos::View<const double*, row_model_view::mem>& Hi,
+                                              const recursion_vector_outer_columns& cols, const ostore& os,
+                                              const outer_pass_layout& lo, SV& sv) {
+  constexpr int LC = row_stack_local_capacity;
+  constexpr int AC = row_outer_stack_direction_capacity;
+  constexpr int SC = vector_caps<E>::SC;
+  constexpr int NQC = vector_caps<E>::NQC;
+  const int S = map.S;
+  const int n_theta = map.base.rv.n_step_slots;
+  const int NQ = cols.NQ;
+  const int NQP = cols.NQP;
+  const int Ll = map.base.M.n_local();
+  const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
+  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+    auto acc = sv.access();
+    const row_model_view& M = map.base.M;
+    const recursion_view& rv = map.base.rv;
+    const int L = map.base.width(i);
+    const int A = cols.A;
+    double* const Kt = ws;
+    double* const W = Kt + NQ * L;
+    double* const kme = W + L * L;
+    double* const dM = kme + S * L;
+    double* const wzeta = dM + A * NQP;
+    double* const y = wzeta + A * S * L;
+    double* const tmp_mk = y + A * S * NQ;
+
+    for (int q = 0; q < E; ++q)
+      for (int l = 0; l < L; ++l) Kt[q * L + l] = 0.0;
+    for (int e = 0; e < M.width; ++e) {
+      const int l = map.base.slot(i, M.design_slot(i, e));
+      if (l >= 0) Kt[M.entry_predictor(e) * L + l] += M.design_value(i, e);
+    }
+    for (int j = 0; j < S; ++j)
+      for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
+    for (int t = 0; t < n_theta; ++t) {
+      for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
+      const int l = map.base.slot(i, rv.step_slot[t]);
+      if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+    }
+
+    for (int r = 0; r < L; ++r)
+      for (int c = 0; c <= r; ++c) {
+        const int pos = map.base.position(i, r, c);
+        const double v = pos >= 0 ? Hi(pos) : 0.0;
+        W[r * L + c] = v;
+        W[c * L + r] = v;
+      }
+
+    for (int j = 0; j < S; ++j) {
+      for (int l = 0; l < L; ++l) {
+        double s = 0.0;
+        for (int p = 0; p < NQ; ++p) s += Kt[p * L + l] * os(i, cols.Ms + j * NQ + p);
+        kme[j * L + l] = s;
+      }
+    }
+
+    for (int ad = 0; ad < A; ++ad) {
+      for (int q = 0; q < NQP; ++q) {
+        double v = os(i, cols.Dp + ad * NQP + q);
+        for (int kk = 0; kk < S; ++kk) v += os(i, cols.dlam + ad * S + kk) * os(i, cols.Phi2 + kk * NQP + q);
+        dM[ad * NQP + q] = v;
+      }
+
+      for (int p = 0; p < NQ; ++p)
+        for (int c = 0; c < L; ++c) {
+          double s = 0.0;
+          for (int q = 0; q < NQ; ++q) s += dM[ad * NQP + sorted_pair(p, q, NQ)] * Kt[q * L + c];
+          tmp_mk[p * L + c] = s;
+        }
+
+      const int td = lo.third_direction(ad);
+      for (int r = 0; r < L; ++r)
+        for (int c = 0; c <= r; ++c) {
+          const int pos = map.base.position(i, r, c);
+          if (pos >= 0) {
+            double kdk = 0.0;
+            for (int p = 0; p < NQ; ++p) kdk += Kt[p * L + r] * tmp_mk[p * L + c];
+            double zk = 0.0;
+            for (int j = 0; j < S; ++j)
+              zk += os(i, cols.zeta + (ad * S + j) * cols.L + r) * kme[j * L + c] +
+                    kme[j * L + r] * os(i, cols.zeta + (ad * S + j) * cols.L + c);
+            acc(td + pos) += kdk + zk;
+          }
+        }
+
+      for (int j = 0; j < S; ++j) {
+        for (int l = 0; l < L; ++l) {
+          double s = 0.0;
+          for (int m = 0; m < L; ++m) s += W[l * L + m] * os(i, cols.zeta + (ad * S + j) * cols.L + m);
+          wzeta[(ad * S + j) * L + l] = s;
+        }
+        for (int p = 0; p < NQ; ++p) {
+          double s = 0.0;
+          for (int l = 0; l < L; ++l) s += Kt[p * L + l] * wzeta[(ad * S + j) * L + l];
+          y[(ad * S + j) * NQ + p] = s;
+        }
+      }
+    }
+
+    for (int ad = 0; ad < A; ++ad) {
+      for (int bd = ad; bd < A; ++bd) {
+        const int ab = packed_pair(ad, bd, A);
+        double qab = os(i, cols.c4 + ab);
+        for (int j = 0; j < S; ++j) qab += os(i, cols.sig + ab * S + j) * os(i, cols.alpha + E + j);
+        for (int kk = 0; kk < S; ++kk) {
+          qab += os(i, cols.dlamab + ab * S + kk) * os(i, cols.beta + kk) +
+                 os(i, cols.dlam + ad * S + kk) * os(i, cols.phib + bd * S + kk) +
+                 os(i, cols.dlam + bd * S + kk) * os(i, cols.phib + ad * S + kk);
+        }
+        for (int j = 0; j < S; ++j)
+          for (int l = 0; l < L; ++l)
+            qab += os(i, cols.gamma + j * cols.L + l) * os(i, cols.zetaab + (ab * S + j) * cols.L + l);
+        double zwz_term = 0.0;
+        for (int j = 0; j < S; ++j) {
+          for (int jp = 0; jp < S; ++jp) {
+            double zwz = 0.0;
+            for (int l = 0; l < L; ++l)
+              zwz += os(i, cols.zeta + (ad * S + j) * cols.L + l) * wzeta[(bd * S + jp) * L + l];
+            zwz_term += os(i, cols.Ms + j * NQ + E + jp) * zwz;
+          }
+        }
+        double my_term = 0.0;
+        for (int j = 0; j < S; ++j) {
+          for (int p = 0; p < NQ; ++p) {
+            const int pe = sorted_pair(p, E + j, NQ);
+            my_term +=
+                dM[bd * NQP + pe] * y[(ad * S + j) * NQ + p] + dM[ad * NQP + pe] * y[(bd * S + j) * NQ + p];
+          }
+        }
+        qab += 2.0 * zwz_term + 2.0 * my_term;
+        acc(lo.fourth_pair(ab)) += qab;
+      }
+    }
+  };
+  return recursion_outer_launch<recursion_vector_outer_final_doubles(NQC, SC, LC, AC)>(
+      "laplace::engine::recursion_vector_outer_final", map.base.M, map.base.M.n,
+      recursion_vector_outer_final_doubles(NQ, S, Lw, cols.A), Lw <= LC && Ll <= LC && cols.A <= AC,
+      map.base.M.n_coordinates(), body);
+}
+
+// The order-3 (A == 0) and order-4 (A > 0) outer pass of a gas_pq recursive model (nested or crossed route) for
+// distrib D at E predictors: tau into acc[0 .. N) and, when A > 0, T[v_a] and q_ab at their outer_pass_layout offsets.
+template <class D, int E>
+void vector_outer_recursive_at(const row_model& m, const D& instance, const xview& x,
+                               const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
+                               int A, const row_model_view::dview& acc) {
+  const row_model_view& M = m.view;
+  const recursion_view& rv = m.rec;
+  const int S = rv.n_states;
+  const int n_th = rv.n_step_slots;
+  const int Lw = rv.crossed ? rv.max_slots : M.n_local();
+  const recursion_vector_outer_columns cols(E, S, n_th, Lw, A);
+  Kokkos::View<int*, Kokkos::HostSpace> h_sb, h_units, h_slb;
+  std::size_t ztotal = 0;
+  if (rv.crossed) {
+    h_sb = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), rv.series_begin);
+    h_units = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), rv.units);
+    h_slb = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), rv.slot_begin);
+    for (int s = 0; s < rv.n_series; ++s) {
+      const std::size_t ts = static_cast<std::size_t>(h_sb(s + 1) - h_sb(s));
+      const std::size_t ms = static_cast<std::size_t>(h_slb(s + 1) - h_slb(s));
+      ztotal += static_cast<std::size_t>(S) * ts * ms;
+    }
+  }
+  std::size_t need = sizeof(double) * static_cast<std::size_t>(M.n) * static_cast<std::size_t>(cols.total);
+  if (rv.crossed) need += sizeof(double) * ztotal + sizeof(double) * 2 * static_cast<std::size_t>(M.n);
+  const std::size_t have = detail_scratch::memory_figure(m.scratch_memory_limit, m.n_coordinates());
+  if (need > have)
+    throw std::invalid_argument(
+        std::string("assemble_outer_row_model: the ") + (A > 0 ? "order-4" : "order-3") +
+        " recursion outer store needs " + std::to_string(need) + " bytes (" + detail_scratch::megabytes(need) +
+        ") and " + (m.scratch_memory_limit > 0 ? "the scratch_memory_limit is " : "the device has ") +
+        std::to_string(have) + " bytes (" + detail_scratch::megabytes(have) + ")");
+  vector_outer_slot_map map;
+  map.base.M = M;
+  map.base.rv = rv;
+  map.S = S;
+  map.Zcol = recursion_store_columns(E, S, n_th, M.n_local()).Z;
+  if (rv.crossed) {
+    Kokkos::View<int*, Kokkos::HostSpace> h_ser("laplace::engine::recursion_vector_outer_series_of", M.n);
+    Kokkos::View<int*, Kokkos::HostSpace> h_zoff("laplace::engine::recursion_vector_outer_zoff", M.n);
+    int zbase = 0;
+    for (int s = 0; s < rv.n_series; ++s) {
+      const int k0 = h_sb(s);
+      const int k1 = h_sb(s + 1);
+      const int ms = h_slb(s + 1) - h_slb(s);
+      for (int k = k0; k < k1; ++k) {
+        const int i = h_units(k);
+        h_ser(i) = s;
+        h_zoff(i) = zbase + (k - k0) * ms * S;
+      }
+      zbase += (k1 - k0) * ms * S;
+    }
+    map.base.series_of = Kokkos::create_mirror_view_and_copy(row_model_view::mem(), h_ser);
+    map.base.zoff = Kokkos::create_mirror_view_and_copy(row_model_view::mem(), h_zoff);
+    map.base.zr =
+        row_model_view::dview("laplace::engine::recursion_vector_outer_zr", ztotal > 0 ? ztotal : std::size_t{1});
+  }
+  (void)vector_path_pass<D, E>(M, rv, instance, x);
+  vector_step_gradient_pass<D, E>(M, rv, instance, x);
+  vector_forward_backward_pass<E>(M, rv, !rv.crossed, true);
+  bool any_scratch = false;
+  if (rv.crossed && vector_outer_state_rows_pass<E>(map) == row_accumulator_route::scratch) any_scratch = true;
+  ostore os("laplace::engine::recursion_vector_outer_store", M.n, cols.total);
+  const row_accumulator_route r_unit =
+      A > 0 ? vector_outer_unit_pass<D, E, true>(map, instance, x, Hi, V, A, cols, os)
+            : vector_outer_unit_pass<D, E, false>(map, instance, x, Hi, V, 0, cols, os);
+  if (r_unit == row_accumulator_route::scratch) any_scratch = true;
+  using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
+  SV sv(acc);
+  if (vector_outer_series_pass<E>(map, V, cols, os, sv) == row_accumulator_route::scratch) any_scratch = true;
+  if (A > 0) {
+    const outer_pass_layout lo{M.n_coordinates(), A, M.information_size};
+    if (vector_outer_final_pass<E>(map, Hi, cols, os, lo, sv) == row_accumulator_route::scratch) any_scratch = true;
+  }
+  M.outer_route_taken = any_scratch ? row_accumulator_route::scratch : row_accumulator_route::stack;
+  Kokkos::Experimental::contribute(acc, sv);
+}
+
+template <class D>
+void vector_outer_recursive(const row_model& m, const D& instance, const xview& x,
+                            const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
+                            int A, const row_model_view::dview& acc) {
+  switch (m.view.R) {
+    case 1: vector_outer_recursive_at<D, 1>(m, instance, x, Hi, V, A, acc); break;
+    case 2: vector_outer_recursive_at<D, 2>(m, instance, x, Hi, V, A, acc); break;
+    case 3: vector_outer_recursive_at<D, 3>(m, instance, x, Hi, V, A, acc); break;
+    default: vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
+  }
+}
+
+}  // namespace laplace::engine::detail_recursion

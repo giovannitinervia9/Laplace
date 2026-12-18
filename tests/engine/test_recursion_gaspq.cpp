@@ -58,12 +58,6 @@ lo::newton_optimizer<> tight_inner() {
   return nt;
 }
 
-lo::newton_optimizer<> tight_criterion() {
-  lo::newton_optimizer<> nt;
-  nt.stop_rule.tolerance = 1e-15;
-  return nt;
-}
-
 // Sets the hook that forces the scratch route for its lifetime, and clears it when leaving the scope.
 struct forced_scratch_guard {
   forced_scratch_guard() { le::detail_scratch::force_scratch_route = true; }
@@ -684,30 +678,5 @@ TEST_CASE("engine: gas_pq refusals") {
     s.reduction.recursion.score_lags = 2;
     CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("only by gas_pq"),
                          std::invalid_argument);
-  }
-
-  // assemble_outer_row_model (order 3) on a gas_pq model
-  {
-    const le::row_model_spec s = gaspq_reference_spec("p2q1_free", 0.0);
-    const le::row_model m = le::build_row_model(s, 2, 16);
-    const int N = m.n_coordinates();
-    Kokkos::View<double*, le::row_model_view::mem> xd("x", N);
-    Kokkos::View<double*, le::row_model_view::mem> Wd("W", m.information_row.size());
-    Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> V("V", N, 1);
-    std::vector<double> out;
-    CHECK_THROWS_WITH_AS(le::assemble_outer_row_model<recursive_distribs>(m, 3, xd, Wd, V, 0, out),
-                         doctest::Contains("gas_pq"), std::invalid_argument);
-  }
-
-  // construction of laplace_marginal_criterion on a gas_pq model
-  {
-    std::vector<double> truth;
-    const le::row_model_spec s = gaspq_simulated_spec(6, 40, 2, 1, 1, false, 91, &truth);
-    const le::row_model m = le::build_row_model(s, 2);
-    const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
-    const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
-    CHECK_THROWS_WITH_AS(
-        (void)le::laplace_marginal_criterion<recursive_distribs>(m, pen, hyper, {}, {}, truth, tight_criterion()),
-        doctest::Contains("gas_pq"), std::invalid_argument);
   }
 }

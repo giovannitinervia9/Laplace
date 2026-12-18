@@ -1,12 +1,14 @@
 // Timing benchmark of the order-3 and order-4 outer passes and the Laplace marginal criterion
-// of a recursive row model (score-driven filter gas(1, 1), row_reduction_kind::recursion)
+// of a recursive row model (score-driven filter gas(1, 1) or gas_pq, row_reduction_kind::recursion)
 // against the same model without the recursion (row_reduction_kind::sum):
 //
-//   engine_recursion_outer [reps]
+//   engine_recursion_outer [reps] [gaspq]
 //
 // Runs each measurement once untimed and then reps times timed (default 10), reporting best
 // and median in ms, recursive ns/unit from the median, the median ratio (recursive / sum),
-// and the outer store size in bytes.
+// and the outer store size in bytes. Without the second argument, runs the gas(1, 1) shapes
+// and the criterion; with gaspq as the second argument, runs only the gas_pq shapes (and no
+// criterion line).
 #include <laplace/engine/marginal_criterion.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -27,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace le = laplace::engine;
@@ -87,7 +90,7 @@ std::uint64_t crossed_zr_doubles(const le::row_model& m) {
   for (int s = 0; s < m.rec.n_series; ++s) {
     const std::uint64_t ts = static_cast<std::uint64_t>(h_sb(s + 1) - h_sb(s));
     const std::uint64_t ms = static_cast<std::uint64_t>(h_slb(s + 1) - h_slb(s));
-    total += ts * ms;
+    total += ts * ms * static_cast<std::uint64_t>(m.rec.n_states);
   }
   return total;
 }
@@ -131,7 +134,11 @@ void bench_outer_shape(const char* shape, const le::row_model_spec& spec_rec, co
     });
     const double rec_ns_per_unit = (t_rec.median_ms * 1e6) / static_cast<double>(n_units);
     const double ratio = t_rec.median_ms / t_sum.median_ms;
-    const int cols = le::detail_recursion::recursion_outer_columns(m_rec.view.R, width, pc.A).total;
+    const int cols = m_rec.rec.step == 1
+                         ? le::detail_recursion::recursion_vector_outer_columns(
+                               m_rec.view.R, m_rec.rec.n_states, m_rec.rec.n_step_slots, width, pc.A)
+                               .total
+                         : le::detail_recursion::recursion_outer_columns(m_rec.view.R, width, pc.A).total;
     const std::uint64_t store_bytes = 8ULL * n_units * static_cast<std::uint64_t>(cols) + zr_bytes;
     if (m_rec.rec.crossed) {
       std::printf("%-10s %5d %2d %11.3f %13.3f %11.3f %13.3f %15.3f %10.3f %14llu +zr\n",
@@ -214,6 +221,28 @@ void bench_criterion(const char* shape, const le::row_model_spec& spec_rec, cons
 int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 10;
   std::printf("# threads %d\n", Kokkos::DefaultHostExecutionSpace().concurrency());
+
+  if (argc > 2 && std::string(argv[2]) == "gaspq") {
+    std::printf("%-10s %5s %2s %11s %13s %11s %13s %15s %10s %14s\n",
+                "shape", "order", "A", "sum_best_ms", "sum_median_ms", "rec_best_ms", "rec_median_ms",
+                "rec_ns_per_unit", "ratio", "store_bytes");
+    {
+      std::vector<double> truth;
+      const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 1, 1, 1, false, 51, &truth);
+      bench_outer_shape("pq11", spec, truth, reps);
+    }
+    {
+      std::vector<double> truth;
+      const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 2, 2, 1, false, 52, &truth);
+      bench_outer_shape("pq22", spec, truth, reps);
+    }
+    {
+      std::vector<double> truth;
+      const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 4, 4, 1, false, 53, &truth);
+      bench_outer_shape("pq44", spec, truth, reps);
+    }
+    return 0;
+  }
 
   std::vector<double> truth_nested40;
   const le::row_model_spec spec_nested40 = engine_test::gas_simulated_spec(100, 40, true, 24, &truth_nested40);

@@ -18,6 +18,7 @@
 // the slot count and direction count fit row_stack_local_capacity and row_outer_stack_direction_capacity and, on
 // CUDA, the kernel's frame fits row_model_spec::device_stack_memory_share of the device; otherwise it runs on the
 // scratch route (a slot of M.scratch_buffer sized at the model's actual widths). Devices are supported on both routes.
+// A gas_pq recursion (a vector state) takes the passes of recursion_vector_outer.hpp.
 
 #include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/recursion_score.hpp>
@@ -950,10 +951,20 @@ void outer_recursive_at(const row_model& m, const D& instance, const xview& x,
   Kokkos::Experimental::contribute(acc, sv);
 }
 
+// the gas_pq recursion's outer passes (recursion_vector_outer.hpp)
+template <class D>
+void vector_outer_recursive(const row_model& m, const D& instance, const xview& x,
+                            const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
+                            int A, const row_model_view::dview& acc);
+
 template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
+  if (m.rec.step == 1) {
+    vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
+    return;
+  }
   switch (m.view.R) {
     case 1: outer_recursive_at<D, 1>(m, instance, x, Hi, V, A, acc); break;
     case 2: outer_recursive_at<D, 2>(m, instance, x, Hi, V, A, acc); break;
@@ -963,3 +974,5 @@ void outer_recursive(const row_model& m, const D& instance, const xview& x,
 }
 
 }  // namespace laplace::engine::detail_recursion
+
+#include <laplace/engine/detail/recursion_vector_outer.hpp>

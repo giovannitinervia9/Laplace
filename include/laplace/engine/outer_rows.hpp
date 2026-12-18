@@ -360,8 +360,6 @@ inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bo
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
 inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4,
                                 bool third_moment = false) {
-  if (m.rec.n_series > 0 && m.rec.step == 1)
-    throw std::invalid_argument(who + ": the outer passes of a gas_pq recursion are not in this version");
   const int ord = order >= 4 ? order : 4;
   const std::size_t uw = std::max(outer_unit_ws_bytes(m.view, ord, true), outer_unit_ws_bytes(m.view, ord, false));
   const bool scratch = outer_route(m, A, ord) == row_accumulator_route::scratch;
@@ -950,8 +948,6 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
   if (order < 3 || order > 5) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
   if (m.rec.n_series > 0) {
-    if (m.rec.step == 1)
-      throw std::invalid_argument("assemble_outer_row_model: the outer passes of a gas_pq recursion are not in this version");
     if (order == 5)
       throw std::invalid_argument("assemble_outer_row_model: on a model with a recursion order 5 is not in this "
                                   "version");
