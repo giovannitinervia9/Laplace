@@ -951,7 +951,7 @@ void outer_recursive_at(const row_model& m, const D& instance, const xview& x,
   Kokkos::Experimental::contribute(acc, sv);
 }
 
-// the gas_pq recursion's outer passes (recursion_vector_outer.hpp)
+// the gas_pq and gas_joint recursions' outer passes (recursion_vector_outer.hpp)
 template <class D>
 void vector_outer_recursive(const row_model& m, const D& instance, const xview& x,
                             const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
@@ -961,10 +961,7 @@ template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
-  if (m.rec.step == 2)
-    throw std::invalid_argument(
-        "assemble_outer_row_model: the outer passes of a gas_joint recursion are not in this version");
-  if (m.rec.step == 1) {
+  if (m.rec.step == 1 || m.rec.step == 2) {
     vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
     return;
   }

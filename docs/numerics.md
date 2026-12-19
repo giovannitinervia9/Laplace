@@ -21027,3 +21027,27 @@ The chart adds `2.1` to `3.6` ms per call: one observed-information assembly in 
 Against the parent `b3b2639`, 5 alternating runs at 16 threads, median ratio new/parent of each row's median (rows of at least 1 ms): `engine_recursion` `1.015` (`0.983` to `1.144`), `engine_recursion gaspq` `1.039` (`0.962` to `1.125`), `engine_recursion_outer` `1.002` (`0.986` to `1.009`), `engine_recursion_outer gaspq` `1.009` (`0.991` to `1.053`). The `gas` rows and the outer passes are unchanged. The inner passes of `gas_pq` are slower, more so with the order: `pq11_1000` `1.03` to `1.06`, `pq22_1000` `1.04` to `1.08`, `pq44_1000` `1.05` to `1.13` (observed information `58.7` against `66.0` ms, value `2.93` against `3.28` ms); they now read the step through the joint layout's term list instead of the `gas_pq` loops.
 
 **Open.** CUDA was not run. The outer passes and the criterion of `gas_joint`; a scaled score with several scores.
+
+## The engine composer, piece 7b: outer passes and the marginal criterion of gas_joint (2026-12-19)
+
+**What changed.** `include/laplace/engine/detail/recursion_vector_outer.hpp` (the passes take a flag `Joint`: the per-unit pass of `gas_joint` reads each score and the step through `gas_joint_step_type`; the state rows, the sweeps and the final pass read the joint layout's term list, per-level start and level slots, and the exogenous terms), `include/laplace/engine/detail/recursion_outer.hpp` (`gas_joint` goes to the vector outer route; its refusal is removed), the test `test_recursion_joint_outer.cpp` (5 cases), the refusal check removed from `test_recursion_joint.cpp`, the reference script `tools/reference/engine_recursive_joint_outer.py`, and the argument `joint` of the benchmark `engine_recursion_outer`.
+
+- **The per-unit pass.** The leaves that read a predictor are the `E` linear-predictor leaves and the leaves `E + o_k` of the levels' first state components. The step's third and fourth leaf derivatives are `sum_j Phi_{s,u_j} u_j^(r)` plus, for each score term `e` of component `s`, the symmetrized product of `e_{theta_e}` with `u_{j_e}^(r-1)`. With `Joint = false` the `gas_pq` pass is the code of `f53bbb1`, unchanged.
+- **The criterion.** `laplace_marginal_criterion` accepts a `gas_joint` model with no change of its own: its only refusal was in the outer passes.
+
+**Accuracy.** On `gcc`, 8 threads (CUDA was not run):
+
+| Check | Measured | Bound |
+|---|---|---|
+| `tau`, `T[v_a]`, `T[v_a, v_b]`, `q_ab` against mpmath (`engine_recursive_joint_outer.py`, mpmath `1.3.0`, `mp.diff` of the objective of `engine_recursive_joint.py`, `40` against `60` digits agree to `1.9e-40`); `j1_cross_stationary`, `j3_driver_given`, `j5_cross_persistence`, nested and crossed | `tau` `1.3e-14`, `T` `3.9e-14`, `TT` `5.7e-14`, `q` `1.6e-14` | `1e-13` relative to `max(1, |ref|)` |
+| Against central differences of the order-2 objects (`6 x 40`, shapes 0 and 1) | `tau` `9.4e-8`, `T` `1.4e-7`, `q` `3.0e-7` | `3e-7`, `5e-7`, `1e-6` |
+| `K = 1` against `gas_pq` (`p2q1_free`, `p2q2_shared_level`, `d = 0, 1`); nested against crossed; scratch against stack | `4.4e-16`; `1.3e-15`; `0` | `5e-15`; `2e-13` |
+| `V'`, `V''` against central differences of `V` (`6 x 40` panel of shape 0 with a random intercept per series, `u = log tau` and `(log tau, g0, g1)`, three inverse routes) | `V'` `1.2e-5`, `V''` `3.0e-3` absolute (scales `42` and `577`); the error falls by `4.00` when `h` is halved from `1e-4` to `5e-5`, so it is the truncation; routes against dense `7.9e-12` | `2e-5 (1 + scale)` |
+
+No mpmath reference of the criterion: on the three-series data of `engine_recursive_criterion_data.csv` the inner problem of a `gas_joint` filter (both the two-level filter with cross loadings and one level with a driver) has several local minima, and the 60-digit Newton solve did not converge from the minima that SciPy found in double precision (gradient `1e5` near `F = 14.1`; Nelder-Mead kept lowering `F` from `15.2` to `2.9` with `c00` near `0.4`). The criterion is checked against differences on the simulated panel instead.
+
+**Speed.** `benchmarks/engine_recursion_outer.cpp joint`, 100 series of 40 units, 8 threads, median of 2 repetitions, recursive passes in ms (order 3 `A = 0`; order 4 `A = 1, 2, 4`): `j2_cross` `5.4`, `12.6`, `19.6`, `33.0`; `j2_exog` `5.6`, `13.8`, `20.5`, `34.8`; `j1_driver` `5.4`, `11.0`, `13.1`, `19.4`.
+
+Against the parent `f53bbb1`, 5 alternating runs at 16 threads, median ratio new/parent of each row's median (rows of at least 1 ms): `engine_recursion_outer` `0.985` (`0.964` to `1.008`, 16 rows), `engine_recursion_outer gaspq` `1.005` (`0.984` to `1.023`, 20 rows). The `gas_pq` outer rows stay within the 5% allowed, so `gas_pq` and `gas_joint` share one outer route.
+
+**Open.** CUDA was not run. An mpmath reference of the criterion of a `gas_joint` model; a scaled score with several scores.

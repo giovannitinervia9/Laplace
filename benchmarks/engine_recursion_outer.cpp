@@ -2,13 +2,13 @@
 // of a recursive row model (score-driven filter gas(1, 1) or gas_pq, row_reduction_kind::recursion)
 // against the same model without the recursion (row_reduction_kind::sum):
 //
-//   engine_recursion_outer [reps] [gaspq]
+//   engine_recursion_outer [reps] [gaspq|joint]
 //
 // Runs each measurement once untimed and then reps times timed (default 10), reporting best
 // and median in ms, recursive ns/unit from the median, the median ratio (recursive / sum),
 // and the outer store size in bytes. Without the second argument, runs the gas(1, 1) shapes
 // and the criterion; with gaspq as the second argument, runs only the gas_pq shapes (and no
-// criterion line).
+// criterion line); with joint, only the gas_joint shapes of engine_recursion joint (no criterion line).
 #include <laplace/engine/marginal_criterion.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -95,6 +95,7 @@ std::uint64_t crossed_zr_doubles(const le::row_model& m) {
   return total;
 }
 
+template <class Ds = engine_test::recursive_distribs>
 void bench_outer_shape(const char* shape, const le::row_model_spec& spec_rec, const std::vector<double>& truth,
                        int reps) {
   le::row_model_spec spec_sum = spec_rec;
@@ -127,10 +128,10 @@ void bench_outer_shape(const char* shape, const le::row_model_spec& spec_rec, co
   for (const auto& pc : cases) {
     const auto V = make_directions(N, pc.A);
     const timing t_sum = measure(reps, [&]() {
-      le::assemble_outer_row_model<engine_test::recursive_distribs>(m_sum, pc.order, x, Hi_sum, V, pc.A, out_sum);
+      le::assemble_outer_row_model<Ds>(m_sum, pc.order, x, Hi_sum, V, pc.A, out_sum);
     });
     const timing t_rec = measure(reps, [&]() {
-      le::assemble_outer_row_model<engine_test::recursive_distribs>(m_rec, pc.order, x, Hi_rec, V, pc.A, out_rec);
+      le::assemble_outer_row_model<Ds>(m_rec, pc.order, x, Hi_rec, V, pc.A, out_rec);
     });
     const double rec_ns_per_unit = (t_rec.median_ms * 1e6) / static_cast<double>(n_units);
     const double ratio = t_rec.median_ms / t_sum.median_ms;
@@ -264,6 +265,19 @@ int run(int argc, char** argv) {
       spec.charts.push_back({le::row_chart_kind::pacf_ar, std::move(slots)});
       const le::row_model model = le::build_row_model(spec, 2, 16);
       bench_outer_shape("pq44c", spec, le::row_model_chart_free(model, truth), reps);
+    }
+    return 0;
+  }
+
+  if (argc > 2 && std::string(argv[2]) == "joint") {
+    std::printf("%-10s %5s %2s %11s %13s %11s %13s %15s %10s %14s\n",
+                "shape", "order", "A", "sum_best_ms", "sum_median_ms", "rec_best_ms", "rec_median_ms",
+                "rec_ns_per_unit", "ratio", "store_bytes");
+    const char* names[3] = {"j2_cross", "j2_exog", "j1_driver"};
+    for (int shape = 0; shape < 3; ++shape) {
+      std::vector<double> truth;
+      const le::row_model_spec spec = engine_test::joint_simulated_spec(100, 40, shape, 31, &truth);
+      bench_outer_shape<engine_test::joint_distribs>(names[shape], spec, truth, reps);
     }
     return 0;
   }

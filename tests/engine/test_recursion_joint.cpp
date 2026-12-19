@@ -939,15 +939,4 @@ TEST_CASE("engine: gas_joint refusals") {
     s.reduction.recursion.score_power = 0.5;
     CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
   }
-
-  // outer passes of gas_joint are not in this version
-  {
-    const le::row_model m = le::build_row_model(base, 2, 16);
-    const int N = m.n_coordinates();
-    Kokkos::View<double*, le::row_model_view::mem> xd("x", static_cast<std::size_t>(N));
-    Kokkos::View<double*, le::row_model_view::mem> Hi("Hi", static_cast<std::size_t>(m.view.information_size));
-    Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> V("V", static_cast<std::size_t>(N), 1);
-    std::vector<double> out;
-    CHECK_THROWS_AS(le::assemble_outer_row_model<joint_distribs>(m, 3, xd, Hi, V, 0, out), std::invalid_argument);
-  }
 }
