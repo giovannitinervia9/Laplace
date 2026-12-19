@@ -190,15 +190,30 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_step.cpp
   engine/test_recursion_crossed.cpp
   engine/test_recursion_score.cpp
+  engine/test_recursion_score_t.cpp
+  engine/test_recursion_score_gamma.cpp
+  engine/test_recursion_score_poisson.cpp
+  engine/test_recursion_score_generic.cpp
   engine/test_recursion_score_d34.cpp
   engine/test_recursion_outer.cpp
+  engine/test_recursion_outer_t.cpp
+  engine/test_recursion_outer_gamma.cpp
+  engine/test_recursion_outer_poisson.cpp
   engine/test_recursion_outer4.cpp
+  engine/test_recursion_outer4_t.cpp
+  engine/test_recursion_outer4_gamma.cpp
+  engine/test_recursion_outer4_poisson.cpp
   engine/test_recursion_outer_crossed.cpp
   engine/test_recursion_outer_route.cpp
+  engine/test_recursion_outer_route_student.cpp
+  engine/test_recursion_outer_route_poisson.cpp
   engine/test_recursion_start_level.cpp
   engine/test_recursion_gaspq.cpp
   engine/test_recursion_joint.cpp
+  engine/test_recursion_joint_fit.cpp
   engine/test_recursion_joint_outer.cpp
+  engine/test_recursion_joint_outer_criterion.cpp
+  engine/test_recursion_joint_outer_dax.cpp
   engine/test_recursion_joint_score.cpp
   engine/test_recursion_gaspq_outer.cpp
   engine/test_coordinate_chart.cpp

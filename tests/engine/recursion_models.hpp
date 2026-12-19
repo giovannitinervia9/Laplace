@@ -1139,6 +1139,12 @@ inline le::row_model_spec gaspq_simulated_spec(int n_series, int T, int p, int q
 
 using joint_distribs = le::recursive_distrib_list<held_student, ld::negbin2_distrib, ld::student_t1_distrib>;
 
+// A recursive list that names one distrib D at each of the three indices the test models use (the score and joint
+// models name 0 to 2): a test unit that runs the models of one distrib compiles that distrib's kernels once, since the
+// instantiations of a repeated type are shared. Used to split the heavy test units by distrib.
+template <class D>
+using only_distrib = le::recursive_distrib_list<D, D, D>;
+
 // Reference gas_joint specification on the two-series dataset of engine_recursive_joint_data.csv: model is one of
 // j1_cross_stationary, j2_lags_free_level, j3_driver_given, j4_exog_free, j5_cross_persistence, or j6_negbin2, with
 // coordinates in the reference script's order; nested route unless force_union.
