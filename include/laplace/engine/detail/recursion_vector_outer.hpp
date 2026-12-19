@@ -703,6 +703,9 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
     int nd2 = 0;
     double Mt[NQPC];
 
+    // nvcc refuses a first capture inside an if constexpr of an extended lambda: name every
+    // captured value that the Joint branch reads before the branch.
+    (void)S, (void)rc, (void)x, (void)instance, (void)os, (void)cols, (void)P, (void)NP, (void)ET, (void)EQ;
     if constexpr (Joint) {
       (void)G, (void)p_lags, (void)kap, (void)Lam;
       for (int j = 0; j < S; ++j) z[j] = rv.store(i, rc.z + j);
