@@ -20969,3 +20969,37 @@ Speed (`benchmarks/bijector_coupled.cpp`, `gcc`, one thread and OpenMP with `16`
 **Chosen.** The sum/difference form of the inverse recursion (same work as the direct recursion), which took the inverse map from `3.3e4` ulpN at `q = 2` with `y_1 = 6` (where `1 - r` was formed by subtraction) to `16` ulpN (`15.71` worst across all orders and points).
 
 **Open.** CUDA was not run; the Toeplitz route (`toeplitz_pdmat`) forms `1 - r^2` by subtraction in its own recursion and could gain from the same form (its `4.83e-12` against this map).
+
+## The engine composer, piece 6c-2: coordinate charts, the stationary AR chart of a gas_pq recursion (2026-12-19)
+
+**What changed.** `include/laplace/engine/coordinate_chart.hpp` (new, host only: `row_chart_derivatives`, `row_model_chart_values()`, `row_model_chart_jacobian()`, `row_model_chart_free()`, and in `detail_chart` the chart layout, the sandwich products and the two transformations `row_chart_inner()` and `row_chart_outer()`), `include/laplace/engine/row_model.hpp` (`row_chart_kind`, `row_coordinate_chart`, `row_chart_instance`, `row_model_spec::charts`, `row_model::chart_instances`, built and checked by `build_row_model()`), `include/laplace/engine/row_kernels.hpp` (`assemble_row_model()` with a chart branch; the old body is `detail_rows::assemble_row_model_x()`), `include/laplace/engine/outer_rows.hpp` (`assemble_outer_row_model()` with a chart branch; the old body is `detail_outer::assemble_outer_row_model_x()`), `include/laplace/engine/inner_fit.hpp` (the starts are returned in the chart coordinates), two test files, three reference scripts and the benchmark `engine_recursion_outer` (rows `pq22c` and `pq44c`).
+
+- **What a chart is.** A chart replaces `q` model coordinates `x_C` by free coordinates `y_C` with `x_C = h(y_C)`. The only kind is `pacf_ar`, where `h` is the inverse map of `pacf_ar_bijector`: every `y_C` in `R^q` gives the coefficients of a stationary AR(q). Its slots are local slots of one block, all global (one instance) or all of one grouping that owns its coordinates (one instance per group). The coordinates of an instance share their neighbours in the information layout, so the pattern does not change.
+- **Inner objects.** The kernels run at `x = h(y)` unchanged. With `J = dx/dy` (block diagonal, one `q x q` block per instance) and `g`, `H` the gradient and Hessian in `x`: `grad_y = J' g`, `H_y = J' H J + G2` with `G2_rs = sum_a g_{C_a} d^2 x_{C_a} / dy_r dy_s`, and at the expected level `J' I J` with no `G2`.
+- **Outer objects.** `assemble_outer_row_model()` runs the passes once in `x` with `H_x^-1 = J W J'` (`W` the inverse Hessian in `y`) and `u_a = J v_a`, takes `g` and `H` in `x` from one observed-information assembly, and carries `tau`, `T[v_a]`, `T[v_a, v_b]` and `q_ab` to `y` on the host by the chain rule to order 4. The third-order identity is `phi_rsc = T[J_r, J_s, J_c] + H[h2_rs, J_c] + H[h2_rc, J_s] + H[h2_sc, J_r] + g . h3_rsc`; the fourth adds six `T[h2, J, J]`, three `H[h2, h2]`, four `H[h3, J]` and `g . h4`. The device passes are untouched.
+- **Criterion.** The marginal criterion integrates in `y` with Lebesgue measure and no Jacobian term, so `V` depends on the chart as it depends on a link, and a penalty on a chart coordinate is a prior on `y`. A chart coordinate can be integrated, estimated on the criterion or held.
+- **Refused under a chart.** Outer order 5, a third cumulant, and the expected information in the outer pass (so the criterion's expected determinant).
+
+**Accuracy.** On `gcc`, 8 threads (CUDA was not run):
+
+| Check | Measured | Bound |
+|---|---|---|
+| Inner and outer objects against SymPy (`tools/reference/engine_coordinate_chart.py`, SymPy `1.14.0`, mpmath `1.3.0` at `60` digits, derivatives of `f(h(y))` taken symbolically): Poisson log link with `pacf_ar(3)` on three of four global coefficients, and `pacf_ar(2)` on each of 4 groups' two coordinates | value `1.5e-16`, gradient `1.4e-16`, observed and expected Hessian `1.7e-16`, `tau` `3.9e-16`, `T[v_a]` `3.7e-16`, `T[v_a, v_b]` `5.1e-16`, `q_ab` `1.2e-15` | `1e-15`, `1e-15`, `1e-15`, `2e-15`, `2e-15`, `2e-15`, `5e-15` relative to `max(1, max |ref|)` |
+| `gas_pq` outer passes with `pacf_ar` on `xi` against mpmath (`tools/reference/engine_recursive_gaspq_chart.py`; `p2q2_shared_level` and `p4q4_free`, `d = 0, 1`, nested and crossed; `40` against `60` digits agree to `1.4e-40`) | `tau` `2.9e-15`, `T[v_a]` `9.4e-15`, `T[v_a, v_b]` `3.3e-15`, `q_ab` `1.7e-15`; nested and crossed identical | `3e-14` |
+| `gas_pq(1, 1)` with `pacf_ar(1)` against `gas` with the `atanh` link on `xi`, `d = 0, 1` | every inner and outer output within `1.0e-15` | `5e-15` |
+| Criterion of a Student t `gas_pq(2, 1)` with a random intercept and `pacf_ar(1)` on `xi` against mpmath (`tools/reference/engine_recursive_gaspq_chart_criterion.py`), `dense`, `selected`, `automatic` | `d = 0`: `V` `7.4e-15`, `V'` `6.7e-13`, `V''` `1.1e-12`, inner mode `8.9e-16`; `d = 1`: `V` `0`, `V'` `4.0e-15`, `V''` `8.0e-15`, mode `1.2e-16` | `5e-14`, `5e-12`, `1e-11`, `1e-14` |
+| Criterion against central differences (`d = 1`); a chart coordinate as `psi`; held | `V'` `4.8e-11`, `V''` `5.2e-11`; gradient `2.3e-10`; `V'` `4.2e-10` | `3e-9` |
+| Starts through the forward map | `1.1e-16` | `1e-14` |
+
+The `d = 1` criterion reference needs a fourth inner start in the basin of the optimum: the three starts of the existing script, mapped through `atanh`, do not converge under its damped Newton in `y`. The held case starts from the inner point of the `psi` case with the recursion starts off: from the default starts the inner fit fails at `xi = 0.5`, `d = 1`, with and without the chart (measured), so the failure belongs to the model at that point, not to the chart.
+
+**Speed.** `benchmarks/engine_recursion_outer.cpp gaspq`, 100 series of 40 units, 16 threads, median of 5 runs of 5 repetitions, recursive passes in ms, without and with the chart:
+
+| shape | order 3 | order 4, `A = 1` | `A = 2` | `A = 4` |
+|---|---|---|---|---|
+| `pq22` / `pq22c` | `3.86` / `6.25` | `7.68` / `9.75` | `9.18` / `11.29` | `14.12` / `16.55` |
+| `pq44` / `pq44c` | `5.88` / `8.96` | `11.94` / `15.16` | `16.37` / `19.68` | `28.08` / `31.68` |
+
+The chart adds `2.1` to `3.6` ms per call: one observed-information assembly in `x` and host loops over the information positions. A model without a chart takes the same time as on the parent commit: `engine_recursion_outer` median ratio `0.992` (rows `0.91` to `1.01`) and with `gaspq` `1.009` (`0.96` to `1.02`), `engine_scale one 500` `0.995` and `crossed 100` `0.980`, 5 alternating runs.
+
+**Open.** CUDA was not run. The transformation to `y` runs on the host; on a device it would copy `g`, `H` and the outer outputs back each call.

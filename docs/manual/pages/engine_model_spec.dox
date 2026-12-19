@@ -36,6 +36,32 @@ For a truncated Gaussian on \f$[-0.5, 3.0]\f$, the specification sets:
 spec.distrib_instance = make_row_distrib_instance(distrib::truncated(distrib::gaussian1_distrib{0.0, 1.0}, -0.5, 3.0));
 ```
 
+## Coordinate charts
+
+A coordinate chart in `row_model_spec::charts` (each entry a \ref laplace::engine::row_coordinate_chart "row_coordinate_chart" holding `kind` and `slots`) replaces \f$q\f$ model coordinates \f$x_C\f$ by free coordinates \f$y_C \in \mathbb{R}^q\f$ through \f$x_C = h(y_C)\f$, where \f$C\f$ lists the chart's coordinates in order and \f$h\f$ is the inverse map of the chart's bijector. The only kind is \ref laplace::engine::row_chart_kind "row_chart_kind::pacf_ar", for which \f$h\f$ is the inverse map of \ref laplace::bijector::pacf_ar_bijector "pacf_ar_bijector", so \f$x_C\f$ are the coefficients of a stationary autoregression of order \f$q\f$ for every \f$y_C \in \mathbb{R}^q\f$. Any coordinate index \f$j\f$ outside all charts satisfies \f$x_j = y_j\f$.
+
+In a chart specification, `slots` are local slots of a block in the chart's order. Either all of them are global slots, yielding one \ref laplace::engine::row_chart_instance "row_chart_instance", or all of them belong to one grouping that owns its coordinates, yielding one instance per group with the same local slots in each group. \ref laplace::engine::build_row_model "build_row_model()" stores these instances in `row_model::chart_instances` and throws `std::invalid_argument` naming the chart if a chart has an unknown kind, has fewer than \f$1\f$ or more than \f$8\f$ slots, names a slot outside the block's local slots, repeats a slot, mixes global slots with slots of a grouping, spans two groupings, uses a grouping that reads another grouping's coordinates, or reuses a slot of an earlier chart.
+
+Every caller then works in \f$y\f$: \ref laplace::engine::assemble_row_model "assemble_row_model()" and \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()" accept \f$y\f$ where they took \f$x\f$, evaluate the kernels at \f$x = h(y)\f$, and return the objects of \f$\phi(y) = f(h(y))\f$. The inner fit, the penalties, and the marginal criterion see \f$y\f$ alone, so a penalty placed on a chart coordinate acts on \f$y\f$.
+
+Let \f$f(x)\f$ be the unpenalized objective evaluated by the row kernels in \f$x\f$, with gradient \f$g = \nabla_x f(x)\f$, observed Hessian \f$H = \nabla^2_x f(x)\f$, and expected information \f$\mathcal{I}\f$ at \f$x = h(y)\f$. Write \f$J = \partial x / \partial y\f$ for the block-diagonal Jacobian with one \f$q \times q\f$ block per chart instance and the identity elsewhere, and \f$h_2\f$ for the second derivatives of \f$h\f$. The gradient and observed Hessian of \f$\phi(y) = f(h(y))\f$ are
+\f[
+\nabla_y \phi = J^\top g, \qquad \nabla^2_y \phi = J^\top H J + G_2,
+\f]
+where \f$(G_2)_{rs} = \sum_{a=0}^{q-1} g_{C_a}\, \partial^2 x_{C_a} / \partial y_r \partial y_s\f$ for coordinates \f$r\f$ and \f$s\f$ in the same chart instance \f$C\f$, and zero otherwise. At the expected level, the information is \f$J^\top \mathcal{I} J\f$ with no \f$G_2\f$ term because the score has expectation zero.
+
+The information pattern does not change under a chart: the coordinates of one chart instance lie in a single block instance and share their neighbours, because the information layout gives every slot of a block instance the same neighbours.
+
+Host helpers in `<laplace/engine/coordinate_chart.hpp>` convert between \f$y\f$ and \f$x\f$: \ref laplace::engine::row_model_chart_values "row_model_chart_values()" computes \f$x = h(y)\f$, \ref laplace::engine::row_model_chart_jacobian "row_model_chart_jacobian()" returns the \f$q \times q\f$ blocks of \f$J\f$ per instance, and \ref laplace::engine::row_model_chart_free "row_model_chart_free()" computes \f$y\f$ from \f$x\f$ through the forward map, throwing `std::invalid_argument` (`"the start of chart c is not stationary"`) for a value outside the chart's image. For the starts of the inner fit (\ref engine_inner_fit "Start and inner optimization"), \ref laplace::engine::row_model_start_value "row_model_start_value()" and \ref laplace::engine::row_model_start_values "row_model_start_values()" return their starting vectors in \f$y\f$ by passing each chart's natural values through its forward map.
+
+For a `gas_pq` recursion (\ref engine_nodes_recursion "Recursive node"), a chart enforcing stationarity on the \f$\xi\f$ slots is declared as:
+
+```cpp
+const auto& rc = spec.reduction.recursion;               // gas_pq with p = rc.score_lags, q = rc.state_lags
+std::vector<int> xi(rc.step_slot.begin() + rc.score_lags, rc.step_slot.end());
+spec.charts.push_back({laplace::engine::row_chart_kind::pacf_ar, xi});
+```
+
 ## Information layout and sparse curvature
 
 Because units read only global coordinates and, in each grouping, the coordinates of their own group, the assembled information matrix has a structured lower-triangular layout of size `row_model_view::information_size`, indexed on the device by \ref laplace::engine::row_model_view::information_position "row_model_view::information_position(b, r, c)" and paired on the host with coordinate arrays `row_model::information_row` and `row_model::information_column` (`row` \f$\ge\f$ `column`). When no grouping has `block >= 0` and `row_model_spec::force_position_table` is `false` (`has_position_table == false`), the information uses an arithmetic layout:

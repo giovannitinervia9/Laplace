@@ -241,6 +241,30 @@ int run(int argc, char** argv) {
       const le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 4, 4, 1, false, 53, &truth);
       bench_outer_shape("pq44", spec, truth, reps);
     }
+    {
+      std::vector<double> truth;
+      le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 2, 2, 1, false, 52, &truth);
+      const int p = spec.reduction.recursion.score_lags;
+      const int q = spec.reduction.recursion.state_lags;
+      std::vector<int> slots(static_cast<std::size_t>(q));
+      for (int j = 0; j < q; ++j)
+        slots[static_cast<std::size_t>(j)] = spec.reduction.recursion.step_slot[static_cast<std::size_t>(p + j)];
+      spec.charts.push_back({le::row_chart_kind::pacf_ar, std::move(slots)});
+      const le::row_model model = le::build_row_model(spec, 2, 16);
+      bench_outer_shape("pq22c", spec, le::row_model_chart_free(model, truth), reps);
+    }
+    {
+      std::vector<double> truth;
+      le::row_model_spec spec = engine_test::gaspq_simulated_spec(100, 40, 4, 4, 1, false, 53, &truth);
+      const int p = spec.reduction.recursion.score_lags;
+      const int q = spec.reduction.recursion.state_lags;
+      std::vector<int> slots(static_cast<std::size_t>(q));
+      for (int j = 0; j < q; ++j)
+        slots[static_cast<std::size_t>(j)] = spec.reduction.recursion.step_slot[static_cast<std::size_t>(p + j)];
+      spec.charts.push_back({le::row_chart_kind::pacf_ar, std::move(slots)});
+      const le::row_model model = le::build_row_model(spec, 2, 16);
+      bench_outer_shape("pq44c", spec, le::row_model_chart_free(model, truth), reps);
+    }
     return 0;
   }
 

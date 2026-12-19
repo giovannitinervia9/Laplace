@@ -192,6 +192,35 @@ row_distrib_instance make_row_distrib_instance(const D& law) {
 
 /**
  * \ingroup engine_model_spec
+ * \brief The kind of a coordinate chart: the bijector whose inverse map gives the model coordinates.
+ */
+enum class row_chart_kind : int { pacf_ar = 0 };
+
+/**
+ * \ingroup engine_model_spec
+ * \brief A coordinate chart: q local slots whose model coordinates x are the inverse map h(y) of free coordinates y.
+ *
+ * `slots` are local slots of a block (row_model_view::n_local()), in the chart's order: x_1 .. x_q. All of them are
+ * global slots (below `n_global`: one instance) or all slots of one grouping that owns its coordinates (one instance
+ * per group of that grouping).
+ */
+struct row_coordinate_chart {
+  row_chart_kind kind = row_chart_kind::pacf_ar;  ///< the bijector
+  std::vector<int> slots;                          ///< local slots, in the chart's order
+};
+
+/**
+ * \ingroup engine_model_spec
+ * \brief One instance of a coordinate chart in a built model: its kind and its q model coordinates.
+ */
+struct row_chart_instance {
+  row_chart_kind kind = row_chart_kind::pacf_ar;
+  int chart = 0;                  ///< index in row_model_spec::charts
+  std::vector<int> coordinates;   ///< the q model coordinates, in the chart's order
+};
+
+/**
+ * \ingroup engine_model_spec
  * \brief Host specification of a model for build_row_model().
  *
  * Collects the response `y`, optional observation weights and offsets, global and group coordinate
@@ -223,6 +252,7 @@ struct row_model_spec {
   double device_stack_memory_share = 0.25;     ///< on a CUDA device, the share of the device's memory (free memory plus the stack already reserved) that an outer pass's stack frames may take over the resident threads; a pass whose frame needs more runs on the scratch route. 0 sends every outer pass on a device to the scratch route; the host ignores it
   row_reduction reduction;                      ///< how the units combine: a sum (default) or a recursion along series
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
+  std::vector<row_coordinate_chart> charts;    ///< coordinate charts (coordinate_chart.hpp): empty for none
 };
 
 /**
@@ -455,6 +485,7 @@ struct row_model {
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
+  std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /**
    * \ingroup engine_model_spec
    * \brief Total number of model coordinates (`view.n_coordinates()`).
@@ -689,6 +720,70 @@ namespace detail_row_model {
 [[noreturn]] inline void refuse(const std::string& what) { throw std::invalid_argument("build_row_model: " + what); }
 
 }  // namespace detail_row_model
+
+namespace detail_chart {
+
+inline void build_chart_instances(const row_model_spec& s, row_model& m) {
+  if (s.charts.empty()) return;
+  const auto& V = m.view;
+  const int L = V.n_local();
+  std::vector<int> slot_owner(static_cast<std::size_t>(L), -1);
+  for (int c = 0; c < static_cast<int>(s.charts.size()); ++c) {
+    auto refuse = [&](const std::string& what) {
+      throw std::invalid_argument("row model: chart " + std::to_string(c) + ": " + what);
+    };
+    const auto& ch = s.charts[static_cast<std::size_t>(c)];
+    if (ch.kind != row_chart_kind::pacf_ar) refuse("unknown kind");
+    const int q = static_cast<int>(ch.slots.size());
+    if (q < 1 || q > 8) refuse("it needs 1 to 8 slots");
+    std::vector<int> seen(static_cast<std::size_t>(L), 0);
+    bool any_global = false, any_group = false;
+    for (int sl : ch.slots) {
+      if (sl < 0 || sl >= L) refuse("a slot outside the block's local slots");
+      if (seen[static_cast<std::size_t>(sl)]) refuse("a slot appears twice");
+      seen[static_cast<std::size_t>(sl)] = 1;
+      if (sl < V.n_global) any_global = true;
+      else any_group = true;
+    }
+    if (any_global && any_group) refuse("slots of the global block and of a grouping");
+    int grouping = -1;
+    if (any_group) {
+      for (int sl : ch.slots) {
+        const int k = V.slot_grouping(sl);
+        if (grouping < 0) grouping = k;
+        else if (grouping != k) refuse("slots of two groupings");
+      }
+      if (V.grouping_groups[grouping] == 0)
+        refuse("a grouping that reads another grouping's coordinates");
+    }
+    for (int sl : ch.slots)
+      if (slot_owner[static_cast<std::size_t>(sl)] >= 0)
+        refuse("a slot of chart " + std::to_string(slot_owner[static_cast<std::size_t>(sl)]) + " too");
+    for (int sl : ch.slots) slot_owner[static_cast<std::size_t>(sl)] = c;
+    if (any_global) {
+      row_chart_instance inst;
+      inst.kind = ch.kind;
+      inst.chart = c;
+      inst.coordinates = ch.slots;
+      m.chart_instances.push_back(std::move(inst));
+    } else {
+      const int k = grouping;
+      for (int g = 0; g < V.grouping_groups[k]; ++g) {
+        row_chart_instance inst;
+        inst.kind = ch.kind;
+        inst.chart = c;
+        inst.coordinates.resize(static_cast<std::size_t>(q));
+        for (int a = 0; a < q; ++a)
+          inst.coordinates[static_cast<std::size_t>(a)] =
+              V.grouping_coordinate[k] + g * V.grouping_width[k] +
+              (ch.slots[static_cast<std::size_t>(a)] - V.grouping_slot[k]);
+        m.chart_instances.push_back(std::move(inst));
+      }
+    }
+  }
+}
+
+}  // namespace detail_chart
 
 /**
  * \ingroup engine_model_spec
@@ -1044,6 +1139,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
                                   m.rec.n_series, v.n_coordinates(), s.scratch_memory_limit);
   if (m.rec.n_series > 0 && row_runtime_layer(v))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
+  detail_chart::build_chart_instances(s, m);
   return m;
 }
 

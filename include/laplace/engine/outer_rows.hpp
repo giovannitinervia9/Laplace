@@ -898,51 +898,14 @@ inline void third_pairs_from_directions(const row_model& m, const outer_matrix_v
   }
 }
 
-}  // namespace detail_outer
-
-/**
- * \ingroup engine_outer_passes
- * \brief Runs the outer pass of order 3, 4 or 5 and copies its output (outer_pass_layout) to the host.
- *
- * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
- * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
- * recursion (row_reduction_kind::recursion) and the order is 5, a third cumulant is given
- * (`n_cumulant_vectors != 0`), the information is the expected one, `List` is not a
- * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), a thread's
- * scratch buffer on a recursion outer pass exceeds a team's level-1 scratch, or the recursion outer
- * store does not fit row_model_spec::scratch_memory_limit (with the bytes in the message); when order 5 is asked
- * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
- * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns; when the
- * pass takes the scratch route and its buffers do not fit the device
- * (row_model_spec::scratch_memory_limit), with the bytes in the message; or if the model has a
- * smooth_of_value node and `List` is not a smooth_distrib_list.
- *
- * \tparam List distrib_list of the distribs the model may name (smooth_distrib_list for a model with a
- *         smooth_of_value node).
- * \tparam MaxOrder 4 (the default) or 5: the highest order compiled, so that the order-5 pass is
- *         instantiated only where a caller asks for it.
- * \param m Built model.
- * \param order 3, 4 or 5 (5 only with `MaxOrder` 5).
- * \param x Device coordinates.
- * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
- * \param V Device \f$N \times A\f$ directions (order 4).
- * \param n_directions \f$A\f$ (order 4; ignored at order 3).
- * \param out Host vector receiving outer_pass_layout::size() numbers.
- * \param info Which tensors the pass reads (assemble_outer_rows(), template parameter `Info`); default
- *        marginal_determinant_information::observed.
- * \param n_cumulant_vectors \f$J\f$ (order 5; assemble_outer_rows()).
- * \param third_cumulant Device \f$J^3\f$ numbers (order 5; assemble_outer_rows()).
- *
- * \see assemble_outer_rows(), outer_pass_layout, \ref engine
- */
 template <class List, int MaxOrder = 4>
-void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
-                              const outer_information_view& Hi,
-                              const outer_matrix_view& V,
-                              int n_directions, std::vector<double>& out,
-                              marginal_determinant_information info = marginal_determinant_information::observed,
-                              int n_cumulant_vectors = 0,
-                              const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
+                                const outer_information_view& Hi,
+                                const outer_matrix_view& V,
+                                int n_directions, std::vector<double>& out,
+                                marginal_determinant_information info = marginal_determinant_information::observed,
+                                int n_cumulant_vectors = 0,
+                                const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
   static_assert(MaxOrder == 4 || MaxOrder == 5, "MaxOrder is 4 or 5");
   if (order == 5 && MaxOrder < 5)
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
@@ -1036,6 +999,119 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
   if (!found) throw std::invalid_argument("assemble_outer_row_model: the distrib index is outside the list");
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), acc);
   out.assign(h.data(), h.data() + total);
+}
+
+}  // namespace detail_outer
+
+/**
+ * \ingroup engine_outer_passes
+ * \brief Runs the outer pass of order 3, 4 or 5 and copies its output (outer_pass_layout) to the host.
+ *
+ * Switches on `m.distrib` within `List` and on \f$R\f$. Throws `std::invalid_argument` when the order is
+ * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
+ * recursion (row_reduction_kind::recursion) and the order is 5, a third cumulant is given
+ * (`n_cumulant_vectors != 0`), the information is the expected one, `List` is not a
+ * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), a thread's
+ * scratch buffer on a recursion outer pass exceeds a team's level-1 scratch, or the recursion outer
+ * store does not fit row_model_spec::scratch_memory_limit (with the bytes in the message); when order 5 is asked
+ * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
+ * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns; when the
+ * pass takes the scratch route and its buffers do not fit the device
+ * (row_model_spec::scratch_memory_limit), with the bytes in the message; or if the model has a
+ * smooth_of_value node and `List` is not a smooth_distrib_list.
+ * On a model with coordinate charts, `x` holds y, `Hi` is the inverse in y and `V` the directions in y; the
+ * pass runs in x and its outputs are carried to y (coordinate_chart.hpp); order 5, a third cumulant and the
+ * expected information are refused there.
+ *
+ * \tparam List distrib_list of the distribs the model may name (smooth_distrib_list for a model with a
+ *         smooth_of_value node).
+ * \tparam MaxOrder 4 (the default) or 5: the highest order compiled, so that the order-5 pass is
+ *         instantiated only where a caller asks for it.
+ * \param m Built model.
+ * \param order 3, 4 or 5 (5 only with `MaxOrder` 5).
+ * \param x Device coordinates.
+ * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
+ * \param V Device \f$N \times A\f$ directions (order 4).
+ * \param n_directions \f$A\f$ (order 4; ignored at order 3).
+ * \param out Host vector receiving outer_pass_layout::size() numbers.
+ * \param info Which tensors the pass reads (assemble_outer_rows(), template parameter `Info`); default
+ *        marginal_determinant_information::observed.
+ * \param n_cumulant_vectors \f$J\f$ (order 5; assemble_outer_rows()).
+ * \param third_cumulant Device \f$J^3\f$ numbers (order 5; assemble_outer_rows()).
+ *
+ * \see assemble_outer_rows(), outer_pass_layout, \ref engine
+ */
+template <class List, int MaxOrder = 4>
+void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
+                              const outer_information_view& Hi,
+                              const outer_matrix_view& V,
+                              int n_directions, std::vector<double>& out,
+                              marginal_determinant_information info = marginal_determinant_information::observed,
+                              int n_cumulant_vectors = 0,
+                              const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+  if (m.chart_instances.empty()) {
+    detail_outer::assemble_outer_row_model_x<List, MaxOrder>(m, order, x, Hi, V, n_directions, out, info,
+                                                             n_cumulant_vectors, third_cumulant);
+    return;
+  }
+  static_assert(MaxOrder == 4 || MaxOrder == 5, "MaxOrder is 4 or 5");
+  if (order == 5)
+    throw std::invalid_argument("assemble_outer_row_model: under a coordinate chart order 5 is not in this version");
+  if (order < 3 || order > 4) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
+  if (n_cumulant_vectors != 0)
+    throw std::invalid_argument(
+        "assemble_outer_row_model: under a coordinate chart a third cumulant is not in this version");
+  if (info == marginal_determinant_information::expected)
+    throw std::invalid_argument(
+        "assemble_outer_row_model: under a coordinate chart the expected information is not in this version");
+  const int nA = order == 4 ? n_directions : 0;
+  if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
+  if (nA > 0 && static_cast<long>(V.extent(1)) < nA)
+    throw std::invalid_argument("assemble_outer_row_model: V must hold at least n_directions columns");
+
+  const int N = m.n_coordinates();
+  const int I = m.view.information_size;
+  auto hy = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), x);
+  std::vector<double> y(hy.data(), hy.data() + N), xx(static_cast<std::size_t>(N));
+  auto hHi = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Hi);
+  std::vector<double> W(hHi.data(), hHi.data() + I);
+  std::vector<std::vector<double>> v(static_cast<std::size_t>(nA), std::vector<double>(static_cast<std::size_t>(N)));
+  if (nA > 0) {
+    auto hV = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V);
+    for (int al = 0; al < nA; ++al)
+      for (int j = 0; j < N; ++j) v[static_cast<std::size_t>(al)][static_cast<std::size_t>(j)] = hV(j, al);
+  }
+  row_chart_values(m, y.data(), xx.data());
+  Kokkos::View<double*, row_model_view::mem> xd("laplace::engine::chart_outer_x", N);
+  auto hx = Kokkos::create_mirror_view(xd);
+  for (int j = 0; j < N; ++j) hx(j) = xx[static_cast<std::size_t>(j)];
+  Kokkos::deep_copy(xd, hx);
+
+  const auto d = row_chart_tensors(m, y.data(), order);
+  row_assembly ax;
+  detail_rows::assemble_row_model_x<List>(m, xd, row_quantity::observed_information, ax);
+
+  const auto L = detail_chart::make_chart_layout(m);
+  const std::vector<double> Hx = detail_chart::sandwich_JMJt(m, L, d, W.data());
+  Kokkos::View<double*, row_model_view::mem> Hxd("laplace::engine::chart_outer_Hx", I);
+  auto hHx = Kokkos::create_mirror_view(Hxd);
+  for (int p = 0; p < I; ++p) hHx(p) = Hx[static_cast<std::size_t>(p)];
+  Kokkos::deep_copy(Hxd, hHx);
+
+  Kokkos::View<double**, Kokkos::LayoutLeft, row_model_view::mem> Ud("laplace::engine::chart_outer_U", N, nA);
+  if (nA > 0) {
+    auto hU = Kokkos::create_mirror_view(Ud);
+    std::vector<double> u;
+    for (int al = 0; al < nA; ++al) {
+      detail_chart::apply_J(m, d, v[static_cast<std::size_t>(al)], u);
+      for (int j = 0; j < N; ++j) hU(j, al) = u[static_cast<std::size_t>(j)];
+    }
+    Kokkos::deep_copy(Ud, hU);
+  }
+
+  std::vector<double> px;
+  detail_outer::assemble_outer_row_model_x<List, MaxOrder>(m, order, xd, Hxd, Ud, nA, px, info, 0, {});
+  row_chart_outer(m, d, ax.gradient, ax.information, W, v, px, order, out);
 }
 
 }  // namespace laplace::engine

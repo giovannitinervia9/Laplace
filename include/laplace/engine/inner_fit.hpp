@@ -346,39 +346,8 @@ inline void place_model_value(const row_model_view& V, const std::vector<int>& i
   place_model_value(V, intercept, offset_mean, x, nd.input[0], node_inverse(nd, a));
 }
 
-}  // namespace detail_inner_start
-
-/**
- * \ingroup engine_inner_fit
- * \brief A start of the inner fit read from the model's declarations and its data, without a fit.
- *
- * \f$\theta^{(0)}\f$ is the distrib's own start from the sample of units (distrib::distrib_start_value()
- * on the responses and the data fields of the unit records, unweighted: the start takes no observation
- * weights). Each parameter \f$p\f$ is then placed on the value that feeds it:
- * - a linear predictor \f$r\f$, or a `link` node whose input is \f$r\f$ (through its link
- *   \f$g\f$, as \f$g(\theta^{(0)}_p)\f$, a chain of links followed down to the predictor): the
- *   intercept of \f$r\f$ (a global coordinate whose design entry for \f$r\f$ is 1 on every unit) is
- *   set to that value less the mean of \f$r\f$'s offset over the units, so that the start's linear
- *   predictor has the value on average;
- * - a nonlinear node with a start of its own (pointwise_node::start_from_data(), which reads the
- *   response on the node's scale and is therefore taken only for parameter 0, the location): each of
- *   its inputs is placed the same way.
- *
- * Every other coordinate, latent ones included, is 0, and so is a predictor's start when it has no
- * intercept or the value is not finite. Throws `std::invalid_argument`, with the reason, when a
- * parameter is fed by a node that supplies no start (a nonlinear node feeding a parameter other than the
- * location, or one whose data do not determine its start), when a node's input is the output of a
- * nonlinear node, when the model has no units, and when its response comes through a node. Runs on the host; copies the model's data from the
- * device once.
- *
- * \tparam List `distrib_list` of the distribs the model may name.
- * \param m Built model.
- * \return The start, \f$N\f$ coordinates.
- * \see distrib::distrib_start_value(), pointwise_node::start_from_data(), fit_inner(), \ref engine
- */
 template <class List>
-std::vector<double> row_model_start_value(const row_model& m) {
-  using detail_inner_start::refuse;
+std::vector<double> natural_start(const row_model& m) {
   check_row_model_distrib<List>(m);
   const auto& V = m.view;
   const int n = V.n, N = m.n_coordinates(), R = V.R, Q = V.unit_record_size - 1;
@@ -429,6 +398,44 @@ std::vector<double> row_model_start_value(const row_model& m) {
   return x;
 }
 
+}  // namespace detail_inner_start
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief A start of the inner fit read from the model's declarations and its data, without a fit.
+ *
+ * \f$\theta^{(0)}\f$ is the distrib's own start from the sample of units (distrib::distrib_start_value()
+ * on the responses and the data fields of the unit records, unweighted: the start takes no observation
+ * weights). Each parameter \f$p\f$ is then placed on the value that feeds it:
+ * - a linear predictor \f$r\f$, or a `link` node whose input is \f$r\f$ (through its link
+ *   \f$g\f$, as \f$g(\theta^{(0)}_p)\f$, a chain of links followed down to the predictor): the
+ *   intercept of \f$r\f$ (a global coordinate whose design entry for \f$r\f$ is 1 on every unit) is
+ *   set to that value less the mean of \f$r\f$'s offset over the units, so that the start's linear
+ *   predictor has the value on average;
+ * - a nonlinear node with a start of its own (pointwise_node::start_from_data(), which reads the
+ *   response on the node's scale and is therefore taken only for parameter 0, the location): each of
+ *   its inputs is placed the same way.
+ *
+ * Every other coordinate, latent ones included, is 0, and so is a predictor's start when it has no
+ * intercept or the value is not finite. Throws `std::invalid_argument`, with the reason, when a
+ * parameter is fed by a node that supplies no start (a nonlinear node feeding a parameter other than the
+ * location, or one whose data do not determine its start), when a node's input is the output of a
+ * nonlinear node, when the model has no units, and when its response comes through a node. Runs on the host; copies the model's data from the
+ * device once.
+ * With coordinate charts the start is returned in the free coordinates y: each chart's natural values go
+ * through the bijector's forward map; a value outside the chart's image is refused ("the start of chart c
+ * is not stationary").
+ *
+ * \tparam List `distrib_list` of the distribs the model may name.
+ * \param m Built model.
+ * \return The start, \f$N\f$ coordinates.
+ * \see distrib::distrib_start_value(), pointwise_node::start_from_data(), fit_inner(), \ref engine
+ */
+template <class List>
+std::vector<double> row_model_start_value(const row_model& m) {
+  return row_model_chart_free(m, detail_inner_start::natural_start<List>(m));
+}
+
 /// The natural values (kappa0, xi0) of the four starts of a recursive model, in order.
 inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 0.5}, {0.2, 0.0}, {0.2, 0.9}};
 
@@ -446,6 +453,9 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  *
  * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
  * ends on a linear predictor that has no intercept.
+ * With coordinate charts the start is returned in the free coordinates y: each chart's natural values go
+ * through the bijector's forward map; a value outside the chart's image is refused ("the start of chart c
+ * is not stationary").
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.
@@ -454,8 +464,8 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  */
 template <class List>
 std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
-  std::vector<double> base = row_model_start_value<List>(m);
-  if (m.rec.n_series <= 0) return {std::move(base)};
+  std::vector<double> base = detail_inner_start::natural_start<List>(m);
+  if (m.rec.n_series <= 0) return {row_model_chart_free(m, base)};
   if (m.rec.step == 1) {
     const auto& V = m.view;
     const int slots[2] = {m.rec.step_slot[0], m.rec.step_slot[m.rec.score_lags]};
@@ -475,6 +485,7 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
     for (int s = 0; s < 4; ++s) {
       set_slot(xs[s], slots[0], row_recursion_start_values[s][0]);
       set_slot(xs[s], slots[1], row_recursion_start_values[s][1]);
+      xs[s] = row_model_chart_free(m, xs[s]);
     }
     return xs;
   }
@@ -504,6 +515,7 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
                                           row_recursion_start_values[s][0]);
     detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[1],
                                           row_recursion_start_values[s][1]);
+    xs[s] = row_model_chart_free(m, xs[s]);
   }
   return xs;
 }

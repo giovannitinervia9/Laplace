@@ -36,6 +36,7 @@
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 #include <laplace/engine/row_model.hpp>
+#include <laplace/engine/coordinate_chart.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_ScatterView.hpp>
@@ -1011,28 +1012,11 @@ void check_row_model_distrib(const row_model& m) {
   detail_rows::check_smooth_compiled(m, distrib_list_compiles_smooth_v<List>, "row model");
 }
 
-/**
- * \ingroup engine_row_kernels
- * \brief Runs the row kernel of quantity `q` at device coordinates `x` and copies the result to the host.
- *
- * Switches on `m.distrib` within `List` and on `m.view.R` in \f$\{1, 2, 3, 4\}\f$, allocates a zeroed
- * device accumulator, launches assemble_rows(), and copies the assembled value, gradient, and
- * arrowhead information into `out`. Throws `std::invalid_argument` if `m.distrib` is out of range,
- * the model does not fit the distrib (check_row_model_distrib()), `m.view.R` is outside \f$[1, 4]\f$,
- * or if the model has a smooth_of_value node and `List` is not a smooth_distrib_list. Runs on the host.
- *
- * \tparam List `distrib_list` of distribution types that `m.distrib` may index (smooth_distrib_list for a model
- *         with a smooth_of_value node).
- * \param m Built model from build_row_model().
- * \param x Device view of coordinates of length `m.n_coordinates()`.
- * \param q Quantity to evaluate.
- * \param out Host row_assembly populated with the kernel output.
- *
- * \see assemble_rows(), distrib_list, row_assembly, \ref engine
- */
+namespace detail_rows {
+
 template <class List>
-void assemble_row_model(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
-                        row_assembly& out) {
+void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
+                          row_assembly& out) {
   const int N = m.n_coordinates();
   const int I = m.view.information_size;
   const bool g = q != row_quantity::value;
@@ -1056,6 +1040,50 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
   for (int j = 0; g && j < N; ++j) out.gradient[j] = hacc(1 + j);
   out.information.assign(h ? I : 0, 0.0);
   for (int j = 0; h && j < I; ++j) out.information[j] = hacc(1 + N + j);
+}
+
+}  // namespace detail_rows
+
+/**
+ * \ingroup engine_row_kernels
+ * \brief Runs the row kernel of quantity `q` at device coordinates `x` and copies the result to the host.
+ *
+ * Switches on `m.distrib` within `List` and on `m.view.R` in \f$\{1, 2, 3, 4\}\f$, allocates a zeroed
+ * device accumulator, launches assemble_rows(), and copies the assembled value, gradient, and
+ * arrowhead information into `out`. Throws `std::invalid_argument` if `m.distrib` is out of range,
+ * the model does not fit the distrib (check_row_model_distrib()), `m.view.R` is outside \f$[1, 4]\f$,
+ * or if the model has a smooth_of_value node and `List` is not a smooth_distrib_list. Runs on the host.
+ * On a model with coordinate charts (row_model::chart_instances), `x` holds the free coordinates y; the
+ * kernels run at x = h(y) and the gradient and information are returned in y (coordinate_chart.hpp).
+ *
+ * \tparam List `distrib_list` of distribution types that `m.distrib` may index (smooth_distrib_list for a model
+ *         with a smooth_of_value node).
+ * \param m Built model from build_row_model().
+ * \param x Device view of coordinates of length `m.n_coordinates()`.
+ * \param q Quantity to evaluate.
+ * \param out Host row_assembly populated with the kernel output.
+ *
+ * \see assemble_rows(), distrib_list, row_assembly, \ref engine
+ */
+template <class List>
+void assemble_row_model(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
+                        row_assembly& out) {
+  if (m.chart_instances.empty()) {
+    detail_rows::assemble_row_model_x<List>(m, x, q, out);
+    return;
+  }
+  const int N = m.n_coordinates();
+  auto hy = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), x);
+  std::vector<double> y(hy.data(), hy.data() + N), xx(static_cast<std::size_t>(N));
+  row_chart_values(m, y.data(), xx.data());
+  Kokkos::View<double*, row_model_view::mem> xd("laplace::engine::chart_x", N);
+  auto hx = Kokkos::create_mirror_view(xd);
+  for (int j = 0; j < N; ++j) hx(j) = xx[static_cast<std::size_t>(j)];
+  Kokkos::deep_copy(xd, hx);
+  detail_rows::assemble_row_model_x<List>(m, xd, q, out);
+  if (q == row_quantity::value) return;
+  const auto d = row_chart_tensors(m, y.data(), q == row_quantity::observed_information ? 2 : 1);
+  row_chart_inner(m, d, q, out.gradient, out.information);
 }
 
 }  // namespace laplace::engine
