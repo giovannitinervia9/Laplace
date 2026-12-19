@@ -199,6 +199,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_gaspq.cpp
   engine/test_recursion_joint.cpp
   engine/test_recursion_joint_outer.cpp
+  engine/test_recursion_joint_score.cpp
   engine/test_recursion_gaspq_outer.cpp
   engine/test_coordinate_chart.cpp
   engine/test_recursion_gaspq_chart.cpp

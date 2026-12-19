@@ -213,6 +213,11 @@ LAPLACE_HD bool log_newton_element(int p, const taylor_index& g, int K, const do
   bool ok = true;
   for (int i = 0; i < p; ++i)
     if (!Kokkos::isfinite(lam[i]) || !(lam[i] > 0.0)) ok = false;
+  // a zero eigenvalue would give log 0 = -inf, and mat_exp's scaling loop would never end
+  if (!ok) {
+    for (int i = 0; i < N; ++i) X[i] = Kokkos::Experimental::quiet_NaN_v<double>;
+    return false;
+  }
   for (int i = 0; i < p; ++i) lam[i] = m::log(lam[i]);
   for (int i = 0; i < p; ++i)
     for (int j = 0; j < p; ++j) f[i * p + j] = 1.0 / dd_exp(lam[i], lam[j]);

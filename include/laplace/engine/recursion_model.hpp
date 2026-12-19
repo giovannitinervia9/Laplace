@@ -394,7 +394,6 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
         refuse_recursion("an exog term covariate must be in [0, n_exog)");
       if (et.slot < 0 || et.slot >= L) refuse_recursion("an exog term slot must name a local slot");
     }
-    if (n_u > 1 && c.score_power != 0.0) refuse_recursion("a joint score with d != 0 is not in this version");
   }
   if (c.expected != row_leaf_matrix::expected_given_past)
     refuse_recursion("the expected information is expected_given_past; gauss_newton and complete_data are not in this "

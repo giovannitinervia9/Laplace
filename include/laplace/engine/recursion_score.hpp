@@ -9,6 +9,7 @@
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/detail/expected_info_core.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
+#include <laplace/math/matrix_power.hpp>
 
 #include <Kokkos_Core.hpp>
 
@@ -328,6 +329,153 @@ LAPLACE_HD bool scaled_score_d4(double d, int G, const D& dist, const predictor_
           u4[packed_quad<E>(a, b, c, e)] = sum;
         }
   return true;
+}
+
+// The joint scaled score u = I^{-d} s of n_u scores (2 <= n_u <= E), with s_j = dl/deta_{U_j} and I the expected
+// information of the predictors U (I_ab = sum_{j,k} I_jk(theta) theta_{j,U_a} theta_{k,U_b}), differentiated along a
+// sorted tuple tau of m <= 4 predictor indices. Over the truncated Taylor arithmetic of tau
+// (math/detail/matrix_taylor.hpp), A(eps) = I(eta + sum eps_v e_{tau_v}) has coefficient D^mu I / mu! on the
+// monomial mu, s(eps) likewise; one power_element call gives F(eps) = A(eps)^{-d}, and D^tau u is the top
+// coefficient of F(eps) s(eps) times prod_v m_v!. Returns false when I is not finite and positive definite.
+template <int E, int P, int K>
+LAPLACE_HD bool joint_score_tuple(double d, const int* U, int n_u, const predictor_value<E, K>* Ach,
+                                  const predictor_value<E, K>* const* pin, const predictor_value<E, K>& out,
+                                  const int* tau, int m, double* res /* n_u */) {
+  namespace dt = laplace::math::detail_matrix_taylor;
+  constexpr int PPC = E * E, NC = 16 * PPC;
+  double A[NC], F[NC], sv[16 * E], w[6 * NC + 4 * PPC + E];
+  const int p = n_u, pp = p * p;
+  if (d == 0.0) {
+    int idx[5] = {0, 0, 0, 0, 0};
+    for (int q = 0; q < m; ++q) idx[1 + q] = tau[q];
+    for (int j = 0; j < p; ++j) {
+      idx[0] = U[j];
+      res[j] = detail_outer::derivative_at<E, K>(out, idx, m + 1);
+    }
+    (void)Ach, (void)pin;
+    return true;
+  }
+  dt::taylor_index g;
+  for (int q = 0; q < m;) {
+    int r = q + 1;
+    while (r < m && tau[r] == tau[q]) ++r;
+    g.add(tau[q], r - q);
+    q = r;
+  }
+  for (int T = 0; T < g.size; ++T) {
+    int idx[5], n = 0;
+    double fct = 1.0;
+    for (int v = 0; v < g.nv; ++v) {
+      const int t = g.digit(T, v);
+      for (int c = 0; c < t; ++c) idx[1 + n++] = g.coord[v], fct *= c + 1;
+    }
+    for (int a = 0; a < p; ++a) {
+      for (int b = a; b < p; ++b) {
+        const double v = detail_outer::expected_info_pair_at<E, P, K>(U[a], U[b], Ach, pin, idx + 1, n) / fct;
+        A[T * pp + a * p + b] = A[T * pp + b * p + a] = v;
+      }
+      idx[0] = U[a];
+      sv[T * p + a] = detail_outer::derivative_at<E, K>(out, idx, n + 1) / fct;
+    }
+  }
+  const bool ok = dt::power_element(p, d, g, m, A, F, w);
+  const int top = g.size - 1;
+  for (int j = 0; j < p; ++j) res[j] = 0.0;
+  g.below(top, [&](int Um) {
+    const double* f = F + Um * pp;
+    const double* s = sv + (top - Um) * p;
+    for (int j = 0; j < p; ++j)
+      for (int k = 0; k < p; ++k) res[j] += f[j * p + k] * s[k];
+  });
+  const double fc = g.factorials();
+  for (int j = 0; j < p; ++j) res[j] *= fc;
+  return ok;
+}
+
+// The joint scaled score u[j] and its derivatives to order Order (0, 1 or 2) in the E predictors, du[j * E + a]
+// and hu[j * NP + packed_pair(a, b, E)], for j < n_u. Returns false (every requested output NaN) when the
+// information block is not finite and positive definite. out and pin to order Order + 1.
+template <int E, int P, int Order, class D, int K>
+LAPLACE_HD bool joint_scaled_score(double d, const int* U, int n_u, const D& dist,
+                                   const predictor_value<E, K>* const* pin, const predictor_value<E, K>& out,
+                                   double* u, double* du, double* hu) {
+  static_assert(Order >= 0 && Order <= 2 && K >= Order + 1, "joint_scaled_score needs values of order Order + 1");
+  constexpr int NP = E * (E + 1) / 2;
+  predictor_value<E, K> Ach[P * (P + 1) / 2];
+  detail_outer::expected_info_chained<E, P, Order>(dist, pin, Ach);
+  double r[E];
+  bool ok = joint_score_tuple<E, P, K>(d, U, n_u, Ach, pin, out, nullptr, 0, u);
+  if constexpr (Order >= 1) {
+    for (int a = 0; a < E; ++a) {
+      const int t[1] = {a};
+      ok = joint_score_tuple<E, P, K>(d, U, n_u, Ach, pin, out, t, 1, r) && ok;
+      for (int j = 0; j < n_u; ++j) du[j * E + a] = r[j];
+    }
+  }
+  if constexpr (Order == 2) {
+    for (int a = 0; a < E; ++a)
+      for (int b = a; b < E; ++b) {
+        const int t[2] = {a, b};
+        ok = joint_score_tuple<E, P, K>(d, U, n_u, Ach, pin, out, t, 2, r) && ok;
+        for (int j = 0; j < n_u; ++j) hu[j * NP + packed_pair(a, b, E)] = r[j];
+      }
+  }
+  if (!ok) {
+    const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
+    for (int j = 0; j < n_u; ++j) u[j] = nan;
+    if constexpr (Order >= 1)
+      for (int q = 0; q < n_u * E; ++q) du[q] = nan;
+    if constexpr (Order == 2)
+      for (int q = 0; q < n_u * NP; ++q) hu[q] = nan;
+  }
+  return ok;
+}
+
+// The joint scaled score's third derivatives, u3[j * n_triples + packed_triple<E>(a, b, c)]; out and pin to order 4
+template <int E, int P, class D, int K>
+LAPLACE_HD bool joint_scaled_score_d3(double d, const int* U, int n_u, const D& dist,
+                                      const predictor_value<E, K>* const* pin, const predictor_value<E, K>& out,
+                                      double* u3) {
+  static_assert(K >= 4, "joint_scaled_score_d3 needs values of order 4");
+  constexpr int n_triples = E * (E + 1) * (E + 2) / 6;
+  predictor_value<E, K> Ach[P * (P + 1) / 2];
+  detail_outer::expected_info_chained<E, P, 3>(dist, pin, Ach);
+  double r[E];
+  bool ok = true;
+  for (int a = 0; a < E; ++a)
+    for (int b = a; b < E; ++b)
+      for (int c = b; c < E; ++c) {
+        const int t[3] = {a, b, c};
+        ok = joint_score_tuple<E, P, K>(d, U, n_u, Ach, pin, out, t, 3, r) && ok;
+        for (int j = 0; j < n_u; ++j) u3[j * n_triples + packed_triple<E>(a, b, c)] = r[j];
+      }
+  if (!ok)
+    for (int q = 0; q < n_u * n_triples; ++q) u3[q] = Kokkos::Experimental::quiet_NaN_v<double>;
+  return ok;
+}
+
+// The joint scaled score's fourth derivatives, u4[j * n_quads + packed_quad<E>(a, b, c, e)]; out and pin to order 5
+template <int E, int P, class D, int K>
+LAPLACE_HD bool joint_scaled_score_d4(double d, const int* U, int n_u, const D& dist,
+                                      const predictor_value<E, K>* const* pin, const predictor_value<E, K>& out,
+                                      double* u4) {
+  static_assert(K >= 5, "joint_scaled_score_d4 needs values of order 5");
+  constexpr int n_quads = E * (E + 1) * (E + 2) * (E + 3) / 24;
+  predictor_value<E, K> Ach[P * (P + 1) / 2];
+  detail_outer::expected_info_chained<E, P, 4>(dist, pin, Ach);
+  double r[E];
+  bool ok = true;
+  for (int a = 0; a < E; ++a)
+    for (int b = a; b < E; ++b)
+      for (int c = b; c < E; ++c)
+        for (int e = c; e < E; ++e) {
+          const int t[4] = {a, b, c, e};
+          ok = joint_score_tuple<E, P, K>(d, U, n_u, Ach, pin, out, t, 4, r) && ok;
+          for (int j = 0; j < n_u; ++j) u4[j * n_quads + packed_quad<E>(a, b, c, e)] = r[j];
+        }
+  if (!ok)
+    for (int q = 0; q < n_u * n_quads; ++q) u4[q] = Kokkos::Experimental::quiet_NaN_v<double>;
+  return ok;
 }
 
 }  // namespace laplace::engine::detail_recursion

@@ -16,7 +16,8 @@
 // per series with a level, and a given start (gas(1, 1) Student t, no group effect).
 // With a second argument joint, only the joint filter shapes run: 100 series of 40 units
 // on the nested route, for two levels of order (1, 1) with both cross loadings, the same
-// with three exogenous terms and free starts, and one level with a score driver.
+// with three exogenous terms and free starts, one level with a score driver, and the
+// DAX-shaped model with two scores (sigma and nu filtered) at score power d = 0, 0.5 and 1.
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/row_model.hpp>
 
@@ -33,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -88,12 +90,13 @@ std::uint64_t crossed_hessian_madds(const le::row_model_spec& spec, int n_series
 }
 
 template <class Distribs = engine_test::recursive_distribs>
-void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const std::vector<double>& truth, int reps) {
+void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const std::vector<double>& truth, int reps,
+                 int P = 2) {
   le::row_model_spec spec_sum = spec_rec;
   spec_sum.reduction.kind = le::row_reduction_kind::sum;
 
-  const le::row_model m_rec = le::build_row_model(spec_rec, 2, 16);
-  const le::row_model m_sum = le::build_row_model(spec_sum, 2, 16);
+  const le::row_model m_rec = le::build_row_model(spec_rec, P, 16);
+  const le::row_model m_sum = le::build_row_model(spec_sum, P, 16);
 
   const int N = m_rec.n_coordinates();
   Kokkos::View<double*, mem> x("x", static_cast<std::size_t>(N));
@@ -253,6 +256,15 @@ int run(int argc, char** argv) {
       std::vector<double> truth;
       const le::row_model_spec spec = engine_test::joint_simulated_spec(100, 40, sh.shape, 31, &truth);
       bench_shape<engine_test::joint_distribs>(sh.name, spec, truth, reps);
+    }
+    // the DAX-shaped model (two scores, Student t with sigma and nu filtered) at score power d = 0, 0.5, 1:
+    // 17 copies of the 6 x 40 panel of engine_recursive_joint_scaled_data.csv, 102 series of 40 units
+    const std::vector<double> x_dax = {0.3, -0.4, -0.2, 0.25, 1.8, 0.1, 0.5, 0.1, 0.4, 0.05, 0.03};
+    const std::pair<const char*, double> dax_rows[] = {{"dax_d0", 0.0}, {"dax_d05", 0.5}, {"dax_d1", 1.0}};
+    for (const auto& [name, d] : dax_rows) {
+      const le::row_model_spec spec =
+          engine_test::dax_reference_spec(d, false, false, "engine_recursive_joint_scaled_data.csv", 17);
+      bench_shape<engine_test::joint_distribs>(name, spec, x_dax, reps, 3);
     }
   }
   return 0;

@@ -14,6 +14,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1136,7 +1137,7 @@ inline le::row_model_spec gaspq_simulated_spec(int n_series, int T, int p, int q
   return s;
 }
 
-using joint_distribs = le::recursive_distrib_list<held_student, ld::negbin2_distrib>;
+using joint_distribs = le::recursive_distrib_list<held_student, ld::negbin2_distrib, ld::student_t1_distrib>;
 
 // Reference gas_joint specification on the two-series dataset of engine_recursive_joint_data.csv: model is one of
 // j1_cross_stationary, j2_lags_free_level, j3_driver_given, j4_exog_free, j5_cross_persistence, or j6_negbin2, with
@@ -1430,6 +1431,80 @@ inline le::row_model_spec joint_simulated_spec(int n_series, int T, int shape, s
     };
     s.reduction.recursion.start = le::row_recursion_start::given;
     s.reduction.recursion.start_given.assign(static_cast<std::size_t>(n_series), 0.0);
+  }
+  return s;
+}
+
+// The DAX-shaped gas_joint model of engine_recursive_joint_scaled.py on the two-series data: Student t with mu, sigma
+// and nu free (distrib 2 of joint_distribs), eta_0 = b0 + b1 z, eta_1 = g0 + g1 w + f^(0), eta_2 = c0 + f^(1),
+// sigma = exp(eta_1), nu = exp(eta_2); levels on log sigma and log nu, own and cross loadings of the joint score
+// I^(-d) s over (eta_1, eta_2), own persistence, stationary start; x = (b0, b1, g0, g1, c0, a00, p00, a11, p11, a01,
+// a10), then a random intercept per series on eta_0 when group_effect; data names a file of the reference directory.
+inline le::row_model_spec dax_reference_spec(double d, bool force_union = false, bool group_effect = false,
+                                             const std::string& data = "engine_recursive_joint_data.csv",
+                                             int copies = 1) {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/" + data);
+  if (!f.good()) throw std::runtime_error("cannot read " + data);
+  std::string line;
+  std::getline(f, line);
+  std::vector<int> ser;
+  std::vector<double> ord, z, w, y;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = detail::split_csv(line);
+    ser.push_back(std::stoi(c[0]));
+    ord.push_back(std::stod(c[1]));
+    z.push_back(detail::parse_hex(c[2]));
+    w.push_back(detail::parse_hex(c[3]));
+    y.push_back(detail::parse_hex(c[4]));
+  }
+  // copies > 1 repeats the panel as further series (for the benchmark)
+  const std::size_t n1 = y.size();
+  const int s1 = *std::max_element(ser.begin(), ser.end()) + 1;
+  for (int k = 1; k < copies; ++k) {
+    for (std::size_t i = 0; i < n1; ++i) {
+      ser.push_back(ser[i] + k * s1);
+      ord.push_back(ord[i]);
+      z.push_back(z[i]);
+      w.push_back(w[i]);
+      y.push_back(y[i]);
+    }
+  }
+  const std::vector<double> one(y.size(), 1.0);
+  constexpr auto lvl = le::row_recursion_source::level;
+  constexpr auto scr = le::row_recursion_source::score;
+  le::row_model_spec s;
+  s.distrib = 2;
+  s.n_predictors = 3;
+  s.y = y;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3), le::design_column(2, one, 4)};
+  s.n_global = 11;
+  le::pointwise_node sig, nu;
+  sig.kind = nu.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  nu.input[0] = 2;
+  sig.link = nu.link = log_link();
+  s.nodes = {sig, nu};  // values 3 and 4
+  s.param_value = {0, 3, 4};
+  s.distrib_instance = le::make_row_distrib_instance(ld::student_t1_distrib{0, 1, 5});
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.step = 2;
+  s.reduction.recursion.state_predictor = 1;
+  s.reduction.recursion.force_union = force_union;
+  s.reduction.recursion.filtered_predictors = {1, 2};
+  s.reduction.recursion.terms = {
+      {0, scr, 0, 1, 5}, {0, lvl, 0, 1, 6}, {1, scr, 1, 1, 7}, {1, lvl, 1, 1, 8}, {0, scr, 1, 1, 9}, {1, scr, 0, 1, 10},
+  };
+  s.reduction.recursion.start = le::row_recursion_start::stationary;
+  s.reduction.recursion.score_power = d;
+  if (group_effect) {
+    s.group = ser;
+    s.n_groups = *std::max_element(ser.begin(), ser.end()) + 1;
+    s.group_width = 1;
+    s.design.push_back(le::design_group_effect(s, 0, one, 0));
   }
   return s;
 }

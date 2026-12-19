@@ -714,7 +714,14 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       const leaf_value<E, WalkOrder>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
       bool ok = true;
-      for (int j = 0; j < n_u; ++j) {
+      if (n_u > 1 && rv.score_power != 0.0) {
+        ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
+        ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
+        if constexpr (Order4) {
+          ok = joint_scaled_score_d4<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u4) && ok;
+        }
+      }
+      for (int j = 0; j < n_u && !(n_u > 1 && rv.score_power != 0.0); ++j) {
         const int Gj = rv.score_predictor[j];
         const bool ok2 = scaled_score<E, P, 2>(rv.score_power, Gj, d, pin, out, u[j], du + j * E, hu + j * NP, sw);
         ok = ok && ok2 && scaled_score_d3<E, P>(rv.score_power, Gj, d, pin, out, u3 + j * ET, sw3);

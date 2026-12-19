@@ -932,11 +932,4 @@ TEST_CASE("engine: gas_joint refusals") {
     s.reduction.recursion.exog_terms = {{0, 0, L}};
     CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
   }
-
-  // joint score (n_u > 1) with score_power != 0
-  {
-    le::row_model_spec s = base;
-    s.reduction.recursion.score_power = 0.5;
-    CHECK_THROWS_AS((void)le::build_row_model(s, 2, 16), std::invalid_argument);
-  }
 }

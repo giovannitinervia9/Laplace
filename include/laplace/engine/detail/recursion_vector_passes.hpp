@@ -145,13 +145,17 @@ LAPLACE_HD void joint_unit_forward(const row_model_view& M, const recursion_view
 
 // The driving scores u[j], their first derivatives du[j * E + a], and packed second derivatives
 // hu[j * NP + sorted_pair(a, b, E)] for j < n_scores. Single score delegates to scaled_score (any d);
-// multiple scores read the unscaled derivatives (d == 0, checked at build).
+// multiple scores read the unscaled derivatives at d == 0 and joint_scaled_score otherwise.
 template <int E, int P, int Order, class D, class Val>
 LAPLACE_HD bool joint_scores(const recursion_view& rv, const D& d, const Val* const* pin, const Val& out, double* u,
                              double* du, double* hu, double* sw) {
   if (rv.n_scores == 1) {
     return scaled_score<E, P, Order>(rv.score_power, rv.score_predictor[0], d, pin, out, u[0],
                                      Order >= 1 ? du : nullptr, Order >= 2 ? hu : nullptr, sw);
+  }
+  if (rv.score_power != 0.0) {
+    (void)sw;
+    return joint_scaled_score<E, P, Order>(rv.score_power, rv.score_predictor, rv.n_scores, d, pin, out, u, du, hu);
   }
   constexpr int NP = E * (E + 1) / 2;
   for (int j = 0; j < rv.n_scores; ++j) {

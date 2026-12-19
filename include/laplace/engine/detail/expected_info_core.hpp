@@ -277,4 +277,75 @@ LAPLACE_HD void expected_info_gg_d4(int G, const D& dist, const predictor_value<
     }
 }
 
+// The expected information I_jk of the P parameters as functions of the E predictors, chained to order Order
+// (<= 4 and <= K) through pin: Ach[packed_pair(j, k, P)] for j <= k
+template <int E, int P, int Order, class D, int K>
+LAPLACE_HD void expected_info_chained(const D& dist, const predictor_value<E, K>* const* pin,
+                                      predictor_value<E, K>* Ach) {
+  static_assert(Order >= 0 && Order <= 4 && Order <= K, "expected_info_chained: order 0 to 4, at most K");
+  const auto I0 = distrib::distrib_expected_info<0>(dist);
+  for (int j = 0; j < P; ++j)
+    for (int k = j; k < P; ++k) {
+      const int jk = packed_pair(j, k, P);
+      predictor_value<E, K>& A = Ach[jk];
+      A = predictor_value<E, K>{};
+      A.v = I0.v[jk];
+      if constexpr (Order >= 1) {
+        const auto I1 = distrib::distrib_expected_info<1>(dist);
+        chain_rule_d1<E, P>(pin, I1.pair[jk].v, A);
+        if constexpr (Order >= 2) {
+          const auto I2 = distrib::distrib_expected_info<2>(dist);
+          chain_rule_d2<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, A);
+          if constexpr (Order >= 3) {
+            const auto I3 = distrib::distrib_expected_info<3>(dist);
+            chain_rule_d3<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, I3.pair[jk].v, A);
+            if constexpr (Order >= 4) {
+              const auto I4 = distrib::distrib_expected_info<4>(dist);
+              chain_rule_d4<E, P>(pin, I1.pair[jk].v, I2.pair[jk].v, I3.pair[jk].v, I4.pair[jk].v, A);
+            }
+          }
+        }
+      }
+    }
+}
+
+// D^tau I_ab, the derivative along the m <= 4 predictor indices tau (any order) of the predictors' expected
+// information I_ab = sum_{j,k} I_jk(theta) theta_{j,a} theta_{k,b} for any pair (a, b) of predictors: the sum over
+// the 3^m ways to give each index of tau to I_jk, to theta_{j,a} or to theta_{k,b}. Ach from
+// expected_info_chained to order >= m; pin to order >= m + 1.
+template <int E, int P, int K>
+LAPLACE_HD double expected_info_pair_at(int a, int b, const predictor_value<E, K>* Ach,
+                                        const predictor_value<E, K>* const* pin, const int* tau, int m) {
+  int n3 = 1;
+  for (int p = 0; p < m; ++p) n3 *= 3;
+  double sum = 0.0;
+  for (int code = 0; code < n3; ++code) {
+    int s1[4], s2[5], s3[5];
+    int n1 = 0, n2 = 1, n3s = 1;
+    s2[0] = a;
+    s3[0] = b;
+    int c = code;
+    for (int p = 0; p < m; ++p) {
+      const int f = c % 3;
+      c /= 3;
+      if (f == 0) {
+        s1[n1++] = tau[p];
+      } else if (f == 1) {
+        s2[n2++] = tau[p];
+      } else {
+        s3[n3s++] = tau[p];
+      }
+    }
+    for (int j = 0; j < P; ++j) {
+      const double tj = derivative_at<E, K>(*pin[j], s2, n2);
+      if (tj == 0.0) continue;
+      for (int k = 0; k < P; ++k) {
+        const double ajk = derivative_at<E, K>(Ach[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)], s1, n1);
+        sum += ajk * tj * derivative_at<E, K>(*pin[k], s3, n3s);
+      }
+    }
+  }
+  return sum;
+}
+
 }  // namespace laplace::engine::detail_outer
