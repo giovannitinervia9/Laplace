@@ -961,6 +961,9 @@ template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
+  if (m.rec.step == 2)
+    throw std::invalid_argument(
+        "assemble_outer_row_model: the outer passes of a gas_joint recursion are not in this version");
   if (m.rec.step == 1) {
     vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
     return;

@@ -20,10 +20,12 @@ namespace laplace::engine {
  * \f$\Phi(z, u, \kappa, \xi) = \kappa u + \xi z\f$.
  * `gas_pq` is the score-driven filter with \f$p\f$ lags of the score and \f$q\f$ of the state, in observer form
  * (gas_pq_step_type).
+ * `gas_joint` is the joint score-driven filter over multiple levels and scores declared as a list of terms
+ * (gas_joint_step_type).
  *
- * \see gas_step_type, gas_pq_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
+ * \see gas_step_type, gas_pq_step_type, gas_joint_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
  */
-enum class recursion_step_kind : int { gas = 0, gas_pq = 1 };
+enum class recursion_step_kind : int { gas = 0, gas_pq = 1, gas_joint = 2 };
 
 /**
  * \ingroup engine_nodes_recursion
@@ -301,6 +303,237 @@ struct gas_pq_step_type {
 
 /**
  * \ingroup engine_nodes_recursion
+ * \brief The layout of a `gas_joint` step: levels, scores, and terms (see gas_joint_step_type).
+ *
+ * \see gas_joint_step_type, \ref engine_nodes_recursion
+ */
+struct joint_step_layout {
+  int n_levels = 1, n_scores = 1, n_states = 1, n_terms = 0;
+  int level_offset[4] = {0, 0, 0, 0};  ///< \f$o_k\f$: first state component of level \f$k\f$
+  int level_states[4] = {1, 1, 1, 1};  ///< \f$S_k\f$: state components of level \f$k\f$
+  int term_target[16] = {};            ///< target level of each term, in \f$[0, K)\f$
+  int term_source_kind[16] = {};       ///< 0 for a level source, 1 for a score source
+  int term_source[16] = {};            ///< source level or score index of each term
+  int term_lag[16] = {};               ///< lag of each term, 1 to 8
+};
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief Step type descriptor for the joint score-driven filter over multiple levels and scores.
+ *
+ * Declared by a joint_step_layout with \f$K\f$ levels (\f$1 \le K \le 4\f$), \f$n_u\f$ scores
+ * (\f$K \le n_u \le 4\f$), \f$S = \sum_k S_k \le 8\f$ state components, and \f$n_\theta \le 16\f$ terms.
+ * Reads \f$n_{\mathrm{in}} = S + n_u + n_\theta\f$ inputs in the order
+ * \f$w = (z_0, \dots, z_{S-1}, u_0, \dots, u_{n_u - 1}, \theta_0, \dots, \theta_{n_\theta - 1})\f$
+ * and computes, for each component \f$s = o_k + m\f$ (\f$0 \le m < S_k\f$),
+ * \f$\Phi_s(w) = (\mathrm{LV}_s + \mathrm{SH}_s) + \mathrm{SC}_s\f$, where \f$\mathrm{LV}_s\f$ sums
+ * \f$\theta_e z_{o_{\mathrm{source}}}\f$ over level-source terms targeting \f$s\f$, \f$\mathrm{SH}_s = z_{s+1}\f$
+ * when \f$m + 1 < S_k\f$ (else 0), and \f$\mathrm{SC}_s\f$ sums \f$\theta_e u_{\mathrm{source}}\f$ over
+ * score-source terms targeting \f$s\f$.
+ *
+ * First partial derivatives are written densely as an \f$S \times n_{\mathrm{in}}\f$ row-major array, second partial
+ * derivatives are given as a sparse list of nonzero entries, and orders 3 to 5 are identically zero.
+ *
+ * \see joint_step_layout, recursion_step_kind, library_step_types, node_declaration, node_input_declaration, \ref engine_nodes_recursion
+ */
+struct gas_joint_step_type {
+  /// Step kind tag matching `recursion_step_kind::gas_joint`.
+  static constexpr recursion_step_kind kind = recursion_step_kind::gas_joint;
+  /// Maximum number of filtered levels \f$K\f$.
+  static constexpr int max_levels = 4;
+  /// Maximum total state dimension \f$S = \sum_k S_k\f$.
+  static constexpr int max_states = 8;
+  /// Maximum number of coefficient terms \f$n_\theta\f$.
+  static constexpr int max_terms = 16;
+  /// Maximum number of step inputs at the caps (\f$S + n_u + n_\theta \le 8 + 4 + 16\f$).
+  static constexpr int n_inputs = 28;
+  /// Maximum number of nonzero second partial derivatives (\f$n_\theta \le 16\f$).
+  static constexpr int max_d2_entries = 16;
+  /// Number of state lags (`1`).
+  static constexpr int lag = 1;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Highest derivative order with nonzero entries (`2`); orders 3 to 5 are identically zero.
+  static constexpr int max_nonzero_order = 2;
+  /// Locality of the step (`node_locality::recursive`).
+  static constexpr node_locality locality = node_locality::recursive;
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Declares input `j` of the `gas_joint` recursion step.
+   *
+   * Every input is `distrib::infinitely_smooth` with `node_kink_placement::none`, `node_between_kinks::smooth`,
+   * and `node_linearity::linear` because the step is linear in each input when the others are held fixed.
+   *
+   * \param j Zero-based input index.
+   * \return Input declaration for input `j`.
+   */
+  static node_input_declaration input_declaration(int j) {
+    (void)j;
+    node_input_declaration d;
+    d.linearity = node_linearity::linear;
+    return d;
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the state dimension \f$S\f$ of layout `g`.
+   * \param g Joint step layout.
+   * \return State dimension \f$S\f$.
+   */
+  LAPLACE_HD static int n_states(const joint_step_layout& g) { return g.n_states; }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the number of step inputs \f$S + n_u + n_\theta\f$ of layout `g`.
+   * \param g Joint step layout.
+   * \return Number of inputs \f$n_{\mathrm{in}}\f$.
+   */
+  LAPLACE_HD static int n_step_inputs(const joint_step_layout& g) { return g.n_states + g.n_scores + g.n_terms; }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the state component index \f$o_{\mathrm{target}} + \mathrm{lag} - 1\f$ of term `e`.
+   * \param g Joint step layout.
+   * \param e Zero-based term index.
+   * \return State component index in \f$[0, S)\f$.
+   */
+  LAPLACE_HD static int component(const joint_step_layout& g, int e) {
+    return g.level_offset[g.term_target[e]] + g.term_lag[e] - 1;
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the step input index of the source of term `e`.
+   * \param g Joint step layout.
+   * \param e Zero-based term index.
+   * \return Input index: \f$o_{\mathrm{source}}\f$ for a level source, \f$S + \mathrm{source}\f$ for a score source.
+   */
+  LAPLACE_HD static int source_input(const joint_step_layout& g, int e) {
+    return g.term_source_kind[e] == 0 ? g.level_offset[g.term_source[e]] : g.n_states + g.term_source[e];
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Returns the step input index \f$S + n_u + e\f$ of the coefficient of term `e`.
+   * \param g Joint step layout.
+   * \param e Zero-based term index.
+   * \return Input index of \f$\theta_e\f$.
+   */
+  LAPLACE_HD static int coefficient_input(const joint_step_layout& g, int e) {
+    return g.n_states + g.n_scores + e;
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Evaluates \f$\Phi_s(w)\f$ for \f$s = 0, \dots, S - 1\f$ into `phi[0..S-1]`.
+   * \param g Joint step layout.
+   * \param w Input array \f$(z_0, \dots, z_{S-1}, u_0, \dots, u_{n_u - 1}, \theta_0, \dots, \theta_{n_\theta - 1})\f$.
+   * \param phi Output array of length \f$S\f$.
+   */
+  LAPLACE_HD static void value(const joint_step_layout& g, const double* w, double* phi) {
+    for (int k = 0; k < g.n_levels; ++k) {
+      const int ok = g.level_offset[k];
+      const int Sk = g.level_states[k];
+      for (int m = 0; m < Sk; ++m) {
+        const int s = ok + m;
+        double lv = 0.0;
+        for (int e = 0; e < g.n_terms; ++e) {
+          if (g.term_source_kind[e] == 0 && component(g, e) == s) {
+            lv += w[coefficient_input(g, e)] * w[source_input(g, e)];
+          }
+        }
+        const double sh = m + 1 < Sk ? w[s + 1] : 0.0;
+        double sc = 0.0;
+        for (int e = 0; e < g.n_terms; ++e) {
+          if (g.term_source_kind[e] == 1 && component(g, e) == s) {
+            sc += w[coefficient_input(g, e)] * w[source_input(g, e)];
+          }
+        }
+        phi[s] = (lv + sh) + sc;
+      }
+    }
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Evaluates the first partial derivatives \f$\partial \Phi_s / \partial w_j\f$ into `f[s * n + j]`.
+   *
+   * Every entry of the \f$S \times n\f$ array (`n = n_step_inputs(g)`) is written, including zeros.
+   *
+   * \param g Joint step layout.
+   * \param w Input array of length \f$n\f$.
+   * \param f Output array of length \f$S \cdot n\f$, row-major by output \f$s\f$.
+   */
+  LAPLACE_HD static void d1(const joint_step_layout& g, const double* w, double* f) {
+    const int S = g.n_states;
+    const int n = n_step_inputs(g);
+    for (int idx = 0; idx < S * n; ++idx) f[idx] = 0.0;
+    for (int k = 0; k < g.n_levels; ++k) {
+      const int ok = g.level_offset[k];
+      const int Sk = g.level_states[k];
+      for (int m = 0; m < Sk; ++m) {
+        const int s = ok + m;
+        for (int e = 0; e < g.n_terms; ++e) {
+          if (g.term_source_kind[e] == 0 && component(g, e) == s) {
+            const int si = source_input(g, e);
+            const int ti = coefficient_input(g, e);
+            f[s * n + si] += w[ti];
+            f[s * n + ti] = w[si];
+          }
+        }
+        if (m + 1 < Sk) f[s * n + s + 1] = 1.0;
+        for (int e = 0; e < g.n_terms; ++e) {
+          if (g.term_source_kind[e] == 1 && component(g, e) == s) {
+            const int si = source_input(g, e);
+            const int ti = coefficient_input(g, e);
+            f[s * n + si] += w[ti];
+            f[s * n + ti] = w[si];
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * \ingroup engine_nodes_recursion
+   * \brief Writes the nonzero second partial derivatives of \f$\Phi\f$ as a sparse list of `(k, j, l, v)` with `j < l`.
+   * \param g Joint step layout.
+   * \param k Output array of output component indices (length at least `max_d2_entries`).
+   * \param j Output array of first input indices (length at least `max_d2_entries`).
+   * \param l Output array of second input indices, `j[m] < l[m]` (length at least `max_d2_entries`).
+   * \param v Output array of partial derivative values (length at least `max_d2_entries`).
+   * \return Number of nonzero second partial entries written (`g.n_terms`).
+   */
+  LAPLACE_HD static int d2_sparse(const joint_step_layout& g, int* k, int* j, int* l, double* v) {
+    const int S = g.n_states;
+    int count = 0;
+    for (int s = 0; s < S; ++s) {
+      for (int e = 0; e < g.n_terms; ++e) {
+        if (g.term_source_kind[e] == 0 && component(g, e) == s) {
+          k[count] = s;
+          j[count] = source_input(g, e);
+          l[count] = coefficient_input(g, e);
+          v[count] = 1.0;
+          ++count;
+        }
+      }
+      for (int e = 0; e < g.n_terms; ++e) {
+        if (g.term_source_kind[e] == 1 && component(g, e) == s) {
+          k[count] = s;
+          j[count] = source_input(g, e);
+          l[count] = coefficient_input(g, e);
+          v[count] = 1.0;
+          ++count;
+        }
+      }
+    }
+    return count;
+  }
+};
+
+/**
+ * \ingroup engine_nodes_recursion
  * \brief Compile-time list of recursion step types.
  *
  * \tparam Ts Step type descriptors.
@@ -313,12 +546,12 @@ struct step_type_list {};
  * \ingroup engine_nodes_recursion
  * \brief Recursion step types of the library in the order of their `recursion_step_kind` values.
  *
- * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`, `gas_pq_step_type`). Host helpers
- * dispatch from `recursion_step_kind` through this list.
+ * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`, `gas_pq_step_type`,
+ * `gas_joint_step_type`). Host helpers dispatch from `recursion_step_kind` through this list.
  *
- * \see step_type_list, gas_step_type, gas_pq_step_type, visit_step_type(), \ref engine_nodes_recursion
+ * \see step_type_list, gas_step_type, gas_pq_step_type, gas_joint_step_type, visit_step_type(), \ref engine_nodes_recursion
  */
-using library_step_types = step_type_list<gas_step_type, gas_pq_step_type>;
+using library_step_types = step_type_list<gas_step_type, gas_pq_step_type, gas_joint_step_type>;
 
 namespace detail_step {
 template <class... Ts>

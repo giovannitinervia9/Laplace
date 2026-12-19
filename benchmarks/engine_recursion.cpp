@@ -3,7 +3,7 @@
 // (row_reduction_kind::sum), on four shapes (100 series of 1000 units, one series of
 // 1e5 units, a crossed panel of 100 firms over 80 years, and 100 nested series of 40 units):
 //
-//   engine_recursion [reps] [gaspq|start]
+//   engine_recursion [reps] [gaspq|start|joint]
 //
 // Runs each quantity (value, gradient, observed_information, expected_information) once
 // untimed and then reps times timed (default 10), reporting best and median in ms,
@@ -14,6 +14,9 @@
 // With a second argument start, only the start rows run: for 100 series of 1000 units,
 // one series of 1e5 units and 100 series of 40 units, the stationary start, a free start
 // per series with a level, and a given start (gas(1, 1) Student t, no group effect).
+// With a second argument joint, only the joint filter shapes run: 100 series of 40 units
+// on the nested route, for two levels of order (1, 1) with both cross loadings, the same
+// with three exogenous terms and free starts, and one level with a score driver.
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/row_model.hpp>
 
@@ -84,6 +87,7 @@ std::uint64_t crossed_hessian_madds(const le::row_model_spec& spec, int n_series
   return total;
 }
 
+template <class Distribs = engine_test::recursive_distribs>
 void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const std::vector<double>& truth, int reps) {
   le::row_model_spec spec_sum = spec_rec;
   spec_sum.reduction.kind = le::row_reduction_kind::sum;
@@ -113,10 +117,10 @@ void bench_shape(const char* shape, const le::row_model_spec& spec_rec, const st
   le::row_assembly a_rec;
   for (const auto& qe : quantities) {
     const timing t_sum = measure(reps, [&]() {
-      le::assemble_row_model<engine_test::recursive_distribs>(m_sum, x, qe.q, a_sum);
+      le::assemble_row_model<Distribs>(m_sum, x, qe.q, a_sum);
     });
     const timing t_rec = measure(reps, [&]() {
-      le::assemble_row_model<engine_test::recursive_distribs>(m_rec, x, qe.q, a_rec);
+      le::assemble_row_model<Distribs>(m_rec, x, qe.q, a_rec);
     });
     const double rec_ns_per_unit = (t_rec.median_ms * 1e6) / n_units;
     const double ratio = t_rec.median_ms / t_sum.median_ms;
@@ -130,6 +134,7 @@ int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 10;
   const bool only_gaspq = argc > 2 && std::string(argv[2]) == "gaspq";
   const bool only_start = argc > 2 && std::string(argv[2]) == "start";
+  const bool only_joint = argc > 2 && std::string(argv[2]) == "joint";
   std::printf("exec %s, concurrency %d, reps %d\n", Kokkos::DefaultExecutionSpace::name(),
               Kokkos::DefaultExecutionSpace().concurrency(), reps);
 
@@ -137,7 +142,7 @@ int run(int argc, char** argv) {
   le::row_model_spec spec_crossed;
   std::vector<double> truth_nested40;
   le::row_model_spec spec_nested40;
-  if (!only_gaspq && !only_start) {
+  if (!only_gaspq && !only_start && !only_joint) {
     spec_crossed = engine_test::gas_crossed_spec(100, 80, 20, 60, true, 23, &truth_crossed);
     const le::row_model m_crossed = le::build_row_model(spec_crossed, 2, 16);
     const std::uint64_t M_crossed = crossed_hessian_madds(spec_crossed, m_crossed.rec.n_series);
@@ -156,7 +161,7 @@ int run(int argc, char** argv) {
   std::printf("%-8s %-22s %11s %13s %17s %19s %17s %10s\n",
               "shape", "quantity", "sum_best_ms", "sum_median_ms", "recursive_best_ms",
               "recursive_median_ms", "recursive_ns/unit", "ratio");
-  if (!only_gaspq && !only_start) {
+  if (!only_gaspq && !only_start && !only_joint) {
     {
       std::vector<double> truth;
       const le::row_model_spec spec = engine_test::gas_simulated_spec(100, 1000, false, 21, &truth);
@@ -181,7 +186,7 @@ int run(int argc, char** argv) {
     }
   }
 
-  if (!only_start) {
+  if (!only_start && !only_joint) {
     const int gaspq_lengths[] = {40, 1000};
     const int gaspq_orders[] = {1, 2, 4};
     for (const int T : gaspq_lengths) {
@@ -231,6 +236,23 @@ int run(int argc, char** argv) {
         const std::string name = std::string(sh.prefix) + v.suffix;
         bench_shape(name.c_str(), spec, truth, reps);
       }
+    }
+  }
+
+  if (only_joint) {
+    struct joint_shape {
+      const char* name;
+      int shape;
+    };
+    const joint_shape shapes[] = {
+        {"j2_cross", 0},
+        {"j2_exog", 1},
+        {"j1_driver", 2},
+    };
+    for (const auto& sh : shapes) {
+      std::vector<double> truth;
+      const le::row_model_spec spec = engine_test::joint_simulated_spec(100, 40, sh.shape, 31, &truth);
+      bench_shape<engine_test::joint_distribs>(sh.name, spec, truth, reps);
     }
   }
   return 0;

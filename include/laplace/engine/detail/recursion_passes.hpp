@@ -644,7 +644,7 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
                         const row_model_view::dview& acc) {
-  if (m.rec.step == 1) {
+  if (m.rec.step >= 1) {
     assemble_recursive_vector<D>(m, instance, x, q, acc);
     return;
   }
@@ -659,7 +659,7 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
 // the filtered path alone, in the units' input order
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
-  if (m.rec.step == 1) return recursive_vector_path<D>(m, instance, x);
+  if (m.rec.step >= 1) return recursive_vector_path<D>(m, instance, x);
   switch (m.view.R) {
     case 1: path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: path_pass<D, 2>(m.view, m.rec, instance, x); break;

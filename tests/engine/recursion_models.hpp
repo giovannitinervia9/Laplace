@@ -4,6 +4,7 @@
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/distrib/fixed.hpp>
 #include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/negbin2.hpp>
 #include <laplace/distrib/poisson.hpp>
 #include <laplace/distrib/skewnormal.hpp>
 #include <laplace/distrib/student_t1.hpp>
@@ -1131,6 +1132,304 @@ inline le::row_model_spec gaspq_simulated_spec(int n_series, int T, int p, int q
   } else {
     s.reduction.recursion.start = le::row_recursion_start::free;
     s.reduction.recursion.start_slot = s.n_global;
+  }
+  return s;
+}
+
+using joint_distribs = le::recursive_distrib_list<held_student, ld::negbin2_distrib>;
+
+// Reference gas_joint specification on the two-series dataset of engine_recursive_joint_data.csv: model is one of
+// j1_cross_stationary, j2_lags_free_level, j3_driver_given, j4_exog_free, j5_cross_persistence, or j6_negbin2, with
+// coordinates in the reference script's order; nested route unless force_union.
+inline le::row_model_spec joint_reference_spec(const std::string& model, bool force_union = false) {
+  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_recursive_joint_data.csv");
+  if (!f.good()) throw std::runtime_error("cannot read engine_recursive_joint_data.csv");
+  std::string line;
+  std::getline(f, line);
+  std::vector<int> ser;
+  std::vector<double> ord, z, w, y, x0, x1, count;
+  while (std::getline(f, line)) {
+    if (line.empty()) continue;
+    const auto c = detail::split_csv(line);
+    ser.push_back(std::stoi(c[0]));
+    ord.push_back(std::stod(c[1]));
+    z.push_back(detail::parse_hex(c[2]));
+    w.push_back(detail::parse_hex(c[3]));
+    y.push_back(detail::parse_hex(c[4]));
+    x0.push_back(detail::parse_hex(c[5]));
+    x1.push_back(detail::parse_hex(c[6]));
+    count.push_back(std::stod(c[7]));
+  }
+  const int n = static_cast<int>(ser.size());
+  const std::vector<double> one(static_cast<std::size_t>(n), 1.0);
+
+  constexpr auto lvl = le::row_recursion_source::level;
+  constexpr auto scr = le::row_recursion_source::score;
+
+  le::row_model_spec s;
+  s.n_predictors = 2;
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.step = 2;
+  s.reduction.recursion.state_predictor = 0;
+  s.reduction.recursion.force_union = force_union;
+
+  auto attach_student_t = [&]() {
+    s.distrib = 0;
+    s.y = y;
+    le::pointwise_node sig;
+    sig.kind = le::pointwise_node_kind::link;
+    sig.input[0] = 1;
+    sig.link = log_link();
+    s.nodes = {sig};  // value 2
+    s.param_value = {0, 2};
+    s.distrib_instance = le::make_row_distrib_instance(
+        ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+  };
+
+  if (model == "j1_cross_stationary") {
+    attach_student_t();
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3)};
+    s.n_global = 10;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6},
+        {1, lvl, 1, 1, 7}, {0, scr, 1, 1, 8}, {1, scr, 0, 1, 9},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::stationary;
+  } else if (model == "j2_lags_free_level") {
+    attach_student_t();
+    s.design = {le::design_column(0, z, 0), le::design_column(1, w, 1)};
+    s.n_global = 11;
+    s.group = ser;
+    s.n_groups = 2;
+    s.group_width = 2;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 2}, {0, scr, 0, 2, 3}, {0, lvl, 0, 1, 4}, {1, scr, 1, 1, 5},
+        {1, lvl, 1, 1, 6}, {1, lvl, 1, 2, 7}, {0, scr, 1, 3, 8},
+    };
+    s.reduction.recursion.level_slots = {9, 10};
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slots = {11, 12};
+  } else if (model == "j3_driver_given") {
+    attach_student_t();
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3)};
+    s.n_global = 8;
+    s.reduction.recursion.filtered_predictors = {0};
+    s.reduction.recursion.driver_predictors = {1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {0, scr, 1, 1, 6}, {0, scr, 1, 2, 7},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::given;
+    s.reduction.recursion.start_given = {0.3, -0.2};
+  } else if (model == "j4_exog_free") {
+    attach_student_t();
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3)};
+    s.n_global = 13;
+    s.group = ser;
+    s.n_groups = 2;
+    s.group_width = 2;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6},
+        {1, lvl, 1, 1, 7}, {0, scr, 1, 1, 8}, {1, scr, 0, 1, 9},
+    };
+    s.reduction.recursion.n_exog = 2;
+    s.reduction.recursion.exog.resize(static_cast<std::size_t>(2 * n));
+    for (int i = 0; i < n; ++i) {
+      s.reduction.recursion.exog[static_cast<std::size_t>(2 * i)] = x0[static_cast<std::size_t>(i)];
+      s.reduction.recursion.exog[static_cast<std::size_t>(2 * i + 1)] = x1[static_cast<std::size_t>(i)];
+    }
+    s.reduction.recursion.exog_terms = {{0, 0, 10}, {0, 1, 11}, {1, 0, 12}};
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slots = {13, 14};
+  } else if (model == "j5_cross_persistence") {
+    attach_student_t();
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3)};
+    s.n_global = 11;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6}, {1, lvl, 1, 1, 7},
+        {0, scr, 1, 1, 8}, {1, scr, 0, 1, 9}, {0, lvl, 1, 1, 10},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::stationary;
+  } else if (model == "j6_negbin2") {
+    s.distrib = 1;
+    s.y = count;
+    s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+                le::design_column(1, w, 3)};
+    s.n_global = 9;
+    le::pointwise_node mu_node;
+    mu_node.kind = le::pointwise_node_kind::link;
+    mu_node.input[0] = 0;
+    mu_node.link = log_link();
+    le::pointwise_node th_node;
+    th_node.kind = le::pointwise_node_kind::link;
+    th_node.input[0] = 1;
+    th_node.link = log_link();
+    s.nodes = {mu_node, th_node};  // values 2, 3
+    s.param_value = {2, 3};
+    s.distrib_instance = le::make_row_distrib_instance(ld::negbin2_distrib{1.0, 1.0});
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6}, {1, lvl, 1, 1, 7}, {0, scr, 1, 1, 8},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::stationary;
+  } else {
+    throw std::invalid_argument("joint_reference_spec: unknown model " + model);
+  }
+  return s;
+}
+
+// Simulated gas_joint Student t (nu = 5) specification: shape 0 is J1's model, shape 1 is J4's model with
+// N(0, 1) exogenous covariates, and shape 2 is J3's model. Data are simulated forward at truth with starts 0.
+inline le::row_model_spec joint_simulated_spec(int n_series, int T, int shape, std::uint64_t seed,
+                                               std::vector<double>* truth = nullptr) {
+  if (shape < 0 || shape > 2) throw std::invalid_argument("joint_simulated_spec: shape must be 0 to 2");
+
+  constexpr double b0 = 0.3;
+  constexpr double b1 = -0.4;
+  constexpr double g0 = -0.2;
+  constexpr double g1 = 0.25;
+  constexpr double c01[6] = {0.5, 0.6, 0.1, 0.5, 0.2, 0.05};
+  constexpr double gm0 = 0.3;
+  constexpr double gm1 = -0.2;
+  constexpr double gs0 = 0.1;
+  constexpr double c2[4] = {0.5, 0.6, 0.2, -0.1};
+
+  rng r(seed);
+  const int n = n_series * T;
+  std::vector<int> ser;
+  std::vector<double> ord, y, z, w, exog;
+  ser.reserve(static_cast<std::size_t>(n));
+  ord.reserve(static_cast<std::size_t>(n));
+  y.reserve(static_cast<std::size_t>(n));
+  z.reserve(static_cast<std::size_t>(n));
+  w.reserve(static_cast<std::size_t>(n));
+  if (shape == 1) exog.reserve(static_cast<std::size_t>(2 * n));
+
+  for (int s_idx = 0; s_idx < n_series; ++s_idx) {
+    double f0 = 0.0;
+    double f1 = 0.0;
+    double u1_prev = 0.0;
+    for (int t = 0; t < T; ++t) {
+      const double zv = r.norm();
+      const double wv = r.norm();
+      const double x0v = shape == 1 ? r.norm() : 0.0;
+      const double x1v = shape == 1 ? r.norm() : 0.0;
+      const double mu = b0 + b1 * zv + f0;
+      const double log_sig = g0 + g1 * wv + (shape == 2 ? 0.0 : f1);
+      const double sigma = std::exp(log_sig);
+      const double e = r.norm() / std::sqrt(2.0 * r.gamma(2.5) / 5.0);
+      const double yv = mu + sigma * e;
+      const double res = yv - mu;
+      const double denom = 5.0 * sigma * sigma + res * res;
+      const double u0 = 6.0 * res / denom;
+      const double u1 = 6.0 * res * res / denom - 1.0;
+
+      if (shape == 0) {
+        const double f0_next = c01[0] * u0 + c01[1] * f0 + c01[4] * u1;
+        const double f1_next = c01[2] * u1 + c01[3] * f1 + c01[5] * u0;
+        f0 = f0_next;
+        f1 = f1_next;
+      } else if (shape == 1) {
+        const double f0_next = c01[0] * u0 + c01[1] * f0 + c01[4] * u1 + gm0 * x0v + gm1 * x1v;
+        const double f1_next = c01[2] * u1 + c01[3] * f1 + c01[5] * u0 + gs0 * x0v;
+        f0 = f0_next;
+        f1 = f1_next;
+      } else {
+        const double f0_next = c2[0] * u0 + c2[1] * f0 + c2[2] * u1 + c2[3] * u1_prev;
+        u1_prev = u1;
+        f0 = f0_next;
+      }
+
+      ser.push_back(s_idx);
+      ord.push_back(static_cast<double>(t));
+      y.push_back(yv);
+      z.push_back(zv);
+      w.push_back(wv);
+      if (shape == 1) {
+        exog.push_back(x0v);
+        exog.push_back(x1v);
+      }
+    }
+  }
+
+  if (truth != nullptr) {
+    if (shape == 0) {
+      *truth = {b0, b1, g0, g1, c01[0], c01[1], c01[2], c01[3], c01[4], c01[5]};
+    } else if (shape == 1) {
+      *truth = {b0, b1, g0, g1, c01[0], c01[1], c01[2], c01[3], c01[4], c01[5], gm0, gm1, gs0};
+      truth->insert(truth->end(), static_cast<std::size_t>(2 * n_series), 0.0);
+    } else {
+      *truth = {b0, b1, g0, g1, c2[0], c2[1], c2[2], c2[3]};
+    }
+  }
+
+  constexpr auto lvl = le::row_recursion_source::level;
+  constexpr auto scr = le::row_recursion_source::score;
+  const std::vector<double> one(static_cast<std::size_t>(n), 1.0);
+
+  le::row_model_spec s;
+  s.distrib = 0;
+  s.n_predictors = 2;
+  s.y = y;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, z, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3)};
+
+  le::pointwise_node sig;
+  sig.kind = le::pointwise_node_kind::link;
+  sig.input[0] = 1;
+  sig.link = log_link();
+  s.nodes = {sig};  // value 2
+  s.param_value = {0, 2};
+  s.distrib_instance = le::make_row_distrib_instance(
+      ld::fixed<ld::coord_of<ld::student_t1_distrib>("nu")>(ld::student_t1_distrib{0, 1, 5}, 5.0));
+
+  s.reduction.kind = le::row_reduction_kind::recursion;
+  s.reduction.recursion.series = ser;
+  s.reduction.recursion.order = ord;
+  s.reduction.recursion.step = 2;
+  s.reduction.recursion.state_predictor = 0;
+
+  if (shape == 0) {
+    s.n_global = 10;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6},
+        {1, lvl, 1, 1, 7}, {0, scr, 1, 1, 8}, {1, scr, 0, 1, 9},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::stationary;
+  } else if (shape == 1) {
+    s.n_global = 13;
+    s.group = ser;
+    s.n_groups = n_series;
+    s.group_width = 2;
+    s.reduction.recursion.filtered_predictors = {0, 1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {1, scr, 1, 1, 6},
+        {1, lvl, 1, 1, 7}, {0, scr, 1, 1, 8}, {1, scr, 0, 1, 9},
+    };
+    s.reduction.recursion.n_exog = 2;
+    s.reduction.recursion.exog = exog;
+    s.reduction.recursion.exog_terms = {{0, 0, 10}, {0, 1, 11}, {1, 0, 12}};
+    s.reduction.recursion.start = le::row_recursion_start::free;
+    s.reduction.recursion.start_slots = {13, 14};
+  } else {
+    s.n_global = 8;
+    s.reduction.recursion.filtered_predictors = {0};
+    s.reduction.recursion.driver_predictors = {1};
+    s.reduction.recursion.terms = {
+        {0, scr, 0, 1, 4}, {0, lvl, 0, 1, 5}, {0, scr, 1, 1, 6}, {0, scr, 1, 2, 7},
+    };
+    s.reduction.recursion.start = le::row_recursion_start::given;
+    s.reduction.recursion.start_given.assign(static_cast<std::size_t>(n_series), 0.0);
   }
   return s;
 }

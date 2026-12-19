@@ -21003,3 +21003,27 @@ The `d = 1` criterion reference needs a fourth inner start in the basin of the o
 The chart adds `2.1` to `3.6` ms per call: one observed-information assembly in `x` and host loops over the information positions. A model without a chart takes the same time as on the parent commit: `engine_recursion_outer` median ratio `0.992` (rows `0.91` to `1.01`) and with `gaspq` `1.009` (`0.96` to `1.02`), `engine_scale one 500` `0.995` and `crossed 100` `0.980`, 5 alternating runs.
 
 **Open.** CUDA was not run. The transformation to `y` runs on the host; on a device it would copy `g`, `H` and the outer outputs back each call.
+
+## The engine composer, piece 7a: the joint filter gas_joint, inner passes (2026-12-19)
+
+**What changed.** `include/laplace/engine/recursion_step.hpp` (`joint_step_layout`, `gas_joint_step_type`: value, first derivatives, sparse second derivatives), `include/laplace/engine/recursion_model.hpp` (`recursion_step_kind::gas_joint`, `row_recursion_source`, `row_recursion_term`, `row_recursion_exog_term`, the fields `filtered_predictors`, `driver_predictors`, `terms`, `level_slots`, `start_slots`, `n_exog`, `exog`, `exog_terms`, and their refusals), `include/laplace/engine/detail/recursion_vector_passes.hpp` (the inner passes over the joint layout, `recursive_vector_level_paths`), `include/laplace/engine/detail/recursion_passes.hpp` (dispatch), `include/laplace/engine/detail/recursion_outer.hpp` (refusal), `include/laplace/engine/inner_fit.hpp` (the starts of a joint filter), the test `test_recursion_joint.cpp` (10 cases) and two cases in `test_recursion_step.cpp`, the reference script `tools/reference/engine_recursive_joint.py`, and the argument `joint` of the benchmark `engine_recursion`.
+
+- **The filter.** `K` levels (1 to 4), each added to its own linear predictor, driven by `n_u = K + J` scores (the `K` filtered predictors and `J` driver predictors), with a list of at most 16 terms: a level term loads a level at a lag (persistence, own or cross), a score term loads a score at a lag (own or cross loading). Level intercepts and exogenous terms are added to the first state component of their level, outside the step. With `n_u > 1` only `score_power = 0` is accepted.
+- **Observer form.** Level `k` keeps `S_k` state components (`S_k` the largest lag of the terms targeting it), `S = sum S_k <= 8`. The step is linear in the state and in the scores, bilinear in `(theta, z)` and `(theta, u)`: its second derivatives are one entry per term, and orders 3 to 5 are zero. The unit's leaves are `(eta_lin, z, theta)`, `N_Q = E + S + n_theta`.
+- **gas_pq through the joint layout.** The inner passes of `gas_pq` now run through the same joint helpers, translated to `K = 1`, no drivers, and the terms of the `gas_pq(p, q)` filter; the outer passes of `gas_pq` are unchanged. The outer passes and the marginal criterion of a `gas_joint` model are refused.
+
+**Accuracy.** On `gcc`, 8 threads (CUDA was not run):
+
+| Check | Measured | Bound |
+|---|---|---|
+| `F`, `g`, `H` against mpmath (`tools/reference/engine_recursive_joint.py`, SymPy `1.14.0` for the scores, mpmath `1.3.0`, the filter from its lag definition, never the observer form, `40` against `60` digits agree to `3.0e-41`); six models (`j1_cross_stationary`, `j2_lags_free_level`, `j3_driver_given`, `j4_exog_free`, `j5_cross_persistence`, Student t; `j6_negbin2`), three of them on both routes | `F` `2.2e-16`, `g` `1.8e-15`, `H` `1.5e-14` | `5e-14` relative |
+| Gradient, observed and expected information against central differences and the host twin (`6 x 40` simulated series) | gradient `2.6e-9` (`h = 1e-5`), observed `5.0e-8` (`h = 1e-5`), expected `9.3e-11` (`h = 1e-6`); observed exactly symmetric | `1e-8`, `1e-6`, `1e-7` of the largest entry |
+| `fit_inner()` without `x0`, four starts from `row_model_start_values()` | `||grad F||` `8.7e-13` | `1e-10` |
+| Nested against crossed route; scratch against stack | `H` `1.8e-14`; `1.1e-13` absolute | `1e-13` relative |
+| `K = 1` against `gas_pq`; zero cross terms against the model without them; a constant covariate against a level; level paths against `recursion_path()`; step type against `gas_pq_step_type` (`p, q` in 1 to 4) | equal (`==`) | exact |
+
+**Speed.** `benchmarks/engine_recursion.cpp joint`, 100 series of 40 units, 8 threads, median of 2 repetitions, recursive passes in ms (value, gradient, observed, expected): `j2_cross` (`K = 2`, cross loadings) `0.259`, `1.045`, `2.981`, `1.583`; `j2_exog` (`K = 2`, exogenous terms) `0.277`, `1.364`, `3.274`, `1.743`; `j1_driver` (`K = 1`, one driver) `0.295`, `1.028`, `2.287`, `1.289`.
+
+Against the parent `b3b2639`, 5 alternating runs at 16 threads, median ratio new/parent of each row's median (rows of at least 1 ms): `engine_recursion` `1.015` (`0.983` to `1.144`), `engine_recursion gaspq` `1.039` (`0.962` to `1.125`), `engine_recursion_outer` `1.002` (`0.986` to `1.009`), `engine_recursion_outer gaspq` `1.009` (`0.991` to `1.053`). The `gas` rows and the outer passes are unchanged. The inner passes of `gas_pq` are slower, more so with the order: `pq11_1000` `1.03` to `1.06`, `pq22_1000` `1.04` to `1.08`, `pq44_1000` `1.05` to `1.13` (observed information `58.7` against `66.0` ms, value `2.93` against `3.28` ms); they now read the step through the joint layout's term list instead of the `gas_pq` loops.
+
+**Open.** CUDA was not run. The outer passes and the criterion of `gas_joint`; a scaled score with several scores.

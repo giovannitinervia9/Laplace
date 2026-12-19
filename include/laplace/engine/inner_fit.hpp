@@ -448,8 +448,11 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  * and places the natural values \f$(\kappa_0, \xi_0)\f$ of row_recursion_start_values onto the recursion's
  * two step values (`m.rec.step_value[0]` and `m.rec.step_value[1]`) through the same placing rule
  * (intercept less offset mean, following any chain of link nodes through their inverses). With `gas_pq`
- * (`m.rec.step == 1`), the natural values go directly onto the coordinates of \f$\kappa_1\f$ and \f$\xi_1\f$,
- * which carry no chart.
+ * (`m.rec.step == 1`), the natural values go directly onto the coordinates of \f$\kappa_1\f$ and \f$\xi_1\f$.
+ * With `gas_joint` (`m.rec.step == 2`), \f$\kappa_0\f$ goes onto the slot of every lag-1 own-score term
+ * (`source_kind == score`, `source_index == target`, `lag == 1`) and \f$\xi_0\f$ goes onto the slot of every
+ * lag-1 own-level term (`source_kind == level`, `source_index == target`, `lag == 1`), while every other term
+ * keeps the base start (0).
  *
  * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
  * ends on a linear predictor that has no intercept.
@@ -466,9 +469,8 @@ template <class List>
 std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   std::vector<double> base = detail_inner_start::natural_start<List>(m);
   if (m.rec.n_series <= 0) return {row_model_chart_free(m, base)};
-  if (m.rec.step == 1) {
+  if (m.rec.step >= 1) {
     const auto& V = m.view;
-    const int slots[2] = {m.rec.step_slot[0], m.rec.step_slot[m.rec.score_lags]};
     auto set_slot = [&](std::vector<double>& x, int l, double val) {
       if (l < V.n_global) {
         x[static_cast<std::size_t>(l)] = val;
@@ -476,15 +478,27 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
       }
       const int k = V.slot_grouping(l);
       if (V.grouping_groups[k] == 0)
-        detail_inner_start::refuse("a gas_pq step slot of a grouping that reads another grouping's coordinates");
+        detail_inner_start::refuse(m.rec.step == 1
+                                       ? "a gas_pq step slot of a grouping that reads another grouping's coordinates"
+                                       : "a gas_joint step slot of a grouping that reads another grouping's coordinates");
       const int offset = l - V.grouping_slot[k];
       for (int g = 0; g < V.grouping_groups[k]; ++g)
         x[static_cast<std::size_t>(V.grouping_coordinate[k] + g * V.grouping_width[k] + offset)] = val;
     };
     std::vector<std::vector<double>> xs(4, base);
     for (int s = 0; s < 4; ++s) {
-      set_slot(xs[s], slots[0], row_recursion_start_values[s][0]);
-      set_slot(xs[s], slots[1], row_recursion_start_values[s][1]);
+      if (m.rec.step == 1) {
+        set_slot(xs[s], m.rec.step_slot[0], row_recursion_start_values[s][0]);
+        set_slot(xs[s], m.rec.step_slot[m.rec.score_lags], row_recursion_start_values[s][1]);
+      } else {
+        for (int e = 0; e < m.rec.n_terms; ++e) {
+          if (m.rec.term_lag[e] != 1 || m.rec.term_source[e] != m.rec.term_target[e]) continue;
+          if (m.rec.term_source_kind[e] == 1)
+            set_slot(xs[s], m.rec.term_slot[e], row_recursion_start_values[s][0]);
+          else
+            set_slot(xs[s], m.rec.term_slot[e], row_recursion_start_values[s][1]);
+        }
+      }
       xs[s] = row_model_chart_free(m, xs[s]);
     }
     return xs;
