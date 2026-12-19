@@ -1,0 +1,4 @@
+// The outer recursion passes of laplace::distrib::gamma1_distrib, vector route at E = 4 (recursion_instances.hpp).
+#include "recursion_models.hpp"
+
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(, laplace::distrib::gamma1_distrib, 4)

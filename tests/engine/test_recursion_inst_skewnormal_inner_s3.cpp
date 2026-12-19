@@ -1,0 +1,5 @@
+// The inner recursion passes of engine_test::held_skewnormal, scalar route at E = 3 (recursion_instances.hpp; this distrib's
+// passes are compiled one E per unit).
+#include "recursion_models.hpp"
+
+LAPLACE_TEST_RECURSION_INNER_AT(, engine_test::held_skewnormal, 3)

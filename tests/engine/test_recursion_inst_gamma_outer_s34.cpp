@@ -1,0 +1,5 @@
+// The outer recursion passes of laplace::distrib::gamma1_distrib, scalar route at E = 3, 4 (recursion_instances.hpp).
+#include "recursion_models.hpp"
+
+LAPLACE_TEST_RECURSION_OUTER_AT(, laplace::distrib::gamma1_distrib, 3)
+LAPLACE_TEST_RECURSION_OUTER_AT(, laplace::distrib::gamma1_distrib, 4)

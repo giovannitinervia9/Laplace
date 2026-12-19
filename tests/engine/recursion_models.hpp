@@ -1516,3 +1516,5 @@ inline le::row_model_spec dax_reference_spec(double d, bool force_union = false,
 }
 
 }  // namespace engine_test
+
+#include "recursion_instances.hpp"

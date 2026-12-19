@@ -194,6 +194,64 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_score_gamma.cpp
   engine/test_recursion_score_poisson.cpp
   engine/test_recursion_score_generic.cpp
+  engine/test_recursion_inst_student_inner.cpp
+  engine/test_recursion_inst_student_outer.cpp
+  engine/test_recursion_inst_skewnormal_inner.cpp
+  engine/test_recursion_inst_skewnormal_inner_s2.cpp
+  engine/test_recursion_inst_skewnormal_inner_s3.cpp
+  engine/test_recursion_inst_skewnormal_inner_s4.cpp
+  engine/test_recursion_inst_skewnormal_inner_v1.cpp
+  engine/test_recursion_inst_skewnormal_inner_v2.cpp
+  engine/test_recursion_inst_skewnormal_inner_v3.cpp
+  engine/test_recursion_inst_skewnormal_inner_v4.cpp
+  engine/test_recursion_inst_gamma_inner.cpp
+  engine/test_recursion_inst_gamma_outer.cpp
+  engine/test_recursion_inst_poisson_inner.cpp
+  engine/test_recursion_inst_poisson_outer.cpp
+  engine/test_recursion_inst_negbin2_inner.cpp
+  engine/test_recursion_inst_student_t1_inner.cpp
+  engine/test_recursion_inst_student_t1_outer.cpp
+  engine/test_recursion_inst_student_inner_s34.cpp
+  engine/test_recursion_inst_student_inner_v12.cpp
+  engine/test_recursion_inst_student_inner_v34.cpp
+  engine/test_recursion_inst_gamma_inner_s34.cpp
+  engine/test_recursion_inst_gamma_inner_v12.cpp
+  engine/test_recursion_inst_gamma_inner_v34.cpp
+  engine/test_recursion_inst_poisson_inner_s34.cpp
+  engine/test_recursion_inst_poisson_inner_v12.cpp
+  engine/test_recursion_inst_poisson_inner_v34.cpp
+  engine/test_recursion_inst_negbin2_inner_s34.cpp
+  engine/test_recursion_inst_negbin2_inner_v12.cpp
+  engine/test_recursion_inst_negbin2_inner_v34.cpp
+  engine/test_recursion_inst_student_t1_inner_s34.cpp
+  engine/test_recursion_inst_student_t1_inner_v12.cpp
+  engine/test_recursion_inst_student_t1_inner_v34.cpp
+  engine/test_recursion_inst_student_outer_s34.cpp
+  engine/test_recursion_inst_student_outer_v1.cpp
+  engine/test_recursion_inst_student_outer_v2.cpp
+  engine/test_recursion_inst_student_outer_v3.cpp
+  engine/test_recursion_inst_student_outer_v4.cpp
+  engine/test_recursion_inst_gamma_outer_s34.cpp
+  engine/test_recursion_inst_gamma_outer_v1.cpp
+  engine/test_recursion_inst_gamma_outer_v2.cpp
+  engine/test_recursion_inst_gamma_outer_v3.cpp
+  engine/test_recursion_inst_gamma_outer_v4.cpp
+  engine/test_recursion_inst_poisson_outer_s34.cpp
+  engine/test_recursion_inst_poisson_outer_v1.cpp
+  engine/test_recursion_inst_poisson_outer_v2.cpp
+  engine/test_recursion_inst_poisson_outer_v3.cpp
+  engine/test_recursion_inst_poisson_outer_v4.cpp
+  engine/test_recursion_inst_student_t1_outer_s34.cpp
+  engine/test_recursion_inst_student_t1_outer_v1.cpp
+  engine/test_recursion_inst_student_t1_outer_v2.cpp
+  engine/test_recursion_inst_student_t1_outer_v3.cpp
+  engine/test_recursion_inst_student_t1_outer_v4.cpp
+  engine/test_recursion_inst_list_student_inner.cpp
+  engine/test_recursion_inst_list_student_outer4.cpp
+  engine/test_recursion_inst_list_student_outer5.cpp
+  engine/test_recursion_inst_list_student_t1_inner.cpp
+  engine/test_recursion_inst_list_student_t1_outer4.cpp
+  engine/test_recursion_inst_list_student_t1_outer5.cpp
   engine/test_recursion_score_d34.cpp
   engine/test_recursion_outer.cpp
   engine/test_recursion_outer_t.cpp
