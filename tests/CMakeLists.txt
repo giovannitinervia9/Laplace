@@ -251,6 +251,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_mixture_poisson.cpp
   engine/test_mixture_gaussian.cpp
   engine/test_mixture_criterion.cpp
+  engine/test_regime_step.cpp
+  engine/test_regime_inner.cpp
   engine/test_unit_record.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp

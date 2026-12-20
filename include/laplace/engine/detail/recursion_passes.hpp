@@ -230,7 +230,7 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
             break;
           }
           const double w[4] = {z, u, val[rv.step_value[0]].v, val[rv.step_value[1]].v};
-          z = gas_step_type::value(w);
+          z = detail_step::scalar_value(rv.step, w);
           if (rv.level_slot >= 0) z += slot_coordinate(M, x, rv.level_slot, rv.block_of(i));
         }
       });
@@ -257,7 +257,7 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
         double w[4], dw[4][NQ], f1[4];
         double (*hw)[NQP] = nullptr;
         step_inputs<E, 2, false>(rv, z, u, du, nullptr, val, w, dw, hw);
-        gas_step_type::d1(w, f1);
+        detail_step::scalar_d1(rv.step, w, f1);
         for (int a = 0; a < NQ; ++a) {
           double p = 0.0;
           for (int j = 0; j < 4; ++j) p += f1[j] * dw[j][a];
@@ -332,8 +332,8 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
       (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
       step_inputs<E, K, true>(rv, z, u, du, hu, val, w, dw, hw);
-      gas_step_type::d1(w, f1);
-      gas_step_type::d2(w, f2);
+      detail_step::scalar_d1(rv.step, w, f1);
+      detail_step::scalar_d2(rv.step, w, f2);
       const double lam = rv.store(i, E + 3);
       for (int p = 0; p < NQ; ++p)
         for (int q = p; q < NQ; ++q) {
@@ -640,11 +640,37 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
   }
 }
 
+template <class D>
+concept has_mixture_components = requires { D::n_components; };
+
+// regime2 reads the score of the state's predictor as the filtered probability less its prior: the law must be a
+// two-component finite mixture whose last parameter (its log-ratio coordinate) is fed by the state's predictor alone
+template <class D>
+void check_regime2(const row_model& m) {
+  if constexpr (has_mixture_components<D>) {
+    if constexpr (D::n_components == 2) {
+      const int G = m.rec.state_predictor;
+      for (int j = 0; j < D::n_params; ++j)
+        if ((m.view.param_value[j] == G) != (j == D::n_params - 1))
+          refuse_recursion("regime2: the state's predictor must feed the mixture's log-ratio coordinate (its last "
+                           "parameter) and nothing else");
+      return;
+    }
+  }
+  refuse_recursion("regime2: the distrib must be a two-component finite mixture (finite_mixture_distrib<D, 2>)");
+}
+
 // the recursion's passes for distrib D at the model's number of linear predictors (1 to 4)
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
                         const row_model_view::dview& acc) {
-  if (m.rec.step >= 1) {
+  if (m.rec.step == 3) {
+    check_regime2<D>(m);
+    if (q == row_quantity::expected_information)
+      refuse_recursion("regime2: a hidden Markov chain has no expected information in closed form; use the observed "
+                       "information");
+  }
+  if (m.rec.step == 1 || m.rec.step == 2) {
     assemble_recursive_vector<D>(m, instance, x, q, acc);
     return;
   }
@@ -659,7 +685,8 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
 // the filtered path alone, in the units' input order
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
-  if (m.rec.step >= 1) return recursive_vector_path<D>(m, instance, x);
+  if (m.rec.step == 3) check_regime2<D>(m);
+  if (m.rec.step == 1 || m.rec.step == 2) return recursive_vector_path<D>(m, instance, x);
   switch (m.view.R) {
     case 1: path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: path_pass<D, 2>(m.view, m.rec, instance, x); break;

@@ -275,13 +275,11 @@ LAPLACE_HD void step_leaf_d3(const double* f1, const double* f2, const double* f
         for (int j = 0; j < 4; ++j)
           for (int k = 0; k < 4; ++k)
             s += f2[sorted_pair(j, k, 4)] * (dw[j][p] * hw[k][qr] + dw[j][q] * hw[k][pr] + dw[j][r] * hw[k][pq]);
-        if constexpr (gas_step_type::max_nonzero_order >= 3) {
+        if (f3 != nullptr) {  // null: the step's third derivatives are zero (gas)
           for (int j = 0; j < 4; ++j)
             for (int k = 0; k < 4; ++k)
               for (int l = 0; l < 4; ++l)
                 s += f3[detail_outer::sorted_triple<4>(j, k, l)] * dw[j][p] * dw[k][q] * dw[l][r];
-        } else {
-          (void)f3;
         }
         phi3[pqr] = s;
       }
@@ -318,7 +316,7 @@ LAPLACE_HD void step_leaf_d4(const double* f1, const double* f2, const double* f
               s += f2[sorted_pair(j, k, 4)] *
                    (dw[j][a] * tw[k][bcd] + dw[j][b] * tw[k][acd] + dw[j][c] * tw[k][abd] + dw[j][d] * tw[k][abc] +
                     hw[j][ab] * hw[k][cd] + hw[j][ac] * hw[k][bd] + hw[j][ad] * hw[k][bc]);
-          if constexpr (gas_step_type::max_nonzero_order >= 3) {
+          if (f3 != nullptr) {
             for (int j = 0; j < 4; ++j)
               for (int k = 0; k < 4; ++k)
                 for (int l = 0; l < 4; ++l)
@@ -326,17 +324,13 @@ LAPLACE_HD void step_leaf_d4(const double* f1, const double* f2, const double* f
                        (dw[j][a] * dw[k][b] * hw[l][cd] + dw[j][a] * dw[k][c] * hw[l][bd] +
                         dw[j][a] * dw[k][d] * hw[l][bc] + dw[j][b] * dw[k][c] * hw[l][ad] +
                         dw[j][b] * dw[k][d] * hw[l][ac] + dw[j][c] * dw[k][d] * hw[l][ab]);
-          } else {
-            (void)f3;
           }
-          if constexpr (gas_step_type::max_nonzero_order >= 4) {
+          if (f4 != nullptr) {  // null: the step's fourth derivatives are zero (gas)
             for (int j = 0; j < 4; ++j)
               for (int k = 0; k < 4; ++k)
                 for (int l = 0; l < 4; ++l)
                   for (int m = 0; m < 4; ++m)
                     s += f4[sorted_quad<4>(j, k, l, m)] * dw[j][a] * dw[k][b] * dw[l][c] * dw[m][d];
-          } else {
-            (void)f4;
           }
           phi4[abcd] = s;
         }
@@ -426,11 +420,9 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
     }
 
     double f1[4], f2[10], f3[20] = {}, Phi2[NQP], Phi3[NQT];
-    gas_step_type::d1(w, f1);
-    gas_step_type::d2(w, f2);
-    if constexpr (gas_step_type::max_nonzero_order >= 3) {
-      gas_step_type::d3(w, f3);
-    }
+    detail_step::scalar_d1(rv.step, w, f1);
+    detail_step::scalar_d2(rv.step, w, f2);
+    const double* f3p = detail_step::scalar_d3(rv.step, w, f3) ? f3 : nullptr;
     for (int p = 0; p < NQ; ++p)
       for (int q = p; q < NQ; ++q) {
         const int pq = packed_pair(p, q, NQ);
@@ -440,7 +432,7 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
           for (int k = 0; k < 4; ++k) h += f2[sorted_pair(j, k, 4)] * dw[j][p] * dw[k][q];
         Phi2[pq] = h;
       }
-    step_leaf_d3<E>(f1, f2, f3, dw, hw, tw, Phi3);
+    step_leaf_d3<E>(f1, f2, f3p, dw, hw, tw, Phi3);
 
     const double lam = rv.store(i, E + 3);
     double Me[NQ];
@@ -539,10 +531,8 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
         }
       }
       double f4[35] = {}, Phi4[NQQ];
-      if constexpr (gas_step_type::max_nonzero_order >= 4) {
-        gas_step_type::d4(w, f4);
-      }
-      step_leaf_d4<E>(f1, f2, f3, f4, dw, hw, tw, qw, Phi4);
+      const double* f4p = detail_step::scalar_d4(rv.step, w, f4) ? f4 : nullptr;
+      step_leaf_d4<E>(f1, f2, f3p, f4p, dw, hw, tw, qw, Phi4);
 
       for (int ad = 0; ad < A; ++ad) {
         for (int p = 0; p < NQ; ++p) {

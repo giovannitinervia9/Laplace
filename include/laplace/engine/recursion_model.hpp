@@ -113,7 +113,7 @@ struct row_recursion {
   std::vector<int> series;      ///< series of each unit in \f$[0, S)\f$
   std::vector<double> order;    ///< position of each unit in its series, strictly increasing within a series
   int lag = 1;                  ///< the lag of the state; only 1
-  int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`
+  int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`, 3 `regime2`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
   std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; empty with `gas_pq` and `gas_joint`
   double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
@@ -275,8 +275,20 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (c.start != row_recursion_start::stationary && c.start != row_recursion_start::free &&
       c.start != row_recursion_start::given)
     refuse_recursion("start must be stationary, free or given");
-  if (c.step != 0 && c.step != 1 && c.step != 2)
-    refuse_recursion("the step must be gas, gas_pq or gas_joint (recursion_step_kind)");
+  if (c.step != 0 && c.step != 1 && c.step != 2 && c.step != 3)
+    refuse_recursion("the step must be gas, gas_pq, gas_joint or regime2 (recursion_step_kind)");
+  if (c.step == 3) {
+    if (c.score_power != 0.0)
+      refuse_recursion("regime2 reads the unscaled score (the filtered probability less its prior): score_power must be 0");
+    if (c.level_slot != -1) refuse_recursion("regime2 has no level: leave level_slot at -1");
+    // the state is the predicted log-odds itself: nothing else may move the state's predictor
+    for (const auto& d : s.design)
+      if (d.predictor == c.state_predictor)
+        refuse_recursion("regime2: the state's predictor carries the predicted log-odds alone; give it no design");
+    if (!s.offset.empty() && !s.offset[static_cast<std::size_t>(c.state_predictor)].empty())
+      for (double v : s.offset[static_cast<std::size_t>(c.state_predictor)])
+        if (v != 0.0) refuse_recursion("regime2: the state's predictor carries the predicted log-odds alone; give it no offset");
+  }
   if (c.step != 2) {
     if (c.start == row_recursion_start::stationary) {
       if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
@@ -292,8 +304,10 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     }
     if (c.level_slot < -1 || c.level_slot >= L) refuse_recursion("level_slot must be -1 or name a local slot");
   }
-  if (c.step == 0) {
-    if (c.step_value.size() != 2) refuse_recursion("gas reads two step values (kappa, xi)");
+  if (c.step == 0 || c.step == 3) {
+    if (c.step_value.size() != 2)
+      refuse_recursion(c.step == 0 ? "gas reads two step values (kappa, xi)"
+                                   : "regime2 reads two step values (gamma_0, gamma_1)");
     for (int v : c.step_value)
       if (v < 0 || v >= n_values) refuse_recursion("a step value must name a value of the model");
     if (!c.step_slot.empty()) refuse_recursion("step_slot is read only by gas_pq");
@@ -445,7 +459,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.step = c.step;
   rv.state_predictor = c.state_predictor;
   rv.score_power = c.score_power;
-  if (c.step == 0) {
+  if (c.step == 0 || c.step == 3) {
     rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
   } else if (c.step == 1) {
     rv.score_lags = c.score_lags;

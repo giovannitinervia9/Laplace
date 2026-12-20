@@ -469,7 +469,10 @@ template <class List>
 std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   std::vector<double> base = detail_inner_start::natural_start<List>(m);
   if (m.rec.n_series <= 0) return {row_model_chart_free(m, base)};
-  if (m.rec.step >= 1) {
+  if (m.rec.step == 3)
+    throw std::invalid_argument("row_model_start_values: a regime2 model has no start; give x0 (a start with the two "
+                                "components at one point is a stationary point of the likelihood)");
+  if (m.rec.step == 1 || m.rec.step == 2) {
     const auto& V = m.view;
     auto set_slot = [&](std::vector<double>& x, int l, double val) {
       if (l < V.n_global) {

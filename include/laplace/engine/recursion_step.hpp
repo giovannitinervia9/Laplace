@@ -22,10 +22,12 @@ namespace laplace::engine {
  * (gas_pq_step_type).
  * `gas_joint` is the joint score-driven filter over multiple levels and scores declared as a list of terms
  * (gas_joint_step_type).
+ * `regime2` is the two-state hidden Markov chain, whose state is the predicted log-odds of state 0 of a two-component
+ * finite mixture (regime2_step_type).
  *
  * \see gas_step_type, gas_pq_step_type, gas_joint_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
  */
-enum class recursion_step_kind : int { gas = 0, gas_pq = 1, gas_joint = 2 };
+enum class recursion_step_kind : int { gas = 0, gas_pq = 1, gas_joint = 2, regime2 = 3 };
 
 /**
  * \ingroup engine_nodes_recursion
@@ -532,6 +534,201 @@ struct gas_joint_step_type {
   }
 };
 
+namespace detail_regime {
+// sigma^(n)(x), n = 0 .. 5, from s = sigma(x) and c = sigma(-x), each formed directly, v = s c:
+// sigma' = v, sigma'' = v (c - s), sigma''' = v (1 - 6 v), sigma'''' = v (c - s)(1 - 12 v),
+// sigma^(5) = v (1 - 30 v + 120 v^2)
+LAPLACE_HD void logistic_derivatives(double x, double* g) {
+  const double s = 1.0 / (1.0 + Kokkos::exp(-x)), c = 1.0 / (1.0 + Kokkos::exp(x)), v = s * c;
+  g[0] = s;
+  g[1] = v;
+  g[2] = v * (c - s);
+  g[3] = v * (1.0 - 6.0 * v);
+  g[4] = v * (c - s) * (1.0 - 12.0 * v);
+  g[5] = v * (1.0 - v * (30.0 - 120.0 * v));
+}
+
+// What every derivative of the regime step reads at one input w = (z, s, gamma_0, gamma_1).
+struct regime2_parts {
+  double sz[6], sz_minus, s0[6], s1[6];  // sigma^(n) at z, sigma(-z), d^n sigma(gamma_0), d^n sigma(-gamma_1)
+  double p, pbar, amb, q, qbar;          // p = s + sigma(z), 1 - p, a - b, q, 1 - q
+  double logit[6];                       // logit^(k)(q), k = 1 .. 5
+};
+
+LAPLACE_HD regime2_parts regime2_prepare(const double* w, int max_k) {
+  regime2_parts r;
+  logistic_derivatives(w[0], r.sz);
+  logistic_derivatives(w[2], r.s0);
+  logistic_derivatives(-w[3], r.s1);  // b = Gamma_10 = 1 - Gamma_11 = sigma(-gamma_1): odd orders change sign
+  r.s1[1] = -r.s1[1], r.s1[3] = -r.s1[3], r.s1[5] = -r.s1[5];
+  r.sz_minus = 1.0 / (1.0 + Kokkos::exp(w[0]));
+  r.p = w[1] + r.sz[0];
+  r.pbar = r.sz_minus - w[1];
+  const double a = r.s0[0], b = r.s1[0];
+  const double abar = 1.0 / (1.0 + Kokkos::exp(w[2])), bbar = 1.0 / (1.0 + Kokkos::exp(-w[3]));
+  r.amb = a - b;
+  r.q = r.p * a + r.pbar * b;
+  r.qbar = r.p * abar + r.pbar * bbar;
+  double fact = 1.0, iq = 1.0, iqb = 1.0;  // (k - 1)!, q^-k, (1 - q)^-k
+  for (int k = 1; k <= max_k; ++k) {
+    iq /= r.q;
+    iqb /= r.qbar;
+    r.logit[k] = fact * ((k % 2 == 1 ? iq : -iq) + iqb);
+    fact *= k;
+  }
+  return r;
+}
+
+// The partial of q over the multiset with mz z's, ms s's, n0 gamma_0's and n1 gamma_1's (total >= 1).
+LAPLACE_HD double regime2_dq(const regime2_parts& r, int mz, int ms, int n0, int n1) {
+  if (ms >= 2 || (n0 > 0 && n1 > 0) || (ms == 1 && mz > 0)) return 0.0;
+  if (n0 == 0 && n1 == 0) return ms == 1 ? r.amb : r.sz[mz] * r.amb;
+  if (n0 > 0) {
+    if (ms == 1) return r.s0[n0];
+    return mz == 0 ? r.p * r.s0[n0] : r.sz[mz] * r.s0[n0];
+  }
+  if (ms == 1) return -r.s1[n1];
+  return mz == 0 ? r.pbar * r.s1[n1] : -r.sz[mz] * r.s1[n1];
+}
+
+// One component of the derivative of order m (1 to 5) of Phi = logit(q) over the sorted inputs idx[0 .. m-1]:
+// sum_k logit^(k)(q) B(S, k), with B(T, k) = sum over B holding the least position of T of dq(B) B(T \ B, k - 1).
+LAPLACE_HD double regime2_entry(const regime2_parts& r, const int* idx, int m) {
+  constexpr int max_masks = 32;
+  const int full = (1 << m) - 1;
+  double dq[max_masks], B[max_masks], Bn[max_masks];
+  for (int T = 1; T <= full; ++T) {
+    int c[4] = {0, 0, 0, 0};
+    for (int j = 0; j < m; ++j)
+      if (T & (1 << j)) ++c[idx[j]];
+    dq[T] = regime2_dq(r, c[0], c[1], c[2], c[3]);
+  }
+  for (int T = 1; T <= full; ++T) B[T] = dq[T];  // k = 1
+  double total = r.logit[1] * B[full];
+  for (int k = 2; k <= m; ++k) {
+    for (int T = 1; T <= full; ++T) {
+      const int low = T & -T, rest = T ^ low;
+      double s = 0.0;
+      // B = low | sub with sub a proper subset of rest (T \ B must be nonempty)
+      for (int sub = rest; ; sub = (sub - 1) & rest) {
+        const int Bm = low | sub;
+        if (Bm != T) s += dq[Bm] * B[T ^ Bm];
+        if (sub == 0) break;
+      }
+      Bn[T] = s;
+    }
+    for (int T = 1; T <= full; ++T) B[T] = Bn[T];
+    total += r.logit[k] * B[full];
+  }
+  return total;
+}
+
+// Fills the packed derivative of order m over the 4 inputs, sorted tuples in lexicographic order.
+LAPLACE_HD void regime2_fill(const double* w, int m, double* f) {
+  const regime2_parts r = regime2_prepare(w, m);
+  int idx[5] = {0, 0, 0, 0, 0};
+  int k = 0;
+  for (;;) {
+    f[k++] = regime2_entry(r, idx, m);
+    int j = m - 1;
+    while (j >= 0 && idx[j] == 3) --j;
+    if (j < 0) break;
+    ++idx[j];
+    for (int l = j + 1; l < m; ++l) idx[l] = idx[j];
+  }
+}
+}  // namespace detail_regime
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief Step type descriptor for a two-state hidden Markov chain, whose state is the predicted log-odds of state 0.
+ *
+ * With the emissions as the components of a two-component finite mixture (distrib::finite_mixture_distrib) whose
+ * log-ratio coordinate \f$u_t = \log(\pi_{t|t-1}(0) / \pi_{t|t-1}(1))\f$ is the state, the mixture's log-density is
+ * the term \f$\log p(y_t \mid y_{1:t-1})\f$ of the exact log-likelihood, and the score \f$s\f$ of the log-ratio
+ * coordinate gives the filtered probability \f$p = s + \sigma(u_t)\f$ of state 0, with \f$\sigma(x) = 1/(1 + e^{-x})\f$.
+ * Reads four inputs \f$w = (z, s, \gamma_0, \gamma_1)\f$ (state, score, and the transition coordinates on the
+ * stay chart, \f$\Gamma_{00} = \sigma(\gamma_0)\f$, \f$\Gamma_{11} = \sigma(\gamma_1)\f$; a symmetric chain feeds
+ * both from one value) and computes the next state
+ * \f[
+ * \Phi(w) = \operatorname{logit}(q), \qquad q = p\,\sigma(\gamma_0) + (1 - p)\,\sigma(-\gamma_1),
+ * \f]
+ * the predicted log-odds of state 0. Its packed partial derivatives of orders 1 to 5 follow the layout of
+ * gas_step_type; every order is nonzero.
+ *
+ * \see recursion_step_kind, library_step_types, distrib::finite_mixture_distrib, \ref engine_nodes_recursion
+ */
+struct regime2_step_type {
+  /// Step kind tag matching `recursion_step_kind::regime2`.
+  static constexpr recursion_step_kind kind = recursion_step_kind::regime2;
+  /// Number of inputs \f$(z, s, \gamma_0, \gamma_1)\f$.
+  static constexpr int n_inputs = 4;
+  /// Number of states.
+  static constexpr int n_states = 1;
+  /// Number of coordinate inputs (\f$\gamma_0, \gamma_1\f$).
+  static constexpr int n_coordinate_inputs = 2;
+  /// Lag of the state.
+  static constexpr int lag = 1;
+  /// Largest derivative order provided.
+  static constexpr int max_order = 5;
+  /// Largest order with a nonzero derivative.
+  static constexpr int max_nonzero_order = 5;
+  /// Locality of the step (`node_locality::recursive`).
+  static constexpr node_locality locality = node_locality::recursive;
+
+  /**
+   * \brief Declares input `j` of the step: every input is smooth and nonlinear.
+   * \param j Zero-based input index (`0` to `3`).
+   * \return Input declaration for input `j`.
+   */
+  static node_input_declaration input_declaration(int j) { (void)j; return node_input_declaration{}; }
+
+  /**
+   * \brief Evaluates \f$\Phi(w) = \log q - \log(1 - q)\f$, with \f$q\f$ and \f$1 - q\f$ formed directly.
+   * \param w Input array \f$(z, s, \gamma_0, \gamma_1)\f$ of length 4.
+   * \return Step value.
+   */
+  LAPLACE_HD static double value(const double* w) {
+    const detail_regime::regime2_parts r = detail_regime::regime2_prepare(w, 0);
+    return Kokkos::log(r.q) - Kokkos::log(r.qbar);
+  }
+  /// First partial derivatives into `f[0..3]`.
+  LAPLACE_HD static void d1(const double* w, double* f) { detail_regime::regime2_fill(w, 1, f); }
+  /// Packed second partial derivatives into `f[0..9]`.
+  LAPLACE_HD static void d2(const double* w, double* f) { detail_regime::regime2_fill(w, 2, f); }
+  /// Packed third partial derivatives into `f[0..19]`.
+  LAPLACE_HD static void d3(const double* w, double* f) { detail_regime::regime2_fill(w, 3, f); }
+  /// Packed fourth partial derivatives into `f[0..34]`.
+  LAPLACE_HD static void d4(const double* w, double* f) { detail_regime::regime2_fill(w, 4, f); }
+  /// Packed fifth partial derivatives into `f[0..55]`.
+  LAPLACE_HD static void d5(const double* w, double* f) { detail_regime::regime2_fill(w, 5, f); }
+};
+
+namespace detail_step {
+// The steps of the scalar route (gas, regime2), chosen at run time by the recursion's step kind, so that the
+// scalar passes compile once for both.
+LAPLACE_HD double scalar_value(int step, const double* w) {
+  return step == 3 ? regime2_step_type::value(w) : gas_step_type::value(w);
+}
+LAPLACE_HD void scalar_d1(int step, const double* w, double* f) {
+  if (step == 3) regime2_step_type::d1(w, f); else gas_step_type::d1(w, f);
+}
+LAPLACE_HD void scalar_d2(int step, const double* w, double* f) {
+  if (step == 3) regime2_step_type::d2(w, f); else gas_step_type::d2(w, f);
+}
+// Orders 3 and 4 of gas are zero: these write nothing for gas, and the callers skip their terms.
+LAPLACE_HD bool scalar_d3(int step, const double* w, double* f) {
+  if (step != 3) return false;
+  regime2_step_type::d3(w, f);
+  return true;
+}
+LAPLACE_HD bool scalar_d4(int step, const double* w, double* f) {
+  if (step != 3) return false;
+  regime2_step_type::d4(w, f);
+  return true;
+}
+}  // namespace detail_step
+
 /**
  * \ingroup engine_nodes_recursion
  * \brief Compile-time list of recursion step types.
@@ -547,11 +744,11 @@ struct step_type_list {};
  * \brief Recursion step types of the library in the order of their `recursion_step_kind` values.
  *
  * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`, `gas_pq_step_type`,
- * `gas_joint_step_type`). Host helpers dispatch from `recursion_step_kind` through this list.
+ * `gas_joint_step_type`, `regime2_step_type`). Host helpers dispatch from `recursion_step_kind` through this list.
  *
  * \see step_type_list, gas_step_type, gas_pq_step_type, gas_joint_step_type, visit_step_type(), \ref engine_nodes_recursion
  */
-using library_step_types = step_type_list<gas_step_type, gas_pq_step_type, gas_joint_step_type>;
+using library_step_types = step_type_list<gas_step_type, gas_pq_step_type, gas_joint_step_type, regime2_step_type>;
 
 namespace detail_step {
 template <class... Ts>
