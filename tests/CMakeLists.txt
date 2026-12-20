@@ -390,6 +390,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_joint_fit.cpp
   engine/test_recursion_joint_outer.cpp
   engine/test_recursion_joint_outer_criterion.cpp
+  engine/test_recursion_joint_criterion_ref.cpp
   engine/test_recursion_joint_outer_dax.cpp
   engine/test_recursion_joint_score.cpp
   engine/test_recursion_gaspq_outer.cpp
