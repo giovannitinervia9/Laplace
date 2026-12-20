@@ -24,7 +24,8 @@ namespace laplace::engine {
  * \brief How a model combines its units into the objective.
  *
  * `sum`: a contribution per unit, summed (every model without a recursion). `recursion`: the units of each series
- * are linked by a recursive step (row_recursion). `weighted_sum` and `log_sum_exp` are declared and refused.
+ * are linked by a recursive step (row_recursion). `log_sum_exp` gives a latent class per group (row_model_spec::latent_classes, see
+ * latent_class_model.hpp); `weighted_sum` is declared and refused.
  * \see row_reduction, row_recursion, \ref engine_nodes_recursion
  */
 enum class row_reduction_kind : int { sum = 0, recursion = 1, weighted_sum = 2, log_sum_exp = 3 };
@@ -268,7 +269,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   recursion_view rv;
   const row_reduction& red = s.reduction;
   if (red.kind == row_reduction_kind::sum) return rv;
-  if (red.kind != row_reduction_kind::recursion) refuse_recursion("weighted_sum and log_sum_exp are not in this version");
+  if (red.kind != row_reduction_kind::recursion) refuse_recursion("weighted_sum is not in this version");
   const row_recursion& c = red.recursion;
   const int n = static_cast<int>(order.size());
   const int R = s.n_predictors;
