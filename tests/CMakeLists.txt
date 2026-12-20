@@ -253,6 +253,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_mixture_criterion.cpp
   engine/test_regime_step.cpp
   engine/test_regime_inner.cpp
+  engine/test_regime_outer.cpp
+  engine/test_regime_criterion.cpp
   engine/test_unit_record.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp
@@ -381,6 +383,19 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_list_student_t1_inner.cpp
   engine/test_recursion_inst_list_student_t1_outer4.cpp
   engine/test_recursion_inst_list_student_t1_outer5.cpp
+  engine/test_recursion_inst_regime2_inner.cpp
+  engine/test_recursion_inst_regime2_inner_s34.cpp
+  engine/test_recursion_inst_regime2_inner_v12.cpp
+  engine/test_recursion_inst_regime2_inner_v34.cpp
+  engine/test_recursion_inst_regime2_outer.cpp
+  engine/test_recursion_inst_regime2_outer_s34.cpp
+  engine/test_recursion_inst_regime2_outer_v1.cpp
+  engine/test_recursion_inst_regime2_outer_v2.cpp
+  engine/test_recursion_inst_regime2_outer_v3.cpp
+  engine/test_recursion_inst_regime2_outer_v4.cpp
+  engine/test_recursion_inst_regime2_list_inner.cpp
+  engine/test_recursion_inst_regime2_list_outer4.cpp
+  engine/test_recursion_inst_regime2_list_outer5.cpp
   engine/test_recursion_score_d34.cpp
   engine/test_recursion_outer.cpp
   engine/test_recursion_outer_t.cpp

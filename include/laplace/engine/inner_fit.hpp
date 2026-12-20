@@ -87,7 +87,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
-  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node, which has no expected information, and the observed one was kept
+  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 chain, which have no expected information, and the observed one was kept
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -286,11 +286,24 @@ struct model_access;
 
 // The distrib's parameters theta^(0) from the sample: its own start_value through distrib_start_value(), on
 // the units' responses and data fields, read back with distrib_param_values().
+// Whether D declares a start_value member in any of its three forms (a law without one, such as
+// finite_mixture_distrib, has no start from the data).
+template <class D>
+concept distrib_declares_start =
+    requires(const D d, const distrib::distrib_sample_summary s) { d.start_value(s); } ||
+    requires(const D d, const std::vector<double> v) { d.start_value(v); } ||
+    requires(const D d, const std::vector<double> v) { d.start_value(v, v); };
+
 template <class D>
 std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
+  if constexpr (!distrib_declares_start<D>) {
+    (void)m, (void)y, (void)data;
+    throw std::invalid_argument("row_model_start_value: the model's distrib declares no start; give x0");
+  } else {
   const D d = distrib::distrib_start_value(detail_rows::model_instance<D>(m), y, data);
   const auto a = distrib::distrib_param_values(d);
   return std::vector<double>(a.begin(), a.end());
+  }
 }
 
 [[noreturn]] inline void refuse(const std::string& what) {
@@ -676,9 +689,9 @@ class row_model_objective {
     if (curvature_ == row_curvature::observed_else_expected && last_level_ == 2) {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
-      } else if (model_->view.has_response) {
-        // a response through a node has no expected information in this version: H keeps the observed one,
-        // which the optimizer's own rule for a matrix without a factor then handles
+      } else if (model_->view.has_response || (model_->rec.n_series > 0 && model_->rec.step == 3)) {
+        // a response through a node and a regime2 chain have no expected information in this version: H keeps
+        // the observed one, which the optimizer's own rule for a matrix without a factor then handles
         ++counts_.expected_unavailable;
       } else {
         assemble(x, 3);

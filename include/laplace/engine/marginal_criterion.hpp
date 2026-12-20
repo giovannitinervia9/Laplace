@@ -402,7 +402,8 @@ class laplace_marginal_criterion {
       build_kinks();
     }
     if constexpr (distrib_list_compiles_recursion_v<List>) {
-      if (m.rec.n_series > 0) cold_ = row_model_start_values<List>(m);
+      // regime2 has no start of its own (row_model_start_values refuses it): the given x0 only
+      if (m.rec.n_series > 0 && m.rec.step != 3) cold_ = row_model_start_values<List>(m);
     }
   }
 

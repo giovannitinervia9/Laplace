@@ -15,6 +15,7 @@
 #include <laplace/engine/row_kernels.hpp>
 
 #include "engine_models.hpp"
+#include "recursion_models.hpp"
 
 #include <doctest/doctest.h>
 
@@ -111,3 +112,18 @@ inline std::vector<double> dense_information(const le::row_model& m, const le::r
 }
 
 }  // namespace regime_test
+
+// The recursion passes of the two-state chain and the criterion kernels of its list, compiled once in
+// test_recursion_inst_regime2_*.cpp (see recursion_instances.hpp); a program that does not link those units
+// defines LAPLACE_TEST_NO_EXTERN_INSTANCES.
+#ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
+LAPLACE_TEST_RECURSION_INNER(extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_OUTER(extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_test::poisson_mixture)
+LAPLACE_TEST_RECURSION_LIST(extern, regime_test::regime_distribs)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_test::regime_distribs, 4)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_test::regime_distribs, 5)
+#endif
