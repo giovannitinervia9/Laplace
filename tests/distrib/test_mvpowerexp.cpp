@@ -53,74 +53,10 @@
 #endif
 
 // a named namespace: the kernels must sit in functions with external linkage
+#include "mvpowerexp_common.hpp"
+
 namespace mvpowerexp_test {
-
-namespace ld = laplace::distrib;
-namespace lp = laplace::pdmat;
-namespace quad = laplace::math::quad;
-using log_chol = lp::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>;
-using scaled_ar1 = lp::unit_diagonal_scaled_pdmat<lp::ar1_pdmat>;
-
-constexpr int max_d = 5, max_q = 11, max_out = 210;  // C(5 + 6 - 1, 6)
 const char* sname[] = {"diagonal", "ar1", "compound_symmetry", "log_cholesky", "scaled_ar1", "factor_analytic"};
-
-template <class D, int A, int K>
-KOKKOS_INLINE_FUNCTION bool block_ak(const D& g, const typename D::state_type& st, const double* y, const double* mu,
-                                     const int* idx, double* out, double* w) {
-  return g.template logpdf_dk<K, A>(st, y, mu, idx, out, w);
-}
-template <class D, int A>
-KOKKOS_INLINE_FUNCTION bool block_a(const D& g, const typename D::state_type& st, int K, const double* y,
-                                    const double* mu, const int* idx, double* out, double* w) {
-  switch (K) {
-    case 0: return block_ak<D, A, 0>(g, st, y, mu, idx, out, w);
-    case 1: if constexpr (A <= 5) return block_ak<D, A, 1>(g, st, y, mu, idx, out, w); break;
-    case 2: if constexpr (A <= 4) return block_ak<D, A, 2>(g, st, y, mu, idx, out, w); break;
-    case 3: if constexpr (A <= 3) return block_ak<D, A, 3>(g, st, y, mu, idx, out, w); break;
-    case 4: if constexpr (A <= 2) return block_ak<D, A, 4>(g, st, y, mu, idx, out, w); break;
-    case 5: if constexpr (A <= 1) return block_ak<D, A, 5>(g, st, y, mu, idx, out, w); break;
-    case 6: if constexpr (A == 0) return block_ak<D, A, 6>(g, st, y, mu, idx, out, w); break;
-  }
-  return false;
-}
-template <class D>
-KOKKOS_INLINE_FUNCTION void eval_d(const D& g, int A, int K, const double* th, const double* y, const double* mu,
-                                   const int* idx, double* out, double* w, bool table) {
-  for (int k = 0; k < max_out; ++k) out[k] = 0.0;
-  auto st = g.theta_state(th, w);
-  double* ws = w + g.state_size();
-  if (table) {
-    double* tab = ws + g.scratch_size();  // the theta table of order 3 after the scratch
-    for (int e = 0; e < g.theta_table_entries(3); ++e) g.fill_theta_table_entry(st, 3, e, tab, ws);
-    st = g.with_theta_table(st, 3, tab);
-  }
-  switch (A) {
-    case 0: block_a<D, 0>(g, st, K, y, mu, idx, out, ws); break;
-    case 1: block_a<D, 1>(g, st, K, y, mu, idx, out, ws); break;
-    case 2: block_a<D, 2>(g, st, K, y, mu, idx, out, ws); break;
-    case 3: block_a<D, 3>(g, st, K, y, mu, idx, out, ws); break;
-    case 4: block_a<D, 4>(g, st, K, y, mu, idx, out, ws); break;
-    case 5: block_a<D, 5>(g, st, K, y, mu, idx, out, ws); break;
-    default: block_a<D, 6>(g, st, K, y, mu, idx, out, ws); break;
-  }
-}
-template <class S>
-KOKKOS_INLINE_FUNCTION void eval_s(const S& s, int param, int A, int K, const double* th, const double* y,
-                                   const double* mu, const int* idx, double* out, double* w, bool table) {
-  if (param == 1) eval_d(ld::mvpowerexp1_distrib<S>(s), A, K, th, y, mu, idx, out, w, table);
-  else eval_d(ld::mvpowerexp2_distrib<S>(s), A, K, th, y, mu, idx, out, w, table);
-}
-KOKKOS_INLINE_FUNCTION void eval_any(int structure, int d, int param, int A, int K, const double* th, const double* y,
-                                     const double* mu, const int* idx, double* out, double* w, bool table = false) {
-  switch (structure) {
-    case 0: eval_s(lp::diagonal_pdmat(d), param, A, K, th, y, mu, idx, out, w, table); break;
-    case 1: eval_s(lp::ar1_pdmat(d), param, A, K, th, y, mu, idx, out, w, table); break;
-    case 2: eval_s(lp::compound_symmetry_pdmat(d), param, A, K, th, y, mu, idx, out, w, table); break;
-    case 3: eval_s(log_chol(d), param, A, K, th, y, mu, idx, out, w, table); break;
-    case 4: eval_s(scaled_ar1(lp::ar1_pdmat(d)), param, A, K, th, y, mu, idx, out, w, table); break;
-    default: eval_s(lp::factor_analytic_pdmat(d, 1), param, A, K, th, y, mu, idx, out, w, table); break;
-  }
-}
 
 template <class S>
 int work_of(const S& s) {
@@ -139,9 +75,6 @@ int work_any(int structure, int d) {
     case 4: return work_of(scaled_ar1(lp::ar1_pdmat(d)));
     default: return work_of(lp::factor_analytic_pdmat(d, 1));
   }
-}
-KOKKOS_INLINE_FUNCTION int n_struct_params(int s, int d) {
-  return s == 0 ? d : s == 1 || s == 2 ? 1 : s == 3 ? d * (d + 1) / 2 : s == 4 ? d + 1 : 2 * d;
 }
 
 std::vector<double> hex_list(const std::string& s) {
@@ -202,13 +135,6 @@ std::vector<Case> read_cases(const std::string& path) {
   return cases;
 }
 
-struct DeviceCases {
-  Kokkos::View<int* [5]> meta;
-  Kokkos::View<double* [max_q]> theta;
-  Kokkos::View<double* [max_d]> y, mu;
-  Kokkos::View<int* [6]> idx;
-  int work = 0;
-};
 
 DeviceCases upload(const std::vector<Case>& cs) {
   const int n = int(cs.size());
@@ -243,27 +169,12 @@ DeviceCases upload(const std::vector<Case>& cs) {
 // not on the thread stack: at d = 5 and A = 6 it is 210 doubles.
 void evaluate(const DeviceCases& dc, Kokkos::View<double* [max_out]> val, double theta_sign, bool swap,
               bool table = false) {
-  const int n = int(dc.meta.extent(0));
-  Kokkos::View<double**, Kokkos::LayoutRight> work("work", n, dc.work + max_out);
-  auto meta = dc.meta;
-  auto theta = dc.theta;
-  auto ys = dc.y;
-  auto mus = dc.mu;
-  auto idxs = dc.idx;
-  Kokkos::parallel_for(
-      "mvpowerexp_cases", n, KOKKOS_LAMBDA(int g) {
-        const int param = swap ? 3 - meta(g, 0) : meta(g, 0), s = meta(g, 1), d = meta(g, 2), A = meta(g, 3),
-                  K = meta(g, 4);
-        const int q = n_struct_params(s, d);
-        double th[max_q], y[max_d], mu[max_d];
-        int idx[6];
-        for (int k = 0; k < max_q; ++k) th[k] = k < q ? theta_sign * theta(g, k) : theta(g, k);
-        for (int k = 0; k < max_d; ++k) y[k] = ys(g, k), mu[k] = mus(g, k);
-        for (int k = 0; k < 6; ++k) idx[k] = idxs(g, k);
-        double* out = &work(g, 0);
-        eval_any(s, d, param, A, K, th, y, mu, idx, out, &work(g, max_out), table && K <= 3);
-        for (int k = 0; k < max_out; ++k) val(g, k) = out[k];
-      });
+  evaluate_structure<0>(dc, val, theta_sign, swap, table);
+  evaluate_structure<1>(dc, val, theta_sign, swap, table);
+  evaluate_structure<2>(dc, val, theta_sign, swap, table);
+  evaluate_structure<3>(dc, val, theta_sign, swap, table);
+  evaluate_structure<4>(dc, val, theta_sign, swap, table);
+  evaluate_structure<5>(dc, val, theta_sign, swap, table);
 }
 
 // the scale of a block: the largest |ref| over the entries and tuples of the

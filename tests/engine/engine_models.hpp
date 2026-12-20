@@ -399,3 +399,5 @@ inline prototype_fit lk3_gamma_model(const char* path, double rho, double c0) {
 }
 
 }  // namespace engine_test
+
+#include "engine_instances.hpp"

@@ -43,6 +43,27 @@ LAPLACE_HD void infl_law(const W& w, double* m, double* g) {
   infl_order<4>(w, m, g);
 }
 
+// orders K0 .. K1 of the law alone, written where infl_law writes them: a kernel per range of orders keeps
+// each device entry small (the laws whose kernels were the heaviest run orders 0..2, 3 and 4 in three units)
+template <class W, int K>
+constexpr int infl_offset() {
+  constexpr int P = W::n_params, NP = ld::sym_tensor<P, 2>::size;
+  if constexpr (K == 0) return 0;
+  else if constexpr (K == 1) return NP;
+  else return infl_offset<W, K - 1>() + NP * ld::sym_tensor<P, K - 1>::size;
+}
+
+template <int K0, int K1, class W>
+LAPLACE_HD void infl_law_orders(const W& w, double* m, double* g) {
+  m += infl_offset<W, K0>();
+  g += infl_offset<W, K0>();
+  if constexpr (K0 <= 0 && 0 <= K1) infl_order<0>(w, m, g);
+  if constexpr (K0 <= 1 && 1 <= K1) infl_order<1>(w, m, g);
+  if constexpr (K0 <= 2 && 2 <= K1) infl_order<2>(w, m, g);
+  if constexpr (K0 <= 3 && 3 <= K1) infl_order<3>(w, m, g);
+  if constexpr (K0 <= 4 && 4 <= K1) infl_order<4>(w, m, g);
+}
+
 using infl_view = Kokkos::View<double**, Kokkos::LayoutRight>;
 
 // par: one row per cell (parent, na, p1, p2, n, c0, c1, u0, u1); each launch writes rows m(i, .) and
@@ -53,3 +74,12 @@ void infl_launch_nb1(const infl_view& par, const infl_view& m, const infl_view& 
 void infl_launch_nb2(const infl_view& par, const infl_view& m, const infl_view& g);
 void infl_launch_bb1(const infl_view& par, const infl_view& m, const infl_view& g);
 void infl_launch_bb2(const infl_view& par, const infl_view& m, const infl_view& g);
+// orders 3 and 4 of the laws split by order, in test_atom_inflated_info_<law>_k<3|4>.cpp
+void infl_launch_nb2_k3(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_nb2_k4(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_bb2_k3(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_bb2_k4(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_nb1_k3(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_nb1_k4(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_bb1_k3(const infl_view& par, const infl_view& m, const infl_view& g);
+void infl_launch_bb1_k4(const infl_view& par, const infl_view& m, const infl_view& g);

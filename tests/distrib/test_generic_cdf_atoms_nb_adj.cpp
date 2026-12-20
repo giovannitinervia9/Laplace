@@ -1,4 +1,6 @@
-// Device kernels for negbin2 with one adjusted atom in test_generic_cdf_atoms.cpp.
+// Device kernels for negbin2 with one adjusted atom in test_generic_cdf_atoms.cpp (orders 5 and 6 on the default
+// space in _k5, _k6, the host space in _host and
+// _host56).
 #include "generic_cdf_atoms_common.hpp"
 
 struct cdf_atoms_law_nb_adj {
@@ -17,8 +19,15 @@ struct cdf_atoms_law_nb_adj {
 };
 
 void cdf_atoms_launch_nb_adj(const std::vector<double>& par, std::vector<double>& out, bool on_host) {
-  if (on_host) cdf_atoms_launch_in_space<Kokkos::DefaultHostExecutionSpace, cdf_atoms_law_nb_adj>(par, out);
-  else cdf_atoms_launch_in_space<Kokkos::DefaultExecutionSpace, cdf_atoms_law_nb_adj>(par, out);
+  if (on_host) {
+    cdf_atoms_launch_nb_adj_host(par, out);
+    cdf_atoms_launch_nb_adj_host56(par, out);
+  }
+  else {
+    cdf_atoms_launch_in_space<Kokkos::DefaultExecutionSpace, cdf_atoms_law_nb_adj, 0, 4>(par, out);
+    cdf_atoms_launch_nb_adj_k5(par, out);
+    cdf_atoms_launch_nb_adj_k6(par, out);
+  }
 }
 
 void quantile_atoms_launch_nb_adj(const std::vector<double>& par, std::vector<double>& out) {

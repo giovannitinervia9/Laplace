@@ -70,9 +70,25 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_generic_discrete_atoms.cpp
   distrib/test_generic_cdf_atoms.cpp
   distrib/test_generic_cdf_atoms_bb_adj.cpp
+  distrib/test_generic_cdf_atoms_bb_adj_k5.cpp
+  distrib/test_generic_cdf_atoms_bb_adj_k6.cpp
+  distrib/test_generic_cdf_atoms_bb_adj_host.cpp
+  distrib/test_generic_cdf_atoms_bb_adj_host56.cpp
   distrib/test_generic_cdf_atoms_bb_infl.cpp
+  distrib/test_generic_cdf_atoms_bb_infl_k5.cpp
+  distrib/test_generic_cdf_atoms_bb_infl_k6.cpp
+  distrib/test_generic_cdf_atoms_bb_infl_host.cpp
+  distrib/test_generic_cdf_atoms_bb_infl_host56.cpp
   distrib/test_generic_cdf_atoms_nb_adj.cpp
+  distrib/test_generic_cdf_atoms_nb_adj_k5.cpp
+  distrib/test_generic_cdf_atoms_nb_adj_k6.cpp
+  distrib/test_generic_cdf_atoms_nb_adj_host.cpp
+  distrib/test_generic_cdf_atoms_nb_adj_host56.cpp
   distrib/test_generic_cdf_atoms_nb_infl.cpp
+  distrib/test_generic_cdf_atoms_nb_infl_k5.cpp
+  distrib/test_generic_cdf_atoms_nb_infl_k6.cpp
+  distrib/test_generic_cdf_atoms_nb_infl_host.cpp
+  distrib/test_generic_cdf_atoms_nb_infl_host56.cpp
   distrib/test_generic_cdf_atoms_po_adj.cpp
   distrib/test_generic_cdf_atoms_po_infl.cpp
   distrib/test_generic_cdf_atoms_po_two.cpp
@@ -80,22 +96,54 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_atom_inflated_info_po1.cpp
   distrib/test_atom_inflated_info_po2.cpp
   distrib/test_atom_inflated_info_nb1.cpp
+  distrib/test_atom_inflated_info_nb1_k3.cpp
+  distrib/test_atom_inflated_info_nb1_k4.cpp
   distrib/test_atom_inflated_info_nb2.cpp
+  distrib/test_atom_inflated_info_nb2_k3.cpp
+  distrib/test_atom_inflated_info_nb2_k4.cpp
   distrib/test_atom_inflated_info_bb1.cpp
+  distrib/test_atom_inflated_info_bb1_k3.cpp
+  distrib/test_atom_inflated_info_bb1_k4.cpp
   distrib/test_atom_inflated_info_bb2.cpp
+  distrib/test_atom_inflated_info_bb2_k3.cpp
+  distrib/test_atom_inflated_info_bb2_k4.cpp
   distrib/test_removed_points_info.cpp
   distrib/test_removed_points_info_tpo.cpp
   distrib/test_removed_points_info_tnb.cpp
+  distrib/test_removed_points_info_tnb_k3.cpp
+  distrib/test_removed_points_info_tnb_k4.cpp
+  distrib/test_removed_points_info_tnb_k4g.cpp
   distrib/test_removed_points_info_apo1.cpp
   distrib/test_removed_points_info_apo2.cpp
   distrib/test_removed_points_info_anb1.cpp
+  distrib/test_removed_points_info_anb1_k3.cpp
+  distrib/test_removed_points_info_anb1_k4.cpp
+  distrib/test_removed_points_info_anb1_k4g.cpp
   distrib/test_removed_points_info_anb2.cpp
+  distrib/test_removed_points_info_anb2_k3.cpp
+  distrib/test_removed_points_info_anb2_k4.cpp
+  distrib/test_removed_points_info_anb2_k4g.cpp
   distrib/test_atom_window_info_bb_ii.cpp
   distrib/test_atom_window_info_nb2_ai.cpp
   distrib/test_atom_window_info_nb2_trunc.cpp
   distrib/test_discrete_domain.cpp
   distrib/test_param_values.cpp
   distrib/test_y_free_terms.cpp
+  distrib/test_y_free_terms_o_tpo.cpp
+  distrib/test_y_free_terms_o_tnb.cpp
+  distrib/test_y_free_terms_o_tga.cpp
+  distrib/test_y_free_terms_o_apo.cpp
+  distrib/test_y_free_terms_o_inb.cpp
+  distrib/test_y_free_terms_o_mpo.cpp
+  distrib/test_y_free_terms_o_aga.cpp
+  distrib/test_y_free_terms_i_tpo.cpp
+  distrib/test_y_free_terms_i_tpo_h.cpp
+  distrib/test_y_free_terms_i_tga.cpp
+  distrib/test_y_free_terms_i_tga_h.cpp
+  distrib/test_y_free_terms_i_apo.cpp
+  distrib/test_y_free_terms_i_apo_h.cpp
+  distrib/test_y_free_terms_i_mpo.cpp
+  distrib/test_y_free_terms_i_mpo_h.cpp
   distrib/test_generic_cdf_atom_edges.cpp
   distrib/test_start_data.cpp
   distrib/test_pig.cpp
@@ -123,6 +171,13 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mcp_scad_tails.cpp
   distrib/test_powerexp.cpp
   distrib/test_mvgaussian.cpp
+  distrib/test_mvgaussian_s0.cpp
+  distrib/test_mvgaussian_s1.cpp
+  distrib/test_mvgaussian_s2.cpp
+  distrib/test_mvgaussian_s3.cpp
+  distrib/test_mvgaussian_s4.cpp
+  distrib/test_mvgaussian_s5.cpp
+  distrib/test_mvgaussian_s6.cpp
   distrib/test_mvgaussian_rank_deficient.cpp
   distrib/test_mvgaussian_cdf.cpp
   penalty/test_distrib_penalty.cpp
@@ -136,8 +191,20 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_penalty_order5.cpp
   penalty/test_penalty_split.cpp
   distrib/test_mvstudent_t.cpp
+  distrib/test_mvstudent_t_s0.cpp
+  distrib/test_mvstudent_t_s1.cpp
+  distrib/test_mvstudent_t_s2.cpp
+  distrib/test_mvstudent_t_s3.cpp
+  distrib/test_mvstudent_t_s4.cpp
+  distrib/test_mvstudent_t_s5.cpp
   distrib/test_mvstudent_t_improper.cpp
   distrib/test_mvpowerexp.cpp
+  distrib/test_mvpowerexp_s0.cpp
+  distrib/test_mvpowerexp_s1.cpp
+  distrib/test_mvpowerexp_s2.cpp
+  distrib/test_mvpowerexp_s3.cpp
+  distrib/test_mvpowerexp_s4.cpp
+  distrib/test_mvpowerexp_s5.cpp
   distrib/test_shape_starts.cpp
   distrib/test_simplex.cpp
   math/test_chain_pair.cpp
@@ -177,6 +244,58 @@ set(LAPLACE_TEST_SOURCES
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
   engine/test_unit_record.cpp
+  engine/test_engine_inst_gaussian1.cpp
+  engine/test_engine_inst_gaussian1_outer45.cpp
+  engine/test_engine_inst_gaussian1_smooth.cpp
+  engine/test_engine_inst_gaussian1_smooth_outer45.cpp
+  engine/test_engine_inst_gamma1.cpp
+  engine/test_engine_inst_gamma1_outer45.cpp
+  engine/test_engine_inst_gamma1_smooth.cpp
+  engine/test_engine_inst_gamma1_smooth_outer45.cpp
+  engine/test_engine_inst_student_t1.cpp
+  engine/test_engine_inst_student_t1_outer45.cpp
+  engine/test_engine_inst_student_t1_smooth.cpp
+  engine/test_engine_inst_student_t1_smooth_outer45.cpp
+  engine/test_engine_inst_poisson.cpp
+  engine/test_engine_inst_poisson_outer45.cpp
+  engine/test_engine_inst_poisson_smooth.cpp
+  engine/test_engine_inst_poisson_smooth_outer45.cpp
+  engine/test_engine_inst_bernoulli.cpp
+  engine/test_engine_inst_bernoulli_outer45.cpp
+  engine/test_engine_inst_negbin2.cpp
+  engine/test_engine_inst_negbin2_outer45.cpp
+  engine/test_engine_inst_binomial.cpp
+  engine/test_engine_inst_binomial_outer45.cpp
+  engine/test_engine_inst_betabinom.cpp
+  engine/test_engine_inst_betabinom_outer45.cpp
+  engine/test_engine_inst_ztnb.cpp
+  engine/test_engine_inst_ztnb_outer45.cpp
+  engine/test_engine_inst_trunc_gauss.cpp
+  engine/test_engine_inst_trunc_gauss_outer45.cpp
+  engine/test_engine_inst_trunc_binom.cpp
+  engine/test_engine_inst_trunc_binom_outer45.cpp
+  engine/test_engine_inst_log_gamma.cpp
+  engine/test_engine_inst_log_gamma_outer45.cpp
+  engine/test_engine_inst_held_mean_gamma.cpp
+  engine/test_engine_inst_held_mean_gamma_outer45.cpp
+  engine/test_engine_inst_zero_gamma.cpp
+  engine/test_engine_inst_zero_gamma_outer45.cpp
+  engine/test_engine_inst_ls4.cpp
+  engine/test_engine_inst_ls4_outer45.cpp
+  engine/test_engine_inst_ls5.cpp
+  engine/test_engine_inst_ls5_outer45.cpp
+  engine/test_engine_inst_ls5_smooth.cpp
+  engine/test_engine_inst_ls5_smooth_outer45.cpp
+  engine/test_engine_inst_ls6.cpp
+  engine/test_engine_inst_ls6_outer45.cpp
+  engine/test_engine_inst_ls6_smooth.cpp
+  engine/test_engine_inst_ls6_smooth_outer45.cpp
+  engine/test_engine_inst_ls7.cpp
+  engine/test_engine_inst_ls7_outer45.cpp
+  engine/test_engine_inst_ls8.cpp
+  engine/test_engine_inst_ls8_outer45.cpp
+  engine/test_engine_inst_ls12.cpp
+  engine/test_engine_inst_ls12_outer45.cpp
   engine/test_unit_accumulators.cpp
   engine/test_stack_frame_read.cpp
   engine/test_inner_fit.cpp
