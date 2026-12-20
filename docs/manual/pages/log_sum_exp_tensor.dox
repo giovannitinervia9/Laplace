@@ -1,0 +1,55 @@
+/**
+\defgroup math_log_sum_exp Derivatives of a log-sum-exp
+\brief Value and parameter derivatives to order 6 of the logarithm of a sum of exponentials, shifted by its dominant term.
+
+Defined in `<laplace/math/log_sum_exp_tensor.hpp>` in namespace `laplace::math`. The two functions,
+\ref laplace::math::log_sum_exp_value "log_sum_exp_value()" and \ref laplace::math::log_sum_exp_entry "log_sum_exp_entry()",
+are `LAPLACE_HD`, so they run inside Kokkos kernels on the host and on the device. They take at most
+`log_sum_exp_max_terms` \f$= 8\f$ terms and derivatives of order at most `log_sum_exp_max_order` \f$= 6\f$.
+
+## The function and its derivatives
+
+Let \f$a_0(x), \dots, a_{K-1}(x)\f$ be \f$K\f$ smooth functions of \f$x \in \mathbb{R}^n\f$ and
+\f[
+F(x) = \log \sum_{k=0}^{K-1} e^{a_k(x)}.
+\f]
+Let \f$c^*\f$ be the index of the largest term, \f$b_k = a_k - a_{c^*}\f$ the terms shifted by it, and
+\f$p_k = e^{b_k} / \sum_j e^{b_j}\f$ the weights, which are positive and sum to one. A component of the derivative
+of order \f$m\f$ is taken over \f$m\f$ index positions; let \f$S\f$ be the set of these positions, so that a repeated
+index occupies two distinct positions, and let \f$\partial_B\f$ be the derivative over the positions in a subset
+\f$B \subseteq S\f$. Then
+\f[
+\partial_S F = \partial_S a_{c^*} + \kappa(S),
+\f]
+where \f$\kappa\f$ comes from three recursions over the subsets \f$T \subseteq S\f$, each sum running over the
+subsets \f$B\f$ that contain the least position of \f$T\f$:
+\f[
+E_k(\emptyset) = 1, \qquad E_k(T) = \sum_{\min T \in B \subseteq T} \partial_B b_k \; E_k(T \setminus B),
+\f]
+\f[
+M(T) = \sum_{k} p_k\, E_k(T), \qquad
+\kappa(T) = M(T) - \sum_{\min T \in B \subsetneq T} \kappa(B)\, M(T \setminus B).
+\f]
+Here \f$E_k(T) = e^{-b_k}\, \partial_T e^{b_k}\f$ is the complete Bell polynomial in the derivatives of \f$b_k\f$,
+\f$M(T) = \partial_T f / f\f$ with \f$f = \sum_k e^{b_k}\f$, and the last recursion turns these moments into
+cumulants, so that \f$\kappa(T) = \partial_T \log f\f$. The subsets are bit masks of the \f$m\f$ positions, and each
+recursion costs \f$O(3^m)\f$ operations per term and per component.
+
+The shift by the dominant term keeps the digits when one term holds nearly all the weight, as happens when a
+discrete state is nearly observed. Then \f$\partial_B b_{c^*} = 0\f$ for every \f$B\f$, every other term enters
+\f$M(T)\f$ with a weight of order \f$1 - p_{c^*}\f$, and \f$\kappa(S)\f$ is a small correction to the exact
+\f$\partial_S a_{c^*}\f$, instead of the difference of two large moments.
+
+## Interface
+
+`log_sum_exp_value(K, a, dominant, p)` returns \f$F\f$ as \f$a_{c^*} + \log(1 + \sum_{k \ne c^*} e^{b_k})\f$, with
+`log1p` for the last step. It sets `dominant` to \f$c^*\f$ and writes the weights \f$p_k\f$ to `p`. It returns
+\f$-\infty\f$ when every term is \f$-\infty\f$ and NaN when a term is NaN.
+
+`log_sum_exp_entry(K, p, dominant, idx, m, deriv)` returns one component \f$\partial_S F\f$ of order \f$m\f$, whose
+sorted indices are `idx[0..m-1]`. The accessor `deriv(k, idx, j)` returns the derivative of order \f$j\f$ of
+\f$a_k\f$ over the sorted indices `idx[0..j-1]`, and the function calls it only for terms of positive weight. Because
+it asks for one component of one term at a time, a caller whose terms depend on disjoint blocks of \f$x\f$ answers
+zero for a component that leaves the block, and never builds a dense tensor of each term. The finite mixture
+(\ref distrib_finite_mixture) is such a caller, and its tests measure the accuracy of these functions.
+*/

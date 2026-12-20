@@ -161,6 +161,11 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_vonmises_scale.cpp
   distrib/test_vonmises.cpp
   distrib/test_atom_mixture.cpp
+  distrib/test_finite_mixture_gaussian.cpp
+  distrib/test_finite_mixture_gamma.cpp
+  distrib/test_finite_mixture_poisson.cpp
+  distrib/test_finite_mixture_student.cpp
+  distrib/test_finite_mixture_kernel.cpp
   distrib/test_truncated.cpp
   distrib/test_generic_atoms.cpp
   distrib/test_transformed.cpp
@@ -243,6 +248,9 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_first_order.cpp
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
+  engine/test_mixture_poisson.cpp
+  engine/test_mixture_gaussian.cpp
+  engine/test_mixture_criterion.cpp
   engine/test_unit_record.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp

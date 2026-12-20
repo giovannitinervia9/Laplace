@@ -26,6 +26,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup math_compositions */
 /** \addtogroup chain_pair
 \ingroup math_compositions */
+/** \addtogroup math_log_sum_exp
+\ingroup math_compositions */
 
 /** \addtogroup quadrature
 \ingroup math */
@@ -150,6 +152,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib
 \brief Distributions built from another distribution. */
 /** \addtogroup distrib_atom_mixture
+\ingroup distrib_wrapper */
+/** \addtogroup distrib_finite_mixture
 \ingroup distrib_wrapper */
 /** \addtogroup distrib_truncated
 \ingroup distrib_wrapper */

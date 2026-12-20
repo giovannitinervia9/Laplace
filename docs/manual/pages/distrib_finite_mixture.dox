@@ -1,0 +1,83 @@
+/**
+\defgroup distrib_finite_mixture Finite mixture
+\brief Wrapper mixing \f$K = 2, \dots, 6\f$ components of one distribution, with exact derivatives to order 6.
+
+Defined in `<laplace/distrib/finite_mixture.hpp>` in namespace `laplace::distrib`, this module provides
+\ref laplace::distrib::finite_mixture_distrib "finite_mixture_distrib\<D, K\>". Every member is `LAPLACE_HD`; see
+\ref distrib_core for the shared distribution interface.
+
+## Model and parameters
+
+The law is
+\f[
+f(y) = \sum_{k=0}^{K-1} \pi_k\, f_D(y; \theta_k),
+\f]
+where \f$f_D\f$ is the density or mass of the family `D`, \f$\theta_k\f$ holds the \f$Q =\f$ `D::n_params`
+parameters of component \f$k\f$ (`component[k]`), and the weights \f$\pi_k\f$ are positive and sum to one. The number
+of components \f$K\f$ is part of the type. The weights are given by the \f$K - 1\f$ free coordinates of the additive
+log-ratio map (\ref bijector_coupled "alr_bijector"), with the last component as the reference:
+\f[
+u_k = \log(\pi_k / \pi_{K-1}), \qquad k = 0, \dots, K - 2,
+\f]
+stored in `mix_alr`. Each \f$u_k\f$ ranges over the whole real line, and `log_weights()` returns
+\f$\log \pi_0, \dots, \log \pi_{K-1}\f$.
+
+In `params`, the descriptors of component 0 come first in the family's order, then those of components 1 to
+\f$K - 1\f$, then the coordinates `"mix_alr1"` to `"mix_alr5"`, so that `n_params` \f$= KQ + K - 1\f$ and the first
+parameter is the location of component 0. The law has the family's `kind` and data fields (`n_data`, `data_fields`);
+`at_unit(theta, fields)` builds each component's law of the unit and reads \f$u\f$ after the components' parameters,
+and `param_values()` returns them in the same order.
+
+## Derivatives
+
+With \f$\ell_k = \log f_D(y; \theta_k)\f$ and \f$u_{K-1} = 0\f$,
+\f[
+\log f(y) = G - H, \qquad G = \log \sum_k e^{u_k + \ell_k}, \qquad H = \log \sum_k e^{u_k},
+\f]
+and both \f$G\f$ and \f$H\f$ are log-sum-exps, whose derivatives come from `log_sum_exp_entry()`
+(\ref math_log_sum_exp). The term \f$u_k + \ell_k\f$ depends only on \f$\theta_k\f$ and \f$u_k\f$, so a component of
+its derivative is the family's own derivative when every index lies in block \f$k\f$, \f$1\f$ for the first derivative
+in \f$u_k\f$, and zero otherwise. The mixture's tensor itself is dense, since the weights couple the blocks.
+`logpdf()` (or `logpmf()` for a discrete family) and `logpdf_dk<N>()`, `logpdf_d1()` to `logpdf_d6()` give the
+value and the derivatives to order 6.
+
+When the family has its own `log_cdf`, the law also has `log_cdf()`, `log_ccdf()`, `cdf()`, `ccdf()`, their
+derivatives to order 6 (`log_cdf_dk<N>()`, `log_ccdf_dk<N>()` and the `_d1` to `_d6` members) by the same identity with
+\f$\ell_k\f$ the component's log cumulative, and `quantile()`, by the generic root search for a continuous family and
+the generic search for a discrete one (\ref distrib_generic "the generic routes"). When \f$\log F(y)\f$ lies above
+\f$-\log 2\f$ it is computed as \f$\log(1 - (1 - F(y)))\f$ from \f$\log(1 - F(y))\f$, so a value close to zero keeps
+its digits; \f$\log(1 - F(y))\f$ is computed the same way from \f$\log F(y)\f$.
+
+`support_lower()` and `support_upper()` are the least and the largest of the components' bounds. `center()` is
+\f$\sum_k \pi_k c_k\f$ and `scale()` is \f$\bigl(\sum_k \pi_k (s_k^2 + (c_k - c)^2)\bigr)^{1/2}\f$, where \f$c_k\f$ and
+\f$s_k\f$ are the component's `center()` and `scale()` and \f$c\f$ is the mixture's center. `y_kinks()` gathers the
+components' kinks, at most 8 points, and `param_kinks(j, y)` forwards to the component that owns parameter \f$j\f$, with
+no kink for a weight coordinate.
+
+The law declares no `expected_info()`, so the generic expectation computes the expected information
+(\ref distrib_generic "the generic routes"). It declares no starting value either: a start that puts every component at
+the same point is a stationary point of the likelihood, where the components cannot separate, so the user gives the
+components' starting values. It has no `logpdf_dy_dk()`.
+
+## Accuracy
+
+The references come from `tools/reference/distrib_finite_mixture.py`, which writes the logarithm of the sum in SymPy
+from each component's formula, differentiates it with SymPy, and evaluates it with mpmath at 200 bits (SymPy 1.14.0,
+mpmath 1.3.0). Orders 0 to 4 are checked on every component and orders 5 and 6 on a fixed sample of components, at
+points with overlapping and with well separated components and with weights near the edge of the simplex
+(\f$|u_k| = 8\f$). The error of a component is relative to the largest reference component of the same order at the
+same point. The worst errors on the `gcc` build are:
+
+| Law | \f$K\f$ | orders 0 to 4 | order 5 | order 6 |
+|---|---|---|---|---|
+| `gaussian1`, \f$\log f\f$, \f$\log F\f$, \f$\log(1 - F)\f$ | 2 | \f$4.7 \times 10^{-13}\f$ | \f$7.9 \times 10^{-16}\f$ | \f$5.0 \times 10^{-16}\f$ |
+| `gamma1` | 3 | \f$9.4 \times 10^{-16}\f$ | \f$4.4 \times 10^{-15}\f$ | \f$9.9 \times 10^{-15}\f$ |
+| `poisson` | 2 | \f$7.9 \times 10^{-16}\f$ | \f$3.7 \times 10^{-16}\f$ | \f$1.4 \times 10^{-15}\f$ |
+| `student_t1` | 2 | \f$6.1 \times 10^{-16}\f$ | \f$6.7 \times 10^{-16}\f$ | \f$1.3 \times 10^{-15}\f$ |
+
+The worst `gaussian1` error, \f$4.7 \times 10^{-13}\f$, is in the first derivative of \f$\log F\f$ at \f$y = 4\f$, where
+\f$\log F = -3.5 \times 10^{-5}\f$ and the derivative is the difference of the derivatives of \f$G\f$ and \f$H\f$;
+every other `gaussian1` error up to order 4 is at most \f$1.1 \times 10^{-15}\f$. The tests are
+`tests/distrib/test_finite_mixture_<law>.cpp`, and `tests/distrib/test_finite_mixture_kernel.cpp` evaluates the law
+inside a Kokkos kernel and compares it with the host.
+*/
