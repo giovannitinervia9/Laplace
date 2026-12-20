@@ -1,8 +1,8 @@
 #pragma once
 
-// Order-3 and order-4 outer passes of a gas_pq or gas_joint recursive model (vector state, selected by the Joint
-// template flag) on the nested and crossed routes (row_reduction_kind::recursion, recursion_step_kind::gas_pq or
-// recursion_step_kind::gas_joint). For F(x) = -sum_t l_t(q_t(x)), a symmetric matrix
+// Order-3 and order-4 outer passes of a gas_pq, gas_joint or regime recursive model (vector state, selected by the
+// Joint template flag, which regime shares with gas_joint; its own terms are in recursion_regime_outer.hpp) on the
+// nested and crossed routes (row_reduction_kind::recursion, recursion_step_kind::gas_pq, gas_joint or regime). For F(x) = -sum_t l_t(q_t(x)), a symmetric matrix
 // W = Hi on the information layout, and directions v_0, ..., v_{A-1} (columns of V, A = 0 at order 3), computes
 // tau_c = sum_{r,s} Hi_rs T_rsc = d/dx_c tr(W H(x)) and, when A > 0, T[v_a]_rs = dH[v_a]_rs on the information
 // layout and q_ab = tr(W d2H[v_a, v_b]) for pairs a <= b in lexicographic order, after the vector recursion's
@@ -21,6 +21,7 @@
 // scratch route (a slot of M.scratch_buffer sized at the model's actual widths). Devices are supported on both routes.
 
 #include <laplace/engine/detail/recursion_outer.hpp>
+#include <laplace/engine/detail/recursion_regime_outer.hpp>
 #include <laplace/engine/detail/recursion_vector_passes.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -658,6 +659,9 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
   constexpr int INC = caps::INC;
   constexpr int UC_arr = Joint ? joint_caps<E>::UC : 1;
   constexpr int D2C = Joint ? gas_joint_step_type::max_d2_entries : 1;
+  // the K-state chain (regime) runs only over a finite mixture, whose K sizes its work; any other distrib, plain
+  // gas_joint included, compiles none of it
+  using regime_work = std::conditional_t<regime_outer_v<D, Joint>, regime_outer_work<E, regime_work_states<D>()>, int>;
   const int S = map.S;
   const int n_theta = map.base.rv.n_terms;
   const int NQ = cols.NQ;
@@ -702,6 +706,9 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
     double dv[D2C];
     int nd2 = 0;
     double Mt[NQPC];
+    // the K-state chain's work (regime, recursion_regime_outer.hpp); a finite mixture only
+    regime_work rw;
+    (void)rw;
 
     // nvcc refuses a first capture inside an if constexpr of an extended lambda: name every
     // captured value that the Joint branch reads before the branch.
@@ -744,18 +751,34 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       const joint_step_layout g = joint_layout(rv);
-      gas_joint_step_type::d1(g, w, f1);
-
-      for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, s, Phi2 + s * NQP);
+      vector_step_d1(rv, g, w, f1);
 
       for (int s = 0; s < S; ++s) lam[s] = rv.store(i, rc.lam + s);
+      bool regime_step = false;
+      if constexpr (regime_outer_v<D, Joint>) {
+        if (rv.step == 4) {
+          regime_step = true;
+          regime_outer_begin<E>(rv, w, du, lam, rw);
+          for (int s = 0; s < S; ++s) regime_leaf_d2<E>(rv, rw, f1, s, hu, Phi2 + s * NQP);
+        }
+      }
+      if (!regime_step) {
+        for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, s, Phi2 + s * NQP);
+      }
       for (int j = 0; j < n_u; ++j) {
         double s_val = 0.0;
         for (int s = 0; s < S; ++s) s_val += lam[s] * f1[s * n_in + S + j];
         Lamj[j] = s_val;
       }
       for (int idx = 0; idx < n_u * NQ; ++idx) lk[idx] = 0.0;
-      nd2 = gas_joint_step_type::d2_sparse(g, dk, dj, dl, dv);
+      if constexpr (regime_outer_v<D, Joint>) {
+        if (regime_step) {
+          for (int idx = 0; idx < n_u * NQ; ++idx) lk[idx] = rw.vlam[idx];
+        }
+      }
+      if (!regime_step) {
+        nd2 = gas_joint_step_type::d2_sparse(g, dk, dj, dl, dv);
+      }
       for (int m = 0; m < nd2; ++m) {
         if (dj[m] >= S && dj[m] < S + n_u && dl[m] >= S + n_u) {
           const int j = dj[m] - S;
@@ -871,9 +894,30 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
     }
 
+    if constexpr (regime_outer_v<D, Joint>) {
+      if (rv.step == 4) {
+        // the directions' leaf vectors first (the loop below recomputes them), then the streamed contractions
+        if constexpr (Order4) {
+          for (int ad = 0; ad < A; ++ad)
+            for (int p = 0; p < NQ; ++p) {
+              double s = 0.0;
+              for (int l = 0; l < L; ++l) s += Kt[p * L + l] * V(map.base.global(i, l), ad);
+              ka[ad * NQ + p] = s;
+            }
+        }
+        regime_outer_stream<E>(rv, w, Bh, hu, lam, ka, Order4 ? A : 0, Order4, rw);
+      }
+    }
+
     double alpha[NQC];
     if constexpr (Joint) {
       joint_leaf_d3_trace<E>(rv, NQ, -1.0, out.d3, n_u, Lamj, u3, hu, lk, Bh, alpha);
+      if constexpr (regime_outer_v<D, Joint>) {
+        if (rv.step == 4) {
+          regime_add_jt<E>(rw, rw.F3Glam, alpha);
+          regime_add_trace<E>(rv, rw, rw.vlam, alpha);
+        }
+      }
     } else {
       vector_leaf_d3_trace<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, Bh, alpha);
     }
@@ -919,6 +963,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
         for (int s = 0; s < S; ++s) {
           for (int j = 0; j < n_u; ++j) cus[j] = f1[s * n_in + S + j];
           for (int idx = 0; idx < n_u * NQ; ++idx) ek[idx] = 0.0;
+          if constexpr (regime_outer_v<D, Joint>) {
+            if (rv.step == 4) {
+              for (int idx = 0; idx < n_u * NQ; ++idx) ek[idx] = rw.vk[s][idx];
+            }
+          }
           for (int m = 0; m < nd2; ++m) {
             if (dk[m] == s && dj[m] >= S && dj[m] < S + n_u && dl[m] >= S + n_u) {
               const int j = dj[m] - S;
@@ -927,6 +976,12 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
             }
           }
           joint_leaf_d3_trace<E>(rv, NQ, 0.0, out.d3, n_u, cus, u3, hu, ek, Bh, t3 + s * NQ);
+          if constexpr (regime_outer_v<D, Joint>) {
+            if (rv.step == 4) {
+              regime_add_jt<E>(rw, rw.F3G[s], t3 + s * NQ);
+              regime_add_trace<E>(rv, rw, rw.vk[s], t3 + s * NQ);
+            }
+          }
         }
       } else {
         for (int k = 0; k < S; ++k) {
@@ -952,6 +1007,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
         }
         if constexpr (Joint) {
           joint_leaf_d3_matrix<E>(rv, NQ, -1.0, out.d3, n_u, Lamj, u3, hu, lk, ka + ad * NQ, Dp + ad * NQP);
+          if constexpr (regime_outer_v<D, Joint>) {
+            if (rv.step == 4) {
+              regime_add_matrix<E>(rv, rw, hu, ad, ka + ad * NQ, Dp + ad * NQP);
+            }
+          }
         } else {
           vector_leaf_d3_matrix<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, ka + ad * NQ, Dp + ad * NQP);
         }
@@ -972,6 +1032,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
             for (int s = 0; s < S; ++s) {
               for (int j = 0; j < n_u; ++j) cus[j] = f1[s * n_in + S + j];
               for (int idx = 0; idx < n_u * NQ; ++idx) ek[idx] = 0.0;
+              if constexpr (regime_outer_v<D, Joint>) {
+                if (rv.step == 4) {
+                  for (int idx = 0; idx < n_u * NQ; ++idx) ek[idx] = rw.vk[s][idx];
+                }
+              }
               for (int m = 0; m < nd2; ++m) {
                 if (dk[m] == s && dj[m] >= S && dj[m] < S + n_u && dl[m] >= S + n_u) {
                   const int j = dj[m] - S;
@@ -980,10 +1045,21 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
                 }
               }
               joint_leaf_d3_pair<E>(rv, NQ, 0.0, out.d3, n_u, cus, u3, hu, ek, ka + ad * NQ, ka + bd * NQ, p3_buf);
+              if constexpr (regime_outer_v<D, Joint>) {
+                if (rv.step == 4) {
+                  regime_add_pair<E>(rv, rw, hu, ka, s, ad, bd, p3_buf);
+                }
+              }
               for (int p = 0; p < NQ; ++p) os(i, cols.P3kk + (ab * S + s) * NQ + p) = p3_buf[p];
             }
-            os(i, cols.c4 + ab) =
+            double c4 =
                 joint_leaf_d4_trace<E>(rv, NQ, -1.0, out.d4, n_u, Lamj, u4, u3, lk, ka + ad * NQ, ka + bd * NQ, Bh);
+            if constexpr (regime_outer_v<D, Joint>) {
+              if (rv.step == 4) {
+                c4 += regime_c4<E>(rv, rw, hu, Bh, ka, ad, bd);
+              }
+            }
+            os(i, cols.c4 + ab) = c4;
           } else {
             for (int k = 0; k < S; ++k) {
               for (int a = 0; a < NQ; ++a) ek[a] = 0.0;
@@ -1471,7 +1547,7 @@ void vector_outer_recursive_at(const row_model& m, const D& instance, const xvie
   (void)vector_path_pass<D, E>(M, rv, instance, x);
   vector_step_gradient_pass<D, E>(M, rv, instance, x);
   vector_forward_backward_pass<E>(M, rv, !rv.crossed, true);
-  if (rv.step == 2) {
+  if (rv.step == 2 || rv.step == 4) {
     vector_outer_recursive_run<D, E, true>(M, rv, map, instance, x, Hi, V, A, cols, acc);
   } else {
     vector_outer_recursive_run<D, E, false>(M, rv, map, instance, x, Hi, V, A, cols, acc);
@@ -1482,11 +1558,26 @@ template <class D>
 void vector_outer_recursive(const row_model& m, const D& instance, const xview& x,
                             const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
                             int A, const row_model_view::dview& acc) {
+  if (m.rec.step == 4 && A > row_outer_stack_direction_capacity)
+    refuse_recursion("regime: the outer passes take at most 4 directions in this version");
   switch (m.view.R) {
     case 1: vector_outer_recursive_at<D, 1>(m, instance, x, Hi, V, A, acc); break;
     case 2: vector_outer_recursive_at<D, 2>(m, instance, x, Hi, V, A, acc); break;
     case 3: vector_outer_recursive_at<D, 3>(m, instance, x, Hi, V, A, acc); break;
-    default: vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
+    case 4: vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
+    default:
+      // 5 to 8 predictors: a regime chain of 3 or 4 states only (recursion_model.hpp refuses the rest)
+      if constexpr (regime_wide_distrib<D>()) {
+        switch (m.view.R) {
+          case 5: vector_outer_recursive_at<D, 5>(m, instance, x, Hi, V, A, acc); break;
+          case 6: vector_outer_recursive_at<D, 6>(m, instance, x, Hi, V, A, acc); break;
+          case 7: vector_outer_recursive_at<D, 7>(m, instance, x, Hi, V, A, acc); break;
+          default: vector_outer_recursive_at<D, 8>(m, instance, x, Hi, V, A, acc); break;
+        }
+      } else {
+        vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc);
+      }
+      break;
   }
 }
 

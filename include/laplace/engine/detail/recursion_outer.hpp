@@ -951,9 +951,8 @@ template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
-  if (m.rec.step == 4)
-    refuse_recursion("regime: the outer passes of a chain of more than two states are not in this version");
-  if (m.rec.step == 1 || m.rec.step == 2) {
+  if (m.rec.step == 4) check_regime<D>(m);
+  if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) {
     vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
     return;
   }

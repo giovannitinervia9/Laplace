@@ -143,8 +143,8 @@ inline inner_reference read_inner_reference(const std::string& file, int N) {
 
 }  // namespace regime_k_test
 
-// The vector passes of the chains of 3 and 4 states, at 1 to 8 linear predictors, and the inner kernels of their
-// lists, compiled once in test_recursion_inst_regimek*.cpp; a program that does not link those units defines
+// The inner and outer passes of the chains of 3 and 4 states, at 1 to 8 linear predictors on the vector route, and
+// the kernels of their lists, compiled once in test_recursion_inst_regimek*.cpp; a program that does not link those units defines
 // LAPLACE_TEST_NO_EXTERN_INSTANCES.
 #define LAPLACE_TEST_RECURSION_WIDE_E(M, EXT, D) M(EXT, D, 5) M(EXT, D, 6) M(EXT, D, 7) M(EXT, D, 8)
 #ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
@@ -153,9 +153,21 @@ LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, regime_k_
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_k_test::poisson_mixture3)
 LAPLACE_TEST_RECURSION_WIDE_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_k_test::poisson_mixture3)
 LAPLACE_TEST_RECURSION_LIST(extern, regime_k_test::regime3_distribs)
+LAPLACE_TEST_RECURSION_OUTER(extern, regime_k_test::poisson_mixture3)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, regime_k_test::poisson_mixture3)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_k_test::poisson_mixture3)
+LAPLACE_TEST_RECURSION_WIDE_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_k_test::poisson_mixture3)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_k_test::regime3_distribs, 4)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_k_test::regime3_distribs, 5)
 LAPLACE_TEST_RECURSION_INNER(extern, regime_k_test::poisson_mixture4)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, regime_k_test::poisson_mixture4)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_k_test::poisson_mixture4)
 LAPLACE_TEST_RECURSION_WIDE_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_k_test::poisson_mixture4)
 LAPLACE_TEST_RECURSION_LIST(extern, regime_k_test::regime4_distribs)
+LAPLACE_TEST_RECURSION_OUTER(extern, regime_k_test::poisson_mixture4)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, regime_k_test::poisson_mixture4)
+LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_k_test::poisson_mixture4)
+LAPLACE_TEST_RECURSION_WIDE_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_k_test::poisson_mixture4)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_k_test::regime4_distribs, 4)
+LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_k_test::regime4_distribs, 5)
 #endif

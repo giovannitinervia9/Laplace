@@ -682,6 +682,14 @@ void check_regime(const row_model& m) {
                    "(finite_mixture_distrib<D, K>)");
 }
 
+// the number of states K (2 to 4) of a regime chain over D: the mixture's components, 0 when D is not a finite
+// mixture of 2 to 4 components (the outer passes compile the regime terms only for K > 0)
+template <class D>
+constexpr int regime_mixture_states() {
+  if constexpr (has_mixture_components<D>) return D::n_components >= 2 && D::n_components <= 4 ? D::n_components : 0;
+  else return 0;
+}
+
 // a regime chain of 3 or 4 states over D may have 5 to 8 linear predictors: only such a distrib compiles those passes
 template <class D>
 constexpr bool regime_wide_distrib() {
