@@ -1,0 +1,88 @@
+/**
+\addtogroup engine_latent_class
+
+### Model
+
+A latent class per group is a discrete latent variable drawn once for each group of the model's first grouping and
+eliminated by an exact sum. Setting \ref laplace::engine::row_model_spec::reduction "row_model_spec::reduction" to
+\ref laplace::engine::row_reduction_kind "row_reduction_kind::log_sum_exp" and
+\ref laplace::engine::row_model_spec::latent_classes "row_model_spec::latent_classes" to \f$K \in \{2, \dots, 6\}\f$
+selects it. The distrib of every unit is a \ref distrib_finite_mixture "finite mixture" of \f$K\f$ components of one
+family: its parameters are the components' \f$\theta_{i0}, \dots, \theta_{i,K-1}\f$ (\f$Q\f$ each), then the
+\f$K - 1\f$ weight coordinates \f$u\f$ on the additive log-ratio chart, with \f$\pi(u) = \mathrm{softmax}(u_0, \dots,
+u_{K-2}, 0)\f$.
+
+Write \f$g\f$ for a group, \f$i \in g\f$ for its units, \f$w_i\f$ for the unit weights, \f$\ell_{ik} = \log
+f(y_i; \theta_{ik})\f$ for the log-density of component \f$k\f$ at unit \f$i\f$, and \f$u_g\f$ for the weight
+coordinates at the group's first unit. Given its class the units of a group are independent, so the group contributes
+\f[
+F_g = \log \sum_{k=0}^{K-1} e^{A_{gk}}, \qquad A_{gk} = \log \pi_k(u_g) + \sum_{i \in g} w_i\, \ell_{ik},
+\f]
+and the objective is \f$-\sum_g F_g\f$ plus the penalties. The weights are read at the group's first unit, so the
+build refuses a weight coordinate that could vary within a group: each must be fed by a linear predictor (not a
+node's output) whose design entries and offset are the same for every unit of a group.
+
+The kernels are compiled only for \ref laplace::engine::latent_class_distrib_list "latent_class_distrib_list\<Ds...\>"
+(\ref laplace::engine::distrib_list_compiles_latent_v "distrib_list_compiles_latent_v" is `true`), whose distribs are
+finite mixtures; a latent-class model assembled through another list is refused, and so is a mixture whose number of
+components is not `latent_classes`.
+
+### Derivatives
+
+With \f$p_{gk} = e^{A_{gk} - F_g}\f$ the posterior of class \f$k\f$, the derivatives of \f$F_g\f$ in the model
+coordinates are the joint cumulants under \f$p_g\f$ of the derivatives of the \f$A_{gk}\f$, summed over the partitions
+of the derivative's indices (the formula of the \ref distrib_finite_mixture "finite mixture" page). With \f$g_k, H_k\f$
+the gradient and Hessian of \f$A_{gk}\f$ and \f$\delta_k = g_k - \sum_j p_j g_j\f$,
+\f[
+\nabla F_g = \sum_k p_k g_k, \qquad \nabla^2 F_g = \sum_k p_k H_k + \sum_k p_k\, \delta_k \delta_k^\top .
+\f]
+Each \f$H_k\f$ (and each derivative of higher order) is a sum over the group's units of the usual unit term, from
+component \f$k\f$'s log-density derivatives times \f$w_i\f$ and, at the group's first unit, the derivatives of
+\f$\log \pi_k\f$ in the weights (\f$\partial_j \log\pi_k = [j = k] - \pi_j\f$, and for order \f$m \ge 2\f$ minus the
+cumulant of order \f$m\f$ of the one-hot vector of the categorical law \f$\pi\f$). The products of the
+\f$\delta_k\f$ fill the group's block densely, on positions the information layout already holds for the group.
+The posterior comes from the \f$A_{gk}\f$ shifted by the largest, so a class that is nearly certain costs no accuracy.
+
+One thread takes one group and walks its units twice: the first sweep gives the \f$A_{gk}\f$ and \f$g_k\f$, the second
+the sums that need the posterior. For the observed information the second sweep is one ordinary unit call: the chain
+rule from the parameters to the linear predictors is linear in the distrib's derivative tensors, and component
+\f$k\f$'s tensors sit on its own parameters, so they enter scaled by \f$p_k\f$. The outer passes of orders 3 and 4
+(\ref engine_outer_passes) apply the same expansion to \f$\tau\f$, \f$T[v_a]\f$ and \f$q_{ab}\f$; the class terms that
+need the inverse Hessian on the group's slots (\f$\mathrm{tr}(H^{-1} H_k)\f$, \f$H^{-1}\delta_k\f$, \f$H_k v_a\f$)
+are formed per group.
+
+### Limits of this version
+
+Refused with `std::invalid_argument`: more than one grouping (`row_model_spec::crossed` not empty); the run-time form
+of the node layer (more than 4 linear predictors or 8 distrib parameters) and more than `row_stack_local_capacity`
+local slots; more than 64 design entries per unit; a smooth_of_value node; a response through a node; the expected
+information (the inner fit keeps the observed one under `row_curvature::observed_else_expected`, and the criterion
+refuses it in the determinant); the outer pass of order 5, and with it the cubic correction of a penalty with kinks;
+more than 8 outer directions. A finite mixture declares no start, so the inner fit needs `x0`.
+
+### Accuracy
+
+The references come from the definition, \f$F_g\f$ as the log of the sum over the classes, with mpmath 1.3.0 at
+60 digits (`tools/reference/engine_latent_class_reference.py`, data drawn with NumPy). Three models are measured:
+Poisson with \f$K = 2\f$ and a random intercept shared by the components, over 6 groups, one of which is nearly
+certain of its class (\f$|A_{g0} - A_{g1}| = 141\f$ at the point of the inner test, 124 at the criterion's mode);
+Poisson with \f$K = 3\f$; Gaussian with \f$K = 2\f$ and a scale shared by the components. The largest relative errors on
+gcc are:
+
+| quantity | Poisson \f$K = 2\f$ | Poisson \f$K = 3\f$ | Gaussian \f$K = 2\f$ |
+|---|---|---|---|
+| value | 0 | 0 | 1.7e-16 |
+| gradient | 1.7e-15 | 1.1e-15 | 3.3e-15 |
+| observed information | 1.1e-14 | 2.3e-15 | 1.8e-14 |
+
+The Laplace criterion of the Poisson \f$K = 2\f$ model with \f$\tau = e^u\f$ on the random intercept, at
+\f$u = \log 0.4\f$, matches the reference (an inner Newton and \f$V'\f$, \f$V''\f$ by mpmath's differences, at 40 and
+60 digits, which agree to 7.2e-42) on the `dense`, `selected` and `automatic` inverse routes: \f$V\f$ 1.4e-16,
+\f$V'\f$ 1.9e-16, \f$V''\f$ 1.8e-16, the inner mode 1.7e-16. The inner objective of a mixture has several local minima,
+and the inner fit reaches the one of its own start's basin. With one unit per group, the model equals the sum of
+the units' mixture log-densities; the two agree to 2.3e-15 in the gradient and 8.8e-15 in the outer pass of order 4.
+The outer passes match central differences of the lower orders: \f$T[v]\f$ to 8.8e-10, \f$q_{ab}\f$ to 1.1e-9 and
+\f$\tau\f$ to 4.7e-9, relative to their scale.
+
+\see \ref distrib_finite_mixture, \ref engine_outer_passes, \ref engine_marginal_laplace
+*/

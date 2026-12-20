@@ -487,6 +487,7 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
 // the node layer's run-time form of the outer passes (E, P at run time, arrays in a workspace)
 #include <laplace/engine/detail/runtime_outer.hpp>
 #include <laplace/engine/detail/recursion_outer.hpp>
+#include <laplace/engine/detail/latent_class_outer.hpp>
 
 namespace laplace::engine {
 
@@ -910,6 +911,39 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
   if (order == 5 && MaxOrder < 5)
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
   if (order < 3 || order > 5) throw std::invalid_argument("assemble_outer_row_model: the order must be 3, 4 or 5");
+  if (m.latent.n_classes > 0) {  // a latent class per group: detail/latent_class_outer.hpp
+    if (order == 5 || n_cumulant_vectors != 0 || info == marginal_determinant_information::expected)
+      throw std::invalid_argument("assemble_outer_row_model: on a model with a latent class per group order 5, a third "
+                                  "cumulant and the expected information are not in this version");
+    const int nA = order >= 4 ? n_directions : 0;
+    if (nA < 0) throw std::invalid_argument("assemble_outer_row_model: a negative number of directions");
+    if (nA > 0 && static_cast<long>(V.extent(1)) < nA)
+      throw std::invalid_argument("assemble_outer_row_model: V must hold at least n_directions columns");
+    if constexpr (!distrib_list_compiles_latent_v<List>) {
+      throw std::invalid_argument("assemble_outer_row_model: the model has a latent class per group, whose kernels are "
+                                  "compiled only for a latent_class_distrib_list: name the distribs in a "
+                                  "latent_class_distrib_list");
+    } else {
+      const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
+      const int total = lo.size(order);
+      row_model_view::dview acc("laplace::engine::outer_pass", total);
+      bool found = false;
+      [&]<class... Ds>(distrib_list<Ds...>) {
+        int k = 0;
+        ((k++ == m.distrib
+              ? (detail_rows::check_distrib<Ds>(m),
+                 detail_latent::outer_latent<Ds>(m, detail_rows::model_instance<Ds>(m), x, Hi, V, nA, acc),
+                 found = true)
+              : false),
+         ...);
+      }(List{});
+      if (!found) throw std::invalid_argument("assemble_outer_row_model: the distrib index is outside the list");
+      auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), acc);
+      out.assign(h.data(), h.data() + total);
+      if (order == 4) detail_outer::third_pairs_from_directions(m, V, nA, out);
+      return;
+    }
+  }
   if (m.rec.n_series > 0) {
     if (order == 5)
       throw std::invalid_argument("assemble_outer_row_model: on a model with a recursion order 5 is not in this "

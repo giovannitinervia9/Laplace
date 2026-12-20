@@ -142,7 +142,38 @@ void assemble_recursive(const row_model& m, const D& instance, const Kokkos::Vie
 template <class List>
 inline constexpr bool distrib_list_compiles_recursion_v = false;
 
+/**
+ * \ingroup engine_latent_class
+ * \brief A distrib_list whose distribs also get the kernels of a latent class per group
+ *        (row_reduction_kind::log_sum_exp); each must be a finite_mixture_distrib.
+ *
+ * The passes of a latent-class model are compiled only for the distribs of such a list, so that the kernels of every
+ * other model carry none of their code; a latent-class model assembled through another list is refused.
+ * \tparam Ds finite_mixture_distrib types.
+ * \see distrib_list_compiles_latent_v, \ref engine_latent_class
+ */
+template <class... Ds>
+struct latent_class_distrib_list : distrib_list<Ds...> {};
+
+/**
+ * \ingroup engine_latent_class
+ * \brief Whether a type list compiles the kernels of a latent class per group: `true` for latent_class_distrib_list,
+ *        `false` otherwise.
+ * \tparam List A distrib list type.
+ * \see latent_class_distrib_list, \ref engine_latent_class
+ */
+template <class List>
+inline constexpr bool distrib_list_compiles_latent_v = false;
+
+namespace detail_latent {
+template <class D>
+void assemble_latent(const row_model& m, const D& instance, const Kokkos::View<const double*, Kokkos::DefaultExecutionSpace::memory_space>& x,
+                     row_quantity q, const Kokkos::View<double*, Kokkos::DefaultExecutionSpace::memory_space>& acc);
+}  // namespace detail_latent
+
 /// \cond LAPLACE_INTERNAL
+template <class... Ds>
+inline constexpr bool distrib_list_compiles_latent_v<latent_class_distrib_list<Ds...>> = true;
 template <class... Ds>
 inline constexpr bool distrib_list_compiles_smooth_v<smooth_distrib_list<Ds...>> = true;
 template <class... Ds>
@@ -949,10 +980,20 @@ void check_distrib(const row_model& m) {
   }
 }
 
-template <class D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false>
+template <class D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false, bool CompileLatent = false>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
+  if (m.latent.n_classes > 0) {  // a latent class per group: the passes of detail/latent_class_passes.hpp
+    if constexpr (CompileLatent) {
+      detail_latent::assemble_latent<D>(m, model_instance<D>(m), x, q, acc);
+      return;
+    } else {
+      throw std::invalid_argument("assemble_row_model: the model has a latent class per group, whose kernels are "
+                                  "compiled only for a latent_class_distrib_list: name the distribs in a "
+                                  "latent_class_distrib_list");
+    }
+  }
   if (m.rec.n_series > 0) {  // a recursive model: the passes of detail/recursion_passes.hpp
     if constexpr (CompileRec) {
       detail_recursion::assemble_recursive<D>(m, model_instance<D>(m), x, q, acc);
@@ -1028,7 +1069,8 @@ void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, 
     int k = 0;
     ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>,
                                                    distrib_list_compiles_response_v<List>,
-                                                   distrib_list_compiles_recursion_v<List>>(m, x, q, acc),
+                                                   distrib_list_compiles_recursion_v<List>,
+                                                   distrib_list_compiles_latent_v<List>>(m, x, q, acc),
                           found = true)
                         : false),
      ...);
@@ -1089,3 +1131,4 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
 }  // namespace laplace::engine
 
 #include <laplace/engine/detail/recursion_passes.hpp>
+#include <laplace/engine/detail/latent_class_passes.hpp>

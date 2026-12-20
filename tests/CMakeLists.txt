@@ -259,6 +259,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_regime_k_inner.cpp
   engine/test_regime_k_outer.cpp
   engine/test_regime_k_criterion.cpp
+  engine/test_latent_class_inner.cpp
+  engine/test_latent_class_unit.cpp
+  engine/test_latent_class_outer.cpp
+  engine/test_latent_class_criterion.cpp
   engine/test_unit_record.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp
@@ -436,6 +440,13 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_regimek4_outer_v8.cpp
   engine/test_recursion_inst_regimek4_list_outer4.cpp
   engine/test_recursion_inst_regimek4_list_outer5.cpp
+  engine/test_latent_class_inst_p2.cpp
+  engine/test_latent_class_inst_p3.cpp
+  engine/test_latent_class_inst_g2.cpp
+  engine/test_latent_class_inst_outer_p2.cpp
+  engine/test_latent_class_inst_outer_p3.cpp
+  engine/test_latent_class_inst_outer_g2.cpp
+  engine/test_latent_class_inst_list_outer5_p2.cpp
   engine/test_recursion_score_d34.cpp
   engine/test_recursion_outer.cpp
   engine/test_recursion_outer_t.cpp

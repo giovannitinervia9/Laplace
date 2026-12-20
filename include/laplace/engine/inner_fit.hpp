@@ -87,7 +87,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
-  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 chain, which have no expected information, and the observed one was kept
+  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group, which have no expected information, and the observed one was kept
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -689,8 +689,10 @@ class row_model_objective {
     if (curvature_ == row_curvature::observed_else_expected && last_level_ == 2) {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
-      } else if (model_->view.has_response || (model_->rec.n_series > 0 && (model_->rec.step == 3 || model_->rec.step == 4))) {
-        // a response through a node and a regime2 or regime chain have no expected information in this version: H keeps
+      } else if (model_->view.has_response || (model_->rec.n_series > 0 && (model_->rec.step == 3 || model_->rec.step == 4)) ||
+                 model_->latent.n_classes > 0) {
+        // a response through a node, a regime2 or regime chain and a latent class per group have no expected
+        // information in this version: H keeps
         // the observed one, which the optimizer's own rule for a matrix without a factor then handles
         ++counts_.expected_unavailable;
       } else {

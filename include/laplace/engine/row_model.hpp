@@ -47,6 +47,7 @@
 #include <laplace/engine/detail/runtime_layer_sizes.hpp>
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/recursion_model.hpp>
+#include <laplace/engine/detail/latent_class_model.hpp>
 #include <laplace/engine/row_design.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -251,6 +252,7 @@ struct row_model_spec {
   std::size_t scratch_memory_limit = 0;         ///< a number of bytes: what the buffers of the scratch route (row_accumulator_route) may take on the device; 0, the default, means the device's free memory less \f$8N^2\f$ bytes, 170 MB and 10 per cent on a CUDA device, and no bound on the host or on another device, whose free memory is not read
   double device_stack_memory_share = 0.25;     ///< on a CUDA device, the share of the device's memory (free memory plus the stack already reserved) that an outer pass's stack frames may take over the resident threads; a pass whose frame needs more runs on the scratch route. 0 sends every outer pass on a device to the scratch route; the host ignores it
   row_reduction reduction;                      ///< how the units combine: a sum (default) or a recursion along series
+  int latent_classes = 0;                       ///< \f$K\f$, with `reduction.kind` row_reduction_kind::log_sum_exp: a latent class per group of `group`
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
   std::vector<row_coordinate_chart> charts;    ///< coordinate charts (coordinate_chart.hpp): empty for none
 };
@@ -484,6 +486,7 @@ struct row_model {
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
+  detail_latent::latent_view latent;     ///< a latent class per group (n_classes 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /**
@@ -1037,7 +1040,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   // earlier one's slots), and its pairs get -1. A recursion whose series cross a grouping takes the table too, with
   // the clique of each series' slot set among the pairs.
   detail_recursion::recursion_series rs;
-  m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs);
+  if (s.reduction.kind == row_reduction_kind::log_sum_exp) m.latent = detail_latent::build_latent_view(s, order, bb, P, R);
+  else m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs);
   if (any_reader || s.force_position_table || m.rec.crossed) {
     const int L = v.n_local();
     auto pt = Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace>("position_table", nb, std::max(L * (L + 1) / 2, 1));
@@ -1137,6 +1141,12 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
                                   " series slots)", sizeof(double) * static_cast<std::size_t>(
                                   detail_recursion::recursion_series_doubles(m.rec.max_slots, v.n_local(), R, true)),
                                   m.rec.n_series, v.n_coordinates(), s.scratch_memory_limit);
+  if (m.latent.n_classes > 0 && v.width > detail_latent::latent_entry_capacity)
+    detail_latent::refuse_latent("more than " + std::to_string(detail_latent::latent_entry_capacity) +
+                                 " design entries per unit are not in this version");
+  if (m.latent.n_classes > 0 && (row_runtime_layer(v) || v.n_local() > row_stack_local_capacity))
+    detail_latent::refuse_latent("the node layer's run-time form (more than 4 predictors or 8 distrib inputs) and more than " +
+                                 std::to_string(row_stack_local_capacity) + " local slots are not in this version");
   // a regime chain (step 4) compiles its passes at R <= 8 and reads no run-time layer
   if (m.rec.n_series > 0 && row_runtime_layer(v) && !(m.rec.step == 4 && v.n_inputs() <= 8 && v.smooth_node < 0))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");

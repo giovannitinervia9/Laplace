@@ -539,6 +539,9 @@ class laplace_marginal_criterion {
     if (information == marginal_determinant_information::expected && model_->rec.n_series > 0)
       throw std::invalid_argument(
           "laplace_marginal_criterion: the expected information of a model with a recursion is not in this version");
+    if (information == marginal_determinant_information::expected && model_->latent.n_classes > 0)
+      throw std::invalid_argument("laplace_marginal_criterion: the expected information of a model with a latent class "
+                                  "per group is not in this version");
     if (information == marginal_determinant_information::expected && !kinked_terms_.empty())
       throw std::invalid_argument(
           "laplace_marginal_criterion: the expected information with a penalty with kinks is not in this version");
@@ -751,9 +754,9 @@ class laplace_marginal_criterion {
   marginal_kink_integral integral_ = marginal_kink_integral::automatic;
   bool cubic_on() const {
     if (kink_correction_in_use() != marginal_kink_correction::cubic) return false;
-    if (model_->rec.n_series > 0)
-      throw std::invalid_argument("laplace_marginal_criterion: the cubic correction on a model with a recursion is not "
-                                  "in this version; set marginal_kink_correction::none");
+    if (model_->rec.n_series > 0 || model_->latent.n_classes > 0)
+      throw std::invalid_argument("laplace_marginal_criterion: the cubic correction on a model with a recursion or a "
+                                  "latent class per group is not in this version; set marginal_kink_correction::none");
     return true;
   }
   bool ep_on() const {

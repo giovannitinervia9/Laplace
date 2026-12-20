@@ -378,6 +378,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_nodes_recursion Recursive node
 \ingroup engine_nodes
 \brief A state carried from one unit to the next of a series by a score-driven step, as a reduction kind of the model. */
+/** \defgroup engine_latent_class Latent class per group
+\ingroup engine_nodes
+\brief A discrete class drawn once per group and summed out exactly, as a reduction kind of the model. */
 /** \defgroup engine_assembly Derivative assembly
 \ingroup engine
 \brief Kokkos kernels that assemble the derivatives of the log-likelihood over the units. */
