@@ -14,6 +14,7 @@
 //     the fifth derivatives per row and the rest of the order-5 pass's extra time is its contractions.
 #include <laplace/engine/outer_rows.hpp>
 
+#define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
 
 #include <Kokkos_Core.hpp>

@@ -18,6 +18,7 @@
 // per process.
 #include <laplace/engine/marginal_criterion.hpp>
 
+#define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
 
 #include <Kokkos_Core.hpp>

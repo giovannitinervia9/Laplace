@@ -1517,4 +1517,8 @@ inline le::row_model_spec dax_reference_spec(double d, bool force_union = false,
 
 }  // namespace engine_test
 
+// a program that does not link the explicit-instantiation units of the tests (the benchmarks) defines
+// LAPLACE_TEST_NO_EXTERN_INSTANCES and compiles these kernels itself
+#ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "recursion_instances.hpp"
+#endif

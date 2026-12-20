@@ -400,4 +400,8 @@ inline prototype_fit lk3_gamma_model(const char* path, double rho, double c0) {
 
 }  // namespace engine_test
 
+// a program that does not link the explicit-instantiation units of the tests (the benchmarks) defines
+// LAPLACE_TEST_NO_EXTERN_INSTANCES and compiles these kernels itself
+#ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "engine_instances.hpp"
+#endif

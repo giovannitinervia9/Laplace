@@ -24,6 +24,7 @@
 #ifndef LAPLACE_REFERENCE_DIR
 #define LAPLACE_REFERENCE_DIR ""
 #endif
+#define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/recursion_models.hpp"
 
 #include <Kokkos_Core.hpp>

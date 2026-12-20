@@ -21080,3 +21080,20 @@ No mpmath reference of the criterion. The inner problem of the DAX-shaped model 
 Against the parent `d83811d`, 5 alternating runs at 16 threads with both build slots held, median ratio new/parent of each row's median (rows of at least 1 ms): `engine_recursion` `0.987` (`0.862` to `1.035`, 45 rows), `engine_recursion gaspq` `0.993` (`0.870` to `1.058`, 25 rows), `engine_recursion_outer` `1.017` (`0.977` to `1.034`, 16 rows), `engine_recursion_outer gaspq` `0.979` (`0.893` to `1.101`, 20 rows): `gas` and `gas_pq` are not slowed.
 
 **Open.** CUDA was not run. An mpmath reference of the criterion of a model with a joint scaled score; the cost row with three scores.
+
+## The cost of the gas_pq inner passes after piece 7a (2026-12-20)
+
+**What.** Piece 7a runs the inner passes of a `gas_pq` recursion through the helpers of `gas_joint` (term list, level offsets and slots, `joint_caps`), and its timing measured them `3` to `13` per cent slower (16 threads, `pq44_1000` observed information `58.7` against `66.0` ms). This entry locates the cost and records why no code was changed.
+
+**Measured.** `benchmarks/engine_recursion.cpp gaspq` (100 series of 40 and of 1000 units, `gas_pq` orders `(1, 1)`, `(2, 2)`, `(4, 4)`), 8 threads, 5 alternating runs of three builds: `b3b2639` (before 7a), `1bd77b7` (HEAD) and HEAD with the leaf-to-predictor lookup (`joint_leaf_predictor`, a loop over the levels called inside the loops over leaf pairs) replaced by a table filled once per call. The machine was loaded by other work: the ratio HEAD against `b3b2639` of one row in one pair of runs ranged from `0.82` to `1.51`.
+
+| Comparison | Median ratio of row medians (rows of at least 1 ms, 21 rows) | Range over rows |
+|---|---|---|
+| HEAD against `b3b2639` | `1.073` | `0.968` to `1.169` |
+| table against HEAD | `0.993` | `0.944` to `1.043` |
+
+Per quantity on the series of 1000 units, HEAD against `b3b2639`: gradient `1.07` to `1.11`, expected information `1.06` to `1.08`, observed information `1.06` to `1.13`, value `0.98` and `1.00` at orders `(1, 1)` and `(2, 2)`, `1.17` at `(4, 4)`; the rows of the 40-unit series range from `0.93` to `1.12`. Timing each pass separately (fences around the four passes, totals over one whole `gaspq` run, median of 3 runs, ms): path `616` against `638` (`1.04`), step gradient `1259` against `1347` (`1.07`), forward and backward sweeps `175` against `186` (`1.06`), accumulation for the gradient `159` against `158` (`0.99`), for the observed information `1654` against `1743` (`1.05`), for the expected information `622` against `660` (`1.06`).
+
+**What it says.** The cost is spread over the path, the step gradient, the sweeps and the information parts of the accumulation, a few per cent each; no single loop holds it. The lookup table recovers under 1 per cent of the 7 and is not kept. Recovering the rest would take a separate `gas_pq` route of the inner passes beside the joint one (the path, step-gradient and unit passes of `b3b2639`, well over 100 lines), so the code is left as it is.
+
+**Also.** Since `1bd77b7` the four benchmarks that include `tests/engine/recursion_models.hpp` (`engine_recursion`, `_outer`, `_path`, `_starts`) did not link: the header declares the recursion passes `extern template` (`recursion_instances.hpp`), and the benchmarks do not link the units that instantiate them. Since `28480e9` the same holds for `engine_models.hpp` (`engine_instances.hpp`), which the recursion header includes and eight more benchmarks include. A program that defines `LAPLACE_TEST_NO_EXTERN_INSTANCES` before including these headers now skips the extern declarations (those of `recursion_instances.hpp`, of `engine_instances.hpp` and of the wide distribs in `wide_models.hpp`) and compiles the kernels itself; the twelve benchmarks define it.

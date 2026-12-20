@@ -182,6 +182,7 @@ inline laplace::engine::row_model_spec wide_smooth_spec(int P, int n, std::uint6
 
 }  // namespace engine_test
 
+#ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES  // see engine_models.hpp
 // the row kernels of the wide distribs, compiled once (engine_instances.hpp)
 LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<4>, false)
 LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<5>, false)
@@ -191,3 +192,4 @@ LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<8>, false)
 LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<12>, false)
 LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<5>, true)
 LAPLACE_TEST_ENGINE_ALL(extern, engine_test::location_sum_distrib<6>, true)
+#endif

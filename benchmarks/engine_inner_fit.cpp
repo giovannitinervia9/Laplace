@@ -11,6 +11,7 @@
 // time spent in them, and the first coordinates of the fitted point.
 #include <laplace/engine/inner_fit.hpp>
 
+#define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
 
 #include <Kokkos_Core.hpp>

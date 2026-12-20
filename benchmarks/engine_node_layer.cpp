@@ -10,6 +10,7 @@
 #include <laplace/basis/bspline.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
+#define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
 #include "../tests/engine/wide_models.hpp"
 #include "../tests/engine/wide_test_distrib.hpp"
