@@ -263,6 +263,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_unit.cpp
   engine/test_latent_class_outer.cpp
   engine/test_latent_class_criterion.cpp
+  engine/test_latent_class_complete.cpp
   engine/test_unit_record.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp

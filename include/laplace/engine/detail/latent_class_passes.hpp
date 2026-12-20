@@ -6,6 +6,7 @@
 // p_k = exp(A_k - F_g) the posterior of class k, G_k = -grad A_k over the group's local slots and Gbar = sum_k p_k G_k:
 //   gradient    sum_k p_k G_k
 //   information sum_k p_k (-hess A_k) - sum_k p_k (G_k - Gbar)(G_k - Gbar)'
+//   complete-data information sum_k p_k (-hess A_k) (row_quantity::complete_data_information)
 // One thread per group. Sweep 1 over the group's units gives A_k and G_k (the chain rule of each class's tensors);
 // sweep 2 gives sum_k p_k (-hess A_k) as one ordinary unit call, since the chain rule from theta to eta is linear in
 // the distrib's tensors and class k's tensors sit on component k's parameters: they enter scaled by p_k. The
@@ -42,7 +43,7 @@ struct latent_sizes {
   static constexpr int P = D::n_params, KC = D::n_components, QC = latent_component_t<D>::n_params, A0 = KC * QC;
   static constexpr int LC = row_stack_local_capacity;
   static constexpr bool want_g = Q != row_quantity::value;
-  static constexpr bool want_h = Q == row_quantity::observed_information;
+  static constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::complete_data_information;
   static constexpr int NH = want_h ? LC * (LC + 1) / 2 : 1;
 };
 
@@ -147,13 +148,15 @@ void assemble_latent_rows(const row_model& m, const D& instance,
                 detail_layer::row_backward<S::P, row_quantity::observed_information, false>(M, i, xl, vb, 1.0, l1, h, gd,
                                                                                              Hl);
               }
-            // the dense part: - sum_k p_k (G_k - Gbar)(G_k - Gbar)'
-            for (int r = 0; r < L; ++r)
-              for (int s = 0; s <= r; ++s) {
-                double t = 0.0;
-                for (int k = 0; k < S::KC; ++k) t += p[k] * (G[k][r] - gl[r]) * (G[k][s] - gl[s]);
-                Hl[detail_rows::lower_index(r, s)] -= t;
-              }
+            // the dense part of the observed information: - sum_k p_k (G_k - Gbar)(G_k - Gbar)'; the complete-data
+            // information is sweep 2 alone
+            if constexpr (Q == row_quantity::observed_information)
+              for (int r = 0; r < L; ++r)
+                for (int s = 0; s <= r; ++s) {
+                  double t = 0.0;
+                  for (int k = 0; k < S::KC; ++k) t += p[k] * (G[k][r] - gl[r]) * (G[k][s] - gl[s]);
+                  Hl[detail_rows::lower_index(r, s)] -= t;
+                }
             for (int r = 0; r < L; ++r)
               for (int s = 0; s <= r; ++s) {
                 const int pos = M.information_position(b0, r, s);
@@ -180,6 +183,9 @@ void assemble_latent(const row_model& m, const D& instance, const Kokkos::View<c
       case row_quantity::gradient: assemble_latent_rows<D, row_quantity::gradient>(m, instance, x, acc); break;
       case row_quantity::observed_information:
         assemble_latent_rows<D, row_quantity::observed_information>(m, instance, x, acc);
+        break;
+      case row_quantity::complete_data_information:
+        assemble_latent_rows<D, row_quantity::complete_data_information>(m, instance, x, acc);
         break;
       case row_quantity::expected_information:
         throw std::invalid_argument("assemble_row_model: the expected information of a latent class per group is not "

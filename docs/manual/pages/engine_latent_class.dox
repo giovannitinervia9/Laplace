@@ -51,6 +51,38 @@ rule from the parameters to the linear predictors is linear in the distrib's der
 need the inverse Hessian on the group's slots (\f$\mathrm{tr}(H^{-1} H_k)\f$, \f$H^{-1}\delta_k\f$, \f$H_k v_a\f$)
 are formed per group.
 
+### Complete-data information
+
+`row_quantity::complete_data_information` assembles, for a latent class per group only, the first term of the
+observed information without the covariance term:
+
+\f[
+  C = \sum_g \sum_k p_{gk} \bigl(-\nabla^2 A_{gk}\bigr),
+\f]
+
+which is the curvature that EM's M-step sees at the current posterior. Its value and gradient are those of the
+observed pass, and the kernel is the observed one with the subtraction of \f$\sum_k p_k (G_k - \bar G)(G_k - \bar G)^\top\f$
+left out. The inner fit uses it under `row_curvature::observed_else_expected`, where the observed information has no
+positive definite factor and the model has no expected information: \f$C\f$ plus the penalties' curvature is
+written when it has a positive definite factor, which `row_kernel_counts::complete_data_fallbacks` counts and
+\ref laplace::engine::row_model_objective::factorized_curvature "factorized_curvature()" hands to Newton; otherwise the
+observed matrix stays, as before. Both cases are counted in `expected_unavailable`. The marginal criterion keeps the
+observed information in its determinant.
+
+\f$C\f$ is positive semidefinite wherever each class's \f$-\nabla^2 A_{gk}\f$ is. The weights' part,
+\f$-\nabla^2 \log \pi_k = \mathrm{diag}(\pi) - \pi\pi^\top\f$ on the alr coordinates of the first \f$K - 1\f$
+classes, is the same for every \f$k\f$ and positive semidefinite. A unit's part is \f$J^\top (-\nabla^2_\theta \ell) J\f$,
+with \f$J\f$ the map from the coordinates to the component's parameters, when the parameters are linear in the
+coordinates (the linear predictor) and a link node sits in between, so the sign is that of \f$-\partial^2 \ell /
+\partial \eta^2\f$ in each linear predictor \f$\eta\f$. That is \f$b''(\eta) \ge 0\f$ for an exponential family with
+its canonical link and a known dispersion: Poisson with the log link (\f$\mu\f$), Bernoulli and binomial with the logit
+link (\f$\mu(1 - \mu)\f$ per trial), Gaussian with the identity link and the scale held. It is not guaranteed when a
+component carries a scale or shape of its own: a Gaussian in \f$(\mu, \log\sigma)\f$ gives
+\f$-\partial^2 \ell/\partial \mu^2 = 1/\sigma^2\f$, \f$-\partial^2 \ell/\partial (\log\sigma)^2 = 2 r^2\f$ and a
+cross term \f$2 r/\sigma\f$ with \f$r = (y - \mu)/\sigma\f$, whose determinant is \f$-2 r^2/\sigma^2 < 0\f$ for one
+unit away from \f$r = 0\f$; a Student
+\f$t\f$ location is indefinite for \f$|r| > \sqrt{\nu}\f$.
+
 ### Limits of this version
 
 Refused with `std::invalid_argument`: more than one grouping (`row_model_spec::crossed` not empty); the run-time form

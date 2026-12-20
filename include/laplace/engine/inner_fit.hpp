@@ -77,17 +77,18 @@ enum class row_curvature : int { observed = 0, expected = 1, observed_else_expec
  * \brief Counts of row-kernel calls, elapsed assembly time, fallbacks, and cache hits on a row_model_objective.
  *
  * `calls` is indexed by `static_cast<int>(row_quantity)`: `[0]` value, `[1]` gradient,
- * `[2]` observed information, and `[3]` expected information. `seconds` accumulates wall-clock
+ * `[2]` observed information, `[3]` expected information, and `[4]` complete-data information. `seconds` accumulates wall-clock
  * assembly time including host-device transfers.
  *
  * \see row_model_objective, inner_fit_report, \ref engine
  */
 struct row_kernel_counts {
-  long calls[4] = {0, 0, 0, 0};
+  long calls[5] = {0, 0, 0, 0, 0};
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
   long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group, which have no expected information, and the observed one was kept
+  long complete_data_fallbacks = 0;  ///< of the expected_unavailable ones in a model with a latent class per group, times the complete-data information had a positive definite factor and replaced the observed one
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -671,7 +672,9 @@ class row_model_objective {
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
    * `positive_definite` factorization, re-assembles `expected_information` and increments
    * `counts().expected_fallbacks` (in a model whose response comes through a node, which has no expected information,
-   * `H` keeps the observed matrix and `counts().expected_unavailable` is incremented); when an entry of the expected
+   * `H` keeps the observed matrix and `counts().expected_unavailable` is incremented; in a model with a latent class per
+   * group the complete-data information is assembled in its place and written when it has a positive definite
+   * factor, which increments `counts().complete_data_fallbacks`); when an entry of the expected
    * information is not finite, `H` keeps the
    * observed matrix and `counts().expected_not_finite` is incremented.
    *
@@ -693,8 +696,21 @@ class row_model_objective {
                  model_->latent.n_classes > 0) {
         // a response through a node, a regime2 or regime chain and a latent class per group have no expected
         // information in this version: H keeps
-        // the observed one, which the optimizer's own rule for a matrix without a factor then handles
+        // the observed one, which the optimizer's own rule for a matrix without a factor then handles; a latent class
+        // per group takes its complete-data information instead when that one has a factor (a component whose own
+        // curvature is indefinite can leave it without one)
         ++counts_.expected_unavailable;
+        if (model_->latent.n_classes > 0) {
+          assemble(x, 4);
+          write_curvature(x, H);
+          if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
+            check_current_ = true;
+            ++counts_.complete_data_fallbacks;
+          } else {
+            assemble(x, 2);
+            write_curvature(x, H);
+          }
+        }
       } else {
         assemble(x, 3);
         ++counts_.expected_fallbacks;
@@ -714,7 +730,8 @@ class row_model_objective {
    * \brief The positive definite factor of the curvature written by the last value_gradient_curvature(), or `nullptr`.
    *
    * Not null only when that call checked the observed information (`row_curvature::observed_else_expected`)
-   * and found it positive definite: the factor is then of exactly the matrix written into `H`, and
+   * and found it positive definite, or wrote the complete-data information of a latent class per group in its place
+   * and found that one positive definite: the factor is then of exactly the matrix written into `H`, and
    * \ref laplace::optimizers::newton_optimizer "newton_optimizer" solves with it instead of factorizing `H` again.
    * Null after a fallback to the expected information, with the other curvature choices, and after
    * observed_value_gradient_curvature(). Valid while the caller leaves that `H` unchanged.
@@ -768,7 +785,7 @@ class row_model_objective {
   bool check_current_ = false;  // check_ holds the factor of the H last written by value_gradient_curvature()
   row_assembly last_;
   std::vector<double> x_last_;
-  int last_level_ = -1;  // 0 value, 1 gradient, 2 observed, 3 expected
+  int last_level_ = -1;  // 0 value, 1 gradient, 2 observed, 3 expected, 4 complete data
   row_kernel_counts counts_;
   std::vector<int> col_ptr_, row_idx_, pos_;  // sparse: the pattern, and the information position of each entry (-1 if none)
 
@@ -1241,11 +1258,12 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
       have_success = optimizers::optimizer_succeeded(kept.optimizer.status);
       kept_idx = 0;
     } else {
-      for (int k = 0; k < 4; ++k) total.calls[k] += r.kernels.calls[k];
+      for (int k = 0; k < 5; ++k) total.calls[k] += r.kernels.calls[k];
       total.seconds += r.kernels.seconds;
       total.expected_fallbacks += r.kernels.expected_fallbacks;
       total.expected_not_finite += r.kernels.expected_not_finite;
       total.expected_unavailable += r.kernels.expected_unavailable;
+      total.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
       total.reused += r.kernels.reused;
       total.accumulator_route_used = r.kernels.accumulator_route_used;
       const bool ok = optimizers::optimizer_succeeded(r.optimizer.status);

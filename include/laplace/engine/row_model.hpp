@@ -135,11 +135,19 @@ enum class row_accumulator_route : int { stack = 0, scratch = 1 };
  * Each value computes the requested quantity and no higher-order node derivatives:
  * `value` (\f$f\f$, order 0), `gradient` (also \f$\nabla f\f$, order 1),
  * `observed_information` (also the observed Hessian \f$\nabla^2 f\f$, order 2), and
- * `expected_information` (also \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$, order 1).
+ * `expected_information` (also \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$, order 1), and
+ * `complete_data_information` (also the complete-data information of a latent class per group,
+ * \f$\sum_g \sum_k p_{gk} (-\nabla^2 A_{gk})\f$, see \ref engine_latent_class; refused on other models).
  *
  * \see assemble_rows(), assemble_row_model(), \ref engine
  */
-enum class row_quantity : int { value = 0, gradient = 1, observed_information = 2, expected_information = 3 };
+enum class row_quantity : int {
+  value = 0,
+  gradient = 1,
+  observed_information = 2,
+  expected_information = 3,
+  complete_data_information = 4
+};
 
 /**
  * \ingroup engine_model_spec
@@ -535,7 +543,8 @@ inline bool row_runtime_layer(const row_model_view& M) {
 inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity q) {
   const std::size_t L = static_cast<std::size_t>(M.n_local());
   const bool g = q != row_quantity::value;
-  const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information;
+  const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information ||
+                 q == row_quantity::complete_data_information;
   std::size_t d = L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0);
   if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
     d += static_cast<std::size_t>(

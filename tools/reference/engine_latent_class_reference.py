@@ -13,6 +13,8 @@ L_g = sum_k pi_k prod_{i in g} f_k(y_i), and F(c) = -sum_g log L_g. Three models
       c = (b00, b01, b10, b11, s, a, r_0 .. r_3), N = 10; default_rng(59).
 
 1. Inner (every model): F, its gradient and Hessian by mpmath's differences (mp.diff) at 60 digits at X_INNER.
+   With it, the complete-data information sum_g sum_k p_gk (-hess A_gk) at X_INNER, each Hessian by mp.diff of
+   A_gk at 40 digits (engine_latent_class_complete_<m>.csv: kind C, i, j, hi, lo, the lower triangle).
 2. Criterion (p2, unless --inner-only): with r_g ~ N(0, tau^2), tau = exp(u), the inner objective
    F(c) + sum_g (r_g^2 / (2 tau^2) + log tau + log(2 pi) / 2), Newton from X_START to its minimum chat, and
    V(u) = F(chat; u) + (1/2) log det H - (N/2) log(2 pi), H the Hessian at chat; V' and V'' by mp.diff of V (each
@@ -284,6 +286,35 @@ def write_inner(m):
     print(m.name, "inner: F", mp.nstr(F, 20), "Delta:", [mp.nstr(t, 4) for t in m.delta(c)])
 
 
+def complete_data(m, c):
+    # sum over the groups and classes of p_gk (-hess A_gk), each Hessian by mp.diff of A_gk = log pi_k + class term
+    N = m.N
+    C = mp.matrix(N, N)
+    for g in range(m.G):
+        A = [m.log_pi(c)[k] + t for k, t in enumerate(m.class_terms(c, g))]
+        F = lse(A)
+        for k in range(len(A)):
+            pk = mp.exp(A[k] - F)
+            f = lambda *v: m.log_pi(list(v))[k] + m.class_terms(list(v), g)[k]
+            for i in range(N):
+                for j in range(i + 1):
+                    C[i, j] -= pk * mp.diff(f, c, tuple((t == i) + (t == j) for t in range(N)))
+                    C[j, i] = C[i, j]
+    return C
+
+
+def write_complete(m):
+    mp.mp.dps = 40
+    c = [mp.mpf(float(v)) for v in m.x_inner]
+    C = complete_data(m, c)
+    with open(os.path.join(REF, "engine_latent_class_complete_%s.csv" % m.name), "w", newline="\n") as fh:
+        fh.write("kind,i,j,hi,lo\n")
+        for i in range(m.N):
+            for j in range(i + 1):
+                fh.write("C,%d,%d,%s,%s\n" % ((i, j) + tuple(t.hex() for t in split(C[i, j]))))
+    print(m.name, "complete-data information: min eigenvalue", mp.nstr(min(mp.eigsy(C)[0]), 4))
+
+
 def write_criterion(m):
     lo_, hi_ = at(m, 40), at(m, 60)
     worst = mp.mpf(0)
@@ -309,6 +340,7 @@ def main():
     for m in MODELS:
         write_data(m)
         write_inner(m)
+        write_complete(m)
     if "--inner-only" not in sys.argv:
         write_criterion(MODELS[0])
 

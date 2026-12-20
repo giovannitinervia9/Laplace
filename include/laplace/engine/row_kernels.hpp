@@ -938,6 +938,9 @@ void run_quantity_as(const row_model& m, const D& instance, const Kokkos::View<c
       else
         assemble_rows<D, row_quantity::expected_information, Smooth>(m.view, instance, x, acc);
       break;
+    case row_quantity::complete_data_information:  // refused by assemble_row_model_x before any kernel
+      throw std::invalid_argument("assemble_row_model: the complete-data information is defined for a latent class per "
+                                  "group only");
   }
 }
 
@@ -1061,7 +1064,11 @@ void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, 
   const int N = m.n_coordinates();
   const int I = m.view.information_size;
   const bool g = q != row_quantity::value;
-  const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information;
+  const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information ||
+                 q == row_quantity::complete_data_information;
+  if (q == row_quantity::complete_data_information && m.latent.n_classes == 0)
+    throw std::invalid_argument("assemble_row_model: the complete-data information is defined for a latent class per "
+                                "group only (row_reduction_kind::log_sum_exp)");
   const int size = 1 + (g ? N : 0) + (h ? I : 0);
   row_model_view::dview acc("laplace::engine::row_assembly", size);
   bool found = false;
