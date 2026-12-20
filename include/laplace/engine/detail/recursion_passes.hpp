@@ -660,6 +660,35 @@ void check_regime2(const row_model& m) {
   refuse_recursion("regime2: the distrib must be a two-component finite mixture (finite_mixture_distrib<D, 2>)");
 }
 
+// regime reads the scores of the S state predictors as the filtered law less its prior: the law must be a finite
+// mixture of K = S + 1 components whose log-ratio coordinate k (parameter n_params - S + k) is fed by
+// filtered_predictors[k] alone
+template <class D>
+void check_regime(const row_model& m) {
+  if constexpr (has_mixture_components<D>) {
+    const int S = m.rec.n_states;
+    if (D::n_components == S + 1) {
+      for (int j = 0; j < D::n_params; ++j) {
+        const int k = j - (D::n_params - S);  // the log-ratio coordinate of parameter j, or < 0
+        for (int c = 0; c < S; ++c)
+          if ((m.view.param_value[j] == m.rec.score_predictor[c]) != (k == c))
+            refuse_recursion("regime: filtered_predictors[k] must feed the mixture's log-ratio coordinate k and "
+                             "nothing else");
+      }
+      return;
+    }
+  }
+  refuse_recursion("regime: the distrib must be a finite mixture of K = filtered_predictors + 1 components "
+                   "(finite_mixture_distrib<D, K>)");
+}
+
+// a regime chain of 3 or 4 states over D may have 5 to 8 linear predictors: only such a distrib compiles those passes
+template <class D>
+constexpr bool regime_wide_distrib() {
+  if constexpr (has_mixture_components<D>) return D::n_components >= 3;
+  else return false;
+}
+
 // the recursion's passes for distrib D at the model's number of linear predictors (1 to 4)
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
@@ -670,7 +699,13 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
       refuse_recursion("regime2: a hidden Markov chain has no expected information in closed form; use the observed "
                        "information");
   }
-  if (m.rec.step == 1 || m.rec.step == 2) {
+  if (m.rec.step == 4) {
+    check_regime<D>(m);
+    if (q == row_quantity::expected_information)
+      refuse_recursion("regime: a hidden Markov chain has no expected information in closed form; use the observed "
+                       "information");
+  }
+  if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) {
     assemble_recursive_vector<D>(m, instance, x, q, acc);
     return;
   }
@@ -686,7 +721,8 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
   if (m.rec.step == 3) check_regime2<D>(m);
-  if (m.rec.step == 1 || m.rec.step == 2) return recursive_vector_path<D>(m, instance, x);
+  if (m.rec.step == 4) check_regime<D>(m);
+  if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) return recursive_vector_path<D>(m, instance, x);
   switch (m.view.R) {
     case 1: path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: path_pass<D, 2>(m.view, m.rec, instance, x); break;

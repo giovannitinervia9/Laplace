@@ -264,6 +264,74 @@ LAPLACE_HD void joint_step_leaf_d2(const recursion_view& rv, const double* f1, c
   }
 }
 
+// The step of the vector route, chosen at run time: gas_joint's (gas_pq runs as the joint layout) or, with
+// recursion_step_kind::regime, the K-state chain's (regime_step_type, K = S + 1, the same input order (z, u, theta))
+LAPLACE_HD void vector_step_value(const recursion_view& rv, const joint_step_layout& g, const double* w, double* zn) {
+  if (rv.step == 4) regime_step_type::value(rv.n_states + 1, w, zn);
+  else gas_joint_step_type::value(g, w, zn);
+}
+LAPLACE_HD void vector_step_d1(const recursion_view& rv, const joint_step_layout& g, const double* w, double* f1) {
+  if (rv.step == 4) regime_step_type::d1(rv.n_states + 1, w, f1);
+  else gas_joint_step_type::d1(g, w, f1);
+}
+
+// regime: Mt += sum_k lam_k Hphi_k on the NQ leaves (packed pairs), with
+// Hphi_k = sum_j f1[k][S + j] hu_j + J' f2_k J, J (n x NQ) the leaves' derivatives of the step's inputs (unit rows
+// for z and theta, the score's du on the predictor leaves); f2 is dense, so the leaves' second derivative is formed
+// as J' F2 J with F2 = sum_k lam_k f2_k
+template <int E>
+LAPLACE_HD void regime_add_lambda_d2(const recursion_view& rv, const double* w, const double* f1, const double* du,
+                                     const double* hu, const double* lam, double* Mt) {
+  constexpr int NQC = joint_caps<E>::NQC;
+  constexpr int NP = E * (E + 1) / 2;
+  constexpr int IN = regime_step_type::n_inputs;
+  constexpr int IN2 = IN * (IN + 1) / 2;
+  const int S = rv.n_states, K = S + 1, n = regime_step_type::n_step_inputs(K);
+  const int n_theta = rv.n_terms, NQ = E + S + n_theta, nt = n * (n + 1) / 2;
+  for (int a = 0; a < NQ; ++a) {
+    const int ca = joint_leaf_predictor(a, E, rv);
+    if (ca < 0) continue;
+    for (int b = a; b < NQ; ++b) {
+      const int cb = joint_leaf_predictor(b, E, rv);
+      if (cb < 0) continue;
+      const int cab = sorted_pair(ca, cb, E);
+      double v = 0.0;
+      for (int k = 0; k < S; ++k)
+        for (int j = 0; j < S; ++j) v += lam[k] * f1[k * n + S + j] * hu[j * NP + cab];
+      Mt[packed_pair(a, b, NQ)] += v;
+    }
+  }
+  double f2[3 * IN2], F2[IN * IN], J[IN * NQC], T[IN * NQC];
+  regime_step_type::d2(K, w, f2);
+  for (int i = 0; i < n; ++i)
+    for (int j = i; j < n; ++j) {
+      const int t = packed_pair(i, j, n);
+      double v = 0.0;
+      for (int k = 0; k < S; ++k) v += lam[k] * f2[k * nt + t];
+      F2[i * n + j] = F2[j * n + i] = v;
+    }
+  for (int q = 0; q < n * NQ; ++q) J[q] = 0.0;
+  for (int i = 0; i < S; ++i) J[i * NQ + E + i] = 1.0;
+  for (int j = 0; j < S; ++j)
+    for (int a = 0; a < NQ; ++a) {
+      const int ca = joint_leaf_predictor(a, E, rv);
+      if (ca >= 0) J[(S + j) * NQ + a] = du[j * E + ca];
+    }
+  for (int e = 0; e < n_theta; ++e) J[(2 * S + e) * NQ + E + S + e] = 1.0;
+  for (int i = 0; i < n; ++i)
+    for (int b = 0; b < NQ; ++b) {
+      double v = 0.0;
+      for (int j = 0; j < n; ++j) v += F2[i * n + j] * J[j * NQ + b];
+      T[i * NQ + b] = v;
+    }
+  for (int a = 0; a < NQ; ++a)
+    for (int b = a; b < NQ; ++b) {
+      double v = 0.0;
+      for (int i = 0; i < n; ++i) v += J[i * NQ + a] * T[i * NQ + b];
+      Mt[packed_pair(a, b, NQ)] += v;
+    }
+}
+
 // Pass A: the vector path z_t of every series, stored at columns cols.z .. cols.z + S - 1; returns F = -sum_t l_t
 template <class D, int E>
 double vector_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
@@ -305,7 +373,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           const int bi = rv.block_of(i);
           for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
           joint_step_inputs<E>(rv, z, u, x_theta, w);
-          gas_joint_step_type::value(g, w, zn);
+          vector_step_value(rv, g, w, zn);
           for (int lk = 0; lk < rv.n_levels; ++lk) {
             if (rv.level_slot_of[lk] >= 0) zn[rv.level_offset[lk]] += slot_coordinate(M, x, rv.level_slot_of[lk], bi);
           }
@@ -344,7 +412,7 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         const int bi = rv.block_of(i);
         for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
         joint_step_inputs<E>(rv, z, u, x_theta, w);
-        gas_joint_step_type::d1(g, w, f1);
+        vector_step_d1(rv, g, w, f1);
         joint_step_leaf_d1<E>(rv, f1, du, Pmat);
         for (int k = 0; k < S; ++k)
           for (int a = 0; a < NQ; ++a) rv.store(i, cols.P + k * NQ + a) = Pmat[k * NQ + a];
@@ -471,11 +539,17 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       const int bi = rv.block_of(i);
       for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
-      gas_joint_step_type::d1(joint_layout(rv), w, f1);
-      for (int k = 0; k < S; ++k) {
-        const double lamk = rv.store(i, cols.lam + k);
-        joint_step_leaf_d2<E>(rv, f1, du, hu, k, Hk);
-        for (int q = 0; q < NQP; ++q) Mt[q] += lamk * Hk[q];
+      vector_step_d1(rv, joint_layout(rv), w, f1);
+      if (rv.step == 4) {
+        double lam[SC];
+        for (int k = 0; k < S; ++k) lam[k] = rv.store(i, cols.lam + k);
+        regime_add_lambda_d2<E>(rv, w, f1, du, hu, lam, Mt);
+      } else {
+        for (int k = 0; k < S; ++k) {
+          const double lamk = rv.store(i, cols.lam + k);
+          joint_step_leaf_d2<E>(rv, f1, du, hu, k, Hk);
+          for (int q = 0; q < NQP; ++q) Mt[q] += lamk * Hk[q];
+        }
       }
     } else {
       const auto I = distrib::distrib_expected_info<0>(d);
@@ -800,7 +874,8 @@ void assemble_recursive_vector_at(const row_model& m, const D& instance, const x
   }
 }
 
-// the vector recursion's passes for distrib D at the model's number of linear predictors (1 to 4)
+// the vector recursion's passes for distrib D at the model's number of linear predictors (1 to 4; 5 to 8 for a
+// regime chain of 3 or 4 states, compiled only for such a distrib)
 template <class D>
 void assemble_recursive_vector(const row_model& m, const D& instance, const xview& x, row_quantity q,
                                const row_model_view::dview& acc) {
@@ -808,7 +883,19 @@ void assemble_recursive_vector(const row_model& m, const D& instance, const xvie
     case 1: assemble_recursive_vector_at<D, 1>(m, instance, x, q, acc); break;
     case 2: assemble_recursive_vector_at<D, 2>(m, instance, x, q, acc); break;
     case 3: assemble_recursive_vector_at<D, 3>(m, instance, x, q, acc); break;
-    default: assemble_recursive_vector_at<D, 4>(m, instance, x, q, acc); break;
+    case 4: assemble_recursive_vector_at<D, 4>(m, instance, x, q, acc); break;
+    default:
+      if constexpr (regime_wide_distrib<D>()) {
+        switch (m.view.R) {
+          case 5: assemble_recursive_vector_at<D, 5>(m, instance, x, q, acc); break;
+          case 6: assemble_recursive_vector_at<D, 6>(m, instance, x, q, acc); break;
+          case 7: assemble_recursive_vector_at<D, 7>(m, instance, x, q, acc); break;
+          default: assemble_recursive_vector_at<D, 8>(m, instance, x, q, acc); break;
+        }
+      } else {
+        assemble_recursive_vector_at<D, 4>(m, instance, x, q, acc);
+      }
+      break;
   }
 }
 
@@ -819,7 +906,19 @@ std::vector<double> recursive_vector_path(const row_model& m, const D& instance,
     case 1: vector_path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: vector_path_pass<D, 2>(m.view, m.rec, instance, x); break;
     case 3: vector_path_pass<D, 3>(m.view, m.rec, instance, x); break;
-    default: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
+    case 4: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
+    default:
+      if constexpr (regime_wide_distrib<D>()) {
+        switch (m.view.R) {
+          case 5: vector_path_pass<D, 5>(m.view, m.rec, instance, x); break;
+          case 6: vector_path_pass<D, 6>(m.view, m.rec, instance, x); break;
+          case 7: vector_path_pass<D, 7>(m.view, m.rec, instance, x); break;
+          default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
+        }
+      } else {
+        vector_path_pass<D, 4>(m.view, m.rec, instance, x);
+      }
+      break;
   }
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   std::vector<double> z(m.order.size());
@@ -834,7 +933,19 @@ std::vector<std::vector<double>> recursive_vector_level_paths(const row_model& m
     case 1: vector_path_pass<D, 1>(m.view, m.rec, instance, x); break;
     case 2: vector_path_pass<D, 2>(m.view, m.rec, instance, x); break;
     case 3: vector_path_pass<D, 3>(m.view, m.rec, instance, x); break;
-    default: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
+    case 4: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
+    default:
+      if constexpr (regime_wide_distrib<D>()) {
+        switch (m.view.R) {
+          case 5: vector_path_pass<D, 5>(m.view, m.rec, instance, x); break;
+          case 6: vector_path_pass<D, 6>(m.view, m.rec, instance, x); break;
+          case 7: vector_path_pass<D, 7>(m.view, m.rec, instance, x); break;
+          default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
+        }
+      } else {
+        vector_path_pass<D, 4>(m.view, m.rec, instance, x);
+      }
+      break;
   }
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   const int K = m.rec.n_levels;

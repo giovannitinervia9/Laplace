@@ -618,11 +618,11 @@ TEST_CASE("engine: gas_pq scratch route equals stack route") {
 }
 
 TEST_CASE("engine: gas_pq refusals") {
-  // step = 4 (0 to 3 are gas, gas_pq, gas_joint and regime2)
+  // step = 5 (0 to 4 are gas, gas_pq, gas_joint, regime2 and regime)
   {
     le::row_model_spec s = gaspq_reference_spec("p2q1_free", 0.0);
-    s.reduction.recursion.step = 4;
-    CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("gas, gas_pq, gas_joint or regime2"),
+    s.reduction.recursion.step = 5;
+    CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("gas, gas_pq, gas_joint, regime2 or regime"),
                          std::invalid_argument);
   }
 

@@ -482,9 +482,9 @@ template <class List>
 std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   std::vector<double> base = detail_inner_start::natural_start<List>(m);
   if (m.rec.n_series <= 0) return {row_model_chart_free(m, base)};
-  if (m.rec.step == 3)
-    throw std::invalid_argument("row_model_start_values: a regime2 model has no start; give x0 (a start with the two "
-                                "components at one point is a stationary point of the likelihood)");
+  if (m.rec.step == 3 || m.rec.step == 4)
+    throw std::invalid_argument("row_model_start_values: a regime2 or regime model has no start; give x0 (a start "
+                                "with the components at one point is a stationary point of the likelihood)");
   if (m.rec.step == 1 || m.rec.step == 2) {
     const auto& V = m.view;
     auto set_slot = [&](std::vector<double>& x, int l, double val) {
@@ -689,8 +689,8 @@ class row_model_objective {
     if (curvature_ == row_curvature::observed_else_expected && last_level_ == 2) {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
-      } else if (model_->view.has_response || (model_->rec.n_series > 0 && model_->rec.step == 3)) {
-        // a response through a node and a regime2 chain have no expected information in this version: H keeps
+      } else if (model_->view.has_response || (model_->rec.n_series > 0 && (model_->rec.step == 3 || model_->rec.step == 4))) {
+        // a response through a node and a regime2 or regime chain have no expected information in this version: H keeps
         // the observed one, which the optimizer's own rule for a matrix without a factor then handles
         ++counts_.expected_unavailable;
       } else {

@@ -1137,7 +1137,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
                                   " series slots)", sizeof(double) * static_cast<std::size_t>(
                                   detail_recursion::recursion_series_doubles(m.rec.max_slots, v.n_local(), R, true)),
                                   m.rec.n_series, v.n_coordinates(), s.scratch_memory_limit);
-  if (m.rec.n_series > 0 && row_runtime_layer(v))
+  // a regime chain (step 4) compiles its passes at R <= 8 and reads no run-time layer
+  if (m.rec.n_series > 0 && row_runtime_layer(v) && !(m.rec.step == 4 && v.n_inputs() <= 8 && v.smooth_node < 0))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
   detail_chart::build_chart_instances(s, m);
   return m;

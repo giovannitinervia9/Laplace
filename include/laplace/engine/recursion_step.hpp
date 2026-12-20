@@ -24,10 +24,12 @@ namespace laplace::engine {
  * (gas_joint_step_type).
  * `regime2` is the two-state hidden Markov chain, whose state is the predicted log-odds of state 0 of a two-component
  * finite mixture (regime2_step_type).
+ * `regime` is the hidden Markov chain of 2 to 4 states on the vector route, whose state is the vector of the predicted
+ * log-ratios of a finite mixture (regime_step_type).
  *
  * \see gas_step_type, gas_pq_step_type, gas_joint_step_type, library_step_types, visit_step_type(), declare_step(), \ref engine_nodes_recursion
  */
-enum class recursion_step_kind : int { gas = 0, gas_pq = 1, gas_joint = 2, regime2 = 3 };
+enum class recursion_step_kind : int { gas = 0, gas_pq = 1, gas_joint = 2, regime2 = 3, regime = 4 };
 
 /**
  * \ingroup engine_nodes_recursion
@@ -704,6 +706,275 @@ struct regime2_step_type {
   LAPLACE_HD static void d5(const double* w, double* f) { detail_regime::regime2_fill(w, 5, f); }
 };
 
+namespace detail_regime {
+// The K-state chain (regime_step_type), K = 2 .. 4, S = K - 1. Inputs w = (z_0 .. z_{S-1}, s_0 .. s_{S-1}, gamma),
+// gamma_{e(j,m)} for row j and column m != j in row-major order (e = j S + (m < j ? m : m - 1)).
+struct regimek_parts {
+  int K = 2, S = 1;
+  double pi[4], p[4];   // predicted law pi(z) (softmax of (z, 0)), filtered law p
+  double G[4][4];       // transition matrix, rows softmax of (0 at the diagonal, -gamma_jm)
+  double q[4];          // q_k = sum_j p_j G_jk
+  double dlog[4][6];    // log^(j)(q_k) = (-1)^(j-1) (j-1)! q_k^-j, j = 1 .. 5
+};
+
+// softmax of a[0 .. n-1], shifted by the largest entry
+LAPLACE_HD void regimek_softmax(const double* a, int n, double* out) {
+  double mx = a[0];
+  for (int i = 1; i < n; ++i) mx = a[i] > mx ? a[i] : mx;
+  double sum = 0.0;
+  for (int i = 0; i < n; ++i) sum += (out[i] = Kokkos::exp(a[i] - mx));
+  for (int i = 0; i < n; ++i) out[i] /= sum;
+}
+
+// index of the highest set bit of T > 0
+LAPLACE_HD int regimek_high_bit(int T) {
+  int b = 0;
+  while (T >>= 1) ++b;
+  return b;
+}
+
+LAPLACE_HD int regimek_n_inputs(int K) { return 2 * (K - 1) + K * (K - 1); }
+
+LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
+  regimek_parts r;
+  r.K = K, r.S = K - 1;
+  const int S = r.S;
+  double a[4];
+  for (int k = 0; k < S; ++k) a[k] = w[k];
+  a[S] = 0.0;
+  regimek_softmax(a, K, r.pi);
+  double ssum = 0.0;
+  for (int k = 0; k < S; ++k) r.p[k] = w[S + k] + r.pi[k], ssum += w[S + k];
+  r.p[S] = r.pi[S] - ssum;
+  for (int j = 0; j < K; ++j) {
+    for (int m = 0; m < K; ++m) a[m] = m == j ? 0.0 : -w[2 * S + j * S + (m < j ? m : m - 1)];
+    regimek_softmax(a, K, r.G[j]);
+  }
+  for (int k = 0; k < K; ++k) {
+    double v = 0.0;
+    for (int j = 0; j < K; ++j) v += r.p[j] * r.G[j][k];
+    r.q[k] = v;
+    double fact = 1.0, iq = 1.0;  // (j - 1)!, q^-j
+    for (int j = 1; j <= max_m; ++j) {
+      iq /= v;
+      r.dlog[k][j] = (j % 2 == 1 ? fact : -fact) * iq;
+      fact *= j;
+    }
+  }
+  return r;
+}
+
+// One component of the derivative of order m (1 to 5) of Phi_k = log q_k - log q_S over the sorted inputs
+// idx[0 .. m-1]. The partials of q over every subset T of the m positions come from the softmax partials of pi
+// (z positions) and of the rows of G (gamma positions of one row), by the Leibniz recursion
+// d_{T+b} pi_j = delta_{j b} d_T pi_j - sum_{U subset T} d_U pi_j d_{T \ U} pi_b (for G with the sign of -gamma);
+// then d_T log q = sum_j log^(j)(q) B_j(T), B_1 = dq, B_j(T) = sum over B holding the least position of T of
+// dq(B) B_{j-1}(T \ B).
+LAPLACE_HD double regimek_entry(const regimek_parts& r, int k_out, const int* idx, int m) {
+  constexpr int MM = 32;
+  const int S = r.S, K = r.K;
+  const int full = (1 << m) - 1;
+  int kind[5], var[5], row[5];  // 0 z, 1 s, 2 gamma; z/s index or gamma column; gamma row
+  for (int i = 0; i < m; ++i) {
+    const int v = idx[i];
+    if (v < S) kind[i] = 0, var[i] = v, row[i] = -1;
+    else if (v < 2 * S) kind[i] = 1, var[i] = v - S, row[i] = -1;
+    else {
+      const int e = v - 2 * S, j = e / S, c = e % S;
+      kind[i] = 2, row[i] = j, var[i] = c < j ? c : c + 1;
+    }
+  }
+  int zmask = 0, smask = 0, gmask = 0;
+  for (int i = 0; i < m; ++i) (kind[i] == 0 ? zmask : kind[i] == 1 ? smask : gmask) |= 1 << i;
+  // softmax partials of pi over z-only masks, of G's row over gamma masks of that row
+  double Dz[MM][4], Dg[MM][4];
+  for (int j = 0; j < K; ++j) Dz[0][j] = r.pi[j];
+  for (int T = 1; T <= full; ++T) {
+    if ((T & ~zmask) == 0) {
+      int b = regimek_high_bit(T);
+      const int Tp = T ^ (1 << b), vb = var[b];
+      for (int j = 0; j < K; ++j) {
+        double v = j == vb ? Dz[Tp][j] : 0.0;
+        for (int U = Tp; ; U = (U - 1) & Tp) {
+          v -= Dz[U][j] * Dz[Tp ^ U][vb];
+          if (U == 0) break;
+        }
+        Dz[T][j] = v;
+      }
+    } else if ((T & ~gmask) == 0) {
+      int b = regimek_high_bit(T);
+      const int Tp = T ^ (1 << b), cb = var[b], rb = row[b];
+      bool one_row = true;
+      for (int i = 0; i < m; ++i)
+        if ((T & (1 << i)) && row[i] != rb) one_row = false;
+      if (!one_row) continue;
+      for (int j = 0; j < K; ++j) {
+        // d/d(-gamma) of the row's softmax, so d/dgamma carries a minus sign
+        double v = j == cb ? (Tp ? Dg[Tp][j] : r.G[rb][j]) : 0.0;
+        for (int U = Tp; ; U = (U - 1) & Tp) {
+          const double gu = U ? Dg[U][j] : r.G[rb][j];
+          const double gr = (Tp ^ U) ? Dg[Tp ^ U][cb] : r.G[rb][cb];
+          v -= gu * gr;
+          if (U == 0) break;
+        }
+        Dg[T][j] = -v;
+      }
+    }
+  }
+  // dq over every nonempty mask, for q_{k_out} and q_S
+  double dqa[MM], dqb[MM];
+  for (int T = 1; T <= full; ++T) {
+    const int A = T & (zmask | smask), B = T & gmask;
+    double pa[4];  // d_A p_j
+    bool zero = false;
+    if (A & smask) {
+      if (A != (A & smask) || (A & (A - 1))) zero = true;  // an s with anything else in A, or two s's
+      else {
+        const int i = regimek_high_bit(A);
+        for (int j = 0; j < S; ++j) pa[j] = j == var[i] ? 1.0 : 0.0;
+        pa[S] = -1.0;
+      }
+    } else if (A) {
+      for (int j = 0; j < K; ++j) pa[j] = Dz[A][j];
+    } else {
+      for (int j = 0; j < K; ++j) pa[j] = r.p[j];
+    }
+    if (zero) { dqa[T] = dqb[T] = 0.0; continue; }
+    if (B == 0) {
+      double va = 0.0, vb = 0.0;
+      for (int j = 0; j < K; ++j) va += pa[j] * r.G[j][k_out], vb += pa[j] * r.G[j][S];
+      dqa[T] = va, dqb[T] = vb;
+    } else {
+      const int rb = row[regimek_high_bit(B)];
+      bool one_row = true;
+      for (int i = 0; i < m; ++i)
+        if ((B & (1 << i)) && row[i] != rb) one_row = false;
+      if (!one_row) { dqa[T] = dqb[T] = 0.0; continue; }
+      dqa[T] = pa[rb] * Dg[B][k_out];
+      dqb[T] = pa[rb] * Dg[B][S];
+    }
+  }
+  double total = 0.0;
+  for (int side = 0; side < 2; ++side) {
+    const double* dq = side == 0 ? dqa : dqb;
+    const int kq = side == 0 ? k_out : S;
+    double Bc[MM], Bn[MM];
+    for (int T = 1; T <= full; ++T) Bc[T] = dq[T];
+    double t = r.dlog[kq][1] * Bc[full];
+    for (int j = 2; j <= m; ++j) {
+      for (int T = 1; T <= full; ++T) {
+        const int low = T & -T, rest = T ^ low;
+        double s = 0.0;
+        for (int sub = rest; ; sub = (sub - 1) & rest) {
+          const int Bm = low | sub;
+          if (Bm != T) s += dq[Bm] * Bc[T ^ Bm];
+          if (sub == 0) break;
+        }
+        Bn[T] = s;
+      }
+      for (int T = 1; T <= full; ++T) Bc[T] = Bn[T];
+      t += r.dlog[kq][j] * Bc[full];
+    }
+    total += side == 0 ? t : -t;
+  }
+  return total;
+}
+
+// Number of sorted m-tuples over n inputs, C(n + m - 1, m).
+LAPLACE_HD constexpr int regimek_tuples(int n, int m) {
+  int c = 1;
+  for (int i = 1; i <= m; ++i) c = c * (n + i - 1) / i;
+  return c;
+}
+
+// Fills the derivative of order m: for each output k < S, the sorted tuples in lexicographic order at
+// f[k * regimek_tuples(n, m) + t].
+LAPLACE_HD void regimek_fill(int K, const double* w, int m, double* f) {
+  const regimek_parts r = regimek_prepare(K, w, m);
+  const int n = regimek_n_inputs(K), nt = regimek_tuples(n, m);
+  for (int k = 0; k < r.S; ++k) {
+    int idx[5] = {0, 0, 0, 0, 0};
+    int t = 0;
+    for (;;) {
+      f[k * nt + t++] = regimek_entry(r, k, idx, m);
+      int j = m - 1;
+      while (j >= 0 && idx[j] == n - 1) --j;
+      if (j < 0) break;
+      ++idx[j];
+      for (int l = j + 1; l < m; ++l) idx[l] = idx[j];
+    }
+  }
+}
+}  // namespace detail_regime
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief Step type descriptor for a hidden Markov chain of \f$K\f$ states (\f$2 \le K \le 4\f$), whose state is the
+ * vector of the predicted log-ratios of a \f$K\f$-component finite mixture.
+ *
+ * With \f$S = K - 1\f$, the state is \f$z_k = \log(\pi_{t|t-1}(k) / \pi_{t|t-1}(S))\f$, \f$k < S\f$, the
+ * mixture's log-ratio coordinates (distrib::finite_mixture_distrib), and the scores \f$s_k\f$ of those coordinates
+ * give the filtered law \f$p_k = s_k + \pi_k(z)\f$, \f$p_S = \pi_S(z) - \sum_k s_k\f$. Each row of the transition
+ * matrix is a softmax with its diagonal entry as reference, \f$\gamma_{jm} = \log(\Gamma_{jj} / \Gamma_{jm})\f$
+ * for \f$m \ne j\f$. Reads \f$n = 2S + KS\f$ inputs \f$w = (z_0, \dots, z_{S-1}, s_0, \dots, s_{S-1}, \gamma)\f$,
+ * \f$\gamma\f$ row-major with the diagonal skipped, and computes
+ * \f[
+ * \Phi_k(w) = \log q_k - \log q_S, \qquad q_k = \sum_j p_j \Gamma_{jk}, \qquad k < S.
+ * \f]
+ * At \f$K = 2\f$ this is regime2_step_type with \f$\gamma_0 = \gamma_{01}\f$, \f$\gamma_1 = \gamma_{10}\f$. Since
+ * \f$q_k\f$ lies between the smallest and the largest entry of column \f$k\f$ of \f$\Gamma\f$, the rounding error
+ * of \f$p\f$ reaches \f$\Phi\f$ and its derivatives amplified by at most that column's ratio.
+ * The derivative of order \f$m\f$ is written, for each output \f$k\f$, as the sorted \f$m\f$-tuples of inputs in
+ * lexicographic order (`regime_step_type::n_tuples(K, m)` of them) at `f[k * n_tuples(K, m) + t]`; every order
+ * is nonzero.
+ *
+ * \see recursion_step_kind, regime2_step_type, distrib::finite_mixture_distrib, \ref engine_nodes_recursion
+ */
+struct regime_step_type {
+  /// Step kind tag matching `recursion_step_kind::regime`.
+  static constexpr recursion_step_kind kind = recursion_step_kind::regime;
+  /// Largest number of states.
+  static constexpr int max_states_K = 4;
+  /// Largest number of inputs (at \f$K = 4\f$: \f$2 \cdot 3 + 4 \cdot 3\f$).
+  static constexpr int n_inputs = 18;
+  /// Lag of the state.
+  static constexpr int lag = 1;
+  /// Largest derivative order provided.
+  static constexpr int max_order = 5;
+  /// Largest order with a nonzero derivative.
+  static constexpr int max_nonzero_order = 5;
+  /// Locality of the step (`node_locality::recursive`).
+  static constexpr node_locality locality = node_locality::recursive;
+
+  /// Declares input `j` of the step: every input is smooth and nonlinear.
+  static node_input_declaration input_declaration(int j) { (void)j; return node_input_declaration{}; }
+  /// Number of inputs \f$2(K - 1) + K(K - 1)\f$.
+  LAPLACE_HD static int n_step_inputs(int K) { return detail_regime::regimek_n_inputs(K); }
+  /// Number of sorted \f$m\f$-tuples of inputs per output.
+  LAPLACE_HD static int n_tuples(int K, int m) { return detail_regime::regimek_tuples(n_step_inputs(K), m); }
+
+  /**
+   * \brief Evaluates \f$\Phi_k(w) = \log q_k - \log q_S\f$ into `phi[0 .. K-2]`.
+   * \param K Number of states.
+   * \param w Input array of length `n_step_inputs(K)`.
+   * \param phi Output array of length \f$K - 1\f$.
+   */
+  LAPLACE_HD static void value(int K, const double* w, double* phi) {
+    const detail_regime::regimek_parts r = detail_regime::regimek_prepare(K, w, 0);
+    for (int k = 0; k < K - 1; ++k) phi[k] = Kokkos::log(r.q[k]) - Kokkos::log(r.q[K - 1]);
+  }
+  /// First partial derivatives, `f[k * n + j]`.
+  LAPLACE_HD static void d1(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 1, f); }
+  /// Second partial derivatives, sorted pairs per output.
+  LAPLACE_HD static void d2(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 2, f); }
+  /// Third partial derivatives, sorted triples per output.
+  LAPLACE_HD static void d3(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 3, f); }
+  /// Fourth partial derivatives, sorted quadruples per output.
+  LAPLACE_HD static void d4(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 4, f); }
+  /// Fifth partial derivatives, sorted quintuples per output.
+  LAPLACE_HD static void d5(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 5, f); }
+};
+
 namespace detail_step {
 // The steps of the scalar route (gas, regime2), chosen at run time by the recursion's step kind, so that the
 // scalar passes compile once for both.
@@ -744,11 +1015,12 @@ struct step_type_list {};
  * \brief Recursion step types of the library in the order of their `recursion_step_kind` values.
  *
  * Checked at compile time to follow `recursion_step_kind` order (`gas_step_type`, `gas_pq_step_type`,
- * `gas_joint_step_type`, `regime2_step_type`). Host helpers dispatch from `recursion_step_kind` through this list.
+ * `gas_joint_step_type`, `regime2_step_type`, `regime_step_type`). Host helpers dispatch from `recursion_step_kind` through this list.
  *
  * \see step_type_list, gas_step_type, gas_pq_step_type, gas_joint_step_type, visit_step_type(), \ref engine_nodes_recursion
  */
-using library_step_types = step_type_list<gas_step_type, gas_pq_step_type, gas_joint_step_type, regime2_step_type>;
+using library_step_types =
+    step_type_list<gas_step_type, gas_pq_step_type, gas_joint_step_type, regime2_step_type, regime_step_type>;
 
 namespace detail_step {
 template <class... Ts>

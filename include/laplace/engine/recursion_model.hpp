@@ -107,13 +107,18 @@ struct row_recursion_exog_term {
  * (`n_exog`, `exog`, `exog_terms`). `state_predictor` must equal `filtered_predictors[0]`; `start_given` holds
  * \f$n_{\mathrm{series}} \times K\f$ values in series-major order; `step_slot`, `score_lags`, `state_lags`,
  * `level_slot`, and `start_slot` are not read.
+ * With `step` = 4 (`regime`), a hidden Markov chain of \f$K = S + 1\f$ states (2 to 4): the state is the vector of
+ * the \f$S\f$ log-ratio coordinates of a \f$K\f$-component finite mixture, component \f$k\f$ added to
+ * `filtered_predictors[k]`, which feeds the mixture's log-ratio coordinate \f$k\f$ alone; the step reads the
+ * \f$K S\f$ transition coordinates \f$\gamma_{jm} = \log(\Gamma_{jj}/\Gamma_{jm})\f$ from `step_slot`, row-major with the
+ * diagonal skipped (regime_step_type); `start_slots` (free start) and `start_given` (\f$S\f$ per series) as `gas_joint`.
  * \see row_reduction, gas_step_type, gas_pq_step_type, gas_joint_step_type, \ref engine_nodes_recursion
  */
 struct row_recursion {
   std::vector<int> series;      ///< series of each unit in \f$[0, S)\f$
   std::vector<double> order;    ///< position of each unit in its series, strictly increasing within a series
   int lag = 1;                  ///< the lag of the state; only 1
-  int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`, 3 `regime2`
+  int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`, 3 `regime2`, 4 `regime`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
   std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; empty with `gas_pq` and `gas_joint`
   double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
@@ -125,8 +130,8 @@ struct row_recursion {
   int level_slot = -1;              ///< the step's level \f$\omega\f$: the local slot read at every unit, added to the step; -1 holds it at 0
   int score_lags = 1;               ///< gas_pq: \f$p\f$, the lags of the score, 1 to 4
   int state_lags = 1;               ///< gas_pq: \f$q\f$, the lags of the state, 1 to 4
-  std::vector<int> step_slot;       ///< gas_pq: \f$p + q\f$ local slots, \f$\kappa_1 .. \kappa_p\f$ then \f$\xi_1 .. \xi_q\f$
-  std::vector<int> filtered_predictors;           ///< gas_joint: G_1 .. G_K, the predictors of the levels
+  std::vector<int> step_slot;       ///< gas_pq: \f$p + q\f$ local slots, \f$\kappa_1 .. \kappa_p\f$ then \f$\xi_1 .. \xi_q\f$; regime: the \f$K S\f$ transition slots
+  std::vector<int> filtered_predictors;           ///< gas_joint: G_1 .. G_K, the predictors of the levels; regime: the S state predictors
   std::vector<int> driver_predictors;             ///< gas_joint: the predictors whose score is loaded with no level
   std::vector<row_recursion_term> terms;          ///< gas_joint: the coefficient terms
   std::vector<int> level_slots;                   ///< gas_joint: one per level (or empty); -1 holds that level at 0
@@ -275,8 +280,8 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (c.start != row_recursion_start::stationary && c.start != row_recursion_start::free &&
       c.start != row_recursion_start::given)
     refuse_recursion("start must be stationary, free or given");
-  if (c.step != 0 && c.step != 1 && c.step != 2 && c.step != 3)
-    refuse_recursion("the step must be gas, gas_pq, gas_joint or regime2 (recursion_step_kind)");
+  if (c.step < 0 || c.step > 4)
+    refuse_recursion("the step must be gas, gas_pq, gas_joint, regime2 or regime (recursion_step_kind)");
   if (c.step == 3) {
     if (c.score_power != 0.0)
       refuse_recursion("regime2 reads the unscaled score (the filtered probability less its prior): score_power must be 0");
@@ -289,7 +294,52 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
       for (double v : s.offset[static_cast<std::size_t>(c.state_predictor)])
         if (v != 0.0) refuse_recursion("regime2: the state's predictor carries the predicted log-odds alone; give it no offset");
   }
-  if (c.step != 2) {
+  if (c.step == 4) {
+    const int Sn = static_cast<int>(c.filtered_predictors.size());
+    if (Sn < 1 || Sn > 3) refuse_recursion("regime: 1 to 3 filtered_predictors (a chain of 2 to 4 states)");
+    if (c.score_power != 0.0)
+      refuse_recursion("regime reads the unscaled scores (the filtered law less its prior): score_power must be 0");
+    if (c.state_predictor != c.filtered_predictors[0])
+      refuse_recursion("regime requires state_predictor to equal filtered_predictors[0]");
+    std::vector<bool> seen(static_cast<std::size_t>(R), false);
+    for (int p : c.filtered_predictors) {
+      if (p < 0 || p >= R) refuse_recursion("a filtered_predictor must name a linear predictor");
+      if (seen[static_cast<std::size_t>(p)]) refuse_recursion("filtered_predictors must not repeat a predictor");
+      seen[static_cast<std::size_t>(p)] = true;
+      for (const auto& d : s.design)
+        if (d.predictor == p)
+          refuse_recursion("regime: a state predictor carries its predicted log-ratio alone; give it no design");
+      if (!s.offset.empty() && !s.offset[static_cast<std::size_t>(p)].empty())
+        for (double v : s.offset[static_cast<std::size_t>(p)])
+          if (v != 0.0)
+            refuse_recursion("regime: a state predictor carries its predicted log-ratio alone; give it no offset");
+    }
+    if (!c.driver_predictors.empty() || !c.terms.empty() || !c.level_slots.empty() || c.n_exog != 0 ||
+        !c.exog.empty() || !c.exog_terms.empty())
+      refuse_recursion("regime has no drivers, terms, levels or exogenous terms");
+    if (!c.step_value.empty())
+      refuse_recursion("regime reads its transition coordinates from step_slot (covariates on the transition matrix "
+                       "are not in this version): leave step_value empty");
+    if (static_cast<int>(c.step_slot.size()) != (Sn + 1) * Sn)
+      refuse_recursion("regime: step_slot needs K (K - 1) local slots, the transition coordinates");
+    for (int sl : c.step_slot)
+      if (sl < 0 || sl >= L) refuse_recursion("a step slot must name a local slot");
+    if (c.score_lags != 1 || c.state_lags != 1) refuse_recursion("score_lags and state_lags are read only by gas_pq");
+    if (c.level_slot != -1 || c.start_slot != -1)
+      refuse_recursion("regime has no level, and its free start reads start_slots: leave level_slot and start_slot at -1");
+    if (c.start == row_recursion_start::free) {
+      if (static_cast<int>(c.start_slots.size()) != Sn)
+        refuse_recursion("with the free start, start_slots must have one entry per state component");
+      for (int sl : c.start_slots)
+        if (sl < 0 || sl >= L) refuse_recursion("a start_slots entry must name a local slot");
+      if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
+    } else {
+      if (!c.start_slots.empty()) refuse_recursion("start_slots is read only by the free start");
+      if (c.start == row_recursion_start::stationary && !c.start_given.empty())
+        refuse_recursion("start_given is read only by the given start");
+    }
+  }
+  if (c.step != 2 && c.step != 4) {
     if (c.start == row_recursion_start::stationary) {
       if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
       if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
@@ -320,7 +370,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
       refuse_recursion("step_slot needs score_lags + state_lags local slots");
     for (int sl : c.step_slot)
       if (sl < 0 || sl >= L) refuse_recursion("a step slot must name a local slot");
-  } else {
+  } else if (c.step == 2) {
     const int K_lev = static_cast<int>(c.filtered_predictors.size());
     const int J_drv = static_cast<int>(c.driver_predictors.size());
     if (K_lev < 1 || K_lev > 4) refuse_recursion("gas_joint requires 1 to 4 filtered_predictors");
@@ -416,16 +466,20 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (s.response_value >= 0) refuse_recursion("a response through a node is not in this version");
   for (const auto& nd : s.nodes)
     if (static_cast<int>(nd.kind) == 2) refuse_recursion("a smooth_of_value node is not in this version");  // pointwise_node_kind::smooth_of_value
-  if (R > 4) refuse_recursion("at most 4 linear predictors in this version");
+  if (c.step == 4) {
+    if (R > 8) refuse_recursion("regime: at most 8 linear predictors in this version");
+  } else if (R > 4) {
+    refuse_recursion("at most 4 linear predictors in this version");
+  }
   int S = 0;
   for (int k : c.series) {
     if (k < 0) refuse_recursion("a series index below 0");
     S = std::max(S, k + 1);
   }
   if (c.start == row_recursion_start::given) {
-    const int K_lev = c.step == 2 ? static_cast<int>(c.filtered_predictors.size()) : 1;
+    const int K_lev = c.step == 2 || c.step == 4 ? static_cast<int>(c.filtered_predictors.size()) : 1;
     if (static_cast<int>(c.start_given.size()) != S * K_lev)
-      refuse_recursion(c.step == 2 ? "start_given needs n_series * n_levels entries"
+      refuse_recursion(c.step == 2 || c.step == 4 ? "start_given needs n_series * n_levels entries"
                                    : "start_given needs one entry per series");
     for (double v : c.start_given)
       if (!std::isfinite(v)) refuse_recursion("start_given must be finite");
@@ -490,6 +544,23 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     rv.level_states[0] = rv.n_states;
     rv.level_slot_of[0] = c.level_slot;
     rv.start_slot_of[0] = c.start_slot;
+  } else if (c.step == 4) {
+    // the chain as S levels of one component each, scored at their own predictors, the K S transition coordinates
+    // as the terms' slots (their targets and sources are not read: regime_step_type replaces gas_joint's step)
+    const int Sn = static_cast<int>(c.filtered_predictors.size());
+    rv.n_levels = Sn;
+    rv.n_scores = Sn;
+    rv.n_states = Sn;
+    for (int k = 0; k < Sn; ++k) {
+      rv.score_predictor[k] = c.filtered_predictors[k];
+      rv.level_offset[k] = k;
+      rv.level_states[k] = 1;
+      rv.level_slot_of[k] = -1;
+      rv.start_slot_of[k] = c.start == row_recursion_start::free ? c.start_slots[k] : -1;
+    }
+    rv.n_terms = (Sn + 1) * Sn;
+    rv.n_step_slots = rv.n_terms;
+    for (int e = 0; e < rv.n_terms; ++e) rv.term_slot[e] = c.step_slot[e];
   } else {
     const int K_lev = static_cast<int>(c.filtered_predictors.size());
     const int J_drv = static_cast<int>(c.driver_predictors.size());
