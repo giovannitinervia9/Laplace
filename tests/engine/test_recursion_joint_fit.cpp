@@ -6,6 +6,9 @@
 // Host code: the kernels are launched by the library's functions.
 // This unit: the cases whose models name distrib index 0 only (Student t, nu held: recursive_distribs).
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include "recursion_joint_common.hpp"
 
 using namespace joint_test;
@@ -265,7 +268,13 @@ TEST_CASE("engine: gas_joint with K = 1 equals gas_pq") {
       const auto ho_pq = dense_information(m_pq, run_joint<recursive_distribs>(m_pq, x0, le::row_quantity::observed_information));
       const auto ho_jt = dense_information(m_jt, run_joint<recursive_distribs>(m_jt, x0, le::row_quantity::observed_information));
       REQUIRE(ho_jt.size() == ho_pq.size());
-      for (std::size_t i = 0; i < ho_pq.size(); ++i) CHECK(ho_jt[i] == ho_pq[i]);
+      // gas_pq's observed information runs through its own fast path (pq_unit_terms), so on the device
+      // FMA contraction may round the two routes differently in the last bits; gcc gives equality
+      double ho_scale = 1.0, ho_diff = 0.0;
+      for (std::size_t i = 0; i < ho_pq.size(); ++i) ho_scale = std::max(ho_scale, std::abs(ho_pq[i]));
+      for (std::size_t i = 0; i < ho_pq.size(); ++i) ho_diff = std::max(ho_diff, std::abs(ho_jt[i] - ho_pq[i]));
+      MESSAGE(mname << ": observed information, gas_joint against gas_pq, " << ho_diff / ho_scale << " of the largest entry");
+      CHECK(ho_diff <= 4.0 * std::numeric_limits<double>::epsilon() * ho_scale);  // CUDA worst 1.6e-16, gcc 0
 
       const auto he_pq = dense_information(m_pq, run_joint<recursive_distribs>(m_pq, x0, le::row_quantity::expected_information));
       const auto he_jt = dense_information(m_jt, run_joint<recursive_distribs>(m_jt, x0, le::row_quantity::expected_information));

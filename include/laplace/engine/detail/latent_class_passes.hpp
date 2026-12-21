@@ -70,9 +70,10 @@ void assemble_latent_rows(const row_model& m, const D& instance,
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b0));
         double A[S::KC], pi[S::KC], p[S::KC];
         double G[S::KC][S::want_g ? S::LC : 1];
-        if constexpr (S::want_g)
+        if constexpr (S::want_g) {
           for (int k = 0; k < S::KC; ++k)
             for (int s = 0; s < L; ++s) G[k][s] = 0.0;
+        }
         // sweep 1: A_k and G_k
         for (int b = b0; b < b1; ++b)
           for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
@@ -150,13 +151,14 @@ void assemble_latent_rows(const row_model& m, const D& instance,
               }
             // the dense part of the observed information: - sum_k p_k (G_k - Gbar)(G_k - Gbar)'; the complete-data
             // information is sweep 2 alone
-            if constexpr (Q == row_quantity::observed_information)
+            if constexpr (Q == row_quantity::observed_information) {
               for (int r = 0; r < L; ++r)
                 for (int s = 0; s <= r; ++s) {
                   double t = 0.0;
                   for (int k = 0; k < S::KC; ++k) t += p[k] * (G[k][r] - gl[r]) * (G[k][s] - gl[s]);
                   Hl[detail_rows::lower_index(r, s)] -= t;
                 }
+            }
             for (int r = 0; r < L; ++r)
               for (int s = 0; s <= r; ++s) {
                 const int pos = M.information_position(b0, r, s);

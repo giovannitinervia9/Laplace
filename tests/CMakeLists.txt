@@ -2,9 +2,12 @@
 add_library(laplace_doctest INTERFACE)
 target_include_directories(laplace_doctest SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/third_party)
 
-# One test executable; sources that launch Kokkos kernels are compiled by nvcc
-# in the CUDA build. CTest runs the whole executable; single cases are chosen
-# with doctest's own options (laplace_tests -tc="<name>").
+# Three test executables built from one list: laplace_tests (every module but the engine),
+# laplace_tests_engine (the engine but its recursion) and laplace_tests_recursion (the recursion,
+# regime and chart tests). Windows refuses an executable image of about 2 GB, which the CUDA build
+# of a single executable reached on 2026-12-21. Sources that launch Kokkos kernels are compiled by
+# nvcc in the CUDA build. CTest runs the three executables; single cases are chosen with doctest's
+# own options (laplace_tests_engine -tc="<name>").
 set(LAPLACE_TEST_SOURCES
   core/test_config.cpp
   math/test_special.cpp
@@ -490,17 +493,35 @@ set(LAPLACE_TEST_SOURCES
   sparse/test_supernodal_ldlt.cpp
 )
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-add_executable(laplace_tests main.cpp ${LAPLACE_TEST_SOURCES})
-target_link_libraries(laplace_tests PRIVATE Laplace::laplace Laplace::dense Laplace::sparse laplace_doctest)
-# reference values (tests/data/reference) and the shared measurement helpers (benchmarks/)
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart)")
+set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
+list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
+set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})
+list(FILTER laplace_tests_recursion_sources INCLUDE REGEX "${LAPLACE_RECURSION_REGEX}")
+list(FILTER laplace_tests_engine_sources EXCLUDE REGEX "${LAPLACE_RECURSION_REGEX}")
+# the row kernels the recursion tests read from the engine's instance units (engine_instances.hpp),
+# compiled again for this executable
+list(APPEND laplace_tests_recursion_sources engine/test_engine_inst_gaussian1.cpp
+  engine/test_engine_inst_gaussian1_outer45.cpp engine/test_engine_inst_gamma1.cpp
+  engine/test_engine_inst_gamma1_outer45.cpp engine/test_engine_inst_poisson.cpp
+  engine/test_engine_inst_poisson_outer45.cpp engine/test_engine_inst_student_t1.cpp
+  engine/test_engine_inst_student_t1_outer45.cpp engine/test_engine_inst_negbin2.cpp)
+set(laplace_tests_sources ${LAPLACE_TEST_SOURCES})
+list(FILTER laplace_tests_sources EXCLUDE REGEX "^engine/")
 # The per-thread stack the CUDA build asks the driver for before the first kernel
 # (tests/main.cpp says why; -DLAPLACE_TEST_CUDA_STACK=n to measure another value)
 if(NOT DEFINED LAPLACE_TEST_CUDA_STACK)
   set(LAPLACE_TEST_CUDA_STACK 8192)
 endif()
-target_compile_definitions(laplace_tests PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
-  LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
-target_include_directories(laplace_tests PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
+foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
+  add_executable(${t} main.cpp ${${t}_sources})
+  target_link_libraries(${t} PRIVATE Laplace::laplace Laplace::dense Laplace::sparse laplace_doctest)
+  # reference values (tests/data/reference) and the shared measurement helpers (benchmarks/)
+  target_compile_definitions(${t} PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
+    LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
+  target_include_directories(${t} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()
 
 # The kernel of the scalar-bijector check, one translation unit per total order
 # K = 0..6 (bijector/param_order.cpp compiled seven times), so that nvcc
@@ -514,5 +535,3 @@ foreach(k RANGE 0 6)
   target_include_directories(laplace_param_order_${k} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
   target_link_libraries(laplace_tests PRIVATE laplace_param_order_${k})
 endforeach()
-
-add_test(NAME laplace_tests COMMAND laplace_tests)

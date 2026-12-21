@@ -134,7 +134,7 @@ include/laplace/       the library headers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
-tests/                 doctest suite (one executable, laplace_tests)
+tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion)
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
 tools/reference/       Python scripts that write tests/data/reference
