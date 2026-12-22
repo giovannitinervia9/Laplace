@@ -121,6 +121,9 @@ struct transformed_distrib {
   static_assert(D::kind == distrib_kind::continuous,
                 "transformed_distrib carries a continuous parent: the image of a discrete law under a map is not "
                 "supported on the integers, which is what the discrete routes sum over");
+  static_assert(!distrib_is_censored<D>(),
+                "transformed_distrib cannot wrap a censored distribution: transform the law first, then wrap it in "
+                "censored_distrib");
 
   /// The wrapped distribution.
   D parent;
@@ -149,6 +152,8 @@ struct transformed_distrib {
   static constexpr int y_regularity = D::y_regularity;
   /// Number of per-unit data fields, the parent's (distrib_n_data()).
   static constexpr int n_data = distrib_n_data<D>();
+  /// Whether the unit's data fields hold points of the response's scale, as the parent's (distrib_has_response_bounds()).
+  static constexpr bool has_response_bounds = distrib_has_response_bounds<D>();
   /// Descriptors of the data fields, the parent's (null when it has none).
   static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
 

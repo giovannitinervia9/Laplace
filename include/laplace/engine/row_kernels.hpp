@@ -955,6 +955,21 @@ void check_response_compiled(const row_model& m, bool compiled, const char* wher
                                 "response_distrib_list: name the distribs in a response_distrib_list");
   if (D::kind != distrib::distrib_kind::continuous)
     throw std::invalid_argument(std::string(where) + ": a response through a node needs a continuous distrib");
+  if (distrib::distrib_has_response_bounds<D>())
+    throw std::invalid_argument(std::string(where) +
+                                ": a response through a node needs a distrib whose data fields hold no point of the "
+                                "response's scale: the node would not move the ends of the interval or of the window");
+}
+
+// whether the distrib of the list that model m names is censored, so that it has no expected information
+template <class List>
+bool model_distrib_is_censored(const row_model& m) {
+  bool censored = false;
+  [&]<class... Ds>(distrib_list<Ds...>) {
+    int k = 0;
+    ((censored = censored || (k++ == m.distrib && distrib::distrib_is_censored<Ds>())), ...);
+  }(List{});
+  return censored;
 }
 
 // a model with a smooth_of_value node needs the kernels that only a smooth_distrib_list compiles

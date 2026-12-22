@@ -171,6 +171,9 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_finite_mixture_kernel.cpp
   distrib/test_truncated.cpp
   distrib/test_truncated_tails.cpp
+  distrib/test_censored_continuous.cpp
+  distrib/test_censored_discrete.cpp
+  distrib/test_censored_compositions.cpp
   distrib/test_generic_atoms.cpp
   distrib/test_transformed.cpp
   distrib/test_fixed.cpp
@@ -273,6 +276,21 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_criterion.cpp
   engine/test_latent_class_complete.cpp
   engine/test_unit_record.cpp
+  engine/test_censored_weibull_fit.cpp
+  engine/test_censored_weibull_criterion.cpp
+  engine/test_censored_gauss_fit.cpp
+  engine/test_censored_gauss_criterion.cpp
+  engine/test_censored_poisson_fit.cpp
+  engine/test_censored_poisson_criterion.cpp
+  engine/test_engine_inst_censored_weibull.cpp
+  engine/test_engine_inst_censored_weibull_outer4.cpp
+  engine/test_engine_inst_censored_weibull_outer5.cpp
+  engine/test_engine_inst_censored_gauss.cpp
+  engine/test_engine_inst_censored_gauss_outer4.cpp
+  engine/test_engine_inst_censored_gauss_outer5.cpp
+  engine/test_engine_inst_censored_poisson.cpp
+  engine/test_engine_inst_censored_poisson_outer4.cpp
+  engine/test_engine_inst_censored_poisson_outer5.cpp
   engine/test_engine_inst_gaussian1.cpp
   engine/test_engine_inst_gaussian1_outer45.cpp
   engine/test_engine_inst_gaussian1_smooth.cpp

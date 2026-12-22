@@ -282,6 +282,9 @@ struct y_free_values {
  */
 template <class D, atom_mode... M>
 struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::kind> {
+  static_assert(!distrib_is_censored<D>(),
+                "atom_mixture_distrib cannot wrap a censored distribution: build the atom mixture first, then wrap "
+                "it in censored_distrib");
   /// Number of atoms the wrapper places.
   static constexpr int n_atom_points = static_cast<int>(sizeof...(M));
   static_assert(n_atom_points >= 1 && n_atom_points <= 6,
@@ -372,6 +375,8 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   static constexpr int n_atoms = D::kind == distrib_kind::continuous ? n_atom_points : 0;
   /// Number of per-unit data fields, the parent's (distrib_n_data()).
   static constexpr int n_data = distrib_n_data<D>();
+  /// Whether the unit's data fields hold points of the response's scale, as the parent's (distrib_has_response_bounds()).
+  static constexpr bool has_response_bounds = distrib_has_response_bounds<D>();
   /// Descriptors of the data fields, the parent's (null when it has none).
   static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
 

@@ -173,6 +173,10 @@ struct finite_mixture_distrib : detail_finite_mixture::observation_regularity<D,
   static constexpr int n_params = K * D::n_params + K - 1;
   /// Number of per-unit data fields, the family's, shared by the components.
   static constexpr int n_data = distrib_n_data<D>();
+  /// Whether the unit's data fields hold points of the response's scale, as the parent's (distrib_has_response_bounds()).
+  static constexpr bool has_response_bounds = distrib_has_response_bounds<D>();
+  /// Whether the component family is censored (distrib_is_censored()).
+  static constexpr bool is_censored = distrib_is_censored<D>();
   /// Descriptors of the data fields, the family's.
   static constexpr const distrib_data_info* data_fields = distrib_data_fields<D>();
 

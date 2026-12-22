@@ -694,9 +694,12 @@ constexpr bool regime_wide_distrib() {
   else return false;
 }
 
-// the scaled score of a finite mixture of 3 or more components is not compiled on CUDA (score_scaling_compiled)
+// a censored distrib has no expected information to scale its score by, and the scaled score of a finite mixture of
+// 3 or more components is not compiled on CUDA (score_scaling_compiled)
 template <class D>
 void check_score_scaling(const row_model& m) {
+  if (distrib::distrib_is_censored<D>() && m.rec.score_power != 0.0)
+    refuse_recursion("score_power must be 0 for a censored distrib, which has no expected information to scale the score by");
   if constexpr (!score_scaling_compiled<D>()) {
     if (m.rec.score_power != 0.0)
       refuse_recursion("score_power must be 0 on CUDA for a finite mixture of 3 or more components: the kernel of its "

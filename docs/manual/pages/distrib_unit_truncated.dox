@@ -1,0 +1,89 @@
+/**
+\defgroup distrib_unit_truncated Truncated distribution, one window per unit
+\brief Wrapper restricting a univariate distribution to a per-unit window \f$(\mathrm{entry}, \mathrm{exit}]\f$ and renormalizing it there.
+
+Defined in `<laplace/distrib/unit_truncated.hpp>` in namespace `laplace::distrib`, this module provides \ref laplace::distrib::unit_truncated_distrib "unit_truncated_distrib\<D\>" and the host factory \ref laplace::distrib::unit_truncated "unit_truncated()". Member `at_unit()` and all inherited evaluation, derivative, cumulative, quantile, normalization, atom, and descriptor members are marked `LAPLACE_HD` for host and Kokkos device execution, while `start_value()`, `unit_truncated()`, and \ref laplace::distrib::check_observation_rows "check_observation_rows()" run on the host only. See \ref distrib_core for the shared distribution interface, \ref distrib_truncated for the fixed-window base wrapper, \ref distrib_censored for censoring and row validation, and \ref distrib_start for starting values. Against 260-digit `mpmath` references on the `gcc` build across `gaussian1`, `gamma1`, `poisson`, and `negbin2` to parameter derivative order \f$6\f$, the worst error is \f$58.1\,\varepsilon\f$ (on `gamma1` at order \f$6\f$).
+
+## Per-unit truncation window
+
+One observation \f$Y\f$ is recorded only if it falls in its own window \f$W = (\mathrm{entry}, \mathrm{exit}]\f$. The log-density (or log-mass) of the unit is
+\f[
+\ell(y; \theta) = \log f(y; \theta) - \log \mathbb{P}(\mathrm{entry} < Y \le \mathrm{exit}; \theta)
+\f]
+for \f$y \in W\f$, and \f$-\infty\f$ (`-distrib_infinity`) outside. Here \f$y\f$ is the observation, \f$f\f$ is the parent's density or probability mass function, and \f$\theta\f$ are the unit's parameters. The lower end `entry` lies outside \f$W\f$, and the upper end `exit` lies inside \f$W\f$. An atom declared by a continuous parent at `entry` therefore lies outside the window, whereas an atom at `exit` lies inside it.
+
+The wrapper adds no parameter (`n_params` and `params` are the parent's) and sets `n_data = distrib_n_data<D>() + 2` together with `has_response_bounds = true` (\ref laplace::distrib::distrib_has_response_bounds "distrib_has_response_bounds()"). Its `data_fields` list the parent's own data fields first, followed by two trailing fields:
+
+- `entry`, the lower end of the unit's window, not in it (\f$-\infty\f$ means no lower bound, whatever the parent's support);
+- `exit`, the upper end of the unit's window, in it (\f$+\infty\f$ means no upper bound, whatever the parent's support).
+
+For a discrete parent (`D::kind == distrib_kind::discrete`), setting `entry` to \f$0\f$ states that \f$Y \ge 1\f$, because the lower end of the discrete window is \f$\lfloor \mathrm{entry} \rfloor + 1\f$. Delayed entry without right truncation corresponds to `exit` equal to \f$+\infty\f$, where \f$\mathbb{P}(W) = 1 - F(\mathrm{entry}; \theta)\f$ for the parent's cumulative distribution function \f$F\f$.
+
+## Relation to fixed truncation and unit construction
+
+`unit_truncated_distrib<D>` derives publicly from \ref distrib_truncated "truncated_distrib\<D\>", fixing `lower_open = true`. Consequently, evaluation (`log_value()`, `logpdf()`, `logpmf()`, `logpdf_dk()`, `logpmf_dk()`, `logpdf_dy_dk()`, `y_free_terms()`), cumulative functions and quantiles (`log_cdf()`, `log_ccdf()`, `cdf()`, `ccdf()`, their parameter derivatives, and `quantile()`), and normalization (`log_norm()`, `log_norm_term()`, `left_limit_value()`, `from_lower_tail()`) are those of \ref distrib_truncated "the truncated distribution" evaluated at the unit's window \f$(\mathrm{entry}, \mathrm{exit}]\f$. The same holds for atoms, support, kinks, and expected information (`expected_info()`, `expected_info_dk()`, or generic dispatch).
+
+Member `at_unit(theta, fields)` copies the distribution, builds the parent at the unit's parameters and parent fields via \ref laplace::distrib::distrib_at_unit "distrib_at_unit()", and sets `lower = fields[Q]`, `upper = fields[Q + 1]`, and `lower_open = true`, where \f$Q =\f$ `distrib_n_data<D>()`. The host factory \ref laplace::distrib::unit_truncated "unit_truncated(parent)" returns a prototype with default window \f$(-\infty, +\infty]\f$.
+
+On the host, `start_value(y, data)` starts the parent from `y` and the parent's own data fields extracted from `data` (`n_data` numbers per unit, unit after unit) via \ref distrib_start "distrib_start_value()", leaving the instance's window unchanged; the `entry` and `exit` fields are not read. It throws `std::invalid_argument` when `data.size() != y.size() * n_data`. Host validation of observation and window rows is provided by \ref laplace::distrib::check_observation_rows "check_observation_rows()", which checks NaNs, \f$\mathrm{entry} < \mathrm{exit}\f$, non-empty intersection with the parent's support, and atom cell coverage; see \ref distrib_censored "the censored distribution page" for the ordered list of checks.
+
+At compile time, `unit_truncated_distrib<D>` refuses a parent with a circular parameter (`params[i].circular == true`), and through `truncated_distrib<D>` refuses a \ref distrib_truncated "truncated_distrib", another `unit_truncated_distrib`, or a \ref distrib_censored "censored parent".
+
+## What the window conditions on
+
+The normalization \f$\mathbb{P}(W)\f$ is evaluated at the unit's own parameters. When a parameter contains an effect shared by a group and given a probability law (a random effect), the law of that effect is then its law among the units that entered. If it is meant as the law in the population before selection by entry, the likelihood of a group needs in its denominator the integral of the product of the \f$\mathbb{P}(W)\f$ across the group's units over that law, which this distribution does not compute.
+
+The same holds for the weights of classes. In particular, \ref distrib_finite_mixture "finite_mixture_distrib" and `unit_truncated_distrib` do not commute:
+
+- `finite_mixture_distrib<unit_truncated_distrib<D>, K>` has density \f$\sum_{k=0}^{K-1} \pi_k\, f_k(y) / \mathbb{P}_k(W)\f$, where \f$\pi_k\f$ are the weights among the recorded units;
+- `unit_truncated_distrib<finite_mixture_distrib<D, K>>` has density \f$\sum_{k=0}^{K-1} \pi_k\, f_k(y) / \sum_{k=0}^{K-1} \pi_k\, \mathbb{P}_k(W)\f$, where \f$\pi_k\f$ are the weights in the population.
+
+## Accuracy
+
+Reference values in `tests/data/reference/distrib_censored.csv` are generated by `tools/reference/distrib_censored.py` using `mpmath` (The mpmath development team, 2023) at \f$260\f$ decimal digits from the definition, with parameter derivatives by central differences on a \f$7 \times 7\f$ grid (\f$7\f$ points for `poisson`) with step \f$10^{-14}\f$ times the parameter. The file holds \f$276\f$ rows (\f$60\f$ for `gaussian1`, \f$72\f$ each for `gamma1`, `poisson`, and `negbin2`) across four observation kinds and three windows each (none, delayed entry, both ends). In `tests/distrib/test_censored_continuous.cpp` and `tests/distrib/test_censored_discrete.cpp`, `unit_truncated_distrib` is evaluated on the exact rows (`lower == upper`) inside a Kokkos kernel on the `gcc` build. Error at order \f$K\f$ is measured in units of \f$\varepsilon = 2^{-52}\f$ as the largest component's error divided by the larger of the largest reference component of order \f$K\f$ and the largest component of \f$\log \mathbb{P}(W)\f$ of order \f$K\f$ (and at least \f$1\f$ at order \f$0\f$), because the contribution is a difference that may nearly cancel. See \ref accuracy for the general measurement framework; these figures were not measured on CUDA.
+
+The table reports the worst measured error on the `gcc` build (and the test bound in parentheses) for orders \f$0\f$ to \f$6\f$:
+
+| Type | \f$K = 0\f$ | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|
+| `unit_truncated<gaussian1>` | 1.1 (4) | 1.1 (4) | 1.0 (4) | 1.8 (5) | 0.9 (4) | 5.0 (15) | 1.5 (4) |
+| `unit_truncated<gamma1>` | 2.4 (7) | 9.6 (25) | 7.9 (20) | 13.8 (35) | 23.4 (60) | 36.9 (95) | 58.1 (150) |
+| `unit_truncated<poisson>` | 3.6 (9) | 3.8 (10) | 1.1 (4) | 6.0 (20) | 8.3 (25) | 23.1 (60) | 17.1 (45) |
+| `unit_truncated<negbin2>` | 1.4 (4) | 2.6 (7) | 6.7 (20) | 3.3 (9) | 8.0 (25) | 21.6 (55) | 35.5 (90) |
+
+In addition, `tests/distrib/test_censored_compositions.cpp` checks that an impossible window (such as negative bounds for `gamma1`) returns `NaN` for `logpdf()`, and that `check_observation_rows()` rejects bad windows and missing atom-cell coverage.
+
+## Kokkos usage
+
+The following kernel evaluates the unit-truncated Gaussian log-density and first derivative in parallel, passing each unit's `entry` and `exit` fields to `distrib_at_unit()`:
+
+```cpp
+#include <Kokkos_Core.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/unit_truncated.hpp>
+
+void eval_unit_truncated_gaussian(Kokkos::View<const double*> y, Kokkos::View<const double*> entry,
+                                  Kokkos::View<const double*> exit_b, Kokkos::View<double*> out,
+                                  double mu, double sigma) {
+  const auto proto = laplace::distrib::unit_truncated(laplace::distrib::gaussian1_distrib{mu, sigma});
+  Kokkos::parallel_for("eval_unit_trunc_gau", y.extent(0), KOKKOS_LAMBDA(const int i) {
+    const double theta[2] = {mu, sigma};
+    const double fields[2] = {entry(i), exit_b(i)};
+    const auto d = laplace::distrib::distrib_at_unit(proto, theta, fields);
+    out(i) = d.logpdf(y(i)) + d.logpdf_d1(y(i))[0];
+  });
+}
+```
+
+## Members
+
+Namespace `laplace::distrib` provides:
+
+- \ref laplace::distrib::unit_truncated_distrib "unit_truncated_distrib\<D\>" — distribution wrapper deriving from \ref distrib_truncated "truncated_distrib\<D\>", with static descriptors `n_data`, `has_response_bounds`, and `data_fields`, unit constructor `at_unit()`, and host starting value `start_value()`.
+- \ref laplace::distrib::unit_truncated "unit_truncated()" — host factory returning a prototype `unit_truncated_distrib\<D\>` with default window \f$(-\infty, +\infty]\f$.
+- \ref laplace::distrib::check_observation_rows "check_observation_rows()" — host sample validator (documented on \ref distrib_censored "the censored distribution page").
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

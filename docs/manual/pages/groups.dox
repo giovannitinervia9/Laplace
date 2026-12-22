@@ -157,6 +157,10 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib_wrapper */
 /** \addtogroup distrib_truncated
 \ingroup distrib_wrapper */
+/** \addtogroup distrib_unit_truncated
+\ingroup distrib_wrapper */
+/** \addtogroup distrib_censored
+\ingroup distrib_wrapper */
 /** \addtogroup distrib_transformed
 \ingroup distrib_wrapper */
 /** \addtogroup distrib_fixed

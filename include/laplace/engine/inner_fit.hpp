@@ -67,6 +67,8 @@ namespace laplace::engine {
  * \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$ plus penalties; `observed_else_expected` tries the
  * observed Hessian and replaces it with the expected information when factorization is not
  * `positive_definite`.
+ * A censored distrib has no expected information (distrib::distrib_is_censored()): `expected` is refused for it, and
+ * `observed_else_expected` keeps the observed Hessian where that one has no factor.
  *
  * \see row_model_objective, \ref engine
  */
@@ -599,6 +601,9 @@ class row_model_objective {
       : model_(&m), n_(m.n_coordinates()), pen_(std::move(penalties), std::move(hyperparameters), n_),
         curvature_(curvature), held_(n_, 0), xd_("laplace::engine::row_model_objective::x", n_), check_(n_) {
     check_row_model_distrib<List>(m);
+    if (curvature == row_curvature::expected && detail_rows::model_distrib_is_censored<List>(m))
+      throw std::invalid_argument("row_model_objective: a censored distrib has no expected information; use the observed "
+                                  "one, or observed_else_expected, which keeps the observed one where it has no factor");
     for (const auto& t : pen_.terms())
       if (t.penalty->beta_regularity() < 2)
         throw std::invalid_argument("row_model_objective: a penalty of beta_regularity " +

@@ -73,12 +73,44 @@ namespace laplace::distrib {
 template <class D>
 struct truncated_distrib;
 
+template <class D>
+struct unit_truncated_distrib;
+
 namespace detail_truncated {
 
 template <class D>
 struct is_truncated : std::false_type {};
 template <class E>
 struct is_truncated<truncated_distrib<E>> : std::true_type {};
+
+template <class D>
+struct is_unit_truncated : std::false_type {};
+template <class E>
+struct is_unit_truncated<unit_truncated_distrib<E>> : std::true_type {};
+
+// Convention for per-unit truncation windows: (entry, exit], so entry itself is outside the window.
+inline constexpr bool entry_is_outside = true;
+
+// Whether any parameter of D is circular.
+template <class D>
+constexpr bool any_circular() {
+  for (int i = 0; i < D::n_params; ++i)
+    if (D::params[i].circular) return true;
+  return false;
+}
+
+// Appends M data-field descriptors after D's own data fields.
+template <class D, std::size_t M>
+constexpr std::array<distrib_data_info, distrib_n_data<D>() + M> append_fields(
+    const std::array<distrib_data_info, M>& extra) {
+  constexpr int Q = distrib_n_data<D>();
+  std::array<distrib_data_info, Q + M> out{};
+  if constexpr (Q > 0) {
+    for (int i = 0; i < Q; ++i) out[i] = D::data_fields[i];
+  }
+  for (std::size_t i = 0; i < M; ++i) out[Q + i] = extra[i];
+  return out;
+}
 
 // The cells of a law that carry a parameter of their own, as points: the atoms
 // it declares, or, for an atom mixture over a discrete parent, which declares
@@ -239,8 +271,8 @@ inline constexpr int max_summed_points = 64;
 
 // The refusal of a window that kills a cell names the model that is meant,
 // which always exists (note/piano_wrapper.md section 5ter).
-inline std::string killed_cell_message(double c, double lower, double upper) {
-  return "truncated: the window [" + std::to_string(lower) + ", " + std::to_string(upper) +
+inline std::string killed_cell_message(double c, double lower, double upper, bool lower_open) {
+  return std::string("truncated: the window ") + (lower_open ? "(" : "[") + std::to_string(lower) + ", " + std::to_string(upper) +
          "] leaves out the atom at " + std::to_string(c) +
          ", so the coordinate that weighs it would have an identically zero score; the same model is the atom "
          "mixture over the atoms inside the window, truncated to it (or the parent alone, truncated, when no atom "
@@ -262,13 +294,20 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   static_assert(!detail_truncated::is_truncated<D>::value,
                 "a truncation of a truncation is the truncation at the intersection of the two windows: build it "
                 "with truncated(), which collapses the two");
+  static_assert(!distrib_is_censored<D>(),
+                "truncated_distrib cannot wrap a censored distribution: truncate the law first, then censor it");
+  static_assert(!detail_truncated::is_unit_truncated<D>::value,
+                "truncated_distrib cannot wrap a unit_truncated_distrib: the window is the intersection, given in "
+                "the two columns");
 
   /// The wrapped distribution.
   D parent;
-  /// Lower bound of the window, which belongs to it; fixed, and independent of the parameters.
+  /// Lower bound of the window; belongs to it unless `lower_open` is true; fixed, and independent of the parameters.
   double lower;
   /// Upper bound of the window, which belongs to it; fixed, and independent of the parameters.
   double upper;
+  /// Whether the point `lower` itself is outside the window (matters only where `lower` carries mass).
+  bool lower_open = false;
 
   /// Distribution kind, the parent's.
   static constexpr distrib_kind kind = D::kind;
@@ -297,9 +336,10 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   /// \brief The parameters, the inverse of at_unit() in \f$\theta\f$ (host). \return The parent's, distrib_param_values(parent).
   std::array<double, n_params> param_values() const { return distrib_param_values(parent); }
 
-  /// \brief First point of the window that the law can take. \return \c lower, rounded up for a discrete parent.
+  /// \brief First point of the window that the law can take. \return \c lower, rounded up for a discrete parent (or strictly above when `lower_open`).
   LAPLACE_HD double lower_end() const {
-    if constexpr (D::kind == distrib_kind::discrete) return Kokkos::ceil(lower);
+    if constexpr (D::kind == distrib_kind::discrete)
+      return lower_open ? Kokkos::floor(lower) + 1.0 : Kokkos::ceil(lower);
     else return lower;
   }
   /// \brief Last point of the window that the law can take. \return \c upper, rounded down for a discrete parent.
@@ -307,17 +347,21 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     if constexpr (D::kind == distrib_kind::discrete) return Kokkos::floor(upper);
     else return upper;
   }
+  /// \brief Whether \p y lies inside the window. \param y Observation point. \return True when inside.
+  LAPLACE_HD bool inside(double y) const {
+    return y >= lower_end() && y <= upper_end() && !(lower_open && y == lower);
+  }
 
   /**
    * \brief Evaluates \f$\log F(\mathrm{lower}-)\f$ or \f$\log(1 - F(\mathrm{lower}-))\f$ of the parent.
    *
-   * The left limit leaves out the mass at the bound itself: for a continuous parent it is the mass of an
-   * atom the parent declares there, read through distrib_atom_log_mass(); for a discrete one it is the
-   * cumulative function at the integer below.
+   * The left limit leaves out the mass at the bound itself when the lower bound is closed: for a continuous
+   * parent it is the mass of an atom the parent declares there, read through distrib_atom_log_mass(); for a
+   * discrete one it is the cumulative function at the integer below.
    * \param upper_tail \c true for \f$\log(1 - F)\f$, \c false for \f$\log F\f$.
    * \return The value.
    */
-  LAPLACE_HD double left_limit_value(bool upper_tail) const { return limit_value(lower, true, upper_tail); }
+  LAPLACE_HD double left_limit_value(bool upper_tail) const { return limit_value(lower, !lower_open, upper_tail); }
 
   /// \brief Whether \f$Z\f$ is taken from the lower tail. \return \f$F(\mathrm{upper}) \le 1 - F(\mathrm{lower}-)\f$.
   LAPLACE_HD bool from_lower_tail() const {
@@ -329,7 +373,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
    * \return The value, from the tail of the parent that holds the smaller numbers, or summed over the
    * window when the two cumulative values cancel.
    */
-  LAPLACE_HD double log_norm() const { return mass_value(lower, upper_end(), true, from_lower_tail()); }
+  LAPLACE_HD double log_norm() const { return mass_value(lower, upper_end(), !lower_open, from_lower_tail()); }
 
   /**
    * \brief Evaluates the log-density, or the log mass where the law has one.
@@ -337,7 +381,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
    * \return \f$\log f(y) - \log Z\f$ on the window, \f$-\infty\f$ outside it.
    */
   LAPLACE_HD double log_value(double y) const {
-    if (!(y >= lower_end() && y <= upper_end())) return -distrib_infinity;
+    if (!inside(y)) return -distrib_infinity;
     return log_value_given_norm(y, log_norm());
   }
 
@@ -378,7 +422,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   template <int K>
   LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y) const {
     static_assert(K >= 1 && K <= 6, "orders one to six");
-    if (!(y >= lower_end() && y <= upper_end())) return sym_tensor<n_params, K>{};
+    if (!inside(y)) return sym_tensor<n_params, K>{};
     return log_value_dk<K>(y, y_free_terms<K>());
   }
 
@@ -395,7 +439,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   LAPLACE_HD sym_tensor<n_params, K> log_value_dk(double y, const detail_truncated::y_free_values<n_params, N>& f) const {
     static_assert(K >= 1 && K <= N && N <= 6, "orders one to N, N at most six");
     sym_tensor<n_params, K> t;
-    if (!(y >= lower_end() && y <= upper_end())) return t;
+    if (!inside(y)) return t;
     t = detail_generic::log_density_dk<K>(parent, y);
     for (int i = 0; i < t.size; ++i) t[i] -= f.z.t.v[f.z.t.offset(K) + i];
     return t;
@@ -479,7 +523,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     if (y < lower_end()) return upper_tail ? 0.0 : -distrib_infinity;
     if (!(y < upper_end())) return upper_tail ? -distrib_infinity : 0.0;
     const bool lt = from_lower_tail();
-    const double m = upper_tail ? mass_value(y, upper_end(), false, lt) : mass_value(lower, y, true, lt);
+    const double m = upper_tail ? mass_value(y, upper_end(), false, lt) : mass_value(lower, y, !lower_open, lt);
     return m - log_norm();
   }
 
@@ -508,7 +552,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     sym_tensor<n_params, K> t;
     if (y < lower_end() || !(y < upper_end())) return t;
     const bool lt = from_lower_tail();
-    const auto g = upper_tail ? mass_term<K>(y, upper_end(), false, lt) : mass_term<K>(lower, y, true, lt);
+    const auto g = upper_tail ? mass_term<K>(y, upper_end(), false, lt) : mass_term<K>(lower, y, !lower_open, lt);
     if (g.lv != g.lv) {  // a tail of the parent that did not converge
       for (int i = 0; i < t.size; ++i) t[i] = g.lv;
       return t;
@@ -565,7 +609,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
       // the window holds at most max_summed_points integers: the first whose summed mass from lower reaches p Z
       if (narrow) {
         const double t = math::log(p) + lz, hi = upper_end();
-        double c = -distrib_infinity, k = first_point(lower, true);
+        double c = -distrib_infinity, k = first_point(lower, !lower_open);
         for (; k < hi; k += 1.0) {
           c = detail_truncated::log_combine_value(c, detail_generic::log_density(parent, k), false);
           if (c >= t) break;
@@ -590,7 +634,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
       // error is relative, takes y to a few ulps.
       // ponytail: an atom within that step of y is not looked for; the step is eps F / f long
       if (narrow && atom_at(y) < 0) {
-        const double r = p <= 0.5 ? (y > lower ? math::exp(summed_value(lower, y, true) - lz) : 0.0) - p
+        const double r = p <= 0.5 ? (y > lower ? math::exp(summed_value(lower, y, !lower_open) - lz) : 0.0) - p
                                   : (1.0 - p) - (y < upper ? math::exp(summed_value(y, upper, false) - lz) : 0.0);
         y -= r / math::exp(log_value(y));
         y = y < lo ? lo : (y > hi ? hi : y);
@@ -611,6 +655,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
    * \return The parent's log mass there less \f$\log Z\f$.
    */
   LAPLACE_HD double atom_log_mass(int i) const requires(distrib_n_atoms<D>() > 0) {
+    if (!inside(distrib_atom_point(parent, i))) return -distrib_infinity;
     return distrib_atom_log_mass(parent, i) - log_norm();
   }
 
@@ -677,7 +722,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
    */
   template <int K>
   LAPLACE_HD detail_truncated::log_term<n_params, K> log_norm_term() const {
-    return mass_term<K>(lower, upper_end(), true, from_lower_tail());
+    return mass_term<K>(lower, upper_end(), !lower_open, from_lower_tail());
   }
 
   /**
@@ -748,7 +793,8 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
  private:
   // the log-density given log Z
   LAPLACE_HD double log_value_given_norm(double y, double lz) const {
-    if (!(y >= lower_end() && y <= upper_end())) return -distrib_infinity;
+    if (!inside(y)) return -distrib_infinity;
+    if (!(lz > -distrib_infinity)) return math::detail::quiet_nan();
     return detail_generic::log_density(parent, y) - lz;
   }
 
@@ -885,9 +931,9 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   LAPLACE_HD bool window_summed() const {
     const double b = upper_end();
     const bool lt = from_lower_tail();
-    const double la = lt ? detail_truncated::tail_value(parent, b, false) : limit_value(lower, true, true);
-    const double lb = lt ? limit_value(lower, true, false) : detail_truncated::tail_value(parent, b, true);
-    return lb - la > detail_truncated::cancel_cut<D>() && summable(lower, b, true);
+    const double la = lt ? detail_truncated::tail_value(parent, b, false) : limit_value(lower, !lower_open, true);
+    const double lb = lt ? limit_value(lower, !lower_open, false) : detail_truncated::tail_value(parent, b, true);
+    return lb - la > detail_truncated::cancel_cut<D>() && summable(lower, b, !lower_open);
   }
 
   // log of the parent's mass on [a, b] (closed) or (a, b], as the difference
@@ -922,33 +968,43 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
  * mass did not converge (a cumulative value of the parent that is NaN).
  * \tparam D Parent distribution type.
  * \param parent The wrapped distribution.
- * \param lower Lower bound, which belongs to the window.
+ * \param lower Lower bound, which belongs to the window unless \p lower_open is true.
  * \param upper Upper bound, which belongs to the window.
+ * \param lower_open Whether the point \p lower is left out of the window (`truncated_distrib::lower_open`). The
+ *        intersection with a parent's window keeps an open lower end where that end is the larger one or equal.
  * \return The wrapper, a \c truncated_distrib over the innermost parent.
  * \exception std::invalid_argument When the window is refused.
  */
 template <class D>
-auto truncated(const D& parent, double lower, double upper) {
+auto truncated(const D& parent, double lower, double upper, bool lower_open = false) {
+  static_assert(!distrib_is_censored<D>(),
+                "truncated: cannot wrap a censored distribution; truncate the law first, then censor it");
+  static_assert(!detail_truncated::is_unit_truncated<D>::value,
+                "truncated: cannot wrap a unit_truncated_distrib; the window is the intersection, given in the two columns");
   if constexpr (detail_truncated::is_truncated<D>::value) {
-    return truncated(parent.parent, std::fmax(lower, parent.lower), std::fmin(upper, parent.upper));
+    // the larger lower end decides; of two equal ones, an open one leaves the point out of the intersection
+    const bool open = (lower_open && lower >= parent.lower) || (parent.lower_open && parent.lower >= lower);
+    return truncated(parent.parent, std::fmax(lower, parent.lower), std::fmin(upper, parent.upper), open);
   } else {
+    lower_open = lower_open && lower >= parent.support_lower();
     lower = std::fmax(lower, parent.support_lower());
     upper = std::fmin(upper, parent.support_upper());
-    const truncated_distrib<D> t{.parent = parent, .lower = lower, .upper = upper};
+    const truncated_distrib<D> t{.parent = parent, .lower = lower, .upper = upper, .lower_open = lower_open};
+    const std::string left = lower_open ? "(" : "[";
     if (!(t.lower_end() < t.upper_end()))
-      throw std::invalid_argument("truncated: the window [" + std::to_string(lower) + ", " + std::to_string(upper) +
+      throw std::invalid_argument("truncated: the window " + left + std::to_string(lower) + ", " + std::to_string(upper) +
                                   "] within the support holds a single point or none, where no parameter is "
                                   "identified");
     for (int i = 0; i < detail_truncated::cell_points<D>(); ++i) {
       const double c = distrib_atom_point(parent, i);
-      if (c < lower || c > upper) throw std::invalid_argument(detail_truncated::killed_cell_message(c, lower, upper));
+      if (!t.inside(c)) throw std::invalid_argument(detail_truncated::killed_cell_message(c, lower, upper, lower_open));
     }
     const double lz = t.log_norm();
     if (lz != lz)
-      throw std::invalid_argument("truncated: the parent's mass on the window [" + std::to_string(lower) + ", " +
+      throw std::invalid_argument("truncated: the parent's mass on the window " + left + std::to_string(lower) + ", " +
                                   std::to_string(upper) + "] did not converge (a cumulative value of the parent is NaN)");
     if (!(lz > -distrib_infinity))
-      throw std::invalid_argument("truncated: the window [" + std::to_string(lower) + ", " + std::to_string(upper) +
+      throw std::invalid_argument("truncated: the window " + left + std::to_string(lower) + ", " + std::to_string(upper) +
                                   "] holds no mass of the parent");
     return t;
   }

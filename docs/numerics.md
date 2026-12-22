@@ -21344,3 +21344,34 @@ The two rows marked "cancelling" are one point each. At `x = 1000` the Hill curv
 **SymEngine.** It is an optional dependency of the host compiler only (CMake options `LAPLACE_FORMULA` and `LAPLACE_SYMENGINE_ROOT`), built with Boost.Multiprecision integers so that no GMP is linked. Its own parser is not used: it reads names such as `E` and `I` as constants and rejects names with a dot.
 
 **Open.** The derivatives in a parameter that is itself a zero factor of the base of a non-integer power are NaN. The speed of the programs is not measured here, and nothing was run on CUDA.
+
+## Censored observations and per-unit windows (2026-12-22)
+
+**What.** `censored_distrib<D>` gives a unit the log-probability of the closed interval `[y, upper]` that holds its response, and the log-density when `upper == y`. `unit_truncated_distrib<D>` conditions a unit on its own window `(entry, exit]`. Over a window the contribution is `log P(I and W) - log P(W)`.
+
+**How.** No new difference, sum or tail code: `log P(I)` and its derivatives to order six are `log_norm()` and `log_norm_term()` of the law truncated to the interval, which form the ratios after taking out the larger term's derivatives. Over a window the interval is intersected with it, and the numerator is the untruncated law's own probability: going through the truncated law's cumulative function would compute more tails and subtract what cancels. The two log-probabilities are then subtracted. Where the interval holds more than half of the window's probability (a unit censored just after its entry), the contribution is instead `log(1 - P(W without I) / P(W))`, from the probability of the part of the window outside the interval, so that it keeps its digits as it goes to zero; the exception is an interval that starts at an atom of the law, which keeps the difference. Exact rows have no such route: in a narrow window of a discrete law the log-density and `log P(W)` can nearly cancel, and the error is then small only against the two terms.
+
+**Measured** (`tests/distrib/test_censored_continuous.cpp`, `test_censored_discrete.cpp`; references by `tools/reference/distrib_censored.py`, mpmath at 260 digits from the definition: 276 rows, exact, left, right and interval, each with no window, with an entry, and with both ends). Worst error in eps at orders 0 to 6, relative to the largest component of the reference or, when larger, of `log P(W)`; gcc:
+
+| type | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| `censored<gaussian1>` | 1.0 | 119 | 118 | 117 | 117 | 117 | 118 |
+| `censored<unit_truncated<gaussian1>>` | 1.1 | 176 | 176 | 174 | 174 | 173 | 171 |
+| `unit_truncated<gaussian1>` | 1.1 | 1.1 | 1.0 | 1.8 | 0.9 | 5.0 | 1.5 |
+| `censored<gamma1>` | 3.7 | 39.4 | 35.5 | 16.0 | 28.4 | 237 | 172 |
+| `censored<unit_truncated<gamma1>>` | 6.7 | 48.4 | 41.8 | 34.0 | 46.2 | 126 | 300 |
+| `unit_truncated<gamma1>` | 2.4 | 9.6 | 7.9 | 13.8 | 23.4 | 36.9 | 58.1 |
+| `censored<poisson>` | 3.6 | 63.9 | 64.6 | 64.0 | 64.1 | 92.7 | 64.2 |
+| `censored<unit_truncated<poisson>>` | 3.6 | 63.9 | 64.0 | 64.9 | 66.3 | 147 | 136 |
+| `unit_truncated<poisson>` | 3.6 | 3.8 | 1.1 | 6.0 | 8.3 | 23.1 | 17.1 |
+| `censored<negbin2>` | 2.5 | 9.7 | 14.9 | 17.2 | 41.8 | 360 | 86.9 |
+| `censored<unit_truncated<negbin2>>` | 2.5 | 14.8 | 14.7 | 17.2 | 41.8 | 360 | 112 |
+| `unit_truncated<negbin2>` | 1.4 | 2.6 | 6.7 | 3.3 | 8.0 | 21.6 | 35.5 |
+
+The Gaussian 118 and 176 are left-censored rows 30 standard deviations above the mean, whose derivatives are about the density there, `e^-450`, and carry the rounding of that exponent.
+
+**Through the engine** (`tests/engine/test_censored_{weibull,gauss,poisson}_{fit,criterion}.cpp`, mixed rows of a Weibull, a Gaussian with windows and a Poisson): the value against the likelihood written in the test within 1.1e-15 relative; gradient and curvature against differences within 2.0e-10 of 39 and 9.2e-11 of 678; with a group intercept, the Laplace criterion's gradient within 4.6e-11 and its Hessian within 4.5e-12. A Weibull and a Gaussian fit on 1500 rows with exact, right, left and interval censoring agree with `survival::survreg` on every coefficient and on the log-likelihood to 12 digits.
+
+**The information.** A censored law has no expected information: it would need the interval that each unit would have had at every possible response. `distrib_expected_info()` returns NaN, and a request for the expected information of a censored model is refused. Where the observed information has no factor, the inner fit keeps it and the optimizer's own rule handles it: from a start 5 units off the mean of a Gaussian of scale about 0.8 this happened three times and the fit reached the same point in 8 iterations.
+
+**Open.** CUDA was not run. The derivatives of each order compute their tails apart, so a caller that asks for orders one to four pays the lower ones more than once.

@@ -262,6 +262,56 @@ constexpr const distrib_data_info* distrib_data_fields() {
   else return nullptr;
 }
 
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution declares itself censored (a member `is_censored`).
+ * \tparam D Distribution type.
+ * \see distrib_is_censored()
+ */
+template <class D>
+concept declares_censoring = requires { D::is_censored; };
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether the value of the law at an observation is a censored interval probability rather than a density.
+ *
+ * When true, the value of the law at an observation is the log-probability of an interval that the unit's
+ * data fields complete, so it is not a density over the observation: nothing may integrate it over \f$y\f$,
+ * and it has no expected information.
+ * \tparam D Distribution type.
+ * \return `D::is_censored` when the member exists, `false` otherwise.
+ */
+template <class D>
+LAPLACE_HD constexpr bool distrib_is_censored() {
+  if constexpr (declares_censoring<D>) return D::is_censored;
+  else return false;
+}
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution declares that its data fields hold points of the response's scale (a member
+ * `has_response_bounds`).
+ * \tparam D Distribution type.
+ * \see distrib_has_response_bounds()
+ */
+template <class D>
+concept declares_response_bounds = requires { D::has_response_bounds; };
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether the unit's data fields hold ends of an interval or of a window on the response's scale.
+ *
+ * True for a law censored or truncated unit by unit. A map applied to the response alone would leave these
+ * points where they are, so the engine refuses such a law with a response through a node.
+ * \tparam D Distribution type.
+ * \return `D::has_response_bounds` when the member exists, `false` otherwise.
+ */
+template <class D>
+LAPLACE_HD constexpr bool distrib_has_response_bounds() {
+  if constexpr (declares_response_bounds<D>) return D::has_response_bounds;
+  else return false;
+}
+
 // The law of one observation unit. A model holds one instance of its distribution (with whatever the
 // law carries that is neither a parameter nor per-unit data: a map, truncation bounds, atom points,
 // held values); each unit's law is built from that instance, the unit's parameters theta and the unit's

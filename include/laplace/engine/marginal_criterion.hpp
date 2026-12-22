@@ -532,7 +532,8 @@ class laplace_marginal_criterion {
    * \f$+\infty\f$ and marginal_criterion_counts::expected_not_positive_definite counts the point. The passes then
    * need the distrib's expected information to order 2 in its parameters, and the Hessian level runs two
    * order-four passes. Throws `std::invalid_argument` on a model with a recursion (`row_reduction_kind::recursion`),
-   * whose expected information is not in this version. Drops the cached evaluation.
+   * whose expected information is not in this version, and with a censored distrib, which has none. Drops the
+   * cached evaluation.
    * \param information The information of the determinant.
    */
   void set_determinant_information(marginal_determinant_information information) {
@@ -545,6 +546,8 @@ class laplace_marginal_criterion {
     if (information == marginal_determinant_information::expected && !kinked_terms_.empty())
       throw std::invalid_argument(
           "laplace_marginal_criterion: the expected information with a penalty with kinks is not in this version");
+    if (information == marginal_determinant_information::expected && detail_rows::model_distrib_is_censored<List>(*model_))
+      throw std::invalid_argument("laplace_marginal_criterion: a censored distrib has no expected information");
     info_ = information;
     level_ = -1;
     u_last_.clear();

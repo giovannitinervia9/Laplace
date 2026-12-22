@@ -610,3 +610,31 @@ void truncated_kernel_case() {
 TEST_CASE("truncated: a truncated Gaussian inside a kernel") { truncated_kernel_case<0>(); }
 TEST_CASE("truncated: a truncated zero-adjusted gamma inside a kernel") { truncated_kernel_case<1>(); }
 TEST_CASE("truncated: a truncated Poisson inside a kernel") { truncated_kernel_case<2>(); }
+
+// The open lower end of a truncated parent stays out of the intersection, unless the new window starts above it.
+TEST_CASE("truncated: a truncation of a window with an open lower end") {
+  namespace ld = laplace::distrib;
+  const double inf = ld::distrib_infinity;
+  const ld::poisson_distrib p{1.3};
+  const ld::truncated_distrib<ld::poisson_distrib> positive{.parent = p, .lower = 0.0, .upper = inf, .lower_open = true};
+  double z = 0.0;
+  for (int k = 1; k <= 10; ++k) z += std::exp(p.logpmf(k));
+  for (const double lower : {-inf, 0.0}) {
+    const auto t = ld::truncated(positive, lower, 10.0);
+    CHECK(t.lower_open);
+    CHECK(t.logpmf(0.0) == -inf);
+    for (int k = 1; k <= 10; ++k) CHECK(std::abs(t.logpmf(k) - (p.logpmf(k) - std::log(z))) <= 1e-14);
+  }
+  const auto above = ld::truncated(positive, 2.0, 10.0);  // the closed end is the larger one
+  CHECK(!above.lower_open);
+  CHECK(above.logpmf(2.0) == ld::truncated(p, 2.0, 10.0).logpmf(2.0));
+  const auto below = ld::truncated(p, -1.0, 10.0, true);  // an open end below the support leaves nothing out
+  CHECK(below.logpmf(0.0) == ld::truncated(p, 0.0, 10.0).logpmf(0.0));
+  // {0, 1} holds two points, its part above the open end one
+  CHECK_NOTHROW(ld::truncated(p, 0.0, 1.0));
+  CHECK_THROWS_AS(ld::truncated(positive, -inf, 1.0), std::invalid_argument);
+  // the atom at 0 is left out by an open end at 0
+  const auto zg = ld::zero_adjusted(ld::gamma2_distrib{2.0, 1.5}, 0.3);
+  CHECK_NOTHROW(ld::truncated(zg, 0.0, 5.0));
+  CHECK_THROWS_AS(ld::truncated(zg, 0.0, 5.0, true), std::invalid_argument);
+}

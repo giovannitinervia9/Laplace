@@ -428,6 +428,8 @@ LAPLACE_HD constexpr info_form generic_info_form() {
  * \return An expected_info_result<D::n_params, K> holding the information matrix or derivative tensor.
  *
  * \par Domain and special values
+ * - Returns quiet NaN in every entry when distrib_is_censored<D>() is true: the expected information would
+ *   need the interval that each unit would have had at every possible response.
  * - Follows the member function if provided, or expected_info_by_integral() (quiet NaN for non-converged or kink-excluded components).
  *
  * \par Measured accuracy
@@ -437,7 +439,18 @@ LAPLACE_HD constexpr info_form generic_info_form() {
  */
 template <int K, class D>
 LAPLACE_HD expected_info_result<D::n_params, K> distrib_expected_info(const D& d) {
-  if constexpr (K == 0 && requires { d.expected_info(); }) return d.expected_info();
+  if constexpr (distrib_is_censored<D>()) {
+    (void)d;
+    expected_info_result<D::n_params, K> out;
+    const double nan = math::detail::quiet_nan();
+    if constexpr (K == 0) {
+      for (int i = 0; i < out.size; ++i) out[i] = nan;
+    } else {
+      for (int p = 0; p < out.n_pairs; ++p)
+        for (int i = 0; i < out.pair[p].size; ++i) out.pair[p][i] = nan;
+    }
+    return out;
+  } else if constexpr (K == 0 && requires { d.expected_info(); }) return d.expected_info();
   else if constexpr (K == 1 && requires { d.expected_info_d1(); }) return d.expected_info_d1();
   else if constexpr (K == 2 && requires { d.expected_info_d2(); }) return d.expected_info_d2();
   else if constexpr (K == 3 && requires { d.expected_info_d3(); }) return d.expected_info_d3();

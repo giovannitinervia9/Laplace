@@ -1,0 +1,123 @@
+/**
+\defgroup distrib_censored Censored distribution
+\brief Wrapper for exact, left-, right-, and interval-censored observations, optionally over a truncation window.
+
+Defined in `<laplace/distrib/censored.hpp>` in namespace `laplace::distrib`, this module provides \ref laplace::distrib::censored_distrib "censored_distrib\<D\>", the host factory \ref laplace::distrib::censored "censored()", and the host row validator \ref laplace::distrib::check_observation_rows "check_observation_rows()". Evaluation, derivative, descriptor, and `at_unit()` members are marked `LAPLACE_HD` for host and Kokkos device execution, while `param_values()`, `start_value()`, `censored()`, and `check_observation_rows()` run on the host only. See \ref distrib_core for the shared distribution interface, \ref distrib_truncated for fixed truncation windows, and \ref distrib_unit_truncated for per-unit truncation windows. Against 260-digit `mpmath` references on the `gcc` build across `gaussian1`, `gamma1`, `poisson`, and `negbin2` to order \f$6\f$, worst errors stay within \f$360\,\varepsilon\f$ (bound \f$950\,\varepsilon\f$).
+
+## Censoring model and intervals
+
+The response \f$Y\f$ is known to lie in the closed interval \f$I = [y, \mathrm{upper}]\f$, where the observation \f$y\f$ is the lower end and `upper` is a per-unit data field placed after the parent's own data fields (`n_data = distrib_n_data<D>() + 1`). For a discrete parent (`D::kind == distrib_kind::discrete`), the interval consists of the integers in \f$[y, \mathrm{upper}]\f$.
+
+| Observation kind | Observation `y` | Data field `upper` | Interval \f$I\f$ |
+|---|---|---|---|
+| Exact | \f$y\f$ | \f$y\f$ | \f$\{y\}\f$ |
+| Right censored at \f$c\f$ | \f$c\f$ | \f$+\infty\f$ | \f$[c, +\infty)\f$ |
+| Left censored at \f$c\f$ | \f$-\infty\f$ | \f$c\f$ | \f$(-\infty, c]\f$ |
+| Interval | \f$a\f$ | \f$b\f$ (\f$a < b\f$) | \f$[a, b]\f$ |
+
+Without an outer truncation window, the log-likelihood contribution is
+\f[
+\ell(y; \theta) = \begin{cases}
+\log f(y; \theta), & \mathrm{upper} = y, \\
+\log \mathbb{P}(y \le Y \le \mathrm{upper}; \theta), & y < \mathrm{upper},
+\end{cases}
+\f]
+where \f$f\f$ is the parent's density or probability mass function and \f$\theta\f$ are the unit's parameters. When the parent is a \ref distrib_truncated "truncated_distrib" or \ref distrib_unit_truncated "unit_truncated_distrib" with window \f$W\f$, the interval \f$I\f$ is intersected with \f$W\f$ and the contribution is
+\f[
+\ell(y; \theta) = \begin{cases}
+\log f(y; \theta) - \log \mathbb{P}(Y \in W; \theta), & \mathrm{upper} = y, \\
+\log \mathbb{P}(Y \in I \cap W; \theta) - \log \mathbb{P}(Y \in W; \theta), & y < \mathrm{upper}.
+\end{cases}
+\f]
+An interval \f$I\f$ that contains the whole window \f$W\f$ (with \f$y < \mathrm{upper}\f$) contributes exactly \f$0\f$ with zero parameter derivatives. When \f$y > \mathrm{upper}\f$ or `y` or `upper` is `NaN`, `log_value(y)` (`logpdf(y)` or `logpmf(y)`) and `log_value_dk<K>(y)` return quiet `NaN`. When \f$\log \mathbb{P}(W)\f$ is not finite (\f$-\infty\f$ or `NaN`), both return quiet `NaN` for an interval, and `log_value(y)` does for an exact observation inside \f$W\f$. An interval \f$I\f$ (or \f$I \cap W\f$) that holds no mass gives \f$-\infty\f$ for the value and zero for the derivatives.
+
+## How the interval probability is computed
+
+For \f$y < \mathrm{upper}\f$, \f$\log \mathbb{P}(I)\f$ (or \f$\log \mathbb{P}(I \cap W)\f$) and its parameter derivatives to order \f$6\f$ are evaluated as `log_norm()` and `log_norm_term<K>()` of the base parent truncated to \f$I\f$ (or \f$I \cap W\f$, preserving an open lower bound when \f$y\f$ falls at or below an open window bound). See \ref distrib_truncated "the truncated distribution page" for how tails are selected, centred ratios formed, and narrow intervals summed.
+
+Over a window \f$W\f$, the log-probabilities \f$\log \mathbb{P}(I \cap W)\f$ and \f$\log \mathbb{P}(W)\f$, and their derivatives, are subtracted; the numerator never passes through the truncated parent's own cumulative functions. Where \f$\log \mathbb{P}(I \cap W) - \log \mathbb{P}(W) > -\log 2\f$ and the base parent puts no atom at a point \f$y\f$ above `parent.lower`, the wrapper instead computes the log-probability of the complement \f$W \setminus (I \cap W)\f$. It then evaluates \f$\log(1 - \mathbb{P}(W \setminus (I \cap W)) / \mathbb{P}(W))\f$ and its derivatives through the same ratio relation, avoiding cancellation when \f$I\f$ covers most or all of \f$W\f$. Each derivative order `log_value_dk<K>(y)` (`logpdf_d1()`..`logpdf_d6()`, `logpmf_d1()`..`logpmf_d6()`) is one function; no jet is carried across orders.
+
+## Descriptors, missing routes, and concavity
+
+Because the value of `censored_distrib<D>` at an observation is the log-probability of an interval rather than a density over \f$y\f$, the type declares `static constexpr bool is_censored = true` (\ref laplace::distrib::distrib_is_censored "distrib_is_censored()") and `static constexpr bool has_response_bounds = true` (\ref laplace::distrib::distrib_has_response_bounds "distrib_has_response_bounds()"). Its `kind`, `n_params`, `params`, and `y_regularity` (continuous parents) are the parent's. It provides no cumulative functions, no `quantile()`, and no `logpdf_dy_dk()` derivative in \f$y\f$.
+
+There is no expected Fisher information: computing it would require knowing the censoring interval each unit would have had at every possible response. Consequently `censored_distrib<D>` declares no `expected_info()` or `expected_info_dk()` members, and \ref laplace::distrib::distrib_expected_info "distrib_expected_info()" returns quiet `NaN` in every entry.
+
+Minus the second derivatives of an interval's log-probability need not be positive definite even where those of the density are, when the scale is a parameter too.
+
+## Composition and unit helpers
+
+The composition order is truncate first, then censor. `censored_distrib<D>` accepts plain distributions, \ref distrib_truncated "truncated_distrib", \ref distrib_unit_truncated "unit_truncated_distrib", \ref distrib_transformed "transformed_distrib", \ref distrib_atom_mixture "atom_mixture_distrib", \ref distrib_fixed "fixed_distrib", and \ref distrib_finite_mixture "finite_mixture_distrib" as parents. It refuses at compile time a parent that is already censored (\ref laplace::distrib::distrib_is_censored "distrib_is_censored()") or has a circular parameter (`params[i].circular == true`). Conversely, \ref distrib_truncated "truncated_distrib", \ref distrib_unit_truncated "unit_truncated_distrib", \ref distrib_transformed "transformed_distrib", and \ref distrib_atom_mixture "atom_mixture_distrib" all refuse a censored parent at compile time. `finite_mixture_distrib<censored_distrib<D>, K>` is allowed.
+
+Member `at_unit(theta, fields)` builds the unit's parent via \ref laplace::distrib::distrib_at_unit "distrib_at_unit()" and sets `upper = fields[distrib_n_data<D>()]`; `param_values()` returns `distrib_param_values(parent)`. Host factory \ref laplace::distrib::censored "censored(parent)" returns a prototype with `upper` set to \f$+\infty\f$ (`distrib_infinity`).
+
+Host member `start_value(y, data)` requires `data.size() == y.size() * n_data`. It replaces each informative interval with one representative value: the exact observation when `lower == upper`, and otherwise, after clamping `[lower, upper]` to the unit's parent support `[support_lower(), support_upper()]`, the midpoint \f$(\mathrm{lo} + \mathrm{hi}) / 2\f$ when both ends are finite (floored for a discrete parent) or the finite end when only one end is finite. Rows whose clamped interval spans the whole support are dropped along with their parent data fields. It then delegates to \ref distrib_start "distrib_start_value(parent, values, parent_data)", throwing `std::invalid_argument` if `data` has the wrong length or no informative unit remains.
+
+Host function \ref laplace::distrib::check_observation_rows "check_observation_rows(law, y, data)" validates a sample for a `censored_distrib<D>` or `unit_truncated_distrib<D>`, where `data` holds `distrib_n_data<L>()` numbers per unit, unit after unit. It requires `y` to be non-empty and `data.size() == y.size() * n_data`, and then checks each row \f$i\f$ (0-based) in order:
+
+1. no `NaN` in `y[i]` or in any data field of the row;
+2. (censored) \f$\mathrm{lower} \le \mathrm{upper}\f$ and not \f$\mathrm{lower} = \mathrm{upper} = \pm\infty\f$;
+3. (unit window) \f$\mathrm{entry} < \mathrm{exit}\f$;
+4. the censoring interval, the window, and the base law's parameter-independent support (treated as \f$(-\infty, +\infty)\f$ when any parameter has `moves_support`) share at least one point carrying mass or density;
+5. (after all rows, for a `unit_truncated_distrib` window over a parent with atom cells) every cell lies inside the window of at least one row, so its weight does not have an identically zero score everywhere.
+
+On failure, `check_observation_rows()` throws `std::invalid_argument` naming the 0-based row and values (or the sample-level error).
+
+## Accuracy
+
+Reference values in `tests/data/reference/distrib_censored.csv` are generated by `tools/reference/distrib_censored.py` using `mpmath` (The mpmath development team, 2023) at \f$260\f$ decimal digits from the definition, with parameter derivatives by central differences on a \f$7 \times 7\f$ grid (\f$7\f$ points for `poisson`) with step \f$10^{-14}\f$ times the parameter. The dataset holds \f$276\f$ rows (\f$60\f$ for `gaussian1`, \f$72\f$ each for `gamma1`, `poisson`, and `negbin2`), covering four observation kinds and three windows each (none, delayed entry, both ends). `tests/distrib/test_censored_continuous.cpp` and `tests/distrib/test_censored_discrete.cpp` evaluate `censored_distrib` on the unwindowed rows and `censored_distrib<unit_truncated_distrib<D>>` on all rows inside Kokkos kernels on the `gcc` build. Error at order \f$K\f$ is measured in units of \f$\varepsilon = 2^{-52}\f$ as the largest component's error divided by the larger of the largest reference component of order \f$K\f$ and the largest component of \f$\log \mathbb{P}(W)\f$ of order \f$K\f$ (and at least \f$1\f$ at order \f$0\f$), because the contribution is a difference that may nearly cancel. See \ref accuracy for the general measurement framework; these figures were not measured on CUDA.
+
+The table reports the worst measured error on the `gcc` build (and the test bound in parentheses) for orders \f$0\f$ to \f$6\f$:
+
+| Type | \f$K = 0\f$ | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|
+| `censored<gaussian1>` | 1.0 (4) | 119 (300) | 118 (300) | 117 (300) | 117 (300) | 117 (300) | 118 (300) |
+| `censored<unit_truncated<gaussian1>>` | 1.1 (4) | 176 (450) | 176 (450) | 174 (450) | 174 (450) | 173 (450) | 171 (450) |
+| `censored<gamma1>` | 3.7 (10) | 39.4 (100) | 35.5 (90) | 16.0 (45) | 28.4 (75) | 237 (600) | 172 (450) |
+| `censored<unit_truncated<gamma1>>` | 6.7 (20) | 48.4 (150) | 41.8 (150) | 34.0 (90) | 46.2 (150) | 126 (350) | 300 (750) |
+| `censored<poisson>` | 3.6 (10) | 63.9 (200) | 64.6 (200) | 64.0 (200) | 64.1 (200) | 92.7 (250) | 64.2 (200) |
+| `censored<unit_truncated<poisson>>` | 3.6 (10) | 63.9 (200) | 64.0 (200) | 64.9 (200) | 66.3 (200) | 147 (400) | 136 (350) |
+| `censored<negbin2>` | 2.5 (7) | 9.7 (25) | 14.9 (40) | 17.2 (45) | 41.8 (150) | 360 (950) | 86.9 (250) |
+| `censored<unit_truncated<negbin2>>` | 2.5 (7) | 14.8 (40) | 14.7 (40) | 17.2 (45) | 41.8 (150) | 360 (950) | 112 (300) |
+
+The Gaussian figures near \f$120\f$ and \f$175\f$ come from left-censored rows \f$30\f$ standard deviations above the mean, whose derivatives are about the density there, \f$e^{-450}\f$; its rounding is that of the exponent. Likewise `poisson(4)` at \f$90\f$ gives about \f$64\f$.
+
+In `tests/distrib/test_censored_compositions.cpp`, additional checks verify exact equality between `censored<truncated<gaussian1>>` and `censored<unit_truncated<gaussian1>>`, agreement within \f$10^{-14}\f$ for `censored` over zero-adjusted `gamma1` (with and without `unit_truncated`), agreement within \f$10^{-13}\f$ between `censored<transformed<gaussian1>>` under `exp` and `censored<gaussian1>` on log bounds, agreement within \f$10^{-13}\f$ for `finite_mixture<censored<gaussian1>, 2>`, `NaN` entries from `distrib_expected_info()`, invalid/empty/full-window edge cases, `check_observation_rows()`, and `start_value()`.
+
+## Example
+
+The following host example constructs a censored `gamma1_distrib` prototype with one exact row, one right-censored row, and one interval-censored row, builds each unit's law with `distrib_at_unit()`, and prints `logpdf`:
+
+```cpp
+#include <cstddef>
+#include <iostream>
+#include <laplace/distrib/censored.hpp>
+#include <laplace/distrib/gamma1.hpp>
+#include <vector>
+
+int main() {
+  namespace ld = laplace::distrib;
+  const auto proto = ld::censored(ld::gamma1_distrib{2.0, 0.5});
+  const double theta[2] = {2.0, 0.5};
+  const std::vector<double> y = {1.5, 3.0, 1.0};
+  const std::vector<double> upper = {1.5, ld::distrib_infinity, 2.5};
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    const double fields[1] = {upper[i]};
+    const auto u = ld::distrib_at_unit(proto, theta, fields);
+    std::cout << u.logpdf(y[i]) << '\n';
+  }
+}
+```
+
+## Members
+
+Namespace `laplace::distrib` provides:
+
+- \ref laplace::distrib::censored_distrib "censored_distrib\<D\>" — distribution wrapper with fields `parent` and `upper`, static descriptors `is_censored`, `has_response_bounds`, `kind`, `n_params`, `params`, `n_data`, `data_fields`, and `y_regularity` (continuous parents), unit helpers `at_unit()` and `param_values()`, log-likelihood and derivative evaluators `log_value()`, `log_value_dk()`, `logpdf()`, `logpdf_dk()`, `logpdf_d1()`..`logpdf_d6()`, `logpmf()`, `logpmf_dk()`, and `logpmf_d1()`..`logpmf_d6()`, domain and kink queries `support_lower()`, `support_upper()`, `center()`, `scale()`, `y_kinks()`, and `param_kinks()`, and host starting value `start_value()`.
+- \ref laplace::distrib::censored "censored()" — host factory returning a prototype `censored_distrib\<D\>` with `upper` set to \f$+\infty\f$.
+- \ref laplace::distrib::check_observation_rows "check_observation_rows()" — host validator for observation and data rows of `censored_distrib` or `unit_truncated_distrib`.
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/
