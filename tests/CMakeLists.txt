@@ -355,6 +355,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_inner_fit.cpp
   engine/test_shared_block.cpp
   engine/test_coupled_pairs.cpp
+  engine/test_vector_rows.cpp
+  engine/test_vector_outer.cpp
   engine/test_marginal_criterion.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp

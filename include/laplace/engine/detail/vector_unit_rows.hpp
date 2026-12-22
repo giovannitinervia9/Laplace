@@ -1,0 +1,401 @@
+#pragma once
+
+// Row kernels for a unit whose response is a vector (laplace::engine):
+// value, gradient, observed information, and expected information for a
+// multivariate distribution D evaluated through distrib::mv_unit_kernel<D>.
+//
+// Each unit's response is its record (&M.unit_record(i, 0), d values). Each of
+// the P scalar parameters of D reads either a linear predictor directly or a
+// link node whose single input is a linear predictor. Multiple parameters may
+// read the same predictor (in general R != P).
+//
+// Signs and accumulator layout match assemble_rows():
+//   value                  f(x) = -sum_i w_i l_i
+//   gradient               also grad f
+//   observed_information   also the Hessian of f
+//   expected_information   also sum_i w_i J_i' I(theta_i) J_i
+//
+// Every pass runs on the scratch route of assemble_rows() with one slot per
+// thread in M.scratch_buffer, keeping no thread-stack array whose size depends
+// on P, R, d or L.
+
+#include <laplace/core/config.hpp>
+#include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/engine/row_kernels.hpp>
+
+#include <Kokkos_Core.hpp>
+#include <Kokkos_ScatterView.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+namespace laplace::engine {
+
+namespace detail_vector {
+
+// Validates that a built row_model_view M matches a multivariate distribution
+// with P scalar parameters and observation dimension d. Runs on the host.
+inline void check_vector_model(const char* who, const row_model_view& M, int P, int d) {
+  if (M.unit_record_size != d) {
+    throw std::invalid_argument(std::string(who) + ": unit_record_size (" + std::to_string(M.unit_record_size) +
+                                ") differs from the distribution dimension d (" + std::to_string(d) + ")");
+  }
+  if (P < 1 || P > row_param_capacity) {
+    throw std::invalid_argument(std::string(who) + ": parameter count P (" + std::to_string(P) +
+                                ") exceeds row_param_capacity (" + std::to_string(row_param_capacity) + ")");
+  }
+  if (M.P != P) {
+    throw std::invalid_argument(std::string(who) + ": model parameter count (" + std::to_string(M.P) +
+                                ") differs from kernel parameter count P (" + std::to_string(P) + ")");
+  }
+  if (M.has_response) {
+    throw std::invalid_argument(std::string(who) + ": a response through a node is not supported for a vector unit");
+  }
+  if (M.has_contribution) {
+    throw std::invalid_argument(std::string(who) + ": a contribution value is not supported for a vector unit");
+  }
+  if (M.smooth_node >= 0) {
+    throw std::invalid_argument(std::string(who) + ": a smooth_of_value node is not supported for a vector unit");
+  }
+  for (int j = 0; j < P; ++j) {
+    const int v = static_cast<int>(M.param_value[j]);
+    if (v < 0) {
+      throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
+                                  "] is negative");
+    }
+    if (v < M.R) continue;
+    const int k = v - M.R;
+    if (k >= M.n_nodes || M.nodes[k].kind != pointwise_node_kind::link || M.nodes[k].input[0] < 0 ||
+        M.nodes[k].input[0] >= M.R) {
+      throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
+                                  "] must be a linear predictor or a link node of a linear predictor");
+    }
+  }
+}
+
+// Helpers shared by the row and outer vector-unit passes: predictor mapping
+// r(j), forward pass to eta and theta, and inverse-link derivatives g1..gK.
+struct unit_links {
+  // Returns the linear predictor index r(j) feeding parameter j.
+  LAPLACE_HD static int predictor_of(const row_model_view& M, int j) {
+    const int v = static_cast<int>(M.param_value[j]);
+    return v < M.R ? v : M.nodes[v - M.R].input[0];
+  }
+
+  // Returns true on the host when every parameter reads its own predictor
+  // directly (R == P and param_value[j] == j for all j).
+  static bool is_direct(const row_model_view& M, int P) {
+    if (M.R != P) return false;
+    for (int j = 0; j < P; ++j) {
+      if (static_cast<int>(M.param_value[j]) != j) return false;
+    }
+    return true;
+  }
+
+  // Evaluates the R linear predictors eta of unit i (offsets included) from
+  // the block's local coordinates xl.
+  LAPLACE_HD static void eval_eta(const row_model_view& M, int i, const double* xl, double* eta) {
+    for (int r = 0; r < M.R; ++r) eta[r] = M.has_offset ? M.offset(i, r) : 0.0;
+    for (int e = 0; e < M.width; ++e) {
+      const int s = M.design_slot(i, e);
+      if (s >= 0) eta[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
+    }
+  }
+
+  // Evaluates theta_j = g_j(eta_{r(j)}) and inverse-link derivatives up to
+  // order K (0 <= K <= 4) for j = 0..P-1.
+  template <int K>
+  LAPLACE_HD static void eval_links(const row_model_view& M, int P, const double* eta, double* theta,
+                                    double* g1 = nullptr, double* g2 = nullptr, double* g3 = nullptr,
+                                    double* g4 = nullptr) {
+    (void)g1;
+    (void)g2;
+    (void)g3;
+    (void)g4;
+    for (int j = 0; j < P; ++j) {
+      const int v = static_cast<int>(M.param_value[j]);
+      if (v < M.R) {
+        theta[j] = eta[v];
+        if constexpr (K >= 1) {
+          g1[j] = 1.0;
+        }
+        if constexpr (K >= 2) {
+          g2[j] = 0.0;
+        }
+        if constexpr (K >= 3) {
+          g3[j] = 0.0;
+        }
+        if constexpr (K >= 4) {
+          g4[j] = 0.0;
+        }
+      } else {
+        const pointwise_node& nd = M.nodes[v - M.R];
+        const double u = eta[nd.input[0]];
+        theta[j] = nd.link.inverse(u);
+        if constexpr (K >= 1) {
+          g1[j] = nd.link.inverse_d1(u);
+        }
+        if constexpr (K >= 2) {
+          g2[j] = nd.link.inverse_d2(u);
+        }
+        if constexpr (K >= 3) {
+          g3[j] = nd.link.inverse_d3(u);
+        }
+        if constexpr (K >= 4) {
+          g4[j] = nd.link.inverse_d4(u);
+        }
+      }
+    }
+  }
+
+  // Computes eta, theta and inverse-link derivatives up to order K for unit i.
+  template <int K>
+  LAPLACE_HD static void forward(const row_model_view& M, int i, int P, const double* xl, double* eta, double* theta,
+                                 double* g1 = nullptr, double* g2 = nullptr, double* g3 = nullptr,
+                                 double* g4 = nullptr) {
+    eval_eta(M, i, xl, eta);
+    eval_links<K>(M, P, eta, theta, g1, g2, g3, g4);
+  }
+};
+
+template <row_quantity Q>
+struct vector_row_traits {
+  static constexpr bool want_g = Q != row_quantity::value;
+  static constexpr bool want_h =
+      Q == row_quantity::observed_information || Q == row_quantity::expected_information;
+  static constexpr int order = Q == row_quantity::value ? 0 : (Q == row_quantity::observed_information ? 2 : 1);
+};
+
+}  // namespace detail_vector
+
+/**
+ * \ingroup engine_vector_rows
+ * \brief Executes the Kokkos row kernel for a vector-response unit with multivariate distribution `D` and quantity `Q`,
+ *        adding into `acc`.
+ *
+ * Launches one work item per unit block over `M.n_blocks` on `row_model_view::exec` using the scratch route in
+ * `M.scratch_buffer` and `Kokkos::Experimental::ScatterView`. Each unit reads its \f$d\f$-vector response from
+ * `&M.unit_record(i, 0)` and evaluates `distrib::mv_unit_kernel<D>(law)` at \f$\theta_j = g_j(\eta_{r(j)})\f$.
+ * Accumulates minus the weighted log-likelihood, its gradient, and its observed or expected information into `acc`
+ * using the layout and signs of assemble_rows(): length \f$1\f$ (`value`), \f$1 + N\f$ (`gradient`), or
+ * \f$1 + N + \f$ `M.information_size` (`observed_information` or `expected_information`).
+ *
+ * Throws `std::invalid_argument` if `Q` is `row_quantity::complete_data_information`, if `Q` is
+ * `row_quantity::expected_information` and `D` does not satisfy `distrib::mv_unit_has_expected_info`, if `M` fails
+ * vector-model validation, or if the per-thread scratch buffer exceeds the device limits.
+ *
+ * \tparam D Multivariate distribution type satisfying `distrib::multivariate_distrib`.
+ * \tparam Q Quantity to assemble (`row_quantity`).
+ * \param M Built device model view.
+ * \param law Multivariate distribution instance copied by value into the kernel.
+ * \param x Device view of coordinates of length \f$N = \f$ `M.n_coordinates()`.
+ * \param acc Device accumulator view initialized by the caller; contributions are added into it.
+ *
+ * \see assemble_rows(), assemble_vector_outer_rows(), row_quantity, row_model_view
+ */
+template <class D, row_quantity Q>
+void assemble_vector_rows(const row_model_view& M, const D& law,
+                          const Kokkos::View<const double*, row_model_view::mem>& x, const row_model_view::dview& acc) {
+  if constexpr (Q == row_quantity::complete_data_information) {
+    throw std::invalid_argument(
+        "assemble_vector_rows: complete_data_information is not supported for a vector-response unit");
+  } else if constexpr (Q == row_quantity::expected_information && !distrib::mv_unit_has_expected_info<D>) {
+    throw std::invalid_argument(
+        "assemble_vector_rows: expected_information requires a distribution satisfying mv_unit_has_expected_info");
+  } else {
+    const distrib::mv_unit_kernel<D> kernel(law);
+    const int P = kernel.param_size();
+    const int d = law.dim();
+    detail_vector::check_vector_model("assemble_vector_rows", M, P, d);
+    if (M.n_blocks == 0) return;
+
+    using exec = row_model_view::exec;
+    using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
+    using team_policy = Kokkos::TeamPolicy<exec>;
+    using member = typename team_policy::member_type;
+    using S = detail_vector::vector_row_traits<Q>;
+
+    const int N = M.n_coordinates();
+    const int Lh = M.n_local();
+    const int R = M.R;
+    int kws_doubles = kernel.scratch_size(S::order, 0);
+    if constexpr (Q == row_quantity::expected_information) {
+      const int ews_doubles = distrib::mv_unit_expected_info_scratch_size(law);
+      if (ews_doubles > kws_doubles) kws_doubles = ews_doubles;
+    }
+
+    // Per-thread scratch layout (all doubles; no thread-stack arrays sized by P, R, d or L):
+    //   xl (L), gl (S::want_g ? L : 0), Hl (S::want_h ? L(L+1)/2 : 0),
+    //   eta (R), theta (P), g1 (S::want_g ? P : 0), g2 (observed ? P : 0),
+    //   l1 (S::want_g ? P : 0), H_buf (S::want_h ? P*P : 0),
+    //   G_eta (S::want_g ? R : 0), I_eta (S::want_h ? R*R : 0), kws (kws_doubles).
+    const std::size_t ls = static_cast<std::size_t>(Lh);
+    const std::size_t ps = static_cast<std::size_t>(P);
+    const std::size_t rs = static_cast<std::size_t>(R);
+    const std::size_t block_doubles = ls + (S::want_g ? ls : 0) + (S::want_h ? ls * (ls + 1) / 2 : 0);
+    const std::size_t unit_doubles = rs + ps + (S::want_g ? ps : 0) +
+                                     (Q == row_quantity::observed_information ? ps : 0) + (S::want_g ? ps : 0) +
+                                     (S::want_h ? ps * ps : 0) + (S::want_g ? rs : 0) + (S::want_h ? rs * rs : 0) +
+                                     static_cast<std::size_t>(kws_doubles);
+    const std::size_t bytes = sizeof(double) * (block_doubles + unit_doubles);
+
+    const int ts = row_scratch_team_size(bytes);
+    if (ts == 0) {
+      throw std::invalid_argument(
+          "assemble_vector_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
+    }
+    detail_scratch::check_scratch("assemble_vector_rows", "vector-unit row pass of this model", bytes, M.n_blocks, N,
+                                  M.scratch_memory_limit);
+
+    team_policy pol((M.n_blocks + ts - 1) / ts, ts);
+    const detail_scratch::scratch_token token;
+    const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
+    detail_scratch::reserve_scratch(M, bytes, slots);
+    const row_model_view::dview buf = M.scratch_buffer;
+    const std::size_t stride = detail_scratch::slot_doubles(bytes);
+    const bool by_token = slots < M.n_blocks;
+
+    SV sv(acc);
+    Kokkos::parallel_for(
+        "laplace::engine::assemble_vector_rows", pol, KOKKOS_LAMBDA(const member& t) {
+          const int b = t.league_rank() * t.team_size() + t.team_rank();
+          if (b >= M.n_blocks) return;
+          auto a = sv.access();
+          (void)N;
+          (void)law;
+          (void)R;
+          (void)P;
+          const int L = M.n_local();
+          const int slot = by_token ? token.acquire() : b;
+          double* cur = buf.data() + static_cast<std::size_t>(slot) * stride;
+          double* const xl = cur;
+          cur += L;
+          double* const gl = cur;
+          if constexpr (S::want_g) {
+            cur += L;
+          }
+          double* const Hl = cur;
+          if constexpr (S::want_h) {
+            cur += L * (L + 1) / 2;
+          }
+          double* const eta = cur;
+          cur += R;
+          double* const theta = cur;
+          cur += P;
+          double* const g1 = cur;
+          if constexpr (S::want_g) {
+            cur += P;
+          }
+          double* const g2 = cur;
+          if constexpr (Q == row_quantity::observed_information) {
+            cur += P;
+          }
+          double* const l1 = cur;
+          if constexpr (S::want_g) {
+            cur += P;
+          }
+          double* const H_buf = cur;
+          if constexpr (S::want_h) {
+            cur += P * P;
+          }
+          double* const G_eta = cur;
+          if constexpr (S::want_g) {
+            cur += R;
+          }
+          double* const I_eta = cur;
+          if constexpr (S::want_h) {
+            cur += R * R;
+          }
+          double* const kws = cur;
+
+          for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
+          double f = 0.0;
+          if constexpr (S::want_g) {
+            for (int s = 0; s < L; ++s) gl[s] = 0.0;
+          }
+          if constexpr (S::want_h) {
+            for (int q = 0; q < L * (L + 1) / 2; ++q) Hl[q] = 0.0;
+          }
+
+          for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
+            const double* const y = &M.unit_record(i, 0);
+            const double wi = M.has_weight ? M.weight(i) : 1.0;
+
+            detail_vector::unit_links::forward<S::order>(M, i, P, xl, eta, theta, g1, g2);
+            const auto u = kernel.prepare(y, theta, S::order, 0, kws);
+            f -= wi * kernel.value(u);
+
+            if constexpr (S::want_g) {
+              kernel.d1(u, l1);
+              for (int r = 0; r < R; ++r) G_eta[r] = 0.0;
+              for (int j = 0; j < P; ++j) {
+                G_eta[detail_vector::unit_links::predictor_of(M, j)] += g1[j] * l1[j];
+              }
+              for (int e = 0; e < M.width; ++e) {
+                const int s = M.design_slot(i, e);
+                if (s >= 0) gl[s] -= wi * M.design_value(i, e) * G_eta[M.entry_predictor(e)];
+              }
+            }
+
+            if constexpr (S::want_h) {
+              for (int q = 0; q < R * R; ++q) I_eta[q] = 0.0;
+              if constexpr (Q == row_quantity::observed_information) {
+                kernel.d2(u, H_buf);
+                for (int j = 0; j < P; ++j) {
+                  const int rj = detail_vector::unit_links::predictor_of(M, j);
+                  I_eta[rj * R + rj] -= wi * g2[j] * l1[j];
+                  const double g1j = g1[j];
+                  for (int k = 0; k < P; ++k) {
+                    const int rk = detail_vector::unit_links::predictor_of(M, k);
+                    I_eta[rj * R + rk] -= wi * g1j * H_buf[j * P + k] * g1[k];
+                  }
+                }
+              } else {
+                distrib::mv_unit_expected_info(law, theta, H_buf, kws);
+                for (int j = 0; j < P; ++j) {
+                  const int rj = detail_vector::unit_links::predictor_of(M, j);
+                  const double g1j = g1[j];
+                  for (int k = 0; k < P; ++k) {
+                    const int rk = detail_vector::unit_links::predictor_of(M, k);
+                    I_eta[rj * R + rk] += wi * g1j * H_buf[j * P + k] * g1[k];
+                  }
+                }
+              }
+
+              for (int e1 = 0; e1 < M.width; ++e1) {
+                const int s1 = M.design_slot(i, e1);
+                if (s1 < 0) continue;
+                const double v1 = M.design_value(i, e1);
+                const int p1 = M.entry_predictor(e1);
+                for (int e2 = 0; e2 <= e1; ++e2) {
+                  const int s2 = M.design_slot(i, e2);
+                  if (s2 < 0) continue;
+                  const int p2 = M.entry_predictor(e2);
+                  double c = v1 * M.design_value(i, e2) * I_eta[p1 * R + p2];
+                  if (e1 != e2 && s1 == s2) c *= 2.0;  // both orders of the pair fall on the diagonal
+                  Hl[s1 >= s2 ? detail_rows::lower_index(s1, s2) : detail_rows::lower_index(s2, s1)] += c;
+                }
+              }
+            }
+          }
+
+          a(0) += f;
+          if constexpr (S::want_g) {
+            for (int s = 0; s < L; ++s) a(1 + M.global_index(s, b)) += gl[s];
+          }
+          if constexpr (S::want_h) {
+            for (int r = 0; r < L; ++r)
+              for (int c = 0; c <= r; ++c) {
+                const int pos = M.information_position(b, r, c);
+                if (pos >= 0) a(1 + N + pos) += Hl[detail_rows::lower_index(r, c)];
+              }
+          }
+          if (by_token) token.release(slot);
+        });
+    Kokkos::Experimental::contribute(acc, sv);
+  }
+}
+
+}  // namespace laplace::engine

@@ -398,6 +398,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_row_kernels Row kernels and the node layer
 \ingroup engine_assembly
 \brief Value, gradient and information over the units, in the compile-time and run-time forms. */
+/** \defgroup engine_vector_rows Rows with a vector response
+\ingroup engine_assembly
+\brief The inner and outer passes of a model whose unit response is a vector. */
 /** \defgroup engine_outer_passes Outer passes
 \ingroup engine_assembly
 \brief Contractions of the third to fifth derivatives for the marginal criterion. */

@@ -1,0 +1,74 @@
+/**
+\addtogroup engine_vector_rows
+
+## Vector-response row and outer passes
+
+The headers `<laplace/engine/detail/vector_unit_rows.hpp>` and `<laplace/engine/detail/vector_unit_outer.hpp>` provide the inner and outer Kokkos assembly passes in namespace `laplace::engine` for a model whose
+unit response is a \f$d\f$-vector. Each unit follows a multivariate distribution \f$D\f$ satisfying `distrib::multivariate_distrib` with \f$P\f$ scalar parameters, evaluated through the unit kernel of
+\ref distrib_mv_unit "the multivariate unit kernels", which defines the parameter vector \f$\theta\f$ and the contractions \f$c_3\f$, \f$C\f$, and \f$n\f$. The model has \f$R\f$ linear predictors
+\f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ reads one linear predictor \f$r(j) \in \{0, \dots, R - 1\}\f$ directly as \f$\theta_j = \eta_{r(j)}\f$ or through a `link` node as
+\f$\theta_j = g_j(\eta_{r(j)})\f$, where \f$g_j\f$ is the link's inverse map or the identity when direct. Two or more parameters may read the same predictor, so \f$R\f$ need not equal \f$P\f$.
+
+Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::unit_record` in the built model. Its first coordinate is `row_model_spec::y`, and the remaining \f$d - 1\f$ coordinates are the
+columns of `row_model_spec::data_column` named in `row_model_spec::distrib_data`.
+
+### Inner row pass
+
+`assemble_vector_rows<D, Q>()` evaluates the unpenalized objective \f$f(x) = -\sum_{i=0}^{n-1} w_i \ell_i\f$, together with its gradient and its observed or expected
+information according to `Q`. Here \f$x \in \mathbb{R}^N\f$ is the coordinate vector, \f$n\f$ is the number of units, \f$w_i\f$ is unit \f$i\f$'s weight (`1.0` when empty), and \f$\ell_i\f$ is its log-density or
+log-mass. The accumulator `acc` uses the layout and signs of \ref laplace::engine::assemble_rows "assemble_rows()" on \ref engine_row_kernels "the row kernels page". Write \f$\ell_j = \partial \ell_i / \partial \theta_j\f$
+and \f$\ell_{jk} = \partial^2 \ell_i / \partial \theta_j \partial \theta_k\f$ for the parameter derivatives at unit \f$i\f$. In predictor space, the pass sums \f$g_j' \ell_j\f$ into predictor \f$r(j)\f$ for the gradient.
+For the observed Hessian, it sums \f$g_j' \ell_{jk} g_k'\f$ into \f$(r(j), r(k))\f$ plus \f$g_j'' \ell_j\f$ into \f$(r(j), r(j))\f$. Both are weighted by \f$-w_i\f$ and spread over the unit's design entries. Under
+`row_quantity::expected_information`, it evaluates the distribution's expected information \f$I(\theta_i)\f$ via `distrib::mv_unit_expected_info()` and sums \f$w_i g_j' I_{jk}(\theta_i) g_k'\f$ into \f$(r(j), r(k))\f$,
+assembling \f$\sum_{i=0}^{n-1} w_i J_i^\top I(\theta_i) J_i\f$ with \f$J_i = \mathrm{d}\theta_i / \mathrm{d}x\f$.
+
+### Outer passes
+
+`assemble_vector_outer_rows<D, Order>()` runs the observed-information outer pass of order `Order` (\f$3\f$ or \f$4\f$) without cumulant vectors. It fills the
+same `outer_pass_layout` outputs and signs as \ref laplace::engine::assemble_outer_rows "assemble_outer_rows()" on \ref engine_outer_passes "the outer passes page", which defines \f$\tau\f$, \f$T[v_a]\f$,
+\f$T[v_a, v_b]\f$, and \f$q_{ab}\f$. Order \f$3\f$ accumulates \f$\tau\f$, while order \f$4\f$ also accumulates \f$T[v_a]\f$, \f$T[v_a, v_b]\f$, and \f$q_{ab}\f$ for \f$0 \le a \le b < A\f$, where \f$A\f$ is `n_directions`.
+
+For each unit with \f$R \times N\f$ design row \f$X\f$, the matrix \f$M\f$ with entries \f$M_{rt} = \sum_{\alpha, \beta=0}^{N-1} X_{r\alpha} X_{t\beta} (H^{-1})_{\alpha\beta}\f$ is the block of \f$H^{-1}\f$ seen by
+the predictors, and \f$\xi_a\f$ with entries \f$\xi_{a, r} = \sum_{\alpha=0}^{N-1} X_{r\alpha} v_{a, \alpha}\f$ is the image of direction \f$v_a\f$ in the predictors. The unit kernel contracts with these objects. When
+every parameter reads its own predictor directly (\f$R = P\f$ and parameter \f$j\f$ reads predictor \f$j\f$ without a link node), the kernel's outputs are already in predictor space. Otherwise, the kernel receives
+\f$\tilde{M}_{jk} = g_j' M_{r(j) r(k)} g_k'\f$ and \f$\tilde{\xi}_{a, j} = g_j' \xi_{a, r(j)}\f$. The pass then pulls its outputs back to predictor space by adding the higher-derivative terms of the inverse links,
+up to order \f$3\f$ for \f$\tau\f$ and \f$T[v_a]\f$, and hence \f$T[v_a, v_b]\f$, and up to order \f$4\f$ for \f$q_{ab}\f$. In predictor space, the contracted third-derivative vector is
+\f[
+c_{3, r} = \sum_{j:\, r(j) = r} \Bigl( g_j'\bigl(\tilde{c}_{3, j} + \sum_{k=0}^{P-1} \ell_{jk} s_k\bigr) + 2 g_j'' u_j + \ell_j g_j''' N_j \Bigr),
+\f]
+where \f$N_j = M_{r(j) r(j)}\f$, \f$s_j = g_j'' N_j\f$, \f$u_j = \sum_{k=0}^{P-1} \ell_{jk} g_k' M_{r(j) r(k)}\f$, and \f$\tilde{c}_3\f$ is the kernel's contracted third-derivative vector.
+
+### Validation and memory
+
+Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, a contribution value,
+or a `smooth_of_value` node. They also throw `std::invalid_argument` if any parameter reads a negative index or a node other than a `link` node of a linear predictor.
+`assemble_vector_rows()` refuses `row_quantity::complete_data_information`, and refuses `row_quantity::expected_information` when `D` does not satisfy
+`distrib::mv_unit_has_expected_info`. `assemble_vector_outer_rows()` refuses a negative `n_directions` or a matrix `V` with fewer than `n_directions` columns at
+order \f$4\f$.
+
+Every pass runs on the scratch route in `row_model_view::scratch_buffer` with one slot per thread and keeps no per-thread array on the thread's stack. Both functions throw `std::invalid_argument` if a thread's
+buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_memory_limit`.
+
+### Accuracy
+
+The test suites `tests/engine/test_vector_rows.cpp` and `tests/engine/test_vector_outer.cpp` check four models on gcc, with groups, weights, and offsets in some of them. The models are a Gaussian by covariance
+(`mvgaussian1`), and a Gaussian by precision (`mvgaussian2`) with two parameters on one predictor and a `softplus` link. The remaining two are a Dirichlet (`dirichlet`) with a `log` link, and a Student \f$t\f$
+(`mvstudent_t1`) with \f$\nu\f$ through a `log` link on its own predictor.
+
+| Check | Measured maximum (gcc) | Test bound |
+|---|---|---|
+| Gradient vs central differences with one Richardson step (Euclidean rel.) | \f$2.9 \times 10^{-10}\f$ | \f$2 \times 10^{-9}\f$ |
+| Observed information vs central differences with one Richardson step (Euclidean rel.) | \f$7.5 \times 10^{-11}\f$ | \f$2 \times 10^{-9}\f$ |
+| \f$\tau\f$ vs central differences with one Richardson step (Euclidean rel.) | \f$6.6 \times 10^{-10}\f$ | \f$2 \times 10^{-9}\f$ |
+| \f$T[v_a]\f$ vs central differences with one Richardson step (Euclidean rel.) | \f$2.2 \times 10^{-10}\f$ | \f$2 \times 10^{-9}\f$ |
+| \f$q_{ab}\f$ vs central differences with one Richardson step (Euclidean rel.) | \f$6.5 \times 10^{-11}\f$ | \f$2 \times 10^{-9}\f$ |
+| Expected information (`mvgaussian1`, `dirichlet`, `mvstudent_t1`) vs \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$ (Euclidean rel.) | \f$1.4 \times 10^{-16}\f$ | \f$10^{-14}\f$ |
+
+The figures against central differences are the errors of the differences themselves with step \f$10^{-5}\f$. The tests also check consistency across quantities, order-\f$3\f$ against order-\f$4\f$ \f$\tau\f$,
+and \f$T[v_a, v_b]\f$ against \f$T[v_a] v_b\f$ within \f$10^{-14}\f$. They also check that an unsupported model or the complete-data information is refused.
+
+### Functions
+
+- `assemble_vector_rows()` — Kokkos row pass for value, gradient, observed information, or expected information of a vector-response unit.
+- `assemble_vector_outer_rows()` — Kokkos observed-information outer pass of order \f$3\f$ or \f$4\f$ for a vector-response unit.
+*/

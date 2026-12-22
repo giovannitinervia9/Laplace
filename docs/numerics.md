@@ -21439,3 +21439,26 @@ The value is the law's own log-density in both routes, a sum of log-gamma terms 
 | `mvstudent_t2` | 4 | 15 | 1.48 | 10.5 | 4.81 | 2291 |
 
 **Open.** CUDA was not run.
+
+## Row and outer passes of a unit with a vector response (2026-12-22)
+
+**What.** `assemble_vector_rows<D, Q>` and `assemble_vector_outer_rows<D, Order>` (`include/laplace/engine/detail/vector_unit_rows.hpp`, `vector_unit_outer.hpp`): the value, gradient, observed or expected information, and the observed outer passes of orders 3 and 4, for a model whose unit has a vector response. They keep the layouts and signs of `assemble_rows()` and `assemble_outer_rows()`. Every parameter of the multivariate law reads its own linear predictor, or shares one, directly or through a link.
+
+**How.** The unit kernel works in the parameters. Without links and shared predictors its outputs are already those of the predictors. Otherwise it is given `g' M g'` and `g' xi`, and the terms in the higher derivatives of the inverse links are added to its contractions, so that no tensor of the unit is formed.
+
+**Measured** (`tests/engine/test_vector_{rows,outer}.cpp`: Gaussian by covariance, with groups, weights and an offset; Gaussian by precision, with two parameters on one predictor and a softplus link; Dirichlet with a log link; Student t with `nu` through a log link on its own predictor). Against central differences with one Richardson step, relative in the Euclidean norm, gcc: gradient 2.9e-10, observed information 7.5e-11, `tau` 6.6e-10, `T[v]` 2.2e-10, `q` 6.5e-11, which are the errors of the differences. `T[v_a, v_b]` against `T[v_a] v_b`: 4.6e-16. The expected information against `J' I J` written out in the test: at most 1.4e-16 (Gaussian by covariance, Dirichlet, Student t).
+
+**Speed.** Milliseconds per pass on one thread, gcc, the best of three runs of `benchmarks/engine_vector_unit.cpp`: `d = 4`, three coefficients per predictor (42 for the Gaussian, 45 for the Student t), one direction at order 4.
+
+| n | law | value | gradient | observed information | order 3 | order 4 |
+|---|---|---|---|---|---|---|
+| 150 | `mvgaussian1` | 0.025 | 0.044 | 0.367 | 0.606 | 1.32 |
+| 150 | `mvgaussian2` | 0.022 | 0.036 | 0.313 | 0.523 | 0.963 |
+| 150 | `mvstudent_t1` | 0.041 | 0.072 | 0.419 | 0.712 | 1.80 |
+| 20000 | `mvgaussian1` | 2.04 | 4.22 | 47.3 | 79.6 | 177 |
+| 20000 | `mvgaussian2` | 1.59 | 3.37 | 39.9 | 68.4 | 127 |
+| 20000 | `mvstudent_t1` | 4.19 | 8.21 | 55.4 | 94.6 | 242 |
+
+At the observed information the accumulation of the pairs of coefficients (903 per unit at 42) costs more than the unit's Hessian.
+
+**Open.** CUDA was not run. The cumulant vectors of the scalar outer pass and the expected information in the outer passes are not written for a vector response.
