@@ -907,6 +907,14 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
   run_order<D, Info, MaxOrder, CompileSmooth, CompileResp>(m, instance, order, x, Hi, V, nA, acc, nJ, kappa);
 }
 
+// Overload for multivariate distributions (defined in detail/vector_unit_outer.hpp).
+template <distrib::multivariate_distrib D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth,
+          bool CompileResp = false>
+void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
+                 const outer_information_view& Hi, const outer_matrix_view& V, int nA,
+                 const row_model_view::dview& acc, int nJ,
+                 const Kokkos::View<const double*, row_model_view::mem>& kappa);
+
 // T[v_a, v_b] = T[v_a] v_b for every pair a <= b (lexicographic), from the T[v_a] in out (information layout of m),
 // written into out at lo.third_pair(ab); V read on the host
 inline void third_pairs_from_directions(const row_model& m, const outer_matrix_view& V, int nA,
@@ -1049,7 +1057,9 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
   }
   detail_formula_node::prepare_formula_programs(
       m, order, info == marginal_determinant_information::observed, detail_scratch::device_free_bytes());
-  detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);
+  // the vector pass checks its own buffer
+  if (!detail_rows::model_distrib_is_vector<List>(m))
+    detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   const int total = lo.size(order) + (nJ > 0 ? lo.n : 0);
   row_model_view::dview acc("laplace::engine::outer_pass", total);
@@ -1187,3 +1197,5 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
 }
 
 }  // namespace laplace::engine
+
+#include <laplace/engine/detail/vector_unit_outer.hpp>

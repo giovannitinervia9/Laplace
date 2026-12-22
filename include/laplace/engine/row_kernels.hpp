@@ -35,6 +35,7 @@
 #include <laplace/core/device_stack.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_info.hpp>
+#include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 #include <laplace/engine/row_model.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
@@ -55,6 +56,9 @@ namespace laplace::engine {
 /**
  * \ingroup engine_row_kernels
  * \brief Type list of distributions selectable at runtime by row_model_spec::distrib.
+ *
+ * A list may name multivariate distribs, whose models read `response_dimension` numbers per unit; their passes are
+ * those of assemble_vector_rows().
  *
  * \tparam Ds Distribution types satisfying \ref distrib_core.
  * \see assemble_row_model(), row_model_objective, \ref engine
@@ -995,6 +999,17 @@ bool model_distrib_is_censored(const row_model& m) {
   return censored;
 }
 
+// whether the distrib of the list that model m names is a multivariate distrib
+template <class List>
+bool model_distrib_is_vector(const row_model& m) {
+  bool vec = false;
+  [&]<class... Ds>(distrib_list<Ds...>) {
+    int k = 0;
+    ((vec = vec || (k++ == m.distrib && distrib::multivariate_distrib<Ds>)), ...);
+  }(List{});
+  return vec;
+}
+
 // a model with a smooth_of_value node needs the kernels that only a smooth_distrib_list compiles
 inline void check_smooth_compiled(const row_model& m, bool compiled, const char* where) {
   if (m.view.smooth_node >= 0 && !compiled)
@@ -1061,6 +1076,18 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
   }
   run_quantity_as<D, false>(m, instance, x, q, acc);
 }
+
+// Overloads for multivariate distributions (defined in detail/vector_unit_rows.hpp).
+template <distrib::multivariate_distrib D>
+void check_distrib(const row_model& m);
+
+template <distrib::multivariate_distrib D>
+void check_response_compiled(const row_model& m, bool compiled, const char* where);
+
+template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false,
+          bool CompileLatent = false>
+void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
+                 const row_model_view::dview& acc);
 
 }  // namespace detail_rows
 
@@ -1177,3 +1204,4 @@ void assemble_row_model(const row_model& m, const Kokkos::View<const double*, ro
 
 #include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/detail/latent_class_passes.hpp>
+#include <laplace/engine/detail/vector_unit_rows.hpp>

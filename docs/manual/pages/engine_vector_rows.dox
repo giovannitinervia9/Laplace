@@ -9,8 +9,7 @@ unit response is a \f$d\f$-vector. Each unit follows a multivariate distribution
 \f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ reads one linear predictor \f$r(j) \in \{0, \dots, R - 1\}\f$ directly as \f$\theta_j = \eta_{r(j)}\f$ or through a `link` node as
 \f$\theta_j = g_j(\eta_{r(j)})\f$, where \f$g_j\f$ is the link's inverse map or the identity when direct. Two or more parameters may read the same predictor, so \f$R\f$ need not equal \f$P\f$.
 
-Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::unit_record` in the built model. Its first coordinate is `row_model_spec::y`, and the remaining \f$d - 1\f$ coordinates are the
-columns of `row_model_spec::data_column` named in `row_model_spec::distrib_data`.
+Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::unit_record` in the built model. Those are the \f$d\f$ numbers of `row_model_spec::y` for unit \f$i\f$ when `row_model_spec::response_dimension` is \f$d\f$.
 
 ### Inner row pass
 
@@ -49,6 +48,10 @@ order \f$4\f$.
 Every pass runs on the scratch route in `row_model_view::scratch_buffer` with one slot per thread and keeps no per-thread array on the thread's stack. Both functions throw `std::invalid_argument` if a thread's
 buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_memory_limit`.
 
+### Use through the engine
+
+For a multivariate law named in an ordinary `distrib_list`, \ref laplace::engine::assemble_row_model "assemble_row_model()", \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", \ref laplace::engine::fit_inner "fit_inner()", and \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" take these passes. The inner fit may use the expected information. The following are refused with `std::invalid_argument`: a model without `distrib_instance`, a recursion, a latent class, a response through a node, a smooth node or any other node that is not a `link` of a linear predictor, the expected information in the determinant of the criterion, and order \f$5\f$, so that with a kinked penalty the criterion needs `marginal_kink_correction::none`.
+
 ### Accuracy
 
 The test suites `tests/engine/test_vector_rows.cpp` and `tests/engine/test_vector_outer.cpp` check four models on gcc, with groups, weights, and offsets in some of them. The models are a Gaussian by covariance
@@ -66,6 +69,17 @@ The test suites `tests/engine/test_vector_rows.cpp` and `tests/engine/test_vecto
 
 The figures against central differences are the errors of the differences themselves with step \f$10^{-5}\f$. The tests also check consistency across quantities, order-\f$3\f$ against order-\f$4\f$ \f$\tau\f$,
 and \f$T[v_a, v_b]\f$ against \f$T[v_a] v_b\f$ within \f$10^{-14}\f$. They also check that an unsupported model or the complete-data information is refused.
+
+Fits and criteria built on these passes, against references that do not use them (gcc, 4 threads):
+
+| check | largest error |
+|---|---|
+| Gaussian by group, both forms (iris, \f$d = 4\f$, 42 coefficients), against the group means and covariances | \f$3.0 \cdot 10^{-15}\f$ |
+| multinomial with 4 categories, against the log-ratios of the counts | \f$1.3 \cdot 10^{-16}\f$ |
+| criterion of a two-component linear mixed model with known residual covariance, against the exact restricted likelihood | \f$7.0 \cdot 10^{-16}\f$ |
+| criterion with \f$d = 1\f$ and its gradient, against the scalar Gaussian | \f$0\f$ |
+| gradient of the criterion, against central differences | \f$1.3 \cdot 10^{-10}\f$ |
+| Hessian of the criterion, against central differences | \f$2.0 \cdot 10^{-12}\f$ |
 
 ### Functions
 

@@ -583,4 +583,31 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   Kokkos::Experimental::contribute(acc, sv);
 }
 
+namespace detail_outer {
+
+template <distrib::multivariate_distrib D, marginal_determinant_information Info, int MaxOrder, bool CompileSmooth,
+          bool CompileResp>
+void run_distrib(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
+                 const outer_information_view& Hi, const outer_matrix_view& V, int nA,
+                 const row_model_view::dview& acc, int nJ,
+                 const Kokkos::View<const double*, row_model_view::mem>& kappa) {
+  (void)kappa;
+  detail_rows::check_distrib<D>(m);
+  if constexpr (Info == marginal_determinant_information::expected) {
+    (void)order, (void)x, (void)Hi, (void)V, (void)nA, (void)acc, (void)nJ;
+    throw std::invalid_argument(
+        "assemble_outer_row_model: the expected information of a multivariate distrib is not in this version");
+  } else {
+    if (order == 5 || nJ != 0)
+      throw std::invalid_argument(
+          "assemble_outer_row_model: order 5 and a third cumulant with a multivariate distrib are not in this version "
+          "(with a kinked penalty use marginal_kink_correction::none)");
+    const D law = detail_rows::model_instance<D>(m);
+    if (order == 3) assemble_vector_outer_rows<D, 3>(m.view, law, x, Hi, V, nA, acc);
+    else assemble_vector_outer_rows<D, 4>(m.view, law, x, Hi, V, nA, acc);
+  }
+}
+
+}  // namespace detail_outer
+
 }  // namespace laplace::engine

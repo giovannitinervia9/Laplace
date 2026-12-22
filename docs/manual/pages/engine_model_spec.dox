@@ -36,6 +36,20 @@ For a truncated Gaussian on \f$[-0.5, 3.0]\f$, the specification sets:
 spec.distrib_instance = make_row_distrib_instance(distrib::truncated(distrib::gaussian1_distrib{0.0, 1.0}, -0.5, 3.0));
 ```
 
+For a vector response, `row_model_spec::response_dimension` (\f$d\f$, default \f$1\f$) sets how many numbers of `y` one unit has. Unit \f$i\f$ reads `y[i * d .. i * d + d - 1]`, the number of units is \f$n\f$ (`y.size() / d`), and a `y` whose size is not a multiple of \f$d\f$ is refused (`std::invalid_argument`). Weights, offsets, groups, design rows, and data columns stay one per unit, and each unit's record holds the \f$d\f$ responses followed by the data fields. The law is any type modeling `distrib::multivariate_distrib` named in an ordinary `distrib_list`; `distrib_instance` is required, since the instance holds the dimension. `param_value` has \f$P\f$ entries, \f$P =\f$ `distrib::mv_unit_kernel<D>(law).param_size()`, in the order of \ref distrib_mv_unit "the multivariate unit kernels" (dense parameters, then the matrix coordinates, then \f$\nu\f$ or \f$\phi\f$). For example, a Gaussian by covariance of dimension \f$2\f$ over log-Cholesky has \f$P = 5\f$: \f$\mu_0\f$, \f$\mu_1\f$, \f$\log L_{00}\f$, \f$L_{10}\f$, and \f$\log L_{11}\f$. A group effect shared by two components is one coordinate read by the predictors of both; correlated effects are a group block of width \f$2\f$ with a multivariate Gaussian prior (see \ref engine_vector_rows "Rows with a vector response"). For that model, the specification sets:
+
+```cpp
+const laplace::distrib::mvgaussian1_distrib<
+    laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>>
+    law(laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>(2));
+laplace::engine::row_model_spec s;
+s.response_dimension = 2;
+s.n_predictors = 5;
+s.param_value = {0, 1, 2, 3, 4};
+s.distrib_instance = laplace::engine::make_row_distrib_instance(law);
+const laplace::engine::row_model m = laplace::engine::build_row_model(s, 5);
+```
+
 ## Coordinate charts
 
 A coordinate chart in `row_model_spec::charts` (each entry a \ref laplace::engine::row_coordinate_chart "row_coordinate_chart" holding `kind` and `slots`) replaces \f$q\f$ model coordinates \f$x_C\f$ by free coordinates \f$y_C \in \mathbb{R}^q\f$ through \f$x_C = h(y_C)\f$, where \f$C\f$ lists the chart's coordinates in order and \f$h\f$ is the inverse map of the chart's bijector. The only kind is \ref laplace::engine::row_chart_kind "row_chart_kind::pacf_ar", for which \f$h\f$ is the inverse map of \ref laplace::bijector::pacf_ar_bijector "pacf_ar_bijector", so \f$x_C\f$ are the coefficients of a stationary autoregression of order \f$q\f$ for every \f$y_C \in \mathbb{R}^q\f$. Any coordinate index \f$j\f$ outside all charts satisfies \f$x_j = y_j\f$.

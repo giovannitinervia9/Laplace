@@ -34,6 +34,7 @@
 // It counts the kernels it runs and the time spent in them.
 
 #include <laplace/distrib/generic_start.hpp>
+#include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/engine/penalty_term.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/optimizers/dense_curvature_solver.hpp>
@@ -309,6 +310,50 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
   }
 }
 
+template <class D>
+concept mv_declares_start_theta =
+    requires(const D d, const distrib::distrib_mv_sample_summary& s, double* t) { d.start_value(s, t); };
+
+template <class D>
+concept mv_declares_start_dense =
+    requires(const D d, const distrib::distrib_mv_sample_summary& s, double* t) { d.start_value(s, t, t); };
+
+template <distrib::multivariate_distrib D>
+std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
+  if constexpr (!mv_declares_start_dense<D> && !mv_declares_start_theta<D>) {
+    (void)m, (void)y, (void)data;
+    throw std::invalid_argument("row_model_start_value: the model's distrib declares no start; give x0");
+  } else {
+    const D law = detail_rows::model_instance<D>(m);
+    const int n = static_cast<int>(y.size());
+    const int d = law.dim();
+    const int Q = d - 1;
+    std::vector<double> sample(static_cast<std::size_t>(n) * static_cast<std::size_t>(d));
+    for (int i = 0; i < n; ++i) {
+      sample[static_cast<std::size_t>(i) * d] = y[i];
+      for (int j = 0; j < Q; ++j)
+        sample[static_cast<std::size_t>(i) * d + 1 + j] = data[static_cast<std::size_t>(i) * Q + j];
+    }
+    const auto s = distrib::summarize_mv_sample(sample.data(), n, d);
+    const int P = distrib::mv_unit_kernel<D>(law).param_size();
+    const int T = law.theta_size();
+    const int D_size = P - T;
+    std::vector<double> out(static_cast<std::size_t>(P), 0.0);
+    double* const dense = out.data();
+    double* const theta = out.data() + D_size;
+    if constexpr (mv_declares_start_dense<D>) {
+      law.start_value(s, theta, dense);
+    } else {
+      if (D_size != d)
+        throw std::invalid_argument(
+            "row_model_start_value: the multivariate distrib's dense parameter size differs from dim(); give x0");
+      for (int j = 0; j < d; ++j) dense[j] = s.mean[j];
+      law.start_value(s, theta);
+    }
+    return out;
+  }
+}
+
 [[noreturn]] inline void refuse(const std::string& what) {
   throw std::invalid_argument("row_model_start_value: " + what + "; give x0");
 }
@@ -443,6 +488,9 @@ std::vector<double> natural_start(const row_model& m) {
  * With coordinate charts the start is returned in the free coordinates y: each chart's natural values go
  * through the bijector's forward map; a value outside the chart's image is refused ("the start of chart c
  * is not stationary").
+ * For a multivariate distrib, the sample summary is formed from the `response_dimension` coordinates of each
+ * unit and passed to the distrib's `start_value()` (using the sample mean for the dense parameters when the
+ * distrib writes \f$\theta\f$ alone).
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.

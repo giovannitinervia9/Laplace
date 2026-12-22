@@ -290,6 +290,16 @@ set(LAPLACE_TEST_SOURCES
   engine/test_censored_gauss_criterion.cpp
   engine/test_censored_poisson_fit.cpp
   engine/test_censored_poisson_criterion.cpp
+  engine/test_vector_inst_gaussian.cpp
+  engine/test_vector_inst_other.cpp
+  engine/test_vector_fit_iris.cpp
+  engine/test_vector_fit_student_t.cpp
+  engine/test_vector_fit_simplex.cpp
+  engine/test_vector_criterion_scalar.cpp
+  engine/test_vector_criterion_reml.cpp
+  engine/test_vector_criterion_gaussian.cpp
+  engine/test_vector_criterion_student_t.cpp
+  engine/test_vector_criterion_multinomial.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp
   engine/test_engine_inst_censored_weibull_outer5.cpp

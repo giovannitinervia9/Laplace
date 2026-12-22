@@ -4,10 +4,11 @@
 // value, gradient, observed information, and expected information for a
 // multivariate distribution D evaluated through distrib::mv_unit_kernel<D>.
 //
-// Each unit's response is its record (&M.unit_record(i, 0), d values). Each of
-// the P scalar parameters of D reads either a linear predictor directly or a
-// link node whose single input is a linear predictor. Multiple parameters may
-// read the same predictor (in general R != P).
+// Each unit's response is the d numbers of its record (&M.unit_record(i, 0)),
+// from row_model_spec::y with response_dimension = d. Each of the P scalar
+// parameters of D reads either a linear predictor directly or a link node whose
+// single input is a linear predictor. Multiple parameters may read the same
+// predictor (in general R != P).
 //
 // Signs and accumulator layout match assemble_rows():
 //   value                  f(x) = -sum_i w_i l_i
@@ -397,5 +398,50 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     Kokkos::Experimental::contribute(acc, sv);
   }
 }
+
+namespace detail_rows {
+
+template <distrib::multivariate_distrib D>
+void check_distrib(const row_model& m) {
+  if (m.distrib_instance.bytes.empty())
+    throw std::invalid_argument(
+        "row model: a multivariate distrib holds its dimension: give row_model_spec::distrib_instance");
+  if (m.rec.n_series > 0 || m.latent.n_classes > 0)
+    throw std::invalid_argument(
+        "row model: a recursion or a latent class with a multivariate distrib is not in this version");
+  const D law = model_instance<D>(m);
+  const distrib::mv_unit_kernel<D> kernel(law);
+  detail_vector::check_vector_model("row model", m.view, kernel.param_size(), law.dim());
+}
+
+template <distrib::multivariate_distrib D>
+void check_response_compiled(const row_model& m, bool compiled, const char* where) {
+  (void)compiled;
+  if (m.view.has_response)
+    throw std::invalid_argument(std::string(where) +
+                                ": a response through a node is not in this version for a multivariate distrib");
+}
+
+template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp, bool CompileRec, bool CompileLatent>
+void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
+                 const row_model_view::dview& acc) {
+  check_distrib<D>(m);
+  const D law = model_instance<D>(m);
+  switch (q) {
+    case row_quantity::value: assemble_vector_rows<D, row_quantity::value>(m.view, law, x, acc); break;
+    case row_quantity::gradient: assemble_vector_rows<D, row_quantity::gradient>(m.view, law, x, acc); break;
+    case row_quantity::observed_information:
+      assemble_vector_rows<D, row_quantity::observed_information>(m.view, law, x, acc);
+      break;
+    case row_quantity::expected_information:
+      assemble_vector_rows<D, row_quantity::expected_information>(m.view, law, x, acc);
+      break;
+    case row_quantity::complete_data_information:
+      assemble_vector_rows<D, row_quantity::complete_data_information>(m.view, law, x, acc);
+      break;
+  }
+}
+
+}  // namespace detail_rows
 
 }  // namespace laplace::engine

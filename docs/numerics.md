@@ -21593,3 +21593,31 @@ Derivatives in `y`, by total order:
 **What it says.** The parameter derivatives keep their digits in both tails. The derivatives in `y` lose a factor of about `abs(z)` per order, because `(log f)'` and `z z'` nearly cancel in a tail: at `abs(z)` near 7 the sixth order keeps about ten digits.
 
 **Open.** CUDA was not run; no speed measured.
+
+## Fits and marginal criterion with a vector response (2026-12-22)
+
+**What.** `row_model_spec::response_dimension` gives a unit d responses; a multivariate law of the model's `distrib_list` then takes the passes of the section above in `assemble_row_model()` and `assemble_outer_row_model()`, so that `fit_inner()` and `laplace_marginal_criterion` fit it. `row_model_start_value()` starts it from the sample's mean and covariance.
+
+**How.** `tests/engine/test_vector_*.cpp`, gcc, 4 threads. The references are independent of the engine where one exists: the closed form of a Gaussian fitted by group (mean and covariance of each group) and of a multinomial (log-ratios of the group counts), and for the criterion the exact restricted likelihood of a two-component linear mixed model with known residual covariance, from the dense 2n x 2n marginal covariance (n = 80). Otherwise two routes to the same model are compared, or the criterion's exact derivatives with central differences (one Richardson step).
+
+| check | largest error |
+|---|---|
+| estimates, Gaussian by covariance and by precision, iris by species (d = 4, 42 coefficients), relative to 1 + abs(reference) | 3.0e-15 |
+| same, objective, relative | 2.1e-15 |
+| estimates, one group, d = 6, 200 units | 4.1e-16 |
+| estimates, multinomial with 4 categories | 1.3e-16 |
+| Dirichlet with 2 categories against the scalar beta | 5.7e-16 |
+| Student t by covariance against by precision (d = 3, 400 units, nu estimated), largest entry of Sigma Q - I | 4.4e-16 |
+| Student t with nu held at 1e9 against the Gaussian, d = 3 and 6 | 3.6e-9 |
+| criterion against the exact restricted likelihood, a group effect shared by the components, relative | 7.0e-16 |
+| same, two correlated group effects | 5.5e-16 |
+| criterion, gradient and Hessian, d = 1 against the scalar Gaussian, relative | 0, 0, 1.6e-16 |
+| same, d = 2 with independent components against the sum of two scalar criteria | 1.2e-16, 8.1e-16, 2.2e-16 |
+| gradient against differences: Gaussian (both forms), Student t, multinomial, relative to 1 + its largest entry | 1.3e-10 |
+| Hessian against differences, same models | 2.0e-12 |
+
+**What it says.** The estimates and the criterion agree with their references to rounding. The Student t at nu = 1e9 differs from the Gaussian by terms of order 1 / nu, which is the size of the difference found. The gradient's and Hessian's figures are those of the differences.
+
+**Speed.** The row and outer passes are those of the section above, with its times. The scalar kernels do not change: of the 72 units that instantiate the engine's kernels for the tests, 69 have the same machine code as before the change (compared function by function, addresses apart); in the other three (gamma with zeros, two latent class units) the compiler inlines or allocates registers differently. No scalar timing was taken.
+
+**Open.** CUDA was not run. Refused with a message for a vector response: the expected information in the criterion's determinant, the cubic correction of a kinked penalty (order 5; `marginal_kink_correction::none` works), a response through a node, any node other than a link of a linear predictor, a recursion and a latent class.

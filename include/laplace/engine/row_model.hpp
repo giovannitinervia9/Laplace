@@ -242,7 +242,7 @@ struct row_chart_instance {
  */
 struct row_model_spec {
   int n_predictors = 1;                         ///< \f$R\f$
-  std::vector<double> y;                        ///< response, \f$n\f$
+  std::vector<double> y;                        ///< response, \f$n d\f$ values, `response_dimension` per unit
   std::vector<double> weight;                   ///< \f$n\f$, or empty for 1
   std::vector<std::vector<double>> offset;      ///< per predictor, \f$n\f$ each, or empty for 0
   int n_global = 0;                             ///< global coordinates
@@ -266,6 +266,7 @@ struct row_model_spec {
   int latent_classes = 0;                       ///< \f$K\f$, with `reduction.kind` row_reduction_kind::log_sum_exp: a latent class per group of `group`
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
   std::vector<row_coordinate_chart> charts;    ///< coordinate charts (coordinate_chart.hpp): empty for none
+  int response_dimension = 1;                   ///< \f$d\f$, the numbers in one unit's response: unit \f$i\f$ reads `y[i * d .. i * d + d - 1]`; above 1 with a multivariate distrib
 };
 
 /**
@@ -899,7 +900,12 @@ inline void build_chart_instances(const row_model_spec& s, row_model& m) {
 inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_block = 16) {
   using detail_row_model::refuse;
   using V = row_model_view;
-  const int n = static_cast<int>(s.y.size()), R = s.n_predictors, nn = static_cast<int>(s.nodes.size());
+  const int resp_dim = s.response_dimension;
+  if (resp_dim < 1) refuse("response_dimension must be at least 1");
+  if (s.y.size() % static_cast<std::size_t>(resp_dim) != 0)
+    refuse("y must have response_dimension values for every unit");
+  const int n = static_cast<int>(s.y.size() / static_cast<std::size_t>(resp_dim)), R = s.n_predictors,
+            nn = static_cast<int>(s.nodes.size());
   if (R < 1 || R > row_predictor_capacity) refuse("the number of linear predictors must be 1 to " + std::to_string(row_predictor_capacity));
   if (nn > row_node_capacity) refuse("more than " + std::to_string(row_node_capacity) + " nodes");
   if (P < 1 || P > row_param_capacity || static_cast<int>(s.param_value.size()) != P)
@@ -1108,7 +1114,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   v.width = W;
 
-  const int RS = 1 + static_cast<int>(s.distrib_data.size());
+  const int RS = resp_dim + static_cast<int>(s.distrib_data.size());
   auto rec = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("record", n, RS);
   auto w = Kokkos::View<double*, Kokkos::HostSpace>("weight", s.weight.empty() ? 0 : n);
   auto off = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("offset", s.offset.empty() ? 0 : n, R);
@@ -1119,8 +1125,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   auto dc = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("data", n, C);
   for (int i = 0; i < n; ++i) {
     const int u = order[i];
-    rec(i, 0) = s.y[u];
-    for (int j = 0; j + 1 < RS; ++j) rec(i, 1 + j) = s.data_column[s.distrib_data[j]][u];
+    for (int j = 0; j < resp_dim; ++j) rec(i, j) = s.y[static_cast<std::size_t>(u) * resp_dim + j];
+    for (int j = 0; j < RS - resp_dim; ++j) rec(i, resp_dim + j) = s.data_column[s.distrib_data[j]][u];
     if (!s.weight.empty()) w(i) = s.weight[u];
     if (!s.offset.empty())
       for (int r = 0; r < R; ++r) off(i, r) = s.offset[r].empty() ? 0.0 : s.offset[r][u];
