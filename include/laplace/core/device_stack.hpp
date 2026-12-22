@@ -1,4 +1,4 @@
-// Laplace: the device's per-thread stack reservation.
+// Laplace: the device's per-thread stack reservation and launch error check.
 //
 // On CUDA the driver reserves each thread's stack (cudaLimitStackSize) for every resident thread. A kernel whose
 // frame exceeds the limit makes the driver resize that reservation at every launch, so the engine raises the limit
@@ -6,6 +6,8 @@
 // held by the driver. The driver also grows the limit by itself, for good, when it launches a kernel whose frame
 // exceeds it (a scratch-route kernel too), so release_device_stack_reservation() puts the limit back to CUDA's
 // default whoever raised it; Laplace also calls it where a large device allocation finds the free memory short.
+// clear_device_launch_error() and check_device_launch() bracket a kernel launch so that a launch refused by the
+// device throws std::runtime_error instead of silently leaving the outputs unchanged.
 //
 // Host-only code. CUDA is used where KOKKOS_ENABLE_CUDA is defined, or LAPLACE_DEVICE_STACK_CUDA in a translation
 // unit that includes the CUDA runtime without Kokkos; elsewhere every function does nothing.
@@ -13,6 +15,8 @@
 
 #include <cstddef>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 
 // Kokkos's configuration first, so that every translation unit of one build compiles the same version of these inline
 // functions whatever it included before this header (a unit that saw no Kokkos header compiled the host version, and
@@ -48,6 +52,28 @@ inline void raise_device_stack(std::size_t bytes) {
   cudaDeviceSetLimit(cudaLimitStackSize, bytes);
 #else
   (void)bytes;
+#endif
+}
+
+// Forgets the runtime's last error, so that check_device_launch() reads the error of the launch between the two.
+inline void clear_device_launch_error() {
+#if defined(LAPLACE_DEVICE_STACK_HAS_CUDA)
+  (void)cudaGetLastError();
+#endif
+}
+
+// Throws std::runtime_error when the kernel launched since clear_device_launch_error() was refused by the device.
+// Kokkos reads that error only with KOKKOS_ENABLE_DEBUG_BOUNDS_CHECK; without this check the kernel's outputs would
+// keep their initial values.
+inline void check_device_launch(const char* kernel) {
+#if defined(LAPLACE_DEVICE_STACK_HAS_CUDA)
+  const cudaError_t e = cudaGetLastError();
+  if (e != cudaSuccess)
+    throw std::runtime_error(std::string("laplace: the device refused to launch the kernel ") +
+                             (kernel ? kernel : "") + ": " + cudaGetErrorString(e) +
+                             " (a CUDA thread may have at most 512 KB of local memory)");
+#else
+  (void)kernel;
 #endif
 }
 

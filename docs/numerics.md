@@ -21229,3 +21229,30 @@ Per shape at the median: `pq11_40` `1.027`, `pq22_40` `0.896`, `pq44_40` `0.920`
 **Cost.** No change to the kernels of a model without latent classes: the new quantity is refused on the host before any kernel, and the latent kernels compile one more instance. The new test unit compiles in 0.17 min on gcc.
 
 **Open.** The complete-data information in the criterion's determinant needs outer passes of orders 3 and 4 that also differentiate the posterior; the regime chains' complete-data information needs the smoothed marginals, a backward pass beside the forward filter. Neither is built.
+
+## The device frame of the regime outer passes with 3 and 4 states (2026-12-22)
+
+**What.** On CUDA every output of the outer passes of a four-state regime chain was exactly 0, with no error; three states were right, and gcc was right for both. A CUDA thread may have at most 512 KB (524288 bytes) of local memory, and the kernel of the unit pass at 7 predictors needs 1076928. The runtime refuses such a launch, and Kokkos 5.2.2 reads the runtime's error after a launch only with `KOKKOS_ENABLE_DEBUG_BOUNDS_CHECK`, so the outputs kept their initial zeros. `cuobjdump --dump-resource-usage` on the linked executable showed 48 kernels above the limit: those of the four-state outer units, and of the three-state ones at 7 and 8 predictors.
+
+**Where the frame goes.** From the PTX of the four-state unit at one predictor (each function's own frame): `expected_info_chained` at order 4 takes 390368 bytes and `expected_info_gg_d4` 385104, against 133552 for the body of the unit pass. These are the derivatives of the expected information that the scaled score `K^{-d} s` reads at `d != 0`; a finite mixture has them only by the generic route, whose tensors grow with the number of parameters. A regime chain runs at `d = 0` and never reads them, yet they were compiled into its kernels. Forbidding the inlining of the helpers did not help (689336 bytes at one predictor).
+
+**Chosen.** `score_scaling_compiled<D>()`: on CUDA the branch `d != 0` of the scaled score is not compiled for a finite mixture of 3 or more components, and a model that asks for it is refused when it is assembled (`std::invalid_argument`). The host compiles it as before. `recursion_outer_launch` clears the runtime's error before each launch and reads it after, and throws `std::runtime_error` with the kernel's name when the launch was refused.
+
+**Frames.** Largest frame of `vector_outer_unit_pass` per number of predictors `E`, order 4 and joint step, in KB:
+
+| `E` | `K = 3` before | `K = 3` after | `K = 4` before | `K = 4` after |
+|---|---|---|---|---|
+| 1 | 186 | 104 | 657 | 174 |
+| 4 | 247 | 129 | 733 | 202 |
+| 5 | 298 | 150 | 798 | 223 |
+| 6 | 390 | 183 | 899 | 257 |
+| 7 | 557 | 236 | 1051 | 310 |
+| 8 | 800 | 325 | 1276 | 399 |
+
+No library kernel of the recursion tests is above the limit; the largest needs 408816 bytes (`K = 4`, `E = 8`).
+
+**Compile time.** Under nvcc the 36 units of the three- and four-state chains take 107 min in all against 553, and a four-state outer unit about 3 min against 24 (the earlier build ran 12 jobs, this one 8; the other 124 units of the executable take 338 min against 393). The executable goes from 1.08 GB to 0.73 GB.
+
+**Tests.** `test_regime_k_launch.cpp` checks the refusal and, on CUDA, that a kernel of 720000 bytes makes the launch check throw. On CUDA (RTX 4070 SUPER) the outer passes against central differences of the order-2 objects: `K = 3` `T` 1.2e-9, `q` 2.4e-9, `TT` 9.0e-17; `K = 4` 4.5e-10, 4.0e-10, 4.5e-17, the size of the errors on gcc. The other regime cases (12) and the recursion cases (115) pass there too.
+
+**Open.** The other launches of the engine do not read the runtime's error; no kernel of the other two test executables needs more than 298560 bytes.

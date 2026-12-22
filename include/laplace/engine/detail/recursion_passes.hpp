@@ -640,9 +640,6 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
   }
 }
 
-template <class D>
-concept has_mixture_components = requires { D::n_components; };
-
 // regime2 reads the score of the state's predictor as the filtered probability less its prior: the law must be a
 // two-component finite mixture whose last parameter (its log-ratio coordinate) is fed by the state's predictor alone
 template <class D>
@@ -697,10 +694,23 @@ constexpr bool regime_wide_distrib() {
   else return false;
 }
 
+// the scaled score of a finite mixture of 3 or more components is not compiled on CUDA (score_scaling_compiled)
+template <class D>
+void check_score_scaling(const row_model& m) {
+  if constexpr (!score_scaling_compiled<D>()) {
+    if (m.rec.score_power != 0.0)
+      refuse_recursion("score_power must be 0 on CUDA for a finite mixture of 3 or more components: the kernel of its "
+                       "scaled score needs more than the 512 KB of local memory a CUDA thread may have; use the host");
+  } else {
+    (void)m;
+  }
+}
+
 // the recursion's passes for distrib D at the model's number of linear predictors (1 to 4)
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
                         const row_model_view::dview& acc) {
+  check_score_scaling<D>(m);
   if (m.rec.step == 3) {
     check_regime2<D>(m);
     if (q == row_quantity::expected_information)
@@ -728,6 +738,7 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
 // the filtered path alone, in the units' input order
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
+  check_score_scaling<D>(m);
   if (m.rec.step == 3) check_regime2<D>(m);
   if (m.rec.step == 4) check_regime<D>(m);
   if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) return recursive_vector_path<D>(m, instance, x);

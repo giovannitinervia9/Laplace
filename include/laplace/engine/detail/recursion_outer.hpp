@@ -92,7 +92,7 @@ LAPLACE_HD constexpr int recursion_outer_final_doubles(int NQ, int S, int L, int
 // of row_scratch_team_size(sizeof(double) * doubles), a scratch_token when the items outnumber the slots). The stack
 // route is taken when `fits_stack` (the widths within the stack capacities) and detail_scratch::force_scratch_route
 // is false, and on CUDA when the kernel's frame fits row_model_spec::device_stack_memory_share of the device. Returns
-// the route taken.
+// the route taken. Throws std::runtime_error when the device refuses to launch the kernel.
 template <int StackDoubles, class Body>
 row_accumulator_route recursion_outer_launch(const char* name, const row_model_view& M, int n_items, int doubles,
                                              bool fits_stack, int n_coordinates, const Body& body) {
@@ -113,7 +113,9 @@ row_accumulator_route recursion_outer_launch(const char* name, const row_model_v
   }
 #endif
   if (stack) {
+    detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(name, Kokkos::RangePolicy<exec>(0, n_items), kernel);
+    detail_device_stack::check_device_launch(name);
     return row_accumulator_route::stack;
   }
   using team_policy = Kokkos::TeamPolicy<exec>;
@@ -131,6 +133,7 @@ row_accumulator_route recursion_outer_launch(const char* name, const row_model_v
   const std::size_t stride = detail_scratch::slot_doubles(bytes);
   const bool by_token = slots < n_items;
   team_policy pol((n_items + ts - 1) / ts, ts);
+  detail_device_stack::clear_device_launch_error();
   Kokkos::parallel_for(
       std::string(name) + "_scratch", pol, KOKKOS_LAMBDA(const member& t) {
         const int item = t.league_rank() * t.team_size() + t.team_rank();
@@ -139,6 +142,7 @@ row_accumulator_route recursion_outer_launch(const char* name, const row_model_v
         body(item, buf.data() + static_cast<std::size_t>(slot) * stride);
         if (by_token) token.release(slot);
       });
+  detail_device_stack::check_device_launch(name);
   return row_accumulator_route::scratch;
 }
 
@@ -951,6 +955,7 @@ template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
+  check_score_scaling<D>(m);
   if (m.rec.step == 4) check_regime<D>(m);
   if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) {
     vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
