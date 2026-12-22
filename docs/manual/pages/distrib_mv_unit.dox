@@ -2,7 +2,7 @@
 \defgroup distrib_mv_unit Unit derivatives
 \brief Unit-level log-density value, gradient, full Hessian, contracted third and fourth derivatives, and expected Fisher information for multivariate distributions.
 
-Defined in `<laplace/distrib/multivariate_unit.hpp>` in namespace `laplace::distrib`. Given one observation of a multivariate distribution and all its scalar parameters stacked into one vector, this module evaluates the log-density (or log-mass), gradient, full symmetric Hessian, contracted third and fourth derivatives along a symmetric matrix and direction vectors, and the expected Fisher information matrix. All functions and kernel members are marked `LAPLACE_HD` for execution on the host and inside Kokkos kernels on the device. Against mpmath references, the outputs of the Gaussian and Student t laws stay within 47.8 units of \f$2^{-52}\f$ times the largest entry of each output.
+Defined in `<laplace/distrib/multivariate_unit.hpp>` in namespace `laplace::distrib`. Given one observation of a multivariate distribution and all its scalar parameters stacked into one vector, this module evaluates the log-density (or log-mass), gradient, full symmetric Hessian, contracted third and fourth derivatives along a symmetric matrix and direction vectors, and the expected Fisher information matrix. All functions and kernel members are marked `LAPLACE_HD` for execution on the host and inside Kokkos kernels on the device. Against mpmath references on `gcc`, all derivative outputs across the six laws stay within 47.8 units of \f$2^{-52}\f$ times the largest entry of each output. The scalar value stays within 1.34 units on the elliptical laws and reaches 1990 on the multinomial and 483 on the Dirichlet.
 
 ## Parameters and contractions
 
@@ -62,7 +62,7 @@ void eval_mv_unit(const Kokkos::View<const double**, Kokkos::LayoutRight>& y,
 
 ## Routes
 
-Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation.
+Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation. For \ref distrib_multinomial "multinomial_distrib" and \ref distrib_dirichlet "dirichlet_distrib", `mv_unit_kernel\<D\>` also specializes to one shared directional implementation, distinct from the elliptical route.
 
 ## Formulas of the elliptical route
 
@@ -74,13 +74,37 @@ When \f$L\f$ factors the covariance (\f$\Sigma = L L^\top\f$), \f$\sigma = -1\f$
 
 Derivatives of \f$z\f$ along a set of directions come from differentiating the linear relation \f$L z = y - \mu\f$ or \f$z = L^\top(y - \mu)\f$, requiring one triangular product for each set. Derivatives of \f$\delta\f$ follow from the product rule, and derivatives of \f$\ell\f$ follow from the Faà di Bruno sum over partitions of the directions. The vector `c3` needs no direction: with \f$\delta_{pqt}\f$ expanded, the sums over \f$M\f$ are taken once on the precomputed tables of \f$z_p\f$ and \f$z_{pq}\f$. In `n`, the sum over \f$p\f$ and \f$q\f$ is taken as \f$\sum_p\f$ of the derivative along \f$(e_p, M e_p, \xi_a, \xi_b)\f$, where \f$e_p\f$ is the \f$p\f$-th unit vector, so \f$M\f$ is never factored.
 
+## Simplex laws
+
+For \f$c\f$ categories, the mean is \f$\mu = \operatorname{softmax}(\eta_1, \dots, \eta_{c-1}, 0)\f$ (see \ref distrib_multinomial "multinomial" and \ref distrib_dirichlet "Dirichlet" for the parameters). The parameter length is \f$P = c - 1\f$ for the multinomial, whose size \f$N\f$ is a field of the law and not a parameter, and \f$P = c\f$ for the Dirichlet, with precision \f$\phi\f$ placed last.
+
+For the \f$\eta\f$ components of a direction \f$u\f$ (with \f$u_c = 0\f$ at the reference category), the kernel forms the centred vector
+\f[
+\tilde{u}_j = \sum_{k=1}^c \mu_k (u_j - u_k) \qquad (j = 1, \dots, c),
+\f]
+summed as differences so that it keeps its digits when one category has nearly all the mass. With the categorical cumulants
+\f[
+\kappa(u, v) = \sum_{j=1}^c \mu_j \tilde{u}_j \tilde{v}_j, \qquad
+\kappa(u, v, w) = \sum_{j=1}^c \mu_j \tilde{u}_j \tilde{v}_j \tilde{w}_j,
+\f]
+\f[
+\kappa(u, v, w, z) = \sum_{j=1}^c \mu_j \tilde{u}_j \tilde{v}_j \tilde{w}_j \tilde{z}_j - \kappa(u, v)\kappa(w, z) - \kappa(u, w)\kappa(v, z) - \kappa(u, z)\kappa(v, w),
+\f]
+the multinomial's derivatives are \f$\sum_{j=1}^c y_j \tilde{u}_j\f$ at order \f$1\f$ and \f$-N \kappa(\dots)\f$ at orders \f$K = 2, 3, 4\f$ along \f$K\f$ directions.
+
+For the Dirichlet, with \f$\alpha_j = \phi \mu_j\f$, the terms in \f$\log\Gamma\f$ are composed by the \ref faa_di_bruno "Faà di Bruno" sum over the partitions of the directions on the derivatives of \f$\alpha_j\f$ along each subset. The leading monomial parts of the polygamma functions are cancelled in the formula, not in the numbers: \ref laplace::math::polygamma_monomial_remainder "polygamma_monomial_remainder()" gives what is left, and \f$\log(y_j / \mu_j)\f$ replaces \f$\log y_j\f$.
+
 ## Expected Fisher information
 
 For a distribution modeling \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info", \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, par, I, w)" writes the full symmetric \f$P \times P\f$ expected Fisher information matrix `I` (row-major) using a caller workspace `w` of at least \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size(law)" doubles. Any block that the distribution declares zero by returning `false` from `expected_info_dk<0>()` stays zero.
 
+The Dirichlet and the multinomial have it too; for the multinomial the matrix is \f$N \kappa(e_p, e_q)\f$, with \f$e_p\f$ the \f$p\f$-th unit vector, and does not depend on \f$y\f$. Their tests compare it with minus the Hessian at the \f$y\f$ (multinomial) or \f$\log y\f$ (Dirichlet) replaced by its expectation, since the Hessian is affine in it: the largest difference is \f$2.51\f$ units of \f$2^{-52}\f$ of the largest entry.
+
 ## Accuracy
 
 See \ref accuracy "How accuracy is measured" for the error measures. Reference values in `tests/data/reference/mv_unit.csv` are generated from the log-density definition with `mpmath` (The mpmath development team, 2023) at 200 digits by central finite differences of step \f$10^{-30}\f$ in `tools/reference/mv_unit_reference.py`. The grid tests \f$d \in \{2, 3, 4\}\f$, \f$|y - \mu|\f$ up to \f$10^6\f$ times its size at the centre, \f$\nu\f$ from \f$1\f$ to \f$10^8\f$, and positive definite, singular, and indefinite matrices \f$M\f$.
+
+For the simplex laws, `tools/reference/mv_unit_simplex_reference.py` generates `tests/data/reference/mv_unit_simplex.csv` from the definition with `mpmath` at 200 digits by central finite differences of step \f$10^{-30}\f$. That grid tests \f$c \in \{2, 3, 4\}\f$, \f$N\f$ from \f$1\f$ to \f$1000\f$, \f$\phi\f$ from \f$0.05\f$ to \f$10^6\f$, an \f$\eta\f$ of \f$12\f$ and of \f$9\f$, and positive definite, singular, and indefinite matrices \f$M\f$.
 
 Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest entry of the same output (for example, all entries of `n` for one unit):
 
@@ -94,8 +118,14 @@ Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest en
 | `mvstudent_t1` | blocks | 1.00 | 2.04 | 1.78 | 10.8 | 3.35 | 38.4 |
 | `mvstudent_t2` | directional | 0.95 | 0.99 | 2.28 | 6.69 | 4.68 | 21.6 |
 | `mvstudent_t2` | blocks | 0 | 0.89 | 1.55 | 3.97 | 2.05 | 33.4 |
+| `multinomial` | directional | 1990 | 0 | 0.17 | 2.90 | 2.49 | 4.01 |
+| `multinomial` | blocks | 1990 | 0 | 0.52 | 2.25 | 1.63 | 4.30 |
+| `dirichlet` | directional | 483 | 5.68 | 12.1 | 27.9 | 40.8 | 14.6 |
+| `dirichlet` | blocks | 483 | 2.36 | 1.74 | 2.47 | 1.90 | 8.45 |
 
 In the tails of the Student t (\f$\delta\f$ of \f$10^6\f$ and more), single entries of order 4 along the coordinate axes lose about one digit more than the block route, up to \f$3 \times 10^{-13}\f$ of their own value.
+
+On the simplex laws, `value` is the law's own log-density (or log-mass) in both routes, a sum of log-gamma terms that cancel to a small number at some points, and the error is relative to that small number.
 
 ## Speed
 
@@ -110,10 +140,15 @@ Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/
 | `mvgaussian1` | 4 | 14 | 1.01 | 19.9 | 5.41 | 1515 |
 | `mvgaussian2` | 4 | 14 | 0.62 | 1.05 | 3.00 | 14.6 |
 | `mvstudent_t1` | 4 | 15 | 1.81 | 43.2 | 7.95 | 9564 |
+| `mvstudent_t2` | 4 | 15 | 1.48 | 10.5 | 4.81 | 2291 |
+| `multinomial` | 3 | 2 | 3.42 | 3.84 | 1.38 | 7.06 |
+| `multinomial` | 5 | 4 | 6.62 | 7.84 | 2.57 | 36.3 |
+| `dirichlet` | 3 | 3 | 5.35 | 16.0 | 2.85 | 35.7 |
+| `dirichlet` | 5 | 5 | 9.44 | 29.9 | 6.14 | 107.7 |
 
 ## Module types and functions
 
-- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws, `multinomial_distrib`, and `dirichlet_distrib`
 - \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" — general unit-derivative kernel reading distinct derivative entries from `logpdf_dk` or `logpmf_dk`
 - \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
 - \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`

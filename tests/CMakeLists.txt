@@ -214,6 +214,8 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_gaussian2.cpp
   distrib/test_mv_unit_student_t1.cpp
   distrib/test_mv_unit_student_t2.cpp
+  distrib/test_mv_unit_multinomial.cpp
+  distrib/test_mv_unit_dirichlet.cpp
   distrib/test_mvpowerexp.cpp
   distrib/test_mvpowerexp_s0.cpp
   distrib/test_mvpowerexp_s1.cpp

@@ -14,13 +14,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <map>
 #include <random>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #ifndef LAPLACE_REFERENCE_DIR
@@ -212,22 +215,31 @@ void evaluate_cases(const Kernel& kernel, const std::vector<Case>& cases, int d,
   }
 }
 
-template <class Distrib>
-void run_mpmath_check(const char* law_name, const char* form_name, const char* label, const double bound_kernel[6],
-                      const double bound_blocks[6]) {
-  const auto all = read_cases(std::string(LAPLACE_REFERENCE_DIR) + "/mv_unit.csv", law_name, form_name);
+template <class Distrib, class MakeLaw>
+void run_mpmath_check(const char* ref_file, const char* law_name, const char* form_name, const char* label,
+                      const double bound_kernel[6], const double bound_blocks[6], MakeLaw make_law,
+                      bool group_by_sum_y = false) {
+  const auto all = read_cases(std::string(LAPLACE_REFERENCE_DIR) + "/" + ref_file, law_name, form_name);
   REQUIRE(!all.empty());
 
-  std::map<std::pair<int, int>, std::vector<Case>> by_da;
-  for (const Case& c : all) by_da[{c.d, c.A}].push_back(c);
+  std::map<std::tuple<int, int, long long>, std::vector<Case>> by_key;
+  for (const Case& c : all) {
+    long long key3 = 0;
+    if (group_by_sum_y) {
+      double sum_y = 0.0;
+      for (double v : c.y) sum_y += v;
+      key3 = std::llround(sum_y);
+    }
+    by_key[{c.d, c.A, key3}].push_back(c);
+  }
 
   double worst_k[6] = {};
   double worst_b[6] = {};
 
-  for (const auto& [da, cs] : by_da) {
-    const int d = da.first;
-    const int A = da.second;
-    const Distrib law{log_chol(d)};
+  for (const auto& [key, cs] : by_key) {
+    const int d = std::get<0>(key);
+    const int A = std::get<1>(key);
+    const Distrib law = make_law(d, cs[0].y);
     const ld::mv_unit_kernel<Distrib> kern(law);
     const ld::mv_unit_block_kernel<Distrib> blk{law};
     const int P = kern.param_size();
@@ -285,10 +297,77 @@ void run_mpmath_check(const char* law_name, const char* form_name, const char* l
 }
 
 template <class Distrib>
-void evaluate_random_batch(const Distrib& law, int A, int n_units, bool has_shape, std::mt19937_64& rng,
-                           double worst_ulp[6], double& worst_order_rel, bool& guard_ok) {
+void run_mpmath_check(const char* law_name, const char* form_name, const char* label, const double bound_kernel[6],
+                      const double bound_blocks[6]) {
+  run_mpmath_check<Distrib>("mv_unit.csv", law_name, form_name, label, bound_kernel, bound_blocks,
+                            [](int d, const std::vector<double>&) { return Distrib{log_chol(d)}; });
+}
+
+inline std::vector<Case> make_elliptical_cases(int d, int A, int n_units, bool has_shape, std::mt19937_64& rng) {
+  const int P = d + d * (d + 1) / 2 + (has_shape ? 1 : 0);
+  std::normal_distribution<double> nd(0.0, 1.0);
+  std::uniform_real_distribution<double> ud(2.0, 12.0);
+
+  std::vector<Case> cases(n_units);
+  std::vector<double> B(std::size_t(P) * P);
+  std::vector<double> signs(P);
+  for (int i = 0; i < n_units; ++i) {
+    Case cs;
+    cs.d = d;
+    cs.A = A;
+    cs.y.resize(d);
+    cs.par.resize(P);
+    for (int k = 0; k < d; ++k) {
+      cs.y[k] = nd(rng);
+      cs.par[k] = nd(rng);
+    }
+    int pos = d;
+    for (int r = 0; r < d; ++r) {
+      for (int j = 0; j <= r; ++j) {
+        cs.par[pos++] = (r == j ? 0.2 : 0.3) * nd(rng);
+      }
+    }
+    double nu = 1.0;
+    if (has_shape) {
+      nu = ud(rng);
+      cs.par[pos] = nu;
+    }
+
+    const double inv_s = 1.0 / std::sqrt(double(P));
+    for (double& v : B) v = nd(rng) * inv_s;
+    for (int k = 0; k < P; ++k) signs[k] = 1.0;
+    signs[P - 1] = -1.0;
+    if (P >= 3) signs[P - 2] = -1.0;
+
+    cs.M.assign(std::size_t(P) * P, 0.0);
+    for (int r = 0; r < P; ++r) {
+      const double sr = (has_shape && r == P - 1) ? nu : 1.0;
+      for (int c = r; c < P; ++c) {
+        const double sc = (has_shape && c == P - 1) ? nu : 1.0;
+        double s = 0.0;
+        for (int k = 0; k < P; ++k) s += B[std::size_t(r) * P + k] * signs[k] * B[std::size_t(c) * P + k];
+        cs.M[std::size_t(r) * P + c] = cs.M[std::size_t(c) * P + r] = sr * s * sc;
+      }
+    }
+
+    cs.xi.resize(std::size_t(A) * P);
+    for (int a = 0; a < A; ++a) {
+      for (int k = 0; k < P; ++k) {
+        const double sk = (has_shape && k == P - 1) ? nu : 1.0;
+        cs.xi[std::size_t(a) * P + k] = nd(rng) * sk;
+      }
+    }
+    cases[i] = std::move(cs);
+  }
+  return cases;
+}
+
+template <class Distrib>
+void evaluate_pair(const Distrib& law, int A, const std::vector<Case>& cases, double worst_ulp[6],
+                   double& worst_order_rel, bool& guard_ok) {
   const ld::mv_unit_kernel<Distrib> kern(law);
   const ld::mv_unit_block_kernel<Distrib> blk{law};
+  const int n_units = int(cases.size());
   const int d = law.dim();
   const int P = kern.param_size();
   const int nAB = A * (A + 1) / 2;
@@ -297,9 +376,6 @@ void evaluate_random_batch(const Distrib& law, int A, int n_units, bool has_shap
   const int wk1 = kern.scratch_size(1, A);
   const int wk2 = kern.scratch_size(2, A);
   const int wb4 = blk.scratch_size(4, A);
-
-  std::normal_distribution<double> nd(0.0, 1.0);
-  std::uniform_real_distribution<double> ud(2.0, 12.0);
 
   Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", n_units, d);
   Kokkos::View<double**, Kokkos::LayoutRight> par_v("par", n_units, P);
@@ -331,46 +407,11 @@ void evaluate_random_batch(const Distrib& law, int A, int n_units, bool has_shap
   auto hwk2 = Kokkos::create_mirror_view(work_k2);
   auto hwb4 = Kokkos::create_mirror_view(work_b4);
 
-  std::vector<double> B(std::size_t(P) * P);
-  std::vector<double> signs(P);
   for (int i = 0; i < n_units; ++i) {
-    for (int k = 0; k < d; ++k) {
-      hy(i, k) = nd(rng);
-      hp(i, k) = nd(rng);
-    }
-    int pos = d;
-    for (int r = 0; r < d; ++r) {
-      for (int j = 0; j <= r; ++j) {
-        hp(i, pos++) = (r == j ? 0.2 : 0.3) * nd(rng);
-      }
-    }
-    double nu = 1.0;
-    if (has_shape) {
-      nu = ud(rng);
-      hp(i, pos) = nu;
-    }
-
-    const double inv_s = 1.0 / std::sqrt(double(P));
-    for (double& v : B) v = nd(rng) * inv_s;
-    for (int k = 0; k < P; ++k) signs[k] = 1.0;
-    signs[P - 1] = -1.0;
-    if (P >= 3) signs[P - 2] = -1.0;
-
-    for (int r = 0; r < P; ++r) {
-      const double sr = (has_shape && r == P - 1) ? nu : 1.0;
-      for (int c = r; c < P; ++c) {
-        const double sc = (has_shape && c == P - 1) ? nu : 1.0;
-        double s = 0.0;
-        for (int k = 0; k < P; ++k) s += B[std::size_t(r) * P + k] * signs[k] * B[std::size_t(c) * P + k];
-        hM(i, r * P + c) = hM(i, c * P + r) = sr * s * sc;
-      }
-    }
-    for (int a = 0; a < A; ++a) {
-      for (int k = 0; k < P; ++k) {
-        const double sk = (has_shape && k == P - 1) ? nu : 1.0;
-        hxi(i, a * P + k) = nd(rng) * sk;
-      }
-    }
+    for (int k = 0; k < d; ++k) hy(i, k) = cases[i].y[k];
+    for (int k = 0; k < P; ++k) hp(i, k) = cases[i].par[k];
+    for (int k = 0; k < P * P; ++k) hM(i, k) = cases[i].M[k];
+    for (int k = 0; k < A * P; ++k) hxi(i, k) = cases[i].xi[k];
     for (int k = 0; k < 4; ++k) {
       hwk4(i, wk4 + k) = guard_value;
       hwk1(i, wk1 + k) = guard_value;
@@ -389,7 +430,7 @@ void evaluate_random_batch(const Distrib& law, int A, int n_units, bool has_shap
   Kokkos::deep_copy(work_b4, hwb4);
 
   Kokkos::parallel_for(
-      "mv_unit_random_pair", n_units, KOKKOS_LAMBDA(int i) {
+      "mv_unit_eval_pair", n_units, KOKKOS_LAMBDA(int i) {
         const double* yi = &y_v(i, 0);
         const double* pi = &par_v(i, 0);
         const double* Mi = &M_v(i, 0);
@@ -467,16 +508,18 @@ void evaluate_random_batch(const Distrib& law, int A, int n_units, bool has_shap
   }
 }
 
-template <class Distrib>
-void run_random_check(const char* label, bool has_shape, std::uint64_t seed, const double bound_random[6]) {
+template <class Distrib, class MakeLaw, class MakeCases>
+void run_random_check(const char* label, std::initializer_list<int> dims, std::uint64_t seed,
+                      const double bound_random[6], MakeLaw make_law, MakeCases make_cases) {
   std::mt19937_64 rng(seed);
   double worst[6] = {};
   double worst_order = 0.0;
-  for (int d : {1, 2, 4, 5}) {
-    const Distrib law{log_chol(d)};
+  for (int d : dims) {
+    const Distrib law = make_law(d);
     for (int A : {0, 1, 3}) {
+      const auto cases = make_cases(d, A, 4, rng);
       bool guard_ok = false;
-      evaluate_random_batch(law, A, 4, has_shape, rng, worst, worst_order, guard_ok);
+      evaluate_pair(law, A, cases, worst, worst_order, guard_ok);
       CHECK_MESSAGE(guard_ok, std::string(label) << " d=" << d << " A=" << A << " workspace guard overwritten");
     }
   }
@@ -490,6 +533,15 @@ void run_random_check(const char* label, bool has_shape, std::uint64_t seed, con
                   std::string(label) << " random " << std::string(oname[k]) << ": " << worst[k] << " ulp");
   }
   CHECK_MESSAGE(worst_order <= 1e-14, std::string(label) << " prepare(order=1,2) vs order=4: " << worst_order);
+}
+
+template <class Distrib>
+void run_random_check(const char* label, bool has_shape, std::uint64_t seed, const double bound_random[6]) {
+  run_random_check<Distrib>(
+      label, {1, 2, 4, 5}, seed, bound_random, [](int d) { return Distrib{log_chol(d)}; },
+      [has_shape](int d, int A, int n_units, std::mt19937_64& rng) {
+        return make_elliptical_cases(d, A, n_units, has_shape, rng);
+      });
 }
 
 template <class Distrib>
@@ -580,6 +632,60 @@ void check_expected_info(const char* label, bool is_gaussian, bool is_prec) {
     }
     CHECK_MESSAGE(max_err <= 1e-13 * max_w, std::string(label) << " (mu, mu) info error: " << max_err / max_w);
   }
+}
+
+template <class Distrib>
+double expected_info_error(const Distrib& law, const std::vector<double>& par, const std::vector<double>& y_star,
+                           bool& guard_ok) {
+  const ld::mv_unit_kernel<Distrib> kern(law);
+  const int d = law.dim();
+  const int P = kern.param_size();
+  const int w_info_sz = ld::mv_unit_expected_info_scratch_size(law);
+  const int w_kern_sz = kern.scratch_size(2, 0);
+
+  Kokkos::View<double*, Kokkos::LayoutRight> par_v("par", P);
+  Kokkos::View<double*, Kokkos::LayoutRight> y_v("y_star", d);
+  Kokkos::View<double*, Kokkos::LayoutRight> I_v("I", P * P);
+  Kokkos::View<double*, Kokkos::LayoutRight> H_v("H", P * P);
+  Kokkos::View<double*, Kokkos::LayoutRight> work_info("work_info", w_info_sz + 4);
+  Kokkos::View<double*, Kokkos::LayoutRight> work_kern("work_kern", w_kern_sz + 4);
+
+  auto hp = Kokkos::create_mirror_view(par_v);
+  auto hy = Kokkos::create_mirror_view(y_v);
+  auto hwi = Kokkos::create_mirror_view(work_info);
+  auto hwk = Kokkos::create_mirror_view(work_kern);
+  for (int k = 0; k < P; ++k) hp(k) = par[k];
+  for (int k = 0; k < d; ++k) hy(k) = y_star[k];
+  for (int k = 0; k < 4; ++k) {
+    hwi(w_info_sz + k) = guard_value;
+    hwk(w_kern_sz + k) = guard_value;
+  }
+  Kokkos::deep_copy(par_v, hp);
+  Kokkos::deep_copy(y_v, hy);
+  Kokkos::deep_copy(work_info, hwi);
+  Kokkos::deep_copy(work_kern, hwk);
+
+  Kokkos::parallel_for(
+      "mv_unit_expected_info_error", 1, KOKKOS_LAMBDA(int) {
+        ld::mv_unit_expected_info(law, par_v.data(), I_v.data(), work_info.data());
+        auto u = kern.prepare(y_v.data(), par_v.data(), 2, 0, work_kern.data());
+        kern.d2(u, H_v.data());
+      });
+  Kokkos::fence();
+
+  auto hI = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), I_v);
+  auto hH = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H_v);
+  Kokkos::deep_copy(hwi, work_info);
+  Kokkos::deep_copy(hwk, work_kern);
+
+  guard_ok = true;
+  for (int k = 0; k < 4; ++k) {
+    if (hwi(w_info_sz + k) != guard_value || hwk(w_kern_sz + k) != guard_value) guard_ok = false;
+  }
+
+  std::vector<double> neg_H(std::size_t(P) * P);
+  for (int k = 0; k < P * P; ++k) neg_H[k] = -hH(k);
+  return normwise_ulp(hI.data(), neg_H.data(), P * P);
 }
 
 }  // namespace mv_unit_test

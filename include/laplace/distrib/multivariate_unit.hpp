@@ -128,20 +128,35 @@ LAPLACE_HD void library_block(const D& law, const typename D::state_type& st, co
   }
 }
 
+template <class D>
+concept has_info_scratch_size = requires(const D d) {
+  { d.info_scratch_size() } -> std::convertible_to<int>;
+};
+
+template <class D>
+LAPLACE_HD int info_workspace(const D& law) {
+  if constexpr (has_info_scratch_size<D>) {
+    const int a = law.scratch_size();
+    const int b = law.info_scratch_size();
+    return a > b ? a : b;
+  } else {
+    return law.scratch_size();
+  }
+}
+
 }  // namespace detail_mv_unit
 
 /**
  * \ingroup distrib_mv_unit
  * \brief Concept for a multivariate distribution exposing expected Fisher information blocks.
  *
- * Requires `info_scratch_size()` and `expected_info_dk<0>()`.
+ * Requires `expected_info_dk<0>()` returning `bool`.
  *
  * \tparam D Multivariate distribution type to check.
  */
 template <class D>
 concept mv_unit_has_expected_info =
     requires(const D d, const typename D::state_type& st, const double* p, const int* i, double* w) {
-      { d.info_scratch_size() } -> std::convertible_to<int>;
       { d.template expected_info_dk<0>(st, 0, 0, i, p, i, w, w) } -> std::same_as<bool>;
     };
 
@@ -409,8 +424,8 @@ struct mv_unit_block_kernel {
  * \brief Unit-derivative kernel for multivariate distribution `D`.
  *
  * Defaults to `mv_unit_block_kernel<D>` and is specialized for elliptical laws
- * over `unstructured_pdmat<log_cholesky_bijector>` using direct directional
- * evaluation.
+ * over `unstructured_pdmat<log_cholesky_bijector>`, `multinomial_distrib`, and
+ * `dirichlet_distrib` using direct directional evaluation.
  *
  * \tparam D Multivariate distribution satisfying `multivariate_distrib`.
  */
@@ -429,7 +444,7 @@ struct mv_unit_kernel : mv_unit_block_kernel<D> {
  *
  * \tparam D Multivariate distribution satisfying `multivariate_distrib` and `mv_unit_has_expected_info`.
  * \param law Distribution instance.
- * \return `law.state_size() + max(law.scratch_size(), law.info_scratch_size()) + max(1, dx * (dx + 1) / 2)`.
+ * \return `law.state_size() + ws + max(1, dx * (dx + 1) / 2)`, where `ws` is `max(law.scratch_size(), law.info_scratch_size())` when `info_scratch_size()` is declared and `law.scratch_size()` otherwise.
  */
 template <multivariate_distrib D>
   requires mv_unit_has_expected_info<D>
@@ -439,7 +454,7 @@ LAPLACE_HD int mv_unit_expected_info_scratch_size(const D& law) {
   static_assert(mv_param_dense(D::params[0].kind),
                 "mv_unit_expected_info requires parameter 0 to be the dense parameter");
   const int dx = detail_mv_unit::sum_dense_param_size(law, std::make_index_sequence<D::n_params>{});
-  const int sc = law.scratch_size() > law.info_scratch_size() ? law.scratch_size() : law.info_scratch_size();
+  const int sc = detail_mv_unit::info_workspace(law);
   const int blk = dx * (dx + 1) / 2;
   return law.state_size() + sc + (blk > 1 ? blk : 1);
 }
@@ -448,7 +463,8 @@ LAPLACE_HD int mv_unit_expected_info_scratch_size(const D& law) {
  * \ingroup distrib_mv_unit
  * \brief Assemble the full symmetric \f$P \times P\f$ expected Fisher information matrix for one unit.
  *
- * Reads the \f$(0, 0)\f$ packed lower-triangular dense block and the
+ * Reads the \f$(0, 0)\f$ packed lower-triangular dense block, the
+ * \f$(0, \mathrm{theta\_slot})\f$ cross-blocks, and the
  * \f$(\mathrm{theta\_slot}, \mathrm{theta\_slot})\f$ entries from
  * `expected_info_dk<0>()`. Any block returning `false` is left at zero.
  *
@@ -471,7 +487,7 @@ LAPLACE_HD void mv_unit_expected_info(const D& law, const double* par, double* I
   for (int k = 0; k < P * P; ++k) I[k] = 0.0;
 
   const auto st = law.theta_state(par + dx, w);
-  const int sc = law.scratch_size() > law.info_scratch_size() ? law.scratch_size() : law.info_scratch_size();
+  const int sc = detail_mv_unit::info_workspace(law);
   double* ws = w + law.state_size();
   double* blk = ws + sc;
 
@@ -481,6 +497,15 @@ LAPLACE_HD void mv_unit_expected_info(const D& law, const double* par, double* I
       for (int j = 0; j <= i; ++j) {
         const double v = blk[i * (i + 1) / 2 + j];
         I[i * P + j] = I[j * P + i] = v;
+      }
+    }
+  }
+
+  for (int b = 0; b < q; ++b) {
+    const int ab[2] = {0, b};
+    if (law.template expected_info_dk<0>(st, 0, theta_slot, ab, par, nullptr, blk, ws)) {
+      for (int i = 0; i < dx; ++i) {
+        I[i * P + (dx + b)] = I[(dx + b) * P + i] = blk[i];
       }
     }
   }
@@ -517,3 +542,5 @@ struct mv_unit_kernel<mvgaussian2_distrib<detail_mv_unit::log_chol>>
 };
 
 }  // namespace laplace::distrib
+
+#include <laplace/distrib/detail/simplex_unit.hpp>

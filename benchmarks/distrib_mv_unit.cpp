@@ -1,9 +1,11 @@
 // Speed of unit-level derivatives (mv_unit_kernel and mv_unit_block_kernel) and
-// mv_unit_expected_info for mvgaussian1, mvgaussian2, mvstudent_t1 and
-// mvstudent_t2 over unstructured_pdmat<log_cholesky_bijector> on the default
-// execution space, in ns per unit (best of 5 repetitions of at least 0.1 s).
+// mv_unit_expected_info for mvgaussian1, mvgaussian2, mvstudent_t1,
+// mvstudent_t2, multinomial and dirichlet on the default execution space, in ns
+// per unit (best of 5 repetitions of at least 0.1 s).
 //
 //   distrib_mv_unit [--kokkos-num-threads=n]
+#include <laplace/distrib/dirichlet.hpp>
+#include <laplace/distrib/multinomial.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/distrib/mvgaussian2.hpp>
@@ -237,6 +239,142 @@ void run_law(const char* name, bool has_shape, std::uint64_t seed_base, double& 
   }
 }
 
+void fill_simplex_inputs(int c, int P, int n, bool is_dirichlet, double N_trials, std::uint64_t seed, Mat& y, Mat& par,
+                         Mat& M, Mat& xi1, Mat& xi2) {
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<double> nd(0.0, 1.0);
+  std::uniform_real_distribution<double> ud_phi(2.0, 20.0);
+  std::uniform_real_distribution<double> ud_u(0.0, 1.0);
+
+  auto hy = Kokkos::create_mirror_view(y);
+  auto hp = Kokkos::create_mirror_view(par);
+  auto hM = Kokkos::create_mirror_view(M);
+  auto hxi1 = Kokkos::create_mirror_view(xi1);
+  auto hxi2 = Kokkos::create_mirror_view(xi2);
+
+  std::vector<double> B(std::size_t(P) * P);
+  std::vector<double> mu(c);
+  const double inv_s = 1.0 / std::sqrt(double(P));
+  for (int i = 0; i < n; ++i) {
+    double m_max = 0.0;
+    for (int k = 0; k < c - 1; ++k) {
+      hp(i, k) = nd(rng);
+      if (hp(i, k) > m_max) m_max = hp(i, k);
+    }
+    double phi = 1.0;
+    if (is_dirichlet) {
+      phi = ud_phi(rng);
+      hp(i, c - 1) = phi;
+    }
+
+    double s = 0.0;
+    for (int j = 0; j < c; ++j) {
+      mu[j] = std::exp((j < c - 1 ? hp(i, j) : 0.0) - m_max);
+      s += mu[j];
+    }
+    for (int j = 0; j < c; ++j) mu[j] /= s;
+
+    if (is_dirichlet) {
+      for (;;) {
+        double ys = 0.0;
+        for (int j = 0; j < c; ++j) {
+          std::gamma_distribution<double> gd(phi * mu[j], 1.0);
+          hy(i, j) = gd(rng);
+          ys += hy(i, j);
+        }
+        if (!(ys > 0.0)) continue;
+        bool ok = true;
+        for (int j = 0; j < c; ++j) {
+          hy(i, j) /= ys;
+          if (!(hy(i, j) > 0.0)) ok = false;
+        }
+        if (ok) break;
+      }
+    } else {
+      for (int j = 0; j < c; ++j) hy(i, j) = 0.0;
+      const int n_int = int(std::llround(N_trials));
+      for (int t = 0; t < n_int; ++t) {
+        const double u = ud_u(rng);
+        double acc = 0.0;
+        int j = 0;
+        for (; j + 1 < c; ++j) {
+          acc += mu[j];
+          if (u <= acc) break;
+        }
+        hy(i, j) += 1.0;
+      }
+    }
+
+    for (double& v : B) v = nd(rng) * inv_s;
+    for (int r = 0; r < P; ++r) {
+      const double sr = (is_dirichlet && r == P - 1) ? phi : 1.0;
+      for (int col = r; col < P; ++col) {
+        const double sc = (is_dirichlet && col == P - 1) ? phi : 1.0;
+        double acc = 0.0;
+        for (int k = 0; k < P; ++k) {
+          const double sgn = (k >= P - 2) ? -1.0 : 1.0;
+          acc += B[std::size_t(r) * P + k] * sgn * B[std::size_t(col) * P + k];
+        }
+        hM(i, r * P + col) = hM(i, col * P + r) = sr * acc * sc;
+      }
+    }
+    for (int k = 0; k < P; ++k) {
+      const double sk = (is_dirichlet && k == P - 1) ? phi : 1.0;
+      hxi1(i, k) = nd(rng) * sk;
+      hxi2(i, k) = nd(rng) * sk;
+      hxi2(i, P + k) = nd(rng) * sk;
+    }
+  }
+  Kokkos::deep_copy(y, hy);
+  Kokkos::deep_copy(par, hp);
+  Kokkos::deep_copy(M, hM);
+  Kokkos::deep_copy(xi1, hxi1);
+  Kokkos::deep_copy(xi2, hxi2);
+}
+
+template <class Distrib>
+void run_simplex_law(const char* name, bool is_dirichlet, std::uint64_t seed_base, double& sink) {
+  constexpr double N_trials = 50.0;
+  for (int c : {3, 5}) {
+    Distrib law{};
+    if constexpr (Distrib::kind == ld::distrib_kind::continuous) {
+      law = Distrib(c);
+    } else {
+      law = Distrib(c, N_trials);
+    }
+    const ld::mv_unit_kernel<Distrib> kern(law);
+    const int P = kern.param_size();
+    const int n = 2000;
+
+    Mat y("y", n, c), par("par", n, P), M("M", n, P * P), xi1("xi1", n, P), xi2("xi2", n, 2 * P);
+    fill_simplex_inputs(c, P, n, is_dirichlet, N_trials, seed_base + std::uint64_t(c), y, par, M, xi1, xi2);
+
+    const double o0 = time_order(kern, y, par, 0, sink);
+    const double o1 = time_order(kern, y, par, 1, sink);
+    const double o2 = time_order(kern, y, par, 2, sink);
+    const double c1 = time_c34(kern, y, par, M, xi1, 1, sink);
+    const double c2 = time_c34(kern, y, par, M, xi2, 2, sink);
+    std::printf("%-13s %-6s %2d %3d %4d | %9.1f %9.1f %9.1f %10.1f %10.1f %9s\n", name, "kernel", c, P, n, o0, o1, o2,
+                c1, c2, "-");
+    std::fflush(stdout);
+
+    const ld::mv_unit_block_kernel<Distrib> blk{law};
+    const int nb = 20;
+    Mat yb("yb", nb, c), parb("parb", nb, P), Mb("Mb", nb, P * P), xi1b("xi1b", nb, P), xi2b("xi2b", nb, 2 * P);
+    fill_simplex_inputs(c, P, nb, is_dirichlet, N_trials, seed_base + 100ULL + std::uint64_t(c), yb, parb, Mb, xi1b,
+                        xi2b);
+
+    const double bo0 = time_order(blk, yb, parb, 0, sink);
+    const double bo1 = time_order(blk, yb, parb, 1, sink);
+    const double bo2 = time_order(blk, yb, parb, 2, sink);
+    const double bc1 = time_c34(blk, yb, parb, Mb, xi1b, 1, sink);
+    const double bc2 = time_c34(blk, yb, parb, Mb, xi2b, 2, sink);
+    std::printf("%-13s %-6s %2d %3d %4d | %9.1f %9.1f %9.1f %10.1f %10.1f %9s\n", name, "blocks", c, P, nb, bo0, bo1,
+                bo2, bc1, bc2, "-");
+    std::fflush(stdout);
+  }
+}
+
 int main(int argc, char** argv) {
   Kokkos::initialize(argc, argv);
   {
@@ -250,6 +388,8 @@ int main(int argc, char** argv) {
     run_law<ld::mvgaussian2_distrib<log_chol>>("mvgaussian2", false, 2000ULL, sink);
     run_law<ld::mvstudent_t1_distrib<log_chol>>("mvstudent_t1", true, 3000ULL, sink);
     run_law<ld::mvstudent_t2_distrib<log_chol>>("mvstudent_t2", true, 4000ULL, sink);
+    run_simplex_law<ld::multinomial_distrib>("multinomial", false, 5000ULL, sink);
+    run_simplex_law<ld::dirichlet_distrib>("dirichlet", true, 6000ULL, sink);
 
     if (sink == 12345.6789) std::printf("%g\n", sink);
   }

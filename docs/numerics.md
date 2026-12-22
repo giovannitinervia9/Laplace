@@ -21410,3 +21410,32 @@ In the tails of the Student t (`delta` of 1e6 and more) single entries of order 
 | `mvstudent_t1` | 4 | 15 | 1.81 | 43.2 | 7.95 | 9564 |
 
 **Open.** CUDA was not run. A matrix parameter other than the log-Cholesky one goes through the blocks.
+
+## Unit derivatives of the multinomial and the Dirichlet (2026-12-22)
+
+**What.** `mv_unit_kernel<D>` for `multinomial_distrib` and `dirichlet_distrib` (`include/laplace/distrib/detail/simplex_unit.hpp`), with the outputs of the Gaussian and Student t kernels: value, gradient, Hessian, and the contractions `c3`, `C` and `n` at orders 3 and 4. `mv_unit_expected_info()` now serves these two laws as well: a law that declares no `info_scratch_size()` gets `scratch_size()`, and the block between the dense and the indexed parameters is read (it is zero for the Gaussian and the Student t).
+
+**How.** A direction `u` enters only through its centred form `sum_k mu_k (u_j - u_k)`, summed as differences, so that it keeps its digits when one category has nearly all the mass. The multinomial's derivatives of order 2 to 4 are `-N` times the categorical cumulants of the centred directions. For the Dirichlet the terms in `log Gamma(phi mu_j)` are composed over the partitions of the directions; the leading monomials of the polygamma functions cancel in the formula, so that only `polygamma_monomial_remainder` and `log(y_j / mu_j)` are evaluated.
+
+**Measured** (`tests/distrib/test_mv_unit_{multinomial,dirichlet}.cpp`; references by `tools/reference/mv_unit_simplex_reference.py`, mpmath at 200 digits, from the definition: 2 to 4 categories, `N` from 1 to 1000, `phi` from 0.05 to 1e6, `eta` up to 12, `M` positive definite, singular and indefinite). Largest error of an output, in units of 2^-52 of its largest entry; gcc:
+
+| law | route | value | gradient | Hessian | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| `multinomial` | directional | 1990 | 0 | 0.17 | 2.90 | 2.49 | 4.01 |
+| `multinomial` | blocks | 1990 | 0 | 0.52 | 2.25 | 1.63 | 4.30 |
+| `dirichlet` | directional | 483 | 5.68 | 12.1 | 27.9 | 40.8 | 14.6 |
+| `dirichlet` | blocks | 483 | 2.36 | 1.74 | 2.47 | 1.90 | 8.45 |
+
+The value is the law's own log-density in both routes, a sum of log-gamma terms that cancel to a small number at some points; the error is relative to that number. The expected information agrees with minus the Hessian at the expected `y` (multinomial) or `log y` (Dirichlet), in which the Hessian is affine, within 1.35 and 2.51 of the same units.
+
+**Speed.** Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/distrib_mv_unit.cpp`; the columns are those of the Gaussian and Student t table, whose missing row is the last one here.
+
+| law | d | P | directional, order 2 | blocks, order 2 | directional, orders 3 and 4 | blocks, orders 3 and 4 |
+|---|---|---|---|---|---|---|
+| `multinomial` | 3 | 2 | 3.42 | 3.84 | 1.38 | 7.06 |
+| `multinomial` | 5 | 4 | 6.62 | 7.84 | 2.57 | 36.3 |
+| `dirichlet` | 3 | 3 | 5.35 | 16.0 | 2.85 | 35.7 |
+| `dirichlet` | 5 | 5 | 9.44 | 29.9 | 6.14 | 107.7 |
+| `mvstudent_t2` | 4 | 15 | 1.48 | 10.5 | 4.81 | 2291 |
+
+**Open.** CUDA was not run.
