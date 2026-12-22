@@ -143,6 +143,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib_framework */
 /** \addtogroup distrib_generic
 \ingroup distrib_framework */
+/** \addtogroup distrib_mv_unit
+\ingroup distrib_framework */
 /** \addtogroup distrib_start
 \ingroup distrib_framework */
 /** \addtogroup distrib_properizing_tail

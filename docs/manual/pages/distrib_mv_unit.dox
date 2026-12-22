@@ -1,0 +1,125 @@
+/**
+\defgroup distrib_mv_unit Unit derivatives
+\brief Unit-level log-density value, gradient, full Hessian, contracted third and fourth derivatives, and expected Fisher information for multivariate distributions.
+
+Defined in `<laplace/distrib/multivariate_unit.hpp>` in namespace `laplace::distrib`. Given one observation of a multivariate distribution and all its scalar parameters stacked into one vector, this module evaluates the log-density (or log-mass), gradient, full symmetric Hessian, contracted third and fourth derivatives along a symmetric matrix and direction vectors, and the expected Fisher information matrix. All functions and kernel members are marked `LAPLACE_HD` for execution on the host and inside Kokkos kernels on the device. Against mpmath references, the outputs of the Gaussian and Student t laws stay within 47.8 units of \f$2^{-52}\f$ times the largest entry of each output.
+
+## Parameters and contractions
+
+For a multivariate distribution `D` satisfying \ref laplace::distrib::multivariate_distrib "multivariate_distrib" with one dense parameter at index `0` (see \ref distrib_multivariate "Multivariate"), all \f$P = d_x + q\f$ scalar parameters are concatenated into one vector `par` \f$= (x, \theta)\f$: first the \f$d_x\f$ dense coordinates \f$x\f$, then the \f$q\f$ indexed coordinates \f$\theta\f$. For one observation \f$y\f$ of dimension \f$d\f$, let \f$\ell(\mathrm{par})\f$ be its log-density (or log-mass), and let subscripts on \f$\ell\f$ denote partial derivatives in `par`.
+
+At orders 0, 1, and 2, the module computes the scalar value \f$\ell(\mathrm{par})\f$, the gradient \f$g_p = \ell_p\f$ of length \f$P\f$, and the full symmetric \f$P \times P\f$ Hessian \f$H_{pq} = \ell_{pq}\f$ stored row-major. At orders 3 and 4 it computes only contractions and never forms the full derivative tensors, because the full order-4 tensor at \f$P = 15\f$ has \f$3060\f$ distinct entries. With a symmetric \f$P \times P\f$ matrix \f$M\f$ of any sign (positive definite, singular, or indefinite, stored row-major) and \f$A\f$ directions \f$\xi_0, \dots, \xi_{A-1}\f$ of length \f$P\f$ (stored row-major in an \f$A \times P\f$ array), the contractions are
+\f[
+c_{3,t} = \sum_{p,q} M_{pq}\,\ell_{pqt}, \qquad
+C_{a,pq} = \sum_t \ell_{pqt}\,\xi_{a,t}, \qquad
+n_{ab} = \sum_{p,q,r,s} M_{pq}\,\ell_{pqrs}\,\xi_{a,r}\,\xi_{b,s} \quad (0 \le a \le b < A).
+\f]
+Here `c3` has length \f$P\f$, `C` holds \f$A\f$ full symmetric \f$P \times P\f$ matrices row-major (\f$A P^2\f$ doubles), and `n` holds the \f$A(A + 1)/2\f$ upper-triangular pairs \f$(a, b)\f$ in row-major order.
+
+## Kernel usage
+
+The kernel \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" wraps a distribution instance `law` and provides its members in calling order. Member `param_size()` returns \f$P\f$, `scratch_size(order, A)` returns the workspace size in `double`s for derivative order \f$\mathrm{order} \in \{0, \dots, 4\}\f$ and \f$A \ge 0\f$ directions, and `prepare(y, par, order, A, w)` populates a `unit_type` in the caller's workspace `w`, computing only what `order` needs. On the prepared unit `u`, `value(u)` returns \f$\ell(\mathrm{par})\f$, `d1(u, g)` writes the gradient, `d2(u, H)` writes the Hessian, `set_directions(u, xi)` attaches the \f$A \times P\f$ direction array `xi`, `d3_contracted(u, M, c3, C)` computes `c3` and `C`, and `d4_contracted(u, M, n)` computes `n`. The inputs `y`, `par`, `xi`, and `w` remain caller-owned and must stay alive while `u` is used.
+
+Evaluating up to order 4 with one direction inside a Kokkos kernel:
+
+\code{.cpp}
+#include <Kokkos_Core.hpp>
+#include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/pdmat/unstructured.hpp>
+
+void eval_mv_unit(const Kokkos::View<const double**, Kokkos::LayoutRight>& y,
+                  const Kokkos::View<const double**, Kokkos::LayoutRight>& par,
+                  const Kokkos::View<const double*>& M, const Kokkos::View<const double*>& xi,
+                  Kokkos::View<double*>& out_val, Kokkos::View<double**>& out_d1,
+                  Kokkos::View<double**>& out_c3, Kokkos::View<double*>& out_n) {
+  constexpr int d = 2, P = d + d * (d + 1) / 2, A = 1;
+  using law_t = laplace::distrib::mvgaussian1_distrib<
+      laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>>;
+  const law_t law(laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>(d));
+  const laplace::distrib::mv_unit_kernel<law_t> kernel(law);
+  const int n_units = static_cast<int>(y.extent(0));
+  Kokkos::View<double**, Kokkos::LayoutRight> work("work", n_units, kernel.scratch_size(4, A));
+
+  Kokkos::parallel_for(
+      "mv_unit", n_units, KOKKOS_LAMBDA(int i) {
+        double g[P], H[P * P], c3[P], C[A * P * P], n_ab[A * (A + 1) / 2];
+        auto u = kernel.prepare(&y(i, 0), &par(i, 0), 4, A, &work(i, 0));
+        out_val(i) = kernel.value(u);
+        kernel.d1(u, g);
+        kernel.d2(u, H);
+        kernel.set_directions(u, xi.data());
+        kernel.d3_contracted(u, M.data(), c3, C);
+        kernel.d4_contracted(u, M.data(), n_ab);
+        for (int p = 0; p < P; ++p) {
+          out_d1(i, p) = g[p];
+          out_c3(i, p) = c3[p];
+        }
+        out_n(i) = n_ab[0];
+      });
+}
+\endcode
+
+## Routes
+
+Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation.
+
+## Formulas of the elliptical route
+
+Let \f$L\f$ be the lower-triangular log-Cholesky factor with diagonal \f$L_{jj} = \exp(s_j)\f$, where \f$s_j = \theta_{jj}\f$ and \f$L_{ij} = \theta_{ij}\f$ for \f$i > j\f$. The shared log-density is
+\f[
+\ell = \sigma \sum_{j=0}^{d-1} \log L_{jj} + h(\delta, \text{shape}), \qquad \delta = z^\top z.
+\f]
+When \f$L\f$ factors the covariance (\f$\Sigma = L L^\top\f$), \f$\sigma = -1\f$ and \f$L z = y - \mu\f$; when \f$L\f$ factors the precision (\f$Q = L L^\top\f$), \f$\sigma = +1\f$ and \f$z = L^\top (y - \mu)\f$. For Gaussian laws, \f$h(\delta) = -\tfrac{1}{2}(\delta + d\log 2\pi)\f$ is linear in \f$\delta\f$ with no shape parameter. For Student t laws, \f$h(\delta, \nu) = c_d(\nu) - \tfrac{\nu + d}{2}\log(1 + \delta/\nu)\f$, where \f$c_d(\nu)\f$ is its normalizing constant (\ref distrib_mvstudent_t1 "mvstudent_t1") and \f$\nu\f$ is a coordinate like the others.
+
+Derivatives of \f$z\f$ along a set of directions come from differentiating the linear relation \f$L z = y - \mu\f$ or \f$z = L^\top(y - \mu)\f$, requiring one triangular product for each set. Derivatives of \f$\delta\f$ follow from the product rule, and derivatives of \f$\ell\f$ follow from the Faà di Bruno sum over partitions of the directions. The vector `c3` needs no direction: with \f$\delta_{pqt}\f$ expanded, the sums over \f$M\f$ are taken once on the precomputed tables of \f$z_p\f$ and \f$z_{pq}\f$. In `n`, the sum over \f$p\f$ and \f$q\f$ is taken as \f$\sum_p\f$ of the derivative along \f$(e_p, M e_p, \xi_a, \xi_b)\f$, where \f$e_p\f$ is the \f$p\f$-th unit vector, so \f$M\f$ is never factored.
+
+## Expected Fisher information
+
+For a distribution modeling \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info", \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, par, I, w)" writes the full symmetric \f$P \times P\f$ expected Fisher information matrix `I` (row-major) using a caller workspace `w` of at least \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size(law)" doubles. Any block that the distribution declares zero by returning `false` from `expected_info_dk<0>()` stays zero.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for the error measures. Reference values in `tests/data/reference/mv_unit.csv` are generated from the log-density definition with `mpmath` (The mpmath development team, 2023) at 200 digits by central finite differences of step \f$10^{-30}\f$ in `tools/reference/mv_unit_reference.py`. The grid tests \f$d \in \{2, 3, 4\}\f$, \f$|y - \mu|\f$ up to \f$10^6\f$ times its size at the centre, \f$\nu\f$ from \f$1\f$ to \f$10^8\f$, and positive definite, singular, and indefinite matrices \f$M\f$.
+
+Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest entry of the same output (for example, all entries of `n` for one unit):
+
+| Law | Route | `value` | `d1` | `d2` | `c3` | `C` | `n` |
+|---|---|---|---|---|---|---|---|
+| `mvgaussian1` | directional | 1.34 | 2.87 | 2.01 | 2.68 | 2.91 | 3.04 |
+| `mvgaussian1` | blocks | 0.99 | 2.87 | 3.01 | 6.25 | 2.91 | 19.8 |
+| `mvgaussian2` | directional | 0.63 | 1.61 | 0.98 | 0.95 | 1.41 | 1.58 |
+| `mvgaussian2` | blocks | 0.89 | 1.61 | 1.70 | 1.93 | 1.63 | 3.81 |
+| `mvstudent_t1` | directional | 0.97 | 2.04 | 2.67 | 44.2 | 12.5 | 47.8 |
+| `mvstudent_t1` | blocks | 1.00 | 2.04 | 1.78 | 10.8 | 3.35 | 38.4 |
+| `mvstudent_t2` | directional | 0.95 | 0.99 | 2.28 | 6.69 | 4.68 | 21.6 |
+| `mvstudent_t2` | blocks | 0 | 0.89 | 1.55 | 3.97 | 2.05 | 33.4 |
+
+In the tails of the Student t (\f$\delta\f$ of \f$10^6\f$ and more), single entries of order 4 along the coordinate axes lose about one digit more than the block route, up to \f$3 \times 10^{-13}\f$ of their own value.
+
+## Speed
+
+Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/distrib_mv_unit.cpp`. The columns of order 2 are `prepare(order = 2)` and the evaluation up to the Hessian; those of orders 3 and 4 are `prepare(order = 4)` and the contractions `c3`, `C` and `n` with one direction (`A = 1`).
+
+| law | d | P | directional, order 2 | blocks, order 2 | directional, orders 3 and 4 | blocks, orders 3 and 4 |
+|---|---|---|---|---|---|---|
+| `mvgaussian1` | 2 | 5 | 0.19 | 1.13 | 1.11 | 17.9 |
+| `mvgaussian2` | 2 | 5 | 0.14 | 0.31 | 0.62 | 1.31 |
+| `mvstudent_t1` | 2 | 6 | 0.49 | 3.19 | 2.18 | 145 |
+| `mvstudent_t2` | 2 | 6 | 0.42 | 1.85 | 1.51 | 65.7 |
+| `mvgaussian1` | 4 | 14 | 1.01 | 19.9 | 5.41 | 1515 |
+| `mvgaussian2` | 4 | 14 | 0.62 | 1.05 | 3.00 | 14.6 |
+| `mvstudent_t1` | 4 | 15 | 1.81 | 43.2 | 7.95 | 9564 |
+
+## Module types and functions
+
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws
+- \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" — general unit-derivative kernel reading distinct derivative entries from `logpdf_dk` or `logpmf_dk`
+- \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
+- \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`
+- \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info()" — assembles the full symmetric \f$P \times P\f$ expected Fisher information matrix for one unit
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

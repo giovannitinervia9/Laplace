@@ -210,6 +210,10 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mvstudent_t_s4.cpp
   distrib/test_mvstudent_t_s5.cpp
   distrib/test_mvstudent_t_improper.cpp
+  distrib/test_mv_unit_gaussian1.cpp
+  distrib/test_mv_unit_gaussian2.cpp
+  distrib/test_mv_unit_student_t1.cpp
+  distrib/test_mv_unit_student_t2.cpp
   distrib/test_mvpowerexp.cpp
   distrib/test_mvpowerexp_s0.cpp
   distrib/test_mvpowerexp_s1.cpp

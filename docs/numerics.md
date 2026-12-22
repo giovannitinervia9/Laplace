@@ -21375,3 +21375,38 @@ The Gaussian 118 and 176 are left-censored rows 30 standard deviations above the
 **The information.** A censored law has no expected information: it would need the interval that each unit would have had at every possible response. `distrib_expected_info()` returns NaN, and a request for the expected information of a censored model is refused. Where the observed information has no factor, the inner fit keeps it and the optimizer's own rule handles it: from a start 5 units off the mean of a Gaussian of scale about 0.8 this happened three times and the fit reached the same point in 8 iterations.
 
 **Open.** CUDA was not run. The derivatives of each order compute their tails apart, so a caller that asks for orders one to four pays the lower ones more than once.
+
+## Unit derivatives of the multivariate Gaussian and Student t (2026-12-22)
+
+**What.** `mv_unit_kernel<D>` (`include/laplace/distrib/multivariate_unit.hpp`) gives, for one observation `y` of dimension `d` and all the `P` scalar parameters of a multivariate law stacked in one vector, the log-density, its gradient, its full Hessian, and the derivatives of order 3 and 4 already contracted: with a symmetric `P x P` matrix `M` and `A` directions `xi_a`, `c3_t = sum M_pq l_pqt`, `C_a,pq = sum l_pqt xi_a,t` and `n_ab = sum M_pq l_pqrs xi_a,r xi_b,s`. `mv_unit_expected_info()` assembles the full expected information. The default kernel, `mv_unit_block_kernel<D>`, reads the entries of every order from the law's `logpdf_dk` and sums them. The Gaussian and the Student t over a log-Cholesky matrix, by covariance and by precision, have a kernel of their own.
+
+**How.** With `z = L^-1 (y - mu)` (covariance) or `z = L' (y - mu)` (precision) and `delta = z'z`, the log-density is `-+ sum log L_jj + h(delta, nu)`. The derivatives of `z` along the coordinates are vectors of length `d`, so every derivative of the log-density is a sum of products of dot products and of the derivatives of `h`, and no tensor is formed. `c3` is read from the tables of the first and second derivatives of `z` and of `delta`, with no further solve. The contraction with `M` runs over its rows, and `M` is never factored: it may be singular or indefinite. For the Student t the derivatives of `h` in `delta` and `nu` are the only thing that differs from the Gaussian.
+
+**Measured** (`tests/distrib/test_mv_unit_{gaussian1,gaussian2,student_t1,student_t2}.cpp`; references by `tools/reference/mv_unit_reference.py`, mpmath at 200 digits, from the definition, with `M` positive definite, singular and indefinite). Largest error of an output, in units of 2^-52 of its largest entry; gcc:
+
+| law | route | value | gradient | Hessian | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| `mvgaussian1` | directional | 1.34 | 2.87 | 2.01 | 2.68 | 2.91 | 3.04 |
+| `mvgaussian1` | blocks | 0.99 | 2.87 | 3.01 | 6.25 | 2.91 | 19.8 |
+| `mvgaussian2` | directional | 0.63 | 1.61 | 0.98 | 0.95 | 1.41 | 1.58 |
+| `mvgaussian2` | blocks | 0.89 | 1.61 | 1.70 | 1.93 | 1.63 | 3.81 |
+| `mvstudent_t1` | directional | 0.97 | 2.04 | 2.67 | 44.2 | 12.5 | 47.8 |
+| `mvstudent_t1` | blocks | 1.00 | 2.04 | 1.78 | 10.8 | 3.35 | 38.4 |
+| `mvstudent_t2` | directional | 0.95 | 0.99 | 2.28 | 6.69 | 4.68 | 21.6 |
+| `mvstudent_t2` | blocks | 0 | 0.89 | 1.55 | 3.97 | 2.05 | 33.4 |
+
+In the tails of the Student t (`delta` of 1e6 and more) single entries of order 4 along the coordinate axes lose about one digit more than the block route, up to 3e-13 of their own value.
+
+**Speed.** Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/distrib_mv_unit.cpp`. The columns of order 2 are `prepare(order = 2)` and the evaluation up to the Hessian; those of orders 3 and 4 are `prepare(order = 4)` and the contractions `c3`, `C` and `n` with one direction (`A = 1`).
+
+| law | d | P | directional, order 2 | blocks, order 2 | directional, orders 3 and 4 | blocks, orders 3 and 4 |
+|---|---|---|---|---|---|---|
+| `mvgaussian1` | 2 | 5 | 0.19 | 1.13 | 1.11 | 17.9 |
+| `mvgaussian2` | 2 | 5 | 0.14 | 0.31 | 0.62 | 1.31 |
+| `mvstudent_t1` | 2 | 6 | 0.49 | 3.19 | 2.18 | 145 |
+| `mvstudent_t2` | 2 | 6 | 0.42 | 1.85 | 1.51 | 65.7 |
+| `mvgaussian1` | 4 | 14 | 1.01 | 19.9 | 5.41 | 1515 |
+| `mvgaussian2` | 4 | 14 | 0.62 | 1.05 | 3.00 | 14.6 |
+| `mvstudent_t1` | 4 | 15 | 1.81 | 43.2 | 7.95 | 9564 |
+
+**Open.** CUDA was not run. A matrix parameter other than the log-Cholesky one goes through the blocks.
