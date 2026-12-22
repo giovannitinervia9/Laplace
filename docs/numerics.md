@@ -21283,3 +21283,64 @@ On the 18 narrow Gaussian windows of `distrib_truncated_narrow.csv` the derivati
 **Cost.** `log_norm_term` on one thread, new over old time, best of 4 alternating runs of 100 windows (other jobs were on the machine): differences 0.93 to 1.00, sums 0.60 (gaussian1, order 4) to 1.02 (negbin2, order 2).
 
 **Open.** The remaining errors of negbin2 at orders 4 and 5 were not traced. CUDA was not run.
+
+## Formulas compiled into programs, and their primitives (2026-12-22)
+
+**What.** `laplace::formula`: a formula given as text is differentiated on the host by SymEngine 0.15.0 (`compile_formula`, `src/formula/compile_formula.cpp`) into a list of instructions that computes the value and every derivative in the parameters to order 6, run row by row inside a kernel (`evaluate_formula_row`). Its primitives with derivatives to order 6 are those of the library (logistic, normal cdf, Gumbel, complementary log-log, tanh, softplus, log-gamma, relative exponential) and two new ones in `primitives.hpp`: the reciprocal gamma function `1/Gamma(a)` for `a >= 0`, and the mixed derivatives of `t^p` in `t` and `p`.
+
+**A formula is evaluated as written.** Nothing rewrites it for accuracy and nothing checks its accuracy. A formula that cancels loses digits, and is written with the primitives instead when that matters.
+
+**Reciprocal gamma: the routes compared.** Errors on gcc against mpmath, in units of `2^-53` times the largest derivative among the orders `K - 1`, `K`, `K + 1` at the same point, orders 0 to 6:
+
+| route | `a <= 1` | `1 < a <= 2` | `a > 2` |
+|---|---|---|---|
+| `a g(a)`, `g` the Taylor series of `1/Gamma(1 + x)` | 2 to 4, order 6 up to 36 | | |
+| `g(a - 1)` | | at most 10 | 1e3 to 1e6 |
+| Bell polynomial of `-psi^(i-1)(a)` times `1/tgamma(a)` | fails (up to 1e61 near 0) | | at most 17 |
+| the same times `exp(-lgamma(a))` | fails | | 10 to 130 at large `a` |
+
+The first route is used to 1, the second to 2, the third to `a = 170`, where `Gamma(a)` is still finite, and the fourth above. The 37 Taylor coefficients come from mpmath.
+
+**Powers.** `d^(j+k) t^p / dt^j dp^k = t^(p-j) sum_i C(k,i) q_i (log t)^(k-i)`, `q_i` the `i`-th derivative in `p` of the falling factorial `p(p-1)...(p-j+1)`; the limits at `t = 0` are returned by explicit branches, since on a device a fused multiply-add can turn an infinite limit into a finite number. When the base of a power is a product or a quotient, the compiler differentiates it through the logarithmic derivatives of the factors that hold the parameter, so that `(x/c)^h` has its right derivatives in `c` and `h` at `x = 0`.
+
+**Accuracy of the primitives.** Largest error on gcc against `tools/reference/formula_reference.py` (mpmath, from the definition), in ulp of the scale above:
+
+| function | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| plogis | 1.12 | 1.47 | 2.44 | 4.2 | 3.85 | 9.3 | 6.54 |
+| pnorm | 1.64 |  |  |  |  |  |  |
+| pgumbel | 0.869 | 1.17 | 5.41 | 5.58 | 4.68 | 4.35 | 100 |
+| pcloglog | 1.55 | 4.73 | 5.41 | 5.58 | 4.68 | 4.35 | 64.2 |
+| tanh | 1.4 | 1.33 | 1.73 | 1.21 | 1.74 | 1.19 | 7.04 |
+| softplus | 0.741 | 1.13 | 1.55 | 2.4 | 4.2 | 2.32 | 9.3 |
+| lgamma | 0.664 | 1.32 | 1.18 | 0.508 | 1 | 2.21 | 4.14 |
+| exprel | 1.34 | 2 | 1.84 | 2.65 | 2.8 | 2.21 | 2.99 |
+| reciprocal_gamma | 5.69 | 3.68 | 2.06 | 4.78 | 5.77 | 7.33 | 26.8 |
+| power | 2.72 | 8.24 | 15 | 24.9 | 31.1 | 33.3 | 30.8 |
+
+For the power the column is the total order `j + k`. Its scale is the sum of the absolute values of the terms of the formula above. The larger figures of the Gumbel and complementary log-log functions at order 6 are those of the bijectors `loglog` and `cloglog`, whose inverse these primitives are.
+
+**Accuracy of whole programs.** Ten formulas at 4 to 11 points each, every derivative of orders 0 to 6 (order 4 and above of `richards`, 7 parameters, on a sample), in units of `2^-53` times the largest derivative of the same order at the same point:
+
+| formula | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| logistic | 1.49 | 3.8 | 4.61 | 4.79 | 16.1 | 36.6 | 29 |
+| gompertz | 24.5 | 25.6 | 27 | 22.7 | 30.2 | 89.1 | 179 |
+| weibull | 0 | 2.47 | 14 | 158 | 26.1 | 98.6 | 144 |
+| hill | 1.21 | 1.99 | 27.4 | 307 | 4.17e+03 | 8.5e+03 | 2.23e+05 |
+| hill (cancelling) | 0 | 91 | 1.08e+05 | 2.45e+05 | 9.07e+05 | 3.71e+07 | 2.52e+08 |
+| richards | 1.56 | 1.89 | 25.1 | 25.8 | 25.1 | 24.9 | 40.7 |
+| gammapulse | 18.7 | 19.5 | 18.5 | 22.8 | 102 | 1.12e+03 | 3.22e+04 |
+| gammapulse (cancelling) | 0 | 3.73 | 35.6 | 281 | 1.29e+03 | 1.74e+04 | 6.97e+06 |
+| probit | 2.52 | 1.14 | 1.85 | 4.13 | 30.8 | 3.56 | 64.4 |
+| compartment | 3.36 | 4.12 | 4.47 | 5.47 | 12.2 | 42.3 | 356 |
+| nested | 1.24 | 1.25 | 1.71 | 2 | 1.75 | 3.12 | 4.29 |
+| elementary | 1.18 | 1.48 | 1.89 | 1.63 | 7.11 | 3.12 | 22.6 |
+
+The two rows marked "cancelling" are one point each. At `x = 1000` the Hill curve is `u/(1+u)` with `u` about 4e4, and its derivatives are differences of nearly equal terms; the gamma pulse at `a = 60`, `b = 3`, `t = 15` has derivatives in `a` that are sums of large terms of both signs. A program compiled to a lower order agrees with the one compiled to order 6 within the sum of the two bounds, not bit by bit, because the common subexpressions, and with them the order of the sums, depend on the set of outputs.
+
+**Where SymEngine is not called.** `sin` and `cos` of an argument that holds one of the primitives do not return in SymEngine 0.15.0, so both are function nodes of the compiler, with their derivatives written out. So is `erfc`, because SymEngine rewrites `erfc(-u)` as `2 - erfc(u)`, which is 0 at `u = -6` where the value is 2.15e-17. The logarithm of a fraction is taken in double precision, because SymEngine splits it into a difference of two logarithms (`log(1.0000001)` lost about 8 digits). A power of exact numbers that would need more than 1024 bits is evaluated with the row. A constant without a finite real value becomes NaN where it is built, so that `sqrt(-1)^2` is not `-1`; one that only overflows a double stays infinite. Expressions nested more than 256 levels deep are refused.
+
+**SymEngine.** It is an optional dependency of the host compiler only (CMake options `LAPLACE_FORMULA` and `LAPLACE_SYMENGINE_ROOT`), built with Boost.Multiprecision integers so that no GMP is linked. Its own parser is not used: it reads names such as `E` and `I` as constants and rejects names with a dot.
+
+**Open.** The derivatives in a parameter that is itself a zero factor of the base of a non-integer power are NaN. The speed of the programs is not measured here, and nothing was run on CUDA.

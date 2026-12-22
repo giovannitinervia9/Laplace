@@ -497,7 +497,11 @@ set(LAPLACE_TEST_SOURCES
   engine/test_outer_order5.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
+  formula/test_primitives.cpp
 )
+if(TARGET laplace_formula)
+  list(APPEND LAPLACE_TEST_SOURCES formula/test_program.cpp formula/test_compile_formula.cpp)
+endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
 set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
@@ -528,6 +532,10 @@ foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
   target_include_directories(${t} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+if(TARGET laplace_formula)
+  target_link_libraries(laplace_tests PRIVATE Laplace::formula)
+endif()
 
 # The kernel of the scalar-bijector check, one translation unit per total order
 # K = 0..6 (bijector/param_order.cpp compiled seven times), so that nvcc

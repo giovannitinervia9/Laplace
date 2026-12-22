@@ -1,0 +1,92 @@
+/**
+\defgroup formula_primitives Primitives
+\brief Device-callable primitive functions and mixed power derivatives to order 6 for compiled formula evaluation.
+
+The `<laplace/formula/primitives.hpp>` header provides the scalar primitives and power derivatives called by `laplace::formula` kernels for the `primitive` and `power` instructions, without SymEngine. Every function is marked `LAPLACE_HD` and runs on the host and inside Kokkos kernels on the device. Two function families exist only in this module: the reciprocal gamma function \f$1 / \Gamma(a)\f$ with its derivatives to order \f$6\f$, and the mixed partial derivatives of \f$t^p\f$ in \f$t\f$ and \f$p\f$ to total order \f$6\f$. Measured maximum errors on gcc stay within \f$26.8\f$ ulp for reciprocal gamma, \f$33.3\f$ ulp for power derivatives, and \f$100\f$ ulp across the other primitives on the conditioned scale.
+
+## Reciprocal gamma
+
+The functions \ref laplace::formula::reciprocal_gamma "reciprocal_gamma()" and \ref laplace::formula::reciprocal_gamma_d1 "reciprocal_gamma_d1()" through \ref laplace::formula::reciprocal_gamma_d6 "reciprocal_gamma_d6()" evaluate \f$f(a) = 1 / \Gamma(a)\f$ and its derivatives \f$f^{(K)}(a)\f$ for \f$K \in \{1, \dots, 6\}\f$. Their domain is \f$a \ge 0\f$, with \f$f(0) = 0\f$ and \f$f'(0) = 1\f$; inputs with \f$a < 0\f$ or NaN return quiet NaN.
+
+Evaluation uses three regimes according to \f$a\f$:
+
+1. For \f$a \le 2\f$, evaluation uses the \f$37\f$-coefficient Taylor series \f$g(z) = 1 / \Gamma(1 + z) = \sum_{n=0}^{36} c_n z^n\f$ (DLMF §5.7; coefficients computed with mpmath) and its derivatives \f$g^{(m)}(z)\f$ by Horner's rule from compile-time constants. For \f$0 \le a \le 1\f$, \f$f(a) = a\,g(a)\f$ and \f$f^{(K)}(a) = a\,g^{(K)}(a) + K\,g^{(K-1)}(a)\f$; for \f$1 < a \le 2\f$, \f$f^{(K)}(a) = g^{(K)}(a - 1)\f$.
+2. For \f$a > 2\f$, \f$1 / \Gamma(a)\f$ is evaluated via Boost.Math's gamma function (`boost::math::tgamma`; Boost.Math) up to \f$a = 170\f$, and via \f$\exp(-\log \Gamma(a))\f$ above \f$170\f$.
+3. Derivatives for \f$a > 2\f$ use Faà di Bruno's formula (Johnson, 2002),
+   \f[
+   f^{(K)}(a) = \frac{B_K(x_1, \dots, x_K)}{\Gamma(a)}, \qquad x_i = -\psi^{(i-1)}(a),
+   \f]
+   where \f$B_K\f$ is the complete Bell polynomial and \f$\psi^{(i-1)}\f$ is the polygamma function.
+
+## Powers
+
+The function \ref laplace::formula::power_derivative "power_derivative(j, k, t, p)" computes the mixed partial derivative \f$\frac{\partial^{j+k} t^p}{\partial t^j \partial p^k}\f$ for integers \f$j \ge 0\f$ and \f$k \ge 0\f$ with \f$j + k \le 6\f$:
+\f[
+\frac{\partial^{j+k} t^p}{\partial t^j \partial p^k} = t^{p-j} \sum_{i=0}^{\min(j, k)} \binom{k}{i} q_i (\log t)^{k-i},
+\f]
+where \f$q_i\f$ is the \f$i\f$-th derivative in \f$p\f$ of the falling factorial \f$p(p - 1)\cdots(p - j + 1)\f$. It returns quiet NaN on NaN inputs, invalid orders (\f$j < 0\f$, \f$k < 0\f$, or \f$j + k > 6\f$), and for negative \f$t\f$ when \f$p\f$ is not an integer or \f$k \ge 1\f$ (unless \f$t^{p-j}\f$ underflows to \f$0\f$). At \f$t = 0\f$, explicit branches return the right-hand limit (\f$t \to 0^+\f$) so device fused multiply-adds cannot turn infinite limits into finite numbers: \f$0\f$ when \f$p > j\f$ or when every \f$w_i = \binom{k}{i} q_i\f$ vanishes, \f$w_\ell\f$ when \f$p = j\f$ and \f$k = \ell\f$ (where \f$\ell\f$ is the least \f$i\f$ with \f$w_i \ne 0\f$), and \f$\pm\infty\f$ with sign \f$(-1)^{k - \ell} \operatorname{sgn}(w_\ell)\f$ otherwise.
+
+## The other primitives
+
+Calling \ref laplace::formula::evaluate_primitive "evaluate_primitive(code, u)" dispatches on the integer code \ref laplace::formula::primitive_code "primitive_code(p, order)", returning `8 * static_cast<int>(p) + order` for derivative orders in \f$\{0, \dots, 6\}\f$, while `power` instructions encode orders with \ref laplace::formula::power_code "power_code(j, k)", returning `8 * j + k`. In `evaluate_primitive()`, `pnorm` evaluates \f$\Phi(u)\f$ at order \f$0\f$ and returns quiet NaN for orders \f$\ge 1\f$.
+
+| Primitive | Definition | Method page |
+|---|---|---|
+| `plogis` | \f$1 / (1 + e^{-u})\f$ | \ref bijector_scalar "scalar bijectors" |
+| `pnorm` | \f$\Phi(u)\f$ (order \f$0\f$) | \ref normal "normal distribution function" |
+| `pgumbel` | \f$\exp(-e^{-u})\f$ | \ref bijector_scalar "scalar bijectors" |
+| `pcloglog` | \f$1 - \exp(-e^u)\f$ | \ref bijector_scalar "scalar bijectors" |
+| `tanh` | \f$\tanh u\f$ | \ref bijector_scalar "scalar bijectors" |
+| `softplus` | \f$\log(1 + e^u)\f$ | \ref bijector_scalar "scalar bijectors" |
+| `lgamma` | \f$\log \Gamma(u)\f$ (\f$u > 0\f$); \f$\psi^{(k-1)}(u)\f$ for \f$k \ge 1\f$ | \ref gamma "gamma and polygamma" |
+| `exprel` | \f$(e^u - 1) / u\f$, value \f$1\f$ at \f$0\f$ | \ref exprel "relative exponential" |
+| `reciprocal_gamma` | \f$1 / \Gamma(u)\f$ (\f$u \ge 0\f$, value \f$0\f$ at \f$0\f$) | This page |
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for reference generation. Accuracy is measured on gcc against `mpmath` (2023) references (`tools/reference/formula_reference.py`) on the \ref accuracy_conditioned "conditioned scale". For `evaluate_primitive()` at point \f$u\f$ and order \f$K\f$, the scale is the largest magnitude among the derivatives of orders \f$K - 1\f$, \f$K\f$, and \f$K + 1\f$ at \f$u\f$. For `power_derivative(j, k, t, p)`, errors are reported by total order \f$j + k\f$ with scale \f$t^{p-j} \sum_{i=0}^{\min(j,k)} \binom{k}{i} |q_i (\log t)^{k-i}|\f$. Test bounds are read from `tests/formula/test_primitives.cpp` (\f$1.5\f$ times the gcc errors, at least \f$2\f$); CUDA was not measured (`docs/numerics.md`).
+
+| Function | Quantity | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|---|
+| `plogis` | Measured (gcc) | 1.12 | 1.47 | 2.44 | 4.2 | 3.85 | 9.3 | 6.54 |
+| `plogis` | Test bound | 2.0 | 2.3 | 3.7 | 6.3 | 5.8 | 14.0 | 9.9 |
+| `pnorm` | Measured (gcc) | 1.64 | — | — | — | — | — | — |
+| `pnorm` | Test bound | 2.5 | — | — | — | — | — | — |
+| `pgumbel` | Measured (gcc) | 0.869 | 1.17 | 5.41 | 5.58 | 4.68 | 4.35 | 100 |
+| `pgumbel` | Test bound | 2.0 | 2.0 | 8.2 | 8.4 | 7.1 | 6.6 | 150.0 |
+| `pcloglog` | Measured (gcc) | 1.55 | 4.73 | 5.41 | 5.58 | 4.68 | 4.35 | 64.2 |
+| `pcloglog` | Test bound | 2.4 | 7.1 | 8.2 | 8.4 | 7.1 | 6.6 | 97.0 |
+| `tanh` | Measured (gcc) | 1.4 | 1.33 | 1.73 | 1.21 | 1.74 | 1.19 | 7.04 |
+| `tanh` | Test bound | 2.1 | 2.0 | 2.6 | 2.0 | 2.7 | 2.0 | 11.0 |
+| `softplus` | Measured (gcc) | 0.741 | 1.13 | 1.55 | 2.4 | 4.2 | 2.32 | 9.3 |
+| `softplus` | Test bound | 2.0 | 2.0 | 2.4 | 3.6 | 6.3 | 3.5 | 14.0 |
+| `lgamma` | Measured (gcc) | 0.664 | 1.32 | 1.18 | 0.508 | 1 | 2.21 | 4.14 |
+| `lgamma` | Test bound | 2.0 | 2.0 | 2.0 | 2.0 | 2.0 | 3.4 | 6.3 |
+| `exprel` | Measured (gcc) | 1.34 | 2 | 1.84 | 2.65 | 2.8 | 2.21 | 2.99 |
+| `exprel` | Test bound | 2.1 | 3.0 | 2.8 | 4.0 | 4.2 | 3.4 | 4.5 |
+| `reciprocal_gamma` | Measured (gcc) | 5.69 | 3.68 | 2.06 | 4.78 | 5.77 | 7.33 | 26.8 |
+| `reciprocal_gamma` | Test bound | 8.6 | 5.6 | 3.1 | 7.2 | 8.7 | 11.0 | 41.0 |
+| `power` | Measured (gcc) | 2.72 | 8.24 | 15 | 24.9 | 31.1 | 33.3 | 30.8 |
+| `power` | Test bound | 4.1 | 13.0 | 23.0 | 38.0 | 47.0 | 50.0 | 47.0 |
+
+## Module functions
+
+Functions in `<laplace/formula/primitives.hpp>` are called in namespace `laplace::formula`:
+
+- \ref laplace::formula::reciprocal_gamma "reciprocal_gamma()" — \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d1 "reciprocal_gamma_d1()" — first derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d2 "reciprocal_gamma_d2()" — second derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d3 "reciprocal_gamma_d3()" — third derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d4 "reciprocal_gamma_d4()" — fourth derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d5 "reciprocal_gamma_d5()" — fifth derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::reciprocal_gamma_d6 "reciprocal_gamma_d6()" — sixth derivative of \f$1 / \Gamma(a)\f$
+- \ref laplace::formula::power_derivative "power_derivative()" — mixed partial derivative \f$\frac{\partial^{j+k} t^p}{\partial t^j \partial p^k}\f$
+- \ref laplace::formula::evaluate_primitive "evaluate_primitive()" — dispatches an encoded primitive and derivative order
+
+## References
+
+- NIST Digital Library of Mathematical Functions, §5.7 Series Expansions (Gamma Function), https://dlmf.nist.gov/5.7
+- Boost.Math, C++ library of special functions and numerical tools, https://www.boost.org/libs/math
+- W. P. Johnson (2002), The Curious History of Faa di Bruno's Formula, The American Mathematical Monthly, 109(3), 217–234. https://doi.org/10.2307/2695352
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

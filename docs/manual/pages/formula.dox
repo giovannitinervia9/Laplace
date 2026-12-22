@@ -1,0 +1,119 @@
+/**
+\addtogroup formula
+
+The `laplace::formula` component compiles a textual scalar expression on the host into a straight-line program that evaluates the formula and its partial derivatives in the parameters up to order \f$6\f$ inside Kokkos kernels. On the host, \ref laplace::formula::compile_formula "compile_formula()" in `<laplace/formula/compile_formula.hpp>` parses a formula such as `A*plogis((t-xm)/s)` and produces a \ref laplace::formula::formula_program "formula_program". Inside kernels, \ref laplace::formula::evaluate_formula_row "evaluate_formula_row()" in `<laplace/formula/evaluate.hpp>` executes the program for one row on both host and device (`LAPLACE_HD`). Compiling formulas requires the static library `laplace_formula` (CMake target `Laplace::formula`), which links SymEngine and is compiled as standard C++, never by `nvcc`. The headers `<laplace/formula/program.hpp>`, `<laplace/formula/primitives.hpp>`, and `<laplace/formula/evaluate.hpp>` are header-only and require no SymEngine.
+
+## Building
+
+Two CMake options in `CMakeLists.txt` control the compiler library. `LAPLACE_FORMULA` accepts `auto` (the default), `ON`, or `OFF`. Under `auto`, CMake builds `laplace_formula` (`Laplace::formula`) when SymEngine is found and skips it otherwise; `ON` requires SymEngine and fails configuration if absent; `OFF` omits the component. `LAPLACE_SYMENGINE_ROOT` gives a SymEngine installation prefix (`lib` and `include`); when left empty, CMake calls `find_package(SymEngine CONFIG QUIET)`. SymEngine is built with `INTEGER_CLASS=boostmp` so no LGPL code is linked. Every other part of Laplace builds without `Laplace::formula`.
+
+## Syntax of a formula
+
+A formula is an expression built from numbers, declared names, `pi`, unary signs, binary operators, parentheses, and single-argument functions; white space between them is ignored. Two name lists are passed to `compile_formula()`: `params` for differentiation variables and `data` for undifferentiated inputs. A valid name starts with an ASCII letter, `_`, a byte from `0x80` on, or `.` followed by an ASCII letter or `_`, and continues with those characters, ASCII digits, or `.`. The identifier `pi` evaluates to \f$\pi\f$ unless declared in `params` or `data`. A number is read as the nearest `double` \f$v\f$; the compiler then works with the integer or the decimal fraction \f$n / 10^m\f$ (\f$1 \le m \le 22\f$, \f$|n| < 2^{53}\f$) that rounds to \f$v\f$, and with \f$v\f$ itself when there is none.
+
+From highest to lowest precedence, the operators are exponentiation (`^` and its synonym `**`, right-associative), unary `+` and `-`, multiplication and division (`*` and `/`, left-associative), and addition and subtraction (`+` and `-`, left-associative). Thus `-x^2` means \f$-(x^2)\f$, `2^3^2` means \f$2^{(3^2)}\f$, and `2^-x` is valid. All 17 built-in functions take one argument \f$u\f$:
+
+| Function | Definition | Function | Definition |
+|---|---|---|---|
+| `exp(u)` | \f$e^u\f$ | `pnorm(u)` | \f$\Phi(u) = \frac{1}{2}\operatorname{erfc}(-u/\sqrt{2})\f$ |
+| `log(u)` | \f$\log u\f$ (\f$u > 0\f$) | `pgumbel(u)` | \f$\exp(-e^{-u})\f$ |
+| `log1p(u)` | \f$\log(1 + u)\f$ (\f$u > -1\f$) | `pcloglog(u)` | \f$1 - \exp(-e^u)\f$ |
+| `expm1(u)` | \f$e^u - 1\f$ | `tanh(u)` | \f$\tanh u\f$ |
+| `sqrt(u)` | \f$\sqrt{u}\f$ (\f$u \ge 0\f$) | `softplus(u)` | \f$\log(1 + e^u)\f$ |
+| `sin(u)` | \f$\sin u\f$ | `lgamma(u)` | \f$\log \Gamma(u)\f$ (\f$u > 0\f$) |
+| `cos(u)` | \f$\cos u\f$ | `exprel(u)` | \f$(e^u - 1) / u\f$, value \f$1\f$ at \f$0\f$ |
+| `erfc(u)` | \f$\frac{2}{\sqrt{\pi}} \int_u^\infty e^{-t^2}\,\mathrm{d}t\f$ | `reciprocal_gamma(u)` | \f$1 / \Gamma(u)\f$ (\f$u \ge 0\f$, value \f$0\f$ at \f$0\f$) |
+| `plogis(u)` | \f$1 / (1 + e^{-u})\f$ | | |
+
+## Refusals
+
+\ref laplace::formula::compile_formula "compile_formula()" throws `std::invalid_argument` in five cases:
+
+| Condition | Message |
+|---|---|
+| `max_order` outside \f$\{0, \dots, 6\}\f$ | `formula: the order must be between 0 and 6` |
+| Duplicate name across `params` and `data` | `formula: the name 'NAME' is declared twice` |
+| Unknown function call | `formula: unknown function 'NAME'; the functions are ...` |
+| Unknown identifier | `formula: unknown name 'NAME'; the parameters are ... and the data columns are ...` |
+| Syntax error or nesting depth above 256 | `formula: does not parse at character POS: REASON` |
+
+In the third message, the list names all 17 functions. In the fourth, empty lists print `none`. In the fifth, `POS` is 1-based.
+
+## Derivatives
+
+For \f$P\f$ parameters \f$\theta_1, \dots, \theta_P\f$ (`n_params`), `compile_formula()` computes outputs for every order \f$K\f$ from \f$0\f$ to `max_order` (at most \f$6\f$, `formula_max_order`). Order \f$0\f$ is the value (`position == 0`). For \f$K \ge 1\f$, partial derivatives of order \f$K\f$ are indexed by sorted multi-indices \f$1 \le i_1 \le \dots \le i_K \le P\f$. Their 0-based index in lexicographic order among all \f$\binom{P + K - 1}{K}\f$ sorted multi-indices of order \f$K\f$ is stored in `formula_output::position`. Each \ref laplace::formula::formula_output "formula_output" records `order`, `position`, and `slot`; `formula_program::outputs` is sorted by `(order, position)` and omits derivatives that are identically zero.
+
+SymEngine differentiates each order from the order below and applies common subexpression elimination across all nonzero outputs together. The functions `log1p`, `expm1`, `sin`, `cos`, `erfc` and the primitives are nodes of the compiler with their own derivatives. An integer power whose exact numbers would exceed \f$1024\f$ bits is evaluated with the row.
+
+## The formula is evaluated as written
+
+The compiler neither rewrites formulas to improve numerical conditioning nor checks their accuracy. An expression that suffers catastrophic cancellation as written loses digits in evaluation and differentiation. For example, \f$u / (1 + u)\f$ cancels in its derivatives when \f$u\f$ is large, whereas `plogis(log(u))` is the same function for \f$u > 0\f$ and does not. Users encountering cancellation should express formulas using the built-in functions in the table above, whose derivatives to order \f$6\f$ are evaluated accurately by \ref formula_primitives "the primitives module". Any sub-expression without parameters or data that has no finite real value, such as `sqrt(-1)`, `log(-2)`, or `1/0`, becomes quiet NaN when it is built and is not refused, while a finite one that exceeds the range of `double`, such as `exp(1000)`, becomes infinite. The functions `log1p`, `expm1`, `erfc` and the primitives are evaluated with the row even at a constant, so `log1p(-1)` is \f$-\infty\f$.
+
+## Powers
+
+A power \f$u^p\f$ with a constant integer exponent \f$p\f$ emits `formula_op::integer_power`, evaluated by specialized products for exponents \f$-2, -1, 2, 3\f$ and binary powering otherwise; \f$e^p\f$ emits `formula_op::exp` and constant exponent \f$1/2\f$ emits `formula_op::sqrt`. Any other exponent emits `formula_op::power`, evaluated by \ref laplace::formula::power_derivative "power_derivative()". When the base \f$u\f$ of a general power is a product or quotient, its derivatives are formed through the logarithmic derivative \f$\sum_a (\partial a / \partial \theta) / a\f$ summed only over factors \f$a\f$ that depend on the parameter \f$\theta\f$. Data factors equal to zero therefore never enter a denominator, so \f$(x/c)^h\f$ yields its right derivatives in \f$c\f$ and \f$h\f$ at \f$x = 0\f$. Derivatives with respect to a parameter that is itself a zero factor of the base divide by zero and return NaN.
+
+## Slots
+
+Each \ref laplace::formula::formula_program "formula_program" operates on a flat array of `n_slots` `double` values laid out as `[ constants | data columns | parameters | temporaries ]`. Calling \ref laplace::formula::make_formula_program_view "make_formula_program_view()" on the host copies `instructions`, `outputs`, and `constants` into Kokkos Views inside a \ref laplace::formula::formula_program_view "formula_program_view". Before running row evaluations on a slot array, \ref laplace::formula::load_formula_constants "load_formula_constants()" loads the leading constant slots once; \ref laplace::formula::evaluate_formula_row "evaluate_formula_row()" never overwrites constants, data columns, or parameters. For each row, the caller writes data into `data_slot(q)` and parameters into `param_slot(j)`, runs `evaluate_formula_row()`, and reads each nonzero output `q` from `slots[view.outputs(q).slot]`.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for reference conventions. On gcc, `tests/formula/test_program.cpp` compares all ten formulas below against `mpmath` (2023) references (`tools/reference/formula_reference.py`) across orders \f$0\f$ to \f$6\f$ (`richards` sampled for orders \f$4\f$ to \f$6\f$). Errors are measured in units of \f$2^{-53}\f$ times the largest reference derivative of the same order at the same point; test bounds are twice the gcc errors on ordinary points.
+
+| Name | Formula | Max error (orders 0–6, gcc) |
+|---|---|---|
+| `logistic` | `A*plogis((t-xm)/s)` | \f$36.6\f$ |
+| `gompertz` | `A*pgumbel((t-xm)/s)` | \f$179\f$ |
+| `weibull` | `Asym-Drop*exp(-exp(lrc)*t^pw)` | \f$158\f$ |
+| `hill` | `E0+Emax*(x/EC50)^h/(1+(x/EC50)^h)` | \f$2.23 \times 10^5\f$ |
+| `richards` | `c+d*t+A*exp(-r*t-g*softplus((xm-t)/s))` | \f$40.7\f$ |
+| `gammapulse` | `A*b^a*t^(a-1)*exp(-b*t)*reciprocal_gamma(a)` | \f$3.22 \times 10^4\f$ |
+| `probit` | `A*pnorm((t-xm)/s)` | \f$64.4\f$ |
+| `compartment` | `D*ka*t*exp(-ka*t)*exprel((ka-ke)*t)` | \f$356\f$ |
+| `nested` | `(Vm*z/(Km+z))*plogis((t-xm)/s)` | \f$4.29\f$ |
+| `elementary` | `a*log(1+b^2*x)+c*sqrt(1+b^2*x)+sin(a*x)*cos(c)+log1p(b*x)*expm1(-c*x)+erfc(a*x)+tanh(b*x)+lgamma(1+c*x)` | \f$22.6\f$ |
+
+At two points where the written formula cancels—`hill` at \f$x = 1000\f$ (where \f$u/(1+u)\f$ is within \f$3 \times 10^{-5}\f$ of \f$1\f$) and `gammapulse` at \f$a = 60, b = 3, t = 15\f$ (whose derivatives in \f$a\f$ sum large terms of both signs)—errors reach \f$2.52 \times 10^8\f$ and \f$6.97 \times 10^6\f$ at order \f$6\f$, within bounds of three times the measured errors. CUDA was not measured; see `docs/numerics.md` for per-order figures.
+
+## Example
+
+The following function compiles a logistic formula on the host and evaluates its value and derivatives through order \f$2\f$ across rows inside a `Kokkos::parallel_for` kernel:
+
+\code{.cpp}
+#include <laplace/formula/compile_formula.hpp>
+#include <laplace/formula/evaluate.hpp>
+#include <Kokkos_Core.hpp>
+
+Kokkos::View<double**, Kokkos::LayoutRight> evaluate_logistic_formula(
+    const Kokkos::View<const double*>& t, double A, double xm, double s) {
+  const auto prog = laplace::formula::compile_formula(
+      "A*plogis((t-xm)/s)", {"A", "xm", "s"}, {"t"}, 2);
+  const auto view = laplace::formula::make_formula_program_view(prog);
+  const int n_rows = static_cast<int>(t.extent(0));
+  const int n_out = static_cast<int>(prog.outputs.size());
+
+  Kokkos::View<double**, Kokkos::LayoutRight> slots("slots", n_rows, view.n_slots);
+  Kokkos::View<double**, Kokkos::LayoutRight> out("out", n_rows, n_out);
+
+  Kokkos::parallel_for("eval_formula", n_rows, KOKKOS_LAMBDA(const int i) {
+    double* row = &slots(i, 0);
+    laplace::formula::load_formula_constants(view, row);
+    row[view.param_slot(0)] = A;
+    row[view.param_slot(1)] = xm;
+    row[view.param_slot(2)] = s;
+    row[view.data_slot(0)] = t(i);
+    laplace::formula::evaluate_formula_row(view, row);
+    for (int q = 0; q < n_out; ++q) {
+      out(i, q) = row[view.outputs(q).slot];
+    }
+  });
+  return out;
+}
+\endcode
+
+## References
+
+- The SymEngine development team, SymEngine: a fast symbolic manipulation library written in C++, version 0.15.0, https://github.com/symengine/symengine
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

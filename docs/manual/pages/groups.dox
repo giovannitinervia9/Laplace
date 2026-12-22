@@ -358,6 +358,11 @@ parent here, in tree order; the module pages define their groups without
 \ingroup optimizers
 \brief Primal-dual minimization of a smooth objective plus a convex penalty through a linear map. */
 
+/** \defgroup formula Formulas
+\brief A formula given as text, compiled into a program that computes its value and its derivatives in kernels. */
+/** \addtogroup formula_primitives
+\ingroup formula */
+
 /** \defgroup engine Fitting engine
 \brief Row-level model representation, Kokkos derivative assembly kernels, and inner and marginal criteria for fitting. */
 /** \defgroup engine_model Model

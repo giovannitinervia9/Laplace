@@ -182,6 +182,43 @@ else()
   target_link_libraries(laplace_sparse PRIVATE Eigen3::Eigen)
 endif()
 
+# Formulas (laplace::formula, include/laplace/formula/compile_formula.hpp): an optional component, a static library whose
+# one source differentiates a formula with SymEngine (MIT) on the host; it includes no Kokkos header and is never compiled
+# by nvcc. SymEngine comes from an installation prefix given with LAPLACE_SYMENGINE_ROOT (built with INTEGER_CLASS=boostmp,
+# so that no LGPL code is linked), or from find_package. `auto` builds the component when SymEngine is found, `ON`
+# asks for it, `OFF` leaves it out; everything else builds without it.
+set(LAPLACE_FORMULA "auto" CACHE STRING "Formula component, on SymEngine: auto, ON or OFF")
+set_property(CACHE LAPLACE_FORMULA PROPERTY STRINGS auto ON OFF)
+set(LAPLACE_SYMENGINE_ROOT "" CACHE PATH "Installation prefix of SymEngine; empty: find_package(SymEngine)")
+if(LAPLACE_FORMULA)
+  set(laplace_symengine_include "")
+  set(laplace_symengine_libraries "")
+  if(LAPLACE_SYMENGINE_ROOT)
+    find_library(LAPLACE_SYMENGINE_LIBRARY symengine PATHS "${LAPLACE_SYMENGINE_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+    set(laplace_symengine_include "${LAPLACE_SYMENGINE_ROOT}/include")
+    set(laplace_symengine_libraries ${LAPLACE_SYMENGINE_LIBRARY})
+  else()
+    find_package(SymEngine CONFIG QUIET)
+    if(SymEngine_FOUND)
+      set(laplace_symengine_include ${SYMENGINE_INCLUDE_DIRS})
+      set(laplace_symengine_libraries ${SYMENGINE_LIBRARIES})
+    endif()
+  endif()
+  if(laplace_symengine_libraries)
+    add_library(laplace_formula STATIC src/formula/compile_formula.cpp)
+    add_library(Laplace::formula ALIAS laplace_formula)
+    target_include_directories(laplace_formula PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    target_include_directories(laplace_formula SYSTEM PRIVATE ${laplace_symengine_include} ${LAPLACE_BOOST_INCLUDE})
+    target_link_libraries(laplace_formula INTERFACE laplace PRIVATE ${laplace_symengine_libraries})
+    message(STATUS "Laplace: formula component with SymEngine (${laplace_symengine_libraries})")
+  elseif(LAPLACE_FORMULA STREQUAL "auto")
+    message(STATUS "Laplace: SymEngine not found, no formula component")
+  else()
+    message(FATAL_ERROR "LAPLACE_FORMULA=ON needs SymEngine: give LAPLACE_SYMENGINE_ROOT or an installed package")
+  endif()
+endif()
+
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)

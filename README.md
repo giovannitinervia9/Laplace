@@ -36,13 +36,14 @@ links to its page in the reference manual.
 | [Distributions](https://giovannitinervia9.github.io/Laplace/group__distrib.html) (`distrib/`) | 32 univariate distributions (on the real line, the positive half-line, a bounded interval, the circle, and discrete) and 6 multivariate ones (Gaussian and t in two parametrizations each, Dirichlet, multinomial), with derivatives of the log-density to order 6 and of the expected information to order 4; 5 wrappers (transformed, truncated, atom mixture, independent product, univariate as multivariate) | available |
 | [Penalties](https://giovannitinervia9.github.io/Laplace/group__penalty.html) (`penalty/`) | the penalty concept with its normalization classes (proper, intrinsic, unnormalizable), penalties built from distributions and from independent products, proximal operators | in progress |
 | [Optimizers](https://giovannitinervia9.github.io/Laplace/group__optimizers.html) (`optimizers/`) | Newton, trust region, BFGS and L-BFGS with Armijo and Wolfe line searches, stop rules, multiple starts, a report of convergence for every run | available |
+| [Formulas](https://giovannitinervia9.github.io/Laplace/group__formula.html) (`formula/`, optional) | a formula given as text, compiled into a program that computes its value and its derivatives in the parameters to order 6 inside kernels | available |
 | Fitting engine | the model as a graph of terms whose derivatives are composed by the chain rule; Laplace approximation for latent effects | planned |
 | Hamiltonian Monte Carlo | NUTS on the same gradients | planned |
 | Interfaces | a C interface, with R and Python packages on top | planned |
 
 The per-observation routines of `math/`, `bijector/`, `basis/`, `pdmat/`,
-`distrib/` and `penalty/` are marked `LAPLACE_HD`: they run on the host and
-inside Kokkos kernels on the device, throw no exception and allocate no
+`distrib/` and `penalty/`, and the evaluation of a compiled formula, are marked
+`LAPLACE_HD`: they run on the host and inside Kokkos kernels on the device, throw no exception and allocate no
 memory. The routines that build and decompose (the constructors and transforms
 of the bases, `weighted_sum_psdmat`, starting values), `dense/` and
 `optimizers/` run on the host. Each derivative order is a separate function,
@@ -61,6 +62,9 @@ choice of algorithm, are in [docs/numerics.md](docs/numerics.md).
 - [Eigen](https://eigen.tuxfamily.org) 3.4 or later, headers only. It is
   required to configure the project, since the dense linear algebra library
   (`Laplace::dense`) is always built.
+- [SymEngine](https://github.com/symengine/symengine) 0.15, optional, only to compile
+  formulas given as text (`Laplace::formula`): `-DLAPLACE_SYMENGINE_ROOT=/path/to/symengine/install`.
+  Everything else builds without it.
 - Python 3 with mpmath and SymPy, only to regenerate the reference data.
 - Doxygen, only to build the reference manual.
 
@@ -133,7 +137,9 @@ include/laplace/       the library headers
   distrib/             distributions and their wrappers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
+  formula/             formulas given as text: compiler interface, primitives, evaluation
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
+src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion)
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
@@ -159,5 +165,6 @@ python -I tools/reference/normal.py
 ## License
 
 Laplace is released under the [MIT License](LICENSE). doctest is MIT-licensed;
-Kokkos (BSD-3-Clause), Boost (Boost Software License) and Eigen (MPL-2.0,
-compiled with `EIGEN_MPL2_ONLY`) are external dependencies.
+Kokkos (BSD-3-Clause), Boost (Boost Software License), Eigen (MPL-2.0,
+compiled with `EIGEN_MPL2_ONLY`) and, optionally, SymEngine (MIT) are external
+dependencies.
