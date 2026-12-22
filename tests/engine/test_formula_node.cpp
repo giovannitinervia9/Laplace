@@ -269,7 +269,7 @@ TEST_CASE("engine formula node: value and derivatives to order 5 against mpmath"
     const logistic_table r = read_logistic_table("engine_logistic_curve.csv", 35);
     const le::row_model m = le::build_row_model(make_logistic_formula_spec(r.A, r.xm, r.s, r.t), 2, 7);
     d2view out("out_04", r.n, n_deriv5_values);
-    le::detail_formula_node::build_formula_order5(m);
+    le::detail_formula_node::prepare_formula_programs(m, 5, false);
     walk_formula_ct_d5_kernel(m.view, out);
     auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
 
@@ -300,7 +300,7 @@ TEST_CASE("engine formula node: value and derivatives to order 5 against mpmath"
     const logistic_table r = read_logistic_table("engine_logistic_curve_d5.csv", 21);
     const le::row_model m = le::build_row_model(make_logistic_formula_spec(r.A, r.xm, r.s, r.t), 2, 7);
     d2view out("out_5", r.n, n_deriv5_values);
-    le::detail_formula_node::build_formula_order5(m);
+    le::detail_formula_node::prepare_formula_programs(m, 5, false);
     walk_formula_ct_d5_kernel(m.view, out);
     auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
 
@@ -492,7 +492,7 @@ TEST_CASE("engine formula node: derivatives of formulas that read a value twice 
     const le::row_model m = le::build_row_model(make_composite_spec(name, d), 2, 7);
     d2view out_ct("out_ct", d.n, n_deriv5_values);
     d2view out_rt("out_rt", d.n, n_deriv5_values);
-    le::detail_formula_node::build_formula_order5(m);
+    le::detail_formula_node::prepare_formula_programs(m, 5, false);
     walk_formula_ct_d5_kernel(m.view, out_ct);
     walk_formula_rt_d5_kernel(m.view, out_rt);
     auto h_ct = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out_ct);

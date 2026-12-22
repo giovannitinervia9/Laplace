@@ -408,13 +408,41 @@ struct outer_unit_tensors {
   }
 };
 
+// Contractions of one unit of an outer pass of a smooth model over the NB = Rp - 1 + Order bases and
+// the unit's smooth leaf list SU, given its derivative tensors T in the bases.
+template <int Rp, int Order, marginal_determinant_information Info, class HD, class RH, class VL>
+LAPLACE_HD_NOINLINE void smooth_outer_contract(
+    const row_model_view& M, int i, int b, const detail_rows::smooth_unit_rows<Order>& SU,
+    const outer_unit_tensors<Rp - 1 + Order, Info == marginal_determinant_information::observed>& T, double w4,
+    const outer_information_view& Hi, const outer_matrix_view& V,
+    const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA, int nJ, const int* gi,
+    double* tau, HD& hd, RH& rh, double* qq, VL& vl, double* ph, double* h5, double* k5, double* xi_buf, double* tw) {
+  constexpr int R = Rp - 1 + Order;
+  constexpr int NP2 = R * (R + 1) / 2;
+  constexpr bool observed = Info == marginal_determinant_information::observed;
+  (void)NP2, (void)observed;
+#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : tw + detail_outer::outer_contract_ws_doubles(R) - row_outer_stack_direction_capacity * R, R};
+#define LAPLACE_OUTER_N SU.n()
+#define LAPLACE_OUTER_SLOT(e) SU.slot(e)
+#define LAPLACE_OUTER_VALUE(e) SU.value(e)
+#define LAPLACE_OUTER_BASE(e) SU.base(e)
+#ifndef LAPLACE_DOXYGEN  // the body is not documented
+#include <laplace/engine/detail/outer_unit_contract.inc>
+#endif
+#undef LAPLACE_ENGINE_OUTER_XI
+#undef LAPLACE_OUTER_N
+#undef LAPLACE_OUTER_SLOT
+#undef LAPLACE_OUTER_VALUE
+#undef LAPLACE_OUTER_BASE
+}
+
 // One unit of an outer pass of a smooth model (route b2). It does not depend on the distrib, so it is compiled
 // once per (Rp, Order, Info) and called from every distrib's body. Rp = R + 1: p = (eta, zeta). The unit's
 // tensors in p (observed: o.d1 to o.dOrder, the log-density's derivatives; expected: K2p = w K, K3p, K4p, the
 // weighted expected information in p and its derivatives) are carried to the NB = R + Order bases (the linear
 // predictors and the channels t_0..t_{Order-1}) by one chain rule over p as functions of the bases
 // (detail_rows::smooth_p_inputs()), or for the expected information through the congruence K_b = J' K_p J and its
-// derivatives (expected_info_core() with I = K_p). Then the contractions of outer_unit_contract.inc run over
+// derivatives (expected_info_core() with I = K_p). Then smooth_outer_contract runs the contractions over
 // the NB bases and the unit's leaf list (detail_rows::smooth_unit_rows). xi_buf is the scratch route's xi
 // (A NB doubles), or null on the stack route.
 template <int Rp, int Order, marginal_determinant_information Info, class UV, class HD, class RH, class VL>
@@ -466,19 +494,8 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
     expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b, ews);
     T.d3 = K3b, T.d4 = K4b;
   }
-#define LAPLACE_ENGINE_OUTER_XI const detail_rows::scratch_rows xi{xi_buf ? xi_buf : tw + detail_outer::outer_contract_ws_doubles(R) - row_outer_stack_direction_capacity * R, R};
-#define LAPLACE_OUTER_N SU.n()
-#define LAPLACE_OUTER_SLOT(e) SU.slot(e)
-#define LAPLACE_OUTER_VALUE(e) SU.value(e)
-#define LAPLACE_OUTER_BASE(e) SU.base(e)
-#ifndef LAPLACE_DOXYGEN  // the body is not documented
-#include <laplace/engine/detail/outer_unit_contract.inc>
-#endif
-#undef LAPLACE_ENGINE_OUTER_XI
-#undef LAPLACE_OUTER_N
-#undef LAPLACE_OUTER_SLOT
-#undef LAPLACE_OUTER_VALUE
-#undef LAPLACE_OUTER_BASE
+  smooth_outer_contract<Rp, Order, Info>(M, i, b, SU, T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl,
+                                         ph, h5, k5, xi_buf, tw);
 }
 
 }  // namespace detail_outer
@@ -651,6 +668,13 @@ LAPLACE_HD_NOINLINE void outer_backward(const row_model_view& M, int i, int b, c
 
 }  // namespace detail_layer
 
+}  // namespace laplace::engine
+
+// compiled unit log-density programs for the observed outer passes
+#include <laplace/engine/detail/unit_program.hpp>
+
+namespace laplace::engine {
+
 /**
  * \ingroup engine_outer_passes
  * \brief Executes the outer pass of order 3, 4 or 5 for distribution `D` and \f$R\f$ predictors, adding into `acc`.
@@ -705,6 +729,8 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   const int Lh = M.n_local();
   // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace before gi
   const bool rt = row_runtime_layer(M);
+  const bool up = Info == marginal_determinant_information::observed && !Resp && M.unit_formula >= 0 &&
+                  detail_formula_node::wants_unit_program(Smooth || rt, Order);
   const std::size_t nuw = detail_outer::outer_unit_ws_bytes(M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
   bool stack = detail_outer::outer_stack_route(M, nA, Order, Info == marginal_determinant_information::observed);
   if (stack) {
@@ -715,7 +741,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #define LAPLACE_ENGINE_OUTER_RT 0
       const auto body = KOKKOS_LAMBDA(const int b) {
             auto a = sv.access();
-            (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant;  // captured here: nvcc refuses a first capture inside if constexpr
+            (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant, (void)up;  // captured here: nvcc refuses a first capture inside if constexpr
             // the unit's working arrays on the thread's stack
             double uwl[detail_outer::outer_unit_ws_doubles(detail_layer::layer_compile_time_capacity, S::P, row_node_capacity,
                                                            Order, Info == marginal_determinant_information::observed, Smooth)];
@@ -785,7 +811,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
-          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws, (void)nuw, (void)stride, (void)by_token;
+          (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)bytes, (void)nJ, (void)third_cumulant, (void)RX, (void)rt, (void)nws, (void)nuw, (void)stride, (void)by_token, (void)up;
           const int L = M.n_local();
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
           // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5, ph as doubles, the run-time layer's workspace ws (nws
@@ -970,7 +996,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
                                   "only for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
     } else {
       // the recursion walks the nodes one order above the pass
-      if (order == 4) detail_formula_node::build_formula_order5(m, detail_scratch::device_free_bytes());
+      detail_formula_node::prepare_formula_programs(
+          m, order, info == marginal_determinant_information::observed, detail_scratch::device_free_bytes());
       const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
       const int total = lo.size(order);
       row_model_view::dview acc("laplace::engine::outer_pass", total);
@@ -1020,7 +1047,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
     }
 #endif
   }
-  if (order == 5) detail_formula_node::build_formula_order5(m, detail_scratch::device_free_bytes());
+  detail_formula_node::prepare_formula_programs(
+      m, order, info == marginal_determinant_information::observed, detail_scratch::device_free_bytes());
   detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   const int total = lo.size(order) + (nJ > 0 ? lo.n : 0);

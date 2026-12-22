@@ -21507,6 +21507,61 @@ Order 5 is most of it (4043 instructions against 1257 at order 4 for Richards), 
 
 **Open.** Nothing was run on CUDA: the lock on the slots, the frames of the new kernels on the device and their speed are not measured.
 
+## Formulas of other values, and the log-density of a unit as one program (2026-12-22)
+
+**What.** `compile_substituted()` (`formula/substitute.hpp`) compiles a value that depends on other values of a model into one program over the independent directions. Formulas are replaced by their expressions; a function of the library (a link, `logistic_curve`, the log-density) and the smooth of a moving value stay opaque, and their derivatives enter the program as numbers. Two uses in the engine. A formula that reads an earlier node or one value twice becomes a program over its directions, so the run-time chain rule no longer combines it (it remains above 8 directions). In a model with a formula, the third to fifth derivatives of a unit's log-density in the predictors, and in the channels of the smooth, can come from one program instead of the chain rule from the parameters of the law (`detail/unit_program.hpp`); the contractions of the outer pass do not change.
+
+**Accuracy** (gcc). The programs against the same expression with nothing opaque: at most 4.8e-16 of the largest derivative, orders 0 to 5. The formula nodes of the entry above, compiled this way, against mpmath, error over the largest derivative of the order at the point (both forms of the node layer):
+
+| model | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| `A` and `s` read the same predictor | 4.0e-16 | 2.2e-16 | 8.9e-16 | 3.4e-15 | 4.7e-15 | 1.4e-14 |
+| `s` from an earlier formula | 3.5e-16 | 4.3e-16 | 1.7e-15 | 2.1e-15 | 6.7e-15 | 1.8e-14 |
+| `s` from a link node | 3.5e-16 | 5.5e-16 | 1.3e-15 | 8.2e-15 | 3.6e-14 | 5.6e-14 |
+| an earlier formula read three times | 2.4e-15 | 3.0e-16 | 4.6e-16 | 5.5e-16 | 4.8e-16 | 7.8e-16 |
+
+With the chain rule the largest was 3.6e-14: the row with a link is worse at orders 3 to 5 than it was, the others are better or equal at those orders.
+
+The log-density of a unit against `tools/reference/engine_unit_program.py`: products of central differences of the definition with mpmath, step 1e-40 and 400 digits, so no formula of a derivative is shared with the code; 6 units per model, over the predictors and up to five channels.
+
+| model | 3 | 4 | 5 |
+|---|---|---|---|
+| nested formulas, Gaussian, 4 predictors | 1.5e-15 | 2.6e-15 | 7.5e-15 |
+| nested formulas, gamma, 4 predictors | 8.4e-16 | 5.2e-15 | 3.5e-14 |
+| smooth of a formula, Gaussian, 3 predictors | 8.0e-16 | 1.4e-15 | 1.3e-15 |
+| smooth of a formula, gamma, 3 predictors | 1.3e-15 | 2.1e-15 | 3.1e-15 |
+
+The outer passes of the two routes agree within 1.3e-15 on these models and on models with 5 and 6 parameters.
+
+**Speed: which orders use the program.** `benchmarks/engine_formula_routes.cpp`, 2000 units, one thread, observed information, best of 7, the routes alternated; two runs. Time of the program over the time of the chain rule:
+
+| models | form of the node layer | 3 | 4 | 5 |
+|---|---|---|---|---|
+| with a smooth | compile-time | 0.66 to 0.89 | 0.39 to 0.53 | 0.24 to 0.27 |
+| with a smooth | run-time | 0.19 to 0.31 | 0.05 to 0.13 | 0.10 to 0.11 |
+| without | run-time | 0.47 to 0.84 | 0.23 to 0.65 | 0.15 to 0.43 |
+| without | compile-time | 0.96 to 1.16 | 0.73 to 1.76 | 0.32 to 0.79, one model 1.34 and 1.43 |
+
+For example, the pass of order 4 takes 25.8 ms against 48.6 for the Gaussian model with a smooth of a formula, and 36.9 against 681 with 6 parameters and a smooth; the pass of order 5 takes 274 ms against 1030, and 607 against 5567.
+
+**What was chosen.** The program at orders 3 to 5 in a model with a smooth or on the run-time form; otherwise at order 5 only. The model where it loses at order 5 has a mean of three nested formulas, whose program has 15923 instructions; no exception was made for it. The value, the gradient and the information, orders 0 to 2, keep the chain rule: a program for them was not timed.
+
+**Compiling a unit's program**, once per model and order, at the first pass that reads it (the faster of two runs):
+
+| model | 3 | 4 | 5 | instructions at order 5 |
+|---|---|---|---|---|
+| nested formulas, Gaussian | 9.9 ms | 63 ms | 0.41 s | 15923 |
+| nested formulas, gamma | 2.8 ms | 16 ms | 0.08 s | 4387 |
+| smooth of a formula, Gaussian | 10 ms | 0.12 s | 1.47 s | 5925 |
+| smooth of a formula, gamma | 6.6 ms | 0.07 s | 0.75 s | 4057 |
+| 6 parameters with a smooth | 4.4 ms | 22 ms | 0.20 s | 2044 |
+
+On the first smooth model above, the cost at order 4 is repaid after about five passes over 2000 units on one thread, and at order 5 after two. On a small sample with many threads it can exceed the time it saves.
+
+**Models without a formula.** At one thread the 194 engine and 134 recursion cases without a formula, slow ones excluded, print the same numbers as before the change. Their time (`benchmarks/engine_node_layer.cpp`, one thread, 10 runs alternated with the parent on a machine busy with other builds, ratios of the best times): 0.91 to 1.07.
+
+**Open.** Nothing was run on CUDA.
+
 ## The normal score of a continuous distrib and its derivatives (2026-12-22)
 
 **What.** `z = Phi^-1(F(y; theta))` of a continuous distrib (`include/laplace/distrib/generic_normal_score.hpp`): `distrib_normal_score`; its derivatives in the parameters, `distrib_normal_score_d1` to `_d4`; its derivatives in `y` with at most two in the parameters, total order at most 6, `distrib_normal_score_dy_dk<J, K>`, and those of `w = log(dz/dy)`, `distrib_normal_score_log_slope_dy_dk<J, K>`; `distrib_normal_score_orders<N>` fills all of them by increasing order.

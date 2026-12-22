@@ -337,7 +337,13 @@ inline int add_formula_node(row_model_spec& s, const std::string& formula,
     data_names.push_back(name);
     spec.data_column.push_back(col);
   }
+  spec.param_names = names;
+  spec.data_names = data_names;
   spec.compile = [formula, names, data_names](int K) { return formula::compile_formula(formula, names, data_names, K); };
+  spec.substitute = [](const std::vector<formula::graph_value>& graph, int root, int n_channels, int max_order,
+                       int min_order) {
+    return formula::compile_substituted(graph, root, n_channels, max_order, min_order);
+  };
   for (int K = 0; K <= 4; ++K) spec.program[static_cast<std::size_t>(K)] = spec.compile(K);
   const int idx = static_cast<int>(s.formulas.size());
   s.formulas.push_back(std::move(spec));
@@ -442,6 +448,7 @@ struct row_model_view {
   smooth_of_value_block smooth{};  ///< the model's `smooth_of_value` block on the device, with B-spline knots pointing at `row_model::smooth_knots`
   int smooth_node = -1;  ///< index of the `smooth_of_value` node in `nodes`, or `-1` when the model has none (at most one in a model)
   const detail_formula_node::formula_set* formulas = nullptr;  ///< device formula programs and slot buffer, or null when the model has no formula node
+  int unit_formula = -1;  ///< index in formulas of the unit's log-density programs, or -1 for none
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
   // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
   signed char param_value[row_param_capacity] = {};
@@ -535,6 +542,18 @@ struct row_model_view {
     return N;
   }
 };
+
+/**
+ * \ingroup engine_model_spec
+ * \brief Whether model `M` has a compiled unit log-density program for derivative order `order`.
+ * \param M Built device model view.
+ * \param order Derivative order (`3`, `4`, or `5`).
+ * \return True when `M.unit_formula >= 0` and its program of `order` is compiled.
+ */
+LAPLACE_HD bool unit_program_order(const row_model_view& M, int order) {
+  return M.unit_formula >= 0 && M.formulas != nullptr && order >= 0 && order <= 5 &&
+         M.formulas->formula[M.unit_formula].program[order].slot_of != nullptr;
+}
 
 /**
  * \ingroup engine_model_spec
@@ -1214,10 +1233,41 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       v.smooth.spline.knots = m.smooth_knots.data();
     }
   }
-  if (!s.formulas.empty()) m.formula_storage = std::make_shared<detail_formula_node::formula_storage>();
-  if (m.formula_storage)
-    v.formulas = detail_formula_node::build_formula_set(s.formulas, R, v.smooth_node, *m.formula_storage,
-                                                      detail_scratch::device_free_bytes());
+  if (!s.formulas.empty()) {
+    m.formula_storage = std::make_shared<detail_formula_node::formula_storage>();
+    auto& st = *m.formula_storage;
+    st.orig_specs = s.formulas;
+    st.nodes = s.nodes;
+    st.param_value = s.param_value;
+    st.formula_roots.assign(s.formulas.size(), -1);
+    for (int k = 0; k < nn; ++k) {
+      if (s.nodes[k].kind == pointwise_node_kind::formula)
+        st.formula_roots[static_cast<std::size_t>(s.nodes[k].formula)] = R + k;
+    }
+    const auto graph = detail_formula_node::model_graph(R, v.smooth_node, s.nodes, s.formulas, true);
+    std::vector<formula_node_spec> run_specs = s.formulas;
+    for (std::size_t fi = 0; fi < run_specs.size(); ++fi) {
+      if (st.formula_roots[fi] >= 0)
+        run_specs[fi] =
+            detail_formula_node::substitute_formula(graph, R, v.smooth_node, st.formula_roots[fi], s.formulas[fi]);
+    }
+    const int E = R + (v.smooth_node >= 0 ? 1 : 0);
+    bool has_sub = false;
+    for (const auto& f : s.formulas)
+      if (f.substitute) has_sub = true;
+    const bool want_unit = has_sub && !resp && s.contribution_value < 0 && m.rec.n_series == 0 &&
+                           m.latent.n_classes == 0 && E <= 8;
+    if (want_unit) {
+      v.unit_formula = static_cast<int>(run_specs.size());
+      st.unit.active = true;
+      st.unit.formula_index = v.unit_formula;
+      formula_node_spec empty_unit;
+      empty_unit.substituted = true;
+      run_specs.push_back(std::move(empty_unit));
+    }
+    v.formulas = detail_formula_node::build_formula_set(run_specs, R, v.smooth_node, st,
+                                                        detail_scratch::device_free_bytes());
+  }
   for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
   if (resp) {  // the response is the distrib's input P in the node layer; the contribution (P + 1) a step of the layer
     v.has_response = true, v.has_contribution = s.contribution_value >= 0;

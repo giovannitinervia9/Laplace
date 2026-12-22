@@ -715,10 +715,9 @@ LAPLACE_HD_NOINLINE void forward(const row_model_view& M, int i, const double* x
   }
 }
 
-// the values alone (the value kernel): plain numbers, no derivatives
-template <int P, bool Smooth>
-LAPLACE_HD void forward_values(const row_model_view& M, int i, const double* xl, double* th) {
-  double v[row_value_capacity];
+// all values of unit i (predictors and nodes), plain numbers, no derivatives
+template <bool Smooth>
+LAPLACE_HD void forward_all_values(const row_model_view& M, int i, const double* xl, double* v) {
   const int E = layer_directions(M);
   for (int r = 0; r < E; ++r) v[r] = M.has_offset && r < M.R ? M.offset(i, r) : 0.0;
   for (int e = 0; e < M.width; ++e) {
@@ -726,6 +725,13 @@ LAPLACE_HD void forward_values(const row_model_view& M, int i, const double* xl,
     if (s >= 0) v[M.entry_predictor(e)] += M.design_value(i, e) * xl[s];
   }
   detail_rows::walk_node_values<Smooth>(M, i, v, xl);
+}
+
+// the values alone (the value kernel): plain numbers, no derivatives
+template <int P, bool Smooth>
+LAPLACE_HD void forward_values(const row_model_view& M, int i, const double* xl, double* th) {
+  double v[row_value_capacity];
+  forward_all_values<Smooth>(M, i, xl, v);
   for (int j = 0; j < P; ++j) th[j] = v[M.param_value[j]];
   if (M.has_contribution) th[P] = v[M.param_value[P]];
 }

@@ -7,6 +7,7 @@
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/formula/evaluate.hpp>
 #include <laplace/formula/program.hpp>
+#include <laplace/formula/substitute.hpp>
 
 #include <Kokkos_Core.hpp>
 
@@ -39,8 +40,16 @@ struct formula_node_spec {
   std::string text;                                  ///< the formula, for messages
   std::vector<int> input;                            ///< value index read by each parameter, in program order
   std::vector<int> data_column;                      ///< data column read by each data name
+  std::vector<std::string> param_names;              ///< parameter name of each input, as written
+  std::vector<std::string> data_names;               ///< data name of each column, as written
   std::array<formula::formula_program, 6> program;   ///< program[K]: orders 0 to K; program[5] may be empty
+  std::vector<formula::library_leaf> leaves[6];      ///< library/smooth leaves of program[K]; empty as written
+  std::vector<int> program_columns[6];               ///< per-order data columns when substituted or carrying leaves
+  bool substituted = false;                          ///< true when compiled by substitution over the model graph
   std::function<formula::formula_program(int)> compile;  ///< compiles the program of orders 0 to K, called with K = 5
+  std::function<formula::substituted_program(const std::vector<formula::graph_value>&, int root, int n_channels,
+                                             int max_order, int min_order)>
+      substitute;  ///< compiles a substituted program from the model graph
 };
 
 namespace detail_formula_node {
@@ -65,23 +74,40 @@ inline void unrank_sorted_tuple(int pos, int k, int n, int* out) {
   }
 }
 
+// Controls when the observed outer passes use the compiled unit program:
+// 0 automatic, 1 never, 2 every order 3..5. Automatic: orders 3..5 in a model with a smooth of a value or on the
+// run-time form of the node layer, where the program is always the faster route (benchmarks/engine_formula_routes.cpp);
+// otherwise order 5 only, since the chain rule is as fast at order 3 and, on some models, faster at order 4.
+inline int unit_program_mode = 0;
+
+inline bool wants_unit_program(bool smooth_or_runtime, int order) {
+  if (order < 3 || order > 5) return false;
+  if (unit_program_mode == 1) return false;
+  if (unit_program_mode == 2) return true;
+  return smooth_or_runtime || order == 5;
+}
+
 struct program_data {
   const formula::formula_instruction* instructions = nullptr;
   const double* constants = nullptr;
-  const formula::formula_output* outputs = nullptr;  // direct formulas only: position is flat offset over E
+  const int* columns = nullptr;
+  const formula::library_leaf* leaves = nullptr;
+  const int* param_directions = nullptr;  // unit program only: direction index of each parameter slot
+  const formula::formula_output* outputs = nullptr;  // direct programs only: position is flat offset over directions
   const int* slot_of = nullptr;  // by flat offset over n inputs, orders 0..K; -1: zero; null: not compiled
   int n_instructions = 0;
   int n_constants = 0;
+  int n_columns = 0;
+  int n_leaves = 0;
+  int n_params = 0;
   int n_outputs = 0;
+  int directions = 0;  // number of variables over which direct outputs are laid out (E for a node, NB for a unit)
 };
 
 struct formula_data {
   int n_inputs = 0;
-  int n_columns = 0;
-  int directions = 0;  // E = R + (smooth_node >= 0)
   bool direct = false;  // every input is a distinct direction of the node layer
   int input[formula_node_input_capacity] = {};
-  const int* columns = nullptr;
   program_data program[6];
 };
 
@@ -94,13 +120,26 @@ struct formula_set {
   std::size_t slot_stride = 1;  // slot j of thread t at slots[t * thread_stride + j * slot_stride]
 };
 
+struct unit_program_meta {
+  bool active = false;
+  int formula_index = -1;
+  int directions[6] = {};         // NB for each compiled order K
+  std::vector<int> param_dir[6];  // direction index of each parameter for each compiled order K
+};
+
 struct formula_storage {
-  std::vector<formula_node_spec> specs;  // the host specifications, for the program of order 5
+  std::vector<formula_node_spec> orig_specs;  // specs as written by the user
+  std::vector<formula_node_spec> specs;       // specs as run (including the unit program entry when active)
+  std::vector<pointwise_node> nodes;          // model nodes, for on-demand graph builds
+  std::vector<int> param_value;               // model param_value, for unit program builds
+  std::vector<int> formula_roots;             // graph value index of each user formula
+  unit_program_meta unit;
   int R = 0, smooth_node = -1;
   bool has_order5 = false;
   Kokkos::View<formula::formula_instruction*, mem> instructions;
   Kokkos::View<double*, mem> constants;
   Kokkos::View<formula::formula_output*, mem> outputs;
+  Kokkos::View<formula::library_leaf*, mem> leaves;
   Kokkos::View<int*, mem> ints;
   Kokkos::View<formula_data*, mem> formulas;
   Kokkos::View<double*, mem> slots;
@@ -131,6 +170,90 @@ Kokkos::View<T*, mem> copy_to_mem(const char* label, const std::vector<T>& v) {
   return d;
 }
 
+// Builds the value graph of a model from the user-written formula specs.
+inline std::vector<formula::graph_value> model_graph(int R, int smooth_node, const std::vector<pointwise_node>& nodes,
+                                                     const std::vector<formula_node_spec>& formulas,
+                                                     bool smooth_is_direction) {
+  std::vector<formula::graph_value> g;
+  g.reserve(static_cast<std::size_t>(R) + nodes.size());
+  for (int r = 0; r < R; ++r) {
+    formula::graph_value v;
+    v.kind = formula::graph_value_kind::direction;
+    g.push_back(std::move(v));
+  }
+  for (std::size_t k = 0; k < nodes.size(); ++k) {
+    const auto& nd = nodes[k];
+    formula::graph_value v;
+    if (nd.kind == pointwise_node_kind::formula) {
+      const auto& f = formulas[static_cast<std::size_t>(nd.formula)];
+      v.kind = formula::graph_value_kind::formula;
+      v.input = f.input;
+      v.text = f.text;
+      v.params = f.param_names;
+      v.data = f.data_names;
+      v.data_column = f.data_column;
+    } else if (static_cast<int>(k) == smooth_node) {
+      if (smooth_is_direction) {
+        v.kind = formula::graph_value_kind::direction;
+      } else {
+        v.kind = formula::graph_value_kind::smooth;
+        v.input.push_back(nd.input[0]);
+      }
+    } else {
+      v.kind = formula::graph_value_kind::library;
+      const int ni = nd.n_inputs();
+      v.input.reserve(static_cast<std::size_t>(ni));
+      for (int j = 0; j < ni; ++j) v.input.push_back(nd.input[j]);
+    }
+    g.push_back(std::move(v));
+  }
+  return g;
+}
+
+// Substitutes a non-direct formula node into a direct program over the model's directions (predictors and,
+// if present, the smooth node). Keeps the original spec when the formula is already direct, has no
+// substitute closure, depends on no direction, or depends on more than formula_node_input_capacity directions.
+inline formula_node_spec substitute_formula(const std::vector<formula::graph_value>& graph, int R, int smooth_node,
+                                            int root, const formula_node_spec& f) {
+  const int E = R + (smooth_node >= 0 ? 1 : 0);
+  auto direction_of = [&](int v) -> int {
+    if (v >= 0 && v < R) return v;
+    if (smooth_node >= 0 && v == R + smooth_node) return E - 1;
+    return -1;
+  };
+  const int n = static_cast<int>(f.input.size());
+  bool direct = true;
+  int dir[formula_node_input_capacity] = {};
+  for (int j = 0; j < n && direct; ++j) {
+    dir[j] = direction_of(f.input[static_cast<std::size_t>(j)]);
+    if (dir[j] < 0) direct = false;
+    for (int l = 0; l < j && direct; ++l)
+      if (dir[l] == dir[j]) direct = false;
+  }
+  if (direct || !f.substitute) return f;
+
+  auto sp0 = f.substitute(graph, root, 0, 0, 0);
+  const int nd = static_cast<int>(sp0.direction.size());
+  if (nd == 0 || nd > formula_node_input_capacity) return f;
+
+  formula_node_spec out;
+  out.text = f.text;
+  out.substituted = true;
+  out.substitute = f.substitute;
+  out.input.reserve(static_cast<std::size_t>(nd));
+  for (int d : sp0.direction) out.input.push_back(d < R ? d : R + smooth_node);
+  out.program[0] = std::move(sp0.program);
+  out.program_columns[0] = std::move(sp0.data_column);
+  out.leaves[0] = std::move(sp0.leaves);
+  for (int K = 1; K <= 4; ++K) {
+    auto sp = f.substitute(graph, root, 0, K, 0);
+    out.program[static_cast<std::size_t>(K)] = std::move(sp.program);
+    out.program_columns[static_cast<std::size_t>(K)] = std::move(sp.data_column);
+    out.leaves[static_cast<std::size_t>(K)] = std::move(sp.leaves);
+  }
+  return out;
+}
+
 inline const formula_set* build_formula_set(const std::vector<formula_node_spec>& formulas, int R, int smooth_node,
                                             formula_storage& st, std::size_t free_bytes = 0) {
   if (formulas.empty()) {
@@ -147,15 +270,16 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
   std::vector<formula::formula_instruction> all_ins;
   std::vector<double> all_con;
   std::vector<formula::formula_output> all_out;
+  std::vector<formula::library_leaf> all_leaves;
   std::vector<int> all_ints;
 
   struct prog_offsets {
-    std::size_t ins_off = 0, con_off = 0, out_off = 0, so_off = 0;
-    int n_ins = 0, n_con = 0, n_out = 0;
+    std::size_t ins_off = 0, con_off = 0, col_off = 0, leaf_off = 0, pdir_off = 0, out_off = 0, so_off = 0;
+    int n_ins = 0, n_con = 0, n_col = 0, n_leaf = 0, n_params = 0, n_out = 0, directions = 0;
+    bool compiled = false;
   };
   struct form_offsets {
-    std::size_t col_off = 0;
-    int n_inputs = 0, n_columns = 0;
+    int n_inputs = 0;
     bool direct = false;
     int input[formula_node_input_capacity] = {};
     prog_offsets prog[6];
@@ -166,28 +290,28 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
   for (std::size_t fi = 0; fi < formulas.size(); ++fi) {
     const auto& f = formulas[fi];
     auto& fo = foffs[fi];
-    const int n = static_cast<int>(f.input.size());
-    const int nc = static_cast<int>(f.data_column.size());
+    const bool is_unit = st.unit.active && static_cast<int>(fi) == st.unit.formula_index;
+    const int n = is_unit ? 0 : static_cast<int>(f.input.size());
     fo.n_inputs = n;
-    fo.n_columns = nc;
 
     int dir[formula_node_input_capacity] = {};
     bool direct = true;
-    for (int j = 0; j < n; ++j) {
-      fo.input[j] = f.input[static_cast<std::size_t>(j)];
-      dir[j] = direction_of(fo.input[j]);
-      if (dir[j] < 0) direct = false;
-      for (int l = 0; l < j && direct; ++l)
-        if (dir[l] == dir[j]) direct = false;
+    if (!is_unit) {
+      for (int j = 0; j < n; ++j) {
+        fo.input[j] = f.input[static_cast<std::size_t>(j)];
+        dir[j] = direction_of(fo.input[j]);
+        if (dir[j] < 0) direct = false;
+        for (int l = 0; l < j && direct; ++l)
+          if (dir[l] == dir[j]) direct = false;
+      }
     }
     fo.direct = direct;
-
-    fo.col_off = all_ints.size();
-    for (int col : f.data_column) all_ints.push_back(col);
 
     for (int K = 0; K <= 5; ++K) {
       const auto& pg = f.program[static_cast<std::size_t>(K)];
       auto& po = fo.prog[K];
+      const bool compiled = is_unit ? (K >= 3 && pg.max_order == K) : (pg.max_order == K);
+      po.compiled = compiled;
       if (pg.n_slots > max_slots) max_slots = pg.n_slots;
 
       po.ins_off = all_ins.size();
@@ -198,31 +322,72 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
       po.n_con = static_cast<int>(pg.constants.size());
       all_con.insert(all_con.end(), pg.constants.begin(), pg.constants.end());
 
-      po.so_off = all_ints.size();
-      const int so_len = detail_runtime::rt_value_stride(n, K);
-      all_ints.resize(po.so_off + static_cast<std::size_t>(so_len), -1);
-      for (const auto& out : pg.outputs) {
-        const int flat = out.order == 0 ? 0 : detail_runtime::rt_block_offset(n, out.order) + out.position;
-        all_ints[po.so_off + static_cast<std::size_t>(flat)] = out.slot;
-      }
+      const bool use_prog_cols = f.substituted || !f.leaves[K].empty();
+      const auto& cols = use_prog_cols ? f.program_columns[K] : f.data_column;
+      po.col_off = all_ints.size();
+      po.n_col = static_cast<int>(cols.size());
+      for (int col : cols) all_ints.push_back(col);
 
-      if (direct) {
-        po.out_off = all_out.size();
-        po.n_out = static_cast<int>(pg.outputs.size());
-        for (const auto& out : pg.outputs) {
-          formula::formula_output mapped = out;
-          if (out.order == 0) {
-            mapped.position = 0;
-          } else {
-            int t[5] = {};
-            unrank_sorted_tuple(out.position, out.order, n, t);
-            int d[5] = {};
-            for (int j = 0; j < out.order; ++j) d[j] = dir[t[j]];
-            std::sort(d, d + out.order);
-            mapped.position =
-                detail_runtime::rt_block_offset(E, out.order) + detail_runtime::rt_packed_position(d, out.order, E);
+      const auto& lvs = f.leaves[K];
+      po.leaf_off = all_leaves.size();
+      po.n_leaf = static_cast<int>(lvs.size());
+      all_leaves.insert(all_leaves.end(), lvs.begin(), lvs.end());
+
+      if (is_unit) {
+        po.directions = compiled ? st.unit.directions[K] : 0;
+        const auto& pdir = st.unit.param_dir[K];
+        po.pdir_off = all_ints.size();
+        po.n_params = compiled ? static_cast<int>(pdir.size()) : 0;
+        if (compiled) {
+          for (int d : pdir) all_ints.push_back(d);
+          po.so_off = all_ints.size();
+          all_ints.push_back(-1);
+          po.out_off = all_out.size();
+          po.n_out = static_cast<int>(pg.outputs.size());
+          for (const auto& out : pg.outputs) {
+            formula::formula_output mapped = out;
+            if (out.order == 0) {
+              mapped.position = 0;
+            } else {
+              int t[5] = {};
+              unrank_sorted_tuple(out.position, out.order, po.n_params, t);
+              int d[5] = {};
+              for (int j = 0; j < out.order; ++j) d[j] = pdir[static_cast<std::size_t>(t[j])];
+              std::sort(d, d + out.order);
+              mapped.position = detail_runtime::rt_block_offset(po.directions, out.order) +
+                                detail_runtime::rt_packed_position(d, out.order, po.directions);
+            }
+            all_out.push_back(mapped);
           }
-          all_out.push_back(mapped);
+        }
+      } else {
+        po.directions = E;
+        po.n_params = n;
+        po.so_off = all_ints.size();
+        const int so_len = detail_runtime::rt_value_stride(n, K);
+        all_ints.resize(po.so_off + static_cast<std::size_t>(so_len), -1);
+        for (const auto& out : pg.outputs) {
+          const int flat = out.order == 0 ? 0 : detail_runtime::rt_block_offset(n, out.order) + out.position;
+          all_ints[po.so_off + static_cast<std::size_t>(flat)] = out.slot;
+        }
+        if (direct) {
+          po.out_off = all_out.size();
+          po.n_out = static_cast<int>(pg.outputs.size());
+          for (const auto& out : pg.outputs) {
+            formula::formula_output mapped = out;
+            if (out.order == 0) {
+              mapped.position = 0;
+            } else {
+              int t[5] = {};
+              unrank_sorted_tuple(out.position, out.order, n, t);
+              int d[5] = {};
+              for (int j = 0; j < out.order; ++j) d[j] = dir[t[j]];
+              std::sort(d, d + out.order);
+              mapped.position =
+                  detail_runtime::rt_block_offset(E, out.order) + detail_runtime::rt_packed_position(d, out.order, E);
+            }
+            all_out.push_back(mapped);
+          }
         }
       }
     }
@@ -258,29 +423,35 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
   st.instructions = copy_to_mem("laplace::engine::formula_instructions", all_ins);
   st.constants = copy_to_mem("laplace::engine::formula_constants", all_con);
   st.outputs = copy_to_mem("laplace::engine::formula_outputs", all_out);
+  st.leaves = copy_to_mem("laplace::engine::formula_leaves", all_leaves);
   st.ints = copy_to_mem("laplace::engine::formula_ints", all_ints);
 
   st.formulas = Kokkos::View<formula_data*, mem>("laplace::engine::formula_data", formulas.size());
   auto hf = Kokkos::create_mirror_view(st.formulas);
   for (std::size_t fi = 0; fi < formulas.size(); ++fi) {
     const auto& fo = foffs[fi];
+    const bool is_unit = st.unit.active && static_cast<int>(fi) == st.unit.formula_index;
     formula_data fd{};
     fd.n_inputs = fo.n_inputs;
-    fd.n_columns = fo.n_columns;
-    fd.directions = E;
     fd.direct = fo.direct;
     for (int j = 0; j < fo.n_inputs; ++j) fd.input[j] = fo.input[j];
-    fd.columns = fo.n_columns > 0 ? st.ints.data() + fo.col_off : nullptr;
     for (int K = 0; K <= 5; ++K) {
       const auto& po = fo.prog[K];
       auto& pd = fd.program[K];
       pd.instructions = po.n_ins > 0 ? st.instructions.data() + po.ins_off : nullptr;
       pd.constants = po.n_con > 0 ? st.constants.data() + po.con_off : nullptr;
+      pd.columns = po.n_col > 0 ? st.ints.data() + po.col_off : nullptr;
+      pd.leaves = po.n_leaf > 0 ? st.leaves.data() + po.leaf_off : nullptr;
+      pd.param_directions = is_unit && po.n_params > 0 ? st.ints.data() + po.pdir_off : nullptr;
       pd.outputs = po.n_out > 0 ? st.outputs.data() + po.out_off : nullptr;
-      pd.slot_of = formulas[fi].program[K].max_order == K ? st.ints.data() + po.so_off : nullptr;
+      pd.slot_of = po.compiled ? st.ints.data() + po.so_off : nullptr;
       pd.n_instructions = po.n_ins;
       pd.n_constants = po.n_con;
+      pd.n_columns = po.n_col;
+      pd.n_leaves = po.n_leaf;
+      pd.n_params = po.n_params;
       pd.n_outputs = po.n_out;
+      pd.directions = po.directions;
     }
     hf(fi) = fd;
   }
@@ -296,7 +467,10 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
 
   st.R = R, st.smooth_node = smooth_node;
   st.has_order5 = true;
-  for (const auto& f : formulas) st.has_order5 = st.has_order5 && f.program[5].max_order == 5;
+  for (std::size_t fi = 0; fi < formulas.size(); ++fi) {
+    if (st.unit.active && static_cast<int>(fi) == st.unit.formula_index) continue;
+    st.has_order5 = st.has_order5 && formulas[fi].program[5].max_order == 5;
+  }
   if (&formulas != &st.specs) st.specs = formulas;
   st.set = Kokkos::View<formula_set*, mem>("laplace::engine::formula_set", 1);
   auto hset = Kokkos::create_mirror_view(st.set);
@@ -337,17 +511,72 @@ LAPLACE_HD formula_slots slots_for(const formula_set& s, int t) {
   return {s.slots + static_cast<std::size_t>(t) * s.thread_stride, s.slot_stride};
 }
 
-// Compiles the programs of order 5 of m's formulas on their first use (called by the outer pass of order 5, and
-// by the one of order 4 with a recursion). The
-// formula_set that the view points at stays where it is and is overwritten, so every copy of the view and of the model
-// sees the new programs.
+// Compiles missing formula programs needed by an outer pass of the given order: order 5 of the
+// model's formula nodes (when order == 5, or order == 4 with a recursion) and the unit's log-density
+// program of this order (when observed, the model has a unit_formula, and wants_unit_program holds).
+// The formula_set that the view points at stays where it is and is overwritten, so every copy of the
+// view and of the model sees the new programs.
 template <class Model>
-void build_formula_order5(const Model& m, std::size_t free_bytes = 0) {
-  if (!m.formula_storage || m.formula_storage->has_order5) return;
+void prepare_formula_programs(const Model& m, int order, bool observed, std::size_t free_bytes = 0) {
+  if (!m.formula_storage) return;
   formula_storage& st = *m.formula_storage;
-  for (auto& f : st.specs)
-    if (f.program[5].max_order != 5) f.program[5] = f.compile(5);
+  const bool need_order5 = !st.has_order5 && (order == 5 || (order == 4 && m.rec.n_series > 0));
+  const bool need_unit =
+      observed && st.unit.active && order >= 3 && order <= 5 && wants_unit_program(st.smooth_node >= 0 || row_runtime_layer(m.view), order) &&
+      st.specs[static_cast<std::size_t>(st.unit.formula_index)].program[static_cast<std::size_t>(order)].max_order !=
+          order;
+  if (!need_order5 && !need_unit) return;
+
+  if (need_order5) {
+    std::vector<formula::graph_value> graph;
+    for (std::size_t fi = 0; fi < st.orig_specs.size(); ++fi) {
+      auto& f = st.specs[fi];
+      if (f.program[5].max_order == 5) continue;
+      if (f.substituted) {
+        if (graph.empty()) graph = model_graph(st.R, st.smooth_node, st.nodes, st.orig_specs, true);
+        auto sp = st.orig_specs[fi].substitute(graph, st.formula_roots[fi], 0, 5, 0);
+        f.program[5] = std::move(sp.program);
+        f.program_columns[5] = std::move(sp.data_column);
+        f.leaves[5] = std::move(sp.leaves);
+      } else {
+        f.program[5] = f.compile(5);
+      }
+    }
+  }
+
+  if (need_unit) {
+    auto graph = model_graph(st.R, st.smooth_node, st.nodes, st.orig_specs, false);
+    formula::graph_value last;
+    last.kind = formula::graph_value_kind::library;
+    last.input = st.param_value;
+    const int root = static_cast<int>(graph.size());
+    graph.push_back(std::move(last));
+    const int n_channels = st.smooth_node >= 0 ? order : 0;
+    const int NB = st.R + n_channels;
+    const auto* sub = &st.orig_specs[0].substitute;
+    for (const auto& orig : st.orig_specs) {
+      if (orig.substitute) {
+        sub = &orig.substitute;
+        break;
+      }
+    }
+    if (*sub) {
+      auto sp = (*sub)(graph, root, n_channels, order, 3);
+      auto& uf = st.specs[static_cast<std::size_t>(st.unit.formula_index)];
+      uf.program[static_cast<std::size_t>(order)] = std::move(sp.program);
+      uf.program_columns[static_cast<std::size_t>(order)] = std::move(sp.data_column);
+      uf.leaves[static_cast<std::size_t>(order)] = std::move(sp.leaves);
+      st.unit.directions[order] = NB;
+      st.unit.param_dir[order] = std::move(sp.direction);
+    }
+  }
+
   formula_storage next;
+  next.orig_specs = st.orig_specs;
+  next.nodes = st.nodes;
+  next.param_value = st.param_value;
+  next.formula_roots = st.formula_roots;
+  next.unit = st.unit;
   build_formula_set(st.specs, st.R, st.smooth_node, next, free_bytes);
   Kokkos::deep_copy(st.set, next.set);
   next.set = st.set;

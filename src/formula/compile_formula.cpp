@@ -1,5 +1,6 @@
 // Host compiler for textual formulas using SymEngine for symbolic differentiation and CSE.
 #include <laplace/formula/compile_formula.hpp>
+#include <laplace/formula/substitute.hpp>
 
 #include <symengine/add.h>
 #include <symengine/basic.h>
@@ -22,9 +23,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -180,6 +183,48 @@ public:
   }
 };
 
+std::string opaque_name(int function, const std::vector<int>& alpha) {
+  std::string out = "@o" + std::to_string(function) + "_";
+  for (std::size_t i = 0; i < alpha.size(); ++i) {
+    if (i > 0) out += "_";
+    out += std::to_string(alpha[i]);
+  }
+  return out;
+}
+
+// Unexpanded library function or smooth term whose partial derivatives become data leaves after differentiation.
+class opaque_function : public FunctionWrapper {
+public:
+  int function;
+  std::vector<int> alpha;
+
+  opaque_function(int fn, std::vector<int> a, const vec_basic& args)
+      : FunctionWrapper(opaque_name(fn, a), args), function(fn), alpha(std::move(a)) {}
+
+  RCP<const Basic> create(const vec_basic& v) const override {
+    return make_rcp<const opaque_function>(function, alpha, v);
+  }
+
+  RCP<const Number> eval(long) const override {
+    throw std::runtime_error("opaque_function::eval is not supported");
+  }
+
+  RCP<const Basic> diff_impl(const RCP<const Symbol>& s) const override {
+    const vec_basic& args = get_vec();
+    vec_basic terms;
+    for (std::size_t j = 0; j < args.size(); ++j) {
+      const RCP<const Basic> darg = args[j]->diff(s);
+      if (eq(*darg, *zero)) continue;
+      std::vector<int> next_alpha = alpha;
+      const auto pos = std::lower_bound(next_alpha.begin(), next_alpha.end(), static_cast<int>(j));
+      next_alpha.insert(pos, static_cast<int>(j));
+      terms.push_back(mul(make_rcp<const opaque_function>(function, std::move(next_alpha), args), darg));
+    }
+    if (terms.empty()) return zero;
+    return add(terms);
+  }
+};
+
 // True when e holds no symbol and none of the function nodes above, so that SymEngine::eval_double can evaluate it.
 bool is_evaluable_constant(const RCP<const Basic>& e) {
   if (is_a<Symbol>(*e) || is_a_sub<FunctionWrapper>(*e)) return false;
@@ -288,7 +333,7 @@ struct parser {
   const std::string& text;
   const std::vector<std::string>& params;
   const std::vector<std::string>& data;
-  const std::unordered_map<std::string, RCP<const Symbol>>& declared;
+  const std::unordered_map<std::string, RCP<const Basic>>& declared;
   std::size_t pos = 0;
   int depth = 0;  // number of parse_unary calls that are open
 
@@ -692,6 +737,122 @@ formula_program pack_program(const std::vector<ir_node>& ir, const std::vector<i
   return prog;
 }
 
+int binomial(int n, int k) {
+  if (k < 0 || k > n) return 0;
+  if (k > n - k) k = n - k;
+  int res = 1;
+  for (int i = 1; i <= k; ++i) res = res * (n - k + i) / i;
+  return res;
+}
+
+int multi_index_position(int n_vars, const std::vector<int>& alpha) {
+  const int m = static_cast<int>(alpha.size());
+  int pos = 0;
+  for (int i = 0; i < m; ++i) {
+    const int prev = i == 0 ? 0 : alpha[static_cast<std::size_t>(i - 1)];
+    const int rem = m - 1 - i;
+    for (int c = prev; c < alpha[static_cast<std::size_t>(i)]; ++c) {
+      pos += binomial((n_vars - c) + rem - 1, rem);
+    }
+  }
+  return pos;
+}
+
+void collect_outermost_opaque(const RCP<const Basic>& e, std::set<RCP<const Basic>, RCPBasicKeyLess>& visited,
+                              std::vector<RCP<const Basic>>& out) {
+  if (!visited.insert(e).second) return;
+  if (dynamic_cast<const opaque_function*>(&*e) != nullptr) {
+    out.push_back(e);
+    return;
+  }
+  for (const auto& arg : e->get_args()) {
+    collect_outermost_opaque(arg, visited, out);
+  }
+}
+
+void collect_symbols(const RCP<const Basic>& e, std::set<RCP<const Basic>, RCPBasicKeyLess>& visited,
+                     std::set<std::string>& names) {
+  if (!visited.insert(e).second) return;
+  if (is_a<Symbol>(*e)) {
+    names.insert(down_cast<const Symbol&>(*e).get_name());
+    return;
+  }
+  for (const auto& arg : e->get_args()) {
+    collect_symbols(arg, visited, names);
+  }
+}
+
+formula_program compile_expression(const RCP<const Basic>& f, const std::vector<RCP<const Symbol>>& param_syms,
+                                   const std::unordered_map<std::string, int>& param_index,
+                                   std::unordered_map<std::string, int>& data_index, int& n_data, int max_order,
+                                   int min_order,
+                                   const std::function<void(vec_basic&)>& rewrite = {}) {
+  const int n_params = static_cast<int>(param_syms.size());
+
+  std::map<std::vector<int>, RCP<const Basic>> d;
+  d[{}] = f;
+  std::vector<std::pair<int, int>> out_meta;
+  vec_basic output_exprs;
+
+  if (min_order == 0 && !is_number_and_zero(*f)) {
+    out_meta.emplace_back(0, 0);
+    output_exprs.push_back(f);
+  }
+
+  for (int o = 1; o <= max_order; ++o) {
+    std::vector<std::vector<int>> mi;
+    std::vector<int> cur;
+    multi_indices(n_params, o, 0, cur, mi);
+    for (int pos_idx = 0; pos_idx < static_cast<int>(mi.size()); ++pos_idx) {
+      const auto& m = mi[pos_idx];
+      std::vector<int> lower(m.begin(), m.end() - 1);
+      const RCP<const Basic>& prev = d[lower];
+      const RCP<const Basic> deriv =
+          is_number_and_zero(*prev) ? RCP<const Basic>(zero) : prev->diff(param_syms[m.back()]);
+      d[m] = deriv;
+      if (o >= min_order && !is_number_and_zero(*deriv)) {
+        out_meta.emplace_back(o, pos_idx);
+        output_exprs.push_back(deriv);
+      }
+    }
+  }
+
+  if (rewrite) {
+    rewrite(output_exprs);
+    std::vector<std::pair<int, int>> kept_meta;
+    vec_basic kept_exprs;
+    kept_meta.reserve(out_meta.size());
+    kept_exprs.reserve(output_exprs.size());
+    for (std::size_t i = 0; i < output_exprs.size(); ++i) {
+      if (!is_number_and_zero(*output_exprs[i])) {
+        kept_meta.push_back(out_meta[i]);
+        kept_exprs.push_back(output_exprs[i]);
+      }
+    }
+    out_meta = std::move(kept_meta);
+    output_exprs = std::move(kept_exprs);
+  }
+
+  emitter em{{}, param_index, data_index, {}, {}};
+  std::vector<int> out_regs;
+  out_regs.reserve(output_exprs.size());
+
+  if (!output_exprs.empty()) {
+    vec_pair replacements;
+    vec_basic reduced;
+    SymEngine::cse(replacements, reduced, output_exprs);
+    for (const auto& [sym, sub] : replacements) {
+      const int reg = em.emit(sub);
+      em.memo[sym] = reg;
+    }
+    for (const auto& ex : reduced) {
+      out_regs.push_back(em.emit(ex));
+    }
+  }
+
+  return pack_program(em.ir, out_regs, out_meta, n_params, n_data, max_order);
+}
+
 }  // namespace
 
 formula_program compile_formula(const std::string& formula, const std::vector<std::string>& params,
@@ -700,7 +861,7 @@ formula_program compile_formula(const std::string& formula, const std::vector<st
     throw std::invalid_argument("formula: the order must be between 0 and 6");
   }
 
-  std::unordered_map<std::string, RCP<const Symbol>> declared;
+  std::unordered_map<std::string, RCP<const Basic>> declared;
   std::unordered_map<std::string, int> param_index;
   std::unordered_map<std::string, int> data_index;
   std::vector<RCP<const Symbol>> param_syms;
@@ -731,54 +892,244 @@ formula_program compile_formula(const std::string& formula, const std::vector<st
 
   parser p{formula, params, data, declared};
   const RCP<const Basic> f = p.parse_all();
+  int n_data = static_cast<int>(data.size());
+  return compile_expression(f, param_syms, param_index, data_index, n_data, max_order, 0, {});
+}
 
-  const int n_params = static_cast<int>(params.size());
-  const int n_data = static_cast<int>(data.size());
-
-  std::map<std::vector<int>, RCP<const Basic>> d;
-  d[{}] = f;
-  std::vector<std::pair<int, int>> out_meta;
-  vec_basic output_exprs;
-
-  if (!is_number_and_zero(*f)) {
-    out_meta.emplace_back(0, 0);
-    output_exprs.push_back(f);
+substituted_program compile_substituted(const std::vector<graph_value>& graph, int root, int n_channels,
+                                        int max_order, int min_order) {
+  if (max_order < 0 || max_order > formula_max_order) {
+    throw std::invalid_argument("substitute: the order must be between 0 and 6");
+  }
+  if (min_order < 0 || min_order > max_order) {
+    throw std::invalid_argument("substitute: the lowest order must be between 0 and the highest");
+  }
+  if (n_channels < 0) {
+    throw std::invalid_argument("substitute: the number of channels must be non-negative");
+  }
+  const int n = static_cast<int>(graph.size());
+  if (root < 0 || root >= n) {
+    throw std::invalid_argument("substitute: root " + std::to_string(root) + " is outside the graph");
   }
 
-  for (int o = 1; o <= max_order; ++o) {
-    std::vector<std::vector<int>> mi;
-    std::vector<int> cur;
-    multi_indices(n_params, o, 0, cur, mi);
-    for (int pos_idx = 0; pos_idx < static_cast<int>(mi.size()); ++pos_idx) {
-      const auto& m = mi[pos_idx];
-      std::vector<int> lower(m.begin(), m.end() - 1);
-      const RCP<const Basic>& prev = d[lower];
-      const RCP<const Basic> deriv =
-          is_number_and_zero(*prev) ? RCP<const Basic>(zero) : prev->diff(param_syms[m.back()]);
-      d[m] = deriv;
-      if (!is_number_and_zero(*deriv)) {
-        out_meta.emplace_back(o, pos_idx);
-        output_exprs.push_back(deriv);
+  std::vector<int> dir_id(static_cast<std::size_t>(n), -1);
+  int n_directions = 0;
+  int smooth_v = -1;
+
+  for (int v = 0; v < n; ++v) {
+    const graph_value& gv = graph[static_cast<std::size_t>(v)];
+    for (int in : gv.input) {
+      if (in < 0 || in >= v) {
+        throw std::invalid_argument("substitute: graph value " + std::to_string(v) + " has input " +
+                                    std::to_string(in) + " which is not earlier");
+      }
+    }
+    switch (gv.kind) {
+      case graph_value_kind::direction:
+        if (!gv.input.empty()) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) +
+                                      " is a direction and must have no inputs");
+        }
+        dir_id[static_cast<std::size_t>(v)] = n_directions++;
+        break;
+      case graph_value_kind::formula:
+        if (gv.params.size() != gv.input.size()) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) +
+                                      " has params.size() != input.size()");
+        }
+        if (gv.data.size() != gv.data_column.size()) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) +
+                                      " has data.size() != data_column.size()");
+        }
+        break;
+      case graph_value_kind::library:
+        if (gv.input.empty()) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) +
+                                      " is a library function and must have at least one input");
+        }
+        break;
+      case graph_value_kind::smooth:
+        if (gv.input.size() != 1) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) +
+                                      " is a smooth and must have exactly one input");
+        }
+        if (smooth_v >= 0) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) + " is a second smooth");
+        }
+        smooth_v = v;
+        break;
+    }
+  }
+
+  std::vector<unsigned char> needed(static_cast<std::size_t>(n), 0);
+  needed[static_cast<std::size_t>(root)] = 1;
+  for (int v = root; v >= 0; --v) {
+    if (!needed[static_cast<std::size_t>(v)]) continue;
+    for (int in : graph[static_cast<std::size_t>(v)].input) {
+      needed[static_cast<std::size_t>(in)] = 1;
+    }
+  }
+
+  substituted_program result;
+  std::vector<RCP<const Symbol>> param_syms;
+  std::unordered_map<std::string, int> param_index;
+  std::vector<int> dir_param_idx(static_cast<std::size_t>(n), -1);
+
+  for (int v = 0; v <= root; ++v) {
+    if (needed[static_cast<std::size_t>(v)] &&
+        graph[static_cast<std::size_t>(v)].kind == graph_value_kind::direction) {
+      const int p_idx = static_cast<int>(result.direction.size());
+      dir_param_idx[static_cast<std::size_t>(v)] = p_idx;
+      result.direction.push_back(dir_id[static_cast<std::size_t>(v)]);
+      const std::string internal = "@p" + std::to_string(p_idx);
+      param_index.emplace(internal, p_idx);
+      param_syms.push_back(symbol(internal));
+    }
+  }
+
+  std::vector<RCP<const Symbol>> channel_syms;
+  if (smooth_v >= 0 && needed[static_cast<std::size_t>(smooth_v)]) {
+    channel_syms.reserve(static_cast<std::size_t>(n_channels));
+    for (int k = 0; k < n_channels; ++k) {
+      const int p_idx = static_cast<int>(result.direction.size());
+      result.direction.push_back(n_directions + k);
+      const std::string internal = "@p" + std::to_string(p_idx);
+      param_index.emplace(internal, p_idx);
+      const RCP<const Symbol> sym = symbol(internal);
+      param_syms.push_back(sym);
+      channel_syms.push_back(sym);
+    }
+  }
+
+  std::vector<int> prelim_cols;
+  std::unordered_map<int, int> col_to_prelim;
+  std::vector<RCP<const Basic>> expr(static_cast<std::size_t>(n));
+
+  for (int v = 0; v <= root; ++v) {
+    if (!needed[static_cast<std::size_t>(v)]) continue;
+    const graph_value& gv = graph[static_cast<std::size_t>(v)];
+    switch (gv.kind) {
+      case graph_value_kind::direction:
+        expr[static_cast<std::size_t>(v)] = param_syms[static_cast<std::size_t>(dir_param_idx[v])];
+        break;
+      case graph_value_kind::formula: {
+        std::unordered_map<std::string, RCP<const Basic>> declared;
+        for (std::size_t i = 0; i < gv.params.size(); ++i) {
+          const std::string& name = gv.params[i];
+          if (declared.find(name) != declared.end()) {
+            throw std::invalid_argument("substitute: graph value " + std::to_string(v) + ": the name '" + name +
+                                        "' is declared twice");
+          }
+          declared.emplace(name, expr[static_cast<std::size_t>(gv.input[i])]);
+        }
+        for (std::size_t i = 0; i < gv.data.size(); ++i) {
+          const std::string& name = gv.data[i];
+          if (declared.find(name) != declared.end()) {
+            throw std::invalid_argument("substitute: graph value " + std::to_string(v) + ": the name '" + name +
+                                        "' is declared twice");
+          }
+          const int col = gv.data_column[i];
+          auto [it, inserted] = col_to_prelim.emplace(col, static_cast<int>(prelim_cols.size()));
+          if (inserted) prelim_cols.push_back(col);
+          declared.emplace(name, symbol("@d" + std::to_string(it->second)));
+        }
+        try {
+          parser p{gv.text, gv.params, gv.data, declared};
+          expr[static_cast<std::size_t>(v)] = p.parse_all();
+        } catch (const std::invalid_argument& e) {
+          throw std::invalid_argument("substitute: graph value " + std::to_string(v) + ": " + e.what());
+        }
+        break;
+      }
+      case graph_value_kind::library: {
+        vec_basic args;
+        args.reserve(gv.input.size());
+        for (int in : gv.input) args.push_back(expr[static_cast<std::size_t>(in)]);
+        expr[static_cast<std::size_t>(v)] = make_rcp<const opaque_function>(v, std::vector<int>{}, args);
+        break;
+      }
+      case graph_value_kind::smooth: {
+        const vec_basic args{expr[static_cast<std::size_t>(gv.input[0])]};
+        vec_basic terms;
+        terms.reserve(static_cast<std::size_t>(n_channels) + 1);
+        terms.push_back(make_rcp<const opaque_function>(v, std::vector<int>{}, args));
+        for (int k = 0; k < n_channels; ++k) {
+          const RCP<const Basic> hk = make_rcp<const opaque_function>(-1 - k, std::vector<int>{}, args);
+          terms.push_back(mul(channel_syms[static_cast<std::size_t>(k)], hk));
+        }
+        expr[static_cast<std::size_t>(v)] = add(terms);
+        break;
       }
     }
   }
 
-  emitter em{{}, param_index, data_index, {}, {}};
-  std::vector<int> out_regs;
-  out_regs.reserve(output_exprs.size());
+  std::unordered_map<std::string, int> data_index;
+  int n_data = 0;
 
-  vec_pair replacements;
-  vec_basic reduced;
-  SymEngine::cse(replacements, reduced, output_exprs);
-  for (const auto& [sym, sub] : replacements) {
-    const int reg = em.emit(sub);
-    em.memo[sym] = reg;
-  }
-  for (const auto& ex : reduced) {
-    out_regs.push_back(em.emit(ex));
-  }
+  auto rewrite = [&](vec_basic& output_exprs) {
+    std::set<RCP<const Basic>, RCPBasicKeyLess> visited;
+    std::vector<RCP<const Basic>> opaques;
+    for (const auto& ex : output_exprs) {
+      collect_outermost_opaque(ex, visited, opaques);
+    }
 
-  return pack_program(em.ir, out_regs, out_meta, n_params, n_data, max_order);
+    map_basic_basic subs_map;
+    std::map<std::tuple<int, int, int>, std::string> leaf_to_sym;
+    int next_leaf_sym = 0;
+
+    for (const auto& op_rcp : opaques) {
+      const auto* op = dynamic_cast<const opaque_function*>(&*op_rcp);
+      const int order = static_cast<int>(op->alpha.size());
+      if (op->function < 0) {
+        const int k = -1 - op->function;
+        subs_map[op_rcp] = (order == k) ? RCP<const Basic>(one) : RCP<const Basic>(zero);
+      } else {
+        const int n_in = static_cast<int>(graph[static_cast<std::size_t>(op->function)].input.size());
+        const int pos = multi_index_position(n_in, op->alpha);
+        const auto key = std::make_tuple(op->function, order, pos);
+        auto [it, inserted] = leaf_to_sym.emplace(key, std::string{});
+        if (inserted) it->second = "@l" + std::to_string(next_leaf_sym++);
+        subs_map[op_rcp] = symbol(it->second);
+      }
+    }
+    for (const auto& ch : channel_syms) {
+      subs_map[ch] = zero;
+    }
+
+    for (auto& ex : output_exprs) {
+      ex = ex->subs(subs_map);
+    }
+
+    std::set<RCP<const Basic>, RCPBasicKeyLess> sym_visited;
+    std::set<std::string> used_syms;
+    for (const auto& ex : output_exprs) {
+      collect_symbols(ex, sym_visited, used_syms);
+    }
+
+    for (std::size_t i = 0; i < prelim_cols.size(); ++i) {
+      const std::string nm = "@d" + std::to_string(i);
+      if (used_syms.count(nm) > 0) {
+        const int idx = static_cast<int>(result.data_column.size());
+        result.data_column.push_back(prelim_cols[i]);
+        data_index.emplace(nm, idx);
+      }
+    }
+
+    const int n_cols = static_cast<int>(result.data_column.size());
+    for (const auto& [key, nm] : leaf_to_sym) {
+      if (used_syms.count(nm) > 0) {
+        const int idx = n_cols + static_cast<int>(result.leaves.size());
+        result.leaves.push_back(library_leaf{std::get<0>(key), std::get<1>(key), std::get<2>(key)});
+        data_index.emplace(nm, idx);
+      }
+    }
+
+    n_data = static_cast<int>(result.data_column.size() + result.leaves.size());
+  };
+
+  result.program = compile_expression(expr[static_cast<std::size_t>(root)], param_syms, param_index, data_index,
+                                      n_data, max_order, min_order, rewrite);
+  return result;
 }
 
 }  // namespace laplace::formula
