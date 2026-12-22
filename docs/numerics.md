@@ -21506,3 +21506,35 @@ Order 5 is most of it (4043 instructions against 1257 at order 4 for Richards), 
 **Other models.** At one thread the cases of the engine and recursion suites, slow ones excluded, print the same numbers as before the change. Their time (`benchmarks/engine_node_layer.cpp`, one thread, runs alternated with the parent, ratios of the best times): on the compile-time form 0.97 to 1.08; on the run-time form, used above 4 predictors, 0.98 to 1.06, except the observed information at 8 predictors, 1.10 (4.30 to 5.30 ms against 3.91 to 5.12 over 7 runs). No work was added there for a model without a formula: with the loops and functions of both versions aligned (`-falign-functions=64 -falign-loops=64 -falign-jumps=32`) the same kernel takes 1.01 of the parent's time, and the ratio at 8 predictors is 0.98 for the outer pass of order 4. The difference is where the compiler places the code. Keeping the evaluation of a formula outside the shared forward pass, and the chain rule as a plain function in place of a template, did not remove it; the first is kept. A REML fit of a Gaussian mixed model takes 0.96 to 0.99 of the parent's time at 1 and 8 threads.
 
 **Open.** Nothing was run on CUDA: the lock on the slots, the frames of the new kernels on the device and their speed are not measured.
+
+## The normal score of a continuous distrib and its derivatives (2026-12-22)
+
+**What.** `z = Phi^-1(F(y; theta))` of a continuous distrib (`include/laplace/distrib/generic_normal_score.hpp`): `distrib_normal_score`; its derivatives in the parameters, `distrib_normal_score_d1` to `_d4`; its derivatives in `y` with at most two in the parameters, total order at most 6, `distrib_normal_score_dy_dk<J, K>`, and those of `w = log(dz/dy)`, `distrib_normal_score_log_slope_dy_dk<J, K>`; `distrib_normal_score_orders<N>` fills all of them by increasing order.
+
+**How.** The value comes from the smaller tail: `log F` when it is at most `-log 2`, `log(1 - F)` otherwise. The parameter derivatives solve `log Phi(t) = l` order by order, with `t = z`, `l = log F` or `t = -z`, `l = log(1 - F)`; they read the law's own derivatives of `l` and `log_Phi_d1` to `_d4`. The derivatives in `y` differentiate `dz/dy = exp(w)`, `w = log f + z^2/2 + log(2 pi)/2`, so that no derivative of `log F` in `y` is needed.
+
+**Measured** (`tests/distrib/test_normal_score_{gaussian_gamma,weibull_student}.cpp`; references by `tools/reference/distrib_normal_score.py`, mpmath at 260 digits, `z` from the definition by Newton and central differences with relative step 1e-20; 77 cases, `|z|` up to 39). Largest error in units of 2^-52, relative to the larger of the largest entry of the order and `|dz/dy|^J max_p |dz/dtheta_p|^K`; gcc. Parameter derivatives:
+
+| law | order 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| `gaussian1` | 0.67 | 1.71 | 1.28 | 1.64 | 3.88 |
+| `gamma1` | 4.75 | 6.27 | 6.57 | 29.4 | 76.1 |
+| `weibull` | 2.00 | 2.67 | 3.35 | 9.87 | 23.3 |
+| `student_t1` | 1.30 | 1.27 | 1.42 | 7.54 | 21.9 |
+
+Derivatives in `y`, by total order:
+
+| law | region | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| `gaussian1` | `abs(z) <= 8` | 2.55 | 17 | 108 | 697 | 4610 | 31200 |
+| `gamma1` | `abs(z) <= 8` | 41.7 | 287 | 1990 | 13800 | 95400 | 662000 |
+| `weibull` | `abs(z) <= 8` | 11.0 | 62.8 | 374 | 2200 | 12800 | 73600 |
+| `student_t1` | `abs(z) <= 8` | 18.9 | 53.0 | 80.0 | 530 | 3390 | 21000 |
+| `gaussian1` | `abs(z) > 8` | 34.9 | 1030 | 31100 | 9.35e5 | 2.82e7 | 8.50e8 |
+| `gamma1` | `abs(z) > 8` | 525 | 20500 | 8.01e5 | 3.13e7 | 1.22e9 | 4.78e10 |
+| `weibull` | `abs(z) > 8` | 23.9 | 185 | 2710 | 39900 | 5.90e5 | 8.79e6 |
+| `student_t1` | `abs(z) > 8` | 153 | 2470 | 38400 | 4.49e5 | 2.80e6 | 1.35e7 |
+
+**What it says.** The parameter derivatives keep their digits in both tails. The derivatives in `y` lose a factor of about `abs(z)` per order, because `(log f)'` and `z z'` nearly cancel in a tail: at `abs(z)` near 7 the sixth order keeps about ten digits.
+
+**Open.** CUDA was not run; no speed measured.

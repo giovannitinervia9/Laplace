@@ -1,0 +1,121 @@
+/**
+\defgroup distrib_normal_score Normal score of a continuous distribution
+\brief Normal score transformation of a continuous distribution and its derivatives in the parameters and the observation.
+
+Defined in `<laplace/distrib/generic_normal_score.hpp>` in namespace `laplace::distrib`, this module computes the normal score transformation \f$z(y; \theta) = \Phi^{-1}(F(y; \theta))\f$ of any continuous distribution, its parameter derivatives to order \f$4\f$, and its derivatives in the observation \f$y\f$ with up to two parameter derivatives to total order \f$6\f$. All functions are marked `LAPLACE_HD` for host and Kokkos device execution. See \ref distrib_core for the shared distribution interface, \ref distrib_generic for the cumulative dispatchers, and \ref normal for the standard normal quantile and log-distribution derivatives. Against \f$260\f$-digit `mpmath` references on the CPU across `gaussian1`, `gamma1`, `weibull`, and `student_t1`, worst errors in units of \f$\varepsilon = 2^{-52}\f$ are at most \f$76.1\f$ for pure parameter derivatives through order \f$4\f$, and grow by a factor of about \f$|z|\f$ per order when differentiating in \f$y\f$.
+
+## Definition and domain
+
+For a continuous distribution `d` with cumulative distribution function \f$F(y; \theta)\f$ and density \f$f(y; \theta)\f$, where \f$y \in \mathbb{R}\f$ is the observation and \f$\theta = (\theta_0, \dots, \theta_{P-1})\f$ are the \f$P\f$ parameters (`D::n_params`), the normal score is
+\f[
+z(y; \theta) = \Phi^{-1}\bigl(F(y; \theta)\bigr),
+\f]
+where \f$\Phi\f$ is the standard normal cumulative distribution function. If the random variable \f$Y\f$ has distribution function \f$F\f$, then \f$z(Y; \theta)\f$ has the standard normal distribution.
+
+Every `distrib` of the library with `D::kind == distrib_kind::continuous` is accepted. Passing a discrete distribution fails to compile via a `static_assert`.
+
+At and below `d.support_lower()`, \f$z\f$ returns \f$-\infty\f$; at and above `d.support_upper()`, \f$z\f$ returns \f$+\infty\f$. Derivatives of \f$z\f$ are not defined at or outside the ends of the support. A `NaN` observation \f$y\f$ yields quiet `NaN`.
+
+## Value and parameter derivatives
+
+Function \ref laplace::distrib::distrib_normal_score "distrib_normal_score(d, y)" computes \f$z\f$ on the smaller tail via \ref laplace::math::own::Phi_inv_logp "Phi_inv_logp()". When \f$\log F(y; \theta) \le -\log 2\f$, it evaluates \f$\Phi^{-1}(\exp(\log F(y; \theta)))\f$ from \ref laplace::distrib::distrib_log_cdf "distrib_log_cdf(d, y)". Otherwise it evaluates \f$-\Phi^{-1}(\exp(\log(1 - F(y; \theta))))\f$ from \ref laplace::distrib::distrib_log_ccdf "distrib_log_ccdf(d, y)".
+
+Pure parameter derivatives of orders \f$1\f$ to \f$4\f$ are evaluated by \ref laplace::distrib::distrib_normal_score_d1 "distrib_normal_score_d1()" through \ref laplace::distrib::distrib_normal_score_d4 "distrib_normal_score_d4()". Each takes `d`, `y`, `z`, and the tensors of lower parameter orders, returning a packed symmetric tensor `sym_tensor<P, K>`. Let \f$l = \log F(y; \theta)\f$ and \f$s = +1\f$ when \f$z \le 0\f$, and \f$l = \log(1 - F(y; \theta))\f$ and \f$s = -1\f$ when \f$z > 0\f$. Setting \f$t = s z \le 0\f$ gives the identity \f$\log \Phi(t) = l\f$. Writing \f$L_k = \mathrm{d}^k \log \Phi(t) / \mathrm{d}t^k\f$ (from `log_Phi_d1()` through `log_Phi_d4()`), \f$l_a, l_{ab}, l_{abc}, l_{abcd}\f$ for the parameter derivatives of \f$l\f$ (from \ref laplace::distrib::distrib_log_cdf_dk "distrib_log_cdf_dk()" when \f$z \le 0\f$ and \ref laplace::distrib::distrib_log_ccdf_dk "distrib_log_ccdf_dk()" when \f$z > 0\f$), and \f$t_a = s z_a\f$, \f$t_{ab} = s z_{ab}\f$, \f$t_{abc} = s z_{abc}\f$ for the scaled derivatives of \f$z\f$, differentiating \f$\log \Phi(t) = l\f$ gives:
+\f[
+\begin{aligned}
+z_a &= \frac{s l_a}{L_1}, \\
+z_{ab} &= \frac{s \bigl(l_{ab} - L_2 t_a t_b\bigr)}{L_1}, \\
+z_{abc} &= \frac{s \bigl(l_{abc} - L_2 (t_{ab} t_c + t_{ac} t_b + t_{bc} t_a) - L_3 t_a t_b t_c\bigr)}{L_1}, \\
+z_{abcd} &= \frac{s \bigl(l_{abcd} - L_2 (t_{abc} t_d + t_{abd} t_c + t_{acd} t_b + t_{bcd} t_a + t_{ab} t_{cd} + t_{ac} t_{bd} + t_{ad} t_{bc}) - L_3 (t_{ab} t_c t_d + t_{ac} t_b t_d + t_{ad} t_b t_c + t_{bc} t_a t_d + t_{bd} t_a t_c + t_{cd} t_a t_b) - L_4 t_a t_b t_c t_d\bigr)}{L_1}.
+\end{aligned}
+\f]
+Evaluating on the smaller tail \f$t \le 0\f$ avoids cancellation in the tails.
+
+## Derivatives in the observation
+
+Derivatives with respect to \f$y\f$, mixed with at most \f$K \le 2\f$ derivatives with respect to \f$\theta\f$ up to total order \f$J + K \le 6\f$, follow from \f$\phi(z)\,\partial z / \partial y = f(y; \theta)\f$, where \f$\phi\f$ is the standard normal density. The logarithm of the slope \f$w = \log(\partial z / \partial y)\f$ satisfies
+\f[
+w = \log f(y; \theta) + \frac{z^2}{2} + \frac{1}{2}\log(2\pi), \qquad \frac{\partial z}{\partial y} = e^w.
+\f]
+
+Let \f$g_{J, K}\f$ denote the mixed derivative of \f$\log f(y; \theta)\f$ of order \f$J\f$ in \f$y\f$ and \f$K\f$ in \f$\theta\f$, \f$z_{J, K}\f$ the corresponding derivative of \f$z\f$, and \f$w_{J, K}\f$ that of \f$w\f$. For \f$J \ge 0\f$, \f$0 \le K \le 2\f$, and \f$J + K \le 5\f$, \ref laplace::distrib::distrib_normal_score_log_slope_dy_dk "distrib_normal_score_log_slope_dy_dk\<J, K\>(d, y, low)" applies Leibniz's rule to \f$w\f$ using the lower-order derivatives of \f$z\f$ stored in `low`:
+\f[
+\begin{aligned}
+w_{0, 0} &= g_{0, 0} + \frac{z^2}{2} + \frac{1}{2}\log(2\pi), \\
+w_{J, 0} &= g_{J, 0} + \frac{1}{2} \sum_{j=0}^{J} \binom{J}{j} z_{j, 0} z_{J-j, 0} \qquad (J \ge 1), \\
+w_{J, p} &= g_{J, p} + \sum_{j=0}^{J} \binom{J}{j} z_{j, 0} z_{J-j, p}, \\
+w_{J, pq} &= g_{J, pq} + \sum_{j=0}^{J} \binom{J}{j} \bigl(z_{j, 0} z_{J-j, pq} + z_{j, p} z_{J-j, q}\bigr),
+\end{aligned}
+\f]
+where \f$p\f$ and \f$q\f$ index the parameters \f$\theta\f$. For \f$J \ge 0\f$, \f$0 \le K \le 2\f$, and \f$J + K \le 6\f$, \ref laplace::distrib::distrib_normal_score_dy_dk "distrib_normal_score_dy_dk\<J, K\>(d, y, low)" returns \f$z_{J, K}\f$. For \f$J = 0\f$, it dispatches to `distrib_normal_score()`, `distrib_normal_score_d1()`, or `distrib_normal_score_d2()`. For \f$J \ge 1\f$, it differentiates \f$\partial z / \partial y = e^w\f$ from the lower-order derivatives of \f$w\f$ and \f$z\f$ in `low`:
+\f[
+\begin{aligned}
+z_{1, 0} &= e^{w_{0, 0}}, \\
+z_{1, p} &= w_{0, p} z_{1, 0}, \\
+z_{1, pq} &= w_{0, pq} z_{1, 0} + w_{0, p} z_{1, q}, \\
+z_{J, 0} &= \sum_{i=0}^{J-2} \binom{J - 2}{i} w_{i+1, 0} z_{J-1-i, 0} \qquad (J \ge 2), \\
+z_{J, p} &= \sum_{i=0}^{J-2} \binom{J - 2}{i} \bigl(w_{i+1, 0} z_{J-1-i, p} + w_{i+1, p} z_{J-1-i, 0}\bigr) \qquad (J \ge 2), \\
+z_{J, pq} &= \sum_{i=0}^{J-2} \binom{J - 2}{i} \bigl(w_{i+1, 0} z_{J-1-i, pq} + w_{i+1, p} z_{J-1-i, q} + w_{i+1, q} z_{J-1-i, p} + w_{i+1, pq} z_{J-1-i, 0}\bigr) \qquad (J \ge 2).
+\end{aligned}
+\f]
+Evaluating \f$y\f$-derivatives with \f$J \ge 1\f$ requires `d` to provide `logpdf_dy_dk<J, K>(y)`.
+
+Function \ref laplace::distrib::distrib_normal_score_orders "distrib_normal_score_orders\<N\>(d, y)" for \f$1 \le N \le 6\f$ populates and returns a \ref laplace::distrib::normal_score_orders "normal_score_orders\<P\>" struct with all derivatives of \f$z\f$ and \f$w\f$ up to total order \f$N\f$, evaluating them by increasing total order \f$n = 0, \dots, N\f$. Entries above total order \f$N\f$ are left zero.
+
+## Accuracy
+
+Reference values are generated from the definition by `tools/reference/distrib_normal_score.py` using `mpmath` (The mpmath development team, 2023) at \f$260\f$ decimal digits over \f$77\f$ cases of `gaussian1`, `gamma1`, `weibull`, and `student_t1` with \f$|z|\f$ up to about \f$39\f$. On the CPU, the error of an order is measured in units of \f$\varepsilon = 2^{-52}\f$ relative to the larger of its largest reference entry and \f$|\partial z / \partial y|^J \max_p |\partial z / \partial \theta_p|^K\f$, taking the worst case across the four laws (see \ref accuracy "How accuracy is measured").
+
+For pure parameter derivatives (`distrib_normal_score()` and `distrib_normal_score_d1()` through `distrib_normal_score_d4()`), the worst measured errors on the CPU for orders \f$0\f$ to \f$4\f$ are:
+
+| Order | \f$0\f$ | \f$1\f$ | \f$2\f$ | \f$3\f$ | \f$4\f$ |
+|---|---|---|---|---|---|
+| Worst error (\f$\varepsilon\f$) | 4.75 | 6.27 | 6.57 | 29.4 | 76.1 |
+
+For derivatives involving \f$y\f$, total orders \f$1\f$ to \f$6\f$, the worst measured errors on the CPU are:
+
+| Regime | Order \f$1\f$ | Order \f$2\f$ | Order \f$3\f$ | Order \f$4\f$ | Order \f$5\f$ | Order \f$6\f$ |
+|---|---|---|---|---|---|---|
+| \f$\lvert z \rvert \le 8\f$ | 41.7 | 287 | 1990 | 13800 | 95400 | 662000 |
+| \f$\lvert z \rvert > 8\f$ | 525 | 20500 | \f$8.0 \times 10^5\f$ | \f$3.1 \times 10^7\f$ | \f$1.2 \times 10^9\f$ | \f$4.8 \times 10^{10}\f$ |
+
+Because \f$(\log f)'\f$ and \f$z z'\f$ nearly cancel in the tails, the error grows by a factor of about \f$|z|\f$ with every order.
+
+## Example
+
+The following host example evaluates the normal score, its first parameter derivatives, and all mixed orders up to \f$3\f$ for a `gamma1_distrib` with mean \f$2\f$ and dispersion \f$0.5\f$ at \f$y = 1.7\f$:
+
+```cpp
+#include <iostream>
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/generic_normal_score.hpp>
+
+int main() {
+  namespace ld = laplace::distrib;
+  const ld::gamma1_distrib d{2.0, 0.5};
+  const double y = 1.7;
+  const double z = ld::distrib_normal_score(d, y);
+  const auto z1 = ld::distrib_normal_score_d1(d, y, z);
+  const auto orders = ld::distrib_normal_score_orders<3>(d, y);
+  std::cout << z << ' ' << z1[0] << ' ' << orders.z0[3] << '\n';
+}
+```
+
+## Members
+
+Namespace `laplace::distrib` provides:
+
+- \ref laplace::distrib::normal_score_orders "normal_score_orders\<P\>" — aggregate storing derivatives \f$z_{J, K}\f$ (`z0`, `z1`, `z2`) and log-slope derivatives \f$w_{J, K}\f$ (`w0`, `w1`, `w2`).
+- \ref laplace::distrib::distrib_normal_score "distrib_normal_score()" — normal score \f$z = \Phi^{-1}(F(y; \theta))\f$.
+- \ref laplace::distrib::distrib_normal_score_d1 "distrib_normal_score_d1()" — first parameter derivatives of \f$z\f$.
+- \ref laplace::distrib::distrib_normal_score_d2 "distrib_normal_score_d2()" — second parameter derivatives of \f$z\f$.
+- \ref laplace::distrib::distrib_normal_score_d3 "distrib_normal_score_d3()" — third parameter derivatives of \f$z\f$.
+- \ref laplace::distrib::distrib_normal_score_d4 "distrib_normal_score_d4()" — fourth parameter derivatives of \f$z\f$.
+- \ref laplace::distrib::distrib_normal_score_log_slope_dy_dk "distrib_normal_score_log_slope_dy_dk\<J, K\>()" — mixed derivative of \f$w = \log(\partial z / \partial y)\f$ of order \f$(J, K)\f$.
+- \ref laplace::distrib::distrib_normal_score_dy_dk "distrib_normal_score_dy_dk\<J, K\>()" — mixed derivative of \f$z\f$ of order \f$(J, K)\f$.
+- \ref laplace::distrib::distrib_normal_score_orders "distrib_normal_score_orders\<N\>()" — populates a `normal_score_orders\<P\>` struct up to total order \f$N\f$.
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

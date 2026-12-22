@@ -174,6 +174,8 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_censored_continuous.cpp
   distrib/test_censored_discrete.cpp
   distrib/test_censored_compositions.cpp
+  distrib/test_normal_score_gaussian_gamma.cpp
+  distrib/test_normal_score_weibull_student.cpp
   distrib/test_generic_atoms.cpp
   distrib/test_transformed.cpp
   distrib/test_fixed.cpp
