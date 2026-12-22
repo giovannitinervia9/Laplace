@@ -46,19 +46,21 @@ namespace laplace::engine {
  * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
  * the three-parameter logistic growth curve (`logistic_curve`), a basis expansion of one
  * input value (`smooth_of_value`), the Box-Cox transform of a positive data column
- * (`box_cox_of_data`), or the log-Jacobian of that transform (`box_cox_log_jacobian`).
+ * (`box_cox_of_data`), the log-Jacobian of that transform (`box_cox_log_jacobian`), or a
+ * compiled formula expression (`formula`).
  * A `box_cox_of_data` node evaluates \f$(y^\lambda - 1)/\lambda\f$ for data value \f$y > 0\f$
  * and input \f$\lambda\f$. A `box_cox_log_jacobian` node evaluates \f$(\lambda - 1)\log y\f$
  * for data value \f$y > 0\f$ and input \f$\lambda\f$.
  *
- * \see pointwise_node, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, \ref engine
+ * \see pointwise_node, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, \ref engine
  */
 enum class pointwise_node_kind : int {
   link = 0,
   logistic_curve = 1,
   smooth_of_value = 2,
   box_cox_of_data = 3,
-  box_cox_log_jacobian = 4
+  box_cox_log_jacobian = 4,
+  formula = 5
 };
 
 /**
@@ -93,6 +95,16 @@ inline constexpr int smooth_row_capacity = 32;
  * \see pointwise_node, \ref engine
  */
 inline constexpr int pointwise_node_input_capacity = 3;
+
+/**
+ * \ingroup engine_nodes
+ * \brief Largest number of value inputs (parameters) read by a `formula` node.
+ *
+ * Set to `8`. A formula with more parameters is refused by add_formula_node() and build_row_model().
+ *
+ * \see pointwise_node_kind, formula_node_type, \ref engine
+ */
+inline constexpr int formula_node_input_capacity = 8;
 
 /**
  * \ingroup engine_nodes_smooth
@@ -130,6 +142,7 @@ struct pointwise_node {
   pointwise_node_kind kind = pointwise_node_kind::link;
   int input[pointwise_node_input_capacity] = {-1, -1, -1};
   int data_column = -1;               ///< logistic_curve: the column of t
+  int formula = -1;                   ///< formula: index in row_model_spec::formulas
   bijector::scalar_bijector link{};   ///< link: g, whose inverse is applied
 
   /**
@@ -1204,6 +1217,58 @@ struct box_cox_log_jacobian_node_type {
 
 /**
  * \ingroup engine_nodes
+ * \brief Node type descriptor for a compiled formula node.
+ *
+ * Evaluates a straight-line program compiled by `formula::compile_formula` from a textual formula
+ * expression; its inputs and data columns are held in its `formula_node_spec` in
+ * `row_model_spec::formulas`, indexed by `pointwise_node::formula`.
+ *
+ * \see pointwise_node, formula_node_input_capacity, declare_formula_input(), \ref engine
+ */
+struct formula_node_type {
+  /// Node kind tag matching `pointwise_node_kind::formula`.
+  static constexpr pointwise_node_kind kind = pointwise_node_kind::formula;
+  /// Number of fixed inputs (`0`: the inputs of a formula are in its `formula_node_spec`).
+  static constexpr int n_inputs = 0;
+  /// Maximum derivative order implemented (`5`).
+  static constexpr int max_order = 5;
+  /// Locality of the node (`node_locality::by_row`).
+  static constexpr node_locality locality = node_locality::by_row;
+  /// Does not read `pointwise_node::data_column` (`false`; columns are in `formula_node_spec`).
+  static constexpr bool reads_data_column = false;
+  /// Does not require a positive data column (`false`).
+  static constexpr bool data_column_positive = false;
+  /// Not invertible from the output alone (`false`).
+  static constexpr bool has_inverse = false;
+  /// No separate start from data (`false`).
+  static constexpr bool has_start_from_data = false;
+  /// Number of joint kinks of groups of inputs (`0`).
+  static constexpr int n_group_kinks = 0;
+
+  /**
+   * \ingroup engine_nodes
+   * \brief Throws `std::invalid_argument`; use declare_formula_input() instead.
+   *
+   * The inputs and derivatives of a formula node live in its `formula_node_spec` rather than in
+   * `pointwise_node`.
+   *
+   * \return Never returns; always throws `std::invalid_argument`.
+   * \see declare_formula_input(), \ref engine
+   */
+  static node_input_declaration input_declaration(const pointwise_node&, int) {
+    throw std::invalid_argument(
+        "declare_node_input: the inputs of a formula node are declared from its specification: declare_formula_input()");
+  }
+  /**
+   * \ingroup engine_nodes
+   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
+   * \return `0.0`.
+   */
+  static double inverse(const pointwise_node&, double) { return 0.0; }
+};
+
+/**
+ * \ingroup engine_nodes
  * \brief Compile-time list of pointwise node types.
  *
  * \tparam Ts Node type descriptors.
@@ -1217,14 +1282,14 @@ struct node_type_list {};
  *
  * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`,
  * `logistic_curve_node_type`, `smooth_of_value_node_type`, `box_cox_of_data_node_type`,
- * `box_cox_log_jacobian_node_type`). Kernels and host helpers dispatch from `pointwise_node::kind`
- * through this list.
+ * `box_cox_log_jacobian_node_type`, `formula_node_type`). Kernels and host helpers dispatch from
+ * `pointwise_node::kind` through this list.
  *
- * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, visit_node_type(), \ref engine
+ * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, visit_node_type(), \ref engine
  */
 using library_node_types =
     node_type_list<link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type,
-                   box_cox_log_jacobian_node_type>;
+                   box_cox_log_jacobian_node_type, formula_node_type>;
 
 namespace detail_node {
 template <class... Ts>
@@ -1381,7 +1446,7 @@ inline void pointwise_node::start_from_data(const std::vector<double>& y, const 
       done = true;
     }
   });
-  if (!done) throw std::invalid_argument("pointwise_node::start_from_data: a link node has no start of its own");
+  if (!done) throw std::invalid_argument("pointwise_node::start_from_data: this node has no start of its own");
 }
 
 }  // namespace laplace::engine

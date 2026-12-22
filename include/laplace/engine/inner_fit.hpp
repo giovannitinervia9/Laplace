@@ -394,6 +394,8 @@ std::vector<double> natural_start(const row_model& m) {
       continue;
     }
     const auto& nd = V.nodes[k - R];
+    if (nd.kind == pointwise_node_kind::formula)
+      refuse("node " + std::to_string(k - R) + " (a formula) has no start from the data");
     if (p != 0)
       refuse("parameter " + std::to_string(p) + " is fed by nonlinear node " + std::to_string(k - R) +
              ", whose start reads the response and so starts the location (parameter 0) only");
@@ -1132,11 +1134,78 @@ struct inner_fit_report {
   double gradient_norm_after_polishing = std::numeric_limits<double>::quiet_NaN();   ///< ||g|| at the trial point
 };
 
+namespace detail_inner_start {
+
+struct model_access {
+  template <class List, class Curvature>
+  static const row_model& of(const row_model_objective<List, Curvature>& o) { return *o.model_; }
+  template <class List, class Curvature>
+  static const row_model& of(const row_model_composite_objective<List, Curvature>& o) { return of(o.smooth()); }
+};
+
+inline long long first_nonfinite_formula(const row_model_view& M,
+                                         const Kokkos::View<const double*, row_model_view::mem>& x) {
+  const long long sentinel = static_cast<long long>(M.n) * static_cast<long long>(M.n_nodes);
+  long long best = sentinel;
+  Kokkos::parallel_reduce(
+      "laplace::engine::check_formula_values", Kokkos::RangePolicy<row_model_view::exec>(0, M.n_blocks),
+      KOKKOS_LAMBDA(const int b, long long& cur) {
+        for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
+          double v[row_value_capacity];
+          for (int r = 0; r < M.R; ++r) v[r] = M.has_offset ? M.offset(i, r) : 0.0;
+          for (int e = 0; e < M.width; ++e) {
+            const int s = M.design_slot(i, e);
+            if (s >= 0) v[M.entry_predictor(e)] += M.design_value(i, e) * x(M.global_index(s, b));
+          }
+          detail_rows::walk_node_values<true>(M, i, v, x.data());
+          for (int k = 0; k < M.n_nodes; ++k) {
+            if (M.nodes[k].kind == pointwise_node_kind::formula && !Kokkos::isfinite(v[M.R + k])) {
+              const long long idx = static_cast<long long>(i) * M.n_nodes + k;
+              if (idx < cur) cur = idx;
+            }
+          }
+        }
+      },
+      Kokkos::Min<long long>(best));
+  return best < sentinel ? best : -1;
+}
+
+inline void check_formula_values(const row_model& m, const optimizers::optimizer_point& x0) {
+  if (m.view.formulas == nullptr || m.rec.n_series > 0) return;
+  const int N = m.n_coordinates();
+  Kokkos::View<double*, row_model_view::mem> xd("laplace::engine::check_formula_x", N);
+  auto hx = Kokkos::create_mirror_view(xd);
+  if (m.chart_instances.empty()) {
+    for (int j = 0; j < N; ++j) hx(j) = x0(j);
+  } else {
+    std::vector<double> y(static_cast<std::size_t>(N)), xx(static_cast<std::size_t>(N));
+    for (int j = 0; j < N; ++j) y[static_cast<std::size_t>(j)] = x0(j);
+    row_chart_values(m, y.data(), xx.data());
+    for (int j = 0; j < N; ++j) hx(j) = xx[static_cast<std::size_t>(j)];
+  }
+  Kokkos::deep_copy(xd, hx);
+  const long long found = first_nonfinite_formula(m.view, xd);
+  if (found >= 0) {
+    const int i = static_cast<int>(found / m.view.n_nodes);
+    const int k = static_cast<int>(found % m.view.n_nodes);
+    const int r = m.order[static_cast<std::size_t>(i)];
+    throw std::invalid_argument("fit_inner: the log-likelihood is not finite at the start: node " +
+                                std::to_string(k) + " (formula) gives a value that is not finite at row " +
+                                std::to_string(r));
+  }
+}
+
+}  // namespace detail_inner_start
+
 namespace detail_inner_polish {
 
 template <class T> struct is_row_model_objective : std::false_type {};
 template <class List, class Curvature>
 struct is_row_model_objective<row_model_objective<List, Curvature>> : std::true_type {};
+
+template <class T> struct is_row_model_composite_objective : std::false_type {};
+template <class List, class Curvature>
+struct is_row_model_composite_objective<row_model_composite_objective<List, Curvature>> : std::true_type {};
 
 template <class T> struct is_newton_optimizer : std::false_type {};
 template <class StopRule, class LineSearch>
@@ -1225,6 +1294,11 @@ inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_poi
   objective.reset_counts();
   inner_fit_report r;
   r.optimizer = optimizers::minimize(newton, objective, x0);
+  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value ||
+                detail_inner_polish::is_row_model_composite_objective<Objective>::value) {
+    if (!std::isfinite(r.optimizer.value))
+      detail_inner_start::check_formula_values(detail_inner_start::model_access::of(objective), x0);
+  }
   if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value &&
                 detail_inner_polish::is_newton_optimizer<Newton>::value)
     detail_inner_polish::polish(objective, r);
@@ -1233,13 +1307,6 @@ inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_poi
 }
 
 namespace detail_inner_start {
-
-struct model_access {
-  template <class List, class Curvature>
-  static const row_model& of(const row_model_objective<List, Curvature>& o) { return *o.model_; }
-  template <class List, class Curvature>
-  static const row_model& of(const row_model_composite_objective<List, Curvature>& o) { return of(o.smooth()); }
-};
 
 // Options of an optimizer, not a starting point: what tells the overloads without x0 from fit_inner(objective, x0)
 template <class T>

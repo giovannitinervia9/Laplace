@@ -45,10 +45,12 @@
 #include <laplace/core/config.hpp>
 #include <laplace/core/device_stack.hpp>
 #include <laplace/engine/detail/runtime_layer_sizes.hpp>
+#include <laplace/engine/formula_node.hpp>
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/recursion_model.hpp>
 #include <laplace/engine/detail/latent_class_model.hpp>
 #include <laplace/engine/row_design.hpp>
+#include <laplace/formula/compile_formula.hpp>
 
 #include <Kokkos_Core.hpp>
 #if defined(KOKKOS_ENABLE_CUDA)
@@ -251,6 +253,7 @@ struct row_model_spec {
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
   std::vector<pointwise_node> nodes;
   smooth_of_value_block smooth{};  ///< the block of the model's `smooth_of_value` node (read only when a node is `smooth_of_value`)
+  std::vector<formula_node_spec> formulas;      ///< specifications of the model's `formula` nodes, indexed by pointwise_node::formula
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
   int response_value = -1;                      ///< the value that feeds the distrib's response (a node's output), or -1 for the data y
   int contribution_value = -1;                  ///< a value added to every unit's log-density (the log Jacobian of a transformed response), or -1 for none; needs response_value
@@ -288,6 +291,61 @@ inline design_entries design_group_effect(const row_model_spec& m, int predictor
   d.coefficient.resize(v.size());
   for (std::size_t i = 0; i < v.size(); ++i) d.coefficient[i] = m.n_global + m.group[i] * m.group_width + j;
   return d;
+}
+
+/**
+ * \ingroup engine_model_spec
+ * \brief Compiles a formula expression and appends a `formula` node to `s`, returning its value index.
+ *
+ * `s.n_predictors` must be set before calling this function. Each entry of `params` pairs a parameter
+ * name in `formula` with a model value index (a linear predictor or the output of an earlier node);
+ * each entry of `data` pairs a data name in `formula` with a column index in `s.data_column`. The
+ * formula is evaluated as written. `formula::compile_formula` compiles its programs for the derivative
+ * orders 0 through 4 here, and the one for order 5 when an outer pass of order 5, or of order 4
+ * with a recursion, first runs on the model.
+ * Any program calling this function must link `Laplace::formula`.
+ *
+ * Throws `std::invalid_argument` if `params.size()` exceeds `formula_node_input_capacity` (8) or if
+ * `formula::compile_formula` rejects the formula.
+ *
+ * \param s Model specification to append the formula node to.
+ * \param formula Formula expression text.
+ * \param params Pairs `(name, value_index)` for the formula's parameters.
+ * \param data Optional pairs `(name, data_column_index)` for the formula's data columns.
+ * \return Value index of the appended node (`s.n_predictors + s.nodes.size() - 1`).
+ * \see formula_node_spec, formula_node_input_capacity, pointwise_node_kind::formula, \ref engine
+ */
+inline int add_formula_node(row_model_spec& s, const std::string& formula,
+                            const std::vector<std::pair<std::string, int>>& params,
+                            const std::vector<std::pair<std::string, int>>& data = {}) {
+  if (static_cast<int>(params.size()) > formula_node_input_capacity)
+    throw std::invalid_argument("add_formula_node: the formula has " + std::to_string(params.size()) +
+                                " parameters; a node reads at most " + std::to_string(formula_node_input_capacity) +
+                                " values");
+  formula_node_spec spec;
+  spec.text = formula;
+  std::vector<std::string> names, data_names;
+  names.reserve(params.size());
+  spec.input.reserve(params.size());
+  for (const auto& [name, val] : params) {
+    names.push_back(name);
+    spec.input.push_back(val);
+  }
+  data_names.reserve(data.size());
+  spec.data_column.reserve(data.size());
+  for (const auto& [name, col] : data) {
+    data_names.push_back(name);
+    spec.data_column.push_back(col);
+  }
+  spec.compile = [formula, names, data_names](int K) { return formula::compile_formula(formula, names, data_names, K); };
+  for (int K = 0; K <= 4; ++K) spec.program[static_cast<std::size_t>(K)] = spec.compile(K);
+  const int idx = static_cast<int>(s.formulas.size());
+  s.formulas.push_back(std::move(spec));
+  pointwise_node nd;
+  nd.kind = pointwise_node_kind::formula;
+  nd.formula = idx;
+  s.nodes.push_back(nd);
+  return s.n_predictors + static_cast<int>(s.nodes.size()) - 1;
 }
 
 /**
@@ -383,6 +441,7 @@ struct row_model_view {
   pointwise_node nodes[row_node_capacity];
   smooth_of_value_block smooth{};  ///< the model's `smooth_of_value` block on the device, with B-spline knots pointing at `row_model::smooth_knots`
   int smooth_node = -1;  ///< index of the `smooth_of_value` node in `nodes`, or `-1` when the model has none (at most one in a model)
+  const detail_formula_node::formula_set* formulas = nullptr;  ///< device formula programs and slot buffer, or null when the model has no formula node
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
   // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
   signed char param_value[row_param_capacity] = {};
@@ -496,6 +555,7 @@ struct row_model {
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
   detail_latent::latent_view latent;     ///< a latent class per group (n_classes 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
+  std::shared_ptr<detail_formula_node::formula_storage> formula_storage;  ///< memory of the formula nodes' programs and slots, null without them
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /**
    * \ingroup engine_model_spec
@@ -876,6 +936,29 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       if (sb.coefficient_first < 0 || sb.coefficient_first + smooth_of_value_node_type::dimension(sb) > s.n_global)
         refuse(w + "has coefficients outside the global coordinates");
     }
+    if (nd.kind == pointwise_node_kind::formula) {
+      if (nd.formula < 0 || nd.formula >= static_cast<int>(s.formulas.size()))
+        refuse("node " + std::to_string(k) + " (formula) names a formula that does not exist");
+      const auto& fs = s.formulas[static_cast<std::size_t>(nd.formula)];
+      const std::string w = "node " + std::to_string(k) + " (formula \"" + fs.text + "\") ";
+      if (static_cast<int>(fs.input.size()) > formula_node_input_capacity)
+        refuse(w + "has more than " + std::to_string(formula_node_input_capacity) + " inputs");
+      for (int K = 0; K <= 5; ++K) {
+        const auto& pg = fs.program[static_cast<std::size_t>(K)];
+        if (K == 5 && pg.max_order != 5 && fs.compile) continue;  // compiled on its first use
+        if (static_cast<int>(fs.input.size()) != pg.n_params)
+          refuse(w + "program[" + std::to_string(K) + "] parameter count does not match input");
+        if (static_cast<int>(fs.data_column.size()) != pg.n_data)
+          refuse(w + "program[" + std::to_string(K) + "] data count does not match data_column");
+        if (pg.max_order != K)
+          refuse(w + "program[" + std::to_string(K) + "] does not have max_order " + std::to_string(K));
+      }
+      for (int inp : fs.input)
+        if (inp < 0 || inp >= R + k) refuse(w + "reads a value that is not earlier");
+      for (int col : fs.data_column)
+        if (col < 0 || col >= static_cast<int>(s.data_column.size()))
+          refuse(w + "reads a data column that does not exist");
+    }
   }
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
@@ -1131,6 +1214,10 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       v.smooth.spline.knots = m.smooth_knots.data();
     }
   }
+  if (!s.formulas.empty()) m.formula_storage = std::make_shared<detail_formula_node::formula_storage>();
+  if (m.formula_storage)
+    v.formulas = detail_formula_node::build_formula_set(s.formulas, R, v.smooth_node, *m.formula_storage,
+                                                      detail_scratch::device_free_bytes());
   for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
   if (resp) {  // the response is the distrib's input P in the node layer; the contribution (P + 1) a step of the layer
     v.has_response = true, v.has_contribution = s.contribution_value >= 0;

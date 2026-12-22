@@ -97,6 +97,7 @@
 // model (outer_unit_ws_doubles), so that a thread's stack holds no array whose
 // size grows with the model. On a host they stay on the thread's stack.
 
+#include <laplace/core/device_stack.hpp>
 #include <laplace/engine/detail/expected_info_core.hpp>
 #include <laplace/engine/row_kernels.hpp>
 
@@ -744,7 +745,11 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
         if (stack) detail_device_stack::raise_device_stack(need);
       }
 #endif
-      if (stack) Kokkos::parallel_for("laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), body);
+      if (stack) {
+        detail_device_stack::clear_device_launch_error();
+        Kokkos::parallel_for("laplace::engine::assemble_outer_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), body);
+        detail_device_stack::check_device_launch("laplace::engine::assemble_outer_rows");
+      }
 #undef LAPLACE_ENGINE_OUTER_XI_BUF
 #undef LAPLACE_ENGINE_OUTER_RT
     }
@@ -774,6 +779,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     const bool by_token = slots < M.n_blocks;
 #define LAPLACE_ENGINE_OUTER_XI_BUF xi_buf
 #define LAPLACE_ENGINE_OUTER_RT 1
+    detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
         "laplace::engine::assemble_outer_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
@@ -814,6 +820,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #endif
           if (by_token) token.release(slot);
         });
+    detail_device_stack::check_device_launch("laplace::engine::assemble_outer_rows_scratch");
 #undef LAPLACE_ENGINE_OUTER_XI_BUF
 #undef LAPLACE_ENGINE_OUTER_RT
   }
@@ -962,6 +969,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
       throw std::invalid_argument("assemble_outer_row_model: the model has a recursion, whose kernels are compiled "
                                   "only for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
     } else {
+      // the recursion walks the nodes one order above the pass
+      if (order == 4) detail_formula_node::build_formula_order5(m, detail_scratch::device_free_bytes());
       const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
       const int total = lo.size(order);
       row_model_view::dview acc("laplace::engine::outer_pass", total);
@@ -1011,6 +1020,7 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
     }
 #endif
   }
+  if (order == 5) detail_formula_node::build_formula_order5(m, detail_scratch::device_free_bytes());
   detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   const int total = lo.size(order) + (nJ > 0 ? lo.n : 0);

@@ -32,6 +32,7 @@
 // grouping, the arrowhead.
 
 #include <laplace/core/config.hpp>
+#include <laplace/core/device_stack.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
@@ -257,6 +258,14 @@ LAPLACE_HD auto log_density_d5(const D& d, double y) {
 template <int K>
 inline constexpr int value_order = K > 2 ? K : 2;
 
+}  // namespace detail_rows
+}  // namespace laplace::engine
+
+#include <laplace/engine/detail/formula_rows.hpp>
+
+namespace laplace::engine {
+namespace detail_rows {
+
 // One node of type T of unit i, to derivative order K: its value, then each order's derivatives in
 // the node's inputs carried to the rows by the chain rule (one order at a time).
 template <class T, int R, int K>
@@ -304,7 +313,9 @@ LAPLACE_HD void walk_node_of_type(const row_model_view& M, int i, const pointwis
 template <class T, int R, int K>
 LAPLACE_HD void walk_node_or_skip(const row_model_view& M, int i, const pointwise_node& nd,
                                   predictor_value<R, value_order<K>>* val, predictor_value<R, value_order<K>>& o) {
-  if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
+  if constexpr (T::kind == pointwise_node_kind::formula) {
+    walk_formula_node<R, K>(M, i, nd, val, o);
+  } else if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
     walk_node_of_type<T, R, K>(M, i, nd, val, o);
   }
 }
@@ -351,7 +362,9 @@ LAPLACE_HD double node_value_of_type(const row_model_view& M, int i, const point
 
 template <class T>
 LAPLACE_HD double node_value_or_skip(const row_model_view& M, int i, const pointwise_node& nd, const double* v) {
-  if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
+  if constexpr (T::kind == pointwise_node_kind::formula) {
+    return formula_node_value(M, i, nd, v);
+  } else if constexpr (T::kind != pointwise_node_kind::smooth_of_value) {
     return node_value_of_type<T>(M, i, nd, v);
   } else {
     return 0.0;  // never reached: walk_node_values() computes the smooth node
@@ -868,6 +881,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
   if (Lh <= S::LC && !detail_scratch::force_scratch_route && !rt) {
     // the stack route: the block's sums in arrays of row_stack_local_capacity
 #define LAPLACE_ENGINE_ROWS_RT 0
+    detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
         "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
           auto a = sv.access();
@@ -880,6 +894,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #include <laplace/engine/detail/row_block_body.inc>
 #endif
         });
+    detail_device_stack::check_device_launch("laplace::engine::assemble_rows");
 #undef LAPLACE_ENGINE_ROWS_RT
   } else {
     // the scratch route: one block per thread, its sums in a slot of the model's scratch buffer (row_model_view::scratch_buffer)
@@ -896,6 +911,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
     const std::size_t stride = detail_scratch::slot_doubles(bytes);
     const bool by_token = slots < M.n_blocks;
 #define LAPLACE_ENGINE_ROWS_RT 1
+    detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
         "laplace::engine::assemble_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
@@ -915,6 +931,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #endif
           if (by_token) token.release(slot);
         });
+    detail_device_stack::check_device_launch("laplace::engine::assemble_rows_scratch");
 #undef LAPLACE_ENGINE_ROWS_RT
   }
   Kokkos::Experimental::contribute(acc, sv);

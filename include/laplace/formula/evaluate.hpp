@@ -122,21 +122,22 @@ LAPLACE_HD void load_formula_constants(const formula_program_view& program, doub
 
 /**
  * \ingroup formula
- * \brief Executes all instructions of a compiled formula program for one row.
+ * \brief Executes a sequence of formula instructions on a slot buffer.
  *
- * The caller fills the data and parameter slots (and initializes constants once via
- * load_formula_constants()) before calling this function, then reads each output from
- * `slots[program.outputs(q).slot]`.
+ * Reads `instructions[0..n-1]` and reads/writes `slots[...]`. `Slots` is `double*` or any copyable
+ * object whose `operator[](int) const` returns `double&`.
  *
- * \param program Device-accessible formula program view.
- * \param slots Contiguous array of at least `program.n_slots` doubles.
+ * \tparam Slots Pointer or accessor type supporting `slots[int]`.
+ * \param instructions Contiguous array of `n` instructions.
+ * \param n Number of instructions to execute.
+ * \param slots Slot buffer initialized with constants, data, and parameters.
  *
- * \see load_formula_constants(), formula_program_view
+ * \see evaluate_formula_row(), load_formula_constants()
  */
-LAPLACE_HD void evaluate_formula_row(const formula_program_view& program, double* slots) {
-  const int n = static_cast<int>(program.instructions.extent(0));
+template <class Slots>
+LAPLACE_HD void evaluate_formula_instructions(const formula_instruction* instructions, int n, Slots slots) {
   for (int i = 0; i < n; ++i) {
-    const formula_instruction ins = program.instructions(i);
+    const formula_instruction ins = instructions[i];
     const double x = slots[ins.a];
     switch (ins.op) {
       case formula_op::add:
@@ -199,6 +200,23 @@ LAPLACE_HD void evaluate_formula_row(const formula_program_view& program, double
         break;
     }
   }
+}
+
+/**
+ * \ingroup formula
+ * \brief Executes all instructions of a compiled formula program for one row.
+ *
+ * The caller fills the data and parameter slots (and initializes constants once via
+ * load_formula_constants()) before calling this function, then reads each output from
+ * `slots[program.outputs(q).slot]`.
+ *
+ * \param program Device-accessible formula program view.
+ * \param slots Contiguous array of at least `program.n_slots` doubles.
+ *
+ * \see evaluate_formula_instructions(), load_formula_constants(), formula_program_view
+ */
+LAPLACE_HD void evaluate_formula_row(const formula_program_view& program, double* slots) {
+  evaluate_formula_instructions(program.instructions.data(), static_cast<int>(program.instructions.extent(0)), slots);
 }
 
 }  // namespace laplace::formula

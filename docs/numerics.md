@@ -21462,3 +21462,47 @@ The value is the law's own log-density in both routes, a sum of log-gamma terms 
 At the observed information the accumulation of the pairs of coefficients (903 per unit at 42) costs more than the unit's Hessian.
 
 **Open.** CUDA was not run. The cumulant vectors of the scalar outer pass and the expected information in the outer passes are not written for a vector response.
+
+## The formula node: a formula as a node of the model (2026-12-22)
+
+**What.** The node kind `formula` (`formula_node.hpp`, `add_formula_node()`): a value of the model given by a formula written as text, whose parameters each read a linear predictor or the output of an earlier node. The programs of the entry above run inside the row kernels, the outer passes, and the passes of the models with a smooth of a moving value, a latent class or a recursion, on both forms of the node layer, through one function (`formula_unit()`, `detail/formula_rows.hpp`).
+
+**Derivatives.** When the parameters read distinct directions of the node layer, the program's outputs are already the derivatives over those directions and are copied to their packed positions. Otherwise (a value read twice, an earlier node) the run-time chain rule combines them with the derivatives of the inputs.
+
+**Accuracy** (gcc). Error of an order at a point over the largest derivative of that order there, against mpmath from the definition (`tools/reference/engine_logistic_curve.py`, `engine_logistic_curve_d5.py`, `engine_formula_node.py`); the two forms of the node layer give the same figures:
+
+| model | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| logistic curve, three predictors | 4.9e-15 | 4.9e-15 | 4.8e-15 | 4.3e-15 | 7.4e-15 | 1.3e-14 |
+| `A` and `s` read the same predictor | 4.0e-16 | 3.7e-16 | 3.4e-15 | 6.6e-15 | 7.8e-15 | 3.6e-14 |
+| `s` from an earlier formula | 3.5e-16 | 6.5e-16 | 2.4e-15 | 4.4e-15 | 2.5e-14 | 3.6e-14 |
+| an earlier formula read three times | 2.4e-15 | 3.0e-16 | 3.9e-16 | 6.1e-16 | 1.7e-15 | 5.3e-15 |
+
+Models written with formulas against the same models with `logistic_curve` and link nodes (row quantities, outer passes of orders 3 to 5): equal for the Gaussian and Student models, those with a smooth or a latent class, and the score-driven recursions; within 1.8e-15 for the gamma. The criterion, its gradient and its Hessian agree within 1.2e-16, the fitted optimum within 1.9e-14. A formula of a smooth's value agrees with central differences within 4.9e-11.
+
+**Speed of a fit against `logistic_curve`.** `benchmarks/engine_formula_fit.cpp`: a Gaussian model with a logistic growth curve as mean and a group effect, 1e5 rows and 1000 groups; the best of 5 REML fits of 7 outer iterations, in seconds, gcc with OpenMP:
+
+| threads | `logistic_curve` | formula | ratio |
+|---|---|---|---|
+| 1 | 6.58 | 5.07 | 0.77 |
+| 8 | 0.909 | 0.704 | 0.77 |
+| 12 | 0.663 | 0.527 | 0.80 |
+
+By kernel, at one thread, the formula takes 1.50 times the time for the value, 1.15 for the gradient and 1.27 for the expected information, and 0.77 for the observed information, 0.75 and 0.77 for the outer passes of orders 3 and 4. The ratio depends on how the compiler lays out the kernels of `logistic_curve`: in a second build of the same source, with only the capacity below changed, the kernels of the `logistic_curve` fit took 0.62 to 0.71 of the time and the ratio was 0.85 to 0.91. The formula was the faster of the two in every run.
+
+**Compiling the programs** (one thread, median of 5, in milliseconds), a cost paid once per model and not part of the fits above:
+
+| formula | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| logistic, 3 parameters | 0.03 | 0.06 | 0.18 | 0.51 | 1.3 | 3.1 |
+| Richards, 5 parameters | 0.07 | 0.21 | 0.93 | 3.9 | 16.2 | 69.4 |
+
+Order 5 is most of it (4043 instructions against 1257 at order 4 for Richards), so `add_formula_node()` compiles orders 0 to 4 (1.4 ms and 22 ms) and the first outer pass that reads order 5 compiles that one: the pass of order 5, and the pass of order 4 of a model with a recursion, which walks the nodes one order higher.
+
+**The capacity of 8 inputs.** `formula_node_input_capacity` is the length of fixed arrays in the kernels. With 16 the frame of `formula_unit()` grows from 1088-1216 to 1568-1696 bytes on gcc, the largest frame of the benchmark stays at 24512 bytes, and the fit of the formula takes 0.99 to 1.01 of the time with 8 (3 alternated runs, one thread).
+
+**The slots.** The numbers a program computes on (up to 361 for Richards at order 4) are in a buffer of the model, not in the kernel's frame: one stretch per thread on the host; on a device interleaved by thread, a thread taking one column with a lock.
+
+**Other models.** At one thread the cases of the engine and recursion suites, slow ones excluded, print the same numbers as before the change. Their time (`benchmarks/engine_node_layer.cpp`, one thread, runs alternated with the parent, ratios of the best times): on the compile-time form 0.97 to 1.08; on the run-time form, used above 4 predictors, 0.98 to 1.06, except the observed information at 8 predictors, 1.10 (4.30 to 5.30 ms against 3.91 to 5.12 over 7 runs). No work was added there for a model without a formula: with the loops and functions of both versions aligned (`-falign-functions=64 -falign-loops=64 -falign-jumps=32`) the same kernel takes 1.01 of the parent's time, and the ratio at 8 predictors is 0.98 for the outer pass of order 4. The difference is where the compiler places the code. Keeping the evaluation of a formula outside the shared forward pass, and the chain rule as a plain function in place of a template, did not remove it; the first is kept. A REML fit of a Gaussian mixed model takes 0.96 to 0.99 of the parent's time at 1 and 8 threads.
+
+**Open.** Nothing was run on CUDA: the lock on the slots, the frames of the new kernels on the device and their speed are not measured.

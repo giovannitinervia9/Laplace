@@ -383,6 +383,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_nodes_smooth Smooth of a moving value
 \ingroup engine_nodes
 \brief A basis row of a linear predictor or of a node's output, times coefficients. */
+/** \defgroup engine_nodes_formula Formula node
+\ingroup engine_nodes
+\brief A value given by a formula written as text, compiled into a program with its derivatives. */
 /** \defgroup engine_nodes_response Response through a node
 \ingroup engine_nodes
 \brief A response transformed by a node, with Box-Cox as the first transformation. */

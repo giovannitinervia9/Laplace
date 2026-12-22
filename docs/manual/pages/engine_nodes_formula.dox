@@ -1,0 +1,107 @@
+/**
+\addtogroup engine_nodes_formula
+
+### Formula nodes
+
+A `formula` node evaluates a scalar expression \f$\mu_i = f(v_i, d_i)\f$ given as text for each unit \f$i\f$, where \f$f\f$ is the compiled formula, \f$v_i\f$ holds the model values read by its parameters (linear predictors or outputs of earlier nodes), and \f$d_i\f$ is row \f$i\f$ of the model's data columns. Because any parameter may read any earlier value, every parameter of the formula may carry any term of a linear predictor. Include `<laplace/engine/row_model.hpp>`, `<laplace/engine/pointwise_node.hpp>`, and `<laplace/engine/formula_node.hpp>`, and add nodes to a `row_model_spec` with \ref laplace::engine::add_formula_node "add_formula_node()". Across orders \f$0\f$ to \f$5\f$, compiled formula nodes match `mpmath` references within \f$3.6 \times 10^{-14}\f$ relative to each order's largest derivative and match equivalent models built from `logistic_curve` and `link` nodes within \f$1.8 \times 10^{-15}\f$.
+
+### Syntax, capacity, and declarations
+
+The formula is evaluated as written. Its syntax, built-in functions, numerical conditioning, and compilation by \ref laplace::formula::compile_formula "compile_formula()" are documented on \ref formula "Formulas". Linking a target that calls `add_formula_node()` requires `Laplace::formula`; without SymEngine, the rest of `laplace::engine` builds and only `add_formula_node()` is missing.
+
+A formula reads at most \ref laplace::engine::formula_node_input_capacity "formula_node_input_capacity" \f$= 8\f$ value inputs and any number of data columns. Nine value inputs are refused with `std::invalid_argument` stating the limit of \f$8\f$. That capacity is the length of fixed arrays in the kernels, not a rule on models.
+
+Because the inputs, data columns, and compiled programs live in \ref laplace::engine::formula_node_spec "formula_node_spec" (stored in `row_model_spec::formulas` and indexed by `pointwise_node::formula`) rather than inside `pointwise_node`, \ref laplace::engine::formula_node_type "formula_node_type" declares `n_inputs` as \f$0\f$, `reads_data_column` as `false`, `has_inverse` as `false`, `has_start_from_data` as `false`, `max_order` as \f$5\f$, and `locality` as `node_locality::by_row`. Calling \ref laplace::engine::declare_node_input "declare_node_input()" on a `formula` node throws `std::invalid_argument`. On the host, \ref laplace::engine::declare_formula_input "declare_formula_input(f, j)" inspects `f.program[2]`: input \f$j\f$ is declared `node_linearity::linear` when no order-\f$2\f$ output involves parameter \f$j\f$ and `node_linearity::nonlinear` otherwise, with `regularity` equal to `distrib::infinitely_smooth`, `kink_placement` equal to `none`, and `between_kinks` equal to `smooth`. It throws `std::invalid_argument` when \f$j\f$ lies outside \f$[0, n)\f$, where \f$n\f$ is `f.input.size()`.
+
+### Compilation, derivatives, and kernels
+
+In `row_model_spec`, `n_predictors` must be set before calling \ref laplace::engine::add_formula_node "add_formula_node()", whose return value is the node's value index (`n_predictors + nodes.size() - 1`) to place in `param_value` or pass to later nodes. `add_formula_node()` compiles programs for derivative orders \f$0\f$ through \f$4\f$ into `formula_node_spec::program[0..4]` and stores the compiler callback in `formula_node_spec::compile`. The order-\f$5\f$ program (`program[5]`) is left empty and compiled once on the first outer pass that reads it, of order \f$5\f$ (the cubic correction of a kinked penalty) or of order \f$4\f$ on a model with a recursion, whose passes walk the nodes one order higher, updating the device formula buffers in place so every copy of the model and its view sees it.
+
+At order \f$K\f$, `program[K]` evaluates the partial derivatives over the formula's \f$n\f$ parameters. When the parameters read \f$n\f$ distinct directions of the node layer (linear predictors, or the `smooth_of_value` output in a smooth model), those partial derivatives are already the derivatives over the directions and are copied directly to their packed positions. Otherwise (when a value is read more than once or comes from an earlier node), the chain rule of \ref engine_model "the model's node layer" combines them with the derivatives of the inputs, order by order.
+
+One function evaluates `formula` nodes for the row kernels, the outer passes, and models with a `smooth_of_value` node, a latent class per group, or a recursion, on both the compile-time and run-time forms of the node layer. The evaluation slots of the programs sit in a buffer held by the model: on the host, one contiguous stretch per thread; on a device, interleaved by thread, where a thread takes one column of the buffer with a lock for the time of one evaluation and releases it afterward. On a device, `build_row_model()` (and order-\f$5\f$ compilation) throws `std::invalid_argument` if the slot buffer would exceed \f$90\f$ per cent of the device's free memory.
+
+### Refusals
+
+Besides the refusals of `compile_formula()` (\ref formula "Formulas") and of the slot buffer above, the engine refuses these cases with `std::invalid_argument`; it checks nothing else on a formula:
+- more than \f$8\f$ parameters (`formula_node_input_capacity`) in `add_formula_node()` or `build_row_model()`;
+- a parameter reading a value index that is negative or not earlier than the node in `build_row_model()`;
+- a data column index that does not exist in `row_model_spec::data_column` in `build_row_model()`;
+- \ref laplace::engine::row_model_start_value "row_model_start_value()" when a `formula` node feeds a distribution parameter, since a formula has no start from the data (give `x0`);
+- \ref laplace::engine::fit_inner "fit_inner()" on a model without a recursion when the objective is not finite at the end and a `formula` node is not finite at `x0`, naming the node and the original row in the message.
+
+### Example
+
+The following function builds a Gaussian model whose mean is a logistic growth curve with asymptote \f$A\f$ on predictor \f$0\f$, inflection point \f$x_m\f$ on predictor \f$1\f$, and scale \f$s = \exp(\eta_2)\f$ through an earlier `link` node, and whose standard deviation comes through a `link` node on predictor \f$3\f$:
+
+\code{.cpp}
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/row_kernels.hpp>
+#include <laplace/engine/row_model.hpp>
+
+#include <vector>
+
+laplace::engine::row_model build_logistic_formula_model(
+    const std::vector<double>& y, const std::vector<double>& t) {
+  namespace le = laplace::engine;
+  namespace lb = laplace::bijector;
+
+  const std::vector<double> ones(y.size(), 1.0);
+  le::row_model_spec spec;
+  spec.n_predictors = 4;
+  spec.n_global = 4;
+  spec.y = y;
+  spec.design = {
+      le::design_column(0, ones, 0),
+      le::design_column(1, ones, 1),
+      le::design_column(2, ones, 2),
+      le::design_column(3, ones, 3),
+  };
+  spec.data_column = {t};
+
+  const lb::scalar_bijector log_link{lb::scalar_bijector_map::log};
+
+  le::pointwise_node s_node;
+  s_node.kind = le::pointwise_node_kind::link;
+  s_node.input[0] = 2;
+  s_node.link = log_link;
+  spec.nodes.push_back(s_node);
+  const int s_val = spec.n_predictors + 0;  // value 4: exp(eta_2)
+
+  const int mu_val = le::add_formula_node(
+      spec, "A * plogis((t - xm) / s)",
+      {{"A", 0}, {"xm", 1}, {"s", s_val}},
+      {{"t", 0}});
+
+  le::pointwise_node sigma_node;
+  sigma_node.kind = le::pointwise_node_kind::link;
+  sigma_node.input[0] = 3;
+  sigma_node.link = log_link;
+  spec.nodes.push_back(sigma_node);
+  const int sigma_val = spec.n_predictors + 2;  // value 6: exp(eta_3)
+
+  spec.distrib = 0;
+  spec.param_value = {mu_val, sigma_val};
+  return le::build_row_model(spec, laplace::distrib::gaussian1_distrib::n_params);
+}
+\endcode
+
+## Accuracy and tests
+
+See \ref accuracy "How accuracy is measured" for reference conventions. The test suites `tests/engine/test_formula_node.cpp` (6 cases), `tests/engine/test_formula_node_outer.cpp` (2 cases), `tests/engine/test_formula_node_criterion.cpp` (1 case), and `tests/engine/test_recursion_formula_node.cpp` (1 case) pass on gcc. In the reference checks below (gcc), the error of an order at a point is divided by the largest reference derivative of that order at that point; reference values come from mpmath (The mpmath development team, 2023) and SymPy (Meurer and others, 2017) in `tools/reference/engine_logistic_curve.py`, `tools/reference/engine_logistic_curve_d5.py`, and `tools/reference/engine_formula_node.py`.
+
+| Model | Order \f$0\f$ | Order \f$1\f$ | Order \f$2\f$ | Order \f$3\f$ | Order \f$4\f$ | Order \f$5\f$ | Bound |
+|---|---|---|---|---|---|---|---|
+| Logistic curve, three predictors, \f$|t - x_m| \le 40 |s|\f$ | \f$4.9 \times 10^{-15}\f$ | \f$4.9 \times 10^{-15}\f$ | \f$4.8 \times 10^{-15}\f$ | \f$4.3 \times 10^{-15}\f$ | \f$7.4 \times 10^{-15}\f$ | \f$1.3 \times 10^{-14}\f$ | \f$3 \times 10^{-14}\f$ |
+| `A` and `s` read the same predictor | \f$4.0 \times 10^{-16}\f$ | \f$3.7 \times 10^{-16}\f$ | \f$3.4 \times 10^{-15}\f$ | \f$6.6 \times 10^{-15}\f$ | \f$7.8 \times 10^{-15}\f$ | \f$3.6 \times 10^{-14}\f$ | \f$8 \times 10^{-14}\f$ |
+| `s` from an earlier formula (or `link` node) | \f$3.5 \times 10^{-16}\f$ | \f$6.5 \times 10^{-16}\f$ | \f$2.4 \times 10^{-15}\f$ | \f$4.4 \times 10^{-15}\f$ | \f$2.5 \times 10^{-14}\f$ | \f$3.6 \times 10^{-14}\f$ | \f$8 \times 10^{-14}\f$ |
+| Earlier formula read three times | \f$2.4 \times 10^{-15}\f$ | \f$3.0 \times 10^{-16}\f$ | \f$3.9 \times 10^{-16}\f$ | \f$6.1 \times 10^{-16}\f$ | \f$1.7 \times 10^{-15}\f$ | \f$5.3 \times 10^{-15}\f$ | \f$8 \times 10^{-14}\f$ |
+
+Both the compile-time and run-time forms of the node layer give the same figures. Across models replacing `logistic_curve` and `link` nodes with `formula` nodes (standard, smooth, latent-class, and recursive models), row quantities and outer passes of orders \f$3\f$ to \f$5\f$ (orders \f$3\f$ and \f$4\f$ for latent-class and recursive models) agree with the original models within \f$1.8 \times 10^{-15}\f$ of the largest entry (test bound \f$5 \times 10^{-15}\f$). For a formula reading the value of a `smooth_of_value` node, row gradient and observed information match central differences within the test bound \f$2 \times 10^{-10}\f$. On a gamma model with `formula` nodes, the Laplace marginal criterion value, gradient, and Hessian match the built-in nodes within \f$10^{-14}\f$, the marginal fit optimum and criterion value match within \f$10^{-12}\f$, and the criterion gradient matches Richardson central differences within \f$5 \times 10^{-11}\f$.
+
+## References
+
+- A. Meurer and others (2017), SymPy: symbolic computing in Python, PeerJ Computer Science, 3, e103. https://doi.org/10.7717/peerj-cs.103
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/
