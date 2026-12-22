@@ -254,6 +254,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_mixture_poisson.cpp
   engine/test_mixture_gaussian.cpp
   engine/test_mixture_criterion.cpp
+  engine/test_engine_inst_gaussian_mixture.cpp
+  engine/test_engine_inst_gaussian_mixture_outer45.cpp
+  engine/test_engine_inst_gaussian_mixture_outer4e.cpp
   engine/test_regime_step.cpp
   engine/test_regime_inner.cpp
   engine/test_regime_outer.cpp
@@ -294,6 +297,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_engine_inst_betabinom_outer45.cpp
   engine/test_engine_inst_ztnb.cpp
   engine/test_engine_inst_ztnb_outer45.cpp
+  engine/test_engine_inst_ztnb_outer5.cpp
   engine/test_engine_inst_trunc_gauss.cpp
   engine/test_engine_inst_trunc_gauss_outer45.cpp
   engine/test_engine_inst_trunc_binom.cpp

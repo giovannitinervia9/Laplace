@@ -199,5 +199,8 @@ inline double worst_relative(const std::vector<double>& a, const std::vector<dou
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::p2_mixture)
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::p3_mixture)
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::g2_mixture)
+// the row kernels of the g2 mixture (the gaussian mixture of mixture_common.hpp, the same type), which the list's
+// passes reach on a model without latent classes, compiled once in test_engine_inst_gaussian_mixture*.cpp
+LAPLACE_TEST_ENGINE_ALL(extern, latent_class_test::g2_mixture, false)
 LAPLACE_TEST_LATENT_LIST_OUTER(extern, latent_class_test::latent_list<latent_class_test::p2_mixture>, 5)
 #endif

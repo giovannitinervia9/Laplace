@@ -16,6 +16,7 @@
 #include <laplace/engine/marginal_criterion.hpp>
 
 #include "engine_models.hpp"
+#include "latent_class_common.hpp"
 
 #include <algorithm>
 #include <cmath>

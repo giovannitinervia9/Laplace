@@ -7,8 +7,8 @@
 // engine_smooth_distribs here, wide_distribs and wide_smooth_distribs in wide_models.hpp, the lists of
 // test_discrete.cpp, test_unit_record.cpp and test_outer_order5.cpp); each set is explicitly instantiated
 // in two units, test_engine_inst_<distrib>[_smooth].cpp (rows, outer order 3) and
-// test_engine_inst_<distrib>[_smooth]_outer45.cpp (outer orders 4 and 5). A test that names
-// another distrib compiles its kernels itself, as before.
+// test_engine_inst_<distrib>[_smooth]_outer45.cpp (outer orders 4 and 5; ztnb's order 5 in _outer5). A test that
+// names another distrib compiles its kernels itself, as before.
 #pragma once
 
 #include <laplace/distrib/atom_mixture.hpp>
