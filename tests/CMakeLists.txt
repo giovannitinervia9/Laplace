@@ -170,6 +170,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_finite_mixture_student.cpp
   distrib/test_finite_mixture_kernel.cpp
   distrib/test_truncated.cpp
+  distrib/test_truncated_tails.cpp
   distrib/test_generic_atoms.cpp
   distrib/test_transformed.cpp
   distrib/test_fixed.cpp

@@ -285,7 +285,7 @@ TEST_CASE("truncated: a narrow window keeps log Z and its derivatives to the mac
   }
   std::printf("narrow windows: log Z %.2e, derivatives to order 4 %.2e\n", e_value, e_deriv);
   CHECK(e_value <= 4e-15);
-  CHECK(e_deriv <= 5e-13);
+  CHECK(e_deriv <= 3e-15);
   // a discrete parent: two points of a Poisson with mean 1000, where Z / F(1001) is 0.05, against their direct sum
   const auto pb = [](const double* t) {
     return tpois{.parent = ld::poisson_distrib{t[0]}, .lower = 1000.0, .upper = 1001.0};

@@ -854,10 +854,9 @@ LAPLACE_HD double log_cdf_side_by_integral(const D& d, double y, bool upper) {
 //
 // and the derivatives of log G follow from the Bell relation solved for them.
 // The weights sum to one, and every term's ratio at the empty multiset is one,
-// so r[0] comes out as one of its own. This is the arithmetic of
-// detail_truncated::combine_order, which does it per order over a whole tensor
-// for two terms; here one component at a time and over any number of them,
-// which is how this file is indexed.
+// so r[0] comes out as one of its own. detail_truncated::log_combine does the
+// same for two terms over a whole tensor, after taking the larger term's
+// derivatives out.
 template <int K>
 struct log_sum_ratios {
   static constexpr int full = (1 << K) - 1;

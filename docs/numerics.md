@@ -21256,3 +21256,30 @@ No library kernel of the recursion tests is above the limit; the largest needs 4
 **Tests.** `test_regime_k_launch.cpp` checks the refusal and, on CUDA, that a kernel of 720000 bytes makes the launch check throw. On CUDA (RTX 4070 SUPER) the outer passes against central differences of the order-2 objects: `K = 3` `T` 1.2e-9, `q` 2.4e-9, `TT` 9.0e-17; `K = 4` 4.5e-10, 4.0e-10, 4.5e-17, the size of the errors on gcc. The other regime cases (12) and the recursion cases (115) pass there too.
 
 **Open.** The other launches of the engine do not read the runtime's error; no kernel of the other two test executables needs more than 298560 bytes.
+
+## Truncated windows: the derivatives of log Z in the tails (2026-12-22)
+
+**What.** `truncated_distrib` takes the mass of a window as a difference `Z = A - B` of two tail values, or as a sum where the two cancel, and its derivatives in the parameters through the ratios `d_T A / A`. In a tail these ratios grow like `z^|T|` (`z` the standardized distance, `|T|` the order) while the derivatives of `log Z` stay moderate, so digits were lost at every order. The values of `log Z` were right.
+
+**How.** `log_combine` (`truncated.hpp`) takes the derivatives of the larger term `C` out first: `log(C +- O) = log C + log(1 +- e^d)`, `d = log O - log C`. The derivatives of `d` are differences of the parent's log-derivatives, the Bell relation runs on them, and those of `log C` are added at the end. The same function folds each term of the sum. It works in place (`shifted_log_orders`), with one set of ratios instead of two. `transformed_distrib` uses it too, for an atom under a decreasing map.
+
+**Accuracy.** Against mpmath from the definition at 140 digits (`tools/reference/distrib_truncated_tails.py`, 70 windows: gaussian1 with the lower end from -30 to 30 standard deviations and widths from 1e-12 to 3 of them, gamma1 with shapes 0.1, 0.5 and 10, poisson, negbin2). Largest absolute error of an order's components over the largest reference of that order, in eps, orders 0 to 6, gcc:
+
+| law | | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|---|
+| gaussian1 | before | 7.7 | 213 | 6.4e4 | 1.5e7 | 2.6e9 | 3.9e11 | 4.5e13 |
+| | after | 7.7 | 2.2 | 4.2 | 5.8 | 5.6 | 7.0 | 34.8 |
+| gamma1 | before | 9.3 | 30.1 | 354 | 3.4e3 | 2.5e4 | 1.6e5 | 9.7e5 |
+| | after | 9.3 | 29.3 | 28.0 | 37.8 | 68.3 | 133 | 242 |
+| poisson | before | 4.1 | 304 | 566 | 1.4e4 | 1.1e6 | 6.4e7 | 2.9e9 |
+| | after | 1.4 | 35.8 | 3.9 | 5.9 | 7.6 | 21.3 | 70.5 |
+| negbin2 | before | 3.5 | 19.8 | 6.5e3 | 6.1e5 | 3.3e7 | 1.4e9 | 1.3e11 |
+| | after | 1.0 | 10.9 | 13.5 | 60.8 | 1.7e3 | 1.1e4 | 1.2e3 |
+
+On the 18 narrow Gaussian windows of `distrib_truncated_narrow.csv` the derivatives to order four go from 2.28e-13 to 6.87e-16 of the largest reference (bound now 3e-15).
+
+**The cut between the difference and the sum.** For a discrete parent it goes from `B > 15 A / 16` to `B > A / 4`: the sum over at most 64 integers is exact on any width. For a continuous parent it stays 15/16. With 1/4 the Gaussian would gain a little (1.9 eps at order 1), but the 16 Gauss-Legendre nodes do not resolve a density near a singular point: gamma1 of shape 0.1 on [1e-6, 1e-3] is then off by 1.7e14 eps, against 1.7 eps in value and at most 223 eps to order 6 with 15/16 over 20 such windows.
+
+**Cost.** `log_norm_term` on one thread, new over old time, best of 4 alternating runs of 100 windows (other jobs were on the machine): differences 0.93 to 1.00, sums 0.60 (gaussian1, order 4) to 1.02 (negbin2, order 2).
+
+**Open.** The remaining errors of negbin2 at orders 4 and 5 were not traced. CUDA was not run.

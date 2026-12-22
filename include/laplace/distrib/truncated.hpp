@@ -27,12 +27,17 @@
 //
 //   d_T (A - B) / (A - B) = (A / Z) d_T A / A - (B / Z) d_T B / B.
 //
+// The ratios are formed after the derivatives of log A (in a sum, of the larger
+// term) are taken out: the raw ratios d_T A / A grow like z^|T| in a tail while
+// the derivatives of log Z stay moderate, so forming them directly cancels
+// digits at every order.
+//
 // When the two numbers are close, the difference loses about eps A / Z of
-// relative precision (eps over the width of a narrow window). Where B > 15 A / 16
-// the mass is summed instead: for a continuous parent, a 16-node Gauss-Legendre
-// rule on each piece of the interval between the parent's kinks plus the atoms
-// inside it; for a discrete parent, its masses at the integers, when there are
-// at most 64. The derivatives follow from the same sum through the ratios.
+// relative precision (eps over the width of a narrow window), and the mass is
+// summed instead: where B > 15 A / 16 for a continuous parent, by a 16-node
+// Gauss-Legendre rule on each piece of the interval between the parent's kinks
+// plus the atoms inside it; where B > A / 4 for a discrete parent, by its masses
+// at the integers, when there are at most 64. The derivatives follow from the same sum through the ratios.
 // The same applies to the masses on [lower, y] and (y, upper] in the cumulative
 // functions of the truncated law, and the quantile, whose target F(lower-) + pZ
 // cancels in the same windows, is then repaired by one Newton step on the summed
@@ -160,39 +165,35 @@ LAPLACE_HD double log_combine_value(double lx, double ly, bool subtract) {
   return hi + Kokkos::log1p(math::exp(lo - hi));
 }
 
-// The order-T components of log(wx X + wy Y) / ..., from the ratios: with the
-// weights wx = X / G and wy = +-Y / G of the two terms in G = X +- Y,
-// d_T G / G = wx d_T X / X + wy d_T Y / Y, and the derivatives of log G follow
-// from the Bell relation solved for them.
+// The components of orders one to T of log(1 +- e^d), from the derivatives of d held in t, written over
+// them: with w = +-e^d / (1 +- e^d), the ratios are w B_T(d) for T not empty and one for the empty multiset,
+// and the derivatives of the logarithm follow from the Bell relation solved for them. A component of order T
+// reads itself and the orders below, so the highest order is written first.
 template <int Q, int K, int T>
-LAPLACE_HD void combine_order(const detail_atom_mixture::flat_tensors<Q, K>& x, double wx,
-                              const detail_atom_mixture::flat_tensors<Q, K>& y, double wy,
-                              detail_atom_mixture::flat_tensors<Q, K>& out) {
+LAPLACE_HD void shifted_log_orders(detail_atom_mixture::flat_tensors<Q, K>& t, double w) {
   constexpr int full = (1 << T) - 1;
   int c[T];
   for (int j = 0; j < T; ++j) c[j] = 0;
   for (int comp = 0; comp < sym_tensor_size(Q, T); ++comp) {
-    double ux[1 << T], uy[1 << T], rx[1 << T], ry[1 << T], r[1 << T], u[1 << T];
+    double u[1 << T], r[1 << T];
     for (int mask = 0; mask <= full; ++mask) {
       int idx[T];
       int nn = 0;
       for (int j = 0; j < T; ++j)
         if (mask >> j & 1) idx[nn++] = c[j];
-      ux[mask] = mask == 0 ? 0.0 : x.at(nn, idx);
-      uy[mask] = mask == 0 ? 0.0 : y.at(nn, idx);
+      u[mask] = mask == 0 ? 0.0 : t.at(nn, idx);
     }
-    detail_generic::ratios_from_log_tail_dk<T>(ux, rx);
-    detail_generic::ratios_from_log_tail_dk<T>(uy, ry);
-    for (int mask = 0; mask <= full; ++mask) r[mask] = wx * rx[mask] + wy * ry[mask];
+    detail_generic::ratios_from_log_tail_dk<T>(u, r);
+    for (int mask = 1; mask <= full; ++mask) r[mask] *= w;
     detail_generic::log_tail_dk_from_ratios<T>(r, u);
-    out.set(T, comp, u[full]);
+    t.set(T, comp, u[full]);
     int j = T - 1;
     while (j >= 0 && c[j] == Q - 1) --j;
     if (j < 0) break;
     const int v = c[j] + 1;
     for (int m = j; m < T; ++m) c[m] = v;
   }
-  if constexpr (T < K) combine_order<Q, K, T + 1>(x, wx, y, wy, out);
+  if constexpr (T > 1) shifted_log_orders<Q, K, T - 1>(t, w);
 }
 
 // log(X - Y) or log(X + Y) with every derivative to order K
@@ -211,14 +212,28 @@ LAPLACE_HD log_term<Q, K> log_combine(const log_term<Q, K>& x, const log_term<Q,
     g.zero();
     return g;
   }
-  const double wx = math::exp(x.lv - g.lv), wy = (subtract ? -1.0 : 1.0) * math::exp(y.lv - g.lv);
-  combine_order<Q, K, 1>(x.t, wx, y.t, wy, g.t);
+  // the derivatives of the larger term are taken out before the ratios are formed: those of the raw ratios
+  // grow like z^T in a tail, z the standardized distance, and would cancel at every order
+  const bool from_x = !(y.lv > x.lv);
+  const log_term<Q, K>& c = from_x ? x : y;
+  const log_term<Q, K>& o = from_x ? y : x;
+  for (int i = 0; i < g.t.total; ++i) g.t.v[i] = o.t.v[i] - c.t.v[i];
+  shifted_log_orders<Q, K, K>(g.t, (subtract ? -1.0 : 1.0) * math::exp(o.lv - g.lv));
+  for (int i = 0; i < g.t.total; ++i) g.t.v[i] += c.t.v[i];
   return g;
 }
 
 // log(15 / 16): above it, log B - log A means that A - B has lost four bits or
-// more, and the mass is summed instead
+// more, and the mass is summed instead. The cut of a continuous parent stays
+// this close to one because the 16 nodes must resolve the density: with a cut
+// of 1/4 a gamma of shape 0.1 near zero is off by 1.7e14 eps.
 inline constexpr double cancel_log = -0.06453852113757118;
+// log(1 / 4), the same cut for a discrete parent, whose sum over the integers is exact on a window of any width
+inline constexpr double cancel_log_discrete = -1.3862943611198906;
+template <class D>
+LAPLACE_HD constexpr double cancel_cut() {
+  return D::kind == distrib_kind::discrete ? cancel_log_discrete : cancel_log;
+}
 // at most this many integers are summed in place of the difference
 inline constexpr int max_summed_points = 64;
 
@@ -872,7 +887,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     const bool lt = from_lower_tail();
     const double la = lt ? detail_truncated::tail_value(parent, b, false) : limit_value(lower, true, true);
     const double lb = lt ? limit_value(lower, true, false) : detail_truncated::tail_value(parent, b, true);
-    return lb - la > detail_truncated::cancel_log && summable(lower, b, true);
+    return lb - la > detail_truncated::cancel_cut<D>() && summable(lower, b, true);
   }
 
   // log of the parent's mass on [a, b] (closed) or (a, b], as the difference
@@ -880,7 +895,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
   LAPLACE_HD double mass_value(double a, double b, bool closed, bool lower_tail) const {
     const double la = lower_tail ? detail_truncated::tail_value(parent, b, false) : limit_value(a, closed, true);
     const double lb = lower_tail ? limit_value(a, closed, false) : detail_truncated::tail_value(parent, b, true);
-    if (lb - la > detail_truncated::cancel_log && summable(a, b, closed)) return summed_value(a, b, closed);
+    if (lb - la > detail_truncated::cancel_cut<D>() && summable(a, b, closed)) return summed_value(a, b, closed);
     return detail_truncated::log_combine_value(la, lb, true);
   }
 
@@ -891,7 +906,7 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
     using detail_truncated::tail_term;
     const auto x = lower_tail ? tail_term<K>(parent, b, false) : limit_term<K>(a, closed, true);
     const auto y = lower_tail ? limit_term<K>(a, closed, false) : tail_term<K>(parent, b, true);
-    if (y.lv - x.lv > detail_truncated::cancel_log && summable(a, b, closed)) return summed_term<K>(a, b, closed);
+    if (y.lv - x.lv > detail_truncated::cancel_cut<D>() && summable(a, b, closed)) return summed_term<K>(a, b, closed);
     return detail_truncated::log_combine(x, y, true);
   }
 };
