@@ -21905,6 +21905,37 @@ One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson row
 
 **What it says.** The gradient is that of the returned value, merging included, up to the error of the differences. The direct sum confirms the recursion with three break-points. **Not covered:** K of four or more, second derivatives, speed, CUDA.
 
+## Weighted points of one subject with random break-points (2026-12-23)
+
+**What.** `break_point_points_log_density()` and `break_point_place_points()` (`engine/break_point_weighted_points.hpp`), over `weighted_points_fit()` (`engine/weighted_points.hpp`): the log-density of the rows of one subject with K random break-points for effects of any law without a kink and rows of any distribution, as the average of p(y | u) p(u) / g(u) over points u held fixed, with its gradient in the offsets, in the constant part of the effects and in the hyperparameters. The positions are drawn from a mixture of Student t densities fitted to their density given the rows; the other effects around their maximum given the positions.
+
+**How.** Gaussian effects and rows against the merged histories, K = 1 and 4 (R = 8). Gamma and normal effects with a Gaussian copula and Poisson rows against mpmath from the definition (`tools/reference/engine_break_point_effects.py`; the rule with fewer nodes moves the references by at most 1.1e-8). The gradient against fourth-order differences at the same points. gcc.
+
+**Measured**, largest over the cases of a line; share is the effective share of the points, 1 when all count the same:
+
+| Check | points | error of the logarithm | share |
+|---|---|---|---|
+| normal density in 3 variables, from the mixture | 65536 | 3.6e-4 | 0.86 |
+| the same, from the starting density | 65536 | 1.6e-2 | 0.04 |
+| Gaussian effects, K = 1, against merged histories | 32768 | 3.1e-3 | 0.85 to 0.89 |
+| Gaussian effects, K = 4, against merged histories | 8192 | 3.1e-3 | 0.70 to 0.75 |
+| gamma effects, one break-point of each kind, against mpmath | 32768 | 7.5e-3 | 0.76 to 0.88 |
+| gamma effects, two jump-points, against mpmath | 32768 | 1.1e-2 | 0.49 |
+| gradient against differences, relative to its largest entry | 256, 512 | 8.1e-10 | |
+
+Simulated subjects of 18 rows, Poisson, a level and a slope of the subject, normal and gamma effects with a Gaussian copula; 6 subjects for K = 2 and 3 for K = 4; error is the root mean square one against 32768 points. One thread, with other programs running, so the times are indicative:
+
+| K | kind | choice of the points, ms | again from a nearby mixture, ms | 1024 points: value, ms | with gradient, ms | error, 256 / 1024 / 4096 points | share |
+|---|---|---|---|---|---|---|---|
+| 2 | slope | 155 | 71 | 4.7 | 40 | 0.022 / 0.012 / 0.006 | 0.71 |
+| 2 | jump | 119 | 50 | 4.9 | 40 | 0.044 / 0.020 / 0.007 | 0.59 |
+| 4 | slope | 430 | 180 | 6.2 | 62 | 0.069 / 0.026 / 0.010 | 0.47 |
+| 4 | jump | 283 | 92 | 7.4 | 62 | 0.098 / 0.043 / 0.022 | 0.27 |
+
+A mixture fitted to all the effects together, the first version, gave for K = 4 and a change of slope errors from 0.9 to 4.7 with 1024 points on the same subjects.
+
+**What it says.** With four break-points about a thousand points give a subject's log-density within a few hundredths. The gradient costs eight to ten times the value. On rows far from the model (log-density near -290 and -360, K = 4) the merged histories are not settled either: over R = 2, 8 and 32 they move by 0.7 for a slope and 4 for a jump; the points of the jump have a share of 0.001, which says that their value is not to be trusted. **Not covered:** effects whose law has a kink, second derivatives, CUDA.
+
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 
 **What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.

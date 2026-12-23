@@ -1,0 +1,38 @@
+/**
+\addtogroup engine_weighted_points
+
+The header `<laplace/engine/weighted_points.hpp>` chooses points for the integral of a positive function \f$f\f$ of \f$D\f$ variables. With points \f$x_1, \dots, x_N\f$ drawn from a density \f$g\f$,
+\f[
+\int f(x)\, dx \approx \frac{1}{N} \sum_{r=1}^{N} w_r, \qquad w_r = \frac{f(x_r)}{g(x_r)}.
+\f]
+The sum is right for every \f$g\f$ that is positive where \f$f\f$ is; the closer \f$g\f$ is to a multiple of \f$f\f$, the fewer points are needed. The effective share
+\f[
+\frac{\left(\sum_r w_r\right)^2}{N \sum_r w_r^2} \in (0, 1]
+\f]
+is \f$1\f$ when all the weights are equal and close to \f$0\f$ when a few points carry the sum.
+
+### The density of the points
+
+\f[
+g(x) = a\, t_0(x) + (1 - a) \sum_{c} \pi_c\, t_c(x),
+\f]
+where \f$t_0\f$ is a wide Student t density given by the caller (\ref laplace::engine::weighted_points_start "weighted_points_start()"), \f$a\f$ is `start_share`, and the \f$t_c\f$ are Student t densities with weights \f$\pi_c\f$ that sum to \f$1\f$. All have `dof` degrees of freedom. The share of \f$t_0\f$ bounds the weights where the mixture is too narrow. A component takes \ref laplace::engine::weighted_points_component_size "weighted_points_component_size()" doubles: the logarithm of its weight, the logarithm of its constant, its mean and its lower Cholesky factor.
+
+\ref laplace::engine::weighted_points_draw "weighted_points_draw()" writes the points and \f$\log g\f$ at each. Point \f$r\f$ comes from the numbers \f$v_i + r \rho^i\f$ modulo \f$1\f$, \f$i = 1, \dots, D + 2\f$, with \f$v_i\f$ random and \f$1/\rho\f$ the positive root of \f$\gamma^{D+3} = \gamma + 1\f$: they fill the unit cube more evenly than independent numbers, and depend on `seed` only.
+
+### The fit
+
+\ref laplace::engine::weighted_points_fit "weighted_points_fit()" works in rounds of `n_draws` points. The first round draws from \f$t_0\f$, or from a mixture fitted at nearby parameters when `n_warm` is positive; each later round draws from the mixture fitted by the round before. All the points are kept, and a point is weighted by the average \f$\bar g\f$ of the densities of the rounds made:
+\f[
+\omega_r = \frac{t_0(x_r)^{1 - \alpha} f(x_r)^{\alpha}}{\bar g(x_r)}.
+\f]
+The power \f$\alpha \in [0, 1]\f$ is the largest one that leaves an effective number of points \f$(\sum \omega_r)^2 / \sum \omega_r^2\f$ of at least `needed`, and it never decreases. The function therefore enters by degrees when the first points fall far from its mass. The mixture is fitted to the weighted points by `em_steps` steps of expectation-maximization; a component that rests on fewer than three effective points is dropped, and the covariance of a component is drawn towards the overall one when its points are few. The fit stops after `full_rounds` rounds with \f$\alpha = 1\f$, or at `max_rounds`, and returns the average of the last two mixtures.
+
+\ref laplace::engine::weighted_points_fit_result "weighted_points_fit_result" gives the power reached and the effective share: a power below \f$1\f$ means that the mixture was not fitted to \f$f\f$ itself. `n_components` is \f$0\f$ when \f$f\f$ was zero at every point.
+
+The functions do not allocate; the caller gives the memory, \ref laplace::engine::weighted_points_fit_work_size "weighted_points_fit_work_size()" doubles for the fit.
+
+### Accuracy
+
+The integral of a normal density in three variables, with correlated coordinates, was computed with \f$65536\f$ points on gcc. From the mixture the error is \f$3.6 \times 10^{-4}\f$ with an effective share of \f$0.86\f$; from the starting density alone \f$1.6 \times 10^{-2}\f$ with a share of \f$0.04\f$.
+*/
