@@ -323,6 +323,8 @@ struct normal_score_penalty {
                   "normal_score_penalty::value_dbeta_dk requires 0 <= J <= 5, 0 <= K <= 2, J + K <= 6");
     if constexpr (K == 0) {
       need_b<J>(st, beta);
+    } else if constexpr (J == 0 && K == 1) {
+      need_first(st, beta);
     } else {
       need_full<(J + K <= 4) ? 4 : 6>(st, beta);
     }
@@ -527,7 +529,8 @@ struct normal_score_penalty {
         decode_theta_index(idx[1], m1, p1);
         if (m1 != m0) return false;
       }
-      need_full<4>(st, beta);
+      if constexpr (J == 0 && K == 1) need_first(st, beta);
+      else need_full<4>(st, beta);
       if constexpr (J >= 1) {
         for (int i = 0; i < dim_v; ++i) out[i] = 0.0;
       }
@@ -634,6 +637,24 @@ struct normal_score_penalty {
       detail_normal_score_penalty::fill_b_orders<0, L>(law, beta[I], cur, ord);
     });
     st.cache[0] = static_cast<double>(L);
+  }
+
+  // First derivatives in the margins' parameters of the scores and of the log-slopes, order 0 in b: all that the
+  // gradient in theta reads. The same functions as distrib_normal_score_orders(), so the same numbers.
+  LAPLACE_HD void need_first(const state_type& st, const double* beta) const {
+    need_b<0>(st, beta);
+    if (st.cache[1] >= 1.0) return;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      const Dk law = make_law<I>(proto, st.theta);
+      auto& ord = margin_orders<I, Dk::n_params>(st.cache);
+      const auto z1 = distrib::distrib_normal_score_dy_dk<0, 1>(law, beta[I], ord);
+      for (int p = 0; p < Dk::n_params; ++p) ord.z1[0][p] = z1[p];
+      const auto w1 = distrib::distrib_normal_score_log_slope_dy_dk<0, 1>(law, beta[I], ord);
+      for (int p = 0; p < Dk::n_params; ++p) ord.w1[0][p] = w1[p];
+    });
+    st.cache[1] = 1.0;
   }
 
   template <int L>

@@ -2,11 +2,14 @@
 computed from the definition:
 densities, scores and nodes with mpmath at 30 digits, sums in double precision or mpmath.
 
-The rows are Poisson with log link and predictor offset + sum_k (change at the break-point k). The effects have
+In the first four cases the rows are Poisson with log link and predictor offset + sum_k (change at the break-point k).
+In the last two they are Gaussian with two predictors, the mean and the logarithm of the standard deviation: a level
+of the subject in the mean and a change of slope in the second; a jump in the mean and a change of slope in the
+second, each with its own break-point, in any order. `offset` is that of every predictor. The effects have
 gamma or normal margins; with one break-point they are joined by a Gaussian copula with an AR(1) correlation.
 One break-point: product Gauss-Legendre rule, the range of psi cut at the explanatory variable. Two jump-points,
 independent effects: the integral over the positions is a sum of probabilities of cells, that over the jumps a
-product rule.
+product rule. The last case, independent effects: cells for the position of the jump, product rule for the rest.
 
 Usage (from the repository root):  python -I tools/reference/engine_break_point_effects.py
 
@@ -98,26 +101,65 @@ def normal_quantile(p):
     return x
 
 
-def one_break_point(kind, z, y, offset, margins, rho, m):
-    rule = legendre(m)
-    *changes, position = margins
-    cuts = [position.lo] + [q for q in z if position.lo < q < position.hi] + [position.hi]
+def columns(rows):
+    return [np.array([float(r[i]) for r in rows]) for i in range(3)]
+
+
+def change_axis(law, rule):
+    """Nodes, weights times density, scores. The mass sits in the lower part of the range: panels grow with the
+    distance from its low end or centre."""
+    mid = law.m if isinstance(law, Normal) else law.a * law.s
+    sd = law.s if isinstance(law, Normal) else mp.sqrt(law.a) * law.s
+    c = sorted({law.lo, law.hi} | {mid + t * sd for t in (-6, -3, -1, 0, 1, 3, 6) if law.lo < mid + t * sd < law.hi})
+    return columns([(x, w * mp.exp(law.log_pdf(x)), law.score(x)) for x, w in panels(c, rule)])
+
+
+def position_axis(position, cuts, rule):
     fine = []
     for a, b in zip(cuts, cuts[1:]):
         k = int(mp.ceil((b - a) / 2))
         fine += [a + (b - a) * i / k for i in range(k)]
-    axis = []
-    for law in changes:
-        # The mass sits in the lower part of the range: panels grow with the distance from its low end or centre.
-        mid = law.m if isinstance(law, Normal) else law.a * law.s
-        sd = law.s if isinstance(law, Normal) else mp.sqrt(law.a) * law.s
-        c = sorted({law.lo, law.hi} | {mid + t * sd for t in (-6, -3, -1, 0, 1, 3, 6) if law.lo < mid + t * sd < law.hi})
-        axis.append([(x, w * mp.exp(law.log_pdf(x)), law.score(x)) for x, w in panels(c, rule)])
-    pos = [(x, w * mp.exp(position.log_pdf(x)), position.score(x)) for x, w in panels(fine + [position.hi], rule)]
+    return columns([(x, w * mp.exp(position.log_pdf(x)), position.score(x)) for x, w in panels(fine + [position.hi], rule)])
+
+
+def two_predictors(name, z, y, offset, margins, rho, m):
+    """Gaussian rows, predictors mean and log standard deviation."""
+    rule = legendre(m)
+    first, second, slope, position = margins if name == "jump_and_scale_slope" else (None, *margins)
+    cuts = [position.lo] + [q for q in z if position.lo < q < position.hi] + [position.hi]
+    px, pw, ps = position_axis(position, cuts, rule)
+    d, wd, sd = change_axis(slope, rule)
+    zf, yf = np.array([float(q) for q in z]), np.array(y, dtype=float)
+    if first is None:  # level in the mean, joined to the slope and the slope to the position
+        b, wb, sb = change_axis(second, rule)
+        mean = offset + np.outer(b, np.ones(len(z)))
+    else:  # jump in the mean: one mean for each value of the jump and each cell of its position
+        g, wg, _ = change_axis(first, rule)
+        ends = [mp.mpf(0)] + list(z) + [mp.inf]
+        cdf = [mp.mpf(1) if c == mp.inf else second.cdf(c) for c in ends]
+        mean = np.concatenate([offset + np.outer(g, np.arange(len(z)) >= i) for i in range(len(z) + 1)])
+        wb = np.concatenate([wg * float(cdf[i + 1] - cdf[i]) for i in range(len(z) + 1)])
+    r = float(mp.mpf(rho))
+    r2 = 1 - r * r
+    bridge = lambda a, b: np.exp(-(r * r * (a * a + b * b) - 2 * r * a * b) / (2 * r2)) / math.sqrt(r2)
+    square = (yf - mean) ** 2
+    terms = []
+    for psi, wp, sp in zip(px, pw, ps):
+        log_sd = offset + np.outer(d, np.maximum(zf - psi, 0.0))
+        value = np.exp(-0.5 * square @ np.exp(-2.0 * log_sd).T - log_sd.sum(axis=1))
+        weight = wb[:, None] * wd * (bridge(sb[:, None], sd) * bridge(sd, sp) if first is None else 1.0)
+        terms.append(wp * np.sum(weight * value))
+    return mp.log(math.fsum(terms)) - len(z) * mp.log(2 * mp.pi) / 2
+
+
+def one_break_point(kind, z, y, offset, margins, rho, m):
+    rule = legendre(m)
+    *changes, position = margins
+    cuts = [position.lo] + [q for q in z if position.lo < q < position.hi] + [position.hi]
+    axis = [change_axis(law, rule) for law in changes]
+    pos = position_axis(position, cuts, rule)
     # The densities, scores and nodes come from mpmath; the sum of positive terms is taken in double precision.
-    arr = lambda rows: [np.array([float(r[i]) for r in rows]) for i in range(3)]
-    axis = [arr(a) for a in axis]
-    px, pw, ps = arr(pos)
+    px, pw, ps = pos
     rho = float(mp.mpf(rho))
     r2 = 1 - rho * rho
     bridge = lambda a, b: np.exp(-(rho * rho * (a * a + b * b) - 2 * rho * a * b) / (2 * r2)) / math.sqrt(r2)
@@ -183,6 +225,10 @@ def main():
         ("both_K1", 2, z, [1, 2, 1, 4, 6, 12], 0.25, [("g", 0.5, 0.25), ("n", 0.5, 0.5), ("g", 2.5, 0.125)], t),
         ("jump_K2", 1, zz, [1, 2, 3, 2, 5, 9, 14, 11], 0.25,
          [("g", 1.0, 0.25), ("g", 2.0, 0.125), ("g", 1.0, 0.25), ("g", 5.0, 0.0625)], 0.0),
+        ("level_and_scale_slope", 0, z, [0.5, -1.0, 2.5, 1.0, -3.0, 6.0], 0.25,
+         [("n", 0.5, 0.75), ("g", 0.5, 0.25), ("g", 2.5, 0.125)], t),
+        ("jump_and_scale_slope", 1, z, [0.5, -1.0, 2.5, 4.0, 1.0, 7.0], 0.25,
+         [("g", 2.0, 0.25), ("g", 2.0, 0.125), ("g", 0.5, 0.25), ("g", 2.5, 0.125)], 0.0),
     ]
     with Pool(4) as pool:
         lines = ["name,kind,K,n,n_theta,values..."] + pool.map(solve, [c + (rho,) for c in cases], chunksize=1)
@@ -196,6 +242,8 @@ def solve(case):
     for m in (10, 14):
         if name == "jump_K2":
             values.append(two_jumps(zs, y, offset, margins, m))
+        elif name.endswith("_scale_slope"):
+            values.append(two_predictors(name, zs, y, offset, margins, rho, m))
         else:
             values.append(one_break_point(kind, zs, y, offset, margins, rho, m))
     print(name, mp.nstr(values[1], 17), "change with the rule", mp.nstr(values[1] - values[0], 3), flush=True)

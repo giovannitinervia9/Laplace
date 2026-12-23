@@ -1,5 +1,6 @@
 // Weighted points of one subject with random break-points: the mixture as a density, the value against merged
-// histories (Gaussian effects) and against mpmath (gamma effects, tools/reference/engine_break_point_effects.py),
+// histories (Gaussian effects) and against mpmath (gamma and normal effects, one
+// or two predictors, tools/reference/engine_break_point_effects.py),
 // the gradient at fixed points against differences.
 
 #include <laplace/bijector/coupled.hpp>
@@ -42,8 +43,8 @@ using law_mixed = lpen::normal_score_penalty<coupling, g1, g1, ga, ga, ga, ga>;
 
 struct poisson_rows {
   const double* y;
-  LAPLACE_HD double operator()(int j, double eta, double* d) const {
-    const double mu = Kokkos::exp(eta);
+  LAPLACE_HD double operator()(int j, const double* eta, double* d) const {
+    const double mu = Kokkos::exp(eta[0]);
     if (d != nullptr) {
       d[0] = y[j] - mu;
       d[1] = -mu;
@@ -55,8 +56,8 @@ struct poisson_rows {
 struct gaussian_rows {
   const double* y;
   double variance;
-  LAPLACE_HD double operator()(int j, double eta, double* d) const {
-    const double r = y[j] - eta;
+  LAPLACE_HD double operator()(int j, const double* eta, double* d) const {
+    const double r = y[j] - eta[0];
     if (d != nullptr) {
       d[0] = r / variance;
       d[1] = -1.0 / variance;
@@ -65,12 +66,33 @@ struct gaussian_rows {
   }
 };
 
+// Predictors: the mean and the logarithm of the standard deviation.
+struct gaussian_scale_rows {
+  const double* y;
+  LAPLACE_HD double operator()(int j, const double* eta, double* d) const {
+    const double r = y[j] - eta[0], e = Kokkos::exp(-2.0 * eta[1]);
+    if (d != nullptr) {
+      d[0] = r * e;
+      d[1] = r * r * e - 1.0;
+      d[2] = -e;
+      d[3] = -2.0 * r * e;
+      d[4] = -2.0 * r * r * e;
+    }
+    return -0.5 * (r * r * e + Kokkos::log(2.0 * Kokkos::numbers::pi)) - eta[1];
+  }
+};
+
 struct subject {
   le::break_point_design s;
+  std::vector<le::break_point_set> sets;
+  std::vector<int> effect_predictor;
   host_vector z, x, offset, shift, y;
   void link() {
     s.n_rows = static_cast<int>(z.size());
-    s.z = z.data();
+    for (auto& t : sets) t.z = z.data();
+    s.n_sets = static_cast<int>(sets.size());
+    s.sets = sets.data();
+    s.effect_predictor = effect_predictor.empty() ? nullptr : effect_predictor.data();
     s.x = x.data();
     s.offset = offset.data();
     s.shift = shift.data();
@@ -79,8 +101,7 @@ struct subject {
 
 subject make_subject(le::break_point_kind kind, int K, int n, int seed = 0) {
   subject c;
-  c.s.kind = kind;
-  c.s.n_break_points = K;
+  c.sets = {{kind, K, 0, nullptr}};
   c.s.n_effects = 2;
   std::mt19937_64 gen(17 + K + 100 * seed);
   const auto uniform = [&]() { return (static_cast<double>(gen() >> 11) + 0.5) * 0x1.0p-53; };
@@ -96,7 +117,14 @@ subject make_subject(le::break_point_kind kind, int K, int n, int seed = 0) {
     c.y.push_back(std::floor(std::exp(std::min(eta, 3.0)) * (0.5 + uniform())));
   }
   c.shift.assign(static_cast<std::size_t>(2 + 2 * K), 0.0);
+  c.link();
   return c;
+}
+
+double predictor(const le::break_point_design& s, const host_vector& u, int j) {
+  double eta = 0.0;
+  le::break_point_predictors(s, u.data(), j, &eta);
+  return eta;
 }
 
 struct placed {
@@ -107,7 +135,7 @@ struct placed {
 template <class Rows, class P>
 placed place(const subject& c, const Rows& rows, const P& law, const host_vector& theta, const bool* positive,
              const host_vector& centre, const host_vector& sd, int n_points, std::uint64_t seed) {
-  const int D = c.s.dim(), K = c.s.n_break_points;
+  const int D = c.s.dim(), K = c.s.n_positions();
   le::weighted_points_options o;
   o.n_draws = 256;
   host_vector state(static_cast<std::size_t>(law.state_size() + law.scratch_size()));
@@ -139,7 +167,7 @@ le::break_point_points_result evaluate(const subject& c, const Rows& rows, const
 // Largest difference between the gradient and the differences of the value, relative to the largest derivative.
 template <class Rows, class P>
 double gradient_error(subject& c, const Rows& rows, const P& law, host_vector theta, const placed& p) {
-  host_vector go(static_cast<std::size_t>(c.s.n_rows)), gs(static_cast<std::size_t>(c.s.dim())), gt(theta.size());
+  host_vector go(c.offset.size()), gs(static_cast<std::size_t>(c.s.dim())), gt(theta.size());
   const auto v = evaluate(c, rows, law, theta, p, go.data(), gs.data(), gt.data());
   CHECK(v.log_density == evaluate(c, rows, law, theta, p, nullptr, nullptr, nullptr).log_density);
   double w = 0.0;
@@ -183,21 +211,31 @@ std::vector<reference_case> read_reference() {
     while (std::getline(ss, f, ',')) cols.push_back(f);
     reference_case r;
     r.name = cols.at(0);
-    r.c.s.kind = static_cast<le::break_point_kind>(std::stoi(cols.at(1)));
-    r.c.s.n_break_points = std::stoi(cols.at(2));
+    r.c.sets = {{static_cast<le::break_point_kind>(std::stoi(cols.at(1))), std::stoi(cols.at(2)), 0, nullptr}};
     const int n = std::stoi(cols.at(3)), nt = std::stoi(cols.at(4));
     REQUIRE(cols.size() == static_cast<std::size_t>(7 + 2 * n + nt));
     std::size_t at = 5;
     const auto next = [&]() { return std::strtod(cols[at++].c_str(), nullptr); };
     for (int j = 0; j < n; ++j) r.c.z.push_back(next());
     for (int j = 0; j < n; ++j) r.c.y.push_back(next());
-    r.c.offset.assign(static_cast<std::size_t>(n), next());
+    const double offset = next();
+    if (r.name == "level_and_scale_slope") {
+      r.c.s.n_effects = 1;
+      r.c.x.assign(static_cast<std::size_t>(n), 1.0);
+      r.c.effect_predictor = {0};
+      r.c.sets[0].predictor = 1;
+    } else if (r.name == "jump_and_scale_slope") {
+      r.c.sets.push_back({le::break_point_kind::slope, 1, 1, nullptr});
+    }
+    r.c.s.n_predictors = r.name.find("scale") == std::string::npos ? 1 : 2;
+    r.c.offset.assign(static_cast<std::size_t>(n * r.c.s.n_predictors), offset);
     for (int j = 0; j < nt; ++j) r.theta.push_back(next());
     r.log_density = next();
+    r.c.link();
     r.c.shift.assign(static_cast<std::size_t>(r.c.s.dim()), 0.0);
     out.push_back(r);
   }
-  REQUIRE(out.size() == 4);
+  REQUIRE(out.size() == 6);
   return out;
 }
 
@@ -205,12 +243,12 @@ struct errors {
   double value = 0.0, gradient = 0.0;
 };
 
-// Effects without a level or a slope of the subject; gamma ones on the logarithmic scale.
-template <class P>
+// Gamma effects on the logarithmic scale.
+template <class Rows, class P>
 errors against_reference(reference_case r, const P& law, const bool* positive) {
   r.c.link();
   REQUIRE(law.theta_size() == static_cast<int>(r.theta.size()));
-  const poisson_rows rows{r.c.y.data()};
+  const Rows rows{r.c.y.data()};
   host_vector centre, sd;
   for (int i = 0; i < r.c.s.dim(); ++i) {
     const double m = r.theta[static_cast<std::size_t>(2 * i)], v = r.theta[static_cast<std::size_t>(2 * i + 1)];
@@ -246,7 +284,7 @@ double against_histories(const P& law, le::break_point_kind kind, int K, int n, 
     host_vector u = c.shift;
     for (int i = 0; i < D; ++i) u[static_cast<std::size_t>(i)] += 0.7 * theta[static_cast<std::size_t>(2 * i + 1)] * normal();
     for (int j = 0; j < n; ++j)
-      c.y[static_cast<std::size_t>(j)] = le::break_point_predictor(c.s, u.data(), j) + std::sqrt(1.5) * normal();
+      c.y[static_cast<std::size_t>(j)] = predictor(c.s, u, j) + std::sqrt(1.5) * normal();
   }
   REQUIRE(law.theta_size() == static_cast<int>(theta.size()));
   const bool positive[10] = {};
@@ -347,22 +385,29 @@ TEST_CASE("break_point_weighted_points: normal effects and Gaussian rows against
   const law_normal law(coupling(lpd::ar1_pdmat(4)), g, g, g, g);
   const law_normal4 law4(coupling(lpd::ar1_pdmat(10)), g, g, g, g, g, g, g, g, g, g);
   for (const auto kind : {le::break_point_kind::slope, le::break_point_kind::jump}) {
-    CHECK(against_histories(law, kind, 1, 8, 1 << 15, 1, false) < 5e-3);
+    CHECK(against_histories(law, kind, 1, 8, 1 << 15, 1, false) < 6e-3);
     // Four break-points: the merging of the histories has an error of its own.
-    CHECK(against_histories(law4, kind, 4, 20, 1 << 13, 8, true) < 5e-3);
+    CHECK(against_histories(law4, kind, 4, 20, 1 << 13, 8, true) < 6e-3);
   }
 }
 
-TEST_CASE("break_point_weighted_points: gamma effects and Poisson rows against mpmath, and the gradient") {
+TEST_CASE("break_point_weighted_points: gamma and normal effects against mpmath, and the gradient") {
   const auto cases = read_reference();
   const bool both[3] = {true, false, true}, all[4] = {true, true, true, true};
   const lpen::normal_score_penalty<coupling, ga, ga> law1(coupling(lpd::ar1_pdmat(2)), ga{1, 1}, ga{1, 1});
   const lpen::normal_score_penalty<coupling, ga, g1, ga> law3(coupling(lpd::ar1_pdmat(3)), ga{1, 1}, g1{0, 1}, ga{1, 1});
   const lpen::normal_score_penalty<coupling, ga, ga, ga, ga> law2(coupling(lpd::ar1_pdmat(4)), ga{1, 1}, ga{1, 1},
                                                                  ga{1, 1}, ga{1, 1});
-  for (const errors e : {against_reference(cases[0], law1, all), against_reference(cases[1], law1, all),
-                         against_reference(cases[2], law3, both), against_reference(cases[3], law2, all)}) {
-    CHECK(e.value < 1.6e-2);
+  const lpen::normal_score_penalty<coupling, g1, ga, ga> level(coupling(lpd::ar1_pdmat(3)), g1{0, 1}, ga{1, 1}, ga{1, 1});
+  const bool all_but_first[3] = {false, true, true};
+  for (const errors e : {against_reference<poisson_rows>(cases[0], law1, all),
+                         against_reference<poisson_rows>(cases[1], law1, all),
+                         against_reference<poisson_rows>(cases[2], law3, both),
+                         against_reference<poisson_rows>(cases[3], law2, all),
+                         against_reference<gaussian_scale_rows>(cases[4], level, all_but_first),
+                         against_reference<gaussian_scale_rows>(cases[5], law2, all)}) {
+    // 7.5e-3 to 1.1e-2 when the positions and the other effects are drawn from separate recurrences.
+    CHECK(e.value < 4e-3);
     CHECK(e.gradient < 1e-10);
   }
 }

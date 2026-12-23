@@ -15,64 +15,123 @@ namespace laplace::engine {
 
 /**
  * \ingroup engine_break_point
- * \brief Rows and design of one subject with random break-points and effects of any law.
+ * \brief Break-points of one explanatory variable that enter one predictor of the rows.
  *
- * The effects are \f$u = (b_1, \dots, b_q, \mathrm{block}_1, \dots, \mathrm{block}_K)\f$, block \f$k\f$ being
- * \f$(d_k, \psi_k)\f$ for `slope`, \f$(g_k, \psi_k)\f$ for `jump` and \f$(d_k, g_k, \psi_k)\f$ for
- * `slope_and_jump`. The predictor of row \f$j\f$ is
- * \f[
- *   \eta_j = o_j + \sum_{l} x_{jl} b_l + \sum_k d_k (z_j - \psi_k)_+ + \sum_k g_k 1(z_j > \psi_k).
- * \f]
- * The effects are totals: the constant part of each one is `shift`, and their law is that of \f$u - \f$ `shift`.
+ * The effects of the set are one block for each break-point \f$k\f$: \f$(d_k, \psi_k)\f$ for `slope`,
+ * \f$(g_k, \psi_k)\f$ for `jump`, \f$(d_k, g_k, \psi_k)\f$ for `slope_and_jump`. It adds
+ * \f$\sum_k d_k (z_j - \psi_k)_+ + \sum_k g_k 1(z_j > \psi_k)\f$ to its predictor of row \f$j\f$. The
+ * break-points of a set are in order; those of different sets are not compared.
  *
- * \see break_point_kind, break_point_points_log_density()
+ * \see break_point_kind, break_point_design
  */
-struct break_point_design {
+struct break_point_set {
   /// Kind of break-point effect.
   break_point_kind kind = break_point_kind::slope;
-  /// Number of break-points \f$K\f$.
+  /// Number of break-points of the set.
   int n_break_points = 0;
-  /// Number \f$q\f$ of the other effects of the subject.
+  /// Predictor that the set enters, from 0.
+  int predictor = 0;
+  /// Explanatory variable, one value for each row, in any order.
+  const double* z = nullptr;
+
+  /// \return Effects of one break-point, its position included: 2 or 3.
+  LAPLACE_HD int block() const { return break_point_effect_count(kind) + 1; }
+  /// \return Effects of the set.
+  LAPLACE_HD int dim() const { return block() * n_break_points; }
+};
+
+/**
+ * \ingroup engine_break_point
+ * \brief Rows and design of one subject with random break-points and effects of any law.
+ *
+ * Each row has \f$R\f$ predictors, one for each parameter of its distribution that is modelled. The effects are
+ * \f$u = (b_1, \dots, b_q, \mathrm{set}_1, \mathrm{set}_2, \dots)\f$. Effect \f$b_l\f$ enters the predictor
+ * `effect_predictor[l]` with the coefficient \f$x_{jl}\f$, and each set of break-points enters its own
+ * (break_point_set). The effects are totals: the constant part of each one is `shift`, and their law is that of
+ * \f$u - \f$ `shift`.
+ *
+ * \see break_point_set, break_point_points_log_density()
+ */
+struct break_point_design {
+  /// Number of predictors \f$R\f$ of a row.
+  int n_predictors = 1;
+  /// Number \f$q\f$ of the effects that are not of a break-point.
   int n_effects = 0;
   /// Number of rows.
   int n_rows = 0;
-  /// Explanatory variable of the break-points, length `n_rows`, in any order.
-  const double* z = nullptr;
-  /// Design of the other effects, `n_rows` rows of `n_effects` entries.
+  /// Number of sets of break-points.
+  int n_sets = 0;
+  /// The sets, length `n_sets`.
+  const break_point_set* sets = nullptr;
+  /// Design of the \f$q\f$ effects, `n_rows` rows of `n_effects` entries.
   const double* x = nullptr;
-  /// Part \f$o_j\f$ of the predictor that holds no effect of the subject, length `n_rows`.
+  /// Predictor that each of the \f$q\f$ effects enters, length `n_effects`. Null: all enter predictor 0.
+  const int* effect_predictor = nullptr;
+  /// Part of the predictors that holds no effect of the subject, `n_rows` rows of `n_predictors` entries.
   const double* offset = nullptr;
   /// Constant part of the effects, length dim().
   const double* shift = nullptr;
 
-  /// \return The number of effects \f$q + (n_d + 1) K\f$.
-  LAPLACE_HD int dim() const { return n_effects + (break_point_effect_count(kind) + 1) * n_break_points; }
+  /// \return The number of effects.
+  LAPLACE_HD int dim() const {
+    int d = n_effects;
+    for (int m = 0; m < n_sets; ++m) d += sets[m].dim();
+    return d;
+  }
+  /// \return The number of break-points of all the sets.
+  LAPLACE_HD int n_positions() const {
+    int k = 0;
+    for (int m = 0; m < n_sets; ++m) k += sets[m].n_break_points;
+    return k;
+  }
+  /// \return Place among the effects of the position of break-point `k`, counted over the sets.
+  LAPLACE_HD int position(int k) const {
+    int at = n_effects, m = 0;
+    for (; k >= sets[m].n_break_points; ++m) {
+      k -= sets[m].n_break_points;
+      at += sets[m].dim();
+    }
+    return at + (k + 1) * sets[m].block() - 1;
+  }
+  /// \return Place among the effects of the `i`-th one that is not a position.
+  LAPLACE_HD int not_position(int i) const {
+    if (i < n_effects) return i;
+    i -= n_effects;
+    int at = n_effects, m = 0;
+    for (; i >= sets[m].dim() - sets[m].n_break_points; ++m) {
+      i -= sets[m].dim() - sets[m].n_break_points;
+      at += sets[m].dim();
+    }
+    return at + i + i / (sets[m].block() - 1);
+  }
 };
 
 /// \ingroup engine_break_point
-/// \return Predictor of row `j` at the effects `u`.
-LAPLACE_HD double break_point_predictor(const break_point_design& s, const double* u, int j) {
-  double eta = s.offset[j];
-  for (int l = 0; l < s.n_effects; ++l) eta += s.x[j * s.n_effects + l] * u[l];
-  const int nd = break_point_effect_count(s.kind);
+/// \brief Writes in `eta` the `s.n_predictors` predictors of row `j` at the effects `u`.
+LAPLACE_HD void break_point_predictors(const break_point_design& s, const double* u, int j, double* eta) {
+  for (int r = 0; r < s.n_predictors; ++r) eta[r] = s.offset[j * s.n_predictors + r];
+  for (int l = 0; l < s.n_effects; ++l)
+    eta[s.effect_predictor == nullptr ? 0 : s.effect_predictor[l]] += s.x[j * s.n_effects + l] * u[l];
   const double* b = u + s.n_effects;
-  for (int k = 0; k < s.n_break_points; ++k, b += nd + 1) {
-    const double h = s.z[j] - b[nd];
-    if (h > 0.0) {
-      if (s.kind == break_point_kind::jump) eta += b[0];
-      else eta += b[0] * h + (nd == 2 ? b[1] : 0.0);
+  for (int m = 0; m < s.n_sets; ++m) {
+    const break_point_set& t = s.sets[m];
+    const int nd = t.block() - 1;
+    for (int k = 0; k < t.n_break_points; ++k, b += nd + 1) {
+      const double h = t.z[j] - b[nd];
+      if (h > 0.0) eta[t.predictor] += t.kind == break_point_kind::jump ? b[0] : b[0] * h + (nd == 2 ? b[1] : 0.0);
     }
   }
-  return eta;
 }
 
 /// \ingroup engine_break_point
-/// \return Whether \f$\psi_1 \le \dots \le \psi_K\f$ at the effects `u`.
+/// \return Whether the break-points of each set are in order, \f$\psi_1 \le \dots \le \psi_K\f$, at the effects `u`.
 LAPLACE_HD bool break_point_in_order(const break_point_design& s, const double* u) {
-  const int nd = break_point_effect_count(s.kind);
-  const double* psi = u + s.n_effects + nd;
-  for (int k = 1; k < s.n_break_points; ++k)
-    if (!(psi[k * (nd + 1)] >= psi[(k - 1) * (nd + 1)])) return false;
+  const double* b = u + s.n_effects;
+  for (int m = 0; m < s.n_sets; b += s.sets[m].dim(), ++m) {
+    const int w = s.sets[m].block();
+    for (int k = 1; k < s.sets[m].n_break_points; ++k)
+      if (!(b[(k + 1) * w - 1] >= b[k * w - 1])) return false;
+  }
   return true;
 }
 
@@ -92,8 +151,8 @@ LAPLACE_HD double break_point_minus_log_law(const P& law, const typename P::stat
 /// \ingroup engine_break_point
 /// \return Doubles of `work` needed by break_point_effects_log_density().
 template <class P>
-LAPLACE_HD int break_point_effects_work_size(const P& law) {
-  return law.dim() + law.scratch_size();
+LAPLACE_HD int break_point_effects_work_size(const break_point_design& s, const P& law) {
+  return s.dim() + law.scratch_size() + s.n_predictors;
 }
 
 /**
@@ -103,8 +162,9 @@ LAPLACE_HD int break_point_effects_work_size(const P& law) {
  * Minus infinity when the break-points are not in order.
  *
  * \param s Design of the subject.
- * \param rows Callable `double(int j, double eta, double* d)`: the log-density of row `j` at the predictor `eta`,
- *   with its first and second derivatives in `eta` in `d[0]` and `d[1]` when `d` is not null.
+ * \param rows Callable `double(int j, const double* eta, double* d)`: the log-density of row `j` at the predictors
+ *   `eta`. When `d` is not null it receives the \f$R\f$ first derivatives, then the \f$R(R + 1)/2\f$ second ones,
+ *   lower triangle by rows.
  * \param law A penalty: minus the log-density of the effects, `criterion_term()` included when it has one, at the
  *   current hyperparameters.
  * \param st State of `law` from `theta_state()`.
@@ -117,10 +177,14 @@ LAPLACE_HD double break_point_effects_log_density(const break_point_design& s, c
   const double none = -distrib::distrib_infinity;
   if (!break_point_in_order(s, u)) return none;
   const int D = s.dim();
+  double* eta = work + D + law.scratch_size();
   for (int i = 0; i < D; ++i) work[i] = u[i] - s.shift[i];
   double v = -detail::break_point_minus_log_law(law, st, work, work + D);
   if (!detail_weighted_points::finite(v)) return none;
-  for (int j = 0; j < s.n_rows; ++j) v += rows(j, break_point_predictor(s, u, j), static_cast<double*>(nullptr));
+  for (int j = 0; j < s.n_rows; ++j) {
+    break_point_predictors(s, u, j, eta);
+    v += rows(j, static_cast<const double*>(eta), static_cast<double*>(nullptr));
+  }
   return detail_weighted_points::finite(v) ? v : none;
 }
 
@@ -139,7 +203,9 @@ struct break_point_points_result {
 /// \return Doubles of `work` needed by break_point_points_log_density().
 template <class P>
 LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s, const P& law, int n_points) {
-  return static_cast<std::size_t>(n_points) + static_cast<std::size_t>(break_point_effects_work_size(law) + s.dim());
+  const int R = s.n_predictors;
+  return static_cast<std::size_t>(n_points) +
+         static_cast<std::size_t>(break_point_effects_work_size(s, law) + s.dim() + R + R * (R + 1) / 2);
 }
 
 /**
@@ -150,7 +216,7 @@ LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s,
  *   \log \frac1N \sum_{r=1}^N \frac{p(y \mid u_r)\, p(u_r - m \mid \theta)}{g(u_r)},
  * \f]
  * with \f$m\f$ = `s.shift`. The points `u` do not move with the parameters, so the value is as smooth as the
- * density of the rows in the predictor and the law of the effects, whatever the kind of the break-points. The
+ * density of the rows in the predictors and the law of the effects, whatever the kind of the break-points. The
  * derivatives are the averages of those of the two logarithms, with weights proportional to the terms of the sum.
  * The value is the integral over the ordered break-points; subtract the log-probability of the order, the same
  * function with `n_rows` 0, for a law restricted to it.
@@ -162,7 +228,7 @@ LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s,
  * \param n_points \f$N\f$.
  * \param u Total effects at the points, `n_points * s.dim()` doubles.
  * \param log_g Log of the density the points were drawn from, in the units of the effects.
- * \param d_offset Output, length `n_rows`: derivative in the offset of each row. Null skips the gradient.
+ * \param d_offset Output, `n_rows` rows of `n_predictors` entries: derivative in `s.offset`. Null skips the gradient.
  * \param d_shift Output, length `s.dim()`: derivative in `s.shift` at fixed total effects.
  * \param d_theta Output, length `law.theta_size()`.
  * \param work Scratch, break_point_points_work_size() doubles.
@@ -171,10 +237,12 @@ template <class Rows, class P>
 LAPLACE_HD break_point_points_result break_point_points_log_density(
     const break_point_design& s, const Rows& rows, const P& law, const typename P::state_type& st, int n_points,
     const double* u, const double* log_g, double* d_offset, double* d_shift, double* d_theta, double* work) {
-  const int D = s.dim(), T = law.theta_size();
+  const int D = s.dim(), R = s.n_predictors, T = law.theta_size();
   double* W = work;
   double* w1 = W + n_points;
-  double* der = w1 + break_point_effects_work_size(law);
+  double* eta = w1 + D + law.scratch_size();
+  double* der = eta + R;
+  double* d = der + D;
   const double inf = distrib::distrib_infinity;
   double top = -inf;
   for (int r = 0; r < n_points; ++r) {
@@ -183,7 +251,7 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
     if (W[r] > top) top = W[r];
   }
   if (d_offset != nullptr) {
-    for (int j = 0; j < s.n_rows; ++j) d_offset[j] = 0.0;
+    for (int j = 0; j < s.n_rows * R; ++j) d_offset[j] = 0.0;
     for (int i = 0; i < D; ++i) d_shift[i] = 0.0;
     for (int i = 0; i < T; ++i) d_theta[i] = 0.0;
   }
@@ -202,9 +270,9 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
     if (!(w > 0.0)) continue;
     const double* ur = u + static_cast<std::size_t>(r) * D;
     for (int j = 0; j < s.n_rows; ++j) {
-      double d[2] = {0.0, 0.0};
-      (void)rows(j, break_point_predictor(s, ur, j), d);
-      d_offset[j] += w * d[0];
+      break_point_predictors(s, ur, j, eta);
+      (void)rows(j, static_cast<const double*>(eta), d);
+      for (int a = 0; a < R; ++a) d_offset[j * R + a] += w * d[a];
     }
     for (int i = 0; i < D; ++i) w1[i] = ur[i] - s.shift[i];
     if (law.template value_dbeta_dk<1, 0>(st, w1, idx, der, w1 + D))
@@ -222,22 +290,16 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
   return res;
 }
 
-/**
- * \ingroup engine_break_point
- * \brief Doubles of `work` needed by break_point_place_points().
- */
-template <class P>
-LAPLACE_HD std::size_t break_point_place_work_size(const break_point_design& s, const P& law,
-                                                   const weighted_points_options& o) {
-  const int D = s.dim(), K = s.n_break_points;
-  return weighted_points_fit_work_size(o, K) + static_cast<std::size_t>(weighted_points_component_size(K)) +
-         static_cast<std::size_t>(break_point_effects_work_size(law) + 11 * D + 2 * D * (D + 1));
-}
-
 namespace detail {
 
 // Effect i in its working coordinate x: exp(x) when positive, x otherwise.
 LAPLACE_HD double break_point_effect(bool positive, double x) { return positive ? Kokkos::exp(x) : x; }
+
+// Doubles used by break_point_conditional after those of break_point_effects_log_density().
+LAPLACE_HD int break_point_conditional_work_size(const break_point_design& s) {
+  const int D = s.dim(), R = s.n_predictors;
+  return 5 * D + 2 * R * D + D * (D + 1) + 2 * R + R * (R + 1) / 2;
+}
 
 // The effects that are not positions, given the positions: the maximum of their density in the working
 // coordinates by Newton steps, and the Cholesky factor of minus the second derivatives there.
@@ -251,13 +313,8 @@ struct break_point_conditional {
   const double* centre;
   double* work;
 
-  LAPLACE_HD int block() const { return break_point_effect_count(s.kind) + 1; }
-  LAPLACE_HD int n_smooth() const { return s.dim() - s.n_break_points; }
-  LAPLACE_HD int position(int k) const { return s.n_effects + k * block() + block() - 1; }
-  // Place in u of the smooth effect i.
-  LAPLACE_HD int smooth(int i) const {
-    return i < s.n_effects ? i : i + (i - s.n_effects) / (block() - 1);
-  }
+  LAPLACE_HD int n_smooth() const { return s.dim() - s.n_positions(); }
+  LAPLACE_HD int smooth(int i) const { return s.not_position(i); }
   LAPLACE_HD double jacobian(const double* x) const {
     double v = 0.0;
     for (int i = 0; i < n_smooth(); ++i)
@@ -272,15 +329,18 @@ struct break_point_conditional {
   // u holds the positions and receives the effects at the maximum; x and L (packed by rows) are outputs. Returns
   // the logarithm of the integral over the smooth effects, by the second-order expansion at the maximum.
   LAPLACE_HD double maximum(double* u, double* x, double* L) const {
-    const int D = s.dim(), m = n_smooth();
-    double* w1 = work + break_point_effects_work_size(law);
+    const int D = s.dim(), R = s.n_predictors, m = n_smooth();
+    double* w1 = work + break_point_effects_work_size(s, law);
     double* g = w1 + D;
     double* der = g + D;
-    double* row = der + D;
-    double* step = row + D;
+    double* step = der + D;
     double* xn = step + D;
-    double* H = xn + D;
+    double* J = xn + D;  // derivatives of the predictors in the effects, R rows of D
+    double* HJ = J + R * D;
+    double* H = HJ + R * D;
     double* A = H + D * (D + 1) / 2;
+    double* eta = A + D * (D + 1) / 2;
+    double* d = eta + R;
     for (int i = 0; i < m; ++i) x[i] = centre[smooth(i)];
     double v = density(x, u);
     if (!detail_weighted_points::finite(v)) return -distrib::distrib_infinity;
@@ -303,20 +363,31 @@ struct break_point_conditional {
           for (int i = 0; i < D; ++i) H[i * (i + 1) / 2 + i] += der[i];
       }
       for (int j = 0; j < s.n_rows; ++j) {
-        double d[2] = {0.0, 0.0};
-        (void)rows(j, break_point_predictor(s, u, j), d);
-        for (int l = 0; l < s.n_effects; ++l) row[l] = s.x[j * s.n_effects + l];
-        for (int k = 0; k < s.n_break_points; ++k) {
-          const int q = s.n_effects + k * block();
-          const double h = s.z[j] - u[q + block() - 1];
-          row[q] = h > 0.0 ? (s.kind == break_point_kind::jump ? 1.0 : h) : 0.0;
-          if (block() == 3) row[q + 1] = h > 0.0 ? 1.0 : 0.0;
-          row[q + block() - 1] = 0.0;
+        break_point_predictors(s, u, j, eta);
+        (void)rows(j, static_cast<const double*>(eta), d);
+        for (int t = 0; t < R * D; ++t) J[t] = 0.0;
+        for (int l = 0; l < s.n_effects; ++l)
+          J[(s.effect_predictor == nullptr ? 0 : s.effect_predictor[l]) * D + l] = s.x[j * s.n_effects + l];
+        for (int e = 0, q = s.n_effects; e < s.n_sets; ++e) {  // the columns of the positions stay zero
+          const break_point_set& c = s.sets[e];
+          for (int k = 0; k < c.n_break_points; ++k, q += c.block()) {
+            const double h = c.z[j] - u[q + c.block() - 1];
+            if (!(h > 0.0)) continue;
+            J[c.predictor * D + q] = c.kind == break_point_kind::jump ? 1.0 : h;
+            if (c.block() == 3) J[c.predictor * D + q + 1] = 1.0;
+          }
         }
-        for (int a = 0, t = 0; a < D; ++a) {
-          g[a] -= d[0] * row[a];
-          for (int b = 0; b <= a; ++b, ++t) H[t] -= d[1] * row[a] * row[b];
-        }
+        for (int a = 0; a < R; ++a)
+          for (int i = 0; i < D; ++i) {
+            double q = 0.0;
+            for (int b = 0; b < R; ++b) q += d[R + (a > b ? a * (a + 1) / 2 + b : b * (b + 1) / 2 + a)] * J[b * D + i];
+            HJ[a * D + i] = q;
+          }
+        for (int r = 0; r < R; ++r)
+          for (int a = 0, t = 0; a < D; ++a) {
+            g[a] -= d[r] * J[r * D + a];
+            for (int b = 0; b <= a; ++b, ++t) H[t] -= J[r * D + a] * HJ[r * D + b];
+          }
       }
       // To the working coordinates, smooth effects only.
       for (int a = 0, t = 0; a < m; ++a) {
@@ -371,6 +442,17 @@ struct break_point_conditional {
 
 }  // namespace detail
 
+/// \ingroup engine_break_point
+/// \return Doubles of `work` needed by break_point_place_points().
+template <class P>
+LAPLACE_HD std::size_t break_point_place_work_size(const break_point_design& s, const P& law,
+                                                   const weighted_points_options& o) {
+  const int D = s.dim(), K = s.n_positions();
+  return weighted_points_fit_work_size(o, K) + static_cast<std::size_t>(weighted_points_component_size(K)) +
+         static_cast<std::size_t>(break_point_effects_work_size(s, law) + 5 * D + D * (D + 1) / 2 +
+                                  detail::break_point_conditional_work_size(s));
+}
+
 /**
  * \ingroup engine_break_point
  * \brief Chooses the points of one subject for break_point_points_log_density().
@@ -394,7 +476,7 @@ struct break_point_conditional {
  * \param o Settings of the fit.
  * \param seed Seed of the draws.
  * \param n_warm Components already in `mixture`, from a fit at nearby parameters; 0 for none.
- * \param mixture weighted_points_mixture_capacity() components of dimension \f$K\f$.
+ * \param mixture weighted_points_mixture_capacity() components of dimension `s.n_positions()`.
  * \param n_points Number of points to draw.
  * \param u Output, `n_points * s.dim()` doubles.
  * \param log_g Output, length `n_points`.
@@ -408,7 +490,7 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
                                                                std::uint64_t seed, int n_warm, double* mixture,
                                                                int n_points, double* u, double* log_g, double* work) {
   namespace d = detail_weighted_points;
-  const int D = s.dim(), K = s.n_break_points, m = D - K;
+  const int D = s.dim(), K = s.n_positions(), m = D - K;
   double* start = work;
   double* cm = start + weighted_points_component_size(K);
   double* cs = cm + D;
@@ -418,16 +500,16 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
   double* L = e + D;
   double* cw = L + D * (D + 1) / 2;
   const detail::break_point_conditional<Rows, P> given{s, rows, law, st, positive, centre, cw};
-  double* fit_work = cw + break_point_effects_work_size(law) + 6 * D + D * (D + 1);
+  double* fit_work = cw + break_point_effects_work_size(s, law) + detail::break_point_conditional_work_size(s);
   for (int k = 0; k < K; ++k) {
-    cm[k] = centre[given.position(k)];
-    cs[k] = sd[given.position(k)];
+    cm[k] = centre[s.position(k)];
+    cs[k] = sd[s.position(k)];
   }
   weighted_points_start(K, cm, cs, o.dof, start);
   const auto positions = [&](const double* p, double* full) {
     double lj = 0.0;
     for (int k = 0; k < K; ++k) {
-      const int i = given.position(k);
+      const int i = s.position(k);
       full[i] = detail::break_point_effect(positive[i], p[k]);
       if (positive[i]) lj += p[k];
     }
@@ -439,7 +521,9 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
     return lj + given.maximum(ux, x, L);
   };
   const weighted_points_fit_result fit = weighted_points_fit(o, K, log_f, start, seed, n_warm, mixture, fit_work);
-  const double ratio = d::recurrence_ratio(K + 2), inner = d::recurrence_ratio(m + 1);
+  // One recurrence for the K + 2 numbers of the positions and the m + 1 of the other effects: two of the same
+  // dimension would be the same sequence, and the two parts of a point would not be independent.
+  const double ratio = d::recurrence_ratio(D + 3), first = Kokkos::pow(ratio, K + 2);
   const double la = Kokkos::log(o.start_share), lb = Kokkos::log1p(-o.start_share);
   const double constant = math::lgamma(0.5 * (o.dof + m)) - math::lgamma(0.5 * o.dof) -
                           0.5 * m * Kokkos::log(o.dof * Kokkos::numbers::pi);
@@ -464,9 +548,9 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
       }
     }
     distrib::counter_uniform_source src{seed + 2000, 0};
-    double step = 1.0;
+    double step = first;
     const auto next = [&]() {
-      step *= inner;
+      step *= ratio;
       double q = distrib::open_unit_uniform(src) + static_cast<double>(r + 1) * step;
       q -= Kokkos::floor(q);
       return q < 0x1.0p-53 ? 0x1.0p-53 : (q > 1.0 - 0x1.0p-53 ? 1.0 - 0x1.0p-53 : q);

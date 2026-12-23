@@ -60,22 +60,22 @@ When components are merged, the derivative holds the division into groups fixed.
 
 ### Weighted points
 
-`<laplace/engine/break_point_weighted_points.hpp>` computes the log-density of the rows for effects of any law and rows of any distribution. \ref laplace::engine::break_point_design "break_point_design" describes the subject: the predictor is
+`<laplace/engine/break_point_weighted_points.hpp>` computes the log-density of the rows for effects of any law and rows of any distribution. \ref laplace::engine::break_point_design "break_point_design" describes the subject. A row has \f$R\f$ predictors, one for each parameter of its distribution that is modelled, for example the mean and the logarithm of the standard deviation. Predictor \f$r\f$ of row \f$j\f$ is
 \f[
-\eta_j = o_j + \sum_{l=1}^{q} x_{jl} b_l + \sum_{k=1}^K d_k (z_j - \psi_k)_+ + \sum_{k=1}^K g_k \mathbf{1}(z_j > \psi_k),
+\eta_{jr} = o_{jr} + \sum_{l \in A_r} x_{jl} b_l + \sum_{s \in B_r} \sum_{k=1}^{K_s} \left[ d_{sk} (z_{sj} - \psi_{sk})_+ + g_{sk} \mathbf{1}(z_{sj} > \psi_{sk}) \right],
 \f]
-with offset \f$o_j\f$, \f$q\f$ effects \f$b_l\f$ with their explanatory variables \f$x_{jl}\f$, and the changes and positions of the break-points. The effects \f$u = (b_1, \dots, b_q, \mathrm{block}_1, \dots, \mathrm{block}_K)\f$ are totals; \f$u - m\f$, with \f$m\f$ the array `shift`, follows the law given by a \ref penalty "penalty", minus the log-density of the effects. For \ref laplace::penalty::normal_score_penalty "normal_score_penalty", which is the density of the normal scores, the functions add its `criterion_term()`, the change of variables from the scores to the effects. The rows are a callable that returns the log-density of a row at a predictor, with its first two derivatives.
+with offset \f$o_{jr}\f$, the effects \f$b_l\f$ that enter predictor \f$r\f$ (\f$A_r\f$) with their explanatory variables \f$x_{jl}\f$, and the sets of break-points that enter it (\f$B_r\f$). A \ref laplace::engine::break_point_set "break_point_set" has its own explanatory variable \f$z_s\f$, kind of change, number of break-points \f$K_s\f$ and predictor; \f$g_{sk} = 0\f$ for a change of slope and \f$d_{sk} = 0\f$ for a jump. The effects \f$u = (b_1, \dots, b_q, \mathrm{set}_1, \mathrm{set}_2, \dots)\f$, each set with one block of changes and position for each break-point, are totals; \f$u - m\f$, with \f$m\f$ the array `shift`, follows the law given by a \ref penalty "penalty", minus the log-density of the effects. For \ref laplace::penalty::normal_score_penalty "normal_score_penalty", which is the density of the normal scores, the functions add its `criterion_term()`, the change of variables from the scores to the effects. The rows are a callable that returns the log-density of a row at its predictors, with the first and second derivatives.
 
 \ref laplace::engine::break_point_points_log_density "break_point_points_log_density()" returns
 \f[
 \ell = \log \frac{1}{N} \sum_{r=1}^{N} \frac{p(y \mid u_r)\, p(u_r - m \mid \theta)}{g(u_r)},
 \f]
-the integral over the ordered positions \f$\psi_1 \le \dots \le \psi_K\f$, from points \f$u_r\f$ drawn from a density \f$g\f$. The points are held fixed in the units of the effects while the parameters move. The rows then change only through the smooth parameters, so \f$\ell\f$ has derivatives although the predictor has a kink or a jump in \f$\psi\f$. The gradient in the offsets, in \f$m\f$ and in the hyperparameters \f$\theta\f$ is the average of the derivatives of the two logarithms with weights proportional to the terms of the sum: it is the derivative of the returned value. With no rows the same function gives the log-probability of the order.
+the integral over the positions in order within each set, \f$\psi_{s1} \le \dots \le \psi_{sK_s}\f$, from points \f$u_r\f$ drawn from a density \f$g\f$. The points are held fixed in the units of the effects while the parameters move. The rows then change only through the smooth parameters, so \f$\ell\f$ has derivatives although the predictor has a kink or a jump in \f$\psi\f$. The gradient in the offsets, in \f$m\f$ and in the hyperparameters \f$\theta\f$ is the average of the derivatives of the two logarithms with weights proportional to the terms of the sum: it is the derivative of the returned value. With no rows the same function gives the log-probability of the order.
 
 \ref laplace::engine::break_point_place_points "break_point_place_points()" chooses the points in two parts.
 
-- The positions come from a mixture of Student t densities fitted by \ref laplace::engine::weighted_points_fit "weighted_points_fit()" to their density given the rows. In that density the other effects are integrated by the second-order expansion at their maximum given \f$\psi\f$, found by Newton steps: given \f$\psi\f$ the predictor is linear in them.
-- At each point the other effects come from a Student t density centred at that maximum, with the curvature found there.
+- The positions come from a mixture of Student t densities fitted by \ref laplace::engine::weighted_points_fit "weighted_points_fit()" to their density given the rows. In that density the other effects are integrated by the second-order expansion at their maximum given \f$\psi\f$, found by Newton steps: given \f$\psi\f$ the predictors are linear in them.
+- At each point the other effects come from a Student t density centred at that maximum, with the curvature found there. The numbers behind the two parts are coordinates of one recurrence, so that the parts are independent.
 
 The expansion decides only where the points fall. `log_g` is the exact density of the draws, so the expansion adds no error to \f$\ell\f$. An effect that is positive is drawn on the logarithmic scale. Where no maximum is found the effects are drawn around the starting values. `effective_share` in the results tells how evenly the points carry the sum (\ref engine_weighted_points).
 
@@ -105,14 +105,14 @@ The gradient was compared with central differences of the value for the three ki
 | Shift of the prior mean of level or slope against the shift of all \f$y_j\f$ | \f$K = 0, \dots, 3\f$ | \f$2.1 \times 10^{-15}\f$ |
 | \f$K = 0\f$, derivative in \f$y\f$ against the closed form | | \f$1.4 \times 10^{-15}\f$ |
 
-The weighted points were compared with the merged histories for Gaussian effects, and for gamma and normal effects joined by a Gaussian copula with Poisson rows against integrals computed with mpmath from the definition (`tools/reference/engine_break_point_effects.py`; one break-point of each kind, and two jump-points with independent effects). The error of the value is that of the sum over the points and decreases as \f$N\f$ grows. For \f$K = 4\f$ the rows are simulated from the model: with rows far from it (log-density near \f$-290\f$ and \f$-360\f$) the merged histories themselves still change by \f$0.7\f$ and \f$4\f$ over \f$R = 2\f$, \f$8\f$ and \f$32\f$, and the points for a jump have an effective share of \f$0.001\f$, a value that is not to be trusted.
+The weighted points were compared with the merged histories for Gaussian effects, and for gamma and normal effects joined by a Gaussian copula against integrals computed with mpmath from the definition (`tools/reference/engine_break_point_effects.py`; Poisson rows with one break-point of each kind and with two jump-points; Gaussian rows with a level in the mean and a change of slope in the logarithm of the standard deviation, and with a jump in the first and a change of slope in the second). The error of the value is that of the sum over the points and decreases as \f$N\f$ grows. For \f$K = 4\f$ the rows are simulated from the model: with rows far from it (log-density near \f$-290\f$ and \f$-360\f$) the merged histories themselves still change by \f$0.7\f$ and \f$4\f$ over \f$R = 2\f$, \f$8\f$ and \f$32\f$, and the points for a jump have an effective share of \f$0.001\f$, a value that is not to be trusted.
 
 | Check of the weighted points | Points | Difference of the logarithm (gcc) | Effective share |
 |---|---|---|---|
-| Gaussian effects, \f$K = 1\f$, against merged histories | \f$32768\f$ | \f$3.1 \times 10^{-3}\f$ | \f$0.85\f$ to \f$0.89\f$ |
-| Gaussian effects, \f$K = 4\f$, against merged histories with \f$R = 8\f$ | \f$8192\f$ | \f$3.1 \times 10^{-3}\f$ | \f$0.70\f$ to \f$0.75\f$ |
-| Gamma effects, \f$K = 1\f$ and \f$2\f$, against mpmath | \f$32768\f$ | \f$1.1 \times 10^{-2}\f$ | \f$0.49\f$ to \f$0.88\f$ |
-| Gradient against differences, relative to its largest entry | \f$256\f$, \f$512\f$ | \f$8.1 \times 10^{-10}\f$ | |
+| Gaussian effects, \f$K = 1\f$, against merged histories | \f$32768\f$ | \f$1.3 \times 10^{-3}\f$ | \f$0.84\f$ to \f$0.89\f$ |
+| Gaussian effects, \f$K = 4\f$, against merged histories with \f$R = 8\f$ | \f$8192\f$ | \f$4.0 \times 10^{-3}\f$ | \f$0.70\f$ to \f$0.75\f$ |
+| Gamma and normal effects, one or two break-points, one or two predictors, against mpmath | \f$32768\f$ | \f$1.7 \times 10^{-3}\f$ | \f$0.43\f$ to \f$0.91\f$ |
+| Gradient against differences, relative to its largest entry | \f$256\f$, \f$512\f$ | \f$2.7 \times 10^{-10}\f$ | |
 
 ### Limits and memory
 
