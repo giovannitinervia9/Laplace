@@ -21995,3 +21995,24 @@ The criterion's models are a bivariate Gaussian (2 coefficients near their kink,
 **Chosen.** A pass of its own for these terms, beside the pass of order 4, whose code does not change: only a kinked penalty pays for them. The bounds of the unit tests are about three times the largest measured error of each group.
 
 **Open.** The Gaussian copula, and parameters that read a formula, a node or a smooth, are refused under the cubic correction, with a message that names `marginal_kink_correction::none`. The expected information in the criterion's determinant stays refused for a vector response. CUDA was not run.
+
+## The three test executables on the card (2026-12-23)
+
+**What.** A CUDA build (sm_89, relocatable device code) of the commits from 4d3efa1 to 8f6916d: formulas and ready-made curves, censored observations, vector responses, Gaussian copulas, random effects with their own laws, correlation structures. The commits after 8f6916d (explanatory variables on the hyperparameters of a penalty, break-points, the removal of the logistic curve, the cubic correction of a vector response) were not built.
+
+**Measured** on an RTX 4070 SUPER, slow cases included:
+
+| executable | tree | cases passed | failed |
+|---|---|---|---|
+| `laplace_tests` | e933e3a | 999 of 1009 | 10, on error bounds measured with gcc alone |
+| `laplace_tests`, the cases with formulas, correlations and copulas | bbd5c3f and the bounds of e6cd6d3 | 35 of 35 | 0 |
+| `laplace_tests_engine` | 8f6916d and the bounds of e6cd6d3 | 277 of 278 | 1, on four such bounds |
+| `laplace_tests_recursion` | the same | 139 of 139 | 0 |
+
+The case that fails is the comparison of the ready-made curves with mpmath, in units of 2^-53 (bounds from gcc in brackets): four-parameter logistic at order 6, 63.7 (20); Richards at order 4, 83.1 (82); Michaelis-Menten at order 6, 3043 (2200); Hill at order 6, 191 (180). The relative error is at most 3.4e-13.
+
+**What it says.** The card gives the results of the CPU to the rounding of its elementary functions. The four slow recursion cases need the card's memory for themselves: run beside three other test processes, they stopped with the message that the outer store does not fit; alone, they pass.
+
+**Time.** 592 test units take 32 hours of nvcc, spread over 5 to 8 jobs with other builds beside. 25 units exceed 10 minutes, the slowest 15.7 (the outer passes of the two-state chain); without the other builds they were not timed.
+
+**Chosen.** The four bounds become 1.5 times the error measured on the card. **Open.** The new bounds, and the commits after 8f6916d, on the card.

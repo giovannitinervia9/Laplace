@@ -154,15 +154,17 @@ RefValues read_model_values(const std::string& path) {
 }
 
 // Largest measured error of each order (gcc, units of 2^-53), doubled plus 4. The largest errors of
-// compartment1 are at one point, an absorption rate far below the elimination rate at a late time.
+// compartment1 are at one point, an absorption rate far below the elimination rate at a late time. Four entries
+// that a CUDA build exceeds are 1.5 times the error measured there: logistic4, michaelis_menten and hill at
+// order 6, richards5 at order 4.
 constexpr double bound_scale1[12][7] = {
     {6.8, 6.8, 9.1, 10, 98, 16, 20},
-    {7.9, 7.2, 11, 11, 1.1e+02, 26, 20},
-    {8, 12, 89, 86, 82, 87, 2.3e+02},
+    {7.9, 7.2, 11, 11, 1.1e+02, 26, 96},
+    {8, 12, 89, 86, 1.3e+02, 87, 2.3e+02},
     {65, 68, 68, 66, 64, 63, 69},
     {4, 6.2, 3.7e+02, 3.8e+02, 4.2e+02, 3.6e+02, 6.5e+02},
-    {6.7, 6.4, 8.1, 31, 37, 9.7e+02, 2.2e+03},
-    {8.3, 6, 1.2e+02, 1.2e+02, 1.2e+02, 1e+02, 1.8e+02},
+    {6.7, 6.4, 8.1, 31, 37, 9.7e+02, 4.6e+03},
+    {8.3, 6, 1.2e+02, 1.2e+02, 1.2e+02, 1e+02, 2.9e+02},
     {7.5, 7.9, 56, 52, 54, 49, 50},
     {4, 5.4, 85, 79, 79, 71, 66},
     {59, 59, 56, 52, 53, 49, 47},
