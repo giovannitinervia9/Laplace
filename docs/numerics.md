@@ -21792,4 +21792,73 @@ Models with a scalar response (`benchmarks/engine_node_layer.cpp`, 32 timings: r
 
 In the engine (`tests/engine/test_copula_*.cpp`): with Gaussian components, against the multivariate Gaussian with covariance D R D, the fit agrees within 3.3e-16 and value, gradient and Hessian of the marginal criterion within 4.4e-16. With gamma and Weibull components and group effects, correlated or shared, gradient and Hessian of the criterion agree with central differences within 5.3e-11 and 9.3e-12 (absolute). A fit of 4000 simulated units with three components and an explanatory variable on the correlation converges in 4 iterations, every estimate within 2.2 standard errors of the truth. With the correlation parameter read through a formula of an earlier node, the row and outer passes agree with central differences of the order below within 1e-8 relative.
 
-**What it says.** The errors stay below 25 units except with the matrix logarithm, where they reach 403 (9e-14 relative). **Open:** the time per unit, the share of it spent on lambda(eta), which is computed for every unit even when all units share the same eta, and CUDA. **Chosen:** test bounds of about three times the largest measured error of each group of cases.
+**What it says.** The errors stay below 25 units except with the matrix logarithm, where they reach 403 (9e-14 relative). The time per unit is in the next section. **Open:** CUDA. **Chosen:** test bounds of about three times the largest measured error of each group of cases.
+
+## Timings of the Gaussian copula (2026-12-23)
+
+**What.** Time per unit of the kernel of `elliptical_copula_distrib` (`743f51b`), and the part of it spent on the map from the parameters eta of the correlation to its log-Cholesky coordinates lambda(eta), which is computed again for every unit even when all units share eta. gcc, one thread, best of 5 repetitions, no other build or test of the library running. Two unrelated processes were computing at the same time (processor load 26 per cent before the run, 32 per cent after it), so the times may be somewhat high. Program: `benchmarks/distrib_copula_unit --all`.
+
+**Measured**, ns per unit. Order 2 is value, gradient and Hessian; orders 3 and 4 include the orders below. Copula: the whole kernel. Map: lambda(eta) alone, with its share of the whole. Components: the laws and the normal scores alone. Gaussian: `mvgaussian1_distrib` in log-Cholesky coordinates, same d. General: `mvgaussian1_distrib` with standard deviations and free correlations, the general kernel for a structure without a kernel of its own. Two values: Gaussian components / gamma components.
+
+| Structure | d | Order | Copula | Map | Share of the map, % | Components | Gaussian | General |
+|---|---|---|---|---|---|---|---|---|
+| ar1 | 2 | 2 | 3973 / 16069 | 151 / 152 | 3.8 / 0.9 | 3255 / 15173 | 191 / 193 | not timed |
+| ar1 | 2 | 3 | 7876 / 32818 | 207 / 211 | 2.6 / 0.6 | 6726 / 32034 | 310 / 308 | not timed |
+| ar1 | 2 | 4 | 16471 / 60029 | 297 / 298 | 1.8 / 0.5 | 11669 / 55839 | 1788 / 1792 | not timed |
+| ar1 | 4 | 2 | 8548 / 32249 | 217 / 218 | 2.5 / 0.7 | 6736 / 30422 | 980 / 991 | not timed |
+| ar1 | 4 | 3 | 18047 / 68227 | 329 / 327 | 1.8 / 0.5 | 13704 / 64435 | 1942 / 1967 | not timed |
+| ar1 | 4 | 4 | 40023 / 127469 | 477 / 476 | 1.2 / 0.4 | 24173 / 110168 | 7993 / 8009 | not timed |
+| ar1 | 8 | 2 | 28355 / 76020 | 360 / 364 | 1.3 / 0.5 | 13343 / 60041 | 15774 / 15784 | not timed |
+| ar1 | 8 | 3 | 71956 / 171386 | 586 / 580 | 0.8 / 0.3 | 27264 / 125296 | 25260 / 25269 | not timed |
+| ar1 | 8 | 4 | 171989 / 345923 | 884 / 890 | 0.5 / 0.3 | 47816 / 221084 | 75147 / 74599 | not timed |
+| unstructured_corr | 2 | 2 | 4134 / 15848 | 179 / 177 | 4.3 / 1.1 | 3312 / 15163 | 194 / 197 | 1614 / 1708 |
+| unstructured_corr | 2 | 3 | 8228 / 34646 | 259 / 272 | 3.2 / 0.8 | 6730 / 32639 | 305 / 321 | 3263 / 3584 |
+| unstructured_corr | 2 | 4 | 16685 / 62499 | 357 / 371 | 2.1 / 0.6 | 11696 / 56510 | 1782 / 1844 | 11035 / 11749 |
+| unstructured_corr | 4 | 2 | 11004 / 34745 | 1422 / 1366 | 12.9 / 3.9 | 6765 / 30844 | 1062 / 1015 | 32091 / 30952 |
+| unstructured_corr | 4 | 3 | 23434 / 74303 | 3500 / 3389 | 14.9 / 4.6 | 13962 / 64371 | 2032 / 1973 | 168726 / 165010 |
+| unstructured_corr | 4 | 4 | 60071 / 148140 | 10388 / 10511 | 17.3 / 7.1 | 24144 / 113043 | 8251 / 8325 | 1079814 / 1082881 |
+
+**What it says.** The map takes at most 3.8 per cent of a unit with AR(1); with a free correlation 2.1 to 4.3 per cent at d = 2 and 12.9 to 17.3 at d = 4 with Gaussian components, 0.6 to 1.1 and 3.9 to 7.1 with gamma ones. The components take most of the time, except at d = 8 with Gaussian components, where the dense Gaussian kernel does. With a free correlation and Gaussian components, the kernel without its components (copula minus components, a difference of two times) is 2.0, 2.2 and 2.2 times faster than the general kernel at d = 2 (orders 2, 3, 4), and 7.6, 17.8 and 30 times at d = 4. **Chosen:** lambda(eta) stays computed per unit. **Not covered:** a free correlation at d = 8, the matrix logarithm of a correlation inside the kernel, more than one thread, CUDA.
+
+## Timings of random effects with their own laws (2026-12-23)
+
+**What.** `normal_score_penalty` (`caaec57`) with two effects per group against the Gaussian prior with standard deviations and a correlation (`distrib_penalty`). gcc, one thread, best of 5 repetitions, no other build or test of the library running. Two unrelated processes were computing at the same time (processor load 26 per cent before the run, 32 per cent after it), so the times may be somewhat high. The timing program is not in the repository.
+
+**Measured**, ns per group, on the penalty alone:
+
+| Law of the two effects | set the hyperparameters | value, orders 1 and 2 | orders 3 and 4 | first derivatives in all the hyperparameters, orders 0 to 4 |
+|---|---|---|---|---|
+| Gaussian prior | 95 | 22 | 6 | 443 |
+| scores, two Gaussian | 60 | 378 | 423 | 9114 |
+| scores, gamma and Gaussian | 60 | 725 | 784 | 30091 |
+| scores, gamma and Student t | 59 | 1955 | 3320 | 63794 |
+
+One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson rows, 4 outer coordinates, from a cold inner fit, ms (in brackets the ratio to the Gaussian prior):
+
+| Law of the two effects | value and gradient | value, gradient and Hessian |
+|---|---|---|
+| Gaussian prior | 17.2 (1.0) | 20.6 (1.0) |
+| scores, two Gaussian | 31.5 (1.8) | 38.3 (1.9) |
+| scores, gamma and Gaussian | 61.5 (3.6) | 78.9 (3.8) |
+
+**What it says.** Most of the added cost per group is in the derivatives in the hyperparameters. The criterion costs 1.8 to 1.9 times the Gaussian prior with two Gaussian laws, 3.6 to 3.8 times with a gamma and a Gaussian. **Not covered:** the criterion with a Student t effect, more than one thread, CUDA.
+
+## Timings of the correlation structures (2026-12-23)
+
+**What.** Time per call of the structures added in `c739e6e` (`graph_pdmat` on a chain, `unit_diagonal_inverse_pdmat` of an AR(1), `matrix_log_corr_pdmat`) beside `ar1_pdmat` and `unstructured_corr_pdmat`; p is the dimension, q the number of parameters. gcc, one thread, best of 5 repetitions, no other build or test of the library running. Two unrelated processes were computing at the same time (processor load 26 per cent before the run, 32 per cent after it), so the times may be somewhat high. The timing program is not in the repository.
+
+**Measured**, ns:
+
+| Structure | p | q | matrix | inverse | all first derivatives | all second derivatives |
+|---|---|---|---|---|---|---|
+| ar1 | 4 | 1 | 22 | 15 | 30 | 40 |
+| unstructured_corr | 4 | 6 | 138 | 160 | 1145 | 4416 |
+| graph, chain | 4 | 3 | 27 | 50 | 163 | 794 |
+| inverse unit diagonal of ar1 | 4 | 1 | 48 | 25 | 100 | 227 |
+| matrix_log_corr | 4 | 6 | 7126 | 7805 | 59913 | 385609 |
+| ar1 | 8 | 1 | 42 | 18 | 52 | 70 |
+| unstructured_corr | 8 | 28 | 832 | 954 | 26453 | 355025 |
+| graph, chain | 8 | 7 | 113 | 239 | 1804 | 16152 |
+| inverse unit diagonal of ar1 | 8 | 1 | 78 | 45 | 195 | 467 |
+
+**What it says.** At p = 4 the second derivatives of the matrix logarithm of a correlation take 386 microseconds, 87 times those of the free correlation with the same six parameters. A chain costs less than the free correlation at every order from the first, the AR(1) forms much less. **Not covered:** the matrix logarithm at p = 8, a graph that is not a chain, more than one thread, CUDA.
