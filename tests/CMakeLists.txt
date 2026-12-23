@@ -172,8 +172,14 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_finite_mixture_kernel.cpp
   distrib/test_truncated.cpp
   distrib/test_truncated_tails.cpp
-  distrib/test_censored_continuous.cpp
-  distrib/test_censored_discrete.cpp
+  distrib/test_censored_gaussian1.cpp
+  distrib/test_censored_truncated_gaussian1.cpp
+  distrib/test_censored_gamma1.cpp
+  distrib/test_censored_truncated_gamma1.cpp
+  distrib/test_censored_poisson.cpp
+  distrib/test_censored_truncated_poisson.cpp
+  distrib/test_censored_negbin2.cpp
+  distrib/test_censored_truncated_negbin2.cpp
   distrib/test_censored_compositions.cpp
   distrib/test_normal_score_gaussian_gamma.cpp
   distrib/test_normal_score_weibull_student.cpp

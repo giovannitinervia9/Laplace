@@ -186,19 +186,19 @@ RefValues read_formula_values(const std::string& path) {
   return ref;
 }
 
-// Bounds, twice the errors measured with gcc, in units of 2^-53 times the largest entry of the same order at the same
+// Bounds, twice the errors measured with gcc or 1.5 times those of the CUDA build where these are larger, in units of 2^-53 times the largest entry of the same order at the same
 // point, one row per formula of formula_specs().
 constexpr double program_bound[10][7] = {
-    {3.0, 7.6, 9.3, 9.6, 33.0, 74.0, 58.0},  // logistic
+    {3.0, 7.6, 9.3, 9.6, 51.0, 74.0, 480.0},  // logistic
     {49.0, 52.0, 54.0, 46.0, 61.0, 180.0, 360.0},  // gompertz
     {2.0, 5.0, 28.0, 320.0, 53.0, 200.0, 290.0},  // weibull
     {2.5, 4.0, 55.0, 620.0, 8400.0, 1.7e4, 4.5e5},  // hill
     {3.2, 3.8, 51.0, 52.0, 51.0, 50.0, 82.0},  // richards
-    {38.0, 39.0, 37.0, 46.0, 210.0, 2300.0, 6.5e4},  // gammapulse
+    {38.0, 39.0, 37.0, 88.0, 1100.0, 1.3e4, 6.5e4},  // gammapulse
     {5.1, 2.3, 3.7, 8.3, 62.0, 7.2, 130.0},  // probit
     {6.8, 8.3, 9.0, 11.0, 25.0, 85.0, 720.0},  // compartment
     {2.5, 2.5, 3.5, 4.0, 3.5, 6.3, 8.6},  // nested
-    {2.4, 3.0, 3.8, 3.3, 15.0, 6.3, 46.0},  // elementary
+    {2.4, 3.0, 3.8, 3.3, 15.0, 18.0, 46.0},  // elementary
 };
 
 // Bounds, three times the measured errors, at two points where the formula as written cancels, which the program keeps:
@@ -206,7 +206,7 @@ constexpr double program_bound[10][7] = {
 // in a are sums of large terms of both signs.
 constexpr double cancelling_bound[2][7] = {
     {2.0, 280.0, 3.3e5, 7.4e5, 2.8e6, 1.2e8, 7.6e8},  // hill (cancelling)
-    {2.0, 12.0, 110.0, 850.0, 3900.0, 5.3e4, 2.1e7},  // gammapulse (cancelling)
+    {2.0, 12.0, 110.0, 1300.0, 3900.0, 5.3e4, 2.1e7},  // gammapulse (cancelling)
 };
 
 double bound_at(std::size_t formula, std::size_t point, int order) {

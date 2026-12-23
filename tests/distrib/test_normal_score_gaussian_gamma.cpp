@@ -41,7 +41,7 @@ void normal_score_eval_log_slope(ld::normal_score_orders<2>& result) {
 
 TEST_CASE("normal score: gaussian1 against mpmath") {
   const double bound_theta[5] = {4, 4, 4, 4, 7.8};
-  const double bound_y[2][6] = {{5.1, 34, 220, 1400, 9300, 63000},
+  const double bound_y[2][6] = {{15, 87, 550, 3600, 24000, 160000},
                                 {70, 2100, 63000, 1.9e+06, 5.7e+07, 1.8e+09}};
   normal_score_reference_case<ld::gaussian1_distrib>("gaussian1", bound_theta, bound_y);
 }

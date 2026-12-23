@@ -168,6 +168,7 @@ void censored_reference_case(const char* label, const char* law, int which, cons
           fields[1] = exit_;
         }
         const L d = ld::distrib_at_unit(proto, theta, fields);
+        (void)out;  // nvcc: no first capture inside an if constexpr
         if constexpr (L::kind == ld::distrib_kind::continuous) {
           out(i, 0) = d.logpdf(lower);
         } else {

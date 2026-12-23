@@ -19,6 +19,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -486,10 +487,13 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
   return st.set.data();
 }
 
+// the execution space whose thread index is read on the host; not exec itself, which has none on a device
+using slot_exec = std::conditional_t<host_exec, exec, Kokkos::DefaultHostExecutionSpace>;
+
 LAPLACE_HD int acquire_slots(const formula_set& s, int i) {
   if constexpr (host_exec) {
     (void)s, (void)i;
-    return static_cast<int>(exec::impl_hardware_thread_id());
+    return static_cast<int>(slot_exec::impl_hardware_thread_id());
   } else {
     int t = (i / 16) % s.threads;
     while (Kokkos::atomic_compare_exchange(&s.locks[t], 0, 1) != 0) t = (t + 1) % s.threads;

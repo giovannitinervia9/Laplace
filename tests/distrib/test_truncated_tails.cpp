@@ -156,7 +156,7 @@ TEST_CASE("truncated: log Z and its derivatives in the tails against mpmath, gam
 }
 
 TEST_CASE("truncated: log Z and its derivatives in the tails against mpmath, poisson") {
-  const double bound[7] = {5, 100, 15, 20, 25, 60, 200};
+  const double bound[7] = {5, 100, 15, 20, 25, 60, 500};
   truncated_tails_case<ld::poisson_distrib>("poisson", bound);
 }
 

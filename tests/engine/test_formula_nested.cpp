@@ -54,6 +54,7 @@ template <class D, int K>
 void eval_nested_unit_program_kernel(const le::row_model_view& M, D instance, const d1view& xd, const d2view& out) {
   Kokkos::parallel_for(
       "test_formula_nested::eval_unit_program", M.n, KOKKOS_LAMBDA(const int i) {
+        (void)out;  // nvcc: no first capture inside an if constexpr
         const double* rec = &M.unit_record(i, 0);
         double v[le::row_value_capacity];
         le::detail_layer::forward_all_values<false>(M, i, xd.data(), v);

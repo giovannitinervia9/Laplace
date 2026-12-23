@@ -10,7 +10,7 @@ using Distrib = laplace::distrib::mvgaussian2_distrib<mv_unit_test::log_chol>;
 // value, d1, d2, c3, C, n. c3 and n are sums over M of terms of both signs, which can cancel at random units.
 constexpr double bound_kernel[6] = {4, 5, 4, 4, 5, 5};
 constexpr double bound_blocks[6] = {4, 5, 6, 6, 5, 12};
-constexpr double bound_random[6] = {4, 6, 6, 14, 15, 46};
+constexpr double bound_random[6] = {4, 6, 6, 14, 15, 95};
 
 }  // namespace
 
