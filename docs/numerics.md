@@ -21652,3 +21652,34 @@ With two Gaussian margins the criterion equals the one with the Gaussian prior o
 **What it says.** The factor of about `abs(z)` per order that the scores' derivatives lose shows in single high orders of `P`, where the derivatives of a nearly Gaussian margin are small differences of large terms. It does not reach the criterion: those orders are small there, and the gradient keeps 11 digits with scores up to 7.5.
 
 **Open.** Not combined with a kinked penalty in the same model nor with the expected information in the determinant: both are refused. No proximal operator. CUDA was not run; no speed measured.
+
+## Ready-made nonlinear curves (2026-12-23)
+
+**What.** Twelve growth, dose-response and kinetic curves (`include/laplace/engine/nonlinear_models.hpp`), each a formula text given to a formula node by `add_nonlinear_model()`: `logistic3`, `logistic4`, `richards5`, `gompertz`, `weibull_growth`, `michaelis_menten`, `hill`, `asymptotic_exponential`, `von_bertalanffy`, `biexponential`, `compartment1`, `gamma_pulse`.
+
+**How.** The text is written so that the value does not cancel: each level is multiplied by its own weight, computed from its own tail (`plogis(z)` and `plogis(-z)`, `expm1`, `pcloglog`, `softplus`), and the compartment curve is written with `exprel`, which gives its limit where the two rates are equal. A log link is written into the text: `log(K)` with `K = exp(eta)` is `eta`. The three curves that read `log t` get a column with -1e5 at `t = 0`, where their weights underflow to 0 for a shape above 0.0075.
+
+**Measured** (`tests/engine/test_nonlinear_models.cpp`; references by `tools/reference/nonlinear_models.py`, SymPy derivatives of the usual form of each curve evaluated by mpmath with the precision doubled from 200 bits until two results agree to 2^-160). Largest error in units of 2^-53, relative to the largest derivative of the same order at the point, in the coordinates of the default links; 4 to 20 points per curve, in both tails, at `t = 0` and, for the compartment curve, at equal rates. For `richards5` 60 derivatives of each of the orders 4 to 6 are compared.
+
+| curve | order 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| `logistic3` | 1.39 | 1.42 | 2.55 | 3.06 | 47.2 | 5.94 | 7.78 |
+| `logistic4` | 1.95 | 1.61 | 3.61 | 3.67 | 55.3 | 11.1 | 8 |
+| `richards5` | 2 | 4.07 | 42.7 | 40.9 | 38.9 | 41.3 | 115 |
+| `gompertz` | 30.3 | 31.9 | 31.9 | 31.1 | 30.2 | 29.4 | 32.5 |
+| `weibull_growth` | 0 | 1.1 | 185 | 190 | 210 | 176 | 323 |
+| `michaelis_menten` | 1.33 | 1.2 | 2.06 | 13.7 | 16.4 | 482 | 1090 |
+| `hill` | 2.13 | 1 | 55.5 | 57.8 | 57.2 | 50.4 | 89.5 |
+| `asymptotic_exponential` | 1.73 | 1.97 | 26.2 | 24.1 | 24.8 | 22.5 | 22.8 |
+| `von_bertalanffy` | 0 | 0.696 | 40.4 | 37.4 | 37.3 | 33.6 | 31.1 |
+| `biexponential` | 27.4 | 27.5 | 26.2 | 24.1 | 24.3 | 22.5 | 21.4 |
+| `compartment1` | 56.1 | 96.3 | 2090 | 74600 | 7.54e5 | 1.76e7 | 7.81e8 |
+| `gamma_pulse` | 220 | 219 | 218 | 217 | 214 | 214 | 212 |
+
+At one interior point per curve and in the natural parameters (identity links) the largest error is 20.2 to order 6, except `richards5`, 299 at order 6.
+
+A Gaussian model written with each curve against the same model with the usual form as a formula, 40 units at interior points (`tests/engine/test_nonlinear_models_node.cpp`): value, gradient, observed and expected information, and the outer passes of orders 3 and 4 agree within 4.6e-15.
+
+**What it says.** Where a curve has an exponential of an exponential far from its centre, the error is that of the exponent: 40 for `exp(-r t)` at `r t = 37`, 220 for the gamma pulse of shape 20 at `t = 1e-4`, where the exponent is -185. The largest error of `compartment1` is at an absorption rate 20 times below the elimination rate and `D = 4`, `t = 200` (`ke t = 27`): the derivatives in the elimination rate are sums of terms of size `(ke t)^k` that nearly cancel, and about nine digits are left at order 5 and seven at order 6. At the other 19 points of that curve the largest errors of orders 0 to 6 are 28.4, 59.0, 57.2, 93.2, 142, 327 and 560. `michaelis_menten` loses three digits at order 6 at `x = 1e-6`.
+
+**Open.** CUDA was not run; the time of a fit was not measured for these curves.

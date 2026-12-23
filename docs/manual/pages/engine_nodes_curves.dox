@@ -1,0 +1,110 @@
+/**
+\addtogroup engine_nodes_curves
+
+### Ready-made nonlinear curves
+
+Include `<laplace/engine/nonlinear_models.hpp>` to add one of twelve standard growth, dose-response, or kinetic curves to a `row_model_spec` via \ref laplace::engine::add_nonlinear_model "add_nonlinear_model(spec, kind, values, columns, links)". Each curve is added as a `formula` node and returns its value index, to be placed in `param_value` or read by a later node. In `values`, entry `values[j]` is the model value index read by the \f$j\f$-th parameter (a linear predictor or an earlier node), so every parameter can carry its own covariates, smooth terms, and random effects. In `row_model_spec`, `n_predictors` must be set before calling `add_nonlinear_model()`. A curve has no kernel of its own: everything on \ref engine_nodes_formula "the formula node page" holds, including the need to link `Laplace::formula` (SymEngine).
+
+### The twelve curves
+
+The function \ref laplace::engine::nonlinear_model_table "nonlinear_model_table()" stores the twelve \ref laplace::engine::nonlinear_model_entry "nonlinear_model_entry" records indexed by \ref laplace::engine::nonlinear_model_kind "nonlinear_model_kind", and \ref laplace::engine::nonlinear_model "nonlinear_model(kind)" returns one entry. Each \ref laplace::engine::nonlinear_model_parameter "nonlinear_model_parameter" specifies a parameter name, whether it is positive, and its meaning. Writing \f$z = (t - x_m) / s\f$ for the four curves centered at \f$x_m\f$, the curves in their usual mathematical form, their parameters in the order of `values`, their default links, and their data columns are:
+
+| Curve | Formula | Parameters (order of `values`) | Default links | Data columns |
+|---|---|---|---|---|
+| `logistic3` | \f$A / (1 + e^{-z})\f$ | `A` (plateau), `xm` (the \f$t\f$ of half the plateau), `s` (scale: the rise from \f$5\f$ to \f$95\f$ per cent takes \f$5.9\,s\f$) | `identity`, `identity`, `log` | `t` |
+| `logistic4` | \f$L + (A - L) / (1 + e^{-z})\f$ | `L` (level before the rise), `A` (level after it), `xm` (the \f$t\f$ halfway between them), `s` (scale) | `identity`, `identity`, `identity`, `log` | `t` |
+| `richards5` | \f$L + (A - L)(1 + \nu e^{-z})^{-1/\nu}\f$ | `L` (level before the rise), `A` (level after it), `xm` (inflection), `s` (scale), `nu` (asymmetry: \f$1\f$ is the logistic, the limit \f$0\f$ the Gompertz) | `identity`, `identity`, `identity`, `log`, `log` | `t` |
+| `gompertz` | \f$A \exp(-e^{-z})\f$ | `A` (plateau), `xm` (inflection, where the curve is \f$A / e\f$), `s` (scale) | `identity`, `identity`, `log` | `t` |
+| `weibull_growth` | \f$L + (A - L)(1 - \exp(-(t / b)^h))\f$ | `L` (value at \f$t = 0\f$), `A` (plateau), `b` (the \f$t\f$ at which \f$63\f$ per cent of the change is done), `h` (shape) | `identity`, `identity`, `log`, `log` | `t` |
+| `michaelis_menten` | \f$A x / (K + x)\f$ | `A` (plateau), `K` (the \f$x\f$ of half the plateau) | `identity`, `log` | `x` |
+| `hill` | \f$L + (A - L) x^h / (K^h + x^h)\f$ | `L` (value at \f$x = 0\f$), `A` (plateau), `K` (the \f$x\f$ halfway), `h` (slope) | `identity`, `identity`, `log`, `log` | `x` |
+| `asymptotic_exponential` | \f$A + (L - A) e^{-r t}\f$ | `L` (value at \f$t = 0\f$), `A` (plateau), `r` (rate) | `identity`, `identity`, `log` | `t` |
+| `von_bertalanffy` | \f$A(1 - e^{-r(t - t_0)})\f$ | `A` (plateau), `r` (rate), `t0` (the \f$t\f$ at which the curve is \f$0\f$) | `identity`, `log`, `identity` | `t` |
+| `biexponential` | \f$A_1 e^{-r_1 t} + A_2 e^{-r_2 t}\f$ | `A1` (first amplitude), `r1` (first rate), `A2` (second amplitude), `r2` (second rate) | `identity`, `log`, `identity`, `log` | `t` |
+| `compartment1` | \f$\frac{D k_a}{V(k_a - k_e)}(e^{-k_e t} - e^{-k_a t})\f$, \f$k_e = \mathrm{Cl} / V\f$, after one oral dose \f$D\f$ | `ka` (absorption rate), `Cl` (clearance), `V` (volume of distribution) | `log`, `log`, `log` | `D`, `t` |
+| `gamma_pulse` | \f$A (t / t_m)^h e^{h(1 - t / t_m)}\f$ | `A` (height of the peak), `tm` (time of the peak), `h` (shape, larger is narrower) | `identity`, `log`, `log` | `t` |
+
+In `richards5`, setting \f$\nu = 1\f$ gives `logistic4` and taking the limit \f$\nu \to 0\f$ gives the Gompertz curve between \f$L\f$ and \f$A\f$; for every \f$\nu\f$, \f$x_m\f$ is the inflection point. In `biexponential`, exchanging \f$(A_1, r_1)\f$ with \f$(A_2, r_2)\f$ gives the same curve. In `compartment1`, exchanging \f$k_a\f$ and \f$k_e\f$ while changing \f$V\f$ to \f$V k_e / k_a\f$ gives the same curve. Nothing in the library orders those parameters.
+
+### Links and conditioned formulas
+
+Parameter links default to \ref laplace::engine::nonlinear_model_default_links "nonlinear_model_default_links(kind)", which selects `log` for positive parameters and `identity` for the others. The caller may instead pass one `bijector::scalar_bijector` per parameter in `links`. A plain `log` link is rewritten directly into the formula text so that `log(K)` with \f$K = \exp(\eta)\f$ evaluates to \f$\eta\f$ directly (written as `K` in the rewritten formula with `K` bound to \f$\eta\f$), with no `exp` followed by `log`. Any link other than the plain `log` and the `identity` prepends a `link` node before the curve's `formula` node. With an `identity` link on a positive parameter, nothing checks that the parameter is positive.
+
+The formula text passed to the `formula` node is not written in the elementary form above. Instead, \ref laplace::engine::nonlinear_model_formula "nonlinear_model_formula(kind, links)" returns the text given to the node: the two weights of \f$L\f$ and \f$A\f$ are each evaluated from their own tail via `plogis(z)` and `plogis(-z)`, `expm1`, `pcloglog`, and `softplus`, and `compartment1` is written with `exprel` so that the value does not cancel and the curve takes its limit at \f$k_a = k_e\f$.
+
+### Values at zero
+
+For `weibull_growth`, `hill`, and `gamma_pulse`, the formula reads `log_t` from a data column appended to `spec.data_column` by `add_nonlinear_model()`. That column is computed on the host from the caller's time or dose column by \ref laplace::engine::nonlinear_model_log_time "nonlinear_model_log_time()", which evaluates \f$\log t_i\f$ for \f$t_i > 0\f$ and substitutes \f$-10^5\f$ for \f$\log 0\f$. For a shape parameter \f$h > 0.0075\f$, the weights underflow to \f$0\f$ at zero, so the curve and its derivatives take their limits. Any negative or NaN entry throws `std::invalid_argument` naming its index and value.
+
+### Refusals
+
+All functions validate their arguments on the host and throw `std::invalid_argument`. In `add_nonlinear_model()`, a wrong number of `values`, of `columns`, or of non-empty `links`, or a data column index that does not exist in `spec.data_column`, throws `std::invalid_argument` naming the curve; `nonlinear_model_formula()` likewise names the curve when `links` has the wrong length, and `nonlinear_model()` throws on an unknown enumerator.
+
+### Example
+
+The following function builds a Gaussian model (`gaussian1`) whose mean follows a Hill curve with four linear predictors for `L`, `A`, `K`, and `h`, a fifth predictor for \f$\log \sigma\f$, and dose \f$x\f$ in data column \f$0\f$:
+
+\code{.cpp}
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/nonlinear_models.hpp>
+#include <laplace/engine/row_model.hpp>
+
+#include <vector>
+
+laplace::engine::row_model build_hill_model(
+    const std::vector<double>& y, const std::vector<double>& x) {
+  namespace le = laplace::engine;
+  namespace lb = laplace::bijector;
+
+  const std::vector<double> ones(y.size(), 1.0);
+  le::row_model_spec spec;
+  spec.n_predictors = 5;
+  spec.n_global = 5;
+  spec.y = y;
+  spec.design = {
+      le::design_column(0, ones, 0),
+      le::design_column(1, ones, 1),
+      le::design_column(2, ones, 2),
+      le::design_column(3, ones, 3),
+      le::design_column(4, ones, 4),
+  };
+  spec.data_column = {x};
+
+  const int mu_val = le::add_nonlinear_model(
+      spec, le::nonlinear_model_kind::hill, {0, 1, 2, 3}, {0});
+
+  le::pointwise_node sigma_node;
+  sigma_node.kind = le::pointwise_node_kind::link;
+  sigma_node.input[0] = 4;
+  sigma_node.link = lb::scalar_bijector{lb::scalar_bijector_map::log};
+  spec.nodes.push_back(sigma_node);
+  const int sigma_val = spec.n_predictors + 1;  // value 6: exp(eta_4)
+
+  spec.distrib = 0;
+  spec.param_value = {mu_val, sigma_val};
+  return le::build_row_model(spec, laplace::distrib::gaussian1_distrib::n_params);
+}
+\endcode
+
+### Accuracy
+
+Errors of the value and of the derivatives in the coordinates of the default links, in units of \f$2^{-53}\f$ relative to the largest derivative of the same order at the point, against mpmath values of SymPy derivatives of the usual forms (`tools/reference/nonlinear_models.py`). The largest over 4 to 20 points per curve, in both tails and at \f$t = 0\f$ where the curve is defined there, on the CPU:
+
+| curve | order 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| `logistic3` | 1.39 | 1.42 | 2.55 | 3.06 | 47.2 | 5.94 | 7.78 |
+| `logistic4` | 1.95 | 1.61 | 3.61 | 3.67 | 55.3 | 11.1 | 8 |
+| `richards5` | 2 | 4.07 | 42.7 | 40.9 | 38.9 | 41.3 | 115 |
+| `gompertz` | 30.3 | 31.9 | 31.9 | 31.1 | 30.2 | 29.4 | 32.5 |
+| `weibull_growth` | 0 | 1.1 | 185 | 190 | 210 | 176 | 323 |
+| `michaelis_menten` | 1.33 | 1.2 | 2.06 | 13.7 | 16.4 | 482 | 1090 |
+| `hill` | 2.13 | 1 | 55.5 | 57.8 | 57.2 | 50.4 | 89.5 |
+| `asymptotic_exponential` | 1.73 | 1.97 | 26.2 | 24.1 | 24.8 | 22.5 | 22.8 |
+| `von_bertalanffy` | 0 | 0.696 | 40.4 | 37.4 | 37.3 | 33.6 | 31.1 |
+| `biexponential` | 27.4 | 27.5 | 26.2 | 24.1 | 24.3 | 22.5 | 21.4 |
+| `compartment1` | 56.1 | 96.3 | 2090 | 74600 | 7.54e5 | 1.76e7 | 7.81e8 |
+| `gamma_pulse` | 220 | 219 | 218 | 217 | 214 | 214 | 212 |
+
+The errors of `compartment1` in the table all come from one point, where absorption is slow and the time late: an absorption rate \f$20\f$ times below the elimination rate and \f$k_e t = 27\f$. There, terms of size \f$(k_e t)^k\f$ nearly cancel in the derivatives of order \f$k\f$, and about nine digits are left at order \f$5\f$ and seven at order \f$6\f$; at its other points the largest error is \f$327\f$ to order \f$5\f$ and \f$560\f$ at order \f$6\f$. The largest error of `michaelis_menten` is at order \f$6\f$, at \f$x / K = 10^{-6}\f$.
+*/

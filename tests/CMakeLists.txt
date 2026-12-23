@@ -545,6 +545,7 @@ if(TARGET laplace_formula)
   list(APPEND LAPLACE_TEST_SOURCES formula/test_program.cpp formula/test_compile_formula.cpp
   formula/test_substitute.cpp
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
+    engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
