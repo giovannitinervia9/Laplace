@@ -21959,3 +21959,39 @@ The criterion and the two estimates agree within 1.7e-15 relative. The formula's
 **Open.** The time of the new tree against its parent, on this model and on models without a curve, is not measured yet. CUDA was not run.
 
 **Chosen:** the formula. The kinds that follow `logistic_curve` in the enumeration move down by one.
+
+## The cubic correction with a vector response (2026-12-23)
+
+**What.** With a lasso, or another penalty with kinks of finite slope, the marginal criterion adds the cubic correction C3. Its value and derivatives read the fourth and fifth derivatives of each unit's log-density together with the third moment of the near coordinates. These terms now exist for a vector response: Gaussian and Student t, by covariance and by precision over log-Cholesky, multinomial and Dirichlet, with every parameter read directly or through a link. `distrib::mv_unit_triples<D>` (`include/laplace/distrib/multivariate_unit_triples.hpp`) gives a unit's contractions, `assemble_vector_cumulant_rows()` (`include/laplace/engine/detail/vector_unit_cumulants.hpp`) sums them over the units.
+
+**How.** All the new outputs are sums over triples of directions, sum_t c_t D^4 l[u_t, v_t, w_t, .] and sum_t c_t D^5 l[u_t, v_t, w_t, xi_a, xi_b]. The law evaluates them on the subsets of the five directions. The links enter there: each entry of the location, of the factor and of the shape depends on one predictor, so its derivative along a set of directions is one derivative of the link times a product. No chain rule of order 5 follows. When there are more directions than predictors the pairs are taken over the predictors' unit vectors.
+
+**Accuracy**, gcc, of the unit derivatives against mpmath with 200 digits, by central differences of the log-density itself (`tools/reference/mv_unit_triples_reference.py`, 35 cases), in units of 2^-52 of the largest entry of the output:
+
+| law | order 4 | order 5 |
+|---|---|---|
+| mvgaussian1 | 5.51 | 13.2 |
+| mvgaussian2 | 2.20 | 2.22 |
+| mvstudent_t1 | 34.3 | 241 |
+| mvstudent_t2 | 12.5 | 27.3 |
+| multinomial | 1.30 | 4.23 |
+| dirichlet | 9.48 | 121 |
+
+In the engine (`tests/engine/test_vector_cumulants.cpp`, `test_vector_kinked_*.cpp`, gcc, 4 threads):
+
+| check | largest error |
+|---|---|
+| phi, h_ab, k_ab against differences of the passes of orders 3 and 4 | 4.5e-10 |
+| d = 1 with a lasso, against the scalar Gaussian: value, gradient, Hessian | 2.1e-16, 7.2e-16, 2.0e-16 |
+| gradient of the criterion against differences | 4.9e-9 |
+| Hessian of the criterion against differences of the gradient | 2.4e-10 |
+
+The criterion's models are a bivariate Gaussian (2 coefficients near their kink, C3 = 0.0143), a bivariate Student t (3, 0.0062) and a multinomial (4, -0.0019), each with the orthant sum and with Expectation Propagation.
+
+**What it says.** The figures against differences are of the size of the differences' own errors. The error of the Student t by covariance at order 5, 241 units, is 5e-14 relative.
+
+**Time.** Not measured yet. The benchmark `engine_vector_unit` has two columns for this pass, `moment4_ms` and `moment5_ms`.
+
+**Chosen.** A pass of its own for these terms, beside the pass of order 4, whose code does not change: only a kinked penalty pays for them. The bounds of the unit tests are about three times the largest measured error of each group.
+
+**Open.** The Gaussian copula, and parameters that read a formula, a node or a smooth, are refused under the cubic correction, with a message that names `marginal_kink_correction::none`. The expected information in the criterion's determinant stays refused for a vector response. CUDA was not run.

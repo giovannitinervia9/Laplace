@@ -605,7 +605,9 @@ class laplace_marginal_criterion {
    * of Expectation Propagation (see kink_correction_in_use()). On the route of Expectation Propagation, `cubic`
    * evaluates \f$V_B^{\mathrm{EP}} + C_3^{\mathrm{EP}}\f$ and its exact gradient and Hessian using EP's Gaussian
    * near law in `value()`, `value_gradient()`, and `value_gradient_curvature()`. Without a kinked penalty the switch has no effect,
-   * and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. Drops the cached evaluation.
+   * and when no kink index is near its kink (\f$k = 0\f$) \f$C_3 = 0\f$. With a multivariate distrib `cubic` needs
+   * distrib::mv_unit_has_triples and parameters that read a linear predictor directly or through a link: for any other
+   * vector model the first evaluation throws `std::invalid_argument`, and `none` is to be set. Drops the cached evaluation.
    * \param correction The correction.
    * \see marginal_kink_correction, \ref engine
    */
@@ -780,6 +782,7 @@ class laplace_marginal_criterion {
     if (model_->rec.n_series > 0 || model_->latent.n_classes > 0)
       throw std::invalid_argument("laplace_marginal_criterion: the cubic correction on a model with a recursion or a "
                                   "latent class per group is not in this version; set marginal_kink_correction::none");
+    detail_vector::check_cumulant_model<List>(*model_, "laplace_marginal_criterion");
     return true;
   }
   bool ep_on() const {

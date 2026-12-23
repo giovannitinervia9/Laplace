@@ -36,6 +36,16 @@ c_{3, r} = \sum_{j:\, r(j) = r} \Bigl( g_j'\bigl(\tilde{c}_{3, j} + \sum_{k=0}^{
 \f]
 where \f$N_j = M_{r(j) r(j)}\f$, \f$s_j = g_j'' N_j\f$, \f$u_j = \sum_{k=0}^{P-1} \ell_{jk} g_k' M_{r(j) r(k)}\f$, and \f$\tilde{c}_3\f$ is the kernel's contracted third-derivative vector.
 
+### Terms of the third moment
+
+With a kinked penalty, the cubic correction of the criterion (\ref engine_kinked "Penalties with kinks") needs three more outputs, in which a mean vector \f$m\f$ and a third cumulant \f$\kappa\f$ over \f$J\f$ vectors \f$w_0, \dots, w_{J-1}\f$ enter. They are defined on \ref engine_outer_passes "the outer passes page" as \f$\varphi\f$, \f$h_{ab}\f$, and \f$k_{ab}\f$. `assemble_vector_cumulant_rows<D, Order>()` in `<laplace/engine/detail/vector_unit_cumulants.hpp>` computes them and adds them to the output of the pass of order \f$4\f$: \f$\varphi\f$ at `Order` \f$4\f$ and all three at `Order` \f$5\f$. Each one is a sum over triples of directions, evaluated by \ref laplace::distrib::mv_unit_triples "mv_unit_triples\<D\>" in the space of the linear predictors of the unit, with \f$M\f$ and \f$\xi_a\f$ as above and \f$e_p\f$ the \f$p\f$-th unit vector:
+\f[
+\sum_{p=0}^{R-1} D^k \ell_i[e_p, M e_p, m, \cdot\,] \qquad \text{and} \qquad \sum_{j,k',l=0}^{J-1} \kappa_{jk'l}\, D^k \ell_i[w_j, w_{k'}, w_l, \cdot\,],
+\f]
+with \f$k = 4\f$ and one free direction for \f$\varphi\f$, and \f$k = 5\f$ and the pair \f$(\xi_a, \xi_b)\f$ for \f$h_{ab}\f$ and \f$k_{ab}\f$. When the pass has more directions than the unit has linear predictors, the pairs are computed over the \f$R\f$ unit vectors and then contracted with the \f$\xi_a\f$.
+
+This pass exists for the laws that satisfy \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" and for models in which every parameter reads a linear predictor directly or through a `link` node.
+
 ### Parameters read through other nodes
 
 The inner and outer passes pick one of three routes from the model, never from the user: the direct route when each parameter reads its own predictor, the links route when every parameter reads a linear predictor or a `link` node of one, and the general route when any parameter reads anything else. The direct and links routes are those described in the two sections above.
@@ -62,7 +72,9 @@ buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_
 
 ### Use through the engine
 
-For a multivariate law named in an ordinary `distrib_list`, \ref laplace::engine::assemble_row_model "assemble_row_model()", \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", \ref laplace::engine::fit_inner "fit_inner()", and \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" take these passes. A plain `distrib_list` is enough for a vector law with a `smooth_of_value` node; `smooth_distrib_list` is not needed. The inner fit may use the expected information; because a `formula` node has no start from the data, `fit_inner()` requires `x0` when one feeds a parameter. The following are refused with `std::invalid_argument`: a model without `distrib_instance`, a recursion, a latent class, a response through a node, a parameter reading an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), a value with more than \f$12\f$ directions, the expected information in the determinant of the criterion, and order \f$5\f$, so that with a kinked penalty the criterion needs `marginal_kink_correction::none`.
+For a multivariate law named in an ordinary `distrib_list`, \ref laplace::engine::assemble_row_model "assemble_row_model()", \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", \ref laplace::engine::fit_inner "fit_inner()", and \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" take these passes. A plain `distrib_list` is enough for a vector law with a `smooth_of_value` node; `smooth_distrib_list` is not needed. The inner fit may use the expected information; because a `formula` node has no start from the data, `fit_inner()` requires `x0` when one feeds a parameter. The following are refused with `std::invalid_argument`: a model without `distrib_instance`, a recursion, a latent class, a response through a node, a parameter reading an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), a value with more than \f$12\f$ directions, and the expected information in the determinant of the criterion.
+
+With a kinked penalty the criterion takes `marginal_kink_correction::cubic`, value, gradient, and Hessian, when the model admits the terms of the third moment described above. For any other vector law, such as the Gaussian copula, and for a parameter that reads a formula, a library node, or a smooth, the first evaluation under `cubic` throws `std::invalid_argument` with a message that names `marginal_kink_correction::none`, which these models admit.
 
 ### Example
 
@@ -117,8 +129,18 @@ Models whose parameters read formulas, nested nodes, and a `smooth_of_value` nod
 | criterion with \f$d = 1\f$, its gradient, and its Hessian, against the scalar Gaussian with the same nodes | \f$2.7 \cdot 10^{-15}\f$ |
 | gradient and Hessian of the criterion of the example above, against central differences | \f$3.7 \cdot 10^{-13}\f$ |
 
+The terms of the third moment (`tests/engine/test_vector_cumulants.cpp` and `test_vector_kinked_*.cpp`; gcc, 4 threads). The models of the last three rows have a lasso on some coefficients, with two to four of them near their kink, and are run with the orthant sum and with Expectation Propagation:
+
+| check | largest error |
+|---|---|
+| \f$\varphi\f$, \f$h_{ab}\f$, and \f$k_{ab}\f$, against central differences of the passes of orders \f$3\f$ and \f$4\f$ (Euclidean rel.) | \f$4.5 \cdot 10^{-10}\f$ |
+| criterion under `cubic` with \f$d = 1\f$, its gradient, and its Hessian, against the scalar Gaussian | \f$7.2 \cdot 10^{-16}\f$ |
+| gradient of the criterion under `cubic` (Gaussian, Student \f$t\f$, multinomial), against central differences | \f$4.9 \cdot 10^{-9}\f$ |
+| Hessian of the criterion under `cubic` (the same models), against central differences of the gradient | \f$2.4 \cdot 10^{-10}\f$ |
+
 ### Functions
 
 - `assemble_vector_rows()` — Kokkos row pass for value, gradient, observed information, or expected information of a vector-response unit.
 - `assemble_vector_outer_rows()` — Kokkos observed-information outer pass of order \f$3\f$ or \f$4\f$ for a vector-response unit.
+- `assemble_vector_cumulant_rows()` — Kokkos pass that adds the terms of the third moment, of order \f$4\f$ or \f$5\f$, for a vector-response unit.
 */

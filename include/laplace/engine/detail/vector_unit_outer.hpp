@@ -14,6 +14,7 @@
 // no thread-stack array whose size depends on P, R, d or L.
 
 #include <laplace/core/config.hpp>
+#include <laplace/engine/detail/vector_unit_cumulants.hpp>
 #include <laplace/engine/detail/vector_unit_rows.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
@@ -628,20 +629,24 @@ void run_distrib(const row_model& m, int order, const Kokkos::View<const double*
                  const outer_information_view& Hi, const outer_matrix_view& V, int nA,
                  const row_model_view::dview& acc, int nJ,
                  const Kokkos::View<const double*, row_model_view::mem>& kappa) {
-  (void)kappa;
   detail_rows::check_distrib<D>(m);
   if constexpr (Info == marginal_determinant_information::expected) {
-    (void)order, (void)x, (void)Hi, (void)V, (void)nA, (void)acc, (void)nJ;
+    (void)order, (void)x, (void)Hi, (void)V, (void)nA, (void)acc, (void)nJ, (void)kappa;
     throw std::invalid_argument(
         "assemble_outer_row_model: the expected information of a multivariate distrib is not in this version");
   } else {
-    if (order == 5 || nJ != 0)
-      throw std::invalid_argument(
-          "assemble_outer_row_model: order 5 and a third cumulant with a multivariate distrib are not in this version "
-          "(with a kinked penalty use marginal_kink_correction::none)");
+    // the terms of the third moment (order 5, or order 4 with a third cumulant) have a pass of their own
+    if ((order == 5 || nJ != 0) && !detail_vector::vector_model_has_cumulants<D>(m))
+      detail_vector::refuse_cumulants("assemble_outer_row_model");
     const D law = detail_rows::model_instance<D>(m);
     if (order == 3) assemble_vector_outer_rows<D, 3>(m.view, law, x, Hi, V, nA, acc);
     else assemble_vector_outer_rows<D, 4>(m.view, law, x, Hi, V, nA, acc);
+    if constexpr (distrib::mv_unit_has_triples<D>) {
+      if (order == 4 && nJ > 0) assemble_vector_cumulant_rows<D, 4>(m.view, law, x, Hi, V, nA, nJ, kappa, acc);
+      if constexpr (MaxOrder == 5) {
+        if (order == 5) assemble_vector_cumulant_rows<D, 5>(m.view, law, x, Hi, V, nA, nJ, kappa, acc);
+      }
+    }
   }
 }
 

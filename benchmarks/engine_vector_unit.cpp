@@ -2,7 +2,10 @@
 // (detail/vector_unit_rows.hpp, detail/vector_unit_outer.hpp) for
 // mvgaussian1, mvgaussian2 (d = 4, P = R = 14, 42 global coefficients, direct)
 // and mvstudent_t1 (d = 4, P = R = 15, 45 global coefficients, log link on nu)
-// at n = 150 and n = 20000: ms per pass, best of 5, in one table.
+// at n = 150 and n = 20000: ms per pass, best of 5, in one table. The last two
+// columns are the pass of the third moment (detail/vector_unit_cumulants.hpp)
+// alone, with 2 directions, a mean vector and a third cumulant over 3 vectors:
+// order 4 gives the vector phi, order 5 also the pairs h_ab and k_ab.
 //
 //   engine_vector_unit [--kokkos-num-threads=n]
 
@@ -147,7 +150,7 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, int me
 
   std::mt19937_64 rng(seed + 100);
   Kokkos::View<double*, mem> x("x", N), Hi("Hi", I);
-  Kokkos::View<double**, Kokkos::LayoutLeft, mem> V("V", N, 1);
+  Kokkos::View<double**, Kokkos::LayoutLeft, mem> V("V", N, 1), W("W", N, 6);
   auto hx = Kokkos::create_mirror_view(x);
   for (int j = 0; j < N; ++j) hx(j) = rand_uniform(rng, -0.2, 0.2);
   if (log_link_last) hx(3 * (P - 1)) = 1.7;
@@ -162,6 +165,12 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, int me
   auto hv = Kokkos::create_mirror_view(V);
   for (int j = 0; j < N; ++j) hv(j, 0) = rand_uniform(rng, -0.5, 0.5);
   Kokkos::deep_copy(V, hv);
+  auto hw = Kokkos::create_mirror_view(W);
+  for (int a = 0; a < 6; ++a)
+    for (int j = 0; j < N; ++j) hw(j, a) = rand_uniform(rng, -0.5, 0.5);
+  Kokkos::deep_copy(W, hw);
+  Kokkos::View<double*, mem> kappa("kappa", 27);
+  Kokkos::deep_copy(kappa, 0.1);
 
   le::row_model_view::dview acc_v("acc_v", 1);
   le::row_model_view::dview acc_g("acc_g", 1 + N);
@@ -183,7 +192,17 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, int me
   const double to4 = best_of_5_ms(
       acc_o4, [&]() { le::assemble_vector_outer_rows<D, 4>(m.view, law, x, Hi, V, 1, acc_o4); }, sink);
 
-  std::printf("%6d  %-20s  %9.3f  %9.3f  %9.3f  %9.3f  %9.3f\n", n, name, tv, tg, th, to3, to4);
+  std::printf("%6d  %-20s  %9.3f  %9.3f  %9.3f  %9.3f  %9.3f", n, name, tv, tg, th, to3, to4);
+  if (le::detail_vector::vector_model_has_cumulants<D>(m)) {
+    const le::outer_pass_layout loc{N, 2, I};
+    le::row_model_view::dview acc_c4("acc_c4", loc.size(4) + N), acc_c5("acc_c5", loc.size(5) + N);
+    const double tc4 = best_of_5_ms(
+        acc_c4, [&]() { le::assemble_vector_cumulant_rows<D, 4>(m.view, law, x, Hi, W, 2, 3, kappa, acc_c4); }, sink);
+    const double tc5 = best_of_5_ms(
+        acc_c5, [&]() { le::assemble_vector_cumulant_rows<D, 5>(m.view, law, x, Hi, W, 2, 3, kappa, acc_c5); }, sink);
+    std::printf("  %9.3f  %9.3f", tc4, tc5);
+  }
+  std::printf("\n");
 }
 
 }  // namespace
@@ -191,10 +210,8 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, int me
 int main(int argc, char** argv) {
   Kokkos::ScopeGuard kokkos(argc, argv);
   std::printf("Kokkos execution space: %s\n", Kokkos::DefaultExecutionSpace::name());
-  std::printf("%6s  %-20s  %9s  %9s  %9s  %9s  %9s\n", "n", "law", "value_ms", "grad_ms", "obs_ms", "outer3_ms",
-              "outer4_ms");
-  std::printf("%6s  %-20s  %9s  %9s  %9s  %9s  %9s\n", "------", "--------------------", "---------", "---------",
-              "---------", "---------", "---------");
+  std::printf("%6s  %-20s  %9s  %9s  %9s  %9s  %9s  %9s  %9s\n", "n", "law", "value_ms", "grad_ms", "obs_ms", "outer3_ms",
+              "outer4_ms", "moment4_ms", "moment5_ms");
 
   double sink = 0.0;
   constexpr int d = 4;

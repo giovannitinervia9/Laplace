@@ -31,6 +31,14 @@ using mvt1 = laplace::distrib::mvstudent_t1_distrib<log_chol>;
       const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int, \
       const laplace::engine::row_model_view::dview&);
 
+#define LAPLACE_TEST_VECTOR_CUMULANTS(EXT, D, O)                                                     \
+  EXT template void laplace::engine::assemble_vector_cumulant_rows<D, O>(                            \
+      const laplace::engine::row_model_view&, const D&,                                              \
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                      \
+      const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int, \
+      int, const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                 \
+      const laplace::engine::row_model_view::dview&);
+
 // every pass of D
 #define LAPLACE_TEST_VECTOR_ALL(EXT, D)                    \
   LAPLACE_TEST_VECTOR_ROWS_Q(EXT, D, value)                \
@@ -38,7 +46,9 @@ using mvt1 = laplace::distrib::mvstudent_t1_distrib<log_chol>;
   LAPLACE_TEST_VECTOR_ROWS_Q(EXT, D, observed_information) \
   LAPLACE_TEST_VECTOR_ROWS_Q(EXT, D, expected_information) \
   LAPLACE_TEST_VECTOR_OUTER(EXT, D, 3)                     \
-  LAPLACE_TEST_VECTOR_OUTER(EXT, D, 4)
+  LAPLACE_TEST_VECTOR_OUTER(EXT, D, 4)                     \
+  LAPLACE_TEST_VECTOR_CUMULANTS(EXT, D, 4)                 \
+  LAPLACE_TEST_VECTOR_CUMULANTS(EXT, D, 5)
 
 LAPLACE_TEST_VECTOR_ALL(extern, vector_test_inst::mvg1)
 LAPLACE_TEST_VECTOR_ALL(extern, vector_test_inst::mvg2)

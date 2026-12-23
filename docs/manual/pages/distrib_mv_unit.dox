@@ -94,6 +94,19 @@ the multinomial's derivatives are \f$\sum_{j=1}^c y_j \tilde{u}_j\f$ at order \f
 
 For the Dirichlet, with \f$\alpha_j = \phi \mu_j\f$, the terms in \f$\log\Gamma\f$ are composed by the \ref faa_di_bruno "Faà di Bruno" sum over the partitions of the directions on the derivatives of \f$\alpha_j\f$ along each subset. The leading monomial parts of the polygamma functions are cancelled in the formula, not in the numbers: \ref laplace::math::polygamma_monomial_remainder "polygamma_monomial_remainder()" gives what is left, and \f$\log(y_j / \mu_j)\f$ replaces \f$\log y_j\f$.
 
+## Derivatives along triples of directions
+
+Defined in `<laplace/distrib/multivariate_unit_triples.hpp>`. The evaluator \ref laplace::distrib::mv_unit_triples "mv_unit_triples\<D\>" gives contractions of the fourth and fifth derivatives of one unit's log-density. The arguments are \f$T\f$ triples of directions \f$(U_t, V_t, W_t)\f$ with weights \f$c_t\f$, and \f$A\f$ further directions \f$\xi_0, \dots, \xi_{A-1}\f$, all vectors of length \f$P\f$:
+\f[
+d_4[a] = \sum_{t=0}^{T-1} c_t\, D^4 \ell[U_t, V_t, W_t, \xi_a], \qquad
+d_5[ab] = \sum_{t=0}^{T-1} c_t\, D^5 \ell[U_t, V_t, W_t, \xi_a, \xi_b] \quad (0 \le a \le b < A).
+\f]
+Here \f$D^k \ell[u_1, \dots, u_k]\f$ is the derivative of order \f$k\f$ of \f$\ell\f$ along the \f$k\f$ directions. Each parameter may be a function \f$\theta_j = g_j(\eta_j)\f$ of one coordinate \f$\eta_j\f$, and the derivatives are then those in \f$\eta\f$: `prepare()` takes the table of the derivatives of orders \f$1\f$ to \f$5\f$ of the \f$g_j\f$, or `nullptr` when every \f$g_j\f$ is the identity.
+
+The concept \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" tells whether a law has this evaluator. The laws that have it are \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over `unstructured_pdmat<log_cholesky_bijector>`, \ref distrib_multinomial "multinomial_distrib", and \ref distrib_dirichlet "dirichlet_distrib".
+
+The formulas are those of the two directional routes above, taken over the subsets of the five directions. In the elliptical laws each entry of \f$\mu\f$ and \f$L\f$, each \f$\log L_{jj}\f$, and \f$\nu\f$ depends on one coordinate of \f$\eta\f$. The derivative of such an entry along a set \f$S\f$ of directions is therefore its derivative of order \f$|S|\f$ in that coordinate times the product of the directions' entries there, and the functions \f$g_j\f$ enter with no further chain rule. The value \f$\ell\f$ then follows from the \ref faa_di_bruno "Faà di Bruno" sum over the partitions of the five directions.
+
 ## Expected Fisher information
 
 For a distribution modeling \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info", \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, par, I, w)" writes the full symmetric \f$P \times P\f$ expected Fisher information matrix `I` (row-major) using a caller workspace `w` of at least \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size(law)" doubles. Any block that the distribution declares zero by returning `false` from `expected_info_dk<0>()` stays zero.
@@ -122,6 +135,17 @@ Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest en
 | `multinomial` | blocks | 1990 | 0 | 0.52 | 2.25 | 1.63 | 4.30 |
 | `dirichlet` | directional | 483 | 5.68 | 12.1 | 27.9 | 40.8 | 14.6 |
 | `dirichlet` | blocks | 483 | 2.36 | 1.74 | 2.47 | 1.90 | 8.45 |
+
+For the derivatives along triples, `tools/reference/mv_unit_triples_reference.py` generates `tests/data/reference/mv_unit_triples.csv` in the same way (\f$35\f$ cases, two triples and two further directions each). The cases have \f$d\f$ or \f$c\f$ from \f$2\f$ to \f$4\f$, \f$|y - \mu|\f$ up to \f$10^3\f$ times its size at the centre, \f$\nu\f$ from \f$2.5\f$ to \f$10^6\f$, \f$N\f$ from \f$1\f$ to \f$1000\f$, \f$\phi\f$ from \f$0.5\f$ to \f$10^4\f$, and parameters read through the exponential and the cube. Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest entry of the same output:
+
+| Law | \f$d_4\f$ | \f$d_5\f$ |
+|---|---|---|
+| `mvgaussian1` | 5.51 | 13.2 |
+| `mvgaussian2` | 2.20 | 2.22 |
+| `mvstudent_t1` | 34.3 | 241 |
+| `mvstudent_t2` | 12.5 | 27.3 |
+| `multinomial` | 1.30 | 4.23 |
+| `dirichlet` | 9.48 | 121 |
 
 In the tails of the Student t (\f$\delta\f$ of \f$10^6\f$ and more), single entries of order 4 along the coordinate axes lose about one digit more than the block route, up to \f$3 \times 10^{-13}\f$ of their own value.
 
@@ -153,6 +177,9 @@ Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/
 - \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
 - \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`
 - \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info()" — assembles the full symmetric \f$P \times P\f$ expected Fisher information matrix for one unit
+- \ref laplace::distrib::mv_unit_triples "mv_unit_triples\<D\>" — evaluator of the fourth and fifth derivatives along weighted triples of directions
+- \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" — concept of a multivariate distribution with that evaluator
+- \ref laplace::distrib::mv_unit_triples_rule "mv_unit_triples_rule\<D\>" — the primitives of each law on which `mv_unit_triples\<D\>` is built
 
 ## References
 
