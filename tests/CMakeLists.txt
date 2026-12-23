@@ -232,6 +232,8 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_triples_gaussian.cpp
   distrib/test_mv_unit_triples_student_t.cpp
   distrib/test_mv_unit_triples_simplex.cpp
+  distrib/test_mv_unit_missing_gaussian.cpp
+  distrib/test_mv_unit_missing_student_t.cpp
   distrib/test_copula_unit_covariance.cpp
   distrib/test_copula_unit_precision.cpp
   distrib/test_copula_law.cpp
@@ -323,6 +325,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_inst_gaussian.cpp
   engine/test_vector_inst_other.cpp
   engine/test_vector_fit_iris.cpp
+  engine/test_vector_fit_missing.cpp
   engine/test_vector_fit_student_t.cpp
   engine/test_vector_fit_simplex.cpp
   engine/test_vector_criterion_scalar.cpp

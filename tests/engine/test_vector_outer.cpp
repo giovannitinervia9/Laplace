@@ -42,3 +42,9 @@ TEST_CASE("vector_outer: mvstudent_t1 order 3 and 4") {
   const auto c = make_model_mvstudent_t1();
   check_outer_fd(c, 2026122254ULL, bound_fd, bound_exact);
 }
+
+TEST_CASE("vector_outer: missing components, order 3 and 4") {
+  check_outer_fd(with_missing(make_model_mvgaussian1()), 2026122255ULL, bound_fd, bound_exact);
+  check_outer_fd(with_missing(make_model_mvgaussian2()), 2026122256ULL, bound_fd, bound_exact);
+  check_outer_fd(with_missing(make_model_mvstudent_t1()), 2026122257ULL, bound_fd, bound_exact);
+}

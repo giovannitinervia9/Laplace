@@ -128,4 +128,9 @@ void check_both_routes(const vector_case<D>& c, std::uint64_t seed) {
 TEST_CASE("vector_cumulants: mvgaussian1") { check_both_routes(make_model_mvgaussian1(), 2026122371ULL); }
 TEST_CASE("vector_cumulants: mvgaussian2") { check_both_routes(make_model_mvgaussian2(), 2026122373ULL); }
 TEST_CASE("vector_cumulants: mvstudent_t1") { check_both_routes(make_model_mvstudent_t1(), 2026122375ULL); }
+TEST_CASE("vector_cumulants: missing components") {
+  check_cumulants(with_missing(make_model_mvgaussian1()), 2026122379ULL, 2);
+  check_cumulants(with_missing(make_model_mvgaussian2()), 2026122380ULL, 2);
+  check_cumulants(with_missing(make_model_mvstudent_t1()), 2026122381ULL, 2);
+}
 TEST_CASE("vector_cumulants: dirichlet") { check_both_routes(make_model_dirichlet(), 2026122377ULL); }

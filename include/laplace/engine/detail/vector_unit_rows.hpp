@@ -22,6 +22,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/multivariate_unit_missing.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/detail/vector_unit_values.hpp>
 
@@ -169,6 +170,30 @@ struct unit_links {
   }
 };
 
+// Workspace of the expected information of a unit with missing components, 0 when the model has none.
+template <class D>
+int missing_info_scratch(const D& law, bool has_missing) {
+  if constexpr (distrib::mv_unit_admits_missing<D> && distrib::mv_unit_has_expected_info<D>) {
+    if (has_missing) return distrib::mv_unit_incomplete_expected_info_scratch_size(law);
+  }
+  return 0;
+}
+
+// Expected information of one unit, of its observed components when some are missing.
+template <class D>
+LAPLACE_HD void unit_expected_info(const D& law, bool has_missing, const double* y, const double* theta, double* I,
+                                   double* w) {
+  if constexpr (distrib::mv_unit_admits_missing<D>) {
+    if (has_missing && distrib::mv_unit_is_incomplete(y, law.dim())) {
+      distrib::mv_unit_incomplete_expected_info(law, y, theta, I, w);
+      return;
+    }
+  }
+  (void)has_missing;
+  (void)y;
+  distrib::mv_unit_expected_info(law, theta, I, w);
+}
+
 template <row_quantity Q>
 struct vector_row_traits {
   static constexpr bool want_g = Q != row_quantity::value;
@@ -215,7 +240,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     throw std::invalid_argument(
         "assemble_vector_rows: expected_information requires a distribution satisfying mv_unit_has_expected_info");
   } else {
-    const distrib::mv_unit_kernel<D> kernel(law);
+    const distrib::mv_unit_incomplete_kernel<D> kernel(law, M.has_missing);
     const int P = kernel.param_size();
     const int d = law.dim();
     detail_vector::check_vector_model("assemble_vector_rows", M, P, d);
@@ -238,6 +263,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     if constexpr (Q == row_quantity::expected_information) {
       const int ews_doubles = distrib::mv_unit_expected_info_scratch_size(law);
       if (ews_doubles > kws_doubles) kws_doubles = ews_doubles;
+      kws_doubles = std::max(kws_doubles, detail_vector::missing_info_scratch(law, M.has_missing));
     }
 
     // Per-thread scratch layout (all doubles; no thread-stack arrays sized by P, R, d or L):
@@ -392,7 +418,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
                   kernel.d2(u, H_buf);
                   detail_vector::general_add_information(M, Y, P, wi, true, l1, H_buf, T_gen, lv, I_gen, Hl);
                 } else {
-                  distrib::mv_unit_expected_info(law, theta, H_buf, kws);
+                  detail_vector::unit_expected_info(law, M.has_missing, y, theta, H_buf, kws);
                   detail_vector::general_add_information(M, Y, P, wi, false, l1, H_buf, T_gen, lv, I_gen, Hl);
                 }
               }
@@ -429,7 +455,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
                   }
                 }
               } else {
-                distrib::mv_unit_expected_info(law, theta, H_buf, kws);
+                detail_vector::unit_expected_info(law, M.has_missing, y, theta, H_buf, kws);
                 for (int j = 0; j < P; ++j) {
                   const int rj = detail_vector::unit_links::predictor_of(M, j);
                   const double g1j = g1[j];
@@ -487,6 +513,10 @@ void check_distrib(const row_model& m) {
   const D law = model_instance<D>(m);
   const distrib::mv_unit_kernel<D> kernel(law);
   detail_vector::check_vector_model("row model", m.view, kernel.param_size(), law.dim());
+  if (m.view.has_missing && !distrib::mv_unit_admits_missing<D>)
+    throw std::invalid_argument(
+        "row model: the response has a missing component (a NaN), and only the multivariate Gaussian and Student t "
+        "over a log-Cholesky matrix admit one in this version");
 }
 
 template <distrib::multivariate_distrib D>

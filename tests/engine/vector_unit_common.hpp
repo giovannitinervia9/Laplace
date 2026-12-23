@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -254,6 +255,19 @@ inline vector_case<mvt1_t> make_model_mvstudent_t1() {
   c.x.resize(N);
   for (int j = 0; j < N; ++j) c.x[j] = rand_uniform(rng, -0.25, 0.25);
   c.x[10] = 1.7;  // intercept of log(nu) so nu stays around 3 to 10
+  return c;
+}
+
+// The model of a bivariate case with missing components: unit i misses the first, the second, both or none, by i mod 4.
+template <class D>
+vector_case<D> with_missing(vector_case<D> c) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (std::size_t i = 0; i < c.spec.y.size(); ++i) {
+    if (i % 4 == 1 || i % 4 == 3) c.spec.y[i] = nan;
+    if (i % 4 == 2 || i % 4 == 3) c.spec.data_column[0][i] = nan;
+  }
+  c.name += " missing";
+  c.model = le::build_row_model(c.spec, static_cast<int>(c.spec.param_value.size()), 8);
   return c;
 }
 

@@ -8,6 +8,7 @@
 // them to the output of assemble_vector_outer_rows<D, 4>. Include outer_rows.hpp, which brings this header in.
 
 #include <laplace/core/config.hpp>
+#include <laplace/distrib/multivariate_unit_missing.hpp>
 #include <laplace/distrib/multivariate_unit_triples.hpp>
 #include <laplace/engine/detail/vector_unit_rows.hpp>
 #include <laplace/engine/outer_rows.hpp>
@@ -132,7 +133,7 @@ void assemble_vector_cumulant_rows(const row_model_view& M, const D& law,
   if (static_cast<long>(kappa.extent(0)) < static_cast<long>(nJ) * nJ * nJ)
     throw std::invalid_argument("assemble_vector_cumulant_rows: kappa must hold J^3 numbers");
 
-  const distrib::mv_unit_triples<D> kernel(law);
+  const distrib::mv_unit_incomplete_triples<D> kernel(law, M.has_missing);
   const int P = kernel.param_size();
   detail_vector::check_vector_model("assemble_vector_cumulant_rows", M, P, law.dim());
   if (detail_vector::needs_general_route(M, P)) detail_vector::refuse_cumulants("assemble_vector_cumulant_rows");

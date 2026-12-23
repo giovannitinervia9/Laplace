@@ -22151,3 +22151,47 @@ At random points with d up to 4 the kernels and the general one differ by at mos
 **Memory.** With a free correlation and two directions the workspace of a thread at order 4 is 13 KB at d = 2, 78 KB at 4, 0.8 MB at 6 and 10.6 MB at 8, nearly all for the derivatives of lambda. The kernels accept d up to 32 and stop the program above.
 
 **Open.** lambda and its derivatives are computed again for every unit, also when all units have the same correlation: with a free correlation 27 to 42 per cent of the time at d = 4, and 9, 48 and 74 per cent at orders 2, 3 and 4 at d = 8. The time of a whole fit was not measured. CUDA was not run.
+
+
+## Missing components of a vector response (2026-12-23)
+
+**What.** A NaN in the response of a unit is a missing component, and the unit contributes the log-density of its observed components: location mu_o, covariance Sigma_oo, the same degrees of freedom. It holds for the multivariate Gaussian and Student t over a log-Cholesky matrix, by covariance and by precision, for the value, every derivative of the engine's passes to order 5 and the expected information. Leaving the missing components out of the likelihood is right when they are missing at random.
+
+**How.** The factor F of Sigma_oo is not a block of L. The rows B of L that matter (the observed ones; by precision the missing and then the observed ones) are written B = F K_0 by Gram-Schmidt taken twice, and the derivatives of F along the subsets of the directions follow from one another: with K_A = F^-1 B_A, Phi_S = low(sum_A K_A K_(S-A)' - sum_(0<A<S) Phi_A Phi_(S-A)'), low() the lower triangle with half the diagonal. The derivative along the full set needs a quadratic form and a trace only. Tables of the derivatives of the inner log-Cholesky coordinates were measured first and discarded: 430 us per unit at order 4 with d = 4 and three observed components, against 5.4 us for orders 3 and 4 of a complete unit.
+
+**Accuracy**, gcc, against mpmath with 120 digits, by central differences of the definition (`tools/reference/mv_unit_missing_reference.py`, 20 cases for the unit kernel and 20 along triples, d from 2 to 4), in units of 2^-52 of the largest entry of the output:
+
+| law | value | d1 | d2 | c3 | C | n | triples, order 4 | triples, order 5 |
+|---|---|---|---|---|---|---|---|---|
+| mvgaussian1 | 0.76 | 1.83 | 2.96 | 1.51 | 4.00 | 8.76 | 21.8 | 6.51 |
+| mvgaussian2 | 2.01 | 1.92 | 1.59 | 1.37 | 1.56 | 3.01 | 1.03 | 1.62 |
+| mvstudent_t1 | 0.57 | 1.57 | 2.60 | 5.88 | 5.52 | 8.36 | 5.37 | 6.83 |
+| mvstudent_t2 | 1.00 | 1.83 | 2.73 | 3.28 | 2.47 | 7.46 | 7.74 | 34.6 |
+
+In the engine (`tests/engine/test_vector_fit_missing.cpp` and the cases with missing components of the other `test_vector_*.cpp`, gcc, 6 threads):
+
+| check | largest error |
+|---|---|
+| Gaussian fit without starting values, d = 2, second component missing in a third of the units, against the closed form: estimates, objective | 2.0e-16, 3.0e-16 relative |
+| gradient and Hessian of the marginal criterion against differences | 9.8e-11 and 1.7e-11, on entries up to 3.1 and 39.7 |
+| the terms of the third moment against differences | 8.9e-11 |
+| gradient and Hessian of the criterion with a lasso and the cubic correction, against differences | 1.8e-9 and 1.8e-10 |
+| expected information of the observed components against its integral | 7.5e-15 relative |
+
+**Time**, gcc, one thread, `benchmarks/engine_vector_unit.cpp`, d = 4, every unit incomplete, 150 and 20000 units, two rounds: time of a pass divided by that of the same pass with complete units.
+
+| law, missing components | value | gradient | observed information | order 3 | order 4 | third moment, order 4 | third moment, order 5 |
+|---|---|---|---|---|---|---|---|
+| mvgaussian1, 1 | 1.7-2.2 | 1.6-1.9 | 1.7 | 6.6-6.9 | 4.8-5.2 | 4.2-4.3 | 4.1-4.3 |
+| mvgaussian1, 2 | 1.4-1.6 | 1.2-1.5 | 1.2 | 2.6-2.8 | 2.1 | 2.8-2.9 | 2.8 |
+| mvgaussian2, 1 | 2.4-3.4 | 2.4-3.2 | 2.8-2.9 | 14.2-14.6 | 12.1-12.5 | 11.0-11.4 | 12.3-12.7 |
+| mvgaussian2, 2 | 2.2-3.2 | 2.1-2.8 | 2.3-2.4 | 10.7-10.8 | 9.3-9.8 | 9.6-9.9 | 10.6-11.0 |
+| mvstudent_t1, 1 | 1.9-2.1 | 1.9-2.0 | 2.0-2.1 | 7.4-7.7 | 4.9-5.0 | 3.2-3.3 | 3.1-3.3 |
+
+Left out: the first five columns of mvgaussian2 with one missing component at 20000 units in the second round, 38 to 67 per cent slower than in the first while the 150-unit rows agree; the cause is not known. mvstudent_t2 was not timed.
+
+**What it says.** Only the incomplete units pay: with a tenth of them incomplete, a ratio of 12 makes the pass 1 + 0.1 * 11 = 2.1 times slower (computed, not timed). By precision the factorization covers all d rows, the missing ones included, and a complete unit needs no factorization at all; by covariance it covers the observed rows only.
+
+**Chosen.** The directional route above. A model whose response holds no NaN calls the kernels of the complete law, as before. A component missing in every unit is refused when the model is built, and an infinite value is not a missing one. Without starting values, the start of a coordinate uses its observed values only. The bounds of the unit tests are about three times the largest measured error of each output.
+
+**Open.** A faster precision form: factor the block Q_mm of the missing components alone, with log det = log det Q - log det Q_mm and the quadratic form as that of the complete unit with zero residual on the missing components minus its projection on them; not tried, and the subtraction has to be measured where the two terms cancel. Missing components in the Gaussian copula, and over matrix structures other than the log-Cholesky one, are refused; so are the multinomial and the Dirichlet, where a missing category changes the law. CUDA was not run.

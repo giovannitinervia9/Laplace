@@ -266,7 +266,7 @@ struct row_model_spec {
   int latent_classes = 0;                       ///< \f$K\f$, with `reduction.kind` row_reduction_kind::log_sum_exp: a latent class per group of `group`
   bool force_position_table = false;            ///< lay out the information through the position table even when no grouping reads another's block (for tests)
   std::vector<row_coordinate_chart> charts;    ///< coordinate charts (coordinate_chart.hpp): empty for none
-  int response_dimension = 1;                   ///< \f$d\f$, the numbers in one unit's response: unit \f$i\f$ reads `y[i * d .. i * d + d - 1]`; above 1 with a multivariate distrib
+  int response_dimension = 1;                   ///< \f$d\f$, the numbers in one unit's response: unit \f$i\f$ reads `y[i * d .. i * d + d - 1]`; above 1 with a multivariate distrib, where a NaN in `y` is a missing component (an infinite value is not)
 };
 
 /**
@@ -434,6 +434,7 @@ struct row_model_view {
   bool has_weight = false, has_offset = false;
   bool has_response = false;      ///< the distrib's response is the value param_value[P], not the data y
   bool has_contribution = false;  ///< the value param_value[P + 1] is added to every unit's log-density, by the node layer
+  bool has_missing = false;  ///< whether `unit_record` held a NaN, a missing component of a vector response, when the model was built; the response of a built model is not replaced, so a new response needs a new model
   int unit_record_size = 1;  ///< doubles of a unit's record: the response, then the distrib's data fields
   d2view unit_record;        ///< \f$n \times\f$ unit_record_size, LayoutRight: unit \f$i\f$'s record is contiguous
   dview weight;
@@ -906,6 +907,11 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     refuse("y must have response_dimension values for every unit");
   const int n = static_cast<int>(s.y.size() / static_cast<std::size_t>(resp_dim)), R = s.n_predictors,
             nn = static_cast<int>(s.nodes.size());
+  for (int j = 0; resp_dim > 1 && n > 0 && j < resp_dim; ++j) {
+    int i = 0;
+    while (i < n && std::isnan(s.y[static_cast<std::size_t>(i) * resp_dim + j])) ++i;
+    if (i == n) refuse("component " + std::to_string(j) + " of the response is missing (NaN) in every unit");
+  }
   if (R < 1 || R > row_predictor_capacity) refuse("the number of linear predictors must be 1 to " + std::to_string(row_predictor_capacity));
   if (nn > row_node_capacity) refuse("more than " + std::to_string(row_node_capacity) + " nodes");
   if (P < 1 || P > row_param_capacity || static_cast<int>(s.param_value.size()) != P)
@@ -1207,6 +1213,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   v.has_weight = !s.weight.empty();
   v.has_offset = !s.offset.empty();
   v.unit_record_size = RS;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < RS; ++j) v.has_missing = v.has_missing || std::isnan(rec(i, j));
   v.unit_record = Kokkos::create_mirror_view_and_copy(V::mem(), rec);
   v.weight = Kokkos::create_mirror_view_and_copy(V::mem(), w);
   v.offset = Kokkos::create_mirror_view_and_copy(V::mem(), off);

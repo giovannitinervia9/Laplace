@@ -334,6 +334,22 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
       for (int j = 0; j < Q; ++j)
         sample[static_cast<std::size_t>(i) * d + 1 + j] = data[static_cast<std::size_t>(i) * Q + j];
     }
+    // For the start only, a missing component is read as the mean of the observed ones, and the deviations of these are
+    // enlarged so that the variance of the coordinate stays that of its observed values.
+    if (m.view.has_missing)
+      for (int j = 0; j < d; ++j) {
+        double sum = 0.0;
+        int count = 0;
+        for (int i = 0; i < n; ++i) {
+          const double v = sample[static_cast<std::size_t>(i) * d + j];
+          if (!std::isnan(v)) sum += v, ++count;
+        }
+        for (int i = 0; i < n; ++i) {
+          double& v = sample[static_cast<std::size_t>(i) * d + j];
+          const double mean = count > 0 ? sum / count : 0.0;
+          v = std::isnan(v) ? mean : count == n ? v : mean + (v - mean) * std::sqrt(static_cast<double>(n) / count);
+        }
+      }
     const auto s = distrib::summarize_mv_sample(sample.data(), n, d);
     const int P = distrib::mv_unit_kernel<D>(law).param_size();
     const int T = law.theta_size();
@@ -474,7 +490,8 @@ std::vector<double> natural_start(const row_model& m) {
  * is not stationary").
  * For a multivariate distrib, the sample summary is formed from the `response_dimension` coordinates of each
  * unit and passed to the distrib's `start_value()` (using the sample mean for the dense parameters when the
- * distrib writes \f$\theta\f$ alone).
+ * distrib writes \f$\theta\f$ alone). With missing components (NaN), the mean and the variance of a coordinate in this
+ * summary are those of its observed values, and the covariances are taken with each missing value at the mean.
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.

@@ -5,7 +5,8 @@
 // at n = 150 and n = 20000: ms per pass, best of 5, in one table. The last two
 // columns are the pass of the third moment (detail/vector_unit_cumulants.hpp)
 // alone, with 2 directions, a mean vector and a third cumulant over 3 vectors:
-// order 4 gives the vector phi, order 5 also the pairs h_ab and k_ab.
+// order 4 gives the vector phi, order 5 also the pairs h_ab and k_ab. The rows
+// "miss k" have k missing components in every unit.
 //
 //   engine_vector_unit [--kokkos-num-threads=n]
 
@@ -53,7 +54,8 @@ double rand_normal(std::mt19937_64& rng) {
   return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.2831853071795864769 * u2);
 }
 
-le::row_model build_bench_model(int n, int d, int P, bool log_link_last, int mean_node, std::uint64_t seed) {
+le::row_model build_bench_model(int n, int d, int P, bool log_link_last, int mean_node, std::uint64_t seed,
+                                int missing) {
   std::mt19937_64 rng(seed);
   const int R = mean_node == 2 ? P + 2 : P;
   const int J = mean_node == 3 ? 8 : 0;
@@ -76,6 +78,12 @@ le::row_model build_bench_model(int n, int d, int P, bool log_link_last, int mea
     s.y[i] = 0.2 * x1[0][i] + rand_normal(rng);
     for (int k = 1; k < d; ++k) s.data_column[k - 1][i] = 0.2 * x1[k][i] + rand_normal(rng);
   }
+  // with missing > 0, that many components of every unit are missing, in turn
+  for (int i = 0; i < n; ++i)
+    for (int k = 0; k < missing; ++k) {
+      const int j = (i + 2 * k) % d;
+      (j == 0 ? s.y : s.data_column[j - 1])[i] = std::nan("");
+    }
   for (int r = 0; r < R; ++r) {
     s.design.push_back(le::design_column(r, one, 3 * r));
     s.design.push_back(le::design_column(r, x1[r], 3 * r + 1));
@@ -141,10 +149,10 @@ double best_of_5_ms(const le::row_model_view::dview& acc, Fn&& fn, double& sink)
 
 template <class D>
 void bench_law(const char* name, int n, const D& law, bool log_link_last, int mean_node, std::uint64_t seed,
-               double& sink) {
+               double& sink, int missing = 0) {
   const int d = law.dim();
   const int P = ld::mv_unit_kernel<D>(law).param_size();
-  const le::row_model m = build_bench_model(n, d, P, log_link_last, mean_node, seed);
+  const le::row_model m = build_bench_model(n, d, P, log_link_last, mean_node, seed, missing);
   const int N = m.n_coordinates();
   const int I = m.view.information_size;
 
@@ -223,6 +231,11 @@ int main(int argc, char** argv) {
     bench_law("mvgaussian1", n, law_g1, false, 0, 2026122201ULL + n, sink);
     bench_law("mvgaussian2", n, law_g2, false, 0, 2026122202ULL + n, sink);
     bench_law("mvstudent_t1", n, law_t1, true, 0, 2026122203ULL + n, sink);
+    bench_law("mvgaussian1 miss 1", n, law_g1, false, 0, 2026122201ULL + n, sink, 1);
+    bench_law("mvgaussian1 miss 2", n, law_g1, false, 0, 2026122201ULL + n, sink, 2);
+    bench_law("mvgaussian2 miss 1", n, law_g2, false, 0, 2026122202ULL + n, sink, 1);
+    bench_law("mvgaussian2 miss 2", n, law_g2, false, 0, 2026122202ULL + n, sink, 2);
+    bench_law("mvstudent_t1 miss 1", n, law_t1, true, 0, 2026122203ULL + n, sink, 1);
     bench_law("mvgaussian1+link", n, law_g1, false, 4, 2026122204ULL + n, sink);
 #ifdef LAPLACE_BENCH_FORMULA
     bench_law("mvgaussian1+exp", n, law_g1, false, 1, 2026122205ULL + n, sink);

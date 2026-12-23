@@ -96,7 +96,17 @@ std::vector<double> host_expected_info(const le::row_model_spec& s, const D& law
         g1[j] = nd.link.inverse_d1(u);
       }
     }
-    ld::mv_unit_expected_info(law, theta.data(), I_th.data(), ws.data());
+    if constexpr (ld::mv_unit_admits_missing<D>) {
+      std::vector<double> yi = {s.y[i]};
+      for (int k : s.distrib_data) yi.push_back(s.data_column[k][i]);
+      ws.resize(static_cast<std::size_t>(ld::mv_unit_incomplete_expected_info_scratch_size(law)));
+      if (ld::mv_unit_is_incomplete(yi.data(), law.dim()))
+        ld::mv_unit_incomplete_expected_info(law, yi.data(), theta.data(), I_th.data(), ws.data());
+      else
+        ld::mv_unit_expected_info(law, theta.data(), I_th.data(), ws.data());
+    } else {
+      ld::mv_unit_expected_info(law, theta.data(), I_th.data(), ws.data());
+    }
     std::fill(J.begin(), J.end(), 0.0);
     for (const auto& blk : s.design) {
       for (int j = 0; j < blk.width; ++j) {
@@ -171,6 +181,16 @@ TEST_CASE("vector_rows: mvstudent_t1 value, gradient, observed and expected info
   const auto c = make_model_mvstudent_t1();
   check_model_rows(c);
   check_model_expected(c);
+}
+
+TEST_CASE("vector_rows: missing components") {
+  const auto g1 = with_missing(make_model_mvgaussian1());
+  check_rows_fd(g1, bound_fd, bound_exact);
+  check_model_expected(g1);
+  check_rows_fd(with_missing(make_model_mvgaussian2()), bound_fd, bound_exact);
+  const auto t1 = with_missing(make_model_mvstudent_t1());
+  check_rows_fd(t1, bound_fd, bound_exact);
+  check_model_expected(t1);
 }
 
 TEST_CASE("vector_rows: refusals") {

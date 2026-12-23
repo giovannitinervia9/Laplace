@@ -60,6 +60,16 @@ where \f$s\f$ is the \f$P\f$-vector with entries \f$s_j = T_{2,j} : M = \sum_{a,
 
 A value may depend on at most \f$12\f$ directions (linear predictors, plus the channels of the smooth node); a larger count is refused with `std::invalid_argument` naming the value. That limit is the length of fixed arrays in the kernels, while the numbers of parameters, predictors, and components have no limit of their own from this route. All work arrays for the general route live in the per-thread scratch buffer.
 
+### Missing components
+
+A NaN in the response of a unit is a missing component: the unit contributes the log-density of its observed components (\ref distrib_mv_unit "Missing components" on the page of the unit kernels), to the value, to every derivative, and to the expected information. A unit without observed components contributes \f$0\f$. `build_row_model()` records in `row_model_view::has_missing` whether the response holds a NaN; without one, the passes call the kernels of the complete law only. The multivariate Gaussian and Student \f$t\f$ over a log-Cholesky matrix admit missing components, and every other vector law is refused with `std::invalid_argument`. A model in which a component is missing in every unit is refused by `build_row_model()`, with a message that names the component, since its parameters would have no information. An infinite value is not a missing one and goes to the kernel of the complete law. The response is fixed when the model is built: a new response needs a new model. In the start without `x0`, the mean and the variance of each coordinate are those of its observed values.
+
+\code{.cpp}
+spec.response_dimension = 2;
+spec.y = {1.2, 0.4,                                        // unit 0, complete
+          0.7, std::numeric_limits<double>::quiet_NaN()};  // unit 1, second component missing
+\endcode
+
 ### Validation and memory
 
 Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.

@@ -44,12 +44,17 @@ void simulate_gaussian_data(int n, int G, std::uint64_t seed, std::vector<double
 }
 
 template <class D>
-void run_correlated_case(const std::string& label, int distrib_index) {
+void run_correlated_case(const std::string& label, int distrib_index, bool missing = false) {
   constexpr int n = 240;
   constexpr int G = 8;
   std::vector<double> y, x;
   std::vector<int> group;
   simulate_gaussian_data(n, G, 2026122231ULL, y, x, group);
+  if (missing)  // by i mod 5, unit i misses the first component, the second, both or none
+    for (int i = 0; i < n; ++i) {
+      if (i % 5 == 1 || i % 5 == 3) y[2 * i] = std::nan("");
+      if (i % 5 == 2 || i % 5 == 3) y[2 * i + 1] = std::nan("");
+    }
   const std::vector<double> one(n, 1.0);
 
   le::row_model_spec s;
@@ -133,6 +138,11 @@ void run_shared_case(const std::string& label, int distrib_index) {
 TEST_CASE("engine vector: Gaussian marginal criterion gradient and Hessian with correlated group effects") {
   run_correlated_case<mvg1_t>("mvgaussian1 correlated", 0);
   run_correlated_case<mvg2_t>("mvgaussian2 correlated", 1);
+}
+
+TEST_CASE("engine vector: Gaussian marginal criterion gradient and Hessian with missing components") {
+  run_correlated_case<mvg1_t>("mvgaussian1 missing", 0, true);
+  run_correlated_case<mvg2_t>("mvgaussian2 missing", 1, true);
 }
 
 TEST_CASE("engine vector: Gaussian marginal criterion gradient and Hessian with a shared group effect") {

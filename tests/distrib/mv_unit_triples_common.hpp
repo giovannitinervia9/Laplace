@@ -147,10 +147,10 @@ inline double normwise_ulp(const double* got, const double* ref, int count) {
   return (max_diff / scale) / eps;
 }
 
-template <class Distrib>
+template <class Distrib, class Kernel = ld::mv_unit_triples<Distrib>>
 void evaluate_triples(const Distrib& law, const std::vector<Case>& cases, bool force_explicit_g, int order, int A,
                       int dir_offset, std::vector<std::vector<double>>& out, bool& guard_ok) {
-  const ld::mv_unit_triples<Distrib> kern(law);
+  const Kernel kern(law);
   const int m = int(cases.size());
   const int d = law.dim();
   const int P = kern.param_size();
@@ -246,11 +246,11 @@ void evaluate_triples(const Distrib& law, const std::vector<Case>& cases, bool f
   }
 }
 
-template <class Distrib, class MakeLaw>
+template <class Distrib, class Kernel = ld::mv_unit_triples<Distrib>, class MakeLaw>
 void run_triples_check(const char* law_name, const char* form_name, const char* label, double bound_d4, double bound_d5,
-                       MakeLaw make_law) {
+                       MakeLaw make_law, const char* file = "/mv_unit_triples.csv") {
   const auto all =
-      read_cases(std::string(LAPLACE_REFERENCE_DIR) + "/mv_unit_triples.csv", law_name, form_name);
+      read_cases(std::string(LAPLACE_REFERENCE_DIR) + file, law_name, form_name);
   REQUIRE(!all.empty());
 
   std::map<std::tuple<int, int>, std::vector<Case>> by_key;
@@ -273,12 +273,12 @@ void run_triples_check(const char* law_name, const char* form_name, const char* 
     std::vector<std::vector<double>> d4_a1, d5_a1;
     bool g4 = false, g5 = false, g4t = false, g5t = false, g4a = false, g5a = false;
 
-    evaluate_triples(law, cs, false, 4, 2, 0, d4_out, g4);
-    evaluate_triples(law, cs, false, 5, 2, 0, d5_out, g5);
-    evaluate_triples(law, cs, true, 4, 2, 0, d4_tbl, g4t);
-    evaluate_triples(law, cs, true, 5, 2, 0, d5_tbl, g5t);
-    evaluate_triples(law, cs, false, 4, 1, 1, d4_a1, g4a);
-    evaluate_triples(law, cs, false, 5, 1, 1, d5_a1, g5a);
+    evaluate_triples<Distrib, Kernel>(law, cs, false, 4, 2, 0, d4_out, g4);
+    evaluate_triples<Distrib, Kernel>(law, cs, false, 5, 2, 0, d5_out, g5);
+    evaluate_triples<Distrib, Kernel>(law, cs, true, 4, 2, 0, d4_tbl, g4t);
+    evaluate_triples<Distrib, Kernel>(law, cs, true, 5, 2, 0, d5_tbl, g5t);
+    evaluate_triples<Distrib, Kernel>(law, cs, false, 4, 1, 1, d4_a1, g4a);
+    evaluate_triples<Distrib, Kernel>(law, cs, false, 5, 1, 1, d5_a1, g5a);
 
     const bool guards_ok = g4 && g5 && g4t && g5t && g4a && g5a;
     CHECK_MESSAGE(guards_ok,

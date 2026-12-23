@@ -202,17 +202,18 @@ concept mv_unit_has_triples = mv_unit_triples_rule<D>::available;
  * \f$\theta_j = g_j(\eta_j)\f$ supplied by their derivatives \f$g_j^{(1)}, \dots, g_j^{(5)}\f$.
  *
  * \tparam D Multivariate distribution satisfying `mv_unit_has_triples`.
+ * \tparam Rule Rule that evaluates the law, by default its own `mv_unit_triples_rule`.
  */
-template <class D>
+template <class D, class Rule = mv_unit_triples_rule<D>>
   requires mv_unit_has_triples<D>
 struct mv_unit_triples {
   /// Per-law derivative rule instance.
-  mv_unit_triples_rule<D> rule;
+  Rule rule;
 
   /// Per-unit prepared state referencing caller-owned inputs and workspace.
   struct unit_type {
     /// Law-specific prepared unit state.
-    typename mv_unit_triples_rule<D>::unit_type base;
+    typename Rule::unit_type base;
     /// Direction matrix \f$\xi\f$ of shape `A x P` (row-major), set by `set_directions()`.
     const double* xi;
     /// Number of extra directions \f$A \ge 0\f$.

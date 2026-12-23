@@ -122,6 +122,24 @@ The concept \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" tel
 
 The formulas are those of the two directional routes above, taken over the subsets of the five directions. In the elliptical laws each entry of \f$\mu\f$ and \f$L\f$, each \f$\log L_{jj}\f$, and \f$\nu\f$ depends on one coordinate of \f$\eta\f$. The derivative of such an entry along a set \f$S\f$ of directions is therefore its derivative of order \f$|S|\f$ in that coordinate times the product of the directions' entries there, and the functions \f$g_j\f$ enter with no further chain rule. The value \f$\ell\f$ then follows from the \ref faa_di_bruno "Faà di Bruno" sum over the partitions of the five directions.
 
+## Missing components
+
+Defined in `<laplace/distrib/multivariate_unit_missing.hpp>`. A component of the response that is a NaN is missing, and the unit then contributes the log-density of its observed components. For the Gaussian and the Student \f$t\f$ this is the same law with the location and the covariance matrix of those components, \f$\mu_o\f$ and \f$\Sigma_{oo}\f$, and the same \f$\nu\f$. A unit without observed components has log-density \f$0\f$. This is the likelihood of the data when the components are missing at random, that is when the probability of missing a component does not depend on its value given the observed ones.
+
+The concept \ref laplace::distrib::mv_unit_admits_missing "mv_unit_admits_missing" tells whether a law admits missing components: \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over `unstructured_pdmat<log_cholesky_bijector>`. The parameters, and so the length of every output, stay those of the complete law, and a derivative in a parameter that does not enter the density of the observed components is \f$0\f$. Three entry points have the interfaces described above:
+
+- \ref laplace::distrib::mv_unit_incomplete_kernel "mv_unit_incomplete_kernel\<D\>(law, may_miss)", that of `mv_unit_kernel\<D\>`;
+- \ref laplace::distrib::mv_unit_incomplete_triples "mv_unit_incomplete_triples\<D\>(law, may_miss)", that of `mv_unit_triples\<D\>`;
+- \ref laplace::distrib::mv_unit_incomplete_expected_info "mv_unit_incomplete_expected_info(law, y, par, I, w)", the expected information of the observed components, \f$J^\top I_o J\f$, where \f$I_o\f$ is that of their own law and \f$J\f$ holds the derivatives of its parameters in those of the complete law.
+
+The first two pass a complete response to the kernel of the complete law, with the same result to the last bit, and do not look for a NaN when `may_miss` is `false`.
+
+The covariance of the observed components is not a function of a triangular block of \f$L\f$, so their factor has to be computed and differentiated. Let \f$B\f$ hold the rows of \f$L\f$ of the observed components (covariance), or all its rows with the missing components first (precision), and let \f$F\f$ be the lower Cholesky factor of \f$B B^\top\f$. Then \f$F F^\top = \Sigma_{oo}\f$ in the first case. In the second, the last block of \f$F\f$ is the factor of the precision matrix of the observed components. The kernel obtains \f$B = F K_0\f$, with \f$K_0\f$ of orthonormal rows, by the Gram-Schmidt method taken twice, so that \f$B B^\top\f$ is never formed. For a set \f$S\f$ of directions let the subscript \f$S\f$ denote the derivative along all of them, \f$K_S = F^{-1} B_S\f$ and \f$\Phi_S = F^{-1} F_S\f$. The derivatives of the factor follow from
+\f[
+\Phi_S = \operatorname{low}\Bigl( \sum_{A \subseteq S} K_A K_{S \setminus A}^\top - \sum_{\emptyset \ne A \subsetneq S} \Phi_A \Phi_{S \setminus A}^\top \Bigr),
+\f]
+where \f$\operatorname{low}\f$ keeps the lower triangle and halves the diagonal. The derivatives of \f$z\f$ and of the \f$\log F_{jj}\f$ follow from the \f$\Phi_A\f$, and those of \f$\ell\f$ as for a complete unit.
+
 ## Expected Fisher information
 
 For a distribution modeling \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info", \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, par, I, w)" writes the full symmetric \f$P \times P\f$ expected Fisher information matrix `I` (row-major) using a caller workspace `w` of at least \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size(law)" doubles. Any block that the distribution declares zero by returning `false` from `expected_info_dk<0>()` stays zero.
@@ -174,6 +192,17 @@ For the derivatives along triples, `tools/reference/mv_unit_triples_reference.py
 | `mvstudent_t2` | 12.5 | 27.3 |
 | `multinomial` | 1.30 | 4.23 |
 | `dirichlet` | 9.48 | 121 |
+
+With missing components, `tools/reference/mv_unit_missing_reference.py` evaluates the definition with `mpmath` at 120 digits: the covariance matrix is formed, the rows and columns of the observed components are taken, and the derivatives are central differences. It writes `tests/data/reference/mv_unit_missing.csv` and `mv_unit_triples_missing.csv` (20 cases each, \f$d\f$ from \f$2\f$ to \f$4\f$). Maximum measured errors on `gcc`, in the same units:
+
+| Law | `value` | `d1` | `d2` | `c3` | `C` | `n` | \f$d_4\f$ | \f$d_5\f$ |
+|---|---|---|---|---|---|---|---|---|
+| `mvgaussian1` | 0.76 | 1.83 | 2.96 | 1.51 | 4.00 | 8.76 | 21.8 | 6.51 |
+| `mvgaussian2` | 2.01 | 1.92 | 1.59 | 1.37 | 1.56 | 3.01 | 1.03 | 1.62 |
+| `mvstudent_t1` | 0.57 | 1.57 | 2.60 | 5.88 | 5.52 | 8.36 | 5.37 | 6.83 |
+| `mvstudent_t2` | 1.00 | 1.83 | 2.73 | 3.28 | 2.47 | 7.46 | 7.74 | 34.6 |
+
+The expected information of the observed components agrees with the integral of minus the Hessian over them, by the trapezoidal rule after a change of variable, within \f$7.5 \times 10^{-15}\f$ of its largest entry (\f$d = 3\f$, one or two observed components).
 
 In the tails of the Student t (\f$\delta\f$ of \f$10^6\f$ and more), single entries of order 4 along the coordinate axes lose about one digit more than the block route, up to \f$3 \times 10^{-13}\f$ of their own value.
 

@@ -191,7 +191,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
     throw std::invalid_argument("assemble_vector_outer_rows: V must hold at least n_directions columns");
   }
 
-  const distrib::mv_unit_kernel<D> kernel(law);
+  const distrib::mv_unit_incomplete_kernel<D> kernel(law, M.has_missing);
   const int P = kernel.param_size();
   const int d = law.dim();
   detail_vector::check_vector_model("assemble_vector_outer_rows", M, P, d);
