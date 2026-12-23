@@ -3848,6 +3848,7 @@ multiplies the whole sum); only a route to R^-1 with exact zeros could.
 the gcc and CUDA errors, on the matrices with the scaling undone (D^-1 M D^-1,
 D M^-1 D, D^-1 L), the measure that reaches x^T M^-1 x = z^T R^-1 z for
 x = D z (Giovanni, 2026-11-14). No change to the route.
+
 ## The accuracy of the log Phi derivatives on [-1, 4), absolutely and relatively
 
 **What.** `tests/math/test_normal.cpp`, `check_deriv`, measures a third figure
@@ -21705,3 +21706,32 @@ A Gaussian model written with each curve against the same model with the usual f
 The log-Jacobian of the logarithm, orders 0 to 2: 46, 5.5, 5.9 (its other orders and the forward map agree with central differences of the order below within 1e-5). The search for x succeeds for uniform u up to 200 in absolute value at p = 2, 5, 10, 20, with |R_ij| <= 1 + 1e-12.
 
 **What it says.** The three structures lose few digits: the largest error, 1790 units, is 4e-13 relative, at order 6 of M^-1. **Open:** the time per call and CUDA. **Chosen:** a test bound of about twice each measured error.
+
+## Starting values of a nonlinear curve (2026-12-23)
+
+**What.** `nonlinear_start_values()` and `fit_inner_from_starts()` (`include/laplace/engine/nonlinear_start.hpp`): starting values for a model with one of the twelve curves or with any other formula as a curve, from the data.
+
+**How.** At fixed values of its nonlinear parameters a curve is linear in the others, so only the nonlinear ones are searched, on a grid whose box comes from the data column (150 to 320 points for the curves with two nonlinear parameters, 20 for those with one, 384 for `richards5`). A grid point costs one evaluation of the curve and one weighted least squares on the working response of one scoring step, taken at each row's own starting value of the parameter of the law that the curve feeds. The 10 best points take 3 scoring steps with step halving at their grid values and are ordered by the log-likelihood. One start is returned; three for `richards5`, `biexponential` and other formulas with at least three searched parameters, and `fit_inner_from_starts()` keeps the best fit. A nonlinear parameter is projected on the unpenalized columns of its predictor; the coefficients that a penalty reads stay at the start value of the penalty where it has one, else at 0.
+
+**Measured** (`tests/engine/test_nonlinear_start*.cpp`, gcc). Data simulated once from known parameters; the fit from the computed starts against the fit from the true parameters, Newton with tolerance 1e-12. Iterations of the kept fit from the computed starts:
+
+| curve | Gaussian mean | Poisson log mean | gamma log mean | Gaussian log sd |
+|---|---|---|---|---|
+| `logistic3` | 6 | 3 | 6 | 6 |
+| `logistic4` | 7 | 3 | 7 | 6 |
+| `richards5` | 8 | 37 | 34 | 106 |
+| `gompertz` | 7 | 4 | 6 | 5 |
+| `weibull_growth` | 7 | 5 | 6 | 4 |
+| `michaelis_menten` | 5 | 3 | 3 | 3 |
+| `hill` | 8 | 3 | 5 | 4 |
+| `asymptotic_exponential` | 6 | 4 | 4 | 4 |
+| `von_bertalanffy` | 7 | 4 | 4 | 6 |
+| `biexponential` | 6 | 3 | 20 | 14 |
+| `compartment1` | 8 | 5 | 5 | 4 |
+| `gamma_pulse` | 6 | 3 | 4 | 4 |
+
+60 rows (300 for the log sd), noise 5 per cent of the range of the curve for the Gaussian mean. A logistic with a random midpoint (20 groups of 10 rows): 8; one with a Gaussian effect on the midpoint and a gamma effect on the plateau (15 groups of 10 rows): 10. In all 50 fits the objective at the end is the one of the fit from the true parameters within 1.2e-13.
+
+**What it says.** On these data the search leads to the same minimum as the truth for every curve and law. `richards5` takes 34 to 106 iterations outside the Gaussian mean, the most of the twelve.
+
+**Open.** One data set per case, so the frequency of a wrong minimum is not measured here. The time of the search was not measured on its own: the test case that builds the twelve models of 60 rows, compiles their formulas and searches their starts takes 0.16 s in all with 4 threads. CUDA was not run.

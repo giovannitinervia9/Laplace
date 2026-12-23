@@ -393,6 +393,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_nodes_curves Nonlinear curves
 \ingroup engine_nodes
 \brief Ready-made growth, dose-response and kinetic curves, each one a formula node. */
+/** \defgroup engine_nodes_curves_start Starting values of a nonlinear curve
+\ingroup engine_nodes_curves
+\brief A search on a grid that starts the inner fit of a model with a nonlinear curve. */
 /** \defgroup engine_nodes_response Response through a node
 \ingroup engine_nodes
 \brief A response transformed by a node, with Box-Cox as the first transformation. */

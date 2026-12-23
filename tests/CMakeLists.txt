@@ -550,6 +550,7 @@ if(TARGET laplace_formula)
   formula/test_substitute.cpp
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
+    engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})

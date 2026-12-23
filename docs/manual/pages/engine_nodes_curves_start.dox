@@ -1,0 +1,70 @@
+/**
+\addtogroup engine_nodes_curves_start
+
+### Starting values of a nonlinear curve
+
+The log-likelihood of a model with a nonlinear curve can have several local maxima, and Newton from an arbitrary point can stop at the wrong one or diverge. Because \ref laplace::engine::row_model_start_value "row_model_start_value()" gives no start for these models, `<laplace/engine/nonlinear_start.hpp>` provides \ref laplace::engine::nonlinear_start_values "nonlinear_start_values\<List\>(m, s, curve, penalties, options)" to compute starts from the data on the host, evaluating the curve's formula program in a Kokkos kernel. Here `curve` is the value index returned by \ref laplace::engine::add_nonlinear_model "add_nonlinear_model()" or \ref laplace::engine::add_formula_node "add_formula_node()", and `s` is the specification `m` was built from. A start can also be given as `x0` to \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion".
+
+\ref laplace::engine::fit_inner_from_starts "fit_inner_from_starts(objective, starts, newton)" runs \ref laplace::engine::fit_inner "fit_inner()" from each candidate in `starts` and keeps the succeeded run with the smallest objective. In the returned \ref laplace::engine::inner_fit_report "inner_fit_report", `starts` and `start_kept` record how many starts were run and which one was kept. By default, `nonlinear_start_values()` returns \f$1\f$ start, or \f$3\f$ starts for `richards5`, `biexponential`, and a formula outside the twelve with at least \f$3\f$ searched nonlinear parameters; \ref laplace::engine::nonlinear_start_options "options.n_starts" overrides this count.
+
+Known parameter values may be fixed in `options.value` (with quiet NaN marking parameters to search), on the natural scale for the twelve curves of \ref engine_nodes_curves "the nonlinear curves page" and on the scale of the formula otherwise. When the model has more than `options.max_rows` (\f$1000\f$) rows, the search uses that many rows, equally spaced in the order of the first data column read by the curve.
+
+### Linear and nonlinear parameters
+
+At fixed values of the nonlinear parameters (midpoint, scale, rate, and shape), each curve is linear in its remaining parameters (levels, plateaus, and amplitudes), taking the form \f$\eta = \eta_{\mathrm{known}} + X b\f$, where \f$\eta_{\mathrm{known}}\f$ is the known part and \f$b\f$ is the vector of unknown linear coefficients. Only the nonlinear parameters are searched on a grid. For `compartment1`, when none of its parameters is held, the search runs over \f$(k_a, k_e)\f$ and \f$1/V\f$ is the linear multiplier; if any parameter of `compartment1` is held, it is handled as a formula outside the twelve on the log scale. A curve outside the twelve is recognized as linear in a parameter from its second derivatives, which are identically zero.
+
+### Search grids
+
+For each of the twelve curves, the grid covers a box taken from the curve's time or dose column \f$t\f$ (recovered from `log_t` for `weibull_growth`, `hill`, and `gamma_pulse`; see \ref engine_nodes_curves "Values at zero"). Let \f$\mathrm{lo}\f$ and \f$\mathrm{hi}\f$ be the smallest and largest \f$t\f$ on the search rows, \f$W = \mathrm{hi} - \mathrm{lo}\f$, and \f$t_p\f$ the smallest positive \f$t\f$; write \f$\ell_{\mathrm{lo}} = \log t_p\f$, \f$\ell_{\mathrm{hi}} = \log \mathrm{hi}\f$, and \f$\ell_W = \ell_{\mathrm{hi}} - \ell_{\mathrm{lo}}\f$, replacing \f$W\f$ or \f$\ell_W\f$ by \f$1\f$ if \f$0\f$. Grid axes use equal steps (`lin`) or equal steps in the logarithm (`geo`), with endpoints included.
+
+| Curve | Linear | Searched parameters, range, and number of values |
+|---|---|---|
+| `logistic3`, `gompertz` | `A` | `xm`: `lin` \f$[\mathrm{lo} - W/4,\, \mathrm{hi} + W/2]\f$ (\f$15\f$); `s`: `geo` \f$[W/100,\, W]\f$ (\f$10\f$) |
+| `logistic4` | `L`, `A` | `xm`: `lin` \f$[\mathrm{lo} - W/4,\, \mathrm{hi} + W/2]\f$ (\f$15\f$); `s`: `geo` \f$[W/100,\, W]\f$ (\f$10\f$) |
+| `richards5` | `L`, `A` | `xm`: `lin` \f$[\mathrm{lo} - W/4,\, \mathrm{hi} + W/2]\f$ (\f$12\f$); `s`: `geo` \f$[W/100,\, W]\f$ (\f$8\f$); `nu`: \f$\{0.1, 0.5, 2, 8\}\f$ (\f$4\f$) |
+| `weibull_growth`, `hill` | `L`, `A` | `b` (`weibull_growth`) or `K` (`hill`): \f$\exp\f$ of `lin` \f$[\ell_{\mathrm{lo}} - \ell_W/4,\, \ell_{\mathrm{hi}} + \ell_W/4]\f$ (\f$15\f$); `h`: `geo` \f$[0.2,\, 20]\f$ (\f$10\f$) |
+| `michaelis_menten` | `A` | `K`: `geo` \f$[t_p/10,\, 10\,\mathrm{hi}]\f$ (\f$20\f$) |
+| `asymptotic_exponential` | `L`, `A` | `r`: `geo` \f$[0.05/W,\, 100/W]\f$ (\f$20\f$) |
+| `von_bertalanffy` | `A` | `r`: `geo` \f$[0.05/W,\, 100/W]\f$ (\f$20\f$); `t0`: `lin` \f$[\mathrm{lo} - W,\, \mathrm{lo} + W/2]\f$ (\f$16\f$) |
+| `biexponential` | `A1`, `A2` | `r1`, `r2`: `geo` \f$[0.05/W,\, 100/W]\f$ (\f$20\f$ each, keeping \f$r_1 > r_2\f$ when neither is held) |
+| `compartment1` | \f$1/V\f$ | `ka`, `ke`: `geo` \f$[0.05/W,\, 100/W]\f$ (\f$20\f$ each, keeping \f$k_a > k_e\f$) |
+| `gamma_pulse` | `A` | `tm`: `geo` \f$[t_p,\, \mathrm{hi}]\f$ (\f$20\f$); `h`: `geo` \f$[0.1,\, 100]\f$ (\f$10\f$) |
+
+For any other formula, the search builds a box from the quantiles, the standard deviation, and the range of its data columns and their reciprocals. The grid has at most `options.max_points` (\f$600\f$) points when there are up to \f$5\f$ searched parameters, and at least \f$3\f$ values per parameter in any case.
+
+### Scoring and model coordinates
+
+Each row gets a starting value of the distribution parameter fed by `curve` from the distribution's own `start_value()`, giving \f$\eta_{0,i}\f$ on the curve's scale. One scoring step at \f$\eta_{0,i}\f$ turns the log-likelihood into a weighted least-squares problem with working response \f$z_i = \eta_{0,i} + u_i / w_i\f$, where \f$u_i\f$ is the derivative of row \f$i\f$'s log-density in \f$\eta\f$ and \f$w_i\f$ is its expected information. Each grid point costs one evaluation of the curve and one weighted least squares solved by Householder QR with column pivoting, where a column that depends on the others gets coefficient \f$0\f$. The \f$10\f$ best points then take \f$3\f$ scoring steps each at their grid values, with step halving, and are ordered by decreasing log-likelihood.
+
+From the resulting parameters, coordinates are filled as follows. The coefficients of a linear parameter with covariates are those of the least squares over all unpenalized columns of its predictor. A nonlinear parameter has one value for all rows, projected onto the unpenalized columns of its predictor by least squares: an intercept gets the value and the covariates get \f$0\f$, while the levels of a factor without intercept get the value each. Coefficients read by a penalty (random effects or smooths) stay outside the search, fixed at the start value of their penalty where it has one (\ref penalty_normal_score "normal_score_penalty": the medians) and at \f$0\f$ otherwise; their contribution enters the predictor's known offset. The remaining parameters of the distribution start from its `start_value()` on the whole sample.
+
+### Refusals
+
+Calling `nonlinear_start_values()` throws `std::invalid_argument` with the message `"nonlinear_start_values: <reason>; give x0"` when the value is not a `formula` node, when the curve does not reach a parameter of the distribution through `link` nodes alone, when a parameter is read through a node without an inverse, for a vector response or a response through a node, for a latent-class model or a reduction other than the sum (recursions), or when there is no grid point where the curve is finite and the parameter signs are admissible. Calling `fit_inner_from_starts()` throws `std::invalid_argument` when `starts` is empty.
+
+### Example
+
+Assuming the Hill model of \ref engine_nodes_curves "the nonlinear curves page" is already built as `spec` and `model` with the curve's value index `mu_val`, the following function computes the starts, fits the model, and returns the report:
+
+\code{.cpp}
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/inner_fit.hpp>
+#include <laplace/engine/nonlinear_start.hpp>
+#include <laplace/engine/row_model.hpp>
+
+laplace::engine::inner_fit_report fit_hill_model(
+    const laplace::engine::row_model& model,
+    const laplace::engine::row_model_spec& spec,
+    int mu_val) {
+  namespace le = laplace::engine;
+  using list = le::distrib_list<laplace::distrib::gaussian1_distrib>;
+  const auto starts = le::nonlinear_start_values<list>(model, spec, mu_val);
+  le::row_model_objective<list> obj(model, {});
+  return le::fit_inner_from_starts(obj, starts);
+}
+\endcode
+
+### Checks
+
+On simulated data from known parameters, all twelve curves were tested on the mean of a Gaussian (\f$60\f$ rows, noise \f$5\f$ per cent of the range of the curve), on the log mean of a Poisson and of a gamma (\f$60\f$ rows each), and on the log standard deviation of a Gaussian (\f$300\f$ rows), alongside a logistic curve with a random midpoint (\f$20\f$ groups of \f$10\f$ rows) and one with a Gaussian midpoint effect and a gamma plateau effect per group (\f$15\f$ groups of \f$10\f$ rows), one data set each. In all \f$50\f$ fits, the objective at the end of the fit from the computed starts equals the objective from the true parameters within \f$1.2 \times 10^{-13}\f$. This is a check on these data, not a guarantee that the global maximum is found.
+*/
