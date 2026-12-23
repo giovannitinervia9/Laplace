@@ -21862,3 +21862,23 @@ One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson row
 | inverse unit diagonal of ar1 | 8 | 1 | 78 | 45 | 195 | 467 |
 
 **What it says.** At p = 4 the second derivatives of the matrix logarithm of a correlation take 386 microseconds, 87 times those of the free correlation with the same six parameters. A chain costs less than the free correlation at every order from the first, the AR(1) forms much less. **Not covered:** the matrix logarithm at p = 8, a graph that is not a chain, more than one thread, CUDA.
+
+## Merged histories of the break-points of one subject (2026-12-23)
+
+**What.** `break_point_histories_log_density()` and `break_point_histories_log_order_probability()` (`engine/break_point_histories.hpp`): the log-density of the rows of one subject with a Gaussian response and K random break-points (a change of slope, a jump or both), together with their order, and the log-probability of the order. The level, the slope and the changes are integrated in closed form; the break-points by Gauss-Legendre panels cut at the observations (`engine/break_point_nodes.hpp`), one break-point after the other, keeping at most R normals for each position of the last one.
+
+**How.** References with mpmath from the definition (`tools/reference/engine_break_point_histories.py`): six cases with K = 1 and three with K = 2, over the three kinds of change. gcc.
+
+**Measured**, largest absolute error of the logarithm:
+
+| Check | density | probability of the order |
+|---|---|---|
+| K = 1 against mpmath, panels of at most 0.45, 8 points | 3.6e-15 | 4.4e-16 |
+| K = 2, no merging, against the double sum on the same nodes | 3.6e-15 | 4.4e-15 |
+| K = 2, no merging, against mpmath, panels of at most 0.3, 8 points | 1.2e-5 | 5.9e-6 |
+| K = 2, R = 1 against no merging | 3.3e-2 | 6.2e-15 |
+| K = 2, R = 2 against no merging | 1.1e-2 | 5.3e-15 |
+| K = 2, R = 4 against no merging | 3.5e-3 | 6.2e-15 |
+| K = 2, R = 8 against no merging | 9.5e-4 | 6.2e-15 |
+
+**What it says.** With one break-point the value is exact to rounding. With two, the panels where both fall are halved on the diagonal, which converges slowly: this sets the 1.2e-5. The error of the merging is larger and is governed by R. **Not covered:** K of three or more, responses other than the Gaussian, derivatives, speed, CUDA.

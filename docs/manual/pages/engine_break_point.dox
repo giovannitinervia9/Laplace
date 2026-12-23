@@ -1,0 +1,65 @@
+/**
+\addtogroup engine_break_point
+
+### Model
+
+For one subject with \f$n\f$ rows ordered by non-decreasing explanatory variable \f$z_1 \le \dots \le z_n\f$, the headers `<laplace/engine/break_point_nodes.hpp>` and `<laplace/engine/break_point_histories.hpp>` evaluate the marginal log-density and prior order probability of a Gaussian model with \f$K\f$ random break-points. Given the effects, row \f$j \in \{1, \dots, n\}\f$ has independent observation \f$y_j \sim \mathcal{N}(\eta_j, \sigma_j^2)\f$ with observation variance \f$\sigma_j^2\f$ and linear predictor
+\f[
+\eta_j = v + s (z_j - z_0) + \sum_{k=1}^K d_k (z_j - \psi_k)_+ + \sum_{k=1}^K g_k \mathbf{1}(z_j > \psi_k),
+\f]
+where \f$z_0\f$ is the centering point, \f$v\f$ and \f$s\f$ are the baseline level and slope at \f$z_0\f$, \f$\psi_k\f$ is the \f$k\f$-th break-point, \f$(u)_+ = \max(u, 0)\f$, and \f$\mathbf{1}(z_j > \psi_k)\f$ is the indicator of \f$z_j > \psi_k\f$. The \f$d_k\f$ sum enters for `slope` and `slope_and_jump`, and the \f$g_k\f$ sum enters for `jump` and `slope_and_jump` (\ref laplace::engine::break_point_kind "break_point_kind").
+
+Here \ref laplace::engine::break_point_effect_count "break_point_effect_count()" returns the number \f$n_d\f$ of linear effects per break-point, equal to \f$1\f$ for `slope` or `jump` and \f$2\f$ for `slope_and_jump`. Packed in \ref laplace::engine::break_point_subject "break_point_subject", the effect vector \f$(v, s, \mathrm{block}_1, \dots, \mathrm{block}_K)\f$, where \f$\mathrm{block}_k\f$ is \f$(d_k, \psi_k)\f$, \f$(g_k, \psi_k)\f$, or \f$(d_k, g_k, \psi_k)\f$, is jointly Gaussian with any `mean` and packed lower-triangular `covariance` of dimension \f$p_0 = 2 + (n_d + 1)K\f$. In a model with a mean part, the prior mean carries it. All public functions in both headers belong to `laplace::engine`, are marked `LAPLACE_HD`, and run on host and Kokkos device without dynamic allocation.
+
+### Returned quantities
+
+On an integration range \f$[\mathrm{lo}, \mathrm{hi}]\f$ discretized by \ref laplace::engine::break_point_nodes "break_point_nodes", \ref laplace::engine::break_point_histories_log_density "break_point_histories_log_density()" returns the logarithm of the joint density of \f$y = (y_1, \dots, y_n)\f$ and the ordered event \f$\mathrm{lo} < \psi_1 < \dots < \psi_K < \mathrm{hi}\f$. \ref laplace::engine::break_point_histories_log_order_probability "break_point_histories_log_order_probability()" runs the same recursion without row updates and returns \f$\log P(\mathrm{lo} < \psi_1 < \dots < \psi_K < \mathrm{hi})\f$. Their difference is the conditional log-density of \f$y\f$ given that ordering.
+
+With \f$\psi_1, \dots, \psi_K\f$ fixed, the model is linear in \f$v, s, d_k, g_k\f$ and Gaussian, so those effects are integrated out in closed form while \f$\psi_1, \dots, \psi_K\f$ require quadrature. A direct product quadrature over \f$Q\f$ nodes would cost \f$Q^K\f$ evaluations.
+
+### Quadrature nodes
+
+Because the integrand has jumps under `jump` or kinks under `slope` at the explanatory variable values \f$z_j\f$, \ref laplace::engine::break_point_node_count "break_point_node_count()" and \ref laplace::engine::break_point_make_nodes "break_point_make_nodes()" cut \f$[\mathrm{lo}, \mathrm{hi}]\f$ at the distinct \f$z_j\f$ strictly inside \f$(\mathrm{lo}, \mathrm{hi})\f$. Each resulting stretch of length \f$L\f$ is divided into \f$\lceil L / \mathrm{max\_width} \rceil\f$ equal panels (at least \f$1\f$), and each panel receives \f$m\f$ Gauss-Legendre points (\f$1 \le m \le 16\f$) computed by Newton's method on the Legendre polynomial. For each node \f$q\f$, the node coordinate \f$x_q\f$, log quadrature weight \f$\log w_q\f$, and interval count of rows with \f$z_j < x_q\f$ are stored in `break_point_nodes`.
+
+### History recursion
+
+The recursion advances through stages \f$k = 0, \dots, K\f$ of break-points already passed, walking the sorted rows \f$j\f$ and nodes \f$q\f$ in order. A history is the pair \f$(k, q)\f$, where \f$q\f$ is the node index of the most recent break-point \f$\psi_k\f$. Each history holds at most \f$R\f$ (`n_normals`) Gaussian components \f$(l, \mu, V)\f$ of dimension \f$p = 2 + (n_d + 1)(K - k)\f$, recording the log weight \f$l\f$, mean \f$\mu\f$, and covariance \f$V\f$ of the current line (level and slope at \f$z_0\f$) and of the blocks not yet reached. Stage \f$0\f$ starts at slot \f$0\f$ with one component holding \f$l = 0\f$ and the prior mean and covariance.
+
+In `break_point_histories_log_density()`, row \f$j\f$ updates each active component via \f$a = (1, z_j - z_0, 0, \dots)^\top\f$, predictive variance \f$S = \sigma_j^2 + a^\top V a\f$, and residual \f$e = y_j - a^\top \mu\f$:
+\f[
+l \leftarrow l - \frac{1}{2}\left(\frac{e^2}{S} + \log S + \log 2\pi\right), \qquad \mu \leftarrow \mu + \frac{V a e}{S}, \qquad V \leftarrow V - \frac{V a a^\top V}{S}.
+\f]
+When \f$\psi_{k+1}\f$ arrives at node \f$x_q\f$ with weight \f$w_q\f$ from a history at node \f$h \le q\f$, \f$l\f$ increases by \f$\log w_q + \log \mathcal{N}(x_q; \mu_c, V_{cc})\f$, where \f$c = 2 + n_d\f$ is the zero-based index of \f$\psi_{k+1}\f$ in the component and \f$\mathcal{N}(x_q; \mu_c, V_{cc})\f$ is the univariate Gaussian density. If \f$h = q\f$, an extra \f$\log(1/2)\f$ is added to take the half of the panel square where \f$\psi_k < \psi_{k+1}\f$. The component is conditioned on \f$\psi_{k+1} = x_q\f$, the level changes by \f$(z_0 - x_q) d\f$ and slope by \f$d\f$ for a slope effect, the level changes by \f$g\f$ for a jump, and \f$\mathrm{block}_{k+1}\f$ is dropped.
+
+At the end of stage \f$K\f$, the log-sum-exp of \f$l\f$ over all surviving components gives the return value. Each stage visits \f$Q\f$ nodes with at most \f$Q(Q + 1) R / 2\f$ arrivals and \f$n Q R\f$ row steps, so work scales linearly with \f$K\f$ rather than as \f$Q^K\f$. For \f$K \le 1\f$, the result is exact up to the quadrature rule; for \f$K \ge 2\f$, choosing \f$R\f$ at least the number of arrivals reproduces the full sum on the nodes, whereas a smaller \f$R\f$ is an approximation.
+
+### Merging components
+
+When \f$N > R\f$ components arrive at node \f$q\f$, ordered by the previous break-point's node \f$h\f$, they are partitioned into at most \f$R\f$ consecutive groups of approximately equal total mass. Each group is collapsed into one Gaussian component with the same mass \f$W\f$, mean \f$\mu\f$, and covariance \f$V\f$. Merging a component of weight \f$\omega\f$, mean \f$\mu_{\mathrm{new}}\f$, and covariance \f$V_{\mathrm{new}}\f$ into a group updates \f$W \leftarrow W + \omega\f$, \f$\alpha = \omega / W\f$, \f$\delta = \mu_{\mathrm{new}} - \mu\f$, and
+\f[
+\mu \leftarrow \mu + \alpha \delta, \qquad V \leftarrow V + \alpha (V_{\mathrm{new}} - V) + \alpha (1 - \alpha) \delta \delta^\top,
+\f]
+storing \f$\log W\f$ as the merged log weight.
+
+### Accuracy
+
+See \ref accuracy "How accuracy is measured" for general conventions. All errors below are maximum absolute errors measured on gcc; reference integrals for \f$K = 1\f$ and \f$K = 2\f$ were computed with mpmath (The mpmath development team, 2023) from the definition. Cases with \f$K \ge 3\f$ are not covered by the tests.
+
+| Check | Parameters | Measured max error (gcc) |
+|---|---|---|
+| Gauss-Legendre moments up to degree \f$2m - 1\f$ | \f$m = 1, \dots, 16\f$ | \f$8.9 \times 10^{-16}\f$ |
+| \f$K = 1\f$ (\f$6\f$ cases) against mpmath | panels of \f$0.45\f$, \f$m = 8\f$ | \f$3.6 \times 10^{-15}\f$ (log) |
+| \f$K = 2\f$ (\f$3\f$ cases), no merging, against direct double sum on same nodes | density; probability | \f$3.6 \times 10^{-15}\f$; \f$4.4 \times 10^{-15}\f$ (log) |
+| \f$K = 2\f$ (\f$3\f$ cases), no merging, against mpmath | panels of \f$0.3\f$, \f$m = 8\f$ | \f$1.2 \times 10^{-5}\f$ (density); \f$5.9 \times 10^{-6}\f$ (prob.) |
+| \f$K = 2\f$, merging against no merging | \f$R = 1, 2, 4, 8\f$ | \f$3.3 \times 10^{-2}\f$, \f$1.1 \times 10^{-2}\f$, \f$3.5 \times 10^{-3}\f$, \f$9.5 \times 10^{-4}\f$ (log) |
+
+For \f$K = 2\f$ against mpmath, the error is that of the quadrature rule when two break-points lie in the same panel, which decreases slowly with panel width.
+
+### Limits and memory
+
+Both `break_point_histories_log_density()` and `break_point_histories_log_order_probability()` return quiet NaN when `n_normals < 1`, \f$K > 0\f$ with no nodes, \f$K < 0\f$, \f$n < 0\f$, or when any predictive variance \f$S\f$ or break-point variance \f$V_{cc}\f$ is not positive. Calling \ref laplace::engine::break_point_node_count "break_point_node_count()" or \ref laplace::engine::break_point_make_nodes "break_point_make_nodes()" with \f$\mathrm{lo} \ge \mathrm{hi}\f$, \f$m\f$ outside \f$[1, 16]\f$, or \f$\mathrm{max\_width} \le 0\f$ returns \f$0\f$. The recursion performs no allocation and requires caller-supplied buffers of at least \ref laplace::engine::break_point_histories_work_size "break_point_histories_work_size()" `double` elements and \ref laplace::engine::break_point_histories_index_size "break_point_histories_index_size()" `int` elements.
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/
