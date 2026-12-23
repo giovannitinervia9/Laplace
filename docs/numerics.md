@@ -22078,7 +22078,16 @@ The criterion's models are a bivariate Gaussian (2 coefficients near their kink,
 
 **What it says.** The figures against differences are of the size of the differences' own errors. The error of the Student t by covariance at order 5, 241 units, is 5e-14 relative.
 
-**Time.** Not measured yet. The benchmark `engine_vector_unit` has two columns for this pass, `moment4_ms` and `moment5_ms`.
+**Time**, gcc, one thread, `benchmarks/engine_vector_unit.cpp`, d = 4, 20000 units, three rounds, microseconds per unit (range over the rounds; an asterisk marks a cell whose rounds differ by more than 10 per cent, unsettled). One core of the machine was in use by another program in two of the rounds.
+
+| law | outer pass, order 4 | third moment, order 4 | third moment, order 5 | order 4 / outer | order 5 / outer |
+|---|---|---|---|---|---|
+| mvgaussian1 | 8.0-8.4 | 71.6-75.3 | 113.4-118.2 | 8.9-9.0 | 14.1-14.2 |
+| mvgaussian2 | 5.8-6.0 | 41.1-42.2 | 58.3-60.2 | 7.0-7.1 | 10.0 |
+| mvstudent_t1, log link on nu | 11.0-11.5 | 109.8-114.7 | 176.4-179.0 | 9.9-10.0 | 15.6-16.0 |
+| mvgaussian1, log link on a mean | 9.0-9.2 | 146.1-147.8 | 233.2-237.5 | 16.0-16.2 | 25.6-25.8 |
+
+The pass of order 4 gives the vector phi with 2 directions and 3 vectors of the third cumulant, that of order 5 also the pairs h_ab and k_ab. A log link on a mean doubles the time of both. Where the work is, from the counts: with R predictors and J vectors a unit takes R triples for the first term of phi and J(J+1)(J+2)/6 for the second, here 14 + 10 = 24, all at the same cost. At order 4 each triple is read against the R predictors, 336 fourth derivatives a unit, and each of them needs the 6 products of its predictor with the subsets of the triple. The pass of order 5 repeats all this and adds, for h and k, the 24 triples against the 3 pairs of the 2 directions, 72 fifth derivatives: the part of order 4 is about 63 per cent of its time for mvgaussian1. So the first term, a sum over the predictors, is 14/24 of the work of either part, and grows with the square of R at order 4.
 
 **Chosen.** A pass of its own for these terms, beside the pass of order 4, whose code does not change: only a kinked penalty pays for them. The bounds of the unit tests are about three times the largest measured error of each group.
 
@@ -22200,17 +22209,17 @@ In the engine (`tests/engine/test_vector_fit_missing.cpp` and the cases with mis
 | gradient and Hessian of the criterion with a lasso and the cubic correction, against differences | 1.8e-9 and 1.8e-10 |
 | expected information of the observed components against its integral | 7.5e-15 relative |
 
-**Time**, gcc, one thread, `benchmarks/engine_vector_unit.cpp`, d = 4, every unit incomplete, 150 and 20000 units, two rounds: time of a pass divided by that of the same pass with complete units.
+**Time**, gcc, one thread, `benchmarks/engine_vector_unit.cpp`, d = 4, every unit incomplete, 150 and 20000 units, three rounds: time of a pass divided by that of the same pass with complete units (range over sizes and rounds; an asterisk marks a cell whose rounds differ by more than 10 per cent at one of the sizes, unsettled). One core of the machine was in use by another program throughout.
 
 | law, missing components | value | gradient | observed information | order 3 | order 4 | third moment, order 4 | third moment, order 5 |
 |---|---|---|---|---|---|---|---|
-| mvgaussian1, 1 | 1.7-2.2 | 1.6-1.9 | 1.7 | 6.6-6.9 | 4.8-5.2 | 4.2-4.3 | 4.1-4.3 |
-| mvgaussian1, 2 | 1.4-1.6 | 1.2-1.5 | 1.2 | 2.6-2.8 | 2.1 | 2.8-2.9 | 2.8 |
-| mvgaussian2, 1 | 2.4-3.4 | 2.4-3.2 | 2.8-2.9 | 14.2-14.6 | 12.1-12.5 | 11.0-11.4 | 12.3-12.7 |
-| mvgaussian2, 2 | 2.2-3.2 | 2.1-2.8 | 2.3-2.4 | 10.7-10.8 | 9.3-9.8 | 9.6-9.9 | 10.6-11.0 |
-| mvstudent_t1, 1 | 1.9-2.1 | 1.9-2.0 | 2.0-2.1 | 7.4-7.7 | 4.9-5.0 | 3.2-3.3 | 3.1-3.3 |
+| mvgaussian1, 1 | 1.7-2.2 | 1.6-1.9 | 1.7 | 6.6-6.9 | 4.7-5.2 | 4.2-4.3 | 4.1-4.3 |
+| mvgaussian1, 2 | 1.3-1.6 | 1.2-1.5 | 1.1-1.2 | 2.6-2.8 | 2.0-2.1 | 2.8-2.9 | 2.8 |
+| mvgaussian2, 1 | 2.2-4.2 * | 2.4-4.8 * | 2.7-4.6 * | 8.6-22.9 * | 11.9-18.9 * | 11.0-11.4 | 11.9-13.2 * |
+| mvgaussian2, 2 | 2.2-3.2 | 2.1-2.9 * | 2.3-2.4 | 6.6-10.8 * | 9.3-10.0 | 9.6-9.9 | 10.6-11.0 |
+| mvstudent_t1, 1 | 1.9-2.2 | 1.8-2.2 * | 2.0-2.1 | 7.4-7.7 | 4.9-5.1 | 3.2-3.3 | 3.1-3.3 |
 
-Left out: the first five columns of mvgaussian2 with one missing component at 20000 units in the second round, 38 to 67 per cent slower than in the first while the 150-unit rows agree; the cause is not known. mvstudent_t2 was not timed.
+The row of mvgaussian2 with one missing component holds six rounds at 20000 units, three of them of that row and the complete one alone. In one of the six the first five columns are 28 to 65 per cent slower than in the slowest of the others; without it they read 2.2-3.4, 2.4-3.2, 2.7-2.9, 13.8-14.6, 11.9-12.8. The slow round did not come back and its cause is not known. The 6.6 and 8.6 of the order 3 at 150 units come from a slow timing of the complete units in the third round. mvstudent_t2 was not timed.
 
 **What it says.** Only the incomplete units pay: with a tenth of them incomplete, a ratio of 12 makes the pass 1 + 0.1 * 11 = 2.1 times slower (computed, not timed). By precision the factorization covers all d rows, the missing ones included, and a complete unit needs no factorization at all; by covariance it covers the observed rows only.
 
