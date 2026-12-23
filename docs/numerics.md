@@ -21735,3 +21735,27 @@ The log-Jacobian of the logarithm, orders 0 to 2: 46, 5.5, 5.9 (its other orders
 **What it says.** On these data the search leads to the same minimum as the truth for every curve and law. `richards5` takes 34 to 106 iterations outside the Gaussian mean, the most of the twelve.
 
 **Open.** One data set per case, so the frequency of a wrong minimum is not measured here. The time of the search was not measured on its own: the test case that builds the twelve models of 60 rows, compiles their formulas and searches their starts takes 0.16 s in all with 4 threads. CUDA was not run.
+
+## Formulas, nodes of nodes and a smooth with a vector response (2026-12-23)
+
+**What.** A parameter of a multivariate law can read any value of the model: a formula, a library node, a node that reads earlier nodes, the smooth of a moving value. The row and outer passes take a third route for these models (`include/laplace/engine/detail/vector_unit_values.hpp`), beside the two that exist for parameters read directly or through a link, whose code does not change. Each value carries its derivatives up to the order of the pass over only the linear predictors (and channels of the smooth) on which it depends, at most 12; the gradient, the information and the outputs of orders 3 and 4 are contractions of these tables with the derivatives of the law.
+
+**How.** `tests/engine/test_vector_formula*.cpp`, `test_vector_smooth.cpp`, `test_vector_scalar_nodes.cpp`, `test_vector_criterion_nodes.cpp`, gcc, 4 threads. Five models are checked against central differences of the quantity one order below (step 1e-5, one Richardson step; relative errors in Euclidean norm): a growth curve with a loading; a chain link, formula, formula, link; a formula of a value that depends on nine predictors; a smooth in the Legendre and in the B-spline basis, of a predictor and through a link; and, for the Gaussian by precision, a formula, a smooth of it and a formula of the smooth. With d = 1 the same nodes give the scalar Gaussian, whose passes are independent code.
+
+| check | largest error |
+|---|---|
+| gradient against differences | 2.4e-10 |
+| observed information against differences | 4.5e-11 |
+| tau against differences | 4.9e-10 |
+| T[v_a] and q_ab against differences | 5.4e-11 |
+| T[v_a, v_b] against T[v_a] v_b | 4.6e-16 |
+| Student t, nu through exp(a) against nu through the log link, all passes | 6.8e-18 |
+| d = 1 against the scalar Gaussian, value to order 4, expected information included: formula, smooth, formula of a smooth of a formula | 2.5e-16 |
+| criterion, d = 1, smooth and formula, against the scalar Gaussian, relative: value, gradient, Hessian | 1.4e-16, 2.7e-15, 6.4e-16 |
+| criterion of two responses sharing a group effect with a loading, against differences, relative: gradient, Hessian | 3.7e-13, 3.1e-13 |
+
+**What it says.** The figures against differences are those of the differences, the same as for the models without nodes. In the last model (200 units, 20 groups) the fitted loading is 0.846 where the data were simulated with 0.8.
+
+**What was chosen.** Tables per value over its own directions, instead of tensors over all the predictors of the unit, whose size grows with the fourth power of their number. A formula is read through its program over its own inputs and composed by the run-time chain rule, also when it reads other formulas; the log-density of the unit as one program is not compiled for a vector law. A model of this kind needs no `smooth_distrib_list`.
+
+**Open.** No timing was taken, and CUDA was not run. Still refused for a vector response: a node of the response, the expected information in the criterion's determinant, order 5, a recursion, a latent class, and a value that depends on more than 12 directions.

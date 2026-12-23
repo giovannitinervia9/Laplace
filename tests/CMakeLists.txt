@@ -308,6 +308,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_criterion_gaussian.cpp
   engine/test_vector_criterion_student_t.cpp
   engine/test_vector_criterion_multinomial.cpp
+  engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp
   engine/test_engine_inst_censored_weibull_outer5.cpp
@@ -551,7 +552,9 @@ if(TARGET laplace_formula)
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
-    engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp)
+    engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp
+    engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp
+    engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
 set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart)")

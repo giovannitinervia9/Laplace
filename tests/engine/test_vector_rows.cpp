@@ -9,7 +9,7 @@
 
 #include <doctest/doctest.h>
 
-#include "vector_unit_common.hpp"
+#include "vector_unit_checks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +25,6 @@ using namespace vector_unit_test;
 
 constexpr double bound_fd = 2e-9;
 constexpr double bound_exact = 1e-14;
-constexpr double fd_step = 1e-5;
 
 // Evaluates -sum_i w_i logpdf(y_i; theta_i) on the host directly from the spec.
 template <class D>
@@ -131,67 +130,12 @@ std::vector<double> host_expected_info(const le::row_model_spec& s, const D& law
 
 template <class D>
 void check_model_rows(const vector_case<D>& c) {
-  const int N = c.model.n_coordinates();
   const auto av = run_vector_rows<D, le::row_quantity::value>(c.model, c.law, c.x);
-  const auto ag = run_vector_rows<D, le::row_quantity::gradient>(c.model, c.law, c.x);
-  const auto ah = run_vector_rows<D, le::row_quantity::observed_information>(c.model, c.law, c.x);
-
   const double v_ref = host_value(c.spec, c.law, c.x);
   const double err_v = std::abs(av.value - v_ref) / std::max(1.0, std::abs(v_ref));
-  const double err_vg = std::abs(ag.value - av.value) / std::max(1.0, std::abs(av.value));
-  const double err_vh = std::abs(ah.value - av.value) / std::max(1.0, std::abs(av.value));
-  const double err_gh = normwise_rel_error(ah.gradient, ag.gradient);
   print_error(c.name, "value", err_v);
   CHECK_MESSAGE(err_v <= bound_exact, c.name << " value error: " << err_v);
-  CHECK_MESSAGE(err_vg <= bound_exact, c.name << " value(grad) error: " << err_vg);
-  CHECK_MESSAGE(err_vh <= bound_exact, c.name << " value(obs) error: " << err_vh);
-  CHECK_MESSAGE(err_gh <= bound_exact, c.name << " grad(obs) error: " << err_gh);
-
-  // Gradient vs central differences of value with one Richardson extrapolation.
-  std::vector<double> g_fd(N, 0.0);
-  std::vector<double> xp = c.x, xm = c.x;
-  for (int j = 0; j < N; ++j) {
-    xp[j] = c.x[j] + fd_step;
-    xm[j] = c.x[j] - fd_step;
-    const double d1 = (run_vector_rows<D, le::row_quantity::value>(c.model, c.law, xp).value -
-                       run_vector_rows<D, le::row_quantity::value>(c.model, c.law, xm).value) /
-                      (2.0 * fd_step);
-    xp[j] = c.x[j] + 0.5 * fd_step;
-    xm[j] = c.x[j] - 0.5 * fd_step;
-    const double d2 = (run_vector_rows<D, le::row_quantity::value>(c.model, c.law, xp).value -
-                       run_vector_rows<D, le::row_quantity::value>(c.model, c.law, xm).value) /
-                      fd_step;
-    xp[j] = c.x[j];
-    xm[j] = c.x[j];
-    g_fd[j] = (4.0 * d2 - d1) / 3.0;
-  }
-  const double err_g = normwise_rel_error(ag.gradient, g_fd);
-  print_error(c.name, "gradient_fd", err_g);
-  CHECK_MESSAGE(err_g <= bound_fd, c.name << " gradient FD error: " << err_g);
-
-  // Observed information vs central differences of gradient with one Richardson extrapolation.
-  const std::vector<double> H_obs = expand_information(c.model, ah.information);
-  std::vector<double> H_fd(static_cast<std::size_t>(N) * N, 0.0);
-  for (int j = 0; j < N; ++j) {
-    xp[j] = c.x[j] + fd_step;
-    xm[j] = c.x[j] - fd_step;
-    const auto gp1 = run_vector_rows<D, le::row_quantity::gradient>(c.model, c.law, xp).gradient;
-    const auto gm1 = run_vector_rows<D, le::row_quantity::gradient>(c.model, c.law, xm).gradient;
-    xp[j] = c.x[j] + 0.5 * fd_step;
-    xm[j] = c.x[j] - 0.5 * fd_step;
-    const auto gp2 = run_vector_rows<D, le::row_quantity::gradient>(c.model, c.law, xp).gradient;
-    const auto gm2 = run_vector_rows<D, le::row_quantity::gradient>(c.model, c.law, xm).gradient;
-    xp[j] = c.x[j];
-    xm[j] = c.x[j];
-    for (int i = 0; i < N; ++i) {
-      const double d1 = (gp1[i] - gm1[i]) / (2.0 * fd_step);
-      const double d2 = (gp2[i] - gm2[i]) / fd_step;
-      H_fd[static_cast<std::size_t>(i) * N + j] = (4.0 * d2 - d1) / 3.0;
-    }
-  }
-  const double err_h = normwise_rel_error(H_obs, H_fd);
-  print_error(c.name, "observed_info_fd", err_h);
-  CHECK_MESSAGE(err_h <= bound_fd, c.name << " observed info FD error: " << err_h);
+  check_rows_fd(c, bound_fd, bound_exact);
 }
 
 template <class D>
@@ -249,7 +193,7 @@ TEST_CASE("vector_rows: refusals") {
         le::detail_vector::check_vector_model("test", c_mvg.model.view, le::row_param_capacity + 1, d),
         std::invalid_argument);
   }
-  SUBCASE("has_response, has_contribution, smooth_node") {
+  SUBCASE("has_response, has_contribution") {
     auto v1 = c_mvg.model.view;
     v1.has_response = true;
     CHECK_THROWS_AS(le::detail_vector::check_vector_model("test", v1, P, d), std::invalid_argument);
@@ -257,15 +201,11 @@ TEST_CASE("vector_rows: refusals") {
     auto v2 = c_mvg.model.view;
     v2.has_contribution = true;
     CHECK_THROWS_AS(le::detail_vector::check_vector_model("test", v2, P, d), std::invalid_argument);
-
-    auto v3 = c_mvg.model.view;
-    v3.smooth_node = 0;
-    CHECK_THROWS_AS(le::detail_vector::check_vector_model("test", v3, P, d), std::invalid_argument);
   }
-  SUBCASE("non-link node") {
+  SUBCASE("box_cox node as parameter") {
     auto v = c_mvg.model.view;
     v.n_nodes = 1;
-    v.nodes[0].kind = le::pointwise_node_kind::logistic_curve;
+    v.nodes[0].kind = le::pointwise_node_kind::box_cox_of_data;
     v.nodes[0].input[0] = 0;
     v.param_value[0] = static_cast<signed char>(v.R);
     CHECK_THROWS_AS(le::detail_vector::check_vector_model("test", v, P, d), std::invalid_argument);

@@ -1056,7 +1056,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
 #endif
   }
   detail_formula_node::prepare_formula_programs(
-      m, order, info == marginal_determinant_information::observed, detail_scratch::device_free_bytes());
+      m, order, info == marginal_determinant_information::observed && !detail_rows::model_distrib_is_vector<List>(m),
+      detail_scratch::device_free_bytes());
   // the vector pass checks its own buffer
   if (!detail_rows::model_distrib_is_vector<List>(m))
     detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);

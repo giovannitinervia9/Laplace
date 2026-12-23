@@ -6,8 +6,7 @@
 The headers `<laplace/engine/detail/vector_unit_rows.hpp>` and `<laplace/engine/detail/vector_unit_outer.hpp>` provide the inner and outer Kokkos assembly passes in namespace `laplace::engine` for a model whose
 unit response is a \f$d\f$-vector. Each unit follows a multivariate distribution \f$D\f$ satisfying `distrib::multivariate_distrib` with \f$P\f$ scalar parameters, evaluated through the unit kernel of
 \ref distrib_mv_unit "the multivariate unit kernels", which defines the parameter vector \f$\theta\f$ and the contractions \f$c_3\f$, \f$C\f$, and \f$n\f$. The model has \f$R\f$ linear predictors
-\f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ reads one linear predictor \f$r(j) \in \{0, \dots, R - 1\}\f$ directly as \f$\theta_j = \eta_{r(j)}\f$ or through a `link` node as
-\f$\theta_j = g_j(\eta_{r(j)})\f$, where \f$g_j\f$ is the link's inverse map or the identity when direct. Two or more parameters may read the same predictor, so \f$R\f$ need not equal \f$P\f$.
+\f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ of the law reads any value of the model: a linear predictor, a `link` node of one, or any other pointwise node (a `formula`, `logistic_curve`, a node that reads earlier nodes, or the `smooth_of_value` node). Two or more parameters may read the same value or predictor, so \f$R\f$ need not equal \f$P\f$.
 
 Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::unit_record` in the built model. Those are the \f$d\f$ numbers of `row_model_spec::y` for unit \f$i\f$ when `row_model_spec::response_dimension` is \f$d\f$.
 
@@ -16,7 +15,7 @@ Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::
 `assemble_vector_rows<D, Q>()` evaluates the unpenalized objective \f$f(x) = -\sum_{i=0}^{n-1} w_i \ell_i\f$, together with its gradient and its observed or expected
 information according to `Q`. Here \f$x \in \mathbb{R}^N\f$ is the coordinate vector, \f$n\f$ is the number of units, \f$w_i\f$ is unit \f$i\f$'s weight (`1.0` when empty), and \f$\ell_i\f$ is its log-density or
 log-mass. The accumulator `acc` uses the layout and signs of \ref laplace::engine::assemble_rows "assemble_rows()" on \ref engine_row_kernels "the row kernels page". Write \f$\ell_j = \partial \ell_i / \partial \theta_j\f$
-and \f$\ell_{jk} = \partial^2 \ell_i / \partial \theta_j \partial \theta_k\f$ for the parameter derivatives at unit \f$i\f$. In predictor space, the pass sums \f$g_j' \ell_j\f$ into predictor \f$r(j)\f$ for the gradient.
+and \f$\ell_{jk} = \partial^2 \ell_i / \partial \theta_j \partial \theta_k\f$ for the parameter derivatives at unit \f$i\f$. When every parameter \f$j\f$ reads one linear predictor \f$r(j) \in \{0, \dots, R - 1\}\f$ directly as \f$\theta_j = \eta_{r(j)}\f$ or through a `link` node as \f$\theta_j = g_j(\eta_{r(j)})\f$, where \f$g_j\f$ is the link's inverse map or the identity when direct, the pass sums \f$g_j' \ell_j\f$ into predictor \f$r(j)\f$ for the gradient.
 For the observed Hessian, it sums \f$g_j' \ell_{jk} g_k'\f$ into \f$(r(j), r(k))\f$ plus \f$g_j'' \ell_j\f$ into \f$(r(j), r(j))\f$. Both are weighted by \f$-w_i\f$ and spread over the unit's design entries. Under
 `row_quantity::expected_information`, it evaluates the distribution's expected information \f$I(\theta_i)\f$ via `distrib::mv_unit_expected_info()` and sums \f$w_i g_j' I_{jk}(\theta_i) g_k'\f$ into \f$(r(j), r(k))\f$,
 assembling \f$\sum_{i=0}^{n-1} w_i J_i^\top I(\theta_i) J_i\f$ with \f$J_i = \mathrm{d}\theta_i / \mathrm{d}x\f$.
@@ -37,10 +36,23 @@ c_{3, r} = \sum_{j:\, r(j) = r} \Bigl( g_j'\bigl(\tilde{c}_{3, j} + \sum_{k=0}^{
 \f]
 where \f$N_j = M_{r(j) r(j)}\f$, \f$s_j = g_j'' N_j\f$, \f$u_j = \sum_{k=0}^{P-1} \ell_{jk} g_k' M_{r(j) r(k)}\f$, and \f$\tilde{c}_3\f$ is the kernel's contracted third-derivative vector.
 
+### Parameters read through other nodes
+
+The inner and outer passes pick one of three routes from the model, never from the user: the direct route when each parameter reads its own predictor, the links route when every parameter reads a linear predictor or a `link` node of one, and the general route when any parameter reads anything else. The direct and links routes are those described in the two sections above.
+
+On the general route, the directions of a unit are its \f$R\f$ linear predictors and, when a parameter depends on the `smooth_of_value` node, the \f$K\f$ channels \f$t_0, \dots, t_{K-1}\f$ of \ref engine_nodes_smooth "the smooth-node page", where \f$K\f$ is the derivative order of the pass (\f$0\f$ for value, \f$1\f$ for gradient, \f$2\f$ for information, and \f$3\f$ or \f$4\f$ for the outer passes). Each model value \f$v\f$ that a parameter needs carries its derivatives of orders \f$1\f$ to \f$K\f$ over only the \f$m_v\f$ directions on which it depends, stored as packed symmetric tensors and computed in the order of the nodes: a `formula` node from its compiled program over its own inputs, a library node from its derivative functions, and the `smooth_of_value` node from its expansion. The chain rule then produces those derivatives over the unit's directions.
+
+Write \f$B\f$ for the number of directions of the unit, \f$J\f$ for the \f$P \times B\f$ Jacobian of \f$\theta\f$ in those \f$B\f$ directions, and \f$T_{2,j}\f$, \f$T_{3,j}\f$, and \f$T_{4,j}\f$ for the second, third, and fourth derivative tensors of \f$\theta_j\f$ in the directions. Write \f$L\f$ for the \f$P \times P\f$ matrix with entries \f$\ell_{jk}\f$, \f$\ell\f$ for the \f$P\f$-vector with entries \f$\ell_j\f$, \f$M\f$ for the \f$B \times B\f$ block of \f$H^{-1}\f$ seen by the directions, and \f$\tilde{c}_3\f$ for the unit kernel's contracted third derivative computed with \f$J M J^\top\f$. In the directions, the gradient is \f$J^\top \ell\f$ and the observed information is \f$J^\top L J + \sum_{j=0}^{P-1} \ell_j T_{2,j}\f$. The contracted third derivative over the directions is
+\f[
+c_3 = J^\top (\tilde{c}_3 + L s) + \sum_{j=0}^{P-1} \Bigl( 2 T_{2,j} (L J M)_j + \ell_j (T_{3,j} : M) \Bigr),
+\f]
+where \f$s\f$ is the \f$P\f$-vector with entries \f$s_j = T_{2,j} : M = \sum_{a,b=0}^{B-1} (T_{2,j})_{ab} M_{ab}\f$, \f$(L J M)_j\f$ is row \f$j\f$ of \f$L J M\f$, and \f$(T_{3,j} : M)_a = \sum_{b,c=0}^{B-1} (T_{3,j})_{abc} M_{bc}\f$. The order-\f$4\f$ outputs apply the chain rule of order \f$4\f$ in the same way, with \f$T_{4,j}\f$ entering only through \f$\ell_j (T_{4,j} : M)\f$. The links formula above is the special case in which every \f$\theta_j\f$ depends on one direction.
+
+A value may depend on at most \f$12\f$ directions (linear predictors, plus the channels of the smooth node); a larger count is refused with `std::invalid_argument` naming the value. That limit is the length of fixed arrays in the kernels, while the numbers of parameters, predictors, and components have no limit of their own from this route. All work arrays for the general route live in the per-thread scratch buffer.
+
 ### Validation and memory
 
-Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, a contribution value,
-or a `smooth_of_value` node. They also throw `std::invalid_argument` if any parameter reads a negative index or a node other than a `link` node of a linear predictor.
+Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.
 `assemble_vector_rows()` refuses `row_quantity::complete_data_information`, and refuses `row_quantity::expected_information` when `D` does not satisfy
 `distrib::mv_unit_has_expected_info`. `assemble_vector_outer_rows()` refuses a negative `n_directions` or a matrix `V` with fewer than `n_directions` columns at
 order \f$4\f$.
@@ -50,7 +62,19 @@ buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_
 
 ### Use through the engine
 
-For a multivariate law named in an ordinary `distrib_list`, \ref laplace::engine::assemble_row_model "assemble_row_model()", \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", \ref laplace::engine::fit_inner "fit_inner()", and \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" take these passes. The inner fit may use the expected information. The following are refused with `std::invalid_argument`: a model without `distrib_instance`, a recursion, a latent class, a response through a node, a smooth node or any other node that is not a `link` of a linear predictor, the expected information in the determinant of the criterion, and order \f$5\f$, so that with a kinked penalty the criterion needs `marginal_kink_correction::none`.
+For a multivariate law named in an ordinary `distrib_list`, \ref laplace::engine::assemble_row_model "assemble_row_model()", \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", \ref laplace::engine::fit_inner "fit_inner()", and \ref laplace::engine::laplace_marginal_criterion "laplace_marginal_criterion" take these passes. A plain `distrib_list` is enough for a vector law with a `smooth_of_value` node; `smooth_distrib_list` is not needed. The inner fit may use the expected information; because a `formula` node has no start from the data, `fit_inner()` requires `x0` when one feeds a parameter. The following are refused with `std::invalid_argument`: a model without `distrib_instance`, a recursion, a latent class, a response through a node, a parameter reading an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), a value with more than \f$12\f$ directions, the expected information in the determinant of the criterion, and order \f$5\f$, so that with a kinked penalty the criterion needs `marginal_kink_correction::none`.
+
+### Example
+
+The following lines specify a bivariate model whose two responses share a group effect \f$b\f$, with a loading \f$\lambda\f$ on the second response: the parameter vector is \f$\theta = (\mu_0, \mu_1, \dots)\f$, where \f$\mu_0 = \eta_0\f$ has \f$b\f$ in its design and \f$\mu_1 = m_1 + \lambda b\f$ combines predictors \f$m_1\f$, \f$\lambda\f$, and \f$b\f$ through a `formula` node.
+
+\code{.cpp}
+// predictors: 0 m0 + b, 1 m1, 2 lambda, 3 b, 4 to 6 the coordinates of the covariance
+spec.response_dimension = 2;
+spec.n_predictors = 7;
+const int mu1 = add_formula_node(spec, "m1 + lambda * b", {{"m1", 1}, {"lambda", 2}, {"b", 3}});
+spec.param_value = {0, mu1, 4, 5, 6};
+\endcode
 
 ### Accuracy
 
@@ -80,6 +104,18 @@ Fits and criteria built on these passes, against references that do not use them
 | criterion with \f$d = 1\f$ and its gradient, against the scalar Gaussian | \f$0\f$ |
 | gradient of the criterion, against central differences | \f$1.3 \cdot 10^{-10}\f$ |
 | Hessian of the criterion, against central differences | \f$2.0 \cdot 10^{-12}\f$ |
+
+Models whose parameters read formulas, nested nodes, and a `smooth_of_value` node (`tests/engine/test_vector_formula*.cpp`, `test_vector_smooth.cpp`, `test_vector_scalar_nodes.cpp`, and `test_vector_criterion_nodes.cpp`; gcc, 4 threads):
+
+| check | largest error |
+|---|---|
+| gradient, against central differences | \f$2.4 \cdot 10^{-10}\f$ |
+| observed information, against central differences | \f$4.5 \cdot 10^{-11}\f$ |
+| \f$\tau\f$, against central differences | \f$4.9 \cdot 10^{-10}\f$ |
+| \f$T[v_a]\f$ and \f$q_{ab}\f$, against central differences | \f$5.4 \cdot 10^{-11}\f$ |
+| all passes with \f$d = 1\f$, against the scalar Gaussian with the same nodes | \f$2.5 \cdot 10^{-16}\f$ |
+| criterion with \f$d = 1\f$, its gradient, and its Hessian, against the scalar Gaussian with the same nodes | \f$2.7 \cdot 10^{-15}\f$ |
+| gradient and Hessian of the criterion of the example above, against central differences | \f$3.7 \cdot 10^{-13}\f$ |
 
 ### Functions
 

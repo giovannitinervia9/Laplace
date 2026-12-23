@@ -125,6 +125,34 @@ inline LAPLACE_HD_NOINLINE double formula_unit(const row_model_view& M, int i,
   return val;
 }
 
+// The value (f[0]) and the packed derivatives of orders 1 to K of formula fd at unit i over its own inputs
+// (block m at rt_block_offset(fd.n_inputs, m)); values[v] is value v of the model.
+inline LAPLACE_HD_NOINLINE void formula_input_derivatives(const row_model_view& M, int i,
+                                                          const detail_formula_node::formula_data& fd,
+                                                          const double* values, int K, double* f) {
+  const auto& set = *M.formulas;
+  const auto& pg = fd.program[K];
+  const int n_out = detail_runtime::rt_value_stride(fd.n_inputs, K);
+  if (pg.slot_of == nullptr) {
+    const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
+    for (int q = 0; q < n_out; ++q) f[q] = nan;
+    return;
+  }
+  const int t = detail_formula_node::acquire_slots(set, i);
+  const auto slots = detail_formula_node::slots_for(set, t);
+  for (int q = 0; q < pg.n_constants; ++q) slots[q] = pg.constants[q];
+  for (int q = 0; q < pg.n_columns; ++q) slots[pg.n_constants + q] = M.data(i, pg.columns[q]);
+  if (pg.n_leaves > 0) fill_formula_leaves(M, i, pg, values, 1, slots);
+  const int pbase = pg.n_constants + pg.n_columns + pg.n_leaves;
+  for (int j = 0; j < fd.n_inputs; ++j) slots[pbase + j] = values[fd.input[j]];
+  formula::evaluate_formula_instructions(pg.instructions, pg.n_instructions, slots);
+  for (int q = 0; q < n_out; ++q) {
+    const int sl = pg.slot_of[q];
+    f[q] = sl >= 0 ? slots[sl] : 0.0;
+  }
+  detail_formula_node::release_slots(set, t);
+}
+
 template <int R, int K>
 LAPLACE_HD void walk_formula_node(const row_model_view& M, int i, const pointwise_node& nd,
                                   const predictor_value<R, value_order<K>>* val,

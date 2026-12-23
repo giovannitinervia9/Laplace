@@ -1118,7 +1118,8 @@ void check_row_model_distrib(const row_model& m) {
      ...);
   }(List{});
   if (!found) throw std::invalid_argument("row model: the distrib index is outside the list");
-  detail_rows::check_smooth_compiled(m, distrib_list_compiles_smooth_v<List>, "row model");
+  detail_rows::check_smooth_compiled(
+      m, distrib_list_compiles_smooth_v<List> || detail_rows::model_distrib_is_vector<List>(m), "row model");
 }
 
 namespace detail_rows {

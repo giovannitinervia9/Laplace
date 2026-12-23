@@ -23,6 +23,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/engine/row_kernels.hpp>
+#include <laplace/engine/detail/vector_unit_values.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_ScatterView.hpp>
@@ -57,21 +58,28 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
   if (M.has_contribution) {
     throw std::invalid_argument(std::string(who) + ": a contribution value is not supported for a vector unit");
   }
-  if (M.smooth_node >= 0) {
-    throw std::invalid_argument(std::string(who) + ": a smooth_of_value node is not supported for a vector unit");
-  }
   for (int j = 0; j < P; ++j) {
     const int v = static_cast<int>(M.param_value[j]);
-    if (v < 0) {
-      throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
-                                  "] is negative");
+    if (v < 0 || v >= M.R + M.n_nodes) {
+      throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) + "] (" +
+                                  std::to_string(v) + ") is outside [0, " + std::to_string(M.R + M.n_nodes) + ")");
     }
-    if (v < M.R) continue;
-    const int k = v - M.R;
-    if (k >= M.n_nodes || M.nodes[k].kind != pointwise_node_kind::link || M.nodes[k].input[0] < 0 ||
-        M.nodes[k].input[0] >= M.R) {
-      throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
-                                  "] must be a linear predictor or a link node of a linear predictor");
+    if (v >= M.R) {
+      const auto kind = M.nodes[v - M.R].kind;
+      if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
+        throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
+                                    "] must not be a node of the response");
+      }
+    }
+  }
+  if (needs_general_route(M, P)) {
+    const unit_value_layout Y = build_unit_value_layout(who, M, P, 4);
+    for (int k = 0; k < M.n_nodes; ++k) {
+      if (!Y.used[M.R + k]) continue;
+      const auto kind = M.nodes[k].kind;
+      if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
+        throw std::invalid_argument(std::string(who) + ": a parameter must not be a node of the response");
+      }
     }
   }
 }
@@ -178,7 +186,8 @@ struct vector_row_traits {
  *
  * Launches one work item per unit block over `M.n_blocks` on `row_model_view::exec` using the scratch route in
  * `M.scratch_buffer` and `Kokkos::Experimental::ScatterView`. Each unit reads its \f$d\f$-vector response from
- * `&M.unit_record(i, 0)` and evaluates `distrib::mv_unit_kernel<D>(law)` at \f$\theta_j = g_j(\eta_{r(j)})\f$.
+ * `&M.unit_record(i, 0)` and evaluates `distrib::mv_unit_kernel<D>(law)` at parameter values that may read linear
+ * predictors or any pointwise node (links, library nodes, compiled formulas, nested nodes, and a smooth_of_value node).
  * Accumulates minus the weighted log-likelihood, its gradient, and its observed or expected information into `acc`
  * using the layout and signs of assemble_rows(): length \f$1\f$ (`value`), \f$1 + N\f$ (`gradient`), or
  * \f$1 + N + \f$ `M.information_size` (`observed_information` or `expected_information`).
@@ -221,6 +230,10 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     const int N = M.n_coordinates();
     const int Lh = M.n_local();
     const int R = M.R;
+    const bool general = detail_vector::needs_general_route(M, P);
+    const detail_vector::unit_value_layout Y =
+        general ? detail_vector::build_unit_value_layout("assemble_vector_rows", M, P, S::order)
+                : detail_vector::unit_value_layout{};
     int kws_doubles = kernel.scratch_size(S::order, 0);
     if constexpr (Q == row_quantity::expected_information) {
       const int ews_doubles = distrib::mv_unit_expected_info_scratch_size(law);
@@ -231,15 +244,24 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     //   xl (L), gl (S::want_g ? L : 0), Hl (S::want_h ? L(L+1)/2 : 0),
     //   eta (R), theta (P), g1 (S::want_g ? P : 0), g2 (observed ? P : 0),
     //   l1 (S::want_g ? P : 0), H_buf (S::want_h ? P*P : 0),
-    //   G_eta (S::want_g ? R : 0), I_eta (S::want_h ? R*R : 0), kws (kws_doubles).
+    //   G_eta (S::want_g ? R : 0), I_eta (S::want_h ? R*R : 0),
+    //   [general: G_gen (S::want_g ? NB : 0), I_gen (S::want_h ? NB*NB : 0),
+    //             val (n_values), T (table_doubles), work (work_doubles), leaves (2 * n_leaves)],
+    //   kws (kws_doubles).
     const std::size_t ls = static_cast<std::size_t>(Lh);
     const std::size_t ps = static_cast<std::size_t>(P);
     const std::size_t rs = static_cast<std::size_t>(R);
     const std::size_t block_doubles = ls + (S::want_g ? ls : 0) + (S::want_h ? ls * (ls + 1) / 2 : 0);
-    const std::size_t unit_doubles = rs + ps + (S::want_g ? ps : 0) +
-                                     (Q == row_quantity::observed_information ? ps : 0) + (S::want_g ? ps : 0) +
-                                     (S::want_h ? ps * ps : 0) + (S::want_g ? rs : 0) + (S::want_h ? rs * rs : 0) +
-                                     static_cast<std::size_t>(kws_doubles);
+    std::size_t unit_doubles = rs + ps + (S::want_g ? ps : 0) +
+                               (Q == row_quantity::observed_information ? ps : 0) + (S::want_g ? ps : 0) +
+                               (S::want_h ? ps * ps : 0) + (S::want_g ? rs : 0) + (S::want_h ? rs * rs : 0) +
+                               static_cast<std::size_t>(kws_doubles);
+    if (general) {
+      const std::size_t nbs = static_cast<std::size_t>(Y.NB);
+      const std::size_t nls = static_cast<std::size_t>(Y.n_leaves);
+      unit_doubles += (S::want_g ? nbs : 0) + (S::want_h ? nbs * nbs : 0) + static_cast<std::size_t>(Y.n_values) +
+                      static_cast<std::size_t>(Y.table_doubles) + static_cast<std::size_t>(Y.work_doubles) + 2 * nls;
+    }
     const std::size_t bytes = sizeof(double) * (block_doubles + unit_doubles);
 
     const int ts = row_scratch_team_size(bytes);
@@ -268,6 +290,8 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
           (void)law;
           (void)R;
           (void)P;
+          (void)general;
+          (void)Y;
           const int L = M.n_local();
           const int slot = by_token ? token.acquire() : b;
           double* cur = buf.data() + static_cast<std::size_t>(slot) * stride;
@@ -309,6 +333,35 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
           if constexpr (S::want_h) {
             cur += R * R;
           }
+          double* G_gen = nullptr;
+          double* I_gen = nullptr;
+          double* val_gen = nullptr;
+          double* T_gen = nullptr;
+          double* work_gen = nullptr;
+          double* lv_val = nullptr;
+          int* lv_slot = nullptr;
+          int* lv_base = nullptr;
+          if (general) {
+            G_gen = cur;
+            if constexpr (S::want_g) {
+              cur += Y.NB;
+            }
+            I_gen = cur;
+            if constexpr (S::want_h) {
+              cur += Y.NB * Y.NB;
+            }
+            val_gen = cur;
+            cur += Y.n_values;
+            T_gen = cur;
+            cur += Y.table_doubles;
+            work_gen = cur;
+            cur += Y.work_doubles;
+            lv_val = cur;
+            cur += Y.n_leaves;
+            lv_slot = reinterpret_cast<int*>(cur);
+            lv_base = lv_slot + Y.n_leaves;
+            cur += Y.n_leaves;
+          }
           double* const kws = cur;
 
           for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
@@ -323,6 +376,28 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
           for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
             const double* const y = &M.unit_record(i, 0);
             const double wi = M.has_weight ? M.weight(i) : 1.0;
+
+            if (general) {
+              const detail_vector::unit_leaves lv{Y.n_leaves, lv_slot, lv_base, lv_val};
+              detail_vector::eval_unit_values<S::order>(M, Y, i, xl, val_gen, T_gen, work_gen, lv);
+              for (int j = 0; j < P; ++j) theta[j] = val_gen[static_cast<int>(M.param_value[j])];
+              const auto u = kernel.prepare(y, theta, S::order, 0, kws);
+              f -= wi * kernel.value(u);
+              if constexpr (S::want_g) {
+                kernel.d1(u, l1);
+                detail_vector::general_add_gradient(M, Y, P, wi, l1, T_gen, lv, G_gen, gl);
+              }
+              if constexpr (S::want_h) {
+                if constexpr (Q == row_quantity::observed_information) {
+                  kernel.d2(u, H_buf);
+                  detail_vector::general_add_information(M, Y, P, wi, true, l1, H_buf, T_gen, lv, I_gen, Hl);
+                } else {
+                  distrib::mv_unit_expected_info(law, theta, H_buf, kws);
+                  detail_vector::general_add_information(M, Y, P, wi, false, l1, H_buf, T_gen, lv, I_gen, Hl);
+                }
+              }
+              continue;
+            }
 
             detail_vector::unit_links::forward<S::order>(M, i, P, xl, eta, theta, g1, g2);
             const auto u = kernel.prepare(y, theta, S::order, 0, kws);

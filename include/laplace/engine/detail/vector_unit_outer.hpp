@@ -159,7 +159,9 @@ LAPLACE_HD void pullback_z(int R, const double* C_a, const double* xi_b, double*
  *   \f$q_{ab}\f$ for pairs \f$0 \le a \le b < A\f$.
  *
  * When every parameter reads its own predictor directly (\f$R = P\f$ and `param_value[j] == j`), the kernel is called
- * directly on the predictor-space matrix \f$M\f$ and directions \f$\xi_a\f$ without link pullbacks.
+ * directly on the predictor-space matrix \f$M\f$ and directions \f$\xi_a\f$ without link pullbacks. Parameters may also
+ * read any pointwise node (links, library nodes, compiled formulas, nested nodes, and a smooth_of_value node), in which
+ * case the general node-value route is used.
  *
  * \tparam D Multivariate distribution type satisfying `distrib::multivariate_distrib`.
  * \tparam Order Pass order: `3` or `4`.
@@ -194,7 +196,13 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   detail_vector::check_vector_model("assemble_vector_outer_rows", M, P, d);
   if (M.n_blocks == 0) return;
 
-  const bool direct = detail_vector::unit_links::is_direct(M, P);
+  const bool general = detail_vector::needs_general_route(M, P);
+  const bool direct = !general && detail_vector::unit_links::is_direct(M, P);
+  const detail_vector::unit_value_layout Y =
+      general ? detail_vector::build_unit_value_layout("assemble_vector_outer_rows", M, P, Order)
+              : detail_vector::unit_value_layout{};
+  const detail_vector::general_outer_layout GL =
+      general ? detail_vector::build_general_outer_layout(Y, P, nA, Order) : detail_vector::general_outer_layout{};
 
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
@@ -209,13 +217,9 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   const int kws_doubles = kernel.scratch_size(Order, nA);
 
   // Per-thread scratch layout (all doubles, followed by gi as ints):
-  //   Block sums: xl (L), tau (L), [Order 4: hd (nA * L(L+1)/2), rh (nAA * L), qq (nAA), vl (nA * L), xi (nA * R)]
-  //   Unit work:  eta (R), theta (P), M_eta (R*R), c3 (R),
-  //               [Order 4: z (R), Ct_all (nA * P*P), nt_all (nAA), (!direct ? C_cur (R*R) : 0)],
-  //               [!direct: g1 (P), g2 (P), g3 (P), (Order 4 ? g4 (P) : 0),
-  //                         l1 (P), H (P*P), Mt (P*P), c3t (P), N_buf (P), s_buf (P), u_buf (P),
-  //                         (Order 4 ? xt (nA * P) : 0)],
-  //               kws (kws_doubles),
+  //   Block sums: xl (L), tau (L), [Order 4: hd (nA * L(L+1)/2), rh (nAA * L), qq (nAA), vl (nA * L)]
+  //   Unit work:  the larger of the standard route (xi, eta, theta, M_eta, c3, ..., kws) and the
+  //               general route (GL.total + kws_doubles) when general is true,
   //   trailing:   gi (L ints, rounded up to doubles).
   const std::size_t ls = static_cast<std::size_t>(Lh);
   const std::size_t ll = ls * (ls + 1) / 2;
@@ -226,17 +230,19 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
 
   std::size_t block_doubles = 2 * ls;
   if constexpr (Order == 4) {
-    block_doubles += as * ll + aas * ls + aas + as * ls + as * rs;
+    block_doubles += as * ll + aas * ls + aas + as * ls;
   }
 
-  std::size_t unit_doubles = rs + ps + rs * rs + rs + static_cast<std::size_t>(kws_doubles);
+  std::size_t std_unit_doubles = rs + ps + rs * rs + rs + static_cast<std::size_t>(kws_doubles);
   if constexpr (Order == 4) {
-    unit_doubles += rs + as * ps * ps + aas + (direct ? 0 : rs * rs);
+    std_unit_doubles += as * rs + rs + as * ps * ps + aas + (direct ? 0 : rs * rs);
   }
   if (!direct) {
-    unit_doubles += 3 * ps + (Order == 4 ? ps : 0) + ps + ps * ps + ps * ps + ps + 3 * ps +
-                    (Order == 4 ? as * ps : 0);
+    std_unit_doubles += 3 * ps + (Order == 4 ? ps : 0) + ps + ps * ps + ps * ps + ps + 3 * ps +
+                        (Order == 4 ? as * ps : 0);
   }
+  const std::size_t gen_unit_doubles = static_cast<std::size_t>(GL.total) + static_cast<std::size_t>(kws_doubles);
+  const std::size_t unit_doubles = general ? std::max(std_unit_doubles, gen_unit_doubles) : std_unit_doubles;
 
   const std::size_t gi_doubles = (ls + 1) / 2;
   const std::size_t bytes = sizeof(double) * (block_doubles + unit_doubles + gi_doubles);
@@ -270,6 +276,10 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
         (void)V;
         (void)Hi;
         (void)direct;
+        (void)general;
+        (void)Y;
+        (void)GL;
+        (void)unit_doubles;
         (void)R;
         (void)P;
         (void)kws_doubles;
@@ -299,6 +309,9 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
         if constexpr (Order == 4) {
           cur += nA * L;
         }
+        double* const unit_base = cur;
+        double* const gen_base = unit_base;
+        double* const gen_kws = gen_base + GL.total;
         double* const xi = cur;
         if constexpr (Order == 4) {
           cur += nA * R;
@@ -373,7 +386,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
         }
         double* const kws = cur;
         cur += kws_doubles;
-        int* const gi = reinterpret_cast<int*>(cur);
+        int* const gi = reinterpret_cast<int*>(unit_base + unit_doubles);
 
         for (int s = 0; s < L; ++s) {
           gi[s] = M.global_index(s, b);
@@ -395,6 +408,30 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
           const double* const y = &M.unit_record(i, 0);
           const double wi = M.has_weight ? M.weight(i) : 1.0;
           const double nw = -wi;
+
+          if (general) {
+            int* const lv_slot = reinterpret_cast<int*>(gen_base + GL.leaf_ints);
+            int* const lv_base = lv_slot + Y.n_leaves;
+            const detail_vector::unit_leaves lv{Y.n_leaves, lv_slot, lv_base, gen_base + GL.leaf_value};
+            detail_vector::eval_unit_values<Order>(M, Y, i, xl, gen_base + GL.val, gen_base + GL.T, gen_base + GL.work,
+                                                   lv);
+            double* const th = gen_base + GL.theta;
+            for (int j = 0; j < P; ++j) th[j] = gen_base[GL.val + static_cast<int>(M.param_value[j])];
+            detail_vector::general_prepare_outer(M, Y, GL, b, P, nA, Hi, vl, lv, gen_base);
+            auto u = kernel.prepare(y, th, Order, nA, gen_kws);
+            kernel.d1(u, gen_base + GL.l);
+            kernel.d2(u, gen_base + GL.H);
+            if constexpr (Order == 3) {
+              kernel.set_directions(u, nullptr);
+              kernel.d3_contracted(u, gen_base + GL.Mt, gen_base + GL.c3t, nullptr);
+            } else {
+              kernel.set_directions(u, nA > 0 ? gen_base + GL.xt : nullptr);
+              kernel.d3_contracted(u, gen_base + GL.Mt, gen_base + GL.c3t, gen_base + GL.Ct);
+              kernel.d4_contracted(u, gen_base + GL.Mt, gen_base + GL.nt);
+            }
+            detail_vector::general_accumulate_outer<Order>(M, Y, GL, P, nA, wi, lv, gen_base, tau, hd, rh, qq);
+            continue;
+          }
 
           // 1. Linear predictors, parameters, link derivatives, M_rs from Hi, and xi_a from vl.
           if (direct) {

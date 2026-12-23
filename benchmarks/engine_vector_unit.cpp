@@ -6,6 +6,7 @@
 //
 //   engine_vector_unit [--kokkos-num-threads=n]
 
+#include <laplace/basis/legendre.hpp>
 #include <laplace/bijector/log_cholesky.hpp>
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
@@ -49,12 +50,13 @@ double rand_normal(std::mt19937_64& rng) {
   return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.2831853071795864769 * u2);
 }
 
-le::row_model build_bench_model(int n, int d, int P, bool log_link_last, std::uint64_t seed) {
+le::row_model build_bench_model(int n, int d, int P, bool log_link_last, int mean_node, std::uint64_t seed) {
   std::mt19937_64 rng(seed);
-  const int R = P;
+  const int R = mean_node == 2 ? P + 2 : P;
+  const int J = mean_node == 3 ? 8 : 0;
   le::row_model_spec s;
   s.n_predictors = R;
-  s.n_global = 3 * R;
+  s.n_global = 3 * R + J;
   s.y.resize(n);
   s.data_column.assign(d - 1, std::vector<double>(n));
   s.distrib_data.resize(d - 1);
@@ -81,10 +83,34 @@ le::row_model build_bench_model(int n, int d, int P, bool log_link_last, std::ui
   if (log_link_last) {
     le::pointwise_node nd;
     nd.kind = le::pointwise_node_kind::link;
-    nd.input[0] = R - 1;
+    nd.input[0] = P - 1;
     nd.link = lb::scalar_bijector{lb::scalar_bijector_map::log};
-    s.nodes = {nd};
-    s.param_value[P - 1] = R;
+    s.nodes.push_back(nd);
+    s.param_value[P - 1] = R + static_cast<int>(s.nodes.size()) - 1;
+  }
+#ifdef LAPLACE_BENCH_FORMULA
+  if (mean_node == 1) {
+    s.param_value[0] = le::add_formula_node(s, "exp(a)", {{"a", 0}});
+  } else if (mean_node == 2) {
+    s.param_value[0] = le::add_formula_node(s, "a + b * c", {{"a", 0}, {"b", P}, {"c", P + 1}});
+  }
+#endif
+  if (mean_node == 3) {
+    le::pointwise_node sm;
+    sm.kind = le::pointwise_node_kind::smooth_of_value;
+    sm.input[0] = 0;
+    s.smooth.coefficient_first = 3 * R;
+    s.smooth.basis = le::smooth_basis_kind::legendre;
+    s.smooth.legendre = laplace::basis::make_legendre_basis(-6.0, 6.0, J - 1);
+    s.nodes.push_back(sm);
+    s.param_value[0] = R + static_cast<int>(s.nodes.size()) - 1;
+  } else if (mean_node == 4) {
+    le::pointwise_node nd;
+    nd.kind = le::pointwise_node_kind::link;
+    nd.input[0] = 0;
+    nd.link = lb::scalar_bijector{lb::scalar_bijector_map::log};
+    s.nodes.push_back(nd);
+    s.param_value[0] = R + static_cast<int>(s.nodes.size()) - 1;
   }
   return le::build_row_model(s, P);
 }
@@ -111,10 +137,11 @@ double best_of_5_ms(const le::row_model_view::dview& acc, Fn&& fn, double& sink)
 }
 
 template <class D>
-void bench_law(const char* name, int n, const D& law, bool log_link_last, std::uint64_t seed, double& sink) {
+void bench_law(const char* name, int n, const D& law, bool log_link_last, int mean_node, std::uint64_t seed,
+               double& sink) {
   const int d = law.dim();
   const int P = ld::mv_unit_kernel<D>(law).param_size();
-  const le::row_model m = build_bench_model(n, d, P, log_link_last, seed);
+  const le::row_model m = build_bench_model(n, d, P, log_link_last, mean_node, seed);
   const int N = m.n_coordinates();
   const int I = m.view.information_size;
 
@@ -156,7 +183,7 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, std::u
   const double to4 = best_of_5_ms(
       acc_o4, [&]() { le::assemble_vector_outer_rows<D, 4>(m.view, law, x, Hi, V, 1, acc_o4); }, sink);
 
-  std::printf("%6d  %-14s  %9.3f  %9.3f  %9.3f  %9.3f  %9.3f\n", n, name, tv, tg, th, to3, to4);
+  std::printf("%6d  %-20s  %9.3f  %9.3f  %9.3f  %9.3f  %9.3f\n", n, name, tv, tg, th, to3, to4);
 }
 
 }  // namespace
@@ -164,10 +191,10 @@ void bench_law(const char* name, int n, const D& law, bool log_link_last, std::u
 int main(int argc, char** argv) {
   Kokkos::ScopeGuard kokkos(argc, argv);
   std::printf("Kokkos execution space: %s\n", Kokkos::DefaultExecutionSpace::name());
-  std::printf("%6s  %-14s  %9s  %9s  %9s  %9s  %9s\n", "n", "law", "value_ms", "grad_ms", "obs_ms", "outer3_ms",
+  std::printf("%6s  %-20s  %9s  %9s  %9s  %9s  %9s\n", "n", "law", "value_ms", "grad_ms", "obs_ms", "outer3_ms",
               "outer4_ms");
-  std::printf("%6s  %-14s  %9s  %9s  %9s  %9s  %9s\n", "------", "--------------", "---------", "---------", "---------",
-              "---------", "---------");
+  std::printf("%6s  %-20s  %9s  %9s  %9s  %9s  %9s\n", "------", "--------------------", "---------", "---------",
+              "---------", "---------", "---------");
 
   double sink = 0.0;
   constexpr int d = 4;
@@ -176,9 +203,15 @@ int main(int argc, char** argv) {
   const mvt1_t law_t1{log_chol(d)};
 
   for (int n : {150, 20000}) {
-    bench_law("mvgaussian1", n, law_g1, false, 2026122201ULL + n, sink);
-    bench_law("mvgaussian2", n, law_g2, false, 2026122202ULL + n, sink);
-    bench_law("mvstudent_t1", n, law_t1, true, 2026122203ULL + n, sink);
+    bench_law("mvgaussian1", n, law_g1, false, 0, 2026122201ULL + n, sink);
+    bench_law("mvgaussian2", n, law_g2, false, 0, 2026122202ULL + n, sink);
+    bench_law("mvstudent_t1", n, law_t1, true, 0, 2026122203ULL + n, sink);
+    bench_law("mvgaussian1+link", n, law_g1, false, 4, 2026122204ULL + n, sink);
+#ifdef LAPLACE_BENCH_FORMULA
+    bench_law("mvgaussian1+exp", n, law_g1, false, 1, 2026122205ULL + n, sink);
+    bench_law("mvgaussian1+loading", n, law_g1, false, 2, 2026122206ULL + n, sink);
+#endif
+    bench_law("mvgaussian1+smooth", n, law_g1, false, 3, 2026122207ULL + n, sink);
   }
   if (sink == 1e300) std::printf("sink %.3e\n", sink);
   return 0;
