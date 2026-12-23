@@ -575,10 +575,8 @@ struct normal_score_penalty {
 
   template <int I, class Dk>
   LAPLACE_HD static Dk make_law(const Dk& proto, const double* theta) {
-    Dk d = proto;
     constexpr int off = detail_normal_score_penalty::theta_offset<I, D...>::value;
-    std::memcpy(static_cast<void*>(&d), theta + off, static_cast<std::size_t>(Dk::n_params) * sizeof(double));
-    return d;
+    return distrib::distrib_with_params(proto, theta + off);
   }
 
   template <int I, int P>

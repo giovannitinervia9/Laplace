@@ -237,6 +237,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_copula_unit_covariance.cpp
   distrib/test_copula_unit_precision.cpp
   distrib/test_copula_law.cpp
+  distrib/test_distrib_with_params.cpp
   distrib/test_mvpowerexp.cpp
   distrib/test_mvpowerexp_s0.cpp
   distrib/test_mvpowerexp_s1.cpp

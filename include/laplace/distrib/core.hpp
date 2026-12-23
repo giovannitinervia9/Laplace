@@ -363,6 +363,33 @@ LAPLACE_HD D distrib_at_unit(const D& instance, const double* theta, const doubl
 
 /**
  * \ingroup distrib_core
+ * \brief The law of an instance at other parameters, for an adapter that has no data fields of a unit.
+ *
+ * A law that declares `at_unit` (declares_at_unit: every wrapper) builds itself, so a held parameter keeps its
+ * value and the free ones reach their places; it is refused at compile time when it has data fields of the unit,
+ * which the adapter cannot give. Any other law is a copy of the instance with its first \f$P\f$ = `D::n_params`
+ * doubles replaced, so that what is not a parameter (a size, an integer) stays that of the instance.
+ * \tparam D Distribution type, trivially copyable.
+ * \param instance The law that supplies what is not a parameter.
+ * \param theta The parameters, \f$P\f$ numbers in `params` order.
+ * \return The law at `theta`.
+ */
+template <class D>
+LAPLACE_HD D distrib_with_params(const D& instance, const double* theta) {
+  if constexpr (declares_at_unit<D>) {
+    static_assert(distrib_n_data<D>() == 0,
+                  "distrib_with_params: this law reads data fields of each unit (censoring bounds, a truncation "
+                  "window), which a margin or a univariate adapter does not receive");
+    return instance.at_unit(theta, nullptr);
+  } else {
+    D d = instance;
+    std::memcpy(static_cast<void*>(&d), theta, static_cast<std::size_t>(D::n_params) * sizeof(double));
+    return d;
+  }
+}
+
+/**
+ * \ingroup distrib_core
  * \brief Whether a distribution reads its own parameters back (a member `param_values()`).
  * \tparam D Distribution type.
  * \see distrib_param_values()

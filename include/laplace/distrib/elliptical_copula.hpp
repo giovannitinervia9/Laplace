@@ -88,9 +88,7 @@ struct margin_prototypes<D, R...> {
 
 template <class Dk>
 LAPLACE_HD Dk make_law(const Dk& proto, const double* theta) {
-  Dk d = proto;
-  std::memcpy(static_cast<void*>(&d), theta, static_cast<std::size_t>(Dk::n_params) * sizeof(double));
-  return d;
+  return distrib_with_params(proto, theta);
 }
 
 template <class D>

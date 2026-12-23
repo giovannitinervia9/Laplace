@@ -74,7 +74,7 @@ concept has_prox_y = has_distrib_prox_y<D>;
  *
  * `D` may be continuous or discrete, with or without atoms (see \ref distrib_atoms "the atoms of a distribution"). The kind, the atoms and the bounds of \f$\mu\f$ are those of `D`; the `prototype` member keeps what is not a parameter.
  *
- * \tparam D Univariate distribution whose \f$P\f$ parameters are its first \f$P\f$ doubles, in `params` order.
+ * \tparam D Univariate distribution whose \f$P\f$ parameters are its first \f$P\f$ doubles, in `params` order, or that builds itself from them (declares_at_unit), without data fields of the unit.
  */
 template <class D>
 struct univariate_as_multivariate {
@@ -288,9 +288,7 @@ struct univariate_as_multivariate {
     double p[n_params];
     p[0] = mu;
     for (int j = 1; j < n_params; ++j) p[j] = theta[j - 1];
-    D d = prototype;
-    std::memcpy(static_cast<void*>(&d), p, sizeof p);
-    return d;
+    return distrib_with_params(prototype, p);
   }
   // the component (0^A, idx + 1) of a tensor over D's parameters
   template <int K, int A, class T>

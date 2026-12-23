@@ -241,9 +241,7 @@ struct distrib_penalty_traits<distrib::univariate_as_multivariate<D>> {
     double p[D::n_params];
     p[0] = 0.0;
     for (int j = 1; j < D::n_params; ++j) p[j] = theta[j - 1];
-    D d = m.prototype;
-    std::memcpy(static_cast<void*>(&d), p, sizeof p);
-    return distrib::distrib_weak_convexity(d);
+    return distrib::distrib_weak_convexity(distrib::distrib_with_params(m.prototype, p));
   }
 };
 
