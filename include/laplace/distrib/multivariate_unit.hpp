@@ -423,9 +423,12 @@ struct mv_unit_block_kernel {
  * \ingroup distrib_mv_unit
  * \brief Unit-derivative kernel for multivariate distribution `D`.
  *
- * Defaults to `mv_unit_block_kernel<D>` and is specialized for elliptical laws
- * over `unstructured_pdmat<log_cholesky_bijector>`, `multinomial_distrib`, and
- * `dirichlet_distrib` using direct directional evaluation.
+ * Defaults to `mv_unit_block_kernel<D>` and is specialized for `multinomial_distrib`,
+ * `dirichlet_distrib` and the Gaussian and Student t laws, in covariance and precision form.
+ * Over `unstructured_pdmat<log_cholesky_bijector>` these evaluate the derivatives directly;
+ * over `unit_diagonal_scaled_pdmat<R>`, and for the Student t also over the matrix logarithm,
+ * `factor_analytic_pdmat` and `diagonal_pdmat` (dimension at most 32), they apply the chain
+ * rule to that kernel, through `pdmat::log_cholesky_map`.
  *
  * \tparam D Multivariate distribution satisfying `multivariate_distrib`.
  */
@@ -544,3 +547,6 @@ struct mv_unit_kernel<mvgaussian2_distrib<detail_mv_unit::log_chol>>
 }  // namespace laplace::distrib
 
 #include <laplace/distrib/detail/simplex_unit.hpp>
+// Included here so that every use of the kernel of an elliptical law sees the same specialization.
+#include <laplace/distrib/detail/scaled_elliptical_unit.hpp>
+#include <laplace/distrib/detail/structured_elliptical_unit.hpp>

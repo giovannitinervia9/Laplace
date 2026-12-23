@@ -62,7 +62,7 @@ void eval_mv_unit(const Kokkos::View<const double**, Kokkos::LayoutRight>& y,
 
 ## Routes
 
-Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation. For \ref distrib_multinomial "multinomial_distrib" and \ref distrib_dirichlet "dirichlet_distrib", `mv_unit_kernel\<D\>` also specializes to one shared directional implementation, distinct from the elliptical route. For \ref distrib_elliptical_copula "elliptical_copula_distrib\<E, D...\>", `mv_unit_kernel\<D\>` specializes to a block-wise chain rule over the normal scores and \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>" composed with the Gaussian kernel.
+Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation. Over \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>" the same four laws specialize to a chain rule composed with that implementation, and so do the two Student t laws over the matrix logarithm `unstructured_pdmat<matrix_log_bijector>`, `factor_analytic_pdmat` and `diagonal_pdmat`; the section on matrix structures describes it. Over the remaining structures the four laws use the general route, which computes few derivatives when the matrix has few parameters. For \ref distrib_multinomial "multinomial_distrib" and \ref distrib_dirichlet "dirichlet_distrib", `mv_unit_kernel\<D\>` also specializes to one shared directional implementation, distinct from the elliptical route. For \ref distrib_elliptical_copula "elliptical_copula_distrib\<E, D...\>", `mv_unit_kernel\<D\>` specializes to a block-wise chain rule over the normal scores and \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>" composed with the Gaussian kernel.
 
 ## Formulas of the elliptical route
 
@@ -73,6 +73,21 @@ Let \f$L\f$ be the lower-triangular log-Cholesky factor with diagonal \f$L_{jj} 
 When \f$L\f$ factors the covariance (\f$\Sigma = L L^\top\f$), \f$\sigma = -1\f$ and \f$L z = y - \mu\f$; when \f$L\f$ factors the precision (\f$Q = L L^\top\f$), \f$\sigma = +1\f$ and \f$z = L^\top (y - \mu)\f$. For Gaussian laws, \f$h(\delta) = -\tfrac{1}{2}(\delta + d\log 2\pi)\f$ is linear in \f$\delta\f$ with no shape parameter. For Student t laws, \f$h(\delta, \nu) = c_d(\nu) - \tfrac{\nu + d}{2}\log(1 + \delta/\nu)\f$, where \f$c_d(\nu)\f$ is its normalizing constant (\ref distrib_mvstudent_t1 "mvstudent_t1") and \f$\nu\f$ is a coordinate like the others.
 
 Derivatives of \f$z\f$ along a set of directions come from differentiating the linear relation \f$L z = y - \mu\f$ or \f$z = L^\top(y - \mu)\f$, requiring one triangular product for each set. Derivatives of \f$\delta\f$ follow from the product rule, and derivatives of \f$\ell\f$ follow from the Faà di Bruno sum over partitions of the directions. The vector `c3` needs no direction: with \f$\delta_{pqt}\f$ expanded, the sums over \f$M\f$ are taken once on the precomputed tables of \f$z_p\f$ and \f$z_{pq}\f$. In `n`, the sum over \f$p\f$ and \f$q\f$ is taken as \f$\sum_p\f$ of the derivative along \f$(e_p, M e_p, \xi_a, \xi_b)\f$, where \f$e_p\f$ is the \f$p\f$-th unit vector, so \f$M\f$ is never factored.
+
+## Formulas over other matrix structures
+
+Let \f$S(\eta)\f$ be the matrix of a structure with \f$q\f$ parameters \f$\eta\f$, for example a matrix given by its logarithm, and let \f$\lambda(\eta)\f$ be its log-Cholesky coordinates, computed with their derivatives up to order 4 by \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>". The log-density is the elliptical route's one at \f$(\mu, \lambda(\eta))\f$, followed by \f$\nu\f$ for the Student t.
+
+For the structure \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>" the matrix is \f$D R(\rho) D\f$, where \f$D\f$ is diagonal with entries \f$e^{s_1}, \dots, e^{s_d}\f$ and \f$R(\rho)\f$ has unit diagonal. The scales are taken out of the matrix: with \f$\tau = -1\f$ for the covariance form and \f$\tau = +1\f$ for the precision form,
+\f[
+x_k = (\mu_k - y_k)\, e^{\tau s_k}, \qquad
+\ell(y; \mu, D R D) = \ell(0; x, R) + \tau \sum_{k=1}^{d} s_k .
+\f]
+The map \f$\lambda\f$ then carries the parameters \f$\rho\f$ of \f$R\f$ alone, and the number of its derivatives of order 4 falls: with \f$d = 4\f$ and a free correlation matrix, from 715 for each coordinate to 126.
+
+In both cases every inner parameter depends on one block of outer parameters only: \f$\mu_k\f$ on itself, \f$x_k\f$ on \f$(\mu_k, s_k)\f$, \f$\lambda\f$ on \f$\eta\f$ or \f$\rho\f$. The chain rule is written by blocks, and the contractions `c3`, `C` and `n` need the inner kernel's contractions along the images of \f$M\f$ and \f$\xi\f$, never a full derivative tensor of the inner law. When one scale is common to all rows, the derivatives along \f$s_1, \dots, s_d\f$ are summed.
+
+These kernels accept dimensions up to 32 and stop the program above it. Their workspace holds the derivatives of \f$\lambda\f$, which at order 4 grow as \f$q^4 d^2 / 48\f$ for \f$q\f$ parameters of the map. With a free correlation matrix and two directions it takes, for each thread, 13 KB at \f$d = 2\f$, 78 KB at \f$d = 4\f$, 0.8 MB at \f$d = 6\f$ and 10.6 MB at \f$d = 8\f$; at orders up to 3, 1.6 MB at \f$d = 8\f$. A Student t over the matrix logarithm takes 27 MB at order 4 with \f$d = 8\f$.
 
 ## Simplex laws
 
@@ -136,6 +151,19 @@ Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest en
 | `dirichlet` | directional | 483 | 5.68 | 12.1 | 27.9 | 40.8 | 14.6 |
 | `dirichlet` | blocks | 483 | 2.36 | 1.74 | 2.47 | 1.90 | 8.45 |
 
+Over matrix structures other than the log-Cholesky one, the reference values are in `tests/data/reference/structured_unit.csv`, written by `tools/reference/structured_unit_reference.py` in the same way. The structures are \f$D R D\f$ with an AR(1) \f$R\f$, and with a compound symmetry \f$R\f$ and one scale common to all rows; for the Student t also the diagonal, the factor analytic with one factor and the matrix given by its logarithm ("other" in the table). Maximum measured errors on `gcc`, in the same units:
+
+| Law | Structure | `value` | `d1` | `d2` | `c3` | `C` | `n` |
+|---|---|---|---|---|---|---|---|
+| `mvgaussian1` | \f$D R D\f$ | 1.18 | 0.97 | 1.20 | 3.55 | 3.59 | 2.55 |
+| `mvgaussian2` | \f$D R D\f$ | 0.94 | 0.92 | 1.20 | 1.82 | 3.17 | 0.92 |
+| `mvstudent_t1` | \f$D R D\f$ | 0.61 | 0.98 | 5.64 | 4.93 | 3.68 | 17.3 |
+| `mvstudent_t2` | \f$D R D\f$ | 0 | 1.68 | 12.7 | 6.53 | 6.89 | 19.8 |
+| `mvstudent_t1` | other | 0.66 | 1.53 | 3.90 | 15.2 | 6.96 | 20.8 |
+| `mvstudent_t2` | other | 0.68 | 2.59 | 2.03 | 13.7 | 10.7 | 11.8 |
+
+At random points with \f$d\f$ up to 4, which also cover the free correlation, these kernels and \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel" differ by at most 29 units in the outputs up to `c3`, 35 in `C` and 1070 in `n`. The entries of `n` are sums over \f$p\f$ and \f$q\f$ of terms of both signs: where the two kernels differ most, the terms add up in absolute value to between 20 and 3000 times \f$|n|\f$.
+
 For the derivatives along triples, `tools/reference/mv_unit_triples_reference.py` generates `tests/data/reference/mv_unit_triples.csv` in the same way (\f$35\f$ cases, two triples and two further directions each). The cases have \f$d\f$ or \f$c\f$ from \f$2\f$ to \f$4\f$, \f$|y - \mu|\f$ up to \f$10^3\f$ times its size at the centre, \f$\nu\f$ from \f$2.5\f$ to \f$10^6\f$, \f$N\f$ from \f$1\f$ to \f$1000\f$, \f$\phi\f$ from \f$0.5\f$ to \f$10^4\f$, and parameters read through the exponential and the cube. Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest entry of the same output:
 
 | Law | \f$d_4\f$ | \f$d_5\f$ |
@@ -170,9 +198,40 @@ Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/
 | `dirichlet` | 3 | 3 | 5.35 | 16.0 | 2.85 | 35.7 |
 | `dirichlet` | 5 | 5 | 9.44 | 29.9 | 6.14 | 107.7 |
 
+Over the matrix structures, microseconds per unit on one thread, gcc, the best of five repetitions of `benchmarks/distrib_structured_unit.cpp`. Order 2 is `prepare(order = 2)`, the value, the gradient and the Hessian; order 3 is `prepare(order = 3)` and `c3`; order 4 is `prepare(order = 4)`, `c3`, `C` and `n` with two directions. The general route was not timed at order 4 above \f$d = 4\f$.
+
+| law | structure | d | order 2 | blocks, order 2 | order 3 | blocks, order 3 | order 4 | blocks, order 4 |
+|---|---|---|---|---|---|---|---|---|
+| `mvgaussian1` | \f$D R D\f$, AR(1) | 2 | 0.49 | 0.65 | 0.93 | 1.06 | 4.17 | 4.19 |
+| `mvgaussian1` | \f$D R D\f$, free correlation | 2 | 0.56 | 1.38 | 1.02 | 2.85 | 4.30 | 10.7 |
+| `mvgaussian2` | \f$D R D\f$, free correlation | 2 | 0.49 | 1.03 | 0.91 | 1.83 | 3.60 | 6.33 |
+| `mvstudent_t1` | \f$D R D\f$, free correlation | 2 | 0.79 | 3.89 | 1.41 | 24.2 | 5.86 | 132 |
+| `mvstudent_t1` | diagonal | 2 | 0.57 | 0.98 | 1.19 | 5.80 | 5.36 | 29.4 |
+| `mvstudent_t1` | one factor | 2 | 1.12 | 9.15 | 3.17 | 63.3 | 13.7 | 392 |
+| `mvstudent_t1` | matrix logarithm | 2 | 8.03 | 14.7 | 28.5 | 91.4 | 96.9 | 557 |
+| `mvgaussian1` | \f$D R D\f$, AR(1) | 4 | 1.60 | 2.03 | 3.64 | 5.32 | 14.2 | 26.9 |
+| `mvgaussian1` | \f$D R D\f$, free correlation | 4 | 3.46 | 28.8 | 7.90 | 160 | 31.7 | 1060 |
+| `mvgaussian2` | \f$D R D\f$, free correlation | 4 | 3.00 | 18.2 | 7.44 | 74.3 | 29.2 | 377 |
+| `mvstudent_t1` | \f$D R D\f$, free correlation | 4 | 3.84 | 71.0 | 8.57 | 1051 | 36.1 | 10232 |
+| `mvstudent_t1` | diagonal | 4 | 1.94 | 2.41 | 4.48 | 34.3 | 20.4 | 209 |
+| `mvstudent_t1` | one factor | 4 | 6.42 | 37.2 | 29.0 | 484 | 226 | 4234 |
+| `mvstudent_t1` | matrix logarithm | 4 | 223 | 372 | 2124 | 5923 | 18323 | 72927 |
+| `mvgaussian1` | \f$D R D\f$, AR(1) | 6 | 6.04 | 5.64 | 14.1 | 17.7 | 44.5 | - |
+| `mvgaussian1` | \f$D R D\f$, free correlation | 6 | 26.2 | 241 | 55.7 | 2831 | 484 | - |
+| `mvgaussian2` | \f$D R D\f$, free correlation | 6 | 24.4 | 132 | 54.1 | 857 | 475 | - |
+| `mvstudent_t1` | \f$D R D\f$, free correlation | 6 | 26.6 | 566 | 57.6 | 15948 | 506 | - |
+| `mvstudent_t1` | diagonal | 6 | 8.57 | 5.13 | 16.7 | 133 | 71.5 | - |
+| `mvstudent_t1` | one factor | 6 | 31.8 | 93.4 | 166 | 2055 | 1529 | - |
+| `mvgaussian1` | \f$D R D\f$, AR(1) | 8 | 13.1 | 13.9 | 38.2 | 44.5 | 112 | - |
+| `mvgaussian1` | \f$D R D\f$, free correlation | 8 | 184 | 1155 | 305 | 22596 | 4944 | - |
+| `mvgaussian2` | \f$D R D\f$, free correlation | 8 | 180 | 569 | 301 | 5352 | 4949 | - |
+| `mvstudent_t1` | \f$D R D\f$, free correlation | 8 | 188 | 2756 | 309 | 128511 | 4953 | - |
+| `mvstudent_t1` | diagonal | 8 | 27.4 | 9.83 | 47.6 | 391 | 194 | - |
+| `mvstudent_t1` | one factor | 8 | 116 | 198 | 627 | 6413 | 6474 | - |
+
 ## Module types and functions
 
-- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws, `multinomial_distrib`, `dirichlet_distrib`, and `elliptical_copula_distrib<E, D...>`
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for the Gaussian and Student t laws over the matrix structures listed above, `multinomial_distrib`, `dirichlet_distrib`, and `elliptical_copula_distrib<E, D...>`
 - \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" — general unit-derivative kernel reading distinct derivative entries from `logpdf_dk` or `logpmf_dk`
 - \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
 - \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`

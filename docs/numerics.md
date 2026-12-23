@@ -22047,3 +22047,72 @@ The case that fails is the comparison of the ready-made curves with mpmath, in u
 **Time.** 592 test units take 32 hours of nvcc, spread over 5 to 8 jobs with other builds beside. 25 units exceed 10 minutes, the slowest 15.7 (the outer passes of the two-state chain); without the other builds they were not timed.
 
 **Chosen.** The four bounds become 1.5 times the error measured on the card. **Open.** The new bounds, and the commits after 8f6916d, on the card.
+
+## Unit kernels over matrix structures (2026-12-23)
+
+**What.** `mv_unit_kernel` for the multivariate Gaussian and Student t, by covariance and by precision, when the matrix does not come from log-Cholesky coordinates. Over D R D, D = diag(e^s_k) and R a correlation structure (`unit_diagonal_scaled_pdmat<R>`), the scales leave the matrix: with t = -1 for the covariance and +1 for the precision, x_k = (mu_k - y_k) e^(t s_k) and log f(y; mu, D R D) = log f(0; x, R) + t sum_k s_k. The log-Cholesky kernel is evaluated at (x, lambda(rho)), lambda from `log_cholesky_map<R>`, and a chain rule by blocks gives the outputs. A second kernel, for the Student t alone, maps the whole matrix to lambda; it serves the matrix logarithm, `factor_analytic_pdmat` and `diagonal_pdmat`. The chain rule is that of the Gaussian copula's kernel, now in a header that the three share.
+
+**Time**, gcc, one thread, nothing else running, best of 5, microseconds per unit (`benchmarks/distrib_structured_unit.cpp`; order 2: value, gradient, Hessian; order 3: c3; order 4: c3, C and n with two directions; "blocks" is the general kernel, not timed at order 4 above d = 4):
+
+| law | structure | d | order 2 | blocks, order 2 | order 3 | blocks, order 3 | order 4 | blocks, order 4 |
+|---|---|---|---|---|---|---|---|---|
+| mvgaussian1 | D R D, AR(1) | 2 | 0.49 | 0.65 | 0.93 | 1.06 | 4.17 | 4.19 |
+| mvgaussian1 | D R D, free correlation | 2 | 0.56 | 1.38 | 1.02 | 2.85 | 4.30 | 10.7 |
+| mvgaussian2 | D R D, free correlation | 2 | 0.49 | 1.03 | 0.91 | 1.83 | 3.60 | 6.33 |
+| mvstudent_t1 | D R D, free correlation | 2 | 0.79 | 3.89 | 1.41 | 24.2 | 5.86 | 132 |
+| mvstudent_t1 | diagonal | 2 | 0.57 | 0.98 | 1.19 | 5.80 | 5.36 | 29.4 |
+| mvstudent_t1 | one factor | 2 | 1.12 | 9.15 | 3.17 | 63.3 | 13.7 | 392 |
+| mvstudent_t1 | matrix logarithm | 2 | 8.03 | 14.7 | 28.5 | 91.4 | 96.9 | 557 |
+| mvgaussian1 | D R D, AR(1) | 4 | 1.60 | 2.03 | 3.64 | 5.32 | 14.2 | 26.9 |
+| mvgaussian1 | D R D, free correlation | 4 | 3.46 | 28.8 | 7.90 | 160 | 31.7 | 1060 |
+| mvgaussian2 | D R D, free correlation | 4 | 3.00 | 18.2 | 7.44 | 74.3 | 29.2 | 377 |
+| mvstudent_t1 | D R D, free correlation | 4 | 3.84 | 71.0 | 8.57 | 1051 | 36.1 | 10232 |
+| mvstudent_t1 | diagonal | 4 | 1.94 | 2.41 | 4.48 | 34.3 | 20.4 | 209 |
+| mvstudent_t1 | one factor | 4 | 6.42 | 37.2 | 29.0 | 484 | 226 | 4234 |
+| mvstudent_t1 | matrix logarithm | 4 | 223 | 372 | 2124 | 5923 | 18323 | 72927 |
+| mvgaussian1 | D R D, AR(1) | 6 | 6.04 | 5.64 | 14.1 | 17.7 | 44.5 | - |
+| mvgaussian1 | D R D, free correlation | 6 | 26.2 | 241 | 55.7 | 2831 | 484 | - |
+| mvgaussian2 | D R D, free correlation | 6 | 24.4 | 132 | 54.1 | 857 | 475 | - |
+| mvstudent_t1 | D R D, free correlation | 6 | 26.6 | 566 | 57.6 | 15948 | 506 | - |
+| mvstudent_t1 | diagonal | 6 | 8.57 | 5.13 | 16.7 | 133 | 71.5 | - |
+| mvstudent_t1 | one factor | 6 | 31.8 | 93.4 | 166 | 2055 | 1529 | - |
+| mvgaussian1 | D R D, AR(1) | 8 | 13.1 | 13.9 | 38.2 | 44.5 | 112 | - |
+| mvgaussian1 | D R D, free correlation | 8 | 184 | 1155 | 305 | 22596 | 4944 | - |
+| mvgaussian2 | D R D, free correlation | 8 | 180 | 569 | 301 | 5352 | 4949 | - |
+| mvstudent_t1 | D R D, free correlation | 8 | 188 | 2756 | 309 | 128511 | 4953 | - |
+| mvstudent_t1 | diagonal | 8 | 27.4 | 9.83 | 47.6 | 391 | 194 | - |
+| mvstudent_t1 | one factor | 8 | 116 | 198 | 627 | 6413 | 6474 | - |
+
+In an earlier run that timed the blocks at every order, they took 57 times the kernel's time (Gaussian by covariance) and 535 times (Student t) at order 4 with d = 6 and a free correlation, 79 and 831 times with d = 8. The copula's kernel, whose chain rule moved to the shared header, takes 0.986 to 1.007 times its time before (best of 3 alternated runs, 30 configurations).
+
+**Choice by structure.** The map to lambda was first applied to every structure. Time of the blocks over time of the kernel, for one evaluation of the criterion, counted as 2 or 6 passes of order 2 and one of order 3, with and without one of order 4 (d = 2, 4, 8; order 4 up to d = 4 where the blocks are slow):
+
+| structure | Gaussian | Student t |
+|---|---|---|
+| AR(1), compound symmetry, scaled identity | 0.01 to 0.46 | 0.20 to 3.1 |
+| Toeplitz | 0.22 to 0.63 | 0.98 to 3.3 |
+| diagonal | 0.04 to 0.25 | 1.6 to 9.6 |
+| one factor | 0.30 to 3.4 | 2.2 to 20.5 |
+| matrix logarithm | 0.78 to 1.4 | 2.4 to 8.4 |
+| D R D, R an AR(1), compound symmetry or Toeplitz | 0.62 to 2.6 | 3.3 to 29 |
+
+With few parameters the general kernel has few derivatives to compute, and the detour through lambda costs more than it saves. **Chosen:** the map for the Student t over the last three structures without D R D, the general kernel for the rest, and the D R D kernel for every R, since the correlation structures that lose at one dimension win at another.
+
+**Accuracy**, gcc, against mpmath with 200 digits (`tools/reference/structured_unit_reference.py`, 24 cases, d = 2 to 4), largest error in units of 2^-52 of the largest entry of the output:
+
+| law | structure | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| mvgaussian1 | D R D | 1.18 | 0.97 | 1.20 | 3.55 | 3.59 | 2.55 |
+| mvgaussian2 | D R D | 0.94 | 0.92 | 1.20 | 1.82 | 3.17 | 0.92 |
+| mvstudent_t1 | D R D | 0.61 | 0.98 | 5.64 | 4.93 | 3.68 | 17.3 |
+| mvstudent_t2 | D R D | 0 | 1.68 | 12.7 | 6.53 | 6.89 | 19.8 |
+| mvstudent_t1 | the three others | 0.66 | 1.53 | 3.90 | 15.2 | 6.96 | 20.8 |
+| mvstudent_t2 | the three others | 0.68 | 2.59 | 2.03 | 13.7 | 10.7 | 11.8 |
+
+At random points with d up to 4 the kernels and the general one differ by at most 29 units up to c3, 35 in C and 1070 in n. The large figure is a cancellation: in a separate run of 40 to 300 points per structure (d = 2, 3) the two differ by up to 5010 units of |n| where the terms of n add up in absolute value to 2900 times |n|, and by at most 76 units of that sum everywhere. The marginal criterion of a bivariate Student t over D R D with correlated group effects, through this kernel and through the general one: value equal, gradient 1.2e-16, Hessian 7.2e-16.
+
+**What changes.** At one thread the outputs of the tests that use a multivariate law are those of 4b5e3f6 to the last digit, except the Gaussian over D R D with a free correlation in `test_copula_gaussian.cpp`: its distance from the copula with Gaussian margins is 1.8e-16 in the estimates, 1.2e-15 in the gradient and 1.1e-15 in the Hessian of the criterion (before 1.1e-16, 5.9e-16 and 6.6e-16), 0 in its value.
+
+**Memory.** With a free correlation and two directions the workspace of a thread at order 4 is 13 KB at d = 2, 78 KB at 4, 0.8 MB at 6 and 10.6 MB at 8, nearly all for the derivatives of lambda. The kernels accept d up to 32 and stop the program above.
+
+**Open.** lambda and its derivatives are computed again for every unit, also when all units have the same correlation: with a free correlation 27 to 42 per cent of the time at d = 4, and 9, 48 and 74 per cent at orders 2, 3 and 4 at d = 8. The time of a whole fit was not measured. CUDA was not run.

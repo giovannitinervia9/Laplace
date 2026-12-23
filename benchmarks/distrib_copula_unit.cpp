@@ -398,7 +398,7 @@ void run_config(int d, const char* margin_name, const char* struct_name, bool ru
     double t_blk = -1.0;
     if constexpr (is_unstructured_corr) {
       const scaled_corr_law blk_law{lp::unit_diagonal_scaled_pdmat<lp::unstructured_corr_pdmat>(structure)};
-      const ld::mv_unit_kernel<scaled_corr_law> blk_kern(blk_law);
+      const ld::mv_unit_block_kernel<scaled_corr_law> blk_kern{blk_law};
       const int nb = (d == 2) ? n : 200;
       const int P_sc = blk_kern.param_size();
       Mat yb("yb", nb, d), parb("parb", nb, P_sc), Mb("Mb", nb, P_sc * P_sc), xib("xib", nb, 2 * P_sc);
@@ -417,7 +417,7 @@ void run_config(int d, const char* margin_name, const char* struct_name, bool ru
     double t_blk = -1.0;
     if constexpr (is_unstructured_corr) {
       const scaled_corr_law blk_law{lp::unit_diagonal_scaled_pdmat<lp::unstructured_corr_pdmat>(structure)};
-      const ld::mv_unit_kernel<scaled_corr_law> blk_kern(blk_law);
+      const ld::mv_unit_block_kernel<scaled_corr_law> blk_kern{blk_law};
       const int nb = (d == 2) ? n : 50;
       const int P_sc = blk_kern.param_size();
       Mat yb("yb", nb, d), parb("parb", nb, P_sc), Mb("Mb", nb, P_sc * P_sc), xib("xib", nb, 2 * P_sc);
@@ -437,7 +437,7 @@ void run_config(int d, const char* margin_name, const char* struct_name, bool ru
     if constexpr (is_unstructured_corr) {
       if (d < 4 || run_all) {
         const scaled_corr_law blk_law{lp::unit_diagonal_scaled_pdmat<lp::unstructured_corr_pdmat>(structure)};
-        const ld::mv_unit_kernel<scaled_corr_law> blk_kern(blk_law);
+        const ld::mv_unit_block_kernel<scaled_corr_law> blk_kern{blk_law};
         const int nb = (d == 2) ? 200 : 20;
         const int P_sc = blk_kern.param_size();
         Mat yb("yb", nb, d), parb("parb", nb, P_sc), Mb("Mb", nb, P_sc * P_sc), xib("xib", nb, 2 * P_sc);

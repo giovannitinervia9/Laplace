@@ -226,6 +226,9 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_student_t2.cpp
   distrib/test_mv_unit_multinomial.cpp
   distrib/test_mv_unit_dirichlet.cpp
+  distrib/test_structured_unit_student.cpp
+  distrib/test_scaled_unit_gaussian.cpp
+  distrib/test_scaled_unit_student.cpp
   distrib/test_mv_unit_triples_gaussian.cpp
   distrib/test_mv_unit_triples_student_t.cpp
   distrib/test_mv_unit_triples_simplex.cpp
@@ -327,6 +330,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_criterion_gaussian.cpp
   engine/test_vector_criterion_student_t.cpp
   engine/test_vector_criterion_multinomial.cpp
+  engine/test_scaled_unit_criterion.cpp
+  engine/test_scaled_unit_criterion_blocks.cpp
   engine/test_vector_cumulants.cpp
   engine/test_vector_kinked_scalar.cpp
   engine/test_vector_kinked_gaussian.cpp
