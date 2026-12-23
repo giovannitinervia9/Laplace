@@ -7,6 +7,54 @@ A penalty of the engine is any penalty satisfying \ref penalty "laplace::penalty
 
 A \ref laplace::engine::penalty_term "penalty_term" (built by \ref laplace::engine::make_penalty_term "make_penalty_term()") wraps a type-erased host \ref laplace::engine::penalty_evaluator "penalty_evaluator" (implemented by \ref laplace::engine::penalty_evaluator_of "penalty_evaluator_of\<P\>") and applies one penalty to one or more `replicates`, each a gathered list of `dim()` distinct model coordinates in any order; the replicates share the hyperparameters so the parameter state is computed once. Each hyperparameter \f$\theta_j\f$ of the penalty is either fixed at a natural value (`theta_source[j] == -1`, reading `theta_value[j]`) or reads an outer coordinate \f$a = \f$ `theta_source[j]` \f$\ge 0\f$: \f$\theta_j = \phi_a(u_a)\f$, where \f$\phi_a\f$ is the inverse of the \ref bijector_scalar "scalar_bijector" of \ref laplace::engine::penalty_hyperparameter "penalty_hyperparameter". Two penalties share a hyperparameter by reading the same outer coordinate. Derivatives of a penalty evaluator up to `penalty_max_beta_order = 5` in \f$\beta\f$ and `penalty_max_theta_order = 2` in \f$\theta\f$ follow the block layout of the penalty and are traversed on the host by \ref laplace::engine::for_each_penalty_entry "for_each_penalty_entry()". On the host as well, \ref laplace::engine::for_each_penalty_split "for_each_penalty_split()" cuts the \f$J\f$ slots of a packed derivative tensor of order \f$J\f$ into \f$G\f$ consecutive role groups of sizes `groups[0]`, ..., `groups[G - 1]` summing to \f$J\f$, or throws `std::invalid_argument`, and calls `f(c, w)` once per distinct way of distributing the indices of each nonzero entry, of value \f$t\f$, among the groups, with each group sorted in `c`, and weight \f$w = t \prod_g m_g\f$, where \f$m_g\f$ is the number of distinct orderings of group \f$g\f$. When the callback `f` is symmetric within each group, the sum over its calls equals the sum of `for_each_penalty_entry()` over every distinct permutation; on a block of \f$3\f$ coordinates at order \f$5\f$ with \f$21\f$ distinct entries, taking the whole order as the single group `{5}` makes \f$21\f$ calls where `for_each_penalty_entry()` makes \f$243\f$. `laplace_marginal_criterion` walks every penalty derivative of orders \f$3\f$ to \f$5\f$ with `for_each_penalty_split()`, whereas the inner fit's walks of orders \f$1\f$ and \f$2\f$ stay on `for_each_penalty_entry()`. \ref laplace::engine::penalty_set "penalty_set" manages the cloned evaluators and their current natural hyperparameters on the host. Each phase asks one order in \f$\beta\f$ of every penalty: \f$2\f$ for the inner Newton and the criterion's value, \f$3\f$ for the gradient, \f$4\f$ for the Hessian, and \f$5\f$ for the Hessian with the cubic correction when at least one index is near its kink; `derivative()` refuses any order above the penalty's declared `beta_regularity()` as well as any pair of orders in \f$\beta\f$ and \f$\theta\f$ whose sum exceeds \f$6\f$. On the evaluator, \ref laplace::engine::penalty_evaluator::kink_slope_kind "kink_slope_kind()" exposes the penalty's kink slope kind (\ref penalty_framework "Framework"), and \ref laplace::engine::penalty_evaluator::kink_slope "kink_slope(j)" returns the kink's location and rate at the current \f$\theta\f$ (returning `{0.0, 0.0}` for `none` and throwing `std::invalid_argument` for `infinite`). For non-radial penalties, \ref laplace::engine::penalty_evaluator::kink_map_rows "kink_map_rows()", \ref laplace::engine::penalty_evaluator::kink_map_apply "kink_map_apply()", and \ref laplace::engine::penalty_evaluator::kink_map_apply_transpose "kink_map_apply_transpose()" expose the kink map \f$s = D\beta\f$ and its transpose \f$D^\top g\f$ (`dim()` rows and the identity for `per_coordinate` including diagonal maps, the map's rows for `linear_map`, `0` without kinks, throwing `std::invalid_argument` for `radial`), while \ref laplace::engine::penalty_evaluator::kink_remainder_derivative "kink_remainder_derivative()" evaluates the \f$\beta\f$-derivatives of the smooth remainder \f$\mathrm{pen} - \sum_j \lambda_j \lvert s_j - c_j \rvert\f$ at orders \f$1\f$ to `penalty_max_beta_order` and \f$K = 0\f$ when `kink_slope_kind()` is `finite`.
 
+### Hyperparameters that depend on explanatory variables
+
+To let a penalty's hyperparameters vary across replicates with explanatory variables, \ref laplace::engine::make_design_penalty_terms "make_design_penalty_terms()" (in `<laplace/engine/penalty_design.hpp>`) takes the penalty `p`, the list `replicates`, and a vector `design` of \ref laplace::engine::hyperparameter_design "hyperparameter_design" entries, one per hyperparameter of `p`. Each explanatory variable takes one value per replicate, so the caller gives one row per replicate. When `design[j].outer` is non-empty, replicate \f$g\f$ receives the natural hyperparameter
+\f[
+\theta_{gj} = m_j^{-1}(\zeta_{gj}), \qquad \zeta_{gj} = \sum_c w_{gjc}\, \alpha_c.
+\f]
+Here \f$j\f$ indexes the hyperparameter of `p`, \f$\alpha_c\f$ is an outer coordinate of the marginal criterion listed in `design[j].outer`, and \f$w_{gjc}\f$ is stored in `design[j].rows`, one row per replicate in row-major order. The map \f$m_j\f$ is `design[j].map`, a \ref bijector_scalar "scalar_bijector" from the natural value to the scale on which the variables act, such as the logarithm for a standard deviation, a dispersion, or a degree of freedom. When `design[j].outer` is empty, hyperparameter \f$j\f$ is fixed at the natural value `design[j].value`. The coefficients are free, so their \ref laplace::engine::penalty_hyperparameter "penalty_hyperparameter" keeps the identity map, and one coefficient may be read by several hyperparameters as well as by other terms.
+
+For example, consider two correlated effects per group \f$g\f$ with explanatory variable \f$w_g\f$ under the prior `distrib_penalty<mvgaussian1_distrib<unit_diagonal_scaled_pdmat<ar1_pdmat>>>`, whose hyperparameters are the first log standard deviation \f$\alpha_0 + \alpha_1 w_g\f$, the second log standard deviation \f$\alpha_2\f$, and the correlation coordinate \f$\alpha_3 + \alpha_4 w_g\f$, giving \f$5\f$ outer coordinates:
+
+\code{.cpp}
+using ScaledAR1 = laplace::pdmat::unit_diagonal_scaled_pdmat<laplace::pdmat::ar1_pdmat>;
+using PenMV = laplace::penalty::distrib_penalty<laplace::distrib::mvgaussian1_distrib<ScaledAR1>>;
+
+std::vector<laplace::engine::penalty_term> make_group_terms(
+    const std::vector<std::vector<int>>& reps, const std::vector<double>& w) {
+  const laplace::bijector::scalar_bijector identity{laplace::bijector::scalar_bijector_map::identity};
+  std::vector<double> rows_w;
+  rows_w.reserve(w.size() * 2);
+  for (double wg : w) {
+    rows_w.push_back(1.0);
+    rows_w.push_back(wg);
+  }
+  const std::vector<double> ones(w.size(), 1.0);
+
+  const PenMV pen_mv(laplace::distrib::mvgaussian1_distrib<ScaledAR1>(ScaledAR1(laplace::pdmat::ar1_pdmat(2))));
+  const std::vector<laplace::engine::hyperparameter_design> design_mv = {
+      {identity, {0, 1}, rows_w, 0.0},
+      {identity, {2}, ones, 0.0},
+      {identity, {3, 4}, rows_w, 0.0},
+  };
+  return laplace::engine::make_design_penalty_terms(pen_mv, reps, design_mv);
+}
+\endcode
+
+Replicates with identical rows across all hyperparameters share one `penalty_term`: the function returns one term per distinct row, in order of first appearance. The cost of the terms grows with the number of distinct rows.
+
+For a replicate, write \f$\phi_j = m_j^{-1}\f$, \f$\phi_j'\f$ and \f$\phi_j''\f$ for its first and second derivatives at \f$\zeta_j\f$, and \f$D_j\f$ and \f$D_{jk}\f$ for the derivatives of the penalty in \f$\theta_j\f$ and in \f$\theta_j, \theta_k\f$ at any order in the coefficients of the model. The chain rule gives the first and second derivatives in the coefficients \f$\alpha_a\f$ and \f$\alpha_b\f$:
+\f[
+\begin{aligned}
+\frac{\partial}{\partial \alpha_a} &= \sum_j \phi_j'\, w_{ja}\, D_j, \\
+\frac{\partial^2}{\partial \alpha_a \partial \alpha_b} &= \sum_j \sum_k \phi_j'\, \phi_k'\, w_{ja}\, w_{kb}\, D_{jk} + \sum_j \phi_j''\, w_{ja}\, w_{jb}\, D_j.
+\end{aligned}
+\f]
+The criterion's gradient and Hessian in \f$\alpha\f$ are therefore exact, and the same rule is applied to the term that `normal_score_penalty` adds to the criterion.
+
+The explanatory variables act on the hyperparameters of any penalty without kinks. \ref laplace::engine::make_design_penalty_terms "make_design_penalty_terms()" throws `std::invalid_argument` if the penalty has kinks, if the list of designs does not have length `p.theta_size()`, if `replicates` is empty or any replicate has the wrong length, if `rows` is of the wrong size, if an outer index is negative or repeated in one hyperparameter, or if any entry is not finite.
+
 \ref laplace::engine::row_model_objective "row_model_objective\<List, Curvature\>" satisfies `optimizers::curvature_objective` and minimizes
 \f[
 F(x) = -\sum_{i=0}^{n-1} w_i \ell_i(x) + \sum_{t} \sum_{r} \mathrm{pen}_t(x_{C_{t,r}}; \theta_t),
@@ -23,4 +71,5 @@ For models containing penalties below \f$C^2\f$ in \f$\beta\f$, \ref laplace::en
 |---|---|---|
 | Kink map and smooth remainder (`tests/penalty/test_kink_slope.cpp`, 6 test cases) | `kink_map_apply()` and `kink_map_apply_transpose()` against dense \f$D\f$ over the catalogue (refusing radial kinks); `kink_remainder_derivative()` at order \f$1\f$ against central differences of value minus \f$\sum_j \lambda_j \lvert s_j - c_j \rvert\f$ and closed forms (\f$0\f$ for `laplace1`, `laplace2` with diagonal map, first differences over `laplace1`, SCAD in first branch; \f$\lambda(1 - \alpha)\beta\f$ for `enet`; \f$D^\top c (D\beta - \mu_0)\f$ for second differences over `enet`), points on kinks included, and refusal for infinite slope | \f$10^{-15}\f$ (map), \f$10^{-7}\f$ rel. (differences), \f$10^{-14}\f$ rel. (closed form), exact (`std::invalid_argument`) |
 | Penalty order 5 (`tests/penalty/test_penalty_order5.cpp`, 1 test case on gcc) | Order-5 directional contraction in \f$\beta\f$ against central differences of order 4 (at \f$K = 0\f$ and \f$K = 1\f$ in \f$\theta\f$) on Student \f$t\f$, pseudo-Huber, and Gaussian penalties; Gaussian contraction vanishes; refusal of order \f$6\f$ in \f$\beta\f$ | \f$10^{-6}\f$ rel., \f$10^{-12}\f$ (Gaussian), exact (`std::invalid_argument`) |
+| Hyperparameters with explanatory variables (`tests/engine/test_penalty_design*.cpp`, 9 test cases) | Derivatives in the coefficients against central differences; a design of ones against `make_penalty_term()`, a two-level factor against one term per level, and intercept-and-difference coding against the levels; a Gaussian model with exact marginal likelihood (`mpmath`, \f$60\f$ digits) on both inverse routes (`dense` and `selected`); a gamma effect whose dispersion, and a correlation, depend on an explanatory variable (`normal_score_penalty` criterion gradient and Hessian against Richardson differences); refusals | \f$10^{-9}\f$ rel. (derivatives), \f$10^{-14}\f$ rel. (equivalence), \f$10^{-14}\f$ rel. value and gradient and \f$10^{-13}\f$ rel. Hessian (exact model), \f$10^{-10}\f$ rel. (Richardson differences), exact (`std::invalid_argument`) |
 */

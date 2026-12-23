@@ -21882,3 +21882,37 @@ One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson row
 | K = 2, R = 8 against no merging | 9.5e-4 | 6.2e-15 |
 
 **What it says.** With one break-point the value is exact to rounding. With two, the panels where both fall are halved on the diagonal, which converges slowly: this sets the 1.2e-5. The error of the merging is larger and is governed by R. **Not covered:** K of three or more, responses other than the Gaussian, derivatives, speed, CUDA.
+
+## Hyperparameters of a penalty with explanatory variables (2026-12-23)
+
+**What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.
+
+**How.** An evaluator wraps the one of the penalty: its hyperparameters are the coefficients, and its derivatives of orders 1 and 2 in them follow from those of the penalty by the chain rule, at every order in the coefficients of the model and for the term that `normal_score_penalty` adds to the criterion. Replicates with the same rows share one `penalty_term`. The criterion sees ordinary penalty terms; no existing header changes.
+
+**Accuracy**, gcc, largest relative errors:
+
+| Check | Error |
+|---|---|
+| Derivatives in the coefficients, orders 1 and 2, against central differences | 1.9e-10 |
+| The same for the term of `normal_score_penalty` in the criterion | 2.9e-11 |
+| A design of ones against `make_penalty_term()`: value, gradient, Hessian of the criterion | 0, 0, 3.4e-16 |
+| A two-level factor against one term per level | 0 |
+| Intercept and difference against the two levels | 0, 0, 1.9e-17 |
+| Gaussian model with exact marginal likelihood, mpmath with 60 digits (`tools/reference/engine_penalty_design.py`), 6 groups, two points, both routes of the inverse: Gaussian prior | 0, 3.0e-16, 1.1e-15 |
+| The same with `normal_score_penalty` and two Gaussian laws | 4.0e-16, 1.4e-15, 2.0e-14 |
+| Gamma and Gaussian effects, a variable on the dispersion of the gamma and on the correlation: gradient and Hessian against Richardson differences | 2.4e-12, 1.1e-11 |
+
+**Time**, gcc, one thread, best of 5, no other build or test of the library running, processor load 34 per cent before the run and 25 after it. One evaluation of the criterion with 1000 groups of 6 Poisson rows and two effects per group, from a cold inner fit, ms; in brackets the part spent on the derivatives of the penalties. With two levels and with 1000 rows a variable acts on the first law (standard deviation or dispersion) and on the correlation, with coefficients 0.1. The timing program is not in the repository.
+
+| Law of the effects | Hyperparameters | Terms | Outer coordinates | Value and gradient | With Hessian |
+|---|---|---|---|---|---|
+| Gaussian prior | common | 1 | 4 | 16.8 (0.6) | 20.2 (2.5) |
+| Gaussian prior | design of ones | 1 | 4 | 17.3 (0.8) | 21.3 (3.1) |
+| Gaussian prior | variable with 2 levels | 2 | 6 | 17.6 (1.1) | 23.9 (4.9) |
+| Gaussian prior | a value per group | 1000 | 6 | 18.5 (1.7) | 26.4 (7.1) |
+| scores, gamma and Gaussian | common | 1 | 4 | 62.6 (14.5) | 80.9 (30.8) |
+| scores, gamma and Gaussian | design of ones | 1 | 4 | 63.2 (14.8) | 81.5 (32.2) |
+| scores, gamma and Gaussian | variable with 2 levels | 2 | 6 | 61.6 (15.2) | 83.7 (34.9) |
+| scores, gamma and Gaussian | a value per group | 1000 | 6 | 44.2 (15.2) | 56.0 (24.3) |
+
+**What it says.** With a value per group and the Gaussian prior an evaluation costs 1.10 times the common hyperparameters with the gradient and 1.30 times with the Hessian, two more outer coordinates included. With the gamma and Gaussian laws the last row is faster than the common hyperparameters, and not because the inner fit takes fewer steps: in every row of a law it makes the same number of kernel calls (10 of the value, 8 of the gradient and information), and with the two slopes set to 0, so that every group has the common hyperparameters and the criterion has the same value, 1000 terms still took 45 ms against 64 for one term (gradient, a separate run on a machine also compiling). The evaluator of `normal_score_penalty` keeps the scores of the last point it was given: with one evaluator for all groups each pass over the groups computes them again, with one evaluator per group the later passes at the same point find them. When several coefficients act on one hyperparameter, the wrapper asks the penalty for the same derivative more than once. **Chosen:** no cache for those repeated derivatives. The Hessian's penalty part with a value per group is 4.6 ms above the common one, and that includes the larger number of pairs of outer coordinates, which a cache does not reduce; the gain of a cache was estimated, not measured. **Open:** a penalty with kinks is refused; more than one thread and CUDA were not run.

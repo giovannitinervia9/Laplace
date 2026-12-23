@@ -280,6 +280,10 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_first_order.cpp
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
+  engine/test_penalty_design.cpp
+  engine/test_penalty_design_criterion.cpp
+  engine/test_penalty_design_exact.cpp
+  engine/test_penalty_design_score.cpp
   engine/test_normal_score_criterion_gaussian.cpp
   engine/test_normal_score_criterion_gamma.cpp
   engine/test_normal_score_criterion_student.cpp
