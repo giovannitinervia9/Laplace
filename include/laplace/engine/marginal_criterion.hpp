@@ -44,6 +44,14 @@
 // with F2_ab = P_ab + s_a' v_b + s_b' v_a + v_a' H_full v_b and
 // x^_ab = -Hi (T[v_a, v_b] + E_b v_a + E_a v_b + s_ab).
 //
+// When a penalty carries a criterion term C(x; u) (added to the marginal
+// criterion at the inner minimum, not to the inner objective F),
+//
+//   V(u) = F(x^; u) + (1/2) log|H| - (q/2) log 2 pi + C(x^; u),
+//
+// the gradient adds C_a + C_x' v_a and the Hessian adds
+// C_ab + C_xa' v_b + C_xb' v_a + v_a' C_xx v_b + C_x' x^_ab.
+//
 // The Hessian H in log|H| is the observed one by default (decision E1 of
 // 2026-11-25): where it is not positive definite at the inner minimum the
 // criterion is +inf and the evaluation is counted.
@@ -387,9 +395,13 @@ class laplace_marginal_criterion {
                                     std::to_string(e.beta_regularity()) +
                                     " (the value asks order 2 in beta; penalties with kinks are not in this version)");
       beta_regularity_ = std::min(beta_regularity_, e.beta_regularity());
+      if (e.has_criterion_term()) criterion_terms_ = true;
       for (int a : pen.terms()[t].theta_source)
         if (a >= 0) seen[a] = 1;
     }
+    if (criterion_terms_ && !kinked_terms_.empty())
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: a penalty with a criterion term together with a penalty with kinks is not in this version");
     for (int a = 0; a < K(); ++a)
       if (!seen[a]) throw std::invalid_argument("laplace_marginal_criterion: an outer hyperparameter that no penalty reads");
     if (n_outer() < 1) throw std::invalid_argument("laplace_marginal_criterion: an empty outer vector");
@@ -405,15 +417,17 @@ class laplace_marginal_criterion {
       // regime2 and regime have no start of their own (row_model_start_values refuses them): the given x0 only
       if (m.rec.n_series > 0 && m.rec.step != 3 && m.rec.step != 4) cold_ = row_model_start_values<List>(m);
     }
+    for (auto& c : cold_) effect_starts(c);
   }
 
   /**
    * \ingroup engine_marginal_laplace
    * \brief Builds the criterion with the first inner fit started from row_model_start_value() of the model.
    *
-   * As the constructor with `x0`, which is here row_model_start_value(m): the `fixed` coordinates are held
-   * at their value in that start. Throws `std::invalid_argument` also when the model has no start without
-   * `x0` (row_model_start_value() gives the reason).
+   * As the constructor with `x0`, which is here row_model_start_value(m), updated on every replicate of a
+   * penalty whose evaluator supplies a `start_value()`: the `fixed` coordinates are held at their value in
+   * that start. Throws `std::invalid_argument` also when the model has no start without `x0`
+   * (row_model_start_value() gives the reason).
    *
    * \param m Built model (must outlive the criterion).
    * \param penalties Penalty terms.
@@ -426,7 +440,9 @@ class laplace_marginal_criterion {
                              std::vector<penalty_hyperparameter> hyperparameters, std::vector<int> outer_coordinates,
                              std::vector<int> fixed, optimizers::newton_optimizer<> inner_newton = {})
       : laplace_marginal_criterion(m, std::move(penalties), std::move(hyperparameters), std::move(outer_coordinates),
-                                   std::move(fixed), row_model_start_value<List>(m), inner_newton) {}
+                                   std::move(fixed), row_model_start_value<List>(m), inner_newton) {
+    effect_starts(xhat_);
+  }
 
   /**
    * \ingroup engine_marginal_laplace
@@ -546,6 +562,9 @@ class laplace_marginal_criterion {
     if (information == marginal_determinant_information::expected && !kinked_terms_.empty())
       throw std::invalid_argument(
           "laplace_marginal_criterion: the expected information with a penalty with kinks is not in this version");
+    if (information == marginal_determinant_information::expected && criterion_terms_)
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: the expected information with a penalty that has a criterion term is not in this version");
     if (information == marginal_determinant_information::expected && detail_rows::model_distrib_is_censored<List>(*model_))
       throw std::invalid_argument("laplace_marginal_criterion: a censored distrib has no expected information");
     info_ = information;
@@ -752,6 +771,7 @@ class laplace_marginal_criterion {
   std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
   std::vector<int> held_list_;
   std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
+  bool criterion_terms_ = false;
   int kink_limit_ = 3;
   marginal_kink_correction correction_ = marginal_kink_correction::automatic;
   marginal_kink_integral integral_ = marginal_kink_integral::automatic;
@@ -1034,6 +1054,31 @@ class laplace_marginal_criterion {
       }
     }
     V_ = F + 0.5 * det().log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi);
+    if (criterion_terms_) {
+      const auto& pen = inner_.penalties();
+      std::vector<double> b;
+      auto x = [&](int j) { return xhat_[j]; };
+      for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+        auto& e = pen.evaluator(t);
+        if (!e.has_criterion_term()) continue;
+        for (const auto& rep : pen.terms()[t].replicates) {
+          penalty_set::gather(x, rep, b);
+          V_ += e.criterion_term(b.data());
+        }
+      }
+    }
+  }
+
+  void effect_starts(std::vector<double>& x) const {
+    const auto& pen = inner_.penalties();
+    std::vector<double> buf;
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      const auto& e = pen.evaluator(t);
+      buf.resize(static_cast<std::size_t>(e.dim()));
+      if (!e.start_value(buf.data())) continue;
+      for (const auto& rep : pen.terms()[t].replicates)
+        for (int k = 0; k < e.dim(); ++k) x[rep[k]] = buf[k];
+    }
   }
 
   // ---------------------------------------------------------------- route B (penalties with kinks)
@@ -3501,13 +3546,16 @@ class laplace_marginal_criterion {
     for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
       const auto& term = pen.terms()[t];
       auto& e = pen.evaluator(t);
-      buf.resize(std::max({e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), 1}));
+      buf.resize(std::max({e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), e.dim(), 1}));
       for (const auto& rep : term.replicates) {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
           for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
             pp.tau[rep[c[2]]] += mfill(rep[c[0]], rep[c[1]]) * v;
           });
+        // Factor 2: tau, tau^(a) and Q enter the gradient and Hessian with 1/2, while C enters with 1.
+        if (e.has_criterion_term() && e.criterion_term_derivative(1, 0, nullptr, b.data(), buf.data()))
+          for (int k = 0; k < e.dim(); ++k) pp.tau[rep[k]] += 2.0 * buf[k];
         for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
           const int a = term.theta_source[j];
           if (a < 0) continue;
@@ -3521,6 +3569,11 @@ class laplace_marginal_criterion {
             for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
               pp.tau_a[a][rep[c[2]]] += f * mfill(rep[c[0]], rep[c[1]]) * v;
             });
+          if (e.has_criterion_term()) {
+            if (e.criterion_term_derivative(0, 1, &j, b.data(), buf.data())) pp.P[a] += f * buf[0];
+            if (e.criterion_term_derivative(1, 1, &j, b.data(), buf.data()))
+              for (int k = 0; k < e.dim(); ++k) pp.tau_a[a][rep[k]] += 2.0 * f * buf[k];
+          }
         }
       }
     }
@@ -3549,7 +3602,7 @@ class laplace_marginal_criterion {
       for (int a : term.theta_source) estimated = estimated || a >= 0;
       if (estimated && e.theta_regularity() < 2)
         throw std::invalid_argument("laplace_marginal_criterion: an estimated hyperparameter of a penalty that is not C2 in theta");
-      buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), 1}));
+      buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), e.dim(), 1}));
       for (const auto& rep : term.replicates) {
         penalty_set::gather(x, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data())) {
@@ -3576,6 +3629,14 @@ class laplace_marginal_criterion {
                 for (int bb = a; bb < A; ++bb, ++ab) pp.Qvv[ab] += h * v[a][r2] * v[bb][r3];
             });
           });
+        if (e.has_criterion_term() && e.criterion_term_derivative(2, 0, nullptr, b.data(), buf.data())) {
+          for (int k = 0; k < e.dim(); ++k) {
+            const int rk = rep[k];
+            const double w = 2.0 * buf[k];
+            for (int a = 0, ab = 0; a < A; ++a)
+              for (int bb = a; bb < A; ++bb, ++ab) pp.Qvv[ab] += w * v[a][rk] * v[bb][rk];
+          }
+        }
         for (int j = 0; j < h; ++j) {
           const int a = term.theta_source[j];
           if (a < 0) continue;
@@ -3587,6 +3648,8 @@ class laplace_marginal_criterion {
             for_each_penalty_entry(e, 1, buf.data(), [&](const int* c, double w) { pp.sab[aa][rep[c[0]]] += f2 * w; });
           if (e.derivative(2, 1, &j, b.data(), buf.data()))
             for_each_penalty_entry(e, 2, buf.data(), [&](const int* c, double w) { pp.Eab[aa].add(rep[c[0]], rep[c[1]], f2 * w); });
+          if (e.has_criterion_term() && e.criterion_term_derivative(0, 1, &j, b.data(), buf.data()))
+            pp.Pab[aa] += f2 * buf[0];
           for (int k = j; k < h; ++k) {
             const int bh = term.theta_source[k];
             if (bh < 0) continue;
@@ -3601,6 +3664,8 @@ class laplace_marginal_criterion {
               for_each_penalty_entry(e, 1, buf.data(), [&](const int* c, double w) { pp.sab[p][rep[c[0]]] += mult * f * w; });
             if (e.derivative(2, 2, idx, b.data(), buf.data()))
               for_each_penalty_entry(e, 2, buf.data(), [&](const int* c, double w) { pp.Eab[p].add(rep[c[0]], rep[c[1]], mult * f * w); });
+            if (e.has_criterion_term() && e.criterion_term_derivative(0, 2, idx, b.data(), buf.data()))
+              pp.Pab[p] += mult * f * buf[0];
           }
         }
       }

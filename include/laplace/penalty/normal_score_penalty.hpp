@@ -1,0 +1,656 @@
+// normal_score_penalty<M, D...>: penalty on the normal scores of a vector b of d
+// random-effect coordinates whose margins have univariate continuous laws D_0, ..., D_{d-1}.
+//
+// Coordinate k has the univariate law F_k(.; theta_k) with density f_k, and
+//   z_k(b_k; theta_k) = Phi^-1(F_k(b_k; theta_k))
+// is its normal score (distrib/generic_normal_score.hpp). The score vector z has the
+// proper multivariate Gaussian law M = N(0, S(eta)) with precision A = S^-1. The penalty is
+//   P(b; theta_1..theta_d, eta) = -log N(z(b); 0, S(eta))
+//                               = z' A z / 2 + log det S / 2 + d log(2 pi) / 2,
+// and the criterion term is
+//   C(b; theta) = -sum_k w_k,  w_k = log(dz_k / db_k) = log f_k(b_k) + z_k^2 / 2 + log(2 pi) / 2.
+// Then P + C is minus the log density of b. The Laplace approximation of the integral
+// over z, written with b as the unknown, minimizes minus the log-likelihood plus P alone
+// and adds C at the minimum.
+//
+// Derivatives of P: for a sorted tuple c of J coordinates of b and a sorted tuple idx of K
+// hyperparameters (J <= 5, K <= 2, J + K <= 6), each idx[r] is either a parameter q of
+// margin m_r or a parameter e of eta. Let E be the eta indices of idx, A^E = d^E A (A itself
+// when E is empty), F_i the positions r with m_r = i, n_i the multiplicity of i in c, and T
+// the set of coordinates i with n_i > 0 or F_i nonempty. Writing z_i^(n, R) for the
+// derivative of z_i of order n in b_i and once in each parameter of R:
+//   - |T| = 0 (J = 0, every index in eta): d^E P at fixed z, i.e. -M::logpdf_dk<K> at z;
+//   - |T| = 1, T = {i}: z_i^(n_i, F_i) sum_j A^E_ij z_j
+//                       + (1/2) A^E_ii sum_{(a, R)} binom(n_i, a) z_i^(a, R) z_i^(n_i - a, F_i \ R),
+//     summed over 0 <= a <= n_i and R subset of F_i excluding (0, empty) and (n_i, F_i);
+//   - |T| = 2, T = {i, j}: A^E_ij z_i^(n_i, F_i) z_j^(n_j, F_j);
+//   - |T| >= 3: 0.
+#pragma once
+
+#include <laplace/core/config.hpp>
+#include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_normal_score.hpp>
+#include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/multivariate_core.hpp>
+#include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/pdmat/core.hpp>
+#include <laplace/penalty/core.hpp>
+
+#include <cstring>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace laplace::penalty {
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Trait indicating whether a multivariate distribution `M` is an admissible Gaussian coupling for `normal_score_penalty`.
+ *
+ * True for `distrib::mvgaussian1_distrib<S>` and `distrib::mvgaussian2_distrib<S>`, false otherwise.
+ *
+ * \tparam M Candidate coupling distribution type.
+ */
+template <class M>
+struct normal_score_coupling : std::false_type {};
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Specialization admitting `distrib::mvgaussian1_distrib<S>` as a normal-score coupling.
+ * \tparam S Matrix structure.
+ */
+template <class S>
+struct normal_score_coupling<distrib::mvgaussian1_distrib<S>> : std::true_type {};
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Specialization admitting `distrib::mvgaussian2_distrib<S>` as a normal-score coupling.
+ * \tparam S Matrix structure.
+ */
+template <class S>
+struct normal_score_coupling<distrib::mvgaussian2_distrib<S>> : std::true_type {};
+
+namespace detail_normal_score_penalty {
+
+// Recursive storage of the univariate margin prototypes, visited in order with their compile-time index.
+template <class... D>
+struct margin_list {
+  template <int I, class F>
+  LAPLACE_HD void visit(F&&) const {}
+};
+
+template <class D, class... R>
+struct margin_list<D, R...> {
+  D head{};
+  margin_list<R...> tail{};
+
+  margin_list() = default;
+  LAPLACE_HD explicit margin_list(const D& h, const R&... r) : head(h), tail(r...) {}
+
+  template <int I, class F>
+  LAPLACE_HD void visit(F&& f) const {
+    f(head, std::integral_constant<int, I>{});
+    tail.template visit<I + 1>(f);
+  }
+};
+
+// Number of doubles required to hold normal_score_orders<P>.
+template <int P>
+inline constexpr int orders_doubles =
+    static_cast<int>((sizeof(distrib::normal_score_orders<P>) + sizeof(double) - 1) / sizeof(double));
+
+// Compile-time offset of margin I's parameters in theta.
+template <int I, class... D>
+struct theta_offset;
+
+template <class D, class... R>
+struct theta_offset<0, D, R...> {
+  static constexpr int value = 0;
+};
+
+template <int I, class D, class... R>
+struct theta_offset<I, D, R...> {
+  static constexpr int value = D::n_params + theta_offset<I - 1, R...>::value;
+};
+
+// Compile-time offset of margin I's normal_score_orders in the cache's orders region (in doubles).
+template <int I, class... D>
+struct orders_offset;
+
+template <class D, class... R>
+struct orders_offset<0, D, R...> {
+  static constexpr int value = 0;
+};
+
+template <int I, class D, class... R>
+struct orders_offset<I, D, R...> {
+  static constexpr int value = orders_doubles<D::n_params> + orders_offset<I - 1, R...>::value;
+};
+
+// Pack upper-triangle pair (a, b) with a <= b into sym_tensor<P, 2> order.
+LAPLACE_HD int sym_pair_index(int P, int a, int b) {
+  return a * P - a * (a - 1) / 2 + (b - a);
+}
+
+// Fill z0[O] and (when O >= 1) w0[O - 1] for missing orders cur + 1 .. L.
+template <int O, int L, class Dk>
+LAPLACE_HD void fill_b_orders(const Dk& law, double y, int cur, distrib::normal_score_orders<Dk::n_params>& ord) {
+  if (O > cur) {
+    if constexpr (O >= 1) {
+      ord.w0[O - 1] = distrib::distrib_normal_score_log_slope_dy_dk<O - 1, 0>(law, y, ord)[0];
+    }
+    ord.z0[O] = distrib::distrib_normal_score_dy_dk<O, 0>(law, y, ord)[0];
+  }
+  if constexpr (O < L) {
+    fill_b_orders<O + 1, L>(law, y, cur, ord);
+  }
+}
+
+template <class D>
+constexpr void check_margin() {
+  static_assert(D::kind == distrib::distrib_kind::continuous,
+                "normal_score_penalty: every margin must be a continuous distribution");
+  static_assert(D::y_regularity == distrib::infinitely_smooth,
+                "normal_score_penalty: every margin must be infinitely smooth in y");
+  static_assert(std::is_trivially_copyable_v<D>,
+                "normal_score_penalty: every margin must be trivially copyable");
+  static_assert(sizeof(D) >= static_cast<std::size_t>(D::n_params) * sizeof(double),
+                "normal_score_penalty: every margin must store its parameters as its first doubles");
+}
+
+}  // namespace detail_normal_score_penalty
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Penalty on the normal scores of a vector \f$b \in \mathbb{R}^d\f$ with heterogeneous univariate margins and a Gaussian coupling.
+ *
+ * Each coordinate \f$b_k\f$ has a univariate continuous law \f$F_k(\cdot; \theta_k)\f$ with normal score
+ * \f$z_k(b_k; \theta_k) = \Phi^{-1}(F_k(b_k; \theta_k))\f$, coupled through a proper multivariate Gaussian
+ * law `M` \f$= \mathcal{N}(0, S(\eta))\f$. The penalty is
+ * \f[
+ *   P(b; \theta_1, \dots, \theta_d, \eta) = -\log \mathcal{N}(z(b); 0, S(\eta)),
+ * \f]
+ * and the companion marginal criterion term is
+ * \f[
+ *   C(b; \theta) = -\sum_{k=0}^{d-1} \log\frac{\partial z_k}{\partial b_k}.
+ * \f]
+ * Together \f$P + C\f$ is minus the log-density of \f$b\f$. Hyperparameters \f$\theta\f$ are ordered as the
+ * natural parameters of margin 0, margin 1, ..., margin \f$d - 1\f$ (in each law's field order), followed by
+ * the coupling parameters \f$\eta\f$.
+ *
+ * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
+ * \tparam D Univariate continuous infinitely smooth margin distribution types (one per coordinate).
+ */
+template <class M, class... D>
+struct normal_score_penalty {
+  static_assert(normal_score_coupling<M>::value,
+                "normal_score_penalty: coupling M must be mvgaussian1_distrib<S> or mvgaussian2_distrib<S>");
+  static_assert(M::normalization == distrib::distrib_normalization::proper,
+                "normal_score_penalty: coupling M must be proper");
+  static_assert(sizeof...(D) >= 1, "normal_score_penalty: at least one margin is required");
+  static_assert((true && ... && (detail_normal_score_penalty::check_margin<D>(), true)));
+
+  /// The multivariate Gaussian coupling on the normal scores.
+  M coupling{};
+  /// The univariate margin prototypes, one per coordinate.
+  detail_normal_score_penalty::margin_list<D...> margins{};
+
+  /// Normalization class: proper.
+  static constexpr penalty_normalization normalization = penalty_normalization::proper;
+  /// Regularity in \f$\beta\f$: \f$C^\infty\f$.
+  static constexpr int beta_regularity = distrib::infinitely_smooth;
+  /// Regularity in \f$\theta\f$: \f$C^\infty\f$.
+  static constexpr int theta_regularity = distrib::infinitely_smooth;
+  /// Kinks: none.
+  static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::none;
+  /// Kink slope kind: none.
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::none;
+  /// Proximal operator: none.
+  static constexpr penalty_prox_kind prox = penalty_prox_kind::none;
+  /// Coupling structure: coupled through the Gaussian precision matrix.
+  static constexpr penalty_structure structure = penalty_structure::coupled;
+  /// Precision is not a weighted sum in \f$\theta\f$.
+  static constexpr bool q_linear_in_theta = false;
+  /// Scale-mixture representation: none.
+  static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::none;
+
+  /**
+   * \brief Precomputed state at fixed \f$\theta\f$, pointing into caller workspace `w` for the coupling state and per-point score cache.
+   */
+  struct state_type {
+    /// Hyperparameter vector \f$\theta = (\theta_0, \dots, \theta_{d-1}, \eta)\f$.
+    const double* theta;
+    /// Precomputed state of the Gaussian coupling at \f$\eta\f$.
+    typename M::state_type coupling;
+    /// Pointer to the cache region in `w` storing `level_b`, `level_full`, last `b`, and per-margin `normal_score_orders`.
+    double* cache;
+  };
+
+  /// Default constructor.
+  normal_score_penalty() = default;
+  /**
+   * \brief Construct from a Gaussian coupling and one margin prototype per coordinate.
+   *
+   * Parameters of each prototype are overwritten at each evaluation; non-parameter fields (such as bounds) are preserved.
+   *
+   * \param m Proper Gaussian coupling of dimension `sizeof...(D)`.
+   * \param prototypes Margin prototypes, in coordinate order.
+   * \throws std::invalid_argument when `m.dim() != sizeof...(D)`.
+   */
+  explicit normal_score_penalty(const M& m, const D&... prototypes) : coupling(m), margins(prototypes...) {
+    if (m.dim() != dim_v) {
+      throw std::invalid_argument("normal_score_penalty: coupling dimension does not match the number of margins");
+    }
+  }
+
+  /// \return Weak-convexity constant (`distrib::distrib_infinity`, not bounded below in general).
+  LAPLACE_HD double weak_convexity(const double*) const { return distrib::distrib_infinity; }
+  /// \return The dimension \f$d\f$ of \f$\beta\f$.
+  LAPLACE_HD int dim() const { return dim_v; }
+  /// \return Total number of hyperparameters: sum of `D::n_params` plus `coupling.theta_size()`.
+  LAPLACE_HD int theta_size() const { return margin_theta_size_v + coupling.theta_size(); }
+  /// \return Doubles of the state written by `theta_state()`: coupling state plus the score cache.
+  LAPLACE_HD int state_size() const { return coupling.state_size() + cache_size_v; }
+  /// \return Doubles of scratch `w` required after the state.
+  LAPLACE_HD int scratch_size() const {
+    return coupling.scratch_size() + 3 * dim_v + 2 * pdmat::packed_size(dim_v) + dim_v * dim_v + 24 * dim_v;
+  }
+
+  /**
+   * \brief Compute the coupling state at \f$\eta\f$ and initialize the score cache as empty.
+   * \param theta Hyperparameters, length `theta_size()`.
+   * \param w Caller workspace of at least `state_size() + scratch_size()` doubles.
+   * \return State pointing into `theta` and `w`.
+   */
+  LAPLACE_HD state_type theta_state(const double* theta, double* w) const {
+    const typename M::state_type cs = coupling.theta_state(theta + margin_theta_size_v, w);
+    double* cache = w + coupling.state_size();
+    cache[0] = -1.0;
+    cache[1] = -1.0;
+    return state_type{theta, cs, cache};
+  }
+
+  /**
+   * \brief Evaluate the penalty \f$P(b; \theta) = -\log \mathcal{N}(z(b); 0, S(\eta))\f$.
+   *
+   * Returns \f$+\infty\f$ when any normal score \f$z_k\f$ is infinite; NaN propagates as NaN.
+   *
+   * \param st State from `theta_state()`.
+   * \param beta Coefficients \f$b\f$, length `dim()`.
+   * \param w Scratch of `scratch_size()` doubles.
+   * \return Penalty value.
+   */
+  LAPLACE_HD double value(const state_type& st, const double* beta, double* w) const {
+    need_b<0>(st, beta);
+    double* zeros = w + coupling.scratch_size();
+    double* z = zeros + dim_v;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      z[I] = margin_orders<I, Dk::n_params>(st.cache).z0[0];
+      zeros[I] = 0.0;
+    });
+    bool has_inf = false;
+    for (int i = 0; i < dim_v; ++i) {
+      if (z[i] != z[i]) return z[i];
+      if (z[i] == distrib::distrib_infinity || z[i] == -distrib::distrib_infinity) has_inf = true;
+    }
+    if (has_inf) return distrib::distrib_infinity;
+    return -coupling.logpdf(st.coupling, z, zeros);
+  }
+
+  /**
+   * \brief Derivatives of the penalty \f$P\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along the sorted tuple `idx`.
+   *
+   * Output is one dense block over `dim()`, with sorted \f$J\f$-tuples in the order of
+   * `distrib::detail_mv::next_block_tuple(dim(), J, t)` starting from all zeros (`J = 0`: one scalar;
+   * `J = 1`: `dim()` entries; `J = 2`: packed lower triangle by rows; `J >= 3`: lexicographic).
+   *
+   * \tparam J Derivative order in \f$\beta\f$ (\f$0 \le J \le 5\f$).
+   * \tparam K Derivative order in \f$\theta\f$ (\f$0 \le K \le 2\f$, \f$J + K \le 6\f$).
+   * \param st State from `theta_state()`.
+   * \param beta Coefficients \f$b\f$, length `dim()`.
+   * \param idx Sorted tuple of `K` hyperparameter indices (unused when `K == 0`).
+   * \param out Output buffer of `distrib::sym_tensor_size(dim(), J)` doubles.
+   * \param w Scratch of `scratch_size()` doubles.
+   * \return `true` if written; `false` (leaving `out` untouched) if structurally zero.
+   */
+  template <int J, int K>
+  LAPLACE_HD bool value_dbeta_dk(const state_type& st, const double* beta, const int* idx, double* out,
+                                 double* w) const {
+    static_assert(J >= 0 && J <= 5 && K >= 0 && K <= 2 && J + K <= 6,
+                  "normal_score_penalty::value_dbeta_dk requires 0 <= J <= 5, 0 <= K <= 2, J + K <= 6");
+    if constexpr (K == 0) {
+      need_b<J>(st, beta);
+    } else {
+      need_full<(J + K <= 4) ? 4 : 6>(st, beta);
+    }
+
+    int idx_margin[K > 0 ? K : 1] = {};
+    int idx_param[K > 0 ? K : 1] = {};
+    int eta_idx[K > 0 ? K : 1] = {};
+    int ke = 0;
+    if constexpr (K > 0) {
+      for (int r = 0; r < K; ++r) {
+        decode_theta_index(idx[r], idx_margin[r], idx_param[r]);
+        if (idx_margin[r] < 0) eta_idx[ke++] = idx_param[r];
+      }
+    }
+
+    double* w_coup = w;
+    double* zeros = w_coup + coupling.scratch_size();
+    double* z = zeros + dim_v;
+    double* Az = z + dim_v;
+    double* A_packed = Az + dim_v;
+    double* A_full = A_packed + pdmat::packed_size(dim_v);
+    double* zt = A_full + dim_v * dim_v;
+
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      z[I] = margin_orders<I, Dk::n_params>(st.cache).z0[0];
+      zeros[I] = 0.0;
+    });
+
+    // |T| = 0: J = 0 and every hyperparameter index belongs to eta.
+    if constexpr (J == 0) {
+      if (ke == K) {
+        if (!coupling.template logpdf_dk<K>(st.coupling, z, zeros, eta_idx, out, w_coup)) return false;
+        out[0] = -out[0];
+        return true;
+      }
+    }
+
+    // Evaluate A^E = -d^E (d^2/dz^2 logpdf_M) at (z, 0).
+    bool has_AE = false;
+    if constexpr (K == 0) {
+      has_AE = coupling.template logpdf_dy_dk<2, 0>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+    } else if constexpr (K == 1) {
+      if (ke == 0) has_AE = coupling.template logpdf_dy_dk<2, 0>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+      else has_AE = coupling.template logpdf_dy_dk<2, 1>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+    } else {
+      if (ke == 0) has_AE = coupling.template logpdf_dy_dk<2, 0>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+      else if (ke == 1) has_AE = coupling.template logpdf_dy_dk<2, 1>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+      else has_AE = coupling.template logpdf_dy_dk<2, 2>(st.coupling, z, zeros, eta_idx, A_packed, w_coup);
+    }
+    for (int i = 0; i < dim_v; ++i) {
+      for (int j = 0; j <= i; ++j) {
+        const double v = has_AE ? -A_packed[pdmat::packed_index(i, j)] : 0.0;
+        A_full[i * dim_v + j] = v;
+        A_full[j * dim_v + i] = v;
+      }
+    }
+    for (int i = 0; i < dim_v; ++i) {
+      double s = 0.0;
+      for (int j = 0; j < dim_v; ++j) s += A_full[i * dim_v + j] * z[j];
+      Az[i] = s;
+    }
+
+    // Populate type-erased table zt[i][n][mask] for n = 0..J, mask = 0..(1<<K)-1.
+    constexpr int n_masks = 1 << K;
+    auto zt_at = [&](int i, int n, int mask) -> double& { return zt[(i * (J + 1) + n) * n_masks + mask]; };
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      constexpr int P = Dk::n_params;
+      const auto& ord = margin_orders<I, P>(st.cache);
+      for (int n = 0; n <= J; ++n) {
+        zt_at(I, n, 0) = ord.z0[n];
+        if constexpr (K >= 1) {
+          zt_at(I, n, 1) = (idx_margin[0] == I) ? ord.z1[n][idx_param[0]] : 0.0;
+        }
+        if constexpr (K == 2) {
+          zt_at(I, n, 2) = (idx_margin[1] == I) ? ord.z1[n][idx_param[1]] : 0.0;
+          if (idx_margin[0] == I && idx_margin[1] == I) {
+            const int p0 = idx_param[0];
+            const int p1 = idx_param[1];
+            const int pq = detail_normal_score_penalty::sym_pair_index(P, p0 <= p1 ? p0 : p1, p0 <= p1 ? p1 : p0);
+            zt_at(I, n, 3) = ord.z2[n][pq];
+          } else {
+            zt_at(I, n, 3) = 0.0;
+          }
+        }
+      }
+    });
+
+    int F_mask[dim_v];
+    for (int i = 0; i < dim_v; ++i) F_mask[i] = 0;
+    if constexpr (K > 0) {
+      for (int r = 0; r < K; ++r) {
+        if (idx_margin[r] >= 0) F_mask[idx_margin[r]] |= (1 << r);
+      }
+    }
+
+    auto eval_tuple = [&](const int* ni) -> double {
+      int t_count = 0;
+      int t0 = -1, t1 = -1;
+      for (int i = 0; i < dim_v; ++i) {
+        if (ni[i] > 0 || F_mask[i] != 0) {
+          if (t_count == 0) t0 = i;
+          else if (t_count == 1) t1 = i;
+          ++t_count;
+        }
+      }
+      if (t_count == 1) {
+        const int i = t0;
+        const int n = ni[i];
+        const int F = F_mask[i];
+        double s2 = 0.0;
+        for (int R = 0; R <= F; ++R) {
+          if ((R & F) != R) continue;
+          for (int a = 0; a <= n; ++a) {
+            if ((a == 0 && R == 0) || (a == n && R == F)) continue;
+            s2 += distrib::binomial_coef(n, a) * zt_at(i, a, R) * zt_at(i, n - a, F ^ R);
+          }
+        }
+        return zt_at(i, n, F) * Az[i] + 0.5 * A_full[i * dim_v + i] * s2;
+      }
+      if (t_count == 2) {
+        return A_full[t0 * dim_v + t1] * zt_at(t0, ni[t0], F_mask[t0]) * zt_at(t1, ni[t1], F_mask[t1]);
+      }
+      return 0.0;
+    };
+
+    if constexpr (J == 0) {
+      int ni[dim_v];
+      for (int i = 0; i < dim_v; ++i) ni[i] = 0;
+      out[0] = eval_tuple(ni);
+    } else {
+      int t[J];
+      for (int r = 0; r < J; ++r) t[r] = 0;
+      int q = 0;
+      do {
+        int ni[dim_v];
+        for (int i = 0; i < dim_v; ++i) ni[i] = 0;
+        for (int r = 0; r < J; ++r) ++ni[t[r]];
+        out[q++] = eval_tuple(ni);
+      } while (distrib::detail_mv::next_block_tuple(dim_v, J, t));
+    }
+    return true;
+  }
+
+  /**
+   * \brief Evaluate the marginal criterion term \f$C(b; \theta) = -\sum_{k=0}^{d-1} w_k\f$.
+   * \param st State from `theta_state()`.
+   * \param beta Coefficients \f$b\f$, length `dim()`.
+   * \param w Scratch of `scratch_size()` doubles (unused).
+   * \return Criterion term \f$C(b; \theta)\f$.
+   */
+  LAPLACE_HD double criterion_term(const state_type& st, const double* beta, double* w) const {
+    (void)w;
+    need_b<1>(st, beta);
+    double s = 0.0;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      s -= margin_orders<I, Dk::n_params>(st.cache).w0[0];
+    });
+    return s;
+  }
+
+  /**
+   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$).
+   *
+   * Because \f$C\f$ is a sum over coordinates, mixed \f$\beta\f$-derivatives vanish: `J = 0` writes one scalar,
+   * and `J >= 1` writes `dim()` values (the diagonal \f$\partial^J C / \partial b_k^J\f$ for \f$k = 0 \dots d - 1\f$).
+   *
+   * \tparam J Derivative order in \f$\beta\f$.
+   * \tparam K Derivative order in \f$\theta\f$ (\f$1 \le J + K \le 2\f$).
+   * \param st State from `theta_state()`.
+   * \param beta Coefficients \f$b\f$, length `dim()`.
+   * \param idx Sorted tuple of `K` hyperparameter indices (unused when `K == 0`).
+   * \param out Output buffer of length `1` (`J == 0`) or `dim()` (`J >= 1`).
+   * \param w Scratch of `scratch_size()` doubles (unused).
+   * \return `true` if written; `false` (leaving `out` untouched) when structurally zero (an \f$\eta\f$ index or two different margins).
+   */
+  template <int J, int K>
+  LAPLACE_HD bool criterion_term_dbeta_dk(const state_type& st, const double* beta, const int* idx, double* out,
+                                          double* w) const {
+    static_assert(J >= 0 && K >= 0 && J + K >= 1 && J + K <= 2,
+                  "normal_score_penalty::criterion_term_dbeta_dk requires 1 <= J + K <= 2");
+    (void)w;
+    if constexpr (K == 0) {
+      need_b<J + 1>(st, beta);
+      margins.template visit<0>([&](const auto& proto, auto ic) {
+        constexpr int I = decltype(ic)::value;
+        using Dk = std::remove_cvref_t<decltype(proto)>;
+        out[I] = -margin_orders<I, Dk::n_params>(st.cache).w0[J];
+      });
+      return true;
+    } else {
+      int m0 = -1, p0 = -1;
+      decode_theta_index(idx[0], m0, p0);
+      if (m0 < 0) return false;
+      int m1 = m0, p1 = p0;
+      if constexpr (K == 2) {
+        decode_theta_index(idx[1], m1, p1);
+        if (m1 != m0) return false;
+      }
+      need_full<4>(st, beta);
+      if constexpr (J >= 1) {
+        for (int i = 0; i < dim_v; ++i) out[i] = 0.0;
+      }
+      margins.template visit<0>([&](const auto& proto, auto ic) {
+        constexpr int I = decltype(ic)::value;
+        using Dk = std::remove_cvref_t<decltype(proto)>;
+        if (I != m0) return;
+        const auto& ord = margin_orders<I, Dk::n_params>(st.cache);
+        if constexpr (K == 1) {
+          if constexpr (J == 0) {
+            out[0] = -ord.w1[0][p0];
+          } else {
+            out[I] = -ord.w1[J][p0];
+          }
+        } else {
+          const int pq = detail_normal_score_penalty::sym_pair_index(Dk::n_params, p0 <= p1 ? p0 : p1, p0 <= p1 ? p1 : p0);
+          out[0] = -ord.w2[0][pq];
+        }
+      });
+      return true;
+    }
+  }
+
+  /**
+   * \brief Starting value for \f$\beta\f$ at `theta`: the median of each margin (`distrib_quantile(law, 0.5)`).
+   * \param theta Hyperparameters, length `theta_size()`.
+   * \param beta Output vector, length `dim()`.
+   */
+  LAPLACE_HD void start_value(const double* theta, double* beta) const {
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      const Dk law = make_law<I>(proto, theta);
+      beta[I] = distrib::distrib_quantile(law, 0.5);
+    });
+  }
+
+ private:
+  static constexpr int dim_v = static_cast<int>(sizeof...(D));
+  static constexpr int margin_theta_size_v = (D::n_params + ... + 0);
+  static constexpr int cache_size_v = 2 + dim_v + (detail_normal_score_penalty::orders_doubles<D::n_params> + ... + 0);
+
+  template <int I, class Dk>
+  LAPLACE_HD static Dk make_law(const Dk& proto, const double* theta) {
+    Dk d = proto;
+    constexpr int off = detail_normal_score_penalty::theta_offset<I, D...>::value;
+    std::memcpy(static_cast<void*>(&d), theta + off, static_cast<std::size_t>(Dk::n_params) * sizeof(double));
+    return d;
+  }
+
+  template <int I, int P>
+  LAPLACE_HD static distrib::normal_score_orders<P>& margin_orders(double* cache) {
+    constexpr int off = 2 + dim_v + detail_normal_score_penalty::orders_offset<I, D...>::value;
+    return *reinterpret_cast<distrib::normal_score_orders<P>*>(cache + off);
+  }
+
+  LAPLACE_HD void decode_theta_index(int gidx, int& margin_out, int& local_out) const {
+    if (gidx >= margin_theta_size_v) {
+      margin_out = -1;
+      local_out = gidx - margin_theta_size_v;
+      return;
+    }
+    margin_out = -1;
+    local_out = -1;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      constexpr int off = detail_normal_score_penalty::theta_offset<I, D...>::value;
+      if (gidx >= off && gidx < off + Dk::n_params) {
+        margin_out = I;
+        local_out = gidx - off;
+      }
+    });
+  }
+
+  LAPLACE_HD void check_cache_key(const state_type& st, const double* beta) const {
+    double* c = st.cache;
+    bool same = (c[0] >= 0.0);
+    if (same) {
+      for (int i = 0; i < dim_v; ++i) {
+        if (!(c[2 + i] == beta[i])) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      c[0] = -1.0;
+      c[1] = -1.0;
+      for (int i = 0; i < dim_v; ++i) c[2 + i] = beta[i];
+    }
+  }
+
+  template <int L>
+  LAPLACE_HD void need_b(const state_type& st, const double* beta) const {
+    check_cache_key(st, beta);
+    const int cur = static_cast<int>(st.cache[0]);
+    if (cur >= L) return;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      const Dk law = make_law<I>(proto, st.theta);
+      auto& ord = margin_orders<I, Dk::n_params>(st.cache);
+      detail_normal_score_penalty::fill_b_orders<0, L>(law, beta[I], cur, ord);
+    });
+    st.cache[0] = static_cast<double>(L);
+  }
+
+  template <int L>
+  LAPLACE_HD void need_full(const state_type& st, const double* beta) const {
+    static_assert(L == 4 || L == 6, "normal_score_penalty::need_full requires L == 4 or L == 6");
+    check_cache_key(st, beta);
+    const int cur = static_cast<int>(st.cache[1]);
+    if (cur >= L) return;
+    margins.template visit<0>([&](const auto& proto, auto ic) {
+      constexpr int I = decltype(ic)::value;
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      const Dk law = make_law<I>(proto, st.theta);
+      margin_orders<I, Dk::n_params>(st.cache) = distrib::distrib_normal_score_orders<L>(law, beta[I]);
+    });
+    st.cache[1] = static_cast<double>(L);
+    st.cache[0] = static_cast<double>(L);
+  }
+};
+
+}  // namespace laplace::penalty

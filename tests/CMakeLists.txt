@@ -204,6 +204,7 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_kink_slope.cpp
   penalty/test_penalty_order5.cpp
   penalty/test_penalty_split.cpp
+  penalty/test_normal_score_penalty.cpp
   distrib/test_mvstudent_t.cpp
   distrib/test_mvstudent_t_s0.cpp
   distrib/test_mvstudent_t_s1.cpp
@@ -263,6 +264,9 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_first_order.cpp
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
+  engine/test_normal_score_criterion_gaussian.cpp
+  engine/test_normal_score_criterion_gamma.cpp
+  engine/test_normal_score_criterion_student.cpp
   engine/test_mixture_poisson.cpp
   engine/test_mixture_gaussian.cpp
   engine/test_mixture_criterion.cpp

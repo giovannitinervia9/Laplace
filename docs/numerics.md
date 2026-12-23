@@ -21621,3 +21621,34 @@ Derivatives in `y`, by total order:
 **Speed.** The row and outer passes are those of the section above, with its times. The scalar kernels do not change: of the 72 units that instantiate the engine's kernels for the tests, 69 have the same machine code as before the change (compared function by function, addresses apart); in the other three (gamma with zeros, two latent class units) the compiler inlines or allocates registers differently. No scalar timing was taken.
 
 **Open.** CUDA was not run. Refused with a message for a vector response: the expected information in the criterion's determinant, the cubic correction of a kinked penalty (order 5; `marginal_kink_correction::none` works), a response through a node, any node other than a link of a linear predictor, a recursion and a latent class.
+
+## A penalty on normal scores: random effects with different laws (2026-12-22)
+
+**What.** `normal_score_penalty<M, D...>` (`include/laplace/penalty/normal_score_penalty.hpp`): a prior for `d` coefficients `b` whose coordinate `k` has a law `F_k` of its own and whose normal scores `z_k = Phi^-1(F_k(b_k))` have the Gaussian law `M = N(0, S)`. The penalty is `P = -log N(z(b); 0, S)`; the term `C = -sum_k log(dz_k/db_k)` enters the marginal criterion at the inner minimum and not the inner objective, so that the criterion is the Laplace approximation of the integral over `z`. `P + C` is minus the log density of `b`.
+
+**How.** A derivative of `P` with respect to any set of coordinates and hyperparameters involves at most two coordinates of `z`, so one rule in terms of `S^-1`, its derivatives and the derivatives of the scores gives every order. The scores of the last `b` are kept in the penalty's state. In the criterion the derivatives of `C` are added to quantities the penalties already supply: to the derivatives in the hyperparameters, and, doubled, to the vectors that the trace of `H^-1 dH` gives, which enter with 1/2.
+
+**Measured** (gcc). `P` and `C` against mpmath at 150 digits from the definition (`tools/reference/penalty_normal_score.py`; `tests/penalty/test_normal_score_penalty.cpp`), `d = 3`, gamma, Student t and Gaussian margins, `S` autoregressive; largest error in units of 2^-52 of the largest entry of the order, worst over the orders `K <= 2` in the hyperparameters:
+
+| scores | `P`, J = 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| 0.4, -0.7, 1.1 | 1.4 | 0.67 | 1.9 | 67 | 212 | 121 |
+| -5, 7.5, -0.6 | 1.3 | 5.9 | 14 | 31 | 70 | 76 |
+| 6, -5.5, 7 (`phi` = 0.1, `nu` = 20) | 1.2 | 11 | 821 | 1.6e6 | 1.5e8 | 9.1e9 |
+
+`C`, total orders 0, 1, 2, in the same rows: 1.1, 1.9, 16; 3.4, 9.5, 212; 6.3, 892, 2.1e5.
+
+The criterion against the Laplace approximation written over `z` in mpmath at 50 digits (`tools/reference/engine_normal_score.py`): Poisson response, 4 groups of 6 rows, random intercept and slope, 5 or 6 outer coordinates. Errors relative to the value and to the largest entry of the gradient and of the Hessian; the last columns are the largest score at the minimum and the difference between the criterion and the marginal likelihood by quadrature, which is the error of the Laplace approximation itself:
+
+| margins | data | value | gradient | Hessian | max `abs(z)` | V - exact |
+|---|---|---|---|---|---|---|
+| Gaussian, gamma | centre | 2.0e-16 | 2.4e-14 | 6.3e-14 | 1.4 | 0.0224 |
+| Gaussian, gamma | tail | 2.5e-16 | 1.1e-14 | 1.4e-14 | 7.0 | 0.0063 |
+| gamma, Student t | centre | 1.8e-16 | 9.8e-14 | 7.0e-16 | 1.5 | -0.0026 |
+| gamma, Student t | tail | 1.2e-16 | 1.5e-12 | 3.5e-15 | 7.5 | 0.0422 |
+
+With two Gaussian margins the criterion equals the one with the Gaussian prior of covariance `D S D` within 3.5e-16, 2.7e-15 and 1.1e-15.
+
+**What it says.** The factor of about `abs(z)` per order that the scores' derivatives lose shows in single high orders of `P`, where the derivatives of a nearly Gaussian margin are small differences of large terms. It does not reach the criterion: those orders are small there, and the gradient keeps 11 digits with scores up to 7.5.
+
+**Open.** Not combined with a kinked penalty in the same model nor with the expected information in the determinant: both are refused. No proximal operator. CUDA was not run; no speed measured.

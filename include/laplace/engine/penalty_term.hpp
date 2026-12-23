@@ -48,6 +48,14 @@ template <class P>
 concept has_distribution = requires(const P q) { q.distribution; };
 template <class P>
 concept has_linear_map = requires(const P q) { q.linear_map; };
+template <class P>
+concept has_criterion_term = requires(const P q, const typename P::state_type& s, const double* b, double* w) {
+  { q.criterion_term(s, b, w) } -> std::same_as<double>;
+};
+template <class P>
+concept has_start_value = requires(const P q, const double* t, double* b) {
+  q.start_value(t, b);
+};
 // one coordinate per block: a diagonal map, or a separable penalty without one (a function template,
 // so that the branch not taken is not instantiated: MSVC instantiates both in a non-template lambda)
 template <class P>
@@ -263,6 +271,53 @@ class penalty_evaluator {
   virtual void prox(const double* v, double t, double* out) = 0;
   /**
    * \ingroup engine_inner_objective
+   * \brief Whether the penalty adds a term \f$C(\beta; \theta)\f$ to the marginal criterion, not to the inner objective.
+   * \return `true` when the penalty supplies a criterion term, `false` otherwise.
+   */
+  virtual bool has_criterion_term() const { return false; }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Evaluates the marginal criterion term \f$C(\beta; \theta)\f$ at \f$\beta\f$ and the current \f$\theta\f$.
+   * \param beta `dim()` coefficients.
+   * \return The criterion term value (`0.0` when the penalty has none).
+   */
+  virtual double criterion_term(const double* beta) {
+    (void)beta;
+    return 0.0;
+  }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$).
+   *
+   * Output layout: `J = 0` writes one scalar; `J >= 1` writes `dim()` values (the diagonal).
+   *
+   * \param J Order in \f$\beta\f$.
+   * \param K Order in \f$\theta\f$ (\f$1 \le J + K \le 2\f$).
+   * \param idx Sorted tuple of `K` indices of \f$\theta\f$.
+   * \param beta `dim()` coefficients.
+   * \param out Output buffer of length `1` (`J == 0`) or `dim()` (`J >= 1`).
+   * \return `false` (`out` untouched) when structurally zero or when the penalty has no criterion term.
+   */
+  virtual bool criterion_term_derivative(int J, int K, const int* idx, const double* beta, double* out) {
+    (void)J;
+    (void)K;
+    (void)idx;
+    (void)beta;
+    (void)out;
+    return false;
+  }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Writes a starting value for one replicate's coordinates at the current \f$\theta\f$.
+   * \param beta Output buffer of `dim()` values.
+   * \return `true` when a start value was written, `false` otherwise.
+   */
+  virtual bool start_value(double* beta) const {
+    (void)beta;
+    return false;
+  }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Clones the evaluator, preserving its current \f$\theta\f$ and state.
    * \return Owning pointer to a copy.
    */
@@ -390,6 +445,39 @@ class penalty_evaluator_of final : public penalty_evaluator {
       p_.prox_beta(st_, v, t, out, scratch());
     else
       throw std::invalid_argument("penalty_evaluator: the penalty has no proximal operator");
+  }
+  bool has_criterion_term() const override { return detail_penalty_term::has_criterion_term<P>; }
+  double criterion_term(const double* beta) override {
+    if constexpr (detail_penalty_term::has_criterion_term<P>)
+      return p_.criterion_term(st_, beta, scratch());
+    else
+      return (void)beta, 0.0;
+  }
+  bool criterion_term_derivative(int J, int K, const int* idx, const double* beta, double* out) override {
+    if constexpr (detail_penalty_term::has_criterion_term<P>) {
+      if (J == 0 && K == 1) return p_.template criterion_term_dbeta_dk<0, 1>(st_, beta, idx, out, scratch());
+      if (J == 1 && K == 0) return p_.template criterion_term_dbeta_dk<1, 0>(st_, beta, idx, out, scratch());
+      if (J == 0 && K == 2) return p_.template criterion_term_dbeta_dk<0, 2>(st_, beta, idx, out, scratch());
+      if (J == 1 && K == 1) return p_.template criterion_term_dbeta_dk<1, 1>(st_, beta, idx, out, scratch());
+      if (J == 2 && K == 0) return p_.template criterion_term_dbeta_dk<2, 0>(st_, beta, idx, out, scratch());
+      throw std::invalid_argument("penalty_evaluator: criterion_term_derivative requires 1 <= J + K <= 2");
+    } else {
+      (void)J;
+      (void)K;
+      (void)idx;
+      (void)beta;
+      (void)out;
+      return false;
+    }
+  }
+  bool start_value(double* beta) const override {
+    if constexpr (detail_penalty_term::has_start_value<P>) {
+      p_.start_value(theta_.data(), beta);
+      return true;
+    } else {
+      (void)beta;
+      return false;
+    }
   }
   std::unique_ptr<penalty_evaluator> clone() const override { return std::make_unique<penalty_evaluator_of>(*this); }
 
