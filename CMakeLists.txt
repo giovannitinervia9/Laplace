@@ -219,6 +219,13 @@ if(LAPLACE_FORMULA)
   endif()
 endif()
 
+# The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
+# by nvcc.
+add_library(laplace_model STATIC src/model/data_table.cpp)
+add_library(Laplace::model ALIAS laplace_model)
+target_include_directories(laplace_model PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)

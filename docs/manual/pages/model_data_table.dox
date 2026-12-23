@@ -1,0 +1,92 @@
+/**
+\defgroup model_data_table Data by name
+\brief Named columns, factors, matrices and auxiliary matrices, over the user's memory.
+
+The header `<laplace/model/data_table.hpp>` provides \ref laplace::model::data_table "data_table", a host class of namespace `laplace::model` that holds data by name. Its columns are numeric columns, factors, dense matrices and sparse matrices, with one row per observation. Auxiliary matrices, which have a shape of their own, are kept apart. The class is compiled in the library target `Laplace::model` and uses the C++ standard library only. It computes nothing: every number it returns is the number it was given, converted exactly to `double`.
+
+## Adding and reading
+
+Each kind of column has a function that adds it and a function that reads it into memory of the caller:
+
+| Kind | Added by | Read by |
+|---|---|---|
+| numeric column | `add_column()` | `read_column()` |
+| factor | `add_factor()` | `read_codes()`, `labels()` |
+| dense matrix | `add_matrix()` | `read_matrix()` |
+| sparse matrix | `add_sparse_matrix()` | `read_matrix()`, `read_sparse_rows()` |
+
+The first column fixes the number of rows, and every later column must have the same number. A name can be used by one column only.
+
+A factor consists of integer codes and labels, where code \f$c\f$, counted from zero, stands for the label at position \f$c\f$. A dense matrix is stored by rows, by columns or with two arbitrary strides. A sparse matrix is given by compressed rows or compressed columns, with indices counted from zero. Its entries need not be sorted, and entries at the same position add up. `read_matrix()` returns either kind of matrix by rows or by columns, whatever its storage, and `read_sparse_rows()` returns the stored entries by rows.
+
+## Memory
+
+An array is described by \ref laplace::model::numeric_array "numeric_array": an address, an element type, a length and a stride in bytes, which may be negative or zero. The element types are `double`, `float` and the signed integers of 32 and 64 bits, and the memory need not be aligned.
+
+A `std::vector` that has a name is viewed and not copied. A vector that is moved in, or that is a temporary, is taken over and owned by the table. A copy of the table shares the viewed and the owned memory. Because each read copies, the results stay valid after the table and the data are gone.
+
+Viewed memory must stay valid until the last read. The codes of a factor and the structure of a sparse matrix are checked when they are added; they must not change afterwards, because the reads do not check them again.
+
+## Auxiliary matrices
+
+An auxiliary matrix, added by `add_auxiliary_matrix()`, does not take part in the number of rows, and it may have the same name as a column. A square one can carry a label for each row. Given a list of labels, such as those of a factor, `match_auxiliary_labels()` returns the row that carries each of them. The matrix may have further labels that are not asked for.
+
+## Missing values
+
+A missing value is a NaN in a floating column or matrix, or a negative code in a factor, which `read_codes()` returns as \f$-1\f$. An integer column has no missing values, and an infinity is not missing.
+
+`complete_rows()` returns the rows in which none of the named columns is missing. The result is in increasing order, so it is also the map from a kept row to the row of the user. `require_complete()` refuses the first of the named columns that has a missing value.
+
+## Errors
+
+Every refusal throws a \ref laplace::model::model_error "model_error" with a code whose number is stable, the place in the user's terms, a sentence and, when one is known, a remedy. A function that fails to add leaves the table as it was. An unknown name is refused with the existing names, the closest first by edit distance and at most ten of them:
+
+    the table has no column `tims`; its columns are `Times`, `time`, `accel`, `weight`
+
+Rows and columns are counted from zero in the arguments and results of functions. In the messages, and in the member `row` of \ref laplace::model::model_error_place "model_error_place", they are counted from one.
+
+A 64-bit integer that no `double` holds exactly, such as \f$2^{53} + 1\f$, is refused when it is read as a number.
+
+## Example
+
+\code{.cpp}
+#include <laplace/model/data_table.hpp>
+
+#include <cstdio>
+#include <vector>
+
+int main() {
+  const std::vector<double> yield{5.1, 4.8, 6.0, 5.5};
+  const std::vector<int> plot{0, 1, -1, 1};  // the third plot is missing
+
+  laplace::model::data_table data;
+  data.add_column("yield", yield);
+  data.add_factor("plot", plot, {"north", "south"});
+
+  std::vector<double> y(yield.size());
+  data.read_column("yield", y);
+  for (const auto row : data.complete_rows({"yield", "plot"}))
+    std::printf("row %d: %.1f\n", static_cast<int>(row) + 1, y[row]);  // rows 1, 2 and 4
+
+  try {
+    data.require_complete({"yield", "plot"});
+  } catch (const laplace::model::model_error& error) {
+    std::puts(error.what());
+    // column `plot` has a missing value at row 3 (1 row with missing values in this column). Remove the rows with
+    // missing values or give a complete column.
+  }
+}
+\endcode
+
+## Type reference
+
+All types are defined in namespace `laplace::model`:
+
+- \ref laplace::model::data_table "data_table" — the columns and the auxiliary matrices by name
+- \ref laplace::model::numeric_array "numeric_array" — an array by address, type, length and stride
+- \ref laplace::model::dense_matrix "dense_matrix" — a dense matrix with two strides
+- \ref laplace::model::sparse_matrix "sparse_matrix" — a sparse matrix by compressed rows or columns
+- \ref laplace::model::sparse_rows "sparse_rows" — the entries of a sparse matrix read by rows
+- \ref laplace::model::model_error "model_error" — the error of every refusal
+- \ref laplace::model::model_error_place "model_error_place" — where the error is
+*/

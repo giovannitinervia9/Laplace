@@ -646,3 +646,12 @@ foreach(k RANGE 0 6)
   target_include_directories(laplace_param_order_${k} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
   target_link_libraries(laplace_tests PRIVATE laplace_param_order_${k})
 endforeach()
+
+# laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked only for
+# the main.cpp that the test executables share.
+add_executable(laplace_tests_model main.cpp
+  model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
+  model/test_data_table_missing.cpp model/test_data_table_refusals.cpp)
+target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::model laplace_doctest)
+target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
+add_test(NAME laplace_tests_model COMMAND laplace_tests_model)

@@ -138,9 +138,12 @@ include/laplace/       the library headers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
   formula/             formulas given as text: compiler interface, primitives, evaluation
+  model/               the data of a model by name
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
-tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion)
+src/model/             the data of a model by name (compiled, standard library only)
+tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
+                       laplace_tests_model)
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
 tools/reference/       Python scripts that write tests/data/reference
