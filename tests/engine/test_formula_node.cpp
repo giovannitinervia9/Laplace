@@ -1,6 +1,6 @@
 // Tests of the formula node: value and derivatives to order 5 against mpmath (direct and
 // composite formulas, compile-time and run-time walks), input linearity declarations, twin models
-// with logistic_curve and link nodes, repeated inputs and chained formulas, and refusals.
+// with link nodes, repeated inputs and chained formulas, and refusals.
 
 #include <doctest/doctest.h>
 
@@ -38,6 +38,7 @@ using namespace engine_test;
 using d2view = Kokkos::View<double**, Kokkos::LayoutRight, le::row_model_view::mem>;
 
 constexpr double bound_mpmath = 3e-14;     // worst 1.32e-14, order 5 (gcc)
+constexpr double bound_far = 3e-13;        // measured 1.3e-13 (gcc) at |z| = 700, the condition number of exp there
 constexpr double bound_twin = 5e-15;       // worst 1.72e-15, the gamma curve's gradient (gcc)
 constexpr double bound_composite = 8e-14;  // worst 3.58e-14, order 5 (gcc)
 
@@ -263,6 +264,8 @@ le::row_model_spec make_composite_spec(const std::string& name, const composite_
 
 TEST_CASE("engine formula node: value and derivatives to order 5 against mpmath") {
   double worst[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  double worst_far = 0.0;
+  double worst_underflow = 0.0;
 
   // Orders 0 to 4 from engine_logistic_curve.csv
   {
@@ -284,9 +287,13 @@ TEST_CASE("engine formula node: value and derivatives to order 5 against mpmath"
         }
         for (int k = deriv5_order_begin[o]; k < deriv5_order_begin[o + 1]; ++k) {
           const double v = h(i, k);
+          const double ref = r.ref[static_cast<std::size_t>(35 * row + k)];
           n_finite += std::isfinite(v) ? 1 : 0;
-          if (az <= 40.0 && scale > 1e-290) {
-            const double ref = r.ref[static_cast<std::size_t>(35 * row + k)];
+          if (az > 720.0) {
+            worst_underflow = std::fmax(worst_underflow, std::fabs(v - ref));
+          } else if (az > 100.0) {
+            if (scale > 0.0) worst_far = std::fmax(worst_far, std::fabs(v - ref) / scale);
+          } else if (az <= 40.0 && scale > 1e-290) {
             worst[o] = std::fmax(worst[o], std::fabs(v - ref) / scale);
           }
         }
@@ -329,6 +336,10 @@ TEST_CASE("engine formula node: value and derivatives to order 5 against mpmath"
     INFO("order ", o);
     CHECK(worst[o] <= bound_mpmath);
   }
+  std::printf("MEASURE logistic far %.3e\n", worst_far);
+  std::printf("MEASURE logistic underflow %.3e\n", worst_underflow);
+  CHECK(worst_far <= bound_far);
+  CHECK(worst_underflow < 1e-300);
 }
 
 TEST_CASE("engine formula node: the same twice through one data and parameter list") {
@@ -343,7 +354,7 @@ TEST_CASE("engine formula node: the same twice through one data and parameter li
   CHECK_THROWS_AS((void)le::declare_formula_input(f, 2), std::invalid_argument);
 }
 
-TEST_CASE("engine formula node: models with logistic_curve and link nodes written as formulas") {
+TEST_CASE("engine formula node: models with link nodes written as formulas") {
   const auto sg = gauss_spec(300, 12, 3u);
   const auto sm = gamma_spec(300, 12, 12u);
   const auto st = student_spec(300, 31u);

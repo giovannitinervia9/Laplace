@@ -5,9 +5,9 @@
 //
 //   gauss  y ~ N(mu, sigma), mu = eta0 = b0 + b1 x + u_g, sigma = exp(eta1), eta1 = c0 + c1 w;
 //          G groups of a random intercept u_g (the arrowhead)
-//   gamma  y ~ gamma1(mu, phi), mu = A / (1 + exp((xm - t) / s)) (logistic_curve),
+//   gamma  y ~ gamma1(mu, phi), mu = A / (1 + exp((xm - t) / s)) (formula),
 //          A = eta0 = a0 + u_g, xm = eta1, s = exp(eta2), phi = exp(eta3): a link node feeding
-//          the curve, so the general chain rule runs through a nesting
+//          the formula, so the general chain rule runs through a nesting
 //   student y ~ student_t1(mu, sigma, nu), mu = eta0 = b0 + b1 x, sigma = exp(eta1),
 //          nu = exp(eta2): separable, no grouping
 #pragma once
@@ -245,11 +245,9 @@ inline le::row_model_spec gamma_spec(int n, int G, std::uint64_t seed) {
               le::design_column(3, one, 3)};
   m.design.push_back(le::design_group_effect(m, 0, one, 0));
   m.data_column = {t};
-  le::pointwise_node curve;
-  curve.kind = le::pointwise_node_kind::logistic_curve;
-  curve.input[0] = 0, curve.input[1] = 1, curve.input[2] = 4;  // value 4: exp(eta2), the first node
-  curve.data_column = 0;
-  m.nodes = {link_node(2), curve, link_node(3)};  // values 4, 5, 6
+  m.nodes = {link_node(2)};  // value 4: exp(eta2), the first node
+  le::add_formula_node(m, "A * plogis((t - xm) / s)", {{"A", 0}, {"xm", 1}, {"s", 4}}, {{"t", 0}});  // value 5
+  m.nodes.push_back(link_node(3));  // value 6
   m.param_value = {5, 6};
   return m;
 }
@@ -385,11 +383,8 @@ inline prototype_fit lk3_gamma_model(const char* path, double rho, double c0) {
   for (int r = 0; r < 4; ++r) s.design.push_back(le::design_column(r, one, r));
   s.design.push_back(le::design_group_effect(s, 0, one, 0));
   s.data_column = {t};
-  le::pointwise_node curve;
-  curve.kind = le::pointwise_node_kind::logistic_curve;
-  curve.input[0] = 0, curve.input[1] = 1, curve.input[2] = 2;
-  curve.data_column = 0;
-  s.nodes = {curve, link_node(3)};  // values 4 and 5
+  le::add_formula_node(s, "A * plogis((t - xm) / s)", {{"A", 0}, {"xm", 1}, {"s", 2}}, {{"t", 0}});  // value 4
+  s.nodes.push_back(link_node(3));  // value 5
   s.param_value = {4, 5};
   pf.penalties = {group_gaussian_prior(s, 0, -1, std::exp(rho))};
   pf.held = {3};

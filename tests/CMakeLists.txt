@@ -402,7 +402,6 @@ set(LAPLACE_TEST_SOURCES
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
   engine/test_penalty_split_criterion.cpp
-  engine/test_logistic_curve.cpp
   engine/test_recursion_step.cpp
   engine/test_recursion_crossed.cpp
   engine/test_recursion_score.cpp
@@ -612,6 +611,7 @@ endforeach()
 if(TARGET laplace_formula)
   foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
     target_link_libraries(${t} PRIVATE Laplace::formula)
+    target_compile_definitions(${t} PRIVATE LAPLACE_TEST_HAS_FORMULA)
   endforeach()
 endif()
 

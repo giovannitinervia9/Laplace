@@ -1,12 +1,10 @@
 """Reference values of the logistic growth curve and its partial derivatives of orders 1 to 4.
 
-f(A, x_m, s; t) = A / (1 + exp((x_m - t) / s)), include/laplace/engine/pointwise_node.hpp,
-logistic_curve_value and logistic_curve_d1 ... logistic_curve_d4. Each value is SymPy's own derivative
-of f on the sorted tuples of (A, x_m, s) in lexicographic order (1, 3, 6, 10 and 15 of them), evaluated
-by mpmath at 200 bits (independent of the closed forms of the header, which
-tools/reference/engine_nodes.py checks symbolically). The points put z = (x_m - t) / s at 0, in the body,
-in both tails (|z| up to 40) and beyond the range of the double exponential (|z| = 700 and 750), with s of
-both signs.
+f(A, x_m, s; t) = A / (1 + exp((x_m - t) / s)), evaluated as the formula node
+"A * plogis((t - xm) / s)". Each value is SymPy's own derivative of f on the sorted tuples of
+(A, x_m, s) in lexicographic order (1, 3, 6, 10 and 15 of them), evaluated by mpmath at 200 bits.
+The points put z = (x_m - t) / s at 0, in the body, in both tails (|z| up to 40) and beyond the
+range of the double exponential (|z| = 700 and 750), with s of both signs.
 
 Writes tests/data/reference/engine_logistic_curve.csv: A, xm, s, t as hex doubles, then for each of the
 35 values (order 0, then the orders 1 to 4) its hi and lo parts (hi = the double nearest the value, lo =

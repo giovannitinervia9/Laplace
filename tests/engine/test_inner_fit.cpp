@@ -8,6 +8,9 @@
 #include <doctest/doctest.h>
 
 #include <laplace/engine/inner_fit.hpp>
+#ifdef LAPLACE_TEST_HAS_FORMULA
+#include <laplace/engine/nonlinear_start.hpp>
+#endif
 #include <laplace/sparse/sparse_ldlt.hpp>
 
 #include "engine_models.hpp"
@@ -151,6 +154,7 @@ TEST_CASE("engine inner fit: held coordinates keep their value") {
           ", polishing=", r.polishing_steps);
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("engine inner fit: gamma with a logistic curve and a group prior, sparse curvature") {
   const auto s = gamma_spec(3000, 30, 23);
   const auto m = le::build_row_model(s, 2);
@@ -167,6 +171,7 @@ TEST_CASE("engine inner fit: gamma with a logistic curve and a group prior, spar
   CHECK(std::exp(r.optimizer.point(2)) == doctest::Approx(1.5).epsilon(0.15));
   CHECK(r.optimizer.point(3) == doctest::Approx(-2.0).epsilon(0.1));
 }
+#endif
 
 // The model of prototipi/kokkos_fit/lk.cpp (kokkos_fit_model in engine_models.hpp) on the first 2000
 // rows of its data (20 groups). The reference is lk.cpp's inner Newton fit at the hyperparameters and
@@ -191,6 +196,7 @@ TEST_CASE("engine inner fit: the Gaussian model of the kokkos_fit prototype, aga
   for (std::size_t j = 0; j < ref.size(); ++j) CHECK(std::abs(r.optimizer.point(j) - ref[j]) <= 1e-9);
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 // Model C of prototipi/node_dispatch/hy4_main.cpp (lk3_gamma_model in engine_models.hpp): 2000 rows,
 // 20 groups, the response simulated by that driver. The reference is its inner Newton fit at the
 // hyperparameter and the coefficient c0 of its REML fit, c0 held, from its start.
@@ -214,6 +220,7 @@ TEST_CASE("engine inner fit: the gamma model with a logistic curve of the lk3 pr
   for (std::size_t j = 0; j < ref.size(); ++j)
     CHECK(std::abs(r.optimizer.point(j) - ref[j]) <= 1e-8 * (1.0 + std::abs(ref[j])));
 }
+#endif
 
 TEST_CASE("engine inner fit: Student t, dense curvature, observed and expected information reach one point") {
   const auto s = student_spec(3000, 24);
@@ -379,6 +386,7 @@ void check_factor_handed_over(O& obj, const std::vector<double>& x0) {
 }  // namespace
 
 TEST_CASE("engine inner fit: Newton takes the factor of the checked curvature from the objective") {
+#ifdef LAPLACE_TEST_HAS_FORMULA
   {
     const auto s = gamma_spec(3000, 30, 23);
     const auto m = le::build_row_model(s, 2);
@@ -387,6 +395,7 @@ TEST_CASE("engine inner fit: Newton takes the factor of the checked curvature fr
     le::row_model_objective<engine_distribs, lo::sparse_curvature_matrix> obj(m, group_prior(s, 0.3));
     check_factor_handed_over(obj, x0);
   }
+#endif
   {
     const auto s = student_spec(3000, 24);
     const auto m = le::build_row_model(s, 3);
@@ -1050,6 +1059,7 @@ le::row_model_spec gauss_far_spec(int n, std::uint64_t seed, double b0, double c
   return m;
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 std::string refusal(const le::row_model& m) {
   try {
     (void)start_of(m);
@@ -1058,26 +1068,9 @@ std::string refusal(const le::row_model& m) {
   }
   return "";
 }
+#endif
 
 }  // namespace
-
-// On data that lie on a curve whose asymptote is 1.05 times their largest value, the logistic curve's start
-// recovers the curve; a link node, a response without a positive value and a band without a line are refused.
-TEST_CASE("engine start: the logistic curve's start from its data") {
-  const double A = 7.0, xm = 5.0, sc = 1.5, tmax = xm - sc * std::log(0.05);  // A / (1 + e^((xm - tmax)/s)) = A / 1.05
-  std::vector<double> t, y;
-  for (int i = 0; i <= 200; ++i) t.push_back(tmax * i / 200.0), y.push_back(A / (1.0 + std::exp((xm - t.back()) / sc)));
-  le::pointwise_node curve;
-  curve.kind = le::pointwise_node_kind::logistic_curve;
-  double in[3];
-  curve.start_from_data(y, t, in);
-  CHECK(std::abs(in[0] - A) <= 1e-13 * A);
-  CHECK(std::abs(in[1] - xm) <= 1e-11 * xm);
-  CHECK(std::abs(in[2] - sc) <= 1e-11 * sc);
-  CHECK_THROWS_AS(link_node(0).start_from_data(y, t, in), std::invalid_argument);
-  CHECK_THROWS_AS(curve.start_from_data(std::vector<double>(t.size(), -1.0), t, in), std::invalid_argument);
-  CHECK_THROWS_AS(curve.start_from_data(y, std::vector<double>(t.size(), 3.0), in), std::invalid_argument);
-}
 
 // The Gaussian with a group prior: the start is (mean, 0, log sd, 0, zeros) from gaussian1's own start, and the
 // fit from it reaches the point of the fit from zeros.
@@ -1119,23 +1112,19 @@ TEST_CASE("engine start: a Gaussian far from zero converges from its start") {
     CHECK(std::abs(r1.optimizer.point(j) - rt.optimizer.point(j)) <= 1e-9 * (1.0 + std::abs(rt.optimizer.point(j))));
 }
 
-// The gamma model of the lk3 prototype (a logistic curve on the mean): the curve's inputs start from the
-// node's own start, log sigma from gamma1's; the fit from it reaches the fit from the caller's start (150,
+#ifdef LAPLACE_TEST_HAS_FORMULA
+// The gamma model of the lk3 prototype (a logistic curve on the mean): nonlinear_start_values()
+// computes the start, and fit_inner_from_starts() reaches the fit from the caller's start (150,
 // 600, 300, c0), every coordinate free.
 TEST_CASE("engine start: the lk3 gamma model with a logistic curve started without x0") {
   const auto pf =
       lk3_gamma_model(LAPLACE_REFERENCE_DIR "/../engine/lk3_gamma_2000.csv", 3.6755854596987816, -2.947691401829033);
   const auto m = le::build_row_model(pf.spec, 2);
-  const auto x = start_of(m);
-  double in[3];
-  pf.spec.nodes[0].start_from_data(pf.spec.y, pf.spec.data_column[0], in);
-  for (int j = 0; j < 3; ++j) CHECK(std::abs(x[j] - in[j]) <= 1e-12 * std::abs(in[j]));
-  const auto th = ld::distrib_param_values(ld::distrib_start_value(ld::gamma1_distrib{}, pf.spec.y, std::vector<double>{}));
-  CHECK(std::abs(x[3] - std::log(th[1])) <= 1e-12 * (1.0 + std::abs(std::log(th[1]))));
   le::row_model_objective<engine_distribs, lo::sparse_curvature_matrix> o(m, pf.penalties);
+  const auto starts = le::nonlinear_start_values<engine_distribs>(m, pf.spec, 4, o.penalties());
   const auto rc = le::fit_inner(o, point(pf.x0), tight());
-  const auto r1 = le::fit_inner(o, tight());
-  MESSAGE("lk3: start (", x[0], ", ", x[1], ", ", x[2], ", ", x[3], "); from it ", r1.optimizer.iterations,
+  const auto r1 = le::fit_inner_from_starts(o, starts, tight());
+  MESSAGE("lk3: from nonlinear_start_values ", r1.optimizer.iterations,
           " iterations, from the caller's ", rc.optimizer.iterations);
   REQUIRE(lo::optimizer_succeeded(rc.optimizer.status));
   REQUIRE(lo::optimizer_succeeded(r1.optimizer.status));
@@ -1143,33 +1132,27 @@ TEST_CASE("engine start: the lk3 gamma model with a logistic curve started witho
     CHECK(std::abs(r1.optimizer.point(j) - rc.optimizer.point(j)) <= 1e-7 * (1.0 + std::abs(rc.optimizer.point(j))));
 }
 
-// A logistic curve whose scale is a link node of a predictor: the start goes through the link onto the
-// predictor's intercept. The refusals: the curve feeding a parameter other than the location, and a link over
-// the curve's output.
+// A logistic curve whose scale is a link node of a predictor: nonlinear_start_values() starts the
+// fit through the link onto the predictor's intercept. The refusals: row_model_start_value() on the
+// formula model, and a link over the formula's output.
 TEST_CASE("engine start: a curve through a link node, and the models without a start") {
   auto s = gamma_spec(1500, 15, 31);
   const auto m = le::build_row_model(s, 2);
-  const auto x = start_of(m);
-  double in[3];
-  s.nodes[1].start_from_data(s.y, s.data_column[0], in);
-  CHECK(std::abs(x[0] - in[0]) <= 1e-12 * std::abs(in[0]));
-  CHECK(std::abs(x[1] - in[1]) <= 1e-12 * std::abs(in[1]));
-  CHECK(std::abs(x[2] - std::log(in[2])) <= 1e-12 * (1.0 + std::abs(std::log(in[2]))));
   le::row_model_objective<engine_distribs, lo::sparse_curvature_matrix> o(m, group_prior(s, 0.3));
-  const auto r1 = le::fit_inner(o, tight());
+  const auto starts = le::nonlinear_start_values<engine_distribs>(m, s, 5, o.penalties());
+  const auto r1 = le::fit_inner_from_starts(o, starts, tight());
   MESSAGE("gamma curve through a link: ", r1.optimizer.iterations, " iterations, status ", static_cast<int>(r1.optimizer.status));
   CHECK(lo::optimizer_succeeded(r1.optimizer.status));
 
-  auto s2 = s;
-  s2.param_value = {6, 5};  // the curve on parameter 1
-  const auto e2 = refusal(le::build_row_model(s2, 2));
-  MESSAGE(e2);
-  CHECK(e2.find("parameter 1") != std::string::npos);
-  CHECK(e2.find("give x0") != std::string::npos);
+  const auto e1 = refusal(m);
+  MESSAGE(e1);
+  CHECK(e1.find("nonlinear_start_values") != std::string::npos);
+  CHECK(e1.find("give x0") != std::string::npos);
   auto s3 = s;
-  s3.nodes.push_back(link_node(5));  // value 7: a link over the curve's output
+  s3.nodes.push_back(link_node(5));  // value 7: a link over the formula's output
   s3.param_value = {7, 6};
   const auto e3 = refusal(le::build_row_model(s3, 2));
   MESSAGE(e3);
   CHECK(e3.find("no inverse") != std::string::npos);
 }
+#endif

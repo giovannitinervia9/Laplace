@@ -21916,3 +21916,24 @@ One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson row
 | scores, gamma and Gaussian | a value per group | 1000 | 6 | 44.2 (15.2) | 56.0 (24.3) |
 
 **What it says.** With a value per group and the Gaussian prior an evaluation costs 1.10 times the common hyperparameters with the gradient and 1.30 times with the Hessian, two more outer coordinates included. With the gamma and Gaussian laws the last row is faster than the common hyperparameters, and not because the inner fit takes fewer steps: in every row of a law it makes the same number of kernel calls (10 of the value, 8 of the gradient and information), and with the two slopes set to 0, so that every group has the common hyperparameters and the criterion has the same value, 1000 terms still took 45 ms against 64 for one term (gradient, a separate run on a machine also compiling). The evaluator of `normal_score_penalty` keeps the scores of the last point it was given: with one evaluator for all groups each pass over the groups computes them again, with one evaluator per group the later passes at the same point find them. When several coefficients act on one hyperparameter, the wrapper asks the penalty for the same derivative more than once. **Chosen:** no cache for those repeated derivatives. The Hessian's penalty part with a value per group is 4.6 ms above the common one, and that includes the larger number of pairs of outer coordinates, which a cache does not reduce; the gain of a cache was estimated, not measured. **Open:** a penalty with kinks is refused; more than one thread and CUDA were not run.
+
+## Removal of the hand-written logistic curve (2026-12-23)
+
+**What.** The node kind `logistic_curve`, with its functions of orders 0 to 5 and its start from the data, is removed: the formula node `A * plogis((t - xm) / s)` computes the same curve. The hand-written node was to stay only if it was faster.
+
+**How.** `benchmarks/engine_formula_fit.cpp` at `ac0c7d4`, whose engine differs from the parent of this change by one alias: the REML fit of a Gaussian model with the curve on the mean, 1e5 rows, 1000 groups, both curves alternated in one program, gcc, three runs, nothing else running:
+
+| Threads | `logistic_curve`, best (median), s | formula, best (median), s | ratio of the best |
+|---|---|---|---|
+| 1 | 3.365 (3.383) | 2.975 (2.976) | 0.88 |
+| 12 | 0.487 (0.499) | 0.460 (0.463) | 0.95 |
+
+The criterion and the two estimates agree within 1.7e-15 relative. The formula's row kernels at the inner fit are slower (1.09 to 1.11 against 1.06 to 1.09 s at 1 thread, 0.170 to 0.174 against 0.148 to 0.153 s at 12), its outer passes faster (1.63 to 1.65 against 2.06 to 2.09 s, and 0.24 to 0.25 against 0.30 to 0.31 s).
+
+**Accuracy** against mpmath (`tools/reference/engine_logistic_curve.py`, `engine_logistic_curve_d5.py`), relative to the largest derivative of the order at the point: for |t - xm| up to 40 s, orders 0 to 5: 4.9e-15, 4.9e-15, 4.8e-15, 4.3e-15, 7.4e-15, 1.3e-14 (the hand-written functions: at most 3.6e-15); at 700 s, orders 0 to 4, 1.3e-13 (5.9e-14), where the exponential multiplies the rounding of its argument by 700; at 750 s the absolute error is 5.5e-313.
+
+**What it says.** The formula is faster in every run and less accurate by a factor of 2 to 4. A formula has one compiled program per order K, which computes orders 0 to K, so what the outer passes of orders 4 and 5 share agrees to rounding (2.2e-16 of the largest output on the gamma model) and no longer bit for bit; the other models still agree exactly. A logistic model without x0 no longer starts through `row_model_start_value()`, which refuses a formula and names `nonlinear_start_values()`: from its start the gamma model with 2000 rows converges in 7 iterations, 9 from the values used before.
+
+**Open.** The time of the new tree against its parent, on this model and on models without a curve, is not measured yet. CUDA was not run.
+
+**Chosen:** the formula. The kinds that follow `logistic_curve` in the enumeration move down by one.

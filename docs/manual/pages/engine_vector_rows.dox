@@ -6,7 +6,7 @@
 The headers `<laplace/engine/detail/vector_unit_rows.hpp>` and `<laplace/engine/detail/vector_unit_outer.hpp>` provide the inner and outer Kokkos assembly passes in namespace `laplace::engine` for a model whose
 unit response is a \f$d\f$-vector. Each unit follows a multivariate distribution \f$D\f$ satisfying `distrib::multivariate_distrib` with \f$P\f$ scalar parameters, evaluated through the unit kernel of
 \ref distrib_mv_unit "the multivariate unit kernels", which defines the parameter vector \f$\theta\f$ and the contractions \f$c_3\f$, \f$C\f$, and \f$n\f$. The model has \f$R\f$ linear predictors
-\f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ of the law reads any value of the model: a linear predictor, a `link` node of one, or any other pointwise node (a `formula`, `logistic_curve`, a node that reads earlier nodes, or the `smooth_of_value` node). Two or more parameters may read the same value or predictor, so \f$R\f$ need not equal \f$P\f$.
+\f$\eta_0, \dots, \eta_{R-1}\f$. Each parameter \f$j \in \{0, \dots, P - 1\}\f$ of the law reads any value of the model: a linear predictor, a `link` node of one, or any other pointwise node (a `formula`, a node that reads earlier nodes, or the `smooth_of_value` node). Two or more parameters may read the same value or predictor, so \f$R\f$ need not equal \f$P\f$.
 
 Unit \f$i\f$ reads its \f$d\f$-vector response from its row of `row_model_view::unit_record` in the built model. Those are the \f$d\f$ numbers of `row_model_spec::y` for unit \f$i\f$ when `row_model_spec::response_dimension` is \f$d\f$.
 

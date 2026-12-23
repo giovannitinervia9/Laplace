@@ -247,7 +247,6 @@ TEST_CASE("box_cox node: declarations") {
   CHECK(dbc.reads_data_column);
   CHECK(dbc.data_column_positive);
   CHECK_FALSE(dbc.has_inverse);
-  CHECK_FALSE(dbc.has_start_from_data);
   CHECK(dbc.n_group_kinks == 0);
   CHECK(bc.n_inputs() == 1);
   CHECK(le::declare_node_input(bc, 0).linearity == le::node_linearity::nonlinear);
@@ -261,7 +260,6 @@ TEST_CASE("box_cox node: declarations") {
   CHECK(dlj.reads_data_column);
   CHECK(dlj.data_column_positive);
   CHECK_FALSE(dlj.has_inverse);
-  CHECK_FALSE(dlj.has_start_from_data);
   CHECK(dlj.n_group_kinks == 0);
   CHECK(lj.n_inputs() == 1);
   CHECK(le::declare_node_input(lj, 0).linearity == le::node_linearity::linear);
@@ -269,9 +267,6 @@ TEST_CASE("box_cox node: declarations") {
   le::pointwise_node old_link;
   old_link.kind = le::pointwise_node_kind::link;
   CHECK_FALSE(le::declare_node(old_link).data_column_positive);
-  le::pointwise_node old_curve;
-  old_curve.kind = le::pointwise_node_kind::logistic_curve;
-  CHECK_FALSE(le::declare_node(old_curve).data_column_positive);
   le::pointwise_node old_smooth;
   old_smooth.kind = le::pointwise_node_kind::smooth_of_value;
   CHECK_FALSE(le::declare_node(old_smooth).data_column_positive);

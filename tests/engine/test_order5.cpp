@@ -1,92 +1,20 @@
-// The engine at order five: the logistic curve's fifth derivatives against mpmath and against central
-// differences of its fourth, chain_rule_d5 through two levels of nodes against central differences of
+// The engine at order five: chain_rule_d5 through two levels of nodes against central differences of
 // chain_rule_d4, and chain_rule_d5's two routes (by the shapes of the partitions, for M <= 4 inputs, and by
 // their enumeration) against each other on random inputs, all inside Kokkos kernels.
 #include <doctest/doctest.h>
 
-#include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
-#include <cstdlib>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <vector>
-
-#ifndef LAPLACE_REFERENCE_DIR
-#error "LAPLACE_REFERENCE_DIR must point to tests/data/reference"
-#endif
 
 namespace {
 
 using dview = Kokkos::View<double**, Kokkos::LayoutRight>;
 
-struct logistic_ref {
-  std::vector<double> in;   // A, xm, s, t per point
-  std::vector<double> ref;  // 21 values per point (hi + lo)
-  int n = 0;
-};
-
-logistic_ref read_logistic_ref() {
-  logistic_ref r;
-  std::ifstream f(std::string(LAPLACE_REFERENCE_DIR) + "/engine_logistic_curve_d5.csv");
-  REQUIRE(f.good());
-  std::string line;
-  std::getline(f, line);
-  while (std::getline(f, line)) {
-    std::stringstream ss(line);
-    std::string x;
-    std::vector<double> v;
-    while (std::getline(ss, x, ',')) v.push_back(std::strtod(x.c_str(), nullptr));
-    REQUIRE(v.size() == 4 + 42);
-    for (int k = 0; k < 4; ++k) r.in.push_back(v[k]);
-    for (int k = 0; k < 21; ++k) r.ref.push_back(v[4 + 2 * k] + v[5 + 2 * k]);
-    ++r.n;
-  }
-  return r;
-}
-
-}  // namespace
-
-// The curve's d5 at the reference points, and the central differences of its d4 (step h relative to each input)
-void logistic_d5_kernel(const dview& in, const dview& d5, const dview& fd, double h) {
-  Kokkos::parallel_for(
-      "test_order5::logistic", in.extent(0), KOKKOS_LAMBDA(const int i) {
-        const double x[3] = {in(i, 0), in(i, 1), in(i, 2)}, t = in(i, 3);
-        double f5[21];
-        laplace::engine::logistic_curve_d5(x[0], x[1], x[2], t, f5);
-        for (int k = 0; k < 21; ++k) d5(i, k) = f5[k];
-        // fd(i, k): the derivative of the sorted quadruple (b, c, d, e) of quintuple k along input a = its first
-        int k = 0;
-        for (int a = 0; a < 3; ++a)
-          for (int b = a; b < 3; ++b)
-            for (int c = b; c < 3; ++c)
-              for (int d = c; d < 3; ++d)
-                for (int e = d; e < 3; ++e, ++k) {
-                  const int q[4] = {b, c, d, e};
-                  const int pos = laplace::distrib::sym_tensor_position<3, 4>(q);
-                  double cd[2];  // central differences with steps h and 2 h, then Richardson's extrapolation
-                  for (int r = 0; r < 2; ++r) {
-                    const double step = (r + 1) * h * (1.0 + Kokkos::fabs(x[a]));
-                    double xp[3] = {x[0], x[1], x[2]}, xm[3] = {x[0], x[1], x[2]};
-                    xp[a] += step, xm[a] -= step;
-                    double fp[15], fm[15];
-                    laplace::engine::logistic_curve_d4(xp[0], xp[1], xp[2], t, fp);
-                    laplace::engine::logistic_curve_d4(xm[0], xm[1], xm[2], t, fm);
-                    cd[r] = (fp[pos] - fm[pos]) / (2.0 * step);
-                  }
-                  fd(i, k) = (4.0 * cd[0] - cd[1]) / 3.0;
-                }
-      });
-}
-
-namespace {
-
-// Two levels of nodes over R = 2 predictors: i0 = exp(eta0), i1 = logistic(eta0, eta1, eta0; 0.3),
-// i2 = exp(eta1) (support eta1 only), o = logistic(i0, i1, i2; 0.7)
+// Two levels of nodes over R = 2 predictors: i0 = exp(eta0), i1 = two_exponentials(eta0, eta1, eta0; 0.3),
+// i2 = exp(eta1) (support eta1 only), o = two_exponentials(i0, i1, i2; 0.7)
 template <int K>
 using pv = laplace::engine::predictor_value<2, K>;
 
@@ -106,22 +34,43 @@ KOKKOS_INLINE_FUNCTION void exp_node(const pv<K>& x, pv<K>& o) {
 }
 
 template <int K>
-KOKKOS_INLINE_FUNCTION void logistic_node(const pv<K>* a, const pv<K>* b, const pv<K>* c, double t, pv<K>& o) {
+KOKKOS_INLINE_FUNCTION void two_exponentials_node(const pv<K>* a, const pv<K>* b, const pv<K>* c, double t, pv<K>& o) {
   using namespace laplace::engine;
   const pv<K>* in[3] = {a, b, c};
+  const double u[3] = {a->v, b->v, c->v};
+  const double w[2][3] = {{0.7, -0.4, 0.3}, {-0.2, 0.5, 0.6}};
+  const double e[2] = {Kokkos::exp(w[0][0] * u[0] + w[0][1] * u[1] + w[0][2] * u[2]),
+                       t * Kokkos::exp(w[1][0] * u[0] + w[1][1] * u[1] + w[1][2] * u[2])};
+  o.v = e[0] + e[1];
   double f1[3], f2[6], f3[10], f4[15];
-  o.v = logistic_curve_value(a->v, b->v, c->v, t);
-  logistic_curve_d1(a->v, b->v, c->v, t, f1);
-  logistic_curve_d2(a->v, b->v, c->v, t, f2);
-  logistic_curve_d3(a->v, b->v, c->v, t, f3);
-  logistic_curve_d4(a->v, b->v, c->v, t, f4);
+  int k1 = 0, k2 = 0, k3 = 0, k4 = 0;
+  for (int j1 = 0; j1 < 3; ++j1, ++k1) {
+    f1[k1] = e[0] * w[0][j1] + e[1] * w[1][j1];
+    for (int j2 = j1; j2 < 3; ++j2, ++k2) {
+      f2[k2] = e[0] * w[0][j1] * w[0][j2] + e[1] * w[1][j1] * w[1][j2];
+      for (int j3 = j2; j3 < 3; ++j3, ++k3) {
+        f3[k3] = e[0] * w[0][j1] * w[0][j2] * w[0][j3] + e[1] * w[1][j1] * w[1][j2] * w[1][j3];
+        for (int j4 = j3; j4 < 3; ++j4, ++k4) {
+          f4[k4] = e[0] * w[0][j1] * w[0][j2] * w[0][j3] * w[0][j4] +
+                   e[1] * w[1][j1] * w[1][j2] * w[1][j3] * w[1][j4];
+        }
+      }
+    }
+  }
   chain_rule_d1<2, 3>(in, f1, o);
   chain_rule_d2<2, 3>(in, f1, f2, o);
   chain_rule_d3<2, 3>(in, f1, f2, f3, o);
   chain_rule_d4<2, 3>(in, f1, f2, f3, f4, o);
   if constexpr (K >= 5) {
     double f5[21];
-    logistic_curve_d5(a->v, b->v, c->v, t, f5);
+    int k5 = 0;
+    for (int j1 = 0; j1 < 3; ++j1)
+      for (int j2 = j1; j2 < 3; ++j2)
+        for (int j3 = j2; j3 < 3; ++j3)
+          for (int j4 = j3; j4 < 3; ++j4)
+            for (int j5 = j4; j5 < 3; ++j5, ++k5)
+              f5[k5] = e[0] * w[0][j1] * w[0][j2] * w[0][j3] * w[0][j4] * w[0][j5] +
+                       e[1] * w[1][j1] * w[1][j2] * w[1][j3] * w[1][j4] * w[1][j5];
     chain_rule_d5<2, 3>(in, f1, f2, f3, f4, f5, o);
   }
 }
@@ -132,9 +81,9 @@ KOKKOS_INLINE_FUNCTION pv<K> composite(double e0, double e1) {
   const pv<K> v0 = linear_predictor_value<2, K>(0, e0), v1 = linear_predictor_value<2, K>(1, e1);
   pv<K> i0, i1, i2, o;
   exp_node<K>(v0, i0);
-  logistic_node<K>(&v0, &v1, &v0, 0.3, i1);
+  two_exponentials_node<K>(&v0, &v1, &v0, 0.3, i1);
   exp_node<K>(v1, i2);
-  logistic_node<K>(&i0, &i1, &i2, 0.7, o);
+  two_exponentials_node<K>(&i0, &i1, &i2, 0.7, o);
   return o;
 }
 
@@ -167,37 +116,6 @@ void composite_d5_kernel(const dview& pts, const dview& d5, const dview& fd, dou
                   fd(i, k) = (4.0 * cd[0] - cd[1]) / 3.0;
                 }
       });
-}
-
-TEST_CASE("engine order 5: logistic_curve_d5 against mpmath and against differences of logistic_curve_d4") {
-  const logistic_ref r = read_logistic_ref();
-  dview in("in", r.n, 4), d5("d5", r.n, 21), fd("fd", r.n, 21);
-  auto hin = Kokkos::create_mirror_view(in);
-  for (int i = 0; i < r.n; ++i)
-    for (int k = 0; k < 4; ++k) hin(i, k) = r.in[4 * i + k];
-  Kokkos::deep_copy(in, hin);
-  logistic_d5_kernel(in, d5, fd, 1e-4);
-  auto h5 = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), d5);
-  auto hfd = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), fd);
-  double worst_ref = 0.0, worst_fd = 0.0;
-  for (int i = 0; i < r.n; ++i) {
-    double scale = 0.0;  // the largest fifth derivative at the point
-    for (int k = 0; k < 21; ++k) scale = std::fmax(scale, std::fabs(r.ref[21 * i + k]));
-    for (int k = 0; k < 21; ++k) {
-      const double ref = r.ref[21 * i + k];
-      if (scale == 0.0) {
-        CHECK(h5(i, k) == 0.0);
-        continue;
-      }
-      worst_ref = std::fmax(worst_ref, std::fabs(h5(i, k) - ref) / scale);
-      worst_fd = std::fmax(worst_fd, std::fabs(hfd(i, k) - ref) / scale);
-    }
-  }
-  MESSAGE("logistic_curve_d5: worst error against mpmath ", worst_ref, ", differences of d4 ", worst_fd,
-          " (relative to the largest fifth derivative at the point)");
-  // measured 3.6e-15 (gcc) and 2.5e-15 (CUDA) against mpmath, 6.6e-12 against the differences
-  CHECK(worst_ref < 1e-14);
-  CHECK(worst_fd < 3e-11);
 }
 
 TEST_CASE("engine order 5: chain_rule_d5 through two levels of nodes against differences of chain_rule_d4") {

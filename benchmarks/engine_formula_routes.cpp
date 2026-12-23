@@ -64,10 +64,6 @@ le::row_model_spec formula_twin(le::row_model_spec s) {
         nd.link.map == laplace::bijector::scalar_bijector_map::log) {
       le::add_formula_node(s, "exp(a)", {{"a", nd.input[0]}});
       replaced = true;
-    } else if (nd.kind == le::pointwise_node_kind::logistic_curve) {
-      le::add_formula_node(s, "A * plogis((t - xm) / s)",
-                           {{"A", nd.input[0]}, {"xm", nd.input[1]}, {"s", nd.input[2]}}, {{"t", nd.data_column}});
-      replaced = true;
     } else {
       s.nodes.push_back(nd);
     }

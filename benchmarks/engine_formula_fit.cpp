@@ -1,6 +1,5 @@
-// Complete REML fit of a Gaussian nonlinear mixed model with a logistic growth curve,
-// comparing the built-in logistic_curve node against a compiled formula node, plus
-// formula compilation timings and per-kernel timings at the optimum.
+// Complete REML fit of a Gaussian nonlinear mixed model with a logistic growth curve
+// compiled as a formula node, plus formula compilation timings and per-kernel timings at the optimum.
 //
 // Usage: engine_formula_fit [rows 100000] [groups 1000] [reps 3]
 
@@ -160,18 +159,6 @@ int run(int argc, char** argv) {
   base.design.push_back(le::design_group_effect(base, 0, one, 0));
   base.data_column = {t};
 
-  le::row_model_spec s_curve = base;
-  {
-    le::pointwise_node curve;
-    curve.kind = le::pointwise_node_kind::logistic_curve;
-    curve.input[0] = 0;
-    curve.input[1] = 1;
-    curve.input[2] = 2;
-    curve.data_column = 0;
-    s_curve.nodes = {curve, engine_test::link_node(3)};
-    s_curve.param_value = {4, 5};
-  }
-
   le::row_model_spec s_formula = base;
   {
     const int v = le::add_formula_node(s_formula, "A * plogis((t - xm) / s)", {{"A", 0}, {"xm", 1}, {"s", 2}},
@@ -180,12 +167,9 @@ int run(int argc, char** argv) {
     s_formula.param_value = {v, v + 1};
   }
 
-  const le::row_model m_curve = le::build_row_model(s_curve, 2, 16);
   const le::row_model m_formula = le::build_row_model(s_formula, 2, 16);
 
-  std::vector<le::penalty_term> pen_curve = {engine_test::group_gaussian_prior(s_curve, 0, 0, 15.0)};
   std::vector<le::penalty_term> pen_formula = {engine_test::group_gaussian_prior(s_formula, 0, 0, 15.0)};
-  pen_curve[0].theta_source = {0};
   pen_formula[0].theta_source = {0};
   const std::vector<le::penalty_hyperparameter> hyper = {{engine_test::log_link()}};
   const std::vector<int> held = {3};
@@ -206,32 +190,18 @@ int run(int argc, char** argv) {
   outer.stop_rule.tolerance = 1e-12;
 
   using criterion = le::laplace_marginal_criterion<gauss_list>;
-  double best_curve = 1e300;
   double best_formula = 1e300;
-  le::marginal_fit_report rep_curve;
   le::marginal_fit_report rep_formula;
-  std::vector<double> xhat_curve;
   std::vector<double> xhat_formula;
 
   for (int rep = 0; rep < reps; ++rep) {
-    {
-      criterion crit(m_curve, pen_curve, hyper, held, {}, x0, inner);
-      const auto t0 = std::chrono::steady_clock::now();
-      rep_curve = le::fit_marginal(crit, u0, outer);
-      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      best_curve = std::min(best_curve, dt);
-      xhat_curve = crit.inner_point();
-      std::printf("REP %d curve %.6f s\n", rep, dt);
-    }
-    {
-      criterion crit(m_formula, pen_formula, hyper, held, {}, x0, inner);
-      const auto t0 = std::chrono::steady_clock::now();
-      rep_formula = le::fit_marginal(crit, u0, outer);
-      const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-      best_formula = std::min(best_formula, dt);
-      xhat_formula = crit.inner_point();
-      std::printf("REP %d formula %.6f s\n", rep, dt);
-    }
+    criterion crit(m_formula, pen_formula, hyper, held, {}, x0, inner);
+    const auto t0 = std::chrono::steady_clock::now();
+    rep_formula = le::fit_marginal(crit, u0, outer);
+    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    best_formula = std::min(best_formula, dt);
+    xhat_formula = crit.inner_point();
+    std::printf("REP %d formula %.6f s\n", rep, dt);
   }
 
   auto print_summary = [&](const char* label, double best, const le::marginal_fit_report& r) {
@@ -242,11 +212,8 @@ int run(int argc, char** argv) {
         label, best, reps, c.inner_kernels.seconds, c.seconds_passes, r.optimizer.iterations,
         static_cast<int>(r.optimizer.status), r.optimizer.value, r.optimizer.point(0), r.optimizer.point(1));
   };
-  print_summary("curve", best_curve, rep_curve);
   print_summary("formula", best_formula, rep_formula);
-  std::printf("RATIO formula/curve %.4f\n", best_formula / best_curve);
 
-  time_kernels_at_optimum("curve", m_curve, xhat_curve);
   time_kernels_at_optimum("formula", m_formula, xhat_formula);
   return 0;
 }

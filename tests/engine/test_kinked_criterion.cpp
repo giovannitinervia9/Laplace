@@ -597,6 +597,7 @@ TEST_CASE(
     CHECK(hessian_error("Student prior beside the lasso", c, u, zeros_1_to_4) <=
           4.5e-10);  // measured 3.0e-10 (gcc), 3.0e-10 (CUDA)
   }
+#ifdef LAPLACE_TEST_HAS_FORMULA
   {
     // the gamma model: mean through the logistic curve, a lasso on three of the group effects u_g, the curve's
     // midpoint and the log scale of phi on the criterion
@@ -627,6 +628,7 @@ TEST_CASE(
     CHECK(hessian_error("gamma, logistic curve", c, u, zeros_4_to_6) <=
           7e-10);  // measured 4.4e-10 (gcc), 3.9e-10 (CUDA)
   }
+#endif
 }
 
 // V along psi across every change of the near set or of the pruned set: each change is bracketed by

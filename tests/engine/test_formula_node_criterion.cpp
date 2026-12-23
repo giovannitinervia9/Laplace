@@ -1,5 +1,5 @@
 // Tests of the Laplace marginal criterion, its gradient, Hessian, and marginal fit with formula
-// nodes against the built-in logistic_curve and link nodes, plus Richardson central differences.
+// nodes against the built-in link nodes, plus Richardson central differences.
 
 #include <doctest/doctest.h>
 

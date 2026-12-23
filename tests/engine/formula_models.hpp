@@ -1,4 +1,4 @@
-// Shared helpers for the formula node tests: replacing link and logistic_curve nodes with
+// Shared helpers for the formula node tests: replacing link nodes with
 // equivalent formula nodes, evaluating all row and outer quantities, and comparing twins.
 #pragma once
 
@@ -25,7 +25,7 @@ namespace formula_node_test {
 namespace le = laplace::engine;
 using mem = le::row_model_view::mem;
 
-// Returns a copy of `s` with log-link and logistic_curve nodes replaced by equivalent formula nodes.
+// Returns a copy of `s` with log-link nodes replaced by equivalent formula nodes.
 // Each node keeps its position in `s.nodes`, so every value index (R + k) stays the same for later
 // node inputs, param_value, and reduction references.
 inline le::row_model_spec formula_twin(le::row_model_spec s) {
@@ -36,10 +36,6 @@ inline le::row_model_spec formula_twin(le::row_model_spec s) {
     if (nd.kind == le::pointwise_node_kind::link && !nd.link.inverted &&
         nd.link.map == laplace::bijector::scalar_bijector_map::log) {
       le::add_formula_node(s, "exp(a)", {{"a", nd.input[0]}});
-      replaced = true;
-    } else if (nd.kind == le::pointwise_node_kind::logistic_curve) {
-      le::add_formula_node(s, "A * plogis((t - xm) / s)",
-                           {{"A", nd.input[0]}, {"xm", nd.input[1]}, {"s", nd.input[2]}}, {{"t", nd.data_column}});
       replaced = true;
     } else {
       s.nodes.push_back(nd);

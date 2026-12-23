@@ -1,10 +1,9 @@
 """Reference values of the fifth partial derivatives of the logistic growth curve.
 
-f(A, x_m, s; t) = A / (1 + exp((x_m - t) / s)), include/laplace/engine/pointwise_node.hpp,
-logistic_curve_d5. Each of the 21 derivatives on the sorted quintuples of (A, x_m, s) is SymPy's
-own derivative of f, evaluated by mpmath at 200 bits (independent of the closed forms of the
-header, which tools/reference/engine_nodes.py checks symbolically). The points put z = (x_m - t) / s
-at 0, in the body and in both tails (|z| up to 30), with s of both signs.
+f(A, x_m, s; t) = A / (1 + exp((x_m - t) / s)), evaluated as the formula node
+"A * plogis((t - xm) / s)". Each of the 21 derivatives on the sorted quintuples of (A, x_m, s) is
+SymPy's own derivative of f, evaluated by mpmath at 200 bits. The points put z = (x_m - t) / s at 0,
+in the body and in both tails (|z| up to 30), with s of both signs.
 
 Writes tests/data/reference/engine_logistic_curve_d5.csv: A, xm, s, t as hex doubles, then for each
 derivative its hi and lo parts (hi = the double nearest the value, lo = the double nearest the rest).

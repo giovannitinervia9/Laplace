@@ -440,23 +440,10 @@ std::vector<double> natural_start(const row_model& m) {
     }
     const auto& nd = V.nodes[k - R];
     if (nd.kind == pointwise_node_kind::formula)
-      refuse("node " + std::to_string(k - R) + " (a formula) has no start from the data");
-    if (p != 0)
-      refuse("parameter " + std::to_string(p) + " is fed by nonlinear node " + std::to_string(k - R) +
-             ", whose start reads the response and so starts the location (parameter 0) only");
-    std::vector<double> t(n);
-    {
-      const auto dc = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V.data);
-      for (int i = 0; i < n; ++i) t[i] = dc(i, nd.data_column);
-    }
-    double in[pointwise_node_input_capacity];
-    try {
-      nd.start_from_data(y, t, in);
-    } catch (const std::invalid_argument& e) {
-      refuse("node " + std::to_string(k - R) + ": " + e.what());
-    }
-    for (int j = 0; j < nd.n_inputs(); ++j)
-      detail_inner_start::place_model_value(V, intercept, offset_mean, x, nd.input[j], in[j]);
+      refuse("node " + std::to_string(k - R) +
+             " (a formula) has no start from the data; nonlinear_start_values() computes one");
+    refuse("parameter " + std::to_string(p) + " is fed by nonlinear node " + std::to_string(k - R) +
+           ", which has no start from the data");
   }
   return x;
 }
@@ -474,17 +461,14 @@ std::vector<double> natural_start(const row_model& m) {
  *   \f$g\f$, as \f$g(\theta^{(0)}_p)\f$, a chain of links followed down to the predictor): the
  *   intercept of \f$r\f$ (a global coordinate whose design entry for \f$r\f$ is 1 on every unit) is
  *   set to that value less the mean of \f$r\f$'s offset over the units, so that the start's linear
- *   predictor has the value on average;
- * - a nonlinear node with a start of its own (pointwise_node::start_from_data(), which reads the
- *   response on the node's scale and is therefore taken only for parameter 0, the location): each of
- *   its inputs is placed the same way.
+ *   predictor has the value on average.
  *
  * Every other coordinate, latent ones included, is 0, and so is a predictor's start when it has no
  * intercept or the value is not finite. Throws `std::invalid_argument`, with the reason, when a
- * parameter is fed by a node that supplies no start (a nonlinear node feeding a parameter other than the
- * location, or one whose data do not determine its start), when a node's input is the output of a
- * nonlinear node, when the model has no units, and when its response comes through a node. Runs on the host; copies the model's data from the
- * device once.
+ * parameter is fed by a formula node (use nonlinear_start_values() to compute a start for such a
+ * model) or by another nonlinear node without an inverse, when a node's input is the output of a
+ * nonlinear node without an inverse, when the model has no units, and when its response comes
+ * through a node. Runs on the host; copies the model's data from the device once.
  * With coordinate charts the start is returned in the free coordinates y: each chart's natural values go
  * through the bijector's forward map; a value outside the chart's image is refused ("the start of chart c
  * is not stationary").
@@ -495,7 +479,7 @@ std::vector<double> natural_start(const row_model& m) {
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.
  * \return The start, \f$N\f$ coordinates.
- * \see distrib::distrib_start_value(), pointwise_node::start_from_data(), fit_inner(), \ref engine
+ * \see distrib::distrib_start_value(), fit_inner(), \ref engine
  */
 template <class List>
 std::vector<double> row_model_start_value(const row_model& m) {

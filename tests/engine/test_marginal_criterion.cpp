@@ -177,12 +177,14 @@ TEST_CASE("engine marginal criterion: Gaussian with a group prior, log tau and t
   check_bounds(check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {2, 3}, x0, {-0.5, -0.2, 0.6}, 1e-3));
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("engine marginal criterion: gamma with a logistic curve fed by a link, log tau and log phi") {
   const auto s = gamma_spec(400, 10, 32);
   std::vector<double> x0(s.n_global + s.n_groups, 0.0);
   x0[0] = 2.7, x0[1] = 4.6, x0[2] = std::log(1.2);
   check_bounds(check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {3}, x0, {-1.0, -1.8}, 1e-3));
 }
+#endif
 
 TEST_CASE("engine marginal criterion: Student t, separable, log nu on the criterion") {
   const auto s = student_spec(300, 33);
@@ -322,6 +324,7 @@ TEST_CASE("engine marginal criterion: the Gaussian model of the kokkos_fit proto
   check_reml_fit(pf, {log_scale(), free_scale()}, 2, ref, {0.0, 0.0, 0.0, 0.0});
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 // Model C of prototipi/node_dispatch/hy4_main.cpp (lk3_gamma_model): the reference is its REML fit by the
 // engine of lk3.cpp (outer vector log tau and the coefficient of log phi), whose outer gradient there is
 // 2e-6 and 4e-6; the start is that fit's, log tau = log 15, c0 = -2. The constant: the prior's
@@ -363,6 +366,7 @@ TEST_CASE("engine marginal criterion: an inner fit that stalled makes the criter
   CHECK(ok.counts().inner_stalls == 0);
   CHECK(ok.counts().inner_failures == 0);
 }
+#endif
 
 // beta_regularity read by the engine: the Gaussian group prior of gauss_spec declared C^r in beta for r = 1, 2, 3
 // (its derivatives are those of the smooth law, only the declaration changes). Each phase asks one order of every
@@ -444,12 +448,14 @@ TEST_CASE("engine marginal criterion: the expected information in the determinan
     // expected one: V_E = V, computed by the other formulas
     CHECK(std::abs(ce.value - co.value) <= 1e-12 * std::abs(co.value));
   }
+#ifdef LAPLACE_TEST_HAS_FORMULA
   {
     const auto s = gamma_spec(400, 10, 32);
     std::vector<double> x0(s.n_global + s.n_groups, 0.0);
     x0[0] = 2.7, x0[1] = 4.6, x0[2] = std::log(1.2);
     check_bounds(check_criterion(s, 2, {group_gaussian_prior(s, 0, 0, 1.0)}, {log_scale()}, {3}, x0, {-1.0, -1.8}, 1e-3, ex));
   }
+#endif
   {
     const auto s = student_spec(300, 33);
     std::vector<double> x0 = {0.9, 0.4, -0.2, 0.6, 0.0};
@@ -537,6 +543,7 @@ TEST_CASE("engine marginal criterion: an expected information not positive defin
   }
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 // A marginal fit under the expected information: the outer Newton reaches a point where the gradient of V_E
 // vanishes, from the same start as the observed fit.
 TEST_CASE("engine marginal criterion: a marginal fit with the expected information") {
@@ -564,3 +571,4 @@ TEST_CASE("engine marginal criterion: a marginal fit with the expected informati
   }
   CHECK(tau[0] != tau[1]);
 }
+#endif

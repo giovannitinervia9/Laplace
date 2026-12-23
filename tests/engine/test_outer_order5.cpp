@@ -133,7 +133,7 @@ std::vector<double> run_pass(const pass_case& c, int order, const std::vector<do
 }
 
 struct order5_errors {
-  double h_err = 0.0, h_scale = 0.0, k_err = 0.0, k_scale = 0.0, prefix = 0.0;
+  double h_err = 0.0, h_scale = 0.0, k_err = 0.0, k_scale = 0.0, prefix = 0.0, prefix_scale = 0.0;
 };
 
 order5_errors check_case(const le::row_model_spec& s, const std::vector<double>& x0) {
@@ -155,7 +155,10 @@ order5_errors check_case(const le::row_model_spec& s, const std::vector<double>&
   const std::vector<double> o5 = run_pass(c, 5, c.x, ws, kappa, c.mvec);
   const std::vector<double> o4 = run_pass(c, 4, c.x, {}, {}, c.mvec);
   order5_errors e;
-  for (int q = 0; q < lo.size(4); ++q) e.prefix = std::max(e.prefix, std::abs(o5[q] - o4[q]));
+  for (int q = 0; q < lo.size(4); ++q) {
+    e.prefix = std::max(e.prefix, std::abs(o5[q] - o4[q]));
+    e.prefix_scale = std::max(e.prefix_scale, std::abs(o4[q]));
+  }
   // h_ab against the derivative of q_ab along m
   const double eps = 1e-5;
   std::vector<double> xp = c.x, xm = c.x;
@@ -202,12 +205,16 @@ order5_errors check_case(const le::row_model_spec& s, const std::vector<double>&
   return e;
 }
 
-void report(const char* name, const order5_errors& e) {
+// A model with a formula evaluates orders 0 to K of its curve with program K, compiled for that K, so the outputs
+// that the passes of orders 4 and 5 share agree to rounding; the other models run the same code in both and agree exactly.
+constexpr double bound_two_programs = 5e-15;  // relative; measured at most 2.2e-16 (gcc)
+
+void report(const char* name, const order5_errors& e, double bound_prefix = 0.0) {
   MESSAGE(std::string(name), ": h_ab error ", e.h_err, " of ", e.h_scale, "; k_ab error ", e.k_err, " of ", e.k_scale,
-          "; order-4 outputs differ by ", e.prefix);
-  CHECK(e.prefix == 0.0);
+          "; order-4 outputs differ by ", e.prefix, " of ", e.prefix_scale);
+  CHECK(e.prefix <= bound_prefix * e.prefix_scale);
   CHECK(e.h_scale > 0.0);
-  CHECK(e.h_err <= 1e-8 * e.h_scale);  // measured at most 1.0e-9 of the scale (gamma logistic, CUDA)
+  CHECK(e.h_err <= 1e-8 * e.h_scale);  // measured at most 1.1e-9 of the scale (gamma logistic, gcc)
   CHECK(e.k_scale > 0.0);
   CHECK(e.k_err <= 3e-14 * e.k_scale);  // measured at most 3.8e-15 of the scale (Gaussian)
 }
@@ -269,11 +276,11 @@ phi_errors check_phi(const le::row_model_spec& s, const std::vector<double>& x0)
   return e;
 }
 
-void report_phi(const char* name, const phi_errors& e) {
+void report_phi(const char* name, const phi_errors& e, double bound_orders = 2e-16) {
   MESSAGE(std::string(name), ": phi error ", e.err, " of ", e.scale, "; order 5 against order 4 ", e.orders);
   CHECK(e.scale > 0.0);
   CHECK(e.err <= 1.1e-9 * e.scale);  // measured 7.1e-10 of the scale on gcc and CUDA (Student t)
-  CHECK(e.orders <= 2e-16 * e.scale);  // measured 0 on gcc, 6.9e-17 of the scale on CUDA
+  CHECK(e.orders <= bound_orders * e.scale);  // measured 0 on gcc, 6.9e-17 of the scale on CUDA
 }
 
 }  // namespace
@@ -282,9 +289,11 @@ TEST_CASE("engine order 5: the order-5 outer pass on a Gaussian with a group eff
   report("gaussian", check_case(gauss_spec(120, 6, 11u), {0.5, 0.3, 0.1, -0.2}));
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("engine order 5: the order-5 outer pass on the gamma with a logistic curve fed by a link node") {
-  report("gamma logistic", check_case(gamma_spec(120, 5, 12u), {3.0, 5.0, std::log(1.5), -2.0}));
+  report("gamma logistic", check_case(gamma_spec(120, 5, 12u), {3.0, 5.0, std::log(1.5), -2.0}), bound_two_programs);
 }
+#endif
 
 TEST_CASE("engine order 5: the order-5 outer pass on a Student t") {
   report("student t", check_case(student_spec(120, 13u), {0.2, 0.4, 0.1, -0.1, 1.0}));
@@ -370,7 +379,9 @@ TEST_CASE("engine order 5: the order-5 outer pass on a Student t whose scale is 
 
 TEST_CASE("engine order 5: phi, the fourth derivatives against the third moment, against differences on the host") {
   report_phi("gaussian", check_phi(gauss_spec(120, 6, 11u), {0.5, 0.3, 0.1, -0.2}));
-  report_phi("gamma logistic", check_phi(gamma_spec(120, 5, 12u), {3.0, 5.0, std::log(1.5), -2.0}));
+#ifdef LAPLACE_TEST_HAS_FORMULA
+  report_phi("gamma logistic", check_phi(gamma_spec(120, 5, 12u), {3.0, 5.0, std::log(1.5), -2.0}), bound_two_programs);
+#endif
   report_phi("student t", check_phi(student_spec(120, 13u), {0.2, 0.4, 0.1, -0.1, 1.0}));
   report_phi("poisson", check_phi(poisson_spec(150, 6, 14u), {0.4, 0.6}));
 }

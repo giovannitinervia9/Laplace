@@ -189,12 +189,14 @@ TEST_CASE("engine row kernels: Gaussian with a group effect, against the twin an
   check_model<ld::gaussian1_distrib>(s, GAUSS, x);
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("engine row kernels: gamma with a logistic curve fed by a link, against the twin and differences") {
   const auto s = gamma_spec(300, 10, 12);
   std::vector<double> x = {2.7, 4.6, std::log(1.2), -1.7};
   for (int g = 0; g < 10; ++g) x.push_back(0.05 * (g % 5) - 0.1);
   check_model<ld::gamma1_distrib>(s, GAMMA, x);
 }
+#endif
 
 // Two crossed groupings: blocks of one pair of groups, and the information's blocks of the pairs met
 TEST_CASE("engine row kernels: Gaussian with two crossed groupings, against the twin and differences") {

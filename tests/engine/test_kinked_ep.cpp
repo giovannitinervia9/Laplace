@@ -630,6 +630,7 @@ TEST_CASE("kinked criterion, Expectation Propagation: the gradient of V_B + C3 a
     CHECK(near >= 1);
     CHECK(e <= bound_ep_c3_fd);
   }
+#ifdef LAPLACE_TEST_HAS_FORMULA
   {
     le::row_model model = le::build_row_model(gamma_spec(300, 6, 5), 2);
     std::vector<double> x0(model.n_coordinates(), 0.0);
@@ -650,6 +651,7 @@ TEST_CASE("kinked criterion, Expectation Propagation: the gradient of V_B + C3 a
     CHECK(near >= 1);
     CHECK(e <= bound_ep_c3_fd);
   }
+#endif
 }
 
 TEST_CASE("kinked criterion, Expectation Propagation: the cubic correction leaves the orthant route unchanged") {
@@ -729,6 +731,7 @@ TEST_CASE("kinked criterion, Expectation Propagation: the Hessian of V_B + C3 ag
     MESSAGE("Student prior beside the lasso, EP, cubic, scale 1/4, limit 0: Hessian error ", e);
     CHECK(e <= bound_ep_c3_hess_fd);
   }
+#ifdef LAPLACE_TEST_HAS_FORMULA
   {
     le::row_model model = le::build_row_model(gamma_spec(300, 6, 5), 2);
     std::vector<double> x0(model.n_coordinates(), 0.0);
@@ -744,6 +747,7 @@ TEST_CASE("kinked criterion, Expectation Propagation: the Hessian of V_B + C3 ag
     MESSAGE("gamma, logistic curve, EP, cubic: Hessian error ", e);
     CHECK(e <= bound_ep_c3_hess_fd);
   }
+#endif
 }
 
 }  // namespace kinked_ep_test

@@ -1,26 +1,11 @@
 #pragma once
 
-// The nonlinear pointwise nodes of the general route (laplace::engine; plan,
-// section 7.8): functions of a few values of the same unit, walked for each
-// unit with a switch on their kind. One function per derivative order, each
-// computing only its own order (plan, section 7.9, point 2).
+// The nonlinear pointwise nodes of the general route (laplace::engine): functions
+// of a few values of the same unit, walked for each unit with a switch on their
+// kind. One function per derivative order, each computing only its own order.
 //
-//   link            o = g^-1(u), g a scalar_bijector (bijector/scalar.hpp):
-//                   the inverse link from a predictor to a parameter
-//   logistic_curve  o = A / (1 + exp((x_m - t) / s)), inputs (A, x_m, s) and a
-//                   data column t: the three-parameter logistic growth curve
-//
-// For the logistic curve, with z = (x_m - t) / s, p = 1 / (1 + e^z),
-// q = p (1 - p) and w = 1 - 2p, the derivatives in (A, x_m, s) are
-//   f_A = p,  f_xm = -A q / s,  f_s = A q z / s,
-//   f_AA = 0, f_A,xm = -q / s, f_A,s = q z / s,
-//   f_xm,xm = A q w / s^2, f_xm,s = A q (1 - w z) / s^2, f_s,s = A q z (w z - 2) / s^2;
-// orders three to five (logistic_curve_d3, logistic_curve_d4, logistic_curve_d5) follow from
-// f = A h(x_m, s), h = g(z), with the derivatives of g = 1 / (1 + e^z)
-//   g1 = -q, g2 = w q, g3 = 2 q^2 - w^2 q, g4 = w^3 q - 8 w q^2,
-//   g5 = 22 w^2 q^2 - w^4 q - 16 q^3
-// (all derived by SymPy in tools/reference/engine_nodes.py, which checks them
-// against SymPy's own derivatives).
+//   link  o = g^-1(u), g a scalar_bijector (bijector/scalar.hpp):
+//         the inverse link from a predictor to a parameter
 
 #include <laplace/basis/bspline.hpp>
 #include <laplace/basis/legendre.hpp>
@@ -44,10 +29,9 @@ namespace laplace::engine {
  * \brief Kind of a nonlinear pointwise node.
  *
  * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
- * the three-parameter logistic growth curve (`logistic_curve`), a basis expansion of one
- * input value (`smooth_of_value`), the Box-Cox transform of a positive data column
- * (`box_cox_of_data`), the log-Jacobian of that transform (`box_cox_log_jacobian`), or a
- * compiled formula expression (`formula`).
+ * a basis expansion of one input value (`smooth_of_value`), the Box-Cox transform of a
+ * positive data column (`box_cox_of_data`), the log-Jacobian of that transform
+ * (`box_cox_log_jacobian`), or a compiled formula expression (`formula`).
  * A `box_cox_of_data` node evaluates \f$(y^\lambda - 1)/\lambda\f$ for data value \f$y > 0\f$
  * and input \f$\lambda\f$. A `box_cox_log_jacobian` node evaluates \f$(\lambda - 1)\log y\f$
  * for data value \f$y > 0\f$ and input \f$\lambda\f$.
@@ -56,11 +40,10 @@ namespace laplace::engine {
  */
 enum class pointwise_node_kind : int {
   link = 0,
-  logistic_curve = 1,
-  smooth_of_value = 2,
-  box_cox_of_data = 3,
-  box_cox_log_jacobian = 4,
-  formula = 5
+  smooth_of_value = 1,
+  box_cox_of_data = 2,
+  box_cox_log_jacobian = 3,
+  formula = 4
 };
 
 /**
@@ -90,7 +73,7 @@ inline constexpr int smooth_row_capacity = 32;
  * \ingroup engine_nodes
  * \brief Largest number of inputs of a pointwise node.
  *
- * Set to 3 for `logistic_curve` inputs \f$(A, x_m, s)\f$; `link` and `smooth_of_value` nodes use 1 input.
+ * The largest number of inputs of a node type; the present types read 1.
  *
  * \see pointwise_node, \ref engine
  */
@@ -131,269 +114,29 @@ struct smooth_of_value_block {
  * Values are numbered as in row_model_spec: the linear predictors \f$0, \dots, R - 1\f$, then the
  * output of node \f$k\f$ as value \f$R + k\f$. Every input of node \f$k\f$ must reference an earlier
  * value index \f$< R + k\f$. A `link` node reads `input[0]` and applies `link.inverse()`; a
- * `logistic_curve` node reads `(input[0], input[1], input[2])` as \f$(A, x_m, s)\f$ together with
- * data column `data_column` as \f$t\f$; a `smooth_of_value` node reads `input[0]` as \f$u\f$ and
- * evaluates \f$\zeta = r(u)^\top c\f$ using the model's smooth_of_value_block (basis selected by
- * `smooth_of_value_block::basis` and coefficients starting at `smooth_of_value_block::coefficient_first`).
+ * `smooth_of_value` node reads `input[0]` as \f$u\f$ and evaluates \f$\zeta = r(u)^\top c\f$ using
+ * the model's smooth_of_value_block (basis selected by `smooth_of_value_block::basis` and
+ * coefficients starting at `smooth_of_value_block::coefficient_first`); `box_cox_of_data` and
+ * `box_cox_log_jacobian` read `input[0]` as \f$\lambda\f$ together with positive data column
+ * `data_column`; a `formula` node reads its parameters and data columns from its
+ * `formula_node_spec` at index `formula`.
  *
- * \see pointwise_node_kind, smooth_basis_kind, smooth_of_value_block, smooth_of_value_node_type, logistic_curve_value(), \ref bijector_scalar "Scalar bijectors", \ref engine
+ * \see pointwise_node_kind, smooth_basis_kind, smooth_of_value_block, smooth_of_value_node_type, \ref bijector_scalar "Scalar bijectors", \ref engine
  */
 struct pointwise_node {
   pointwise_node_kind kind = pointwise_node_kind::link;
   int input[pointwise_node_input_capacity] = {-1, -1, -1};
-  int data_column = -1;               ///< logistic_curve: the column of t
+  int data_column = -1;               ///< data column index for nodes that read a covariate column
   int formula = -1;                   ///< formula: index in row_model_spec::formulas
   bijector::scalar_bijector link{};   ///< link: g, whose inverse is applied
 
   /**
    * \ingroup engine_nodes
-   * \brief Number of value inputs read by this node (`1` for `link` and `smooth_of_value`, `3` for `logistic_curve`).
+   * \brief Number of value inputs read by this node (`1` for `link`, `smooth_of_value`, `box_cox_of_data`, and `box_cox_log_jacobian`; `0` for `formula`, whose inputs live in its specification).
    * \return Input count for `kind`.
    */
   LAPLACE_HD int n_inputs() const;
-
-  /**
-   * \ingroup engine_nodes
-   * \brief A start of the node's inputs from the response and the node's data column, on the host.
-   *
-   * Only `logistic_curve` has one: \f$A = 1.05 \max_i y_i\f$, then the least-squares line
-   * \f$z = a + b\,t\f$ of \f$z_i = \mathrm{logit}(y_i / A)\f$ on \f$t_i\f$ over the units with
-   * \f$0.05 A < y_i < 0.95 A\f$, which gives \f$s = 1/b\f$ and \f$x_m = -a/b\f$. The response is read
-   * as the curve's own scale, so the node must feed the location of the distrib. Throws
-   * `std::invalid_argument`, with the reason, for a `link` node (whose input starts from its parameter's
-   * moment instead), when \f$\max_i y_i \le 0\f$, when fewer than two units fall in the band, or when
-   * their \f$t\f$ do not determine a line with \f$b \ne 0\f$.
-   *
-   * \param y The response of every unit.
-   * \param t The node's data column, one value per unit in the order of `y`.
-   * \param inputs Output: the start of each of the node's n_inputs() inputs, \f$(A, x_m, s)\f$.
-   * \see pointwise_node_kind, \ref engine
-   */
-  void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const;
 };
-
-namespace detail_node {
-
-struct logistic_state {
-  double p, q, w, z, is;
-};
-LAPLACE_HD logistic_state logistic_curve_state(double xm, double s, double t) {
-  logistic_state st;
-  st.z = (xm - t) / s;
-  // one exponential, of -|z|, so that neither p nor q is formed by a difference (q = p (1 - p) loses the digits of q
-  // on the tail z << 0, all of them below z = -36.7, where 1 - p rounds to 0) and neither end overflows
-  const double e = Kokkos::exp(-Kokkos::fabs(st.z)), r = 1.0 / (1.0 + e);
-  st.p = (st.z > 0.0 ? e : 1.0) * r;
-  st.q = e * r * r;
-  st.w = 1.0 - 2.0 * st.p;
-  st.is = 1.0 / s;
-  return st;
-}
-
-}  // namespace detail_node
-
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the three-parameter logistic growth curve \f$f(A, x_m, s; t) = A / (1 + e^{(x_m - t)/s})\f$.
- *
- * Requires \f$s \ne 0\f$; division by zero or non-finite inputs follow IEEE 754 arithmetic.
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$.
- * \param t Data covariate \f$t\f$.
- * \return Curve value \f$A / (1 + e^{(x_m - t)/s})\f$.
- *
- * \see logistic_curve_d1(), logistic_curve_d2(), \ref engine
- */
-LAPLACE_HD double logistic_curve_value(double A, double xm, double s, double t) {
-  return A / (1.0 + Kokkos::exp((xm - t) / s));
-}
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the first partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
- *
- * With \f$z = (x_m - t)/s\f$, \f$p = 1/(1 + e^z)\f$, and \f$q = p(1 - p)\f$, writes
- * \f$f_A = p\f$, \f$f_{x_m} = -A q / s\f$, and \f$f_s = A q z / s\f$ into `f1[0..2]`.
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
- * \param t Data covariate \f$t\f$.
- * \param f1 Output array of length 3 receiving \f$(f_A, f_{x_m}, f_s)\f$.
- *
- * \see logistic_curve_value(), logistic_curve_d2(), \ref engine
- */
-LAPLACE_HD void logistic_curve_d1(double A, double xm, double s, double t, double* f1) {
-  const auto st = detail_node::logistic_curve_state(xm, s, t);
-  f1[0] = st.p;
-  f1[1] = -A * st.q * st.is;
-  f1[2] = A * st.q * st.z * st.is;
-}
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the second partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
- *
- * With \f$z = (x_m - t)/s\f$, \f$p = 1/(1 + e^z)\f$, \f$q = p(1 - p)\f$, and \f$w = 1 - 2p\f$,
- * writes the six derivatives packed on sorted pairs in lexicographic order into `f2[0..5]`:
- * \f$f_{AA} = 0\f$, \f$f_{A, x_m} = -q / s\f$, \f$f_{A, s} = q z / s\f$,
- * \f$f_{x_m, x_m} = A q w / s^2\f$, \f$f_{x_m, s} = A q (1 - w z) / s^2\f$, and
- * \f$f_{s, s} = A q z (w z - 2) / s^2\f$ (verified against SymPy in `tools/reference/engine_nodes.py`).
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
- * \param t Data covariate \f$t\f$.
- * \param f2 Output array of length 6 receiving \f$(f_{AA}, f_{A,x_m}, f_{A,s}, f_{x_m,x_m}, f_{x_m,s}, f_{s,s})\f$.
- *
- * \see logistic_curve_value(), logistic_curve_d1(), \ref engine
- */
-LAPLACE_HD void logistic_curve_d2(double A, double xm, double s, double t, double* f2) {
-  const auto st = detail_node::logistic_curve_state(xm, s, t);
-  const double is2 = st.is * st.is;
-  f2[0] = 0.0;                                         // A A
-  f2[1] = -st.q * st.is;                               // A xm
-  f2[2] = st.q * st.z * st.is;                         // A s
-  f2[3] = A * st.q * st.w * is2;                       // xm xm
-  f2[4] = A * st.q * (1.0 - st.w * st.z) * is2;        // xm s
-  f2[5] = A * st.q * st.z * (st.w * st.z - 2.0) * is2; // s s
-}
-
-namespace detail_node {
-
-// The derivatives of g(z) = 1 / (1 + e^z) to order four in p, q, w
-struct logistic_g {
-  double g1, g2, g3, g4;
-};
-LAPLACE_HD logistic_g logistic_curve_g(const logistic_state& st) {
-  const double q = st.q, w = st.w;
-  return {-q, w * q, 2.0 * q * q - w * w * q, w * w * w * q - 8.0 * w * q * q};
-}
-
-}  // namespace detail_node
-
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the third partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
- *
- * Writes the ten derivatives packed on sorted triples of the inputs \f$(A, x_m, s)\f$ in lexicographic
- * order into `f3[0..9]`. With \f$f = A\,h(x_m, s)\f$, \f$h = g(z)\f$, \f$z = (x_m - t)/s\f$ and
- * \f$g(z) = 1/(1 + e^z)\f$, a triple with two or three \f$A\f$ is zero, one with one \f$A\f$ is a second
- * derivative of \f$h\f$, and the others are \f$A\f$ times a third derivative of \f$h\f$:
- * \f$h_{x_m x_m x_m} = g_3/s^3\f$, \f$h_{x_m x_m s} = -(2 g_2 + g_3 z)/s^3\f$,
- * \f$h_{x_m s s} = (2 g_1 + 4 g_2 z + g_3 z^2)/s^3\f$, \f$h_{sss} = -z (6 g_1 + 6 g_2 z + g_3 z^2)/s^3\f$, where
- * \f$g_1 = -q\f$, \f$g_2 = w q\f$, \f$g_3 = 2 q^2 - w^2 q\f$ are the derivatives of \f$g\f$ (derived by SymPy in
- * `tools/reference/engine_nodes.py`).
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
- * \param t Data covariate \f$t\f$.
- * \param f3 Output array of length 10.
- *
- * \see logistic_curve_d2(), logistic_curve_d4(), \ref engine
- */
-LAPLACE_HD void logistic_curve_d3(double A, double xm, double s, double t, double* f3) {
-  const auto st = detail_node::logistic_curve_state(xm, s, t);
-  const auto g = detail_node::logistic_curve_g(st);
-  const double z = st.z, is2 = st.is * st.is, is3 = is2 * st.is;
-  f3[0] = 0.0, f3[1] = 0.0, f3[2] = 0.0;                         // AAA AAxm AAs
-  f3[3] = g.g2 * is2;                                            // A xm xm
-  f3[4] = -(g.g1 + g.g2 * z) * is2;                              // A xm s
-  f3[5] = z * (2.0 * g.g1 + g.g2 * z) * is2;                     // A s s
-  f3[6] = A * g.g3 * is3;                                        // xm xm xm
-  f3[7] = -A * (2.0 * g.g2 + g.g3 * z) * is3;                    // xm xm s
-  f3[8] = A * (2.0 * g.g1 + z * (4.0 * g.g2 + g.g3 * z)) * is3;  // xm s s
-  f3[9] = -A * z * (6.0 * g.g1 + z * (6.0 * g.g2 + g.g3 * z)) * is3;  // s s s
-}
-
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the fourth partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
- *
- * Writes the fifteen derivatives packed on sorted quadruples of the inputs \f$(A, x_m, s)\f$ in
- * lexicographic order into `f4[0..14]`. In the notation of logistic_curve_d3(), a quadruple with two or
- * more \f$A\f$ is zero, one with one \f$A\f$ is a third derivative of \f$h\f$, and the others are \f$A\f$
- * times \f$h_{x_m^4} = g_4/s^4\f$, \f$h_{x_m^3 s} = -(3 g_3 + g_4 z)/s^4\f$,
- * \f$h_{x_m^2 s^2} = (6 g_2 + 6 g_3 z + g_4 z^2)/s^4\f$,
- * \f$h_{x_m s^3} = -(6 g_1 + 18 g_2 z + 9 g_3 z^2 + g_4 z^3)/s^4\f$ and
- * \f$h_{s^4} = z (24 g_1 + 36 g_2 z + 12 g_3 z^2 + g_4 z^3)/s^4\f$, with \f$g_4 = w^3 q - 8 w q^2\f$
- * (derived by SymPy in `tools/reference/engine_nodes.py`).
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
- * \param t Data covariate \f$t\f$.
- * \param f4 Output array of length 15.
- *
- * \see logistic_curve_d3(), \ref engine
- */
-LAPLACE_HD void logistic_curve_d4(double A, double xm, double s, double t, double* f4) {
-  const auto st = detail_node::logistic_curve_state(xm, s, t);
-  const auto g = detail_node::logistic_curve_g(st);
-  const double z = st.z, is2 = st.is * st.is, is3 = is2 * st.is, is4 = is3 * st.is;
-  for (int k = 0; k < 6; ++k) f4[k] = 0.0;                                           // two or more A
-  f4[6] = g.g3 * is3;                                                                // A xm xm xm
-  f4[7] = -(2.0 * g.g2 + g.g3 * z) * is3;                                            // A xm xm s
-  f4[8] = (2.0 * g.g1 + z * (4.0 * g.g2 + g.g3 * z)) * is3;                          // A xm s s
-  f4[9] = -z * (6.0 * g.g1 + z * (6.0 * g.g2 + g.g3 * z)) * is3;                     // A s s s
-  f4[10] = A * g.g4 * is4;                                                           // xm^4
-  f4[11] = -A * (3.0 * g.g3 + g.g4 * z) * is4;                                       // xm^3 s
-  f4[12] = A * (6.0 * g.g2 + z * (6.0 * g.g3 + g.g4 * z)) * is4;                     // xm^2 s^2
-  f4[13] = -A * (6.0 * g.g1 + z * (18.0 * g.g2 + z * (9.0 * g.g3 + g.g4 * z))) * is4;  // xm s^3
-  f4[14] = A * z * (24.0 * g.g1 + z * (36.0 * g.g2 + z * (12.0 * g.g3 + g.g4 * z))) * is4;  // s^4
-}
-
-namespace detail_node {
-
-// The fifth derivative of g(z) = 1 / (1 + e^z), apart from logistic_curve_g, which the kernels of order four call
-LAPLACE_HD double logistic_curve_g5(const logistic_state& st) {
-  const double q = st.q, w2 = st.w * st.w;
-  return q * (w2 * (22.0 * q - w2) - 16.0 * q * q);
-}
-
-}  // namespace detail_node
-
-/**
- * \ingroup engine_nodes
- * \brief Evaluates the fifth partial derivatives of the logistic growth curve in \f$(A, x_m, s)\f$.
- *
- * Writes the twenty-one derivatives packed on sorted quintuples of the inputs \f$(A, x_m, s)\f$ in
- * lexicographic order into `f5[0..20]`. In the notation of logistic_curve_d3(), a quintuple with two or
- * more \f$A\f$ is zero, one with one \f$A\f$ is a fourth derivative of \f$h\f$ (logistic_curve_d4()), and
- * the others are \f$A\f$ times \f$h_{x_m^5} = g_5/s^5\f$, \f$h_{x_m^4 s} = -(4 g_4 + g_5 z)/s^5\f$,
- * \f$h_{x_m^3 s^2} = (12 g_3 + 8 g_4 z + g_5 z^2)/s^5\f$,
- * \f$h_{x_m^2 s^3} = -(24 g_2 + 36 g_3 z + 12 g_4 z^2 + g_5 z^3)/s^5\f$,
- * \f$h_{x_m s^4} = (24 g_1 + 96 g_2 z + 72 g_3 z^2 + 16 g_4 z^3 + g_5 z^4)/s^5\f$ and
- * \f$h_{s^5} = -z (120 g_1 + 240 g_2 z + 120 g_3 z^2 + 20 g_4 z^3 + g_5 z^4)/s^5\f$, with
- * \f$g_5 = 22 w^2 q^2 - w^4 q - 16 q^3\f$ (derived by SymPy in `tools/reference/engine_nodes.py`).
- *
- * \param A Asymptote parameter \f$A\f$.
- * \param xm Inflection point \f$x_m\f$.
- * \param s Scale parameter \f$s\f$ (\f$s \ne 0\f$).
- * \param t Data covariate \f$t\f$.
- * \param f5 Output array of length 21.
- *
- * \see logistic_curve_d4(), \ref engine
- */
-LAPLACE_HD void logistic_curve_d5(double A, double xm, double s, double t, double* f5) {
-  const auto st = detail_node::logistic_curve_state(xm, s, t);
-  const auto g = detail_node::logistic_curve_g(st);
-  const double g5 = detail_node::logistic_curve_g5(st);
-  const double z = st.z, is2 = st.is * st.is, is3 = is2 * st.is, is4 = is3 * st.is, is5 = is4 * st.is;
-  for (int k = 0; k < 10; ++k) f5[k] = 0.0;                                            // two or more A
-  f5[10] = g.g4 * is4;                                                                 // A xm^4
-  f5[11] = -(3.0 * g.g3 + g.g4 * z) * is4;                                             // A xm^3 s
-  f5[12] = (6.0 * g.g2 + z * (6.0 * g.g3 + g.g4 * z)) * is4;                           // A xm^2 s^2
-  f5[13] = -(6.0 * g.g1 + z * (18.0 * g.g2 + z * (9.0 * g.g3 + g.g4 * z))) * is4;      // A xm s^3
-  f5[14] = z * (24.0 * g.g1 + z * (36.0 * g.g2 + z * (12.0 * g.g3 + g.g4 * z))) * is4;  // A s^4
-  f5[15] = A * g5 * is5;                                                               // xm^5
-  f5[16] = -A * (4.0 * g.g4 + g5 * z) * is5;                                           // xm^4 s
-  f5[17] = A * (12.0 * g.g3 + z * (8.0 * g.g4 + g5 * z)) * is5;                        // xm^3 s^2
-  f5[18] = -A * (24.0 * g.g2 + z * (36.0 * g.g3 + z * (12.0 * g.g4 + g5 * z))) * is5;  // xm^2 s^3
-  f5[19] = A * (24.0 * g.g1 + z * (96.0 * g.g2 + z * (72.0 * g.g3 + z * (16.0 * g.g4 + g5 * z)))) * is5;  // xm s^4
-  f5[20] = -A * z * (120.0 * g.g1 + z * (240.0 * g.g2 + z * (120.0 * g.g3 + z * (20.0 * g.g4 + g5 * z)))) * is5;  // s^5
-}
 
 
 /**
@@ -594,7 +337,6 @@ struct node_declaration {
   bool reads_data_column = false;                  ///< true when the node reads a covariate column from `data_column`
   bool data_column_positive = false;               ///< true when every value of the node's data column must be > 0
   bool has_inverse = false;          ///< one input, and the output determines it: inverse()
-  bool has_start_from_data = false;  ///< start_from_data() exists
   int n_group_kinks = 0;             ///< joint kinks of groups of inputs: declare_node_group_kink()
 };
 
@@ -631,8 +373,6 @@ struct link_node_type {
   static constexpr bool data_column_positive = false;
   /// Output determines the single input (`true`).
   static constexpr bool has_inverse = true;
-  /// No separate start from data (`false`).
-  static constexpr bool has_start_from_data = false;
   /// Number of joint kinks of groups of inputs (`0`).
   static constexpr int n_group_kinks = 0;
 
@@ -717,142 +457,6 @@ struct link_node_type {
 };
 
 /**
- * \ingroup engine_nodes
- * \brief Node type descriptor for the three-parameter logistic growth curve \f$o = A / (1 + e^{(x_m - t)/s})\f$.
- *
- * Reads three inputs \f$(A, x_m, s)\f$ in `x[0..2]` and data covariate \f$t\f$, delegating to
- * logistic_curve_value() and logistic_curve_d1() through logistic_curve_d5() with packed tensor sizes
- * 3, 6, 10, 15, and 21.
- *
- * \see pointwise_node, logistic_curve_value(), node_declaration, node_input_declaration, \ref engine
- */
-struct logistic_curve_node_type {
-  /// Node kind tag matching `pointwise_node_kind::logistic_curve`.
-  static constexpr pointwise_node_kind kind = pointwise_node_kind::logistic_curve;
-  /// Number of value inputs (`3`).
-  static constexpr int n_inputs = 3;
-  /// Maximum derivative order implemented (`5`).
-  static constexpr int max_order = 5;
-  /// Locality of the node (`node_locality::by_row`).
-  static constexpr node_locality locality = node_locality::by_row;
-  /// Reads the data column `t` (`true`).
-  static constexpr bool reads_data_column = true;
-  /// Does not require the data column to be positive (`false`).
-  static constexpr bool data_column_positive = false;
-  /// Not invertible from the output alone (`false`).
-  static constexpr bool has_inverse = false;
-  /// Provides start_from_data() (`true`).
-  static constexpr bool has_start_from_data = true;
-  /// Number of joint kinks of groups of inputs (`0`).
-  static constexpr int n_group_kinks = 0;
-
-  /**
-   * \ingroup engine_nodes
-   * \brief Declares input `j` of the logistic curve node.
-   *
-   * Every input is `distrib::infinitely_smooth` with `kink_placement::none` and
-   * `between_kinks::smooth`. Input `0` (\f$A\f$) is `linear` because \f$o = A\,h(x_m, s)\f$, while
-   * inputs `1` (\f$x_m\f$) and `2` (\f$s\f$) are `nonlinear`.
-   *
-   * \param j Zero-based input index (`0`, `1`, or `2`).
-   * \return Input declaration for input `j`.
-   */
-  static node_input_declaration input_declaration(const pointwise_node&, int j) {
-    node_input_declaration d;
-    if (j == 0) d.linearity = node_linearity::linear;  // o = A h(x_m, s)
-    return d;
-  }
-  /**
-   * \ingroup engine_nodes
-   * \brief Placeholder inverse returning `0.0`; not called because `has_inverse` is `false`.
-   * \return `0.0`.
-   */
-  static double inverse(const pointwise_node&, double) { return 0.0; }  // never called: has_inverse is false
-
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_value() at `(x[0], x[1], x[2], t)`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \return Curve value.
-   */
-  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return logistic_curve_value(x[0], x[1], x[2], t); }
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_d1() at `(x[0], x[1], x[2], t)` into `f[0..2]`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \param f Output array of length 3.
-   */
-  LAPLACE_HD static void d1(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d1(x[0], x[1], x[2], t, f); }
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_d2() at `(x[0], x[1], x[2], t)` into `f[0..5]`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \param f Output array of length 6.
-   */
-  LAPLACE_HD static void d2(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d2(x[0], x[1], x[2], t, f); }
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_d3() at `(x[0], x[1], x[2], t)` into `f[0..9]`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \param f Output array of length 10.
-   */
-  LAPLACE_HD static void d3(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d3(x[0], x[1], x[2], t, f); }
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_d4() at `(x[0], x[1], x[2], t)` into `f[0..14]`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \param f Output array of length 15.
-   */
-  LAPLACE_HD static void d4(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d4(x[0], x[1], x[2], t, f); }
-  /**
-   * \ingroup engine_nodes
-   * \brief Evaluates logistic_curve_d5() at `(x[0], x[1], x[2], t)` into `f[0..20]`.
-   * \param x Input array \f$(A, x_m, s)\f$ of length 3.
-   * \param t Data covariate \f$t\f$.
-   * \param f Output array of length 21.
-   */
-  LAPLACE_HD static void d5(const pointwise_node&, const double* x, double t, double* f) { logistic_curve_d5(x[0], x[1], x[2], t, f); }
-
-  /**
-   * \ingroup engine_nodes
-   * \brief Computes starting values \f$(A, x_m, s)\f$ from response `y` and covariate `t`.
-   *
-   * Sets \f$A = 1.05 \max_i y_i\f$ and fits the least-squares line \f$z = a + b\,t\f$ of
-   * \f$\operatorname{logit}(y_i / A)\f$ on \f$t_i\f$ over \f$0.05 A < y_i < 0.95 A\f$, returning
-   * `inputs[0] = A`, `inputs[1] = -a / b`, and `inputs[2] = 1 / b`. Throws `std::invalid_argument`
-   * when \f$\max_i y_i \le 0\f$ or when the band does not determine a finite nonzero slope \f$b\f$.
-   *
-   * \param y Unit response vector.
-   * \param t Unit covariate vector matching `y`.
-   * \param inputs Output array of length 3 receiving \f$(A, x_m, s)\f$.
-   */
-  static void start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) {
-    double A = 0.0;
-    for (double v : y) A = v > A ? v : A;
-    if (!(A > 0.0)) throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve needs a positive response");
-    A *= 1.05;
-    double n = 0.0, st = 0.0, sz = 0.0, stt = 0.0, stz = 0.0;
-    for (std::size_t i = 0; i < y.size(); ++i) {
-      const double p = y[i] / A;
-      if (!(p > 0.05 && p < 0.95)) continue;
-      const double z = std::log(p / (1.0 - p));
-      n += 1.0, st += t[i], sz += z, stt += t[i] * t[i], stz += t[i] * z;
-    }
-    const double den = n * stt - st * st, b = n > 1.0 && den != 0.0 ? (n * stz - st * sz) / den : 0.0;
-    if (!(std::isfinite(b) && b != 0.0))
-      throw std::invalid_argument("pointwise_node::start_from_data: the logistic curve's band 0.05 A < y < 0.95 A "
-                                  "does not determine a line in t");
-    const double a = (sz - b * st) / n;
-    inputs[0] = A, inputs[1] = -a / b, inputs[2] = 1.0 / b;
-  }
-};
-
-/**
  * \ingroup engine_nodes_smooth
  * \brief Node type descriptor for the smooth of one value, \f$\zeta = r(u)^\top c\f$.
  *
@@ -890,8 +494,6 @@ struct smooth_of_value_node_type {
   static constexpr bool data_column_positive = false;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
-  /// No separate start from data (`false`).
-  static constexpr bool has_start_from_data = false;
   /// Number of joint kinks of groups of inputs (`0`).
   static constexpr int n_group_kinks = 0;
 
@@ -1038,8 +640,6 @@ struct box_cox_of_data_node_type {
   static constexpr bool data_column_positive = true;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
-  /// No separate start from data (`false`).
-  static constexpr bool has_start_from_data = false;
   /// Number of joint kinks of groups of inputs (`0`).
   static constexpr int n_group_kinks = 0;
 
@@ -1152,8 +752,6 @@ struct box_cox_log_jacobian_node_type {
   static constexpr bool data_column_positive = true;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
-  /// No separate start from data (`false`).
-  static constexpr bool has_start_from_data = false;
   /// Number of joint kinks of groups of inputs (`0`).
   static constexpr int n_group_kinks = 0;
 
@@ -1240,8 +838,6 @@ struct formula_node_type {
   static constexpr bool data_column_positive = false;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
-  /// No separate start from data (`false`).
-  static constexpr bool has_start_from_data = false;
   /// Number of joint kinks of groups of inputs (`0`).
   static constexpr int n_group_kinks = 0;
 
@@ -1281,14 +877,14 @@ struct node_type_list {};
  * \brief Node types of the library in the order of their `pointwise_node_kind` values.
  *
  * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`,
- * `logistic_curve_node_type`, `smooth_of_value_node_type`, `box_cox_of_data_node_type`,
+ * `smooth_of_value_node_type`, `box_cox_of_data_node_type`,
  * `box_cox_log_jacobian_node_type`, `formula_node_type`). Kernels and host helpers dispatch from
  * `pointwise_node::kind` through this list.
  *
- * \see node_type_list, link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, visit_node_type(), \ref engine
+ * \see node_type_list, link_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, visit_node_type(), \ref engine
  */
 using library_node_types =
-    node_type_list<link_node_type, logistic_curve_node_type, smooth_of_value_node_type, box_cox_of_data_node_type,
+    node_type_list<link_node_type, smooth_of_value_node_type, box_cox_of_data_node_type,
                    box_cox_log_jacobian_node_type, formula_node_type>;
 
 namespace detail_node {
@@ -1337,7 +933,7 @@ void visit_node_type(pointwise_node_kind kind, F&& f) {
  * \param nd Pointwise node.
  * \return `node_declaration` filled from `T::n_inputs`, `T::max_order`, `T::locality`,
  *         `T::reads_data_column`, `T::data_column_positive`, `T::has_inverse`,
- *         `T::has_start_from_data`, and `T::n_group_kinks`.
+ *         and `T::n_group_kinks`.
  * \see node_declaration, declare_node_input(), visit_node_type(), \ref engine
  */
 inline node_declaration declare_node(const pointwise_node& nd) {
@@ -1345,7 +941,7 @@ inline node_declaration declare_node(const pointwise_node& nd) {
   visit_node_type(nd.kind, [&](auto p) {
     using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
     d = {T::n_inputs, T::max_order, T::locality, T::reads_data_column, T::data_column_positive, T::has_inverse,
-         T::has_start_from_data, T::n_group_kinks};
+         T::n_group_kinks};
   });
   return d;
 }
@@ -1436,17 +1032,5 @@ inline double node_inverse(const pointwise_node& nd, double o) {
 }
 
 LAPLACE_HD int pointwise_node::n_inputs() const { return detail_node::n_inputs_in(library_node_types{}, kind); }
-
-inline void pointwise_node::start_from_data(const std::vector<double>& y, const std::vector<double>& t, double* inputs) const {
-  bool done = false;
-  visit_node_type(kind, [&](auto p) {
-    using T = std::remove_cv_t<std::remove_pointer_t<decltype(p)>>;
-    if constexpr (T::has_start_from_data) {
-      T::start_from_data(y, t, inputs);
-      done = true;
-    }
-  });
-  if (!done) throw std::invalid_argument("pointwise_node::start_from_data: this node has no start of its own");
-}
 
 }  // namespace laplace::engine

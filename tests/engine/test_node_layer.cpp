@@ -158,7 +158,9 @@ TEST_CASE("engine node layer: the run-time form against the compile-time forms o
   check_model("gauss2", gauss2_spec(500, 10, 22), 2, engine_distribs{});
   check_model("crossed", crossed_spec(500, 8, 6, 23), 2, engine_distribs{});
   check_model("lasso", lasso_spec(500, 41), 2, engine_distribs{});
+#ifdef LAPLACE_TEST_HAS_FORMULA
   check_model("gamma", gamma_spec(600, 12, 23), 2, engine_distribs{});
+#endif
   check_model("student", student_spec(500, 24), 3, engine_distribs{});
   check_model("wide4", wide_spec(4, 400, 31), 4, wide_distribs{});
 }
