@@ -28,7 +28,11 @@ enum class model_error_code : int {
   unknown_label = 10,             ///< No row of an auxiliary matrix has the label.
   invalid_sparse_structure = 11,  ///< The offsets or the indices of a sparse matrix do not describe a matrix.
   missing_value = 12,             ///< A value is missing where all are needed.
-  inexact_integer = 13            ///< A 64-bit integer that no double holds exactly.
+  inexact_integer = 13,           ///< A 64-bit integer that no double holds exactly.
+  invalid_number = 100,           ///< A number of a description is out of its range, or is NaN.
+  contradictory_statement = 101,  ///< A law is given a property that excludes one it has.
+  missing_statement = 102,        ///< A description needs something that was not given.
+  not_applicable = 103            ///< The object does not have what is asked of it.
 };
 
 /**
@@ -36,11 +40,11 @@ enum class model_error_code : int {
  * \brief Where an error is, in the user's terms. An empty string or a zero means that the member does not apply.
  */
 struct model_error_place {
-  std::string parameter;  ///< Parameter of the law.
-  std::string term;       ///< Identifier of the term.
-  std::string column;     ///< Column or auxiliary matrix of the data.
-  std::string level;      ///< Label of a level.
-  std::int64_t row = 0;   ///< The user's row number, counted from one.
+  std::string parameter{};  ///< Parameter of the law.
+  std::string term{};       ///< Identifier of the term.
+  std::string column{};     ///< Column or auxiliary matrix of the data.
+  std::string level{};      ///< Label of a level.
+  std::int64_t row = 0;     ///< The user's row number, counted from one.
 };
 
 /**

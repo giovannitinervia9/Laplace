@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "penalized",
+          "columns": [
+            "X"
+          ],
+          "law": {
+            "name": "group_lasso",
+            "parameters": {
+              "sigma": {
+                "state": "hold",
+                "value": 1
+              }
+            }
+          },
+          "joined": "selection"
+        }
+      ]
+    },
+    "phi": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "penalized",
+          "columns": [
+            "X"
+          ],
+          "law": {
+            "name": "group_lasso",
+            "parameters": {
+              "sigma": {
+                "state": "hold",
+                "value": 1
+              }
+            }
+          },
+          "joined": "selection"
+        }
+      ]
+    }
+  }
+}

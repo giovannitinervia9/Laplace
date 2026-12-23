@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "visits"
+    ],
+    "distrib": {
+      "name": "negbin2",
+      "atoms": [
+        {
+          "kind": "inflated",
+          "point": 0
+        }
+      ]
+    }
+  },
+  "parameters": {
+    "mass_at_0": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "insured"
+          ]
+        }
+      ]
+    },
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "kind": "offset",
+          "column": "log_exposure"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "count"
+    ],
+    "distrib": {
+      "name": "poisson",
+      "components": {
+        "kind": "latent_classes",
+        "count": 3,
+        "by": "id"
+      }
+    }
+  },
+  "parameters": {
+    "mu": {
+      "per_component": true,
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "time"
+          ]
+        }
+      ]
+    }
+  },
+  "component_weight": {
+    "terms": [
+      {
+        "kind": "intercept"
+      },
+      {
+        "kind": "linear",
+        "columns": [
+          "z"
+        ]
+      }
+    ]
+  }
+}

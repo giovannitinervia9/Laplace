@@ -1,0 +1,199 @@
+/**
+\addtogroup model
+
+A statistical model is stated with two objects. The data are in a \ref laplace::model::data_table "data_table", described in the page \ref model_data_table "Data by name". The model is in a \ref laplace::model::model_description "model_description", which this page describes: the response and its law, one equation for each parameter of the law, and the values, coefficients and recursions that several equations share. A description is made of names and numbers. It names the columns of the data and never holds the data, and it does not check that a law, a parameter or a column with a given name exists.
+
+The headers of a description are \ref model_laws "distrib_description.hpp", \ref model_terms "terms.hpp" and \ref model_whole "description.hpp", which includes the other two. They use the C++ standard library alone. The functions that write a description as text are in a static library, the CMake target `Laplace::model`. In the examples `lm` stands for the namespace `laplace::model`.
+
+## A first model
+
+A gamma response, whose mean and dispersion are smooth functions of time:
+
+\code{.cpp}
+lm::model_description m;
+m.response("accel", lm::named_distrib("gamma1"));
+m.parameter("mu") = lm::intercept_term() + lm::smooth_term("times", {.dimension = 20});
+m.parameter("phi") = lm::intercept_term() + lm::smooth_term("times", {.dimension = 10});
+\endcode
+
+A \ref laplace::model::model_description "model_description" is a value. A copy is independent of the original, and `==` compares two descriptions. What is addressed by name is stored by name, so the order in which the equations are written has no meaning. The order of the terms in a sum and of the columns in a term is kept.
+
+## The response and its law
+
+\ref laplace::model::model_description::response "response()" takes what is observed and its law.
+
+| Response | What a row holds |
+|---|---|
+| `"y"` | one column |
+| `{"y1", "y2"}` | a vector |
+| `interval_response(lower, upper)` | an interval that contains the value |
+| `right_censored_response(time, event)`, `left_censored_response(time, event)` | a time, exact where the event happened and otherwise a lower or an upper bound of the value |
+| `box_cox_response(column)` | a column transformed by a Box-Cox map, whose exponent is the parameter `exponent` |
+
+Each of them accepts `entry(column)` and `exit(column)`, the limits between which a row can be observed at all, and `field(name, column)`, a datum that the law asks for. For one column or a vector these methods are called on `column_response("y")`.
+
+A law is given by name, with \ref laplace::model::named_distrib "named_distrib()", and its properties are stated on it:
+
+| Property | Meaning |
+|---|---|
+| `hold(parameter, value)` | a parameter held at a value |
+| `truncated({.above, .from, .below, .to})` | constant bounds; `above` and `below` exclude the bound, `from` and `to` include it |
+| `inflated_at(point)`, `adjusted_at(point)` | a point with mass added to that of the law, or with a mass of its own |
+| `transformed(map)` | the law of a transformed variable |
+| `mixture(count)` | several components, drawn row by row |
+| `latent_classes(count, {.by})` | several components, drawn once per level of a grouping |
+| `hidden_states(count, {.order, .series, .initial})` | several components that follow a Markov chain |
+
+The properties are not a nesting, and the order in which they are called has no meaning, except that the points of mass are kept in the order given. Two contradictory statements are refused with \ref laplace::model::model_error "model_error": a second truncation, transformation or set of components, a truncation without a bound or with two bounds on the same side, and fewer than two components.
+
+A vector law is \ref laplace::model::mvgaussian_distrib "mvgaussian_distrib()", \ref laplace::model::mvstudent_distrib "mvstudent_distrib()", \ref laplace::model::multinomial_distrib "multinomial_distrib()", \ref laplace::model::dirichlet_distrib "dirichlet_distrib()", or \ref laplace::model::copula_distrib "copula_distrib()", which joins laws of any name through a correlation. The functions whose names end in `_structure` and `_correlation` describe the matrices.
+
+## Equations
+
+`m.parameter("mu") = terms` gives a parameter its equation, and `link(map)` its link, which may be written in front of the terms: `m.parameter("mu").link(lm::identity_map()) = terms`. New terms leave the link as it is. `m.parameter("mu").value()` is the parameter on its natural scale, as a term that another equation can contain.
+
+For a law with components, `m.parameter("mu") = terms` is one equation shared by all of them, `per_component()` gives each component the same form with coefficients of its own, and `component(k)` gives component `k` an equation of its own, beside either of the other two. `m.component_weight()` and `m.component_weight(k)` give the equations of the weights, and `m.transition(j, k)` that of the transition from state `j` to state `k`. `m.weights(column)` names the column that multiplies the log-likelihood of each row. Every number is counted from one.
+
+## Terms
+
+Terms are added with `+`. What an option leaves unset stays unset in the description.
+
+| Term | Meaning | Options |
+|---|---|---|
+| `intercept_term()` | the constant | |
+| `linear_term(columns)` | one coefficient per column | `coding` of the factors |
+| `offset_term(column)` | a column with coefficient one | |
+| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `by`, `hyper` |
+| `tensor_smooth_term(columns)` | a penalized surface | `margins`, `by`, `hyper` |
+| `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
+| `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
+| `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
+| `curve_term(name, column, parameters)` | a curve given by name | for each parameter an equation, a link and a start |
+| `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `hyper` |
+| `score_driven_term(options)` | a state moved by the score of the parameter in whose equation it is | `order`, `series`, `score_lags`, `state_lags`, `scaling`, `start`; `coefficient(name, equation)` |
+| `break_point_term(column)` | changes along a column at positions to be estimated | `kind`, `count`; `position()`, `change()`, `jump()` |
+
+Every term accepts `named(identifier)`, `role(role)` and `hold(value)`, for all its coefficients or for the one whose label is given first. \ref laplace::model::term_identifier "term_identifier()" returns the identifier, or a name made from the kind and the columns, such as `smooth(times)`, when none was given.
+
+The law of a penalized term is a law like any other. The ready ones below are short forms of the distribution in the second column, with its location at zero, and their parameters have the names of that distribution:
+
+| Law | Stands for | Parameters |
+|---|---|---|
+| \ref laplace::model::ridge_law "ridge_law()" | `gaussian1` | `sigma`, the standard deviation of a coefficient |
+| \ref laplace::model::lasso_law "lasso_law()" | `laplace2` | `lambda`, the rate |
+| \ref laplace::model::elastic_net_law "elastic_net_law()" | `enet` | `lambda`, the weight of the penalty; `alpha`, the share of the lasso part |
+| \ref laplace::model::scad_law "scad_law()" | `scad` | `lambda`, the slope of the penalty at zero; `a`, which sets how far from zero the penalty becomes constant |
+| \ref laplace::model::mcp_law "mcp_law()" | `mcp` | `lambda`, the slope of the penalty at zero; `gamma`, which sets how far from zero the penalty becomes constant |
+| \ref laplace::model::group_lasso_law "group_lasso_law()" | `mvpowerexp1` with \f$\Sigma = \sigma^2 I\f$ and \f$\beta = 1/2\f$ | `sigma`: the penalty of a group \f$b\f$ is \f$\lVert b \rVert / (2\sigma)\f$, so a larger value penalizes less |
+| \ref laplace::model::quadratic_law "quadratic_law()" | a Gaussian law whose precision is proportional to a matrix of the data | none in the call, which takes the name of the matrix |
+
+## Values, blocks and recursions
+
+Three kinds of object are declared once in the model and then used in any equation. A second object of the same kind with the same name is refused with a \ref laplace::model::model_error "model_error".
+
+A **value** is a sum of terms with a name. `m.value(name, terms)` declares it and returns the term that reads it.
+
+A **block of coefficients** has a joint law and coordinates that are placed one by one. `m.effects(name, {.by, .size})` declares coefficients that exist once per level of a grouping, and `m.coefficients(name, {.size, .copies})` declares independent copies of ordinary ones. With a size the coordinates are `u[1]`, `u[2]` and so on; without one they are added by name, each with a law of its own if it is given one:
+
+\code{.cpp}
+lm::model_description m;
+auto u = m.effects("hospital", {.by = "hospital"});
+u.coordinate("level", lm::named_distrib("gamma1").hold("mu", 1.0));
+u.coordinate("spread", lm::named_distrib("gaussian1").hold("mu", 0.0));
+u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+u.hyper("correlation") = lm::intercept_term() + lm::linear_term("teaching");
+
+m.response("stay", lm::named_distrib("gamma1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("age") + u["level"];
+m.parameter("phi") = lm::intercept_term() + u["spread"];
+\endcode
+
+A placed coordinate can be multiplied by columns, `u[2] * lm::column("age")`, subtracted, and read at the level that another column names, so that a row may contain two levels of the same grouping:
+
+\code{.cpp}
+lm::model_description m;
+auto a = m.effects("ability", {.by = "player", .size = 1});
+m.response("first_wins", lm::named_distrib("bernoulli"));
+m.parameter("mu") = a[1].at("first") - a[1].at("second");
+\endcode
+
+The levels of a grouping are independent unless `across_levels(structure, {.order})` joins them.
+
+A **recursion** has levels in one or several parameters, moved by scores:
+
+\code{.cpp}
+auto g = m.score_driven("volatility", {.order = "day", .series = "asset", .scaling = 0.5});
+g.level("sigma");
+g.level("mu").score_of("sigma", {1, 2})
+             .level_of("sigma", {1})
+             .inside(lm::linear_term("x"));
+g.start(lm::stationary_start());
+m.parameter("mu") = lm::intercept_term() + g["mu"];
+m.parameter("sigma") = lm::intercept_term() + g["sigma"];
+\endcode
+
+A level is moved by the score of its own parameter at lag 1 and by its own value at lag 1, and by what `score_of()` and `level_of()` add. Naming the level's own parameter in one of them replaces that default, and an empty list of lags removes it. In the example the level of `mu` is moved by its own score and value at lag 1, by the score of `sigma` at lags 1 and 2 and by the level of `sigma` at lag 1. The terms given to `inside()` enter the step, so their effect persists in the rows that follow. `g["mu"]` places a level and does not declare it.
+
+## Hyperparameters and roles
+
+A hyperparameter has one of three settings: \ref laplace::model::estimate_value "estimate_value()", \ref laplace::model::hold_value "hold_value()", or \ref laplace::model::candidate_values "candidate_values()", which takes a list or a grid made by \ref laplace::model::log_grid "log_grid()". The numbers are on the natural scale. Two hyperparameters with the same \ref laplace::model::shared "shared()" name are one. In a block, `u.hyper(name)` receives a setting or an equation, and the later assignment replaces the earlier.
+
+The role of a coefficient is \ref laplace::model::integrated "integrated" or \ref laplace::model::on_criterion "on_criterion", given on a term or on a block. A description without a role leaves the choice open.
+
+## Handles
+
+`m.parameter()`, `m.transition()`, `m.effects()`, `m.coefficients()` and `m.score_driven()` return handles. A handle edits the model that made it: it does not follow a copy of the model, and it must not be used after the model is destroyed or moved. The terms obtained from it, such as `u[1]`, are plain data and stay valid. Assigning one handle to another does not compile, because it would copy no equation.
+
+## The text of a description
+
+\ref laplace::model::description_text "description_text()" writes a description as JSON. The first model of this page gives:
+
+\code{.json}
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "accel"
+    ],
+    "distrib": {
+      "name": "gamma1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 20
+        }
+      ]
+    },
+    "phi": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 10
+        }
+      ]
+    }
+  }
+}
+\endcode
+
+- `format` is the version of the format, \ref laplace::model::description_format "description_format".
+- Equal descriptions give the same bytes, and different ones give different texts.
+- A member at its default is left out: an unset option, an empty name or list, one copy of a block, the uniform law of the first state of a chain. An equation without terms is written as an empty list, which tells it from an equation that was not given.
+- The keys have a fixed order. Parameters, values, blocks and recursions are sorted by name.
+- A number is written with the fewest digits that read back as the same `double`. Zero has no sign, an infinity is the string `"inf"` or `"-inf"`, and a NaN is refused with \ref laplace::model::model_error "model_error".
+- In strings the quotation mark, the backslash and the control characters are escaped, and every other byte is copied.
+
+\ref laplace::model::fit_options_text "fit_options_text()" writes the \ref laplace::model::fit_options "options of a fit" by the same rules.
+*/

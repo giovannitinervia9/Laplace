@@ -1,0 +1,84 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "cost",
+      "stay",
+      "time"
+    ],
+    "distrib": {
+      "name": "copula",
+      "margins": [
+        {
+          "name": "gaussian1"
+        },
+        {
+          "name": "gamma1"
+        },
+        {
+          "name": "weibull"
+        }
+      ],
+      "coupling": {
+        "name": "gaussian",
+        "correlation": {
+          "name": "unstructured_correlation"
+        }
+      }
+    }
+  },
+  "parameters": {
+    "correlation": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "severity"
+          ]
+        }
+      ]
+    },
+    "cost.mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    "stay.mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    },
+    "time.m": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        }
+      ]
+    }
+  }
+}

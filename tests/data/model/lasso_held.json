@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "lrate"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "penalized",
+          "columns": [
+            "X"
+          ],
+          "law": {
+            "name": "lasso",
+            "parameters": {
+              "lambda": {
+                "state": "hold",
+                "value": 0.1
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

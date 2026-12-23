@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "r"
+    ],
+    "distrib": {
+      "name": "student_t1",
+      "parameters": {
+        "nu": {
+          "state": "hold",
+          "value": 5
+        }
+      }
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "score_driven",
+          "order": "day"
+        }
+      ]
+    }
+  }
+}

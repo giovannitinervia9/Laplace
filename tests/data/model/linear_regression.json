@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "y"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "x1",
+            "x2"
+          ]
+        }
+      ]
+    }
+  }
+}

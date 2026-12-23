@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "first_wins"
+    ],
+    "distrib": {
+      "name": "bernoulli"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "block_coordinate",
+          "block": "ability",
+          "coordinate": "1",
+          "at": "first"
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "ability",
+          "coordinate": "1",
+          "at": "second",
+          "subtracted": true
+        }
+      ]
+    }
+  },
+  "blocks": {
+    "ability": {
+      "by": "player",
+      "size": 1
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "response": {
+    "kind": "interval",
+    "lower": "time",
+    "upper": "time_upper",
+    "entry": "entry",
+    "distrib": {
+      "name": "weibull"
+    }
+  },
+  "parameters": {
+    "m": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age",
+            "treatment"
+          ]
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "treatment"
+          ]
+        }
+      ]
+    }
+  }
+}

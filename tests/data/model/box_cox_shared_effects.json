@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "response": {
+    "kind": "box_cox",
+    "column": "distance",
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "subject",
+          "coordinate": "1"
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "subject",
+          "coordinate": "2"
+        }
+      ]
+    }
+  },
+  "blocks": {
+    "subject": {
+      "by": "Subject",
+      "size": 2
+    }
+  }
+}

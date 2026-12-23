@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "circumference"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "formula",
+          "text": "Asym / (1 + exp((xmid - age) / scal))",
+          "parameters": [
+            {
+              "name": "Asym",
+              "terms": [
+                {
+                  "kind": "intercept"
+                },
+                {
+                  "kind": "random",
+                  "grouping": "Tree",
+                  "columns": [
+                    "1"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "xmid",
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            },
+            {
+              "name": "scal",
+              "link": {
+                "name": "log"
+              },
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

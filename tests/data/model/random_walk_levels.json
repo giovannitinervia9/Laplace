@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "year",
+          "coordinate": "1"
+        }
+      ]
+    }
+  },
+  "blocks": {
+    "year": {
+      "by": "year",
+      "size": 1,
+      "across_levels": {
+        "structure": {
+          "name": "random_walk",
+          "order": 1
+        },
+        "order": "year"
+      }
+    }
+  }
+}

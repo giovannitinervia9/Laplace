@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "stay"
+    ],
+    "distrib": {
+      "name": "gamma1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "hospital",
+          "coordinate": "level"
+        }
+      ]
+    },
+    "phi": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "hospital",
+          "coordinate": "spread"
+        }
+      ]
+    }
+  },
+  "blocks": {
+    "hospital": {
+      "by": "hospital",
+      "coordinates": [
+        {
+          "name": "level",
+          "law": {
+            "name": "gamma1",
+            "parameters": {
+              "mu": {
+                "state": "hold",
+                "value": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "spread",
+          "law": {
+            "name": "gaussian1",
+            "parameters": {
+              "mu": {
+                "state": "hold",
+                "value": 0
+              }
+            }
+          }
+        }
+      ],
+      "coupling": {
+        "name": "gaussian",
+        "correlation": {
+          "name": "unstructured_correlation"
+        }
+      },
+      "hyper": {
+        "correlation": {
+          "terms": [
+            {
+              "kind": "intercept"
+            },
+            {
+              "kind": "linear",
+              "columns": [
+                "teaching"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

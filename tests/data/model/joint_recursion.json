@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "r"
+    ],
+    "distrib": {
+      "name": "student_t1",
+      "parameters": {
+        "nu": {
+          "state": "hold",
+          "value": 5
+        }
+      }
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "recursion_level",
+          "recursion": "volatility",
+          "level": "mu"
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "recursion_level",
+          "recursion": "volatility",
+          "level": "sigma"
+        }
+      ]
+    }
+  },
+  "recursions": {
+    "volatility": {
+      "order": "day",
+      "series": "asset",
+      "scaling": 0.5,
+      "start": {
+        "kind": "stationary"
+      },
+      "levels": {
+        "mu": {
+          "score_of": {
+            "sigma": [
+              1,
+              2
+            ]
+          },
+          "level_of": {
+            "sigma": [
+              1
+            ]
+          },
+          "inside": [
+            {
+              "kind": "linear",
+              "columns": [
+                "x"
+              ]
+            }
+          ]
+        },
+        "sigma": {}
+      }
+    }
+  }
+}

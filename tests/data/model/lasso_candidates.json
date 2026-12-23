@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "lrate"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "penalized",
+          "columns": [
+            "X"
+          ],
+          "law": {
+            "name": "lasso",
+            "parameters": {
+              "lambda": {
+                "state": "candidates",
+                "log_grid": {
+                  "from": 0.001,
+                  "to": 1,
+                  "count": 50
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "parameters": {
+    "correlation[1]": {
+      "terms": [
+        {
+          "kind": "formula",
+          "text": "a + b * log(m)",
+          "parameters": [
+            {
+              "name": "a",
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            },
+            {
+              "name": "b",
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            },
+            {
+              "name": "m",
+              "terms": [
+                {
+                  "kind": "parameter_value",
+                  "parameter": "stay.mu"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

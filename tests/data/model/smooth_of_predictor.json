@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "y"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "value",
+          "value": "eta"
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth_of",
+          "argument": [
+            {
+              "kind": "value",
+              "value": "eta"
+            }
+          ],
+          "dimension": 8
+        }
+      ]
+    }
+  },
+  "values": {
+    "eta": [
+      {
+        "kind": "intercept"
+      },
+      {
+        "kind": "linear",
+        "columns": [
+          "dose"
+        ]
+      }
+    ]
+  }
+}

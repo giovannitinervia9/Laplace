@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "y"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "t"
+          ]
+        },
+        {
+          "kind": "block_coordinate",
+          "block": "subject",
+          "coordinate": "1"
+        },
+        {
+          "kind": "break_point",
+          "column": "t",
+          "change": "slope",
+          "count": 1,
+          "positions": {
+            "all": [
+              {
+                "kind": "intercept"
+              },
+              {
+                "kind": "block_coordinate",
+                "block": "subject",
+                "coordinate": "2"
+              }
+            ]
+          },
+          "changes": {
+            "all": [
+              {
+                "kind": "intercept"
+              },
+              {
+                "kind": "block_coordinate",
+                "block": "subject",
+                "coordinate": "3"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "blocks": {
+    "subject": {
+      "by": "id",
+      "size": 3
+    }
+  }
+}

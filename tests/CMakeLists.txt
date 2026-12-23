@@ -652,7 +652,10 @@ endforeach()
 # the main.cpp that the test executables share.
 add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
-  model/test_data_table_missing.cpp model/test_data_table_refusals.cpp)
+  model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
+  model/test_description_models.cpp model/test_description_laws.cpp
+  model/test_description_terms.cpp model/test_description_blocks.cpp)
 target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::model laplace_doctest)
-target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
+target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
+  LAPLACE_TEST_MODEL_DIR="${PROJECT_SOURCE_DIR}/tests/data/model")
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)

@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "accel"
+    ],
+    "distrib": {
+      "name": "gamma1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 20
+        }
+      ]
+    },
+    "phi": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 10
+        }
+      ]
+    }
+  }
+}

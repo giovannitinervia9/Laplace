@@ -450,3 +450,12 @@ parent here, in tree order; the module pages define their groups without
 \brief The objects through which a user states a model and its data by name. */
 /** \addtogroup model_data_table
 \ingroup model */
+/** \defgroup model_whole Whole model
+\ingroup model
+\brief The response, the equations of the parameters, the declared objects, the options of a fit and the text. */
+/** \defgroup model_laws Laws
+\ingroup model
+\brief Laws by name with their properties, structures, maps and settings of hyperparameters. */
+/** \defgroup model_terms Terms
+\ingroup model
+\brief The terms of an equation and their options. */
