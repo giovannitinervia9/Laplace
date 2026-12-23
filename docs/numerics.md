@@ -21987,7 +21987,28 @@ The criterion and the two estimates agree within 1.7e-15 relative. The formula's
 
 **What it says.** The formula is faster in every run and less accurate by a factor of 2 to 4. A formula has one compiled program per order K, which computes orders 0 to K, so what the outer passes of orders 4 and 5 share agrees to rounding (2.2e-16 of the largest output on the gamma model) and no longer bit for bit; the other models still agree exactly. A logistic model without x0 no longer starts through `row_model_start_value()`, which refuses a formula and names `nonlinear_start_values()`: from its start the gamma model with 2000 rows converges in 7 iterations, 9 from the values used before.
 
-**Open.** The time of the new tree against its parent, on this model and on models without a curve, is not measured yet. CUDA was not run.
+**Time of the tree after the removal against its parent**, gcc, best (median). The model above, three runs, the two programs alternated:
+
+| Threads | `logistic_curve`, parent, s | formula, parent, s | formula, after the removal, s | last against first |
+|---|---|---|---|---|
+| 1 | 3.327 (3.356) | 2.910 (2.920) | 2.905 (2.914) | 0.87 |
+| 12 | 0.477 (0.481) | 0.429 (0.445) | 0.438 (0.454) | 0.92 |
+
+Models without a curve: `benchmarks/engine_node_layer.cpp`, 36 timings of the row passes and of the outer passes of orders 4 and 5, one thread, 12 alternated rounds, processor load 20 to 45 per cent, no build or test of the library running. Ratio of the medians of the rounds, after the removal over parent: geometric mean 0.994, smallest 0.927; four are above 1.02, all of order 5. The same sources were then compiled with `--param inline-unit-growth=1000`, which lets gcc inline more in one translation unit (8 rounds, geometric mean 1.003):
+
+| Pass | default options | more inlining |
+|---|---|---|
+| order 5, 2 predictors, compile-time form | 1.075 | 1.005 |
+| order 5, 2 predictors, run-time form | 1.035 | 1.008 |
+| order 5, 4 predictors, run-time form | 1.026 | 1.012 |
+| order 5, smooth of a value, 4 predictors, compile-time form | 1.040 | 0.997 |
+| order 4, 2 predictors, run-time form | 0.990 | 1.063 |
+| order 4, 2 predictors, compile-time form | 0.973 | 1.023 |
+| row information, 2 predictors, compile-time form | 1.008 | 1.030 |
+
+The passes that are slower change with the option, and the removal adds no operation to any of them: it takes one branch away from the choice of the node. With the default options 298 functions of the benchmark that both programs contain change size. So these differences come from what gcc chooses to inline in this translation unit, and another program can show them elsewhere. **Chosen:** no change to the code and no compiler option.
+
+**Open.** CUDA was not run.
 
 **Chosen:** the formula. The kinds that follow `logistic_curve` in the enumeration move down by one.
 
