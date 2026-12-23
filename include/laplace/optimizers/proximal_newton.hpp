@@ -103,7 +103,7 @@
 // of the model at x, through a factor of the curvature used (never the measure
 // of the prox mapping that replaces it without one), is finite and at most
 // max(tolerance, m eps |f|), m =
-// stall_resolution_multiple (4): then x is converged to the resolution of f and
+// stall_resolution_multiple (64): then x is converged to the resolution of f and
 // the run ends "converged at resolution" (Giovanni, 2026-11-28). Near a solution
 // whose H is nearly singular, whether H factors depends on the last bits of the
 // sums, which change with the thread count and from run to run on a GPU; where it
@@ -273,8 +273,8 @@ struct proximal_newton_optimizer {
   /// \brief Sparse curvature: factor between two tries of the scaled shift (default \f$10\f$).
   double sparse_shift_growth = 10.0;
   /// \brief Multiple \f$m\f$ of \f$\varepsilon |f|\f$: a line search that cannot move \f$x\f$ ends as `converged_at_resolution` when the
-  /// model's decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's tolerance (default \f$4\f$).
-  double stall_resolution_multiple = 4.0;
+  /// model's decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's tolerance (default \f$64\f$).
+  double stall_resolution_multiple = 64.0;
   /// \brief Optional per-iteration trace callback (default empty).
   optimizer_trace trace;
 

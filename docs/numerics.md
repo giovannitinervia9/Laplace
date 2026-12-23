@@ -22217,3 +22217,13 @@ Left out: the first five columns of mvgaussian2 with one missing component at 20
 **Chosen.** The directional route above. A model whose response holds no NaN calls the kernels of the complete law, as before. A component missing in every unit is refused when the model is built, and an infinite value is not a missing one. Without starting values, the start of a coordinate uses its observed values only. The bounds of the unit tests are about three times the largest measured error of each output.
 
 **Open.** A faster precision form: factor the block Q_mm of the missing components alone, with log det = log det Q - log det Q_mm and the quadratic form as that of the complete unit with zero residual on the missing components minus its projection on them; not tried, and the subtraction has to be measured where the two terms cancel. Missing components in the Gaussian copula, and over matrix structures other than the log-Cholesky one, are refused; so are the multinomial and the Dirichlet, where a missing category changes the law. CUDA was not run.
+
+## The multiple of the stall rule: from 4 to 64 (2026-12-23)
+
+**What.** `stall_resolution_multiple` of `newton_optimizer` and `proximal_newton_optimizer`: a run whose line search finds no better point is a success when the decrement of the model is at most max(tolerance, m eps |f|). m was 4 and is 64.
+
+**Why.** Two converged runs ended `stalled`. SCAD at 0.1 of the largest lambda on the design d5 of `tests/optimizers/test_nonconvex_fits.cpp` (1e5 rows, proximal Newton): with 2 threads the decrement is 2.14e-10, 16 eps |f|, the coefficients within 6e-8 of the reference; with 5 threads the same fit converges. A Gaussian model with a logistic curve, 1e6 rows, on the card (Newton on the marginal criterion): decrement 7.7 eps |f|, the hyperparameter within 1e-4 standard errors of the optimum. The sum over many rows carries more than 4 eps |f| of rounding.
+
+**What it allows.** The decrement estimates how much f can still fall. With |f| = 6e4, 64 eps |f| is 8.5e-10; for f the negative log-likelihood a point with that decrement is about sqrt(2 * 8.5e-10) = 4e-5 standard errors from the minimum.
+
+**Measured.** gcc, the 30 MCP and SCAD fits of `tests/optimizers/test_nonconvex_fits.cpp` by proximal Newton from 0, at 1, 2, 3, 4, 5, 6 and 8 threads, with m = 4 and m = 64 in the same program: 210 fits each. With 4 one fit ends `stalled` (SCAD at 0.1 on d5, 2 threads, decrement 15.4 eps |f|); with 64 none does. Status aside, the two outputs are the same: iterations and decrement agree in every fit, since the rule is read only after a line search has failed. The case of the card was not run again.

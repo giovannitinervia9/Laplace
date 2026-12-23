@@ -724,9 +724,9 @@ void check_stall_at_resolution(const char* storage) {
   using Q = stall_quadratic<Curvature>;
   auto pn = tight_proximal_sparse();
   {
-    Q q(2.0);
+    Q q(50.0);
     const auto r = lo::minimize(pn, q, point({q.x0}));
-    MESSAGE(std::string(storage), ", decrement 2 eps |f|: status ", static_cast<int>(r.status), ", iterations ", r.iterations,
+    MESSAGE(std::string(storage), ", decrement 50 eps |f|: status ", static_cast<int>(r.status), ", iterations ", r.iterations,
             ", decrement ", r.decrement);
     CHECK(r.status == lo::optimizer_status::converged_at_resolution);
     CHECK(r.point(0) == q.x0);
@@ -738,10 +738,10 @@ void check_stall_at_resolution(const char* storage) {
     const auto r = lo::minimize(p1, q, point({q.x0}));
     CHECK_FALSE(lo::optimizer_succeeded(r.status));
   }
-  {  // not converged: a stall at 10 eps |f| stays a failure
-    Q q(10.0);
+  {  // not converged: a stall at 100 eps |f| stays a failure
+    Q q(100.0);
     const auto r = lo::minimize(pn, q, point({q.x0}));
-    MESSAGE(std::string(storage), ", decrement 10 eps |f|: status ", static_cast<int>(r.status));
+    MESSAGE(std::string(storage), ", decrement 100 eps |f|: status ", static_cast<int>(r.status));
     CHECK_FALSE(lo::optimizer_succeeded(r.status));
   }
   {  // a negative curvature: corrected or shifted, the decrement is NaN, and the stall stays a failure
@@ -757,8 +757,8 @@ void check_stall_at_resolution(const char* storage) {
 }  // namespace
 
 // A line search that cannot move x ends as converged_at_resolution when the model's decrement at x is finite
-// and at most max(tolerance, stall_resolution_multiple eps |f|) (4 by default), and as a failure otherwise:
-// at 2 eps |f| the run converges with the default and stalls with the multiple at 1; at 10 eps |f|, or with
+// and at most max(tolerance, stall_resolution_multiple eps |f|) (64 by default), and as a failure otherwise:
+// at 50 eps |f| the run converges with the default, at 2 it stalls with the multiple at 1; at 100 eps |f|, or with
 // a NaN decrement (a negative curvature, eigenvalue-corrected or shifted), it stays a failure. Both storages.
 TEST_CASE("engine inner fit: proximal Newton at a point converged to the resolution of f") {
   check_stall_at_resolution<lo::sparse_curvature_matrix>("sparse");
@@ -896,9 +896,9 @@ void check_newton_stall_at_resolution(const char* storage) {
   lo::newton_optimizer<> nt;
   nt.stop_rule.tolerance = 1e-14;
   {
-    Q q(2.0);
+    Q q(50.0);
     const auto r = lo::minimize(nt, q, point({q.x0}));
-    MESSAGE(std::string(storage), " Newton, decrement 2 eps |f|: status ", static_cast<int>(r.status), ", decrement ",
+    MESSAGE(std::string(storage), " Newton, decrement 50 eps |f|: status ", static_cast<int>(r.status), ", decrement ",
             r.decrement);
     CHECK(r.status == lo::optimizer_status::converged_at_resolution);
     CHECK(r.point(0) == q.x0);
@@ -910,9 +910,9 @@ void check_newton_stall_at_resolution(const char* storage) {
     CHECK_FALSE(lo::optimizer_succeeded(lo::minimize(n1, q, point({q.x0})).status));
   }
   {  // not converged
-    Q q(10.0);
+    Q q(100.0);
     const auto r = lo::minimize(nt, q, point({q.x0}));
-    MESSAGE(std::string(storage), " Newton, decrement 10 eps |f|: status ", static_cast<int>(r.status));
+    MESSAGE(std::string(storage), " Newton, decrement 100 eps |f|: status ", static_cast<int>(r.status));
     CHECK_FALSE(lo::optimizer_succeeded(r.status));
   }
   {  // a negative curvature: no Newton step, the decrement is NaN
@@ -929,7 +929,7 @@ void check_newton_stall_at_resolution(const char* storage) {
 
 // The same rule in newton_optimizer: a failed line search ends as converged_at_resolution when the Newton
 // decrement is finite and at most max(tolerance, stall_resolution_multiple eps |f|), and as a failure
-// otherwise (10 eps |f|; a negative curvature, with no Newton step and a NaN decrement). Both storages.
+// otherwise (100 eps |f|; a negative curvature, with no Newton step and a NaN decrement). Both storages.
 TEST_CASE("engine inner fit: Newton at a point converged to the resolution of f") {
   check_newton_stall_at_resolution<lo::sparse_curvature_matrix>("sparse");
   check_newton_stall_at_resolution<lo::dense_curvature_matrix>("dense");

@@ -49,7 +49,7 @@
 // The line search (Armijo by default) starts at s = 1. A failed search ends
 // the run: "stalled" when the step fell below the rounding of x, "line
 // search failed" otherwise, unless the Newton decrement at x is finite and at
-// most max(tolerance, m eps |f|), m = stall_resolution_multiple (4): then x is
+// most max(tolerance, m eps |f|), m = stall_resolution_multiple (64): then x is
 // converged to the resolution of f and the run ends "converged at resolution"
 // (Giovanni, 2026-11-28, the rule of proximal_newton.hpp). Measured: a Poisson glm
 // (n = 2000) stalled at 8 threads with the decrement at 1.46 eps |f|, its point
@@ -424,9 +424,9 @@ struct newton_optimizer {
    * \ingroup optimizers_second_order
    * \brief Multiple \f$m\f$ of \f$\varepsilon |f|\f$: a failed line search ends as `converged_at_resolution` when the
    * Newton decrement at \f$x\f$ is finite and at most \f$\max(\tau, m \varepsilon |f|)\f$, \f$\tau\f$ the stop rule's
-   * tolerance (default \f$4\f$).
+   * tolerance (default \f$64\f$).
    */
-  double stall_resolution_multiple = 4.0;
+  double stall_resolution_multiple = 64.0;
   /**
    * \ingroup optimizers_second_order
    * \brief Optional trace callback invoked at every new point with value, gradient, decrement, and accepted step length.
