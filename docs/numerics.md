@@ -21883,6 +21883,28 @@ One evaluation of `laplace_marginal_criterion` with 1000 groups of 6 Poisson row
 
 **What it says.** With one break-point the value is exact to rounding. With two, the panels where both fall are halved on the diagonal, which converges slowly: this sets the 1.2e-5. The error of the merging is larger and is governed by R. **Not covered:** K of three or more, responses other than the Gaussian, derivatives, speed, CUDA.
 
+## Merged histories of the break-points of one subject: gradient (2026-12-23)
+
+**What.** `break_point_histories_log_density_gradient()` and `break_point_histories_log_order_probability_gradient()` (`engine/break_point_histories_gradient.hpp`): the values of the previous entry with their derivatives in the prior mean and covariance, in the responses and in the observation variances, by one forward and one backward pass. The division of the components into merged groups is held fixed.
+
+**How.** Simulated subjects with 7 rows (5 for K = 3), the three kinds of change. The gradient against central differences of the value (step 1e-5, 1e-6 with merging), relative to the largest derivative in the same array when that exceeds 1; exact identities; for K = 3, the value against a direct sum over the triples of nodes. gcc.
+
+**Measured**, largest error:
+
+| Check | error |
+|---|---|
+| value with and without the gradient | 0 |
+| gradient of the density, no merging, K = 1, 2, 3 | 7.7e-9, 2.5e-10, 5.5e-9 |
+| gradient of the density, K = 2, R = 2 and 4 | 1.3e-9, 1.1e-9 |
+| gradient of the density, K = 3, R = 2 and 4 | 9.6e-10, 9.5e-10 |
+| gradient of the probability of the order, K = 1 to 3 | 1.9e-9 |
+| moving the mean of the level or of the slope against moving every response, K = 0 to 3 | 2.1e-15 |
+| K = 0, derivative in the responses against the closed form | 1.4e-15 |
+| value, K = 3, no merging, against the direct sum | 1.8e-15 |
+| value, K = 3, R = 8, against the direct sum: density, probability of the order | 5.4e-3, 1.7e-7 |
+
+**What it says.** The gradient is that of the returned value, merging included, up to the error of the differences. The direct sum confirms the recursion with three break-points. **Not covered:** K of four or more, second derivatives, speed, CUDA.
+
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 
 **What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.

@@ -560,6 +560,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_node_types.cpp
   engine/test_smooth_of_value.cpp
   engine/test_break_point_histories.cpp
+  engine/test_break_point_histories_gradient.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
   sparse/test_selected_inverse.cpp

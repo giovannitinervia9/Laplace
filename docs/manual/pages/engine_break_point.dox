@@ -41,9 +41,26 @@ When \f$N > R\f$ components arrive at node \f$q\f$, ordered by the previous brea
 \f]
 storing \f$\log W\f$ as the merged log weight.
 
+### Gradient
+
+\ref laplace::engine::break_point_histories_log_density_gradient "break_point_histories_log_density_gradient()" and \ref laplace::engine::break_point_histories_log_order_probability_gradient "break_point_histories_log_order_probability_gradient()", in `<laplace/engine/break_point_histories_gradient.hpp>`, return the same values as the two functions above and write the first derivatives in the arrays of \ref laplace::engine::break_point_gradient "break_point_gradient": in the prior mean, in the packed entries of the prior covariance, in the responses \f$y_j\f$ and in the variances \f$\sigma_j^2\f$. An entry of the covariance off the diagonal stands for the two symmetric entries of the matrix, so its derivative counts both. The order probability does not depend on the rows and leaves the last two arrays unwritten.
+
+The forward pass is the recursion above, with every stage kept. The backward pass carries the adjoint \f$(\bar l, \bar\mu, \bar V)\f$ of each component, the derivatives of the returned logarithm in its log weight, mean and covariance, from the last stage to the first. It starts from \f$\bar l = \exp(l - \mathrm{value})\f$ and \f$\bar\mu = 0\f$, \f$\bar V = 0\f$ at stage \f$K\f$. With \f$u = V a\f$, \f$e\f$ and \f$S\f$ of the row update, and \f$\bar V\f$ symmetric, a row is undone by
+\f[
+\bar e = \frac{\bar\mu^\top u}{S} - \bar l\, \frac{e}{S}, \qquad \bar S = \frac{\bar l}{2}\left(\frac{e^2}{S^2} - \frac{1}{S}\right) + \frac{u^\top \bar V u}{S^2} - \frac{e\, \bar\mu^\top u}{S^2}, \qquad \bar u = \frac{e\, \bar\mu - 2 \bar V u}{S},
+\f]
+\f[
+\bar\mu \leftarrow \bar\mu - \bar e\, a, \qquad \bar V \leftarrow \bar V + \bar S\, a a^\top + \frac{1}{2}\left(\bar u a^\top + a \bar u^\top\right),
+\f]
+where \f$\bar e\f$ and \f$\bar S\f$ are the contributions of the component to the derivatives in \f$y_j\f$ and \f$\sigma_j^2\f$. The adjoint of a merged group is shared among its arrivals through the derivatives of its mass, mean and covariance, and passes through the conditioning on \f$\psi_{k+1} = x_q\f$ to the history that each arrival came from.
+
+The work of the backward pass is proportional to that of the forward pass and does not depend on the number of derivatives. The memory grows as \f$(K + 1) Q R (n p_0 + p_0^2 / 2)\f$: \ref laplace::engine::break_point_histories_gradient_work_size "break_point_histories_gradient_work_size()" and \ref laplace::engine::break_point_histories_gradient_index_size "break_point_histories_gradient_index_size()" give the lengths of the two arrays.
+
+When components are merged, the derivative holds the division into groups fixed. The value has small jumps at the parameters where a component passes from one group to another; between two jumps the gradient is that of the returned value.
+
 ### Accuracy
 
-See \ref accuracy "How accuracy is measured" for general conventions. All errors below are maximum absolute errors measured on gcc; reference integrals for \f$K = 1\f$ and \f$K = 2\f$ were computed with mpmath (The mpmath development team, 2023) from the definition. Cases with \f$K \ge 3\f$ are not covered by the tests.
+See \ref accuracy "How accuracy is measured" for general conventions. All errors below are maximum absolute errors measured on gcc; reference integrals for \f$K = 1\f$ and \f$K = 2\f$ were computed with mpmath (The mpmath development team, 2023) from the definition. For \f$K = 3\f$ the reference is a direct sum over the triples of nodes; cases with \f$K \ge 4\f$ are not covered by the tests.
 
 | Check | Parameters | Measured max error (gcc) |
 |---|---|---|
@@ -51,13 +68,25 @@ See \ref accuracy "How accuracy is measured" for general conventions. All errors
 | \f$K = 1\f$ (\f$6\f$ cases) against mpmath | panels of \f$0.45\f$, \f$m = 8\f$ | \f$3.6 \times 10^{-15}\f$ (log) |
 | \f$K = 2\f$ (\f$3\f$ cases), no merging, against direct double sum on same nodes | density; probability | \f$3.6 \times 10^{-15}\f$; \f$4.4 \times 10^{-15}\f$ (log) |
 | \f$K = 2\f$ (\f$3\f$ cases), no merging, against mpmath | panels of \f$0.3\f$, \f$m = 8\f$ | \f$1.2 \times 10^{-5}\f$ (density); \f$5.9 \times 10^{-6}\f$ (prob.) |
+| \f$K = 3\f$ (\f$3\f$ cases), no merging, against direct triple sum on same nodes | density and probability | \f$1.8 \times 10^{-15}\f$ (log) |
+| \f$K = 3\f$, merging against direct triple sum | \f$R = 8\f$, density; probability | \f$5.4 \times 10^{-3}\f$; \f$1.7 \times 10^{-7}\f$ (log) |
 | \f$K = 2\f$, merging against no merging | \f$R = 1, 2, 4, 8\f$ | \f$3.3 \times 10^{-2}\f$, \f$1.1 \times 10^{-2}\f$, \f$3.5 \times 10^{-3}\f$, \f$9.5 \times 10^{-4}\f$ (log) |
 
 For \f$K = 2\f$ against mpmath, the error is that of the quadrature rule when two break-points lie in the same panel, which decreases slowly with panel width.
 
+The gradient was compared with central differences of the value for the three kinds of change, relative to the largest derivative in the same array when that exceeds \f$1\f$. The figures are the sum of the errors of the two routes.
+
+| Check of the gradient | Parameters | Measured max error (gcc) |
+|---|---|---|
+| Density, no merging | \f$K = 1\f$; \f$2\f$; \f$3\f$ | \f$7.7 \times 10^{-9}\f$; \f$2.5 \times 10^{-10}\f$; \f$5.5 \times 10^{-9}\f$ |
+| Density, merging with \f$R = 2\f$ and \f$4\f$ | \f$K = 2\f$; \f$3\f$ | \f$1.3 \times 10^{-9}\f$; \f$9.6 \times 10^{-10}\f$ |
+| Order probability | \f$K = 1, 2, 3\f$ | \f$1.9 \times 10^{-9}\f$ |
+| Shift of the prior mean of level or slope against the shift of all \f$y_j\f$ | \f$K = 0, \dots, 3\f$ | \f$2.1 \times 10^{-15}\f$ |
+| \f$K = 0\f$, derivative in \f$y\f$ against the closed form | | \f$1.4 \times 10^{-15}\f$ |
+
 ### Limits and memory
 
-Both `break_point_histories_log_density()` and `break_point_histories_log_order_probability()` return quiet NaN when `n_normals < 1`, \f$K > 0\f$ with no nodes, \f$K < 0\f$, \f$n < 0\f$, or when any predictive variance \f$S\f$ or break-point variance \f$V_{cc}\f$ is not positive. Calling \ref laplace::engine::break_point_node_count "break_point_node_count()" or \ref laplace::engine::break_point_make_nodes "break_point_make_nodes()" with \f$\mathrm{lo} \ge \mathrm{hi}\f$, \f$m\f$ outside \f$[1, 16]\f$, or \f$\mathrm{max\_width} \le 0\f$ returns \f$0\f$. The recursion performs no allocation and requires caller-supplied buffers of at least \ref laplace::engine::break_point_histories_work_size "break_point_histories_work_size()" `double` elements and \ref laplace::engine::break_point_histories_index_size "break_point_histories_index_size()" `int` elements.
+Both `break_point_histories_log_density()` and `break_point_histories_log_order_probability()` return quiet NaN when `n_normals < 1`, \f$K > 0\f$ with no nodes, \f$K < 0\f$, \f$n < 0\f$, or when any predictive variance \f$S\f$ or break-point variance \f$V_{cc}\f$ is not positive. Calling \ref laplace::engine::break_point_node_count "break_point_node_count()" or \ref laplace::engine::break_point_make_nodes "break_point_make_nodes()" with \f$\mathrm{lo} \ge \mathrm{hi}\f$, \f$m\f$ outside \f$[1, 16]\f$, or \f$\mathrm{max\_width} \le 0\f$ returns \f$0\f$. The gradient functions refuse the same arguments and then write quiet NaN in their arrays, except for a negative \f$K\f$ or \f$n\f$, where nothing is written. The recursion performs no allocation and requires caller-supplied buffers of at least \ref laplace::engine::break_point_histories_work_size "break_point_histories_work_size()" `double` elements and \ref laplace::engine::break_point_histories_index_size "break_point_histories_index_size()" `int` elements.
 
 ## References
 
