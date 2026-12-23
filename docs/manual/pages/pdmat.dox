@@ -103,6 +103,19 @@ In \ref laplace::pdmat::graph_pdmat "graph_pdmat", \f$M(\theta)\f$ is a correlat
 
 In \ref laplace::pdmat::matrix_log_corr_pdmat "matrix_log_corr_pdmat", the correlation matrix is parameterized through \ref laplace::bijector::matrix_log_corr_bijector "matrix_log_corr_bijector" (Archakov and Hansen, 2021; see \ref bijector_coupled "the coupled bijectors"). The \f$q = p(p - 1)/2\f$ unconstrained parameters \f$\theta\f$ are the strict lower triangle \f$u\f$ of \f$X = \log M\f$, giving \f$M = \exp X\f$ with exact unit diagonal, \f$\log\det M = \operatorname{tr} X\f$, and \f$M^{-1} = \exp(-X)\f$. `log_jacobian()` delegates to the bijector's `inverse_log_jacobian()` in strict lower-triangular reference coordinates. A permutation of the variables permutes \f$M\f$ and the parameters and changes nothing else. The compile-time descriptors are `unit_diagonal == true`, `closed_inverse == true`, `closed_factor == false`, and `has_density == true`.
 
+\anchor pdmat_log_cholesky_map
+## Log-Cholesky map
+
+Include `<laplace/pdmat/log_cholesky_map.hpp>` for \ref laplace::pdmat::log_cholesky_map "log_cholesky_map\<S\>". Given a positive definite structure `S` of dimension \f$d\f$ with \f$q\f$ parameters \f$\eta\f$ and lower-triangular Cholesky factor \f$L\f$ (\f$M(\eta) = L L^\top\f$, \f$L_{ii} > 0\f$), it maps \f$\eta\f$ to the \f$m = d(d + 1)/2\f$ log-Cholesky coordinates \f$\lambda(\eta)\f$ packed by rows: \f$\lambda_{\mathrm{packed\_index}(i, j)} = L_{ij}\f$ for \f$i > j\f$ and \f$\lambda_{\mathrm{packed\_index}(i, i)} = \log L_{ii}\f$. Here `rows()` returns \f$m\f$ and `cols()` returns \f$q\f$.
+
+Calling `fill(eta, order, table, w)` writes \f$\lambda(\eta)\f$ and all partial derivatives up to `order` (\f$0 \le \text{order} \le 4\f$) into `table`, using `scratch_size(order)` doubles in `w`. Entry `table[offset(K) + rank * rows() + row]` holds the order-\f$K\f$ derivative of \f$\lambda_{\text{row}}\f$ along the sorted \f$K\f$-tuple of lexicographic rank `rank` (\ref laplace::pdmat::sorted_tuple_rank "sorted_tuple_rank()"), where `offset(K)` is \f$m \sum_{k=0}^{K-1} \binom{q + k - 1}{k}\f$ (\ref laplace::pdmat::tuple_count "tuple_count()") and `table_size(order)` equals `offset(order + 1)`.
+
+When `S::closed_factor` is `true`, the derivatives of \f$L\f$ come from `structure.cholesky_dk()`. Otherwise, \f$L\f$ is factored from `structure.matrix()` and its derivatives along a tuple \f$K\f$ follow recursively from differentiating \f$L L^\top = M\f$:
+\f[
+L_K = L\,\Phi\!\left(L^{-1}\Bigl(M_K - \sum_{A} L_A L_{A^c}^\top\Bigr)L^{-\top}\right),
+\f]
+where \f$A\f$ runs over the proper non-empty subsets of the tuple with complement \f$A^c\f$, and \f$\Phi(\cdot)\f$ takes the lower triangle with half its diagonal. Diagonal entries are then converted in place to derivatives of \f$\log L_{ii}\f$ from highest order down to \f$0\f$. In `tests/pdmat/test_log_cholesky_map.cpp`, the two routes agree within \f$7.0 \times 10^{-14}\f$ of the largest entry of each order (\f$0\f$ to \f$4\f$, test bound \f$10^{-11}\f$), and central differences of step \f$10^{-5}\f$ agree within \f$10^{-6}\f$ relative.
+
 ## Start values from a matrix
 
 Every structure provides a host-only `params_from_matrix()` that takes a symmetric target matrix \f$\hat{M}\f$ (packed lower triangle by rows, the storage of `matrix()`) and writes unconstrained \f$\theta\f$ in the domain such that \f$M(\theta)\f$ approximates \f$\hat{M}\f$. Unit-diagonal structures read \f$\hat{M}\f$ as a covariance matrix and extract its correlations.
@@ -252,6 +265,9 @@ void eval_pdmat(const Kokkos::View<double*>& theta) {
 - \ref laplace::pdmat::factor_analytic_pdmat "factor_analytic_pdmat": Factor-analytic matrix structure.
 - \ref laplace::pdmat::graph_pdmat "graph_pdmat": Correlation matrix structure with zeros off an undirected graph.
 - \ref laplace::pdmat::matrix_log_corr_pdmat "matrix_log_corr_pdmat": Correlation matrix structure parameterized by the matrix logarithm correlation bijector.
+- \ref laplace::pdmat::log_cholesky_map "log_cholesky_map\<S\>": Map from a positive definite structure's parameters to log-Cholesky coordinates and their derivatives up to order 4.
+- \ref laplace::pdmat::tuple_count "tuple_count()": Number of non-decreasing \f$K\f$-tuples over an alphabet of size \f$n\f$.
+- \ref laplace::pdmat::sorted_tuple_rank "sorted_tuple_rank()": Lexicographic rank of a sorted \f$K\f$-tuple.
 - \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors()": Largest factor count \f$d\f$ satisfying Ledermann's bound for \f$p\f$.
 - \ref laplace::pdmat::pdmat_orders "pdmat_orders": CRTP base providing named derivative member functions.
 - \ref laplace::pdmat::pdmat_structure "pdmat_structure": Concept defining structured positive definite matrix requirements.

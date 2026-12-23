@@ -226,6 +226,9 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_student_t2.cpp
   distrib/test_mv_unit_multinomial.cpp
   distrib/test_mv_unit_dirichlet.cpp
+  distrib/test_copula_unit_covariance.cpp
+  distrib/test_copula_unit_precision.cpp
+  distrib/test_copula_law.cpp
   distrib/test_mvpowerexp.cpp
   distrib/test_mvpowerexp_s0.cpp
   distrib/test_mvpowerexp_s1.cpp
@@ -246,6 +249,7 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_unit_diagonal_inverse.cpp
   pdmat/test_graph.cpp
   pdmat/test_matrix_log_corr.cpp
+  pdmat/test_log_cholesky_map.cpp
   pdmat/test_params_from_matrix.cpp
   basis/test_bspline.cpp
   basis/test_cyclic_bspline.cpp
@@ -314,6 +318,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_criterion_gaussian.cpp
   engine/test_vector_criterion_student_t.cpp
   engine/test_vector_criterion_multinomial.cpp
+  engine/test_copula_inst.cpp
+  engine/test_copula_gaussian.cpp
+  engine/test_copula_criterion.cpp
+  engine/test_copula_fit.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp
@@ -558,6 +566,7 @@ if(TARGET laplace_formula)
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
+    engine/test_copula_nodes.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp
     engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)

@@ -1,0 +1,166 @@
+/**
+\defgroup distrib_elliptical_copula Gaussian copula
+\brief Gaussian copula distribution with heterogeneous continuous univariate margins selected at runtime from a compiled list.
+
+Defined in `<laplace/distrib/elliptical_copula.hpp>` as \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>", in namespace `laplace::distrib`, with specialized unit-derivative kernel \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>". It follows the interface of \ref distrib_multivariate "Multivariate". Every member and kernel function is marked `LAPLACE_HD` for execution on host CPUs and inside Kokkos kernels on the device. Against \f$260\f$-digit `mpmath` references on `gcc`, derivative outputs through order \f$4\f$ stay within \f$23.3\f$ units of \f$2^{-52}\f$ times the largest entry of each output on `unstructured_corr_pdmat`, `ar1_pdmat`, and `unit_diagonal_inverse_pdmat<ar1_pdmat>`, and reach \f$403\f$ units on `matrix_log_corr_pdmat`.
+
+## Definition and parametrization
+
+Consider a \f$d\f$-dimensional continuous observation \f$y = (y_0, \dots, y_{d-1}) \in \mathbb{R}^d\f$ whose \f$k\f$-th coordinate (\f$k = 0, \dots, d - 1\f$) follows a univariate continuous distribution with cumulative distribution function \f$F_k(\cdot; \theta_k)\f$, density \f$f_k(\cdot; \theta_k)\f$, and parameter vector \f$\theta_k \in \mathbb{R}^{p_k}\f$. Dependence among the components enters through the normal scores (see \ref distrib_normal_score "the normal score page")
+\f[
+z_k = \Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr) \qquad (k = 0, \dots, d - 1),
+\f]
+where \f$\Phi\f$ is the standard normal cumulative distribution function and \f$z = (z_0, \dots, z_{d-1})^\top\f$. Coupling \f$z\f$ with a zero-mean \f$d\f$-variate Gaussian of correlation matrix \f$R(\eta)\f$ parameterized by \f$\eta \in \mathbb{R}^q\f$ gives the copula log-density
+\f[
+\ell(y; \theta_0, \dots, \theta_{d-1}, \eta) = \log \mathcal{N}\bigl(z; 0, R(\eta)\bigr) + \sum_{k=0}^{d-1} \left[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\right],
+\f]
+where \f$\mathcal{N}(z; 0, R(\eta))\f$ denotes the density of the zero-mean \f$d\f$-variate normal distribution with covariance \f$R(\eta)\f$.
+
+The template parameter `E` chooses the parameterization of the Gaussian coupling:
+
+- With `E = mvgaussian1_distrib<S>` (\ref distrib_mvgaussian1 "mvgaussian1"), the matrix structure `S` supplies the correlation matrix \f$R(\eta) = M(\eta)\f$ and must satisfy `S::unit_diagonal == true`.
+- With `E = mvgaussian2_distrib<S>` (\ref distrib_mvgaussian2 "mvgaussian2"), the matrix structure `S` supplies the precision matrix \f$Q(\eta) = R(\eta)^{-1} = M(\eta)\f$ and must satisfy `S::unit_diagonal_inverse == true` (such as `unit_diagonal_inverse_pdmat`).
+
+The template pack `D...` lists the compiled univariate continuous distributions. Every margin type in `D...` must be continuous, trivially copyable, and store its `n_params` parameters as its first `double` fields. The constructor `(structure, {codes})` (or `(structure, codes, d, protos...)`) binds component \f$k\f$ at run time to entry `margin[k]` of `D...`. It throws `std::invalid_argument` if the number of codes differs from `structure.dim`, if \f$d < 2\f$ or \f$d > 16\f$ (`max_dim`), or if any code lies outside \f$[0, \text{sizeof...}(D))\f$.
+
+## Parameters, state, and support
+
+All \f$P = \sum_{k=0}^{d-1} p_k + q\f$ scalar parameters are concatenated into a single dense vector \f$\mathrm{par} = (\theta_0, \dots, \theta_{d-1}, \eta)\f$, where \f$p_k\f$ is `margin_param_count(k)` and \f$q\f$ is `structure.n_params()`. Accordingly, `n_params` equals \f$1\f$ (`parameters` of kind `vector`), `theta_size()` is \f$0\f$, `param_offset(0)` is \f$0\f$, and `param_size(0)` returns \f$P\f$. Member `margin_param_offset(k)` returns the starting index of \f$\theta_k\f$ in `par`, and `margin_param_offset(d)` gives the starting index of \f$\eta\f$. Every coordinate of \f$\theta_0, \dots, \theta_{d-1}\f$ and \f$\eta\f$ can carry its own linear predictor in a statistical model.
+
+The law satisfies \ref laplace::distrib::multivariate_distrib "multivariate_distrib" with `normalization = distrib_normalization::proper` and `kind = distrib_kind::continuous`. Calling `theta_state(theta, w)` returns a `state_type` pointing at the caller workspace `w` of `state_size()` doubles, while `scratch_size()` returns \f$P^2\f$ doubles. When any component \f$y_k\f$ lies outside the support of its marginal law, `logpdf()` returns \f$-\infty\f$ and every derivative member writes quiet `NaN`.
+
+In the fitting engine (\ref engine_vector_rows "vector-response row passes"), `elliptical_copula_distrib\<E, D...\>` is passed like any multivariate distribution with `response_dimension = d` and `distrib_instance`. The caller must supply the initial point `x0`, and only observed information is supported.
+
+## Derivative blocks and simulation
+
+`logpdf_dk<K, A...>(state, y, par, idx, out, w)` supports \f$K = 0\f$ with dense order \f$A \in \{0, 1, 2\}\f$ (returning the scalar value, the gradient of length \f$P\f$, or the packed lower-triangular Hessian indexed by `packed_index(i, j)`), and returns `false` when \f$K \ge 1\f$ because there are no indexed parameters. `logpdf_dy_dk<J, K, A...>()` forwards to `logpdf_dk<0, A...>()` when \f$J = K = 0\f$, returns `false` when \f$K \ge 1\f$, and for `J = 1, K = 0, A = 0` computes the gradient in \f$y\f$:
+\f[
+\frac{\partial \ell}{\partial y_k} = \frac{\partial \log f_k(y_k; \theta_k)}{\partial y_k} + (z_k - \ell_{1, k}) \frac{\partial z_k}{\partial y_k}, \qquad \frac{\partial z_k}{\partial y_k} = \exp\!\left(\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\right),
+\f]
+where \f$\ell_{1, k}\f$ is the \f$k\f$-th location entry of the inner Gaussian gradient.
+
+`rng(par, seed, unit, y, w)` draws one observation using `rng_scratch_size()` doubles in `w`. It generates \f$d\f$ independent standard normal variates \f$u_0, \dots, u_{d-1}\f$ via \ref laplace::distrib::standard_normal_by_inversion "standard_normal_by_inversion()" on \ref laplace::distrib::counter_uniform_source "counter_uniform_source" `{seed, unit}` (\ref distrib_generic "Generic routes"), obtains the lower-triangular Cholesky factor \f$L\f$ of `structure` at \f$\eta\f$ via \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>", and sets \f$z = L u\f$ when `E` is covariance-based or solves \f$L^\top z = u\f$ when `E` is precision-based. Each component is then inverted on the smaller tail via `distrib_quantile_from_log()` for \f$z_k \le 0\f$ and `distrib_quantile_from_log_upper()` for \f$z_k > 0\f$:
+\f[
+y_k = \begin{cases}
+F_k^{-1}\bigl(\exp(\log \Phi(z_k));\, \theta_k\bigr) & (z_k \le 0), \\
+F_k^{-1}\bigl(1 - \exp(\log \Phi(-z_k));\, \theta_k\bigr) & (z_k > 0).
+\end{cases}
+\f]
+
+## Unit derivative kernel
+
+The specialization \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>" implements the unit-level interface and contraction definitions (\f$M\f$, \f$c_3\f$, \f$C\f$, and \f$n\f$) of \ref distrib_mv_unit "Unit derivatives". The copula log-density is the unstructured log-Cholesky Gaussian unit kernel (`inner`) evaluated at observation \f$0\f$ and \f$N = d + m\f$ inner parameters \f$s = (\mu, \lambda)\f$ (\f$m = d(d + 1)/2\f$), where \f$\mu_k = -z_k(y_k; \theta_k)\f$ for \f$k = 0, \dots, d - 1\f$ and \f$\lambda = \lambda(\eta)\f$ is given by \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>", plus the marginal terms \f$\sum_{k=0}^{d-1} [\log f_k(y_k; \theta_k) + z_k^2/2 + \tfrac{1}{2}\log(2\pi)]\f$.
+
+The \f$P\f$ outer parameters \f$(\theta_0, \dots, \theta_{d-1}, \eta)\f$ partition into \f$d + 1\f$ independent blocks \f$b = 0, \dots, d\f$. Block \f$b = k < d\f$ maps \f$\theta_k\f$ (width \f$p_k\f$) to inner row \f$k\f$ (height \f$n_k = 1\f$) with derivative tables \f$G_k^{(K)} = -z_k^{(K)}\f$ from \ref distrib_normal_score "the normal score derivatives". Block \f$b = d\f$ maps \f$\eta\f$ (width \f$q\f$) to inner rows \f$d, \dots, d + m - 1\f$ (height \f$n_d = m\f$) with derivative tables \f$G_d^{(K)}\f$ from `log_cholesky_map<S>`. Because every inner coordinate depends on the outer parameters of its own block only, the Jacobian \f$J = \operatorname{diag}_b(G_b^{(1)})\f$ is block-diagonal of size \f$N \times P\f$.
+
+Let \f$\ell_1\f$ and \f$\ell_2\f$ denote the inner Gaussian kernel's gradient of length \f$N\f$ and Hessian of size \f$N \times N\f$. For orders \f$K = 1, \dots, \text{order}\f$, the weighted block tables are \f$W_d^{(K)} = \sum_{\text{row}=0}^{m-1} \ell_{1, d + \text{row}} G_d^{(K)}[\text{row}]\f$ for block \f$d\f$, and for each margin block \f$b = k < d\f$, writing \f$e_k = z_k - \ell_{1, k}\f$ and \f$\varphi_k = \log f_k(y_k; \theta_k)\f$,
+\f[
+\begin{aligned}
+W_{k, a}^{(1)} &= \varphi_{k, a} + e_k z_{k, a}, \\
+W_{k, ab}^{(2)} &= \varphi_{k, ab} + e_k z_{k, ab} + z_{k, a} z_{k, b}, \\
+W_{k, abc}^{(3)} &= \varphi_{k, abc} + e_k z_{k, abc} + z_{k, ab} z_{k, c} + z_{k, ac} z_{k, b} + z_{k, bc} z_{k, a}, \\
+W_{k, abcd}^{(4)} &= \varphi_{k, abcd} + e_k z_{k, abcd} + z_{k, abc} z_{k, d} + z_{k, abd} z_{k, c} + z_{k, acd} z_{k, b} + z_{k, bcd} z_{k, a} \\
+&\quad + z_{k, ab} z_{k, cd} + z_{k, ac} z_{k, bd} + z_{k, ad} z_{k, bc}.
+\end{aligned}
+\f]
+The first- and second-order outputs `d1()` and `d2()` are
+\f[
+g_b = W_b^{(1)}, \qquad H = J^\top \ell_2 J + \operatorname{diag}_b\bigl(W_b^{(2)}\bigr).
+\f]
+
+For contractions with a symmetric \f$P \times P\f$ matrix \f$M\f$ and \f$A\f$ outer directions \f$x_0, \dots, x_{A-1}\f$ (denoted \f$\xi_a\f$ on \ref distrib_mv_unit "Unit derivatives"), `set_directions()` maps each direction to \f$\xi_a^{\mathrm{in}} = J x_a\f$, forms \f$\ell x_a = \ell_2 \xi_a^{\mathrm{in}}\f$, contracts the second-order tables with \f$x_a\f$ to obtain \f$(K_a)_{i, p} = \sum_r G_{i, pr}^{(2)} x_{a, r}\f$ within each block \f$b\f$, and sets \f$\ell K_a = \ell_2 K_a\f$. Then `d3_contracted()` forms \f$J M\f$ and \f$M_{\mathrm{in}} = J M J^\top\f$, evaluates the inner kernel's \f$c_{3, \mathrm{in}}\f$ and \f$C_{a, \mathrm{in}}\f$ at \f$M_{\mathrm{in}}\f$, computes \f$g_{M, i} = \sum_{p, q} G_{i, pq}^{(2)} M_{pq}\f$, \f$h = c_{3, \mathrm{in}} + \ell_2 g_M\f$, and \f$v = \ell_2 J M\f$, and writes
+\f[
+\begin{aligned}
+c_3 &= J^\top h + 2 \sum_{i=0}^{N-1} G_i^{(2)} v_i + (W^{(3)} : M), \\
+C_a &= J^\top C_{a, \mathrm{in}} J + \ell K_a^\top J + (\ell K_a^\top J)^\top + \sum_{i=0}^{N-1} (\ell x_a)_i G_i^{(2)} + W^{(3)} x_a,
+\end{aligned}
+\f]
+where \f$(W^{(3)} : M)\f$ and \f$W^{(3)} x_a\f$ act within each diagonal block \f$b\f$. `d4_contracted()` must be called after `d3_contracted()` for the same matrix \f$M\f$, reusing \f$M_{\mathrm{in}}\f$, \f$J M\f$, \f$g_M\f$, \f$h\f$, \f$v\f$, and \f$C_{a, \mathrm{in}}\f$. After evaluating the inner kernel's fourth-order contraction \f$n_{ab, \mathrm{in}}\f$ at \f$M_{\mathrm{in}}\f$, it forms \f$(g_{Mt})_{i, p} = \sum_{q, r} G_{i, pqr}^{(3)} M_{qr}\f$, \f$(g_{Mx, a})_i = \sum_p (g_{Mt})_{i, p} x_{a, p}\f$, \f$Q_a = K_a (J M)^\top\f$, \f$K M_a = K_a M\f$, \f$(g_{ab})_i = \sum_p (K_a)_{i, p} x_{b, p}\f$, and the block matrices
+\f[
+Z_{b, qr} = 2 \sum_{i \in b} \sum_{p} G_{i, pqr}^{(3)} v_{i, p} + (W_b^{(4)} : M_{bb})_{qr},
+\f]
+giving for \f$0 \le a \le b < A\f$:
+\f[
+\begin{aligned}
+n_{ab} &= n_{ab, \mathrm{in}} + g_M^\top C_{a, \mathrm{in}} \xi_b^{\mathrm{in}} + h^\top g_{ab} + 2 \langle C_{b, \mathrm{in}}, Q_a \rangle + 2 \langle C_{a, \mathrm{in}}, Q_b \rangle \\
+&\quad + g_{Mx, a}^\top \ell x_b + g_{Mx, b}^\top \ell x_a + 2 \langle K M_a, \ell K_b \rangle + \sum_{b'=0}^d x_a^\top Z_{b'} x_b,
+\end{aligned}
+\f]
+with the Frobenius inner product \f$\langle X, Y \rangle = \sum_{i, j} X_{ij} Y_{ij}\f$.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured" for the error definitions. Reference values in `tests/data/reference/distrib_elliptical_copula.csv` are generated by `tools/reference/distrib_elliptical_copula.py` using `mpmath` (The mpmath development team, 2023) at \f$260\f$ decimal digits directly from the definition of the copula log-density, with parameter derivatives computed by central finite differences of step \f$10^{-40}\f$ over \f$5\f$ points per case and normal scores up to about \f$5\f$.
+
+The table below gives the worst errors measured on `gcc` (`tests/distrib/test_copula_unit_covariance.cpp` and `tests/distrib/test_copula_unit_precision.cpp`; CUDA was not run), in units of \f$2^{-52}\f$ of the largest entry of each output, with the test bound in parentheses:
+
+| Case | `value` | `d1` | `d2` | `c3` | `C` | `n` |
+|---|---|---|---|---|---|---|
+| `gaussian1`, `gamma1`; `unstructured_corr_pdmat` | 1.3 (6) | 9.1 (71) | 3.9 (14) | 2.5 (25) | 6.4 (20) | 6.2 (70) |
+| `weibull`, `student_t1`, `gamma1`; `unstructured_corr_pdmat` | 1.9 (6) | 23.3 (71) | 4.6 (14) | 8.2 (25) | 6.3 (20) | 23.0 (70) |
+| `gamma1`, `gamma1`, `student_t1`; `ar1_pdmat` | 1.4 (6) | 12.7 (71) | 2.1 (14) | 6.8 (25) | 3.7 (20) | 8.9 (70) |
+| `gaussian1`, `gamma1`, `gaussian1`; `matrix_log_corr_pdmat` | 10.9 (33) | 69.3 (210) | 86.0 (260) | 403 (1210) | 40.4 (122) | 312 (940) |
+| `gamma1`, `student_t1`, `gaussian1`; precision (`unit_diagonal_inverse_pdmat<ar1_pdmat>`) | 1.0 (4) | 2.5 (8) | 3.9 (12) | 6.5 (20) | 8.4 (26) | 7.6 (23) |
+
+With `gaussian1` margins, the law equals the multivariate Gaussian with covariance \f$D R D\f$ (`mvgaussian1_distrib<unit_diagonal_scaled_pdmat<S>>`), where \f$D\f$ is the diagonal matrix of standard deviations. In `tests/engine/test_copula_gaussian.cpp` on `gcc`, the value, gradient, and Hessian of the Laplace marginal criterion with correlated group effects agree within \f$4.4 \times 10^{-16}\f$ (test bound \f$10^{-13}\f$), and the inner fit agrees within the test bound of \f$10^{-13}\f$. In `tests/engine/test_copula_criterion.cpp`, the gradient and Hessian of the marginal criterion with `gamma1` and `weibull` margins agree with Richardson central differences within the test bound of \f$10^{-9}\f$. In `tests/distrib/test_copula_law.cpp`, `logpdf()` and `logpdf_dk()` match `mv_unit_kernel` within \f$10^{-14}\f$, `logpdf_dy_dk<1, 0>()` matches central differences within \f$10^{-7}\f$, at \f$\eta = 0\f$ for `ar1_pdmat` the log-density equals the sum of the marginal log-densities within \f$10^{-13}\f$, and across \f$200{,}000\f$ draws the sample means stay within \f$5\f$ standard errors and the sample normal-score correlation within \f$0.01\f$ of \f$\tanh \eta\f$.
+
+## Example
+
+The following example constructs a two-dimensional copula with `gamma1_distrib` and `weibull_distrib` margins and `unstructured_corr_pdmat`, evaluates the log-density and its gradient on the host, and simulates `n_units` observations inside a Kokkos kernel:
+
+\code{.cpp}
+#include <Kokkos_Core.hpp>
+#include <laplace/distrib/elliptical_copula.hpp>
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/weibull.hpp>
+#include <laplace/pdmat/unstructured.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+void copula_density_and_rng(int n_units, std::uint64_t seed) {
+  namespace ld = laplace::distrib;
+  namespace lp = laplace::pdmat;
+
+  using Copula = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<lp::unstructured_corr_pdmat>,
+                                               ld::gamma1_distrib, ld::weibull_distrib>;
+  const Copula law(lp::unstructured_corr_pdmat(2), {0, 1});
+  constexpr int P = 5;
+  const double par[P] = {2.5, 0.4, 1.8, 1.5, 0.7};
+  const double y_pt[2] = {2.3, 1.7};
+
+  std::vector<double> st_w(law.state_size());
+  std::vector<double> sc_w(law.scratch_size());
+  const auto st = law.theta_state(nullptr, st_w.data());
+  const double log_dens = law.logpdf(st, y_pt, par);
+  double grad[P];
+  law.template logpdf_dk<0, 1>(st, y_pt, par, nullptr, grad, sc_w.data());
+  (void)log_dens;
+
+  const int wsz = std::max(1, law.rng_scratch_size());
+  Kokkos::View<double*, Kokkos::LayoutRight> par_v("par", P);
+  Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", n_units, 2);
+  Kokkos::View<double**, Kokkos::LayoutRight> work("work", n_units, wsz);
+
+  auto hpar = Kokkos::create_mirror_view(par_v);
+  for (int k = 0; k < P; ++k) hpar(k) = par[k];
+  Kokkos::deep_copy(par_v, hpar);
+
+  Kokkos::parallel_for(
+      "copula_rng_sim", n_units, KOKKOS_LAMBDA(int i) {
+        law.rng(par_v.data(), seed, static_cast<std::uint64_t>(i), &y_v(i, 0), &work(i, 0));
+      });
+  Kokkos::fence();
+}
+\endcode
+
+## Module types
+
+- \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>" — Gaussian copula distribution with heterogeneous continuous univariate margins
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>" — specialized unit-derivative kernel for the Gaussian copula
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

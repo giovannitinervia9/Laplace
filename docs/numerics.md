@@ -21759,3 +21759,25 @@ The log-Jacobian of the logarithm, orders 0 to 2: 46, 5.5, 5.9 (its other orders
 **What was chosen.** Tables per value over its own directions, instead of tensors over all the predictors of the unit, whose size grows with the fourth power of their number. A formula is read through its program over its own inputs and composed by the run-time chain rule, also when it reads other formulas; the log-density of the unit as one program is not compiled for a vector law. A model of this kind needs no `smooth_distrib_list`.
 
 **Open.** No timing was taken, and CUDA was not run. Still refused for a vector response: a node of the response, the expected information in the criterion's determinant, order 5, a recursion, a latent class, and a value that depends on more than 12 directions.
+
+## Gaussian copula of continuous components (2026-12-23)
+
+**What.** `elliptical_copula_distrib<E, D...>` (`include/laplace/distrib/elliptical_copula.hpp`): d continuous components, each with its own univariate law and parameters, dependent through a correlation matrix R(eta) of their normal scores z_k = Phi^-1(F_k(y_k; theta_k)). R comes from a structure with unit diagonal, or its inverse from one whose inverse has it. Its unit kernel (`detail/elliptical_copula_unit.hpp`) gives value, gradient, Hessian and the contracted derivatives of orders 3 and 4. `pdmat::log_cholesky_map<S>` (`include/laplace/pdmat/log_cholesky_map.hpp`) gives the log-Cholesky coordinates of any structure with derivatives to order 4.
+
+**How.** The log-density is the unstructured log-Cholesky Gaussian kernel at y = 0 with mean -z and coordinates lambda(eta), plus log f_k + z_k^2/2 + log(2 pi)/2 per component. Each inner coordinate depends on the parameters of one block only (one block per component, one for eta), so the chain rule is done by block. A structure without a closed Cholesky factor has the derivatives of L from those of the matrix, by recursion over the subsets of the tuple.
+
+**Accuracy**, gcc, against mpmath with 260 digits from the definition of the density (`tools/reference/distrib_elliptical_copula.py`, 5 points per case, scores up to about 5), in units of 2^-52 of the largest entry of the output:
+
+| Components; structure | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|
+| Gaussian, gamma; unstructured | 1.3 | 9.1 | 3.9 | 2.5 | 6.4 | 6.2 |
+| Weibull, Student t, gamma; unstructured | 1.9 | 23.3 | 4.6 | 8.2 | 6.3 | 23.0 |
+| gamma, gamma, Student t; AR(1) | 1.4 | 12.7 | 2.1 | 6.8 | 3.7 | 8.9 |
+| Gaussian, gamma, Gaussian; matrix logarithm | 10.9 | 69.3 | 86.0 | 403 | 40.4 | 312 |
+| gamma, Student t, Gaussian; precision, inverse unit diagonal of AR(1) | 1.0 | 2.5 | 3.9 | 6.5 | 8.4 | 7.6 |
+
+`log_cholesky_map`: the route by recursion against the closed factor, orders 0 to 4: 5.6e-15, 2.6e-14, 5.3e-14, 5.7e-14, 7.0e-14 of the largest entry.
+
+In the engine (`tests/engine/test_copula_*.cpp`): with Gaussian components, against the multivariate Gaussian with covariance D R D, the fit agrees within 3.3e-16 and value, gradient and Hessian of the marginal criterion within 4.4e-16. With gamma and Weibull components and group effects, correlated or shared, gradient and Hessian of the criterion agree with central differences within 5.3e-11 and 9.3e-12 (absolute). A fit of 4000 simulated units with three components and an explanatory variable on the correlation converges in 4 iterations, every estimate within 2.2 standard errors of the truth. With the correlation parameter read through a formula of an earlier node, the row and outer passes agree with central differences of the order below within 1e-8 relative.
+
+**What it says.** The errors stay below 25 units except with the matrix logarithm, where they reach 403 (9e-14 relative). **Open:** the time per unit, the share of it spent on lambda(eta), which is computed for every unit even when all units share the same eta, and CUDA. **Chosen:** test bounds of about three times the largest measured error of each group of cases.

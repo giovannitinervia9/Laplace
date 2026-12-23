@@ -1,0 +1,414 @@
+// elliptical_copula_distrib<E, D...>: Gaussian copula with heterogeneous
+// univariate continuous margins chosen at runtime from the compiled list D...
+//
+// With normal scores z_k = Phi^-1(F_k(y_k; theta_k)), z = (z_1, ..., z_d),
+// and correlation matrix R (from E = mvgaussian1_distrib<S> with S::unit_diagonal,
+// or R = Q^-1 from E = mvgaussian2_distrib<S> with S::unit_diagonal_inverse):
+//
+//   log p(y; theta_1, ..., theta_d, eta)
+//     = log N(z; 0, R) + sum_k [ log f_k(y_k; theta_k) + z_k^2 / 2 + log(2 pi) / 2 ].
+//
+// All P = sum_k p_k + q parameters are concatenated in a single dense parameter
+// vector (theta_1, ..., theta_d, eta).
+#pragma once
+
+#include <laplace/core/config.hpp>
+#include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_normal_score.hpp>
+#include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/generic_rng.hpp>
+#include <laplace/distrib/multivariate_core.hpp>
+#include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/math/elementary.hpp>
+#include <laplace/math/normal.hpp>
+#include <laplace/pdmat/core.hpp>
+#include <laplace/pdmat/log_cholesky_map.hpp>
+
+#include <concepts>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <stdexcept>
+#include <type_traits>
+
+namespace laplace::distrib {
+
+namespace detail_copula {
+
+template <class E>
+struct elliptical_part;
+
+template <pdmat::pdmat_structure S>
+struct elliptical_part<mvgaussian1_distrib<S>> {
+  using structure_type = S;
+  static constexpr bool precision = false;
+  using inner_law = mvgaussian1_distrib<detail_mv_unit::log_chol>;
+  using unit = mv_unit_kernel<inner_law>;
+};
+
+template <pdmat::pdmat_structure S>
+struct elliptical_part<mvgaussian2_distrib<S>> {
+  using structure_type = S;
+  static constexpr bool precision = true;
+  using inner_law = mvgaussian2_distrib<detail_mv_unit::log_chol>;
+  using unit = mv_unit_kernel<inner_law>;
+};
+
+template <class S>
+concept has_unit_diagonal_inverse = requires {
+  { S::unit_diagonal_inverse } -> std::convertible_to<bool>;
+} && static_cast<bool>(S::unit_diagonal_inverse);
+
+// Recursive storage of the compiled univariate margin prototypes, dispatched by runtime code.
+template <class... D>
+struct margin_prototypes {
+  template <class F>
+  LAPLACE_HD void visit(int, F&&) const {}
+};
+
+template <class D, class... R>
+struct margin_prototypes<D, R...> {
+  D head{};
+  margin_prototypes<R...> tail{};
+
+  margin_prototypes() = default;
+  LAPLACE_HD explicit margin_prototypes(const D& h, const R&... r) : head(h), tail(r...) {}
+
+  template <class F>
+  LAPLACE_HD void visit(int code, F&& f) const {
+    if (code == 0) {
+      f(head);
+    } else {
+      tail.visit(code - 1, f);
+    }
+  }
+};
+
+template <class Dk>
+LAPLACE_HD Dk make_law(const Dk& proto, const double* theta) {
+  Dk d = proto;
+  std::memcpy(static_cast<void*>(&d), theta, static_cast<std::size_t>(Dk::n_params) * sizeof(double));
+  return d;
+}
+
+template <class D>
+constexpr void check_margin() {
+  static_assert(D::kind == distrib_kind::continuous,
+                "elliptical_copula_distrib: every margin must be a continuous distribution");
+  static_assert(std::is_trivially_copyable_v<D>,
+                "elliptical_copula_distrib: every margin must be trivially copyable");
+  static_assert(sizeof(D) >= static_cast<std::size_t>(D::n_params) * sizeof(double),
+                "elliptical_copula_distrib: every margin must store its parameters as its first doubles");
+}
+
+}  // namespace detail_copula
+
+/**
+ * \ingroup distrib_elliptical_copula
+ * \brief Gaussian copula distribution with continuous univariate margins selected from `D...`.
+ *
+ * Models \f$Y = (Y_1, \dots, Y_d)\f$ whose normal scores \f$z_k = \Phi^{-1}(F_k(Y_k; \theta_k))\f$
+ * follow a zero-mean multivariate Gaussian with correlation matrix \f$R(\eta)\f$ (covariance form
+ * `mvgaussian1_distrib<S>` with `S::unit_diagonal`) or precision \f$Q(\eta) = R(\eta)^{-1}\f$
+ * (precision form `mvgaussian2_distrib<S>` with `S::unit_diagonal_inverse`). All \f$P = \sum_k p_k + q\f$
+ * parameters are stored in one dense vector \f$(\theta_1, \dots, \theta_d, \eta)\f$.
+ *
+ * \tparam E Elliptical Gaussian coupling (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`).
+ * \tparam D Compiled list of univariate continuous margin distribution types.
+ */
+template <class E, class... D>
+struct elliptical_copula_distrib {
+  using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
+  static constexpr bool precision = detail_copula::elliptical_part<E>::precision;
+
+  static_assert(sizeof...(D) >= 1, "elliptical_copula_distrib: at least one margin type is required");
+  static_assert((true && ... && (detail_copula::check_margin<D>(), true)));
+  static_assert(precision || structure_type::unit_diagonal,
+                "elliptical_copula_distrib: covariance form requires S::unit_diagonal");
+  static_assert(!precision || detail_copula::has_unit_diagonal_inverse<structure_type>,
+                "elliptical_copula_distrib: precision form requires S::unit_diagonal_inverse == true");
+
+  /// Maximum supported copula dimension.
+  static constexpr int max_dim = 16;
+
+  /// Underlying correlation or unit-diagonal-inverse precision structure.
+  structure_type structure{};
+  /// Margin law index in `D...` for each coordinate \f$0 \le k < d\f$.
+  int margin[max_dim] = {};
+  /// Compiled list of univariate margin prototypes.
+  detail_copula::margin_prototypes<D...> prototypes{};
+
+  /// Normalization regime: proper.
+  static constexpr distrib_normalization normalization = distrib_normalization::proper;
+  /// Distribution kind: continuous.
+  static constexpr distrib_kind kind = distrib_kind::continuous;
+  /// Number of parameter slots: one dense parameter vector concatenating all margin and structure parameters.
+  static constexpr int n_params = 1;
+  /// Parameter descriptor for the concatenated parameter vector.
+  static constexpr distrib_mv_param_info params[n_params] = {
+      {"parameters", distrib_mv_param_kind::vector, -distrib_infinity, distrib_infinity, infinitely_smooth}};
+
+  /// Precomputed state holding caller workspace for the unit kernel.
+  struct state_type {
+    /// Workspace buffer of length `state_size()`.
+    double* w;
+  };
+
+  /// Default constructor.
+  elliptical_copula_distrib() = default;
+
+  /**
+   * \brief Construct from a matrix structure, margin codes, dimension, and margin prototypes.
+   * \param s Matrix structure of dimension \f$d \in [2, 16]\f$.
+   * \param codes Array of \p d margin indices in \f$[0, \text{sizeof...}(D))\f$.
+   * \param d Copula dimension (must equal `s.dim`).
+   * \param protos Prototypes for each compiled margin type in `D...`.
+   * \throws std::invalid_argument on invalid dimension or out-of-range margin code.
+   */
+  explicit elliptical_copula_distrib(const structure_type& s, const int* codes, int d, const D&... protos)
+      : structure(s), prototypes(protos...) {
+    if (d != s.dim || d < 2 || d > max_dim) {
+      throw std::invalid_argument("elliptical_copula_distrib: invalid dimension");
+    }
+    for (int k = 0; k < d; ++k) {
+      if (codes[k] < 0 || codes[k] >= static_cast<int>(sizeof...(D))) {
+        throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
+      }
+      margin[k] = codes[k];
+    }
+  }
+
+  /**
+   * \brief Construct from a matrix structure and an initializer list of margin codes with default prototypes.
+   * \param s Matrix structure of dimension \f$d \in [2, 16]\f$.
+   * \param codes Initializer list of \f$d\f$ margin indices in \f$[0, \text{sizeof...}(D))\f$.
+   * \throws std::invalid_argument on invalid length, dimension, or out-of-range margin code.
+   */
+  explicit elliptical_copula_distrib(const structure_type& s, std::initializer_list<int> codes)
+      : structure(s), prototypes() {
+    const int d = static_cast<int>(codes.size());
+    if (d != s.dim || d < 2 || d > max_dim) {
+      throw std::invalid_argument("elliptical_copula_distrib: invalid dimension");
+    }
+    int k = 0;
+    for (int c : codes) {
+      if (c < 0 || c >= static_cast<int>(sizeof...(D))) {
+        throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
+      }
+      margin[k++] = c;
+    }
+  }
+
+  /// Observation dimension \f$d\f$.
+  LAPLACE_HD int dim() const { return structure.dim; }
+  /// Number of \f$y\f$ coordinates for derivatives in \f$y\f$ (`dim()`).
+  LAPLACE_HD int y_coord_size() const { return structure.dim; }
+
+  /// Number of parameters of margin \p k.
+  LAPLACE_HD int margin_param_count(int k) const {
+    int p = 0;
+    prototypes.visit(margin[k], [&](const auto& proto) {
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      p = Dk::n_params;
+    });
+    return p;
+  }
+
+  /// Starting offset of margin \p k's parameters in the concatenated parameter vector.
+  LAPLACE_HD int margin_param_offset(int k) const {
+    int off = 0;
+    for (int i = 0; i < k; ++i) off += margin_param_count(i);
+    return off;
+  }
+
+  /// Total number of scalar parameters \f$P = \sum_k p_k + q\f$.
+  LAPLACE_HD int param_size(int j) const {
+    (void)j;
+    return margin_param_offset(structure.dim) + structure.n_params();
+  }
+
+  /// Offset of parameter slot \p j (always 0).
+  LAPLACE_HD int param_offset(int j) const { return (void)j, 0; }
+  /// Number of indexed parameters (0: all parameters live in the single dense vector).
+  LAPLACE_HD int theta_size() const { return 0; }
+
+  /// Workspace doubles backing `state_type`.
+  LAPLACE_HD int state_size() const { return mv_unit_kernel<elliptical_copula_distrib>(*this).scratch_size(2, 0); }
+
+  /// Workspace doubles required by `logpdf_dk` and `logpdf_dy_dk` (\f$P^2\f$).
+  LAPLACE_HD int scratch_size() const {
+    const int P = param_size(0);
+    return P * P;
+  }
+
+  /// Build a `state_type` pointing into caller workspace `w`.
+  LAPLACE_HD state_type theta_state(const double* theta, double* w) const {
+    (void)theta;
+    return state_type{w};
+  }
+
+  /// Evaluate the copula log-density at observation `y` and parameters `par`.
+  LAPLACE_HD double logpdf(const state_type& st, const double* y, const double* par) const {
+    const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
+    const auto u = kern.prepare(y, par, 0, 0, st.w);
+    return kern.value(u);
+  }
+
+  /**
+   * \brief Evaluate derivatives of the log-density with respect to the dense parameter vector (order `A` in `{0, 1, 2}`).
+   *
+   * Returns `false` for `K >= 1` (there are no indexed parameters). For `A = 2`, writes the Hessian
+   * packed by rows of the lower triangle (`entry (i, j)` at `i(i+1)/2 + j`).
+   */
+  template <int K, int... A>
+  LAPLACE_HD bool logpdf_dk(const state_type& st, const double* y, const double* par, const int* idx, double* out,
+                            double* w) const {
+    constexpr int ord = detail_mv::dense_order<A...>();
+    static_assert(K >= 0 && ord >= 0 && ord <= 2, "elliptical_copula_distrib::logpdf_dk supports A in {0, 1, 2}");
+    (void)idx;
+    if constexpr (K >= 1) {
+      (void)st;
+      (void)y;
+      (void)par;
+      (void)out;
+      (void)w;
+      return false;
+    } else {
+      const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
+      if constexpr (ord == 0) {
+        (void)w;
+        const auto u = kern.prepare(y, par, 0, 0, st.w);
+        out[0] = kern.value(u);
+        return true;
+      } else if constexpr (ord == 1) {
+        (void)w;
+        const auto u = kern.prepare(y, par, 1, 0, st.w);
+        kern.d1(u, out);
+        return true;
+      } else {
+        const auto u = kern.prepare(y, par, 2, 0, st.w);
+        kern.d2(u, w);
+        const int P = param_size(0);
+        for (int i = 0; i < P; ++i) {
+          for (int j = 0; j <= i; ++j) {
+            out[pdmat::packed_index(i, j)] = w[i * P + j];
+          }
+        }
+        return true;
+      }
+    }
+  }
+
+  /**
+   * \brief Evaluate derivatives of the log-density with respect to \f$y\f$ (`J = 0` or `J = 1, A = 0`).
+   *
+   * Returns `false` for `K >= 1`. For `J = 1, K = 0, A = 0`, computes
+   * \f$\partial_{y_k} \ell = \partial_{y_k} \log f_k + (z_k - (R^{-1} z)_k) \frac{\partial z_k}{\partial y_k}\f$.
+   */
+  template <int J, int K, int... A>
+  LAPLACE_HD bool logpdf_dy_dk(const state_type& st, const double* y, const double* par, const int* idx, double* out,
+                               double* w) const {
+    constexpr int ord = detail_mv::dense_order<A...>();
+    if constexpr (K >= 1) {
+      (void)st;
+      (void)y;
+      (void)par;
+      (void)idx;
+      (void)out;
+      (void)w;
+      return false;
+    } else if constexpr (J == 0) {
+      return logpdf_dk<0, A...>(st, y, par, idx, out, w);
+    } else {
+      static_assert(J == 1 && ord == 0,
+                    "elliptical_copula_distrib::logpdf_dy_dk supports J = 0 or (J = 1, A = 0)");
+      (void)idx;
+      (void)w;
+      const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
+      const auto u = kern.prepare(y, par, 1, 0, st.w);
+      const int d = structure.dim;
+      if (!u.valid) {
+        const double nan = math::detail::quiet_nan();
+        for (int k = 0; k < d; ++k) out[k] = nan;
+        return true;
+      }
+      int off = 0;
+      for (int k = 0; k < d; ++k) {
+        const double yk = y[k];
+        const double zk = u.z[k];
+        const double fk = u.fk[k];
+        const double l1k = u.l1[k];
+        prototypes.visit(margin[k], [&](const auto& proto) {
+          using Dk = std::remove_cvref_t<decltype(proto)>;
+          const Dk dk = detail_copula::make_law(proto, par + off);
+          const double df_dy = detail_normal_score::eval_logpdf_dy_dk<1, 0>(dk, yk)[0];
+          const double dz_dy = math::exp(fk + 0.5 * zk * zk + detail_normal_score::half_log_2pi);
+          out[k] = df_dy + (zk - l1k) * dz_dy;
+          off += Dk::n_params;
+        });
+      }
+      return true;
+    }
+  }
+
+  /// Number of workspace doubles required by `rng()`.
+  LAPLACE_HD int rng_scratch_size() const {
+    const pdmat::log_cholesky_map<structure_type> map{structure};
+    return map.table_size(0) + map.scratch_size(0) + structure.dim;
+  }
+
+  /**
+   * \brief Draw one observation `y` from the copula at `par` using `counter_uniform_source{seed, unit}`.
+   * \param par Concatenated parameter vector of length `param_size(0)`.
+   * \param seed Global random seed.
+   * \param unit Observation index.
+   * \param y Output observation array of length `dim()`.
+   * \param w Caller scratch buffer of at least `rng_scratch_size()` doubles.
+   */
+  LAPLACE_HD void rng(const double* par, std::uint64_t seed, std::uint64_t unit, double* y, double* w) const {
+    const int d = structure.dim;
+    const pdmat::log_cholesky_map<structure_type> map{structure};
+    const int eta_off = margin_param_offset(d);
+    double* L = w;
+    double* z = L + map.table_size(0);
+    double* ws = z + d;
+
+    map.fill(par + eta_off, 0, L, ws);
+    for (int i = 0; i < d; ++i) {
+      const int diag = pdmat::packed_index(i, i);
+      L[diag] = math::exp(L[diag]);
+    }
+
+    counter_uniform_source src{seed, unit};
+    for (int k = 0; k < d; ++k) z[k] = standard_normal_by_inversion(src);
+    for (int i = d - 1; i >= 0; --i) {
+      if constexpr (precision) {
+        double t = z[i];
+        for (int k = i + 1; k < d; ++k) t -= L[pdmat::packed_index(k, i)] * z[k];
+        z[i] = t / L[pdmat::packed_index(i, i)];
+      } else {
+        double t = 0.0;
+        for (int k = 0; k <= i; ++k) t += L[pdmat::packed_index(i, k)] * z[k];
+        z[i] = t;
+      }
+    }
+
+    int off = 0;
+    for (int k = 0; k < d; ++k) {
+      const double zk = z[k];
+      prototypes.visit(margin[k], [&](const auto& proto) {
+        using Dk = std::remove_cvref_t<decltype(proto)>;
+        const Dk dk = detail_copula::make_law(proto, par + off);
+        y[k] = (zk <= 0.0) ? distrib_quantile_from_log(dk, math::log_Phi(zk))
+                           : distrib_quantile_from_log_upper(dk, math::log_Phi(-zk));
+        off += Dk::n_params;
+      });
+    }
+  }
+};
+
+}  // namespace laplace::distrib
+
+#include <laplace/distrib/detail/elliptical_copula_unit.hpp>

@@ -62,7 +62,7 @@ void eval_mv_unit(const Kokkos::View<const double**, Kokkos::LayoutRight>& y,
 
 ## Routes
 
-Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation. For \ref distrib_multinomial "multinomial_distrib" and \ref distrib_dirichlet "dirichlet_distrib", `mv_unit_kernel\<D\>` also specializes to one shared directional implementation, distinct from the elliptical route.
+Two routes implement the kernel. The general route \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" works for any qualifying distribution `D`, reading each distinct derivative entry from `logpdf_dk` (or `logpmf_dk` for discrete laws) and contracting it into the outputs; it is the default of `mv_unit_kernel\<D\>`. For \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over the log-Cholesky structure `unstructured_pdmat<log_cholesky_bijector>`, `mv_unit_kernel\<D\>` specializes to one shared directional implementation. For \ref distrib_multinomial "multinomial_distrib" and \ref distrib_dirichlet "dirichlet_distrib", `mv_unit_kernel\<D\>` also specializes to one shared directional implementation, distinct from the elliptical route. For \ref distrib_elliptical_copula "elliptical_copula_distrib\<E, D...\>", `mv_unit_kernel\<D\>` specializes to a block-wise chain rule over the normal scores and \ref pdmat_log_cholesky_map "log_cholesky_map\<S\>" composed with the Gaussian kernel.
 
 ## Formulas of the elliptical route
 
@@ -148,7 +148,7 @@ Microseconds per unit on one thread, gcc, the best of three runs of `benchmarks/
 
 ## Module types and functions
 
-- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws, `multinomial_distrib`, and `dirichlet_distrib`
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for log-Cholesky Gaussian and Student t laws, `multinomial_distrib`, `dirichlet_distrib`, and `elliptical_copula_distrib<E, D...>`
 - \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" — general unit-derivative kernel reading distinct derivative entries from `logpdf_dk` or `logpmf_dk`
 - \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
 - \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`
