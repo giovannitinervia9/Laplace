@@ -21758,7 +21758,19 @@ The log-Jacobian of the logarithm, orders 0 to 2: 46, 5.5, 5.9 (its other orders
 
 **What was chosen.** Tables per value over its own directions, instead of tensors over all the predictors of the unit, whose size grows with the fourth power of their number. A formula is read through its program over its own inputs and composed by the run-time chain rule, also when it reads other formulas; the log-density of the unit as one program is not compiled for a vector law. A model of this kind needs no `smooth_distrib_list`.
 
-**Open.** No timing was taken, and CUDA was not run. Still refused for a vector response: a node of the response, the expected information in the criterion's determinant, order 5, a recursion, a latent class, and a value that depends on more than 12 directions.
+**Speed.** gcc, one thread, no other build running, the median of three runs of each program alternated with its parent `a596311`; each run reports its best repetition. `benchmarks/engine_vector_unit.cpp`: 20000 units, four responses, `mvgaussian1` with 14 parameters, two covariates and an intercept in each predictor; the first mean is read directly, through a link, through a formula of one predictor, through a formula of three predictors (a loading), or as the smooth of a predictor (Legendre, 8 functions). Milliseconds, and in brackets the ratio to the direct model:
+
+| first mean | value | gradient | observed information | order 3 | order 4, one direction |
+|---|---|---|---|---|---|
+| direct | 2.09 | 4.06 | 40.2 | 67.8 | 160 |
+| log link | 2.36 (1.13) | 4.43 (1.09) | 41.5 (1.03) | 79.3 (1.17) | 182 (1.14) |
+| formula exp(a) | 3.02 (1.44) | 5.17 (1.27) | 53.3 (1.33) | 82.9 (1.22) | 189 (1.18) |
+| formula a + b c | 2.96 (1.42) | 5.36 (1.32) | 60.2 (1.50) | 94.3 (1.39) | 224 (1.40) |
+| smooth | 3.30 (1.58) | 6.28 (1.55) | 74.3 (1.85) | 145 (2.15) | 398 (2.48) |
+
+Models with a scalar response (`benchmarks/engine_node_layer.cpp`, 32 timings: row gradient and observed information, outer passes of orders 4 and 5, 2 to 8 nodes, with and without a smooth): new over parent between 0.98 and 1.024, geometric mean 1.000, where the runs of one same program differ by up to 9 per cent. The vector models that existed before take between 0.87 and 1.09 of the parent's time.
+
+**Open.** CUDA was not run. Still refused for a vector response: a node of the response, the expected information in the criterion's determinant, order 5, a recursion, a latent class, and a value that depends on more than 12 directions.
 
 ## Gaussian copula of continuous components (2026-12-23)
 
