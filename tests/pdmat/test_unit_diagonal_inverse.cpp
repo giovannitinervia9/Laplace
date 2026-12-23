@@ -63,30 +63,16 @@ void check_host_identities(const S& s, const std::vector<double>& theta) {
 
 }  // namespace
 
-TEST_CASE("correlation structures: unit_diagonal_inverse reference cases") {
-  // about twice the errors measured with gcc; rows M, M^-1, L, log det, columns orders 0 to 6
+TEST_CASE("correlation structures: unit_diagonal_inverse reference cases, AR(1)") {
+  // about twice the errors measured with gcc, or 1.5 times those of the CUDA build where these are larger;
+  // rows M, M^-1, L, log det, columns orders 0 to 6
 
   const lp::unit_diagonal_inverse_pdmat<lp::ar1_pdmat> inv_ar1(lp::ar1_pdmat(4));
-  const double bound_inv_ar1[4][7] = {{4, 4, 4, 4, 7.3, 6.4, 20},
+  const double bound_inv_ar1[4][7] = {{4, 4, 4, 4, 7.3, 11, 20},
       {4, 4.1, 7.7, 38, 170, 790, 3800},
       {4, 4, 6, 14, 41, 68, 360},
-      {23, 4.1, 6.3, 28, 120, 470, 1900}};
+      {23, 4.1, 14, 45, 120, 470, 1900}};
   laplace_test_corr::check_case("inv_ar1", inv_ar1, bound_inv_ar1);
-
-  const lp::unit_diagonal_inverse_pdmat<lp::unstructured_corr_pdmat> inv_corr(lp::unstructured_corr_pdmat(3));
-  const double bound_inv_corr[4][7] = {{4, 5.7, 7.5, 14, 23, 28, 54},
-      {4, 4, 12, 57, 440, 2000, 3600},
-      {4, 4, 4.1, 11, 39, 160, 760},
-      {5.8, 4, 4, 27, 83, 65, 660}};
-  laplace_test_corr::check_case("inv_corr", inv_corr, bound_inv_corr);
-
-  const lp::graph_pdmat chain(4, {{1, 0}, {2, 1}, {3, 2}});
-  const lp::unit_diagonal_inverse_pdmat<lp::graph_pdmat> inv_graph(chain);
-  const double bound_inv_graph[4][7] = {{4, 4, 4, 8.2, 15, 160, 84},
-      {4, 4, 6.4, 8, 30, 24, 85},
-      {4, 4, 4, 5.1, 20, 28, 45},
-      {5.7, 4, 5.4, 4, 15, 8.5, 26}};
-  laplace_test_corr::check_case("inv_graph", inv_graph, bound_inv_graph);
 }
 
 TEST_CASE("correlation structures: unit_diagonal_inverse host identities and zeros") {

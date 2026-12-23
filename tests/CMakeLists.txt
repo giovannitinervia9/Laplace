@@ -247,6 +247,8 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_reduced_rank.cpp
   pdmat/test_weighted_sum.cpp
   pdmat/test_unit_diagonal_inverse.cpp
+  pdmat/test_unit_diagonal_inverse_graph.cpp
+  pdmat/test_unit_diagonal_inverse_unstructured.cpp
   pdmat/test_graph.cpp
   pdmat/test_matrix_log_corr.cpp
   pdmat/test_log_cholesky_map.cpp

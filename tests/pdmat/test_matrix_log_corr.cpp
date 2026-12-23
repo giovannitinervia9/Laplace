@@ -63,10 +63,10 @@ TEST_CASE("correlation structures: matrix_log_corr_pdmat reference cases") {
   laplace_test_corr::check_case("log3", s3, bound_log3);
 
   const lp::matrix_log_corr_pdmat s4(4);
-  const double bound_log4[4][7] = {{11, 11, 8.1, 6.4, 25, 42, 32},
+  const double bound_log4[4][7] = {{11, 11, 8.1, 6.4, 25, 42, 51},
       {23, 12, 27, 19, 14, 25, 19},
       {0, 0, 0, 0, 0, 0, 0},
-      {110, 9.2, 7.6, 4, 4, 5.5, 9.6}};
+      {110, 9.2, 7.6, 4, 4, 5.5, 16}};
   laplace_test_corr::check_case("log4", s4, bound_log4);
 }
 
