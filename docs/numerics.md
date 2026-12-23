@@ -21683,3 +21683,25 @@ A Gaussian model written with each curve against the same model with the usual f
 **What it says.** Where a curve has an exponential of an exponential far from its centre, the error is that of the exponent: 40 for `exp(-r t)` at `r t = 37`, 220 for the gamma pulse of shape 20 at `t = 1e-4`, where the exponent is -185. The largest error of `compartment1` is at an absorption rate 20 times below the elimination rate and `D = 4`, `t = 200` (`ke t = 27`): the derivatives in the elimination rate are sums of terms of size `(ke t)^k` that nearly cancel, and about nine digits are left at order 5 and seven at order 6. At the other 19 points of that curve the largest errors of orders 0 to 6 are 28.4, 59.0, 57.2, 93.2, 142, 327 and 560. `michaelis_menten` loses three digits at order 6 at `x = 1e-6`.
 
 **Open.** CUDA was not run; the time of a fit was not measured for these curves.
+
+## Three structures for correlation matrices: an inverse with unit diagonal, zeros given by a graph, the logarithm (2026-12-23)
+
+**What.** `unit_diagonal_inverse_pdmat<C>` (M = D C D with D = diag(sqrt(diag(C^-1))), so that M^-1 is a correlation matrix and M keeps the zeros of C), `graph_pdmat` (unit diagonal, M_ij = 0 for the pairs that are not edges, one free parameter per edge, at most 16 variables) and `matrix_log_corr_pdmat` over `matrix_log_corr_bijector` (the off-diagonal entries of log R are free; Archakov and Hansen, 2021). All have M, M^-1 and log det M with their derivatives to order 6; the first two also the Cholesky factor, the third the log-Jacobian.
+
+**How.** The first two differentiate their recursions over the subsets of the tuple. In the third the diagonal x of X = log R is the minimum of tr exp X(x) - sum x_i, strictly convex, by Newton with its exact Hessian and a line search; the derivatives come from the truncated Taylor arithmetic of the matrix logarithm, with the diagonal corrected once per order by the same Hessian. The published iteration for x is a fixed point; Newton was preferred because its convergence is quadratic for every R; the two were not timed against each other.
+
+**Accuracy**, gcc, against mpmath with 110 digits from the definitions (`tools/reference/pdmat_correlation.py`, 1888 rows), in units of 2^-52 of the largest entry of the derivative or of the quantity itself, whichever is larger; the worst over the points, orders 0 to 6:
+
+| Structure | M | M^-1 | L | log det M |
+|---|---|---|---|---|
+| inverse unit diagonal, AR(1), p = 4 | 1.7, 1.4, 1.7, 1.5, 3.4, 3.0, 9.5 | 1, 1.9, 3.6, 18, 79, 375, 1790 | 1.9, 0.9, 2.8, 6.4, 19, 32, 167 | 11, 1.9, 3.0, 13, 55, 223, 883 |
+| inverse unit diagonal, unstructured, p = 3 | 1.8, 2.7, 3.5, 6.3, 11, 13, 26 | 0.5, 1.4, 5.3, 27, 205, 909, 1670 | 1.0, 1.4, 1.9, 4.8, 18, 75, 358 | 2.7, 1.3, 1.7, 12, 39, 31, 312 |
+| inverse unit diagonal, chain, p = 4 | 1.0, 1.0, 1.3, 3.9, 6.9, 75, 40 | 0.5, 1, 3.0, 3.8, 14, 11, 40 | 0.8, 0.8, 1.2, 2.4, 9.1, 13, 21 | 2.7, 1.0, 2.5, 1.3, 6.8, 4.0, 12 |
+| graph, chain, p = 4 | 0.5, 0.5, 1, 1.5, 4.1, 4.0, 7.2 | 1.4, 0.7, 0.9, 3.6, 16, 45, 159 | 0.5, 0.5, 1, 2, 3.4, 5.1, 7.2 | 0.5, 0, 0.1, 0.5, 0.9, 2.6, 2.4 |
+| graph, cycle, p = 5 | 1, 0.5, 1, 1.7, 3.4, 4.5, 7.5 | 1.9, 3.6, 4.8, 6.3, 14, 17, 86 | 1, 0.5, 1.5, 2.2, 3.4, 5.1, 7.5 | 0.7, 0.5, 0.6, 1.8, 1.9, 4.7, 2.3 |
+| logarithm, p = 3 | 1.4, 2, 2.5, 2.9, 4.7, 9, 11 | 17, 5.4, 7.0, 7.8, 8.4, 13, 16 | | 49, 5.5, 3.1, 1.6, 2.3, 1.6, 1.6 |
+| logarithm, p = 4 | 4.9, 5, 3.8, 3, 12, 20, 15 | 11, 5.7, 13, 8.8, 6.5, 11, 8.8 | | 52, 4.4, 3.6, 1.6, 1.2, 2.6, 4.5 |
+
+The log-Jacobian of the logarithm, orders 0 to 2: 46, 5.5, 5.9 (its other orders and the forward map agree with central differences of the order below within 1e-5). The search for x succeeds for uniform u up to 200 in absolute value at p = 2, 5, 10, 20, with |R_ij| <= 1 + 1e-12.
+
+**What it says.** The three structures lose few digits: the largest error, 1790 units, is 4e-13 relative, at order 6 of M^-1. **Open:** the time per call and CUDA. **Chosen:** a test bound of about twice each measured error.

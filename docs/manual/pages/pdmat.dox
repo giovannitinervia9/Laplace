@@ -2,13 +2,13 @@
 \defgroup pdmat Positive definite structures
 \brief Structured symmetric positive definite matrices with exact values, log-determinants, inverses, Cholesky factors, and derivatives to order 6.
 
-Functions in this module are marked `LAPLACE_HD` for host and Kokkos device execution, except host-only \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors()" and `params_from_matrix()`. Include `<laplace/pdmat/core.hpp>` with `diagonal.hpp`, `scaled_identity.hpp`, `compound_symmetry.hpp`, `ar1.hpp`, `toeplitz.hpp`, `unstructured.hpp`, `unit_diagonal_scaled.hpp`, or `factor_analytic.hpp`.
+Functions in this module are marked `LAPLACE_HD` for host and Kokkos device execution, except host-only \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors()", `params_from_matrix()`, and the edge-list constructor of `graph_pdmat`. Include `<laplace/pdmat/core.hpp>` with `diagonal.hpp`, `scaled_identity.hpp`, `compound_symmetry.hpp`, `ar1.hpp`, `toeplitz.hpp`, `unstructured.hpp`, `unit_diagonal_scaled.hpp`, `unit_diagonal_inverse.hpp`, `factor_analytic.hpp`, `graph.hpp`, or `matrix_log_corr.hpp`.
 
-Each structure holds dimension \f$p \ge 1\f$ in `dim`, parameter count \f$q\f$ via `n_params()`, and scratch requirement via `scratch_size()`. Symmetric matrices and lower Cholesky factors use row-major packed lower-triangular storage indexed by \ref laplace::pdmat::packed_index "packed_index(i, j)" (\f$i(i + 1)/2 + j\f$, \f$0 \le j \le i < p\f$), of length \ref laplace::pdmat::packed_size "packed_size(p)" (\f$p(p + 1)/2\f$). Across orders 0–6, diagonal, compound symmetry, AR(1), and unstructured structures stay within 60 ulpN, Toeplitz within 163 ulpN, and factor-analytic within \f$2.3 \times 10^4\f$ ulpN.
+Each structure holds dimension \f$p \ge 1\f$ in `dim`, parameter count \f$q\f$ via `n_params()`, and scratch requirement via `scratch_size()`. Symmetric matrices and lower Cholesky factors use row-major packed lower-triangular storage indexed by \ref laplace::pdmat::packed_index "packed_index(i, j)" (\f$i(i + 1)/2 + j\f$, \f$0 \le j \le i < p\f$), of length \ref laplace::pdmat::packed_size "packed_size(p)" (\f$p(p + 1)/2\f$). Across orders 0–6, diagonal, compound symmetry, AR(1), and unstructured structures stay within 60 ulpN, Toeplitz within 163 ulpN, and factor-analytic within \f$2.3 \times 10^4\f$ ulpN. For three structures errors are measured in units of \f$2^{-52}\f$ of the largest entry of the derivative or of the order-0 quantity, staying within 1790 for `unit_diagonal_inverse_pdmat\<C\>`, 159 for `graph_pdmat`, and 52.3 for `matrix_log_corr_pdmat`.
 
 ## Overview and interface
 
-Nine structures implement diagonal, scaled identity, correlation, scaled, unstructured, and factor-analytic covariance models:
+Twelve structures implement diagonal, scaled identity, correlation, scaled, inverse-unit-diagonal, graph, unstructured, and factor-analytic covariance models:
 
 | Structure | \f$q\f$ | `unit_diagonal` | `closed_inverse` | `closed_factor` | `has_density` | `scratch_size()` | Max gcc error |
 |---|---|---|---|---|---|---|---|
@@ -20,7 +20,12 @@ Nine structures implement diagonal, scaled identity, correlation, scaled, unstru
 | `unstructured_pdmat\<B\>` | `B::n_params()` | `B::unit_diagonal` | `B::closed_inverse` | `B::closed_factor` | `B::has_density` | \f$64p^2+64\frac{p(p+1)}{2}+p^2+q+S_B\f$ | 28.2 ulpN |
 | `unstructured_corr_pdmat` | \f$p(p-1)/2\f$ | `true` | `true` | `true` | `true` | \f$64p^2+64\frac{p(p+1)}{2}+p^2+q+S_B\f$ | 59.7 ulpN |
 | `unit_diagonal_scaled_pdmat\<R\>` | \f$n_{\text{scales}} + q_R\f$ | `false` | `R::closed_inverse` | `R::closed_factor` | `R::has_density` | `unit_structure.scratch_size()` | 83.4 ulpN |
+| `unit_diagonal_inverse_pdmat\<C\>` | `C::n_params()` | `false` | `C::closed_inverse` | `C::closed_factor` | `false` | \f$65\frac{p(p+1)}{2}+128p+128+S_C\f$ | 1790 (\f$2^{-52}\f$ scale) |
 | `factor_analytic_pdmat` | \f$pd-\frac{d(d-1)}{2}+p\f$ | `false` | `true` | `false` | `false` | \f$2pd+p+130d^2+2d+65n^2+n\f$, \f$n = p + d\f$ | \f$2.3 \times 10^4\f$ ulpN |
+| `graph_pdmat` | number of edges | `true` | `false` | `true` | `false` | \f$65p^2+192\frac{p(p+1)}{2}+128\f$ | 159 (\f$2^{-52}\f$ scale) |
+| `matrix_log_corr_pdmat` | \f$p(p-1)/2\f$ | `true` | `true` | `false` | `true` | \f$64p^2+S_B\f$ | 52.3 (\f$2^{-52}\f$ scale) |
+
+Here \f$S_C\f$ is `unit_structure.scratch_size()` and \f$S_B\f$ is the scratch size of the wrapped bijector `B`. The error column of `unit_diagonal_inverse_pdmat\<C\>`, `graph_pdmat`, and `matrix_log_corr_pdmat` uses the \f$2^{-52}\f$ scale defined in the accuracy section below rather than `ulpN`. `unit_diagonal_inverse_pdmat\<C\>` also sets `unit_diagonal_inverse` to `true`.
 
 Structures satisfy \ref laplace::pdmat::pdmat_structure "pdmat_structure", exposing `matrix()`, `log_det()`, `inverse()`, conditional `cholesky()` (`closed_factor`) and `log_jacobian()` (`has_density`), `*_dk<K>()` for \f$1 \le K \le 6\f$, and host-only `params_from_matrix()`. Base \ref laplace::pdmat::pdmat_orders "pdmat_orders" adds \ref laplace::pdmat::pdmat_orders::matrix_d1 "matrix_d1()"–`matrix_d6()`, `log_det_d1()`–`log_det_d6()`, `inverse_d1()`–`inverse_d6()`, `cholesky_d1()`–`cholesky_d6()`, and `log_jacobian_d1()`–`log_jacobian_d6()`.
 
@@ -78,9 +83,25 @@ The template \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scal
 \f]
 with unit scale product for \f$L\f$ under `common_scale` (zero if \f$A\f$ has over two distinct indices for \f$M\f$ and \f$M^{-1}\f$, or over one for \f$L\f$). First scale derivatives are `2` (`2p` under `common_scale`) for \f$\log\det M\f$ and `p + 1` for \f$\log\lvert\det J\rvert\f$ (`NaN` under `common_scale`); higher or mixed scale derivatives vanish.
 
+### Inverse unit diagonal structure
+
+The template \ref laplace::pdmat::unit_diagonal_inverse_pdmat "unit_diagonal_inverse_pdmat\<C\>" wraps a structure `C` with `C::unit_diagonal == true` and defines \f$M = D C D\f$ with \f$D = \operatorname{diag}(\sqrt{(C^{-1})_{00}}, \dots, \sqrt{(C^{-1})_{p-1,p-1}})\f$. Its inverse \f$M^{-1} = D^{-1} C^{-1} D^{-1}\f$ has unit diagonal, exactly (`1.0` at order 0 and `0.0` for all derivatives of order \f$K \ge 1\f$), and \f$M\f$ keeps the zeros of \f$C\f$. The log-determinant is \f$\log\det M = \log\det C + \sum_{i=0}^{p-1}\log (C^{-1})_{ii}\f$, and the Cholesky factor is \f$D L_C\f$ when `C::closed_factor` is `true`. Its parameters are those of `C` (\f$q\f$ equal to `C::n_params()`). For example,
+\f[
+C = \begin{pmatrix} 1 & -0.5 & 0 \\ -0.5 & 1 & -0.5 \\ 0 & -0.5 & 1 \end{pmatrix}
+\f]
+gives \f$(C^{-1})_{ii} = 1.5, 2, 1.5\f$ and \f$M^{-1}\f$ with off-diagonal entries \f$1/\sqrt{3} = 0.5774\f$ for pairs 1–2 and 2–3 and \f$1/3\f$ for pair 1–3. Derivatives apply Leibniz's rule over the \f$2^K\f$ subsets of the tuple (solving for \f$\sqrt{(C^{-1})_{ii}}\f$, multiplying into \f$M\f$ and \f$L\f$, dividing out \f$d_i d_j\f$ for \f$M^{-1}\f$, and summing \f$\log (C^{-1})_{ii}\f$ for \f$\log\det M\f$). The compile-time descriptors are `unit_diagonal == false`, `unit_diagonal_inverse == true`, `closed_inverse == C::closed_inverse`, `closed_factor == C::closed_factor`, and `has_density == false`.
+
 ### Factor-analytic structure
 
 In \ref laplace::pdmat::factor_analytic_pdmat "factor_analytic_pdmat" (\f$0 \le d \le p\f$), lower-trapezoidal \f$p \times d\f$ loadings \f$\Lambda\f$ (\f$\Lambda_{jj} = e^\theta\f$, \f$j < d\f$) and \f$\Psi = \operatorname{diag}(\psi_i)\f$ (\f$\psi_i = e^{2t_i}\f$) form \f$M = \Lambda\Lambda^\top + \Psi\f$ (Jennrich and Schluchter, 1986). At \f$d = 0\f$ it is `diagonal_pdmat`; at \f$d = p\f$, \f$\Psi\f$ is non-identifiable and \f$M - \Psi\f$ is log-Cholesky's. Ledermann's bound (1937) \f$(p - d)^2 \ge p + d\f$ gives the largest \f$d\f$ in \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors(p)". With \f$C = I_d + \Lambda^\top\Psi^{-1}\Lambda\f$, Woodbury's identity (1950) gives \f$\log\det M = 2\sum_i t_i + \log\det C\f$, and \f$M^{-1} = \Psi^{-1} - \Psi^{-1}\Lambda C^{-1}\Lambda^\top\Psi^{-1}\f$ for \f$d < p\f$, with Cholesky at \f$d = p\f$. Derivatives of \f$M\f$ vanish when they mix \f$t\f$ and loadings, two columns or three coordinates; those of \f$\log\det M\f$ recurse on \f$C\f$ for \f$d < p\f$. Derivatives of \f$M^{-1}\f$ (\f$d \ge 1\f$) and \f$\log\det M\f$ (\f$d = p\f$) recurse on \f$A = \bigl[\begin{smallmatrix}\Psi&\Lambda\\\Lambda^\top&-I_d\end{smallmatrix}\bigr]\f$, with \f$G = A^{-1} = \bigl[\begin{smallmatrix}M^{-1}&U\\U^\top&-C^{-1}\end{smallmatrix}\bigr]\f$, \f$U = M^{-1}\Lambda\f$ formed as \f$\Psi^{-1}\Lambda C^{-1}\f$ rather than as a difference of large terms at small \f$\psi_i\f$, and \f$\log\lvert\det A\rvert = \log\det M\f$.
+
+### Graph structure
+
+In \ref laplace::pdmat::graph_pdmat "graph_pdmat", \f$M(\theta)\f$ is a correlation matrix (\f$M_{ii} = 1\f$) with \f$M_{ij} = 0\f$ for every pair \f$(i, j)\f$ that is not an edge of an undirected graph on \f$p \le 16\f$ vertices (`graph_dim_capacity`). The host-only constructor `graph_pdmat(p, edges)` throws `std::invalid_argument` when \f$p\f$ is outside \f$1, \dots, 16\f$, a vertex index is out of range, an edge is a self-loop, or an edge is given twice. The structure takes one unconstrained parameter \f$\theta_{(ij)} \in \mathbb{R}\f$ per edge, ordered by the rows of the strict lower triangle regardless of the order of `edges`. A unit lower-triangular matrix \f$T\f$ (\f$T_{ii} = 1\f$) is filled row by row and column by column with \f$T_{ij} = \theta_{(ij)}\f$ on each edge and \f$T_{ij} = -\sum_{l < j} T_{il} T_{jl}\f$ on each non-edge; then \f$L_{ij} = T_{ij} / \sqrt{\sum_{l \le i} T_{il}^2}\f$ and \f$M = L L^\top\f$. Every \f$\theta \in \mathbb{R}^q\f$ gives a positive definite \f$M\f$ with unit diagonal and zeros off the graph, and every such matrix is reached by a unique \f$\theta\f$. The log-determinant is \f$\log\det M = -\sum_{i=1}^{p-1}\log\bigl(1 + \sum_{l < i} T_{il}^2\bigr)\f$, and derivatives propagate across the \f$2^K\f$ subsets of the tuple (returning `false` or `0.0` when the graph has no edges). The compile-time descriptors are `unit_diagonal == true`, `closed_inverse == false` (the inverse uses the generic Cholesky route of the section "Unstructured matrices" above), `closed_factor == true`, and `has_density == false`.
+
+### Matrix logarithm correlation structure
+
+In \ref laplace::pdmat::matrix_log_corr_pdmat "matrix_log_corr_pdmat", the correlation matrix is parameterized through \ref laplace::bijector::matrix_log_corr_bijector "matrix_log_corr_bijector" (Archakov and Hansen, 2021; see \ref bijector_coupled "the coupled bijectors"). The \f$q = p(p - 1)/2\f$ unconstrained parameters \f$\theta\f$ are the strict lower triangle \f$u\f$ of \f$X = \log M\f$, giving \f$M = \exp X\f$ with exact unit diagonal, \f$\log\det M = \operatorname{tr} X\f$, and \f$M^{-1} = \exp(-X)\f$. `log_jacobian()` delegates to the bijector's `inverse_log_jacobian()` in strict lower-triangular reference coordinates. A permutation of the variables permutes \f$M\f$ and the parameters and changes nothing else. The compile-time descriptors are `unit_diagonal == true`, `closed_inverse == true`, `closed_factor == false`, and `has_density == true`.
 
 ## Start values from a matrix
 
@@ -95,7 +116,10 @@ Every structure provides a host-only `params_from_matrix()` that takes a symmetr
 | `toeplitz_pdmat` | Mean correlation \f$m_k\f$ on diagonal \f$k\f$, then Durbin-Levinson partial autocorrelations (Durbin, 1960) |
 | `unstructured_pdmat\<B\>` | Forward map of `B` (on correlation matrix of \f$\hat{M}\f$ for `partial_corr_bijector`) |
 | `unit_diagonal_scaled_pdmat\<R\>` | \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$ (or their mean under `common_scale`), then `R` on \f$\hat{M}\f$ |
+| `unit_diagonal_inverse_pdmat\<C\>` | `C`'s start rule applied to the correlation matrix of \f$\hat{M}\f$ |
 | `factor_analytic_pdmat` | \f$100\f$ (`start_fa_iterations`) principal axis factoring steps from probabilistic PCA fit, then trapezoidal Cholesky |
+| `graph_pdmat` | \f$\theta_{(ij)} = A_{ij} / A_{ii}\f$ on each edge, with \f$A\f$ the Cholesky factor of the floored correlation matrix of \f$\hat{M}\f$ (exact when \f$\hat{M}\f$ has the zeros of the graph) |
+| `matrix_log_corr_pdmat` | Forward map of `matrix_log_corr_bijector` on the floored correlation matrix of \f$\hat{M}\f$ |
 
 For `factor_analytic_pdmat`, initialization sets \f$\psi_i\f$ to the mean of the trailing \f$p - d\f$ eigenvalues of \f$\hat{M}\f$, each step takes \f$\Lambda\f$ from the \f$d\f$ leading eigenpairs of \f$\hat{M} - \Psi\f$ and updates \f$\Psi = \operatorname{diag}(\hat{M} - \Lambda\Lambda^\top)\f$, and the final loadings are converted to canonical lower-trapezoidal form via the first \f$d\f$ columns of the Cholesky factor of \f$\Lambda\Lambda^\top\f$.
 
@@ -110,7 +134,7 @@ On exact model matrices `matrix(theta)`, round-trip parameter recovery errors \f
 | `unstructured_pdmat` (`matrix_log_bijector`, \f$p = 3\f$) | \f$5.6 \times 10^{-16}\f$ |
 | `ar1_pdmat` (\f$p = 5, \theta = -1.9\f$) | \f$8.9 \times 10^{-16}\f$ |
 
-The tests bound these errors between \f$10^{-15}\f$ and \f$10^{-13}\f$. For `scaled_identity_pdmat` (\f$p = 4\f$), `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-15}\f$ in `tests/penalty/test_power_prox.cpp`.
+The tests bound these errors between \f$10^{-15}\f$ and \f$10^{-13}\f$. For `scaled_identity_pdmat` (\f$p = 4\f$), `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-15}\f$ in `tests/penalty/test_power_prox.cpp`. In `tests/pdmat/test_unit_diagonal_inverse.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`, `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-9}\f$ on exact model matrices, and `graph_pdmat` matches `unstructured_corr_pdmat` on the complete graph of 3 vertices within \f$10^{-13}\f$.
 
 For `factor_analytic_pdmat` (\f$p = 8, d = 2\f$), relative matrix error \f$\max \lvert M(\hat{\theta}) - \hat{M} \rvert / \max \lvert \hat{M} \rvert\f$ is \f$1.1 \times 10^{-3}\f$ on its own model matrix (test bound \f$0.05\f$) and \f$0.17\f$ on a generic SPD matrix. These errors are expected: the result is a starting value for the optimizer, which refines it, and not a fit of the factor model to \f$\hat{M}\f$. A rank-one target with a zero diagonal entry and a target whose correlations all equal 1 give finite parameters inside the guards.
 
@@ -163,6 +187,19 @@ comparing exact zeros (or unstructured values below \f$10^{-25}\f$) against diff
 | `factor_analytic_pdmat` | \f$M^{-1}\f$ | \f$2.1 \times 10^4\f$ | \f$2.3 \times 10^4\f$ | 35027 |
 | `factor_analytic_pdmat` | \f$\log\det M\f$ (\f$d < p\f$) | 795 | 926 | 1390 |
 | `factor_analytic_pdmat` | \f$\log\det M\f$ (\f$d = p\f$) | 4141 | 794 | 6211 |
+| `unit_diagonal_inverse_pdmat\<C\>` (`ar1_pdmat` \f$p=4\f$, `unstructured_corr_pdmat` \f$p=3\f$, chain \f$p=4\f$) | \f$M\f$ | 75.3 | not run | 160 |
+| `unit_diagonal_inverse_pdmat\<C\>` | \f$M^{-1}\f$ | 1790 | not run | 3800 |
+| `unit_diagonal_inverse_pdmat\<C\>` | \f$L\f$ | 358 | not run | 760 |
+| `unit_diagonal_inverse_pdmat\<C\>` | \f$\log\det M\f$ | 883 | not run | 1900 |
+| `graph_pdmat` (chain \f$p=4\f$, cycle \f$p=5\f$) | \f$M\f$ | 7.5 | not run | 16 |
+| `graph_pdmat` | \f$M^{-1}\f$ | 159 | not run | 340 |
+| `graph_pdmat` | \f$L\f$ | 7.5 | not run | 16 |
+| `graph_pdmat` | \f$\log\det M\f$ | 4.7 | not run | 9.9 |
+| `matrix_log_corr_pdmat` (\f$p = 3, 4\f$) | \f$M\f$ | 19.8 | not run | 42 |
+| `matrix_log_corr_pdmat` | \f$M^{-1}\f$ | 16.6 | not run | 35 |
+| `matrix_log_corr_pdmat` | \f$\log\det M\f$ | 52.3 | not run | 110 |
+
+The last three structures (`unit_diagonal_inverse_pdmat\<C\>`, `graph_pdmat`, and `matrix_log_corr_pdmat`) report errors in units of \f$2^{-52}\f$ of the largest entry of the derivative or of the matrix (or order-0 quantity) itself, whichever is larger; this unit differs from `ulpN` in the earlier rows. Their references in `tests/data/reference/pdmat_correlation.csv` were generated by `tools/reference/pdmat_correlation.py` with mpmath at 110 digits from the definitions and central differences with step \f$10^{-12}\f$, and the tests live in `tests/pdmat/test_unit_diagonal_inverse.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`. Each entry gives the worst error over the test points and orders 0 to 6, together with the test's bound at the order where that worst error occurs.
 
 Log-determinant derivatives for `log_cholesky_bijector` and `matrix_log_bijector` are exact (`0 ulp`). Partial correlation (\f$K = 6\f$) and Toeplitz \f$\log\det M\f$ (\f$K = 4, 6\f$) peaks occur near zeros of \f$\tanh^{(3)}\f$ and \f$\tanh^{(5)}\f$; Toeplitz \f$M\f$ (`163 ulpN`) occurs on mixed \f$p = 4\f$ tuples (`3418` ulp of \f$\max|M_{ij}|\f$). For scaled `unstructured_corr_pdmat`, raw `16250` ulpN (gcc) and `27504` ulpN (CUDA) come from exact-zero cancellation residues in \f$R^{-1}\f$ scaled by up to \f$e^6\f$ (nonzero entries stay within 299 ulp of themselves), so `tests/pdmat/test_unit_diagonal_scaled.cpp` bounds unscaled \f$D^{-1}MD^{-1}\f$, \f$DM^{-1}D = R^{-1}\f$, and \f$D^{-1}L\f$. The `factor_analytic_pdmat` peak of \f$M^{-1}\f$ is at the `(3, 1)` spread point, near a \f$t_2\f$ inflection where 1 ulp in \f$\theta\f$ moves the exact value by \f$1.6 \times 10^4\f$ ulpN (mpmath, 2023). See `docs/numerics.md` for reference grids, per-order errors, and timings.
 
@@ -211,7 +248,10 @@ void eval_pdmat(const Kokkos::View<double*>& theta) {
 - \ref laplace::pdmat::unstructured_pdmat "unstructured_pdmat\<B\>": Unstructured matrix structure parameterized by a coupled bijector.
 - \ref laplace::pdmat::unstructured_corr_pdmat "unstructured_corr_pdmat": Unstructured correlation structure parameterized by partial correlations.
 - \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>": Structure with unit diagonal scaled by a diagonal matrix.
+- \ref laplace::pdmat::unit_diagonal_inverse_pdmat "unit_diagonal_inverse_pdmat\<C\>": Structure whose inverse has unit diagonal.
 - \ref laplace::pdmat::factor_analytic_pdmat "factor_analytic_pdmat": Factor-analytic matrix structure.
+- \ref laplace::pdmat::graph_pdmat "graph_pdmat": Correlation matrix structure with zeros off an undirected graph.
+- \ref laplace::pdmat::matrix_log_corr_pdmat "matrix_log_corr_pdmat": Correlation matrix structure parameterized by the matrix logarithm correlation bijector.
 - \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors()": Largest factor count \f$d\f$ satisfying Ledermann's bound for \f$p\f$.
 - \ref laplace::pdmat::pdmat_orders "pdmat_orders": CRTP base providing named derivative member functions.
 - \ref laplace::pdmat::pdmat_structure "pdmat_structure": Concept defining structured positive definite matrix requirements.
@@ -220,6 +260,7 @@ void eval_pdmat(const Kokkos::View<double*>& theta) {
 
 ## References
 
+- Archakov and Hansen (2021), A new parametrization of correlation matrices, Econometrica, 89(4), 1699–1715.
 - T. Y. M. Chiu, T. Leonard and K. Tsui (1996), The Matrix-Logarithmic Covariance Model, Journal of the American Statistical Association, 91(433), 198–210. https://doi.org/10.1080/01621459.1996.10476677
 - L. Comtet (1974), Advanced Combinatorics: The Art of Finite and Infinite Expansions, Reidel. https://doi.org/10.1007/978-94-010-2196-8
 - J. Durbin (1960), The Fitting of Time-Series Models, Revue de l'Institut International de Statistique / Review of the International Statistical Institute, 28(3), 233. https://doi.org/10.2307/1401322

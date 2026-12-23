@@ -36,6 +36,7 @@ set(LAPLACE_TEST_SOURCES
   bijector/param_common.cpp
   bijector/test_coupled.cpp
   bijector/test_pacf_ar.cpp
+  bijector/test_matrix_log_corr_bijector.cpp
   math/test_exprel.cpp
   math/test_matrix_power.cpp
   math/test_log1prel.cpp
@@ -236,6 +237,9 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_factor_analytic.cpp
   pdmat/test_reduced_rank.cpp
   pdmat/test_weighted_sum.cpp
+  pdmat/test_unit_diagonal_inverse.cpp
+  pdmat/test_graph.cpp
+  pdmat/test_matrix_log_corr.cpp
   pdmat/test_params_from_matrix.cpp
   basis/test_bspline.cpp
   basis/test_cyclic_bspline.cpp
