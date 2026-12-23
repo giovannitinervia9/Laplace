@@ -21950,6 +21950,28 @@ A mixture fitted to all the effects together, the first version, gave for K = 4 
 
 **What it says.** With four break-points about a thousand points give a subject's log-density within a few hundredths. The gradient costs about four times the value. On rows far from the model (log-density near -290 and -360, K = 4) the merged histories are not settled either: over R = 2, 8 and 32 they move by 0.7 for a slope and 4 for a jump; the points of the jump have a share of 0.001, which says that their value is not to be trusted. **Not covered:** effects whose law has a kink, second derivatives, CUDA.
 
+## Marginal log-likelihood of a model with random break-points (2026-12-23)
+
+**What.** `break_point_subjects` (`engine/break_point_subjects.hpp`): minus the marginal log-likelihood of a `row_model` whose grouping is the subject, with random break-points added to its predictors, and its gradient in the free hyperparameters and in the coefficients shared by the subjects. The effects of a subject are integrated out by weighted points or, for Gaussian effects and rows, by the merged histories; for two or more break-points in a term the law is restricted to positions in order. `break_point_design` gets `fixed`, for a change of the same size in every subject.
+
+**How.** 6 subjects of 9 to 11 Gaussian units given in mixed order, a level and a slope of the subject, one or two break-points of a kind, the first position with an explanatory variable of the subject, changes random or the same for all. The reference is the merged histories called for each subject with nodes of another width. A second model has two terms: a change of slope in the mean, with gamma effects joined by a Gaussian copula to the level, and a jump of the same size for all in the logarithm of the standard deviation, with weights of the units. Gradients against fourth-order differences. gcc.
+
+**Measured**, largest over the cases of a line:
+
+| Check | Error |
+|---|---|
+| weighted points, 8192 a subject, against merged histories, one subject | 5.3e-3 |
+| the same, the sum of the 6 subjects | 9.9e-3 |
+| one covariance matrix for the four effects, columns in another order, the sum | 7.2e-4 |
+| merged histories against the reference, K = 1; K = 2 | 1.9e-12; 5.3e-5 |
+| gradient by weighted points, 256 a subject, relative to its largest entry | 1.5e-11 |
+| gradient by merged histories, K = 1 | 6.1e-11 |
+| a second set of 256 points a subject, change of the sum | 0.078 |
+
+The figures printed by the test are the same with 1 and 5 threads (six digits). With no effect marked in `fixed` the test of the weighted points prints the same figures as before.
+
+**What it says.** The two routes share only the reading of the model and of the penalties, and agree within the error of the points. The threads take one subject at a time and the sum is made in the order of the subjects. A coefficient shared by the subjects whose column is a multiple of the column of an effect, such as a common level beside a level by subject, is a part of the total effect and not of the offset: the points then stay good when it moves. With it in the offset, a fit of 40 subjects with 18 Poisson units each could not leave its start; the value at the points' own parameters is the same. **Chosen:** merged histories wherever the model allows them, since they have no error from the points; the quadrature nodes and the points are chosen by `place_points()` and held fixed between two calls. **Not covered:** the gradient of the merged histories for K = 2 through this class, whose value has small jumps where the merging changes; time; CUDA.
+
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 
 **What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.

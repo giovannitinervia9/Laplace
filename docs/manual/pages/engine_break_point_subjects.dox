@@ -1,0 +1,50 @@
+/**
+\addtogroup engine_break_point_subjects
+
+The header `<laplace/engine/break_point_subjects.hpp>` computes the marginal log-likelihood of a model in which each subject has break-points of its own. The model is a \ref laplace::engine::row_model "row_model" whose only grouping is the subject. It gives the response with its distribution, the predictors, the coefficients \f$c\f$ shared by the subjects (its global coordinates) and, in the block of each subject, the effects of that subject. A \ref laplace::engine::break_point_term "break_point_term" adds a set of break-points to one of the predictors, and each \ref laplace::engine::penalty_term "penalty_term" gives the law of some of the effects of every subject, as for any random effect.
+
+### The model
+
+A term has a kind of change, \f$K\f$ break-points and an explanatory variable \f$z\f$ with one value for each unit. Effect \f$e\f$ of the term, a change or a position, is for subject \f$g\f$
+\f[
+u_{ge} = \sum_{t \in C_e} v_{gt}\, c_{q_t} + b_{ge}.
+\f]
+The sum is its constant part: \f$C_e\f$ are the entries of `constants` that name the effect, each with a shared coefficient \f$c_{q_t}\f$ and a value \f$v_{gt}\f$ for each subject (\f$1\f$ when none is given). \f$b_{ge}\f$ is the coordinate `group_effect[e]` of the subject's block, whose law has the free hyperparameters \f$\alpha\f$. A position may therefore depend on explanatory variables of the subject. The other effects of the subject have a constant part too: where the design column of a shared coefficient is, over the units of the subject, a multiple of the column of one of its effects, as for a common level beside a level by subject, the coefficient enters the constant part of that effect and not the offset. The model is the same; the points, which hold the totals \f$u_g\f$, then stay good when the common level moves. A change with `group_effect` \f$-1\f$ has no \f$b_{ge}\f$ and is then the same function of the shared coefficients for every subject.
+
+The log-likelihood is
+\f[
+\ell(\alpha, c) = \sum_g \left[ \log \int p(y_g \mid u_g, c)\, p(u_g \mid \alpha, c)\, du_g - \log P_g(\alpha, c) \right],
+\f]
+with the integral over positions in order within each term. \f$P_g\f$ is the probability of that order, \f$1\f$ when every term has one break-point. \ref laplace::engine::break_point_subjects "break_point_subjects" returns \f$-\ell\f$ and its gradient at the outer vector \f$(\alpha, c)\f$, in the form that the \ref optimizers "optimizers" read.
+
+### The two routes
+
+\ref laplace::engine::break_point_route "break_point_route" says how the integral is computed (\ref engine_break_point).
+
+- `weighted_points` serves every smooth law of the effects and every response. The points of a subject are chosen by `place_points()` and are held fixed until its next call, so \f$\ell\f$ is a smooth function of \f$(\alpha, c)\f$ between two calls. They fit the parameters at which they were chosen, and `effective_share` falls as the parameters move away; \ref laplace::engine::break_point_subject_report "break_point_subject_report" gives it for each subject.
+- `merged_histories` serves Gaussian effects and rows of `gaussian1_distrib` without weights, for one term on the mean, when the other effects of the subject are at most a level and a slope in the same \f$z\f$. `place_points()` then sets the quadrature nodes, over ten standard deviations on each side of the mean of every position.
+
+With `automatic` the second route is taken where the model allows it, and `no_histories()` gives the reason where it does not. A law is taken as Gaussian when the third derivatives of its penalty in the effects are zero. Its mean and covariance come from the first and second derivatives: with \f$H\f$ the second derivatives and \f$S = H^{-1}\f$ the covariance, \f$\partial S = -S\, (\partial H)\, S\f$.
+
+### Order of the work and memory
+
+The threads take one subject at a time, since the number of units and the cost differ from subject to subject. The sum is made in the order of the subjects, so the value does not depend on the number of threads. `memory()` gives the bytes of the points and those of one thread. They are computed before the memory is taken, and a total above `memory_limit` is refused with both numbers.
+
+### What is refused
+
+The constructor throws `std::invalid_argument` with the reason for: a position without an effect of the subject; an effect without a law, or with two; a law that has a kink, is not proper, or links two subjects; a penalty on a shared coefficient; an effect of the subject that enters two predictors; more than four predictors; a second grouping; a vector response, a response through a node, a smooth of a value, a recursion, a latent class and a coordinate chart. The first refusal follows from the method. With points held fixed, a position that moves only with the shared coefficients would carry the kinks or the jumps of the predictor into the likelihood.
+
+The functions run on the host.
+
+### Accuracy
+
+Measured on gcc with 6 subjects of 9 to 11 units, a level and a slope of each subject and one or two break-points of a kind, and with a model of two terms: a change of slope in the mean with gamma effects joined by a Gaussian copula to the level, and a jump in the logarithm of the standard deviation. Reference for the log-likelihood: the merged histories called for each subject with other nodes.
+
+| Check | Result |
+|---|---|
+| Log-likelihood by weighted points, \f$8192\f$ points, against merged histories: one subject; the 6 together | \f$5.3 \times 10^{-3}\f$; \f$9.9 \times 10^{-3}\f$ |
+| The same with one covariance matrix for the four effects | \f$7.2 \times 10^{-4}\f$ (the 6 together) |
+| Merged histories against the reference, one subject: \f$K = 1\f$; \f$K = 2\f$ | \f$1.9 \times 10^{-12}\f$; \f$5.3 \times 10^{-5}\f$ |
+| Gradient by weighted points against differences, relative to its largest entry | \f$1.5 \times 10^{-11}\f$ |
+| Gradient by merged histories, \f$K = 1\f$, against differences | \f$6.1 \times 10^{-11}\f$ |
+*/

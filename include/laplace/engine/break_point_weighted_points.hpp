@@ -71,6 +71,9 @@ struct break_point_design {
   const double* offset = nullptr;
   /// Constant part of the effects, length dim().
   const double* shift = nullptr;
+  /// Whether an effect is its constant part alone, with no law and no integral, length dim(). Never a
+  /// position. The law reads the other effects, in their order. Null: none.
+  const bool* fixed = nullptr;
 
   /// \return The number of effects.
   LAPLACE_HD int dim() const {
@@ -104,6 +107,13 @@ struct break_point_design {
     }
     return at + i + i / (sets[m].block() - 1);
   }
+  /// \return Effect `i` at the point `u`: its constant part when it is fixed.
+  LAPLACE_HD double effect(const double* u, int i) const { return fixed != nullptr && fixed[i] ? shift[i] : u[i]; }
+  /// \brief Writes in `b` what the law reads at the point `u`: the effects that are not fixed, less their constant part.
+  LAPLACE_HD void law_argument(const double* u, double* b) const {
+    for (int i = 0, a = 0; i < dim(); ++i)
+      if (fixed == nullptr || !fixed[i]) b[a++] = u[i] - shift[i];
+  }
 };
 
 /// \ingroup engine_break_point
@@ -111,14 +121,16 @@ struct break_point_design {
 LAPLACE_HD void break_point_predictors(const break_point_design& s, const double* u, int j, double* eta) {
   for (int r = 0; r < s.n_predictors; ++r) eta[r] = s.offset[j * s.n_predictors + r];
   for (int l = 0; l < s.n_effects; ++l)
-    eta[s.effect_predictor == nullptr ? 0 : s.effect_predictor[l]] += s.x[j * s.n_effects + l] * u[l];
-  const double* b = u + s.n_effects;
+    eta[s.effect_predictor == nullptr ? 0 : s.effect_predictor[l]] += s.x[j * s.n_effects + l] * s.effect(u, l);
+  int b = s.n_effects;
   for (int m = 0; m < s.n_sets; ++m) {
     const break_point_set& t = s.sets[m];
     const int nd = t.block() - 1;
     for (int k = 0; k < t.n_break_points; ++k, b += nd + 1) {
-      const double h = t.z[j] - b[nd];
-      if (h > 0.0) eta[t.predictor] += t.kind == break_point_kind::jump ? b[0] : b[0] * h + (nd == 2 ? b[1] : 0.0);
+      const double h = t.z[j] - u[b + nd];
+      if (h > 0.0)
+        eta[t.predictor] += t.kind == break_point_kind::jump ? s.effect(u, b)
+                                                             : s.effect(u, b) * h + (nd == 2 ? s.effect(u, b + 1) : 0.0);
     }
   }
 }
@@ -178,7 +190,7 @@ LAPLACE_HD double break_point_effects_log_density(const break_point_design& s, c
   if (!break_point_in_order(s, u)) return none;
   const int D = s.dim();
   double* eta = work + D + law.scratch_size();
-  for (int i = 0; i < D; ++i) work[i] = u[i] - s.shift[i];
+  s.law_argument(u, work);
   double v = -detail::break_point_minus_log_law(law, st, work, work + D);
   if (!detail_weighted_points::finite(v)) return none;
   for (int j = 0; j < s.n_rows; ++j) {
@@ -229,7 +241,8 @@ LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s,
  * \param u Total effects at the points, `n_points * s.dim()` doubles.
  * \param log_g Log of the density the points were drawn from, in the units of the effects.
  * \param d_offset Output, `n_rows` rows of `n_predictors` entries: derivative in `s.offset`. Null skips the gradient.
- * \param d_shift Output, length `s.dim()`: derivative in `s.shift` at fixed total effects.
+ * \param d_shift Output, length `s.dim()`: derivative in `s.shift` at fixed total effects, or, for an effect of
+ *   `s.fixed`, in its value.
  * \param d_theta Output, length `law.theta_size()`.
  * \param work Scratch, break_point_points_work_size() doubles.
  */
@@ -273,16 +286,30 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
       break_point_predictors(s, ur, j, eta);
       (void)rows(j, static_cast<const double*>(eta), d);
       for (int a = 0; a < R; ++a) d_offset[j * R + a] += w * d[a];
+      if (s.fixed == nullptr) continue;
+      for (int l = 0; l < s.n_effects; ++l)
+        if (s.fixed[l]) d_shift[l] += w * d[s.effect_predictor == nullptr ? 0 : s.effect_predictor[l]] * s.x[j * s.n_effects + l];
+      for (int e = 0, q = s.n_effects; e < s.n_sets; ++e) {
+        const break_point_set& c = s.sets[e];
+        for (int k = 0; k < c.n_break_points; ++k, q += c.block()) {
+          const double h = c.z[j] - ur[q + c.block() - 1];
+          if (!(h > 0.0)) continue;
+          if (s.fixed[q]) d_shift[q] += w * d[c.predictor] * (c.kind == break_point_kind::jump ? 1.0 : h);
+          if (c.block() == 3 && s.fixed[q + 1]) d_shift[q + 1] += w * d[c.predictor];
+        }
+      }
     }
-    for (int i = 0; i < D; ++i) w1[i] = ur[i] - s.shift[i];
-    if (law.template value_dbeta_dk<1, 0>(st, w1, idx, der, w1 + D))
-      for (int i = 0; i < D; ++i) d_shift[i] += w * der[i];
+    s.law_argument(ur, w1);
+    const auto add_shift = [&]() {
+      for (int i = 0, a = 0; i < D; ++i)
+        if (s.fixed == nullptr || !s.fixed[i]) d_shift[i] += w * der[a++];
+    };
+    if (law.template value_dbeta_dk<1, 0>(st, w1, idx, der, w1 + D)) add_shift();
     for (idx[0] = 0; idx[0] < T; ++idx[0])
       if (law.template value_dbeta_dk<0, 1>(st, w1, idx, der, w1 + D)) d_theta[idx[0]] -= w * der[0];
     if constexpr (requires { law.criterion_term(st, w1, w1 + D); }) {
       idx[0] = 0;
-      if (law.template criterion_term_dbeta_dk<1, 0>(st, w1, idx, der, w1 + D))
-        for (int i = 0; i < D; ++i) d_shift[i] += w * der[i];
+      if (law.template criterion_term_dbeta_dk<1, 0>(st, w1, idx, der, w1 + D)) add_shift();
       for (idx[0] = 0; idx[0] < T; ++idx[0])
         if (law.template criterion_term_dbeta_dk<0, 1>(st, w1, idx, der, w1 + D)) d_theta[idx[0]] -= w * der[0];
     }
@@ -301,7 +328,7 @@ LAPLACE_HD int break_point_conditional_work_size(const break_point_design& s) {
   return 5 * D + 2 * R * D + D * (D + 1) + 2 * R + R * (R + 1) / 2;
 }
 
-// The effects that are not positions, given the positions: the maximum of their density in the working
+// The effects that are neither positions nor fixed, given the positions: the maximum of their density in the working
 // coordinates by Newton steps, and the Cholesky factor of minus the second derivatives there.
 template <class Rows, class P>
 struct break_point_conditional {
@@ -313,8 +340,18 @@ struct break_point_conditional {
   const double* centre;
   double* work;
 
-  LAPLACE_HD int n_smooth() const { return s.dim() - s.n_positions(); }
-  LAPLACE_HD int smooth(int i) const { return s.not_position(i); }
+  LAPLACE_HD int n_smooth() const {
+    int m = s.dim() - s.n_positions();
+    if (s.fixed != nullptr)
+      for (int i = 0; i < s.dim(); ++i) m -= s.fixed[i] ? 1 : 0;
+    return m;
+  }
+  LAPLACE_HD int smooth(int i) const {
+    if (s.fixed == nullptr) return s.not_position(i);
+    int a = 0;
+    while (s.fixed[s.not_position(a)] || i-- > 0) ++a;
+    return s.not_position(a);
+  }
   LAPLACE_HD double jacobian(const double* x) const {
     double v = 0.0;
     for (int i = 0; i < n_smooth(); ++i)
@@ -347,20 +384,25 @@ struct break_point_conditional {
     double ridge = 0.0;
     for (int it = 0; it < 40; ++it) {
       for (int i = 0; i < m; ++i) u[smooth(i)] = break_point_effect(positive[smooth(i)], x[i]);
-      for (int i = 0; i < D; ++i) {
-        w1[i] = u[i] - s.shift[i];
-        g[i] = 0.0;
-      }
+      s.law_argument(u, w1);
+      for (int i = 0; i < D; ++i) g[i] = 0.0;
+      for (int i = 0; i < D * (D + 1) / 2; ++i) H[i] = 0.0;
+      const auto free = [&](int i) { return s.fixed == nullptr || !s.fixed[i]; };
+      const auto add_g = [&]() {
+        for (int i = 0, a = 0; i < D; ++i)
+          if (free(i)) g[i] += der[a++];
+      };
       const int none[1] = {0};
-      if (!law.template value_dbeta_dk<2, 0>(st, w1, none, H, work))
-        for (int i = 0; i < D * (D + 1) / 2; ++i) H[i] = 0.0;
-      if (law.template value_dbeta_dk<1, 0>(st, w1, none, der, work))
-        for (int i = 0; i < D; ++i) g[i] += der[i];
+      if (law.template value_dbeta_dk<2, 0>(st, w1, none, A, work))
+        for (int i = 0, t = 0; i < D; ++i)
+          for (int j = 0; free(i) && j <= i; ++j)
+            if (free(j)) H[i * (i + 1) / 2 + j] = A[t++];
+      if (law.template value_dbeta_dk<1, 0>(st, w1, none, der, work)) add_g();
       if constexpr (requires { law.criterion_term(st, w1, work); }) {
-        if (law.template criterion_term_dbeta_dk<1, 0>(st, w1, none, der, work))
-          for (int i = 0; i < D; ++i) g[i] += der[i];
+        if (law.template criterion_term_dbeta_dk<1, 0>(st, w1, none, der, work)) add_g();
         if (law.template criterion_term_dbeta_dk<2, 0>(st, w1, none, der, work))
-          for (int i = 0; i < D; ++i) H[i * (i + 1) / 2 + i] += der[i];
+          for (int i = 0, a = 0; i < D; ++i)
+            if (free(i)) H[i * (i + 1) / 2 + i] += der[a++];
       }
       for (int j = 0; j < s.n_rows; ++j) {
         break_point_predictors(s, u, j, eta);
@@ -490,7 +532,7 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
                                                                std::uint64_t seed, int n_warm, double* mixture,
                                                                int n_points, double* u, double* log_g, double* work) {
   namespace d = detail_weighted_points;
-  const int D = s.dim(), K = s.n_positions(), m = D - K;
+  const int D = s.dim(), K = s.n_positions();
   double* start = work;
   double* cm = start + weighted_points_component_size(K);
   double* cs = cm + D;
@@ -500,6 +542,7 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
   double* L = e + D;
   double* cw = L + D * (D + 1) / 2;
   const detail::break_point_conditional<Rows, P> given{s, rows, law, st, positive, centre, cw};
+  const int m = given.n_smooth();
   double* fit_work = cw + break_point_effects_work_size(s, law) + detail::break_point_conditional_work_size(s);
   for (int k = 0; k < K; ++k) {
     cm[k] = centre[s.position(k)];
@@ -523,7 +566,7 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
   const weighted_points_fit_result fit = weighted_points_fit(o, K, log_f, start, seed, n_warm, mixture, fit_work);
   // One recurrence for the K + 2 numbers of the positions and the m + 1 of the other effects: two of the same
   // dimension would be the same sequence, and the two parts of a point would not be independent.
-  const double ratio = d::recurrence_ratio(D + 3), first = Kokkos::pow(ratio, K + 2);
+  const double ratio = d::recurrence_ratio(K + m + 3), first = Kokkos::pow(ratio, K + 2);
   const double la = Kokkos::log(o.start_share), lb = Kokkos::log1p(-o.start_share);
   const double constant = math::lgamma(0.5 * (o.dof + m)) - math::lgamma(0.5 * o.dof) -
                           0.5 * m * Kokkos::log(o.dof * Kokkos::numbers::pi);
@@ -535,6 +578,8 @@ LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point
                     ? l0
                     : d::log_add(la + l0, lb + d::sum_log_density(mixture, fit.n_components, K, o.dof, cm, e));
     lg -= positions(cm, ur);
+    for (int i = 0; i < D; ++i)
+      if (s.fixed != nullptr && s.fixed[i]) ur[i] = s.shift[i];
     if (!break_point_in_order(s, ur)) {  // the point keeps its place in the sum, with weight zero
       for (int a = 0; a < m; ++a)
         ur[given.smooth(a)] = detail::break_point_effect(positive[given.smooth(a)], centre[given.smooth(a)]);
