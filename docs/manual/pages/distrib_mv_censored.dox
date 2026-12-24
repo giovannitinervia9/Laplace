@@ -48,6 +48,8 @@ The recursion subtracts terms that nearly cancel far in the tail. The cumulants 
 | 3 | at least one above \f$0.96\f$ | \f$-30\f$ |
 | 3 | all at most \f$0.96\f$ | \f$-50\f$ |
 
+A unit with three censored components far in the tail is slow. On one thread (`gcc`, \f$d = 4\f$, `benchmarks/engine_vector_censored.cpp`), with the censored components 4 or 8 standard deviations above their means, it takes 10 to 11 ms for the value, 17 to 32 ms for the gradient, 31 to 76 ms for the information, and 32 to 98 ms for an outer pass of the marginal criterion. Near the mean the same unit takes 0.14 to 0.99 ms, and with two censored components it takes less than 1 ms in the tail too.
+
 When \f$V\f$ is nearly singular, `log_mvn_rect_log_derivs()` can refuse the derivatives of a rectangle far in the tail (\ref mvnormal "Multivariate normal probabilities"). The derivatives of the unit are then NaN, while its value is finite.
 
 The derivatives of \f$m\f$ and \f$V\f$ along a set of directions of \f$\theta\f$ come from the factor \f$F\f$ of the observed and censored components and its derivatives \f$\Phi_S = F^{-1} F_S\f$ (\ref distrib_mv_unit "Missing components" on the page of the unit kernels). With the subscript \f$c\f$ for the rows of the censored components,

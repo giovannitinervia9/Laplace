@@ -22515,7 +22515,45 @@ Largest errors with that rule, 1056 rectangles, relative to the largest derivati
 
 **Tests.** gcc, on 95b44de plus this change, slow cases included, 4 threads, 0 failed: laplace_tests 1091/1091 (2087170 assertions), laplace_tests_engine 361/361 (236284), laplace_tests_recursion 142/142 (59702), laplace_tests_model 141/141 (4643). At one thread the 355 engine cases and the 34 mv_unit cases of 95b44de print the same values with and without the change, times excepted.
 
-**Open.** The times per unit and per evaluation of the criterion are not measured (benchmark `engine_vector_censored`). CUDA was not run.
+**Times.** `engine_vector_censored`, gcc, d = 4, 14 parameters, every unit with k censored components, no other program running. Microseconds per unit, one thread, best of three after a warm-up, 512 units (64 for k = 3). Bulk: censored near the mean; tail: 4 standard deviations above it; far: 8.
+
+| form | k | place | value | gradient | information | outer, order 3 | outer, order 4 | moments, order 5 |
+|---|---|---|---|---|---|---|---|---|
+| covariance | 0 | none | 0.11 | 0.2 | 1.5 | 2.3 | 5.8 | 805 |
+| covariance | 1 | bulk | 0.38 | 1.2 | 9.1 | 80 | 125 | 1186 |
+| covariance | 1 | tail | 0.34 | 1.7 | 9.4 | 84 | 159 | 1057 |
+| covariance | 1 | far | 0.33 | 1.6 | 8.8 | 80 | 136 | 1034 |
+| covariance | 2 | bulk | 0.91 | 3.5 | 12 | 102 | 179 | 1393 |
+| covariance | 2 | tail | 55 | 163 | 171 | 252 | 320 | 1749 |
+| covariance | 2 | far | 59 | 127 | 306 | 528 | 992 | 4599 |
+| covariance | 3 | bulk | 153 | 449 | 454 | 568 | 895 | 4333 |
+| covariance | 3 | tail | 10473 | 31641 | 31587 | 32248 | 31541 | 65738 |
+| covariance | 3 | far | 10520 | 17065 | 73329 | 77173 | 94468 | 211428 |
+| precision | 0 | none | 0.09 | 0.15 | 0.87 | 1.7 | 3.5 | 809 |
+| precision | 1 | bulk | 0.36 | 1.2 | 9.6 | 99 | 154 | 1254 |
+| precision | 1 | tail | 0.34 | 1.7 | 10 | 103 | 166 | 1315 |
+| precision | 1 | far | 0.34 | 1.6 | 10 | 102 | 164 | 1320 |
+| precision | 2 | bulk | 0.9 | 3.3 | 14 | 135 | 235 | 1898 |
+| precision | 2 | tail | 53 | 159 | 164 | 285 | 396 | 2269 |
+| precision | 2 | far | 56 | 117 | 273 | 430 | 797 | 4954 |
+| precision | 3 | bulk | 136 | 412 | 437 | 646 | 988 | 5314 |
+| precision | 3 | tail | 10604 | 31556 | 31409 | 31744 | 31657 | 68163 |
+| precision | 3 | far | 11172 | 18191 | 76458 | 82196 | 97689 | not measured |
+
+With 12 threads the cells of k = 3 are 6.6 to 8.1 times faster.
+
+One evaluation of the marginal criterion with its gradient and Hessian, inner fit included, 1000 units in 20 groups, 12 threads, ms; without kinked penalties, so without the moments of order 5:
+
+| form | k = 0 | k = 1 | k = 2 | k = 3 |
+|---|---|---|---|---|
+| covariance | 2.5 | 20 | 29 | 500 |
+| precision | 1.7 | 25 | 42 | 574 |
+
+**What it says.** One censored component costs about as much in the tail as near the mean. With two the value costs up to 65 times as much in the tail; an outer pass stays below 1 ms. With three a unit in the tail takes 10 to 11 ms for the value, 17 to 32 for the gradient, 31 to 76 for the information and 32 to 98 for an outer pass, against 0.14 to 0.99 near the mean: 1000 such units take 32 to 98 seconds per outer pass on one thread.
+
+The criterion was also timed with one unit in 20 put 4 standard deviations above the mean: 19 to 618 ms, close to the table. For k = 3 those 50 units alone would add about 0.2 s to every pass if they stayed in the tail, and the difference is 6 and 43 ms: at the fitted parameters, which depend on those units too, they are probably no longer far (not checked). So the cost of a criterion with units in the tail is not measured; the passes give an idea of it.
+
+**Open.** The criterion on one thread and the moments of the precision form for k = 3, far, were cut by the time limit of the run. One run only, no repeated rounds. Of the passes, the moments of order 5 for k = 3 are not used by a fit, since the cubic correction is refused there. No time on the card.
 
 ## The four test executables on the card (2026-12-24)
 
