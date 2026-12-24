@@ -320,6 +320,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_regime_criterion.cpp
   engine/test_regime_k_step.cpp
   engine/test_regime_k_inner.cpp
+  engine/test_regime_predictor_count.cpp
   engine/test_regime_k_launch.cpp
   engine/test_regime_k_outer.cpp
   engine/test_regime_k_criterion.cpp

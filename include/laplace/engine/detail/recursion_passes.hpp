@@ -694,6 +694,12 @@ constexpr bool regime_wide_distrib() {
   else return false;
 }
 
+// no pass of the vector route is compiled for distrib D at R linear predictors
+[[noreturn]] inline void refuse_predictor_count(int R) {
+  refuse_recursion("no pass is compiled for " + std::to_string(R) +
+                   " linear predictors with this distrib: more than 4 need a regime chain of 3 or 4 states");
+}
+
 // a censored distrib has no expected information to scale its score by, and the scaled score of a finite mixture of
 // 3 or more components is not compiled on CUDA (score_scaling_compiled)
 template <class D>

@@ -1050,7 +1050,7 @@ void assemble_recursive_vector(const row_model& m, const D& instance, const xvie
           default: assemble_recursive_vector_at<D, 8>(m, instance, x, q, acc); break;
         }
       } else {
-        assemble_recursive_vector_at<D, 4>(m, instance, x, q, acc);
+        refuse_predictor_count(m.view.R);
       }
       break;
   }
@@ -1073,7 +1073,7 @@ std::vector<double> recursive_vector_path(const row_model& m, const D& instance,
           default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
         }
       } else {
-        vector_path_pass<D, 4>(m.view, m.rec, instance, x);
+        refuse_predictor_count(m.view.R);
       }
       break;
   }
@@ -1100,7 +1100,7 @@ std::vector<std::vector<double>> recursive_vector_level_paths(const row_model& m
           default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
         }
       } else {
-        vector_path_pass<D, 4>(m.view, m.rec, instance, x);
+        refuse_predictor_count(m.view.R);
       }
       break;
   }

@@ -1566,7 +1566,7 @@ void vector_outer_recursive(const row_model& m, const D& instance, const xview& 
     case 3: vector_outer_recursive_at<D, 3>(m, instance, x, Hi, V, A, acc); break;
     case 4: vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
     default:
-      // 5 to 8 predictors: a regime chain of 3 or 4 states only (recursion_model.hpp refuses the rest)
+      // 5 to 8 predictors: a regime chain of 3 or 4 states only (the others are refused)
       if constexpr (regime_wide_distrib<D>()) {
         switch (m.view.R) {
           case 5: vector_outer_recursive_at<D, 5>(m, instance, x, Hi, V, A, acc); break;
@@ -1575,7 +1575,7 @@ void vector_outer_recursive(const row_model& m, const D& instance, const xview& 
           default: vector_outer_recursive_at<D, 8>(m, instance, x, Hi, V, A, acc); break;
         }
       } else {
-        vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc);
+        refuse_predictor_count(m.view.R);
       }
       break;
   }

@@ -22586,3 +22586,20 @@ The criterion was also timed with one unit in 20 put 4 standard deviations above
 **Three things that gcc accepts and nvcc or MSVC refuses.** (1) The explicit instantiation of `detail_outer::assemble_outer_row_model_x<L, O>`: "expression must have a constant value" on a variable template read inside nested lambdas; instantiated through the public function it compiles, and the tests now do that. (2) A host-device template instantiated with a law that is host only (warning 20011, an error in this build): `nv_exec_check_disable` on the templates of `break_point_weighted_points.hpp`, as in `multivariate_core.hpp`. (3) A constant named `nan` in a test, ambiguous with the function of `<math.h>`.
 
 **Time.** 659 test units take 36 hours of nvcc, spread over 6 to 8 jobs with a gcc build beside most of the time. 11 units exceed 10 minutes, the slowest 26 (the outer passes of a mixture of Gaussians at order 4, expected information, one kernel that cannot be split). Another is one kernel too, the outer pass at order 5 of the zero-truncated negative binomial (13 minutes), and stays as it is. The other nine are split into files that hold fewer kernels each: the laws censored over a window by order of the derivatives, the engine's units by pass. Their times under nvcc are estimates only. With the time of the old unit shared equally among its kernels, or among the orders of a law, the largest share is 8.4 minutes (the passes of the Gaussian that matches the copula), but the high orders probably cost more than the low ones. The inner pass of the skew normal recursion with one linear predictor should take about 8.5, as those with 2, 3 and 4 do (8.4 to 8.6). **Open.** The nvcc times of the split units; a2b9b33 and the commits after it on the card.
+
+## A hidden Markov chain of two states with more than four linear predictors (2026-12-24)
+
+**What.** Until this repair `build_row_model()` accepted 5 to 8 linear predictors for every `regime` step, while the passes with more than 4 are compiled for mixtures of 3 or 4 components only. With two states and 5 or more predictors the passes for 4 predictors ran, and the predictors from the fifth on were ignored without a message. **A fit of such a model made before this repair is wrong**: a chain of two Gaussian states with a location and a scale for each state needs 5 predictors.
+
+**Measured on the code before the repair** (gcc). Two Gaussian states, 5 predictors, on the panel of `engine_regime_inner_data.csv`: the objective $F = -\log L$ at $(\mu_0, \mu_1, \log\sigma_0) = (1, 4, 0.2)$ and transition logits $(1.5, 1.2)$, as a function of the intercept of the fifth predictor, $\log\sigma_1$, against the forward recursion written by hand.
+
+| $\log\sigma_1$ | $F$ of the engine | $F$ of the forward recursion |
+|---|---|---|
+| -0.5 | 54.4323264106813 | 74.0596334049949 |
+| 0 | 54.4323264106813 | 54.4323264106813 |
+| 0.5 | 54.4323264106813 | 49.7009276878787 |
+| 1 | 54.4323264106813 | 50.9807061080204 |
+
+The engine's value does not move, and it is right only where the ignored predictor is 0.
+
+**What was chosen.** `build_row_model()` refuses `regime` with two states and more than 4 predictors. The four dispatches of the vector route (inner passes, filtered path, paths of the levels, outer passes) refuse a number of predictors for which no pass is compiled, instead of running another one. The other dispatches of the engine on a number of predictors, states or directions were read: each has a check before it that keeps out what it does not handle. **Open.** The passes for 5 to 8 predictors with two states.
