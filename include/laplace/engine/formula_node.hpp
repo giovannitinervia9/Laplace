@@ -76,16 +76,17 @@ inline void unrank_sorted_tuple(int pos, int k, int n, int* out) {
 }
 
 // Controls when the observed outer passes use the compiled unit program:
-// 0 automatic, 1 never, 2 every order 3..5. Automatic: orders 3..5 in a model with a smooth of a value or on the
-// run-time form of the node layer, where the program is always the faster route (benchmarks/engine_formula_routes.cpp);
-// otherwise order 5 only, since the chain rule is as fast at order 3 and, on some models, faster at order 4.
+// 0 automatic, 1 never, 2 every order 3..5. Automatic (benchmarks/engine_formula_routes.cpp): orders 3 and 4 in a model
+// with a smooth of a value, whose order 5 is faster over the list of its entries (detail/smooth_set.hpp); orders 3..5
+// on the run-time form of the node layer; otherwise order 5 only, since the chain rule is as fast at order 3 and, on
+// some models, faster at order 4.
 inline int unit_program_mode = 0;
 
-inline bool wants_unit_program(bool smooth_or_runtime, int order) {
+inline bool wants_unit_program(bool smooth, bool runtime, int order) {
   if (order < 3 || order > 5) return false;
   if (unit_program_mode == 1) return false;
   if (unit_program_mode == 2) return true;
-  return smooth_or_runtime || order == 5;
+  return smooth ? order < 5 : runtime || order == 5;
 }
 
 struct program_data {
@@ -526,7 +527,7 @@ void prepare_formula_programs(const Model& m, int order, bool observed, std::siz
   formula_storage& st = *m.formula_storage;
   const bool need_order5 = !st.has_order5 && (order == 5 || (order == 4 && m.rec.n_series > 0));
   const bool need_unit =
-      observed && st.unit.active && order >= 3 && order <= 5 && wants_unit_program(st.smooth_node >= 0 || row_runtime_layer(m.view), order) &&
+      observed && st.unit.active && order >= 3 && order <= 5 && wants_unit_program(st.smooth_node >= 0, row_runtime_layer(m.view), order) &&
       st.specs[static_cast<std::size_t>(st.unit.formula_index)].program[static_cast<std::size_t>(order)].max_order !=
           order;
   if (!need_order5 && !need_unit) return;

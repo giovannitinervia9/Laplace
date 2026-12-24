@@ -5,10 +5,11 @@
 //
 //   engine_node_layer [reps]
 //
-// Runs each quantity (row gradient, row observed information, outer order 4 observed, outer
-// order 5 observed) reps times (default 20), reporting best and median in ms, and prints the
-// per-thread scratch bytes of the run-time form for each model.
+// Runs each quantity (row gradient, row observed information, outer orders 3 to 5 observed, outer orders 3 and 4
+// expected) reps times (default 20), reporting best and median in ms, prints the per-thread scratch bytes of the
+// run-time form for each model, and times whole fits of a model with one smooth (at most 5 repetitions).
 #include <laplace/basis/bspline.hpp>
+#include <laplace/engine/marginal_criterion.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
 #define LAPLACE_TEST_NO_EXTERN_INSTANCES
@@ -107,6 +108,14 @@ void bench_model(const le::row_model& m, int reps, bool run_ct, const char* labe
                    [&]() { le::assemble_row_model<List>(m, x, le::row_quantity::gradient, a); });
     time_and_print(label, "row_observed", form, reps,
                    [&]() { le::assemble_row_model<List>(m, x, le::row_quantity::observed_information, a); });
+    time_and_print(label, "outer_order3", form, reps, [&]() {
+      le::assemble_outer_row_model<List, 5>(m, 3, x, Hi, V, 0, out, le::marginal_determinant_information::observed);
+    });
+    for (int order : {3, 4})
+      time_and_print(label, order == 3 ? "expected_order3" : "expected_order4", form, reps, [&]() {
+        le::assemble_outer_row_model<List, 5>(m, order, x, Hi, V, order == 3 ? 0 : A, out,
+                                              le::marginal_determinant_information::expected);
+      });
     time_and_print(label, "outer_order4", form, reps, [&]() {
       le::assemble_outer_row_model<List, 5>(m, 4, x, Hi, V, A, out,
                                             le::marginal_determinant_information::observed);
@@ -131,12 +140,11 @@ void print_scratch(const le::row_model& m) {
 
 void print_smooth_scratch(const le::row_model& m, const char* label) {
   engine_test::force_runtime_guard g(true);
-  const int E = m.view.R + 1;
   const std::size_t row_b = le::row_block_scratch_bytes(m.view, le::row_quantity::observed_information);
-  const std::size_t out4_b =
-      static_cast<std::size_t>(le::detail_runtime::rt_outer_ws_doubles(E, m.view.n_nodes, 4, m.view.P, true, true)) * 8;
-  const std::size_t out5_b =
-      static_cast<std::size_t>(le::detail_runtime::rt_outer_ws_doubles(E, m.view.n_nodes, 5, m.view.P, true, true)) * 8;
+  auto outer_b = [&](int order) {
+    return le::detail_outer::outer_runtime_ws_bytes(le::detail_outer::outer_pass_view(m, order, true), order, true);
+  };
+  const std::size_t out4_b = outer_b(4), out5_b = outer_b(5);
   std::printf("%s scratch_bytes row_observed %zu outer_ws_order4 %zu outer_ws_order5 %zu\n", label, row_b, out4_b,
               out5_b);
 }
@@ -151,6 +159,50 @@ void bench_several_smooths(int reps) {
     le::detail_scratch::force_smooth_list = false;
     bench_model<engine_test::engine_smooth_distribs>(m, reps, std::string(name) == "one", name, mm.x0);
   }
+}
+
+// Whole fits by the marginal criterion: the model "one" with a prior on the group effects and one on the coefficients of
+// the smooth, two hyperparameters; then the same with a lasso on a coefficient, whose correction reads order 5
+void bench_fits(int reps) {
+  namespace lo = laplace::optimizers;
+  using criterion = le::laplace_marginal_criterion<engine_test::engine_smooth_distribs>;
+  const int J = multi_smooth_test::smooth_dimension;
+  std::vector<double> P(J * J, 0.0);
+  for (int j = 0; j < J; ++j) P[j + J * j] = 0.05;
+  for (int j = 0; j + 2 < J; ++j) {
+    const double d[3] = {1.0, -2.0, 1.0};
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b) P[(j + a) + J * (j + b)] += d[a] * d[b];
+  }
+  for (int n : {500, 2000})
+    for (bool lasso : {false, true}) {
+      const auto mm = multi_smooth_test::make_model("one", n, std::max(10, n / 50), 41u);
+      const le::row_model m = le::build_row_model(mm.spec, 2);
+      std::vector<le::penalty_term> pen = {
+          engine_test::group_gaussian_prior(mm.spec, 0, 0, 0.3),
+          engine_test::smooth_prior(mm.spec.smooths[0].coefficient_first, J, P, 1, 0.5)};
+      // the lasso, of fixed rate, on the coefficient of z_1 in the predictor of log sigma
+      if (lasso) pen.push_back(engine_test::univariate_prior(laplace::distrib::laplace1_distrib{}, 2, 1, 1, {-1}, {0.2}));
+      std::vector<double> x0(m.n_coordinates(), 0.0);
+      std::copy(mm.x0.begin(), mm.x0.end(), x0.begin());
+      std::vector<double> ms;
+      long iterations = 0;
+      double value = 0.0;
+      bool ok = true;
+      for (int k = 0; k < reps; ++k) {
+        criterion c(m, pen, {{engine_test::log_link()}, {}}, {}, {0}, x0);
+        lo::optimizer_vector u0("u0", 2);
+        u0(0) = -1.0, u0(1) = 0.5;
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto r = le::fit_marginal(c, u0);
+        ms.push_back(1e3 * std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        iterations = r.optimizer.iterations, value = r.optimizer.value, ok = ok && lo::optimizer_succeeded(r.optimizer.status);
+      }
+      std::sort(ms.begin(), ms.end());
+      std::printf("fit n=%d%s best %.2f median %.2f ms, %ld iterations, V %.10f%s\n", n, lasso ? " lasso" : "",
+                  ms[0], ms[ms.size() / 2], iterations, value, ok ? "" : ", NOT CONVERGED");
+      std::fflush(stdout);
+    }
 }
 
 int run(int argc, char** argv) {
@@ -181,6 +233,7 @@ int run(int argc, char** argv) {
   bench_model<engine_test::wide_smooth_distribs>(ms6, reps, false, "smooth_E=6");
 
   bench_several_smooths(reps);
+  bench_fits(std::min(reps, 5));
 
   print_smooth_scratch(ms4, "smooth_E=4");
   print_smooth_scratch(ms5, "smooth_E=5");

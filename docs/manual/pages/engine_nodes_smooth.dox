@@ -50,23 +50,25 @@ Most entries of the tensors over the bases are zero whatever the data. The chann
 | Two smooths, the second reading the first | 80, 165 | 260, 1001 | 747, 6188 |
 | Three smooths | 119, 364 | 414, 3060 | 1266, 26334 |
 
-A model with one smooth uses no list. The outer contractions of a model with several smooths use orders \f$3\f$ to \f$5\f$ with the observed information and orders \f$3\f$ and \f$4\f$ with the expected one, as for one smooth. A `formula` node takes part through the chain rule at every order.
+In a model with one smooth the row kernels use no list. Its outer passes with the observed information run over the list, on the run-time form of the node layer and the `scratch` route, for any \f$E\f$ and \f$P\f$, except at orders \f$3\f$ and \f$4\f$ of a model with a compiled unit log-density program (see \ref engine_nodes_formula "Formula nodes"), which gives the tensors over all the bases. Its passes with the expected information run over the list on the run-time form and over all the bases on the compile-time form, which is the faster of the two there.
+
+The outer contractions of a model with several smooths use orders \f$3\f$ to \f$5\f$ with the observed information and orders \f$3\f$ and \f$4\f$ with the expected one, as for one smooth. A `formula` node takes part through the chain rule at every order.
 
 ### Accuracy checks and the run-time form
 
 The accuracy checks of `smooth_of_value` in `tests/engine/test_smooth_of_value.cpp` and `tests/engine/test_outer_order5.cpp`, summarized in the accuracy table below, were measured on gcc and on the CUDA build.
 
-In a model with one `smooth_of_value` node, the run-time form carries \f$\zeta\f$ and the channels \f$t_k\f$ as in the compile-time smooth path. After the forward pass places \f$\zeta\f$ at direction \f$E - 1\f$, a zeta step evaluates \f$\zeta\f$ and \f$p = (\eta, \zeta)\f$ over the \f$R_{\mathrm{lin}} + K\f$ bases \f$b = (\eta, t)\f$. In the row kernels, a spread step maps the score and curvature from \f$p\f$ to \f$b\f$ and spreads them over the combined leaf list. In the outer passes, a smooth outer step maps the order-\f$3\f$ to order-\f$5\f$ observed tensors or the expected-information derivatives from \f$p\f$ to \f$b\f$. The outer contractions then read the unit's entries through one leaf view holding either the design entries or the smooth unit's design and channel entries, so they are compiled once per order and information kind for both kinds of model.
+In a model with one `smooth_of_value` node, the run-time form carries \f$\zeta\f$ and the channels \f$t_k\f$ as in the compile-time smooth path. After the forward pass places \f$\zeta\f$ at direction \f$E - 1\f$, a zeta step evaluates \f$\zeta\f$ and \f$p = (\eta, \zeta)\f$ over the \f$R_{\mathrm{lin}} + K\f$ bases \f$b = (\eta, t)\f$. In the row kernels, a spread step maps the score and curvature from \f$p\f$ to \f$b\f$ and spreads them over the combined leaf list. The outer passes run over the list of entries described above.
 
 For a model with one `smooth_of_value` node, the bytes per thread of the run-time workspace (`benchmarks/engine_node_layer.cpp`) are:
 
 | Directions | Row observed information (whole buffer) | Outer pass order 4 | Outer pass order 5 |
 |---|---|---|---|
-| \f$E = 4\f$ | 3480 | 42936 | 100512 |
-| \f$E = 5\f$ | 5024 | 73272 | 178304 |
-| \f$E = 6\f$ | 6880 | 118544 | 301832 |
+| \f$E = 4\f$ | 3480 | 23056 | 32064 |
+| \f$E = 5\f$ | 5024 | 35776 | 52936 |
+| \f$E = 6\f$ | 6880 | 54648 | 87112 |
 
-On the smooth model with \f$E = 4\f$ (the largest compile-time smooth model), the wall-time ratio of the run-time form to the compile-time form on gcc with \f$4\f$ threads (best of runs) is \f$1.12\f$ for the row gradient, \f$1.46\f$ for the row observed information, \f$3.95\f$ for the outer pass of order \f$4\f$, and \f$2.09\f$ for order \f$5\f$.
+On the smooth model with \f$E = 4\f$ (the largest compile-time smooth model), the wall-time ratio of the run-time form to the compile-time form on gcc with \f$4\f$ threads (best of runs) is \f$1.12\f$ for the row gradient and \f$1.46\f$ for the row observed information. On gcc with one thread and \f$2000\f$ rows, two models with \f$E \le 4\f$, the outer pass of order \f$4\f$ with the expected information takes \f$1.22\f$ and \f$1.30\f$ times as long over the list as over all the bases on the compile-time form, and that of order \f$3\f$ \f$1.06\f$ and \f$1.34\f$ times.
 
 ## Accuracy and tests
 
@@ -98,5 +100,5 @@ The tests of models with several smooths, `tests/engine/test_multi_smooth_outer.
 | Marginal criterion, `two`, `nested` and `three`, observed and expected information: gradient against differences, relative to \f$\max(1, \lVert \cdot \rVert_\infty)\f$ | \f$3.87 \times 10^{-10}\f$ | \f$5 \times 10^{-9}\f$ |
 | The same, Hessian | \f$1.21 \times 10^{-10}\f$ | \f$2 \times 10^{-9}\f$ |
 | Two smooths of \f$\eta_0\f$ added by a `formula` against one smooth with the sum of the coefficients: gradient, third derivatives along the directions | \f$1.38 \times 10^{-16}\f$, \f$1.89 \times 10^{-16}\f$ | \f$10^{-14}\f$ |
-| One smooth computed through the list against the compile-time smooth path (`tests/engine/test_smooth_runtime.cpp`) | \f$1.54 \times 10^{-16}\f$ | \f$10^{-14}\f$ |
+| One smooth in the form of a model with several, row kernels and outer passes, against the form the engine chooses (`tests/engine/test_smooth_runtime.cpp`) | \f$1.54 \times 10^{-16}\f$ | \f$10^{-14}\f$ |
 */

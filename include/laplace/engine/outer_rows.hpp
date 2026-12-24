@@ -294,9 +294,9 @@ LAPLACE_HD constexpr int outer_backward_ws_doubles(int E, int P, int order, bool
 LAPLACE_HD constexpr int outer_smooth_ws_doubles(int E, int order, bool observed, bool smooth) {
   if (!smooth) return 0;
   const int R = E - 1 + order, NP2 = R * (R + 1) / 2;
-  return ((E - 1 > 1 ? E - 1 : 1) + 2) * predictor_value_doubles(R, order) +
-         (observed ? detail_tensor::chain_rule_work_doubles(E, order)
-                   : NP2 * R + NP2 * NP2 + expected_core_ws_doubles(R, E));
+  if (observed) return predictor_value_doubles(R, order);  // the tensors of the unit's compiled program
+  return ((E - 1 > 1 ? E - 1 : 1) + 1) * predictor_value_doubles(R, order) +
+         NP2 * R + NP2 * NP2 + expected_core_ws_doubles(R, E);
 }
 
 // Doubles of the unit workspace uw = [vb | bw | sw | tw] of one thread of an outer pass of the given order on the
@@ -332,6 +332,20 @@ inline std::size_t outer_stack_frame_bytes(int P, int order, bool observed, bool
                                   3 * LC + NA * NH + NAA * LC + NAA + NA * LC + 2 * NAA5 + NPH);
 }
 
+// The view an outer pass of model m reads. A pass of a model with one smooth_of_value node runs over the list of its
+// entries (detail/smooth_set.hpp), on the run-time form, with two exceptions that read the model's view and run over all
+// the bases: the observed information when the unit's compiled program gives the tensors, and the expected information
+// on the compile-time form, which is the faster one there (benchmarks/engine_node_layer.cpp). Builds the list of the
+// order when it is missing.
+inline row_model_view outer_pass_view(const row_model& m, int order, bool observed) {
+  row_model_view v = m.view;
+  const bool program = v.unit_formula >= 0 && detail_formula_node::wants_unit_program(true, false, order);
+  if (m.smooth_storage && !v.smooths && (observed ? !program : row_runtime_layer(v)))
+    v.smooths = m.smooth_storage->device.data(), v.host_smooths = &m.smooth_storage->host;
+  if (v.smooths) detail_smooths::prepare_smooth_list(m.smooth_storage.get(), order);
+  return v;
+}
+
 // Whether an outer pass of model M of the given order with A directions takes the stack route: within the stack
 // capacities on the compile-time node layer, and on a device only when its frame fits
 // row_model_spec::device_stack_memory_share of the device's memory.
@@ -346,7 +360,7 @@ inline bool outer_stack_route(const row_model_view& M, int A, int order, bool ob
 
 // The route the outer passes of model m take with A directions (order 4 and the observed information by default).
 inline row_accumulator_route outer_route(const row_model& m, int A, int order = 4, bool observed = true) {
-  return outer_stack_route(m.view, A, order, observed) ? row_accumulator_route::stack : row_accumulator_route::scratch;
+  return outer_stack_route(outer_pass_view(m, order, observed), A, order, observed) ? row_accumulator_route::stack : row_accumulator_route::scratch;
 }
 
 // Bytes of the run-time node layer's workspace of one unit in an outer pass of the given order (0 when the
@@ -360,9 +374,13 @@ inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bo
                                     E * (E + 1) / 2 +
                                     detail_smooths::list_outer_ws_doubles(*M.host_smooths, M.R, M.width, order, observed));
   }
+  if (M.smooth_node >= 0) {  // one smooth without the list: the unit's compiled program (rt_unit_program_outer)
+    const int NB = M.R + order;
+    return sizeof(double) * static_cast<std::size_t>(detail_runtime::rt_value_stride(NB, order) +
+                                                     detail_runtime::rt_outer_contract_ws_doubles(NB, order, observed));
+  }
   return sizeof(double) *
-         static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
-                                                                      order, M.n_inputs(), observed, M.smooth_node >= 0));
+         static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R, M.n_nodes, order, M.n_inputs(), observed));
 }
 
 // The bases of the unit tensors of an outer pass: the predictors, plus `order` channels for each smooth
@@ -372,14 +390,14 @@ inline int outer_bases(const row_model_view& M, int order) { return M.R + M.n_sm
 inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4,
                                 bool third_moment = false) {
   const int ord = order >= 4 ? order : 4;
-  detail_smooths::prepare_smooth_list(m.smooth_storage.get(), ord);  // its size enters the workspace
-  const std::size_t uw = std::max(outer_unit_ws_bytes(m.view, ord, true), outer_unit_ws_bytes(m.view, ord, false));
+  const row_model_view vo = outer_pass_view(m, ord, true), ve = outer_pass_view(m, ord, false);
+  const std::size_t uw = std::max(outer_unit_ws_bytes(vo, ord, true), outer_unit_ws_bytes(ve, ord, false));
   const bool scratch = outer_route(m, A, ord) == row_accumulator_route::scratch;
   if (!scratch) return;
   const std::size_t bytes =
       uw + (scratch ? outer_block_scratch_bytes(m.view.n_local(), A, outer_bases(m.view, order),
                                                 ord, third_moment) +
-                          std::max(outer_runtime_ws_bytes(m.view, ord, true), outer_runtime_ws_bytes(m.view, ord, false))
+                          std::max(outer_runtime_ws_bytes(vo, ord, true), outer_runtime_ws_bytes(ve, ord, false))
                     : 0);
   detail_scratch::check_scratch(who, std::string(order == 5 ? "order-five" : "order-four") + " pass of this model (" +
                                          std::to_string(m.view.n_local()) + " local slots, " + std::to_string(A) +
@@ -447,18 +465,18 @@ LAPLACE_HD_NOINLINE void smooth_outer_contract(
 #undef LAPLACE_OUTER_BASE
 }
 
-// One unit of an outer pass of a smooth model (route b2). It does not depend on the distrib, so it is compiled
-// once per (Rp, Order, Info) and called from every distrib's body. Rp = R + 1: p = (eta, zeta). The unit's
-// tensors in p (observed: o.d1 to o.dOrder, the log-density's derivatives; expected: K2p = w K, K3p, K4p, the
-// weighted expected information in p and its derivatives) are carried to the NB = R + Order bases (the linear
-// predictors and the channels t_0..t_{Order-1}) by one chain rule over p as functions of the bases
-// (detail_rows::smooth_p_inputs()), or for the expected information through the congruence K_b = J' K_p J and its
-// derivatives (expected_info_core() with I = K_p). Then smooth_outer_contract runs the contractions over
+// One unit of an outer pass with the expected information of a model with one smooth, on the compile-time form (the
+// observed passes run over the list of entries or read the unit's compiled program). It does not depend on the distrib,
+// so it is compiled once per (Rp, Order) and called from every distrib's body. Rp = R + 1: p = (eta, zeta). The unit's
+// tensors in p (K2p = w K, K3p, K4p, the weighted expected information in p and its derivatives) are carried to the
+// NB = R + Order bases (the linear predictors and the channels t_0..t_{Order-1}) through the congruence K_b = J' K_p J
+// and its derivatives (expected_info_core() with I = K_p), with J from p as functions of the bases
+// (detail_rows::smooth_p_inputs()). Then smooth_outer_contract runs the contractions over
 // the NB bases and the unit's leaf list (detail_rows::smooth_unit_rows). xi_buf is the scratch route's xi
 // (A NB doubles), or null on the stack route.
-template <int Rp, int Order, marginal_determinant_information Info, class UV, class HD, class RH, class VL>
+template <int Rp, int Order, class UV, class HD, class RH, class VL>
 LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b, const double* xl, const UV& u,
-                                           double wi, const UV& o, const double* K2p, const double* K3p,
+                                           const double* K2p, const double* K3p,
                                            const double* K4p, const outer_information_view& Hi,
                                            const outer_matrix_view& V,
                                            const Kokkos::View<const double*, row_model_view::mem>& third_cumulant,
@@ -467,45 +485,27 @@ LAPLACE_HD_NOINLINE void smooth_outer_unit(const row_model_view& M, int i, int b
                                            double* tw) {
   constexpr int RL = Rp - 1, R = RL + Order;  // R: the bases, as the contractions read it
   constexpr int NP2 = R * (R + 1) / 2;
-  constexpr bool observed = Info == marginal_determinant_information::observed;
   using VB = predictor_value<R, Order>;
   detail_rows::smooth_unit_rows<Order> SU;
   detail_rows::smooth_unit_rows_at<Order>(M, i, RL, u.v, xl, SU);
-  constexpr int NV = (RL > 1 ? RL : 1) + 2;  // E, z, ob
+  constexpr int NV = (RL > 1 ? RL : 1) + 1;  // E, z
   static_assert(sizeof(VB) == sizeof(double) * predictor_value_doubles(R, Order),
                 "outer_unit_ws_doubles counts predictor_value<R, Order> as predictor_value_doubles(R, Order) doubles");
   VB* const E = reinterpret_cast<VB*>(sw);
-  VB& z = E[NV - 2];
-  VB& ob = E[NV - 1];
-  double* const cws = sw + NV * predictor_value_doubles(R, Order);           // chain_rule_upto's work (observed)
-  double* const K3b = cws;                                                   // expected: K3b, K4b, expected_info_core work
+  VB& z = E[NV - 1];
+  double* const K3b = sw + NV * predictor_value_doubles(R, Order);  // K3b, K4b, expected_info_core work
   double* const K4b = K3b + NP2 * R;
   double* const ews = K4b + NP2 * NP2;
   const VB* pin[Rp];
   detail_rows::smooth_p_inputs<Rp, Order>(u, SU, E, z, pin);
-  outer_unit_tensors<R, observed> T;
-  double w4 = 1.0;
-  if constexpr (observed) {
-    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b, (void)ews;
-    detail_rows::chain_rule_upto<R, Rp, Order>(pin, o.d1, o.d2, o.d3, o.d4, o.d5, ob, cws);
-    T.d3 = ob.d3, T.s3 = -wi;
-    if constexpr (Order >= 4) {
-      T.d4 = ob.d4;
-    }
-    if constexpr (Order == 5) {
-      T.d5 = ob.d5, T.s5 = -wi;
-    }
-    w4 = -wi;
-  } else {
-    (void)o;
-    constexpr int NPp = Rp * (Rp + 1) / 2;
-    auto i0 = [&](int x) { return K2p[x]; };
-    auto i1 = [&](int x, int c) { return K3p[x * Rp + c]; };
-    auto i2 = [&](int x, int ce) { return K4p[x * NPp + ce]; };
-    expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b, ews);
-    T.d3 = K3b, T.d4 = K4b;
-  }
-  smooth_outer_contract<Rp, Order, Info>(M, i, b, SU, T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl,
+  outer_unit_tensors<R, false> T;
+  constexpr int NPp = Rp * (Rp + 1) / 2;
+  auto i0 = [&](int x) { return K2p[x]; };
+  auto i1 = [&](int x, int c) { return K3p[x * Rp + c]; };
+  auto i2 = [&](int x, int ce) { return K4p[x * NPp + ce]; };
+  expected_info_core<R, Rp, Order>(i0, i1, i2, pin, 1.0, K3b, K4b, ews);
+  T.d3 = K3b, T.d4 = K4b;
+  smooth_outer_contract<Rp, Order, marginal_determinant_information::expected>(M, i, b, SU, T, 1.0, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl,
                                          ph, h5, k5, xi_buf, tw);
 }
 
@@ -607,7 +607,6 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
   } else {
     (void)K3p, (void)K4p, (void)K2p, (void)ew;
     chain_rule_d1<R, P>(pin, F.d[0], o);
-    if constexpr (Smooth) chain_rule_d2<R, P>(pin, F.d[0], F.d[1], o);  // the smooth path carries every order
     chain_rule_d3<R, P>(pin, F.d[0], F.d[1], F.d[2], o, cw);
     // a response model's contribution value (never in a smooth model): its derivatives added order by order
     const Val* const cv = M.has_contribution ? &val[M.param_value[P]] : nullptr;
@@ -626,19 +625,19 @@ LAPLACE_HD void outer_backward_at(const row_model_view& M, int i, int b, const d
     w4 = -wi;
   }
   if constexpr (Smooth) {
-    // a smooth model (route b2): the tensors are in p = (eta, zeta); the chain rule to the bases and the
-    // contractions over the leaf list do not depend on the distrib (detail_outer::smooth_outer_unit)
-    if constexpr (!observed) {
-      for (int p = 0; p < R; ++p)
-        for (int q = p; q < R; ++q) {
-          double t = 0.0;
-          for (int j = 0; j < P; ++j)
-            for (int k = 0; k < P; ++k)
-              t += (*F.i0)[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j]->d1[p] * pin[k]->d1[q];
-          K2p[packed_pair(p, q, R)] = wi * t;
-        }
-    }
-    detail_outer::smooth_outer_unit<R, Order, Info>(M, i, b, xl, val[M.nodes[M.smooth_node].input[0]], wi, o, K2p,
+    // a model with one smooth, expected information (outer_backward): the tensors are in p = (eta, zeta); the step to
+    // the bases and the contractions over the leaf list do not depend on the distrib (detail_outer::smooth_outer_unit)
+    static_assert(!observed, "an observed pass of a model with a smooth has no compile-time backward step");
+    (void)w4, (void)T;
+    for (int p = 0; p < R; ++p)
+      for (int q = p; q < R; ++q) {
+        double t = 0.0;
+        for (int j = 0; j < P; ++j)
+          for (int k = 0; k < P; ++k)
+            t += (*F.i0)[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j]->d1[p] * pin[k]->d1[q];
+        K2p[packed_pair(p, q, R)] = wi * t;
+      }
+    detail_outer::smooth_outer_unit<R, Order>(M, i, b, xl, val[M.nodes[M.smooth_node].input[0]], K2p,
                                                     K3p, K4p, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl,
                                                     ph, h5, k5, xi_buf, sw, tw);
   } else {
@@ -656,24 +655,28 @@ LAPLACE_HD_NOINLINE void outer_backward(const row_model_view& M, int i, int b, c
                                         int nA, int nJ, const int* gi, double* tau, HD& hd, RH& rh, double* qq,
                                         VL& vl, double* ph, double* h5, double* k5, double* xi_buf, double* bw,
                                         double* sw, double* tw) {
-  switch (layer_directions(M)) {
-    case 1:
-      if constexpr (!Smooth)
-        outer_backward_at<1, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau,
-                                                     hd, rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
-      break;
-    case 2:
-      outer_backward_at<2, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
-      break;
-    case 3:
-      outer_backward_at<3, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
-      break;
-    default:
-      outer_backward_at<4, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
-                                                   rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
-      break;
+  if constexpr (Smooth && Info == marginal_determinant_information::observed) {
+    Kokkos::abort("assemble_outer_rows: an observed pass of a model with a smooth has neither its list nor its program");
+  } else {
+    switch (layer_directions(M)) {
+      case 1:
+        if constexpr (!Smooth)
+          outer_backward_at<1, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau,
+                                                       hd, rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
+        break;
+      case 2:
+        outer_backward_at<2, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
+                                                     rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
+        break;
+      case 3:
+        outer_backward_at<3, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
+                                                     rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
+        break;
+      default:
+        outer_backward_at<4, P, Order, Info, Smooth>(M, i, b, xl, buf, wi, F, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,
+                                                     rh, qq, vl, ph, h5, k5, xi_buf, bw, sw, tw);
+        break;
+    }
   }
 }
 
@@ -699,7 +702,9 @@ namespace laplace::engine {
  *         \f$T[v_a, v_b]\f$ stay zero).
  * \tparam Smooth Whether the model has a smooth_of_value node (`M.smooth_node >= 0`); a smooth model's kernel is
  *         a separate instantiation, so that the kernels of the other models carry none of its code or stack.
- * \param M Built device model view.
+ * \param M Built device model view. A pass of a model with one smooth_of_value node that runs over the list of its
+ *        entries needs a view that holds the list, which assemble_outer_row_model() prepares; without it, throws
+ *        `std::invalid_argument`.
  * \param instance The distrib the model holds (distrib::distrib_at_unit()).
  * \param x Device coordinates, length \f$N\f$.
  * \param Hi Device \f$H^{-1}\f$ on the information layout (outer_information_view).
@@ -741,7 +746,10 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace before gi
   const bool rt = row_runtime_layer(M);
   const bool up = Info == marginal_determinant_information::observed && !Resp && M.unit_formula >= 0 &&
-                  detail_formula_node::wants_unit_program(Smooth || rt, Order);
+                  detail_formula_node::wants_unit_program(Smooth, rt, Order) && !M.smooths;
+  if (Smooth && !M.smooths && !up && (rt || Info == marginal_determinant_information::observed))
+    throw std::invalid_argument("assemble_outer_rows: this pass of a model with a smooth_of_value node reads the list of "
+                                "its entries: call assemble_outer_row_model()");
   const std::size_t nuw = detail_outer::outer_unit_ws_bytes(M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
   bool stack = detail_outer::outer_stack_route(M, nA, Order, Info == marginal_determinant_information::observed);
   if (stack) {
@@ -890,11 +898,13 @@ void run_order(const row_model& m, const D& instance, int order,
   }
   if constexpr (CompileSmooth) {
     if (m.view.smooth_node >= 0) {  // a smooth model's kernels are instantiated with Smooth
-      if (order == 3) assemble_outer_rows<D, 3, Info, true>(m.view, instance, x, Hi, V, nA, acc);
-      else if (order == 4) assemble_outer_rows<D, 4, Info, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+      const row_model_view v = outer_pass_view(m, order, Info == marginal_determinant_information::observed);
+      if (order == 3) assemble_outer_rows<D, 3, Info, true>(v, instance, x, Hi, V, nA, acc);
+      else if (order == 4) assemble_outer_rows<D, 4, Info, true>(v, instance, x, Hi, V, nA, acc, nJ, kappa);
       else if constexpr (MaxOrder >= 5 && Info == marginal_determinant_information::observed) {
-        assemble_outer_rows<D, 5, Info, true>(m.view, instance, x, Hi, V, nA, acc, nJ, kappa);
+        assemble_outer_rows<D, 5, Info, true>(v, instance, x, Hi, V, nA, acc, nJ, kappa);
       }
+      m.view.scratch_buffer = v.scratch_buffer, m.view.outer_route_taken = v.outer_route_taken;  // the model keeps them
       return;
     }
   }
@@ -1069,7 +1079,6 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
   detail_formula_node::prepare_formula_programs(
       m, order, info == marginal_determinant_information::observed && !detail_rows::model_distrib_is_vector<List>(m),
       detail_scratch::device_free_bytes());
-  detail_smooths::prepare_smooth_list(m.smooth_storage.get(), order);
   // the vector pass checks its own buffer
   if (!detail_rows::model_distrib_is_vector<List>(m))
     detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);

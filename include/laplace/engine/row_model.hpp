@@ -452,7 +452,7 @@ struct row_model_view {
   smooth_of_value_block smooth{};  ///< the block of the first `smooth_of_value` node on the device, with B-spline knots pointing at `row_model::smooth_knots`
   int smooth_node = -1;  ///< index of the first `smooth_of_value` node in `nodes`, or `-1` when the model has none
   int n_smooths = 0;     ///< the `smooth_of_value` nodes of the model
-  const detail_smooths::smooth_set* smooths = nullptr;       ///< the smooths of a model with several of them on the device, or null (one or none)
+  const detail_smooths::smooth_set* smooths = nullptr;       ///< the smooths on the device: of a model with several, and in the outer passes of one that run over the list of its entries; else null
   const detail_smooths::smooth_set* host_smooths = nullptr;  ///< their sizes and blocks on the host (the knots stay on the device), or null
   const detail_formula_node::formula_set* formulas = nullptr;  ///< device formula programs and slot buffer, or null when the model has no formula node
   int unit_formula = -1;  ///< index in formulas of the unit's log-density programs, or -1 for none
@@ -581,7 +581,7 @@ struct row_model {
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
   detail_latent::latent_view latent;     ///< a latent class per group (n_classes 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the B-spline knots of the `smooth_of_value` nodes, one after the other (empty without them)
-  std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the lists of entries of a model with several smooths, null without them
+  std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the smooths of the model and their lists of entries, null without a smooth or with a vector response
   std::shared_ptr<detail_formula_node::formula_storage> formula_storage;  ///< memory of the formula nodes' programs and slots, null without them
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /**
@@ -1273,8 +1273,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     for (std::size_t j = 0; j < blocks.size(); ++j)
       if (blocks[j].basis == smooth_basis_kind::bspline) blocks[j].spline.knots = m.smooth_knots.data() + first_knot[j];
     v.n_smooths = n_smooths, v.smooth_node = smooth_nodes[0], v.smooth = blocks[0];
-    if (n_smooths > 1 || detail_scratch::force_smooth_list) {
+    if (s.response_dimension == 1)  // the passes of a vector response read no list
       m.smooth_storage = detail_smooths::make_smooth_storage(R, s.nodes, s.formulas, smooth_nodes, blocks);
+    if (n_smooths > 1 || detail_scratch::force_smooth_list) {
       v.smooths = m.smooth_storage->device.data(), v.host_smooths = &m.smooth_storage->host;
     }
   }

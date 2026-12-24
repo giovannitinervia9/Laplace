@@ -1,7 +1,8 @@
 // Tests of smooth_of_value models on the run-time node layer of the engine (row_model.hpp,
 // row_kernels.hpp, outer_rows.hpp, marginal_criterion.hpp):
 //   - the run-time form forced on smooth models (SG, SL, GB, student3) against the compile-time forms,
-//     and the same models in the form of a model with several smooths;
+//     and the same models in the form of a model with several smooths (the observed outer passes run over the list of
+//     entries in all of these; test_smooth_of_value.cpp and test_outer_order5.cpp check them against differences);
 //   - smooth models with padded linear predictors (k = 1, 2, 4) against the unpadded compile-time model;
 //   - the Laplace marginal criterion's gradient and Hessian with a smooth node and four or five linear
 //     predictors (P = 5, 6) against central differences, for both observed and expected information;

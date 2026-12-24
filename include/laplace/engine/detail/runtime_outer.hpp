@@ -448,97 +448,17 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
   }
 }
 
-// Run-time port of detail_outer::smooth_outer_unit<Rp, Order, Info>: o (observed: the flat value over Rp at Order
-// holding the derivatives of l in p), K2p, K3p, K4p (expected: w K_p and its derivatives in p, as
-// rt_outer_backward lays them out over Rp) to the NB = Rp - 1 + Order bases, then rt_outer_contract over NB with
-// the smooth leaf list. sw is the area after K2p counted by rt_smooth_outer_ws_doubles, carved in this order: pz
-// (Rp values over NB at Order), gh (Order values over Rp at Order), work (rt_chain_work_doubles(Rp > 3 ? Rp : 3)),
-// ob (one value over NB at Order), K3b (NP2b * NB), K4b (NP2b * NP2b, Order >= 4 only), core (expected only:
-// rt_expected_core_ws_doubles(NB, Rp, Order)), cw (rt_outer_contract_ws_doubles(NB, Order, observed)).
-template <int Order, marginal_determinant_information Info>
-LAPLACE_HD_NOINLINE void rt_smooth_outer_unit(
-    const row_model_view& M, int i, int b, const double* xl, const double* u, int Rp, double wi, const double* o,
-    const double* K2p, const double* K3p, const double* K4p, const outer_information_view& Hi,
-    const outer_matrix_view& V, const Kokkos::View<const double*, row_model_view::mem>& third_cumulant, int nA,
-    int nJ, const int* gi, double* tau, const detail_rows::scratch_rows& hd, const detail_rows::scratch_rows& rh,
-    double* qq, const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf, double* sw) {
-  constexpr bool observed = Info == marginal_determinant_information::observed;
-  const int RL = Rp - 1, NB = RL + Order;
-  const int NP2b = NB * (NB + 1) / 2;
-  const int SNB = rt_value_stride(NB, Order);
-  const int SRp = rt_value_stride(Rp, Order);
-  double* cur = sw;
-  double* const pz = cur;
-  cur += Rp * SNB;
-  double* const gh = cur;
-  cur += Order * SRp;
-  double* const work = cur;
-  cur += rt_chain_work_doubles(Rp > 3 ? Rp : 3);
-  double* const ob = cur;
-  cur += SNB;
-  double* const K3b = cur;
-  cur += NP2b * NB;
-  double* const K4b = cur;
-  if constexpr (Order >= 4) {
-    cur += NP2b * NP2b;
-  }
-  double* const core = cur;
-  if constexpr (!observed) {
-    cur += rt_expected_core_ws_doubles(NB, Rp, Order);
-  }
-  double* const cw = cur;
-  detail_rows::smooth_unit_rows<Order> SU;
-  detail_rows::smooth_unit_rows_at<Order>(M, i, RL, u[0], xl, SU);
-  const double* pin[row_predictor_capacity + 1];
-  rt_smooth_p_inputs<Order>(Rp, u, SU, pz, pin, gh, work);
-  rt_unit_tensors T;
-  T.R = NB;
-  T.observed = observed;
-  double w4 = 1.0;
-  if constexpr (observed) {
-    (void)K2p, (void)K3p, (void)K4p, (void)K3b, (void)K4b, (void)core;
-    const double* f[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-    for (int j = 0; j < Order; ++j) f[j] = o + rt_block_offset(Rp, j + 1);
-    for (int m = 3; m <= Order; ++m)
-      rt_chain_rule_order(m, NB, Rp, pin, f, ob + rt_block_offset(NB, m), work);
-    T.d3 = ob + rt_block_offset(NB, 3), T.s3 = -wi;
-    if constexpr (Order >= 4) {
-      T.d4 = ob + rt_block_offset(NB, 4);
-    }
-    if constexpr (Order == 5) {
-      T.d5 = ob + rt_block_offset(NB, 5), T.s5 = -wi;
-    }
-    w4 = -wi;
-  } else {
-    (void)o, (void)ob;
-    const int NPp = Rp * (Rp + 1) / 2;
-    auto i0 = [K2p](int x) { return K2p[x]; };
-    auto i1 = [K3p, Rp](int x, int c) { return K3p[x * Rp + c]; };
-    if constexpr (Order == 4) {
-      auto i2 = [K4p, NPp](int x, int ce) { return K4p[x * NPp + ce]; };
-      rt_expected_info_core<Order>(NB, Rp, i0, i1, i2, pin, 1.0, K3b, K4b, core);
-    } else {
-      (void)K4p, (void)NPp;
-      auto i2 = [](int, int) { return 0.0; };
-      rt_expected_info_core<Order>(NB, Rp, i0, i1, i2, pin, 1.0, K3b, K4b, core);
-    }
-    T.d3 = K3b, T.d4 = K4b;
-  }
-  rt_outer_contract<Order, Info>(M, i, b, rt_smooth_leaves(SU), T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh,
-                                 qq, vl, ph, h5, k5, xi_buf, cw);
-}
-
 }  // namespace detail_runtime
 }  // namespace laplace::engine
 
-// a model with several smooths: the contractions over the list of entries
+// a model with smooths: the contractions over the list of entries
 #include <laplace/engine/detail/smooth_list_outer.hpp>
 
 namespace laplace::engine {
 namespace detail_runtime {
 
 // Run-time port of detail_layer::outer_backward_at: carries the distribution's derivatives or expected
-// information tensors from theta to the E directions, then runs rt_smooth_outer_unit in a smooth model
+// information tensors from theta to the E directions, then runs detail_smooths::list_outer_unit in a smooth model
 // or rt_outer_contract over the design entries otherwise, in the trailing part of workspace ws.
 template <int Order, marginal_determinant_information Info>
 LAPLACE_HD_NOINLINE void rt_outer_backward(
@@ -630,14 +550,9 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
           K2p[packed_pair(p, q, E)] = wi * t;
         }
     }
-    if (M.smooths) {
-      detail_smooths::list_outer_unit<Order, Info>(M, i, b, xl, ws, S, wi, o, K2p, K3p, K4p, Hi, V, third_cumulant, nA, nJ,
-                                                   gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf, K2p + NP2);
-      return;
-    }
-    rt_smooth_outer_unit<Order, Info>(M, i, b, xl, ws + M.nodes[M.smooth_node].input[0] * S, E, wi, o, K2p, K3p, K4p,
-                                      Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf,
-                                      K2p + NP2);
+    if (!M.smooths) Kokkos::abort("assemble_outer_rows: a pass of a model with a smooth without its list");
+    detail_smooths::list_outer_unit<Order, Info>(M, i, b, xl, ws, S, wi, o, K2p, K3p, K4p, Hi, V, third_cumulant, nA, nJ,
+                                                 gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf, K2p + NP2);
     return;
   }
   rt_outer_contract<Order, Info>(M, i, b, rt_design_leaves(M, i), T, w4, Hi, V, third_cumulant, nA, nJ, gi, tau, hd,

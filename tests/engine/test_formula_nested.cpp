@@ -307,7 +307,11 @@ TEST_CASE("engine unit program: which models have one") {
     REQUIRE(m_obs.formula_storage != nullptr);
     const bool compiled_obs =
         m_obs.formula_storage->specs[static_cast<std::size_t>(m_obs.view.unit_formula)].program[4].max_order == 4;
-    CHECK(compiled_obs == le::detail_formula_node::wants_unit_program(true, 4));
+    CHECK(compiled_obs == le::detail_formula_node::wants_unit_program(true, false, 4));
+
+    // order 5 of a model with a smooth runs over the list of its entries: no program is compiled
+    le::detail_formula_node::prepare_formula_programs(m_obs, 5, true);
+    CHECK(m_obs.formula_storage->specs[static_cast<std::size_t>(m_obs.view.unit_formula)].program[5].max_order != 5);
 
     const le::row_model m_exp = le::build_row_model(sp, 2, 7);
     le::detail_formula_node::prepare_formula_programs(m_exp, 4, false);

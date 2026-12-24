@@ -22283,7 +22283,7 @@ Each round runs the program before and the program after, one after the other; t
 
 ## Several smooths of a moving value in one model (2026-12-24)
 
-**What.** `row_model_spec::smooths` holds one block per `smooth_of_value` node, so a model can have several, each of any earlier value, another smooth included (`include/laplace/engine/detail/smooth_set.hpp`, `smooth_list_rows.hpp`, `smooth_list_outer.hpp`). They run on the run-time node layer for every law of a `smooth_distrib_list`; no kernel is compiled per number of smooths. A model with one smooth keeps its code.
+**What.** `row_model_spec::smooths` holds one block per `smooth_of_value` node, so a model can have several, each of any earlier value, another smooth included (`include/laplace/engine/detail/smooth_set.hpp`, `smooth_list_rows.hpp`, `smooth_list_outer.hpp`). They run on the run-time node layer for every law of a `smooth_distrib_list`; no kernel is compiled per number of smooths. A model with one smooth keeps its code (its outer passes no longer: see the next entry).
 
 **The zero entries.** A pass of order `K` works over `R + S K` bases for `R` linear predictors and `S` smooths: the channel `t_{s,k}` multiplies `(u_s - u_s0)^k / k!`, which has a zero of order `k` where the derivatives are taken. An entry of a tensor can differ from zero only if each of its channels `t_{s,k}` has `k` other members of the entry that move `u_s`, no member used twice (a matching). The model lists these entries once, with the partitions of the chain rule, and the chain rule and the contractions run over the list. Entries of the highest order of the pass, kept and in all, with `R = 3` and arguments that read the three predictors:
 
@@ -22328,3 +22328,38 @@ The criterion's errors are relative to `max(1, |.|)`. Two smooths of the same pr
 Two smooths through the list take 1.08 times the time of one smooth with its own code at order 4 and 0.29 times at order 5. One smooth keeps its own code; through the list it would take 1.26 times the time for the gradient, 0.50 at order 4 and 0.12 at order 5. The models that existed before, against `5f507ff` in the same rounds: the median ratio of each of the 36 timings is between 0.951 and 1.033.
 
 **Open.** A smooth of two values; several smooths with a vector response (refused); the unit's compiled program of a formula with several smooths (the chain rule is used). The CUDA build was not run.
+
+## The outer passes of a model with one smooth, over the list of entries (2026-12-24)
+
+**What.** A model with one `smooth_of_value` node had outer passes of its own, over all the `R + K` bases of a pass of order `K`. They now run over the list of the entries that can differ from zero, as those of a model with several smooths do (`detail_outer::outer_pass_view()` in `include/laplace/engine/outer_rows.hpp`), wherever the list was measured faster. The row kernels are unchanged.
+
+**The passes.** gcc, one thread, 2000 rows, in ms: the best of three alternated rounds of 3 repetitions, both routes in one executable. Two other programs used one core each. "Compile" and "run" are the two forms of the node layer that the old route ran on; the list always runs on the run-time form. `one`: a Gaussian model with one smooth (`tests/engine/multi_smooth_models.hpp`). `E` is the number of linear predictors plus one.
+
+| Model | Old form | Observed, order 3 | Observed, order 4 | Observed, order 5 | Expected, order 3 | Expected, order 4 |
+|---|---|---|---|---|---|---|
+| `one` | compile | 3.15 to 2.62 | 21.7 to 11.2 | 399 to 48.0 | 2.67 to 2.81 | 29.6 to 36.1 |
+| `one` | run | 8.42 to 2.52 | 92.8 to 11.3 | 980 to 47.9 | 6.94 to 2.73 | 63.6 to 36.4 |
+| `E = 4` | compile | 7.44 to 7.77 | 44.8 to 35.3 | 956 to 167 | 4.07 to 5.46 | 77.1 to 100 |
+| `E = 4` | run | 17.5 to 7.66 | 181 to 34.3 | 1922 to 167 | 11.9 to 5.36 | 150 to 100 |
+| `E = 6` | run | 39.4 to 16.9 | 509 to 110 | 6105 to 748 | 28.4 to 14.4 | 714 to 570 |
+
+With the observed information the list is faster in every cell but one (1.05 times the time, order 3 at `E = 4`): up to 8.3 times at order 5 against the compile-time form. With the expected information it is slower than the compile-time form (1.06 to 1.34 times the time) and faster than the run-time form (1.25 to 2.5 times).
+
+**Whole fits.** `fit_marginal()` on `one`, two hyperparameters, in ms, the same rounds. The lasso, of fixed rate, is on one coefficient; its correction reads order 5. The iterations are the same and the criterion agrees to the 10 printed decimals.
+
+| Rows | Old route | List | Ratio |
+|---|---|---|---|
+| 500 | 52.3 | 34.3 | 1.5 |
+| 500, with the lasso | 1145 | 273 | 4.2 |
+| 2000 | 134 | 83.3 | 1.6 |
+| 2000, with the lasso | 2819 | 632 | 4.5 |
+
+**The compiled program of a formula.** Six models with one smooth and a formula, one thread, the time of the unit's compiled log-density program over that of the list: 0.55 to 1.10 at order 3 (below 1 in five models), 0.42 to 0.95 at order 4, 1.45 to 1.96 at order 5. These were measured beside other builds, not in the rounds above; the smallest margin at orders 4 and 5 is 5 per cent. The program of order 5 also takes 0.14 to 1.74 s to compile.
+
+**Chosen.** Observed information: the list, except at orders 3 and 4 of a model with a compiled program, which keep the program. So a model with a smooth compiles no program of order 5. Expected information: the list on the run-time form, all the bases on the compile-time form.
+
+**What went and what stays.** Removed: the observed step of one smooth on the compile-time form and the whole step of one smooth on the run-time form. The contractions over all the bases (`smooth_outer_contract()`) stay: the compiled programs of orders 3 and 4 and the expected information of the compile-time form read them.
+
+**Memory.** Bytes per thread of the outer pass on the run-time form, orders 4 and 5: `E = 4` 42936 to 23056 and 100512 to 32064, `E = 5` 73272 to 35776 and 178304 to 52936, `E = 6` 118544 to 54648 and 301832 to 87112. The list itself is built once per order: at most 0.03 s up to 12 predictors, 0.20 s at 20 and 1.62 s at 31 (443070 entries) for order 5.
+
+**Open.** On a device the observed passes of one smooth now always take the scratch route; the CUDA build was not run.

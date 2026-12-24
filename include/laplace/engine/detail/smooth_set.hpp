@@ -1,6 +1,6 @@
 #pragma once
 
-// Several smooth_of_value nodes in one model (detail_smooths): the blocks of the smooths and, for a pass of order K,
+// The smooth_of_value nodes of a model (detail_smooths): the blocks of the smooths and, for a pass of order K,
 // the list of the entries of the unit's derivative tensors that can differ from zero.
 //
 // The bases of a pass of order K are the R linear predictors eta and, for each smooth s, the K channels t_{s,k}
@@ -238,7 +238,7 @@ struct smooth_storage {
   }
 };
 
-// Builds the list of a pass of order K if the model has several smooths and the list is not built yet. The set on the
+// Builds the list of a pass of order K if it is not built yet. The set on the
 // device is overwritten in place, so every copy of the model's view reads it.
 inline void prepare_smooth_list(smooth_storage* st, int K) {
   if (!st || st->host.list[K].K == K) return;

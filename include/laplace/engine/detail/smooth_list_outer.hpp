@@ -1,7 +1,7 @@
 #pragma once
 
 // The contractions of a unit of an outer pass over the list of admissible entries (smooth_set.hpp), for a model with
-// several smooth_of_value nodes. The quantities are those of detail_runtime::rt_outer_contract(); every sum over the
+// smooth_of_value nodes. The quantities are those of detail_runtime::rt_outer_contract(); every sum over the
 // bases runs over the entries that can differ from zero, each counted for its distinct orderings, and the sums over the
 // coordinates run over the unit's columns. Included by runtime_outer.hpp.
 
