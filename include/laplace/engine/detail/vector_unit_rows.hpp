@@ -38,6 +38,13 @@ namespace laplace::engine {
 
 namespace detail_vector {
 
+// Data fields of a unit's record after its d responses.
+template <class D>
+LAPLACE_HD int unit_data_size(const D& law) {
+  if constexpr (requires { law.unit_data_size(); }) return law.unit_data_size();
+  else return 0;
+}
+
 // Sets to 0 the number at `offset` of each of the first `slots` slots of the scratch buffer.
 inline void clear_slot_numbers(const row_model_view::dview& buf, int slots, std::size_t stride, std::size_t offset) {
   Kokkos::parallel_for(
@@ -51,11 +58,12 @@ inline std::string unit_size_text(int d, int P) {
 }
 
 // Validates that a built row_model_view M matches a multivariate distribution
-// with P scalar parameters and observation dimension d. Runs on the host.
-inline void check_vector_model(const char* who, const row_model_view& M, int P, int d) {
-  if (M.unit_record_size != d) {
+// with P scalar parameters, observation dimension d and Q data fields per unit. Runs on the host.
+inline void check_vector_model(const char* who, const row_model_view& M, int P, int d, int Q = 0) {
+  if (M.unit_record_size != d + Q) {
     throw std::invalid_argument(std::string(who) + ": unit_record_size (" + std::to_string(M.unit_record_size) +
-                                ") differs from the distribution dimension d (" + std::to_string(d) + ")");
+                                ") differs from the distribution dimension d (" + std::to_string(d) + ")" +
+                                (Q > 0 ? " plus its " + std::to_string(Q) + " data fields" : ""));
   }
   if (P < 1 || P > row_param_capacity) {
     throw std::invalid_argument(std::string(who) + ": parameter count P (" + std::to_string(P) +
@@ -255,7 +263,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     const distrib::mv_unit_incomplete_kernel<D> kernel(law, M.has_missing);
     const int P = kernel.param_size();
     const int d = law.dim();
-    detail_vector::check_vector_model("assemble_vector_rows", M, P, d);
+    detail_vector::check_vector_model("assemble_vector_rows", M, P, d, detail_vector::unit_data_size(law));
     if (M.n_blocks == 0) return;
 
     using exec = row_model_view::exec;
@@ -524,7 +532,8 @@ void check_distrib(const row_model& m) {
         "row model: a recursion or a latent class with a multivariate distrib is not in this version");
   const D law = model_instance<D>(m);
   const distrib::mv_unit_kernel<D> kernel(law);
-  detail_vector::check_vector_model("row model", m.view, kernel.param_size(), law.dim());
+  detail_vector::check_vector_model("row model", m.view, kernel.param_size(), law.dim(),
+                                    detail_vector::unit_data_size(law));
   if (m.view.has_missing && !distrib::mv_unit_admits_missing<D>)
     throw std::invalid_argument(
         "row model: the response has a missing component (a NaN), and only the multivariate Gaussian and Student t "

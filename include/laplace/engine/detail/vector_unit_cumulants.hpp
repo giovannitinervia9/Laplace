@@ -45,16 +45,33 @@ inline void refuse_cumulants(const char* who) {
       "of another node or a smooth; set marginal_kink_correction::none");
 }
 
+// Throws when a unit of a censored law has too many censored components for the cubic correction.
+template <distrib::multivariate_distrib D>
+void check_cumulant_records(const row_model& m, const char* who) {
+  if constexpr (requires { D::admits_cubic_correction(nullptr, 0); }) {
+    const auto record = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.view.unit_record);
+    for (int i = 0; i < m.view.n; ++i)
+      if (!D::admits_cubic_correction(&record(i, 0), m.view.unit_record_size))
+        throw std::invalid_argument(std::string(who) +
+                                    ": the cubic correction of a kinked penalty is not in this version for a response "
+                                    "with more than two censored components in a unit (unit " +
+                                    std::to_string(i) + " is the first); set marginal_kink_correction::none");
+  }
+}
+
 // Throws when the model's law, looked up in List, is multivariate and does not admit those terms.
 template <class List>
 void check_cumulant_model(const row_model& m, const char* who) {
   bool ok = true;
+  auto records = [&]<class D>() {
+    if constexpr (distrib::multivariate_distrib<D>) check_cumulant_records<D>(m, who);
+  };
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
     auto one = [&]<class D>() {
       if constexpr (distrib::multivariate_distrib<D>) ok = vector_model_has_cumulants<D>(m);
     };
-    ((k++ == m.distrib ? one.template operator()<Ds>() : void()), ...);
+    ((k++ == m.distrib ? (one.template operator()<Ds>(), records.template operator()<Ds>()) : void()), ...);
   }(List{});
   if (!ok) refuse_cumulants(who);
 }
@@ -135,7 +152,8 @@ void assemble_vector_cumulant_rows(const row_model_view& M, const D& law,
 
   const distrib::mv_unit_incomplete_triples<D> kernel(law, M.has_missing);
   const int P = kernel.param_size();
-  detail_vector::check_vector_model("assemble_vector_cumulant_rows", M, P, law.dim());
+  detail_vector::check_vector_model("assemble_vector_cumulant_rows", M, P, law.dim(),
+                                    detail_vector::unit_data_size(law));
   if (detail_vector::needs_general_route(M, P)) detail_vector::refuse_cumulants("assemble_vector_cumulant_rows");
   const int n5 = Order == 5 ? nA : 0;  // directions of the fifth derivatives
   if (M.n_blocks == 0 || (n5 == 0 && nJ == 0)) return;

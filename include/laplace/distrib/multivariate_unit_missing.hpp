@@ -116,6 +116,8 @@ struct mv_unit_incomplete_kernel {
 
   /// Whether the kernel of a complete response can keep the derivatives of its matrix between units.
   static constexpr bool keeps_table = detail_mv_unit::keeps_lambda_table<mv_unit_kernel<D>>;
+  static_assert(!(admits && keeps_table),
+                "the kernel of an incomplete response writes over the workspace that would hold the kept table");
 
   /// Kernel of a complete response.
   mv_unit_kernel<D> complete;

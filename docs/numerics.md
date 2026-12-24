@@ -22488,3 +22488,31 @@ On the limits of one side, the rows next to the crossing are no worse than the o
 **Times.** gcc, one thread, equal correlations and limits near 0 or near -6, with other builds running on the machine, so indicative only, the check included. Cumulants over three coordinates: about 10 ms at order 2 for r = 0.95, 20 to 127 ms from 0.99; at order 4 67 to 78 against 20 to 117 ms; at order 10 144 to 194 against 93 to 483 ms. Over two: 0.08 to 0.12 ms at order 2 for r = 0.95, 0.19 to 0.39 ms from 0.99; about the same at orders 4 to 10 (1.1 against 0.75 to 1.25 ms at order 10). `log_mvn_rect` over three: 0.23 ms at 0.95, 0.29 to 0.44 ms from 0.999.
 
 **Tests.** Tests, gcc, on 5f507ff plus this change, 0 failed: the cases of the normal rectangle, the Gaussian-Laplace integral and the multivariate Gaussian and Student t laws, slow ones included, 69/69 (134060 assertions), and the kinked cases of the engine 27/27 (1386). The kinked criterion cases of the engine (`test_kinked_criterion`, `test_kinked_ep`, `test_vector_kinked_*`, 26 cases) print the same values at one thread as before the change. The new units are `tests/math/test_mvnormal_near_singular.cpp`, with bounds at three times the errors measured, and `tests/engine/test_kinked_collinear.cpp`.
+
+## Censored components of a multivariate Gaussian response (`distrib/mv_censored.hpp`, 2026-12-24)
+
+**What.** `mv_censored_distrib<D>`, D a multivariate Gaussian by covariance or by precision over a log-Cholesky factor. A unit gives a lower and an upper end per component: equal ends are an exact value, an infinite one a censored value on one side, NaN below with no finite end above a missing component. The log-likelihood of a unit is the density of its exact components plus psi, the logarithm of the probability of the rectangle of the censored ones given the exact ones, with conditional mean m and covariance V. At most three censored components per unit; more are refused when the model is built.
+
+**How.** The derivatives of psi in (m, V) to order 5 go into one table, then the chain rule over set partitions carries them to the parameters. Two routes fill the table: the recursion (`log_mvn_rect_derivs`, then moments to cumulants) and the cumulants of the truncated law (`log_mvn_rect_log_derivs`, then the heat equation).
+
+**Which route.** The first version left the recursion at psi = -6 for every number k of censored components. Against mpmath on 486 rectangles the error over 1e-8 came from the other route: at order 5 the cumulants reach 2.1e-8 for k = 2 and 6.9e-8 for k = 3 between -6 and -30, at correlations of 0.66 to 0.95, where the recursion stays within 7.0e-10. The cumulants are exact to rounding for k = 1, and for k = 2 with a squared correlation above 0.96. They now start below -6 in those two cases, below -30 for the other k = 2 and for k = 3 with a squared correlation above 0.96, below -50 for the other k = 3. The limit -50 was set after a rectangle at -31 with a correlation of 0.95 gave 3.1e-7 with the cumulants and 5.4e-11 with the recursion, and then checked on 270 new rectangles.
+
+Largest errors with that rule, 1056 rectangles, relative to the largest derivative of the order:
+
+| k | psi | rectangles | order 1 | order 2 | order 3 | order 4 | order 5 |
+|---|---|---|---|---|---|---|---|
+| 1 | [-50, 0] | 36 | 7.6e-16 | 1.7e-15 | 3.8e-15 | 7.0e-15 | 1.2e-14 |
+| 2 | [-6, 0] | 30 | 2.4e-14 | 3.8e-14 | 6.3e-14 | 9.5e-14 | 1.4e-13 |
+| 2 | [-30, -6) | 150 | 1.5e-13 | 1.1e-12 | 7.8e-12 | 4.3e-11 | 2.0e-10 |
+| 2 | [-50, -30) | 110 | 4.2e-14 | 1.1e-13 | 1.0e-12 | 3.0e-11 | 1.8e-9 |
+| 3 | [-6, 0] | 60 | 3.2e-14 | 3.3e-14 | 5.1e-14 | 4.9e-14 | 9.5e-14 |
+| 3 | [-30, -6) | 241 | 2.3e-12 | 1.2e-11 | 4.0e-11 | 1.3e-10 | 7.0e-10 |
+| 3 | [-50, -30) | 429 | 9.4e-13 | 4.3e-12 | 3.9e-11 | 1.5e-9 | 1.0e-7 |
+
+**The cubic correction.** It reads order 5 and was to be kept only within 1e-8. One rectangle of 730 with k = 3 exceeds it (1.0e-7, psi = -36.2, a correlation of 0.9989), so the correction is refused for a model with three censored components in a unit; the message names the first such unit. It is kept for one and two.
+
+**The units.** 54 cases of the orders 0 to 4 and 34 of the orders 4 and 5 along triples, gcc, in units of 2^-52 of the largest entry of the output: table on the page of the distribution. The largest is 3.0e9, a relative error of 7e-7 in the contracted fourth derivatives of a precision form whose two censored components have a correlation of 0.9988; the contracted third derivatives of the same unit are within 1.4e-9. Those fourth derivatives enter the Hessian of the marginal criterion in the hyperparameters, and with the cubic correction also its gradient; without that correction the coefficients, the criterion and its gradient do not read them.
+
+**Tests.** gcc, on 95b44de plus this change, slow cases included, 4 threads, 0 failed: laplace_tests 1091/1091 (2087170 assertions), laplace_tests_engine 361/361 (236284), laplace_tests_recursion 142/142 (59702), laplace_tests_model 141/141 (4643). At one thread the 355 engine cases and the 34 mv_unit cases of 95b44de print the same values with and without the change, times excepted.
+
+**Open.** The times per unit and per evaluation of the criterion are not measured (benchmark `engine_vector_censored`). CUDA was not run.

@@ -1,0 +1,124 @@
+/**
+\defgroup distrib_mv_censored Censored multivariate Gaussian
+\brief Wrapper of a multivariate Gaussian for units with exact, left-, right-, and interval-censored components.
+
+Defined in `<laplace/distrib/mv_censored.hpp>` in namespace `laplace::distrib`, this module provides \ref laplace::distrib::mv_censored_distrib "mv_censored_distrib\<D\>" and the factory \ref laplace::distrib::mv_censored "mv_censored()". `D` is \ref distrib_mvgaussian1 "mvgaussian1" (by covariance) or \ref distrib_mvgaussian2 "mvgaussian2" (by precision) over `unstructured_pdmat<log_cholesky_bijector>`. A unit has at most three censored components, besides any number of observed and missing ones. For one response see \ref distrib_censored "Censored distribution".
+
+## The record of a unit
+
+Component \f$j\f$ of a unit is known to lie in \f$[\mathrm{lower}_j, \mathrm{upper}_j]\f$. The record of the unit holds the \f$d\f$ lower ends, in place of the response, and then the \f$d\f$ upper ends.
+
+| Component | Lower end | Upper end |
+|---|---|---|
+| Observed | \f$y\f$ | \f$y\f$ |
+| Right-censored at \f$c\f$ | \f$c\f$ | \f$+\infty\f$ |
+| Left-censored at \f$c\f$ | \f$-\infty\f$ | \f$c\f$ |
+| In an interval | \f$a\f$ | \f$b > a\f$ |
+| Missing | NaN | NaN or \f$+\infty\f$ |
+| Missing | \f$-\infty\f$ | \f$+\infty\f$ |
+
+The host member \ref laplace::distrib::mv_censored_distrib::check_records "check_records()" refuses every other record, with a `std::invalid_argument` that names the unit and the component: a NaN lower end with a finite upper one (a left-censored value has the lower end \f$-\infty\f$), a NaN upper end otherwise, a lower end above the upper one, and two equal infinite ends. It also refuses a unit with more than three censored components, and a component that is missing in every unit. In a kernel, such a record gives NaN.
+
+## Log-likelihood
+
+With \f$o\f$ the observed components of a unit and \f$c\f$ the censored ones, the unit contributes
+\f[
+\ell(\theta) = \log f(y_o; \theta) + \psi, \qquad \psi = \log \Pr(\mathrm{lower}_c \le Y_c \le \mathrm{upper}_c \mid Y_o = y_o; \theta),
+\f]
+where \f$f\f$ is the density of the observed components and \f$\theta\f$ the parameters of the unit, those of `D`. Given \f$y_o\f$, the censored components are Gaussian with a mean \f$m\f$ and a covariance matrix \f$V\f$, so that \f$\psi\f$ is the log-probability of a rectangle (\ref mvnormal "Multivariate normal probabilities") and a function of the \f$k\f$ entries of \f$m\f$ and the \f$k(k+1)/2\f$ entries of \f$V\f$, with \f$k \le 3\f$ the number of censored components. A unit without observed or censored components contributes \f$0\f$. This is the likelihood of the data when the ends of the intervals carry no information on the response beyond the interval itself.
+
+## Derivatives
+
+The derivatives of \f$\psi\f$ in \f$u = (m, V)\f$ to order \f$5\f$ are computed once per unit. The probability \f$p = e^\psi\f$ satisfies the heat equation
+\f[
+\frac{\partial p}{\partial V_{ij}} = w_{ij} \frac{\partial^2 p}{\partial m_i \, \partial m_j}, \qquad w_{ii} = \tfrac{1}{2}, \quad w_{ij} = 1 \; (i \ne j),
+\f]
+where \f$V_{ij}\f$ and \f$V_{ji}\f$ move together. A derivative of order \f$n\f$ in \f$u\f$ is thus one of order at most \f$2n\f$ in \f$m\f$. Two routes give the derivatives in \f$m\f$:
+
+- the recursion: `log_mvn_rect_derivs()` gives the derivatives of \f$p\f$ divided by \f$p\f$, and those of \f$\psi\f$ follow from the relation between moments and cumulants, one order after another;
+- the cumulants: `log_mvn_rect_log_derivs()` gives the derivatives of \f$\psi\f$ in \f$m\f$, and the heat equation written for \f$\psi\f$ gives those in \f$V\f$.
+
+The recursion subtracts terms that nearly cancel far in the tail. The cumulants do not, but with two or three components they come from quadratures that lose digits when the correlations are strong, and they take longer. The unit takes the recursion down to a value of \f$\psi\f$ and the cumulants below it:
+
+| Censored components | Squared correlations given the observed components | Cumulants below |
+|---|---|---|
+| 1 | | \f$-6\f$ |
+| 2 | above \f$0.96\f$ | \f$-6\f$ |
+| 2 | at most \f$0.96\f$ | \f$-30\f$ |
+| 3 | at least one above \f$0.96\f$ | \f$-30\f$ |
+| 3 | all at most \f$0.96\f$ | \f$-50\f$ |
+
+When \f$V\f$ is nearly singular, `log_mvn_rect_log_derivs()` can refuse the derivatives of a rectangle far in the tail (\ref mvnormal "Multivariate normal probabilities"). The derivatives of the unit are then NaN, while its value is finite.
+
+The derivatives of \f$m\f$ and \f$V\f$ along a set of directions of \f$\theta\f$ come from the factor \f$F\f$ of the observed and censored components and its derivatives \f$\Phi_S = F^{-1} F_S\f$ (\ref distrib_mv_unit "Missing components" on the page of the unit kernels). With the subscript \f$c\f$ for the rows of the censored components,
+\f[
+V = F_{cc} F_{cc}^\top, \quad m = \mu_c + F_{co} z_o \quad \text{(covariance)}, \qquad
+V = F_{cc}^{-\top} F_{cc}^{-1}, \quad m = \mu_c - F_{cc}^{-\top} F_{oc}^\top (y_o - \mu_o) \quad \text{(precision)},
+\f]
+where \f$z_o\f$ is the standardized residual of the observed components. The derivative of \f$\psi\f$ along a set \f$S\f$ of directions, \f$i\f$ one of them, is
+\f[
+\psi_S = \sum_{A \subseteq S \setminus \{i\}} \Bigl(\frac{\partial \psi}{\partial u}\Bigr)_A \cdot u_{S \setminus A},
+\f]
+and the same relation holds for the derivatives of higher order in \f$u\f$. Each order is one function, and no order passes through differences.
+
+The wrapper has the entry points of \ref distrib_mv_unit "the unit kernels": `mv_unit_kernel` to order \f$4\f$ and `mv_unit_triples` for the orders \f$4\f$ and \f$5\f$ along triples of directions. A unit whose components are all observed goes to the kernel of `D`, with the same result to the last bit. `is_censored` is `true`, and there is no expected information, since it would need the intervals that the unit would have had at every other response.
+
+## Accuracy
+
+`tools/reference/mv_unit_censored_reference.py` evaluates the definition with `mpmath` (The mpmath development team, 2023) at 90 digits or more: \f$\Sigma\f$ is formed, an elimination on the observed components gives \f$f\f$, \f$m\f$ and \f$V\f$, and the probability is an integral in one variable. It writes `tests/data/reference/mv_unit_censored.csv` (54 cases) and `mv_unit_triples_censored.csv` (34 cases), with \f$d\f$ from \f$2\f$ to \f$4\f$, one to three censored components and \f$\psi\f$ from \f$-0.5\f$ to \f$-50.1\f$, with cases on both sides of \f$-6\f$, \f$-30\f$ and \f$-50\f$, where the route changes. In 16 cases of the first file and 6 of the second the censored components have correlations between \f$0.98\f$ and \f$0.9988\f$ given the observed ones. Maximum measured errors on `gcc`, in units of \f$2^{-52}\f$ times the largest entry of the same output:
+
+| Cases | Form | `value` | `d1` | `d2` | `d3_contracted`, `c3` | `d3_contracted`, `C` | `d4_contracted` | triples, order 4 | triples, order 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| \f$\psi \ge -40\f$ | covariance | 1.4 | 43 | 830 | 1.5e4 | 1.4e4 | 1.8e5 | 1.5e6 | 2.8e7 |
+| \f$\psi \ge -40\f$ | precision | 2.7 | 77 | 1.1e3 | 1.7e5 | 5.0e5 | 2.3e7 | 2.1e5 | 2.6e6 |
+| correlations from 0.98 | covariance | 4.8 | 30 | 2.2e3 | 1.9e5 | 2.6e5 | 5.1e7 | 2.7e3 | 4.7e6 |
+| correlations from 0.98 | precision | 5.6 | 58 | 1.7e4 | 2.4e6 | 6.5e6 | 3.0e9 | 6.7e5 | 1.7e7 |
+| three censored, \f$\psi\f$ near \f$-50\f$ | covariance | 0.6 | 46 | 700 | 2.4e4 | 2.3e4 | 1.5e6 | 2.0e6 | 8.7e7 |
+| three censored, \f$\psi\f$ near \f$-50\f$ | precision | 0.6 | 34 | 1.1e3 | 6.4e4 | 2.5e4 | 1.3e6 | 1.7e6 | 1.0e8 |
+
+The largest, \f$3.0 \times 10^9\f$, is a relative error of \f$7 \times 10^{-7}\f$, in `d4_contracted` of a precision form with a correlation of \f$0.9988\f$.
+
+The derivatives of \f$\psi\f$ were also compared with `mpmath` on 1056 random rectangles with \f$\psi\f$ from \f$0\f$ to \f$-50\f$. Largest errors, relative to the largest derivative of the same order:
+
+| Censored components | \f$\psi\f$ | Rectangles | Order 1 | Order 2 | Order 3 | Order 4 | Order 5 |
+|---|---|---|---|---|---|---|---|
+| 1 | \f$[-50, 0]\f$ | 36 | 7.6e-16 | 1.7e-15 | 3.8e-15 | 7.0e-15 | 1.2e-14 |
+| 2 | \f$[-6, 0]\f$ | 30 | 2.4e-14 | 3.8e-14 | 6.3e-14 | 9.5e-14 | 1.4e-13 |
+| 2 | \f$[-30, -6)\f$ | 150 | 1.5e-13 | 1.1e-12 | 7.8e-12 | 4.3e-11 | 2.0e-10 |
+| 2 | \f$[-50, -30)\f$ | 110 | 4.2e-14 | 1.1e-13 | 1.0e-12 | 3.0e-11 | 1.8e-9 |
+| 3 | \f$[-6, 0]\f$ | 60 | 3.2e-14 | 3.3e-14 | 5.1e-14 | 4.9e-14 | 9.5e-14 |
+| 3 | \f$[-30, -6)\f$ | 241 | 2.3e-12 | 1.2e-11 | 4.0e-11 | 1.3e-10 | 7.0e-10 |
+| 3 | \f$[-50, -30)\f$ | 429 | 9.4e-13 | 4.3e-12 | 3.9e-11 | 1.5e-9 | 1.0e-7 |
+
+With three censored components order 5 can exceed \f$10^{-8}\f$. The cubic correction of a kinked penalty reads that order, so it is refused for a model with a unit of three censored components: `marginal_kink_correction::none` must be set.
+
+## Usage example
+
+\code{.cpp}
+#include <laplace/distrib/mv_censored.hpp>
+#include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/engine/row_model.hpp>
+#include <laplace/pdmat/unstructured.hpp>
+
+using log_chol = laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>;
+const double inf = std::numeric_limits<double>::infinity();
+
+laplace::engine::row_model_spec spec;
+spec.response_dimension = 2;
+spec.y = {1.2, 0.4,    // unit 0: both components observed
+          0.7, -inf};  // unit 1: the second one is at most 0.1
+spec.data_column = {{1.2, 0.7}, {0.4, 0.1}};  // the upper ends, one column per component
+spec.distrib_data = {0, 1};
+spec.distrib_instance = laplace::engine::make_row_distrib_instance(
+    laplace::distrib::mv_censored(laplace::distrib::mvgaussian1_distrib<log_chol>(log_chol(2))));
+\endcode
+
+## References
+
+- The mpmath development team (2023). *mpmath: a Python library for arbitrary-precision floating-point arithmetic*.
+
+## Function documentation
+
+- \ref laplace::distrib::mv_censored_distrib "mv_censored_distrib" — A multivariate Gaussian with censored components
+- \ref laplace::distrib::mv_censored "mv_censored()" — The censored law of a multivariate Gaussian
+*/

@@ -140,7 +140,8 @@ void evaluate_cases(const Kernel& kernel, const std::vector<Case>& cases, int d,
   const int nAB = A * (A + 1) / 2;
   const int w_sz = kernel.scratch_size(4, A);
 
-  Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", m, d);
+  const int ny = std::max(d, int(cases[0].y.size()));  // a censored unit has two ends per component
+  Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", m, ny);
   Kokkos::View<double**, Kokkos::LayoutRight> par_v("par", m, P);
   Kokkos::View<double**, Kokkos::LayoutRight> M_v("M", m, P * P);
   Kokkos::View<double**, Kokkos::LayoutRight> xi_v("xi", m, A > 0 ? A * P : 1);
@@ -160,7 +161,7 @@ void evaluate_cases(const Kernel& kernel, const std::vector<Case>& cases, int d,
   auto hw = Kokkos::create_mirror_view(work);
 
   for (int i = 0; i < m; ++i) {
-    for (int k = 0; k < d; ++k) hy(i, k) = cases[i].y[k];
+    for (int k = 0; k < ny; ++k) hy(i, k) = cases[i].y[k];
     for (int k = 0; k < P; ++k) hp(i, k) = cases[i].par[k];
     for (int k = 0; k < P * P; ++k) hM(i, k) = cases[i].M[k];
     for (int k = 0; k < A * P; ++k) hxi(i, k) = cases[i].xi[k];

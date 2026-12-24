@@ -178,6 +178,9 @@ struct row_grouping {
 struct row_distrib_instance {
   std::vector<unsigned char> bytes;  ///< the instance's object representation, empty for `D{}` (aggregate distribs only)
   std::size_t type_hash = 0;         ///< `typeid(D).hash_code()`, checked against the distrib the model names
+  /// The law's own check of the units' records, or `nullptr`: law, units, doubles of a record, records, number of each
+  /// record's unit. It throws what the law refuses; build_row_model() calls it.
+  void (*check_records)(const void*, int, int, const double*, const int*) = nullptr;
 };
 
 /**
@@ -200,6 +203,10 @@ row_distrib_instance make_row_distrib_instance(const D& law) {
   r.bytes.resize(sizeof(D));
   std::memcpy(r.bytes.data(), static_cast<const void*>(&law), sizeof(D));
   r.type_hash = typeid(D).hash_code();
+  if constexpr (requires { law.check_records(0, 0, nullptr, nullptr); })
+    r.check_records = [](const void* l, int n, int size, const double* record, const int* unit) {
+      static_cast<const D*>(l)->check_records(n, size, record, unit);
+    };
   return r;
 }
 
@@ -1047,8 +1054,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   }
   if (s.contribution_value >= 0 && (!resp || s.contribution_value >= n_values))
     refuse("contribution_value must name a value, in a model with a response_value");
-  if (static_cast<int>(s.distrib_data.size()) > row_data_capacity)
-    refuse("distrib_data names more than " + std::to_string(row_data_capacity) + " data fields");
+  const int data_capacity = std::max(row_data_capacity, resp_dim);  // a vector law may read one number per component
+  if (static_cast<int>(s.distrib_data.size()) > data_capacity)
+    refuse("distrib_data names more than " + std::to_string(data_capacity) + " data fields");
   for (int c : s.distrib_data)
     if (c < 0 || c >= static_cast<int>(s.data_column.size())) refuse("distrib_data names a data column that does not exist");
 
@@ -1255,6 +1263,12 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   v.has_weight = !s.weight.empty();
   v.has_offset = !s.offset.empty();
   v.unit_record_size = RS;
+  if (s.distrib_instance.check_records != nullptr) {
+    // the bytes of a trivially copyable law, at an address aligned for any type
+    std::vector<std::max_align_t> law(s.distrib_instance.bytes.size() / sizeof(std::max_align_t) + 1);
+    std::memcpy(law.data(), s.distrib_instance.bytes.data(), s.distrib_instance.bytes.size());
+    s.distrib_instance.check_records(law.data(), n, RS, rec.data(), order.data());
+  }
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < RS; ++j) v.has_missing = v.has_missing || std::isnan(rec(i, j));
   v.unit_record = Kokkos::create_mirror_view_and_copy(V::mem(), rec);

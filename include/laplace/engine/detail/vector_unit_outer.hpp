@@ -194,7 +194,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   const distrib::mv_unit_incomplete_kernel<D> kernel(law, M.has_missing);
   const int P = kernel.param_size();
   const int d = law.dim();
-  detail_vector::check_vector_model("assemble_vector_outer_rows", M, P, d);
+  detail_vector::check_vector_model("assemble_vector_outer_rows", M, P, d, detail_vector::unit_data_size(law));
   if (M.n_blocks == 0) return;
 
   const bool general = detail_vector::needs_general_route(M, P);

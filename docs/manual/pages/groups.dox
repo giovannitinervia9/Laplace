@@ -163,6 +163,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib_wrapper */
 /** \addtogroup distrib_censored
 \ingroup distrib_wrapper */
+/** \addtogroup distrib_mv_censored
+\ingroup distrib_wrapper */
 /** \addtogroup distrib_normal_score
 \ingroup distrib_generic */
 /** \addtogroup distrib_transformed

@@ -70,9 +70,13 @@ spec.y = {1.2, 0.4,                                        // unit 0, complete
           0.7, std::numeric_limits<double>::quiet_NaN()};  // unit 1, second component missing
 \endcode
 
+### Censored components
+
+The law \ref distrib_mv_censored "mv_censored_distrib" admits units with exact, left-, right-, and interval-censored components, at most three censored ones per unit, besides missing ones. `y` holds the lower ends and \f$d\f$ data columns named in `row_model_spec::distrib_data` hold the upper ends, in the order of the components. `build_row_model()` checks every unit and refuses a record that the law does not admit, naming the unit and the component. A component may be censored in every unit. The curvature is the observed one, since a censored law has no expected information. In the start without `x0`, a censored component is read as the middle of its interval, or as the finite end where the other is infinite.
+
 ### Validation and memory
 
-Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.
+Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$ plus the data fields of the law, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.
 `assemble_vector_rows()` refuses `row_quantity::complete_data_information`, and refuses `row_quantity::expected_information` when `D` does not satisfy
 `distrib::mv_unit_has_expected_info`. `assemble_vector_outer_rows()` refuses a negative `n_directions` or a matrix `V` with fewer than `n_directions` columns at
 order \f$4\f$.

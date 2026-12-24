@@ -152,13 +152,13 @@ void evaluate_triples(const Distrib& law, const std::vector<Case>& cases, bool f
                       int dir_offset, std::vector<std::vector<double>>& out, bool& guard_ok) {
   const Kernel kern(law);
   const int m = int(cases.size());
-  const int d = law.dim();
+  const int ny = int(cases[0].y.size());  // a censored unit has two ends per component
   const int P = kern.param_size();
   const int T = int(cases[0].c.size());
   const int out_len = (order == 4) ? A : (A * (A + 1) / 2);
   const int w_sz = kern.scratch_size(order, A);
 
-  Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", m, d);
+  Kokkos::View<double**, Kokkos::LayoutRight> y_v("y", m, ny);
   Kokkos::View<double**, Kokkos::LayoutRight> par_v("par", m, P);
   Kokkos::View<double**, Kokkos::LayoutRight> g_v("g", m, 5 * P);
   Kokkos::View<int*, Kokkos::LayoutRight> has_g_v("has_g", m);
@@ -183,7 +183,7 @@ void evaluate_triples(const Distrib& law, const std::vector<Case>& cases, bool f
 
   for (int i = 0; i < m; ++i) {
     const Case& cs = cases[i];
-    for (int k = 0; k < d; ++k) hy(i, k) = cs.y[k];
+    for (int k = 0; k < ny; ++k) hy(i, k) = cs.y[k];
     for (int j = 0; j < P; ++j) {
       double th = 0.0;
       double gj[5];

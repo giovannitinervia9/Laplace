@@ -90,7 +90,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
-  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group, which have no expected information, and the observed one was kept
+  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group or a censored vector response, which have no expected information, and the observed one was kept
   long complete_data_fallbacks = 0;  ///< of the expected_unavailable ones in a model with a latent class per group, times the complete-data information had a positive definite factor and replaced the observed one
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
@@ -342,16 +342,26 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
     const D law = detail_rows::model_instance<D>(m);
     const int n = static_cast<int>(y.size());
     const int d = law.dim();
-    const int Q = d - 1;
+    const int Q = m.view.unit_record_size - 1;
     std::vector<double> sample(static_cast<std::size_t>(n) * static_cast<std::size_t>(d));
+    bool missing = false;
     for (int i = 0; i < n; ++i) {
-      sample[static_cast<std::size_t>(i) * d] = y[i];
-      for (int j = 0; j < Q; ++j)
-        sample[static_cast<std::size_t>(i) * d + 1 + j] = data[static_cast<std::size_t>(i) * Q + j];
+      const double* const rest = data.data() + static_cast<std::size_t>(i) * Q;
+      for (int j = 0; j < d; ++j) {
+        double v = j == 0 ? y[i] : rest[j - 1];
+        // a censored component is read as the middle of its interval, or as the finite end
+        if constexpr (distrib::distrib_is_censored<D>()) {
+          const double upper = rest[d - 1 + j];
+          if (!std::isfinite(v)) v = std::isfinite(upper) ? upper : std::numeric_limits<double>::quiet_NaN();
+          else if (std::isfinite(upper)) v += 0.5 * (upper - v);
+        }
+        missing = missing || std::isnan(v);
+        sample[static_cast<std::size_t>(i) * d + j] = v;
+      }
     }
     // For the start only, a missing component is read as the mean of the observed ones, and the deviations of these are
     // enlarged so that the variance of the coordinate stays that of its observed values.
-    if (m.view.has_missing)
+    if (missing)
       for (int j = 0; j < d; ++j) {
         double sum = 0.0;
         int count = 0;
@@ -506,7 +516,8 @@ std::vector<double> natural_start(const row_model& m) {
  * For a multivariate distrib, the sample summary is formed from the `response_dimension` coordinates of each
  * unit and passed to the distrib's `start_value()` (using the sample mean for the dense parameters when the
  * distrib writes \f$\theta\f$ alone). With missing components (NaN), the mean and the variance of a coordinate in this
- * summary are those of its observed values, and the covariances are taken with each missing value at the mean.
+ * summary are those of its observed values, and the covariances are taken with each missing value at the mean. A censored
+ * component is read as the middle of its interval, or as the finite end where the other is infinite.
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.
@@ -742,7 +753,7 @@ class row_model_objective {
    *
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
    * `positive_definite` factorization, re-assembles `expected_information` and increments
-   * `counts().expected_fallbacks` (in a model whose response comes through a node, which has no expected information,
+   * `counts().expected_fallbacks` (in a model whose response comes through a node or is a censored vector, which has no expected information,
    * `H` keeps the observed matrix and `counts().expected_unavailable` is incremented; in a model with a latent class per
    * group the complete-data information is assembled in its place and written when it has a positive definite
    * factor, which increments `counts().complete_data_fallbacks`); when an entry of the expected
@@ -764,8 +775,11 @@ class row_model_objective {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
       } else if (model_->view.has_response || (model_->rec.n_series > 0 && (model_->rec.step == 3 || model_->rec.step == 4)) ||
-                 model_->latent.n_classes > 0) {
-        // a response through a node, a regime2 or regime chain and a latent class per group have no expected
+                 model_->latent.n_classes > 0 ||
+                 (detail_rows::model_distrib_is_vector<List>(*model_) &&
+                  detail_rows::model_distrib_is_censored<List>(*model_))) {
+        // a response through a node, a regime2 or regime chain, a latent class per group and a censored vector response
+        // have no expected
         // information in this version: H keeps
         // the observed one, which the optimizer's own rule for a matrix without a factor then handles; a latent class
         // per group takes its complete-data information instead when that one has a factor (a component whose own
