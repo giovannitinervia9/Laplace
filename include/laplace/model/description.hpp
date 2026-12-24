@@ -35,7 +35,7 @@ struct response_description {
   response_kind kind = response_kind::columns;  ///< what is observed
   std::vector<std::string> columns;  ///< interval: lower and upper end; censored: time and event; else the columns
   std::string entry_column;          ///< the value is observed only above this column; empty: no such limit
-  std::string exit_column;           ///< the value is observed only below this column; empty: no such limit
+  std::string exit_column;           ///< the value is observed only up to this column, included; empty: no such limit
   std::map<std::string, std::string> fields;  ///< the columns of the data that the law asks for, by their name there
 
   response_description() = default;
@@ -49,7 +49,7 @@ struct response_description {
     entry_column = std::move(column);
     return *this;
   }
-  /// \brief Each row is observed only because its value is below a column.
+  /// \brief Each row is observed only because its value is not above a column (the column itself is included).
   response_description& exit(std::string column) {
     exit_column = std::move(column);
     return *this;

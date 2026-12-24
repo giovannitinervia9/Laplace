@@ -177,7 +177,7 @@ class plain_lowering {
       for (std::size_t k = 0; k < dimension; ++k) s.y.push_back(column(r.columns[k])[i]);
     if (!m_.weights.empty()) s.weight = column(m_.weights);
     const distrib_catalogue_entry& entry = distrib_catalogue().entry(m_.distrib->name);
-    if (entry.vector) return;  // the size of a multinomial law is a constant of its instance
+    if (entry.vector) return;  // a multinomial law of size 0 reads the trials of a row from its counts, checked by validate()
     for (const distrib_data_field& field : entry.data_fields) {
       s.distrib_data.push_back(static_cast<int>(s.data_column.size()));
       s.data_column.push_back(column(r.fields.at(field.name)));

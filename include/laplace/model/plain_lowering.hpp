@@ -147,7 +147,7 @@ struct lowering_decision {
 /// \brief The engine's model of a description, and what its coordinates are.
 ///
 /// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere, from
-/// `law` and `windowed`.
+/// `law` and `windowed`. A multinomial law is made with `size = 0`: `validate()` has compared the counts of each row with `size`.
 struct lowered_model {
   engine::row_model_spec spec;                  ///< the model of the engine
   distrib_description law;                      ///< the law to compile: as described, without the constant bounds if the rows have them

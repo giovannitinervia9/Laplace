@@ -277,6 +277,77 @@ TEST_CASE("lowering: shares are read on the scale of the law") {
   CHECK(m.spec.nodes[0].link.map == map::log);
 }
 
+TEST_CASE("lowering: the engine's binomial and beta-binomial models with a number of trials by row") {
+  // binomial_spec() and betabinom_spec() of tests/engine/test_discrete.cpp, local to that file, on other numbers
+  const int n = 12;
+  const numbers one(n, 1.0), y{0, 3, 1, 2, 7, 0, 5, 11, 4, 9, 2, 6};
+  numbers x, w, size;
+  codes group;
+  for (int i = 0; i < n; ++i) {
+    x.push_back(std::sin(1.3 * i));
+    w.push_back(std::cos(0.7 * i));
+    size.push_back(y[static_cast<std::size_t>(i)] + i % 5);
+    group.push_back(i % 4);
+  }
+  size[0] = 1.0;
+  lm::data_table t;
+  t.add_column("y", y);
+  t.add_column("x", x);
+  t.add_column("w", w);
+  t.add_column("size", size);
+  t.add_factor("g", group, labels{"a", "b", "c", "d"});
+  const auto link = [](int input, map kind) {
+    le::pointwise_node node;
+    node.kind = le::pointwise_node_kind::link;
+    node.input[0] = input;
+    node.link = laplace::bijector::scalar_bijector{kind};
+    return node;
+  };
+  le::row_model_spec s;
+  s.y = y;
+  s.n_groups = 4;
+  s.group_width = 1;
+  s.group = group;
+  s.data_column = {size};
+  s.distrib_data = {0};
+  s.n_predictors = 1;
+  s.n_global = 2;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  s.nodes = {link(0, map::logit)};
+  s.param_value = {1};
+  lm::model_description d;
+  const lm::response_description response = lm::column_response("y").field("size", "size");
+  d.response(response, lm::named_distrib("binomial"));
+  d.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g");
+  check_same_spec(lowered(d, t).spec, s);
+
+  s.n_predictors = 2;
+  s.n_global = 4;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, x, 1), le::design_column(1, one, 2),
+              le::design_column(1, w, 3)};
+  s.design.push_back(le::design_group_effect(s, 0, one, 0));
+  s.nodes = {link(0, map::logit), link(1, map::log)};
+  s.param_value = {2, 3};
+  d.response(response, lm::named_distrib("betabinom"));
+  d.parameter("sigma") = lm::intercept_term() + lm::linear_term("w");
+  check_same_spec(lowered(d, t).spec, s);
+}
+
+TEST_CASE("lowering: a multinomial law with a number of trials by row") {
+  auto t = validate_test::with_column("others", {5, 2, 5, 3, 2, 1});
+  t.add_column("trials", numbers{5, 5, 6, 5, 7, 5});
+  const auto by_size = [](const char* size) {
+    return validate_test::with_law(lm::column_response({"count", "others"}).field("size", size), lm::multinomial_distrib());
+  };
+  const auto m = lowered(by_size("trials"), t);
+  CHECK(m.spec.y == numbers{0, 5, 3, 2, 1, 5, 2, 3, 5, 2, 4, 1});
+  CHECK(m.spec.data_column.empty());
+  CHECK(m.spec.distrib_data.empty());
+  // the law of size 0 cannot see a wrong total: it is refused before the lowering
+  CHECK_THROWS_AS(lowered(by_size("size"), t), lm::model_error);
+}
+
 TEST_CASE("lowering: the data of a law and a point of mass") {
   lm::model_description d;
   d.response(lm::column_response("count").field("size", "size"), lm::named_distrib("binomial").inflated_at(0));

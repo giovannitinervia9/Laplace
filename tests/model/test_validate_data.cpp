@@ -67,6 +67,37 @@ TEST_CASE("validate data: intervals and events") {
               "from 0 on");
 }
 
+TEST_CASE("validate data: a point of mass at a censoring time") {
+  lm::data_table t = with_column("share", {1, 0.5, 1, 0.25, 0, 0.75});
+  t.add_column("seen", numbers{1, 0, 0, 1, 1, 0});
+  const lm::distrib_description law = named_distrib("beta").adjusted_at(0.0).adjusted_at(1.0);
+  const lm::model_error_place place =
+      check_error(with_law(lm::right_censored_response("share", "seen"), law), t, code::outside_support,
+                  "response: column `share` is 1 at row 3, where the event is 0, and no value of `beta` is larger: the point "
+                  "of mass is at the time itself. Set the event to 1 where the value is the time itself");
+  CHECK(place.column == "share");
+  CHECK(place.row == 3);
+  check_valid(with_law(lm::left_censored_response("share", "seen"), law), t);  // below 1 there are the law and the point 0
+  t.add_column("seen0", numbers{1, 1, 1, 1, 0, 1});
+  check_error(with_law(lm::left_censored_response("share", "seen0"), law), t, code::outside_support,
+              "response: column `share` is 0 at row 5, where the event is 0, and no value of `beta` is smaller: the point of "
+              "mass is at the time itself. Set the event to 1 where the value is the time itself");
+  check_valid(with_law(lm::right_censored_response("share", "seen0"), law), t);
+  // the end of an interval belongs to it
+  check_valid(with_law(lm::interval_response("share", "one"), law), t);
+  t.add_column("none", numbers(6, 0.0));
+  // intervals that have only the point of mass, at their upper and at their lower end
+  t.add_column("minus", numbers(6, -1.0));
+  t.add_column("two", numbers(6, 2.0));
+  check_valid(with_law(lm::interval_response("minus", "none"), law), t);
+  check_valid(with_law(lm::interval_response("one", "two"), law), t);
+  // whole numbers: a point of mass at 0 is not below 0
+  check_error(with_law(lm::left_censored_response("none", "seen0"), named_distrib("poisson").inflated_at(0.0)), t,
+              code::outside_support,
+              "response: column `none` is 0 at row 5, where the event is 0, and no value of `poisson` is smaller: the point of "
+              "mass is at the time itself. Set the event to 1 where the value is the time itself");
+}
+
 TEST_CASE("validate data: windows") {
   const lm::distrib_description weibull = named_distrib("weibull");
   lm::data_table t = with_column("start", {1, 1, 1, 1, 1, 0.5});
@@ -90,6 +121,16 @@ TEST_CASE("validate data: vectors") {
   t.add_column("rest", numbers{5, 2, 4, 3, 1, 1});
   check_error(with_law(lm::column_response({"count", "rest"}).field("size", "size"), lm::multinomial_distrib()), t,
               code::outside_support, "response: the counts sum to 6 at row 5, not to `size`, 5");
+  // the number of trials may differ between rows, and the counts of each row are compared with their own
+  t.add_column("others", numbers{5, 2, 4, 3, 0, 1});
+  t.add_column("trials", numbers{5, 5, 6, 5, 7, 5});
+  t.add_column("rest6", numbers{5, 2, 5, 3, 2, 1});
+  check_valid(with_law(lm::column_response({"count", "others"}).field("size", "size"), lm::multinomial_distrib()), t);
+  check_valid(with_law(lm::column_response({"count", "rest6"}).field("size", "trials"), lm::multinomial_distrib()), t);
+  check_error(with_law(lm::column_response({"count", "others"}).field("size", "trials"), lm::multinomial_distrib()), t,
+              code::outside_support, "response: the counts sum to 5 at row 3 (2 such rows), not to `size`, 6");
+  for (const char* law : {"binomial", "betabinom"})
+    check_valid(with_law(lm::column_response("count").field("size", "trials"), named_distrib(law)), t);
   check_error(with_law({"z", "y"}, copula_distrib({named_distrib("gamma1"), named_distrib("gamma1")},
                                                   lm::unstructured_correlation())),
               code::outside_support,

@@ -257,7 +257,7 @@ void model_check::check_scalar_response() {
   const std::vector<double>* size = size_column == r.fields.end() ? nullptr : &numbers(size_column->second);
   const bool censored = r.kind == response_kind::right_censored || r.kind == response_kind::left_censored;
 
-  faulty_rows event, order, both, window, outside, unseen, none;
+  faulty_rows event, order, both, window, outside, unseen, at_time, none;
   for (const std::int64_t row : kept_) {
     const auto i = static_cast<std::size_t>(row);
     double low = y[i], high = y[i];
@@ -297,19 +297,22 @@ void model_check::check_scalar_response() {
         unseen.add(row);
       continue;
     }
-    // a value that the interval, the window and the law have in common
+    // a value that the interval, the window and the law have in common; one beyond a time is not the time itself
+    const bool above = r.kind == response_kind::right_censored, below = r.kind == response_kind::left_censored;
     bool common = false;
     if (s.integers) {
-      const bool above = r.kind == response_kind::right_censored, below = r.kind == response_kind::left_censored;
       const double first = std::max({first_integer(s), above ? std::floor(low) + 1.0 : std::ceil(low), std::floor(from) + 1.0});
       const double last = std::min({last_integer(s), below ? std::ceil(high) - 1.0 : std::floor(high), std::floor(to)});
       common = first <= last;
     } else {
       common = std::max({low, s.lower, from}) < std::min({high, s.upper, to});
     }
-    for (const atom_description& a : atoms)
-      common = common || (low <= a.point && a.point <= high && from < a.point && a.point <= to);
-    if (!common) none.add(row);
+    bool mass_at_time = false;
+    for (const atom_description& a : atoms) {
+      if (!(low <= a.point && a.point <= high && from < a.point && a.point <= to)) continue;
+      ((above && a.point == low) || (below && a.point == high) ? mass_at_time : common) = true;
+    }
+    if (!common) (mass_at_time ? at_time : none).add(row);
   }
 
   const std::string column = "column " + quoted(r.columns[0]);
@@ -355,6 +358,12 @@ void model_check::check_scalar_response() {
                (entry && exit ? " and " : "") + to + " are observed there",
            {}, place(r.columns[0], unseen));
   }
+  if (at_time.count > 0)
+    refuse(model_error_code::outside_support, at,
+           column + " is " + value(y, at_time) + at_time.text() + ", where the event is 0, and no value of " +
+               quoted(entry_->name) + " is " + (r.kind == response_kind::right_censored ? "larger" : "smaller") +
+               ": the point of mass is at the time itself",
+           "Set the event to 1 where the value is the time itself", place(r.columns[0], at_time));
   if (none.count > 0)
     refuse(model_error_code::outside_support, at,
            "no value of " + quoted(entry_->name) + " agrees with what is observed" + none.text() + "; its values are " +
@@ -390,6 +399,7 @@ void model_check::check_vector_response() {
     for (const auto* v : y) s += (*v)[static_cast<std::size_t>(i)];
     return s;
   };
+  // the multinomial law reads the number of trials of a row from its counts, so only this check can see a wrong total
   faulty_rows wrong;
   for (const std::int64_t i : kept_)
     if (counts ? sum(i) != (*size)[static_cast<std::size_t>(i)] : std::fabs(sum(i) - 1.0) > 1e-8) wrong.add(i);
