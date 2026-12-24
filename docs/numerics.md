@@ -22416,7 +22416,20 @@ No cost of the table is visible: the differences are smaller than the spread of 
 
 **Two differences from the list.** `recursion_path()` on a table whose list is not a `recursive_distrib_list` is refused, while the list form compiles the kernel when it is named. A recursive model on a table of another kind is refused at the first evaluation of the criterion, after the starts of the recursion were looked for: a law without a start gives the message of the start.
 
-**Open.** The time of a fit through the table against the list on the library's own code is not measured yet; the figures above are the prototype's. The CUDA build and MSVC were not run.
+**Time of a fit, on the library.** gcc, `-O3`, the engine code of 5bb0095; the same models and rounds as above, with a second comparison: a program that holds the list alone against one that holds the table alone, one run each per round. List: the median over the rounds, and the smallest. Ratios: the median over the rounds, with the smallest and the largest round. Rounds beside which another process used more than half a core were repeated and are left out.
+
+| Law | Rows | Threads | Rounds | List, ms | Smallest | Table over list, one program | Range | Two programs | Range |
+|---|---|---|---|---|---|---|---|---|---|
+| gaussian1 | 200 | 1 | 10 | 0.917 | 0.87 | 0.994 | 0.923 to 1.071 | 0.989 | 0.776 to 1.038 |
+| gaussian1 | 200 | 12 | 10 | 5.46 | 3.5 | 0.996 | 0.849 to 1.009 | 0.997 | 0.737 to 1.258 |
+| gamma1 | 200 | 1 | 10 | 5.38 | 4.86 | 1.001 | 0.961 to 1.068 | 1.020 | 0.867 to 1.114 |
+| gamma1 | 200 | 12 | 8 | 6.3 | 5.18 | 0.993 | 0.978 to 1.007 | 0.978 | 0.875 to 1.237 |
+| gaussian1 | 20000 | 1 | 10 | 66.2 | 63.8 | 0.996 | 0.943 to 1.138 | 0.982 | 0.832 to 1.020 |
+| gaussian1 | 20000 | 12 | 10 | 17.6 | 15 | 0.988 | 0.962 to 1.106 | 0.983 | 0.918 to 1.056 |
+| gamma1 | 20000 | 1 | 10 | 492 | 474 | 1.002 | 0.730 to 1.025 | 1.042 | 0.981 to 1.245 |
+| gamma1 | 20000 | 12 | 10 | 78.1 | 58.9 | 1.011 | 0.855 to 1.044 | 1.010 | 0.988 to 1.224 |
+
+In one program the medians are between 0.988 and 1.011, so no cost of the table is visible; single rounds differ much more, up to 27 per cent, and a cost of one or two per cent would not be seen. In two programs the medians are between 0.978 and 1.042. The largest, gamma1 at 20000 rows on one thread, is above 1 in 8 rounds of 10 while the same fits in one program give 1.002; whether it comes from the layout of the two programs or from the load of the machine was not looked for. In all the 103 rounds, those left out included, the fits through the list and through the table end at the same numbers to the last digit.
 
 ## The normal rectangle near |correlation| = 1: math/mvnormal.hpp (2026-12-24)
 
