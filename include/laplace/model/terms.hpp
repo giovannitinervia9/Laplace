@@ -170,7 +170,7 @@ struct random_term_options {
 /// \brief Options of penalized_term().
 struct penalized_term_options {
   std::vector<int> groups{};              ///< the group of each column, counted from one; empty: no groups
-  std::vector<double> weights{};          ///< a factor of the penalty for each column; empty: one for all
+  std::vector<double> weights{};          ///< multiply the coefficients in the law: a ridge penalty carries their squares; empty: all one
   std::optional<int> difference_order{};  ///< the law applies to the differences of this order between coefficients
   bool operator==(const penalized_term_options&) const = default;
 };

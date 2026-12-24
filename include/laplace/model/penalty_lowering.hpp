@@ -1,0 +1,86 @@
+#pragma once
+// The penalized blocks of a lowered model: for every group of coefficients with a law, which law, over which coordinates,
+// and where its hyperparameters are read. Then the penalty terms of the engine.
+
+#include <laplace/engine/penalty_term.hpp>
+#include <laplace/model/block_laws.hpp>
+#include <laplace/model/block_penalties.hpp>
+#include <laplace/model/plain_lowering.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace laplace::model {
+
+/// \ingroup model_penalties
+/// \brief What the coefficients of a penalized block belong to in the description.
+enum class block_owner_kind {
+  term,         ///< a term of an equation
+  block,        ///< a block declared with `effects()` or `coefficients()`
+  joined_terms  ///< penalized terms that carry the same name
+};
+
+/// \ingroup model_penalties
+/// \brief Where a hyperparameter of a penalized block is read. Neither member is set while it has candidates.
+struct hyperparameter_source {
+  int coordinate = -1;          ///< estimated: its number in lowered_penalties::coordinates; -1 otherwise
+  std::optional<double> value;  ///< held: its natural value. With candidates, whoever chooses one writes it here
+  bool operator==(const hyperparameter_source&) const = default;
+};
+
+/// \ingroup model_penalties
+/// \brief Coefficients that have a law: the law, the coordinates of each copy, and the hyperparameters.
+struct penalized_block {
+  block_owner_kind owner = block_owner_kind::term;  ///< what `term` names
+  std::string equation;                      ///< as in lowered_term; empty for a block and for joined terms
+  std::string term;                          ///< the identifier of the term, the name of the block, or the joined name
+  std::string part;                          ///< which part of the owner, such as the level of a curve; empty: all of it
+  block_law_table table;                     ///< the law
+  std::vector<std::vector<int>> replicates;  ///< the coordinates of each copy, in the order of `table.coordinates`
+  std::vector<std::string> replicate_labels;  ///< the name of each copy, such as the label of its level; may be empty
+  std::vector<block_matrix> matrices;         ///< the matrices that the law reads
+  std::vector<hyperparameter_source> sources;  ///< one per hyperparameter of `table`
+};
+
+/// \ingroup model_penalties
+/// \brief An estimated hyperparameter, once however many blocks read it.
+struct penalty_coordinate {
+  std::string name;        ///< the name that it is shared by, or the one that its law gives it
+  int block = 0;           ///< the first block that reads it: its table gives the scale, the domain and the start
+  int hyperparameter = 0;  ///< its number in that table
+  bool operator==(const penalty_coordinate&) const = default;
+};
+
+/// \ingroup model_penalties
+/// \brief The penalized blocks of a model.
+struct lowered_penalties {
+  std::vector<penalized_block> blocks;          ///< in the order of lowered_model::terms
+  std::vector<penalty_coordinate> coordinates;  ///< the estimated hyperparameters, in the order met
+  /// Coefficients that the fit must keep fixed besides lowered_model::held, because their law and the data leave them free.
+  std::vector<held_coordinate> held;
+  std::vector<lowering_decision> decisions;  ///< what was chosen
+};
+
+/// \ingroup model_penalties
+/// \brief Finds the penalized blocks of a lowered model: smooths, effects of groupings, blocks and penalized terms.
+///
+/// A program that calls it links `Laplace::lowering` and `Laplace::catalogue`.
+/// \param model The description given to lower_plain_model().
+/// \param data Its data.
+/// \param lowered What lower_plain_model() returned for them.
+/// \throw laplace::model::model_error If a law has no compiled penalty, if a setting is not one that its law can have, or
+///   if the law of effects that depend on each other leaves free something that other coefficients of the model already
+///   give.
+lowered_penalties lower_penalties(const model_description& model, const data_table& data, const lowered_model& lowered);
+
+/// \ingroup model_penalties
+/// \brief The penalty terms of the engine. They own what they read.
+/// \param penalties The blocks.
+/// \param first_outer The outer coordinate of the first of `penalties.coordinates`; the others follow it.
+/// \throw laplace::model::model_error If a hyperparameter with candidates has no value, a value is outside its domain, or
+///   a matrix is not symmetric and positive semidefinite.
+std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penalties& penalties, int first_outer);
+
+}  // namespace laplace::model

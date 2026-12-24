@@ -472,3 +472,5 @@ parent here, in tree order; the module pages define their groups without
 \ingroup model */
 /** \addtogroup model_block_laws
 \ingroup model */
+/** \addtogroup model_penalties
+\ingroup model */

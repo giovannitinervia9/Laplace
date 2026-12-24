@@ -1,0 +1,90 @@
+/**
+\defgroup model_penalties The penalties of a description
+\brief The coefficients that have a law, their hyperparameters, and the penalty terms of the engine.
+
+The header `<laplace/model/penalty_lowering.hpp>` finds the coefficients of a \ref laplace::model::model_description "model_description" that have a law: those of smooths, of the effects of a grouping, of blocks and of penalized terms. It takes what lower_plain_model() returned (\ref model_lowering) and gives each group of them the law, the coordinates and the hyperparameters (\ref model_block_laws). In the examples `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::data_table data;
+data.add_column("y", std::vector<double>{1.5, 2.0, 0.5, 3.0});
+data.add_column("x", std::vector<double>{1.0, 2.0, 3.0, 4.0});
+data.add_factor("g", std::vector<int>{0, 0, 1, 1}, std::vector<std::string>{"a", "b"});
+
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::random_term("g", {"1", "x"});
+const lm::lowered_model low = lm::lower_plain_model(m, data, lm::validate(m, data));
+const lm::lowered_penalties p = lm::lower_penalties(m, data, low);
+for (const lm::penalty_coordinate& c : p.coordinates)
+  std::printf("%s | %s\n", p.blocks[c.block].term.c_str(), c.name.c_str());
+const auto terms = lm::make_lowered_penalty_terms(p, 0);  // for the engine
+\endcode
+
+prints
+
+\code{.unparsed}
+random(g: 1, x) | sd[1]
+random(g: 1, x) | sd[x]
+random(g: 1, x) | correlation
+\endcode
+
+The functions are in the CMake target `Laplace::lowering`. The program also links `Laplace::catalogue`, which holds the laws.
+
+## The blocks
+
+A \ref laplace::model::penalized_block "penalized_block" is a law with its copies. The copies, called replicates, have the same hyperparameters and are independent of each other. `replicates` lists the coordinates of each one in the engine's model.
+
+| Part of the description | Law | Replicates |
+|---|---|---|
+| a smooth of one variable | `quadratic`, with the matrix of its penalty | one |
+| a smooth of several variables | `quadratic`, with a matrix per direction | one |
+| a smooth by a factor | as above, in a block per curve | one |
+| `random_term()` | its law, `mvgaussian` if it has none | one per level, those without rows included |
+| a block with a grouping | its joint law, or one law per coordinate; `mvgaussian` if it has none | one per level |
+| a block without a grouping | the same | one per copy |
+| a block with `across_levels()` | the Gaussian over the levels | one |
+| `penalized_term()` | its law, on the coefficients or on their differences | one |
+| the same with `groups` | its law | one per group |
+| penalized terms with the same joined name | its law, whose coordinates are the terms | one per column |
+
+Each curve of a smooth by a factor has a smoothing parameter of its own. A setting given with `shared()` makes it common to the curves.
+
+The weight of a penalized coefficient multiplies the coefficient: the law is that of \f$w_j \beta_j\f$. A lasso then has the penalty \f$\lambda w_j |\beta_j|\f$, and a ridge a penalty with the factor \f$w_j^2\f$. A coefficient whose weight is zero has no penalty and is left out of the block. The groups of a group lasso can have different sizes: there is then one block per size, and all have the same `sigma`, without a factor for the size.
+
+A law on the differences of order \f$k\f$ leaves without a penalty every polynomial of degree below \f$k\f$ in the place of the coefficient: with \f$k = 1\f$ the common value of the coefficients, with \f$k = 2\f$ also a line. The term is refused when the rest of the model gives such a part already, as the constant of the equation does when the columns sum to one.
+
+## Effects that depend on each other across the levels
+
+With `across_levels()` the levels of a grouping are the coordinates of one law, in the order of the column that the description names, or in that of the factor:
+
+- a random walk is the Gaussian law of the differences between consecutive levels, with hyperparameter `sd`;
+- `ar1_correlation()` has `sd` and `correlation`;
+- `known_precision(K)` has `sd`, and the rows of \f$K\f$ are matched to the levels by label.
+
+The first two use the order of the levels and not the distances between their positions. A block with several coordinates needs `diagonal_structure()`, and each coordinate is then a block of its own.
+
+A random walk of order \f$k\f$ does not depend on polynomials of degree below \f$k\f$ in the place of the level, and a precision whose rows sum to zero does not depend on the common value of the effects. When the rest of the model has the same constant, in a coefficient without a law or in the part of a smooth that its penalty leaves free, the data and the law cannot tell the two apart. The effect of the first level is then held at zero, which changes no difference between levels, and `held` lists its coordinate. A fit must keep it fixed, as the coordinates of `lowered_model::held`. When it has a polynomial of a higher degree the model is refused.
+
+This comparison reads the design rows alone. It does not see the constant that a recursion with a given or a free start adds inside its step, nor the coefficients of a free start, and it holds nothing on their account.
+
+## Hyperparameters
+
+`sources` says where each hyperparameter of a block is read. An estimated one has a number in `coordinates`, which lists the hyperparameters that a fit estimates; one with the same shared name in several places is there once. A held one has its value, on its natural scale. One with candidates has neither, until the caller writes the value that it has chosen.
+
+`make_lowered_penalty_terms(p, first_outer)` makes the \ref laplace::engine::penalty_term "penalty terms" of the engine. Hyperparameter \f$k\f$ of `coordinates` is read from the outer coordinate `first_outer` + \f$k\f$, on the scale that \ref laplace::model::engine_hyperparameter "engine_hyperparameter()" gives. The terms own the matrices that they read.
+
+## What is refused
+
+The errors name the equation and the term, or the block. Besides what \ref model_block_laws refuses, these are refused:
+
+- an equation for a hyperparameter;
+- effects joined by a coupling;
+- dependence across the levels together with dependence between coordinates, or with a law that is not Gaussian;
+- a level without a position, when the levels are ordered by a column;
+- a known precision with a row that is not a level of the grouping;
+- groups with a law of independent coefficients, with weights or with differences, and groups of different sizes with a law other than `group_lasso`;
+- a penalty on differences whose free part is in the rest of the model already;
+- joined terms with weights, groups, differences or a matrix.
+
+Whether the engine can fit a model with a given penalty is not checked here. A penalty with kinks in the norm of a block, for example, can be used with given hyperparameters but not in the marginal criterion.
+*/

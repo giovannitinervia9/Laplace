@@ -148,7 +148,7 @@ src/formula/           the compiler of formulas on SymEngine (compiled, never by
 src/model/             the data, the description of a model by name, its validation and the catalogue of laws (compiled,
                        standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
                        the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
-                       builds the engine's model
+                       builds the engine's model and finds its penalized blocks
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
                        laplace_tests_model)
   data/reference/      mpmath reference values, as hex doubles

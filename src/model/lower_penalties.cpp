@@ -1,0 +1,635 @@
+// lower_penalties(): the law, the coordinates and the hyperparameters of every group of coefficients with a law, and
+// make_lowered_penalty_terms(), which hands them to the factory of block laws.
+#include <laplace/model/penalty_lowering.hpp>
+
+#include "name_list.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace laplace::model {
+namespace {
+
+using detail_names::quoted;
+using code = model_error_code;
+using numbers = std::vector<double>;
+using names_list = std::vector<std::string>;
+
+struct block_place {
+  block_owner_kind owner = block_owner_kind::term;
+  std::string equation, term;
+
+  std::string text() const {
+    if (owner == block_owner_kind::block) return "block " + quoted(term);
+    if (owner == block_owner_kind::joined_terms) return "terms joined as " + quoted(term);
+    return "equation of " + quoted(equation) + ", term " + quoted(term);
+  }
+  [[noreturn]] void refuse(code c, const std::string& sentence, std::string remedy = {}, model_error_place at = {}) const {
+    at.parameter = equation, at.term = term;
+    throw model_error(c, std::move(at), text() + ": " + sentence, std::move(remedy));
+  }
+  // runs `call`, whose errors do not know the place
+  template <class F>
+  auto placed(F&& call) const {
+    try {
+      return call();
+    } catch (const model_error& e) {
+      refuse(e.code(), e.sentence(), e.remedy(), e.place());
+    }
+  }
+};
+
+block_place place_of(const penalized_block& b) { return {b.owner, b.equation, b.term}; }
+
+// An orthonormal basis of the columns added so far.
+class column_span {
+ public:
+  bool contains(numbers v) const { return !remainder(v); }
+  const std::vector<numbers>& basis() const { return basis_; }
+  // false if the column was already in the span
+  bool add(numbers v) {
+    if (!remainder(v)) return false;
+    basis_.push_back(std::move(v));
+    return true;
+  }
+
+ private:
+  static double norm(const numbers& v) { return std::sqrt(std::inner_product(v.begin(), v.end(), v.begin(), 0.0)); }
+  // takes the span out of `v` and scales what is left to norm one; false if nothing but rounding is left
+  bool remainder(numbers& v) const {
+    const double before = norm(v);
+    for (int pass = 0; pass < 2; ++pass)
+      for (const numbers& q : basis_) {
+        const double c = std::inner_product(v.begin(), v.end(), q.begin(), 0.0);
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] -= c * q[i];
+      }
+    const double after = norm(v);
+    if (!(after > 1e-8 * before)) return false;
+    for (double& x : v) x /= after;
+    return true;
+  }
+  std::vector<numbers> basis_;
+};
+
+class penalty_lowering {
+ public:
+  penalty_lowering(const model_content& m, const data_table& data, const lowered_model& lowered)
+      : m_(m), data_(data), low_(lowered) {}
+
+  lowered_penalties run() {
+    for (const lowered_term& t : low_.terms) {
+      if (!t.source) {
+        lower_block(t, m_.blocks.at(t.term));
+      } else if (const auto* s = std::get_if<smooth_content>(&t.source->content)) {
+        lower_smooth(t, s->options.hyper);
+      } else if (const auto* s = std::get_if<tensor_smooth_content>(&t.source->content)) {
+        lower_smooth(t, s->options.hyper);
+      } else if (const auto* r = std::get_if<random_content>(&t.source->content)) {
+        lower_random(t, *r);
+      } else if (const auto* p = std::get_if<penalized_content>(&t.source->content)) {
+        lower_penalized(t, *p);
+      }
+    }
+    check_free_directions();
+    read_hyperparameters();
+    return std::move(out_);
+  }
+
+ private:
+  // effects whose law across the levels is flat along the polynomials of degree below `order` in the place of a level
+  struct flat_levels {
+    std::size_t block;
+    int order;
+    std::string by, order_column;
+    names_list levels;  // in the order of the replicate
+  };
+
+  void decide(const block_place& at, std::string text) {
+    out_.decisions.push_back({at.equation, at.term, std::move(text)});
+  }
+
+  penalized_block& add(const block_place& at, const block_description& description,
+                       std::vector<std::vector<int>> replicates, names_list labels = {},
+                       std::vector<block_matrix> matrices = {}, std::string part = {}) {
+    penalized_block b{at.owner, at.equation, at.term, std::move(part), {}, std::move(replicates), std::move(labels),
+                      std::move(matrices), {}};
+    b.table = at.placed([&] { return describe_block_law(description); });
+    return out_.blocks.emplace_back(std::move(b));
+  }
+
+  static distrib_description with_settings(distrib_description law, const hyper_settings& settings) {
+    for (const auto& [name, setting] : settings) law.hyper(name, setting);
+    return law;
+  }
+
+  static std::vector<int> consecutive(int first, int count) {
+    std::vector<int> c(static_cast<std::size_t>(count));
+    std::iota(c.begin(), c.end(), first);
+    return c;
+  }
+
+  // the coordinates of a term, or of a copy of a block, in each level of its grouping
+  std::vector<std::vector<int>> of_levels(const lowered_term& t) const {
+    const lowered_grouping& g = low_.groupings[static_cast<std::size_t>(t.grouping)];
+    std::vector<std::vector<int>> r;
+    for (int level = 0; level < static_cast<int>(g.levels.size()); ++level)
+      r.push_back(consecutive(g.first_coordinate + level * g.width + t.first, t.count));
+    return r;
+  }
+  const names_list& levels_of(const lowered_term& t) const {
+    return low_.groupings[static_cast<std::size_t>(t.grouping)].levels;
+  }
+
+  // ---- terms
+
+  void lower_smooth(const lowered_term& t, const hyper_settings& hyper) {
+    const block_place at{block_owner_kind::term, t.equation, t.term};
+    const auto s = std::ranges::find_if(low_.smooths, [&](const lowered_smooth& one) {
+      return one.equation == t.equation && one.term == t.term;
+    });
+    std::vector<block_matrix> matrices;  // symmetric, so by rows and by columns are the same
+    for (const numbers& matrix : s->penalty) matrices.push_back({s->columns, matrix});
+    const distrib_description law = with_settings(named_distrib("quadratic"), hyper);
+    names_list names;
+    for (int k = 1; k <= s->columns; ++k) names.push_back("basis[" + std::to_string(k) + "]");
+    for (int c = 0; c < s->curves; ++c)
+      add(at, {.laws = {law}, .coordinates = names, .matrices = static_cast<int>(matrices.size())},
+          {consecutive(s->first + c * s->columns, s->columns)}, {}, matrices,
+          s->levels.empty() ? "" : s->by + "[" + s->levels[static_cast<std::size_t>(c)] + "]");
+    if (s->curves > 1)
+      decide(at, "Each of the " + std::to_string(s->curves) + " curves has a smoothing parameter of its own, unless its "
+                 "setting is shared.");
+  }
+
+  void lower_random(const lowered_term& t, const random_content& c) {
+    const block_place at{block_owner_kind::term, t.equation, t.term};
+    distrib_description law = c.options.law.value_or(named_distrib("mvgaussian"));
+    if (c.options.structure) law.structure = c.options.structure;
+    law = with_settings(std::move(law), c.options.hyper);
+    add(at, {.laws = {std::move(law)}, .coordinates = c.columns}, of_levels(t), levels_of(t));
+  }
+
+  void lower_penalized(const lowered_term& t, const penalized_content& c) {
+    if (!c.joined_name.empty()) return lower_joined(c);
+    const block_place at{block_owner_kind::term, t.equation, t.term};
+    const penalized_term_options& o = c.options;
+    if (!o.groups.empty()) return lower_groups(at, t, c);
+    block_description b{.laws = {c.law}, .coordinates = {}, .difference_order = o.difference_order.value_or(0)};
+    std::vector<int> coordinates;
+    names_list left_out;
+    for (int k = 0; k < t.count; ++k) {
+      const std::string& label = low_.coordinates[static_cast<std::size_t>(t.first + k)].label;
+      if (!o.weights.empty() && o.weights[static_cast<std::size_t>(k)] == 0.0) {
+        left_out.push_back(label);
+        continue;
+      }
+      coordinates.push_back(t.first + k), b.coordinates.push_back(label);
+      if (!o.weights.empty()) b.weights.push_back(o.weights[static_cast<std::size_t>(k)]);
+    }
+    if (coordinates.empty())
+      at.refuse(code::contradictory_statement, "every weight of the penalty is zero",
+                "Use `linear_term()` for these columns");
+    for (const std::string& label : left_out)
+      decide(at, "The coefficient of " + quoted(label) + " has weight 0 and no penalty.");
+    std::vector<block_matrix> matrices;
+    if (c.law.name == "quadratic")
+      matrices = at.placed([&] { return std::vector{square_matrix(c.law.matrix)}; });
+    add(at, b, {coordinates}, {}, std::move(matrices));
+  }
+
+  // one copy of the law per group, in a block for each number of coefficients that the groups have
+  void lower_groups(const block_place& at, const lowered_term& t, const penalized_content& c) {
+    const std::vector<int>& of_column = c.options.groups;
+    std::map<std::size_t, std::pair<std::vector<std::vector<int>>, names_list>> by_size;
+    for (int g = 1; g <= *std::ranges::max_element(of_column); ++g) {
+      std::vector<int> own;
+      for (int k = 0; k < t.count; ++k)
+        if (of_column[static_cast<std::size_t>(k)] == g) own.push_back(t.first + k);
+      auto& [replicates, labels] = by_size[own.size()];
+      labels.push_back("group[" + std::to_string(g) + "]");
+      replicates.push_back(std::move(own));
+    }
+    if (by_size.size() > 1 && c.law.name != "group_lasso")
+      at.refuse(code::unsupported_combination,
+                "its groups have different numbers of columns, and the law " + quoted(c.law.name) +
+                    " has parameters that depend on that number",
+                "Give the groups the same number of columns, or use the law `group_lasso`");
+    if (c.options.difference_order || !c.options.weights.empty())
+      at.refuse(code::unsupported_combination, "groups cannot be together with weights or differences in this version");
+    for (auto& [size, group] : by_size) {
+      names_list names;
+      for (std::size_t k = 1; k <= size; ++k) names.push_back(std::to_string(k));
+      const penalized_block& b =
+          add(at, {.laws = {c.law}, .coordinates = std::move(names)}, std::move(group.first), std::move(group.second),
+              {}, by_size.size() == 1 ? "" : "groups of " + std::to_string(size));
+      if (b.table.laws.front().form != block_law_form::elliptical)
+        at.refuse(code::not_applicable, "its columns are in groups, and the law " + quoted(c.law.name) +
+                                            " gives independent coefficients, on which groups have no effect",
+                  "Leave the groups out, or use a joint law such as `group_lasso`");
+    }
+  }
+
+  // The coefficients of a column in every term with the name are one copy of the law.
+  void lower_joined(const penalized_content& c) {
+    if (!joined_.insert(c.joined_name).second) return;
+    const block_place at{block_owner_kind::joined_terms, {}, c.joined_name};
+    if (!c.options.weights.empty() || !c.options.groups.empty() || c.options.difference_order || c.law.name == "quadratic")
+      at.refuse(code::unsupported_combination,
+                "their law joins the coefficients of a column, and takes no weights, groups, differences or matrix");
+    names_list equations, labels;
+    std::vector<std::vector<int>> replicates;
+    for (const lowered_term& t : low_.terms) {
+      const auto* p = t.source ? std::get_if<penalized_content>(&t.source->content) : nullptr;
+      if (!p || p->joined_name != c.joined_name) continue;
+      equations.push_back(t.equation);
+      replicates.resize(static_cast<std::size_t>(t.count));
+      for (int k = 0; k < t.count; ++k) replicates[static_cast<std::size_t>(k)].push_back(t.first + k);
+      if (equations.size() == 1)
+        for (int k = 0; k < t.count; ++k) labels.push_back(low_.coordinates[static_cast<std::size_t>(t.first + k)].label);
+    }
+    add(at, {.laws = {c.law}, .coordinates = equations}, std::move(replicates), std::move(labels));
+  }
+
+  // ---- blocks
+
+  void lower_block(const lowered_term& t, const coefficient_block& b) {
+    const block_place at{block_owner_kind::block, {}, t.term};
+    names_list names;
+    for (int k = 1; k <= b.size; ++k) names.push_back(std::to_string(k));
+    for (const block_coordinate& c : b.coordinates) names.push_back(c.name);
+    if (b.coupling)
+      at.refuse(code::unsupported_combination, "its coordinates are joined by a coupling, which has no compiled penalty in "
+                                               "this version");
+    hyper_settings settings;
+    for (const auto& [name, said] : b.hyper) {
+      if (std::holds_alternative<term_sum>(said))
+        at.refuse(code::unsupported_combination,
+                  "its hyperparameter " + quoted(name) + " has an equation, which this version does not read",
+                  "Estimate it, hold it or give it candidates");
+      settings.emplace(name, std::get<hyper_setting>(said));
+    }
+    const bool own_laws = std::ranges::any_of(b.coordinates, [](const block_coordinate& c) { return c.law.has_value(); });
+    if (b.across_levels) return lower_across_levels(at, t, b, names, settings, own_laws);
+
+    block_description d{.laws = {}, .coordinates = names};
+    if (own_laws) {
+      for (const block_coordinate& c : b.coordinates) d.laws.push_back(*c.law);
+      for (const auto& [name, setting] : settings) {
+        std::size_t k = 0;
+        while (k < names.size() && !name.starts_with(names[k] + ".")) ++k;
+        if (k == names.size())
+          at.refuse(code::unknown_name, "it has no hyperparameter " + quoted(name) + ": each coordinate has a law, and its "
+                                        "hyperparameters have the name of the coordinate in front, as in " +
+                                            quoted(names.front() + ".sigma"));
+        d.laws[k].hyper(name.substr(names[k].size() + 1), setting);
+      }
+    } else {
+      d.laws.push_back(with_settings(b.law.value_or(named_distrib("mvgaussian")), settings));
+    }
+    if (t.grouping >= 0) {
+      add(at, d, of_levels(t), levels_of(t));
+      return;
+    }
+    const int size = static_cast<int>(names.size());
+    std::vector<std::vector<int>> replicates;
+    names_list labels;
+    for (int copy = 0; copy < b.copies; ++copy) {
+      replicates.push_back(consecutive(t.first + copy * size, size));
+      if (b.copies > 1) labels.push_back("copy[" + std::to_string(copy + 1) + "]");
+    }
+    add(at, d, std::move(replicates), std::move(labels));
+  }
+
+  // One copy that spans the levels, for each coordinate of the block.
+  void lower_across_levels(const block_place& at, const lowered_term& t, const coefficient_block& b, const names_list& names,
+                           const hyper_settings& settings, bool own_laws) {
+    const across_levels_description& across = *b.across_levels;
+    distrib_description law = b.law.value_or(named_distrib("mvgaussian"));
+    const bool independent = law.structure && law.structure->name == "diagonal";
+    if (own_laws || law.name != "mvgaussian" || (law.structure && !independent && names.size() > 1))
+      at.refuse(code::unsupported_combination, "its levels depend on each other, and the law of its coordinates is not "
+                                               "Gaussian and independent",
+                "Leave the law out, or use `mvgaussian_distrib(diagonal_structure())`");
+    if (names.size() > 1 && !independent)
+      at.refuse(code::unsupported_combination,
+                "its levels depend on each other, and so do its coordinates: the two together have no compiled penalty in "
+                "this version",
+                "Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
+    law = with_settings(std::move(law), settings);
+
+    const names_list& levels = levels_of(t);
+    const std::vector<int> order = across.order.empty() ? consecutive(0, static_cast<int>(levels.size()))
+                                                        : ordered_levels(at, b.by, across.order, levels);
+    names_list sorted;
+    for (const int level : order) sorted.push_back(levels[static_cast<std::size_t>(level)]);
+    const std::string& kind = across.structure.name;
+    std::vector<block_matrix> matrices;
+    int flat = kind == "random_walk" ? across.structure.order : 0;
+    if (kind == "known_precision") {
+      matrices = at.placed([&] { return std::vector{precision_of(across.structure.matrix, b.by, levels)}; });
+      flat = rows_sum_to_zero(matrices.front()) ? 1 : 0;
+    }
+
+    const std::vector<std::vector<int>> own = of_levels(t);
+    for (std::size_t j = 0; j < names.size(); ++j) {
+      distrib_description one = law;
+      one.structure = kind == "ar1_correlation" ? common_scale_structure(across.structure) : across.structure;
+      if (names.size() > 1) {  // `sd[slope]` is the `sd` of the block of `slope`
+        one.parameters.clear();
+        std::size_t used = 0;
+        for (const auto& [name, setting] : law.parameters) {
+          const std::string suffix = "[" + names[j] + "]";
+          const bool mine = name.ends_with(suffix);
+          if (mine) one.hyper(name.substr(0, name.size() - suffix.size()), setting), ++used;
+          else if (!name.ends_with("]") && !one.parameters.contains(name)) one.hyper(name, setting);
+          else if (std::ranges::none_of(names, [&](const std::string& n) { return name.ends_with("[" + n + "]"); }))
+            at.refuse(code::unknown_name, "it has no hyperparameter " + quoted(name));
+        }
+      }
+      std::vector<int> replicate;
+      for (const int level : order) replicate.push_back(own[static_cast<std::size_t>(level)][j]);
+      add(at, {.laws = {std::move(one)}, .coordinates = sorted}, {std::move(replicate)}, {}, matrices,
+          names.size() == 1 ? "" : names[j]);
+      if (flat > 0) flat_.push_back({out_.blocks.size() - 1, flat, b.by, across.order, sorted});
+    }
+  }
+
+  // The levels sorted by the values of a column, which has one value in each.
+  std::vector<int> ordered_levels(const block_place& at, const std::string& by, const std::string& column,
+                                  const names_list& levels) {
+    std::vector<int> order = consecutive(0, static_cast<int>(levels.size()));
+    if (column == by) return order;
+    const auto rows = static_cast<std::size_t>(data_.rows());
+    std::vector<std::int32_t> level(rows);
+    data_.read_codes(by, level);
+    numbers value(rows);
+    if (data_.kind(column) == column_kind::factor) {
+      std::vector<std::int32_t> codes(rows);
+      data_.read_codes(column, codes);
+      for (std::size_t i = 0; i < rows; ++i) value[i] = codes[i] < 0 ? std::nan("") : codes[i];
+    } else {
+      data_.read_column(column, value);
+    }
+    numbers position(levels.size(), std::nan(""));
+    for (std::size_t i = 0; i < rows; ++i)
+      if (level[i] >= 0 && !std::isnan(value[i])) position[static_cast<std::size_t>(level[i])] = value[i];
+    for (std::size_t g = 0; g < levels.size(); ++g)
+      if (std::isnan(position[g]))
+        at.refuse(code::missing_value, "the level " + quoted(levels[g]) + " of " + quoted(by) + " has no value of " +
+                                           quoted(column) + ", so it has no place among the others",
+                  "Take the level out of the factor, or order the levels by the factor itself",
+                  {.column = column, .level = levels[g]});
+    const auto at_level = [&](int g) { return position[static_cast<std::size_t>(g)]; };
+    std::ranges::stable_sort(order, {}, at_level);
+    for (std::size_t k = 2; k < order.size(); ++k) {
+      const double step = at_level(order[k]) - at_level(order[k - 1]), first = at_level(order[1]) - at_level(order[0]);
+      if (std::fabs(step - first) <= 1e-9 * std::fabs(first)) continue;
+      decide(at, "The levels of " + quoted(by) + " are not equally spaced in " + quoted(column) + ", and their law uses the "
+                 "order alone.");
+      break;
+    }
+    return order;
+  }
+
+  // ---- matrices of the data
+
+  block_matrix square_matrix(const std::string& name) const {
+    const auto size = static_cast<int>(data_.auxiliary_rows(name));
+    block_matrix m{size, numbers(static_cast<std::size_t>(size) * static_cast<std::size_t>(size))};
+    data_.read_auxiliary_matrix(name, m.entries, matrix_order::row_major);
+    return m;
+  }
+
+  // The precision with its rows in the order of the levels.
+  block_matrix precision_of(const std::string& name, const std::string& by, const names_list& levels) const {
+    const std::vector<std::int64_t> row = data_.match_auxiliary_labels(name, levels);
+    const names_list& labels = data_.auxiliary_labels(name);
+    for (const std::string& label : labels)
+      if (std::ranges::find(levels, label) == levels.end())
+        throw model_error(code::unknown_label, {.column = name, .level = label},
+                          "the matrix " + quoted(name) + " has the row " + quoted(label) + ", which is not a level of " +
+                              quoted(by) + ": leaving it out would take its effect as zero",
+                          "Add the level to the factor; a level may have no rows");
+    const block_matrix all = square_matrix(name);
+    block_matrix m{all.size, numbers(all.entries.size())};
+    const auto n = static_cast<std::size_t>(all.size);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j)
+        m.entries[i * n + j] = all.entries[static_cast<std::size_t>(row[i]) * n + static_cast<std::size_t>(row[j])];
+    return m;
+  }
+
+  static bool rows_sum_to_zero(const block_matrix& m) {
+    const auto n = static_cast<std::size_t>(m.size);
+    double top = 0.0, worst = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+      double sum = 0.0;
+      for (std::size_t j = 0; j < n; ++j) {
+        sum += m.entries[i * n + j];
+        top = std::fmax(top, std::fabs(m.entries[i * n + j]));
+      }
+      worst = std::fmax(worst, std::fabs(sum));
+    }
+    return worst <= 1e-10 * top;
+  }
+
+  // ---- identifiability
+
+  // the linear predictors of all the rows when the coordinates have the values `x`
+  numbers predictors(const numbers& x) const {
+    const engine::row_model_spec& s = low_.spec;
+    const std::size_t n = s.y.size() / static_cast<std::size_t>(std::max(s.response_dimension, 1));
+    numbers eta(n * static_cast<std::size_t>(s.n_predictors), 0.0);
+    for (const engine::design_entries& d : s.design)
+      for (std::size_t k = 0; k < d.value.size(); ++k)
+        if (d.coefficient[k] >= 0)
+          eta[static_cast<std::size_t>(d.predictor) * n + k / static_cast<std::size_t>(d.width)] +=
+              d.value[k] * x[static_cast<std::size_t>(d.coefficient[k])];
+    return eta;
+  }
+
+  // The coefficients that no matrix of the smooth penalizes: what the unit vectors add to the span of the rows.
+  static std::vector<numbers> without_penalty(const lowered_smooth& s) {
+    const auto n = static_cast<std::size_t>(s.columns);
+    column_span span;
+    for (const numbers& matrix : s.penalty)
+      for (std::size_t j = 0; j < n; ++j) {
+        const auto column = matrix.begin() + static_cast<std::ptrdiff_t>(j * n);
+        span.add(numbers(column, column + static_cast<std::ptrdiff_t>(n)));
+      }
+    const std::size_t penalized = span.basis().size();
+    for (std::size_t j = 0; j < n; ++j) {
+      numbers unit(n, 0.0);
+      unit[j] = 1.0;
+      span.add(std::move(unit));
+    }
+    return {span.basis().begin() + static_cast<std::ptrdiff_t>(penalized), span.basis().end()};
+  }
+
+  // A law across the levels says nothing about some of their polynomials. Where the rest of the model gives a constant
+  // that no law penalizes, the first level is held at zero, which changes no difference between levels; anything else that
+  // two parts of the model give is refused.
+  // ponytail: dense columns, rows times predictors times the coefficients without a law; blocks if that is ever large
+  // The coefficients of a penalized term on differences are free along the same polynomials, and nothing is held for them.
+  void check_free_directions() {
+    const auto on_differences = [](const penalized_block& b) {
+      return b.owner == block_owner_kind::term && b.table.difference_order > 0 && b.replicates.size() == 1;
+    };
+    if (flat_.empty() && std::ranges::none_of(out_.blocks, on_differences)) return;
+    const std::size_t size = low_.coordinates.size();
+    std::vector<char> without_law(static_cast<std::size_t>(low_.spec.n_global), 1);
+    for (const held_coordinate& h : low_.held)
+      if (h.coordinate < low_.spec.n_global) without_law[static_cast<std::size_t>(h.coordinate)] = 0;
+    for (const penalized_block& b : out_.blocks)
+      for (const std::vector<int>& r : b.replicates)
+        for (const int c : r)
+          if (c < low_.spec.n_global) without_law[static_cast<std::size_t>(c)] = 0;
+
+    const auto column = [&](int c) {
+      numbers x(size, 0.0);
+      x[static_cast<std::size_t>(c)] = 1.0;
+      return predictors(x);
+    };
+    column_span given;  // by what no law penalizes
+    for (int c = 0; c < low_.spec.n_global; ++c)
+      if (without_law[static_cast<std::size_t>(c)]) given.add(column(c));
+    for (const lowered_smooth& s : low_.smooths) {
+      const auto own = [&](const held_coordinate& h) {
+        return h.coordinate >= s.first && h.coordinate < s.first + s.columns * s.curves;
+      };
+      if (std::ranges::any_of(low_.held, own)) continue;  // its free part may be held: nothing is taken for granted
+      const std::vector<numbers> free = without_penalty(s);
+      for (int curve = 0; curve < s.curves; ++curve)
+        for (const numbers& v : free) {
+          numbers x(size, 0.0);
+          std::ranges::copy(v, x.begin() + s.first + curve * s.columns);
+          given.add(predictors(x));
+        }
+    }
+
+    // the predictors when the coefficients are a polynomial of this degree in their place
+    const auto polynomial = [&](const std::vector<int>& coordinates, int degree) {
+      numbers x(size, 0.0);
+      for (std::size_t k = 0; k < coordinates.size(); ++k)
+        x[static_cast<std::size_t>(coordinates[k])] =
+            std::pow(static_cast<double>(k) / static_cast<double>(coordinates.size()), degree);
+      return predictors(x);
+    };
+
+    // coefficients that only the start of a recursion reads are in no design, and nothing can be said of them here
+    const auto unseen = [&](const numbers& eta) {
+      return low_.recursion && std::ranges::all_of(eta, [](double v) { return v == 0.0; });
+    };
+
+    for (const penalized_block& b : out_.blocks)
+      for (int degree = 0; on_differences(b) && degree < b.table.difference_order; ++degree)
+        if (const numbers eta = polynomial(b.replicates.front(), degree); !unseen(eta) && !given.add(eta))
+          place_of(b).refuse(code::not_identified,
+                             degree == 0 ? "a penalty on differences leaves the common value of the coefficients free, and "
+                                           "the rest of the model gives the sum of their columns already"
+                                         : "a penalty on differences of this order leaves free a polynomial of degree " +
+                                               std::to_string(degree) + " in the place of the coefficients, which the rest "
+                                               "of the model gives already",
+                             "Leave out a column, or the constant of the equation");
+
+    for (const flat_levels& f : flat_) {
+      const penalized_block& b = out_.blocks[f.block];
+      const block_place at = place_of(b);
+      const std::vector<int>& replicate = b.replicates.front();
+      for (int degree = 0; degree < f.order; ++degree) {
+        const numbers eta = polynomial(replicate, degree);
+        if (unseen(eta)) continue;
+        if (degree == 0 && given.contains(eta)) {
+          out_.held.push_back({replicate.front(), 0.0});
+          decide(at, "The law across the levels of " + quoted(f.by) + " leaves their common value free, and the rest of the "
+                     "model gives it already: the effect of the level " + quoted(f.levels.front()) +
+                     (b.part.empty() ? "" : " in " + quoted(b.part)) + " is held at 0.");
+          continue;
+        }
+        if (!given.add(eta))
+          at.refuse(code::not_identified,
+                    "its random walk leaves free a polynomial of degree " + std::to_string(degree) + " in the order of the "
+                    "levels, which the rest of the model gives already",
+                    "Remove the term in " + quoted(f.order_column) + ", or use a random walk of a lower order",
+                    {.column = f.order_column});
+      }
+    }
+  }
+
+  // ---- hyperparameters
+
+  void read_hyperparameters() {
+    struct first_reader {
+      const block_hyperparameter* parameter;
+      hyperparameter_source source;
+    };
+    std::map<std::string, first_reader> shared;
+    for (std::size_t b = 0; b < out_.blocks.size(); ++b) {
+      penalized_block& block = out_.blocks[b];
+      const block_place at = place_of(block);
+      for (std::size_t k = 0; k < block.table.hyperparameters.size(); ++k) {
+        const block_hyperparameter& h = block.table.hyperparameters[k];
+        const std::string& name = h.setting.shared_name;
+        if (const auto first = shared.find(name); !name.empty() && first != shared.end()) {
+          // validate() has refused settings with one name that differ
+          at.placed([&] { check_shared_hyperparameters(*first->second.parameter, h); });
+          block.sources.push_back(first->second.source);
+          continue;
+        }
+        hyperparameter_source source;
+        if (h.setting.state == hyper_state::hold) {
+          source.value = h.setting.values.front();
+        } else if (h.setting.state == hyper_state::estimate) {
+          source.coordinate = static_cast<int>(out_.coordinates.size());
+          out_.coordinates.push_back({name.empty() ? h.name : name, static_cast<int>(b), static_cast<int>(k)});
+        }
+        if (!name.empty()) shared.emplace(name, first_reader{&h, source});
+        block.sources.push_back(source);
+      }
+    }
+  }
+
+  const model_content& m_;
+  const data_table& data_;
+  const lowered_model& low_;
+  lowered_penalties out_;
+  std::set<std::string> joined_;
+  std::vector<flat_levels> flat_;
+};
+
+}  // namespace
+
+lowered_penalties lower_penalties(const model_description& model, const data_table& data, const lowered_model& lowered) {
+  return penalty_lowering(model.content(), data, lowered).run();
+}
+
+std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penalties& penalties, int first_outer) {
+  std::vector<engine::penalty_term> terms;
+  for (const penalized_block& b : penalties.blocks) {
+    const block_place at = place_of(b);
+    std::vector<int> outer;
+    numbers natural;
+    for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const hyperparameter_source& s = b.sources[k];
+      if (s.coordinate < 0 && !s.value)
+        at.refuse(code::missing_statement, "its hyperparameter " + quoted(b.table.hyperparameters[k].name) +
+                                               " has candidate values, and none is chosen");
+      outer.push_back(s.coordinate < 0 ? -1 : first_outer + s.coordinate);
+      natural.push_back(s.value.value_or(std::numeric_limits<double>::quiet_NaN()));
+    }
+    auto own = at.placed([&] { return make_block_penalty_terms(b.table, b.replicates, outer, natural, b.matrices); });
+    std::ranges::move(own, std::back_inserter(terms));
+  }
+  return terms;
+}
+
+}  // namespace laplace::model
