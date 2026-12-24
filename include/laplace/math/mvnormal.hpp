@@ -19,6 +19,9 @@
 //          tanh-sinh rule over the first m - 2 coordinates with the last two by
 //          the bivariate, beyond a fixed rank-1 Korobov lattice with the
 //          baker's transform over the first m - 1, the last by log_interval.
+// Near |correlation| = 1 the inner probability changes over a small part of the
+// outer variable; there, for m = 3 (and m = 2, 3 in the truncated moments), the
+// outer integral is cut where it does (outer_cuts).
 // Every route sums positive terms on the log scale (log-sum-exp), so the
 // relative accuracy carries into the tail.
 //
@@ -746,6 +749,127 @@ LAPLACE_HD bool botev_tilt(int m, const double* A, const double* B, const double
 
 }  // namespace detail_mvnormal
 
+namespace detail_mvnormal {
+
+// Near |correlation| = 1 the conditional interval of a later coordinate opens or closes while the outer
+// variable moves by a width much smaller than its own scale, and one rule over the whole outer range
+// steps over the change. The outer range is then cut at the centre of each change and cut_half_width
+// widths on both sides of it.
+constexpr double cut_max_ratio = 0.3;    // a change is cut when width = sd / |slope| is below it (|r| > 0.958)
+constexpr double cut_half_width = 6.0;
+constexpr int max_outer_cuts = 24;       // two ends of two coordinates and four crossings, three cuts each
+
+// the cuts of the first of m = 2 or 3 coordinates with Cholesky factor C and standardized limits A, B
+struct outer_cuts {
+  double x[max_outer_cuts], w[max_outer_cuts];  // positions, increasing, and widths
+  int n = 0;
+  double ratio;                                 // the smallest sd / |slope| of the conditional intervals
+  double ratio_outer;                           // the smallest over the changes that move with the first coordinate
+
+  // one cut inside (lo, hi), unless another stands within `near` widths
+  LAPLACE_HD void add(double lo, double hi, double at, double width, double near) {
+    if (!(at > lo && at < hi) || n == max_outer_cuts) return;
+    for (int q = 0; q < n; ++q)
+      if (Kokkos::fabs(at - x[q]) <= near * Kokkos::fmin(width, w[q])) return;
+    int q = n++;
+    for (; q > 0 && x[q - 1] > at; --q) x[q] = x[q - 1], w[q] = w[q - 1];
+    x[q] = at, w[q] = width;
+  }
+  LAPLACE_HD void add_change(double lo, double hi, double at, double width, double near = 0.25) {
+    if (!(Kokkos::fabs(at) < inf())) return;
+    add(lo, hi, at, width, near);
+    add(lo, hi, at - cut_half_width * width, width, near);
+    add(lo, hi, at + cut_half_width * width, width, near);
+  }
+  LAPLACE_HD void build(int m, const double* A, const double* B, const double* C) {
+    n = 0;
+    ratio = ratio_outer = inf();
+    if (m == 3) {
+      // given both, x_2 has mean g0 x_0 + g1 x_1 and sd C_22: its interval changes with x_1, and where
+      // its end meets an end of x_1. When cut_rule cuts x_1 at that change, 0 and 6 widths from it, a cut leaves
+      // the range of x_1 at these points of x_0, where a piece is not smooth: they are kept as they are
+      const double g1 = C[2 * m + 1] / C[m + 1], g0 = C[2 * m] - g1 * C[m], sd = C[2 * m + 2];
+      if (C[2 * m + 1] != 0.0) ratio = Kokkos::fmin(ratio, sd / Kokkos::fabs(C[2 * m + 1]));
+      if (g0 != 0.0) {
+        const double width = sd / Kokkos::fabs(g0);
+        ratio_outer = width;
+        if (Kokkos::fmin(ratio, width) < cut_max_ratio)
+          for (int e = 0; e < 4; ++e)
+            add_change(A[0], B[0], ((e & 1 ? B[2] : A[2]) - g1 * (e & 2 ? B[1] : A[1])) / g0, width, 1e-12);
+      }
+    }
+    for (int j = 1; j < m; ++j) {
+      const double sd = j == 1 ? C[m + 1] : Kokkos::hypot(C[2 * m + 1], C[2 * m + 2]), slope = C[j * m];
+      if (slope == 0.0) continue;
+      const double width = sd / Kokkos::fabs(slope);
+      ratio = Kokkos::fmin(ratio, width);
+      ratio_outer = Kokkos::fmin(ratio_outer, width);
+      if (!(width < cut_max_ratio)) continue;
+      add_change(A[0], B[0], A[j] / slope, width);
+      add_change(A[0], B[0], B[j] / slope, width);
+    }
+  }
+};
+
+constexpr double trivariate_cut_ratio = 0.1;  // log_mvn_rect cuts its outer integral below it (|r| > 0.995)
+constexpr int trivariate_cut_half_nodes = 48;
+
+// log P of three coordinates with the outer integral in pieces: the integrand phi(x) Pr(the other two | x)
+// is log-concave, its maximum is found by golden sections, and the range is cut there, at 3 and 9 on both
+// sides and at the changes in o; each piece by the tanh-sinh rule in x itself. A piece whose largest value,
+// at its end nearer the maximum, is below e^-45 of the maximum is left out.
+LAPLACE_HD double log_trivariate_cut(const double* A, const double* B, const double* C, const outer_cuts& o) {
+  const double s1 = C[4], s2 = Kokkos::hypot(C[7], C[8]), rho = C[7] / s2;
+  auto f = [&](double x) {
+    return -0.5 * x * x + log_bvn_rect((A[1] - C[3] * x) / s1, (B[1] - C[3] * x) / s1, (A[2] - C[6] * x) / s2,
+                                       (B[2] - C[6] * x) / s2, rho, (B[1] - A[1]) / s1, (B[2] - A[2]) / s2);
+  };
+  // f(x) <= -x^2 / 2, so its maximum is no farther from zero than sqrt(-2 f) at any point of the range (here the
+  // one nearest zero); the mass beyond 39 more is below the smallest double relative to the whole. The maximum can
+  // be far from that point: the other two limits can pull x_0 along
+  const double f0 = f(Kokkos::fmin(Kokkos::fmax(A[0], 0.0), B[0]));
+  const double reach = 39.0 + (f0 > -inf() ? Kokkos::sqrt(Kokkos::fmax(-2.0 * f0, 0.0)) : 0.0);
+  const double lo = Kokkos::fmax(A[0], -reach), hi = Kokkos::fmin(B[0], reach);
+  double u = lo, v = hi;
+  for (int it = 0; it < 40; ++it) {
+    const double x1 = u + 0.382 * (v - u), x2 = u + 0.618 * (v - u), f1 = f(x1), f2 = f(x2);
+    const bool none = !(f1 > -inf()) && !(f2 > -inf());
+    if (none ? Kokkos::fabs(x1) < Kokkos::fabs(x2) : f1 > f2) v = x2;
+    else u = x1;
+  }
+  const double top = 0.5 * (u + v), ftop = f(top);
+  constexpr int max_points = max_outer_cuts + 7;
+  double q[max_points];
+  int nq = 0;
+  auto add = [&](double x) {
+    int i = nq++;
+    for (; i > 0 && q[i - 1] > x; --i) q[i] = q[i - 1];
+    q[i] = x;
+  };
+  add(lo), add(hi);
+  for (int i = 0; i < o.n; ++i)
+    if (o.x[i] > lo && o.x[i] < hi) add(o.x[i]);
+  for (int i = -2; i <= 2; ++i) {
+    const double x = top + (i == 0 ? 0.0 : i < 0 ? -1.0 : 1.0) * (i == 0 ? 0.0 : i * i == 1 ? 3.0 : 9.0);
+    if (x > lo && x < hi) add(x);
+  }
+  log_sum acc;
+  constexpr int M = trivariate_cut_half_nodes;
+  for (int p = 0; p + 1 < nq; ++p) {
+    const double wd = q[p + 1] - q[p];
+    if (!(wd > 0.0)) continue;
+    if (q[p] >= top ? f(q[p]) + math::log(wd) < ftop - 45.0 : q[p + 1] <= top && f(q[p + 1]) + math::log(wd) < ftop - 45.0) continue;
+    for (int j = -M; j <= M; ++j) {
+      double t, tc, wt;
+      ts_node(j, M, t, tc, wt);
+      acc.add(math::log(wt * wd) + f(t < 0.5 ? q[p] + wd * t : q[p + 1] - wd * tc));
+    }
+  }
+  return acc.value() - half_log_2pi;
+}
+
+}  // namespace detail_mvnormal
+
 /// \ingroup mvnormal
 /// \brief Largest dimension done by the tensor tanh-sinh rule (the lattice beyond).
 inline constexpr int mvn_tensor_max_dim = 4;
@@ -816,6 +940,11 @@ LAPLACE_HD double log_mvn_rect(int k, const double* a, const double* b, const do
   double* mu = c + k;             // the tilt
   double* work = mu + k;          // the Newton system
   if (!gge_cholesky(m, A, B, C, y, c)) return nan();
+  if (m == 3 && m <= tensor_max_dim) {
+    outer_cuts cuts;
+    cuts.build(m, A, B, C);
+    if (Kokkos::fmin(cuts.ratio, cuts.ratio_outer) < trivariate_cut_ratio) return log_trivariate_cut(A, B, C, cuts);
+  }
   // Botev's minimax tilt over the first n = m - 1 coordinates (mu_(m-1) = 0)
   const int n = m - 1;
   if (mvn_tilt) {
@@ -1604,41 +1733,458 @@ inline constexpr int mvn_trunc_tensor_half_nodes_high_order = 64;
 /// \brief Half the nodes of the tensor rule of `log_mvn_trunc_cumulants` over one coordinate (two constrained) at orders \f$N \ge 3\f$.
 inline constexpr int mvn_trunc_tensor_half_nodes_high_order_1 = 48;
 
+namespace detail_mvnormal {
+
+// the largest of the arrays of contract_order over the orders to N
+LAPLACE_HD int contraction_size(int m, int N) {
+  int big = 0;
+  for (int j = 0; j <= N; ++j) {
+    const int v = tuples(m, j) * tuples(m, N - j);
+    big = v > big ? v : big;
+  }
+  return big;
+}
+
+// The symmetric tensor of order n in T0 (sorted tuples over m indices) with W (m x m, row-major) applied
+// to every index: out_(o_1 .. o_n) = sum_c W_(o_1 c_1) .. W_(o_n c_n) T0_(c_1 .. c_n). T0 and T1 have
+// contraction_size doubles and are overwritten; the result is in the one returned.
+LAPLACE_HD double* contract_order(int m, int n, const double* W, double* T0, double* T1) {
+  int a[mvn_trunc_max_order], b[mvn_trunc_max_order], t[mvn_trunc_max_order + 1];
+  // T_j[(a sorted j-tuple), (b sorted (n - j)-tuple)]: j of the indices done; row-major in (rank a, rank b)
+  double* src = T0;
+  double* dst = T1;
+  for (int j = 0; j < n; ++j) {
+    // to j + 1: new[(a' = a + {a_last}), b'] = sum_c W_(a_last c) old[a, b' + {c}], a_last the largest of a'
+    const int nb = tuples(m, n - j - 1), ob = tuples(m, n - j);
+    for (int q = 0; q < j + 1; ++q) a[q] = 0;
+    int ra = 0;
+    do {
+      const int last = a[j];
+      const int rold = tuple_rank(m, j, a);
+      for (int q = 0; q < n - j - 1; ++q) b[q] = 0;
+      int rb = 0;
+      do {
+        double v = 0.0;
+        for (int c = 0; c < m; ++c) {
+          // b + {c}, sorted
+          int r = 0;
+          bool ins = false;
+          for (int q = 0; q < n - j - 1; ++q) {
+            if (!ins && c <= b[q]) t[r++] = c, ins = true;
+            t[r++] = b[q];
+          }
+          if (!ins) t[r++] = c;
+          v += W[last * m + c] * src[rold * ob + tuple_rank(m, n - j, t)];
+        }
+        dst[ra * nb + rb] = v;
+        ++rb;
+      } while (n - j - 1 > 0 && next_tuple(m, n - j - 1, b));
+      ++ra;
+    } while (next_tuple(m, j + 1, a));
+    double* x = src;
+    src = dst;
+    dst = x;
+  }
+  return src;
+}
+
+constexpr int cut_half_nodes_1 = 48;      // tanh-sinh over one outer coordinate, to t = cut_t_max
+constexpr int cut_half_nodes_2 = 40;      // per coordinate over two, at orders N <= 4
+constexpr int cut_half_nodes_2_high = 56; // and above
+constexpr int cut_coarse_half_nodes = 8;  // of the first look at the pieces
+constexpr double cut_t_max = 4.0;
+constexpr double cut_prune = 55.0;        // pieces below e^-55 of the largest node are left out
+constexpr double cut_check_tol = 1e-9;    // log P is compared with log_mvn_rect's rules: beyond it, and beyond
+constexpr double cut_check_eps = 4e-14;   // this times |log P| over the conditional variance, the cumulants are NaN
+constexpr double cut_smooth = 40.0;       // the log integrand varies by no more over a smooth piece
+
+// The nodes of log_mvn_trunc_cumulants near |correlation| = 1, for m = 2 or 3 coordinates: the outer
+// ranges in pieces, each with its own tilt, and the law of the whitened variables y = C^-1 x, whose
+// moments do not lose digits as C becomes singular. The first coordinate is cut by outer_cuts, the
+// second (m = 3) where the last one's interval changes, at a position that moves with the first. The
+// last coordinate is integrated exactly.
+struct cut_rule {
+  static constexpr int max_outer = max_outer_cuts + 1, max_inner = 7;
+  int m = 0, n = 0, N = 0;
+  const double *A = nullptr, *B = nullptr, *C = nullptr;
+  double lo0[max_outer], hi0[max_outer], tilt[max_outer][2];  // the pieces of the first coordinate
+  int n_outer = 0, n_inner = 1;
+  int cut_end[max_inner - 1];                            // cut q of the second: x_1 = (end of x_2 - g20 x_0) / g21 + cut_off
+  double cut_off[max_inner - 1], cut_at[max_inner - 1];  // cut_at its position at x_0 = 0
+  double g21 = 0.0, g20 = 0.0;
+  int piece[max_outer * max_inner], n_piece = 0;  // the pieces that carry mass
+  bool solved[max_outer];                         // the solve for the tilt of the piece converged
+  bool smooth[max_outer * max_inner];             // a short piece with a smooth integrand: Gauss-Legendre
+  int half_nodes = 0;
+  bool coarse = false;
+  double ref[3] = {0.0, 0.0, 0.0};  // the point that y_i is taken from
+  bool last_from_zero = false;      // y of the last coordinate from zero, its variance less one
+  // of the last node: the log integrand up to a constant, and the last coordinate's mean from zero
+  double log_density = 0.0, last_mean = 0.0;
+  // a log weight is as large as log P: its large part, the same for all the nodes of a piece that count from
+  // the same ends, is summed apart (large) and taken from that of the heaviest node (large0), so that the
+  // rounding of a weight is not eps |log P|
+  double large = 0.0, large0 = 0.0;
+
+  // end - g a, in double-double
+  LAPLACE_HD static double residual(double end, double g, double a) {
+    if (!(Kokkos::fabs(end) < inf())) return end;
+    detail::ddm::dd v(end);
+    v = v - detail::ddm::two_prod(g, a);
+    return v.hi + v.lo;
+  }
+
+  // the sd of the tilted law of a coordinate with limits l, h less the tilt, or an upper bound near it: one in
+  // the bulk, the inverse of the distance from zero in the tail
+  LAPLACE_HD static double spread(double l, double h) {
+    const double e = l + h >= 0.0 ? l : -h;
+    return Kokkos::fmin(h - l, 1.0 / Kokkos::fmax(1.0, e));
+  }
+
+  // the root of an increasing f on (l, h), by bisection; f is left at the point returned
+  template <class F>
+  LAPLACE_HD static double bisect(double l, double h, const F& f) {
+    double a = l, b = h, step = 1.0;
+    if (!(a > -inf())) {
+      a = b < inf() ? b - step : -step;
+      while (step < 1e12 && f(a) > 0.0) step *= 2.0, a -= step;
+      step = 1.0;
+    }
+    if (!(b < inf())) {
+      b = a + step;
+      while (step < 1e12 && f(b) < 0.0) a = b, step *= 2.0, b += step;
+    }
+    double x = 0.5 * (a + b);
+    for (int it = 0; it < 60 && x > a && x < b; ++it) {
+      (f(x) > 0.0 ? b : a) = x;
+      x = 0.5 * (a + b);
+    }
+    f(x);
+    return x;
+  }
+
+  // the saddle point of botev_tilt for the first coordinate in (a0, b0), where Newton's method does not reach it.
+  // Given z the tilt is the slope of the log probability of the later coordinates, which decreases in z, and the
+  // mean of the tilted law increases with the tilt: z less that mean is increasing, for each coordinate given
+  // those before it and with those after it at their own solution
+  LAPLACE_HD bool bisect_tilt(double a0, double b0, double* mu) const {
+    double c, c_lo, c_hi, d, tm[2], mu0 = 0.0, mu1 = 0.0;
+    // the mean of a standard normal in (l, h]; and z in (l, h] less the mean of N(shift, 1) there, from the end
+    // that the mean is taken from
+    auto mean = [&](double l, double h) {
+      trunc1_moments(l, h, 1, c, c_lo, c_hi, d, tm);
+      return c + d;
+    };
+    auto above_mean = [&](double z, double l, double h, double shift) {
+      mean(l - shift, h - shift);
+      return Kokkos::fabs(c_lo) <= Kokkos::fabs(c_hi) ? (z - l) - (c_lo + d) : (z - h) - (c_hi + d);
+    };
+    auto first = [&](double z0) {
+      const double c1 = C[m] * z0, L1 = C[m + 1], l1 = (A[1] - c1) / L1, h1 = (B[1] - c1) / L1;
+      if (n == 1) {
+        mu0 = mean(l1, h1) * C[m] / L1;
+      } else {
+        const double g = C[2 * m + 1] / C[2 * m + 2];
+        double m2 = 0.0;
+        bisect(l1, h1, [&](double z1) {
+          const double c2 = C[2 * m] * z0 + C[2 * m + 1] * z1;
+          m2 = mean((A[2] - c2) / C[2 * m + 2], (B[2] - c2) / C[2 * m + 2]);
+          mu1 = m2 * g;
+          return above_mean(z1, l1, h1, mu1);
+        });
+        mu0 = (mean(l1 - mu1, h1 - mu1)) * C[m] / L1 + m2 * C[2 * m] / C[2 * m + 2];
+      }
+      return above_mean(z0, a0, b0, mu0);
+    };
+    bisect(a0, b0, first);
+    mu[0] = mu0, mu[1] = mu1;
+    return Kokkos::fabs(mu0) < inf() && Kokkos::fabs(mu1) < inf();
+  }
+
+  // whether the tilt of every piece that carries mass was found
+  LAPLACE_HD bool all_solved() const {
+    for (int q = 0; q < n_piece; ++q)
+      if (!solved[piece[q] % n_outer]) return false;
+    return true;
+  }
+
+  // false when no change is narrow enough: the ordinary rule serves. With in_x (the cumulants of x are wanted;
+  // mu_ is the tilt and work starts with the saddle point) a change must also be narrow against the spread of
+  // the law where it lies: in a corner far in the tail the ordinary rule resolves it, with fewer rounding
+  // errors than y. The derivatives in the shift need y there too: S^-1 would multiply those of x
+  LAPLACE_HD bool setup(int m_, int N_, const double* A_, const double* B_, const double* C_, bool in_x,
+                        const double* mu_, double* work) {
+    m = m_, n = m_ - 1, N = N_, A = A_, B = B_, C = C_;
+    outer_cuts cuts;
+    cuts.build(m, A, B, C);
+    if (!(Kokkos::fmin(cuts.ratio, cuts.ratio_outer) < cut_max_ratio)) return false;
+    if (in_x) {
+      const double z = work[0], L1 = C[m + 1];
+      bool narrow = cuts.ratio_outer < cut_max_ratio * spread(A[0] - mu_[0], B[0] - mu_[0]);
+      if (n == 2)
+        narrow = narrow || C[2 * m + 2] < cut_max_ratio * Kokkos::fabs(C[2 * m + 1]) *
+                                              spread((A[1] - C[m] * z) / L1 - mu_[1], (B[1] - C[m] * z) / L1 - mu_[1]);
+      if (!narrow) return false;
+    }
+    if (n == 2) {
+      g21 = C[2 * m + 1] / C[m + 1];
+      g20 = C[2 * m] - g21 * C[m];
+      if (C[2 * m + 2] < cut_max_ratio * Kokkos::fabs(C[2 * m + 1])) {
+        const double w = C[2 * m + 2] / Kokkos::fabs(g21);
+        for (int e = 0; e < 2; ++e)
+          for (int z = -1; z <= 1; ++z) {
+            const double end = e ? B[2] : A[2], x = end / g21 + z * cut_half_width * w;
+            if (!(Kokkos::fabs(end) < inf())) continue;
+            bool near = false;
+            for (int q = 0; q < n_inner - 1; ++q) near = near || Kokkos::fabs(x - cut_at[q]) < 0.25 * w;
+            if (near) continue;
+            int q = n_inner++ - 1;
+            for (; q > 0 && cut_at[q - 1] > x; --q)
+              cut_at[q] = cut_at[q - 1], cut_end[q] = cut_end[q - 1], cut_off[q] = cut_off[q - 1];
+            cut_at[q] = x, cut_end[q] = e, cut_off[q] = z * cut_half_width * w;
+          }
+      }
+    }
+    n_outer = cuts.n + 1;
+    double a[3], b[3], mu[3];
+    for (int i = 0; i < m; ++i) a[i] = A[i], b[i] = B[i];
+    for (int p = 0; p < n_outer; ++p) {
+      lo0[p] = a[0] = p == 0 ? A[0] : cuts.x[p - 1];
+      hi0[p] = b[0] = p == cuts.n ? B[0] : cuts.x[p];
+      solved[p] = botev_tilt(m, a, b, C, mu, work) || bisect_tilt(a[0], b[0], mu);
+      for (int i = 0; i < n; ++i) tilt[p][i] = solved[p] ? mu[i] : 0.0;
+    }
+    return true;
+  }
+
+  LAPLACE_HD long long nodes() const {
+    long long r = n_piece;
+    for (int i = 0; i < n; ++i) r *= 2 * half_nodes + 1;
+    return r;
+  }
+
+  // a first look with few nodes finds the pieces that carry mass and those that are smooth; then the
+  // points the means are taken from: a finite end, in units of y
+  LAPLACE_HD void prepare(double* xb, double* wm) {
+    half_nodes = cut_coarse_half_nodes;
+    coarse = true;
+    n_piece = 1;
+    const long long per_piece = nodes();
+    const int all = n_outer * n_inner;
+    double top[max_outer * max_inner], best = -inf(), first = 0.0;
+    large0 = 0.0;
+    for (int p = 0; p < all; ++p) {
+      piece[0] = p;
+      top[p] = -inf();
+      double hi = -inf(), lo = inf();
+      for (long long q = 0; q < per_piece; ++q) {
+        const double v = node(q, xb, wm);
+        if (!(v > -inf())) continue;
+        if (v > best && v > top[p]) first = large;
+        top[p] = Kokkos::fmax(top[p], v);
+        hi = Kokkos::fmax(hi, log_density), lo = Kokkos::fmin(lo, log_density);
+      }
+      smooth[p] = hi - lo <= cut_smooth;
+      best = Kokkos::fmax(best, top[p]);
+    }
+    n_piece = 0;
+    for (int p = 0; p < all; ++p)
+      if (top[p] > best - cut_prune) piece[n_piece++] = p;
+    coarse = false;
+    large0 = first;
+    half_nodes = n != 2 ? cut_half_nodes_1 : N <= 4 ? cut_half_nodes_2 : cut_half_nodes_2_high;
+    const double e0 = A[0] > -inf() ? A[0] : B[0], e1 = A[1] > -inf() ? A[1] : B[1];
+    ref[0] = e0;
+    ref[1] = residual(e1, C[m], e0) / C[m + 1];
+    if (n == 2) {
+      detail::ddm::dd v(A[2] > -inf() ? A[2] : B[2]);
+      v = v - detail::ddm::two_prod(g20, e0);
+      v = v - detail::ddm::two_prod(g21, e1);
+      ref[2] = (v.hi + v.lo) / C[2 * m + 2];
+    }
+  }
+
+  // a node of coordinate i in (El + ul, Eh + uh) of width wd, ul and uh the parts that move with the nodes
+  // before it: its offset from the end `lower` names, negative for an index beyond the Gauss-Legendre rule;
+  // the log weight added to lw and large. With e0 = E - v that end mirrored to the lower one,
+  // -e0^2/2 = -E^2/2 + (E v - v^2/2)
+  LAPLACE_HD double draw(int id, long long& rest, double El, double ul, double Eh, double uh, double wd, double mu,
+                         bool& lower, double& lw) {
+    const double l0 = El + ul, h0 = Eh + uh;
+    const int j = int(rest % (2 * half_nodes + 1));
+    rest /= 2 * half_nodes + 1;
+    double d;
+    if (!coarse && wd <= 4.0 && smooth[id]) {
+      if (j >= 32) return -1.0;
+      const double x = quad::detail::legendre32(j);
+      lower = x <= 0.0;
+      d = 0.5 * wd * (1.0 - Kokkos::fabs(x));
+      const double y = lower ? l0 + d : h0 - d;
+      log_density -= 0.5 * y * y;
+      const double E = lower ? El : -Eh, v = lower ? -ul : uh;
+      large -= 0.5 * E * E;
+      lw += math::log(0.5 * wd * quad::detail::legendre32(32 + j)) + (E * v - 0.5 * v * v) - (E - v) * d - 0.5 * d * d -
+            half_log_2pi;
+      return d;
+    }
+    const double ls = l0 - mu, hs = h0 - mu;
+    lower = ls + hs >= 0.0;
+    const double e = lower ? ls : -hs, lQe = log_Phi(-e), drop = wd == inf() ? inf() : log_tail_drop(e, wd, lQe);
+    double t, tc, wt;
+    ts_node(j - half_nodes, half_nodes, t, tc, wt, cut_t_max);
+    d = tail_offset(e, lQe, drop, lower ? t : tc, lower ? tc : t);
+    const double y = lower ? l0 + d : h0 - d;
+    log_density -= 0.5 * y * y;
+    const double E = lower ? El : -Eh, v = lower ? -ul : uh, mm = lower ? mu : -mu;
+    lw += math::log(wt) + (wd == inf() ? 0.0 : log1mexp(-drop)) - mm * d;
+    if (e >= 0.0) {
+      large -= 0.5 * E * E;
+      lw += E * v - 0.5 * v * v + log_mills(e) - half_log_2pi;
+    } else {
+      large += 0.5 * mm * mm - mm * E;
+      lw += lQe + mm * v;
+    }
+    return d;
+  }
+
+  // one node: the log weight; xb the means of y given the node, from ref; wm the central moments of the
+  // last coordinate, or, once last_from_zero is set, those of the formal law with the cumulants of the
+  // last coordinate less a standard normal's (its variance less one)
+  LAPLACE_HD double node(long long pt, double* xb, double* wm) {
+    long long rest = pt;
+    const int id = piece[int(rest % n_piece)], p0 = id % n_outer, p1 = id / n_outer;
+    rest /= n_piece;
+    double lw = 0.0;
+    log_density = large = 0.0;
+    bool low = false;
+    double d = draw(id, rest, lo0[p0], 0.0, hi0[p0], 0.0, hi0[p0] - lo0[p0], tilt[p0][0], low, lw);
+    if (d < 0.0) return -inf();
+    const double a0 = low ? lo0[p0] : hi0[p0], off0 = low ? d : -d;
+    xb[0] = (a0 - ref[0]) + off0;
+    double yb[2], yo;  // the ends of the last coordinate: yb at the ends of the others, yo the offsets' part
+    const double L = C[n * m + n];
+    if (n == 1) {
+      yb[0] = residual(A[1], C[m], a0) / L, yb[1] = residual(B[1], C[m], a0) / L;
+      yo = -C[m] * off0 / L;
+    } else {
+      const double g10 = C[m], L1 = C[m + 1];
+      double El = residual(A[1], g10, a0) / L1, Eh = residual(B[1], g10, a0) / L1, ul = -g10 * off0 / L1, uh = ul;
+      int kl = -1, kh = -1;  // the end is the coordinate's own (-1) or the cut kl, kh
+      if (p1 > 0) {
+        const double E = inner_cut(p1 - 1, a0), u = -C[2 * m] * off0 / (g21 * L1);
+        if (E + u > El + ul) El = E, ul = u, kl = p1 - 1;
+      }
+      if (p1 < n_inner - 1) {
+        const double E = inner_cut(p1, a0), u = -C[2 * m] * off0 / (g21 * L1);
+        if (E + u < Eh + uh) Eh = E, uh = u, kh = p1;
+      }
+      const double la = El + ul, ha = Eh + uh;
+      if (!(la < ha)) return -inf();
+      d = draw(id, rest, El, ul, Eh, uh, kl < 0 && kh < 0 ? (B[1] - A[1]) / L1 : ha - la, tilt[p0][1], low, lw);
+      if (d < 0.0) return -inf();
+      const double off1 = low ? L1 * d : -L1 * d;
+      const int kd = low ? kl : kh;
+      if (kd < 0) {
+        const double a1 = low ? A[1] : B[1];
+        xb[1] = (residual(a1, g10, a0) / L1 - ref[1]) + (-g10 * off0 / L1 + (low ? d : -d));
+        for (int e = 0; e < 2; ++e) {
+          const double end = e ? B[2] : A[2];
+          detail::ddm::dd v(Kokkos::fabs(end) < inf() ? end : 0.0);
+          v = v - detail::ddm::two_prod(g20, a0);
+          v = v - detail::ddm::two_prod(g21, a1);
+          yb[e] = Kokkos::fabs(end) < inf() ? (v.hi + v.lo) / L : end;
+        }
+        yo = (-g20 * off0 - g21 * off1) / L;
+      } else {
+        const double end = cut_end[kd] ? B[2] : A[2];
+        for (int e = 0; e < 2; ++e) yb[e] = (((e ? B[2] : A[2]) - end) - g21 * cut_off[kd]) / L;
+        yo = -g21 * off1 / L;
+        xb[1] = ((low ? la : ha) - ref[1]) + (low ? d : -d);
+      }
+    }
+    const double l = yb[0] + yo, h = yb[1] + yo, wd = (B[n] - A[n]) / L, lp = log_interval(l, h, wd);
+    if (!(lp > -inf())) return -inf();
+    log_density += lp;
+    if (!coarse) last_coordinate(l, h, lp, yb, yo, xb, wm);
+    const bool lower = l + h >= 0.0;
+    const double e = lower ? l : -h;
+    if (e >= 0.0) {
+      const double E = lower ? yb[0] : -yb[1], v = lower ? -yo : yo;
+      large -= 0.5 * E * E;
+      lw += E * v - 0.5 * v * v + log_mills(e) - half_log_2pi;
+      if (wd < inf()) lw += log1mexp(-log_tail_drop(e, wd, log_Phi(-e)));
+    } else {
+      lw += lp;
+    }
+    return lw + (large - large0);
+  }
+
+  // the cut q of the second coordinate given the first at a0, in units of y
+  LAPLACE_HD double inner_cut(int q, double a0) const {
+    return (residual(cut_end[q] ? B[2] : A[2], C[2 * m], a0) / g21 + cut_off[q]) / C[m + 1];
+  }
+
+  LAPLACE_HD void last_coordinate(double l, double h, double lp, const double* yb, double yo, double* xb, double* wm) {
+    if (last_from_zero && lp > -0.7) {
+      // most of a standard normal: the derivatives of log Pr(l < Z - s <= h) at s = 0, small and with their
+      // relative accuracy where the interval holds nearly all the mass; raw_q = sum of -+ He_(q-1) phi / P
+      const double pl = l == -inf() ? 0.0 : math::exp(-0.5 * l * l - half_log_2pi - lp);
+      const double ph = h == inf() ? 0.0 : math::exp(-0.5 * h * h - half_log_2pi - lp);
+      double raw[mvn_trunc_max_order + 1], al = pl, al1 = 0.0, bh = ph, bh1 = 0.0;
+      const double r1 = pl - ph;
+      raw[0] = 1.0;
+      for (int q = 1; q <= N; ++q) {
+        raw[q] = al - bh;
+        const double an = (l == -inf() ? 0.0 : l * al) - (q - 1) * al1, bn = (h == inf() ? 0.0 : h * bh) - (q - 1) * bh1;
+        al1 = al, al = an, bh1 = bh, bh = bn;
+      }
+      for (int q = 0; q <= N; ++q) {
+        double v = 0.0, cb = 1.0, dp = 1.0;
+        for (int p = q; p >= 0; --p) v += cb * raw[p] * dp, cb = cb * p / (q - p + 1), dp *= -r1;
+        wm[q] = v;
+      }
+      wm[1] = 0.0;
+      xb[n] = last_mean = r1;
+      return;
+    }
+    double c, c_lo, c_hi, d, tm[mvn_trunc_max_order + 1];
+    trunc1_moments(l, h, N, c, c_lo, c_hi, d, tm);
+    last_mean = c + d;
+    if (!last_from_zero) {
+      const bool lower = l + h >= 0.0;
+      xb[n] = ((lower ? yb[0] : yb[1]) - ref[n]) + (yo + ((lower ? c_lo : c_hi) + d));
+      for (int q = 0; q <= N; ++q) wm[q] = tm[q];
+      return;
+    }
+    xb[n] = last_mean;
+    for (int q = 0; q <= N; ++q) {
+      double v = 0.0, f = 1.0;  // f = C(q, 2 p) (2 p - 1)!! (-1)^p
+      for (int p = 0; 2 * p <= q; ++p) v += f * tm[q - 2 * p], f = -f * (q - 2 * p) * (q - 2 * p - 1) / (2.0 * (p + 1));
+      wm[q] = v;
+    }
+  }
+};
+
+}  // namespace detail_mvnormal
+
 /**
  * \ingroup mvnormal
  * \brief Doubles of workspace of `log_mvn_trunc_cumulants`.
  */
 LAPLACE_HD int mvn_trunc_scratch(int k, int N) {
-  return mvn_rect_scratch(k) + 3 * detail_mvnormal::tuples_upto(k, N) + 8 * k + 16;
+  return mvn_rect_scratch(k) + 3 * detail_mvnormal::tuples_upto(k, N) + 8 * k + 16 +
+         2 * detail_mvnormal::contraction_size(k < 3 ? k : 3, N);
 }
 
-/**
- * \ingroup mvnormal
- * \brief Log rectangle probability and the cumulants of the truncated law over the constrained coordinates.
- *
- * With \f$T = X \mid lo < X \le hi\f$, \f$X \sim N(0, \Sigma)\f$, writes the number
- * \f$m\f$ of constrained coordinates (those with a finite limit), their indices
- * `keep[0..m)`, and to `kap` the cumulants of \f$T\f$ restricted to them: the
- * block of order \f$n = 1..N\f$ (\f$N \le\f$ `mvn_trunc_max_order`) starts at
- * `tuples_upto(m, n - 1)` and lists the sorted tuples over \f$0..m-1\f$
- * (positions in `keep`) lexicographically; order 1 is the mean.
- *
- * \return \f$\log P\f$; \f$-\infty\f$ for an empty rectangle; NaN for a NaN argument, a non-positive
- *         variance, \f$k\f$ or \f$N\f$ out of range, or, when the lattice is used,
- *         a lattice size other than 1021, 4093, 16381 or 65521.
- * The nodes are a tensor tanh-sinh rule up to `tensor_max_dim` constrained coordinates (at most
- * `mvn_trunc_tensor_max_dim`, the default; 65 nodes per coordinate over one or two coordinates,
- * on a wider range at orders \f$N \ge 3\f$ 97 over one and 129 over two, 33 over three) and the lattice of
- * `n_lattice` points beyond. At orders \f$N \ge 3\f$ over one or two outer coordinates, every
- * coordinate is taken relative to a finite end of its conditional interval, so that the cumulants
- * keep their relative accuracy when the mean of \f$T\f$ is many times its standard deviation
- * (see \ref mvnormal "the module page").
- */
-LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const double* hi, const double* S, int& m,
-                                          int* keep, double* kap, double* w, int n_lattice = mvn_trunc_default_lattice,
-                                          int tensor_max_dim = mvn_trunc_tensor_max_dim) {
-  using namespace detail_mvnormal;
+namespace detail_mvnormal {
+
+// log_mvn_trunc_cumulants; with shift_derivs, and where the outer integral is cut, kap receives the
+// derivatives of log P in the shift over the constrained coordinates instead, and whitened is set
+LAPLACE_HD double trunc_cumulants(int k, int N, const double* lo, const double* hi, const double* S, int& m, int* keep,
+                                  double* kap, double* w, int n_lattice, int tensor_max_dim, bool shift_derivs,
+                                  bool& whitened) {
   m = 0;
+  whitened = false;
   if (k < 1 || k > mvn_max_dim || N < 1 || N > mvn_trunc_max_order) return nan();
   double* A = w;
   double* B = A + k;
@@ -1669,12 +2215,11 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
     for (int j = 0; j < m; ++j) C[i * m + j] = S[pk(keep[i], keep[j])] / (sd[i] * sd[j]);
   if (!gge_cholesky(m, A, B, C, y, c, perm)) return nan();
   const int n = m - 1;
-  if (m > 1) {
-    if (!botev_tilt(m, A, B, C, mu, work))
-      for (int i = 0; i < m; ++i) mu[i] = 0.0;
-  } else {
-    mu[0] = 0.0;
-  }
+  cut_rule rule;
+  const bool tilted = m > 1 && botev_tilt(m, A, B, C, mu, work);
+  if (!tilted)
+    for (int i = 0; i < m; ++i) mu[i] = 0.0;
+  const bool cut = (m == 2 || m == 3) && m <= tensor_max_dim && rule.setup(m, N, A, B, C, tilted && !shift_derivs && N >= 3, mu, work);
   // the nodes: the tensor tanh-sinh rule over the first n coordinates when
   // m <= tensor_max_dim (at most mvn_trunc_tensor_max_dim), else the lattice
   const bool tensor = m <= tensor_max_dim && m <= mvn_trunc_tensor_max_dim;
@@ -1695,7 +2240,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   // c_i = sum_{p<i} G_ip x_p with G = rows of C L^-1, and K[i][mask][end] = end_i - sum_{p<i} G_ip a_p,
   // computed once per call in double-double, so that a node subtracts only sum G_ip off_p. The means
   // are accumulated relative to ref_i (the lower end if finite, else the upper).
-  const bool rel = tensor && high_order && n >= 1;
+  const bool rel = tensor && high_order && n >= 1 && !cut;
   double G[9] = {}, K[3][4][2], ref[3];
   if (rel) {
     for (int i = 1; i <= n; ++i)
@@ -1790,6 +2335,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   double lc0 = 0.0;
   if (rel) node_rel(0, lc0);
   auto node = [&](long long pt) {
+    if (cut) return rule.node(pt, xb, wm);
     if (rel) {
       double lc;
       const double lv = node_rel(pt, lc);
@@ -1839,8 +2385,13 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
     return lw;
   };
   if (!tensor) NP = n_lattice;
+  if (cut) {
+    rule.prepare(xb, wm);
+    NP = rule.nodes();
+    lc0 = rule.large0;
+  }
   // pass one: log P and the mean, the sums kept relative to the largest weight
-  double lmax = -inf(), ssum = 0.0;
+  double lmax = -inf(), ssum = 0.0, last = 0.0;
   for (int i = 0; i < m; ++i) mean[i] = 0.0;
   for (long long pt = 0; pt < NP; ++pt) {
     const double lw = node(pt);
@@ -1848,15 +2399,22 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
     if (lw > lmax) {
       const double r = math::exp(lmax - lw);
       ssum *= r;
+      last *= r;
       for (int i = 0; i < m; ++i) mean[i] *= r;
       lmax = lw;
     }
     const double e = math::exp(lw - lmax);
     ssum += e;
     for (int i = 0; i < m; ++i) mean[i] += e * xb[i];
+    if (cut) last += e * rule.last_mean;
   }
   if (!(ssum > 0.0)) return -inf();
   for (int i = 0; i < m; ++i) mean[i] /= ssum;
+  if (cut && Kokkos::fabs(last / ssum) < 1.0) {
+    rule.last_from_zero = true;
+    rule.ref[n] = 0.0;
+    mean[n] = last / ssum;
+  }
   const double lP = lmax + math::log(ssum) - (tensor ? 0.0 : math::log(double(NP))) + lc0;
   // pass two: the central moments of orders 2..N
   for (int q = 0; q < nt; ++q) mom[q] = 0.0;
@@ -1896,7 +2454,7 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
   // cumulants (permuted standardized coordinates) into the scratch after mom,
   // then unpermuted and unstandardized into kap
   double* cum = mom + nt;
-  for (int i = 0; i < m; ++i) cum[1 + i] = rel ? ref[i] + mean[i] : mean[i];
+  for (int i = 0; i < m; ++i) cum[1 + i] = rel ? ref[i] + mean[i] : cut ? rule.ref[i] + mean[i] : mean[i];
   // kappa(S) = m(S) - sum over B containing the first position, B != S, of
   // kappa(B) m(S \ B), with m the central moments (zero on one position) and
   // the cumulants of order one zero for the centred law: 2^(o-1) subsets per
@@ -1918,6 +2476,54 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
       cum[pos++] = v;
     } while (next_tuple(m, o, t));
   }
+  if (cut) {
+    outer_cuts cuts;
+    cuts.build(m, A, B, C);
+    const double v = m == 3 ? log_trivariate_cut(A, B, C, cuts) : log_bvn_rect(A[0], B[0], A[1], B[1], C[2]);
+    // what the last bit of S changes in log P: about eps |log P| over the smallest conditional variance
+    double least = C[m + 1];
+    if (m == 3) least = Kokkos::fmin(least, C[2 * m + 2]);
+    const double tol = Kokkos::fmax(cut_check_tol, -cut_check_eps * v / (least * least));
+    if (!(Kokkos::fabs(v - lP) <= tol) || !rule.all_solved()) {
+      for (int q = 0; q < nt; ++q) kap[q] = nan();
+      whitened = shift_derivs;
+      return v;
+    }
+    // x = D P' C y (D the standard deviations, P the order of the coordinates), and d / dshift of log P is
+    // the cumulant of -D^-1 P' C^-T y with a standard normal's taken out (order 2 less the identity)
+    double W[9], inv_C[9];
+    double* T0 = cum + nt;
+    double* T1 = T0 + contraction_size(m, N);
+    if (shift_derivs) {
+      for (int c = 0; c < m * m; ++c) inv_C[c] = 0.0;
+      for (int c = 0; c < m; ++c) {
+        inv_C[c * m + c] = 1.0 / C[c * m + c];
+        for (int i = c + 1; i < m; ++i) {
+          double v = 0.0;
+          for (int p = c; p < i; ++p) v -= C[i * m + p] * inv_C[p * m + c];
+          inv_C[i * m + c] = v / C[i * m + i];
+        }
+      }
+    }
+    for (int i = 0; i < m; ++i)
+      for (int c = 0; c < m; ++c)
+        W[perm[i] * m + c] = shift_derivs ? -inv_C[c * m + i] / sd[perm[i]] : sd[perm[i]] * C[i * m + c];
+    for (int o = 1; o <= N; ++o) {
+      const int base = tuples_upto(m, o - 1), no = tuples(m, o);
+      for (int q = 0; q < no; ++q) T0[q] = cum[base + q];
+      if (o == 2)
+        for (int p = 0; p < m; ++p) {
+          const int t[2] = {p, p};
+          // the last coordinate's variance is already less one when last_from_zero
+          const bool less_one = p == n && rule.last_from_zero;
+          T0[tuple_rank(m, 2, t)] += shift_derivs ? (less_one ? 0.0 : -1.0) : (less_one ? 1.0 : 0.0);
+        }
+      const double* r = contract_order(m, o, W, T0, T1);
+      for (int q = 0; q < no; ++q) kap[base + q] = r[q];
+    }
+    whitened = shift_derivs;
+    return lP;
+  }
   // permuted position p holds original constrained coordinate perm[p]
   int inv[mvn_max_dim];
   for (int p = 0; p < m; ++p) inv[perm[p]] = p;
@@ -1938,6 +2544,41 @@ LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const 
     } while (next_tuple(m, o, t));
   }
   return lP;
+}
+
+}  // namespace detail_mvnormal
+
+/**
+ * \ingroup mvnormal
+ * \brief Log rectangle probability and the cumulants of the truncated law over the constrained coordinates.
+ *
+ * With \f$T = X \mid lo < X \le hi\f$, \f$X \sim N(0, \Sigma)\f$, writes the number
+ * \f$m\f$ of constrained coordinates (those with a finite limit), their indices
+ * `keep[0..m)`, and to `kap` the cumulants of \f$T\f$ restricted to them: the
+ * block of order \f$n = 1..N\f$ (\f$N \le\f$ `mvn_trunc_max_order`) starts at
+ * `tuples_upto(m, n - 1)` and lists the sorted tuples over \f$0..m-1\f$
+ * (positions in `keep`) lexicographically; order 1 is the mean.
+ *
+ * \return \f$\log P\f$; \f$-\infty\f$ for an empty rectangle; NaN for a NaN argument, a non-positive
+ *         variance, \f$k\f$ or \f$N\f$ out of range, or, when the lattice is used,
+ *         a lattice size other than 1021, 4093, 16381 or 65521.
+ * The nodes are a tensor tanh-sinh rule up to `tensor_max_dim` constrained coordinates (at most
+ * `mvn_trunc_tensor_max_dim`, the default; 65 nodes per coordinate over one or two coordinates,
+ * on a wider range at orders \f$N \ge 3\f$ 97 over one and 129 over two, 33 over three) and the lattice of
+ * `n_lattice` points beyond. At orders \f$N \ge 3\f$ over one or two outer coordinates, every
+ * coordinate is taken relative to a finite end of its conditional interval, so that the cumulants
+ * keep their relative accuracy when the mean of \f$T\f$ is many times its standard deviation.
+ * Over two or three coordinates with a correlation beyond about 0.958 in size, the outer ranges are
+ * cut where the conditional interval of a later coordinate opens or closes, at every order, unless the
+ * law lies in a corner so far in the tail that it is as narrow as that change. The \f$\log P\f$ of
+ * these nodes is compared with that of the rectangle probability, and the cumulants are NaN where the
+ * two disagree (see \ref mvnormal "the module page").
+ */
+LAPLACE_HD double log_mvn_trunc_cumulants(int k, int N, const double* lo, const double* hi, const double* S, int& m,
+                                          int* keep, double* kap, double* w, int n_lattice = mvn_trunc_default_lattice,
+                                          int tensor_max_dim = mvn_trunc_tensor_max_dim) {
+  bool whitened;
+  return detail_mvnormal::trunc_cumulants(k, N, lo, hi, S, m, keep, kap, w, n_lattice, tensor_max_dim, false, whitened);
 }
 
 /**
@@ -2081,95 +2722,53 @@ LAPLACE_HD double mvn_trunc_cov(int k, const double* lo, const double* hi, const
  */
 LAPLACE_HD int mvn_rect_log_derivs_scratch(int k, int N) {
   using namespace detail_mvnormal;
-  int big = 0;
-  for (int j = 0; j <= N; ++j) {
-    const int v = tuples(k, j) * tuples(k, N - j);
-    big = v > big ? v : big;
-  }
-  return mvn_trunc_scratch(k, N) + tuples_upto(k, N) + 2 * k * k + 2 * k + 2 * big;
+  return mvn_trunc_scratch(k, N) + tuples_upto(k, N) + 2 * k * k + 2 * k + 2 * contraction_size(k, N) +
+         (k > 2 ? 3 * tuples_upto(k, N) + 2 * k : 0);
 }
 
-/**
- * \ingroup mvnormal
- * \brief Log rectangle probability and the derivatives of its log in the shift, through the cumulants of the truncated law.
- *
- * Writes \f$\partial^\alpha \log F\f$ for the sorted tuples \f$\alpha\f$ of length
- * \f$n = 1..N\f$ (\f$N \le\f$ `mvn_trunc_max_order`) over the \f$k\f$ coordinates, the
- * block of length \f$n\f$ at `tuples_upto(k, n - 1)`, lexicographic (position 0 unused).
- * `w` has `mvn_rect_log_derivs_scratch(k, N)` doubles.
- * \return \f$\log F\f$.
- */
-LAPLACE_HD double log_mvn_rect_log_derivs(int k, int N, const double* lo, const double* hi, const double* S, double* out,
-                                          double* w, int n_lattice = mvn_default_lattice) {
-  using namespace detail_mvnormal;
+namespace detail_mvnormal {
+
+// log_mvn_rect_log_derivs by one set of nodes over all the constrained coordinates
+LAPLACE_HD double rect_log_derivs_direct(int k, int N, const double* lo, const double* hi, const double* S, double* out,
+                                         double* w, int n_lattice) {
   const int nf = tuples_upto(k, N);
   double* kap = w;
   int* keep = reinterpret_cast<int*>(kap + nf);
   double* Q = kap + nf + 2 * k;
   double* L = Q + k * k;
-  int big = 0;
-  for (int j = 0; j <= N; ++j) {
-    const int v = tuples(k, j) * tuples(k, N - j);
-    big = v > big ? v : big;
-  }
+  const int big = contraction_size(k, N);
   double* T0 = L + k * k;
   double* T1 = T0 + big;
   double* ws = T1 + big;
   int m = 0;
-  const double lF = log_mvn_trunc_cumulants(k, N, lo, hi, S, m, keep, kap, ws, n_lattice);
+  bool whitened;
+  const double lF =
+      trunc_cumulants(k, N, lo, hi, S, m, keep, kap, ws, n_lattice, mvn_trunc_tensor_max_dim, true, whitened);
   for (int q = 0; q < nf; ++q) out[q] = 0.0;
   if (lF != lF || !(lF > -inf())) {
     for (int q = 0; q < nf; ++q) out[q] = nan();
     return lF;
   }
   if (m == 0) return lF;
-  for (int a = 0; a < m; ++a)
-    for (int b = 0; b < m; ++b) L[a * m + b] = S[pk(keep[a], keep[b])];
-  double ld;
-  chol(m, L, ld);
-  chol_inverse(m, L, Q);
-  int a[mvn_trunc_max_order], b[mvn_trunc_max_order], t[mvn_trunc_max_order + 1], g[mvn_trunc_max_order];
+  if (!whitened) {
+    for (int a = 0; a < m; ++a)
+      for (int b = 0; b < m; ++b) L[a * m + b] = S[pk(keep[a], keep[b])];
+    double ld;
+    chol(m, L, ld);
+    chol_inverse(m, L, Q);
+    for (int a = 0; a < m * m; ++a) L[a] = -Q[a];
+  }
+  int t[mvn_trunc_max_order], g[mvn_trunc_max_order];
   for (int n = 1; n <= N; ++n) {
-    // T_j[(a sorted j-tuple), (b sorted (n - j)-tuple)]: kappa_n with j of its
-    // indices contracted with -Q; row-major in (rank a, rank b)
+    // kappa_n with every index contracted with -Q, unless kap holds the derivatives already
     const int base = tuples_upto(m, n - 1);
-    for (int q = 0; q < tuples(m, n); ++q) T0[q] = kap[base + q];
-    double* src = T0;
-    double* dst = T1;
-    for (int j = 0; j < n; ++j) {
-      // to j + 1: new[(a' = a + {a_last}), b'] = sum_c (-Q)_(a_last c) old[a, b' + {c}], a_last the largest of a'
-      const int na = tuples(m, j + 1), nb = tuples(m, n - j - 1), ob = tuples(m, n - j);
-      for (int q = 0; q < j + 1; ++q) a[q] = 0;
-      int ra = 0;
-      do {
-        const int last = a[j];
-        const int rold = tuple_rank(m, j, a);
-        for (int q = 0; q < n - j - 1; ++q) b[q] = 0;
-        int rb = 0;
-        do {
-          double v = 0.0;
-          for (int c = 0; c < m; ++c) {
-            // b + {c}, sorted
-            int r = 0;
-            bool ins = false;
-            for (int q = 0; q < n - j - 1; ++q) {
-              if (!ins && c <= b[q]) t[r++] = c, ins = true;
-              t[r++] = b[q];
-            }
-            if (!ins) t[r++] = c;
-            v -= Q[last * m + c] * src[rold * ob + tuple_rank(m, n - j, t)];
-          }
-          dst[ra * nb + rb] = v;
-          ++rb;
-        } while (n - j - 1 > 0 && next_tuple(m, n - j - 1, b));
-        ++ra;
-      } while (next_tuple(m, j + 1, a));
-      double* x = src;
-      src = dst;
-      dst = x;
+    double* src = kap + base;
+    if (!whitened) {
+      for (int q = 0; q < tuples(m, n); ++q) T0[q] = kap[base + q];
+      src = contract_order(m, n, L, T0, T1);
     }
     // src: tuples(m, n) x 1; the order-2 term -Q
-    if (n == 2)
+    if (n == 2 && !whitened)
       for (int p = 0; p < m; ++p)
         for (int q = p; q < m; ++q) {
           const int tt[2] = {p, q};
@@ -2184,6 +2783,129 @@ LAPLACE_HD double log_mvn_rect_log_derivs(int k, int N, const double* lo, const 
     } while (next_tuple(m, n, g));
   }
   return lF;
+}
+
+// exp: m = the normalized derivatives d^a e^u / e^u from those of u (c); otherwise c from m, the derivatives
+// of the logarithm. By the sum over the blocks that hold the first position of a tuple:
+// m(S) = sum_B c(B) m(S - B). Orders 1..N over k coordinates, in the packing of the derivatives.
+LAPLACE_HD void log_and_normalized(int k, int N, bool exp, double* c, double* m) {
+  int t[mvn_trunc_max_order], a[mvn_trunc_max_order], b[mvn_trunc_max_order];
+  auto at = [&](int n, const int* q) { return tuples_upto(k, n - 1) + tuple_rank(k, n, q); };
+  for (int n = 1; n <= N; ++n) {
+    for (int q = 0; q < n; ++q) t[q] = 0;
+    int pos = tuples_upto(k, n - 1);
+    do {
+      double v = 0.0;
+      for (int s = 0; s < (1 << (n - 1)) - 1; ++s) {
+        int na = 0, nb = 0;
+        a[na++] = t[0];
+        for (int q = 1; q < n; ++q) {
+          if ((s >> (q - 1)) & 1) a[na++] = t[q];
+          else b[nb++] = t[q];
+        }
+        v += c[at(na, a)] * m[at(nb, b)];
+      }
+      if (exp) m[pos] = c[pos] + v;
+      else c[pos] = m[pos] - v;
+      ++pos;
+    } while (next_tuple(k, n, t));
+  }
+}
+
+constexpr double loose_probability = 0.1;
+
+// Of three constrained coordinates with a pair of correlation near one, one that leaves P nearly unchanged,
+// or -1. Then the cumulants of the whitened variables carry the rounding of the nodes where the exact values
+// are nearly those of a normal law, and the contraction multiplies it by sd^-n. The test bounds
+// Pr(j out, the others in) by a pair's probability and compares it with Pr(the others in).
+LAPLACE_HD int loose_coordinate(int k, const double* lo, const double* hi, const double* S) {
+  int c[3], m = 0;
+  for (int i = 0; i < k; ++i)
+    if (lo[i] > -inf() || hi[i] < inf()) {
+      if (m == 3) return -1;
+      c[m++] = i;
+    }
+  if (m < 3) return -1;
+  double sd[3], a[3], b[3], r[3];  // r[j]: the correlation of the two others
+  for (int i = 0; i < 3; ++i) {
+    sd[i] = Kokkos::sqrt(S[pk(c[i], c[i])]);
+    a[i] = lo[c[i]] / sd[i], b[i] = hi[c[i]] / sd[i];
+    if (!(a[i] < b[i])) return -1;
+  }
+  bool strong = false;
+  for (int j = 0; j < 3; ++j) {
+    const int p = (j + 1) % 3, q = (j + 2) % 3;
+    r[j] = S[pk(c[p], c[q])] / (sd[p] * sd[q]);
+    if (!(Kokkos::fabs(r[j]) < 1.0)) return -1;
+    strong = strong || Kokkos::sqrt((1.0 - r[j]) * (1.0 + r[j])) < cut_max_ratio * Kokkos::fabs(r[j]);
+  }
+  if (!strong) return -1;
+  int loose = -1;
+  double least = math::log(loose_probability);
+  for (int j = 0; j < 3; ++j) {
+    const int p = (j + 1) % 3, q = (j + 2) % 3;
+    double out_p = -inf(), out_q = -inf();
+    if (a[j] > -inf()) {
+      out_p = log_bvn_rect(-inf(), a[j], a[p], b[p], r[q]);
+      out_q = log_bvn_rect(-inf(), a[j], a[q], b[q], r[p]);
+    }
+    if (b[j] < inf()) {
+      out_p = logaddexp(out_p, log_bvn_rect(b[j], inf(), a[p], b[p], r[q]));
+      out_q = logaddexp(out_q, log_bvn_rect(b[j], inf(), a[q], b[q], r[p]));
+    }
+    const double v = Kokkos::fmin(out_p, out_q) - log_bvn_rect(a[p], b[p], a[q], b[q], r[j]);
+    if (v < least) least = v, loose = c[j];
+  }
+  return loose;
+}
+
+}  // namespace detail_mvnormal
+
+/**
+ * \ingroup mvnormal
+ * \brief Log rectangle probability and the derivatives of its log in the shift, through the cumulants of the truncated law.
+ *
+ * Writes \f$\partial^\alpha \log F\f$ for the sorted tuples \f$\alpha\f$ of length
+ * \f$n = 1..N\f$ (\f$N \le\f$ `mvn_trunc_max_order`) over the \f$k\f$ coordinates, the
+ * block of length \f$n\f$ at `tuples_upto(k, n - 1)`, lexicographic (position 0 unused).
+ * `w` has `mvn_rect_log_derivs_scratch(k, N)` doubles.
+ * \return \f$\log F\f$.
+ */
+LAPLACE_HD double log_mvn_rect_log_derivs(int k, int N, const double* lo, const double* hi, const double* S, double* out,
+                                          double* w, int n_lattice = mvn_default_lattice) {
+  using namespace detail_mvnormal;
+  const int j = N >= 3 ? loose_coordinate(k, lo, hi, S) : -1;
+  if (j < 0) return rect_log_derivs_direct(k, N, lo, hi, S, out, w, n_lattice);
+  // P = A - G, A without coordinate j and G with it outside its interval: log P = log A + log(1 - G / A),
+  // and the small ratio G / A keeps its relative accuracy
+  const int nf = tuples_upto(k, N);
+  double* g = w;
+  double* e = g + nf;
+  double* ratio = e + nf;
+  double* a = ratio + nf;
+  double* b = a + k;
+  double* ws = b + k;
+  for (int i = 0; i < k; ++i) a[i] = lo[i], b[i] = hi[i];
+  a[j] = -inf(), b[j] = inf();
+  const double lA = rect_log_derivs_direct(k, N, a, b, S, out, ws, n_lattice);
+  double total = 0.0;
+  for (int q = 0; q < nf; ++q) ratio[q] = 0.0;
+  for (int side = 0; side < 2; ++side) {
+    if (side == 0 ? !(lo[j] > -inf()) : !(hi[j] < inf())) continue;
+    a[j] = side == 0 ? -inf() : hi[j];
+    b[j] = side == 0 ? lo[j] : inf();
+    const double u = rect_log_derivs_direct(k, N, a, b, S, g, ws, n_lattice) - lA;
+    if (!(u > -500.0)) continue;  // nothing is left of it, its derivatives included
+    for (int q = 0; q < nf; ++q) g[q] -= out[q];
+    log_and_normalized(k, N, true, g, e);
+    const double v = math::exp(u);
+    total += v;
+    for (int q = 0; q < nf; ++q) ratio[q] += v * e[q];
+  }
+  for (int q = 0; q < nf; ++q) ratio[q] /= -(1.0 - total);
+  log_and_normalized(k, N, false, g, ratio);
+  for (int q = 1; q < nf; ++q) out[q] += g[q];
+  return lA + Kokkos::log1p(-total);
 }
 
 }  // namespace laplace::math

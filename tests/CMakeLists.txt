@@ -43,6 +43,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_stirling.cpp
   math/test_dawson.cpp
   math/test_mvnormal.cpp
+  math/test_mvnormal_near_singular.cpp
   math/test_gaussian_laplace.cpp
   math/test_gaussian_laplace_cumulants.cpp
   math/test_gaussian_laplace_basin.cpp
@@ -421,6 +422,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_marginal_criterion.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
+  engine/test_kinked_collinear.cpp
   engine/test_penalty_split_criterion.cpp
   engine/test_recursion_step.cpp
   engine/test_recursion_crossed.cpp

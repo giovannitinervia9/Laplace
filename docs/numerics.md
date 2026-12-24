@@ -22417,3 +22417,74 @@ No cost of the table is visible: the differences are smaller than the spread of 
 **Two differences from the list.** `recursion_path()` on a table whose list is not a `recursive_distrib_list` is refused, while the list form compiles the kernel when it is named. A recursive model on a table of another kind is refused at the first evaluation of the criterion, after the starts of the recursion were looked for: a law without a start gives the message of the start.
 
 **Open.** The time of a fit through the table against the list on the library's own code is not measured yet; the figures above are the prototype's. The CUDA build and MSVC were not run.
+
+## The normal rectangle near |correlation| = 1: math/mvnormal.hpp (2026-12-24)
+
+**What was wrong.** Given the first coordinate at x, a later one is normal with mean g x and standard deviation s; its interval opens or closes over a range of x of width s / |g|, which is sqrt(1 - r^2) / |r| for a pair of correlation r (0.14 at r = 0.99, 0.014 at 0.9999). One tanh-sinh rule over the whole range of x steps over it. On a Gaussian model of 200 rows with two nearly collinear explanatory variables under a lasso, both coefficients near zero, the criterion (about 287, its gradient about 18) was wrong by up to 4e-8, 3e-5 and 6e-3 at posterior correlations 0.99, 0.995 and 0.999, its gradient by up to 0.017 at 0.999. `log_mvn_rect` over three coordinates was wrong by 3e-7 at 0.9997 and 3e-4 at 0.9999.
+
+**What is done.** The outer range is cut at the centre of every narrow change and at six widths on both sides (`outer_cuts`, shared by the two functions). Where the end of the second coordinate's interval meets the end of the first, the cut is placed exactly there and never merged with a neighbour.
+
+- `log_mvn_trunc_cumulants` over two and three coordinates, when a width is below 0.3 (|r| > 0.958), at every order: a tilt per piece (Newton, then a nested bisection of the same equations, which are monotone, where Newton does not converge), tanh-sinh of range 4 with 97 nodes over one outer coordinate and, per coordinate over two, 81 at orders to 4 and 113 above (with 81 the order 10 of three coordinates at r = 0.99 is within 2.8e-8, with 97 9.3e-10, with 113 2.2e-11), or 32-point Gauss-Legendre on pieces no wider than 4 where the log integrand varies by at most 40; a first look with 17 nodes per coordinate leaves out the pieces below e^-55 of the largest node. Over three the second coordinate is cut too, at positions that move with the first. The moments are those of y = L^-1 x, and the factor applied to their cumulants is L, or -L^-T for the derivatives, so no inverse of a nearly singular matrix multiplies cumulants already rounded.
+- `log_mvn_rect` over three coordinates, when a width, at the order of the coordinates used or between any later coordinate and the first, is below 0.1 (|r| > 0.995; above it the present rule is within 1e-14 and the cut costs 3 to 5 times more): the same cuts, with cuts at the maximum of the log-concave integrand and at 3 and 9 around it, 97 nodes a piece, the bivariate inside.
+- `log_mvn_rect_log_derivs` over three, orders 3 and above, when one coordinate j leaves P nearly unchanged (Pr(j out, the others in) below a tenth of Pr(the others in)): log P = log A + log(1 - G / A), A without j, G with j outside its interval.
+
+**Why the last one.** The cumulants of the whitened variables carry rounding of about 1e-14, which the contraction multiplies by s^-n at order n. Where j hardly binds the exact values are those of a normal law, nearly zero, and only the rounding is left. Three equal correlations, limits (-6.2 + g w, -6.2, -6.2 + g w) with w = sqrt(1 - r^2), largest error over the orders 1 to 10, relative to the largest entry of the order: r = 0.999, g = 10: 2.9e4 before, 9.2e-13 after; g = 20: 2.8e6 and 1.3e-14; r = 0.9999, g = 10: 2.3e5 and 2.8e-11; r = 0.99999, g = 10: 2.1e7 and 1.2e-10. The recursion by corner densities is good on those rows (to 3e-3 at worst) and wrong on limits of opposite sides (4e-4 at log P = -13, above 1 at -60), so moving the switch between the two routes was not enough.
+
+**Corners far in the tail.** A first version cut at every such correlation and lost digits on the deep-tail references of `mvnormal_trunc_deep_tail.csv` with r = 0.98 and -0.98: order 7 within 6.4e-8 over two coordinates and 2.8e-8 over three, relative to the truncated standard deviations, against 3.4e-11 and 4.1e-11 of the whole-range rule. Two causes. The log weight of a node, as large as log P (up to 6e4 there), was rounded at every node; its constant part is now summed apart, which alone brings two coordinates to 6.1e-11. And y mixes the coordinates of a law that a corner makes nearly independent, which multiplies the rounding of its cumulants. The change of the interval is there as wide as the law itself, so nothing is stepped over: for the cumulants of x a change is now cut only when narrower than 0.3 times the spread of the tilted law, and those references are back to the errors, and the bytes, of the whole-range rule. The derivatives in the shift keep the cut there: from the cumulants of x and S^-1 they are wrong by more than 1 at orders 8 and above for r = 0.99 and 0.999.
+
+**The tilt of a piece.** Each piece is tilted at a saddle point found by Newton's method, whose return value was ignored: where it had not converged the last iterate, up to 6e6, was used, and log P of the nodes was off by up to 3 over three coordinates and 1.6 over two at |r| >= 0.9999, on limits of one side as well. The solve now reports whether it converged and every caller reads it (`log_mvn_rect` and the whole-range nodes use no tilt then, the cut nodes try the bisection, and the cumulants are NaN if a piece that carries mass has none). The bisection measures the means from an end of the interval, since tilts of 1e10 lose their sign otherwise. Over 40000 random rectangles no piece was left without a tilt.
+
+**The range of the outer integral.** `log_mvn_rect` over three coordinates looked for the mass within 39 of the end of the outer range nearer zero. The other two limits can pull the outer coordinate farther: for x_0 < 8.557, x_1 > 9.0013, x_2 > 9.0100 with correlations 0.9999983, 0.1575 and 0.1583, x_2 lies near 109, and log P came out -31945 against -29665.113 (the rule before this change gave -35447). The range is now 39 beyond sqrt(-2 f) at the point nearest zero, which bounds the maximum because the log integrand f(x) is at most -x^2 / 2. A test compares this value with that of the first two coordinates.
+
+**The check.** Whenever the ranges are cut, over two and three coordinates, log P of the nodes is compared with that of `log_mvn_rect`; beyond max(1e-9, 4e-14 |log P| / s^2), s the smallest conditional standard deviation, cumulants and derivatives are NaN and log P is returned. The second term is the rounding error of `log_mvn_rect` itself far in the tail: with a tolerance ten times smaller most of the refused rectangles had right nodes.
+
+**Orthants of the Gaussian-Laplace integral.** `gaussian_laplace_mean`, `_cov` and `_cumulants` leave out the moments of an orthant whose cumulants are NaN, add its weight to log I, and return NaN only when the orthants left out together weigh more than e^-(37 + 2.5 N) of the others at order N. Without this one refused orthant of weight e^-1600 made the whole result NaN.
+
+**References.** `tools/reference/mvnormal_near_singular.py`, mpmath at 90 digits from the definition through one factor, a trapezoidal sum at two steps that agree to 1e-22 of each order's largest entry: `mvnormal_near_singular.csv`, 152 rows, k = 2 and 3, |r| = 0.9 to 0.99999, limits to 60, orders 1 to 10; `gaussian_laplace_near_singular.csv`, 52 rows, |r| = 0.9 to 0.99999, means to 12 standard deviations, rates to 20, orders 1 to 5.
+
+**Errors, gcc.** log P relative to max(1, |log P|), the larger of the two functions; the derivatives relative to the largest entry of their order, the largest over the orders 1 to 10, by the cumulants where log P < -6 and by the corner densities above.
+
+| k | largest abs r | log P | log P < -6 | log P >= -6 |
+|---|---|---|---|---|
+| 2 | 0.9 | 2.3e-16 | 1.5e-11 | 7.2e-13 |
+| 2 | 0.95 | 5.8e-16 | 3.0e-11 | 5.7e-13 |
+| 2 | 0.99 | 4.4e-16 | 1.5e-13 | 1.1e-12 |
+| 2 | 0.999 | 1.2e-14 | 1.8e-13 | 4.4e-12 |
+| 2 | 0.9999 | 2.1e-13 | 2.3e-12 | 7.7e-11 |
+| 2 | 0.99999 | 1.7e-13 | 3.7e-12 | 2.7e-15 |
+| 3 | 0.9 | 5.9e-15 | 1.3e-10 | 4.5e-13 |
+| 3 | 0.95 | 2.5e-15 | 3.8e-09 | 8.6e-13 |
+| 3 | 0.99 | 1.7e-14 | 2.2e-11 | 3.8e-11 |
+| 3 | 0.999 | 1.6e-14 | 1.4e-11 | 1.0e-10 |
+| 3 | 0.9999 | 5.5e-12 | 4.0e-11 | 9.4e-10 |
+| 3 | 0.99999 | 1.7e-13 | 3.7e-12 | 9.5e-15 |
+
+The Gaussian-Laplace integral: log I within 1.6e-14, cumulants of orders 1 to 5 within 8.8e-13, relative to the larger of 1 and the largest entry of the order.
+
+**Where the two rules meet.** 120 mpmath references of the cumulants of the truncated law, orders 1 to 7 (`mvnormal_corner.csv`, same script): two and three equal correlations r = 0.96, 0.98, 0.99 and 0.999, limits on one side near 0, -0.7, -1.2, -1.8, -2.4, -3.5, -5.5, -7.5 and -10, and on opposite sides with a gap of -1 to 8 widths. The width of the change over the spread of the tilted law crosses 0.3 between -1.2 and -1.8 for 0.96 and 0.98, -1.8 and -2.4 for 0.99, -5.5 and -7.5 for 0.999. Errors, gcc: log P relative to max(1, |log P|), the cumulants relative to the truncated standard deviations, the largest over the rows.
+
+| rule | k | log P | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|---|
+| cut | 2 | 1.1e-14 | 2.8e-14 | 2.8e-14 | 7.9e-14 | 2.9e-13 | 1.3e-12 | 6.6e-12 | 1.5e-10 |
+| whole range | 2 | 6.9e-15 | 1.5e-14 | 2.3e-14 | 5.7e-14 | 1.7e-13 | 5.8e-13 | 2.2e-12 | 8.2e-12 |
+| cut | 3 | 1.8e-14 | 3.3e-14 | 3.8e-14 | 1.0e-13 | 6.6e-13 | 7.8e-12 | 1.1e-10 | 1.4e-09 |
+| whole range | 3 | 6.5e-15 | 1.7e-14 | 2.6e-14 | 5.3e-14 | 1.4e-13 | 4.6e-13 | 2.5e-12 | 1.2e-11 |
+
+On the limits of one side, the rows next to the crossing are no worse than the others: at ratios 0.23 to 0.33 the order 7 is within 1.2e-12 for k = 2 and 1.4e-11 for k = 3. The largest errors are those of r = 0.999 with limits on opposite sides; the 1.4e-9 is one row, three widths apart, where twice the nodes give 2.3e-11. Below N = 3 the cut is always used, because the whole-range nodes of those orders are coarser (errors to 4.5e-7 in a corner).
+
+**The criterion.** `tests/engine/test_kinked_collinear.cpp`, |r| = 0.95, 0.99 and 0.999, gradient minus central differences, the largest of three settings: 1.6e-8 now; 0.18 without the correction C3 and 0.11 with it at 0.999 before, where part of the figure is the noise of the value in the differences. On the code before this change 10 of its 30 assertions fail.
+
+**Scans, gcc.** log P of the nodes against `log_mvn_rect`, limits to 100 standard deviations.
+
+- Equal correlations, |r| = 0.96 to 0.999999, k = 2 and 3, limits on the same and on opposite sides, 12800 rectangles: none refused, none off by more than 1e-9, the largest difference 8.4e-11.
+- Unequal correlations, k = 3, conditional standard deviations down to about 1e-3, in three families (a common factor; a pair with a loose third; a near-singular combination), 8885 rectangles: 29 refused (16, 10, 3), all with log P below -143; 432 not refused differ by more than 1e-9, 10 of them with log P above -100. Against a dense two-dimensional Gauss-Legendre rule in double precision, `log_mvn_rect` is the one off by more than 1e-9 in 426 of the 432 (up to 1e-08 relative to log P) and the nodes in 162, 4 of them by more than 1e-9 of log P (at most 2.8e-9). On 16 of the largest node errors, a change of half an ulp in the correlations moves log P by at least as much on 15; the other is 7.6e-6 at log P = -9675.
+- Limits of independent sign and size, 0.1 to 20, unequal correlations, 2111 rectangles: 13 refused, all with log P below -527. On 500 of them (200 where the two routes differ by more than 1e-9 and 300 others) the dense rule was compared. It failed on 2. log P differs from it by more than 1e-9 of max(1, |log P|) on 10: on 8, with log P above -15, the two routes agree with each other and the dense rule has not converged; on the other 2 it is the rounding of `log_mvn_rect`, at most 3.8e-9 of log P, and the nodes are right.
+- The 42 refused rectangles of the two scans, placed in Gaussian-Laplace integrals with rates 0.1 to 20: none of them weighs more than e^-138 of its integral, and no integral is NaN.
+
+**Limits.** Correlations beyond 0.99999 have no mpmath reference. No Gaussian-Laplace integral was found in which a refused orthant has weight; that branch is tested on the comparison alone.
+
+**What does not change.** 400 random rectangles over two to four coordinates, log P, derivatives and cumulants to order 10, and Gaussian-Laplace cumulants: the 387 with every |r| below 0.9577 give the same bytes as before.
+
+**Times.** gcc, one thread, equal correlations and limits near 0 or near -6, with other builds running on the machine, so indicative only, the check included. Cumulants over three coordinates: about 10 ms at order 2 for r = 0.95, 20 to 127 ms from 0.99; at order 4 67 to 78 against 20 to 117 ms; at order 10 144 to 194 against 93 to 483 ms. Over two: 0.08 to 0.12 ms at order 2 for r = 0.95, 0.19 to 0.39 ms from 0.99; about the same at orders 4 to 10 (1.1 against 0.75 to 1.25 ms at order 10). `log_mvn_rect` over three: 0.23 ms at 0.95, 0.29 to 0.44 ms from 0.999.
+
+**Tests.** Tests, gcc, on 5f507ff plus this change, 0 failed: the cases of the normal rectangle, the Gaussian-Laplace integral and the multivariate Gaussian and Student t laws, slow ones included, 69/69 (134060 assertions), and the kinked cases of the engine 27/27 (1386). The kinked criterion cases of the engine (`test_kinked_criterion`, `test_kinked_ep`, `test_vector_kinked_*`, 26 cases) print the same values at one thread as before the change. The new units are `tests/math/test_mvnormal_near_singular.cpp`, with bounds at three times the errors measured, and `tests/engine/test_kinked_collinear.cpp`.

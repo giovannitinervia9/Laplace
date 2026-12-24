@@ -53,6 +53,15 @@ LAPLACE_HD bool bad_arguments(int k, const double* m, const double* lam) {
   return false;
 }
 
+// log_mvn_trunc_cumulants returns a finite log P with NaN cumulants for a rectangle that it refuses: two or
+// three coordinates with a correlation close to one in size, far in the tail. The log weight of the refused orthants is summed apart (lost) and compared, after the
+// loop, with that of the others. An orthant of relative weight e^-w lies within about sqrt(2 w) standard
+// deviations, so it adds up to (2 w)^(order/2) e^-w to a moment: below 1e-16 from w = 37 + 2.5 order on, for
+// the orders to 7.
+LAPLACE_HD_FORCEINLINE bool lost_weight_counts(double lost, double L, int order) {
+  return lost > -detail_mvnormal::inf() && !(lost <= L - (37.0 + 2.5 * order));
+}
+
 // Order 1 writes the mean, 2 the covariance packed lower; returns log I
 template <int Order>
 LAPLACE_HD double moments(int k, const double* m, const double* S, const double* lam, double* out, double* w,
@@ -72,7 +81,7 @@ LAPLACE_HD double moments(int k, const double* m, const double* S, const double*
   double* ws = kap + tuples_upto(k, Order);
   for (int q = 0; q < no; ++q) out[q] = 0.0;
   for (int i = 0; i < k; ++i) mean[i] = 0.0;
-  double L = -inf();
+  double L = -inf(), lost = -inf();
   for (unsigned s = 0; s < (1u << k); ++s) {
     const double c = orthant(k, s, m, S, lam, mu, lo, hi);
     int mm = 0;
@@ -82,6 +91,10 @@ LAPLACE_HD double moments(int k, const double* m, const double* S, const double*
       return nan();
     }
     if (!(lP > -inf())) continue;
+    if (kap[1] != kap[1]) {
+      lost = logaddexp(lost, c + lP);
+      continue;
+    }
     // every coordinate has one finite limit, so mm == k; the weights f of this
     // orthant and g = 1 - f of those before, both from the log scale
     const double lw = c + lP, Ln = logaddexp(L, lw);
@@ -106,7 +119,9 @@ LAPLACE_HD double moments(int k, const double* m, const double* S, const double*
   }
   if (Order == 1)
     for (int i = 0; i < k; ++i) out[i] = mean[i];
-  return L;
+  if (lost_weight_counts(lost, L, Order))
+    for (int q = 0; q < no; ++q) out[q] = nan();
+  return logaddexp(L, lost);
 }
 
 // Packed symmetric tensors of orders 0..N over k coordinates, as log_mvn_trunc_cumulants packs
@@ -274,7 +289,9 @@ LAPLACE_HD double gaussian_laplace_log_integral(int k, const double* m, const do
  * \param w Workspace of at least `gaussian_laplace_scratch(k, 1)` doubles.
  * \param n_lattice Lattice size passed to log_mvn_trunc_cumulants() for \f$k \ge 5\f$ (default
  *        `mvn_trunc_default_lattice`, 65521).
- * \return \f$\log I\f$, or quiet NaN under the conditions of gaussian_laplace_log_integral().
+ * \return \f$\log I\f$, or quiet NaN under the conditions of gaussian_laplace_log_integral(). With \f$k = 2\f$
+ *         or \f$3\f$ and a correlation close to one in size, the output is NaN and \f$\log I\f$ is returned when
+ *         an orthant whose moments log_mvn_trunc_cumulants() refuses has a weight that counts.
  *
  * Measured max error in standard-deviation units (16381-point lattice): \f$1.4 \times 10^{-14}\f$
  * (\f$k = 1\f$), \f$2.1 \times 10^{-13}\f$ (\f$k = 2\f$), \f$1.4 \times 10^{-12}\f$ (\f$k = 3\f$),
@@ -305,7 +322,9 @@ LAPLACE_HD double gaussian_laplace_mean(int k, const double* m, const double* S,
  * \param w Workspace of at least `gaussian_laplace_scratch(k, 2)` doubles.
  * \param n_lattice Lattice size passed to log_mvn_trunc_cumulants() for \f$k \ge 5\f$ (default
  *        `mvn_trunc_default_lattice`, 65521).
- * \return \f$\log I\f$, or quiet NaN under the conditions of gaussian_laplace_log_integral().
+ * \return \f$\log I\f$, or quiet NaN under the conditions of gaussian_laplace_log_integral(). With \f$k = 2\f$
+ *         or \f$3\f$ and a correlation close to one in size, the output is NaN and \f$\log I\f$ is returned when
+ *         an orthant whose moments log_mvn_trunc_cumulants() refuses has a weight that counts.
  *
  * Measured max error in standard-deviation-product units (16381-point lattice): \f$5.0 \times 10^{-14}\f$
  * (\f$k = 1\f$), \f$1.4 \times 10^{-13}\f$ (\f$k = 2\f$), \f$4.5 \times 10^{-12}\f$ (\f$k = 3\f$),
@@ -343,7 +362,9 @@ LAPLACE_HD double gaussian_laplace_cov(int k, const double* m, const double* S, 
  * \param n_lattice Lattice size passed to log_mvn_trunc_cumulants() (default
  *        `mvn_trunc_default_lattice`, 65521).
  * \return \f$\log I\f$; quiet NaN without writing `kap` if `k` or `order` is out of range, or quiet
- *         NaN filling `kap` with NaN on invalid `m`, `lam`, or truncated cumulants.
+ *         NaN filling `kap` with NaN on invalid `m` or `lam`. With \f$k = 2\f$ or \f$3\f$ and a
+ *         correlation close to one in size, `kap` is NaN and \f$\log I\f$ is returned when an orthant whose cumulants
+ *         log_mvn_trunc_cumulants() refuses has a weight that counts.
  *
  * Measured max error in standard-deviation-product units (default lattice, gcc/OpenMP and CUDA):
  * up to \f$3.2 \times 10^{-13}\f$ (\f$k = 1\f$), \f$6.5 \times 10^{-12}\f$ (\f$k = 2\f$),
@@ -379,7 +400,7 @@ LAPLACE_HD double gaussian_laplace_cumulants(int k, int order, const double* m, 
   for (int q = 0; q < nt; ++q) acc[q] = 0.0;
   acc[0] = 1.0;
   for (int i = 0; i < k; ++i) mean[i] = 0.0;
-  double L = -inf();
+  double L = -inf(), lost = -inf();
   for (unsigned s = 0; s < (1u << k); ++s) {
     const double c = orthant(k, s, m, S, lam, mu, lo, hi);
     int mm = 0;
@@ -389,6 +410,10 @@ LAPLACE_HD double gaussian_laplace_cumulants(int k, int order, const double* m, 
       return nan();
     }
     if (!(lP > -inf())) continue;
+    if (ks[1] != ks[1]) {
+      lost = logaddexp(lost, c + lP);
+      continue;
+    }
     // every coordinate has one finite limit, so mm == k and keep[p] == p
     const double lw = c + lP, Ln = logaddexp(L, lw);
     const double f = math::exp(lw - Ln), g = math::exp(L - Ln);
@@ -420,7 +445,9 @@ LAPLACE_HD double gaussian_laplace_cumulants(int k, int order, const double* m, 
   kap[0] = 0.0;
   for (int i = 0; i < k; ++i) kap[1 + i] = mean[i];
   if (order >= 3) cumulants_from_central(k, order, acc, kap);
-  return L;
+  if (lost_weight_counts(lost, L, order))
+    for (int q = 0; q < nt; ++q) kap[q] = nan();
+  return logaddexp(L, lost);
 }
 
 }  // namespace laplace::math
