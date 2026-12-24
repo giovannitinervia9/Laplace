@@ -302,6 +302,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_discrete.cpp
   engine/test_penalty_design.cpp
   engine/test_penalty_design_criterion.cpp
+  engine/test_penalty_design_erased.cpp
   engine/test_penalty_design_exact.cpp
   engine/test_penalty_design_score.cpp
   engine/test_normal_score_cache.cpp

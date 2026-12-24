@@ -255,8 +255,10 @@ class design_evaluator final : public penalty_evaluator {
  * \f$\alpha_0 + \alpha_1 w_g\f$, set `map` to the log bijector, `outer` to `{0, 1}`, and `rows` to
  * the flattened pairs \f$(1, w_g)\f$ across groups.
  *
- * \tparam P Penalty type without kinks (`P::kinks == penalty::penalty_kink_geometry::none`).
- * \param p The penalty.
+ * The terms hold copies of `p` made by penalty_evaluator::clone(), which own what the copies of that evaluator own:
+ * `p` itself does not have to outlive them. The hyperparameters that `p` holds when it is passed have no effect.
+ *
+ * \param p The penalty, without kinks (`p.kinks() == penalty::penalty_kink_geometry::none`), with its type erased.
  * \param replicates Gathered coordinate lists, one per replicate, each of length `p.dim()`.
  * \param design One hyperparameter_design per hyperparameter of `p`.
  * \return One `penalty_term` per distinct design row, in order of first appearance.
@@ -265,109 +267,123 @@ class design_evaluator final : public penalty_evaluator {
  *         an outer index is negative or repeated within a hyperparameter, or a row entry is not finite.
  * \see hyperparameter_design, make_penalty_term(), penalty_term, \ref engine
  */
+inline std::vector<penalty_term> make_design_penalty_terms(const penalty_evaluator& p,
+                                                           const std::vector<std::vector<int>>& replicates,
+                                                           const std::vector<hyperparameter_design>& design) {
+  if (p.kinks() != penalty::penalty_kink_geometry::none)
+    throw std::invalid_argument("make_design_penalty_terms: penalties with kinks are not supported");
+  if (replicates.empty())
+    throw std::invalid_argument("make_design_penalty_terms: at least one replicate is required");
+  const int h = p.theta_size();
+  if (static_cast<int>(design.size()) != h)
+    throw std::invalid_argument("make_design_penalty_terms: one design per hyperparameter");
+  for (const auto& r : replicates) {
+    if (static_cast<int>(r.size()) != p.dim())
+      throw std::invalid_argument("make_design_penalty_terms: a replicate of the wrong length");
+  }
+  const std::size_t n_rep = replicates.size();
+  for (int j = 0; j < h; ++j) {
+    const auto& d = design[static_cast<std::size_t>(j)];
+    if (d.rows.size() != n_rep * d.outer.size())
+      throw std::invalid_argument("make_design_penalty_terms: rows size does not match replicates times outer");
+    for (int c : d.outer) {
+      if (c < 0) throw std::invalid_argument("make_design_penalty_terms: an outer index below 0");
+    }
+    auto sorted_outer = d.outer;
+    std::sort(sorted_outer.begin(), sorted_outer.end());
+    if (std::adjacent_find(sorted_outer.begin(), sorted_outer.end()) != sorted_outer.end())
+      throw std::invalid_argument("make_design_penalty_terms: duplicate outer index in one hyperparameter");
+    for (double w : d.rows) {
+      if (!std::isfinite(w)) throw std::invalid_argument("make_design_penalty_terms: non-finite row entry");
+    }
+  }
+
+  struct row_group {
+    std::size_t first_rep = 0;
+    std::vector<std::vector<int>> reps;
+  };
+  std::map<std::vector<double>, int> group_index;
+  std::vector<row_group> groups;
+  std::vector<double> key;
+  for (std::size_t g = 0; g < n_rep; ++g) {
+    key.clear();
+    for (int j = 0; j < h; ++j) {
+      const auto& d = design[static_cast<std::size_t>(j)];
+      const std::size_t m = d.outer.size();
+      const std::size_t off = g * m;
+      for (std::size_t c = 0; c < m; ++c) key.push_back(d.rows[off + c]);
+    }
+    auto it = group_index.find(key);
+    int gid = 0;
+    if (it == group_index.end()) {
+      gid = static_cast<int>(groups.size());
+      group_index.emplace(key, gid);
+      groups.push_back(row_group{g, {}});
+    } else {
+      gid = it->second;
+    }
+    groups[static_cast<std::size_t>(gid)].reps.push_back(replicates[g]);
+  }
+
+  std::vector<bijector::scalar_bijector> maps(static_cast<std::size_t>(h));
+  for (int j = 0; j < h; ++j) maps[static_cast<std::size_t>(j)] = design[static_cast<std::size_t>(j)].map;
+
+  std::vector<penalty_term> terms;
+  terms.reserve(groups.size());
+  for (auto& grp : groups) {
+    const std::size_t g0 = grp.first_rep;
+    std::vector<int> theta_source;
+    for (int j = 0; j < h; ++j) {
+      const auto& d = design[static_cast<std::size_t>(j)];
+      const std::size_t m = d.outer.size();
+      const std::size_t off = g0 * m;
+      for (std::size_t c = 0; c < m; ++c) {
+        if (d.rows[off + c] != 0.0) theta_source.push_back(d.outer[c]);
+      }
+    }
+    std::sort(theta_source.begin(), theta_source.end());
+    theta_source.erase(std::unique(theta_source.begin(), theta_source.end()), theta_source.end());
+
+    std::vector<std::vector<detail_penalty_design::design_entry>> entries(static_cast<std::size_t>(h));
+    std::vector<double> values(static_cast<std::size_t>(h), 0.0);
+    for (int j = 0; j < h; ++j) {
+      const auto& d = design[static_cast<std::size_t>(j)];
+      const std::size_t m = d.outer.size();
+      const std::size_t off = g0 * m;
+      for (std::size_t c = 0; c < m; ++c) {
+        const double w = d.rows[off + c];
+        if (w != 0.0) {
+          const auto pos = static_cast<int>(
+              std::lower_bound(theta_source.begin(), theta_source.end(), d.outer[c]) - theta_source.begin());
+          entries[static_cast<std::size_t>(j)].push_back(detail_penalty_design::design_entry{pos, w});
+        }
+      }
+      values[static_cast<std::size_t>(j)] = d.outer.empty() ? d.value : d.map.inverse(0.0);
+    }
+
+    const int n_coeff = static_cast<int>(theta_source.size());
+    auto eval = std::make_shared<detail_penalty_design::design_evaluator>(
+        p.clone(), maps, std::move(entries), std::move(values), n_coeff);
+    std::vector<double> theta_value(static_cast<std::size_t>(n_coeff), 0.0);
+    terms.push_back(penalty_term{std::move(eval), std::move(grp.reps), std::move(theta_source), std::move(theta_value)});
+  }
+  return terms;
+}
+
+/**
+ * \ingroup engine_inner_objective
+ * \brief The same terms from a penalty of laplace::penalty.
+ * \tparam P Penalty type without kinks (`P::kinks == penalty::penalty_kink_geometry::none`).
+ * \param p The penalty. The terms hold copies of it: what it only points to must outlive them.
+ * \param replicates As in the other overload.
+ * \param design As in the other overload.
+ * \return As in the other overload.
+ * \throws std::invalid_argument As in the other overload.
+ */
 template <penalty::penalty P>
 std::vector<penalty_term> make_design_penalty_terms(const P& p, const std::vector<std::vector<int>>& replicates,
                                                     const std::vector<hyperparameter_design>& design) {
-  if constexpr (P::kinks != penalty::penalty_kink_geometry::none) {
-    throw std::invalid_argument("make_design_penalty_terms: penalties with kinks are not supported");
-  } else {
-    if (replicates.empty())
-      throw std::invalid_argument("make_design_penalty_terms: at least one replicate is required");
-    const int h = p.theta_size();
-    if (static_cast<int>(design.size()) != h)
-      throw std::invalid_argument("make_design_penalty_terms: one design per hyperparameter");
-    for (const auto& r : replicates) {
-      if (static_cast<int>(r.size()) != p.dim())
-        throw std::invalid_argument("make_design_penalty_terms: a replicate of the wrong length");
-    }
-    const std::size_t n_rep = replicates.size();
-    for (int j = 0; j < h; ++j) {
-      const auto& d = design[static_cast<std::size_t>(j)];
-      if (d.rows.size() != n_rep * d.outer.size())
-        throw std::invalid_argument("make_design_penalty_terms: rows size does not match replicates times outer");
-      for (int c : d.outer) {
-        if (c < 0) throw std::invalid_argument("make_design_penalty_terms: an outer index below 0");
-      }
-      auto sorted_outer = d.outer;
-      std::sort(sorted_outer.begin(), sorted_outer.end());
-      if (std::adjacent_find(sorted_outer.begin(), sorted_outer.end()) != sorted_outer.end())
-        throw std::invalid_argument("make_design_penalty_terms: duplicate outer index in one hyperparameter");
-      for (double w : d.rows) {
-        if (!std::isfinite(w)) throw std::invalid_argument("make_design_penalty_terms: non-finite row entry");
-      }
-    }
-
-    struct row_group {
-      std::size_t first_rep = 0;
-      std::vector<std::vector<int>> reps;
-    };
-    std::map<std::vector<double>, int> group_index;
-    std::vector<row_group> groups;
-    std::vector<double> key;
-    for (std::size_t g = 0; g < n_rep; ++g) {
-      key.clear();
-      for (int j = 0; j < h; ++j) {
-        const auto& d = design[static_cast<std::size_t>(j)];
-        const std::size_t m = d.outer.size();
-        const std::size_t off = g * m;
-        for (std::size_t c = 0; c < m; ++c) key.push_back(d.rows[off + c]);
-      }
-      auto it = group_index.find(key);
-      int gid = 0;
-      if (it == group_index.end()) {
-        gid = static_cast<int>(groups.size());
-        group_index.emplace(key, gid);
-        groups.push_back(row_group{g, {}});
-      } else {
-        gid = it->second;
-      }
-      groups[static_cast<std::size_t>(gid)].reps.push_back(replicates[g]);
-    }
-
-    std::vector<bijector::scalar_bijector> maps(static_cast<std::size_t>(h));
-    for (int j = 0; j < h; ++j) maps[static_cast<std::size_t>(j)] = design[static_cast<std::size_t>(j)].map;
-
-    std::vector<penalty_term> terms;
-    terms.reserve(groups.size());
-    for (auto& grp : groups) {
-      const std::size_t g0 = grp.first_rep;
-      std::vector<int> theta_source;
-      for (int j = 0; j < h; ++j) {
-        const auto& d = design[static_cast<std::size_t>(j)];
-        const std::size_t m = d.outer.size();
-        const std::size_t off = g0 * m;
-        for (std::size_t c = 0; c < m; ++c) {
-          if (d.rows[off + c] != 0.0) theta_source.push_back(d.outer[c]);
-        }
-      }
-      std::sort(theta_source.begin(), theta_source.end());
-      theta_source.erase(std::unique(theta_source.begin(), theta_source.end()), theta_source.end());
-
-      std::vector<std::vector<detail_penalty_design::design_entry>> entries(static_cast<std::size_t>(h));
-      std::vector<double> values(static_cast<std::size_t>(h), 0.0);
-      for (int j = 0; j < h; ++j) {
-        const auto& d = design[static_cast<std::size_t>(j)];
-        const std::size_t m = d.outer.size();
-        const std::size_t off = g0 * m;
-        for (std::size_t c = 0; c < m; ++c) {
-          const double w = d.rows[off + c];
-          if (w != 0.0) {
-            const auto pos = static_cast<int>(
-                std::lower_bound(theta_source.begin(), theta_source.end(), d.outer[c]) - theta_source.begin());
-            entries[static_cast<std::size_t>(j)].push_back(detail_penalty_design::design_entry{pos, w});
-          }
-        }
-        values[static_cast<std::size_t>(j)] = d.outer.empty() ? d.value : d.map.inverse(0.0);
-      }
-
-      const int n_coeff = static_cast<int>(theta_source.size());
-      auto eval = std::make_shared<detail_penalty_design::design_evaluator>(
-          std::make_unique<penalty_evaluator_of<P>>(p), maps, std::move(entries), std::move(values), n_coeff);
-      std::vector<double> theta_value(static_cast<std::size_t>(n_coeff), 0.0);
-      terms.push_back(penalty_term{std::move(eval), std::move(grp.reps), std::move(theta_source), std::move(theta_value)});
-    }
-    return terms;
-  }
+  return make_design_penalty_terms(static_cast<const penalty_evaluator&>(penalty_evaluator_of<P>(p)), replicates, design);
 }
 
 }  // namespace laplace::engine
