@@ -1,0 +1,81 @@
+// The step of a recursion driven by scores, chosen from the description, and its fields in the engine's model. Private to
+// src/model. The coordinates and the rows of its equations are given by the caller, plain_lowering in lower_plain.cpp.
+#pragma once
+
+#include <laplace/engine/recursion_step.hpp>
+#include <laplace/engine/row_model.hpp>
+#include <laplace/model/description.hpp>
+#include <laplace/model/plain_lowering.hpp>
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace laplace::model::detail_lowering {
+
+// One coefficient of the step: it multiplies the score, or the level, of parameter `source`, `lag` rows before.
+struct step_coefficient {
+  std::string name;  // kappa[1], xi[1], kappa[sigma, 1]
+  std::size_t level = 0;
+  int source = 0;
+  bool of_level = false;
+  int lag = 1;
+  const term_sum* equation = nullptr;  // none: a constant
+  int slot = -1;
+};
+
+struct step_level {
+  int parameter = 0;
+  int predictor = 0;  // the linear predictor that its state enters
+  std::string name;  // of the parameter
+  const term_sum* inside = nullptr;
+  const recursion_start* start = nullptr;  // none: stationary
+  bool stationary = false;                 // its coefficients of its own states are kept where it is so
+  int constant_slot = -1, start_slot = -1;
+};
+
+struct inside_column {
+  std::size_t level;
+  std::vector<double> value;
+  int slot;
+};
+
+struct recursion_plan {
+  engine::recursion_step_kind step = engine::recursion_step_kind::gas_joint;
+  std::string order, series;
+  std::optional<double> scaling;
+  recursion_start_kind start = recursion_start_kind::stationary;
+  std::vector<step_level> levels;              // in the order of the law's parameters
+  std::vector<step_coefficient> coefficients;  // own ones by level, then the scores and the levels of others
+  std::vector<inside_column> inside;
+  std::vector<int> predictors;  // of the parameters, by index
+  int state_value = -1;  // of `gas`: the value of the model that gives the coefficient of the past state
+};
+
+// The linear predictor of each parameter, found from the value that feeds it through its links.
+std::vector<int> parameter_predictors(const engine::row_model_spec& s);
+
+// The recursion that `equations` place, one list of terms per linear predictor of `s`; none if there is none. The step is
+// chosen and what it cannot hold is refused.
+std::optional<recursion_plan> plan_recursion(const model_content& m, const std::vector<lowered_parameter>& parameters,
+                                             const std::vector<std::vector<const model_term*>>& equations,
+                                             const engine::row_model_spec& s);
+
+// Two linear predictors after the others, for the coefficients of `gas`, the second through an atanh link: the value that
+// this link gives is returned.
+int add_coefficient_predictors(engine::row_model_spec& s);
+
+// The recursion's fields and its charts, once every slot is known. `series` counts the series from zero, and
+// `start_given` holds the starts by series, then by level.
+void write_recursion(const recursion_plan& r, std::vector<int> series, std::vector<double> order,
+                     std::vector<double> start_given, engine::row_model_spec& s);
+
+// What was chosen for a level, in sentences; `with_constant` says whether its equation has a constant.
+std::vector<std::string> recursion_sentences(const recursion_plan& r, const step_level& level, bool with_constant);
+
+[[noreturn]] void refuse_recursion(model_error_code code, const std::string& parameter, const std::string& part,
+                                   const std::string& sentence, std::string remedy = {});
+
+}  // namespace laplace::model::detail_lowering

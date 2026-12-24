@@ -16,7 +16,7 @@ namespace laplace::model {
 /// \ingroup model_lowering
 /// \brief A coordinate of the engine's model in the words of the description.
 struct lowered_coordinate {
-  std::string equation;  ///< the parameter or the declared value whose equation has it; empty for a block
+  std::string equation;  ///< the parameter, the declared value or the part of a recursion whose equation has it; empty for a block
   std::string term;      ///< the identifier of its term, unique in the equation; the name of the block for a block
   std::string label;     ///< its name in the term, such as `x1`, `treatment[b]`, `basis[3]` or `plate[a]`
   std::vector<int> parameters{};  ///< the parameters of the law whose equations have it, by index in lowered_model::parameters
@@ -104,6 +104,37 @@ struct lowered_smooth {
 };
 
 /// \ingroup model_lowering
+/// \brief A coefficient of a recursion: it multiplies a past score or a past level.
+struct lowered_recursion_coefficient {
+  std::string name;       ///< its name, such as `kappa[1]` for a score and `xi[1]` for a level
+  std::string equation;   ///< the equation that its coordinates have in lowered_coordinate, such as `mu.kappa[1]`
+  int parameter = 0;      ///< the parameter whose level it moves, by index in lowered_model::parameters
+  int source = 0;         ///< the parameter whose score or level it multiplies
+  bool of_level = false;  ///< whether it multiplies a level rather than a score
+  int lag = 1;            ///< how many rows before
+  int coordinate = -1;    ///< its coordinate, when it is a constant; -1: it has a predictor
+  int predictor = -1;     ///< its linear predictor, when the coefficients have equations; -1: it has a coordinate
+  bool operator==(const lowered_recursion_coefficient&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A level of a recursion.
+struct lowered_recursion_level {
+  int parameter = 0;        ///< the parameter whose equation has it, by index in lowered_model::parameters
+  int constant = -1;        ///< the coordinate of the constant that is added at each step; -1: the step has none
+  bool stationary = false;  ///< whether the coefficients of its own past are on a scale that keeps it stationary
+  bool operator==(const lowered_recursion_level&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief What the coordinates of a recursion driven by scores are.
+struct lowered_recursion {
+  std::vector<lowered_recursion_level> levels;              ///< the levels, in the order of the law's parameters
+  std::vector<lowered_recursion_coefficient> coefficients;  ///< the coefficients, in the order of their coordinates
+  bool operator==(const lowered_recursion&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief Something that was chosen or done and that the description does not say.
 struct lowering_decision {
   std::string equation;  ///< the equation, or empty
@@ -126,19 +157,21 @@ struct lowered_model {
   std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met
   std::vector<lowered_grouping> groupings;      ///< the groupings, in the engine's order
   std::vector<lowered_smooth> smooths;          ///< the smooths, in the order met
+  std::optional<lowered_recursion> recursion;   ///< the recursion driven by scores, if the model has one
   std::vector<held_coordinate> held;            ///< the coordinates to keep fixed in the fit, in increasing order
   std::vector<lowering_decision> decisions;     ///< what was chosen
 };
 
 /// \ingroup model_lowering
-/// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients.
+/// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients,
+/// with at most one recursion driven by scores.
 ///
 /// The same arguments give the same result. It launches no kernel, but Kokkos must be initialized: the knots of a
 /// B-spline are stored in Views.
 /// \param model A description that validate() accepts for `data`; what validate() checks is not checked again.
 /// \param data Its data.
 /// \param rows The rows to use, as validate() returns them.
-/// \throw laplace::model::model_error For a part of the model that is not such a sum (code `unsupported_combination`),
+/// \throw laplace::model::model_error For a part of the model that is neither (code `unsupported_combination`),
 ///   for what the rows cannot identify, for a basis that cannot be built, and for more parameters or groupings than the
 ///   engine holds.
 lowered_model lower_plain_model(const model_description& model, const data_table& data,

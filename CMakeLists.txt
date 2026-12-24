@@ -248,10 +248,10 @@ target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 # From a description by names to the model of the engine (include/laplace/model/plain_lowering.hpp). A library of its own,
 # because the engine's structures and the bases are in headers that include Kokkos, and Laplace::model is not to need it.
 # It launches no kernel and names no law; the constraint of a smooth calls the dense linear algebra.
-laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp
-  src/model/link_value.cpp)
-add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp
-  src/model/link_value.cpp)
+laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_recursion.cpp src/model/lower_response.cpp
+  src/model/lower_smooth.cpp src/model/link_value.cpp)
+add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_recursion.cpp src/model/lower_response.cpp
+  src/model/lower_smooth.cpp src/model/link_value.cpp)
 add_library(Laplace::lowering ALIAS laplace_lowering)
 target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_dense)
 

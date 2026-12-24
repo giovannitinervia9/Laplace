@@ -2,7 +2,7 @@
 \defgroup model_lowering From a description to the engine's model
 \brief The linear predictors, coordinates, groupings and design rows of a description.
 
-The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients, with a response that is observed exactly, censored, limited to a window or transformed. In the examples `lm` stands for the namespace `laplace::model`.
+The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients, with a response that is observed exactly, censored, limited to a window or transformed, and with or without a recursion driven by scores. In the examples `lm` stands for the namespace `laplace::model`.
 
 \code{.cpp}
 lm::data_table data;
@@ -111,15 +111,64 @@ A smooth that a numeric column multiplies contains that column instead of the co
 
 `smooths` keeps what rebuilds a curve at new values, and the matrices of its penalty: for each direction, the integral of the square of the penalized derivative or operator, on the functions that are kept. In a tensor smooth, the matrix of a direction is the product of its own with the matrices of the integrals of the products of functions of the others.
 
+## Recursions driven by scores
+
+A term `score_driven_term()`, or the levels of a recursion declared with `score_driven()`, become the \ref engine_nodes_recursion "recursion" of the engine's model. The step of the engine follows from the description:
+
+| Recursion | Step |
+|---|---|
+| one level, one lag of its score and one of its state, a coefficient with an equation beyond a constant | `gas` |
+| one level, lags 1 to \f$p\f$ of its score and 1 to \f$q\f$ of its state, constant coefficients, \f$p\f$ and \f$q\f$ at most 4 | `gas_pq` |
+| several levels, the score or the level of another parameter, terms inside the step, other lags | `gas_joint` |
+
+With `gas`, each of the two coefficients has a linear predictor, after those of the parameters; the engine holds four in all. With the other steps, a coefficient is one coordinate and takes no predictor. Without `scaling`, the scores are not divided by a power of their information.
+
+The parts of the step have equations of their own, and their coordinates follow those of the parameters. For a level of `mu`:
+
+| Equation of the coordinates | What it is |
+|---|---|
+| `mu.kappa[1]` | the coefficient of its own score, one row before |
+| `mu.xi[1]` | the coefficient of its own level, one row before |
+| `mu.kappa[sigma, 2]` | the coefficient of the score of `sigma`, two rows before |
+| `mu.xi[sigma, 1]` | the coefficient of the level of `sigma`, one row before |
+| `mu.step` | the terms inside the step |
+| `mu.start` | a free start |
+
+The names in these equations are also those that `coefficient()` takes. `recursion` lists the coefficients, each with its coordinate or its predictor, and the levels.
+
+### The scale of the coefficients
+
+The coefficients of the past of a level are estimated on a scale that keeps the recursion stationary: the `atanh` link with `gas`, the chart `pacf_ar` (\ref laplace::engine::row_coordinate_chart "row_coordinate_chart") with the other steps. The chart needs the lags 1 to \f$q\f$ or one lag alone, and levels that do not move each other in a circle. Otherwise the coefficients are free, and a sentence of `decisions` says that nothing keeps the recursion stationary.
+
+The value of the equation of `xi[1]`, also when it is held, is on that scale: \f$\xi_1 = \tanh(y)\f$ when it is the only coefficient of the past. When there are several, the scale joins them, and one of them cannot be held.
+
+### The start and the constant
+
+With a stationary start, the default, the state is a deviation from the equation of its parameter, and it begins at zero. With a given or a free start, the state begins at the value that is given or estimated, and the constant of the equation is added inside the step at every row. Its coordinate stays where the equation has it, but it is in no design row; `constant` of \ref laplace::model::lowered_recursion_level "lowered_recursion_level" names it.
+
+A given start is the value of the column in the first row of each series. The equation of a free start is one coefficient for each series:
+
+- `intercept_term()`: one start for all the series;
+- `random_term("g")`, or a coordinate of a block: a start with a law for each level of `g`;
+- `linear_term("g", {.coding = factor_coding::full})`: a start without a law for each level of `g`, in each of which a series must begin.
+
+The levels of one recursion have starts of the same kind.
+
+### Terms inside the step
+
+They are linear terms, at most 16 coefficients for all the levels. The value of a column in a row enters the state of the next row of the series. A factor takes the coding `treatment` or `sum`, because the constant is that of the equation.
+
 ## What was chosen
 
-`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, the grouping that comes first, constant bounds that became part of the window of the rows, and the whole numbers that a censored row excludes.
+`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, the grouping that comes first, the scaling, the start and the scale of a recursion, constant bounds that became part of the window of the rows, and the whole numbers that a censored row excludes.
 
 ## What is refused
 
-A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, recursions, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
 
 A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
+
+A recursion is refused when the model has two of them, when a coefficient has an equation and the step is not `gas`, when nothing moves a level, and when the model exceeds what the engine holds: 4 linear predictors, 16 coefficients, and largest lags of the levels that sum to 8. It is refused too when the constant that goes inside the step is read by another equation, when a coefficient on the scale of the chart is read from a declared value, and when `scaling` is not zero with a censored response or limits by row, whose law has no expected information.
 
 The result does not say which compiled form the law takes, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification. The law with `size = 0` reads the number of trials of each row from its counts (\ref distrib_multinomial_trials "units with different numbers of trials"), whose sum model validation has compared with the column `size`.
 */
