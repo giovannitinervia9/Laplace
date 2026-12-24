@@ -72,6 +72,12 @@ TEST_CASE("engine law table: a response through a node, the refusals of the list
   check_same_refusal("nonlinear start", nonlinear.operator()<response_list>(), nonlinear.operator()<le::law_table>(),
                      "response comes through a node");
   le::attach_law(c.model, le::law_operations_on<plain_list>());
-  check_same_refusal("plain list", rows<plain_list>(c, le::row_quantity::value),
-                     rows<le::law_table>(c, le::row_quantity::value), "response_distrib_list");
+  const std::string text =
+      ": the model needs a response through a node, which is not compiled for its law (law 0 of the table, compiled for: plain rows, a third cumulant); attach "
+      "law_operations_on() with a response_distrib_list of a continuous law without data fields on the response's "
+      "scale, alone or joined with other lists";
+  check_uncompiled("plain list", rows<le::law_table>(c, le::row_quantity::value), "assemble_row_model" + text);
+  check_uncompiled("criterion on a plain list", criterion<le::law_table>(c, {}), "row model" + text);
+  le::law_capabilities needed{.rows = true, .response_through_node = true};
+  CHECK(le::required_capabilities(c.model) == needed);
 }

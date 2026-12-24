@@ -1,5 +1,5 @@
 // The table of operations against its list on models with one and with two smooths of a moving value, and the refusal of
-// such a model by a table built on a plain list.
+// such a model, by name, by a table built on a plain list.
 #include "law_table_common.hpp"
 #include "multi_smooth_models.hpp"
 
@@ -47,11 +47,13 @@ TEST_CASE("engine law table: smooths of a moving value, the table equals the lis
   }
 }
 
-TEST_CASE("engine law table: a smooth on a table of a plain list is refused as on the list") {
+TEST_CASE("engine law table: a smooth on a table of a plain list is refused by name") {
   law_case c = smooth_case("one");
   le::attach_law(c.model, le::law_operations_on<engine_distribs>());
-  check_same_refusal("rows", rows<engine_distribs>(c, le::row_quantity::value),
-                     rows<le::law_table>(c, le::row_quantity::value), "smooth_distrib_list");
-  check_same_refusal("criterion", criterion<engine_distribs>(c, {}), criterion<le::law_table>(c, {}),
-                     "smooth_distrib_list");
+  const std::string text =
+      ": the model needs a smooth of a value, which is not compiled for its law (law 0 of the table, compiled for: plain rows, a third cumulant); attach "
+      "law_operations_on() with a smooth_distrib_list, alone or joined with other lists";
+  check_uncompiled("rows", rows<le::law_table>(c, le::row_quantity::value), "assemble_row_model" + text);
+  check_uncompiled("start", start<le::law_table>(c), "row_model_start_value" + text);
+  check_uncompiled("criterion", criterion<le::law_table>(c, {}), "row model" + text);
 }

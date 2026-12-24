@@ -618,6 +618,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_law_table_latent.cpp
   engine/test_law_table_gas.cpp
   engine/test_law_table_regime.cpp
+  engine/test_law_capabilities_values.cpp
+  engine/test_law_capabilities_recursion.cpp
+  engine/test_law_capabilities_smooth.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
   formula/test_primitives.cpp
@@ -634,7 +637,7 @@ if(TARGET laplace_formula)
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})

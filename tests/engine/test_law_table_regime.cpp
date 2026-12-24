@@ -2,6 +2,9 @@
 #include "law_table_common.hpp"
 #include "regime_common.hpp"
 
+// read by test_law_capabilities_recursion.cpp too
+template const laplace::engine::law_operations& laplace::engine::law_operations_on<regime_test::regime_distribs>();
+
 namespace {
 using namespace law_table_test;
 using regime_test::poisson_mixture;

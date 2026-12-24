@@ -109,6 +109,12 @@ inline void check_same_refusal(const std::string& name, const outcome& list, con
   CHECK(table.refusal.find(part) != std::string::npos);
 }
 
+// a run on the table refused because the law compiles no kernels for the model: the whole text
+inline void check_uncompiled(const std::string& name, const outcome& table, const std::string& text) {
+  INFO(name);
+  CHECK(table.refusal == text);
+}
+
 inline Kokkos::View<double*, le::row_model_view::mem> device_point(const std::vector<double>& v) {
   Kokkos::View<double*, le::row_model_view::mem> x("x", v.size());
   auto h = Kokkos::create_mirror_view(x);

@@ -1,5 +1,5 @@
 // The table of operations against its list on a score-driven recursion: passes, starts, path, criterion and fit; and a
-// recursion on a table built on a plain list, refused with the text of the list except in the path.
+// recursion on a table built on a plain list, refused by name before its starts are looked for.
 #include "law_table_common.hpp"
 #include "recursion_models.hpp"
 
@@ -64,13 +64,12 @@ TEST_CASE("engine law table: a recursion on a table of a plain list") {
   s.param_value.back() = s.n_predictors + static_cast<int>(s.nodes.size()) - 1;
   c.model = le::build_row_model(s, 3);
   le::attach_law(c.model, le::law_operations_on<plain_list>());
-  check_same_refusal("rows", rows<plain_list>(c, le::row_quantity::value),
-                     rows<le::law_table>(c, le::row_quantity::value), "recursive_distrib_list");
-  // the model has a start from the data, so both forms are refused at the first evaluation
-  check_runs(start<le::law_table>(c));
-  check_same_refusal("criterion", criterion<plain_list>(c, {}), criterion<le::law_table>(c, {}),
-                     "recursive_distrib_list");
-  const outcome p = path<le::law_table>(c);
-  INFO(p.refusal);
-  CHECK(p.refusal.find("compiled only for a recursive_distrib_list") != std::string::npos);
+  const std::string text =
+      ": the model needs a score-driven recursion, which is not compiled for its law (law 0 of the table, compiled for: plain rows, a third cumulant); attach "
+      "law_operations_on() with a recursive_distrib_list of a univariate law, alone or joined with other lists";
+  check_uncompiled("rows", rows<le::law_table>(c, le::row_quantity::value), "assemble_row_model" + text);
+  // the law has a start from the data, which is not looked for
+  check_uncompiled("start", start<le::law_table>(c), "row_model_start_value" + text);
+  check_uncompiled("criterion", criterion<le::law_table>(c, {}), "row model" + text);
+  check_uncompiled("path", path<le::law_table>(c), "recursion_path" + text);
 }
