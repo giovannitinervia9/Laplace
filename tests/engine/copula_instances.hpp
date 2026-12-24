@@ -1,6 +1,6 @@
 // The row and outer passes of elliptical_copula_distrib and the matching scaled
 // multivariate Gaussian, compiled once: declared extern here, instantiated in
-// test_copula_inst.cpp.
+// test_copula_inst.cpp and test_copula_inst_<outer3|outer4|gaussian>.cpp.
 #pragma once
 
 #include <laplace/distrib/elliptical_copula.hpp>

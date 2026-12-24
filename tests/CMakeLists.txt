@@ -175,12 +175,20 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_truncated_tails.cpp
   distrib/test_censored_gaussian1.cpp
   distrib/test_censored_truncated_gaussian1.cpp
+  distrib/test_censored_truncated_gaussian1_orders46.cpp
   distrib/test_censored_gamma1.cpp
   distrib/test_censored_truncated_gamma1.cpp
+  distrib/test_censored_truncated_gamma1_orders34.cpp
+  distrib/test_censored_truncated_gamma1_order5.cpp
+  distrib/test_censored_truncated_gamma1_order6.cpp
   distrib/test_censored_poisson.cpp
   distrib/test_censored_truncated_poisson.cpp
   distrib/test_censored_negbin2.cpp
+  distrib/test_censored_negbin2_window.cpp
   distrib/test_censored_truncated_negbin2.cpp
+  distrib/test_censored_truncated_negbin2_orders34.cpp
+  distrib/test_censored_truncated_negbin2_order5.cpp
+  distrib/test_censored_truncated_negbin2_order6.cpp
   distrib/test_censored_compositions.cpp
   distrib/test_normal_score_gaussian_gamma.cpp
   distrib/test_normal_score_weibull_student.cpp
@@ -350,6 +358,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_kinked_other.cpp
   engine/test_vector_kinked_refusals.cpp
   engine/test_copula_inst.cpp
+  engine/test_copula_inst_outer3.cpp
+  engine/test_copula_inst_outer4.cpp
+  engine/test_copula_inst_gaussian.cpp
   engine/test_copula_gaussian.cpp
   engine/test_copula_criterion.cpp
   engine/test_copula_fit.cpp
@@ -388,7 +399,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_engine_inst_betabinom.cpp
   engine/test_engine_inst_betabinom_outer45.cpp
   engine/test_engine_inst_ztnb.cpp
-  engine/test_engine_inst_ztnb_outer45.cpp
+  engine/test_engine_inst_ztnb_outer4.cpp
+  engine/test_engine_inst_ztnb_outer4e.cpp
   engine/test_engine_inst_ztnb_outer5.cpp
   engine/test_engine_inst_trunc_gauss.cpp
   engine/test_engine_inst_trunc_gauss_outer45.cpp
@@ -405,11 +417,13 @@ set(LAPLACE_TEST_SOURCES
   engine/test_engine_inst_ls5.cpp
   engine/test_engine_inst_ls5_outer45.cpp
   engine/test_engine_inst_ls5_smooth.cpp
-  engine/test_engine_inst_ls5_smooth_outer45.cpp
+  engine/test_engine_inst_ls5_smooth_outer4.cpp
+  engine/test_engine_inst_ls5_smooth_outer5.cpp
   engine/test_engine_inst_ls6.cpp
   engine/test_engine_inst_ls6_outer45.cpp
   engine/test_engine_inst_ls6_smooth.cpp
-  engine/test_engine_inst_ls6_smooth_outer45.cpp
+  engine/test_engine_inst_ls6_smooth_outer4.cpp
+  engine/test_engine_inst_ls6_smooth_outer5.cpp
   engine/test_engine_inst_ls7.cpp
   engine/test_engine_inst_ls7_outer45.cpp
   engine/test_engine_inst_ls8.cpp
@@ -438,6 +452,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_student_inner.cpp
   engine/test_recursion_inst_student_outer.cpp
   engine/test_recursion_inst_skewnormal_inner.cpp
+  engine/test_recursion_inst_skewnormal_inner_s1.cpp
   engine/test_recursion_inst_skewnormal_inner_s2.cpp
   engine/test_recursion_inst_skewnormal_inner_s3.cpp
   engine/test_recursion_inst_skewnormal_inner_s4.cpp

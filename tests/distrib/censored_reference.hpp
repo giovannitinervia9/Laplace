@@ -65,7 +65,8 @@ inline std::vector<censored_ref_row> read_censored_reference() {
   return rows;
 }
 
-template <int K, class L, class OutView>
+// the derivatives of orders K to Last
+template <int K, int Last, class L, class OutView>
 LAPLACE_HD void store_order_k(const L& d, double y, const OutView& out, int i) {
   constexpr int P = L::n_params;
   constexpr int off = ld::detail_atom_mixture::flat_tensors<P, 6>::offset(K);
@@ -76,8 +77,8 @@ LAPLACE_HD void store_order_k(const L& d, double y, const OutView& out, int i) {
     const auto t = d.template logpmf_dk<K>(y);
     for (int c = 0; c < t.size; ++c) out(i, 1 + off + c) = t[c];
   }
-  if constexpr (K < 6) {
-    store_order_k<K + 1>(d, y, out, i);
+  if constexpr (K < Last) {
+    store_order_k<K + 1, Last>(d, y, out, i);
   }
 }
 
@@ -92,26 +93,89 @@ L make_censored_proto() {
   }
 }
 
-// log P(W) with its derivatives, the term that a unit's window subtracts; zero for a law without a window
-template <class D, class L>
-LAPLACE_HD ld::detail_truncated::log_term<D::n_params, 6> window_term(const L& d) {
+// log P(W) with its derivatives to order Last, the term that a unit's window subtracts; zero for a law without a window
+template <class D, int Last, class L>
+LAPLACE_HD ld::detail_truncated::log_term<D::n_params, Last> window_term(const L& d) {
   if constexpr (std::is_same_v<L, ld::unit_truncated_distrib<D>>) {
-    return d.template log_norm_term<6>();
+    return d.template log_norm_term<Last>();
   } else if constexpr (std::is_same_v<L, ld::censored_distrib<ld::unit_truncated_distrib<D>>>) {
-    return d.parent.template log_norm_term<6>();
+    return d.parent.template log_norm_term<Last>();
   } else {
-    ld::detail_truncated::log_term<D::n_params, 6> z;
+    ld::detail_truncated::log_term<D::n_params, Last> z;
     z.zero();
     return z;
   }
 }
 
+using reference_view = Kokkos::View<double**, Kokkos::LayoutRight>;
+
+// The derivatives of orders First to Last (order 0 is the value) of the law L at the n rows of in, into out,
+// and those of log P(W) into win; which says how the law reads a row (censored_reference_case below).
+template <class L, class D, int First, int Last>
+void censored_reference_orders(int which, int n, const reference_view& in, const reference_view& out,
+                               const reference_view& win) {
+  static_assert(0 <= First && First <= Last && 1 <= Last && Last <= 6);
+  constexpr int from = First > 1 ? ld::detail_atom_mixture::flat_tensors<D::n_params, 6>::offset(First) : 0;
+  const L proto = make_censored_proto<L, D>();
+  Kokkos::parallel_for(
+      "distrib_censored_reference", n, KOKKOS_LAMBDA(const int i) {
+        const double theta[2] = {in(i, 0), in(i, 1)};
+        const double lower = in(i, 2);
+        const double upper = in(i, 3);
+        const double entry = in(i, 4);
+        const double exit_ = in(i, 5);
+        double fields[3] = {0.0, 0.0, 0.0};
+        if (which == 0) {
+          fields[0] = upper;
+        } else if (which == 1) {
+          fields[0] = entry;
+          fields[1] = exit_;
+          fields[2] = upper;
+        } else {
+          fields[0] = entry;
+          fields[1] = exit_;
+        }
+        const L d = ld::distrib_at_unit(proto, theta, fields);
+        (void)out;  // nvcc: no first capture inside an if constexpr
+        if constexpr (First == 0) {
+          if constexpr (L::kind == ld::distrib_kind::continuous) {
+            out(i, 0) = d.logpdf(lower);
+          } else {
+            out(i, 0) = d.logpmf(lower);
+          }
+        }
+        store_order_k<(First > 1 ? First : 1), Last>(d, lower, out, i);
+        const auto z = window_term<D, Last>(d);
+        if (First == 0) win(i, 0) = z.lv;
+        for (int c = from; c < z.t.total; ++c) win(i, 1 + c) = z.t.v[c];
+      });
+}
+
+// the orders First to 6 in one kernel per part, each part ending at the next of Ends
+template <class L, class D, int First, int End, int... Ends>
+void censored_reference_parts(int which, int n, const reference_view& in, const reference_view& out,
+                              const reference_view& win) {
+  censored_reference_orders<L, D, First, End>(which, n, in, out, win);
+  if constexpr (sizeof...(Ends) > 0) {
+    censored_reference_parts<L, D, End + 1, Ends...>(which, n, in, out, win);
+  }
+}
+
 }  // namespace laplace_censored_test
+
+// The kernel of the orders First to Last of the law L over the parent D, declared (EXT = extern) in the file of
+// the test case and instantiated (EXT empty) in a file beside it.
+#define LAPLACE_TEST_CENSORED_ORDERS(EXT, L, D, First, Last)                                       \
+  EXT template void laplace_censored_test::censored_reference_orders<L, D, First, Last>(           \
+      int, int, const laplace_censored_test::reference_view&, const laplace_censored_test::reference_view&, \
+      const laplace_censored_test::reference_view&);
 
 // The error of an order is divided by the largest reference component of that order or, when larger, by the
 // largest component of log P(W): the contribution is a difference of two log-probabilities, and where they
 // nearly cancel its error is that of the terms (order 0 also divides by one at least).
-template <class L, class D>
+// Ends... are the last orders of the parts before the final one, each part a kernel of its own (<L, D, 2, 4>: orders
+// 0 to 2, 3 to 4, 5 to 6), so that a law heavy for nvcc is compiled in several files; without them one kernel.
+template <class L, class D, int... Ends>
 void censored_reference_case(const char* label, const char* law, int which, const double (&bound)[7]) {
   namespace ld = laplace::distrib;
   constexpr int P = D::n_params;
@@ -147,38 +211,8 @@ void censored_reference_case(const char* label, const char* law, int which, cons
   }
   Kokkos::deep_copy(in, h_in);
 
-  const L proto = laplace_censored_test::make_censored_proto<L, D>();
   Kokkos::View<double**, Kokkos::LayoutRight> out("out", n, 1 + total), win("win", n, 1 + total);
-  Kokkos::parallel_for(
-      "distrib_censored_reference", n, KOKKOS_LAMBDA(const int i) {
-        const double theta[2] = {in(i, 0), in(i, 1)};
-        const double lower = in(i, 2);
-        const double upper = in(i, 3);
-        const double entry = in(i, 4);
-        const double exit_ = in(i, 5);
-        double fields[3] = {0.0, 0.0, 0.0};
-        if (which == 0) {
-          fields[0] = upper;
-        } else if (which == 1) {
-          fields[0] = entry;
-          fields[1] = exit_;
-          fields[2] = upper;
-        } else {
-          fields[0] = entry;
-          fields[1] = exit_;
-        }
-        const L d = ld::distrib_at_unit(proto, theta, fields);
-        (void)out;  // nvcc: no first capture inside an if constexpr
-        if constexpr (L::kind == ld::distrib_kind::continuous) {
-          out(i, 0) = d.logpdf(lower);
-        } else {
-          out(i, 0) = d.logpmf(lower);
-        }
-        laplace_censored_test::store_order_k<1>(d, lower, out, i);
-        const auto z = laplace_censored_test::window_term<D>(d);
-        win(i, 0) = z.lv;
-        for (int c = 0; c < total; ++c) win(i, 1 + c) = z.t.v[c];
-      });
+  laplace_censored_test::censored_reference_parts<L, D, 0, Ends..., 6>(which, n, in, out, win);
   auto h_out = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
   auto h_win = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), win);
 
