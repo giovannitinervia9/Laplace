@@ -56,6 +56,12 @@ template <class P>
 concept has_start_value = requires(const P q, const double* t, double* b) {
   q.start_value(t, b);
 };
+// a penalty that keeps what it computed at the last beta in the doubles its state's `cache` points to
+template <class P>
+concept has_point_cache = requires(const P q, typename P::state_type& s, double* c) {
+  { q.point_cache_size() } -> std::same_as<int>;
+  s.cache = c;
+};
 // one coordinate per block: a diagonal map, or a separable penalty without one (a function template,
 // so that the branch not taken is not instantiated: MSVC instantiates both in a non-template lambda)
 template <class P>
@@ -245,6 +251,16 @@ class penalty_evaluator {
   virtual void set_theta(const double* theta) = 0;
   /**
    * \ingroup engine_inner_objective
+   * \brief Says that the next evaluations are at the coordinates of replicate `r`.
+   *
+   * A penalty that keeps what it computed at the last \f$\beta\f$ then keeps it once per replicate, so that
+   * another pass over the replicates at the same coordinates does not compute it again. What is kept is read
+   * only at the \f$\beta\f$ it was computed at: any `r` gives the same values. The default does nothing.
+   * \param r Index of the replicate.
+   */
+  virtual void set_replicate(int r) { (void)r; }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Evaluates the penalty at \f$\beta\f$ and the current \f$\theta\f$.
    * \param beta `dim()` coefficients.
    * \return The penalty value, its normalizing constant included.
@@ -412,6 +428,21 @@ class penalty_evaluator_of final : public penalty_evaluator {
     std::copy(theta, theta + p_.theta_size(), theta_.begin());
     st_ = p_.theta_state(theta_.data(), w_.data());
     have_ = true;
+    caches_.clear();
+    if constexpr (detail_penalty_term::has_point_cache<P>) own_cache_ = st_.cache;
+  }
+  void set_replicate(int r) override {
+    if constexpr (detail_penalty_term::has_point_cache<P>) {
+      const std::size_t m = static_cast<std::size_t>(p_.point_cache_size()), at = m * static_cast<std::size_t>(r);
+      if (at + m > max_cache_doubles) {
+        st_.cache = own_cache_;
+        return;
+      }
+      if (caches_.size() < at + m) caches_.resize(at + m, -1.0);
+      st_.cache = caches_.data() + at;
+    } else {
+      (void)r;
+    }
   }
   double value(const double* beta) override { return p_.value(st_, beta, scratch()); }
   bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
@@ -487,6 +518,10 @@ class penalty_evaluator_of final : public penalty_evaluator {
   std::vector<double> theta_, w_;
   typename P::state_type st_{};
   bool have_ = false;
+  // one cache per replicate (has_point_cache), up to 16 MB; the replicates beyond share the state's own
+  static constexpr std::size_t max_cache_doubles = std::size_t{1} << 21;
+  std::vector<double> caches_;
+  double* own_cache_ = nullptr;
 
   double* scratch() { return w_.data() + p_.state_size(); }
 

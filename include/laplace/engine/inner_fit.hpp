@@ -205,7 +205,7 @@ class penalty_set {
     std::vector<double> b;
     for (std::size_t t = 0; t < terms_.size(); ++t)
       for (const auto& r : terms_[t].replicates) {
-        gather(x, r, b);
+        gather(x, static_cast<int>(t), r, b);
         v += eval_[t]->value(b.data());
       }
     return v;
@@ -225,7 +225,7 @@ class penalty_set {
       auto& e = *eval_[t];
       d.resize(e.tensor_size(1));
       for (const auto& r : terms_[t].replicates) {
-        gather(x, r, b);
+        gather(x, static_cast<int>(t), r, b);
         if (!e.derivative(1, 0, nullptr, b.data(), d.data())) continue;
         for_each_penalty_entry(e, 1, d.data(), [&](const int* c, double v) { g(r[c[0]], v); });
       }
@@ -246,7 +246,7 @@ class penalty_set {
       auto& e = *eval_[t];
       d.resize(e.tensor_size(2));
       for (const auto& r : terms_[t].replicates) {
-        gather(x, r, b);
+        gather(x, static_cast<int>(t), r, b);
         if (!e.derivative(2, 0, nullptr, b.data(), d.data())) continue;
         for_each_penalty_entry(e, 2, d.data(), [&](const int* c, double v) { h(r[c[0]], r[c[1]], v); });
       }
@@ -265,6 +265,21 @@ class penalty_set {
   static void gather(const X& x, const std::vector<int>& r, std::vector<double>& b) {
     b.resize(r.size());
     for (std::size_t k = 0; k < r.size(); ++k) b[k] = x(r[k]);
+  }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Gathers the coordinates of a replicate of term `t` and tells its evaluator which replicate it is.
+   * \tparam X Callable supporting `x(j)` for coordinate index `j`.
+   * \param x Model coordinate vector.
+   * \param t Term index in \f$[0,\f$ `terms().size()`\f$)\f$.
+   * \param r An element of `terms()[t].replicates` (the element itself, not a copy of it).
+   * \param b Output buffer resized to `r.size()`.
+   * \see penalty_evaluator::set_replicate()
+   */
+  template <class X>
+  void gather(const X& x, int t, const std::vector<int>& r, std::vector<double>& b) const {
+    gather(x, r, b);
+    eval_[t]->set_replicate(static_cast<int>(&r - terms_[t].replicates.data()));
   }
 
  private:

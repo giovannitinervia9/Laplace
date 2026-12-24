@@ -22363,3 +22363,28 @@ With the observed information the list is faster in every cell but one (1.05 tim
 **Memory.** Bytes per thread of the outer pass on the run-time form, orders 4 and 5: `E = 4` 42936 to 23056 and 100512 to 32064, `E = 5` 73272 to 35776 and 178304 to 52936, `E = 6` 118544 to 54648 and 301832 to 87112. The list itself is built once per order: at most 0.03 s up to 12 predictors, 0.20 s at 20 and 1.62 s at 31 (443070 entries) for order 5.
 
 **Open.** On a device the observed passes of one smooth now always take the scratch route; the CUDA build was not run.
+
+## The normal scores of a penalty kept for every replicate (2026-12-24)
+
+**What.** `normal_score_penalty` keeps the normal scores of the last coefficients b it was evaluated at, with their derivatives, so that successive orders at one b compute them once. The engine evaluates one penalty at the b of every group in turn, so each pass over the groups computed them again. Now the penalty's evaluator holds one block per replicate (`penalty_evaluator::set_replicate()`, `include/laplace/engine/penalty_term.hpp`), and a pass at the same coefficients and hyperparameters finds them. New hyperparameters empty the blocks.
+
+**Memory.** With a gamma and a Gaussian margin a block takes 1 KB (128 doubles). The blocks of a penalty term take at most 16 MB, which is 16384 groups with these margins; the groups beyond share one block, as all of them did before.
+
+**Accuracy.** A block is read only at the b it was filled at, so the results do not change. `tests/engine/test_normal_score_cache.cpp` compares every derivative the criterion asks for with those of a new evaluator per replicate, bit for bit, also with a wrong replicate index, beyond the memory limit, after new hyperparameters and on a copy; and it counts the evaluations of the distribution function: a second pass at the same coefficients makes none.
+
+**Time of whole fits**, gcc, one thread, `benchmarks/engine_score_fit.cpp`: Poisson response with logarithmic link, 1000 groups, an intercept with a gamma law and a slope with a Gaussian law per group, correlated through their normal scores; REML by Newton with the exact Hessian; seconds before and after. In the second model the dispersion of the gamma and the standard deviation of the slope depend on a factor of the group with two levels. The last model has two correlated Gaussian effects, a penalty that keeps nothing.
+
+| model | rows per group | before (s) | after (s) | gain | gain, inner fits | gain, penalties in the criterion |
+|---|---|---|---|---|---|---|
+| gamma and Gaussian, common hyperparameters | 6 | 0.337 | 0.176 | 1.91 (1.84 to 2.03) | 1.81 | 1.89 |
+| gamma and Gaussian, common hyperparameters | 30 | 0.490 | 0.328 | 1.50 (1.43 to 1.52) | 1.25 | 1.93 |
+| gamma and Gaussian, a factor | 6 | 0.363 | 0.198 | 1.84 (1.72 to 1.86) | 1.85 | 1.78 |
+| gamma and Gaussian, a factor | 30 | 0.526 (0.526 to 0.607) | 0.359 | 1.47 (1.39 to 1.69) | 1.27 | 1.78 |
+| two Gaussian effects | 6 | 0.043 | 0.044 | 0.99 (0.94 to 1.03) | 1.00 | 0.97 |
+| two Gaussian effects | 30 | 0.167 | 0.168 | 1.00 (0.96 to 1.01) | 1.00 | 0.99 |
+
+Each round runs the program before and the program after, one after the other, and keeps the best of five fits; the times are medians of three rounds and the gain is the median of the three ratios, with its range. Another program used about one of the 24 cores throughout. The values of the criterion and the iterations are the same before and after in every fit.
+
+**What it says.** The gain is larger with few rows per group, where the prior takes a larger share of the time. The Gaussian prior, which has nothing to keep, takes the same time as before.
+
+**Open.** More than 16384 groups were not timed. CUDA was not run.

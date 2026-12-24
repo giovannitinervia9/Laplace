@@ -110,6 +110,8 @@ class design_evaluator final : public penalty_evaluator {
     have_ = true;
   }
 
+  void set_replicate(int r) override { e_->set_replicate(r); }
+
   double value(const double* beta) override { return e_->value(beta); }
 
   bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {

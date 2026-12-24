@@ -1065,7 +1065,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         if (!e.has_criterion_term()) continue;
         for (const auto& rep : pen.terms()[t].replicates) {
-          penalty_set::gather(x, rep, b);
+          pen.gather(x, t, rep, b);
           V_ += e.criterion_term(b.data());
         }
       }
@@ -1819,7 +1819,7 @@ class laplace_marginal_criterion {
       auto& e = pen.evaluator(t);
       buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
       for (const auto& rep : pen.terms()[t].replicates) {
-        penalty_set::gather(x, rep, b);
+        pen.gather(x, t, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
           for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
             const int r2 = rep[c[2]];
@@ -2083,7 +2083,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         buf.resize(std::max(e.tensor_size(3), 1));
         for (const auto& rep : term.replicates) {
-          penalty_set::gather(x, rep, b);
+          pen.gather(x, t, rep, b);
           for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
             const int a = term.theta_source[j];
             if (a < 0) continue;
@@ -2278,7 +2278,7 @@ class laplace_marginal_criterion {
       auto& e = pen.evaluator(t);
       buf.resize(std::max({e.tensor_size(5), e.tensor_size(4), e.tensor_size(3), 1}));
       for (const auto& rep : pen.terms()[t].replicates) {
-        penalty_set::gather(x, rep, gb);
+        pen.gather(x, t, rep, gb);
         if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
           for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
             const double sv = sigma_[rep[c[2]]];
@@ -2408,7 +2408,7 @@ class laplace_marginal_criterion {
         const int h = static_cast<int>(term.theta_source.size());
         buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
         for (const auto& rep : term.replicates) {
-          penalty_set::gather(x, rep, gb);
+          pen.gather(x, t, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
             for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
               const int r2 = rep[c[2]];
@@ -2551,7 +2551,7 @@ class laplace_marginal_criterion {
         if (!estimated) continue;
         buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
         for (const auto& rep : term.replicates) {
-          penalty_set::gather(x, rep, gb);
+          pen.gather(x, t, rep, gb);
           for (int j = 0; j < h; ++j) {
             const int a = term.theta_source[j];
             if (a < 0) continue;
@@ -3551,7 +3551,7 @@ class laplace_marginal_criterion {
       auto& e = pen.evaluator(t);
       buf.resize(std::max({e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), e.dim(), 1}));
       for (const auto& rep : term.replicates) {
-        penalty_set::gather(x, rep, b);
+        pen.gather(x, t, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
           for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double v) {
             pp.tau[rep[c[2]]] += mfill(rep[c[0]], rep[c[1]]) * v;
@@ -3607,7 +3607,7 @@ class laplace_marginal_criterion {
         throw std::invalid_argument("laplace_marginal_criterion: an estimated hyperparameter of a penalty that is not C2 in theta");
       buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), e.tensor_size(2), e.tensor_size(1), e.dim(), 1}));
       for (const auto& rep : term.replicates) {
-        penalty_set::gather(x, rep, b);
+        pen.gather(x, t, rep, b);
         if (e.derivative(3, 0, nullptr, b.data(), buf.data())) {
           // T_pen[v_a] by entries (r0, r1) and r2, then T_pen[v_a, v_b] at r0 by r0 and the pair (r1, r2)
           for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double w) {
@@ -3894,7 +3894,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         buf.resize(std::max(e.tensor_size(3), 1));
         for (const auto& rep : pen.terms()[t].replicates) {
-          penalty_set::gather(x, rep, b);
+          pen.gather(x, t, rep, b);
           if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
             for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double w) {
               const double m2 = mu[rep[c[2]]];
@@ -4176,7 +4176,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
         for (const auto& rep : pen.terms()[t].replicates) {
-          penalty_set::gather(x, rep, gb);
+          pen.gather(x, t, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
             for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
               const int r2 = rep[c[2]];
@@ -4233,7 +4233,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         buf.resize(std::max({e.tensor_size(4), e.tensor_size(3), 1}));
         for (const auto& rep : pen.terms()[t].replicates) {
-          penalty_set::gather(x, rep, gb);
+          pen.gather(x, t, rep, gb);
           if (e.derivative(3, 0, nullptr, gb.data(), buf.data()))
             for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double val) {
               const int r2 = rep[c[2]];
@@ -4268,7 +4268,7 @@ class laplace_marginal_criterion {
         auto& e = pen.evaluator(t);
         buf.resize(std::max(e.tensor_size(3), 1));
         for (const auto& rep : term.replicates) {
-          penalty_set::gather(x, rep, gb);
+          pen.gather(x, t, rep, gb);
           for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
             const int a = term.theta_source[j];
             if (a < 0) continue;

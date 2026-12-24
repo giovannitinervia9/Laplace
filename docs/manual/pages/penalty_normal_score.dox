@@ -46,7 +46,7 @@ z_i^{(n_i, F_i)} \sum_{j=1}^{d} A^E_{ij} z_j + \frac{1}{2} A^E_{ii} \sum_{\subst
 
 For \f$C\f$, `criterion_term_dbeta_dk<J, K>()` computes orders \f$1\f$ and \f$2\f$ in total (\f$1 \le J + K \le 2\f$). Because \f$C\f$ is a sum over coordinates, mixed derivatives in \f$b\f$ vanish, so \f$J = 0\f$ writes one scalar and \f$J \ge 1\f$ writes the \f$d\f$ diagonal derivatives in \f$b\f$. Calls involving an \f$\eta\f$ index or two different margins return `false` without altering the output buffer.
 
-`theta_state(theta, w)` precomputes the coupling state at \f$\eta\f$ and initializes a score cache in caller workspace `w` of at least `state_size() + scratch_size()` doubles. The normal scores and their derivatives are kept in the state for the last \f$b\f$, so that successive orders at the same \f$b\f$ do not recompute them.
+`theta_state(theta, w)` precomputes the coupling state at \f$\eta\f$ and initializes a score cache in caller workspace `w` of at least `state_size() + scratch_size()` doubles. The normal scores and their derivatives are kept in the state for the last \f$b\f$, so that successive orders at the same \f$b\f$ do not recompute them. The state's pointer `cache` may be moved to other memory of `point_cache_size()` doubles, whose first two are \f$-1\f$ when nothing is kept there: with one such block per replicate of the penalty, a second pass over the replicates at the same coordinates computes no score again. A block is valid for one \f$\theta\f$ only.
 
 ## Accuracy
 

@@ -252,6 +252,8 @@ struct normal_score_penalty {
   LAPLACE_HD int theta_size() const { return margin_theta_size_v + coupling.theta_size(); }
   /// \return Doubles of the state written by `theta_state()`: coupling state plus the score cache.
   LAPLACE_HD int state_size() const { return coupling.state_size() + cache_size_v; }
+  /// \return Doubles of the score cache that `state_type::cache` points to. A cache whose first two doubles are -1 is empty.
+  LAPLACE_HD int point_cache_size() const { return cache_size_v; }
   /// \return Doubles of scratch `w` required after the state.
   LAPLACE_HD int scratch_size() const {
     return coupling.scratch_size() + 3 * dim_v + 2 * pdmat::packed_size(dim_v) + dim_v * dim_v + 24 * dim_v;
