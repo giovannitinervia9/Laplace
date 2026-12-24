@@ -48,7 +48,7 @@ inline std::string listed_names(const std::vector<std::string>& names, std::stri
   std::sort(order.begin(), order.end());
   std::string text;
   for (std::size_t i = 0; i < std::min(limit, order.size()); ++i)
-    text += (i ? ", " : "") + quoted(names[order[i].second]);
+    text += (i ? ", " : "") + detail_names::quoted(names[order[i].second]);
   if (order.size() > limit) text += " and " + std::to_string(order.size() - limit) + " more";
   return text;
 }

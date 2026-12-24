@@ -223,7 +223,7 @@ endif()
 # by nvcc.
 add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
-  src/model/validate_data.cpp)
+  src/model/validate_data.cpp src/model/block_laws/describe_block_law.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -243,6 +243,27 @@ laplace_kokkos_sources(src/model/catalogue/univariate_laws.cpp)
 add_library(laplace_catalogue OBJECT src/model/catalogue/univariate_laws.cpp src/model/catalogue/vector_laws.cpp)
 add_library(Laplace::catalogue ALIAS laplace_catalogue)
 target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
+
+# The laws of blocks of coefficients as compiled penalties (include/laplace/model/block_penalties.hpp). The units launch
+# no kernel, but read the headers of the laws and of the engine, so a CUDA build compiles them with nvcc. The penalties
+# over a matrix structure are one source compiled per law (0 to 3) and per group of structures (0 to 3).
+set(laplace_block_law_sources src/model/block_laws/make_penalty_terms.cpp src/model/block_laws/block_values.cpp
+  src/model/block_laws/gaussian_penalties.cpp src/model/block_laws/kinked_penalties.cpp
+  src/model/block_laws/smooth_penalties.cpp src/model/block_laws/skewed_penalties.cpp
+  src/model/block_laws/nonconvex_penalties.cpp src/model/block_laws/quadratic_penalty.cpp)
+laplace_kokkos_sources(${laplace_block_law_sources} src/model/block_laws/elliptical_penalties.cpp)
+add_library(laplace_block_laws STATIC ${laplace_block_law_sources})
+add_library(Laplace::block_laws ALIAS laplace_block_laws)
+target_link_libraries(laplace_block_laws PUBLIC laplace laplace_model laplace_dense)
+foreach(law RANGE 0 3)
+  foreach(group RANGE 0 3)
+    add_library(laplace_block_law_${law}_${group} OBJECT src/model/block_laws/elliptical_penalties.cpp)
+    target_link_libraries(laplace_block_law_${law}_${group} PRIVATE laplace laplace_model)
+    target_compile_definitions(laplace_block_law_${law}_${group} PRIVATE LAPLACE_BLOCK_LAW=${law}
+      LAPLACE_BLOCK_GROUP=${group})
+    target_sources(laplace_block_laws PRIVATE $<TARGET_OBJECTS:laplace_block_law_${law}_${group}>)
+  endforeach()
+endforeach()
 
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)

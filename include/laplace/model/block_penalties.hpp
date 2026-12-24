@@ -1,0 +1,105 @@
+// The compiled side of the law of a block: from the table made by describe_block_law() to the penalty terms of the
+// engine, the numbers of its hyperparameters on their three scales, their starts, and the covariance that they give.
+//
+// Host code in the CMake target Laplace::block_laws, which compiles every penalty type of the closed list; this header
+// names no penalty type.
+#pragma once
+
+#include <vector>
+
+#include <laplace/bijector/scalar.hpp>
+#include <laplace/engine/penalty_term.hpp>
+#include <laplace/model/block_laws.hpp>
+
+namespace laplace::model {
+
+/// \ingroup model_block_laws
+/// \brief The bijector that a description names.
+/// \throw laplace::model::model_error If there is no map with the name, or it is not given as many numbers as it takes.
+bijector::scalar_bijector scalar_bijector_of(const map_description& map);
+
+/// \ingroup model_block_laws
+/// \brief The map of the free coordinate of a hyperparameter, as the engine takes it.
+engine::penalty_hyperparameter engine_hyperparameter(const block_hyperparameter& h);
+
+/// \ingroup model_block_laws
+/// \brief The free coordinate of a natural value: `default_link` of it.
+double hyperparameter_free_value(const block_hyperparameter& h, double natural);
+/// \ingroup model_block_laws
+/// \brief The natural value of a free coordinate.
+double hyperparameter_natural_value(const block_hyperparameter& h, double free);
+/// \ingroup model_block_laws
+/// \brief The derivative of the natural value in the free coordinate, which takes a standard error from one to the other.
+double hyperparameter_natural_derivative(const block_hyperparameter& h, double free);
+/// \ingroup model_block_laws
+/// \brief The number that the engine keeps for a natural value.
+double hyperparameter_engine_value(const block_hyperparameter& h, double natural);
+
+/// \ingroup model_block_laws
+/// \brief A square matrix of the data, by rows.
+struct block_matrix {
+  int size = 0;                 ///< the number of rows
+  std::vector<double> entries;  ///< `size * size` numbers, by rows
+};
+
+/// \ingroup model_block_laws
+/// \brief The penalty terms of a block: one for the law of the whole block, or one per coordinate.
+/// \param table The law of the block, from describe_block_law().
+/// \param replicates The coefficients of each copy of the block, one per coordinate, as coordinates of the model.
+/// \param outer Per hyperparameter, the outer coordinate that it reads, or -1 where it is held.
+/// \param natural Per hyperparameter, its natural value; read only where `outer` is -1.
+/// \param matrices The matrices that the law reads, as many as `table.matrices`.
+/// \return The terms, in the order of `table.laws`. They own what they read, and so do the copies of their
+/// penalties made by `clone()`: neither the arguments nor the terms have to outlive them.
+/// \throw laplace::model::model_error If a count is wrong, a held value is outside its domain, or a matrix is not
+/// symmetric and positive semidefinite.
+std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table& table,
+                                                           const std::vector<std::vector<int>>& replicates,
+                                                           const std::vector<int>& outer,
+                                                           const std::vector<double>& natural,
+                                                           const std::vector<block_matrix>& matrices = {});
+
+/// \ingroup model_block_laws
+/// \brief The free coordinates from which the hyperparameters start.
+///
+/// A held value is itself, and candidates give the first of them. An estimated one starts so that the coefficients have
+/// the standard deviations `sd`, no correlation, and the shape that its law starts from. A scale that several coordinates
+/// share starts from the root mean square of theirs, each times its weight; that of a law of differences reads `sd` as
+/// the standard deviations of the differences. A weight of a matrix starts at its trace ratio.
+/// \param table The law of the block.
+/// \param sd The standard deviation of each coordinate, positive.
+/// \param trace_ratios One positive number per matrix of a `quadratic` law: the trace of the information of the
+/// coefficients over that of the matrix. Read only when such a weight is estimated.
+/// \return One free coordinate per hyperparameter.
+/// \throw laplace::model::model_error If a length is wrong, a number is not positive, or a trace ratio is needed and not
+/// given.
+std::vector<double> block_start_values(const block_law_table& table, const std::vector<double>& sd,
+                                       const std::vector<double>& trace_ratios = {});
+
+/// \ingroup model_block_laws
+/// \brief The standard deviations and the correlations of the coordinates of a block.
+struct block_covariance {
+  std::vector<double> sd;           ///< one standard deviation per coordinate
+  std::vector<double> correlation;  ///< the correlation matrix, by rows
+};
+
+/// \ingroup model_block_laws
+/// \brief The standard deviations and correlations that the law gives to the coordinates.
+/// \param table The law of the block, of the form block_law_form::elliptical.
+/// \param free One free coordinate per hyperparameter.
+/// \throw laplace::model::model_error If the law has another form or the number of coordinates is wrong.
+block_covariance covariance_of_block(const block_law_table& table, const std::vector<double>& free);
+
+/// \ingroup model_block_laws
+/// \brief The free coordinates that give a covariance, or the closest to it that the structure can give.
+///
+/// The parameters of the matrix are read by the `params_from_matrix()` of its structure, whose correlations stay within
+/// 0.99 of zero and which raises a variance or an eigenvalue below 1e-6 of the largest; a shape keeps the value that it has in `free`.
+/// \param table The law of the block, of the form block_law_form::elliptical.
+/// \param covariance The standard deviations, positive, and a positive definite correlation matrix.
+/// \param[in,out] free One free coordinate per hyperparameter.
+/// \throw laplace::model::model_error If the law has another form, a length is wrong or the matrix is not positive
+/// definite.
+void set_block_covariance(const block_law_table& table, const block_covariance& covariance, std::vector<double>& free);
+
+}  // namespace laplace::model

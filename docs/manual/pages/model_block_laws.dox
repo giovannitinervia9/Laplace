@@ -1,0 +1,107 @@
+/**
+\defgroup model_block_laws Laws of blocks
+\brief The law of a block of coefficients: its hyperparameters by name, and its penalty.
+
+A block is a list of coefficients that have a law together: the effects of one level of a grouping, the coefficients of a smooth term, a set of penalized coefficients. The penalty of the block is minus the logarithm of the density of that law, so a ridge, a lasso or a group lasso is the name of a law. Two headers read such a law:
+
+- `<laplace/model/block_laws.hpp>`, in the CMake target `Laplace::model`, turns the description into a \ref laplace::model::block_law_table "table": the penalty it stands for and its hyperparameters with their names, domains, links and settings. The laws of one number are looked up in the \ref model_catalogue "catalogue", so the program must link `Laplace::catalogue` too.
+- `<laplace/model/block_penalties.hpp>`, in the target `Laplace::block_laws`, makes the \ref laplace::engine::penalty_term "penalty terms" of the table, converts the numbers of the hyperparameters, gives their starts, and the standard deviations and correlations of the block.
+
+In the example `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::block_law_table table = lm::describe_block_law(
+    {{lm::mvgaussian_distrib(lm::scaled_structure(lm::ar1_correlation()))}, {"intercept", "x"}});
+for (const lm::block_hyperparameter& h : table.hyperparameters) std::puts(h.name.c_str());
+
+// 2 levels with 2 coefficients each, which are the coordinates 3 to 6 of the model
+auto terms = lm::make_block_penalty_terms(table, {{3, 4}, {5, 6}}, {0, 1, 2}, {0.0, 0.0, 0.0});
+std::vector<double> start = lm::block_start_values(table, {0.5, 0.1});
+\endcode
+
+prints
+
+\code{.unparsed}
+sd[intercept]
+sd[x]
+correlation
+\endcode
+
+## The laws
+
+| Law | Hyperparameters | Penalty |
+|---|---|---|
+| `mvgaussian` | those of its structure | the Gaussian over a covariance matrix |
+| `mvgaussian2` | those of its structure | the Gaussian over a precision matrix |
+| `mvpowerexp`, `mvpowerexp2` | those of the structure, `beta` | the power exponential over a scale matrix, or over its inverse; kinks |
+| `group_lasso` | `sigma` | `mvpowerexp` with \f$\Sigma = \sigma^2 I\f$ and \f$\beta = 1/2\f$: the Euclidean norm of the block over \f$2\sigma\f$; kinks |
+| `quadratic` | `lambda`, or `lambda[1]`, `lambda[2]` and so on | the Gaussian with precision \f$\sum_k \lambda_k S_k\f$, \f$S_k\f$ given matrices |
+| `ridge` | `sigma` | `gaussian1` |
+| `lasso` | `lambda` | `laplace2`; kinks |
+| `elastic_net` | `lambda`, `alpha` | `enet`; kinks |
+| `scad` | `lambda`, `a` | the penalty alone, which is not minus the logarithm of a density; kinks |
+| `mcp` | `lambda`, `gamma` | as for `scad`; kinks |
+| `gaussian1`, `gaussian2`, `gaussian3`, `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel`, `skewnormal` | those of the law | independent coefficients |
+| `laplace1`, `laplace2`, `enet`, `powerexp` | those of the law | independent coefficients; kinks |
+
+A law of one number is that of every coefficient, with one set of hyperparameters. With one law per coordinate the coefficients are independent, each with its own hyperparameters, named `<coordinate>.<parameter>`.
+
+The location of the law, `mu`, is zero. It can be held at another value, in the joint laws also coordinate by coordinate as `<coordinate>.mu`, and it cannot be estimated. The laws with a name of their own (`ridge`, `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `quadratic`) have no location.
+
+## Weights and differences
+
+For the laws of independent coefficients, `scad` and `mcp` the law can be that of each coefficient times a positive weight, or that of the differences of order 1, 2 or 3 between consecutive coefficients. The two are not combined, and the joint laws take neither. `random_walk_structure(k)` on `mvgaussian` is the Gaussian law of the differences of order \f$k\f$; its hyperparameter is `sd`.
+
+## The structures
+
+| Structure | Hyperparameters |
+|---|---|
+| `diagonal_structure()` | `sd[c]`, one per coordinate c |
+| `scaled_identity_structure()` | `sd` |
+| `scaled_structure(R)` | `sd[c]`, then those of the correlation R |
+| `common_scale_structure(R)` | `sd`, then those of R |
+| `correlation_inverse_structure(R)` | those of R |
+| `unstructured_structure()`, `matrix_log_structure()` | `covariance[k]`, free coordinates |
+| `factor_structure(m)` | `loading[c,f]`, `unique_sd[c]` |
+| `ar1_correlation()`, `compound_symmetry_correlation()` | `correlation` |
+| `toeplitz_correlation()`, `unstructured_correlation()`, `matrix_log_correlation()`, `graph_correlation(edges)` | `correlation[k]`, free coordinates |
+| `known_precision(K)`, on `mvgaussian` | `sd`: the precision is \f$K / \mathrm{sd}^2\f$ |
+
+Without a structure a joint law has `scaled_structure(unstructured_correlation())`. A correlation by itself fixes the variances at 1. `graph_correlation(edges)` is zero for every pair that is not in `edges`; in `mvgaussian2` and `mvpowerexp2` the zeros are in the precision. With two coordinates every correlation has the one parameter `correlation`, which is the correlation. With one coordinate a scaled structure has its standard deviation only.
+
+In `mvgaussian2` and `mvpowerexp2` the matrix is a precision, and the same parameters are other quantities: `sd` becomes `root_precision`, `correlation` `precision_correlation`, `covariance` `precision`, `loading` `precision_loading` and `unique_sd` `unique_root_precision`.
+
+## Settings
+
+A hyperparameter is estimated unless it is held or given candidates. A setting on the name without its label (`sd`) holds for every copy that has no setting of its own. The hyperparameters of a law with kinks cannot be estimated and have no default value: a description that gives neither a value nor candidates is refused.
+
+## Three scales
+
+Each hyperparameter is one number on three scales:
+
+- the **natural** value \f$v\f$, in which settings are written;
+- the **free** coordinate \f$u = g(v)\f$, on the whole real line, \f$g\f$ the `default_link` of the hyperparameter;
+- the number that the engine keeps, which is \f$v\f$ for a parameter of a law, \f$u\f$ for a parameter of a matrix or a weight \f$\lambda_k\f$, and \f$-2u\f$ for the `sd` of a known precision. `outer_map` is the map from this number to \f$u\f$, and engine_hyperparameter() gives it as the engine takes it.
+
+hyperparameter_natural_derivative() is \f$dv/du\f$, which takes a standard error of \f$u\f$ to one of \f$v\f$.
+
+Two hyperparameters can be one only when the domains, the links and the maps agree; check_shared_hyperparameters() refuses the others.
+
+## Starts
+
+block_start_values() takes a standard deviation \f$s_i\f$ for each coordinate, since an intercept and a slope of one block have different units. A matrix starts at the diagonal matrix of the \f$s_i^2\f$, or at the identity when the structure has no scale. A factor structure reaches it with the first coordinate of each factor loaded by \f$s_i/2\f$, because with all loadings at zero the likelihood has no slope in them. A scale that several coordinates share, that of a structure with one scale, of a known precision or of one law of all the coefficients, starts from the root mean square of the \f$s_i\f$, each times the weight of its coordinate. With one law per coordinate each law has its own \f$s_i\f$. A law of differences takes the \f$s_i\f$ as standard deviations of the differences.
+
+A law of one number starts from the values that its `start_value()` gives to a Gaussian sample with that standard deviation. The weight \f$\lambda_k\f$ of a matrix \f$S_k\f$ starts at the ratio between the trace of the information of the coefficients and that of \f$S_k\f$; the ratio is an argument, and its absence is an error.
+
+## What a term owns
+
+The terms of make_block_penalty_terms() own the held location, the weights and the matrices that their penalties read, and so do the copies made by `clone()`. Neither the arguments nor the terms have to outlive a copy.
+
+## Standard deviations and correlations
+
+covariance_of_block() gives the standard deviations and the correlations of the coefficients under a joint law. For `mvpowerexp` they count the shape: with \f$d\f$ coordinates the variance is the diagonal of \f$\Sigma\f$ times \f$2^{1/\beta}\,\Gamma(\tfrac{d+2}{2\beta}) / (d\,\Gamma(\tfrac{d}{2\beta}))\f$. set_block_covariance() goes back. It reads the matrix with the `params_from_matrix()` of the structure, which keeps correlations within 0.99 of zero, raises a variance or an eigenvalue below \f$10^{-6}\f$ of the largest, and gives the factor structure an approximate fit.
+
+## Accuracy
+
+The penalties are those of the types in \ref penalty "the penalty module", and their accuracy is given there. On gcc the value and the derivatives in the hyperparameters of the four joint laws over every structure, with 4 coordinates, of `quadratic` and of the laws of independent coefficients, with weights and with differences of the three orders, are equal to the last digit to those of the same types written out in a program. So are the derivatives in the coefficients of the smooth laws. A natural value that goes to the free scale and back changes by at most \f$3.8 \times 10^{-16}\f$, relative to the value. Standard deviations and correlations of 2, 3 and 4 coordinates that go to the hyperparameters and back change by at most \f$1.6 \times 10^{-15}\f$, relative for the first and absolute for the second, for every structure but the factors.
+*/

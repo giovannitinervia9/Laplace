@@ -145,7 +145,8 @@ include/laplace/       the library headers
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
 src/model/             the data, the description of a model by name, its validation and the catalogue of laws (compiled,
-                       standard library only); catalogue/ enters the laws of distrib/
+                       standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
+                       the penalties of the laws of blocks (reads the engine)
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
                        laplace_tests_model)
   data/reference/      mpmath reference values, as hex doubles

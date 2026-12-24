@@ -1,0 +1,304 @@
+// The hyperparameters of a block on their three scales, their starts, and the covariance that they give.
+#include "structure_types.hpp"
+
+#include <laplace/distrib/cauchy.hpp>
+#include <laplace/distrib/detail/mvpowerexp_common.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/gaussian2.hpp>
+#include <laplace/distrib/gaussian3.hpp>
+#include <laplace/distrib/gumbel.hpp>
+#include <laplace/distrib/logistic.hpp>
+#include <laplace/distrib/pseudohuber.hpp>
+#include <laplace/distrib/skewnormal.hpp>
+#include <laplace/distrib/student_t1.hpp>
+#include <laplace/distrib/student_t2.hpp>
+#include <laplace/model/block_penalties.hpp>
+
+#include "../map_values.hpp"
+#include "../name_list.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <map>
+#include <string>
+
+namespace laplace::model {
+namespace {
+
+using namespace detail_block;
+using detail_names::listed_names;
+using detail_names::number_text;
+using code = model_error_code;
+using bijector::scalar_bijector;
+
+// ---------------------------------------------------------------- starts
+
+// What a Gaussian sample of standard deviation sd and mean zero has.
+distrib::distrib_sample_summary gaussian_summary(double sd) {
+  distrib::distrib_sample_summary s;
+  s.variance = sd * sd;
+  s.upper_quartile = 0.6744897501960817 * sd;
+  s.lower_quartile = -s.upper_quartile;
+  s.mean_abs_dev_median = 0.7978845608028654 * sd;
+  return s;
+}
+
+template <class D>
+std::vector<double> law_start(double sd) {
+  const auto theta = distrib::distrib_param_values(D{}.start_value(gaussian_summary(sd)));
+  std::vector<double> natural;
+  for (int j = 1; j < D::n_params; ++j) natural.push_back(theta[j]);
+  return natural;
+}
+
+// The natural values, without the location, of a law whose parameters can be estimated.
+std::vector<double> natural_start(const std::string& law, double sd) {
+  using namespace distrib;
+  static const std::map<std::string, std::vector<double> (*)(double)> starts = {
+      {"cauchy", law_start<cauchy_distrib>},           {"gaussian1", law_start<gaussian1_distrib>},
+      {"gaussian2", law_start<gaussian2_distrib>},     {"gaussian3", law_start<gaussian3_distrib>},
+      {"gumbel", law_start<gumbel_distrib>},           {"logistic", law_start<logistic_distrib>},
+      {"pseudohuber", law_start<pseudohuber_distrib>}, {"skewnormal", law_start<skewnormal_distrib>},
+      {"student_t1", law_start<student_t1_distrib>},   {"student_t2", law_start<student_t2_distrib>}};
+  const auto at = starts.find(law);
+  return at == starts.end() ? std::vector<double>{} : at->second(sd);
+}
+
+// ---------------------------------------------------------------- matrices
+
+bool is_precision(const block_law_entry& e) { return e.law.ends_with('2'); }
+
+const block_law_entry& elliptical_entry(const block_law_table& t) {
+  if (t.laws.size() != 1 || t.laws.front().form != block_law_form::elliptical)
+    throw model_error(code::not_applicable, {},
+                      "only a law with a matrix structure has standard deviations and correlations of its own");
+  return t.laws.front();
+}
+
+void check_free(const block_law_table& t, const std::vector<double>& free) {
+  if (free.size() != t.hyperparameters.size())
+    throw model_error(code::length_mismatch, {},
+                      std::to_string(free.size()) + " free coordinates for " + std::to_string(t.hyperparameters.size()) +
+                          " hyperparameters");
+}
+
+// The standard deviation of a coordinate over the scale of the law: 1 but for a power exponential, whose shape is its
+// last hyperparameter or a constant.
+double deviation_factor(const block_law_table& t, const std::vector<double>& free) {
+  const block_law_entry& e = t.laws.front();
+  if (!e.law.starts_with("mvpowerexp")) return 1.0;
+  const double shape = e.constants.empty() ? hyperparameter_natural_value(t.hyperparameters.back(), free.back()) : e.constants.front();
+  return std::sqrt(distrib::detail_mvpowerexp::covariance_factor(static_cast<int>(t.coordinates.size()), shape));
+}
+
+// Writes into `free` the parameters of the matrix nearest to a packed covariance.
+void read_matrix(const block_law_entry& e, int d, std::vector<double> packed, std::vector<double>& free) {
+  if (is_precision(e)) {
+    std::vector<double> full(static_cast<std::size_t>(d * d));
+    bijector::detail_matrix_log::unpack_matrix(d, packed.data(), full.data());
+    for (int j = 0; j < d; ++j) {
+      std::vector<double> unit(static_cast<std::size_t>(d), 0.0);
+      unit[static_cast<std::size_t>(j)] = 1.0;
+      const std::vector<double> column = pdmat::detail_pdmat::spd_solve_small(d, full, unit);
+      for (int i = j; i < d; ++i) packed[static_cast<std::size_t>(pdmat::packed_index(i, j))] = column[static_cast<std::size_t>(i)];
+    }
+  }
+  with_structure(e.structure, d, [&](const auto& s) { s.params_from_matrix(packed.data(), free.data()); });
+}
+
+// Writes into `free` the parameters of the diagonal matrix with the standard deviations `sd`, or `common` where the
+// structure has one scale. The scales are written and not read from a matrix, because params_from_matrix() raises a
+// variance below 1e-6 of the largest, which the units of an intercept and of a slope can ask for.
+void start_matrix(const block_law_entry& e, const std::vector<double>& sd, double common, std::vector<double>& free) {
+  const int d = static_cast<int>(sd.size());
+  const std::string& name = e.structure.name;
+  const double sign = is_precision(e) ? -1.0 : 1.0;
+  const auto scale = [&](int i) { return sign * std::log(sd[static_cast<std::size_t>(i)]); };
+  if (name == "factor") {
+    // each factor gives its first coordinate half the standard deviation: with loadings of zero the criterion would
+    // have no slope in them
+    std::size_t k = 0;
+    for (int i = 0; i < d; ++i)
+      for (int j = 0; j <= i && j < e.structure.factors; ++j, ++k)
+        if (i == j) free[k] = scale(i) + std::log(0.5);
+    for (int i = 0; i < d; ++i) free[k++] = scale(i) + (i < e.structure.factors ? 0.5 * std::log(0.75) : 0.0);
+    return;
+  }
+  std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)), 0.0);
+  for (int i = 0; i < d; ++i) packed[static_cast<std::size_t>(pdmat::packed_index(i, i))] = 1.0;
+  with_structure(e.structure, d, [&](const auto& s) { s.params_from_matrix(packed.data(), free.data()); });
+  if (name == "scaled_identity" || name == "common_scale") {
+    free[0] = sign * std::log(common);
+  } else if (name == "diagonal" || name == "scaled") {
+    for (int i = 0; i < d; ++i) free[static_cast<std::size_t>(i)] = scale(i);
+  } else if (name == "unstructured" || name == "matrix_log") {
+    const double power = name == "matrix_log" ? 2.0 : 1.0;  // the logarithm of the matrix, or of its Cholesky factor
+    for (int i = 0; i < d; ++i) free[static_cast<std::size_t>(pdmat::packed_index(i, i))] = power * scale(i);
+  }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- the three scales
+
+scalar_bijector scalar_bijector_of(const map_description& m) {
+  using map = bijector::scalar_bijector_map;
+  static const std::map<std::string, map> names = {
+      {"identity", map::identity}, {"log", map::log},         {"logit", map::logit},     {"probit", map::probit},
+      {"cauchit", map::cauchit},   {"cloglog", map::cloglog}, {"loglog", map::loglog},   {"inverse", map::inverse},
+      {"inverse_sq", map::inverse_sq}, {"sqrt", map::sqrt},   {"atanh", map::atanh},     {"asinh", map::asinh}};
+  const auto known = detail_maps::map_table().find(m.name);
+  if (known == detail_maps::map_table().end()) {
+    std::vector<std::string> all;
+    for (const auto& [name, count] : detail_maps::map_table()) all.push_back(name);
+    throw model_error(code::unknown_name, {},
+                      "there is no map " + detail_names::quoted(m.name) + "; the maps are " + listed_names(all, m.name));
+  }
+  std::string fault;
+  if (static_cast<int>(m.numbers.size()) != known->second)
+    fault = "it takes " + std::to_string(known->second) + " numbers, not " + std::to_string(m.numbers.size());
+  else
+    fault = detail_maps::map_fault(m);
+  if (!fault.empty()) throw model_error(code::invalid_number, {}, "the map " + detail_names::quoted(m.name) + ": " + fault);
+  if (const auto at = names.find(m.name); at != names.end()) return scalar_bijector{at->second};
+  const double a = m.numbers.front();
+  if (m.name == "affine") return scalar_bijector::affine(a, m.numbers[1]);
+  if (m.name == "bounded") return scalar_bijector::bounded(a, m.numbers[1]);
+  if (m.name == "power") return scalar_bijector::power(a);
+  if (m.name == "softplus") return scalar_bijector::softplus(a);
+  if (m.name == "lower_bounded") return scalar_bijector::lower_bounded(a);
+  if (m.name == "upper_bounded") return scalar_bijector::upper_bounded(a);
+  if (m.name == "box_cox") return scalar_bijector::box_cox(a);
+  return scalar_bijector::yeo_johnson(a);
+}
+
+engine::penalty_hyperparameter engine_hyperparameter(const block_hyperparameter& h) {
+  return {scalar_bijector_of(h.outer_map)};
+}
+
+double hyperparameter_free_value(const block_hyperparameter& h, double natural) {
+  return scalar_bijector_of(h.default_link).forward(natural);
+}
+
+double hyperparameter_natural_value(const block_hyperparameter& h, double free) {
+  return scalar_bijector_of(h.default_link).inverse(free);
+}
+
+double hyperparameter_natural_derivative(const block_hyperparameter& h, double free) {
+  return scalar_bijector_of(h.default_link).inverse_d1(free);
+}
+
+double hyperparameter_engine_value(const block_hyperparameter& h, double natural) {
+  if (h.outer_map == h.default_link) return natural;
+  return scalar_bijector_of(h.outer_map).inverse(hyperparameter_free_value(h, natural));
+}
+
+std::vector<double> block_start_values(const block_law_table& t, const std::vector<double>& sd,
+                                       const std::vector<double>& trace_ratios) {
+  const std::size_t d = t.coordinates.size();
+  if (sd.size() != d)
+    throw model_error(code::length_mismatch, {},
+                      "block_start_values: " + std::to_string(sd.size()) + " standard deviations for " +
+                          std::to_string(d) + " coordinates");
+  std::vector<double> scaled = sd;  // those of the coefficients times their weights, of which the law is
+  for (std::size_t i = 0; i < d; ++i) {
+    if (!(sd[i] > 0.0) || !std::isfinite(sd[i]))
+      throw model_error(code::invalid_number, {}, "block_start_values: the standard deviations must be positive");
+    if (!t.weights.empty()) scaled[i] *= t.weights[i];
+  }
+  // one scale for all the coordinates: the root mean square
+  double top = 0.0, squares = 0.0;
+  for (const double s : scaled) top = std::fmax(top, s);
+  for (const double s : scaled) squares += (s / top) * (s / top);
+  const double common = top * std::sqrt(squares / static_cast<double>(d));
+
+  std::vector<double> free(t.hyperparameters.size(), 0.0);
+  std::size_t first = 0;
+  for (std::size_t l = 0; l < t.laws.size(); ++l) {
+    const block_law_entry& e = t.laws[l];
+    std::size_t count = 0;
+    while (first + count < free.size() && t.hyperparameters[first + count].law == static_cast<int>(l)) ++count;
+    if (e.form == block_law_form::elliptical) {
+      start_matrix(e, sd, common, free);
+    } else if (e.form == block_law_form::independent) {
+      const std::vector<double> natural = natural_start(e.law, t.laws.size() > 1 ? scaled[l] : common);
+      for (std::size_t k = 0; k < natural.size(); ++k)
+        free[first + k] = hyperparameter_free_value(t.hyperparameters[first + k], natural[k]);
+    } else if (e.form == block_law_form::quadratic && count == 1) {
+      free[first] = std::log(common);  // the scale of a known precision; a weight is set below
+    }
+    first += count;
+  }
+  std::size_t weight = 0;
+  for (std::size_t k = 0; k < free.size(); ++k) {
+    const block_hyperparameter& h = t.hyperparameters[k];
+    const std::size_t ratio = h.start == block_start_rule::trace_ratio ? weight++ : 0;
+    if (h.setting.state != hyper_state::estimate) {
+      free[k] = hyperparameter_free_value(h, h.setting.grid ? h.setting.grid->from : h.setting.values.front());
+    } else if (h.start == block_start_rule::trace_ratio) {
+      if (ratio >= trace_ratios.size())
+        throw model_error(code::missing_statement, {.parameter = h.name},
+                          detail_names::quoted(h.name) + " starts from the ratio between the trace of the information and that of its "
+                                           "matrix, which is not given");
+      if (!(trace_ratios[ratio] > 0.0) || !std::isfinite(trace_ratios[ratio]))
+        throw model_error(code::invalid_number, {.parameter = h.name},
+                          detail_names::quoted(h.name) + " cannot start from the trace ratio " + number_text(trace_ratios[ratio]));
+      free[k] = hyperparameter_free_value(h, trace_ratios[ratio]);
+    }
+  }
+  return free;
+}
+
+// ---------------------------------------------------------------- the covariance
+
+block_covariance covariance_of_block(const block_law_table& t, const std::vector<double>& free) {
+  const block_law_entry& e = elliptical_entry(t);
+  check_free(t, free);
+  const int d = static_cast<int>(t.coordinates.size());
+  std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)));
+  with_structure(e.structure, d, [&](const auto& s) {
+    std::vector<double> w(static_cast<std::size_t>(s.scratch_size()) + 1);
+    if (is_precision(e)) s.inverse(free.data(), packed.data(), w.data());
+    else s.matrix(free.data(), packed.data(), w.data());
+  });
+  const auto at = [&](int i, int j) { return packed[static_cast<std::size_t>(pdmat::packed_index(i, j))]; };
+  const double factor = deviation_factor(t, free);
+  block_covariance c;
+  for (int i = 0; i < d; ++i) c.sd.push_back(factor * std::sqrt(at(i, i)));
+  for (int i = 0; i < d; ++i)
+    for (int j = 0; j < d; ++j)
+      c.correlation.push_back(i == j ? 1.0 : at(std::max(i, j), std::min(i, j)) / std::sqrt(at(i, i) * at(j, j)));
+  return c;
+}
+
+void set_block_covariance(const block_law_table& t, const block_covariance& c, std::vector<double>& free) {
+  const block_law_entry& e = elliptical_entry(t);
+  check_free(t, free);
+  const std::size_t size = t.coordinates.size();
+  const int d = static_cast<int>(size);
+  if (c.sd.size() != size || c.correlation.size() != size * size)
+    throw model_error(code::length_mismatch, {},
+                      "set_block_covariance: " + std::to_string(size) +
+                          " standard deviations and as many rows and columns of correlations are needed");
+  std::vector<double> full(size * size);
+  for (std::size_t i = 0; i < size; ++i)
+    for (std::size_t j = 0; j < size; ++j) full[i * size + j] = c.correlation[i * size + j];
+  pdmat::detail_pdmat::fa_cholesky(d, full.data());  // a pivot is not positive when the matrix is not
+  bool valid = true;
+  for (std::size_t i = 0; i < size; ++i) valid = valid && c.sd[i] > 0.0 && std::isfinite(c.sd[i]) && full[i * size + i] > 0.0;
+  if (!valid)
+    throw model_error(code::invalid_number, {},
+                      "set_block_covariance: the standard deviations must be positive and the correlation matrix "
+                      "positive definite");
+  const double factor = deviation_factor(t, free);
+  std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)));
+  for (int i = 0; i < d; ++i)
+    for (int j = 0; j <= i; ++j) {
+      const std::size_t a = static_cast<std::size_t>(i), b = static_cast<std::size_t>(j);
+      packed[static_cast<std::size_t>(pdmat::packed_index(i, j))] =
+          c.sd[a] / factor * (c.sd[b] / factor) * c.correlation[a * size + b];
+    }
+  read_matrix(e, d, std::move(packed), free);
+}
+
+}  // namespace laplace::model
