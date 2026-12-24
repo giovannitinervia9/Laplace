@@ -44,7 +44,7 @@ One fault can lead to a second one: a coordinate of a block with a mistyped name
 | the response and its law | the number of columns, the data that the law asks for, and properties that its kind does not take: a transformation or a censored value of an angle, mass added to a point of a continuous law, a truncation that leaves no value | `length_mismatch`, `missing_statement`, `not_applicable`, `outside_support` |
 | statements that exclude each other | an equation for a parameter that is held or chosen among candidates, two settings of one hyperparameter, a role for held coefficients, a structure beside a law | `contradictory_statement` |
 | roles | `on_criterion` for coefficients that have a law, which are always integrated | `not_applicable` |
-| options | dimensions, degrees, orders, lags, groups and weights of a penalty | `invalid_number`, `length_mismatch`, `bounds_out_of_order` |
+| options | dimensions, degrees, orders, lags, groups and weights of a penalty; the period of a periodic basis, which must be given | `invalid_number`, `length_mismatch`, `bounds_out_of_order`, `missing_statement`, `not_applicable` |
 | coefficients that no data can tell apart | the constant twice in an equation, a column twice, a column that is constant beside a constant, components without any difference | `not_identified` |
 | parts of the model | values, parameters and levels that read each other in a circle; a value, a coordinate or a level that is declared and stands in no equation | `cyclic_definition`, `missing_statement` |
 | parts that cannot be fitted together | see below | `unsupported_combination` |

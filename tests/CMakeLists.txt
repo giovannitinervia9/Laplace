@@ -676,6 +676,8 @@ endforeach()
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
 laplace_kokkos_sources(model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
+  model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
+  model/test_lower_groupings.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
   model/test_block_values.cpp model/test_block_refusals.cpp)
@@ -689,12 +691,13 @@ add_executable(laplace_tests_model main.cpp
   model/test_catalogue_vector.cpp model/test_catalogue_vector_types.cpp
   model/test_validate_models.cpp model/test_validate_law.cpp model/test_validate_terms.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
-  model/test_validate_refusals.cpp
+  model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
+  model/test_lower_smooths.cpp model/test_lower_groupings.cpp model/test_link_value.cpp
   model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp)
-target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::catalogue
-  laplace_doctest)
+target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::lowering
+  Laplace::catalogue laplace_doctest)
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
   LAPLACE_TEST_MODEL_DIR="${PROJECT_SOURCE_DIR}/tests/data/model")
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)

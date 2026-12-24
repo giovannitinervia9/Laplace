@@ -421,6 +421,17 @@ void model_check::check_basis(const smooth_margin& s, const check_place& at) {
   else if (s.degree && s.dimension && *s.dimension >= 1 && *s.dimension <= *s.degree)
     bad("splines of degree " + std::to_string(*s.degree) + " need a dimension above it, not " +
         std::to_string(*s.dimension));
+  const bool periodic = s.basis == smooth_basis::cyclic || s.basis == smooth_basis::fourier;
+  if (!periodic && (s.period || s.origin))
+    refuse(model_error_code::not_applicable, at,
+           std::string("the basis is not periodic and takes no ") + (s.period ? "`period`" : "`origin`"));
+  else if (periodic && !s.period)
+    refuse(model_error_code::missing_statement, at,
+           "a periodic basis needs its period, which the range of the data does not give",
+           "Give `period`: months 1 to 12 have period 12, not the range 11");
+  else if (s.period && !(*s.period > 0.0 && std::isfinite(*s.period)))
+    bad("the period of the basis must be positive");
+  if (s.origin && !std::isfinite(*s.origin)) bad("the origin of the period is not a finite number");
   if (!s.penalty) return;
   const smooth_penalty& p = *s.penalty;
   if (p.kind == smooth_penalty_kind::derivative) {
@@ -446,7 +457,8 @@ void model_check::check(const smooth_content& c, const model_term&, const check_
   if (use_numeric(c.column, at) && data_)
     on_rows_.push_back([this, column = c.column, at] { check_varies(column, at, "it has no curve"); });
   check_by(c.options.by, at);
-  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty}, at);
+  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty, c.options.period, c.options.origin},
+              at);
   check_settings(c.options.hyper, at);
 }
 
@@ -724,7 +736,14 @@ void model_check::check(const recursion_level_content& c, const model_term&, con
 void model_check::check(const smooth_of_content& c, const model_term&, const check_place& at) {
   with_smooth_of_ = true;
   if (c.argument.terms.empty()) refuse(model_error_code::missing_statement, at, "the curve has no argument");
-  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty}, at);
+  // the period of a smooth of a value is the length of its interval
+  const bool periodic = c.options.basis == smooth_basis::cyclic || c.options.basis == smooth_basis::fourier;
+  if (periodic && !c.options.range)
+    refuse(model_error_code::missing_statement, at, "a periodic basis needs its period, which is the length of `range`",
+           "Give `range`");
+  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty,
+               periodic ? std::optional(1.0) : std::nullopt},
+              at);
   if (c.options.range && !(c.options.range->from < c.options.range->to))
     refuse(model_error_code::bounds_out_of_order, at,
            "the interval of the argument goes from " + number_text(c.options.range->from) + " to " +

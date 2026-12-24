@@ -45,6 +45,8 @@ TEST_CASE("terms: smooths") {
       {lm::smooth_term("t"), lm::smooth_term("u"), lm::smooth_term("t", {.basis = lm::smooth_basis::bspline}),
        lm::smooth_term("t", {.basis = lm::smooth_basis::cyclic}),
        lm::smooth_term("t", {.basis = lm::smooth_basis::fourier}),
+       lm::smooth_term("t", {.basis = lm::smooth_basis::cyclic, .period = 12.0}),
+       lm::smooth_term("t", {.basis = lm::smooth_basis::cyclic, .period = 12.0, .origin = 1.0}),
        lm::smooth_term("t", {.basis = lm::smooth_basis::legendre}), lm::smooth_term("t", {.dimension = 9}),
        lm::smooth_term("t", {.degree = 2}), lm::smooth_term("t", {.penalty = lm::derivative_penalty(1)}),
        lm::smooth_term("t", {.penalty = lm::derivative_penalty(2)}),
@@ -55,6 +57,8 @@ TEST_CASE("terms: smooths") {
        lm::tensor_smooth_term({"t", "u"}, {.margins = {{.dimension = 5}, {.dimension = 6}}}),
        lm::tensor_smooth_term({"t", "u"}, {.margins = {{.dimension = 6}, {.dimension = 5}}}),
        lm::tensor_smooth_term({"t", "u"}, {.margins = {{.basis = lm::smooth_basis::cyclic}, {}}}),
+       lm::tensor_smooth_term({"t", "u"}, {.margins = {{.basis = lm::smooth_basis::cyclic, .period = 12.0}, {}}}),
+       lm::tensor_smooth_term({"t", "u"}, {.margins = {{.basis = lm::smooth_basis::cyclic, .period = 12.0, .origin = 1.0}, {}}}),
        lm::tensor_smooth_term({"t", "u"}, {.margins = {{.degree = 1}, {.penalty = lm::derivative_penalty(1)}}}),
        lm::tensor_smooth_term({"t", "u"}, {.by = "g"}),
        lm::tensor_smooth_term({"t", "u"}, {.hyper = {{"smoothing[1]", lm::hold_value(2.0)}}})}));

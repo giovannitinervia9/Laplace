@@ -244,6 +244,14 @@ add_library(laplace_catalogue OBJECT src/model/catalogue/univariate_laws.cpp src
 add_library(Laplace::catalogue ALIAS laplace_catalogue)
 target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 
+# From a description by names to the model of the engine (include/laplace/model/plain_lowering.hpp). A library of its own,
+# because the engine's structures and the bases are in headers that include Kokkos, and Laplace::model is not to need it.
+# It launches no kernel and names no law; the constraint of a smooth calls the dense linear algebra.
+laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_smooth.cpp src/model/link_value.cpp)
+add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_smooth.cpp src/model/link_value.cpp)
+add_library(Laplace::lowering ALIAS laplace_lowering)
+target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_dense)
+
 # The laws of blocks of coefficients as compiled penalties (include/laplace/model/block_penalties.hpp). The units launch
 # no kernel, but read the headers of the laws and of the engine, so a CUDA build compiles them with nvcc. The penalties
 # over a matrix structure are one source compiled per law (0 to 3) and per group of structures (0 to 3).

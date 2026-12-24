@@ -109,6 +109,8 @@ struct smooth_options {
   std::optional<int> dimension{};           ///< the number of basis functions
   std::optional<int> degree{};              ///< the degree of the pieces of a spline
   std::optional<smooth_penalty> penalty{};  ///< the penalty
+  std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
+  std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
   std::string by{};                         ///< a factor: one curve per level; a number: a coefficient that varies
   hyper_settings hyper{};                   ///< the settings of its hyperparameters
   bool operator==(const smooth_options&) const = default;
@@ -120,6 +122,8 @@ struct smooth_margin {
   std::optional<int> dimension{};           ///< the number of basis functions
   std::optional<int> degree{};              ///< the degree of the pieces of a spline
   std::optional<smooth_penalty> penalty{};  ///< the penalty
+  std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
+  std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
   bool operator==(const smooth_margin&) const = default;
 };
 /// \ingroup model_terms

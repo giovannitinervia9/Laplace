@@ -1,0 +1,102 @@
+/**
+\defgroup model_lowering From a description to the engine's model
+\brief The linear predictors, coordinates, groupings and design rows of a description.
+
+The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients. In the examples `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::data_table data;
+data.add_column("y", std::vector<double>{1.5, 2.0, 0.5, 3.0});
+data.add_column("x", std::vector<double>{1.0, 2.0, 3.0, 4.0});
+data.add_factor("g", std::vector<int>{0, 0, 1, 1}, std::vector<std::string>{"a", "b"});
+
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g");
+const lm::lowered_model low = lm::lower_plain_model(m, data, lm::validate(m, data));
+for (const lm::lowered_coordinate& c : low.coordinates)
+  std::printf("%s | %s | %s\n", c.equation.c_str(), c.term.c_str(), c.label.c_str());
+\endcode
+
+prints
+
+\code{.unparsed}
+mu | intercept | intercept
+mu | linear(x) | x
+sigma | intercept | intercept
+mu | random(g) | g[a]
+mu | random(g) | g[b]
+\endcode
+
+The function is in the CMake target `Laplace::lowering`. It is host code that launches no kernel, but Kokkos must be initialized. A description is first checked by \ref model_validation "validate()", whose rows it takes; what is checked there is not checked again.
+
+## Parameters
+
+Parameter \f$p\f$ of the law, in the law's order, reads the linear predictor \f$p\f$ through its link. A link other than the identity is a node of the model. The matrix of a vector law, its shares and the points of mass are read by the law on a free scale of their own; they take no node, and no link other than their default one.
+
+A parameter without an equation has a constant. A parameter that the law holds at a value has a predictor without coordinates, whose offset is that value. An equation written for a name that several coordinates of a vector response share, such as `mu`, is the equation of each of them, with separate coefficients. A term of a declared value has one set of coefficients, whichever equations read the value.
+
+\ref laplace::model::link_value "link_value(link, eta)" of the header `<laplace/model/link_value.hpp>` gives the natural value of a parameter from the value of its equation, with the derivative. It takes every map of one number; `alr` takes several shares together and is refused.
+
+## Coordinates and labels
+
+`coordinates` gives, for every coordinate of the engine's model, its equation, its term and its label. The coordinates that belong to no grouping come first, in the order of the parameters and of the terms in each equation. Those of the groupings follow, level by level.
+
+| Term | Labels |
+|---|---|
+| intercept | `intercept` |
+| a numeric column `x` | `x` |
+| a matrix `X` | `X[1]`, `X[2]`, ... |
+| a factor `g` | `g[b]`, with the label of the level |
+| a smooth | `basis[1]`, `basis[2]`, ... |
+| a smooth by a factor `g` | `g[a], basis[1]`, ... |
+| effects of the levels of `g` | `g[a]` for the constant and `g[a], x` for the slope of `x` |
+| a block with a grouping | `g[a], slope`, with the name of its coordinate |
+| a block without a grouping | `slope`, or `copy[2], slope` when it has copies |
+
+Each coordinate has the list of the parameters that it feeds, as indices in `parameters`: those whose equations have it, directly or through a declared value. A level without rows feeds the same parameters as the others.
+
+A coefficient that the description holds keeps its coordinate and its place in the design. `held` lists the coordinate and the value, which a fit must keep fixed. A held constant or column does not count for the constraints of the smooths, because the data do not estimate it.
+
+Two terms of an equation with the same text are told apart by a number: the second is `random(g) (2)`. The coordinates of a block belong to no equation; their term is the name of the block. `terms` lists the terms and the blocks that have coordinates, and keeps in `source` a copy of the term of the description, with its law, its options and its roles.
+
+## Factors
+
+A factor has a coefficient for each level that has rows, minus one unless its coding is `full`. With the coding `treatment`, the default, the first level with rows is the reference. With `sum`, the coefficient of the last one is minus the sum of the others. A factor with a single level in the rows is refused, unless its coding is `full`.
+
+## Groupings
+
+The effects of the levels of a factor, whichever terms and equations have them, share one grouping. When the model has several, the one with the most levels is the first. Every level has its coordinates, also when it has no rows.
+
+A coordinate of a block read with `at("first")` takes the level that the column `first` names. The labels of the two factors are matched by name, and the column takes a grouping that reads the coordinates of the other. The engine holds four groupings, these included.
+
+## Smooths
+
+| Basis | Functions, by default | What the basis spans |
+|---|---|---|
+| `bspline` | 10 | piecewise polynomials between the smallest and the largest value of the rows |
+| `cyclic` | 10 | periodic piecewise polynomials |
+| `fourier` | 11, always an odd number | a constant, sines and cosines |
+| `legendre` | 10 | polynomials |
+
+Pieces have degree 3 unless the dimension is too small for it or the penalty needs more. A direction of a tensor smooth has 5 functions by default. The default penalty is on the second derivative, or on the first one for pieces of degree 1. The knots of a B-spline are equally spaced from the smallest to the largest value of the rows, and this interval is not widened. A periodic basis has the `period` that the description gives, from its `origin` or from the smallest value; rows outside the first period are taken back into it.
+
+Every basis contains the constant. When the equation has a constant as well, or an earlier smooth that kept it, the data cannot tell the two apart, and the smooth loses it:
+
+- a B-spline, periodic or not, loses its last function, which keeps its rows sparse;
+- the other bases, and the products of a tensor smooth, are multiplied by a matrix \f$T\f$ with orthonormal columns such that the curve sums to zero over the rows.
+
+A smooth that a numeric column multiplies contains that column instead of the constant, and it is constrained when the equation has the column too. A smooth by a factor has one curve per level, and each curve is constrained. The differences between the means of the levels are then a term of their own, `linear_term("g")`.
+
+`smooths` keeps what rebuilds a curve at new values, and the matrices of its penalty: for each direction, the integral of the square of the penalized derivative or operator, on the functions that are kept. In a tensor smooth, the matrix of a direction is the product of its own with the matrices of the integrals of the products of functions of the others.
+
+## What was chosen
+
+`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, and the grouping that comes first.
+
+## What is refused
+
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: a censored or Box-Cox response, limits of the observed values by row, laws with components, recursions, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
+
+The result does not say which compiled law the model uses, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification.
+*/

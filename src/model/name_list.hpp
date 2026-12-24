@@ -13,7 +13,8 @@
 
 namespace laplace::model::detail_names {
 
-inline std::string quoted(std::string_view name) { return "`" + std::string(name) + "`"; }
+// An object and not a function: a call with a std::string would otherwise find std::quoted where <iomanip> is included.
+inline constexpr auto quoted = [](std::string_view name) { return "`" + std::string(name) + "`"; };
 
 // the shortest digits that read back equal; zero without a sign
 inline std::string number_text(double v) {
@@ -48,7 +49,7 @@ inline std::string listed_names(const std::vector<std::string>& names, std::stri
   std::sort(order.begin(), order.end());
   std::string text;
   for (std::size_t i = 0; i < std::min(limit, order.size()); ++i)
-    text += (i ? ", " : "") + detail_names::quoted(names[order[i].second]);
+    text += (i ? ", " : "") + quoted(names[order[i].second]);
   if (order.size() > limit) text += " and " + std::to_string(order.size() - limit) + " more";
   return text;
 }

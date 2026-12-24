@@ -1,0 +1,58 @@
+// The maps of a description as scalar bijectors, and the value of a parameter from its linear predictor.
+#include "engine_map.hpp"
+#include "map_values.hpp"
+#include "name_list.hpp"
+
+#include <laplace/model/link_value.hpp>
+
+#include <map>
+#include <string>
+
+namespace laplace::model {
+namespace detail_lowering {
+
+bijector::scalar_bijector engine_map(const map_description& m) {
+  if (m.name == "alr")
+    throw model_error(model_error_code::not_applicable, {},
+                      "the map `alr` takes all the shares together and has no value for one of them");
+  const auto known = detail_maps::map_table().find(m.name);
+  if (known == detail_maps::map_table().end())
+    throw model_error(model_error_code::unknown_name, {}, "there is no map " + detail_names::quoted(m.name));
+  if (static_cast<int>(m.numbers.size()) != known->second)
+    throw model_error(model_error_code::length_mismatch, {},
+                      "the map " + detail_names::quoted(m.name) + " takes " + std::to_string(known->second) +
+                          " numbers, not " + std::to_string(m.numbers.size()));
+  if (const std::string fault = detail_maps::map_fault(m); !fault.empty())
+    throw model_error(model_error_code::invalid_number, {}, "the map " + detail_names::quoted(m.name) + ": " + fault);
+  using map = bijector::scalar_bijector_map;
+  using bijector::scalar_bijector;
+  static const std::map<std::string, map> plain = {
+      {"identity", map::identity}, {"log", map::log},         {"logit", map::logit},
+      {"probit", map::probit},     {"cauchit", map::cauchit}, {"cloglog", map::cloglog},
+      {"loglog", map::loglog},     {"inverse", map::inverse}, {"inverse_sq", map::inverse_sq},
+      {"sqrt", map::sqrt},         {"atanh", map::atanh},     {"asinh", map::asinh}};
+  if (const auto at = plain.find(m.name); at != plain.end()) return scalar_bijector{at->second};
+  if (m.name == "affine") return scalar_bijector::affine(m.numbers.at(0), m.numbers.at(1));
+  if (m.name == "power") return scalar_bijector::power(m.numbers.at(0));
+  if (m.name == "softplus") return scalar_bijector::softplus(m.numbers.at(0));
+  scalar_bijector b;
+  if (m.name == "bounded") {
+    b.map = map::bounded, b.lower = m.numbers.at(0), b.upper = m.numbers.at(1);
+  } else if (m.name == "lower_bounded") {
+    b.map = map::lower_bounded, b.lower = m.numbers.at(0);
+  } else if (m.name == "upper_bounded") {
+    b.map = map::upper_bounded, b.upper = m.numbers.at(0);
+  } else {
+    b.map = m.name == "box_cox" ? map::box_cox : map::yeo_johnson, b.exponent = m.numbers.at(0);
+  }
+  return b;
+}
+
+}  // namespace detail_lowering
+
+natural_value link_value(const map_description& link, double eta) {
+  const bijector::scalar_bijector map = detail_lowering::engine_map(link);
+  return {map.inverse(eta), map.inverse_d1(eta)};
+}
+
+}  // namespace laplace::model

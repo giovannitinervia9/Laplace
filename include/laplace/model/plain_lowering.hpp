@@ -1,0 +1,143 @@
+#pragma once
+// From a description by names and its data to the model that the engine fits (laplace::engine::row_model_spec), for
+// models whose parameters are sums of terms that are linear in their coefficients.
+
+#include <laplace/engine/row_model.hpp>
+#include <laplace/model/data_table.hpp>
+#include <laplace/model/description.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace laplace::model {
+
+/// \ingroup model_lowering
+/// \brief A coordinate of the engine's model in the words of the description.
+struct lowered_coordinate {
+  std::string equation;  ///< the parameter or the declared value whose equation has it; empty for a block
+  std::string term;      ///< the identifier of its term, unique in the equation; the name of the block for a block
+  std::string label;     ///< its name in the term, such as `x1`, `treatment[b]`, `basis[3]` or `plate[a]`
+  std::vector<int> parameters{};  ///< the parameters of the law whose equations have it, by index in lowered_model::parameters
+  bool operator==(const lowered_coordinate&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief The coordinates of one term, or of one block.
+///
+/// Without a grouping, they are `first` to `first + count - 1`. With one, `first` is the place of the first of them
+/// among those of a level, and `count` how many a level has: that of level `g` and place `j` is
+/// `groupings[grouping].first_coordinate + g * groupings[grouping].width + first + j`.
+struct lowered_term {
+  std::string equation;  ///< as in lowered_coordinate
+  std::string term;      ///< as in lowered_coordinate
+  int first = 0;         ///< the first coordinate, or place in a level
+  int count = 0;         ///< the number of coordinates, or of coordinates per level
+  int grouping = -1;     ///< the index in lowered_model::groupings; -1: none
+  std::optional<model_term> source{};  ///< the term of the description, with its law, options and roles; none for a block
+  bool operator==(const lowered_term&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A coordinate that the description holds at a value.
+struct held_coordinate {
+  int coordinate = 0;  ///< the coordinate
+  double value = 0.0;  ///< its value
+  bool operator==(const held_coordinate&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A parameter of the law of the response. Parameter `p` reads the linear predictor `p`.
+struct lowered_parameter {
+  std::string name;            ///< its name
+  map_description link;        ///< its link, or the map of the law's own free scale, which takes no node
+  std::optional<double> held;  ///< the value at which the law holds it, on its natural scale
+  bool operator==(const lowered_parameter&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A grouping of the engine's model.
+struct lowered_grouping {
+  std::string factor;               ///< the factor whose levels have coordinates
+  std::string column;               ///< the column that gives the level of a row, the factor itself unless `at()` names another
+  std::vector<std::string> levels;  ///< the labels of the levels, those without rows included
+  int first_coordinate = 0;         ///< the coordinate of the first place of the first level
+  int width = 0;                    ///< the coordinates of a level
+  int read_from = -1;               ///< the grouping whose coordinates it reads; -1: it has its own
+  bool operator==(const lowered_grouping&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief One direction of a smooth, with everything that was chosen: it rebuilds the basis at new values.
+struct lowered_margin {
+  std::string column;                          ///< the explanatory variable
+  smooth_basis basis = smooth_basis::bspline;  ///< the basis
+  int dimension = 0;                           ///< the number of basis functions
+  int degree = 0;                              ///< the degree of the pieces, or of the polynomials; 0 for Fourier
+  double lower = 0.0;                          ///< the lower end of the interval; a period starts there
+  double upper = 0.0;                          ///< the upper end; for a periodic basis, `lower` plus the period
+  smooth_penalty penalty;                      ///< the penalty
+  bool operator==(const lowered_margin&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A smooth: its basis, its constraint and the matrices of its penalty.
+///
+/// The curve `c` of `curves`, counted from zero, has the coordinates `first + c * columns` to
+/// `first + (c + 1) * columns - 1`, and its penalty is a sum over `penalty` of a positive factor times
+/// \f$\beta^\top S \beta\f$. Matrices are column-major.
+struct lowered_smooth {
+  std::string equation;                      ///< as in lowered_coordinate
+  std::string term;                          ///< as in lowered_coordinate
+  std::vector<lowered_margin> margins;       ///< the directions; in a product of bases the last one varies fastest
+  std::string by;                            ///< the factor or the number that multiplies; empty: none
+  std::vector<std::string> levels;           ///< by a factor: the level of each curve
+  int first = 0;                             ///< the first coordinate
+  int columns = 0;                           ///< the coefficients of a curve
+  int curves = 1;                            ///< the number of curves
+  int dropped_column = -1;                   ///< the basis function left out, counted from zero; -1: none
+  std::vector<double> transform;             ///< \f$T\f$, functions by `columns`: the rows are \f$b(x)^\top T\f$; empty: none
+  std::vector<std::vector<double>> penalty;  ///< one matrix `columns` by `columns` per direction
+  bool operator==(const lowered_smooth&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief Something that was chosen or done and that the description does not say.
+struct lowering_decision {
+  std::string equation;  ///< the equation, or empty
+  std::string term;      ///< the term, or empty
+  std::string text;      ///< a sentence
+  bool operator==(const lowering_decision&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief The engine's model of a description, and what its coordinates are.
+///
+/// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere.
+struct lowered_model {
+  engine::row_model_spec spec;                  ///< the model of the engine
+  std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order
+  std::vector<lowered_coordinate> coordinates;  ///< one per coordinate, in the engine's order
+  std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met
+  std::vector<lowered_grouping> groupings;      ///< the groupings, in the engine's order
+  std::vector<lowered_smooth> smooths;          ///< the smooths, in the order met
+  std::vector<held_coordinate> held;            ///< the coordinates to keep fixed in the fit, in increasing order
+  std::vector<lowering_decision> decisions;     ///< what was chosen
+};
+
+/// \ingroup model_lowering
+/// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients.
+///
+/// The same arguments give the same result. It launches no kernel, but Kokkos must be initialized: the knots of a
+/// B-spline are stored in Views.
+/// \param model A description that validate() accepts for `data`; what validate() checks is not checked again.
+/// \param data Its data.
+/// \param rows The rows to use, as validate() returns them.
+/// \throw laplace::model::model_error For a part of the model that is not such a sum (code `unsupported_combination`),
+///   for what the rows cannot identify, for a basis that cannot be built, and for more parameters or groupings than the
+///   engine holds.
+lowered_model lower_plain_model(const model_description& model, const data_table& data,
+                                const std::vector<std::int64_t>& rows);
+
+}  // namespace laplace::model

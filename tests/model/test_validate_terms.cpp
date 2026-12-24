@@ -61,7 +61,7 @@ TEST_CASE("validate terms: smooth terms") {
   check_error(smooth({.dimension = 0}), code::invalid_number, at + "the dimension of a basis must be at least 1");
   check_error(smooth({.dimension = 3, .degree = 3}), code::invalid_number,
               at + "splines of degree 3 need a dimension above it, not 3");
-  check_error(smooth({.basis = lm::smooth_basis::fourier, .degree = 3}), code::not_applicable,
+  check_error(smooth({.basis = lm::smooth_basis::fourier, .degree = 3, .period = 12.0}), code::not_applicable,
               at + "the basis is not made of pieces and takes no `degree`");
   check_error(smooth({.degree = 2, .penalty = lm::derivative_penalty(3)}), code::invalid_number,
               at + "the derivative of order 3 of a spline of degree 2 is zero");
@@ -74,6 +74,29 @@ TEST_CASE("validate terms: smooth terms") {
   check_error(gaussian(intercept_term() + smooth_term("g")), code::wrong_kind,
               "parameter `mu`, term `smooth(g)`: column `g` is a factor, not a numeric column");
   check_valid(smooth({.dimension = 5, .degree = 3, .penalty = lm::derivative_penalty(2), .by = "g"}));
+
+  // the period of a periodic basis has no default
+  const std::string no_period = "a periodic basis needs its period, which the range of the data does not give. "
+                                "Give `period`: months 1 to 12 have period 12, not the range 11";
+  check_error(smooth({.basis = lm::smooth_basis::cyclic}), code::missing_statement, at + no_period);
+  check_error(smooth({.basis = lm::smooth_basis::fourier}), code::missing_statement, at + no_period);
+  check_error(smooth({.basis = lm::smooth_basis::cyclic, .penalty = lm::harmonic_penalty(12.0)}), code::missing_statement,
+              at + no_period);
+  check_error(smooth({.basis = lm::smooth_basis::cyclic, .period = 0.0}), code::invalid_number,
+              at + "the period of the basis must be positive");
+  check_error(smooth({.basis = lm::smooth_basis::cyclic, .period = 12.0, .origin = std::nan("")}), code::invalid_number,
+              at + "the origin of the period is not a finite number");
+  check_error(smooth({.period = 12.0}), code::not_applicable, at + "the basis is not periodic and takes no `period`");
+  check_error(smooth({.basis = lm::smooth_basis::legendre, .origin = 1.0}), code::not_applicable,
+              at + "the basis is not periodic and takes no `origin`");
+  check_valid(smooth({.basis = lm::smooth_basis::cyclic, .period = 12.0, .origin = 1.0}));
+  const auto of_value = [](lm::smooth_of_term_options options) {
+    return gaussian(intercept_term() + lm::smooth_of_term(linear_term("x"), options));
+  };
+  CHECK_THROWS_WITH_AS(lm::validate(of_value({.basis = lm::smooth_basis::cyclic})),
+                       doctest::Contains("a periodic basis needs its period, which is the length of `range`. Give `range`"),
+                       lm::model_validation_error);
+  CHECK_NOTHROW(lm::validate(of_value({.basis = lm::smooth_basis::cyclic, .range = lm::value_range{0.0, 1.0}})));
 
   const auto tensor = [](std::vector<std::string> columns, lm::tensor_smooth_options options = {}) {
     return gaussian(intercept_term() + lm::tensor_smooth_term(std::move(columns), std::move(options)));

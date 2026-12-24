@@ -63,7 +63,7 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `intercept_term()` | the constant | |
 | `linear_term(columns)` | one coefficient per column | `coding` of the factors |
 | `offset_term(column)` | a column with coefficient one | |
-| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `by`, `hyper` |
+| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `by`, `hyper` |
 | `tensor_smooth_term(columns)` | a penalized surface | `margins`, `by`, `hyper` |
 | `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
 | `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
@@ -74,6 +74,8 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `break_point_term(column)` | changes along a column at positions to be estimated | `kind`, `count`; `position()`, `change()`, `jump()` |
 
 Every term accepts `named(identifier)`, `role(role)` and `hold(value)`, for all its coefficients or for the one whose label is given first. \ref laplace::model::term_identifier "term_identifier()" returns the identifier, or a name made from the kind and the columns, such as `smooth(times)`, when none was given.
+
+A basis that is periodic, `cyclic` or `fourier`, needs its `period`, which has no default: months from 1 to 12 have period 12, while their range is 11. A period starts at `origin`, or at the smallest value of the data when `origin` is not set. Each of the `margins` of a surface has the same two options. For a smooth of a value, the period is the length of `range`.
 
 The law of a penalized term is a law like any other. The ready ones below are short forms of the distribution in the second column, with its location at zero, and their parameters have the names of that distribution:
 

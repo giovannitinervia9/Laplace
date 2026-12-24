@@ -408,9 +408,16 @@ void basis_members(json_writer& w, const T& v) {
   optional_member(w, "degree", v.degree);
   optional_member(w, "penalty", v.penalty);
 }
+// the members common to a smooth and a margin
+template <class T>
+void period_members(json_writer& w, const T& v) {
+  optional_member(w, "period", v.period);
+  optional_member(w, "origin", v.origin);
+}
 void write(json_writer& w, const smooth_margin& v) {
   w.begin('{');
   basis_members(w, v);
+  period_members(w, v);
   w.end('}');
 }
 void write(json_writer& w, const value_range& v) { write(w, std::vector<double>{v.from, v.to}); }
@@ -451,6 +458,7 @@ struct content_writer {
     kind("smooth");
     member(w, "column", c.column);
     basis_members(w, c.options);
+    period_members(w, c.options);
     optional_member(w, "by", c.options.by);
     optional_member(w, "hyper", c.options.hyper);
   }
