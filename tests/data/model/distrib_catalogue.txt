@@ -1,0 +1,175 @@
+bernoulli: discrete, values 0 to 1, start, expected information
+  mu: 0 to 1, logit; mean, the probability of 1
+  location: mu
+beta: continuous, values 0 to 1, start, expected information
+  mu: 0 to 1, logit; mean
+  phi: 0 to inf, log; precision
+  location: mu
+betabinom: discrete, values 0 to size, start, expected information
+  data size: number of trials, an integer >= y
+  mu: 0 to 1, logit; mean proportion
+  sigma: 0 to inf, log; dispersion: the limit at 0 is the binomial
+  location: mu
+binomial: discrete, values 0 to size, start, expected information
+  data size: number of trials, an integer >= y
+  mu: 0 to 1, logit; mean proportion, the probability of a success
+  location: mu
+cauchy: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location, the median
+  sigma: 0 to inf, log; scale
+  location: mu
+chisq: continuous, values 0 to inf, start, expected information
+  mu: 0 to inf, log; degrees of freedom, the mean
+  location: mu
+copula: continuous, values -inf to inf
+  location: none
+  vector; one per coordinate: none
+  takes margins
+dirichlet: continuous, values 0 to 1, start, expected information
+  mu: 0 to 1, alr; mean share of the label
+  phi: 0 to inf, log; precision, the sum of the concentrations phi mu
+  location: mu
+  vector; one per coordinate: mu but the last
+enet: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mean and the median
+  lambda: 0 to inf, log; rate, the weight of the penalty
+  alpha: 0 to 1, logit; share of the Laplace part, the rest being Gaussian
+  location: mu
+exponential: continuous, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  location: mu
+gamma1: continuous, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  phi: 0 to inf, log; dispersion: the variance is phi mu^2
+  location: mu
+gamma2: continuous, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  sigma2: 0 to inf, log; variance
+  location: mu
+gaussian1: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  sigma: 0 to inf, log; standard deviation
+  location: mu
+gaussian2: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  v: 0 to inf, log; variance
+  location: mu
+gaussian3: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  tau: 0 to inf, log; precision, the inverse of the variance
+  location: mu
+geometric: discrete, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  location: mu
+gumbel: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location, the mode
+  sigma: 0 to inf, log; scale
+  location: mu
+invgauss: continuous, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  phi: 0 to inf, log; dispersion: the variance is phi mu^3
+  location: mu
+laplace1: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mean and the median
+  sigma: 0 to inf, log; scale
+  location: mu
+laplace2: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mean and the median
+  lambda: 0 to inf, log; rate, the inverse of the scale
+  location: mu
+logistic: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location, the mean
+  sigma: 0 to inf, log; scale
+  location: mu
+lognormal1: continuous, values 0 to inf, start, expected information
+  mu: -inf to inf, identity; mean of the logarithm
+  v: 0 to inf, log; variance of the logarithm
+  location: mu
+lognormal2: continuous, values 0 to inf, start, expected information
+  m: 0 to inf, log; mean
+  v: 0 to inf, log; variance
+  location: m
+mcp: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mode and the median
+  lambda: 0 to inf, log, continuous order 1; rate, the slope of the penalty at the location
+  gamma: 0 to inf, log, continuous order 1; concavity: the penalty bends up to the distance gamma lambda
+  tail_scale: 0 to inf, log; scale of the Student t tail beyond gamma lambda
+  tail_df: 0 to inf, log; degrees of freedom of the tail
+  location: mu
+multinomial: discrete, values 0 to size, start, expected information
+  data size: number of trials, the sum of the counts
+  mu: 0 to 1, alr; probability of the label
+  location: mu
+  vector; one per coordinate: mu but the last
+mvgaussian: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+mvstudent: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location
+  nu: 0 to inf, log; degrees of freedom, common to the coordinates
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+negbin1: discrete, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  theta: 0 to inf, log; dispersion: the variance is mu (1 + theta)
+  location: mu
+negbin2: discrete, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  theta: 0 to inf, log; dispersion: the variance is mu + mu^2 / theta
+  location: mu
+pig: discrete, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  alpha: 0 to inf, log; shape: the limit for large values is the Poisson
+  location: mu
+poisson: discrete, values 0 to inf, start, expected information
+  mu: 0 to inf, log; mean
+  location: mu
+powerexp: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mean and the median
+  sigma: 0 to inf, log; standard deviation
+  p: 0 to inf, log; shape, the exponent of the tails
+  location: mu
+pseudohuber: continuous, values -inf to inf, start
+  mu: -inf to inf, identity; location, the mean and the median
+  sigma: 0 to inf, log; standard deviation
+  nu: 0 to inf, log; shape, from Laplace near 0 to Gaussian for large values
+  location: mu
+scad: continuous, values -inf to inf, start, expected information, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location, the mode and the median
+  lambda: 0 to inf, log, continuous order 1; rate, the slope of the penalty at the location
+  a: 1 to inf, lower_bounded(1), continuous order 1; shape: the penalty bends between the distances lambda and a lambda
+  tail_scale: 0 to inf, log; scale of the Student t tail beyond a lambda
+  tail_df: 0 to inf, log; degrees of freedom of the tail
+  location: mu
+skewnormal: continuous, values -inf to inf, start
+  mu: -inf to inf, identity; mean
+  sigma: 0 to inf, log; standard deviation
+  gamma: -0.995272 to 0.995272, bounded(-0.995272, 0.995272), continuous order 1 at 0; skewness
+  location: mu
+skewt: continuous, values -inf to inf, start
+  mu: -inf to inf, identity; location
+  sigma: 0 to inf, log; scale, not the standard deviation
+  alpha: -inf to inf, identity; shape: 0 gives the Student t
+  nu: 0 to inf, log; degrees of freedom
+  location: mu
+student_t1: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location, the median
+  sigma: 0 to inf, log; scale, not the standard deviation
+  nu: 0 to inf, log; degrees of freedom
+  location: mu
+student_t2: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  sigma: 0 to inf, log; standard deviation
+  nu: 2 to inf, lower_bounded(2); degrees of freedom
+  location: mu
+vonmises: continuous, values -3.14159 to 3.14159, start, expected information
+  mu: circular, identity; mean direction, an angle in radians
+  s: 0 to inf, log; circular standard deviation
+  location: mu
+weibull: continuous, values 0 to inf, start, expected information
+  m: 0 to inf, log; mean
+  sigma: 0 to inf, log; shape, the exponent of the cumulative hazard
+  location: m

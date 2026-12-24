@@ -1,11 +1,12 @@
 // The data of a model by name: see include/laplace/model/data_table.hpp.
 #include <laplace/model/data_table.hpp>
 
+#include "name_list.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,10 +16,10 @@ namespace {
 
 using detail::table_entries;
 using detail::table_entry;
+using detail_names::listed_names;
+using detail_names::quoted;
 
 // ---- messages ------------------------------------------------------------------------------------------------------
-
-std::string quoted(std::string_view name) { return "`" + std::string(name) + "`"; }
 
 std::string counted(std::int64_t n, const char* noun) {
   return std::to_string(n) + " " + noun + (n == 1 ? "" : "s");
@@ -33,37 +34,6 @@ const char* noun_of(bool auxiliary) { return auxiliary ? "auxiliary matrix" : "c
   place.level = level;
   place.row = row;
   throw model_error(code, std::move(place), sentence, std::move(remedy));
-}
-
-char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-// Levenshtein distance on bytes, ASCII letters compared without case.
-std::size_t edit_distance(std::string_view a, std::string_view b) {
-  std::vector<std::size_t> row(b.size() + 1);
-  std::iota(row.begin(), row.end(), std::size_t{0});
-  for (std::size_t i = 0; i < a.size(); ++i) {
-    std::size_t diagonal = row[0];
-    row[0] = i + 1;
-    for (std::size_t j = 0; j < b.size(); ++j) {
-      const std::size_t substituted = diagonal + (lower(a[i]) == lower(b[j]) ? 0 : 1);
-      diagonal = row[j + 1];
-      row[j + 1] = std::min({substituted, diagonal + 1, row[j] + 1});
-    }
-  }
-  return row[b.size()];
-}
-
-// The names, the closest to `asked` first, at most ten of them.
-std::string listed_names(const std::vector<std::string>& names, std::string_view asked) {
-  constexpr std::size_t limit = 10;
-  std::vector<std::pair<std::size_t, std::size_t>> order;  // distance, position: ties keep the order of insertion
-  for (std::size_t i = 0; i < names.size(); ++i) order.emplace_back(edit_distance(asked, names[i]), i);
-  std::sort(order.begin(), order.end());
-  std::string text;
-  for (std::size_t i = 0; i < std::min(limit, order.size()); ++i)
-    text += (i ? ", " : "") + quoted(names[order[i].second]);
-  if (order.size() > limit) text += " and " + std::to_string(order.size() - limit) + " more";
-  return text;
 }
 
 std::vector<std::string> names_of(const table_entries& list) {

@@ -1,0 +1,143 @@
+/**
+\defgroup model_catalogue Catalogue of laws
+\brief The laws that a description can name, their parameters, and the parameters of a law with its properties.
+
+The header `<laplace/model/distrib_catalogue.hpp>` answers questions about a law from its name: its parameters with their domains, links and meanings, the numbers per row that it needs, and what it declares about itself. It also gives the parameters that remain, and those that appear, when properties such as a held value or several components are stated on the law. In the examples `lm` stands for the namespace `laplace::model`.
+
+The catalogue is host code. It is in the CMake target `Laplace::model`, which uses the C++ standard library only. The laws themselves are in a second target, `Laplace::catalogue`, which also needs Kokkos. A program that links both finds the laws in the catalogue when `main()` begins, without naming any of them. `Laplace::catalogue` must be linked by the program or by the shared library itself, not only by a static library that the program uses.
+
+## Asking about a law
+
+\ref laplace::model::distrib_catalogue "distrib_catalogue()" returns the catalogue, a \ref laplace::model::distrib_registry "distrib_registry":
+
+\code{.cpp}
+for (const std::string& name : lm::distrib_catalogue().names()) {
+  const lm::distrib_catalogue_entry& law = lm::distrib_catalogue().entry(name);
+  std::printf("%s has %d parameters\n", law.name.c_str(), static_cast<int>(law.parameters.size()));
+}
+\endcode
+
+`names()` is in alphabetical order. `entry()` refuses a name that is not there with a \ref laplace::model::model_error "model_error" whose message lists the existing names, the closest to the one asked first.
+
+The name of a univariate law is that of its distribution without the ending `_distrib`:
+
+| Kind | Laws |
+|---|---|
+| continuous | `beta`, `cauchy`, `chisq`, `exponential`, `gamma1`, `gamma2`, `gaussian1`, `gaussian2`, `gaussian3`, `gumbel`, `invgauss`, `laplace1`, `laplace2`, `logistic`, `lognormal1`, `lognormal2`, `powerexp`, `pseudohuber`, `skewnormal`, `skewt`, `student_t1`, `student_t2`, `vonmises`, `weibull` |
+| discrete | `bernoulli`, `betabinom`, `binomial`, `geometric`, `negbin1`, `negbin2`, `pig`, `poisson` |
+| continuous, used as penalties | `enet`, `mcp`, `scad` |
+| of a vector | `copula`, `dirichlet`, `multinomial`, `mvgaussian`, `mvstudent` |
+
+`mcp` and `scad` have a Student t tail, whose scale and degrees of freedom are the parameters `tail_scale` and `tail_df`.
+
+## What an entry holds
+
+A \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry" holds the following.
+
+- The kind, and the ends of the values that the law can take. For `binomial` and `betabinom` the upper end is the data field `size`, and `support_upper_field` holds its name.
+- The parameters, each a \ref laplace::model::distrib_parameter "distrib_parameter": the name, the open domain, the default link, the meaning in one phrase, and how many derivatives of the log-density are continuous.
+- The location: the parameter that says where the values are, such as a mean, a median or a probability. It is the first parameter of every univariate law and `mu` of `mvgaussian`, `mvstudent`, `multinomial` and `dirichlet`. In a `copula` it is the location of each margin.
+- The data fields, which are numbers per row that are not parameters.
+- Whether the law computes starting values from a sample, and whether it has an expected information of its own.
+- For a continuous law, how many derivatives of the log-density in the value are continuous. The number is 0 for a law with a cusp, such as `laplace1`.
+
+- For a law of a vector, whether it takes a structure for its matrix or a law for each coordinate, and which parameters repeat over the coordinates.
+
+For the univariate laws, all of it apart from the meanings is read from the types in `include/laplace/distrib/`.
+
+The default link follows from the domain, by \ref laplace::model::default_link_map "default_link_map()":
+
+| Domain | Link |
+|---|---|
+| the real line, or an angle | `identity_map()` |
+| the positive numbers | `log_map()` |
+| from 0 to 1 | `logit_map()` |
+| above another number | `lower_bounded_map()` |
+| below a number | `upper_bounded_map()` |
+| between two other numbers | `bounded_map()` |
+
+## The parameters of a described law
+
+\ref laplace::model::described_parameters "described_parameters()" takes a law as it is written in a description and returns its parameters after its properties:
+
+\code{.cpp}
+auto table = lm::described_parameters(lm::named_distrib("negbin2").hold("theta", 2.0).inflated_at(0).mixture(2));
+\endcode
+
+The table has five rows: `mu` and `mass_at_0` of component 1, the same two of component 2, and the weight of component 1.
+
+| Property | Effect on the table |
+|---|---|
+| `hold()` | the parameter leaves it, in every component |
+| `inflated_at(point)`, `adjusted_at(point)` | a probability is added, named `mass_at_` followed by the point |
+| `truncated()`, `transformed()` | none |
+| `mixture(K)`, `latent_classes(K)` | the parameters are repeated for each component, and the weights of the first \f$K - 1\f$ are added |
+| `hidden_states(K)` | the parameters are repeated for each state, and the \f$K(K - 1)\f$ probabilities of a move to another state are added; with `free_initial()` also those of the first \f$K - 1\f$ states at the first row |
+
+The order in which the properties were stated does not change the table, except that the points of mass keep theirs. For `inflated_at()` the probability is what is added to the probability that the law gives to the point, so it is not the whole probability of the point; for `adjusted_at()` it is the whole.
+
+Each row is a \ref laplace::model::described_parameter "described_parameter". Its role says what it belongs to, and with the numbers `component` and `to` how a model addresses it:
+
+| Role | Addressed by |
+|---|---|
+| `law`, `atom_mass` | `m.parameter(name)`, and `component(k)` on it |
+| `component_weight` | `m.component_weight(k)` |
+| `transition` | `m.transition(j, k)`, from state \f$j\f$ to state \f$k\f$ |
+| `initial_state` | no equation |
+
+Probabilities that share a sum have the link `alr`, the additive log-ratio \f$\log(p / p_0)\f$ of a probability \f$p\f$ to a reference \f$p_0\f$. The reference is the last component for the weights, staying in state \f$j\f$ for the moves from state \f$j\f$, the last state for the first row, and the probability left to the law for several points of mass. With one point of mass the log-ratio is the logit, and the link is `logit_map()`. `alr` is not one of the maps that an equation can be given.
+
+`described_parameters()` refuses with a \ref laplace::model::model_error "model_error" a law that is not in the catalogue, a held or otherwise set parameter that the law does not have, and a point of mass that is given twice or is not finite. For a univariate law it does not check that a property suits the law, and it never checks that a held value is in the domain.
+
+## The parameters of a vector law
+
+The parameters of a law of a vector are named after its coordinates, so `described_parameters()` needs their names, which for a response are its columns:
+
+\code{.cpp}
+auto table = lm::described_parameters(lm::mvgaussian_distrib(), {"cost", "stay"});
+// cost.mu, stay.mu, sd[cost], sd[stay], correlation
+\endcode
+
+| Law | Its parameters, in this order |
+|---|---|
+| `mvgaussian` | `<coordinate>.mu`, then those of the structure |
+| `mvstudent` | `<coordinate>.mu`, then those of the structure, then `nu` |
+| `multinomial` | `mu[<coordinate>]` for all coordinates but the last |
+| `dirichlet` | `mu[<coordinate>]` for all coordinates but the last, then `phi` |
+| `copula` | `<coordinate>.<parameter>` for each parameter of each margin, then those of the correlation |
+
+The probabilities \f$\mu_j\f$ of the multinomial and the means \f$\mu_j\f$ of the Dirichlet are shares that sum to one, and have the link `alr` with the last coordinate as reference. The concentrations of the Dirichlet are \f$\phi \mu_j\f$.
+
+The structure gives the parameters of the matrix. Let \f$d\f$ be the number of coordinates:
+
+| Structure | Parameters |
+|---|---|
+| `scaled_structure(correlation)` | `sd[<coordinate>]`, then those of the correlation |
+| `diagonal_structure()` | `sd[<coordinate>]` |
+| `unstructured_structure()` | `covariance[1]`, ..., \f$d(d + 1)/2\f$ free coordinates |
+| `factor_structure(m)` | `loading[<coordinate>,<factor>]`, then `unique_sd[<coordinate>]` |
+| any correlation of two coordinates, `ar1_correlation()` | `correlation`, with the link `atanh_map()` |
+| `compound_symmetry_correlation()`, \f$d > 2\f$ | `correlation`, between \f$-1/(d - 1)\f$ and 1, with the link `bounded_map()` |
+| `toeplitz_correlation()`, \f$d > 2\f$ | `correlation[1]`, ..., \f$d - 1\f$ free coordinates |
+| `unstructured_correlation()`, \f$d > 2\f$ | `correlation[1]`, ..., \f$d(d - 1)/2\f$ free coordinates |
+| `graph_correlation(pairs)`, \f$d > 2\f$ | `correlation[1]`, ..., one free coordinate per pair |
+
+A law without a structure has `scaled_structure(unstructured_correlation())`. A correlation given as the structure itself is the whole matrix, with ones on its diagonal. For `mvstudent`, `sd` is a scale and not the standard deviation.
+
+A free coordinate runs over the real line, its link is the identity, and it is not an entry of the matrix; its meaning says which coordinates it belongs to. The free coordinates of a matrix are numbered by the rows of its lower triangle, whatever the order in which the pairs of a graph are given. In a factor structure the loading of coordinate \f$j\f$ on factor \f$j\f$ is positive and those of the coordinates before \f$j\f$ are zero and have no name.
+
+The parameters that repeat over the coordinates also have a `bare_name`: `mu`, `sd`, `correlation`, `covariance`, `loading` or `unique_sd`. A setting on the bare name holds for every copy that has none of its own, so `hold("mu", 0.0)` holds the whole vector of means. The parameters of the margins of a copula have none.
+
+For a vector law `described_parameters()` also refuses coordinates that are missing, repeated or not as many as the law needs, a structure of the levels of a grouping, a margin that is not a continuous law of one number, and a truncation, a transformation or a point of mass on the vector.
+
+## Adding a law
+
+`add()` takes an entry and refuses a name that is empty or taken. For a univariate distribution type, \ref laplace::model::make_catalogue_entry "make_catalogue_entry()" of `<laplace/model/register_law.hpp>` reads the entry from the type and takes only the name and the meaning of each parameter:
+
+\code{.cpp}
+lm::distrib_catalogue().add(
+    lm::make_catalogue_entry<my_distrib>("my_law", {{"mu", "mean"}, {"sigma", "standard deviation"}}));
+\endcode
+
+The names in the second argument must be those of the parameters of the type, in the same order. A type whose support depends on a parameter is refused.
+*/

@@ -221,10 +221,19 @@ endif()
 
 # The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
 # by nvcc.
-add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp)
+add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp
+  src/model/distrib_catalogue.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+
+# The laws of include/laplace/distrib/, entered in the catalogue of laplace::model when the program starts. An object
+# library: its units are referenced by no name, so the linker would leave them out of a static library. A target must link
+# Laplace::catalogue itself, since objects do not pass through another library.
+laplace_kokkos_sources(src/model/catalogue/univariate_laws.cpp)
+add_library(laplace_catalogue OBJECT src/model/catalogue/univariate_laws.cpp src/model/catalogue/vector_laws.cpp)
+add_library(Laplace::catalogue ALIAS laplace_catalogue)
+target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)

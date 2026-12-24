@@ -1,0 +1,235 @@
+// The parameters of vector laws (laplace::model::described_parameters with the names of the coordinates) against
+// tables written by hand: each law, each structure, held copies, the copula of the design's model, and every refusal.
+#include "catalogue_common.hpp"
+#include "refusal_common.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+using namespace catalogue_test;
+using code = lm::model_error_code;
+using names = std::vector<std::string>;
+
+namespace {
+
+// one line per parameter: its text, then the bare name
+std::string table_text(const lm::distrib_description& law, const names& coordinates) {
+  std::string text;
+  for (const lm::described_parameter& p : lm::described_parameters(law, coordinates)) {
+    CHECK(p.extent == lm::parameter_extent::one);
+    text += parameter_text(p) + (p.bare_name.empty() ? "" : " | " + p.bare_name) + "\n";
+  }
+  return text;
+}
+
+// the names alone, separated by blanks
+std::string name_list(const lm::distrib_description& law, const names& coordinates) {
+  std::string text;
+  for (const lm::described_parameter& p : lm::described_parameters(law, coordinates))
+    text += (text.empty() ? "" : " ") + p.name;
+  return text;
+}
+
+std::string gaussian_names(const lm::structure_description& s, const names& coordinates) {
+  return name_list(lm::mvgaussian_distrib(s), coordinates);
+}
+
+const std::string means_ab =
+    "a.mu: -inf to inf, identity; a: mean | mu\n"
+    "b.mu: -inf to inf, identity; b: mean | mu\n";
+const std::string scales_ab =
+    "sd[a]: 0 to inf, log; a: scale, the standard deviation if the law is Gaussian | sd\n"
+    "sd[b]: 0 to inf, log; b: scale, the standard deviation if the law is Gaussian | sd\n";
+const std::string correlation_ab = "correlation: -1 to 1, atanh; correlation of a and b\n";
+
+}  // namespace
+
+TEST_CASE("vector law: Gaussian and Student t with standard deviations and a correlation") {
+  // no structure: standard deviations with a free correlation
+  CHECK(table_text(lm::mvgaussian_distrib(), {"a", "b"}) == means_ab + scales_ab + correlation_ab);
+  CHECK(lm::described_parameters(lm::mvgaussian_distrib(), {"a", "b", "c"}) ==
+        lm::described_parameters(lm::mvgaussian_distrib(lm::scaled_structure(lm::unstructured_correlation())),
+                                 {"a", "b", "c"}));
+  CHECK(table_text(lm::mvstudent_distrib(lm::diagonal_structure()), {"a", "b"}) ==
+        "a.mu: -inf to inf, identity; a: location | mu\n"
+        "b.mu: -inf to inf, identity; b: location | mu\n" +
+            scales_ab + "nu: 0 to inf, log; degrees of freedom, common to the coordinates\n");
+  CHECK(gaussian_names(lm::scaled_structure(lm::ar1_correlation()), {"a"}) == "a.mu sd[a]");
+  // the location is that of the catalogue, and nothing of the matrix is one
+  for (const auto& p : lm::described_parameters(lm::mvstudent_distrib(), {"a", "b", "c"}))
+    CHECK(p.location == (p.bare_name == "mu"));
+}
+
+TEST_CASE("vector law: correlations") {
+  // of two coordinates: one number, whatever the structure
+  for (const auto& s : {lm::unstructured_correlation(), lm::ar1_correlation(), lm::compound_symmetry_correlation(),
+                        lm::toeplitz_correlation(), lm::graph_correlation({{2, 1}})})
+    CHECK(table_text(lm::mvgaussian_distrib(s), {"a", "b"}) == means_ab + correlation_ab);
+  CHECK(table_text(lm::mvgaussian_distrib(lm::graph_correlation({})), {"a", "b"}) == means_ab);
+
+  // of several
+  const auto tail = [](const lm::structure_description& s) {
+    const std::string text = table_text(lm::mvgaussian_distrib(s), {"a", "b", "c"});
+    return text.substr(text.find("correlation"));
+  };
+  CHECK(tail(lm::ar1_correlation()) ==
+        "correlation: -1 to 1, atanh; correlation of two consecutive coordinates\n");
+  CHECK(tail(lm::compound_symmetry_correlation()) ==
+        "correlation: -0.5 to 1, bounded(-0.5, 1); correlation of any two coordinates\n");
+  CHECK(tail(lm::toeplitz_correlation()) ==
+        "correlation[1]: -inf to inf, identity; free coordinate: the atanh of the partial autocorrelation at "
+        "distance 1 | correlation\n"
+        "correlation[2]: -inf to inf, identity; free coordinate: the atanh of the partial autocorrelation at "
+        "distance 2 | correlation\n");
+  CHECK(tail(lm::unstructured_correlation()) ==
+        "correlation[1]: -inf to inf, identity; free coordinate for b and a, not their correlation | correlation\n"
+        "correlation[2]: -inf to inf, identity; free coordinate for c and a, not their correlation | correlation\n"
+        "correlation[3]: -inf to inf, identity; free coordinate for c and b, not their correlation | correlation\n");
+  // the numbers of a graph do not depend on the order in which its pairs are given
+  CHECK(tail(lm::graph_correlation({{2, 3}, {1, 2}})) ==
+        "correlation[1]: -inf to inf, identity; free coordinate for b and a, not their correlation | correlation\n"
+        "correlation[2]: -inf to inf, identity; free coordinate for c and b, not their correlation | correlation\n");
+}
+
+TEST_CASE("vector law: covariance without restrictions and factors") {
+  CHECK(table_text(lm::mvgaussian_distrib(lm::unstructured_structure()), {"a", "b"}) ==
+        means_ab +
+            "covariance[1]: -inf to inf, identity; free coordinate of the factor of the matrix, for a | covariance\n"
+            "covariance[2]: -inf to inf, identity; free coordinate of the factor of the matrix, for b and a | "
+            "covariance\n"
+            "covariance[3]: -inf to inf, identity; free coordinate of the factor of the matrix, for b | covariance\n");
+  CHECK(table_text(lm::mvgaussian_distrib(lm::factor_structure(1)), {"a", "b"}) ==
+        means_ab +
+            "loading[a,1]: 0 to inf, log; loading of a on factor 1 | loading\n"
+            "loading[b,1]: -inf to inf, identity; loading of b on factor 1 | loading\n"
+            "unique_sd[a]: 0 to inf, log; a: scale of what the factors leave | unique_sd\n"
+            "unique_sd[b]: 0 to inf, log; b: scale of what the factors leave | unique_sd\n");
+}
+
+TEST_CASE("vector law: shares") {
+  const std::string text = table_text(lm::multinomial_distrib(), {"car", "bus", "train"});
+  CHECK(text ==
+        "mu[car]: 0 to 1, alr; car: probability of the label | mu\n"
+        "mu[bus]: 0 to 1, alr; bus: probability of the label | mu\n");
+  CHECK(table_text(lm::dirichlet_distrib(), {"a", "b"}) ==
+        "mu[a]: 0 to 1, alr; a: mean share of the label | mu\n"
+        "phi: 0 to inf, log; precision, the sum of the concentrations phi mu\n");
+}
+
+TEST_CASE("vector law: copula") {
+  // the design's model 4.12
+  CHECK(table_text(lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("gamma1"),
+                                       lm::named_distrib("weibull")},
+                                      lm::ar1_correlation()),
+                   {"cost", "stay", "time"}) ==
+        "cost.mu: -inf to inf, identity; cost: mean\n"
+        "cost.sigma: 0 to inf, log; cost: standard deviation\n"
+        "stay.mu: 0 to inf, log; stay: mean\n"
+        "stay.phi: 0 to inf, log; stay: dispersion: the variance is phi mu^2\n"
+        "time.m: 0 to inf, log; time: mean\n"
+        "time.sigma: 0 to inf, log; time: shape, the exponent of the cumulative hazard\n"
+        "correlation: -1 to 1, atanh; correlation of two consecutive coordinates\n");
+  // a parameter is held in its margin or in the copula, by its whole name
+  const auto t = lm::named_distrib("student_t1");
+  CHECK(name_list(lm::copula_distrib({lm::named_distrib("student_t1").hold("nu", 5.0), t},
+                                     lm::unstructured_correlation()).hold("b.mu", 0.0),
+                  {"a", "b"}) == "a.mu a.sigma b.sigma b.nu correlation");
+}
+
+TEST_CASE("vector law: settings on one copy and on the bare name") {
+  const names abc = {"a", "b", "c"};
+  CHECK(name_list(lm::mvgaussian_distrib().hold("mu", 0.0), abc) ==
+        "sd[a] sd[b] sd[c] correlation[1] correlation[2] correlation[3]");
+  CHECK(name_list(lm::mvgaussian_distrib().hold("correlation", 0.0).hold("sd[b]", 1.0), abc) ==
+        "a.mu b.mu c.mu sd[a] sd[c]");
+  // the setting of one copy goes before that of the bare name
+  CHECK(name_list(lm::mvgaussian_distrib(lm::diagonal_structure()).hold("sd", 1.0).hyper("sd[c]", lm::estimate_value()),
+                  abc) == "a.mu b.mu c.mu sd[c]");
+}
+
+TEST_CASE("vector law: components repeat the whole table") {
+  const auto table = lm::described_parameters(lm::mvgaussian_distrib().mixture(2), {"a", "b"});
+  REQUIRE(table.size() == 11);
+  CHECK(table[4].name == "correlation");
+  CHECK(table[4].component == 1);
+  CHECK(table[5].name == "a.mu");
+  CHECK(table[5].component == 2);
+  CHECK(table[10].role == lm::described_parameter_role::component_weight);
+}
+
+TEST_CASE("vector law: refusals of the coordinates") {
+  const auto refused = [](code c, const std::string& text, const lm::distrib_description& law, const names& n) {
+    check_refused(c, "", text, [&] { lm::described_parameters(law, n); });
+  };
+  refused(code::missing_statement,
+          "`mvgaussian` is the law of a vector: its parameters need the names of the coordinates",
+          lm::mvgaussian_distrib(), {});
+  refused(code::length_mismatch, "`multinomial` needs at least two coordinates", lm::multinomial_distrib(), {"a"});
+  refused(code::empty_name, "`mvgaussian`: a coordinate has the empty name", lm::mvgaussian_distrib(), {"a", ""});
+  refused(code::duplicate_name, "`mvgaussian`: the coordinate `a` is given twice", lm::mvgaussian_distrib(),
+          {"a", "b", "a"});
+  refused(code::length_mismatch, "`gamma1` is the law of one number, and 2 coordinates are given",
+          lm::named_distrib("gamma1"), {"a", "b"});
+  CHECK(lm::described_parameters(lm::named_distrib("gamma1"), {"y"}) ==
+        lm::described_parameters(lm::named_distrib("gamma1")));
+}
+
+TEST_CASE("vector law: refusals of a structure") {
+  const auto refused = [](code c, const std::string& text, const lm::structure_description& s) {
+    check_refused(c, "", text, [&] { lm::described_parameters(lm::mvgaussian_distrib(s), {"a", "b", "c"}); });
+  };
+  refused(code::unknown_name,
+          "there is no structure `ridge`; the structures are `scaled`, `diagonal`, `factor`, `unstructured` and the "
+          "correlations",
+          {.name = "ridge"});
+  const std::string levels = " is a structure of the levels of a grouping, not of the coordinates of a vector";
+  refused(code::not_applicable, "`random_walk`" + levels, lm::random_walk_structure(1));
+  refused(code::not_applicable, "`known_precision`" + levels, lm::known_precision("Q"));
+  refused(code::not_applicable,
+          "`diagonal` is not a correlation; the correlations are `ar1_correlation`, `graph_correlation`, "
+          "`toeplitz_correlation`, `unstructured_correlation`, `compound_symmetry_correlation`",
+          lm::scaled_structure(lm::diagonal_structure()));
+  refused(code::missing_statement, "scaled_structure: one correlation is needed", {.name = "scaled"});
+  refused(code::invalid_number, "factor_structure: 4 factors for 3 coordinates", lm::factor_structure(4));
+  refused(code::invalid_number, "graph_correlation: (1, 4) is not a pair of two of the 3 coordinates",
+          lm::graph_correlation({{1, 4}}));
+  refused(code::invalid_number, "graph_correlation: (2, 2) is not a pair of two of the 3 coordinates",
+          lm::graph_correlation({{2, 2}}));
+  refused(code::contradictory_statement, "graph_correlation: the pair (2, 1) is given twice",
+          lm::graph_correlation({{1, 2}, {2, 1}}));
+}
+
+TEST_CASE("vector law: refusals of margins, properties and names") {
+  const auto g = lm::named_distrib("gaussian1");
+  const auto refused = [](code c, const std::string& column, const std::string& text,
+                          const lm::distrib_description& law) {
+    return check_refused(c, column, text, [&] { lm::described_parameters(law, {"a", "b"}); });
+  };
+  refused(code::length_mismatch, "", "`copula` has 3 margins for 2 coordinates",
+          lm::copula_distrib({g, g, g}, lm::ar1_correlation()));
+  refused(code::length_mismatch, "", "`copula` has 0 margins for 2 coordinates", lm::named_distrib("copula"));
+  auto uncoupled = lm::copula_distrib({g, g}, lm::ar1_correlation());
+  uncoupled.coupling.reset();
+  refused(code::missing_statement, "", "`copula`: the correlation is missing", uncoupled);
+  refused(code::unknown_name, "", "there is no copula `clayton`; the only one is `gaussian`",
+          lm::copula_distrib({g, g}, lm::coupling_description{"clayton", lm::ar1_correlation()}));
+  for (const auto& margin : {lm::named_distrib("poisson"), lm::mvgaussian_distrib(),
+                             lm::named_distrib("gamma1").adjusted_at(0), lm::named_distrib("gamma1").mixture(2)})
+    refused(code::not_applicable, "b",
+            "`copula`: the margin of `b`, `" + margin.name +
+                "`, must be a continuous law of one number, without points of mass or components",
+            lm::copula_distrib({g, margin}, lm::ar1_correlation()));
+  const std::string scalar_only =
+      "`mvgaussian` is the law of a vector: a transformation, a truncation and a point of mass are properties of the "
+      "law of one number";
+  refused(code::not_applicable, "", scalar_only, lm::mvgaussian_distrib().adjusted_at(0));
+  refused(code::not_applicable, "", scalar_only, lm::mvgaussian_distrib().truncated({.from = 0.0}));
+  refused(code::not_applicable, "", scalar_only, lm::mvgaussian_distrib().transformed(lm::log_map()));
+  const auto error = refused(code::unknown_name, "",
+                             "`mvgaussian` has no parameter `nu`; its parameters are `mu`, `sd`, `a.mu`, `b.mu`, "
+                             "`sd[a]`, `sd[b]`, `correlation`",
+                             lm::mvgaussian_distrib().hold("nu", 4.0));
+  CHECK(error.place().parameter == "nu");
+}

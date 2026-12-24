@@ -459,3 +459,5 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup model_terms Terms
 \ingroup model
 \brief The terms of an equation and their options. */
+/** \addtogroup model_catalogue
+\ingroup model */
