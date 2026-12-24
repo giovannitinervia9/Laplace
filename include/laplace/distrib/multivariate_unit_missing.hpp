@@ -5,6 +5,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/detail/observed_unit.hpp>
+#include <laplace/distrib/detail/lambda_table.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/distrib/multivariate_unit_triples.hpp>
 
@@ -113,6 +114,9 @@ struct mv_unit_incomplete_kernel {
   static constexpr bool admits = mv_unit_admits_missing<D>;
   using observed_type = typename detail_mv_unit::observed_kernel_of<D>::type;
 
+  /// Whether the kernel of a complete response can keep the derivatives of its matrix between units.
+  static constexpr bool keeps_table = detail_mv_unit::keeps_lambda_table<mv_unit_kernel<D>>;
+
   /// Kernel of a complete response.
   mv_unit_kernel<D> complete;
   /// Number of components.
@@ -165,9 +169,13 @@ struct mv_unit_incomplete_kernel {
    * \param order Highest derivative order to be evaluated.
    * \param A Number of directions.
    * \param w Caller workspace of at least `scratch_size(order, A)` doubles.
+   * \param reuse With `keeps_table`, whether `w` still holds the workspace of an earlier call with the same `order`
+   * and `A`, or has 0 as its first number: the derivatives of the matrix are then computed again only when its
+   * parameters changed. Without effect for the other laws.
    * \return Prepared state.
    */
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w) const {
+  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w,
+                               bool reuse = false) const {
     unit_type u;
     if constexpr (admits) {
       if (missing && mv_unit_is_incomplete(y, d)) {
@@ -176,7 +184,12 @@ struct mv_unit_incomplete_kernel {
         return u;
       }
     }
-    u.full = complete.prepare(y, par, order, A, w);
+    if constexpr (keeps_table) {
+      u.full = complete.prepare(y, par, order, A, w, reuse);
+    } else {
+      (void)reuse;
+      u.full = complete.prepare(y, par, order, A, w);
+    }
     return u;
   }
 

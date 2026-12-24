@@ -39,6 +39,8 @@ struct scaled_elliptical_unit
   static constexpr int n_shape = parts::n_shape;
   static constexpr double scale_sign = parts::precision ? 1.0 : -1.0;
 
+  static constexpr bool keeps_table = true;
+
   D law;
 
   struct unit_type : chain_type::unit_type {
@@ -46,6 +48,7 @@ struct scaled_elliptical_unit
     double* zeros = nullptr;
     double* s = nullptr;
     double* identity = nullptr;
+    double* key = nullptr;
     double* map_table = nullptr;
     double* map_w = nullptr;
     double* inner_w = nullptr;
@@ -64,7 +67,8 @@ struct scaled_elliptical_unit
     return carve(order, A, nullptr, u);
   }
 
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w) const {
+  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w,
+                               bool reuse = false) const {
     unit_type u{};
     carve(order, A, w, u);
     const int d = law.dim();
@@ -73,7 +77,7 @@ struct scaled_elliptical_unit
     const int q = law.structure.unit_structure.n_params();
 
     const pdmat::log_cholesky_map<correlation_type> map{law.structure.unit_structure};
-    map.fill(par + d + n_scales, order, u.map_table, u.map_w);
+    fill_lambda_table(map, par + d + n_scales, order, u.key, u.map_table, u.map_w, reuse);
     for (int i = 0; i < m; ++i) u.s[d + i] = u.map_table[i];
     if constexpr (n_shape > 0) u.s[d + m] = par[d + n_scales + q];
     fill_identity_table(order, u.identity);
@@ -186,6 +190,7 @@ struct scaled_elliptical_unit
     for (int k = 0; k < n_shape; ++k) chain_type::add_block(u, 1, 1, order);
 
     int off = 0;
+    u.key = carve_slice(w, off, lambda_key_size(map.cols()));
     u.zeros = carve_slice(w, off, d);
     u.s = carve_slice(w, off, u.N);
     u.identity = carve_slice(w, off, order);

@@ -78,7 +78,9 @@ Both functions throw `std::invalid_argument` if the model has a record size othe
 order \f$4\f$.
 
 Every pass runs on the scratch route in `row_model_view::scratch_buffer` with one slot per thread and keeps no per-thread array on the thread's stack. Both functions throw `std::invalid_argument` if a thread's
-buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_memory_limit`.
+buffer exceeds a team's level-\f$1\f$ scratch limit or `row_model_spec::scratch_memory_limit`; the message gives the memory needed, the dimension of the response and the number of parameters.
+
+For a law over \f$D R D\f$, a Student \f$t\f$ over a structured matrix and the Gaussian copula, a slot keeps the derivatives of the matrix from one unit to the next while its parameters do not change (see \ref distrib_mv_unit). They are computed once per thread when the matrix is the same for all units, once per block when it depends on the group, and at every unit when it depends on a variable of the unit. The pass of the expected information computes them at every unit.
 
 ### Use through the engine
 

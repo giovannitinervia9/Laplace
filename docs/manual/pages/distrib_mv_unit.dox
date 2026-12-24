@@ -89,6 +89,8 @@ In both cases every inner parameter depends on one block of outer parameters onl
 
 These kernels accept dimensions up to 32 and stop the program above it. Their workspace holds the derivatives of \f$\lambda\f$, which at order 4 grow as \f$q^4 d^2 / 48\f$ for \f$q\f$ parameters of the map. With a free correlation matrix and two directions it takes, for each thread, 13 KB at \f$d = 2\f$, 78 KB at \f$d = 4\f$, 0.8 MB at \f$d = 6\f$ and 10.6 MB at \f$d = 8\f$; at orders up to 3, 1.6 MB at \f$d = 8\f$. A Student t over the matrix logarithm takes 27 MB at order 4 with \f$d = 8\f$.
 
+The derivatives of \f$\lambda\f$ depend on the parameters of the matrix alone, so units with the same matrix can share them. These two kernels, and that of \ref distrib_elliptical_copula, keep in the workspace the parameters at which the derivatives were computed. `prepare()` takes for them a last argument `reuse`, `false` by default. With `true` the workspace must be that of an earlier call with the same order and number of directions, or have 0 as its first number, and the derivatives of \f$\lambda\f$ are computed again only when a parameter of the matrix has changed. The results are the same with either value.
+
 ## Simplex laws
 
 For \f$c\f$ categories, the mean is \f$\mu = \operatorname{softmax}(\eta_1, \dots, \eta_{c-1}, 0)\f$ (see \ref distrib_multinomial "multinomial" and \ref distrib_dirichlet "Dirichlet" for the parameters). The parameter length is \f$P = c - 1\f$ for the multinomial, whose size \f$N\f$ is a field of the law and not a parameter, and \f$P = c\f$ for the Dirichlet, with precision \f$\phi\f$ placed last.

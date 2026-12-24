@@ -14,6 +14,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/detail/block_chain_unit.hpp>
+#include <laplace/distrib/detail/lambda_table.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/pdmat/diagonal.hpp>
 #include <laplace/pdmat/factor_analytic.hpp>
@@ -95,11 +96,14 @@ struct structured_elliptical_unit
   using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, structured_unit_max_dim + 2>;
   static constexpr int n_shape = parts::n_shape;
 
+  static constexpr bool keeps_table = true;
+
   D law;
 
   struct unit_type : chain_type::unit_type {
     double* s = nullptr;
     double* identity = nullptr;
+    double* key = nullptr;
     double* map_table = nullptr;
     double* map_w = nullptr;
     double* inner_w = nullptr;
@@ -114,7 +118,8 @@ struct structured_elliptical_unit
     return carve(order, A, nullptr, u);
   }
 
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w) const {
+  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w,
+                               bool reuse = false) const {
     unit_type u{};
     carve(order, A, w, u);
     const int d = law.dim();
@@ -122,7 +127,7 @@ struct structured_elliptical_unit
     const int q = law.structure.n_params();
 
     const pdmat::log_cholesky_map<structure_type> map{law.structure};
-    map.fill(par + d, order, u.map_table, u.map_w);
+    fill_lambda_table(map, par + d, order, u.key, u.map_table, u.map_w, reuse);
     for (int k = 0; k < d; ++k) u.s[k] = par[k];
     for (int i = 0; i < m; ++i) u.s[d + i] = u.map_table[i];
     if constexpr (n_shape > 0) u.s[d + m] = par[d + q];
@@ -165,6 +170,7 @@ struct structured_elliptical_unit
     for (int k = 0; k < n_shape; ++k) chain_type::add_block(u, 1, 1, order);
 
     int off = 0;
+    u.key = carve_slice(w, off, lambda_key_size(map.cols()));
     u.s = carve_slice(w, off, u.N);
     u.identity = carve_slice(w, off, order);
     u.map_table = carve_slice(w, off, map.table_size(order));

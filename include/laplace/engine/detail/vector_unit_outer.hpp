@@ -248,14 +248,11 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   const std::size_t gi_doubles = (ls + 1) / 2;
   const std::size_t bytes = sizeof(double) * (block_doubles + unit_doubles + gi_doubles);
 
-  const int ts = row_scratch_team_size(bytes);
-  if (ts == 0) {
-    throw std::invalid_argument(
-        "assemble_vector_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
-  }
   detail_scratch::check_scratch("assemble_vector_outer_rows",
-                                "vector-unit outer pass of order " + std::to_string(Order) + " of this model", bytes,
-                                M.n_blocks, N, M.scratch_memory_limit);
+                                "vector-unit outer pass of order " + std::to_string(Order) + " of this model" +
+                                    detail_vector::unit_size_text(d, P),
+                                bytes, M.n_blocks, N, M.scratch_memory_limit);
+  const int ts = row_scratch_team_size(bytes);
 
   team_policy pol((M.n_blocks + ts - 1) / ts, ts);
   const detail_scratch::scratch_token token;
@@ -264,6 +261,9 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
   const row_model_view::dview buf = M.scratch_buffer;
   const std::size_t stride = detail_scratch::slot_doubles(bytes);
   const bool by_token = slots < M.n_blocks;
+  const std::size_t kws_at =
+      block_doubles + (general ? gen_unit_doubles : std_unit_doubles) - static_cast<std::size_t>(kws_doubles);
+  if (distrib::mv_unit_incomplete_kernel<D>::keeps_table) detail_vector::clear_slot_numbers(buf, slots, stride, kws_at);
 
   SV sv(acc);
   Kokkos::parallel_for(
@@ -283,7 +283,6 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
         (void)unit_doubles;
         (void)R;
         (void)P;
-        (void)kws_doubles;
 
         const int L = M.n_local();
         const int LL = L * (L + 1) / 2;
@@ -312,7 +311,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
         }
         double* const unit_base = cur;
         double* const gen_base = unit_base;
-        double* const gen_kws = gen_base + GL.total;
+        double* const gen_kws = xl + kws_at;
         double* const xi = cur;
         if constexpr (Order == 4) {
           cur += nA * R;
@@ -385,8 +384,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
             cur += nA * P;
           }
         }
-        double* const kws = cur;
-        cur += kws_doubles;
+        double* const kws = xl + kws_at;
         int* const gi = reinterpret_cast<int*>(unit_base + unit_doubles);
 
         for (int s = 0; s < L; ++s) {
@@ -419,7 +417,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
             double* const th = gen_base + GL.theta;
             for (int j = 0; j < P; ++j) th[j] = gen_base[GL.val + static_cast<int>(M.param_value[j])];
             detail_vector::general_prepare_outer(M, Y, GL, b, P, nA, Hi, vl, lv, gen_base);
-            auto u = kernel.prepare(y, th, Order, nA, gen_kws);
+            auto u = kernel.prepare(y, th, Order, nA, gen_kws, true);
             kernel.d1(u, gen_base + GL.l);
             kernel.d2(u, gen_base + GL.H);
             if constexpr (Order == 3) {
@@ -473,7 +471,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
 
           // 2 & 3. Kernel contractions and link pullbacks to predictor space.
           if (direct) {
-            auto u = kernel.prepare(y, theta, Order, nA, kws);
+            auto u = kernel.prepare(y, theta, Order, nA, kws, true);
             if constexpr (Order == 3) {
               kernel.set_directions(u, nullptr);
               kernel.d3_contracted(u, M_eta, c3, nullptr);
@@ -535,7 +533,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
               }
             }
 
-            auto u = kernel.prepare(y, theta, Order, nA, kws);
+            auto u = kernel.prepare(y, theta, Order, nA, kws, true);
             kernel.d1(u, l1);
             kernel.d2(u, H);
             if constexpr (Order == 3) {

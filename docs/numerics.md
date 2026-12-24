@@ -22236,3 +22236,47 @@ The row of mvgaussian2 with one missing component holds six rounds at 20000 unit
 **What it allows.** The decrement estimates how much f can still fall. With |f| = 6e4, 64 eps |f| is 8.5e-10; for f the negative log-likelihood a point with that decrement is about sqrt(2 * 8.5e-10) = 4e-5 standard errors from the minimum.
 
 **Measured.** gcc, the 30 MCP and SCAD fits of `tests/optimizers/test_nonconvex_fits.cpp` by proximal Newton from 0, at 1, 2, 3, 4, 5, 6 and 8 threads, with m = 4 and m = 64 in the same program: 210 fits each. With 4 one fit ends `stalled` (SCAD at 0.1 on d5, 2 threads, decrement 15.4 eps |f|); with 64 none does. Status aside, the two outputs are the same: iterations and decrement agree in every fit, since the rule is read only after a line search has failed. The case of the card was not run again.
+
+## The derivatives of the matrix kept between units with the same matrix (2026-12-24)
+
+**What.** The unit kernels over D R D, those of the Student t over the matrix logarithm, one factor and diagonal structures, and that of the Gaussian copula work through lambda(eta): the log-Cholesky vector of the matrix as a function of its q parameters eta. Its table of derivatives (`pdmat::log_cholesky_map`) was filled at every unit. The kernels now keep in their workspace the eta and the order of the last filling (q + 1 numbers, `include/laplace/distrib/detail/lambda_table.hpp`), and with the argument `reuse` of `prepare()` they fill the table again only when one of them differs. The row pass and the outer passes of a vector response set the first number of each thread's workspace to 0 when they start and then ask for the reuse. The pass of the expected information writes over the workspace and fills the table at every unit.
+
+**When it is filled.** Once per thread, and never more than once per block, when eta is the same for all units; once per block of at most 16 units when it depends on the group, at every unit when it depends on a variable of the unit.
+
+**Alternatives.** One table for all threads, filled before the pass: it saves memory (one table and not one per thread, 10 MB at order 4 with d = 8 and a free correlation), but the pass would have to recognize from the model that eta is constant, and a matrix that depends on the group would gain nothing. Not tried.
+
+**Accuracy.** The same function fills the table at the same argument, so the results do not change. At one thread the outputs of the test cases that use a multivariate law are those of `1febc37`, the parent of the change when it was made, to the last digit. Each pass on 60 units against the sum over 60 models of one unit, where nothing is kept (`tests/engine/test_vector_table_reuse.cpp`, Gaussian over D R D and copula, d = 3, matrix shared, equal over runs of units, different at every unit): at most 7.1e-16.
+
+**Time of whole fits**, gcc, one thread, `benchmarks/engine_vector_fit.cpp`: 2000 units in groups of 20, two correlated group intercepts (three hyperparameters), REML by Newton with the exact Hessian; seconds before and after.
+
+| model | d | parameters | matrix the same for | before (s) | after (s) | gain | gain, inner fits | gain, outer passes |
+|---|---|---|---|---|---|---|---|---|
+| Gaussian, D R D, free correlation | 4 | 14 | all units | 0.70 | 0.51 | 1.37 (1.36 to 1.37) | 1.52 | 1.32 |
+| Gaussian, D R D, free correlation | 4 | 14 | a group | 0.72 | 0.53 | 1.34 (1.34 to 1.36) | 1.46 | 1.30 |
+| Gaussian, D R D, free correlation | 4 | 14 | no other unit | 0.71 | 0.72 | 0.99 (0.98 to 1.02) | 1.00 | 0.99 |
+| Gaussian, D R D, AR(1) | 4 | 9 | all units | 0.32 | 0.30 | 1.06 (1.06 to 1.07) | 1.14 | 1.03 |
+| Gaussian, D R D, AR(1) | 4 | 9 | a group | 0.33 | 0.31 | 1.05 (1.05 to 1.08) | 1.13 | 1.02 |
+| Gaussian, D R D, AR(1) | 4 | 9 | no other unit | 0.32 | 0.33 | 0.99 (0.98 to 0.99) | 0.97 | 0.99 |
+| Student t, one factor | 4 | 13 | all units | 3.43 | 0.75 | 4.54 (4.42 to 4.58) | 2.26 | 5.47 |
+| Student t, one factor | 4 | 13 | a group | 3.43 | 0.90 | 3.79 (3.79 to 3.83) | 2.13 | 4.39 |
+| Student t, one factor | 4 | 13 | no other unit | 3.42 | 3.40 | 0.99 (0.97 to 1.01) | 1.00 | 0.99 |
+| Gaussian copula, normal margins, free correlation | 4 | 14 | all units | 1.44 | 1.22 | 1.17 (1.16 to 1.20) | 1.15 | 1.18 |
+| Gaussian copula, normal margins, free correlation | 4 | 14 | a group | 1.47 | 1.27 | 1.16 (1.14 to 1.16) | 1.14 | 1.16 |
+| Gaussian copula, normal margins, free correlation | 4 | 14 | no other unit | 1.44 | 1.42 | 1.01 (1.00 to 1.02) | 1.00 | 1.01 |
+| Gaussian, D R D, free correlation | 6 | 27 | all units | 8.46 (7.71 to 8.65) | 4.05 (3.61 to 4.11) | 2.11 (2.09 to 2.13) | 1.26 | 2.52 |
+| Gaussian, D R D, free correlation | 6 | 27 | a group | 8.56 (7.73 to 8.70) | 4.21 (3.81 to 4.36) | 2.03 (2.00 to 2.03) | 1.27 | 2.37 |
+| Gaussian, D R D, free correlation | 6 | 27 | no other unit | 8.49 (7.81 to 8.67) | 8.48 (7.78 to 8.89) | 1.00 (0.97 to 1.00) | 1.02 | 0.99 |
+| Gaussian, D R D, AR(1) | 8 | 17 | all units | 2.60 (2.33 to 2.62) | 2.30 | 1.10 (1.03 to 1.14) | 1.11 | 1.10 |
+| Gaussian, D R D, AR(1) | 8 | 17 | a group | 2.59 (2.33 to 2.60) | 2.32 | 1.09 (1.02 to 1.12) | 1.07 | 1.09 |
+| Gaussian, D R D, AR(1) | 8 | 17 | no other unit | 2.59 (2.33 to 2.61) | 2.33 | 1.07 (1.00 to 1.12) | 1.06 | 1.07 |
+| Student t, one factor | 8 | 25 | all units | 90.6 (86.5 to 96.0) | 9.64 | 9.40 (8.97 to 9.57) | 1.97 | 13.69 |
+| Student t, one factor | 8 | 25 | a group | 85.1 | 13.7 | 6.40 (6.23 to 6.57) | 1.75 | 8.17 |
+| Student t, one factor | 8 | 25 | no other unit | 85.1 | 89.3 | 0.96 (0.93 to 0.99) | 0.97 | 0.96 |
+
+**What it says.** The gain follows the share of the time that the table took. It is large for the Student t with one factor (4.5 at d = 4, 9.4 at d = 8) and for the Gaussian with a free correlation (1.4 at d = 4, 2.1 at d = 6). It is small for the copula (1.17 at d = 4), where the margins and the normal scores take most of the time, and for AR(1) (1.06 at d = 4), whose table is cheap; at d = 8 the AR(1) row does not separate the change from the load of the machine, since the row where nothing is reused reads 1.07 there too. A matrix per group of 20 units gains a little less than a shared one. With a matrix per unit nothing is reused: the ratios are between 0.93 and 1.12. The lowest, the Student t at d = 8, is below 1 in all three rounds (0.93 to 0.99); whether the check costs that or the machine did is not settled.
+
+Each round runs the program before and the program after, one after the other; the times are medians of three rounds and the gain is the median of the three ratios, with its range. At d = 4 a round keeps the better of two fits; at d = 6 and 8 it makes one. The values of the criterion and the iterations are the same before and after in every fit. Another program used up to 6 of the 24 cores during rounds 2 and 3 at d = 6 and 8, and the absolute times rose with it: a time that varies by more than 10 per cent between rounds is given with its range.
+
+**Limits.** The engine admits 32 parameters per law, so D R D with a free correlation goes up to d = 6 (27 parameters; 35 at d = 7), or d = 7 with a common scale (29). The memory of a thread does not fall: it still holds the whole table. A pass checks it before taking it, and its message names the dimension of the response.
+
+**Open.** CUDA was not run.

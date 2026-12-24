@@ -29,6 +29,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/generic_normal_score.hpp>
+#include <laplace/distrib/detail/lambda_table.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/pdmat/log_cholesky_map.hpp>
@@ -129,6 +130,9 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
   static constexpr int max_dim = distrib_type::max_dim;
   using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + 1>;
 
+  /// Whether `prepare()` can keep the table of the matrix between units.
+  static constexpr bool keeps_table = true;
+
   /// Underlying elliptical copula distribution.
   distrib_type law;
 
@@ -144,6 +148,8 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     double* zeros = nullptr;
     double* s = nullptr;
     double* G_d = nullptr;
+    /// Parameters at which `G_d` was filled.
+    double* key = nullptr;
     double* map_w = nullptr;
     double* inner_w = nullptr;
   };
@@ -167,9 +173,12 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
    * \param order Highest derivative order to be evaluated (\f$0 \le \text{order} \le 4\f$).
    * \param A Number of directions \f$A \ge 0\f$.
    * \param w Caller workspace of at least `scratch_size(order, A)` doubles.
+   * \param reuse Whether `w` still holds the workspace of an earlier call with the same `order` and `A`, or has 0 as
+   * its first number: the derivatives of the matrix are then computed again only when \f$\eta\f$ changed.
    * \return Prepared `unit_type` valid while `y`, `par`, and `w` remain alive.
    */
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w) const {
+  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w,
+                               bool reuse = false) const {
     unit_type u{};
     u.y = y;
     u.par = par;
@@ -178,7 +187,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     const int d = u.d;
     const int m = u.m;
     const pdmat::log_cholesky_map<structure_type> map{law.structure};
-    map.fill(par + u.o[d], order, u.G_d, u.map_w);
+    detail_mv_unit::fill_lambda_table(map, par + u.o[d], order, u.key, u.G_d, u.map_w, reuse);
     for (int i = 0; i < m; ++i) u.s[d + i] = u.G_d[i];
 
     for (int k = 0; k < d; ++k) {
@@ -319,6 +328,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.m = m;
 
     int off = 0;
+    u.key = carve_slice(w, off, detail_mv_unit::lambda_key_size(q));
     u.z = carve_slice(w, off, d);
     u.fk = carve_slice(w, off, d);
     u.zeros = carve_slice(w, off, d);

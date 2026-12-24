@@ -38,6 +38,18 @@ namespace laplace::engine {
 
 namespace detail_vector {
 
+// Sets to 0 the number at `offset` of each of the first `slots` slots of the scratch buffer.
+inline void clear_slot_numbers(const row_model_view::dview& buf, int slots, std::size_t stride, std::size_t offset) {
+  Kokkos::parallel_for(
+      "laplace::engine::clear_slot_numbers", Kokkos::RangePolicy<row_model_view::exec>(0, slots),
+      KOKKOS_LAMBDA(const int s) { buf(static_cast<std::size_t>(s) * stride + offset) = 0.0; });
+}
+
+// The size of the unit, for the message of a pass that does not fit in memory.
+inline std::string unit_size_text(int d, int P) {
+  return " (response of dimension " + std::to_string(d) + ", " + std::to_string(P) + " parameters)";
+}
+
 // Validates that a built row_model_view M matches a multivariate distribution
 // with P scalar parameters and observation dimension d. Runs on the host.
 inline void check_vector_model(const char* who, const row_model_view& M, int P, int d) {
@@ -290,14 +302,10 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     }
     const std::size_t bytes = sizeof(double) * (block_doubles + unit_doubles);
 
+    detail_scratch::check_scratch("assemble_vector_rows",
+                                  "vector-unit row pass of this model" + detail_vector::unit_size_text(d, P), bytes,
+                                  M.n_blocks, N, M.scratch_memory_limit);
     const int ts = row_scratch_team_size(bytes);
-    if (ts == 0) {
-      throw std::invalid_argument(
-          "assemble_vector_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
-    }
-    detail_scratch::check_scratch("assemble_vector_rows", "vector-unit row pass of this model", bytes, M.n_blocks, N,
-                                  M.scratch_memory_limit);
-
     team_policy pol((M.n_blocks + ts - 1) / ts, ts);
     const detail_scratch::scratch_token token;
     const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
@@ -305,6 +313,8 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
     const row_model_view::dview buf = M.scratch_buffer;
     const std::size_t stride = detail_scratch::slot_doubles(bytes);
     const bool by_token = slots < M.n_blocks;
+    const std::size_t kws_at = block_doubles + unit_doubles - static_cast<std::size_t>(kws_doubles);
+    if (distrib::mv_unit_incomplete_kernel<D>::keeps_table) detail_vector::clear_slot_numbers(buf, slots, stride, kws_at);
 
     SV sv(acc);
     Kokkos::parallel_for(
@@ -312,6 +322,8 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
+          // the expected information writes over the kernel's workspace
+          constexpr bool reuse = Q != row_quantity::expected_information;
           (void)N;
           (void)law;
           (void)R;
@@ -388,7 +400,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
             lv_base = lv_slot + Y.n_leaves;
             cur += Y.n_leaves;
           }
-          double* const kws = cur;
+          double* const kws = xl + kws_at;
 
           for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
           double f = 0.0;
@@ -407,7 +419,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
               const detail_vector::unit_leaves lv{Y.n_leaves, lv_slot, lv_base, lv_val};
               detail_vector::eval_unit_values<S::order>(M, Y, i, xl, val_gen, T_gen, work_gen, lv);
               for (int j = 0; j < P; ++j) theta[j] = val_gen[static_cast<int>(M.param_value[j])];
-              const auto u = kernel.prepare(y, theta, S::order, 0, kws);
+              const auto u = kernel.prepare(y, theta, S::order, 0, kws, reuse);
               f -= wi * kernel.value(u);
               if constexpr (S::want_g) {
                 kernel.d1(u, l1);
@@ -426,7 +438,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
             }
 
             detail_vector::unit_links::forward<S::order>(M, i, P, xl, eta, theta, g1, g2);
-            const auto u = kernel.prepare(y, theta, S::order, 0, kws);
+            const auto u = kernel.prepare(y, theta, S::order, 0, kws, reuse);
             f -= wi * kernel.value(u);
 
             if constexpr (S::want_g) {
