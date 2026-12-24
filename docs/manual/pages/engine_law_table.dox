@@ -1,0 +1,55 @@
+/**
+\addtogroup engine_law_table
+
+### What the engine asks of a law
+
+The marginal criterion and the inner objectives need the law of a model, a distrib, for a few operations: the row pass, the outer passes, the start from the data and some questions about the model. \ref laplace::engine::law_operations "law_operations" is an interface of the host with one virtual function for each of them. A pass over all the units is one virtual call, and the law is resolved outside the kernel: the kernel that runs is the one of \ref engine_row_kernels and \ref engine_outer_passes, compiled for the concrete law.
+
+| Function | What it stands for |
+|---|---|
+| `check()` | \ref laplace::engine::check_row_model_distrib "check_row_model_distrib()" |
+| `censored()` | whether the law is censored, and so has no expected information |
+| `vector_response()` | whether the response of a unit is a vector |
+| `assemble_rows()` | \ref laplace::engine::assemble_row_model "assemble_row_model()" |
+| `assemble_outer_rows()` | \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", orders \f$3\f$ to \f$5\f$ |
+| `natural_start()` | \ref laplace::engine::row_model_start_value "row_model_start_value()" |
+| `check_cumulants()` | whether a vector response has the pass against a third cumulant |
+| `recursion_path()` | the filtered states of a recursive model, `laplace::engine::recursion_path()` |
+| `nonlinear_start_values()` | \ref laplace::engine::nonlinear_start_values "nonlinear_start_values()" |
+
+The coordinate charts of a recursion stay in the engine, which applies them before and after a pass, so an operation always reads the natural coordinates.
+
+### A law on a model
+
+\ref laplace::engine::law_operations_on "law_operations_on\<List\>()" returns the operations of the laws of a list, and \ref laplace::engine::attach_law "attach_law()" puts them on a built model, in \ref laplace::engine::row_model::law "row_model::law". The model holds a pointer and does not own the object, which must outlive it; the objects of `law_operations_on()` live as long as the program. A copy of the model keeps the law.
+
+The empty tag \ref laplace::engine::law_table "law_table" is then given to the engine in the place of the list. The types \ref laplace::engine::law_criterion "law_criterion", \ref laplace::engine::law_objective "law_objective" and \ref laplace::engine::law_composite_objective "law_composite_objective" are the criterion and the inner objectives on this tag. They are compiled once, in the library `Laplace::engine`, together with \ref laplace::engine::fit_inner "fit_inner()" and \ref laplace::engine::fit_marginal "fit_marginal()" on the default optimizers. A program that adds a law compiles the kernels of that law only, in the translation unit that names `law_operations_on()` with it.
+
+```cpp
+#include <laplace/engine/law_operations.hpp>
+
+namespace le = laplace::engine;
+using laws = le::distrib_list<laplace::distrib::gaussian1_distrib>;
+
+le::row_model model = le::build_row_model(spec, 2);
+le::attach_law(model, le::law_operations_on<laws>());
+le::law_criterion criterion(model, penalties, hyperparameters, {}, {}, x0);
+const auto fit = le::fit_marginal(criterion, start, laplace::optimizers::newton_optimizer<>{});
+```
+
+### What a table compiles and what it refuses
+
+The kind of the list decides the kernels of the table, as it does without one. A table on a \ref laplace::engine::distrib_list "distrib_list" holds the kernels of scalar and vector responses, with nodes, formulas and censored laws. The other kinds of model need \ref laplace::engine::smooth_distrib_list "smooth_distrib_list", \ref laplace::engine::response_distrib_list "response_distrib_list", \ref laplace::engine::recursive_distrib_list "recursive_distrib_list" or \ref laplace::engine::latent_class_distrib_list "latent_class_distrib_list". A model that the table does not cover is refused with `std::invalid_argument` and the message of the list, which names the kind that is missing.
+
+Three refusals belong to the table:
+
+- A model without a law is refused by every function on `law_table`, with a message that names `attach_law()`.
+- `recursion_path()` on a table whose list is not a `recursive_distrib_list` is refused when it is called. Without a table the same call on such a list works, because naming the function with the list compiles the kernel.
+- A recursive model on a table of another kind is refused at the first evaluation of the criterion. The criterion looks for the starts of the recursion before that, so a law that has no start from the data is refused with the message of the start.
+
+### Accuracy and tests
+
+A table calls the same functions as its list, so on one thread the numbers of the two are equal to the last digit. The tests compare the row passes, the starts, the inner fits, the criterion with its gradient and Hessian, and the outer fits, on twelve models: a Gaussian law, a gamma law with a formula, one and two smooths of a moving value, a response through a node, the same gamma model with its links written as formulas, a censored law, a vector response and a scalar one with a lasso under the cubic correction, a latent class per group, a score-driven recursion and a hidden Markov chain. With 8 threads the two were equal to the last digit as well; the tests accept a relative difference of \f$10^{-9}\f$ there, since sums of several threads may change order.
+
+The kernels that existed before the table do not change: the \f$338\f$ test cases of the engine and the \f$139\f$ of the recursions print the same numbers at one thread as before. The time of a fit through a table was measured on a prototype, and no cost was visible; the figures are in `docs/numerics.md`.
+*/

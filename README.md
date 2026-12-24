@@ -104,6 +104,9 @@ target_link_libraries(my_target PRIVATE Laplace::laplace)
 # code that uses dense/, the optimizers, the operators and transforms of the
 # bases, or weighted_sum_psdmat also links the static library:
 target_link_libraries(my_target PRIVATE Laplace::dense)
+# code that uses engine/law_operations.hpp links the engine compiled once for every
+# law, which brings the dense and the sparse libraries with it:
+target_link_libraries(my_target PRIVATE Laplace::engine)
 ```
 
 The functions are called inside Kokkos kernels:

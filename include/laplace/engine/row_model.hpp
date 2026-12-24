@@ -562,6 +562,8 @@ LAPLACE_HD bool unit_program_order(const row_model_view& M, int order) {
          M.formulas->formula[M.unit_formula].program[order].slot_of != nullptr;
 }
 
+class law_operations;  // law_operations.hpp
+
 /**
  * \ingroup engine_model_spec
  * \brief Built model combining the device view, unit permutation, and distribution index.
@@ -584,6 +586,9 @@ struct row_model {
   std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the smooths of the model and their lists of entries, null without a smooth or with a vector response
   std::shared_ptr<detail_formula_node::formula_storage> formula_storage;  ///< memory of the formula nodes' programs and slots, null without them
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
+  /// The operations of the model's law, read by the functions on law_table and set by attach_law(); null without one. The
+  /// model does not own the object, which has static storage, so a copy of the model keeps a valid pointer. Host only.
+  const law_operations* law = nullptr;
   /**
    * \ingroup engine_model_spec
    * \brief Total number of model coordinates (`view.n_coordinates()`).
@@ -591,6 +596,20 @@ struct row_model {
    */
   int n_coordinates() const { return view.n_coordinates(); }
 };
+
+/**
+ * \ingroup engine_law_table
+ * \brief Sets the law whose operations the functions on law_table call for model `m`.
+ *
+ * `m.distrib` keeps indexing the list the operations were built on. The model stores the address of `law`, which must
+ * outlive it and every copy of it (law_operations_on() returns an object with static storage); a temporary is refused at
+ * compile time.
+ * \param m Built model from build_row_model().
+ * \param law Operations of the law.
+ * \see law_operations, law_table, \ref engine_law_table
+ */
+inline void attach_law(row_model& m, const law_operations& law) { m.law = &law; }
+void attach_law(row_model& m, const law_operations&& law) = delete;
 
 namespace detail_scratch {
 

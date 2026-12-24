@@ -446,6 +446,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_kinked Penalties with kinks
 \ingroup engine_marginal
 \brief The criterion with finite-slope kinked penalties: the Gaussian-lasso integral, the cubic correction, Expectation Propagation and the indefinite route. */
+/** \defgroup engine_law_table Operations of a law
+\ingroup engine
+\brief The law of a model behind an interface of the host, with the criterion compiled once for every law. */
 /** \defgroup model Model description
 \brief The objects through which a user states a model and its data by name. */
 /** \addtogroup model_data_table

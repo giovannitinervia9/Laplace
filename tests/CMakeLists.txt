@@ -587,6 +587,15 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_subjects.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
+  engine/test_law_table_plain.cpp
+  engine/test_law_table_smooth.cpp
+  engine/test_law_table_response.cpp
+  engine/test_law_table_censored.cpp
+  engine/test_law_table_vector.cpp
+  engine/test_law_table_kinked.cpp
+  engine/test_law_table_latent.cpp
+  engine/test_law_table_gas.cpp
+  engine/test_law_table_regime.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
   formula/test_primitives.cpp
@@ -597,13 +606,13 @@ if(TARGET laplace_formula)
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
-    engine/test_copula_nodes.cpp
+    engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp
     engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})
@@ -639,6 +648,10 @@ if(TARGET laplace_formula)
     target_compile_definitions(${t} PRIVATE LAPLACE_TEST_HAS_FORMULA)
   endforeach()
 endif()
+
+# the criterion on the table of operations per law
+target_link_libraries(laplace_tests_engine PRIVATE Laplace::engine)
+target_link_libraries(laplace_tests_recursion PRIVATE Laplace::engine)
 
 # The kernel of the scalar-bijector check, one translation unit per total order
 # K = 0..6 (bijector/param_order.cpp compiled seven times), so that nvcc

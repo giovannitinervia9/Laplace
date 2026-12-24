@@ -22388,3 +22388,32 @@ Each round runs the program before and the program after, one after the other, a
 **What it says.** The gain is larger with few rows per group, where the prior takes a larger share of the time. The Gaussian prior, which has nothing to keep, takes the same time as before.
 
 **Open.** More than 16384 groups were not timed. CUDA was not run.
+
+## The law of a model behind a table of operations (2026-12-24)
+
+**What.** `include/laplace/engine/law_operations.hpp` puts what the engine asks of the law of a model behind an interface of the host with nine virtual functions, one call per pass over the data. The empty tag `law_table`, given in the place of a list of laws, sends each function that folds over the list to the law that the model carries. The marginal criterion, the inner objectives and their fits on that tag are compiled once, in `src/engine/law_criterion.cpp` (`Laplace::engine`), and the kernels of a law where its list is named. The list forms stay and keep their code.
+
+**Compile time.** gcc 14.2, `-O3`, 5 jobs with other builds running: `law_criterion.cpp` takes 49 and 58 s in two builds and gives an object of 2.0 MB. The ten test units take 53 to 117 s each.
+
+**Same numbers.** Twelve models, each fitted through its list and through the table of the same list: Gaussian; gamma with a formula; one and two smooths of a moving value; a response through a Box-Cox node; the same gamma model with its links written as formulas; a censored Weibull law; a vector response and a scalar one, each with a lasso under the cubic correction; a latent class per group; a score-driven recursion; a hidden Markov chain. Compared: the row passes, the start, the inner fit, the criterion with its gradient and Hessian at a point away from the optimum, the outer fit (not for the scalar lasso, whose outer fit takes long). At one thread and at 8 every number is equal to the last digit. The tests ask for equality at one thread and accept 1e-9, relative to the largest number of the entry, with more.
+
+**The list forms.** The 338 cases of the engine and the 139 of the recursions at one thread, before and after the change (on `65656e8`): the printed values are the same, apart from times, addresses and paths.
+
+**Time of a fit, on a prototype of the table.** gcc, `-O3`, on `f364b9f`; one Gaussian group effect, 10 groups at 200 rows and 500 at 20000; each fit estimates one hyperparameter by the marginal criterion. Ten rounds that alternate list, table, table, list in one program; the ratio is a geometric mean, with the smallest and the largest round. Another program used 1.0 to 1.3 cores all the time.
+
+| Law | Rows | Threads | List, ms | Table over list | Range |
+|---|---|---|---|---|---|
+| gaussian1 | 200 | 1 | 0.894 | 1.007 | 0.991 to 1.024 |
+| gaussian1 | 200 | 12 | 4.43 | 1.005 | 0.980 to 1.094 |
+| gamma1 | 200 | 1 | 4.98 | 1.005 | 0.987 to 1.035 |
+| gamma1 | 200 | 12 | 6.39 | 0.999 | 0.972 to 1.029 |
+| gaussian1 | 20000 | 1 | 67.2 | 0.995 | 0.964 to 1.005 |
+| gaussian1 | 20000 | 12 | 20.4 | 0.995 | 0.965 to 1.013 |
+| gamma1 | 20000 | 1 | 491 | 1.003 | 0.991 to 1.022 |
+| gamma1 | 20000 | 12 | 80.4 | 1.005 | 0.950 to 1.052 |
+
+No cost of the table is visible: the differences are smaller than the spread of the rounds.
+
+**Two differences from the list.** `recursion_path()` on a table whose list is not a `recursive_distrib_list` is refused, while the list form compiles the kernel when it is named. A recursive model on a table of another kind is refused at the first evaluation of the criterion, after the starts of the recursion were looked for: a law without a start gives the message of the start.
+
+**Open.** The time of a fit through the table against the list on the library's own code is not measured yet; the figures above are the prototype's. The CUDA build and MSVC were not run.

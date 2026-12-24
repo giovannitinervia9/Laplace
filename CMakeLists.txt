@@ -228,6 +228,14 @@ add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 
+# The marginal criterion and the inner fits on the table of operations per law (include/laplace/engine/law_operations.hpp),
+# compiled once for every law. The unit instantiates Kokkos kernels of the engine, so a CUDA build compiles it with nvcc.
+# It calls the dense and the sparse linear algebra.
+laplace_kokkos_sources(src/engine/law_criterion.cpp)
+add_library(laplace_engine STATIC src/engine/law_criterion.cpp)
+add_library(Laplace::engine ALIAS laplace_engine)
+target_link_libraries(laplace_engine PUBLIC laplace laplace_dense laplace_sparse)
+
 # The laws of include/laplace/distrib/, entered in the catalogue of laplace::model when the program starts. An object
 # library: its units are referenced by no name, so the linker would leave them out of a static library. A target must link
 # Laplace::catalogue itself, since objects do not pass through another library.
