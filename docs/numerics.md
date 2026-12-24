@@ -22516,3 +22516,22 @@ Largest errors with that rule, 1056 rectangles, relative to the largest derivati
 **Tests.** gcc, on 95b44de plus this change, slow cases included, 4 threads, 0 failed: laplace_tests 1091/1091 (2087170 assertions), laplace_tests_engine 361/361 (236284), laplace_tests_recursion 142/142 (59702), laplace_tests_model 141/141 (4643). At one thread the 355 engine cases and the 34 mv_unit cases of 95b44de print the same values with and without the change, times excepted.
 
 **Open.** The times per unit and per evaluation of the criterion are not measured (benchmark `engine_vector_censored`). CUDA was not run.
+
+## The four test executables on the card (2026-12-24)
+
+**What.** A CUDA build (sm_89, relocatable device code) of 95b44de, with the repairs listed below: the commits after 8f6916d, among them explanatory variables on the hyperparameters of a penalty, random break-points, the cubic correction of a vector response, missing components, several smooths, the table of operations of a law, and the normal rectangle near |correlation| = 1. Censored components of a vector response (a2b9b33) were not built.
+
+**Measured** on an RTX 4070 SUPER, slow cases included:
+
+| executable | cases passed | failed at the first run | after the repairs |
+|---|---|---|---|
+| `laplace_tests` | 1082 of 1085 | 3, on nine error bounds measured with gcc alone | the 6 cases of that file pass |
+| `laplace_tests_engine` | 350 of 356 | 5 of the break-points of a model, 1 for lack of memory | both groups pass; 4 cases are skipped on a device |
+| `laplace_tests_recursion` | 142 of 142 | 0 | |
+| `laplace_tests_model` | 141 of 141 | 0 | |
+
+**What it says.** No result was wrong. The nine bounds are those of the normal rectangle and of the Gaussian-Laplace integral near |correlation| = 1; the new ones are about 1.5 times the errors of the card, at most 2e-10. `break_point_subjects` runs on the host only and says so: on a device its test now checks that refusal and skips the rest. The comparison of the node layers did not find the card's memory while three test processes ran together, and passes alone. A law behind the table of operations against the same law in the list: 214 of 219 comparisons are equal to the last digit, the largest relative difference is 4.5e-16.
+
+**Three things that gcc accepts and nvcc or MSVC refuses.** (1) The explicit instantiation of `detail_outer::assemble_outer_row_model_x<L, O>`: "expression must have a constant value" on a variable template read inside nested lambdas; instantiated through the public function it compiles, and the tests now do that. (2) A host-device template instantiated with a law that is host only (warning 20011, an error in this build): `nv_exec_check_disable` on the templates of `break_point_weighted_points.hpp`, as in `multivariate_core.hpp`. (3) A constant named `nan` in a test, ambiguous with the function of `<math.h>`.
+
+**Time.** 659 test units take 36 hours of nvcc, spread over 6 to 8 jobs with a gcc build beside most of the time. 11 units exceed 10 minutes, the slowest 26 (the outer passes of a mixture of Gaussians at order 4, expected information, one kernel that cannot be split). **Open.** Splitting the other ten; a2b9b33 and the commits after it on the card.

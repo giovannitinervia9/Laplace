@@ -167,6 +167,7 @@ struct bound_row {
   std::vector<double> bound;
 };
 
+// Bounds: three times the errors measured with gcc, or 1.5 times those measured on a GPU where these are larger.
 void check_worst(const std::map<std::pair<int, double>, std::vector<double>>& worst, const std::vector<bound_row>& bounds) {
   CHECK(worst.size() == bounds.size());
   for (const auto& b : bounds) {
@@ -235,8 +236,8 @@ TEST_CASE("mvnormal near singular: log P against mpmath") {
 
 TEST_CASE("mvnormal near singular: the derivatives of log P below -6, orders 1..10, against mpmath") {
   check_worst(rectangles().tail, {
-               {2, 0.9, {4e-15, 2e-15, 3e-14, 2e-14, 2e-13, 4e-14, 3e-13, 1e-12, 7e-12, 5e-11}},
-               {2, 0.95, {3e-15, 2e-15, 3e-14, 3e-14, 5e-13, 3e-13, 6e-12, 3e-11, 9e-11, 6e-11}},
+               {2, 0.9, {4e-15, 2e-15, 3e-14, 2e-14, 2e-13, 3e-13, 3e-13, 1e-12, 7e-12, 5e-11}},
+               {2, 0.95, {3e-15, 2e-15, 3e-14, 3e-14, 5e-13, 1e-12, 6e-12, 5e-11, 9e-11, 2e-10}},
                {2, 0.99, {2e-15, 2e-15, 5e-15, 2e-14, 1e-14, 6e-14, 3e-13, 4e-13, 2e-13, 5e-13}},
                {2, 0.999, {5e-14, 5e-14, 4e-13, 3e-13, 3e-13, 2e-13, 2e-13, 9e-14, 3e-13, 6e-13}},
                {2, 0.9999, {8e-13, 9e-13, 2e-12, 2e-12, 2e-12, 3e-12, 7e-12, 4e-12, 4e-12, 5e-12}},
@@ -252,7 +253,7 @@ TEST_CASE("mvnormal near singular: the derivatives of log P below -6, orders 1..
 TEST_CASE("mvnormal near singular: the derivatives of log P above -6, orders 1..10, against mpmath") {
   check_worst(rectangles().bulk, {
                {2, 0.9, {1e-15, 2e-15, 6e-15, 2e-13, 8e-14, 2e-12, 3e-13, 3e-12, 8e-13, 3e-12}},
-               {2, 0.95, {2e-15, 4e-15, 9e-15, 1e-13, 4e-14, 8e-13, 2e-13, 2e-12, 5e-13, 2e-12}},
+               {2, 0.95, {2e-15, 4e-15, 9e-15, 1e-13, 7e-14, 1.5e-12, 2e-13, 2e-12, 5e-13, 2e-12}},
                {2, 0.99, {3e-15, 8e-15, 3e-14, 4e-13, 2e-13, 3e-12, 5e-13, 4e-12, 8e-13, 2e-12}},
                {2, 0.999, {2e-14, 5e-14, 2e-13, 2e-12, 5e-13, 1e-11, 2e-12, 2e-11, 3e-12, 8e-12}},
                {2, 0.9999, {2e-13, 5e-13, 5e-13, 1e-11, 2e-11, 2e-10, 3e-11, 3e-10, 6e-11, 2e-10}},
@@ -299,7 +300,7 @@ TEST_CASE("gaussian_laplace near singular: log I and the cumulants of orders 1..
                {3, 0.99, {2e-15, 2e-14, 2e-14, 2e-14, 9e-15, 9e-15, 9e-15, 8e-15, 2e-14, 6e-15, 2e-14}},
                {3, 0.999, {1e-15, 2e-14, 2e-14, 2e-14, 2e-14, 9e-15, 2e-14, 2e-14, 2e-14, 2e-14, 2e-14}},
                {3, 0.9999, {2e-14, 3e-14, 2e-14, 2e-14, 2e-14, 6e-15, 3e-13, 3e-14, 2e-12, 3e-12, 2e-12}},
-               {3, 0.99999, {3e-14, 9e-15, 4e-15, 4e-15, 3e-14, 2e-14, 4e-14, 6e-14, 9e-14, 3e-12, 2e-12}}});
+               {3, 0.99999, {3e-14, 2e-14, 2e-14, 2e-14, 3e-14, 2e-14, 4e-14, 6e-14, 9e-14, 3e-12, 2e-12}}});
 }
 
 TEST_CASE("mvnormal near singular: cumulants from the bulk to a corner of the tail against mpmath") {

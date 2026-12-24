@@ -11,6 +11,15 @@
 
 #include <cstddef>
 
+// The functions below call the law of the effects and the rows of the caller, which are host only in
+// break_point_subjects. Such an instantiation is never called on the device, so nvcc's check of host calls is
+// switched off on these templates.
+#if defined(__CUDACC__)
+#define LAPLACE_BREAK_POINT_NO_EXEC_CHECK _Pragma("nv_exec_check_disable")
+#else
+#define LAPLACE_BREAK_POINT_NO_EXEC_CHECK
+#endif
+
 namespace laplace::engine {
 
 /**
@@ -151,6 +160,7 @@ namespace detail {
 
 // Minus the log-density of the effects: the penalty, with its criterion term where it has one (a penalty written
 // on the normal scores is the density of the scores; the term is the logarithm of the change of variables).
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class P>
 LAPLACE_HD double break_point_minus_log_law(const P& law, const typename P::state_type& st, const double* b, double* w) {
   double v = law.value(st, b, w);
@@ -162,6 +172,7 @@ LAPLACE_HD double break_point_minus_log_law(const P& law, const typename P::stat
 
 /// \ingroup engine_break_point
 /// \return Doubles of `work` needed by break_point_effects_log_density().
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class P>
 LAPLACE_HD int break_point_effects_work_size(const break_point_design& s, const P& law) {
   return s.dim() + law.scratch_size() + s.n_predictors;
@@ -183,6 +194,7 @@ LAPLACE_HD int break_point_effects_work_size(const break_point_design& s, const 
  * \param u Total effects, length `s.dim()`.
  * \param work Scratch, break_point_effects_work_size() doubles.
  */
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class Rows, class P>
 LAPLACE_HD double break_point_effects_log_density(const break_point_design& s, const Rows& rows, const P& law,
                                                   const typename P::state_type& st, const double* u, double* work) {
@@ -213,6 +225,7 @@ struct break_point_points_result {
 
 /// \ingroup engine_break_point
 /// \return Doubles of `work` needed by break_point_points_log_density().
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class P>
 LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s, const P& law, int n_points) {
   const int R = s.n_predictors;
@@ -246,6 +259,7 @@ LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s,
  * \param d_theta Output, length `law.theta_size()`.
  * \param work Scratch, break_point_points_work_size() doubles.
  */
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class Rows, class P>
 LAPLACE_HD break_point_points_result break_point_points_log_density(
     const break_point_design& s, const Rows& rows, const P& law, const typename P::state_type& st, int n_points,
@@ -358,6 +372,7 @@ struct break_point_conditional {
       if (positive[smooth(i)]) v += x[i];
     return v;
   }
+  LAPLACE_BREAK_POINT_NO_EXEC_CHECK
   LAPLACE_HD double density(const double* x, double* u) const {
     for (int i = 0; i < n_smooth(); ++i) u[smooth(i)] = break_point_effect(positive[smooth(i)], x[i]);
     return jacobian(x) + break_point_effects_log_density(s, rows, law, st, u, work);
@@ -365,6 +380,7 @@ struct break_point_conditional {
 
   // u holds the positions and receives the effects at the maximum; x and L (packed by rows) are outputs. Returns
   // the logarithm of the integral over the smooth effects, by the second-order expansion at the maximum.
+  LAPLACE_BREAK_POINT_NO_EXEC_CHECK
   LAPLACE_HD double maximum(double* u, double* x, double* L) const {
     const int D = s.dim(), R = s.n_predictors, m = n_smooth();
     double* w1 = work + break_point_effects_work_size(s, law);
@@ -486,6 +502,7 @@ struct break_point_conditional {
 
 /// \ingroup engine_break_point
 /// \return Doubles of `work` needed by break_point_place_points().
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class P>
 LAPLACE_HD std::size_t break_point_place_work_size(const break_point_design& s, const P& law,
                                                    const weighted_points_options& o) {
@@ -524,6 +541,7 @@ LAPLACE_HD std::size_t break_point_place_work_size(const break_point_design& s, 
  * \param log_g Output, length `n_points`.
  * \param work Scratch, break_point_place_work_size() doubles.
  */
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class Rows, class P>
 LAPLACE_HD weighted_points_fit_result break_point_place_points(const break_point_design& s, const Rows& rows,
                                                                const P& law, const typename P::state_type& st,

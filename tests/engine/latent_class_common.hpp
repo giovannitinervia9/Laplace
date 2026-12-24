@@ -188,11 +188,6 @@ inline double worst_relative(const std::vector<double>& a, const std::vector<dou
       const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,           \
       const laplace::engine::row_model_view::dview&);
 #define LAPLACE_TEST_LATENT_LIST_OUTER(EXT, L, O)                                                                \
-  EXT template void laplace::engine::detail_outer::assemble_outer_row_model_x<L, O>(                            \
-      const laplace::engine::row_model&, int, const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&, \
-      const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,           \
-      std::vector<double>&, laplace::engine::marginal_determinant_information, int,                             \
-      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&);                                \
   EXT template void laplace::engine::assemble_outer_row_model<L, O>(                                            \
       const laplace::engine::row_model&, int, const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&, \
       const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,           \

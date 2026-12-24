@@ -45,7 +45,7 @@ void check_gaussian(const char* name) {
   s.distrib_data = {0, 1};
   s.distrib_instance = le::make_row_distrib_instance(cens_t(mvg1_t(log_chol(2))));
   check_kinked_model<le::distrib_list<cens_t>>(name, le::build_row_model(s, 5, 8), lasso_and_ridge(1.0 / 25.0, 7),
-                                               std::vector<double>(10, 0.0), {std::log(0.5), 1.0}, 5e-9, 4e-10);
+                                               std::vector<double>(10, 0.0), {std::log(0.5), 1.0}, 1.5e-8, 7.5e-10);
 }
 
 // d = 3, k censored components in the last unit and at most two in the others

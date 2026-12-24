@@ -36,6 +36,9 @@ namespace lpen = laplace::penalty;
 
 namespace break_point_subjects_test {
 
+// break_point_subjects runs on the host only: on a device build the cases are skipped, but for the refusal.
+constexpr bool on_device = !Kokkos::SpaceAccessibility<Kokkos::HostSpace, le::row_model_view::mem>::accessible;
+
 using host_vector = std::vector<double>;
 using distribs = le::distrib_list<ld::gaussian1_distrib, ld::poisson_distrib>;
 using independent = ld::mvgaussian1_distrib<lpd::diagonal_pdmat>;
@@ -284,7 +287,7 @@ std::string refusal(const fixture& f, int n_points = 64, le::break_point_route r
 
 using namespace break_point_subjects_test;
 
-TEST_CASE("break_point_subjects: Gaussian effects, the two routes and the histories of each subject") {
+TEST_CASE("break_point_subjects: Gaussian effects, the two routes and the histories of each subject" * doctest::skip(on_device)) {
   for (const int K : {1, 2})
     for (const auto kind : {le::break_point_kind::slope, le::break_point_kind::jump})
       for (const bool fixed_change : {false, true}) {
@@ -318,7 +321,7 @@ TEST_CASE("break_point_subjects: Gaussian effects, the two routes and the histor
       }
 }
 
-TEST_CASE("break_point_subjects: correlated Gaussian effects, the two routes") {
+TEST_CASE("break_point_subjects: correlated Gaussian effects, the two routes" * doctest::skip(on_device)) {
   for (const auto kind : {le::break_point_kind::slope, le::break_point_kind::jump}) {
     const fixture f = one_covariance(kind);
     const le::row_model m = le::build_row_model(f.spec, 2, 4);
@@ -337,7 +340,7 @@ TEST_CASE("break_point_subjects: correlated Gaussian effects, the two routes") {
   }
 }
 
-TEST_CASE("break_point_subjects: gradient against differences") {
+TEST_CASE("break_point_subjects: gradient against differences" * doctest::skip(on_device)) {
   struct job {
     fixture f;
     le::break_point_route route;
@@ -366,7 +369,7 @@ TEST_CASE("break_point_subjects: gradient against differences") {
 
 // The units say much more on a subject than the law of its effects. A common level left in the offset would move them
 // away from the points; it moves the law instead, and the points stay good.
-TEST_CASE("break_point_subjects: the points stay good when a common level moves") {
+TEST_CASE("break_point_subjects: the points stay good when a common level moves" * doctest::skip(on_device)) {
   fixture f = gaussian_model(le::break_point_kind::slope, 1);
   const std::size_t level = f.hyper.size();
   f.u[level + 2] = std::log(0.1);
@@ -384,6 +387,10 @@ TEST_CASE("break_point_subjects: the points stay good when a common level moves"
 
 TEST_CASE("break_point_subjects: what it refuses") {
   const fixture good = two_terms();
+  if constexpr (on_device) {
+    CHECK(refusal(good).find("runs on the host only") != std::string::npos);
+    return;
+  }
   CHECK(refusal(good) == "");
   fixture f = good;
   f.terms[1].group_effect[1] = -1;
