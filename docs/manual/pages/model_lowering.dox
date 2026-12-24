@@ -2,7 +2,7 @@
 \defgroup model_lowering From a description to the engine's model
 \brief The linear predictors, coordinates, groupings and design rows of a description.
 
-The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients. In the examples `lm` stands for the namespace `laplace::model`.
+The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients, with a response that is observed exactly, censored, limited to a window or transformed. In the examples `lm` stands for the namespace `laplace::model`.
 
 \code{.cpp}
 lm::data_table data;
@@ -37,6 +37,27 @@ Parameter \f$p\f$ of the law, in the law's order, reads the linear predictor \f$
 A parameter without an equation has a constant. A parameter that the law holds at a value has a predictor without coordinates, whose offset is that value. An equation written for a name that several coordinates of a vector response share, such as `mu`, is the equation of each of them, with separate coefficients. A term of a declared value has one set of coefficients, whichever equations read the value.
 
 \ref laplace::model::link_value "link_value(link, eta)" of the header `<laplace/model/link_value.hpp>` gives the natural value of a parameter from the value of its equation, with the derivative. It takes every map of one number; `alr` takes several shares together and is refused.
+
+## The law and the form of the response
+
+`law` is the law that remains to be compiled. It is the law of the description, with its points of mass, its transformation, its constant bounds and the settings of its parameters. None of these changes the data.
+
+A censored response, or one observed only above or below a column, takes the form of \ref laplace::distrib::censored_distrib "censored_distrib" over \ref laplace::distrib::unit_truncated_distrib "unit_truncated_distrib", and `windowed` is true. The last three data of the law are then `entry`, `exit` and `upper`: a row says that the value lies in the closed interval from `y` to `upper`, and that it would not have been recorded outside `(entry, exit]`. An end that the description does not give is infinite.
+
+| Row | `y` | `upper` |
+|---|---|---|
+| an exact value \f$v\f$ | \f$v\f$ | \f$v\f$ |
+| between \f$a\f$ and \f$b\f$ | \f$a\f$ | \f$b\f$ |
+| larger than \f$c\f$ | \f$c\f$ | \f$\infty\f$ |
+| smaller than \f$c\f$ | \f$-\infty\f$ | \f$c\f$ |
+
+"Larger" and "smaller" exclude \f$c\f$. For a law on the whole numbers the interval starts at the first whole number above \f$c\f$, or ends at the last one below it. For a continuous law it matters only when a point of mass is exactly at \f$c\f$, and that point is left out.
+
+The constant bounds of the law are intersected with the window of each row and leave `law`, unless the law has points of mass. These are added to the law after its truncation, so its bounds are not bounds of the response.
+
+\ref laplace::model::window_exact_response "window_exact_response()" writes a response observed exactly in the same form, with the same likelihood, for a law that is compiled only there.
+
+The Box-Cox transform of a response reads its exponent from one more parameter, `exponent`, which follows those of the law in `parameters`. It has an equation as the others do, a constant when none is given, and the identity as its default link. `spec.param_value` lists the parameters of the law alone. Two nodes follow the links: `spec.response_value` names the transformed response and `spec.contribution_value` the logarithm of the derivative of the transform, which makes the likelihood that of the response as observed. The law is that of the transformed values.
 
 ## Coordinates and labels
 
@@ -92,11 +113,13 @@ A smooth that a numeric column multiplies contains that column instead of the co
 
 ## What was chosen
 
-`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, and the grouping that comes first.
+`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, the grouping that comes first, constant bounds that became part of the window of the rows, and the whole numbers that a censored row excludes.
 
 ## What is refused
 
-A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: a censored or Box-Cox response, limits of the observed values by row, laws with components, recursions, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, recursions, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
 
-The result does not say which compiled law the model uses, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification.
+A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
+
+The result does not say which compiled form the law takes, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification.
 */

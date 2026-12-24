@@ -48,7 +48,8 @@ struct held_coordinate {
 };
 
 /// \ingroup model_lowering
-/// \brief A parameter of the law of the response. Parameter `p` reads the linear predictor `p`.
+/// \brief A parameter of the law of the response, or the exponent of its Box-Cox transform. Parameter `p` reads the
+///        linear predictor `p`.
 struct lowered_parameter {
   std::string name;            ///< its name
   map_description link;        ///< its link, or the map of the law's own free scale, which takes no node
@@ -114,10 +115,13 @@ struct lowering_decision {
 /// \ingroup model_lowering
 /// \brief The engine's model of a description, and what its coordinates are.
 ///
-/// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere.
+/// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere, from
+/// `law` and `windowed`.
 struct lowered_model {
   engine::row_model_spec spec;                  ///< the model of the engine
-  std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order
+  distrib_description law;                      ///< the law to compile: as described, without the constant bounds if the rows have them
+  bool windowed = false;                        ///< the last three data of the law are `entry`, `exit` and `upper`, for each row
+  std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order, then `exponent` if any
   std::vector<lowered_coordinate> coordinates;  ///< one per coordinate, in the engine's order
   std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met
   std::vector<lowered_grouping> groupings;      ///< the groupings, in the engine's order
@@ -139,5 +143,14 @@ struct lowered_model {
 ///   engine holds.
 lowered_model lower_plain_model(const model_description& model, const data_table& data,
                                 const std::vector<std::int64_t>& rows);
+
+/// \ingroup model_lowering
+/// \brief Writes a response observed exactly in the form of a censored one, for a law that is compiled only in that form.
+///
+/// The likelihood does not change. Each row gets an infinite window, narrowed to the constant bounds of the law, which
+/// leave `law` unless it has points of mass.
+/// \param model A lowered model whose response is one number, without a window and without a Box-Cox transform.
+/// \throw std::invalid_argument For another response.
+void window_exact_response(lowered_model& model);
 
 }  // namespace laplace::model

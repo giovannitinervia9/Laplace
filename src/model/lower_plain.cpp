@@ -4,6 +4,7 @@
 // numbers and the rows of every term. The coordinates of the groupings follow, and their number depends on the whole
 // model, so their rows are kept aside and written at the end.
 #include "engine_map.hpp"
+#include "lower_response.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
 
@@ -107,10 +108,8 @@ class plain_lowering {
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
-    if (r.kind == response_kind::box_cox) not_plain("a Box-Cox response");
-    if (r.kind != response_kind::columns) not_plain("a censored response");
-    if (!r.entry_column.empty() || !r.exit_column.empty()) not_plain("a limit of the observed values by row");
     if (m_.distrib->components) not_plain("a law with components");
+    if (r.kind == response_kind::box_cox) detail_lowering::check_box_cox(r, *m_.distrib);
     if (!m_.recursions.empty()) not_plain("a recursion");
   }
 
@@ -165,9 +164,12 @@ class plain_lowering {
   void lower_response() {
     const response_description& r = *m_.response;
     engine::row_model_spec& s = out_.spec;
-    s.response_dimension = static_cast<int>(r.columns.size());
+    out_.law = *m_.distrib;
+    // the second column of a censored response is an end or an event
+    const std::size_t dimension = r.kind == response_kind::columns ? r.columns.size() : 1;
+    s.response_dimension = static_cast<int>(dimension);
     for (std::size_t i = 0; i < rows_.size(); ++i)
-      for (const std::string& name : r.columns) s.y.push_back(column(name)[i]);
+      for (std::size_t k = 0; k < dimension; ++k) s.y.push_back(column(r.columns[k])[i]);
     if (!m_.weights.empty()) s.weight = column(m_.weights);
     const distrib_catalogue_entry& entry = distrib_catalogue().entry(m_.distrib->name);
     if (entry.vector) return;  // the size of a multinomial law is a constant of its instance
@@ -175,6 +177,10 @@ class plain_lowering {
       s.distrib_data.push_back(static_cast<int>(s.data_column.size()));
       s.data_column.push_back(column(r.fields.at(field.name)));
     }
+    const bool exact = r.kind == response_kind::columns || r.kind == response_kind::box_cox;
+    if (!exact || !r.entry_column.empty() || !r.exit_column.empty())
+      detail_lowering::lower_observed_intervals(
+          r, [this](const std::string& name) -> const numbers& { return column(name); }, out_);
   }
 
   void lower_parameters() {
@@ -189,8 +195,10 @@ class plain_lowering {
         settings.insert_or_assign(m_.response->columns.at(k) + "." + name, setting);
       free.margins[k].parameters.clear();
     }
-    const std::vector<described_parameter> table =
+    std::vector<described_parameter> table =
         described_parameters(free, vector ? m_.response->columns : std::vector<std::string>{});
+    const bool box_cox = m_.response->kind == response_kind::box_cox;
+    if (box_cox) table.push_back(detail_lowering::box_cox_exponent());
     engine::row_model_spec& s = out_.spec;
     s.n_predictors = static_cast<int>(table.size());
     if (s.n_predictors > engine::row_predictor_capacity || s.n_predictors > engine::row_param_capacity)
@@ -241,6 +249,7 @@ class plain_lowering {
       s.param_value.push_back(value);
       out_.parameters.push_back(std::move(lowered));
     }
+    if (box_cox) detail_lowering::add_box_cox_nodes(s);
     if (static_cast<int>(s.nodes.size()) > engine::row_node_capacity)
       throw model_error(model_error_code::capacity_exceeded, {},
                         "the links need " + std::to_string(s.nodes.size()) + " nodes and the engine holds " +

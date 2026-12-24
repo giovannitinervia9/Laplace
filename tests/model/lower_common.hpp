@@ -61,6 +61,7 @@ inline void check_same_spec(const le::row_model_spec& a, const le::row_model_spe
     const auto &p = a.nodes[k], &q = b.nodes[k];
     CHECK(static_cast<int>(p.kind) == static_cast<int>(q.kind));
     CHECK(p.input[0] == q.input[0]);
+    CHECK(p.data_column == q.data_column);
     CHECK(static_cast<int>(p.link.map) == static_cast<int>(q.link.map));
     CHECK(p.link.inverted == q.link.inverted);
     CHECK(p.link.location == q.link.location);
