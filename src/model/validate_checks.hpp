@@ -1,9 +1,9 @@
 // The checks behind validate(): one object that walks a description, collects what is wrong and, with data, reads the
 // columns that the description names. Private to src/model.
 //
-// The members are defined in three units: validate_law.cpp (the response, its law, the settings of parameters),
-// validate_terms.cpp (equations, values, blocks, recursions, counts) and validate_data.cpp (missing values and the
-// checks that read the columns).
+// The members are defined in four units: validate_law.cpp (the response, its law, the settings of parameters),
+// validate_terms.cpp (equations, values, blocks, recursions, counts), validate_identify.cpp (terms that share a function)
+// and validate_data.cpp (missing values and the checks that read the columns).
 #pragma once
 
 #include <laplace/model/data_table.hpp>
@@ -134,6 +134,13 @@ class model_check {
   // every column that a sum reads, through the named values and the sums inside its terms
   std::set<std::string> columns_read(const term_sum& sum) const;
   int formula_inputs(const model_term& term) const;
+
+  // ---- validate_identify.cpp
+  // refuses the terms of a sum that contain the same function without a penalty, and the same term twice
+  void check_shared_functions(const std::vector<const model_term*>& terms, const check_place& at);
+  // on the rows kept: enough values of the column for the powers of it that the penalty leaves free; `with_effect` says
+  // that the factor of the curves has coefficients of its own in the equation
+  void check_free_powers(const smooth_content& c, bool with_effect, const check_place& at);
 
   // ---- validate_data.cpp
   // Records that a column is read; whether it exists and has one of the kinds. Without data it is always so.

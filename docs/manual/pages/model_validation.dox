@@ -45,18 +45,35 @@ One fault can lead to a second one: a coordinate of a block with a mistyped name
 | statements that exclude each other | an equation for a parameter that is held or chosen among candidates, two settings of one hyperparameter, a role for held coefficients, a structure beside a law | `contradictory_statement` |
 | roles | `on_criterion` for coefficients that have a law, which are always integrated | `not_applicable` |
 | options | dimensions, degrees, orders, lags, groups and weights of a penalty; the period of a periodic basis, which must be given | `invalid_number`, `length_mismatch`, `bounds_out_of_order`, `missing_statement`, `not_applicable` |
-| coefficients that no data can tell apart | the constant twice in an equation, a column twice, a column that is constant beside a constant, components without any difference | `not_identified` |
+| coefficients that no data can tell apart | the constant twice in an equation, a column twice, a column that is constant beside a constant, components without any difference, two terms with the same function | `not_identified` |
 | parts of the model | values, parameters and levels that read each other in a circle; a value, a coordinate or a level that is declared and stands in no equation | `cyclic_definition`, `missing_statement` |
 | parts that cannot be fitted together | see below | `unsupported_combination` |
 | counts | see below | `capacity_exceeded` |
 
 An equation that is one formula or one curve alone needs its link to be written, unless the default link of the parameter is the identity. The formula could be the parameter itself or its logarithm, and the two are different models.
 
+## Two terms with the same function
+
+A smooth has functions that its penalty does not reach. With `derivative_penalty(2)`, the usual one, they are the constant and the straight line in its column. Those of a surface are the products of those of its margins, so a surface in `x` and `z` has the lines in `x` and in `z` and the product of the two columns. If another term of the equation has one of these functions without a penalty, the data cannot tell the two coefficients apart, and `validate()` refuses the model and names the function:
+
+- `linear_term("x")` beside `smooth_term("x")`. The smooth has the line already, so the model without the linear term is the same.
+- A surface beside smooths or columns of its own variables, or beside another surface that shares a variable.
+- `smooth_term("x")` beside curves of `x` by the levels of a factor, which together contain the curve that all the levels share.
+- A smooth of `z` beside a smooth of `x` multiplied by the number `z`.
+- Fourier smooths whose penalties leave the same wave free.
+
+To keep all the terms, give the smooths `derivative_penalty(1)`, in each margin of a surface: it penalizes everything but the constant. In \f$s(x) + s(z) + t(x, z)\f$ it is enough to give it to the two margins of \f$t\f$, and the lines then belong to the two curves. The constant itself needs no statement, since a smooth loses it when another term has it (\ref model_lowering).
+
+Also refused are the same smooth written twice, and two `random_term()` of one grouping that multiply the same column under the same law.
+
+The comparison reads names, so it does not see a column that repeats another one under a second name, nor a matrix that contains a column. The curves of `smooth_term()` by a factor are compared only with data, which say whether the column is a factor or a number.
+
 With data, the values are read too:
 
 - **Response.** Every value is one that the law can take, a point of mass included. An event is 0 or 1. An interval has its ends in order, and the interval, the limits given by `entry()` and `exit()` and the values of the law have a value in common. Counts of a multinomial law sum to its `size`, and shares of a Dirichlet law sum to 1 within \f$10^{-8}\f$. A Box-Cox transform needs values above zero.
 - **Order.** Within a series, no two rows of a recursion or of a chain have the same position. Two levels joined by `across_levels()` have different positions.
 - **Levels.** A column in the equation of a hyperparameter, or in that of the weight of a latent class, has one value within each level of the grouping.
+- **Smooths.** A curve whose penalty is on the derivative of order \f$m\f$ needs \f$m\f$ different values of its column. With one curve per level of a factor it needs them in each level, or \f$m - 1\f$ if the equation has no effect of the factor.
 - **Weights** of the rows are not negative, and not all zero.
 - **Other columns** are finite.
 

@@ -223,6 +223,7 @@ endif()
 # by nvcc.
 add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
+  src/model/validate_identify.cpp
   src/model/validate_data.cpp src/model/block_laws/describe_block_law.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC

@@ -224,7 +224,7 @@ inline structure_description compound_symmetry_correlation() { return {.name = "
 /// \brief One correlation per distance between two coordinates.
 inline structure_description toeplitz_correlation() { return {.name = "toeplitz_correlation"}; }
 /// \ingroup model_laws
-/// \brief A correlation whose inverse is zero outside the given pairs of variables, counted from one.
+/// \brief A correlation that is zero outside the given pairs of variables, counted from one.
 /// \throw laplace::model::model_error If an index is below 1.
 inline structure_description graph_correlation(std::vector<std::pair<int, int>> edges) {
   for (const auto& e : edges)
@@ -338,7 +338,7 @@ struct distrib_description {
   std::optional<structure_description> structure;  // vector laws
   std::vector<distrib_description> margins;        // copula: the law of each coordinate
   std::optional<coupling_description> coupling;    // copula: what joins the margins
-  std::optional<map_description> transformation;   // the variable is mapped before the law applies
+  std::optional<map_description> transformation;   // the response is map(X), with X under the named law
   std::optional<truncation_bounds> truncation;     // constant bounds
   std::vector<atom_description> atoms;             // points of mass, in the order given
   std::optional<component_description> components; // several components of this law
@@ -374,7 +374,7 @@ struct distrib_description {
     atoms.push_back({atom_kind::adjusted, point});
     return *this;
   }
-  /// \brief The law of a variable transformed by a map with constant numbers.
+  /// \brief The law of map(X), with X under this law; the numbers of the map are constants.
   /// \throw laplace::model::model_error If called twice.
   distrib_description& transformed(map_description map) {
     if (transformation)

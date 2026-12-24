@@ -311,7 +311,9 @@ void model_check::check_sum(const term_sum& sum, const check_place& at) {
   // the constant, and the columns that have a coefficient, enter once
   std::vector<std::string> constants;
   std::set<std::string> with_coefficient, repeated;
-  for (const model_term* t : expanded(sum)) {
+  const std::vector<const model_term*> terms = expanded(sum);
+  check_shared_functions(terms, at);
+  for (const model_term* t : terms) {
     if (is<intercept_content>(*t)) constants.push_back(term_identifier(*t));
     const auto* linear = std::get_if<linear_content>(&t->content);
     if (!linear) continue;

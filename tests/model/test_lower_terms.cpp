@@ -81,15 +81,16 @@ TEST_CASE("lowering: offsets, weights and the rows kept") {
 }
 
 TEST_CASE("lowering: held coefficients stay in the design and are listed") {
+  const lm::smooth_options o{.dimension = 4, .penalty = lm::derivative_penalty(1)};
   using held = std::vector<lm::held_coordinate>;
   const auto m = lowered(gaussian(lm::intercept_term().hold(2.0) + lm::linear_term({"x", "z"}).hold("x", 3.0) +
-                                  lm::linear_term("g").hold({4.0, 5.0}) + lm::smooth_term("z", {.dimension = 4}).hold("basis[2]", 0.0) +
+                                  lm::linear_term("g").hold({4.0, 5.0}) + lm::smooth_term("z", o).hold("basis[2]", 0.0) +
                                   lm::random_term("h", {"1", "x"}).hold("h[v], x", -1.0)));
   // 0 constant, 1 x, 2 z, 3 and 4 g, 5 to 8 the smooth, 9 sigma, 10 to 13 the levels u and v of h
   CHECK(m.held == held{{0, 2.0}, {1, 3.0}, {3, 4.0}, {4, 5.0}, {6, 0.0}, {13, -1.0}});
   CHECK(m.coordinates[13].label == "h[v], x");
   check_same_spec(m.spec, lowered(gaussian(lm::intercept_term().hold(0.0) + lm::linear_term({"x", "z"}) + lm::linear_term("g") +
-                                           lm::smooth_term("z", {.dimension = 4}) + lm::random_term("h", {"1", "x"}))).spec);
+                                           lm::smooth_term("z", o) + lm::random_term("h", {"1", "x"}))).spec);
   CHECK(lowered(gaussian(lm::random_term("g").hold(0.0))).held == held{{1, 0.0}, {2, 0.0}, {3, 0.0}});
   CHECK(lowered(gaussian(lm::intercept_term())).held.empty());
 
@@ -163,11 +164,12 @@ TEST_CASE("lowering: a value read by two equations has its coefficients once") {
 }
 
 TEST_CASE("lowering: two terms with one name are told apart") {
-  const auto m = lowered(gaussian(lm::intercept_term() + lm::random_term("g") + lm::random_term("g") +
+  const lm::smooth_options wave{.basis = lm::smooth_basis::cyclic, .dimension = 5, .period = 6.0};
+  const auto m = lowered(gaussian(lm::intercept_term() + lm::smooth_term("x", {.dimension = 5}) + lm::smooth_term("x", wave) +
                                   lm::random_term("g").named("own")));
   REQUIRE(m.terms.size() == 5);
-  CHECK(m.terms[1].term == "random(g)");
-  CHECK(m.terms[2].term == "random(g) (2)");
+  CHECK(m.terms[1].term == "smooth(x)");
+  CHECK(m.terms[2].term == "smooth(x) (2)");
   CHECK(m.terms[3].term == "own");
 }
 
