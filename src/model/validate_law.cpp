@@ -1,0 +1,415 @@
+// validate(), first part: the response, its law and the properties stated on it, and the settings of hyperparameters.
+#include "map_values.hpp"
+#include "name_list.hpp"
+#include "validate_checks.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace laplace::model::detail_validate {
+
+using detail_names::listed_names;
+using detail_names::number_text;
+using detail_names::quoted;
+
+namespace {
+
+constexpr double infinity = std::numeric_limits<double>::infinity();
+
+std::string setting_text(const hyper_setting& s) {
+  if (s.state == hyper_state::estimate) return "estimated";
+  if (s.state == hyper_state::candidates) return "chosen among candidate values";
+  return "held" + (s.values.empty() ? "" : " at " + number_text(s.values.front()));
+}
+
+distrib_description without_settings(distrib_description law) {
+  law.parameters.clear();
+  for (distrib_description& margin : law.margins) margin.parameters.clear();
+  return law;
+}
+
+bool is_circular(const distrib_catalogue_entry& e) {
+  return std::ranges::any_of(e.parameters, [](const distrib_parameter& p) { return p.circular; });
+}
+
+}  // namespace
+
+bool value_interval::contains(double v) const {
+  return std::isfinite(v) && (v > lower || (with_lower && v == lower)) && (v < upper || (with_upper && v == upper)) &&
+         (!integers || v == std::floor(v));
+}
+
+std::string value_interval::text() const {
+  const std::string kind = integers ? "integers" : "numbers";
+  const bool from = std::isfinite(lower), to = std::isfinite(upper);
+  const std::string low = (with_lower ? "from " : "above ") + number_text(lower);
+  const std::string high = (with_upper ? "up to " : "below ") + number_text(upper);
+  if (from && to) return kind + " " + low + " and " + high;
+  if (from) return kind + " " + low + (with_lower ? " on" : "");
+  if (to) return kind + " " + high;
+  return integers ? "the integers" : "the real numbers";
+}
+
+// ---------------------------------------------------------------- settings
+
+void model_check::check_setting(const std::string& name, const hyper_setting& s, const check_place& at) {
+  const std::string who = quoted(name);
+  if (s.state == hyper_state::estimate && (!s.values.empty() || s.grid))
+    refuse(model_error_code::contradictory_statement, at, who + " is estimated and is given numbers");
+  if (s.state == hyper_state::hold && (s.values.size() != 1 || s.grid))
+    refuse(model_error_code::contradictory_statement, at, who + " is held, which takes exactly one number");
+  if (s.state == hyper_state::candidates && s.values.empty() && !s.grid)
+    refuse(model_error_code::missing_statement, at, who + " has no candidate values");
+  if (s.state == hyper_state::candidates && !s.values.empty() && s.grid)
+    refuse(model_error_code::contradictory_statement, at, who + " has both a list and a grid of candidate values");
+  if (s.grid && (!(s.grid->from > 0.0) || !(s.grid->to > s.grid->from) || !std::isfinite(s.grid->to) ||
+                 s.grid->count < 2))
+    refuse(model_error_code::invalid_number, at,
+           who + ": a grid of candidate values needs 0 < from < to and at least 2 values");
+  for (const double v : s.values)
+    if (!std::isfinite(v)) {
+      refuse(model_error_code::invalid_number, at, who + " is given " + number_text(v) + ", which is not a finite number");
+      break;
+    }
+  if (s.shared_name.empty()) return;
+  const auto [first, added] = shared_.try_emplace(s.shared_name, s, at.where);
+  if (!added && first->second.first != s)
+    refuse(model_error_code::contradictory_statement, at,
+           who + " is the shared hyperparameter " + quoted(s.shared_name) + ", " + setting_text(s) + " here and " +
+               setting_text(first->second.first) + " in " + first->second.second,
+           "Give every setting of a shared hyperparameter the same state and numbers");
+}
+
+void model_check::check_settings(const hyper_settings& settings, const check_place& at) {
+  for (const auto& [name, setting] : settings) check_setting(name, setting, at);
+}
+
+void model_check::check_two_settings(const hyper_settings& of_law, const std::string& name, const hyper_setting& other,
+                                     const check_place& at) {
+  const auto first = of_law.find(name);
+  if (first != of_law.end() && first->second != other)
+    refuse(model_error_code::contradictory_statement, at,
+           quoted(name) + " is " + setting_text(first->second) + " in the law and " + setting_text(other) +
+               " beside it",
+           "State the hyperparameter once");
+}
+
+// The settings of the parameters of the law of a response: each held or candidate value is in the domain.
+void model_check::check_law_settings(const distrib_description& law, const std::vector<std::string>& coordinates,
+                                     const check_place& at) {
+  check_settings(law.parameters, at);
+  const std::vector<described_parameter> rows = described_parameters(without_settings(law), coordinates);
+  for (const auto& [name, setting] : law.parameters)
+    for (const double v : setting.values) {
+      const auto outside = std::ranges::find_if(rows, [&](const described_parameter& p) {
+        return (p.name == name || p.bare_name == name) && !p.circular && !(p.lower < v && v < p.upper);
+      });
+      if (outside == rows.end() || !std::isfinite(v)) continue;
+      refuse(model_error_code::invalid_number, at,
+             quoted(name) + " of " + quoted(law.name) + " is given the value " + number_text(v) +
+                 ", and its values are " + value_interval{outside->lower, outside->upper}.text(),
+             {}, {.parameter = name});
+    }
+  for (std::size_t k = 0; k < law.margins.size(); ++k) {
+    check_place margin = at;
+    margin.where += ", margin of " + quoted(coordinates[k]);
+    check_law_settings(law.margins[k], {}, margin);
+  }
+}
+
+// The law of coefficients. Its name is not looked up: the ready penalty laws are not laws of the catalogue.
+void model_check::check_block_law(const distrib_description& law, const check_place& at) {
+  check_settings(law.parameters, at);
+  for (const distrib_description& margin : law.margins) check_settings(margin.parameters, at);
+  for (const char* kinked : {"lasso", "elastic_net", "scad", "mcp", "group_lasso"}) {
+    if (law.name != kinked) continue;
+    with_kinks_ = true;
+    for (const auto& [name, setting] : law.parameters)
+      if (setting.state == hyper_state::estimate)
+        refuse(model_error_code::unsupported_combination, at,
+               quoted(name) + " of " + quoted(law.name) + " cannot be estimated in this version",
+               "Hold it, or give candidate values and a rule that chooses among them");
+  }
+  if (law.name == "quadratic") {
+    if (law.matrix.empty())
+      refuse(model_error_code::missing_statement, at, "the law `quadratic` needs the name of a matrix of the data");
+    else if (data_)
+      attempt(at, [&] {
+        if (data_->auxiliary_rows(law.matrix) != data_->auxiliary_columns(law.matrix))
+          throw model_error(model_error_code::invalid_shape, {.column = law.matrix},
+                            "the auxiliary matrix " + quoted(law.matrix) + " of the law `quadratic` must be square");
+      });
+  }
+}
+
+// The matrix of the coordinates of a level: the catalogue refuses what does not suit it.
+void model_check::check_structure(const structure_description& s, const std::vector<std::string>& coordinates,
+                                  const check_place& at) {
+  const structure_description& correlation = s.correlation.empty() ? s : s.correlation.front();
+  if (correlation.name == "graph_correlation" && coordinates.size() > graph_limit)
+    refuse(model_error_code::capacity_exceeded, at,
+           "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
+               std::to_string(coordinates.size()));
+  attempt(at, [&] { described_parameters(mvgaussian_distrib(s), coordinates); });
+}
+
+bool model_check::check_map(const map_description& map, const check_place& at) {
+  const auto known = detail_maps::map_table().find(map.name);
+  if (known == detail_maps::map_table().end()) {
+    std::vector<std::string> names;
+    for (const auto& [name, count] : detail_maps::map_table()) names.push_back(name);
+    refuse(model_error_code::unknown_name, at,
+           "there is no map " + quoted(map.name) + "; the maps are " + listed_names(names, map.name));
+    return false;
+  }
+  std::string fault;
+  if (static_cast<int>(map.numbers.size()) != known->second)
+    fault = "it takes " + std::to_string(known->second) + " numbers, not " + std::to_string(map.numbers.size());
+  else
+    fault = detail_maps::map_fault(map);
+  if (!fault.empty()) refuse(model_error_code::invalid_number, at, "the map " + quoted(map.name) + ": " + fault);
+  return fault.empty();
+}
+
+// ---------------------------------------------------------------- the law of the response
+
+int model_check::component_count() const {
+  return m_.distrib && m_.distrib->components ? m_.distrib->components->count : 0;
+}
+
+// The transformation, the truncation and the points of mass of the law of one number, and the values it is left with.
+bool model_check::check_law_properties(const distrib_description& law, const check_place& at, value_interval& values) {
+  const std::size_t before = found_.size();
+  const distrib_catalogue_entry& e = distrib_catalogue().entry(law.name);
+  const bool discrete = e.kind == distrib_value_kind::discrete, circular = is_circular(e);
+  const double top = e.support_upper_field.empty() ? e.support_upper : infinity;
+  values = {e.support_lower, top, discrete || circular, discrete || circular, discrete};
+
+  if (law.transformation) {
+    if (discrete || circular) {
+      refuse(model_error_code::not_applicable, at,
+             quoted(law.name) + (discrete ? " is a discrete law" : " is the law of an angle") +
+                 " and takes no transformation");
+    } else if (check_map(*law.transformation, at)) {
+      const auto [from, to] = detail_maps::map_domain(*law.transformation);
+      if (values.lower < from || values.upper > to) {
+        refuse(model_error_code::not_applicable, at,
+               "the map " + quoted(law.transformation->name) + " takes " + value_interval{from, to}.text() +
+                   ", and the values of " + quoted(law.name) + " are " + values.text());
+      } else {
+        const double a = detail_maps::map_value(*law.transformation, values.lower);
+        const double b = detail_maps::map_value(*law.transformation, values.upper);
+        values.lower = std::min(a, b);
+        values.upper = std::max(a, b);
+      }
+    }
+  }
+
+  if (law.truncation && circular) {
+    refuse(model_error_code::not_applicable, at, quoted(law.name) + " is the law of an angle and takes no truncation");
+  } else if (law.truncation) {
+    const truncation_bounds& t = *law.truncation;
+    bool finite = true;
+    for (const auto& bound : {t.above, t.from, t.below, t.to}) finite = finite && (!bound || std::isfinite(*bound));
+    if (!finite) {
+      refuse(model_error_code::invalid_number, at, "the bounds of a truncation must be finite");
+    } else {
+      const std::string whole = values.text();
+      if (const auto low = t.above ? t.above : t.from; low && *low >= values.lower) {
+        values.with_lower = t.from.has_value() && (*low > values.lower || values.with_lower);
+        values.lower = *low;
+      }
+      if (const auto high = t.below ? t.below : t.to; high && *high <= values.upper) {
+        values.with_upper = t.to.has_value() && (*high < values.upper || values.with_upper);
+        values.upper = *high;
+      }
+      double first = values.lower, last = values.upper;
+      if (discrete) {
+        first = std::ceil(first) + (!values.with_lower && first == std::ceil(first) ? 1.0 : 0.0);
+        last = std::floor(last) - (!values.with_upper && last == std::floor(last) ? 1.0 : 0.0);
+      }
+      if (discrete ? first > last : first >= last)
+        refuse(model_error_code::outside_support, at,
+               "the truncation leaves no value to " + quoted(law.name) + ", whose values are " + whole);
+    }
+  }
+
+  if (law.atoms.size() > atom_limit)
+    refuse(model_error_code::capacity_exceeded, at,
+           "the law has " + std::to_string(law.atoms.size()) + " points of mass and the engine holds " +
+               std::to_string(atom_limit));
+  for (const atom_description& atom : law.atoms) {
+    if (!discrete && atom.kind == atom_kind::inflated)
+      refuse(model_error_code::not_applicable, at,
+             quoted(law.name) + " is a continuous law and gives no mass to " + number_text(atom.point) +
+                 " that could be inflated",
+             "Use `adjusted_at()`, which adds a point of mass to a continuous law");
+    if (discrete && atom.point != std::floor(atom.point))
+      refuse(model_error_code::invalid_number, at,
+             quoted(law.name) + " takes integers, and the point of mass " + number_text(atom.point) + " is not one");
+  }
+  return found_.size() == before;
+}
+
+void model_check::check_components(const component_description& c) {
+  const check_place at{"response"};
+  const bool chain = c.kind == component_kind::hidden_states;
+  const int limit = chain ? hidden_state_limit : component_limit;
+  if (c.count < 2)
+    refuse(model_error_code::invalid_number, at, "at least 2 components are needed");
+  if (c.count > limit)
+    refuse(model_error_code::capacity_exceeded, at,
+           "the law has " + std::to_string(c.count) + (chain ? " hidden states" : " components") +
+               " and the engine holds " + std::to_string(limit));
+  if (chain) check_order(c.order, c.series, at);
+  if (c.kind != component_kind::latent_classes) return;
+  if (c.by.empty())
+    refuse(model_error_code::missing_statement, at, "the latent classes need the grouping `by`");
+  else if (use_factor(c.by, at))
+    groupings_.insert(c.by);
+}
+
+void model_check::check_law() {
+  const check_place at{"response"};
+  if (!m_.distrib) {
+    if (m_.response) refuse(model_error_code::missing_statement, at, "the response has no law");
+    return;
+  }
+  const distrib_description& law = *m_.distrib;
+  if (!attempt(at, [&] { entry_ = &distrib_catalogue().entry(law.name); }) || !m_.response) return;
+  const std::vector<std::string>& columns = m_.response->columns;
+  const std::vector<std::string> coordinates = entry_->vector ? columns : std::vector<std::string>{};
+
+  if (law.components) check_components(*law.components);
+  if (entry_->vector) {
+    if (law.components)
+      refuse(model_error_code::unsupported_combination, at,
+             quoted(law.name) + " is the law of a vector, which has no components in this version");
+    const int limit = entry_->takes_margins ? copula_limit : vector_response_limit;
+    if (static_cast<int>(columns.size()) > limit)
+      refuse(model_error_code::capacity_exceeded, at,
+             "the response has " + std::to_string(columns.size()) + " columns, and " + quoted(law.name) +
+                 " takes at most " + std::to_string(limit));
+    const auto graph = [](const structure_description& s) {
+      return s.name == "graph_correlation" ||
+             (!s.correlation.empty() && s.correlation.front().name == "graph_correlation");
+    };
+    if (columns.size() > graph_limit && !entry_->takes_margins && law.structure && graph(*law.structure))
+      refuse(model_error_code::capacity_exceeded, at,
+             "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
+                 std::to_string(columns.size()));
+  }
+
+  const distrib_description bare = without_settings(law);
+  if (!attempt(at, [&] { table_ = described_parameters(bare, coordinates); })) return;
+  free_ = table_;
+  if (!attempt(at, [&] { free_ = described_parameters(law, coordinates); })) return;
+  check_law_settings(law, coordinates, at);
+
+  if (entry_->vector) {
+    const bool counts = entry_->kind == distrib_value_kind::discrete;
+    values_.assign(columns.size(), {entry_->support_lower, entry_->support_upper, counts, counts, counts});
+    for (std::size_t k = 0; entry_->takes_margins && k < law.margins.size(); ++k)
+      check_law_properties(law.margins[k], {at.where + ", margin of " + quoted(columns[k])}, values_[k]);
+  } else {
+    values_.resize(1);
+    if (!check_law_properties(law, at, values_[0])) values_.clear();
+  }
+}
+
+void model_check::check_response() {
+  const check_place at{"response"};
+  if (!m_.response) {
+    refuse(model_error_code::missing_statement, at, "the model has no response",
+           "Call `response()` with what is observed and its law");
+    return;
+  }
+  const response_description& r = *m_.response;
+  const bool two = r.kind == response_kind::interval || r.kind == response_kind::right_censored ||
+                   r.kind == response_kind::left_censored;
+  const std::size_t needed = two ? 2 : 1, given = r.columns.size();
+  bool complete = r.kind == response_kind::columns ? given >= 1 : given == needed;
+  if (!complete)
+    refuse(model_error_code::length_mismatch, at,
+           "it needs " + std::string(two ? "two columns" : "one column") + ", and " + std::to_string(given) +
+               " are given");
+  for (const std::string& name : r.columns) complete = use_numeric(name, at) && complete;
+  // a row of these two laws is used when one of its values is there, so the columns are not among those of every row
+  if (entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent")) columns_.clear();
+  for (const std::string& name : {r.entry_column, r.exit_column})
+    if (!name.empty()) complete = use_numeric(name, at) && complete;
+  if (!entry_) return;
+
+  const bool window = !r.entry_column.empty() || !r.exit_column.empty();
+  const std::string law = quoted(entry_->name);
+  if (entry_->vector && (r.kind != response_kind::columns || window)) {
+    refuse(model_error_code::unsupported_combination, at,
+           law + " is the law of a vector, whose values cannot be censored, limited to a window or transformed in this "
+                 "version");
+    complete = false;
+  }
+  if (!entry_->vector && r.kind == response_kind::columns && given > 1) {
+    refuse(model_error_code::length_mismatch, at,
+           law + " is the law of one number, and the response has " + std::to_string(given) + " columns",
+           "Use the law of a vector, such as `copula_distrib()`");
+    complete = false;
+  }
+  if (is_circular(*entry_) && (two || window))
+    refuse(model_error_code::not_applicable, at, law + " is the law of an angle: it is neither censored nor limited to a "
+                                                       "window");
+  if (r.kind == response_kind::box_cox && entry_->kind == distrib_value_kind::discrete)
+    refuse(model_error_code::not_applicable, at, law + " is a discrete law, and a Box-Cox transform is continuous");
+
+  for (const distrib_data_field& field : entry_->data_fields) {
+    const auto column = r.fields.find(field.name);
+    if (column != r.fields.end()) {
+      complete = use_numeric(column->second, at) && complete;
+      continue;
+    }
+    refuse(model_error_code::missing_statement, at, law + " needs " + quoted(field.name) + ", the " + field.meaning,
+           "Give its column with `field(\"" + field.name + "\", ...)`");
+    complete = false;
+  }
+  for (const auto& [name, column] : r.fields)
+    if (std::ranges::none_of(entry_->data_fields, [&](const distrib_data_field& f) { return f.name == name; }))
+      refuse(model_error_code::unknown_name, at, law + " asks for no datum " + quoted(name), {}, {.column = column});
+  if (complete && !values_.empty()) on_rows_.push_back([this] { check_response_values(); });
+}
+
+void model_check::check_order(const std::string& order, const std::string& series, const check_place& at) {
+  if (order.empty()) {
+    refuse(model_error_code::missing_statement, at, "the column `order`, which orders the rows, is missing");
+    return;
+  }
+  const bool ordered = use_numeric(order, at), separated = series.empty() || use_factor(series, at);
+  if (!ordered || !separated) return;
+  if (std::ranges::find(orders_, std::pair(order, series)) != orders_.end()) return;
+  orders_.emplace_back(order, series);
+  on_rows_.push_back([=, this] { check_order_values(order, series, at); });
+}
+
+std::vector<const described_parameter*> model_check::rows_of(const std::string& name) const {
+  std::vector<const described_parameter*> rows;
+  for (const described_parameter& p : table_)
+    if ((p.role == described_parameter_role::law || p.role == described_parameter_role::atom_mass) && p.component <= 1 &&
+        (p.name == name || p.bare_name == name))
+      rows.push_back(&p);
+  return rows;
+}
+
+std::vector<std::string> model_check::parameter_names() const {
+  std::vector<std::string> names;
+  const auto add = [&](const std::string& name) {
+    if (!name.empty() && std::ranges::find(names, name) == names.end()) names.push_back(name);
+  };
+  for (const described_parameter& p : table_) {
+    if (p.role != described_parameter_role::law && p.role != described_parameter_role::atom_mass) continue;
+    add(p.bare_name);
+    add(p.name);
+  }
+  if (m_.response && m_.response->kind == response_kind::box_cox) add("exponent");
+  return names;
+}
+
+}  // namespace laplace::model::detail_validate

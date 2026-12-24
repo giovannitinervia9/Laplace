@@ -1,8 +1,9 @@
-// How the messages of laplace::model write names: between backquotes, and in a list with the closest to the asked one
-// first. Private to src/model.
+// How the messages of laplace::model write names and numbers: names between backquotes, and in a list with the closest to
+// the asked one first. Private to src/model.
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <numeric>
 #include <string>
@@ -13,6 +14,13 @@
 namespace laplace::model::detail_names {
 
 inline std::string quoted(std::string_view name) { return "`" + std::string(name) + "`"; }
+
+// the shortest digits that read back equal; zero without a sign
+inline std::string number_text(double v) {
+  char buffer[32];
+  const auto r = std::to_chars(buffer, buffer + sizeof buffer, v == 0.0 ? 0.0 : v);
+  return {buffer, r.ptr};
+}
 
 inline char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 

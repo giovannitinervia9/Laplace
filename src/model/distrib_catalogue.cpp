@@ -5,7 +5,6 @@
 #include "structure_parameters.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -16,14 +15,8 @@ namespace laplace::model {
 namespace {
 
 using detail_names::listed_names;
+using detail_names::number_text;
 using detail_names::quoted;
-
-// the shortest digits that read back equal; zero without a sign
-std::string number_text(double v) {
-  char buffer[32];
-  const auto r = std::to_chars(buffer, buffer + sizeof buffer, v == 0.0 ? 0.0 : v);
-  return {buffer, r.ptr};
-}
 
 described_parameter probability(described_parameter_role role, std::string name, map_description link,
                                 std::string meaning, int component = 0, int to = 0) {

@@ -222,7 +222,8 @@ endif()
 # The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
 # by nvcc.
 add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp
-  src/model/distrib_catalogue.cpp)
+  src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
+  src/model/validate_data.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

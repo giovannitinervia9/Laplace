@@ -461,3 +461,5 @@ parent here, in tree order; the module pages define their groups without
 \brief The terms of an equation and their options. */
 /** \addtogroup model_catalogue
 \ingroup model */
+/** \addtogroup model_validation
+\ingroup model */

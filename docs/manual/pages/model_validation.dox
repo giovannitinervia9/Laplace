@@ -1,0 +1,87 @@
+/**
+\defgroup model_validation Validation
+\brief The checks of a description against itself, the catalogue of laws and the data.
+
+The header `<laplace/model/validate.hpp>` finds what is wrong in a \ref laplace::model::model_description "model_description" before anything is computed. It is in the CMake target `Laplace::model` and looks the laws up in the \ref model_catalogue "catalogue", so the program must link `Laplace::catalogue` too. In the examples `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::data_table data;
+data.add_column("y", std::vector<double>{1.5, 2.0, 0.5});
+data.add_column("x", std::vector<double>{1.0, 2.0, 3.0});
+
+lm::model_description m;
+m.response("y", lm::named_distrib("gamma1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("z");
+m.parameter("shape") = lm::intercept_term();
+try {
+  lm::validate(m, data);
+} catch (const lm::model_validation_error& error) {
+  std::puts(error.what());
+}
+\endcode
+
+prints
+
+\code{.unparsed}
+the model has 2 errors:
+- parameter `mu`, term `linear(z)`: the table has no column `z`; its columns are `y`, `x`
+- `gamma1` has no parameter `shape`; its parameters are `phi`, `mu`
+\endcode
+
+`validate(model, data, missing)` makes every check and returns the rows that a fit uses, counted from zero. `validate(model)` makes the checks that need no data: it accepts any name of a column.
+
+## The errors
+
+All the errors are collected and thrown together, as one \ref laplace::model::model_validation_error "model_validation_error". Its `errors()` are \ref laplace::model::model_error "model_error" objects in the order in which they were found. Each has a code, a place, a sentence and, where one is known, a remedy. The place names the parameter, the term, the column, the level and the row, counted from one, as far as they apply. A name that does not exist is answered with the names that do, the closest first. The code, the place, the sentence and the remedy of the whole are those of the first error, so a program that catches \ref laplace::model::model_error "model_error" needs no change.
+
+One fault can lead to a second one: a coordinate of a block with a mistyped name is reported as unknown, and the coordinate that was meant as placed in no equation. A fault that many rows share is one error, with the first row and the number of rows.
+
+## What is checked
+
+| Subject | Checks | Codes |
+|---|---|---|
+| names | laws, parameters, maps, curves, columns and their kinds, auxiliary matrices, values, blocks and their coordinates, recursions and their levels | `unknown_name`, `wrong_kind`, `duplicate_name`, `empty_name` |
+| the response and its law | the number of columns, the data that the law asks for, and properties that its kind does not take: a transformation or a censored value of an angle, mass added to a point of a continuous law, a truncation that leaves no value | `length_mismatch`, `missing_statement`, `not_applicable`, `outside_support` |
+| statements that exclude each other | an equation for a parameter that is held or chosen among candidates, two settings of one hyperparameter, a role for held coefficients, a structure beside a law | `contradictory_statement` |
+| roles | `on_criterion` for coefficients that have a law, which are always integrated | `not_applicable` |
+| options | dimensions, degrees, orders, lags, groups and weights of a penalty | `invalid_number`, `length_mismatch`, `bounds_out_of_order` |
+| coefficients that no data can tell apart | the constant twice in an equation, a column twice, a column that is constant beside a constant, components without any difference | `not_identified` |
+| parts of the model | values, parameters and levels that read each other in a circle; a value, a coordinate or a level that is declared and stands in no equation | `cyclic_definition`, `missing_statement` |
+| parts that cannot be fitted together | see below | `unsupported_combination` |
+| counts | see below | `capacity_exceeded` |
+
+An equation that is one formula or one curve alone needs its link to be written, unless the default link of the parameter is the identity. The formula could be the parameter itself or its logarithm, and the two are different models.
+
+With data, the values are read too:
+
+- **Response.** Every value is one that the law can take, a point of mass included. An event is 0 or 1. An interval has its ends in order, and the interval, the limits given by `entry()` and `exit()` and the values of the law have a value in common. Counts of a multinomial law sum to its `size`, and shares of a Dirichlet law sum to 1 within \f$10^{-8}\f$. A Box-Cox transform needs values above zero.
+- **Order.** Within a series, no two rows of a recursion or of a chain have the same position. Two levels joined by `across_levels()` have different positions.
+- **Levels.** A column in the equation of a hyperparameter, or in that of the weight of a latent class, has one value within each level of the grouping.
+- **Weights** of the rows are not negative, and not all zero.
+- **Other columns** are finite.
+
+## Missing values
+
+A row counts as incomplete when a column that the model reads is missing there; columns that the model does not name have no effect. With an `mvgaussian` or `mvstudent` response a row is complete when at least one of the responses is there.
+
+With \ref laplace::model::missing_rule "missing_rule::refuse", the default, each column with a missing value is an error, with the first row and the number of rows. With `missing_rule::drop_rows` the incomplete rows are left out of the result, and the other checks read the rows that remain. A row that lies between two others of a series cannot be dropped, because the rows around it would become neighbours; it is an error.
+
+## Limits
+
+These parts of a model are refused together: a score-driven recursion with hidden states, latent classes, the law of a vector, a Box-Cox response, a smooth of a value or weights of the rows; hidden states with a Box-Cox response, a smooth of a value or weights of the rows; latent classes with a Box-Cox response, a smooth of a value or effects of another grouping; a Box-Cox response with a smooth of a value; break-points with a recursion, hidden states, latent classes, the law of a vector or a Box-Cox response; effects joined by a coupling with a penalty that has kinks. The law of a vector takes neither components nor censored values. The parameters of a penalty with kinks can be held or chosen among candidates, and not estimated.
+
+| Count | Limit |
+|---|---|
+| parameters of the law of the response, the masses and the weights included | 32 |
+| linear predictors | 32 |
+| nodes: one for each link of a parameter other than the identity, each formula or curve that is not a parameter of another, and each smooth of a value | 8 |
+| groupings with effects or latent classes | 4 |
+| parameters of a formula | 8 |
+| columns of a vector response; of a copula; with a graph correlation | 32; 16; 16 |
+| points of mass; components; hidden states | 6; 6; 4 |
+| lags of a score-driven term; lags and levels of a declared recursion | 4; 8 and 4 |
+
+The numbers of linear predictors and of nodes are computed from the description and are the fewest that it needs.
+
+The law of penalized coefficients and that of a block are not looked up in the catalogue. The text of a formula is read for its names only, and the labels of single coefficients are not checked.
+*/

@@ -138,11 +138,11 @@ include/laplace/       the library headers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
   formula/             formulas given as text: compiler interface, primitives, evaluation
-  model/               the data, the description of a model by name and the catalogue of laws
+  model/               the data, the description of a model by name, its validation and the catalogue of laws
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
-src/model/             the data, the description of a model by name and the catalogue of laws (compiled, standard
-                       library only); catalogue/ enters the laws of distrib/
+src/model/             the data, the description of a model by name, its validation and the catalogue of laws (compiled,
+                       standard library only); catalogue/ enters the laws of distrib/
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
                        laplace_tests_model)
   data/reference/      mpmath reference values, as hex doubles

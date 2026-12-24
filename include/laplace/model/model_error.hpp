@@ -32,7 +32,15 @@ enum class model_error_code : int {
   invalid_number = 100,           ///< A number of a description is out of its range, or is NaN.
   contradictory_statement = 101,  ///< A law is given a property that excludes one it has.
   missing_statement = 102,        ///< A description needs something that was not given.
-  not_applicable = 103            ///< The object does not have what is asked of it.
+  not_applicable = 103,           ///< The object does not have what is asked of it.
+  outside_support = 104,          ///< A value of the response is not one that its law can take.
+  bounds_out_of_order = 105,      ///< The lower end of an interval or of a window is not below the upper one.
+  cyclic_definition = 106,        ///< Values or parameters of a model read each other in a circle.
+  capacity_exceeded = 107,        ///< The model needs more of something than the engine holds.
+  unsupported_combination = 108,  ///< Two parts of a model that cannot be fitted together in this version.
+  not_constant_in_level = 109,    ///< A column that must have one value within a level has several.
+  repeated_position = 110,        ///< Two rows, or two levels, have the same position in an order.
+  not_identified = 111            ///< Coefficients that no data can tell apart.
 };
 
 /**
