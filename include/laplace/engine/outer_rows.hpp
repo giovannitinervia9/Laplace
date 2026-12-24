@@ -353,20 +353,31 @@ inline row_accumulator_route outer_route(const row_model& m, int A, int order = 
 // model runs the compile-time forms): the larger of the observed and the expected information's
 inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bool observed) {
   if (!row_runtime_layer(M)) return 0;
+  if (M.smooths) {
+    const int E = M.R + M.n_smooths;
+    return sizeof(double) *
+           static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(E, M.n_nodes, order, M.n_inputs(), observed) +
+                                    E * (E + 1) / 2 +
+                                    detail_smooths::list_outer_ws_doubles(*M.host_smooths, M.R, M.width, order, observed));
+  }
   return sizeof(double) *
          static_cast<std::size_t>(detail_runtime::rt_outer_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
                                                                       order, M.n_inputs(), observed, M.smooth_node >= 0));
 }
 
+// The bases of the unit tensors of an outer pass: the predictors, plus `order` channels for each smooth
+inline int outer_bases(const row_model_view& M, int order) { return M.R + M.n_smooths * order; }
+
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
 inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4,
                                 bool third_moment = false) {
   const int ord = order >= 4 ? order : 4;
+  detail_smooths::prepare_smooth_list(m.smooth_storage.get(), ord);  // its size enters the workspace
   const std::size_t uw = std::max(outer_unit_ws_bytes(m.view, ord, true), outer_unit_ws_bytes(m.view, ord, false));
   const bool scratch = outer_route(m, A, ord) == row_accumulator_route::scratch;
   if (!scratch) return;
   const std::size_t bytes =
-      uw + (scratch ? outer_block_scratch_bytes(m.view.n_local(), A, m.view.smooth_node >= 0 ? m.view.R + order : m.view.R,
+      uw + (scratch ? outer_block_scratch_bytes(m.view.n_local(), A, outer_bases(m.view, order),
                                                 ord, third_moment) +
                           std::max(outer_runtime_ws_bytes(m.view, ord, true), outer_runtime_ws_bytes(m.view, ord, false))
                     : 0);
@@ -785,8 +796,8 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     // the scratch route: one block per thread, its sums in a slot of the model's scratch buffer (row_model_view::scratch_buffer)
     using team_policy = Kokkos::TeamPolicy<exec>;
     using member = typename team_policy::member_type;
-    // a smooth model's xi has the NB = R - 1 + Order bases of its smooth path (route b2)
-    const int RX = Smooth ? M.R + Order : M.R;
+    // a smooth model's xi has the bases of its smooth path (route b2)
+    const int RX = detail_outer::outer_bases(M, Order);
     const std::size_t nws = detail_outer::outer_runtime_ws_bytes(
                               M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
     const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0) + nws * sizeof(double) + nuw * sizeof(double);
@@ -1058,6 +1069,7 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
   detail_formula_node::prepare_formula_programs(
       m, order, info == marginal_determinant_information::observed && !detail_rows::model_distrib_is_vector<List>(m),
       detail_scratch::device_free_bytes());
+  detail_smooths::prepare_smooth_list(m.smooth_storage.get(), order);
   // the vector pass checks its own buffer
   if (!detail_rows::model_distrib_is_vector<List>(m))
     detail_outer::check_outer_scratch("assemble_outer_row_model", m, nA, order, nJ > 0);

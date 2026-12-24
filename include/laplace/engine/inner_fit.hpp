@@ -411,7 +411,7 @@ inline void place_model_value(const row_model_view& V, const std::vector<int>& i
     // Set the constant smooth s = a: every B-spline coefficient is a (partition of unity),
     // or the Legendre coefficient of degree 0 is a * sqrt(upper - lower) and the rest are 0.
     if (!std::isfinite(a)) return;
-    const smooth_of_value_block& sb = V.smooth;
+    const smooth_of_value_block& sb = V.host_smooths ? V.host_smooths->block[V.host_smooths->of_node[k - R]] : V.smooth;
     const int J = smooth_of_value_node_type::dimension(sb);
     for (int j = 0; j < J; ++j)
       x[sb.coefficient_first + j] = sb.basis == smooth_basis_kind::bspline ? a

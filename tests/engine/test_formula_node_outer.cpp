@@ -125,9 +125,10 @@ model_case build_case(const std::string& model, const model_data& d) {
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;
-    s.smooth.coefficient_first = 2;
-    s.smooth.basis = le::smooth_basis_kind::bspline;
-    s.smooth.spline = mc.owner->host();
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 2;
+    s.smooths[0].basis = le::smooth_basis_kind::bspline;
+    s.smooths[0].spline = mc.owner->host();
     s.nodes = {sm, link_node(1)};
     s.param_value = {0, 2};
     mc.point = {0.35, 0.8};
@@ -140,9 +141,10 @@ model_case build_case(const std::string& model, const model_data& d) {
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 1;
-    s.smooth.coefficient_first = 2;
-    s.smooth.basis = le::smooth_basis_kind::bspline;
-    s.smooth.spline = mc.owner->host();
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 2;
+    s.smooths[0].basis = le::smooth_basis_kind::bspline;
+    s.smooths[0].spline = mc.owner->host();
     s.nodes = {link_node(0), sm, link_node(2)};
     s.param_value = {1, 3};
     mc.point = {0.3, 0.5};

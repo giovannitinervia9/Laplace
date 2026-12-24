@@ -73,9 +73,10 @@ inline le::row_model_spec nested_spec(const std::string& name, const std::vector
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = vu;
-    s.smooth.coefficient_first = 3;
-    s.smooth.basis = le::smooth_basis_kind::legendre;
-    s.smooth.legendre = lb::make_legendre_basis(-1.5, 2.5, 5);
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 3;
+    s.smooths[0].basis = le::smooth_basis_kind::legendre;
+    s.smooths[0].legendre = lb::make_legendre_basis(-1.5, 2.5, 5);
     s.nodes.push_back(sm);
     const int vf = R + static_cast<int>(s.nodes.size()) - 1;
 

@@ -92,7 +92,7 @@ LAPLACE_HD void rt_walk_node_in(node_type_list<Ts...>, const row_model_view& M, 
 // parameters to th and leaving all unit values in ws for the backward pass.
 inline LAPLACE_HD_NOINLINE void rt_forward(const row_model_view& M, int i, const double* xl, int K, int P, double* ws,
                                            double* th) {
-  const int E = M.R + (M.smooth_node >= 0 ? 1 : 0);
+  const int E = M.R + M.n_smooths;
   const int S = rt_value_stride(E, K);
   double* const work = ws + (E + M.n_nodes) * S;
   for (int r = 0; r < M.R; ++r) ws[r * S] = M.has_offset ? M.offset(i, r) : 0.0;
@@ -102,6 +102,12 @@ inline LAPLACE_HD_NOINLINE void rt_forward(const row_model_view& M, int i, const
   }
   for (int r = 0; r < M.R; ++r) rt_linear_value(E, K, r, ws[r * S], ws + r * S);
   for (int k = 0; k < M.n_nodes; ++k) {
+    if (M.smooths && M.smooths->of_node[k] >= 0) {
+      const int s = M.smooths->of_node[k];
+      rt_linear_value(E, K, M.R + s, smooth_of_value_node_type::value_at(M.smooths->block[s], ws[M.nodes[k].input[0] * S], xl),
+                      ws + (M.R + k) * S);
+      continue;
+    }
     if (k == M.smooth_node) {
       rt_linear_value(E, K, E - 1, smooth_of_value_node_type::value_at(M.smooth, ws[M.nodes[k].input[0] * S], xl),
                       ws + (M.R + k) * S);
@@ -252,7 +258,7 @@ LAPLACE_HD_NOINLINE void rt_row_backward(const row_model_view& M, int i, const d
                                          double wi, const double* l1, const double* h, double* gl, double* Hl) {
   constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   constexpr int K = Q == row_quantity::observed_information ? 2 : 1;
-  const int E = M.R + (M.smooth_node >= 0 ? 1 : 0), NP = E * (E + 1) / 2;
+  const int E = M.R + M.n_smooths, NP = E * (E + 1) / 2;
   const int S = rt_value_stride(E, K);
   double* const work = ws + (E + M.n_nodes) * S;
   double* const o = ws + rt_forward_ws_doubles(E, M.n_nodes, K, P);
@@ -269,11 +275,13 @@ LAPLACE_HD_NOINLINE void rt_row_backward(const row_model_view& M, int i, const d
     const double* const u = ws + M.nodes[M.smooth_node].input[0] * S;
     double* const sw = info + NP;
     if constexpr (!want_h) {
+      if (M.smooths) return detail_smooths::list_spread_rows<K, false, false>(M, i, xl, ws, S, wi, o + 1, nullptr, gl, Hl, sw);
       rt_smooth_spread_rows<K, false, false>(M, i, xl, u, E, wi, o + 1, nullptr, gl, Hl, sw);
     } else if constexpr (Q == row_quantity::observed_information) {
       const double* const f2[2] = {l1, h};
       double* const d2 = o + rt_block_offset(E, 2);
       rt_chain_rule_order(2, E, P, pin, f2, d2, work);
+      if (M.smooths) return detail_smooths::list_spread_rows<K, true, true>(M, i, xl, ws, S, wi, o + 1, d2, gl, Hl, sw);
       rt_smooth_spread_rows<K, true, true>(M, i, xl, u, E, wi, o + 1, d2, gl, Hl, sw);
     } else {
       for (int ra = 0; ra < E; ++ra)
@@ -284,6 +292,7 @@ LAPLACE_HD_NOINLINE void rt_row_backward(const row_model_view& M, int i, const d
               t += h[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j][1 + ra] * pin[k][1 + rb];
           info[packed_pair(ra, rb, E)] = wi * t;
         }
+      if (M.smooths) return detail_smooths::list_spread_rows<K, true, false>(M, i, xl, ws, S, wi, o + 1, info, gl, Hl, sw);
       rt_smooth_spread_rows<K, true, false>(M, i, xl, u, E, wi, o + 1, info, gl, Hl, sw);
     }
     return;

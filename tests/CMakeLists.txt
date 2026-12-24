@@ -578,6 +578,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_box_cox_response.cpp
   engine/test_node_types.cpp
   engine/test_smooth_of_value.cpp
+  engine/test_multi_smooth_outer.cpp
+  engine/test_multi_smooth_criterion.cpp
   engine/test_break_point_histories.cpp
   engine/test_break_point_histories_gradient.cpp
   engine/test_break_point_weighted_points.cpp

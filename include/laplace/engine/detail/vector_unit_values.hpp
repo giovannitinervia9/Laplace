@@ -53,6 +53,8 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
   const int R = M.R;
   Y.n_values = R + M.n_nodes;
 
+  if (M.smooths)
+    throw std::invalid_argument(std::string(who) + ": several smooth_of_value nodes with a multivariate distrib are not in this version");
   int node_n_in[row_node_capacity] = {};
   int node_in[row_node_capacity][formula_node_input_capacity] = {};
   for (int k = 0; k < M.n_nodes; ++k) {

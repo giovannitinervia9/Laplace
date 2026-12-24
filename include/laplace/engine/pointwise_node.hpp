@@ -91,11 +91,11 @@ inline constexpr int formula_node_input_capacity = 8;
 
 /**
  * \ingroup engine_nodes_smooth
- * \brief Data of the model's `smooth_of_value` node: its coefficient window and basis.
+ * \brief Data of a `smooth_of_value` node: its coefficient window and basis.
  *
  * Holds the window of \f$J\f$ global coordinates \f$c\f$ starting at `coefficient_first` and the
- * basis selected by `basis` (`spline` or `legendre`). A model holds at most one block, in
- * row_model_spec::smooth and row_model_view::smooth; keeping it out of pointwise_node keeps every
+ * basis selected by `basis` (`spline` or `legendre`). A model holds one block per such node, in
+ * row_model_spec::smooths; keeping it out of pointwise_node keeps every
  * node small where the kernels hold the nodes in an array.
  *
  * \see pointwise_node, smooth_basis_kind, smooth_of_value_node_type, declare_smooth_input(), \ref engine
@@ -115,7 +115,7 @@ struct smooth_of_value_block {
  * output of node \f$k\f$ as value \f$R + k\f$. Every input of node \f$k\f$ must reference an earlier
  * value index \f$< R + k\f$. A `link` node reads `input[0]` and applies `link.inverse()`; a
  * `smooth_of_value` node reads `input[0]` as \f$u\f$ and evaluates \f$\zeta = r(u)^\top c\f$ using
- * the model's smooth_of_value_block (basis selected by `smooth_of_value_block::basis` and
+ * its smooth_of_value_block (basis selected by `smooth_of_value_block::basis` and
  * coefficients starting at `smooth_of_value_block::coefficient_first`); `box_cox_of_data` and
  * `box_cox_log_jacobian` read `input[0]` as \f$\lambda\f$ together with positive data column
  * `data_column`; a `formula` node reads its parameters and data columns from its

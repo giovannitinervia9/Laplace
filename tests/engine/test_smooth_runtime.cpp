@@ -1,6 +1,7 @@
 // Tests of smooth_of_value models on the run-time node layer of the engine (row_model.hpp,
 // row_kernels.hpp, outer_rows.hpp, marginal_criterion.hpp):
-//   - the run-time form forced on smooth models (SG, SL, GB, student3) against the compile-time forms;
+//   - the run-time form forced on smooth models (SG, SL, GB, student3) against the compile-time forms,
+//     and the same models in the form of a model with several smooths;
 //   - smooth models with padded linear predictors (k = 1, 2, 4) against the unpadded compile-time model;
 //   - the Laplace marginal criterion's gradient and Hessian with a smooth node and four or five linear
 //     predictors (P = 5, 6) against central differences, for both observed and expected information;
@@ -50,6 +51,7 @@ constexpr bool on_device = !std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos
 // CUDA bounds (2026-12-15): the worst over 10 runs of the CUDA build of d3ca6b2, times 1.5
 constexpr double bound_forced = on_device ? 4.7e-16 : 2.5e-16;  // worst 1.54e-16, gcc 1 to 16 threads; 3.07e-16 CUDA
 constexpr double bound_pad = on_device ? 4.7e-16 : 2.5e-16;     // worst 1.54e-16, gcc 1 to 16 threads; 3.07e-16 CUDA
+constexpr double bound_list = 1e-14;
 constexpr double bound_fd_grad = 2.3e-8;   // worst 1.54e-8, gcc 1 to 16 threads
 constexpr double bound_fd_hess = 6.3e-10;  // worst 4.19e-10, gcc 1 to 16 threads
 
@@ -184,9 +186,10 @@ model_case build_case(const std::string& model, const model_data& d) {
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;
-    s.smooth.coefficient_first = 2;
-    s.smooth.basis = le::smooth_basis_kind::bspline;
-    s.smooth.spline = mc.owner->host();
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 2;
+    s.smooths[0].basis = le::smooth_basis_kind::bspline;
+    s.smooths[0].spline = mc.owner->host();
     s.nodes = {sm, link_node(1)};
     s.param_value = {0, 2};
     mc.point = {0.35, 0.8};
@@ -198,9 +201,10 @@ model_case build_case(const std::string& model, const model_data& d) {
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;
-    s.smooth.coefficient_first = 2;
-    s.smooth.basis = le::smooth_basis_kind::legendre;
-    s.smooth.legendre = lb::make_legendre_basis(-1.5, 2.5, 5);
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 2;
+    s.smooths[0].basis = le::smooth_basis_kind::legendre;
+    s.smooths[0].legendre = lb::make_legendre_basis(-1.5, 2.5, 5);
     s.nodes = {sm, link_node(1)};
     s.param_value = {0, 2};
     mc.point = {0.35, 0.8};
@@ -213,9 +217,10 @@ model_case build_case(const std::string& model, const model_data& d) {
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 1;
-    s.smooth.coefficient_first = 2;
-    s.smooth.basis = le::smooth_basis_kind::bspline;
-    s.smooth.spline = mc.owner->host();
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 2;
+    s.smooths[0].basis = le::smooth_basis_kind::bspline;
+    s.smooths[0].spline = mc.owner->host();
     s.nodes = {link_node(0), sm, link_node(2)};
     s.param_value = {1, 3};
     mc.point = {0.3, 0.5};
@@ -232,9 +237,10 @@ le::row_model_spec smooth_student_spec(const lb::bspline_basis_owner& owner) {
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 1;
-  s.smooth.coefficient_first = 5;
-  s.smooth.basis = le::smooth_basis_kind::bspline;
-  s.smooth.spline = owner.host();
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 5;
+  s.smooths[0].basis = le::smooth_basis_kind::bspline;
+  s.smooths[0].spline = owner.host();
   s.nodes = {sm, link_node(3), link_node(2)};
   s.param_value = {0, 4, 5};
   return s;
@@ -260,6 +266,14 @@ TEST_CASE("engine smooth runtime: the run-time form forced against the compile-t
     const double err = relative_diff(rt, ct);
     std::printf("MEASURE forced %s %.3e\n", name, err);
     CHECK(err <= bound_forced);
+    // the form of a model with several smooths: the sums over the entries that can differ from zero
+    le::detail_scratch::force_smooth_list = true;
+    const le::row_model ml = le::build_row_model(spec, P, 7);
+    le::detail_scratch::force_smooth_list = false;
+    CHECK(le::row_runtime_layer(ml.view));
+    const double err_list = relative_diff(kernel_outputs<List>(ml, 5), ct);
+    std::printf("MEASURE list %s %.3e\n", name, err_list);
+    CHECK(err_list <= bound_list);
   };
 
   const auto data = read_data();

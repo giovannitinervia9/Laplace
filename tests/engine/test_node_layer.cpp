@@ -125,9 +125,10 @@ le::row_model_spec smooth_student_spec(const lb::bspline_basis_owner& owner) {
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 1;
-  s.smooth.coefficient_first = 5;
-  s.smooth.basis = le::smooth_basis_kind::bspline;
-  s.smooth.spline = owner.host();
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 5;
+  s.smooths[0].basis = le::smooth_basis_kind::bspline;
+  s.smooths[0].spline = owner.host();
   s.nodes = {sm, link_node(3), link_node(2)};
   s.param_value = {0, 4, 5};
   return s;

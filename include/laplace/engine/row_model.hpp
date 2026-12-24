@@ -49,6 +49,7 @@
 #include <laplace/engine/pointwise_node.hpp>
 #include <laplace/engine/recursion_model.hpp>
 #include <laplace/engine/detail/latent_class_model.hpp>
+#include <laplace/engine/detail/smooth_set.hpp>
 #include <laplace/engine/row_design.hpp>
 #include <laplace/formula/compile_formula.hpp>
 
@@ -88,6 +89,7 @@ inline constexpr int row_predictor_capacity = 32;
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_node_capacity = 8;
+static_assert(row_node_capacity <= detail_smooths::smooth_set_capacity, "a smooth_set holds one smooth per node");
 /**
  * \ingroup engine_model_spec
  * \brief Largest number of values of a unit (`row_predictor_capacity + row_node_capacity`).
@@ -252,7 +254,7 @@ struct row_model_spec {
   std::vector<design_entries> design;
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
   std::vector<pointwise_node> nodes;
-  smooth_of_value_block smooth{};  ///< the block of the model's `smooth_of_value` node (read only when a node is `smooth_of_value`)
+  std::vector<smooth_of_value_block> smooths;   ///< the blocks of the `smooth_of_value` nodes, one per node and in the order of the nodes
   std::vector<formula_node_spec> formulas;      ///< specifications of the model's `formula` nodes, indexed by pointwise_node::formula
   std::vector<int> param_value;                 ///< the value that feeds each parameter of the distrib
   int response_value = -1;                      ///< the value that feeds the distrib's response (a node's output), or -1 for the data y
@@ -447,8 +449,11 @@ struct row_model_view {
   i2view block_groups;  ///< blocks \f$\times\f$ groupings: the group of the block's units in each grouping
   i2view block_pairs;   ///< blocks \f$\times\f$ pairs: the index of its pair of groups in each pair of groupings
   pointwise_node nodes[row_node_capacity];
-  smooth_of_value_block smooth{};  ///< the model's `smooth_of_value` block on the device, with B-spline knots pointing at `row_model::smooth_knots`
-  int smooth_node = -1;  ///< index of the `smooth_of_value` node in `nodes`, or `-1` when the model has none (at most one in a model)
+  smooth_of_value_block smooth{};  ///< the block of the first `smooth_of_value` node on the device, with B-spline knots pointing at `row_model::smooth_knots`
+  int smooth_node = -1;  ///< index of the first `smooth_of_value` node in `nodes`, or `-1` when the model has none
+  int n_smooths = 0;     ///< the `smooth_of_value` nodes of the model
+  const detail_smooths::smooth_set* smooths = nullptr;       ///< the smooths of a model with several of them on the device, or null (one or none)
+  const detail_smooths::smooth_set* host_smooths = nullptr;  ///< their sizes and blocks on the host (the knots stay on the device), or null
   const detail_formula_node::formula_set* formulas = nullptr;  ///< device formula programs and slot buffer, or null when the model has no formula node
   int unit_formula = -1;  ///< index in formulas of the unit's log-density programs, or -1 for none
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
@@ -575,7 +580,8 @@ struct row_model {
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
   detail_latent::latent_view latent;     ///< a latent class per group (n_classes 0 without one)
-  Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the smooth node's B-spline knots (empty unless the model has a B-spline `smooth_of_value` node)
+  Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the B-spline knots of the `smooth_of_value` nodes, one after the other (empty without them)
+  std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the lists of entries of a model with several smooths, null without them
   std::shared_ptr<detail_formula_node::formula_storage> formula_storage;  ///< memory of the formula nodes' programs and slots, null without them
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /**
@@ -592,12 +598,17 @@ namespace detail_scratch {
 // cover, to compare the two.
 inline bool force_runtime_layer = false;
 
+// Tests set this to build a model with one smooth_of_value node in the form of a model with several
+// (detail/smooth_set.hpp), to compare the two.
+inline bool force_smooth_list = false;
+
 }  // namespace detail_scratch
 
 /**
  * \ingroup engine_row_kernels
  * \brief Whether the kernels of model `M` run the node layer's run-time form: a model whose unit tensors have
- *        more than 4 directions (its linear predictors, plus one in a model with a smooth_of_value node) or whose
+ *        more than 4 directions (its linear predictors, plus one in a model with a smooth_of_value node), that has
+ *        several smooth_of_value nodes, or whose
  *        distrib has more than 8 inputs, its parameters plus 1 with a response through a node (or when the tests force it): above 8 parameters the compile-time chain
  *        rules unpack P^3 and P^4 doubles on the stack (435 KB at P = 15). That form always takes the scratch route.
  * \param M Built device model view.
@@ -605,7 +616,7 @@ inline bool force_runtime_layer = false;
  * \see row_block_scratch_bytes(), \ref engine
  */
 inline bool row_runtime_layer(const row_model_view& M) {
-  return M.R + (M.smooth_node >= 0 ? 1 : 0) > 4 || M.n_inputs() > 8 || detail_scratch::force_runtime_layer;
+  return M.R + (M.smooth_node >= 0 ? 1 : 0) > 4 || M.n_inputs() > 8 || M.smooths || detail_scratch::force_runtime_layer;
 }
 
 /**
@@ -627,7 +638,11 @@ inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity
   const bool h = q == row_quantity::observed_information || q == row_quantity::expected_information ||
                  q == row_quantity::complete_data_information;
   std::size_t d = L + (g ? L : 0) + (h ? L * (L + 1) / 2 : 0);
-  if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
+  if (g && M.smooths) {  // several smooths: the run-time layer's walk, then the list of entries (detail_smooths)
+    const int K = q == row_quantity::observed_information ? 2 : 1;
+    d += static_cast<std::size_t>(detail_runtime::rt_row_ws_doubles(M.R + M.n_smooths, M.n_nodes, K, M.n_inputs()) +
+                                  detail_smooths::list_rows_ws_doubles(*M.host_smooths, M.R, M.width, K));
+  } else if (g && row_runtime_layer(M))  // the run-time node layer's workspace of one unit (detail_runtime)
     d += static_cast<std::size_t>(
         detail_runtime::rt_row_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
                                           q == row_quantity::observed_information ? 2 : 1, M.n_inputs(), M.smooth_node >= 0));
@@ -946,6 +961,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   for (const auto& c : s.data_column)
     if (static_cast<int>(c.size()) != n) refuse("a data column must have n entries");
   const int n_values = R + nn;
+  int n_smooths = 0;
   for (int k = 0; k < nn; ++k) {
     const auto& nd = s.nodes[k];
     for (int p = 0; p < nd.n_inputs(); ++p)
@@ -958,14 +974,20 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
         if (!(t > 0.0)) refuse("node " + std::to_string(k) + " reads a data column with a value that is not > 0");
     if (nd.kind == pointwise_node_kind::smooth_of_value) {
       const std::string w = "node " + std::to_string(k) + " (smooth_of_value) ";
-      for (int l = 0; l < k; ++l)
-        if (s.nodes[l].kind == pointwise_node_kind::smooth_of_value) refuse(w + "is a second smooth node; a model has at most one");
-      const smooth_of_value_block& sb = s.smooth;
+      if (n_smooths == static_cast<int>(s.smooths.size())) refuse(w + "has no block in smooths");
+      const smooth_of_value_block& sb = s.smooths[static_cast<std::size_t>(n_smooths)];
       if (sb.basis == smooth_basis_kind::bspline && sb.spline.knots == nullptr) refuse(w + "has no knots");
       if (smooth_of_value_node_type::row_width(sb) > smooth_row_capacity)
         refuse(w + "has more than " + std::to_string(smooth_row_capacity) + " active columns");
       if (sb.coefficient_first < 0 || sb.coefficient_first + smooth_of_value_node_type::dimension(sb) > s.n_global)
         refuse(w + "has coefficients outside the global coordinates");
+      for (int l = 0; l < n_smooths; ++l) {
+        const smooth_of_value_block& o = s.smooths[static_cast<std::size_t>(l)];
+        if (sb.coefficient_first < o.coefficient_first + smooth_of_value_node_type::dimension(o) &&
+            o.coefficient_first < sb.coefficient_first + smooth_of_value_node_type::dimension(sb))
+          refuse(w + "shares coefficients with an earlier smooth");
+      }
+      ++n_smooths;
     }
     if (nd.kind == pointwise_node_kind::formula) {
       if (nd.formula < 0 || nd.formula >= static_cast<int>(s.formulas.size()))
@@ -991,6 +1013,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
           refuse(w + "reads a data column that does not exist");
     }
   }
+  if (n_smooths != static_cast<int>(s.smooths.size())) refuse("smooths has more blocks than the model has smooth_of_value nodes");
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
   const bool resp = s.response_value >= 0;
@@ -1232,19 +1255,27 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   v.block_groups = Kokkos::create_mirror_view_and_copy(V::mem(), bgr);
   v.block_pairs = Kokkos::create_mirror_view_and_copy(V::mem(), bpr);
 
+  std::vector<int> smooth_nodes;
   for (int k = 0; k < nn; ++k) {
     v.nodes[k] = s.nodes[k];
-    const auto& nd = s.nodes[k];
-    if (nd.kind != pointwise_node_kind::smooth_of_value) continue;
-    v.smooth_node = k;
-    v.smooth = s.smooth;
-    if (s.smooth.basis == smooth_basis_kind::bspline) {
-      const int nk = s.smooth.spline.dim + s.smooth.spline.degree + 1;
-      m.smooth_knots = Kokkos::View<double*, V::mem>("laplace::engine::smooth_knots", nk);
-      auto hk = Kokkos::create_mirror_view(m.smooth_knots);
-      for (int j = 0; j < nk; ++j) hk(j) = s.smooth.spline.knots[j];
-      Kokkos::deep_copy(m.smooth_knots, hk);
-      v.smooth.spline.knots = m.smooth_knots.data();
+    if (s.nodes[k].kind == pointwise_node_kind::smooth_of_value) smooth_nodes.push_back(k);
+  }
+  if (n_smooths > 0) {
+    std::vector<smooth_of_value_block> blocks = s.smooths;
+    std::vector<double> knots;
+    std::vector<std::size_t> first_knot;
+    for (const auto& sb : blocks) {
+      first_knot.push_back(knots.size());
+      if (sb.basis == smooth_basis_kind::bspline)
+        knots.insert(knots.end(), sb.spline.knots, sb.spline.knots + sb.spline.dim + sb.spline.degree + 1);
+    }
+    if (!knots.empty()) m.smooth_knots = detail_formula_node::copy_to_mem("laplace::engine::smooth_knots", knots);
+    for (std::size_t j = 0; j < blocks.size(); ++j)
+      if (blocks[j].basis == smooth_basis_kind::bspline) blocks[j].spline.knots = m.smooth_knots.data() + first_knot[j];
+    v.n_smooths = n_smooths, v.smooth_node = smooth_nodes[0], v.smooth = blocks[0];
+    if (n_smooths > 1 || detail_scratch::force_smooth_list) {
+      m.smooth_storage = detail_smooths::make_smooth_storage(R, s.nodes, s.formulas, smooth_nodes, blocks);
+      v.smooths = m.smooth_storage->device.data(), v.host_smooths = &m.smooth_storage->host;
     }
   }
   if (!s.formulas.empty()) {
@@ -1258,19 +1289,19 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       if (s.nodes[k].kind == pointwise_node_kind::formula)
         st.formula_roots[static_cast<std::size_t>(s.nodes[k].formula)] = R + k;
     }
-    const auto graph = detail_formula_node::model_graph(R, v.smooth_node, s.nodes, s.formulas, true);
+    const auto graph = detail_formula_node::model_graph(R, smooth_nodes, s.nodes, s.formulas, true);
     std::vector<formula_node_spec> run_specs = s.formulas;
     for (std::size_t fi = 0; fi < run_specs.size(); ++fi) {
       if (st.formula_roots[fi] >= 0)
         run_specs[fi] =
-            detail_formula_node::substitute_formula(graph, R, v.smooth_node, st.formula_roots[fi], s.formulas[fi]);
+            detail_formula_node::substitute_formula(graph, R, smooth_nodes, st.formula_roots[fi], s.formulas[fi]);
     }
-    const int E = R + (v.smooth_node >= 0 ? 1 : 0);
+    const int E = R + n_smooths;
     bool has_sub = false;
     for (const auto& f : s.formulas)
       if (f.substitute) has_sub = true;
     const bool want_unit = has_sub && !resp && s.contribution_value < 0 && m.rec.n_series == 0 &&
-                           m.latent.n_classes == 0 && E <= 8;
+                           m.latent.n_classes == 0 && !v.smooths && E <= 8;  // several smooths: the chain rule at every order
     if (want_unit) {
       v.unit_formula = static_cast<int>(run_specs.size());
       st.unit.active = true;
@@ -1279,7 +1310,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
       empty_unit.substituted = true;
       run_specs.push_back(std::move(empty_unit));
     }
-    v.formulas = detail_formula_node::build_formula_set(run_specs, R, v.smooth_node, st,
+    v.formulas = detail_formula_node::build_formula_set(run_specs, R, smooth_nodes, st,
                                                         detail_scratch::device_free_bytes());
   }
   for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);

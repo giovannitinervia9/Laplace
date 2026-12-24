@@ -110,9 +110,10 @@ le::row_model build_bench_model(int n, int d, int P, bool log_link_last, int mea
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;
-    s.smooth.coefficient_first = 3 * R;
-    s.smooth.basis = le::smooth_basis_kind::legendre;
-    s.smooth.legendre = laplace::basis::make_legendre_basis(-6.0, 6.0, J - 1);
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 3 * R;
+    s.smooths[0].basis = le::smooth_basis_kind::legendre;
+    s.smooths[0].legendre = laplace::basis::make_legendre_basis(-6.0, 6.0, J - 1);
     s.nodes.push_back(sm);
     s.param_value[0] = R + static_cast<int>(s.nodes.size()) - 1;
   } else if (mean_node == 4) {

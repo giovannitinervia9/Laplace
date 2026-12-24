@@ -136,9 +136,10 @@ TEST_CASE("vector_scalar_nodes: d=1 Legendre smooth mean matches scalar gaussian
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 0;
-  s.smooth.coefficient_first = 2 * R;
-  s.smooth.basis = le::smooth_basis_kind::legendre;
-  s.smooth.legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 2 * R;
+  s.smooths[0].basis = le::smooth_basis_kind::legendre;
+  s.smooths[0].legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
   s.nodes.push_back(sm);
   const int vmean = R;
 
@@ -179,9 +180,10 @@ TEST_CASE("vector_scalar_nodes: d=1 formula + smooth + formula mean matches scal
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = vu;
-  s.smooth.coefficient_first = 2 * R;
-  s.smooth.basis = le::smooth_basis_kind::legendre;
-  s.smooth.legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 2 * R;
+  s.smooths[0].basis = le::smooth_basis_kind::legendre;
+  s.smooths[0].legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
   s.nodes.push_back(sm);
   const int vz = R + static_cast<int>(s.nodes.size()) - 1;
   const int vmean = le::add_formula_node(s, "b + lam * z", {{"b", 2}, {"lam", 3}, {"z", vz}});

@@ -135,7 +135,8 @@ struct formula_storage {
   std::vector<int> param_value;               // model param_value, for unit program builds
   std::vector<int> formula_roots;             // graph value index of each user formula
   unit_program_meta unit;
-  int R = 0, smooth_node = -1;
+  int R = 0, smooth_node = -1;  // the first smooth
+  std::vector<int> smooth_nodes;
   bool has_order5 = false;
   Kokkos::View<formula::formula_instruction*, mem> instructions;
   Kokkos::View<double*, mem> constants;
@@ -172,7 +173,7 @@ Kokkos::View<T*, mem> copy_to_mem(const char* label, const std::vector<T>& v) {
 }
 
 // Builds the value graph of a model from the user-written formula specs.
-inline std::vector<formula::graph_value> model_graph(int R, int smooth_node, const std::vector<pointwise_node>& nodes,
+inline std::vector<formula::graph_value> model_graph(int R, const std::vector<int>& smooth_nodes, const std::vector<pointwise_node>& nodes,
                                                      const std::vector<formula_node_spec>& formulas,
                                                      bool smooth_is_direction) {
   std::vector<formula::graph_value> g;
@@ -193,7 +194,7 @@ inline std::vector<formula::graph_value> model_graph(int R, int smooth_node, con
       v.params = f.param_names;
       v.data = f.data_names;
       v.data_column = f.data_column;
-    } else if (static_cast<int>(k) == smooth_node) {
+    } else if (nd.kind == pointwise_node_kind::smooth_of_value) {
       if (smooth_is_direction) {
         v.kind = formula::graph_value_kind::direction;
       } else {
@@ -211,17 +212,20 @@ inline std::vector<formula::graph_value> model_graph(int R, int smooth_node, con
   return g;
 }
 
+// The direction of value v: a predictor is its own, the j-th smooth node is R + j; -1 for the other values.
+inline int value_direction(int v, int R, const std::vector<int>& smooth_nodes) {
+  if (v >= 0 && v < R) return v;
+  for (std::size_t j = 0; j < smooth_nodes.size(); ++j)
+    if (v == R + smooth_nodes[j]) return R + static_cast<int>(j);
+  return -1;
+}
+
 // Substitutes a non-direct formula node into a direct program over the model's directions (predictors and,
-// if present, the smooth node). Keeps the original spec when the formula is already direct, has no
+// after them, the smooth nodes in their order). Keeps the original spec when the formula is already direct, has no
 // substitute closure, depends on no direction, or depends on more than formula_node_input_capacity directions.
-inline formula_node_spec substitute_formula(const std::vector<formula::graph_value>& graph, int R, int smooth_node,
-                                            int root, const formula_node_spec& f) {
-  const int E = R + (smooth_node >= 0 ? 1 : 0);
-  auto direction_of = [&](int v) -> int {
-    if (v >= 0 && v < R) return v;
-    if (smooth_node >= 0 && v == R + smooth_node) return E - 1;
-    return -1;
-  };
+inline formula_node_spec substitute_formula(const std::vector<formula::graph_value>& graph, int R,
+                                            const std::vector<int>& smooth_nodes, int root, const formula_node_spec& f) {
+  auto direction_of = [&](int v) { return value_direction(v, R, smooth_nodes); };
   const int n = static_cast<int>(f.input.size());
   bool direct = true;
   int dir[formula_node_input_capacity] = {};
@@ -242,7 +246,7 @@ inline formula_node_spec substitute_formula(const std::vector<formula::graph_val
   out.substituted = true;
   out.substitute = f.substitute;
   out.input.reserve(static_cast<std::size_t>(nd));
-  for (int d : sp0.direction) out.input.push_back(d < R ? d : R + smooth_node);
+  for (int d : sp0.direction) out.input.push_back(d < R ? d : R + smooth_nodes[static_cast<std::size_t>(d - R)]);
   out.program[0] = std::move(sp0.program);
   out.program_columns[0] = std::move(sp0.data_column);
   out.leaves[0] = std::move(sp0.leaves);
@@ -255,18 +259,14 @@ inline formula_node_spec substitute_formula(const std::vector<formula::graph_val
   return out;
 }
 
-inline const formula_set* build_formula_set(const std::vector<formula_node_spec>& formulas, int R, int smooth_node,
-                                            formula_storage& st, std::size_t free_bytes = 0) {
+inline const formula_set* build_formula_set(const std::vector<formula_node_spec>& formulas, int R,
+                                            const std::vector<int>& smooth_nodes, formula_storage& st, std::size_t free_bytes = 0) {
   if (formulas.empty()) {
     st = formula_storage{};
     return nullptr;
   }
-  const int E = R + (smooth_node >= 0 ? 1 : 0);
-  auto direction_of = [&](int v) -> int {
-    if (v >= 0 && v < R) return v;
-    if (smooth_node >= 0 && v == R + smooth_node) return E - 1;
-    return -1;
-  };
+  const int E = R + static_cast<int>(smooth_nodes.size());
+  auto direction_of = [&](int v) { return value_direction(v, R, smooth_nodes); };
 
   std::vector<formula::formula_instruction> all_ins;
   std::vector<double> all_con;
@@ -466,7 +466,7 @@ inline const formula_set* build_formula_set(const std::vector<formula_node_spec>
     st.locks = Kokkos::View<int*, mem>();
   }
 
-  st.R = R, st.smooth_node = smooth_node;
+  st.R = R, st.smooth_nodes = smooth_nodes, st.smooth_node = smooth_nodes.empty() ? -1 : smooth_nodes[0];
   st.has_order5 = true;
   for (std::size_t fi = 0; fi < formulas.size(); ++fi) {
     if (st.unit.active && static_cast<int>(fi) == st.unit.formula_index) continue;
@@ -537,7 +537,7 @@ void prepare_formula_programs(const Model& m, int order, bool observed, std::siz
       auto& f = st.specs[fi];
       if (f.program[5].max_order == 5) continue;
       if (f.substituted) {
-        if (graph.empty()) graph = model_graph(st.R, st.smooth_node, st.nodes, st.orig_specs, true);
+        if (graph.empty()) graph = model_graph(st.R, st.smooth_nodes, st.nodes, st.orig_specs, true);
         auto sp = st.orig_specs[fi].substitute(graph, st.formula_roots[fi], 0, 5, 0);
         f.program[5] = std::move(sp.program);
         f.program_columns[5] = std::move(sp.data_column);
@@ -549,7 +549,7 @@ void prepare_formula_programs(const Model& m, int order, bool observed, std::siz
   }
 
   if (need_unit) {
-    auto graph = model_graph(st.R, st.smooth_node, st.nodes, st.orig_specs, false);
+    auto graph = model_graph(st.R, st.smooth_nodes, st.nodes, st.orig_specs, false);
     formula::graph_value last;
     last.kind = formula::graph_value_kind::library;
     last.input = st.param_value;
@@ -581,7 +581,7 @@ void prepare_formula_programs(const Model& m, int order, bool observed, std::siz
   next.param_value = st.param_value;
   next.formula_roots = st.formula_roots;
   next.unit = st.unit;
-  build_formula_set(st.specs, st.R, st.smooth_node, next, free_bytes);
+  build_formula_set(st.specs, st.R, std::vector<int>(st.smooth_nodes), next, free_bytes);
   Kokkos::deep_copy(st.set, next.set);
   next.set = st.set;
   st = std::move(next);

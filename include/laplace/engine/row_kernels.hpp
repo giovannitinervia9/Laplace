@@ -394,6 +394,10 @@ LAPLACE_HD void walk_node_values(const row_model_view& M, int i, double* v, cons
         v[M.R + k] = smooth_of_value_node_type::value_at(M.smooth, v[nd.input[0]], xl);
         continue;
       }
+      if (M.smooths && nd.kind == pointwise_node_kind::smooth_of_value) {
+        v[M.R + k] = smooth_of_value_node_type::value_at(M.smooths->block[M.smooths->of_node[k]], v[nd.input[0]], xl);
+        continue;
+      }
     }
     v[M.R + k] = node_value_in(library_node_types{}, M, i, nd, v);
   }
@@ -640,6 +644,8 @@ struct kernel_sizes {
 }  // namespace laplace::engine
 
 // the node layer's run-time form: E, P and the inputs of a node at run time, its arrays in a workspace
+// (with several smooths, over the list of the entries that can differ from zero)
+#include <laplace/engine/detail/smooth_list_rows.hpp>
 #include <laplace/engine/detail/runtime_rows.hpp>
 // a response through a node: the distrib's tensors at P + 1 inputs (theta, y)
 #include <laplace/engine/detail/response_input.hpp>
@@ -689,8 +695,8 @@ template <int K>
 inline constexpr std::size_t value_buffer_bytes =
     (layer_compile_time_capacity + row_node_capacity) * sizeof(predictor_value<layer_compile_time_capacity, detail_rows::value_order<K>>);
 
-// the number E of directions of model M's unit tensors: its linear predictors, plus zeta in a smooth model
-LAPLACE_HD int layer_directions(const row_model_view& M) { return M.R + (M.smooth_node >= 0 ? 1 : 0); }
+// the number E of directions of model M's unit tensors: its linear predictors, plus zeta for each smooth
+LAPLACE_HD int layer_directions(const row_model_view& M) { return M.R + M.n_smooths; }
 
 template <int E, int P, int K, bool Smooth>
 LAPLACE_HD void forward_at(const row_model_view& M, int i, const double* xl, unsigned char* buf, double* th) {

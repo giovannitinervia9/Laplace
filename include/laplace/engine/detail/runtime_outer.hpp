@@ -528,6 +528,15 @@ LAPLACE_HD_NOINLINE void rt_smooth_outer_unit(
                                  qq, vl, ph, h5, k5, xi_buf, cw);
 }
 
+}  // namespace detail_runtime
+}  // namespace laplace::engine
+
+// a model with several smooths: the contractions over the list of entries
+#include <laplace/engine/detail/smooth_list_outer.hpp>
+
+namespace laplace::engine {
+namespace detail_runtime {
+
 // Run-time port of detail_layer::outer_backward_at: carries the distribution's derivatives or expected
 // information tensors from theta to the E directions, then runs rt_smooth_outer_unit in a smooth model
 // or rt_outer_contract over the design entries otherwise, in the trailing part of workspace ws.
@@ -540,7 +549,7 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
     double* qq, const detail_rows::scratch_rows& vl, double* ph, double* h5, double* k5, double* xi_buf) {
   constexpr bool observed = Info == marginal_determinant_information::observed;
   const bool smooth = M.smooth_node >= 0;
-  const int E = M.R + (smooth ? 1 : 0);
+  const int E = M.R + M.n_smooths;
   const int NP2 = E * (E + 1) / 2;
   const int S = rt_value_stride(E, Order);
   double* const work = ws + (E + M.n_nodes) * S;
@@ -620,6 +629,11 @@ LAPLACE_HD_NOINLINE void rt_outer_backward(
               t += i0[j <= k ? packed_pair(j, k, P) : packed_pair(k, j, P)] * pin[j][1 + p] * pin[k][1 + q];
           K2p[packed_pair(p, q, E)] = wi * t;
         }
+    }
+    if (M.smooths) {
+      detail_smooths::list_outer_unit<Order, Info>(M, i, b, xl, ws, S, wi, o, K2p, K3p, K4p, Hi, V, third_cumulant, nA, nJ,
+                                                   gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf, K2p + NP2);
+      return;
     }
     rt_smooth_outer_unit<Order, Info>(M, i, b, xl, ws + M.nodes[M.smooth_node].input[0] * S, E, wi, o, K2p, K3p, K4p,
                                       Hi, V, third_cumulant, nA, nJ, gi, tau, hd, rh, qq, vl, ph, h5, k5, xi_buf,

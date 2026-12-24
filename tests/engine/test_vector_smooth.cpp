@@ -58,9 +58,10 @@ vector_case<mvg1_t> make_legendre_smooth_case() {
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 0;
-  s.smooth.coefficient_first = 2 * R;
-  s.smooth.basis = le::smooth_basis_kind::legendre;
-  s.smooth.legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 2 * R;
+  s.smooths[0].basis = le::smooth_basis_kind::legendre;
+  s.smooths[0].legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
 
   s.nodes = {sm, make_link_node(R, lb::scalar_bijector::softplus(1.0))};
   s.param_value = {R, R + 1, 1, 2, 3};
@@ -121,9 +122,10 @@ TEST_CASE("vector_smooth: B-spline smooth of log link of predictor FD") {
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = R;  // output of log link node 0
-  s.smooth.coefficient_first = 2 * R;
-  s.smooth.basis = le::smooth_basis_kind::bspline;
-  s.smooth.spline = owner.host();
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 2 * R;
+  s.smooths[0].basis = le::smooth_basis_kind::bspline;
+  s.smooths[0].spline = owner.host();
 
   s.nodes = {make_link_node(0, lb::scalar_bijector{lb::scalar_bijector_map::log}), sm};
   s.param_value = {R + 1, 1, 2, 3, 4};

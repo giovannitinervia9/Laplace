@@ -822,9 +822,10 @@ TEST_CASE("engine box_cox response: refusals") {
   {
     le::row_model_spec ss = spec;
     ss.n_global = 4 + 4;
-    ss.smooth.coefficient_first = 4;
-    ss.smooth.basis = le::smooth_basis_kind::legendre;
-    ss.smooth.legendre = lb::make_legendre_basis(-2.0, 2.0, 3);
+    ss.smooths.resize(1);
+    ss.smooths[0].coefficient_first = 4;
+    ss.smooths[0].basis = le::smooth_basis_kind::legendre;
+    ss.smooths[0].legendre = lb::make_legendre_basis(-2.0, 2.0, 3);
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;

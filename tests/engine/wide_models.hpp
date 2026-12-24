@@ -167,9 +167,10 @@ inline laplace::engine::row_model_spec wide_smooth_spec(int P, int n, std::uint6
   laplace::engine::pointwise_node sm;
   sm.kind = laplace::engine::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 1;
-  m.smooth.coefficient_first = 5 + (P - 4);
-  m.smooth.basis = laplace::engine::smooth_basis_kind::bspline;
-  m.smooth.spline = owner.host();
+  m.smooths.resize(1);
+  m.smooths[0].coefficient_first = 5 + (P - 4);
+  m.smooths[0].basis = laplace::engine::smooth_basis_kind::bspline;
+  m.smooths[0].spline = owner.host();
   m.nodes = {link_node(1), link_node(2), sm};  // values P - 1, P, P + 1
   m.param_value.resize(P);
   m.param_value[0] = 0;

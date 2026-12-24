@@ -161,9 +161,10 @@ TEST_CASE("vector_criterion_nodes: d=1 smooth + formula matches scalar gaussian1
     le::pointwise_node sm;
     sm.kind = le::pointwise_node_kind::smooth_of_value;
     sm.input[0] = 0;
-    s.smooth.coefficient_first = 5;
-    s.smooth.basis = le::smooth_basis_kind::legendre;
-    s.smooth.legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
+    s.smooths.resize(1);
+    s.smooths[0].coefficient_first = 5;
+    s.smooths[0].basis = le::smooth_basis_kind::legendre;
+    s.smooths[0].legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
     s.nodes.push_back(sm);
     const int vz = R;
     const int vmu = le::add_formula_node(s, "b + lam * z", {{"b", 1}, {"lam", 2}, {"z", vz}});

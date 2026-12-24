@@ -1,6 +1,7 @@
 // Timing and scratch-memory benchmark of the engine's run-time node layer against the
 // compile-time forms for E = 2, 4 and 8 linear predictors, and for smooth_of_value models
-// at E = 4, 5 and 6:
+// at E = 4, 5 and 6, and for models with one, two and three smooths (the one-smooth model also in
+// the form of a model with several, label one_as_list):
 //
 //   engine_node_layer [reps]
 //
@@ -12,6 +13,7 @@
 
 #define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
+#include "../tests/engine/multi_smooth_models.hpp"
 #include "../tests/engine/wide_models.hpp"
 #include "../tests/engine/wide_test_distrib.hpp"
 
@@ -23,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace le = laplace::engine;
@@ -37,9 +40,10 @@ le::row_model_spec smooth_student_spec(int n, std::uint64_t seed, const lb::bspl
   le::pointwise_node sm;
   sm.kind = le::pointwise_node_kind::smooth_of_value;
   sm.input[0] = 1;
-  s.smooth.coefficient_first = 5;
-  s.smooth.basis = le::smooth_basis_kind::bspline;
-  s.smooth.spline = owner.host();
+  s.smooths.resize(1);
+  s.smooths[0].coefficient_first = 5;
+  s.smooths[0].basis = le::smooth_basis_kind::bspline;
+  s.smooths[0].spline = owner.host();
   s.nodes = {sm, engine_test::link_node(3), engine_test::link_node(2)};
   s.param_value = {0, 4, 5};
   return s;
@@ -62,13 +66,18 @@ void time_and_print(const char* label, const char* quantity, const char* form, i
 }
 
 template <class List>
-void bench_model(const le::row_model& m, int reps, bool run_ct, const char* label) {
+void bench_model(const le::row_model& m, int reps, bool run_ct, const char* label,
+                 const std::vector<double>& start = {}) {
   const int N = m.n_coordinates(), I = m.view.information_size;
   const int A = 2, J = 3;
   std::vector<double> x0(N, 0.0);
-  try {
-    x0 = le::row_model_start_value<List>(m);
-  } catch (const std::exception&) {
+  if (!start.empty()) {
+    std::copy(start.begin(), start.end(), x0.begin());
+  } else {
+    try {
+      x0 = le::row_model_start_value<List>(m);
+    } catch (const std::exception&) {
+    }
   }
   Kokkos::View<double*, mem> x("x", N), Hi("Hi", I), kappa("kappa", static_cast<std::size_t>(J) * J * J);
   Kokkos::View<double**, Kokkos::LayoutLeft, mem> V("V", N, A + 1 + J);
@@ -132,6 +141,18 @@ void print_smooth_scratch(const le::row_model& m, const char* label) {
               out5_b);
 }
 
+// gaussian1 with one, two or two nested smooths and student_t1 with three (multi_smooth_models.hpp), 2000 rows
+void bench_several_smooths(int reps) {
+  for (const char* name : {"one", "one_as_list", "two", "nested", "three"}) {
+    const bool as_list = std::string(name) == "one_as_list";
+    const auto mm = multi_smooth_test::make_model(as_list ? "one" : name, 2000, 10, 41u);
+    le::detail_scratch::force_smooth_list = as_list;
+    const le::row_model m = le::build_row_model(mm.spec, static_cast<int>(mm.spec.param_value.size()));
+    le::detail_scratch::force_smooth_list = false;
+    bench_model<engine_test::engine_smooth_distribs>(m, reps, std::string(name) == "one", name, mm.x0);
+  }
+}
+
 int run(int argc, char** argv) {
   const int reps = argc > 1 ? std::max(1, std::atoi(argv[1])) : 20;
   std::printf("exec %s, reps %d\n", Kokkos::DefaultExecutionSpace::name(), reps);
@@ -158,6 +179,8 @@ int run(int argc, char** argv) {
   bench_model<engine_test::engine_smooth_distribs>(ms4, reps, true, "smooth_E=4");
   bench_model<engine_test::wide_smooth_distribs>(ms5, reps, false, "smooth_E=5");
   bench_model<engine_test::wide_smooth_distribs>(ms6, reps, false, "smooth_E=6");
+
+  bench_several_smooths(reps);
 
   print_smooth_scratch(ms4, "smooth_E=4");
   print_smooth_scratch(ms5, "smooth_E=5");

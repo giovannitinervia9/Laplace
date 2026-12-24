@@ -22280,3 +22280,51 @@ Each round runs the program before and the program after, one after the other; t
 **Limits.** The engine admits 32 parameters per law, so D R D with a free correlation goes up to d = 6 (27 parameters; 35 at d = 7), or d = 7 with a common scale (29). The memory of a thread does not fall: it still holds the whole table. A pass checks it before taking it, and its message names the dimension of the response.
 
 **Open.** CUDA was not run.
+
+## Several smooths of a moving value in one model (2026-12-24)
+
+**What.** `row_model_spec::smooths` holds one block per `smooth_of_value` node, so a model can have several, each of any earlier value, another smooth included (`include/laplace/engine/detail/smooth_set.hpp`, `smooth_list_rows.hpp`, `smooth_list_outer.hpp`). They run on the run-time node layer for every law of a `smooth_distrib_list`; no kernel is compiled per number of smooths. A model with one smooth keeps its code.
+
+**The zero entries.** A pass of order `K` works over `R + S K` bases for `R` linear predictors and `S` smooths: the channel `t_{s,k}` multiplies `(u_s - u_s0)^k / k!`, which has a zero of order `k` where the derivatives are taken. An entry of a tensor can differ from zero only if each of its channels `t_{s,k}` has `k` other members of the entry that move `u_s`, no member used twice (a matching). The model lists these entries once, with the partitions of the chain rule, and the chain rule and the contractions run over the list. Entries of the highest order of the pass, kept and in all, with `R = 3` and arguments that read the three predictors:
+
+| Model | Order 3 | Order 4 | Order 5 |
+|---|---|---|---|
+| One smooth | 35 of 56 | 86 of 210 | 187 of 792 |
+| Two smooths | 71 of 165 | 214 of 1001 | 568 of 6188 |
+| Two smooths, the second reads the first | 80 of 165 | 260 of 1001 | 747 of 6188 |
+| Three smooths | 119 of 364 | 414 of 3060 | 1266 of 26334 |
+| Two smooths, each argument reads one predictor | 47 of 165 | 115 of 1001 | 257 of 6188 |
+| Three smooths, each argument reads one predictor | 77 of 364 | 216 of 3060 | 549 of 26334 |
+
+The rule was compared with the tensors of the engine for one smooth, `R = 1` to `4`, orders 2 to 5: no entry that the rule drops differs from zero, and none that it keeps is zero.
+
+**Accuracy.** gcc, 4 threads, `tests/engine/test_multi_smooth_outer.cpp` and `test_multi_smooth_criterion.cpp`. Models: `two` (Gaussian, smooths of two predictors), `nested` (Gaussian, a smooth of a smooth), `link` (gamma, a smooth of the exponential of a Legendre smooth), `three` (Student t). Errors relative to the largest entry; differences with step `1e-5`.
+
+| Check | `two` | `nested` | `link` | `three` | Bound |
+|---|---|---|---|---|---|
+| Rows, gradient against differences | 3.2e-11 | 3.2e-11 | 3.6e-11 | 5.0e-11 | 1e-9 |
+| Rows, observed information against differences | 4.5e-11 | 2.7e-11 | 1.9e-10 | 8.4e-11 | 2e-9 |
+| Order 5, `h_ab` against differences | 3.9e-10 | 1.5e-9 | 9.9e-11 | 2.0e-10 | 1e-8 |
+| Order 5, `k_ab` by polarization | 3.9e-15 | 1.9e-15 | 1.5e-14 | 4.3e-15 | 1e-13 |
+| `phi` against differences | 8.0e-11 | 3.5e-10 | 2.7e-10 | 1.4e-10 | 4e-9 |
+| Criterion, gradient, observed / expected | 1.7e-10 / 8.2e-11 | 1.5e-10 / 2.8e-10 | | 2.0e-10 / 3.9e-10 | 5e-9 |
+| Criterion, Hessian, observed / expected | 8.1e-11 / 6.6e-11 | 1.2e-10 / 3.3e-11 | | 1.0e-10 / 9.2e-11 | 2e-9 |
+
+The criterion's errors are relative to `max(1, |.|)`. Two smooths of the same predictor added by a formula against one smooth with the sum of the coefficients: value 1.4e-14, gradient 1.4e-16, third derivatives 1.9e-16 (bound 1e-14). One smooth computed through the list against its own code: 1.5e-16 at most on four models (bound 1e-14). No reference from mpmath was computed for a model with several smooths.
+
+**The other models.** Engine and recursion cases at one thread, 467 cases, before and after the change (on `1febc37`): the printed values are the same, apart from times, addresses and the texts of the refusals that changed.
+
+**Time.** gcc, one thread, 2000 rows, `benchmarks/engine_node_layer.cpp`, best of five rounds of 4 repetitions, in ms. Another program used about 3 of the 24 cores, and 10 for some 20 seconds.
+
+| Model | Row gradient | Row observed information | Outer pass, order 4 | Outer pass, order 5 |
+|---|---|---|---|---|
+| One smooth, its own code (compile-time form) | 0.274 | 1.03 | 21.9 | 409 |
+| One smooth, its own code (run-time form) | 0.318 | 1.86 | 92.7 | 992 |
+| One smooth, through the list | 0.344 | 0.918 | 11.0 | 47.8 |
+| Two smooths | 0.500 | 1.59 | 23.6 | 119 |
+| Two smooths, the second reads the first | 0.577 | 1.61 | 22.1 | 103 |
+| Three smooths (Student t) | 1.13 | 4.41 | 102 | 665 |
+
+Two smooths through the list take 1.08 times the time of one smooth with its own code at order 4 and 0.29 times at order 5. One smooth keeps its own code; through the list it would take 1.26 times the time for the gradient, 0.50 at order 4 and 0.12 at order 5. The models that existed before, against `5f507ff` in the same rounds: the median ratio of each of the 36 timings is between 0.951 and 1.033.
+
+**Open.** A smooth of two values; several smooths with a vector response (refused); the unit's compiled program of a formula with several smooths (the chain rule is used). The CUDA build was not run.
