@@ -22603,3 +22603,34 @@ The criterion was also timed with one unit in 20 put 4 standard deviations above
 The engine's value does not move, and it is right only where the ignored predictor is 0.
 
 **What was chosen.** `build_row_model()` refuses `regime` with two states and more than 4 predictors. The four dispatches of the vector route (inner passes, filtered path, paths of the levels, outer passes) refuse a number of predictors for which no pass is compiled, instead of running another one. The other dispatches of the engine on a number of predictors, states or directions were read: each has a check before it that keeps out what it does not handle. **Open.** The passes for 5 to 8 predictors with two states.
+
+## Multinomial units with different numbers of trials (2026-12-24)
+
+**What.** `multinomial_distrib` with `size = 0`: the number of trials N of a unit is the sum of its own counts, so that one law serves units of any size. Before, N was one number of the law: a unit whose counts did not sum to it had log-mass minus infinity.
+
+**How.** Given N, everything but the score and the log-mass depends on the counts through N alone, and N is their sum: the kernels of `mv_unit_kernel` and `mv_unit_triples` read it from the unit (`trials(y)`), and no data column is needed. For `size >= 1` nothing is summed. The functions that do not see the counts (`expected_info_dk`, `mean`, `covariance`, `rng`) write NaN for `size = 0`, since N is not known there; a zero information or a draw of zeros would pass unnoticed. `mv_unit_expected_info` has an overload that takes the observation and gives N times the information of one trial, which the engine's pass of the expected information now calls; an overload of `rng` takes N. A unit with N = 0 has log-mass 0 and adds nothing.
+
+**Measured** (`tests/distrib/test_multinomial_trials.cpp`; references by `tools/reference/mv_unit_trials_reference.py`, mpmath at 200 digits, differences of the log-mass written from its definition). Units of 1, 3, 50 and 0 trials under one law, 2 to 4 categories, largest error in units of 2^-52 of the largest entry of each output, gcc, the same with 1 to 12 threads:
+
+| route | value | gradient | Hessian | c3 | C | n |
+|---|---|---|---|---|---|---|
+| directional | 2.57 | 0 | 1.5 | 0.913 | 1.31 | 2.85 |
+| blocks | 2.57 | 0 | 0.758 | 1.48 | 1.49 | 2.14 |
+
+Order 4 along weighted triples of directions 21.5, order 5 33.7; expected information 0.758. The two weighted triples of a case cancel in part, up to 9 times.
+
+For `size >= 1` the kernels are those of before to the last bit: 600 units of 2, 3, 4 and 6 categories with 1 to 100000 trials, one thread, every output printed as hex doubles (value, gradient, Hessian, contracted orders 3 and 4, weighted triples of orders 4 and 5 with and without the metric, derivative blocks to order 6, expected information, mean, covariance, draws), with the headers before and after the change: the two outputs are identical.
+
+In a model (`tests/engine/test_vector_multinomial_trials.cpp`), largest differences with 1, 2, 4, 6 and 12 threads:
+
+| check | difference |
+|---|---|
+| fit of 200 units of 20 trials, `size = 0` against `size = 20` | 0 |
+| fit of 200 units of 1 to 31 trials in 2 categories, against the binomial with its size as a data column | 1.6e-16 |
+| expected against observed information, 40 units of 0 to 31 trials | 1.6e-17 |
+| gradient of the criterion against differences, the same sizes, 8 groups, relative to 1 + its largest entry | 1.1e-11 |
+| Hessian of the criterion against differences | 7.0e-13 |
+
+**What it says.** Nothing is lost by reading N from the unit. A wrong total is no longer seen by the law, which cannot tell it from another N: who knows N separately compares it with the counts first, as model validation does.
+
+**Open.** Missing counts stay refused. No time was measured: the sum costs d additions per unit. CUDA was not run.

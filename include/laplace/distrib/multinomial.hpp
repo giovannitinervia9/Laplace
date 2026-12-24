@@ -1,7 +1,8 @@
 // multinomial_distrib (laplace::distrib): the multinomial law of N trials over d
 // categories, its probabilities mu on the simplex carried by their additive
 // log-ratio coordinates eta (reference category the last; bijector/alr.hpp),
-// N a data constant (a trailing field, as binomial_distrib's size); design in
+// N a data constant (a trailing field, as binomial_distrib's size), or, with size = 0,
+// the sum of the unit's own counts, so that N may differ between units; design in
 // note/distrib_multivariate.md section 18.
 //
 //   l(eta; y) = log N! - sum_j log y_j! + sum_j y_j log mu_j,  sum_j y_j = N,
@@ -20,7 +21,7 @@
 // N kappa_ab, and its derivatives N kappa_abt are the observed ones without y.
 //
 // Draw: conditional binomials, y_j ~ Bin(N - sum_(i<j) y_i, mu_j / sum_(i>=j) mu_i)
-// for j < d - 1 by inversion, the uniform of category j the j-th of
+// (N given as an argument, or size) for j < d - 1 by inversion, the uniform of category j the j-th of
 // counter_uniform_source{seed, unit}; the last category takes the rest.
 #pragma once
 
@@ -53,7 +54,7 @@ struct multinomial_state {};
  * \ingroup distrib_multinomial
  * \brief Multinomial distribution of \f$N\f$ trials over \f$d\f$ categories, with probabilities \f$\mu\f$ in additive log-ratio coordinates.
  *
- * Models counts \f$Y = (Y_1, \dots, Y_d)\f$ with \f$\sum_{j=1}^d Y_j = N\f$. The probabilities \f$\mu\f$ form a `simplex_vector` carried by its \f$d - 1\f$ coordinates \f$\eta_a = \log(\mu_a / \mu_d)\f$, the last category being the reference. The trial count \f$N\f$ is the data constant `size`, not a parameter. Satisfies `multivariate_distrib`.
+ * Models counts \f$Y = (Y_1, \dots, Y_d)\f$ with \f$\sum_{j=1}^d Y_j = N\f$. The probabilities \f$\mu\f$ form a `simplex_vector` carried by its \f$d - 1\f$ coordinates \f$\eta_a = \log(\mu_a / \mu_d)\f$, the last category being the reference. The trial count \f$N\f$ is not a parameter. It is the data constant `size`, the same for every unit, or, with `size = 0`, the sum of the unit's own counts, see `trials()`. Satisfies `multivariate_distrib`.
  *
  * \see multinomial_state, distrib_multinomial, distrib_multivariate
  */
@@ -62,8 +63,8 @@ struct multinomial_distrib {
   /// \brief Number of categories \f$d \ge 2\f$.
   int categories = 2;  // d >= 2
   /// \ingroup distrib_multinomial
-  /// \brief Number of trials \f$N \ge 1\f$, an integer held in a `double`; a data constant, not a parameter.
-  double size = 1.0;   // N >= 1, an integer held in a double
+  /// \brief Number of trials \f$N \ge 1\f$, an integer held in a `double`, or \f$0\f$: each unit has as many trials as its counts sum to. A data constant, not a parameter.
+  double size = 1.0;   // N >= 1, an integer held in a double; 0: the sum of the unit's counts
 
   /// \ingroup distrib_multinomial
   /// \brief Normalization regime (`distrib_normalization::proper`).
@@ -91,7 +92,7 @@ struct multinomial_distrib {
    * \ingroup distrib_multinomial
    * \brief Construct a multinomial distribution with `d` categories and `n` trials.
    * \param d Number of categories (\f$d \ge 2\f$).
-   * \param n Number of trials \f$N \ge 1\f$, an integer.
+   * \param n Number of trials \f$N \ge 1\f$, an integer, or \f$0\f$ for the sum of the counts of each unit.
    */
   LAPLACE_HD multinomial_distrib(int d, double n) : categories(d), size(n) {}
 
@@ -158,21 +159,35 @@ struct multinomial_distrib {
 
   /**
    * \ingroup distrib_multinomial
+   * \brief Number of trials \f$N\f$ of the unit with counts \f$y\f$: `size`, or the sum of the counts when `size` is \f$0\f$.
+   *
+   * \param y Observation vector of length `dim()`; not read when `size` is not \f$0\f$.
+   * \return Number of trials of the unit.
+   */
+  LAPLACE_HD double trials(const double* y) const {
+    if (size != 0.0) return size;
+    double s = 0.0;
+    for (int j = 0; j < categories; ++j) s += y[j];
+    return s;
+  }
+
+  /**
+   * \ingroup distrib_multinomial
    * \brief Check whether \f$y\f$ is a point of the support.
    *
-   * Returns `true` when every \f$y_j\f$ is a non-negative integer and the \f$d\f$ counts sum to \f$N\f$ exactly in double arithmetic.
+   * Returns `true` when every \f$y_j\f$ is a non-negative integer and the \f$d\f$ counts sum to `size` exactly in double arithmetic. With `size = 0` any finite sum is accepted, \f$0\f$ included.
    *
    * \param y Observation vector of length `dim()`.
    * \return `true` if `y` is in the support, `false` otherwise.
    */
-  // whether y is a point of the support: non-negative integers summing to size
+  // whether y is a point of the support: non-negative integers summing to size, if it is not 0
   LAPLACE_HD bool in_support(const double* y) const {
     double s = 0.0;
     for (int j = 0; j < categories; ++j) {
       if (!(y[j] >= 0.0) || y[j] != Kokkos::floor(y[j])) return false;
       s += y[j];
     }
-    return s == size;
+    return size != 0.0 ? s == size : s < distrib_infinity;
   }
 
   /**
@@ -183,7 +198,7 @@ struct multinomial_distrib {
    * \f[
    * \ell = \tfrac{1}{2}\log(2\pi N) + \delta(N) - \sum_{j : y_j > 0}\Bigl[\tfrac{1}{2}\log(2\pi y_j) + \delta(y_j) + N\mu_j\, D\Bigl(1 + \frac{y_j - N\mu_j}{N\mu_j}\Bigr)\Bigr] - N\sum_{j : y_j = 0}\mu_j,
    * \f]
-   * where \f$\delta\f$ is Stirling's error (\ref stirling "stirling") and \f$D(1 + w) = (1 + w)\operatorname{log1p}(w) - w\f$ is the unit deviance (\ref distrib_multinomial "the page of the multinomial"). The probabilities \f$\mu_j\f$ are those of \f$\eta\f$. The form has no cancellation at large \f$N\f$. The value is \f$-\infty\f$ when `in_support(y)` is `false`.
+   * where \f$\delta\f$ is Stirling's error (\ref stirling "stirling") and \f$D(1 + w) = (1 + w)\operatorname{log1p}(w) - w\f$ is the unit deviance (\ref distrib_multinomial "the page of the multinomial"). The probabilities \f$\mu_j\f$ are those of \f$\eta\f$. The form has no cancellation at large \f$N\f$. The value is \f$-\infty\f$ when `in_support(y)` is `false`, and \f$0\f$ for a unit without trials (`size = 0` and every count \f$0\f$).
    *
    * \param y Observation vector of length `dim()`.
    * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
@@ -193,7 +208,8 @@ struct multinomial_distrib {
   LAPLACE_HD double logpmf(const state_type&, const double* y, const double* x) const {
     if (!in_support(y)) return -distrib_infinity;
     constexpr double two_pi = 6.28318530717958647693;
-    const double n = size;
+    const double n = trials(y);
+    if (n == 0.0) return 0.0;  // no trials: the only point of the support has probability one
     double v = 0.5 * math::log(two_pi * n) + math::stirling_error(n), zero_mass = 0.0;
     for (int j = 0; j < categories; ++j) {
       const double lm = detail_simplex::log_probability(x, categories, j);
@@ -249,15 +265,16 @@ struct multinomial_distrib {
         // y_a - N mu_a in double-double, mu_a from the unit's point: the two terms are close
         // near the mode, and N times the rounding of mu_a would be the whole error
         namespace dm = math::detail::ddm;
+        const double n = trials(y);
         double* pt = w + categories;
         detail_simplex::fill_point(x, categories, pt);
         for (int a = 0; a < m; ++a) {
-          const dm::dd r = dm::dd(y[a]) - dm::dd(pt[2 * a], pt[2 * a + 1]) * size;
+          const dm::dd r = dm::dd(y[a]) - dm::dd(pt[2 * a], pt[2 * a + 1]) * n;
           out[a] = r.hi + r.lo;
         }
       } else {
         detail_simplex::fill_point(x, categories, w + categories);
-        cumulant_tensor<An>(w + categories, size, out, w + 5 * categories);  // -N kappa = N L
+        cumulant_tensor<An>(w + categories, trials(y), out, w + 5 * categories);  // -N kappa = N L
       }
       return true;
     }
@@ -268,6 +285,8 @@ struct multinomial_distrib {
    * \brief Evaluate the expected information in \f$\eta\f$, or its derivative of order `K` in the indexed parameters and of order `A` in \f$\eta\f$ (\f$K + A \le 4\f$).
    *
    * Only the block of \f$\eta\f$ with itself exists, at slot `(0, 0)`. For \f$K > 0\f$, or for a slot other than `0`, the function returns `false` and leaves `out` untouched. The entries are \f$N\kappa_{ab}\f$, where \f$\kappa_{ab}\f$ is the joint cumulant of the categorical indicators for the coordinates \f$a, b = 1, \dots, d - 1\f$ of \f$\eta\f$. Their derivatives of order \f$A\f$ in \f$\eta\f$, the \f$N\kappa_{abt}\f$, do not depend on \f$y\f$.
+   *
+   * This function does not see the counts, so with `size = 0` it writes NaN: the values of a unit with \f$N\f$ trials are \f$N\f$ times those of the law with `size = 1`.
    *
    * The integer arrays `ab` and `idx` are not read. `out` holds one block of `sym_tensor_size(categories - 1, A)` doubles for each packed entry \f$(a, b)\f$. Within a block, the information entry comes first and the derivatives follow in the packed order of the tensor of order \f$A\f$. The measured maximum error of the information is \f$0.717\f$ `ulp1N` on `gcc` and on CUDA, see \ref accuracy "How accuracy is measured".
    *
@@ -295,6 +314,7 @@ struct multinomial_distrib {
       return false;
     } else {
       if (slot_a != 0 || slot_b != 0) return false;
+      const double n_trials = known_trials();
       double* mu = w;
       probabilities(x, mu);
       detail_simplex::fill_point(x, categories, w + categories);
@@ -315,7 +335,7 @@ struct multinomial_distrib {
           sort_small(t, n);
           detail_simplex::subset_tables tb;
           tb.fill(w + categories, categories, t, n, w + 5 * categories);
-          out[pa * ne + pe] = -size * tb.L[(1 << n) - 1];
+          out[pa * ne + pe] = -n_trials * tb.L[(1 << n) - 1];
           ++pe;
         } while (e.next());
         ++pa;
@@ -328,18 +348,40 @@ struct multinomial_distrib {
    * \ingroup distrib_multinomial
    * \brief Draw one count vector \f$y\f$ from the multinomial law.
    *
-   * The counts of the categories \f$j = 1, \dots, d - 1\f$ are drawn in turn as conditional binomials, \f$Y_j \sim \operatorname{Bin}\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$, by inversion of the binomial distribution with distrib_quantile(). The uniform of category \f$j\f$ is the \f$j\f$-th draw of `counter_uniform_source{seed, unit}`. The last category takes the remaining trials, and a category takes zero once no trials are left. The probabilities are held in a buffer of 64 doubles, so \f$d \le 64\f$.
+   * The counts of the categories \f$j = 1, \dots, d - 1\f$ are drawn in turn as conditional binomials, \f$Y_j \sim \operatorname{Bin}\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$, by inversion of the binomial distribution with distrib_quantile(). The uniform of category \f$j\f$ is the \f$j\f$-th draw of `counter_uniform_source{seed, unit}`. The last category takes the remaining trials, and a category takes zero once no trials are left. The probabilities are held in a buffer of 64 doubles, so \f$d \le 64\f$. A law with `size = 0` does not know \f$N\f$: every count is then NaN, and the overload that takes the number of trials is the one to call.
    *
+   * \param st Empty state from `theta_state()`.
    * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
    * \param seed Seed of the counter-based uniform source.
    * \param unit Unit identifier that selects the uniform stream.
    * \param y Output counts of length `dim()`.
    */
-  LAPLACE_HD void rng(const state_type&, const double* x, std::uint64_t seed, std::uint64_t unit, double* y) const {
+  LAPLACE_HD void rng(const state_type& st, const double* x, std::uint64_t seed, std::uint64_t unit, double* y) const {
+    if (size == 0.0) {
+      for (int j = 0; j < categories; ++j) y[j] = known_trials();
+      return;
+    }
+    rng(st, x, seed, unit, size, y);
+  }
+
+  /**
+   * \ingroup distrib_multinomial
+   * \brief Draw one count vector \f$y\f$ of a unit with `n` trials.
+   *
+   * The draw of the overload without `n`, with `n` in place of `size`, which is not read. With `n = 0` every count is \f$0\f$.
+   *
+   * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
+   * \param seed Seed of the counter-based uniform source.
+   * \param unit Unit identifier that selects the uniform stream.
+   * \param n Number of trials \f$N \ge 0\f$ of the unit, an integer.
+   * \param y Output counts of length `dim()`.
+   */
+  LAPLACE_HD void rng(const state_type&, const double* x, std::uint64_t seed, std::uint64_t unit, double n,
+                      double* y) const {
     double mu[64];  // ponytail: d <= 64 on the device; a scratch argument if larger d appear
     probabilities(x, mu);
     counter_uniform_source src{seed, unit};
-    double left = size;
+    double left = n;
     for (int j = 0; j + 1 < categories; ++j) {
       const double u = open_unit_uniform(src);
       double r = 0.0;
@@ -359,21 +401,22 @@ struct multinomial_distrib {
    * \ingroup distrib_multinomial
    * \brief Write the mean \f$\mathbb{E}[Y] = N\mu\f$ into `out`.
    *
-   * The first argument (`theta`) is not read.
+   * The first argument (`theta`) is not read. With `size = 0` the entries are NaN, as \f$N\f$ is not known.
    *
    * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
    * \param out Output mean vector of length `dim()`.
    */
   // E[y] = size mu
   LAPLACE_HD void mean(const double*, const double* x, double* out) const {
+    const double n = known_trials();
     probabilities(x, out);
-    for (int j = 0; j < categories; ++j) out[j] *= size;
+    for (int j = 0; j < categories; ++j) out[j] *= n;
   }
   /**
    * \ingroup distrib_multinomial
    * \brief Write the packed lower-triangular covariance \f$N(\operatorname{diag}\mu - \mu\mu^\top)\f$.
    *
-   * The entries are stored by rows of the lower triangle. The first argument (`theta`) is not read.
+   * The entries are stored by rows of the lower triangle. The first argument (`theta`) is not read. With `size = 0` the entries are NaN, as \f$N\f$ is not known.
    *
    * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
    * \param out Output packed lower-triangular buffer of length \f$d(d+1)/2\f$.
@@ -381,24 +424,26 @@ struct multinomial_distrib {
    */
   // size (diag mu - mu mu'), packed by rows of the lower triangle; w holds d doubles
   LAPLACE_HD void covariance(const double*, const double* x, double* out, double* w) const {
+    const double n = known_trials();
     probabilities(x, w);
     for (int i = 0; i < categories; ++i)
-      for (int j = 0; j <= i; ++j) out[i * (i + 1) / 2 + j] = size * ((i == j ? w[i] : 0.0) - w[i] * w[j]);
+      for (int j = 0; j <= i; ++j) out[i * (i + 1) / 2 + j] = n * ((i == j ? w[i] : 0.0) - w[i] * w[j]);
   }
 
   /**
    * \ingroup distrib_multinomial
    * \brief Compute the starting value of \f$\eta\f$ on the host from a sample summary.
    *
-   * Divides the sample mean of the counts by \f$N\f$ to get the pooled proportions \f$\bar{p}_j\f$, then sets \f$\eta_a = \log(\bar{p}_a / \bar{p}_d)\f$ for \f$a = 1, \dots, d - 1\f$. The array `theta` is empty and is not written. This member runs on the host only.
+   * Divides the sample mean of the counts by \f$N\f$ to get the pooled proportions \f$\bar{p}_j\f$ (with `size = 0`, uses the mean counts themselves, which have the same ratios), then sets \f$\eta_a = \log(\bar{p}_a / \bar{p}_d)\f$ for \f$a = 1, \dots, d - 1\f$. The array `theta` is empty and is not written. This member runs on the host only.
    *
    * \param s Host-side sample summary from `summarize_mv_sample()`.
    * \param x Output dense parameter array of length `categories - 1` receiving \f$\eta\f$.
    */
-  // x from the pooled proportions mean/size, alr's forward map (host); theta is empty
+  // x from the pooled proportions mean/size, alr's forward map (host); theta is empty; N cancels in the ratios
   void start_value(const distrib_mv_sample_summary& s, double*, double* x) const {
-    const double lk = std::log(s.mean[categories - 1] / size);
-    for (int a = 0; a + 1 < categories; ++a) x[a] = std::log(s.mean[a] / size) - lk;
+    const double n = size != 0.0 ? size : 1.0;
+    const double lk = std::log(s.mean[categories - 1] / n);
+    for (int a = 0; a + 1 < categories; ++a) x[a] = std::log(s.mean[a] / n) - lk;
   }
 
   /**
@@ -414,6 +459,12 @@ struct multinomial_distrib {
   LAPLACE_HD void probabilities(const double* x, double* mu) const {
     for (int j = 0; j < categories; ++j) mu[j] = math::exp(detail_simplex::log_probability(x, categories, j));
   }
+
+  /**
+   * \ingroup distrib_multinomial
+   * \brief `size`, or NaN when it is \f$0\f$: the number of trials for the members that do not see the counts.
+   */
+  LAPLACE_HD double known_trials() const { return size != 0.0 ? size : Kokkos::Experimental::quiet_NaN_v<double>; }
 
   /**
    * \ingroup distrib_multinomial

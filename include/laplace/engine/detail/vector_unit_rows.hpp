@@ -210,8 +210,7 @@ LAPLACE_HD void unit_expected_info(const D& law, bool has_missing, const double*
     }
   }
   (void)has_missing;
-  (void)y;
-  distrib::mv_unit_expected_info(law, theta, I, w);
+  distrib::mv_unit_expected_info(law, y, theta, I, w);
 }
 
 template <row_quantity Q>

@@ -15,7 +15,7 @@
 //   k(u, v, w, z) = E[ut vt wt zt] - k(u,v)k(w,z) - k(u,w)k(v,z) - k(u,z)k(v,w),
 // where E[f] = sum_j mu_j f_j.
 //
-// Multinomial (N = law.size):
+// Multinomial (N = law.trials(y): law.size, or the sum of the unit's counts):
 //   D^1 l[u] = sum_j y_j ut_j,  D^K l[T] = -N k(T)  (K = 2, 3, 4).
 //
 // Dirichlet (al_j = phi mu_j, lr_j = log(y_j / mu_j), r_m = psi_m - monomial):
@@ -72,6 +72,7 @@ struct simplex_unit {
     int order = 0;
     double phi = 0.0;
     double B0 = 0.0;
+    double trials = 0.0;  // N of the unit, multinomial only
     typename Law::state_type st{};
 
     double* mu = nullptr;
@@ -104,6 +105,9 @@ struct simplex_unit {
     u.A = A;
     u.order = ord;
     u.st = law.theta_state(par + m, nullptr);
+    if constexpr (!has_precision) {
+      u.trials = law.trials(y);
+    }
     if (ord == 0) return u;
 
     carve(ord, A, w, &u);
@@ -339,7 +343,7 @@ struct simplex_unit {
     for (int j = 0; j < c; ++j) k_ab += u.mu[j] * a.t[j] * b.t[j];
 
     if constexpr (!has_precision) {
-      return -law.size * k_ab;
+      return -u.trials * k_ab;
     } else {
       double s_ab = 0.0;
       double B_a = 0.0;
@@ -378,7 +382,7 @@ struct simplex_unit {
     if constexpr (!has_precision) {
       double k_abd = 0.0;
       for (int j = 0; j < c; ++j) k_abd += u.mu[j] * a.t[j] * b.t[j] * d.t[j];
-      return -law.size * k_abd;
+      return -u.trials * k_abd;
     } else {
       double k_ab = 0.0, k_ad = 0.0, k_bd = 0.0, k_abd = 0.0;
       for (int j = 0; j < c; ++j) {
@@ -468,7 +472,7 @@ struct simplex_unit {
     const double k_abde = e_abde - pair_sum;
 
     if constexpr (!has_precision) {
-      return -law.size * k_abde;
+      return -u.trials * k_abde;
     } else {
       const double phi = u.phi;
       const double adp = a.dphi, bdp = b.dphi, ddp = d.dphi, edp = e.dphi;

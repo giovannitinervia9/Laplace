@@ -93,7 +93,7 @@ The derivatives of \f$\lambda\f$ depend on the parameters of the matrix alone, s
 
 ## Simplex laws
 
-For \f$c\f$ categories, the mean is \f$\mu = \operatorname{softmax}(\eta_1, \dots, \eta_{c-1}, 0)\f$ (see \ref distrib_multinomial "multinomial" and \ref distrib_dirichlet "Dirichlet" for the parameters). The parameter length is \f$P = c - 1\f$ for the multinomial, whose size \f$N\f$ is a field of the law and not a parameter, and \f$P = c\f$ for the Dirichlet, with precision \f$\phi\f$ placed last.
+For \f$c\f$ categories, the mean is \f$\mu = \operatorname{softmax}(\eta_1, \dots, \eta_{c-1}, 0)\f$ (see \ref distrib_multinomial "multinomial" and \ref distrib_dirichlet "Dirichlet" for the parameters). The parameter length is \f$P = c - 1\f$ for the multinomial, whose size \f$N\f$ is a field of the law or the sum of the unit's counts (\ref distrib_multinomial_trials "units with different numbers of trials") and not a parameter, and \f$P = c\f$ for the Dirichlet, with precision \f$\phi\f$ placed last.
 
 For the \f$\eta\f$ components of a direction \f$u\f$ (with \f$u_c = 0\f$ at the reference category), the kernel forms the centred vector
 \f[
@@ -146,7 +146,7 @@ where \f$\operatorname{low}\f$ keeps the lower triangle and halves the diagonal.
 
 For a distribution modeling \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info", \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, par, I, w)" writes the full symmetric \f$P \times P\f$ expected Fisher information matrix `I` (row-major) using a caller workspace `w` of at least \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size(law)" doubles. Any block that the distribution declares zero by returning `false` from `expected_info_dk<0>()` stays zero.
 
-The Dirichlet and the multinomial have it too; for the multinomial the matrix is \f$N \kappa(e_p, e_q)\f$, with \f$e_p\f$ the \f$p\f$-th unit vector, and does not depend on \f$y\f$. Their tests compare it with minus the Hessian at the \f$y\f$ (multinomial) or \f$\log y\f$ (Dirichlet) replaced by its expectation, since the Hessian is affine in it: the largest difference is \f$2.51\f$ units of \f$2^{-52}\f$ of the largest entry.
+The Dirichlet and the multinomial have it too; for the multinomial the matrix is \f$N \kappa(e_p, e_q)\f$, with \f$e_p\f$ the \f$p\f$-th unit vector, and depends on \f$y\f$ at most through \f$N\f$. When \f$N\f$ is the sum of the counts, the overload \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, y, par, I, w)" reads it from `y`; for every other law it gives the same matrix as the overload without `y`. Their tests compare it with minus the Hessian at the \f$y\f$ (multinomial) or \f$\log y\f$ (Dirichlet) replaced by its expectation, since the Hessian is affine in it: the largest difference is \f$2.51\f$ units of \f$2^{-52}\f$ of the largest entry.
 
 ## Accuracy
 

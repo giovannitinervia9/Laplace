@@ -166,9 +166,27 @@ With \f$d = 2\f$ categories, this reduces to \ref distrib_binomial "the binomial
 
 ## Parameters and support
 
-Field `categories` holds \f$d \ge 2\f$ (`dim()` returns \f$d\f$) and `size` holds \f$N \ge 1\f$. The struct sets `normalization = distrib_normalization::proper`, `kind = distrib_kind::discrete`, `n_params = 1` (`mu` of kind `simplex_vector`, `param_size(0)` equals \f$d - 1\f$, `regularity = infinitely_smooth`), `theta_size() = 0`, and `state_size() = 0`. `theta_state()` returns an empty \ref laplace::distrib::multinomial_state "multinomial_state". Because the law is discrete, there are no derivatives in \f$y\f$, and `y_coord_size()` returns \f$d\f$.
+Field `categories` holds \f$d \ge 2\f$ (`dim()` returns \f$d\f$) and `size` holds \f$N \ge 1\f$, or \f$0\f$ when \f$N\f$ differs between units (see \ref distrib_multinomial_trials "below"). The struct sets `normalization = distrib_normalization::proper`, `kind = distrib_kind::discrete`, `n_params = 1` (`mu` of kind `simplex_vector`, `param_size(0)` equals \f$d - 1\f$, `regularity = infinitely_smooth`), `theta_size() = 0`, and `state_size() = 0`. `theta_state()` returns an empty \ref laplace::distrib::multinomial_state "multinomial_state". Because the law is discrete, there are no derivatives in \f$y\f$, and `y_coord_size()` returns \f$d\f$.
 
 Member `in_support(y)` checks that every \f$y_j\f$ is a non-negative integer and \f$\sum_{j=1}^d y_j = N\f$; outside the support, `logpmf()` returns \f$-\infty\f$.
+
+\anchor distrib_multinomial_trials
+## Units with different numbers of trials
+
+With `size = 0` the number of trials of a unit is the sum of its own counts, \f$N = \sum_{j=1}^d y_j\f$, which \ref laplace::distrib::multinomial_distrib::trials "trials(y)" returns. One law then serves units of any size, and a model needs no data column for \f$N\f$:
+
+\code{.cpp}
+spec.response_dimension = 3;
+spec.y = {2, 1, 0,    // unit 0, 3 trials
+          9, 4, 7};   // unit 1, 20 trials
+spec.distrib_instance = laplace::engine::make_row_distrib_instance(laplace::distrib::multinomial_distrib(3, 0.0));
+\endcode
+
+- The log-mass and all its derivatives use the \f$N\f$ of the unit, and are equal to the last bit to those of the law with `size` equal to that \f$N\f$.
+- `in_support(y)` accepts any non-negative integers. It cannot see a wrong total: when \f$N\f$ is known separately, compare it with the counts first.
+- A unit with \f$N = 0\f$ has log-mass \f$0\f$ and zero derivatives, so it adds nothing to a likelihood.
+- `expected_info_dk()`, `mean()`, `covariance()` and `rng()` do not see the counts, so they write NaN. The information, the mean and the covariance of \f$N\f$ trials are \f$N\f$ times those of `size = 1`. \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, y, par, I, w)" gives the information of the unit with counts `y`, and `rng(st, x, seed, unit, n, y)` draws a unit of `n` trials.
+- `start_value()` uses the pooled counts, so a unit weighs as much as its number of trials.
 
 ## Log-mass and derivative blocks
 
@@ -182,7 +200,7 @@ Because \f$\sum_{j=1}^d y_j \log\mu_j = \sum_{a=1}^{d-1} y_a \eta_a - N\log\!\bi
 
 `expected_info_dk<K, A...>(st, slot_a, slot_b, ab, x, idx, out, w)` (\f$K + A \le 4\f$) returns `false` if \f$K > 0\f$ or either slot is not \f$0\f$. Otherwise, for `(0, 0)`, it writes \f$N\kappa_{ab}\f$ and its order-\f$A\f$ derivatives in \f$\eta\f$, \f$N\kappa_{abt}\f$ (the observed derivatives without \f$y\f$), laid out as the packed symmetric matrix over \f$d - 1\f$ coordinates in Kronecker product with the order-\f$A\f$ tensor in \f$\eta\f$.
 
-`rng(st, x, seed, unit, y)` generates conditional binomials \f$Y_j \sim \operatorname{Bin}\!\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$ for \f$j = 1, \dots, d - 1\f$ by inversion via \ref laplace::distrib::distrib_quantile "distrib_quantile()" on `binomial_distrib` at draw \f$j - 1\f$ of \ref laplace::distrib::counter_uniform_source "counter_uniform_source" `{seed, unit}`, setting \f$Y_d\f$ to the remaining trials (for \f$d \le 64\f$). `mean(theta, x, out)` writes \f$N\mu\f$, `covariance(theta, x, out, w)` writes packed \f$N(\operatorname{diag}\mu - \mu\mu^\top)\f$ using \f$d\f$ doubles in `w`, and `start_value(summary, theta, x)` (host only) maps the pooled proportions \f$\bar{y} / N\f$ through the forward additive log-ratio map.
+`rng(st, x, seed, unit, y)` generates conditional binomials \f$Y_j \sim \operatorname{Bin}\!\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$ for \f$j = 1, \dots, d - 1\f$ by inversion via \ref laplace::distrib::distrib_quantile "distrib_quantile()" on `binomial_distrib` at draw \f$j - 1\f$ of \ref laplace::distrib::counter_uniform_source "counter_uniform_source" `{seed, unit}`, setting \f$Y_d\f$ to the remaining trials (for \f$d \le 64\f$). A further argument `n` before `y` gives the number of trials in place of `size`. `mean(theta, x, out)` writes \f$N\mu\f$, `covariance(theta, x, out, w)` writes packed \f$N(\operatorname{diag}\mu - \mu\mu^\top)\f$ using \f$d\f$ doubles in `w`, and `start_value(summary, theta, x)` (host only) maps the pooled proportions \f$\bar{y} / N\f$ through the forward additive log-ratio map.
 
 ## Accuracy
 

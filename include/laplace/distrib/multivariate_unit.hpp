@@ -523,6 +523,53 @@ LAPLACE_HD void mv_unit_expected_info(const D& law, const double* par, double* I
   }
 }
 
+/**
+ * \ingroup distrib_mv_unit
+ * \brief Concept for a law whose number of trials may be the sum of the counts of each unit (`size = 0`), such as `multinomial_distrib`.
+ *
+ * Requires a data field `size` and a member `trials(y)`, the number of trials of the unit with counts `y`.
+ *
+ * \tparam D Multivariate distribution type to check.
+ */
+template <class D>
+concept mv_unit_counts_trials = requires(D d, const double* y) {
+  d.size = 1.0;
+  { d.trials(y) } -> std::same_as<double>;
+};
+
+/**
+ * \ingroup distrib_mv_unit
+ * \brief Assemble the expected Fisher information matrix of the unit with observation `y`.
+ *
+ * The matrix of the overload without `y`, except for a law that models `mv_unit_counts_trials` with `size = 0`:
+ * the matrix is then that of the unit's own number of trials \f$N\f$, which is \f$N\f$ times the matrix of one
+ * trial, and zero for \f$N = 0\f$. Given \f$N\f$ it does not depend on the counts.
+ *
+ * \tparam D Multivariate distribution satisfying `multivariate_distrib` and `mv_unit_has_expected_info`.
+ * \param law Distribution instance.
+ * \param y Observation of the unit, read only for its number of trials.
+ * \param par Parameter vector \f$(x, \theta)\f$ of length \f$P\f$.
+ * \param I Output array of length \f$P^2\f$ (full symmetric, row-major).
+ * \param w Caller workspace of at least `mv_unit_expected_info_scratch_size(law)` doubles.
+ */
+template <multivariate_distrib D>
+  requires mv_unit_has_expected_info<D>
+LAPLACE_HD void mv_unit_expected_info(const D& law, const double* y, const double* par, double* I, double* w) {
+  if constexpr (mv_unit_counts_trials<D>) {
+    if (law.size == 0.0) {
+      D one = law;
+      one.size = 1.0;
+      mv_unit_expected_info(one, par, I, w);
+      const int P = detail_mv_unit::sum_dense_param_size(law, std::make_index_sequence<D::n_params>{}) + law.theta_size();
+      const double n = law.trials(y);
+      for (int k = 0; k < P * P; ++k) I[k] *= n;
+      return;
+    }
+  }
+  (void)y;
+  mv_unit_expected_info(law, par, I, w);
+}
+
 }  // namespace laplace::distrib
 
 #include <laplace/distrib/detail/elliptical_unit.hpp>

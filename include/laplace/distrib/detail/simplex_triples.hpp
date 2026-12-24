@@ -23,6 +23,7 @@ struct simplex_triples {
     bool linear = true;
     double phi = 0.0;
     double B0 = 0.0;
+    double trials = 0.0;  // N of the unit, multinomial only
 
     double* mu = nullptr;
     double* lr = nullptr;
@@ -59,6 +60,9 @@ struct simplex_triples {
     u.g = g;
     u.order = order;
     u.linear = true;
+    if constexpr (!has_precision) {
+      u.trials = law.trials(y);
+    }
 
     double* p = w;
     u.mu = p;
@@ -215,7 +219,7 @@ struct simplex_triples {
     subset(u, S, x, dir, v, tmp);
 
     if constexpr (!has_precision) {
-      double val = -law.size * tmp[3 * c + 1];
+      double val = -u.trials * tmp[3 * c + 1];
       if (!u.linear) {
         for (int j = 0; j < m; ++j) val += u.y[j] * theta_S(u.g, P, S, n, x, j);
       }

@@ -121,5 +121,5 @@ A model outside these is refused with a \ref laplace::model::model_error "model_
 
 A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 
-The result does not say which compiled form the law takes, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification.
+The result does not say which compiled form the law takes, nor the penalties of its coordinates. `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification. The law with `size = 0` reads the number of trials of each row from its counts (\ref distrib_multinomial_trials "units with different numbers of trials"), whose sum model validation has compared with the column `size`.
 */
