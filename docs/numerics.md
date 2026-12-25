@@ -23073,3 +23073,39 @@ The criterion has 120 and 160 units. The two storages, forced on the same models
 The other five are the score statistic where the curvature is not positive: infinite, with the state `not_convex`.
 
 **The score interval ends before the inflection.** The estimate of s is 0.387 and the curvature in log s is 0 at 0.2335. At level 0.95 the score interval ends at 0.243, where the likelihood ratio is 0.50 against the quantile 3.84. The likelihood ratio stays below 1.904 down to s = 0, so its interval reaches 0.
+
+## The criterion of a smooth that is a straight line (2026-12-25)
+
+**What.** The best weight $\lambda = e^u$ of a smooth is infinite when the data follow a straight line, and the search of the marginal criterion makes $u$ grow. The penalty is $\tfrac{\lambda}{2} b^\top S b$, and in exact arithmetic $S b = 0$ for the coefficients $b$ of a line. In double $S b$ is of the size of a rounding, and $\lambda$ multiplies it. The penalty is now computed on $b - N N^\top b$, with $N$ an orthonormal basis of the directions that no matrix of the block penalizes (`src/model/block_laws/quadratic_penalty.cpp`). In exact arithmetic nothing changes.
+
+**Reference.** The criterion from its definition, with mpmath at 200 bits (`tools/reference/model_flat_smooth.py`): 80 rows, a Gaussian law with standard deviation 0.1, a constant and a cubic B-spline of K functions, a straight line and a curve.
+
+**Accuracy**, C++, gcc, the same at 1 and at 4 threads. Absolute error of the criterion, straight line; "before" is the penalty on the coefficients as they are, "none" a value that is not finite:
+
+| $u$ | K = 8, before | K = 8, now | K = 20, before | K = 20, now |
+|---|---|---|---|---|
+| 0 | 1.0e-12 | 1.4e-14 | 4.4e-12 | 1.3e-12 |
+| 10 | 1.3e-8 | 1.1e-12 | 2.9e-7 | 1.0e-10 |
+| 15 | 1.5e-6 | 4.7e-10 | 9.3e-5 | 1.2e-8 |
+| 18 | 1.3e-5 | 5.7e-9 | 3.9e-4 | 4.8e-7 |
+| 20 | 6.8e-4 | 2.5e-7 | 1.5e-2 | 4.1e-6 |
+| 21.5 | 1.2e-3 | 6.6e-8 | none | 3.4e-6 |
+| 24 | 4.1e-2 | 5.6e-6 | none | 1.4e-4 |
+| 25.7 | none | 6.0e-5 | none | 1.1e-3 |
+
+What is left is below $40 \varepsilon e^u$ from $u = 10$, with $\varepsilon = 2.2 \times 10^{-16}$; the test asks for $200 \varepsilon e^u + 10^{-10}$. For the curve, $u$ from -10 to 3, the criterion moves by at most 2.2e-13 of its value. The derivatives of the penalty, to order 5 in the coefficients and 2 in the weights, are those of the plain penalty within 1e-14 on three sets of matrices.
+
+**In Python before the C++**, with NumPy on the same models: at $u = 21.5$ the error went from 9e-4 to 4e-7 with K = 8 and from 4e-2 to 3e-5 with K = 20; the curve moved by at most 6.3e-14 of the value.
+
+**Fits.** `fit()` at its default tolerance, 50 simulated data sets of 80 rows for each K, the same data before and after:
+
+| data | K | before: converged, boundary, not converged | now: converged, boundary, not converged |
+|---|---|---|---|
+| straight line | 8 | 24, 1, 25 | 23, 26, 1 |
+| straight line | 10 | 24, 0, 26 | 24, 26, 0 |
+| straight line | 20 | 33, 2, 15 | 23, 27, 0 |
+| curve | 8, 10, 20 | 150, 0, 0 | 150, 0, 0 |
+
+Before, the search followed the rounding: it ended at $u$ up to 28.6 with a criterion up to 6.5 below the one found now, a decrease that does not exist. For the curves the criterion is the same within 1e-10 and the weight is the same to the digits compared (4).
+
+**Open.** One straight line in 150 still ends as `not_converged`: the search reached $u = 34.9$, where $\varepsilon e^u$ is 0.3. A surface that is flat in one direction only is not repaired: its matrices together penalize that direction. CUDA was not run.

@@ -39,8 +39,7 @@ TEST_CASE("fit: a smooth that is a straight line has its weight at the boundary"
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
   m.parameter("mu") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 8});
-  // at the default 1e-6 the rounding of a heavy penalty hides the flat criterion, and the search ends as stalled
-  const lm::fitted_model f = lm::fit(m, t, {.outer_tolerance = 1e-5});
+  const lm::fitted_model f = lm::fit(m, t);
   CAPTURE(f.certificate().reason);
   CHECK(f.certificate().state == lm::certificate_state::boundary);
   REQUIRE(f.certificate().boundary.size() == 1);

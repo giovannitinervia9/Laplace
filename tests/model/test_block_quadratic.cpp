@@ -78,6 +78,60 @@ TEST_CASE("block laws: a quadratic penalty with one and with two matrices") {
                      {first_differences(d), identity(d)});
 }
 
+// The penalty of the library leaves out the part of the coefficients that no matrix penalizes; the type does not.
+TEST_CASE("block laws: a quadratic penalty and its derivatives are those of its type, at every order of the engine") {
+  const int d = 5;
+  lm::block_matrix second{d, std::vector<double>(25, 0.0)};  // D'D for the differences of order 2
+  const double c[] = {1.0, -2.0, 1.0};
+  for (int i = 0; i + 2 < d; ++i)
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b) second.entries[static_cast<std::size_t>((i + a) * d + i + b)] += c[a] * c[b];
+  const std::vector<std::pair<std::string, std::vector<lm::block_matrix>>> cases = {
+      {"straight lines free", {second}}, {"a constant free", {first_differences(d), second}},
+      {"nothing free", {second, identity(d)}}};
+  for (const auto& [name, matrices] : cases) {
+    CAPTURE(name);
+    lm::block_description block{{lm::quadratic_law("S")}, labels(d)};
+    block.matrices = static_cast<int>(matrices.size());
+    const auto t = lm::describe_block_law(block);
+    const std::size_t count = t.hyperparameters.size();
+    std::vector<int> all(d), outer(count);
+    std::iota(all.begin(), all.end(), 0), std::iota(outer.begin(), outer.end(), 0);
+    const auto terms = lm::make_block_penalty_terms(t, {all}, outer, std::vector<double>(count, 0.0), matrices);
+    REQUIRE(terms.size() == 1);
+    const auto ours = terms[0].penalty->clone();
+    const auto type = by_hand(matrices);
+    le::penalty_evaluator_of<std::decay_t<decltype(type)>> plain(type);
+    const std::vector<double> beta = some_coefficients(d);
+    double worst = 0.0;
+    int compared = 0;
+    for (const double shift : {-3.0, 0.0, 3.0}) {
+      std::vector<double> theta = some_free(count);
+      for (double& v : theta) v += shift;
+      ours->set_theta(theta.data()), plain.set_theta(theta.data());
+      worst = std::fmax(worst, difference(ours->value(beta.data()), plain.value(beta.data())));
+      for (int J = 0; J <= le::penalty_max_beta_order; ++J)
+        for (int K = 0; K <= le::penalty_max_theta_order; ++K) {
+          if (J + K == 0 || J + K > 6) continue;
+          for (int last = 0; last < (K == 0 ? 1 : static_cast<int>(count)); ++last) {
+            std::vector<int> idx(static_cast<std::size_t>(K) + 1, 0);
+            if (K > 0) idx[static_cast<std::size_t>(K) - 1] = last;
+            std::vector<double> a(static_cast<std::size_t>(plain.tensor_size(J)), 0.0), b = a;
+            const bool written = ours->derivative(J, K, idx.data(), beta.data(), a.data());
+            CHECK(written == plain.derivative(J, K, idx.data(), beta.data(), b.data()));
+            compared += written;
+            double scale = 1.0;
+            for (const double v : b) scale = std::fmax(scale, std::fabs(v));
+            for (std::size_t k = 0; k < a.size(); ++k) worst = std::fmax(worst, std::fabs(a[k] - b[k]) / scale);
+          }
+        }
+    }
+    CHECK(compared > 0);
+    print_error("quadratic, all orders, " + name, worst);
+    CHECK(worst <= same_formula_bound);
+  }
+}
+
 TEST_CASE("block laws: a known precision has the scale of its coefficients as hyperparameter") {
   const auto t = describe(lm::mvgaussian_distrib(lm::known_precision("K")), 3);
   REQUIRE(t.hyperparameters.size() == 1);
