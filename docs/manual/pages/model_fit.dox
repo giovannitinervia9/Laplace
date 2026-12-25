@@ -53,21 +53,31 @@ where \f$\mathrm{sd}_0\f$ is the starting standard deviation of a coefficient, w
 
 `fit_options::starts` replaces any of these values. A start is named as in the tables: the equation, the term, and the label of the coefficient or the name of the hyperparameter. The name of a hyperparameter of a part, such as one curve of a smooth by a factor, is preceded by the part and a comma. `start_from()` returns the estimates of a fit as the starts of another.
 
-A law with components finds no starting values in this version. `fit()` takes a mixture, latent classes or hidden states only when `starts` gives them, with constants that differ between the components: where two components are equal the derivatives do not tell them apart, and the search would keep them equal. The other coefficients then start from zero. The likelihood of such a model can have several maxima, and the fit finds one that depends on the starts.
+A mixture, latent classes or hidden states with \f$K\f$ components start from the response. The rows are sorted by the response and cut into \f$K\f$ equal shares; with latent classes, whole levels are sorted by the median of their responses. In each share, the law without components computes its own start for a model of constants, giving the constants of component \f$k\f$ on their links less the mean of the offset. A coefficient that several components share starts from the mean of their values. The other coefficients, including the log-ratios of weights and moves, start at zero: equal weights and all moves of a state equally likely. The law without components must be among the compiled ones, and a formula or a curve in a law with components needs `starts`.
+
+The likelihood of a model with components can have several maxima, and one search finds the one near its start. `fit_options::restarts` gives the number of starts, 1 when not given. For start \f$s = 2, 3, \dots\f$, the shares are proportional to \f$\exp(0.7 z_k)\f$, which are also its weights, and the log-ratios of moves are \f$2 z\f$. Here \f$z\f$ are independent standard normal numbers from `fit_options::seed` plus \f$s - 1\f$, where `seed` is 100 when not given, drawn by the same generator on every platform. A start that cannot be computed is left out. Each start is searched to its end, the fit with the lowest criterion is kept, and `fit_certificate::starts_tried` counts the searches.
+
+`starts` replaces any of these numbers in every start. Two components that start equal are refused: the derivatives do not tell them apart, and the search would keep them equal. Shares by the size of the response cannot separate components that differ only in a slope or in their spread.
 
 \code{.cpp}
 m.response("count", lm::named_distrib("poisson").mixture(2));
 m.parameter("mu").per_component() = lm::intercept_term();
-const lm::fitted_model f = lm::fit(m, data, {.starts = {{"mu[1]", "intercept", "intercept", 0.0}, {"mu[2]", "intercept", "intercept", 1.5}}});
+const lm::fitted_model f = lm::fit(m, data, {.restarts = 5});
 \endcode
 
 ## The tables
 
-`coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares, because their natural values depend on several coefficients together. A held coefficient has the reason in the column `held_because`: the description holds it, or the library does because another term already gives that direction of the model. `lowering_decisions()` lists every choice that the description does not say, such as the interval of the basis of a smooth.
+`coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares of the points of mass, because their natural values depend on several coefficients together. With components, it has the weights `component_weight[1]` to `component_weight[K]`, the moves `transition[a, b]` for all \f$a\f$ and \f$b\f$, staying included, and, when it is free, the law of the first state `initial_state[1]` to `initial_state[K]`, as probabilities, wherever all the equations of one set are constants alone; a set is the weights, the moves from one state, or the first state. With \f$p\f$ the probabilities of a set, \f$C\f$ the covariance of its log-ratios and \f$\delta_{ab}\f$ equal to 1 for \f$a = b\f$ and 0 otherwise, the variance of \f$p_a\f$ is
+
+\f[
+\operatorname{Var}(p_a) = \sum_{b, c} p_a (\delta_{ab} - p_b) \, p_a (\delta_{ac} - p_c) \, C_{bc},
+\f]
+
+with the sums over the log-ratios of the set; the standard errors are NaN when some ratios of the set are integrated and others are on the criterion. A held coefficient has the reason in the column `held_because`: the description holds it, or the library does because another term already gives that direction of the model. `lowering_decisions()` lists every choice that the description does not say, such as the interval of the basis of a smooth.
 
 `row_table()` has a row for each row of the data that the fit used: its number in the data, the parameters of the law at the estimates and the log-density of the response. With weights equal to one and no latent classes, the log-densities sum to `conditional_log_likelihood()`.
 
-With components, the coefficients have the equations that \ref model_lowering "the lowering" names, such as `mu[2]`, `component_weight[1]` and `transition[1, 2]`. The numbers of the last two are logarithms of ratios of probabilities, as the description has them. The components keep the order of the starts. `row_table()` has the parameters of every component, without the weights, the moves and the probabilities of the states. Its `log_density` is that of the mixture, and with hidden states it is given the past of the series.
+With components, the coefficients have the equations that \ref model_lowering "the lowering" names, such as `mu[2]`, `component_weight[1]` and `transition[1, 2]`. The numbers of the last two are logarithms of ratios of probabilities, as the description has them. The components are numbered by increasing mean, over the rows, of the first location parameter of the law. They keep the order of the starts when `starts` gives a number in the equation of a component, a weight or a move. They also keep it when the components cannot be exchanged: when they have different equations, or when one of them has a coefficient held or with a law. `row_table()` has the parameters of every component, without the weights, the moves and the probabilities of the states. Its `log_density` is that of the mixture, and with hidden states it is given the past of the series.
 
 The standard error of an integrated coefficient is the square root of a diagonal entry of \f$P = (\mathcal I + H_S)^{-1}\f$, with \f$H_S\f$ the second derivative of the penalties. It holds the numbers on the criterion at their estimates. The standard error of a number on the criterion comes from the inverse \f$W\f$ of the second derivative of the criterion, and is carried to the natural scale by the derivative of the map.
 
@@ -106,11 +116,11 @@ What `check()` refuses is refused with the same error. The other codes are:
 
 | Code | When |
 |---|---|
-| `missing_statement` | Kokkos is not initialized, or the law finds no starting values and none is given |
+| `missing_statement` | Kokkos is not initialized, the law finds no starting values and none is given, or two components start equal |
 | `not_applicable` | `threads` is not the number of threads of the program, which is fixed when it starts |
 | `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
 | `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
-| `unsupported_combination` | the option `restarts` is given |
+| `unsupported_combination` | the option `restarts` is given and the law has no components |
 | `unsupported_combination` | a hyperparameter has an equation |
 | `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
 

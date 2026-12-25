@@ -182,7 +182,7 @@ void start_effects(const std::vector<engine::penalty_term>& terms, const numbers
 }
 
 // Where two components have the same parameters the derivatives do not tell them apart, and the search keeps them equal.
-void refuse_equal_components(const lowered_model& low, const numbers& x) {
+std::optional<std::pair<int, int>> equal_components(const lowered_model& low, const numbers& x) {
   std::map<int, std::map<coordinate_key, double>> own;  // of each component, its own coefficients that are not zero
   for (const lowered_parameter& p : low.parameters)
     if (p.name != "component_weight" && p.name != "transition" && p.name != "initial_state") own[p.component];
@@ -197,16 +197,31 @@ void refuse_equal_components(const lowered_model& low, const numbers& x) {
   }
   for (auto a = own.begin(); a != own.end(); ++a)
     for (auto b = std::next(a); b != own.end(); ++b)
-      if (a->second == b->second)
-        throw model_error(code::missing_statement, {},
-                          "the components " + std::to_string(a->first) + " and " + std::to_string(b->first) +
-                              " start with the same parameters, and the search cannot tell them apart",
-                          "Give them different starts, in the option `starts`");
+      if (a->second == b->second) return std::pair{a->first, b->first};
+  return std::nullopt;
 }
 
-void find_starts(fit_setup& s, const model_plan& plan, const fit_options& options, const row_model_builder& build) {
+void refuse_equal_components(const lowered_model& low, const numbers& x) {
+  if (const auto pair = equal_components(low, x))
+    throw model_error(code::missing_statement, {},
+                      "the components " + std::to_string(pair->first) + " and " + std::to_string(pair->second) +
+                          " start with the same parameters, and the search cannot tell them apart",
+                      "Give them different starts, in the option `starts`");
+}
+
+void find_starts(fit_setup& s, const model_description& model, const data_table& data, const model_plan& plan,
+                 const fit_options& options, const row_model_builder& build) {
   const lowered_model& low = s.lowered;
-  s.starts = starts_of_law(s, build, !options.starts.empty());
+  if (low.law.components && low.nonlinear_terms.empty()) {
+    try {
+      s.starts = component_start_values(model, data, low, options);
+    } catch (const model_error& e) {
+      if (e.code() != code::missing_statement || options.starts.empty()) throw;
+      s.starts = {numbers(low.coordinates.size(), 0.0)};
+    }
+  } else {
+    s.starts = starts_of_law(s, build, !options.starts.empty());
+  }
 
   // the user's, by the names that the tables of a fit print
   std::map<coordinate_key, int> coefficient;
@@ -263,7 +278,13 @@ void find_starts(fit_setup& s, const model_plan& plan, const fit_options& option
         for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
   }
 
-  if (low.law.components) refuse_equal_components(low, s.starts.front());
+  if (low.law.components) {
+    refuse_equal_components(low, s.starts.front());
+    if (s.starts.size() > 1)
+      s.starts.erase(std::remove_if(s.starts.begin() + 1, s.starts.end(),
+                                    [&](const numbers& x) { return equal_components(low, x).has_value(); }),
+                     s.starts.end());
+  }
 
   if (s.penalties.blocks.empty()) return;
   const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;
@@ -359,8 +380,9 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
 
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
                       const fit_options& options) {
-  if (options.restarts)
-    throw model_error(code::unsupported_combination, {}, "the option `restarts` is not available in this version", "Leave it out");
+  if (options.restarts && (!model.content().distrib || !model.content().distrib->components))
+    throw model_error(code::unsupported_combination, {},
+                      "the option `restarts` is available only for laws with components in this version", "Leave it out");
   fit_setup s;
   std::optional<compiled_form_choice> form;  // found once: the window that `build` may add does not change it
   const row_model_builder build = [&](lowered_model& low) {
@@ -397,7 +419,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
-  find_starts(s, plan, options, build);
+  find_starts(s, model, data, plan, options, build);
   return s;
 }
 

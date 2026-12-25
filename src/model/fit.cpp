@@ -93,11 +93,20 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
   for (const engine::symmetric_entries* e : {&o.information, &o.penalty_curvature})
     for (std::size_t q = 0; q < e->value.size(); ++q)
       if (e->row[q] == e->column[q]) diagonal[static_cast<std::size_t>(e->row[q])] += e->value[q];
+  const auto is_ratio_parameter = [&](int p) {
+    const std::string& name = s.lowered.parameters[static_cast<std::size_t>(p)].name;
+    return name == "component_weight" || name == "transition" || name == "initial_state";
+  };
   o.variance.assign(n, nan);
   for (std::size_t j = 0; j < n; ++j) {
     if (s.roles[j] != integrated || o.at_kink[j]) continue;
     o.variance[j] = entry(static_cast<int>(j));
     if (o.variance[j] * diagonal[j] > 1e12) o.undetermined.push_back(static_cast<int>(j));
+    if (std::ranges::any_of(s.lowered.coordinates[j].parameters, is_ratio_parameter)) {
+      numbers e(n, 0.0);
+      e[j] = 1.0;
+      o.ratio_columns[static_cast<int>(j)] = times(e);
+    }
   }
   for (const centred_intercept& c : s.centred) {
     numbers w(n, 0.0);
@@ -297,6 +306,59 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
   return o;
 }
 
+template <class Search>
+fit_outcome search_components(fit_setup& s, const model_description& model, const fit_options& options,
+                              Search&& search) {
+  const auto ended_well = [](const fit_outcome& o) {
+    return (!o.criterion_search || optimizers::optimizer_succeeded(o.criterion_search->status)) &&
+           o.coefficient_search_ended_well;
+  };
+  const auto rank = [&](const fit_outcome& o) {
+    return std::pair(!ended_well(o), std::isfinite(o.value) ? o.value : std::numeric_limits<double>::infinity());
+  };
+  std::optional<fit_outcome> best;
+  int tried = 0;
+  for (const numbers& x : std::exchange(s.starts, {})) {
+    s.starts = {x};
+    fit_outcome r = search(s);
+    tried += r.starts_tried;
+    if (!best || rank(r) < rank(*best)) best = std::move(r);
+  }
+  fit_outcome o = std::move(*best);
+  o.starts_tried = tried;
+
+  const bool user_ordered = std::ranges::any_of(options.starts, [](const start_value& v) {
+    return v.parameter.find('[') != std::string::npos;
+  });
+  if (!user_ordered && !o.x.empty()) {
+    const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(s.model, o.x);
+    const std::vector<int> order =
+        components_by_location(model, s.lowered, v.parameters, static_cast<std::size_t>(v.n_params));
+    bool sorted = true;
+    for (std::size_t k = 0; k < order.size(); ++k)
+      if (order[k] != static_cast<int>(k + 1)) sorted = false;
+    if (!sorted) {
+      if (const std::optional<numbers> y = reorder_components(s.lowered, s.penalties, o.x, order)) {
+        const double lx = log_likelihood_at(s.model, o.x);
+        const double ly = log_likelihood_at(s.model, *y);
+        // Equal log-likelihoods tell that the components are exchangeable under this permutation.
+        if (std::isfinite(lx) && std::isfinite(ly) && std::abs(ly - lx) <= 1e-8 * (1.0 + std::abs(lx))) {
+          s.starts = {*y};
+          if (!s.hyper_start.empty() && o.u.size() >= s.hyper_start.size())
+            s.hyper_start.assign(o.u.begin(), o.u.begin() + static_cast<std::ptrdiff_t>(s.hyper_start.size()));
+          fit_outcome ordered = search(s);
+          if (ended_well(ordered) && std::isfinite(ordered.value) &&
+              ordered.value <= o.value + 1e-6 * (1.0 + std::abs(o.value))) {
+            ordered.starts_tried = o.starts_tried;
+            o = std::move(ordered);
+          }
+        }
+      }
+    }
+  }
+  return o;
+}
+
 }  // namespace
 
 std::string status_text(optimizers::optimizer_status status) {
@@ -335,8 +397,11 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     s = prepare_fit(model, data, d->plan, options);
     d->criterion.options = d->plan.options;
     const bool marginal = d->plan.route == fit_route::marginal_criterion;
-    fit_outcome o = marginal ? maximize_marginal(*s, d->plan, options, d->criterion.options, progress)
-                             : maximize_likelihood(*s, d->plan, options, progress);
+    const auto search = [&](const fit_setup& at) {
+      return marginal ? maximize_marginal(at, d->plan, options, d->criterion.options, progress)
+                      : maximize_likelihood(at, d->plan, options, progress);
+    };
+    fit_outcome o = s->lowered.law.components ? search_components(*s, model, options, search) : search(*s);
     d->criterion.kind = marginal ? criterion_kind::laplace_marginal : criterion_kind::penalized_likelihood;
     d->criterion.value = o.value;
     d->conditional_log_likelihood = o.conditional;

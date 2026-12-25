@@ -138,14 +138,11 @@ TEST_CASE("fit: two hidden states, whose moves have the sign of the description"
   check_close("criterion from its own estimates", again.criterion().value, f.criterion().value, 1e-9);
 }
 
-TEST_CASE("fit: components need starts that differ") {
+TEST_CASE("fit: components that start equal are refused") {
   lm::data_table t;
   t.add_column("count", numbers{0, 1, 7, 9, 1, 0, 8, 6, 2, 10});
   const auto m = two_means(lm::named_distrib("poisson").mixture(2));
-  const auto refused = [&](const lm::fit_options& o) { return error_of([&] { lm::fit(m, t, o); }); };
-  CHECK(refused({}).code() == code::missing_statement);
-  const auto equal = refused({.starts = {start("mu[1]", 1.0), start("mu[2]", 1.0)}});
+  const auto equal = error_of([&] { lm::fit(m, t, {.starts = {start("mu[1]", 1.0), start("mu[2]", 1.0)}}); });
   CHECK(equal.code() == code::missing_statement);
   CHECK(std::string(equal.what()).find("components 1 and 2") != std::string::npos);
-  CHECK(refused({.starts = {start("mu[1]", 0.0), start("mu[2]", 2.0)}, .restarts = 3}).code() == code::unsupported_combination);
 }

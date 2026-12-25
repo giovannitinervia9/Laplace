@@ -10,6 +10,7 @@
 #include <laplace/model/fit.hpp>
 
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +44,29 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
 std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& lowered,
                                                              const lowered_penalties& penalties, bool likelihood);
 
+// Starts of a law with components, from the response alone: `options.restarts` of them, one without it. The first one gives
+// every component an equal share of the rows, by the size of the response. Throws a model_error with `missing_statement`
+// when the first start does not exist; a later one that does not is left out.
+std::vector<numbers> component_start_values(const model_description& model, const data_table& data,
+                                            const lowered_model& low, const fit_options& options);
+
+// The coordinates of the same model after the component order[k - 1] has become the component k (counted from one). None where
+// the components have different coefficients, or one held or with a law: their numbers then mean something.
+std::optional<numbers> reorder_components(const lowered_model& low, const lowered_penalties& penalties, const numbers& x,
+                                          const std::vector<int>& order);
+
+// The order of the components by increasing mean over the rows of the first location parameter of the law; `parameters` are
+// the natural parameters of the rows, row by row, `n_params` for each.
+std::vector<int> components_by_location(const model_description& model, const lowered_model& low, const numbers& parameters,
+                                        std::size_t n_params);
+
+// The probabilities whose log-ratios against the last one are given, the last one included, and their standard errors from the
+// covariance of the log-ratios, by columns: with p the probabilities, Var(p_a) = sum_bc p_a (d_ab - p_b) p_a (d_ac - p_c) C_bc.
+struct probability_estimates {
+  numbers value, error;
+};
+probability_estimates probabilities_of_ratios(const numbers& ratios, const numbers& covariance);
+
 // What the engine leaves at the end of a fit.
 struct fit_outcome {
   std::optional<optimizers::optimizer_report> criterion_search;
@@ -62,6 +86,7 @@ struct fit_outcome {
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
   numbers centred_variance;                   // of each centred constant, the hyperparameters fixed
   std::vector<numbers> centred_slope;         // its derivative in u
+  std::map<int, numbers> ratio_columns;       // columns of the inverse curvature for integrated ratio coordinates
   std::vector<std::vector<int>> kinks;        // for each kink that holds the point, the coordinates it reads
   std::vector<char> at_kink;                  // by coordinate
   engine::symmetric_entries information, penalty_curvature;

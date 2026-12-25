@@ -2,6 +2,7 @@
 #include "fit_setup.hpp"
 
 #include "after_fit/row_laws.hpp"
+#include "lower_latent.hpp"
 #include "name_list.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace laplace::model {
@@ -158,11 +160,139 @@ struct table_writer {
       const natural_value v = link_value(parameter.link, estimate[j]);
       add(equation, v.value, error[j] * std::abs(v.derivative), state[j]);
     }
+    if (low.law.components) {
+      const int K = low.law.components->count;
+      const std::set<int> undetermined(o.undetermined.begin(), o.undetermined.end());
+      const auto cov_of = [&](int i, int j) -> double {
+        if (!trusted) return nan;
+        const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);
+        if (!s.roles[ui] || !s.roles[uj]) return 0.0;
+        if (undetermined.contains(i) || undetermined.contains(j) || o.at_kink[ui] || o.at_kink[uj]) return nan;
+        const double sign = low.coordinates[ui].negated != low.coordinates[uj].negated ? -1.0 : 1.0;
+        if (s.roles[ui] == on_criterion && s.roles[uj] == on_criterion) {
+          if (w.entries.empty()) return nan;
+          const auto pi = static_cast<std::size_t>(std::ranges::find(s.on_criterion, i) - s.on_criterion.begin());
+          const auto pj = static_cast<std::size_t>(std::ranges::find(s.on_criterion, j) - s.on_criterion.begin());
+          const std::size_t a = s.penalties.coordinates.size() + pi;
+          const std::size_t b = s.penalties.coordinates.size() + pj;
+          return sign * w.entries[b * o.u.size() + a];
+        }
+        if (s.roles[ui] == integrated && s.roles[uj] == integrated) {
+          const auto col = o.ratio_columns.find(i);
+          return col == o.ratio_columns.end() ? nan : sign * col->second[uj];
+        }
+        return nan;
+      };
+      const auto add_ratio_set = [&](const std::vector<std::size_t>& params, const texts& labels, int reference_place) {
+        std::vector<int> coords;
+        coords.reserve(params.size());
+        numbers ratios;
+        ratios.reserve(params.size());
+        for (const std::size_t p : params) {
+          const lowered_parameter& param = low.parameters[p];
+          described_parameter d;
+          d.name = param.name, d.component = param.component, d.to = param.to;
+          d.role = param.name == "component_weight" ? described_parameter_role::component_weight
+                 : param.name == "transition"       ? described_parameter_role::transition
+                                                    : described_parameter_role::initial_state;
+          const detail_lowering::parameter_source src = detail_lowering::source_of(model.content(), d);
+          if (src.terms && src.terms->terms.size() > 1) return;
+          std::vector<std::size_t> readers;
+          for (std::size_t j = 0; j < low.coordinates.size(); ++j)
+            if (std::ranges::find(low.coordinates[j].parameters, static_cast<int>(p)) != low.coordinates[j].parameters.end())
+              readers.push_back(j);
+          if (readers.size() != 1) return;
+          const std::size_t j = readers.front();
+          const auto term = std::ranges::find_if(low.terms, [&](const lowered_term& t) {
+            return t.grouping < 0 && t.first == static_cast<int>(j) && t.source &&
+                   std::holds_alternative<intercept_content>(t.source->content);
+          });
+          if (term == low.terms.end()) return;
+          coords.push_back(static_cast<int>(j));
+          ratios.push_back(estimate[j]);
+        }
+        const std::size_t m = coords.size();
+        numbers cov(m * m, nan);
+        for (std::size_t c = 0; c < m; ++c)
+          for (std::size_t b = 0; b < m; ++b) cov[c * m + b] = cov_of(coords[b], coords[c]);
+        probability_estimates est = probabilities_of_ratios(ratios, cov);
+        const bool all_held = std::ranges::all_of(coords, [&](int j) { return state[static_cast<std::size_t>(j)] == "held"; });
+        const bool any_boundary =
+            std::ranges::any_of(coords, [&](int j) { return state[static_cast<std::size_t>(j)] == "boundary"; });
+        const std::string how = all_held ? "held" : any_boundary ? "boundary" : "estimated";
+        if (all_held || any_boundary) std::ranges::fill(est.error, nan);
+        for (int idx = 0; idx < K; ++idx) {
+          const std::size_t at = idx == reference_place ? static_cast<std::size_t>(K - 1)
+                               : idx < reference_place  ? static_cast<std::size_t>(idx)
+                                                        : static_cast<std::size_t>(idx - 1);
+          add(labels[static_cast<std::size_t>(idx)], est.value[at], est.error[at], how);
+        }
+      };
+      const auto find_param = [&](std::string_view pname, int comp, int to) -> std::optional<std::size_t> {
+        for (std::size_t p = 0; p < low.parameters.size(); ++p)
+          if (low.parameters[p].name == pname && low.parameters[p].component == comp && low.parameters[p].to == to) return p;
+        return std::nullopt;
+      };
+      if (low.law.components->kind != component_kind::hidden_states) {
+        std::vector<std::size_t> params;
+        texts labels;
+        for (int k = 1; k < K; ++k)
+          if (const auto p = find_param("component_weight", k, 0)) params.push_back(*p);
+        for (int k = 1; k <= K; ++k) labels.push_back("component_weight[" + std::to_string(k) + "]");
+        if (params.size() == static_cast<std::size_t>(K - 1)) add_ratio_set(params, labels, K - 1);
+      } else {
+        for (int a = 1; a <= K; ++a) {
+          std::vector<std::size_t> params;
+          texts labels;
+          for (int b = 1; b <= K; ++b) {
+            labels.push_back("transition[" + std::to_string(a) + ", " + std::to_string(b) + "]");
+            if (b == a) continue;
+            if (const auto p = find_param("transition", a, b)) params.push_back(*p);
+          }
+          if (params.size() == static_cast<std::size_t>(K - 1)) add_ratio_set(params, labels, a - 1);
+        }
+        std::vector<std::size_t> initial;
+        texts labels;
+        for (int k = 1; k < K; ++k)
+          if (const auto p = find_param("initial_state", k, 0)) initial.push_back(*p);
+        for (int k = 1; k <= K; ++k) labels.push_back("initial_state[" + std::to_string(k) + "]");
+        if (initial.size() == static_cast<std::size_t>(K - 1)) add_ratio_set(initial, labels, K - 1);
+      }
+    }
     return result_table({{"parameter", name}, {"estimate", value}, {"standard_error", errors}, {"state", states}});
   }
 };
 
 }  // namespace
+
+probability_estimates probabilities_of_ratios(const numbers& ratios, const numbers& covariance) {
+  const std::size_t m = ratios.size();
+  const std::size_t K = m + 1;
+  double peak = 0.0;
+  for (const double r : ratios)
+    if (r > peak) peak = r;
+  numbers p(K, 0.0);
+  double total = 0.0;
+  for (std::size_t a = 0; a < m; ++a) p[a] = std::exp(ratios[a] - peak), total += p[a];
+  p[m] = std::exp(-peak), total += p[m];
+  for (double& v : p) v /= total;
+
+  numbers error(K, nan);
+  if (covariance.size() == m * m) {
+    for (std::size_t a = 0; a < K; ++a) {
+      double var = 0.0;
+      for (std::size_t c = 0; c < m; ++c) {
+        const double dc = p[a] * ((a == c ? 1.0 : 0.0) - p[c]);
+        for (std::size_t b = 0; b < m; ++b) {
+          const double db = p[a] * ((a == b ? 1.0 : 0.0) - p[b]);
+          var += db * dc * covariance[c * m + b];
+        }
+      }
+      error[a] = var >= 0.0 ? std::sqrt(var) : (std::isnan(var) ? nan : 0.0);
+    }
+  }
+  return {std::move(p), std::move(error)};
+}
 
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d) {
   table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged};

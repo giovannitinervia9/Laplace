@@ -146,7 +146,8 @@ class fitted_model {
   /// \brief The parameters of the law that are one number, on their natural scale.
   ///
   /// Columns: `parameter`, `estimate`, `standard_error` and `state` (`estimated`, `held` or `boundary`). A parameter with
-  /// an equation for each component has a row for each, such as `mu[2]`.
+  /// an equation for each component has a row for each, such as `mu[2]`. The weights of the components, the moves between
+  /// hidden states and the law of the first state are probabilities, the last weight and staying included.
   const result_table& constant_parameter_table() const;
   /// \brief The law of the response at the estimates, one row for each row of the data that the fit used, in their order.
   ///
