@@ -132,7 +132,7 @@ TEST_CASE("plan and lowering: weights of the components and parameters that they
   check_same("mixture", m);
   m = counts(named_distrib("poisson").latent_classes(2, {.by = "g"}));
   m.component_weight() = one() + linear_term("of_g");
-  check_same("classes", m);  // with the coordinate that the engine wants for each level
+  check_same("classes", m);
   m.component_weight() = one() + m.parameter("mu").component(1).value();
   check_both_refuse("classes that read a parameter", m, code::unsupported_combination,
                     "equation of `component_weight[1]`: the weight of a latent class is a sum of terms linear in their coefficients");

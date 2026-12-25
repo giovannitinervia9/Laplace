@@ -26,8 +26,6 @@ struct lowered_coordinate {
   std::string label;     ///< its name in the term, such as `x1`, `treatment[b]`, `basis[3]` or `plate[a]`
   std::vector<int> parameters{};  ///< the parameters of the law that it feeds, by index in lowered_model::parameters
   bool negated = false;  ///< it is minus the coefficient of the description, as for a constant move between hidden states
-  bool placeholder = false;  ///< it is not of the model: the engine needs it and no row reads it. It is held at 0, has no
-                             ///< names, and is not to be counted among the parameters or shown
   bool operator==(const lowered_coordinate&) const = default;
 };
 
@@ -71,11 +69,11 @@ struct lowered_parameter {
 /// \ingroup model_lowering
 /// \brief A grouping of the engine's model.
 struct lowered_grouping {
-  std::string factor;               ///< the factor whose levels have coordinates
+  std::string factor;               ///< the factor whose levels have coordinates, or latent classes
   std::string column;               ///< the column that gives the level of a row, the factor itself unless `at()` names another
   std::vector<std::string> levels;  ///< the labels of the levels, those without rows included
   int first_coordinate = 0;         ///< the coordinate of the first place of the first level
-  int width = 0;                    ///< the coordinates of a level
+  int width = 0;                    ///< the coordinates of a level; 0 for latent classes without effects of the factor
   int read_from = -1;               ///< the grouping whose coordinates it reads; -1: it has its own
   bool operator==(const lowered_grouping&) const = default;
 };

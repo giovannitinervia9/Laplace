@@ -139,8 +139,8 @@ TEST_CASE("plan counts: the coefficients of latent classes") {
     m.parameter("mu").component(2) = intercept_term() + smooth_term("x", {.dimension = dimension});
     return m;
   };
-  CHECK(accepted(with_smooth(29)) == "");  // 28 of the smooth, 2 constants, 1 weight, 1 of a level that has no effects
-  check_refusal(with_smooth(30), code::capacity_exceeded,
+  CHECK(accepted(with_smooth(30)) == "");  // 29 of the smooth, 2 constants, 1 weight
+  check_refusal(with_smooth(31), code::capacity_exceeded,
                 "latent classes hold 32 coefficients in a block, and here there are 33: those outside groupings and those of "
                 "one level");
 }

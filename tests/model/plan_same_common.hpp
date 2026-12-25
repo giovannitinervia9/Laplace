@@ -46,7 +46,7 @@ inline void check_same_counts(const lm::model_plan& p, const laplace::engine::ro
   CHECK(count_of(p, "nodes") == static_cast<std::int64_t>(s.nodes.size()));
   CHECK(count_of(p, "coefficients outside groupings") == s.n_global);
   CHECK(count_of(p, "parameters of the law") == static_cast<std::int64_t>(s.param_value.size()));
-  CHECK(count_of(p, "groupings") == static_cast<std::int64_t>((s.group_width > 0) + s.crossed.size()));
+  CHECK(count_of(p, "groupings") == static_cast<std::int64_t>(!s.group.empty() + s.crossed.size()));
   CHECK(count_of(p, "bytes of the dense block of a thread") == 8 * (2 * block + block * (block + 1) / 2));
 }
 

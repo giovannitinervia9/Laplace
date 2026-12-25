@@ -116,10 +116,8 @@ class plain_lowering {
       }
       if (!r->offset.empty()) add_offset(p, r->offset);
     }
-    const bool classes = m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes;
-    const bool unread = classes && prepare_classes(m_.distrib->components->by);
+    if (m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes) set_classes();
     lower_groupings(placed);
-    if (classes) finish_classes(unread);
     if (recursion_) finish_recursion();
     find_parameters(read);
     if (fitted_) {
@@ -1338,33 +1336,18 @@ class plain_lowering {
 
   // ---- latent classes and hidden states
 
-  // The engine draws the class of each level of its first grouping, which must have coordinates. Says whether no term has
-  // any: then each level has one that no row reads.
-  bool prepare_classes(const std::string& by) {
-    const bool unread = groupings_.empty();
+  // The engine draws the class of each level of its first grouping, whose levels have no coordinates when no term has
+  // effects of it.
+  void set_classes() {
+    const std::string& by = m_.distrib->components->by;
     grouping_plan& g = grouping(by);
-    if (unread) g.width = 1, g.places.push_back({}), g.columns = {by};
+    if (g.columns.empty()) g.columns = {by};
     if (g.columns != std::vector<std::string>{by})
       throw model_error(model_error_code::unsupported_combination, {.column = g.columns.back()},
                         "the levels of " + quoted(by) + " have latent classes, and their effects are read by " +
                             quoted(g.columns.back()) + " as well, which this version does not hold");
-    return unread;
-  }
-
-  void finish_classes(bool unread) {
-    const component_description& c = *m_.distrib->components;
     out_.spec.reduction.kind = engine::row_reduction_kind::log_sum_exp;
-    out_.spec.latent_classes = c.count;
-    if (!unread) return;
-    const lowered_grouping& g = out_.groupings.front();
-    for (std::size_t l = 0; l < g.levels.size(); ++l) {
-      const int coordinate = g.first_coordinate + static_cast<int>(l);
-      lowered_coordinate& k = out_.coordinates[static_cast<std::size_t>(coordinate)];
-      k = {}, k.placeholder = true;
-      out_.held.push_back({coordinate, 0.0});
-    }
-    decide({}, {}, "No term has effects of " + quoted(c.by) + ", the grouping of the latent classes: the engine needs one "
-                   "coordinate for each of its levels, which is held at 0 and is not a parameter of the model.");
+    out_.spec.latent_classes = m_.distrib->components->count;
   }
 
   // Gives coordinates to the moves that are constants and to the first state, and writes the chain.

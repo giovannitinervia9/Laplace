@@ -74,7 +74,6 @@ struct table_writer {
     numbers value, errors;
     for (std::size_t j = 0; j < o.x.size(); ++j) {
       const lowered_coordinate& c = s.lowered.coordinates[j];
-      if (c.placeholder) continue;
       value.push_back(estimate[j]), errors.push_back(error[j]), how.push_back(state[j]);
       equation.push_back(c.equation), term.push_back(c.term), label.push_back(c.label);
       role.push_back(!s.roles[j] ? "held" : s.roles[j] == integrated ? "integrated" : "on_criterion");

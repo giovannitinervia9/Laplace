@@ -134,8 +134,7 @@ class fitted_model {
   /// \brief The coefficients, one row each.
   ///
   /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `role` (`integrated`, `on_criterion` or `held`)
-  /// and `state` (`estimated`, `held`, `at_kink` or `boundary`). The coefficients of a block have an empty `equation`. The
-  /// coordinates that only the engine needs (lowered_coordinate::placeholder) have no row.
+  /// and `state` (`estimated`, `held`, `at_kink` or `boundary`). The coefficients of a block have an empty `equation`.
   const result_table& coefficient_table() const;
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///

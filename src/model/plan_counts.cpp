@@ -659,8 +659,8 @@ void plan_check::count() {
   }
 
   for (const placed& t : smooths_) count_ordinary(term_identifier(*t.term), coefficients_of(t));
-  // the engine needs one coordinate for each class grouping, which is held when the model has no effects of it
-  if (classes_ && in_level_.empty()) count_in_level(m_.distrib->components->by, m_.distrib->components->by, 1);
+  // the grouping of the latent classes is one of the engine's also without effects of it
+  if (classes_ && in_level_.empty()) count_in_level(m_.distrib->components->by, m_.distrib->components->by, 0);
 
   // ---- linear predictors
   std::string holder = "the engine holds ";

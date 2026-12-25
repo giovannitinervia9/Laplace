@@ -80,7 +80,7 @@ TEST_CASE("fit: a mixture of two Poisson laws, from the user's starts") {
   CHECK(std::fabs(coefficient(f, "component_weight[1]", "intercept") - std::log(0.4 / 0.6)) < 0.6);
 }
 
-TEST_CASE("fit: two latent classes, whose placeholders are in no table") {
+TEST_CASE("fit: two latent classes without effects of their grouping") {
   et::rng r(52);
   numbers y;
   std::vector<int> g;
@@ -93,9 +93,24 @@ TEST_CASE("fit: two latent classes, whose placeholders are in no table") {
   lm::data_table t;
   t.add_column("count", y);
   t.add_factor("g", g, names);
-  const auto f = compare(two_means(lm::named_distrib("poisson").latent_classes(2, {.by = "g"})), t, 0.5, 1.8,
-                         {"component_weight[1]"});
-  CHECK(f.data().lowered.coordinates.size() == 43);
+  const auto m = two_means(lm::named_distrib("poisson").latent_classes(2, {.by = "g"}));
+  const auto f = compare(m, t, 0.5, 1.8, {"component_weight[1]"});
+  const auto low = lm::lower_plain_model(m, t, lm::validate(m, t, lm::missing_rule::refuse));
+  REQUIRE(low.coordinates.size() == 3);
+
+  // the same model with one coordinate for each level, which no row reads and which is held at 0
+  le::row_model_spec wide = low.spec;
+  REQUIRE(wide.group_width == 0);
+  wide.group_width = 1;
+  numbers x(43, 0.0);
+  x[static_cast<std::size_t>(place_of(low, "mu[1]"))] = 0.5;
+  x[static_cast<std::size_t>(place_of(low, "mu[2]"))] = 1.8;
+  std::vector<int> held(40);
+  std::iota(held.begin(), held.end(), 3);
+  const hand_fit h(with_compiled_law(wide, low.law), {}, {}, {place_of(low, "component_weight[1]")}, held, x);
+  check_close("criterion with coordinates that no row reads", f.criterion().value, h.report.optimizer.value, 1e-12);
+  for (const std::string& e : labels{"mu[1]", "mu[2]", "component_weight[1]"})
+    check_close("coefficient of " + e, coefficient(f, e, "intercept"), h.x(static_cast<std::size_t>(place_of(low, e))), 1e-9);
   CHECK(std::fabs(constant(f, "mu[1]") - 2.0) < 0.6);
   CHECK(std::fabs(constant(f, "mu[2]") - 5.0) < 0.8);
 }

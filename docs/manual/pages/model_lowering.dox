@@ -244,7 +244,7 @@ The values of a weight's equation are \f$\log(\pi_k / \pi_K)\f$, where \f$\pi_k\
 
 ### Latent classes
 
-The class of each level of the grouping is drawn once, and the grouping is the first of the engine's model. When no term has effects of it, the engine still needs one coordinate for each level, which no row reads. It is not a parameter of the model: it has no names, `placeholder` of its \ref laplace::model::lowered_coordinate "lowered_coordinate" is true, and a table or a count of the parameters leaves it out. It is listed in `held` at 0 and must stay out of the curvature of a fit, where it has a row of zeros.
+The class of each level of the grouping is drawn once, and the grouping is the first of the engine's model. When no term has effects of it, the grouping has a width of 0: it says which rows share a class, and its levels have no coordinates.
 
 ### Hidden states
 

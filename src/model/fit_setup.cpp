@@ -211,7 +211,7 @@ void find_starts(fit_setup& s, const model_plan& plan, const fit_options& option
   // the user's, by the names that the tables of a fit print
   std::map<coordinate_key, int> coefficient;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c)
-    if (!low.coordinates[c].placeholder) coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
+    coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
   std::map<coordinate_key, std::pair<std::size_t, std::size_t>> hyper;  // block, number in it
   for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b)
     for (std::size_t k = 0; k < s.penalties.blocks[b].table.hyperparameters.size(); ++k)

@@ -91,15 +91,12 @@ named_covariance fitted_model::covariance(covariance_kind, const std::vector<std
     }
   std::vector<std::size_t> asked;
   texts equations, names, labels;
-  numbers error;  // the standard errors of the table, which has no row for a placeholder
-  std::size_t row = 0;
+  numbers error;  // the standard errors of the table
   for (std::size_t j = 0; j < f.x.size(); ++j) {
     const lowered_coordinate& c = f.lowered.coordinates[j];
-    if (c.placeholder) continue;
-    const std::size_t at = row++;
     if (f.roles[j] != coordinate_role::integrated) continue;
     if (!terms.empty() && std::ranges::find(terms, c.term) == terms.end()) continue;
-    asked.push_back(j), error.push_back(f.coefficients.numbers("standard_error")[at]);
+    asked.push_back(j), error.push_back(f.coefficients.numbers("standard_error")[j]);
     equations.push_back(c.equation), names.push_back(c.term), labels.push_back(c.label);
   }
   if (asked.empty())

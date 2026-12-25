@@ -100,7 +100,7 @@ Beyond the limits of \ref model_validation "validate()":
 
 The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights. Components that read the same declared value share its linear predictor, even when their links differ. Without components, two parameters of the law that read it use one each.
 
-The counts are those of the model that the engine builds (\ref model_lowering). Two of them hold more than the coefficients of the terms: a factor whose levels are read through two columns takes two groupings and enters the dense block twice, and latent classes without effects have one coordinate in each level, held at zero.
+The counts are those of the model that the engine builds (\ref model_lowering). Two of them differ from a count of the terms: a factor whose levels are read through two columns takes two groupings and enters the dense block twice, and latent classes take a grouping also when no term has effects of it.
 
 With \f$L\f$ coefficients outside groupings and in one level of each grouping, each thread needs a dense block of \f$8\,(2L + L(L + 1)/2)\f$ bytes. All threads together may use `fit_options::memory_limit`, 4 GiB when it is not set.
 

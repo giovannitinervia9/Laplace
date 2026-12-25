@@ -104,25 +104,20 @@ TEST_CASE("lowering: latent classes without effects of their grouping") {
   const auto l = lowered(m);
   CHECK(l.spec.latent_classes == 2);
   CHECK(l.spec.group == std::vector<int>{0, 0, 1, 1, 2, 2});
-  CHECK(l.spec.group_width == 1);
-  CHECK(l.held == std::vector<lm::held_coordinate>{{3, 0.0}, {4, 0.0}, {5, 0.0}});
+  CHECK(l.spec.n_groups == 3);
+  CHECK(l.spec.group_width == 0);
+  CHECK(l.held.empty());
+  CHECK(l.decisions.empty());
   check_coordinates(l, {"mu[1] | intercept | intercept", "mu[2] | intercept | intercept",
-                        "component_weight[1] | intercept | intercept", " |  | ", " |  | ", " |  | "});
-  CHECK(decided(l, "", "", "No term has effects of `g`, the grouping of the latent classes: the engine needs one coordinate for "
-                           "each of its levels, which is held at 0 and is not a parameter of the model."));
-  // what a user sees: three coefficients, their terms, and no effect or penalty of `g`
-  labels seen;
-  for (const lm::lowered_coordinate& c : l.coordinates)
-    if (!c.placeholder) seen.push_back(c.equation);
-  CHECK(seen == labels{"mu[1]", "mu[2]", "component_weight[1]"});
+                        "component_weight[1] | intercept | intercept"});
   CHECK(l.terms.size() == 3);
   for (const lm::lowered_term& t : l.terms) CHECK(t.grouping == -1);
-  for (std::size_t k = 3; k < 6; ++k) CHECK(l.coordinates[k] == lm::lowered_coordinate{.placeholder = true});
   CHECK(lm::lower_penalties(m, small_table(), l).blocks.empty());
 
-  // with effects of the grouping there is nothing to add
+  // with effects of the grouping its levels have coordinates
   m.parameter("mu").per_component() = lm::intercept_term() + m.value("u", lm::random_term("g"));
-  for (const lm::lowered_coordinate& c : lowered(m).coordinates) CHECK(!c.placeholder);
+  CHECK(lowered(m).spec.group_width == 1);
+  CHECK(lowered(m).coordinates.size() == 6);
   CHECK_NOTHROW(le::build_row_model(l.spec, 3));
 }
 
