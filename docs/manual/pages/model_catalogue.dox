@@ -132,7 +132,7 @@ For a vector law `described_parameters()` also refuses coordinates that are miss
 
 ## Adding a law
 
-`add()` takes an entry and refuses a name that is empty or taken. For a univariate distribution type, \ref laplace::model::make_catalogue_entry "make_catalogue_entry()" of `<laplace/model/register_law.hpp>` reads the entry from the type and takes only the name and the meaning of each parameter:
+`add()` takes an entry and refuses a name that is empty or taken. For a univariate distribution type, \ref laplace::model::make_catalogue_entry "make_catalogue_entry()" of `<laplace/model/make_catalogue_entry.hpp>` reads the entry from the type and takes only the name and the meaning of each parameter:
 
 \code{.cpp}
 lm::distrib_catalogue().add(
@@ -140,4 +140,6 @@ lm::distrib_catalogue().add(
 \endcode
 
 The names in the second argument must be those of the parameters of the type, in the same order. A type whose support depends on a parameter is refused.
+
+An entry alone describes the law. To fit it, its kernels must be compiled: see \ref model_compiled_forms.
 */

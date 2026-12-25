@@ -1,0 +1,6 @@
+// The unit @unit@ of LAPLACE_LAW_UNITS, written by cmake/law_units.cmake.
+#include <laplace/model/register_law.hpp>
+
+#include <laplace/distrib/@LAW_HEADER@.hpp>
+
+LAPLACE_REGISTER_LAW_FORM("@LAW_NAME@", @LAW_TYPE@, @LAW_LISTS@)

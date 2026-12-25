@@ -41,6 +41,7 @@ enum class model_error_code : int {
   not_constant_in_level = 109,    ///< A column that must have one value within a level has several.
   repeated_position = 110,        ///< Two rows, or two levels, have the same position in an order.
   not_identified = 111,           ///< Coefficients that no data can tell apart.
+  not_compiled = 112,             ///< The program does not hold the kernels of the law in the form asked.
   invalid_formula = 114           ///< The text of a formula cannot be read or differentiated.
 };
 

@@ -1,0 +1,104 @@
+/**
+\defgroup model_compiled_forms Compiled forms of a law
+\brief Which forms of a law have their kernels in the program, how one is found for a described law, and how one is added.
+
+A law of the \ref model_catalogue "catalogue" can be fitted when the kernels of its type are in the program. Each property stated on a law, such as a point of mass or several components, gives another type, so a law has several *forms*, and each is compiled on its own. The header `<laplace/model/compiled_forms.hpp>` says which forms are there and finds the one that serves a described law. In the examples `lm` stands for the namespace `laplace::model`.
+
+The units that compile the forms are in the CMake target `Laplace::compiled_laws`, which needs `Laplace::engine`. A program links it together with `Laplace::model` and `Laplace::catalogue`, and must link it itself, as for `Laplace::catalogue`. The forms are in the catalogue when `main()` begins.
+
+## The forms
+
+The name of a form, from \ref laplace::model::form_text "form_text()", is `plain` for the law alone, and otherwise the list of what wraps it, in this order:
+
+| Name | Stated by | Type |
+|---|---|---|
+| the name of a structure | `structure` of a vector law | the law over that structure |
+| `transformed` | `transformed()` | no compiled form in this version |
+| `truncated` | `truncated()` | \ref laplace::distrib::truncated_distrib "truncated_distrib" |
+| `inflated`, `adjusted` | `inflated_at()`, `adjusted_at()` | \ref laplace::distrib::atom_mixture_distrib "atom_mixture_distrib" |
+| `2 components` and so on | `mixture()`, `latent_classes()`, `hidden_states()` | \ref laplace::distrib::finite_mixture_distrib "finite_mixture_distrib" |
+| `windowed` | a censored response, or a window per row | \ref laplace::distrib::censored_distrib "censored_distrib" over \ref laplace::distrib::unit_truncated_distrib "unit_truncated_distrib" |
+
+The same form can be compiled for several uses: plain rows, a smooth of a value, a response through a node, a recursion, a hidden chain or latent classes. These are its \ref laplace::engine::law_capabilities "law_capabilities". The member `forms` of a \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry" lists what is compiled, each a \ref laplace::model::distrib_compiled_form "distrib_compiled_form" with its capabilities, the device on which it runs and its operations:
+
+\code{.cpp}
+for (const lm::distrib_compiled_form& f : lm::distrib_catalogue().entry("poisson").forms)
+  std::printf("%s: %s\n", lm::form_text(f.form).c_str(), laplace::engine::law_capabilities_text(f.capabilities).c_str());
+\endcode
+
+## Finding the form of a law
+
+\ref laplace::model::find_compiled_form "find_compiled_form()" takes a described law and what the model asks of it:
+
+\code{.cpp}
+const lm::distrib_description law = lm::named_distrib("poisson").inflated_at(0);
+const lm::compiled_form_choice choice = lm::find_compiled_form(law);
+
+laplace::engine::row_model_spec spec;  // the data, the design and the nodes
+const int n_params = choice.form.write_instance(law, 1, spec);
+auto model = laplace::engine::build_row_model(spec, n_params);
+laplace::engine::attach_law(model, *choice.form.operations);
+\endcode
+
+`write_instance` writes in the specification the constants of the law, such as its bounds and its points of mass, and returns the number of its parameters. Its second argument is the dimension of the response.
+
+The form described is taken when it is compiled. Two replacements are made:
+
+- **Constant bounds.** A law whose only property is `truncated()` is served by its form `windowed` when `truncated` is not compiled. The member `window` of the choice then holds the ends to write in every row: the values allowed are greater than `after` and up to `up_to`. A bound that is included below, or excluded above, is moved to the nearest double below it. The plain law is served in the same way, with infinite ends. The laws for which a test has compared the two are `gaussian1` and `poisson`; the others are refused. The windowed form has no expected information.
+- **Held parameters.** The compiled forms keep all the parameters of the law. A parameter that `hold()` keeps at a value is listed in `held_by_offset`: the model feeds it with a linear predictor that has an offset and no coefficients. This is accepted for plain rows of a univariate law, also with points of mass or a window per row, and refused with a vector law, components, constant bounds compiled in the law, a smooth of a value, a response through a node or a recursion.
+
+The member `cost` says what a replacement costs, and is empty when there is none.
+
+A law that no form serves is refused with a \ref laplace::model::model_error "model_error" of code `not_compiled`. The message lists the compiled forms of the law and the laws that are compiled for what was asked, the closest name first, and says how to compile the missing one:
+
+\code{.unparsed}
+`negbin2` in the form `plain` is not compiled for a score-driven recursion; it is compiled for plain rows, a third
+cumulant; the laws compiled in that form for a score-driven recursion are `poisson`. Name the unit `negbin2-recursion` in
+LAPLACE_LAW_UNITS and build again, or compile it with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)
+\endcode
+
+## Choosing what is compiled
+
+The CMake option `LAPLACE_LAW_UNITS` is `default`, `broad`, or a list of units separated by semicolons:
+
+\code{.sh}
+cmake -S . -B build -DLAPLACE_LAW_UNITS="gamma1-plain;gamma1-windowed;poisson-latent3"
+\endcode
+
+A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law_unit_name()" gives the name for a form:
+
+| Kind | What it compiles |
+|---|---|
+| `plain` | the law for plain rows |
+| `smooth`, `response`, `recursion` | the law for a smooth of a value, a response through a node, a score-driven recursion |
+| `windowed`, `truncated` | a censored response with a window per row; constant bounds |
+| `inflated`, `adjusted` | one point of mass; `inflated` for discrete laws only |
+| `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6 |
+| `unstructured`, `scaled` | `mvgaussian` or `mvstudent` with a covariance matrix, or with standard deviations and correlations |
+
+`default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, and the common laws in the other kinds; the list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.7 to 4 CPU minutes and 1.4 to 2.1 GB of memory.
+
+## Compiling another form or another law
+
+A form that the option does not have, such as a truncated law with a point of mass, takes one source file of the program:
+
+\code{.cpp}
+#include <laplace/distrib/negbin2.hpp>
+#include <laplace/model/register_law.hpp>
+
+LAPLACE_REGISTER_LAW_FORM("negbin2",
+    laplace::distrib::atom_mixture_distrib<laplace::distrib::truncated_distrib<laplace::distrib::negbin2_distrib>,
+                                           laplace::distrib::atom_mode::adjusted>,
+    laplace::engine::distrib_list)
+\endcode
+
+The arguments are the name of the law, the type, and one or more kinds of list, which say what the kernels do: `distrib_list`, `smooth_distrib_list`, `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list`. The form is read from the type. A unit in a shared library enters its laws when the library is loaded, provided that the library and the program share one copy of `Laplace::model`.
+
+`LAPLACE_REGISTER_LAW` takes the same arguments for a type that is a law by itself. The type is entered as the form `plain` of the law of that name, whatever it is made of, and the law also needs an entry in the catalogue (see \ref model_catalogue). The macro uses the default constants of the type. A law with constants of its own, such as a map or bounds, is entered with \ref laplace::model::enter_law "enter_law()", which takes an instance:
+
+\code{.cpp}
+const bool entered = lm::enter_law<my_law, laplace::engine::distrib_list>("my_law", my_law{.lower = 0.0});
+\endcode
+
+The same form of a law with the same capabilities cannot be entered twice.
+*/

@@ -1,108 +1,266 @@
-// From a law that is a type to its entry in the catalogue of laplace::model: everything that the type declares is read
-// from it, and only the meaning of each parameter is given.
+// Entering the kernels of a law in the catalogue of laplace::model: the unit that names LAPLACE_REGISTER_LAW or
+// LAPLACE_REGISTER_LAW_FORM compiles them, and the program that contains the unit finds them in the catalogue.
+//
+// The unit may belong to the library or to any program or shared library that links it.
 #pragma once
 
-#include <cmath>
+#include <array>
 #include <cstddef>
-#include <limits>
-#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-#include <laplace/distrib/core.hpp>
+#include <laplace/bijector/log_cholesky.hpp>
+#include <laplace/distrib/atom_mixture.hpp>
+#include <laplace/distrib/censored.hpp>
+#include <laplace/distrib/finite_mixture.hpp>
+#include <laplace/distrib/multivariate_core.hpp>
+#include <laplace/distrib/transformed.hpp>
+#include <laplace/distrib/truncated.hpp>
+#include <laplace/distrib/unit_truncated.hpp>
+#include <laplace/engine/law_operations_union.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
+#include <laplace/model/make_catalogue_entry.hpp>
+#include <laplace/pdmat/unit_diagonal_scaled.hpp>
+#include <laplace/pdmat/unstructured.hpp>
 
 namespace laplace::model {
 
 namespace detail_register {
 
-template <class D>
-concept starts_from_summary = requires(const D d, const distrib::distrib_sample_summary& s) { d.start_value(s); };
-template <class D>
-concept starts_from_sample = requires(const D d, const std::vector<double>& y) { d.start_value(y); };
-template <class D>
-concept declares_expected_info = requires(const D d) { d.expected_info(); };
-template <class D>
-concept declares_value_regularity = requires { D::y_regularity; };
+// the structures of a vector law that have a name in a description
+template <class S>
+struct structure_of;
+template <>
+struct structure_of<pdmat::unstructured_pdmat<bijector::log_cholesky_bijector>> {
+  static structure_description description() { return unstructured_structure(); }
+};
+template <>
+struct structure_of<pdmat::unstructured_corr_pdmat> {
+  static structure_description description() { return unstructured_correlation(); }
+};
+template <class R>
+struct structure_of<pdmat::unit_diagonal_scaled_pdmat<R>> {
+  static structure_description description() { return scaled_structure(structure_of<R>::description()); }
+};
 
-inline std::optional<int> order_or_all(int order) {
-  return order == distrib::infinitely_smooth ? std::nullopt : std::optional<int>(order);
+template <class S>
+struct structure_at {
+  static S make(int dimension) { return S(dimension); }
+};
+template <class R>
+struct structure_at<pdmat::unit_diagonal_scaled_pdmat<R>> {
+  static pdmat::unit_diagonal_scaled_pdmat<R> make(int dimension) {
+    return pdmat::unit_diagonal_scaled_pdmat<R>(structure_at<R>::make(dimension));
+  }
+};
+
+template <class D>
+inline constexpr bool is_transformed = false;
+template <class D>
+inline constexpr bool is_transformed<distrib::transformed_distrib<D>> = true;
+
+// How a type is read as a form of a law: the wrapped law, what wraps it, and its instance from a description.
+// The order of the wrappers is that of distrib_form, checked by `rank`.
+template <class D>
+struct form_of {
+  static_assert(!is_transformed<D> && !distrib::distrib_is_censored<D>() && !distrib::detail_truncated::is_unit_truncated<D>::value,
+                "this wrapper is not a form of a law: a window is censored_distrib over unit_truncated_distrib, and a "
+                "transformed law is entered as a law of its own with enter_law()");
+  static constexpr int rank = 0;
+  using law = D;
+  static distrib_form form() { return {}; }
+  static D instance(const distrib_description&, int dimension) {
+    if constexpr (!distrib::multivariate_distrib<D>) return inner_law<D>();
+    else if constexpr (std::is_constructible_v<D, int, double>) return D(dimension, 0.0);  // a size, read per unit
+    else return D(dimension);
+  }
+};
+
+template <class S, template <class> class E>
+  requires distrib::multivariate_distrib<E<S>>
+struct form_of<E<S>> {
+  static constexpr int rank = 0;
+  using law = E<S>;
+  static distrib_form form() { return {.structure = structure_text(structure_of<S>::description())}; }
+  static law instance(const distrib_description&, int dimension) { return law(structure_at<S>::make(dimension)); }
+};
+
+template <class D>
+struct form_of<distrib::truncated_distrib<D>> {
+  static constexpr int rank = 1;
+  static_assert(form_of<D>::rank < rank, "the wrappers of a form are, from the law: bounds, points of mass, components, window");
+  using law = typename form_of<D>::law;
+  static distrib_form form() {
+    distrib_form f = form_of<D>::form();
+    f.truncated = true;
+    return f;
+  }
+  static distrib::truncated_distrib<D> instance(const distrib_description& d, int dimension) {
+    const constant_window w = truncation_window(d.truncation.value_or(truncation_bounds{}));
+    return distrib::truncated(form_of<D>::instance(d, dimension), w.after, w.up_to, true);
+  }
+};
+
+template <class D, distrib::atom_mode... M>
+struct form_of<distrib::atom_mixture_distrib<D, M...>> {
+  static constexpr int rank = 2;
+  static_assert(form_of<D>::rank < rank, "the wrappers of a form are, from the law: bounds, points of mass, components, window");
+  using law = typename form_of<D>::law;
+  static distrib_form form() {
+    distrib_form f = form_of<D>::form();
+    f.atoms = {(M == distrib::atom_mode::inflated ? atom_kind::inflated : atom_kind::adjusted)...};
+    return f;
+  }
+  static distrib::atom_mixture_distrib<D, M...> instance(const distrib_description& d, int dimension) {
+    distrib::atom_mixture_distrib<D, M...> a{.parent = form_of<D>::instance(d, dimension), .atom_alr = {}, .point = {}};
+    for (std::size_t j = 0; j < sizeof...(M); ++j) a.point[j] = d.atoms.at(j).point;
+    return a;
+  }
+};
+
+template <class D, int K>
+struct form_of<distrib::finite_mixture_distrib<D, K>> {
+  static constexpr int rank = 3;
+  static_assert(form_of<D>::rank < rank, "the wrappers of a form are, from the law: bounds, points of mass, components, window");
+  using law = typename form_of<D>::law;
+  static distrib_form form() {
+    distrib_form f = form_of<D>::form();
+    f.components = K;
+    return f;
+  }
+  static distrib::finite_mixture_distrib<D, K> instance(const distrib_description& d, int dimension) {
+    distrib::finite_mixture_distrib<D, K> m{};
+    for (D& component : m.component) component = form_of<D>::instance(d, dimension);
+    return m;
+  }
+};
+
+template <class D>
+struct form_of<distrib::censored_distrib<distrib::unit_truncated_distrib<D>>> {
+  static constexpr int rank = 4;
+  static_assert(form_of<D>::rank < rank, "the wrappers of a form are, from the law: bounds, points of mass, components, window");
+  using law = typename form_of<D>::law;
+  static distrib_form form() {
+    distrib_form f = form_of<D>::form();
+    f.windowed = true;
+    return f;
+  }
+  static auto instance(const distrib_description& d, int dimension) {
+    return distrib::censored(distrib::unit_truncated(form_of<D>::instance(d, dimension)));
+  }
+};
+
+// the parameters by which add_form() compares a law with its entry
+template <class D>
+std::vector<std::string> parameter_names() {
+  std::vector<std::string> names;
+  if constexpr (!distrib::multivariate_distrib<D>)
+    for (int j = 0; j < D::n_params; ++j) names.push_back(D::params[j].name);
+  return names;
 }
 
-// a point strictly inside the domain of a parameter
-inline double inner_point(const distrib::distrib_param_info& p) {
-  const bool from = std::isfinite(p.lower), to = std::isfinite(p.upper);
-  if (from && to) return p.lower + 0.5 * (p.upper - p.lower);
-  return from ? p.lower + 1.0 : to ? p.upper - 1.0 : 0.0;
+// writes `law` in the spec of a model whose table holds it at index 0
+template <class T>
+int write_law(const T& law, engine::row_model_spec& spec) {
+  spec.distrib = 0;
+  spec.distrib_instance = engine::make_row_distrib_instance(law);
+  if constexpr (distrib::multivariate_distrib<T>) {
+    int n = law.theta_size();  // the numbers after the vector of locations, or of shares without the last
+    n += requires { law.categories; } ? spec.response_dimension - 1 : spec.response_dimension;
+    return n;
+  } else {
+    return T::n_params;
+  }
+}
+
+template <class T, template <class...> class... Lists>
+distrib_compiled_form compiled_form(distrib_form form) {
+  static_assert(sizeof...(Lists) > 0, "name at least one kind of list, for example laplace::engine::distrib_list");
+  const engine::law_operations& operations = engine::law_operations_on<Lists<T>...>();
+  constexpr bool host =
+      std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+  return {.form = std::move(form),
+          .capabilities = operations.capabilities(0),
+          .operations = &operations,
+          .devices = {host ? compute_device::cpu : compute_device::gpu},
+          .law_parameters = {},
+          .write_instance = {}};
 }
 
 }  // namespace detail_register
 
-/// \ingroup model_catalogue
-/// \brief The name of each parameter of a law with its meaning, in the order of the law.
-using parameter_meanings = std::vector<std::pair<std::string, std::string>>;
-
-/// \ingroup model_catalogue
-/// \brief The catalogue entry of a univariate law that is a type.
+/// \ingroup model_compiled_forms
+/// \brief Compiles a type for one law of the catalogue and enters it as a form of that law.
 ///
-/// The kind, the parameters with their domains and regularity, the data fields, the ends of the support, and whether
-/// the law has a start and an expected information are read from the type. The default links follow from the domains by
-/// default_link_map(). The first parameter is marked as the location.
-/// \tparam D Univariate distribution type.
-/// \param name The name of the law.
-/// \param meanings The meaning of each parameter.
-/// \return The entry, to be given to distrib_registry::add().
-/// \throw laplace::model::model_error If the names in `meanings` are not those of the parameters of `D`, or the ends of
-/// the support depend on a parameter.
-template <class D>
-distrib_catalogue_entry make_catalogue_entry(std::string name, const parameter_meanings& meanings) {
-  distrib_catalogue_entry entry;
-  entry.name = std::move(name);
-  entry.kind = D::kind == distrib::distrib_kind::continuous ? distrib_value_kind::continuous
-                                                            : distrib_value_kind::discrete;
-  bool matches = meanings.size() == static_cast<std::size_t>(D::n_params);
-  for (int j = 0; matches && j < D::n_params; ++j)
-    matches = meanings[static_cast<std::size_t>(j)].first == D::params[j].name;
-  if (!matches)
-    throw model_error(model_error_code::missing_statement, {},
-                      "the meanings given for the law `" + entry.name + "` are not those of its parameters");
+/// The form is read from the type: `truncated_distrib`, `atom_mixture_distrib`, `finite_mixture_distrib` and
+/// `censored_distrib` over `unit_truncated_distrib` are properties, what is inside them is the law, and a vector law is
+/// read with its structure.
+/// \tparam T The type.
+/// \tparam Lists The kinds of list to compile it for, the cheapest first: `distrib_list`, `smooth_distrib_list`,
+/// `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list` of `laplace::engine`.
+/// \param name The name of the law, whose entry may be added before or after.
+/// \return `true`, so that a constant with static storage can call it.
+/// \throw laplace::model::model_error As distrib_registry::add_form().
+/// \see LAPLACE_REGISTER_LAW_FORM
+template <class T, template <class...> class... Lists>
+bool enter_law_form(const std::string& name) {
+  using read = detail_register::form_of<T>;
+  distrib_compiled_form f = detail_register::compiled_form<T, Lists...>(read::form());
+  f.law_parameters = detail_register::parameter_names<typename read::law>();
+  f.write_instance = [](const distrib_description& law, int dimension, engine::row_model_spec& spec) {
+    spec.response_dimension = dimension;
+    return detail_register::write_law(read::instance(law, dimension), spec);
+  };
+  distrib_catalogue().add_form(name, std::move(f));
+  return true;
+}
 
-  double theta[D::n_params];
-  for (int j = 0; j < D::n_params; ++j) {
-    const distrib::distrib_param_info& p = D::params[j];
-    if (p.moves_support)
-      throw model_error(model_error_code::not_applicable, {.parameter = p.name},
-                        "the support of the law `" + entry.name + "` depends on its parameter `" + p.name + "`");
-    theta[j] = detail_register::inner_point(p);
-    entry.parameters.push_back({p.name, p.lower, p.upper, p.circular, default_link_map(p.lower, p.upper, p.circular),
-                                meanings[static_cast<std::size_t>(j)].second,
-                                detail_register::order_or_all(p.regularity),
-                                std::vector<double>(p.axis_kinks.point, p.axis_kinks.point + p.axis_kinks.count),
-                                p.axis_kinks.continuous_order, j == 0});
-  }
-
-  // the support is read at NaN data fields: an end that comes out NaN is the field itself
-  constexpr int n_data = distrib::distrib_n_data<D>();
-  double fields[n_data + 1];
-  for (double& f : fields) f = std::numeric_limits<double>::quiet_NaN();
-  for (int j = 0; j < n_data; ++j)
-    entry.data_fields.push_back(
-        {distrib::distrib_data_fields<D>()[j].name, distrib::distrib_data_fields<D>()[j].meaning});
-  const D law = distrib::distrib_at_unit<D>(D{}, theta, fields);
-  entry.support_lower = law.support_lower();
-  entry.support_upper = law.support_upper();
-  if (std::isnan(entry.support_upper)) {
-    static_assert(n_data <= 1, "make_catalogue_entry: with several data fields the end of the support is ambiguous");
-    entry.support_upper = std::numeric_limits<double>::infinity();
-    entry.support_upper_field = entry.data_fields.at(0).name;
-  }
-
-  entry.has_start_value = detail_register::starts_from_summary<D> || detail_register::starts_from_sample<D>;
-  entry.has_expected_info = detail_register::declares_expected_info<D>;
-  if constexpr (detail_register::declares_value_regularity<D>)
-    entry.value_continuous_order = detail_register::order_or_all(D::y_regularity);
-  return entry;
+/// \ingroup model_compiled_forms
+/// \brief Compiles a type that is a law by itself, whatever it is made of, and enters it as the plain form of that law.
+/// \tparam T The type, univariate.
+/// \tparam Lists As for enter_law_form().
+/// \param name The name of the law, whose entry may be added before or after.
+/// \param law The instance that the models hold, with the constants of the law (bounds, points, a map). Its parameters
+/// are not read. #LAPLACE_REGISTER_LAW takes the default of the type, so a law with bounds or a map calls this function.
+/// \return `true`.
+/// \throw laplace::model::model_error As distrib_registry::add_form().
+/// \see LAPLACE_REGISTER_LAW
+template <class T, template <class...> class... Lists>
+bool enter_law(const std::string& name, const T& law = detail_register::inner_law<T>()) {
+  static_assert(!distrib::multivariate_distrib<T>, "enter_law takes the law of one number; see enter_law_form");
+  distrib_compiled_form f = detail_register::compiled_form<T, Lists...>({});
+  f.law_parameters = detail_register::parameter_names<T>();
+  f.write_instance = [law](const distrib_description&, int, engine::row_model_spec& spec) {
+    return detail_register::write_law(law, spec);
+  };
+  distrib_catalogue().add_form(name, std::move(f));
+  return true;
 }
 
 }  // namespace laplace::model
+
+#define LAPLACE_REGISTER_JOIN_(a, b) a##b
+#define LAPLACE_REGISTER_JOIN(a, b) LAPLACE_REGISTER_JOIN_(a, b)
+
+/// \ingroup model_compiled_forms
+/// \brief Enters a law when the program or the shared library that contains the unit is loaded.
+///
+/// `LAPLACE_REGISTER_LAW(name, type, kinds...)`, outside every namespace: the name of the law, its type, and the kinds
+/// of list to compile it for. The type may contain commas.
+/// \see laplace::model::enter_law()
+#define LAPLACE_REGISTER_LAW(name, ...)                                                              \
+  namespace {                                                                                        \
+  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_entered_, __COUNTER__) =             \
+      ::laplace::model::enter_law<__VA_ARGS__>(name);                                                \
+  }
+
+/// \ingroup model_compiled_forms
+/// \brief Enters a form of a law of the catalogue; the arguments are those of #LAPLACE_REGISTER_LAW.
+/// \see laplace::model::enter_law_form()
+#define LAPLACE_REGISTER_LAW_FORM(name, ...)                                                         \
+  namespace {                                                                                        \
+  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_entered_, __COUNTER__) =             \
+      ::laplace::model::enter_law_form<__VA_ARGS__>(name);                                           \
+  }

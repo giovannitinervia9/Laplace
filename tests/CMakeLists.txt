@@ -737,7 +737,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
   model/test_description_models.cpp model/test_description_laws.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
-  model/test_catalogue_registry.cpp model/test_catalogue_types.cpp
+  model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_catalogue_types.cpp
   model/test_catalogue_links.cpp model/test_catalogue_described.cpp
   model/test_catalogue_vector.cpp model/test_catalogue_vector_types.cpp
   model/test_validate_models.cpp model/test_validate_law.cpp model/test_validate_terms.cpp
@@ -763,3 +763,33 @@ if(TARGET laplace_formula)
   target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_HAS_FORMULA)
 endif()
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)
+
+# laplace_tests_laws: the compiled forms of the catalogue of laws, against the direct lists of the engine. An executable of
+# its own, since it needs the units of LAPLACE_LAW_UNITS, which take minutes. A test is named with the units that it fits and
+# is left out without them; the test of the lookup is always there.
+set(laplace_tests_laws_sources model/test_catalogue_forms_lookup.cpp)
+foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:poisson-plain,negbin2-plain"
+    "plain_shares:bernoulli-plain,binomial-plain" "gaussian1:gaussian1-plain,gaussian1-smooth,gaussian1-response"
+    "atoms:poisson-inflated,gamma1-adjusted" "mixture:poisson-mixture2,poisson-latent2" "recursion:poisson-recursion"
+    "regime:poisson-regime2" "vector:mvgaussian-scaled" "window_gaussian1:gaussian1-windowed"
+    "window_poisson:poisson-windowed" "held_gaussian1:gaussian1-plain,gaussian1-windowed" "held_gamma1:gamma1-adjusted")
+  string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
+  set(name ${CMAKE_MATCH_1})
+  string(REPLACE "," ";" units ${CMAKE_MATCH_2})
+  list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
+  if(units)  # not compiled
+    continue()
+  endif()
+  list(APPEND laplace_tests_laws_sources model/test_catalogue_forms_${name}.cpp)
+endforeach()
+laplace_kokkos_sources(${laplace_tests_laws_sources})
+string(REPLACE ";" "," LAPLACE_TEST_LAW_UNITS "${LAPLACE_LAW_UNIT_NAMES}")
+set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COMPILE_DEFINITIONS
+  "LAPLACE_TEST_LAW_UNITS=\"${LAPLACE_TEST_LAW_UNITS}\";$<$<STREQUAL:${LAPLACE_LAW_UNITS},default>:LAPLACE_TEST_DEFAULT_LAW_UNITS>")
+add_executable(laplace_tests_laws main.cpp ${laplace_tests_laws_sources})
+target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
+  Laplace::model Laplace::catalogue Laplace::compiled_laws laplace_doctest)
+# the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here instead
+target_compile_definitions(laplace_tests_laws PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
+  LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)

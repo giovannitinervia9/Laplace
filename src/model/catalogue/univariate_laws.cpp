@@ -1,7 +1,7 @@
 // The univariate laws of include/laplace/distrib/ in the catalogue of laplace::model, with the meaning of their
 // parameters. The laws are entered when the program starts, by the object at the end of the file; the unit belongs to
 // an object library, so a program that links Laplace::catalogue always contains it.
-#include <laplace/model/register_law.hpp>
+#include <laplace/model/make_catalogue_entry.hpp>
 
 #include <laplace/distrib/bernoulli.hpp>
 #include <laplace/distrib/beta.hpp>

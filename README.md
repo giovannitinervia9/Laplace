@@ -150,7 +150,7 @@ src/model/             the data, the description of a model by name, its validat
                        the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
                        builds the engine's model and finds its penalized blocks
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
-                       laplace_tests_model)
+                       laplace_tests_model, laplace_tests_laws)
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
 tools/reference/       Python scripts that write tests/data/reference

@@ -1,11 +1,11 @@
-// Every entry of the catalogue of laws against the type it is made from (laplace/model/register_law.hpp). The list of
+// Every entry of the catalogue of laws against the type it is made from (laplace/model/make_catalogue_entry.hpp). The list of
 // types is written here apart from the one that fills the catalogue, so an entry with the name of another law, or a law
 // left out, fails.
 #include "refusal_common.hpp"
 
 #include <doctest/doctest.h>
 
-#include <laplace/model/register_law.hpp>
+#include <laplace/model/make_catalogue_entry.hpp>
 
 #include <laplace/distrib/bernoulli.hpp>
 #include <laplace/distrib/beta.hpp>

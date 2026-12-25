@@ -1,7 +1,7 @@
 // The catalogue of laws as data: what can be asked of a law by its name (its parameters with their domains and default
 // links, its data fields, what it declares), and the parameters of a described law once its properties are applied.
 //
-// Host code on the standard library only: the entries are made elsewhere (register_law.hpp), from the types.
+// Host code on the standard library only: the entries are made elsewhere (make_catalogue_entry.hpp), from the types.
 #pragma once
 
 #include <functional>
@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/distrib_description.hpp>
 #include <laplace/model/model_error.hpp>
 
@@ -59,12 +60,6 @@ struct distrib_data_field {
 };
 
 /// \ingroup model_catalogue
-/// \brief The compiled forms of a law and what each can do. It has no members: no law has a compiled form here.
-struct distrib_compiled_forms {
-  bool operator==(const distrib_compiled_forms&) const = default;
-};
-
-/// \ingroup model_catalogue
 /// \brief What the catalogue knows of one law.
 struct distrib_catalogue_entry {
   std::string name;                                          ///< the name of the law, as named_distrib() takes it
@@ -83,7 +78,8 @@ struct distrib_catalogue_entry {
   bool vector = false;           ///< the value is a vector; the ends of the values are those of each coordinate
   bool takes_structure = false;  ///< vector laws: the law has a matrix, whose structure the description gives
   bool takes_margins = false;    ///< vector laws: the coordinates have laws of their own, joined by a copula
-  distrib_compiled_forms forms;  ///< its compiled forms
+  /// Its compiled forms, those with the same `form` from the one that does least; add_form() enters them.
+  std::vector<distrib_compiled_form> forms;
   bool operator==(const distrib_catalogue_entry&) const = default;
 };
 
@@ -104,6 +100,10 @@ class distrib_registry {
   /// \brief Adds a law.
   /// \throw laplace::model::model_error If the name is empty or taken.
   void add(distrib_catalogue_entry entry);
+  /// \brief Adds a compiled form to the law with this name, which may be added before or after it.
+  /// \throw laplace::model::model_error If the law has already this form with the same capabilities, or the form wraps a
+  /// law with other parameters.
+  void add_form(const std::string& name, distrib_compiled_form form);
   /// \brief Whether there is a law with this name.
   bool contains(std::string_view name) const { return entries_.contains(name); }
   /// \brief The law with this name.
@@ -114,6 +114,7 @@ class distrib_registry {
 
  private:
   std::map<std::string, distrib_catalogue_entry, std::less<>> entries_;
+  std::map<std::string, std::vector<distrib_compiled_form>> waiting_;  // forms whose law was not added yet
 };
 
 /// \ingroup model_catalogue

@@ -1,0 +1,127 @@
+// The forms that LAPLACE_LAW_UNITS compiled, and find_compiled_form(): what it takes and every refusal with its text. The
+// texts that list the compiled laws are those of the default units.
+#include "refusal_common.hpp"
+
+#include <laplace/engine/law_operations.hpp>
+#include <laplace/model/distrib_catalogue.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#ifndef LAPLACE_TEST_LAW_UNITS
+#error "LAPLACE_TEST_LAW_UNITS must hold the names of the units, separated by commas"
+#endif
+
+namespace {
+namespace lm = laplace::model;
+using code = lm::model_error_code;
+
+std::vector<std::string> expected_units() {
+  std::vector<std::string> units;
+  std::stringstream text(LAPLACE_TEST_LAW_UNITS);
+  for (std::string unit; std::getline(text, unit, ',');) units.push_back(unit);
+  std::ranges::sort(units);
+  return units;
+}
+
+std::string served_by(const lm::distrib_description& law, const lm::compiled_form_request& request = {}) {
+  const lm::compiled_form_choice c = lm::find_compiled_form(law, request);
+  return lm::law_unit_name(law.name, c.form.form, c.form.capabilities);
+}
+
+lm::distrib_description law(const char* name) { return lm::named_distrib(name); }
+}  // namespace
+
+TEST_CASE("compiled forms: the catalogue holds the forms of LAPLACE_LAW_UNITS") {
+  std::vector<std::string> units;
+  for (const std::string& name : lm::distrib_catalogue().names())
+    for (const lm::distrib_compiled_form& f : lm::distrib_catalogue().entry(name).forms) {
+      if (name == "lookup_law") continue;  // entered by the case below
+      units.push_back(lm::law_unit_name(name, f.form, f.capabilities));
+      REQUIRE(f.operations != nullptr);
+      CHECK(f.operations->capabilities(0) == f.capabilities);
+      CHECK(f.write_instance);
+      CHECK(f.devices.size() == 1);
+#if !defined(KOKKOS_ENABLE_CUDA)
+      CHECK(f.devices.front() == lm::compute_device::cpu);
+#endif
+    }
+  std::ranges::sort(units);
+  CHECK(units == expected_units());
+}
+
+#ifdef LAPLACE_TEST_DEFAULT_LAW_UNITS
+TEST_CASE("compiled forms: the form that serves a law") {
+  CHECK(served_by(law("gaussian1")) == "gaussian1-plain");
+  CHECK(served_by(law("gaussian1"), {.capabilities = {.rows = true, .smooth_of_value = true}}) == "gaussian1-smooth");
+  CHECK(served_by(law("gaussian1"), {.capabilities = {.rows = true, .third_cumulant = true}}) == "gaussian1-plain");
+  CHECK(served_by(law("gaussian1"), {.windowed = true}) == "gaussian1-windowed");
+  CHECK(served_by(law("gaussian1").truncated({.above = 0.0})) == "gaussian1-windowed");
+  CHECK(served_by(law("poisson").mixture(2)) == "poisson-mixture2");
+  CHECK(served_by(law("poisson").latent_classes(2, {.by = "g"})) == "poisson-latent2");
+  CHECK(served_by(law("poisson").hidden_states(2, {.order = "t"})) == "poisson-regime2");
+  CHECK(served_by(law("poisson").inflated_at(0)) == "poisson-inflated");
+  CHECK(served_by(lm::mvgaussian_distrib()) == "mvgaussian-scaled");
+
+  const auto windowed = lm::find_compiled_form(law("gaussian1").truncated({.above = 0.0}), {.windowed = true});
+  CHECK(windowed.window == lm::constant_window{.after = 0.0});
+  CHECK(windowed.cost.empty());
+  CHECK(!lm::find_compiled_form(law("gaussian1")).window);
+}
+
+TEST_CASE("compiled forms: a form that is not compiled") {
+  const std::string by_macro = " with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)";
+  const auto name_unit = [&](const std::string& unit) {
+    return ". Name the unit `" + unit + "` in LAPLACE_LAW_UNITS and build again, or compile it" + by_macro;
+  };
+  check_refused(code::not_compiled, "",
+                "`weibull` has no compiled form in this program; the laws that have one are `bernoulli`, `negbin2`, "
+                "`poisson`, `binomial`, `gamma1`, `gaussian1`, `mvgaussian`, `student_t1`" + name_unit("weibull-plain"),
+                [&] { lm::find_compiled_form(law("weibull")); });
+  check_refused(code::not_compiled, "",
+                "`negbin2` in the form `plain` is not compiled for a score-driven recursion; it is compiled for plain "
+                "rows, a third cumulant; the laws compiled in that form for a score-driven recursion are `poisson`" +
+                    name_unit("negbin2-recursion"),
+                [&] { lm::find_compiled_form(law("negbin2"), {.capabilities = {.rows = true, .score_recursion = true}}); });
+  check_refused(code::not_compiled, "",
+                "`gamma1` in the form `inflated, adjusted` is not compiled; its compiled forms are `adjusted`, `plain`. "
+                "Compile it" + by_macro,
+                [&] { lm::find_compiled_form(law("gamma1").inflated_at(2.0).adjusted_at(0)); });
+  check_refused(code::not_compiled, "",
+                "`poisson` in the form `3 components` is not compiled; its compiled forms are `2 components`, `plain`, "
+                "`windowed`, `inflated`" + name_unit("poisson-latent3"),
+                [&] { lm::find_compiled_form(law("poisson").latent_classes(3, {.by = "g"})); });
+  check_refused(code::not_compiled, "",
+                "`mvgaussian` in the form `unstructured` is not compiled; its compiled forms are "
+                "`scaled(unstructured_correlation)`" + name_unit("mvgaussian-unstructured"),
+                [&] { lm::find_compiled_form(lm::mvgaussian_distrib(lm::unstructured_structure())); });
+}
+#endif
+
+TEST_CASE("compiled forms: what no test has compared is refused") {
+  lm::distrib_catalogue_entry e = lm::distrib_catalogue().entry("poisson");
+  lm::distrib_compiled_form f;
+  f.capabilities = {.rows = true};
+  f.law_parameters = {"mu"};
+  f.form.windowed = true;
+  e.name = "lookup_law", e.forms = {f};
+  lm::distrib_catalogue().add(e);
+  check_refused(code::unsupported_combination, "",
+                "`lookup_law` in the form `plain` is not compiled, and its form `windowed` in its place: not verified in "
+                "this version. Name the unit `lookup_law-plain` in LAPLACE_LAW_UNITS and build again",
+                [&] { lm::find_compiled_form(law("lookup_law")); });
+#ifdef LAPLACE_TEST_DEFAULT_LAW_UNITS
+  const std::string remedy =
+      ": not verified in this version. Give the parameter an equation, or hold it in a model of plain rows";
+  check_refused(code::unsupported_combination, "",
+                "`poisson`: the parameter `mu` held in the form `2 components` for plain rows" + remedy,
+                [&] { lm::find_compiled_form(law("poisson").hold("mu", 2.0).mixture(2)); });
+  check_refused(code::unsupported_combination, "",
+                "`gaussian1`: the parameter `sigma` held in the form `plain` for a smooth of a value" + remedy,
+                [&] { lm::find_compiled_form(law("gaussian1").hold("sigma", 2.0), {.capabilities = {.rows = true, .smooth_of_value = true}}); });
+#endif
+}

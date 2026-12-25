@@ -221,7 +221,7 @@ endif()
 
 # The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
 # by nvcc.
-add_library(laplace_model STATIC src/model/data_table.cpp src/model/description_text.cpp
+add_library(laplace_model STATIC src/model/compiled_forms.cpp src/model/data_table.cpp src/model/description_text.cpp
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
   src/model/validate_identify.cpp
   src/model/validate_data.cpp src/model/block_laws/describe_block_law.cpp)
@@ -280,6 +280,15 @@ foreach(law RANGE 0 3)
     target_sources(laplace_block_laws PRIVATE $<TARGET_OBJECTS:laplace_block_law_${law}_${group}>)
   endforeach()
 endforeach()
+
+# The compiled forms of the laws of the catalogue, entered as Laplace::catalogue enters them: one unit per law and form, by
+# LAPLACE_LAW_UNITS. An object library of its own, since the units need Laplace::engine and take minutes to compile, which a
+# program that only asks about the laws does not pay.
+include(cmake/law_units.cmake)
+laplace_kokkos_sources(${LAPLACE_LAW_UNIT_SOURCES})
+add_library(laplace_compiled_laws OBJECT EXCLUDE_FROM_ALL ${LAPLACE_LAW_UNIT_SOURCES})
+add_library(Laplace::compiled_laws ALIAS laplace_compiled_laws)
+target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model)
 
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)

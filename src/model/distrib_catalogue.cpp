@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 namespace laplace::model {
@@ -160,9 +161,37 @@ map_description default_link_map(double lower, double upper, bool circular) {
 void distrib_registry::add(distrib_catalogue_entry entry) {
   if (entry.name.empty())
     throw model_error(model_error_code::empty_name, {}, "a law needs a name: the name given is empty");
-  std::string name = entry.name;
+  const std::string name = entry.name;
   if (!entries_.try_emplace(name, std::move(entry)).second)
     throw model_error(model_error_code::duplicate_name, {}, "the catalogue already has a law " + quoted(name));
+  if (auto waiting = waiting_.extract(name))
+    for (distrib_compiled_form& form : waiting.mapped()) add_form(name, std::move(form));
+}
+
+void distrib_registry::add_form(const std::string& name, distrib_compiled_form form) {
+  const auto at = entries_.find(name);
+  if (at == entries_.end()) {
+    waiting_[name].push_back(std::move(form));
+    return;
+  }
+  distrib_catalogue_entry& entry = at->second;
+  if (!entry.vector && !std::ranges::equal(form.law_parameters, entry.parameters, {}, {}, &distrib_parameter::name))
+    throw model_error(model_error_code::contradictory_statement, {},
+                      "the form " + quoted(form_text(form.form)) + " given for " + quoted(name) +
+                          " wraps a law with other parameters");
+  for (const distrib_compiled_form& other : entry.forms)
+    if (other.form == form.form && other.capabilities == form.capabilities)
+      throw model_error(model_error_code::duplicate_name, {},
+                        quoted(name) + " has already the form " + quoted(form_text(form.form)) + " compiled for " +
+                            engine::law_capabilities_text(form.capabilities));
+  // units enter their forms in any order: the list has one order of its own
+  const auto key = [](const distrib_compiled_form& f) {
+    const engine::law_capabilities& c = f.capabilities;
+    return std::tuple(form_text(f.form), c.smooth_of_value + c.response_through_node + c.score_recursion +
+                                             (c.hidden_states > 0) + (c.latent_classes > 0),
+                      engine::law_capabilities_text(c));
+  };
+  entry.forms.insert(std::ranges::upper_bound(entry.forms, key(form), {}, key), std::move(form));
 }
 
 const distrib_catalogue_entry& distrib_registry::entry(std::string_view name) const {
