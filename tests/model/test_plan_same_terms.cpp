@@ -31,6 +31,18 @@ TEST_CASE("plan and lowering: the coefficients of a smooth with and without the 
   check_same("read with a constant and without", m);
 }
 
+TEST_CASE("plan and lowering: a block with one coordinate that has its own law") {
+  model_description m = with_law("y", gauss());
+  auto u = m.effects("u", {.by = "g"});
+  u.coordinate("level", gauss());
+  m.parameter("mu") = one() + u["level"];
+  SUBCASE("without an equation") { check_same("without", m); }
+  SUBCASE("with an equation") {
+    u.hyper("level.sigma") = one() + linear_term("of_g");
+    check_same("with", m);
+  }
+}
+
 TEST_CASE("plan and lowering: smooths of a value") {
   const auto curve = [](smooth_of_term_options options = {}) {
     options.range = range;

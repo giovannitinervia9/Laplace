@@ -91,6 +91,33 @@ TEST_CASE("hyperparameter equations: beside it, a hyperparameter whose map is th
   CHECK(lm::make_lowered_penalty_terms(p, 0).size() == 4);  // one per level, and one for the coordinate without equation
 }
 
+TEST_CASE("hyperparameter equations: a block with one coordinate that has its own law") {
+  // the table of a single law has the names without that of the coordinate, and the description has them with it
+  const auto model = [](bool with_equation) {
+    lm::model_description d;
+    auto u = d.effects("u", {.by = "g"});
+    u.coordinate("level", lm::named_distrib("gaussian1"));
+    if (with_equation) u.hyper("level.sigma") = lm::intercept_term() + lm::linear_term("of_g");
+    d.response("y", lm::named_distrib("gaussian1"));
+    d.parameter("mu") = lm::intercept_term() + u["level"];
+    return d;
+  };
+  const lm::lowered_penalties plain = penalties_of(model(false));
+  CHECK(coordinate_names(plain) == labels{"sigma"});
+  check_values("one law", plain, 5, [](const numbers& x, const numbers& u) {
+    double s = 0.0;
+    for (std::size_t g = 0; g < 3; ++g) s += gaussian_part(x[2 + g], std::exp(u[0]));
+    return s;
+  });
+  const lm::lowered_penalties p = penalties_of(model(true));
+  CHECK(coordinate_names(p) == labels{"sigma: intercept", "sigma: of_g"});
+  check_values("one law with an equation", p, 5, [](const numbers& x, const numbers& u) {
+    double s = 0.0;
+    for (std::size_t g = 0; g < 3; ++g) s += gaussian_part(x[2 + g], std::exp(u[0] + u[1] * (7.0 + static_cast<double>(g))));
+    return s;
+  });
+}
+
 TEST_CASE("hyperparameter equations: a bare name gives each hyperparameter its own coefficients") {
   const auto common = [](lm::block_handle& u) {
     u.hyper("sd") = lm::intercept_term();

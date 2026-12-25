@@ -55,7 +55,8 @@ inline void give_laws(const coefficient_block& b, block_description& d) {
 // of `sd`, as for the settings.
 inline const term_sum* equation_of(const coefficient_block& b, const block_description& d, const block_hyperparameter& h) {
   const std::string prefix = has_own_laws(b) ? d.coordinates[static_cast<std::size_t>(h.law)] + "." : "";
-  const std::string own = h.name.substr(prefix.size());
+  // the table of a block with one law does not put the name of the coordinate in front
+  const std::string own = h.name.starts_with(prefix) ? h.name.substr(prefix.size()) : h.name;
   const bool named = d.laws[static_cast<std::size_t>(h.law)].parameters.contains(own);
   const auto said = b.hyper.find(prefix + (named ? own : h.bare_name));
   return said == b.hyper.end() ? nullptr : std::get_if<term_sum>(&said->second);
