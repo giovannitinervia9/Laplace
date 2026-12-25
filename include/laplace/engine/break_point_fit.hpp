@@ -4,6 +4,7 @@
 // break_point_subjects.hpp held fixed, several starts, and a check with other points (laplace::engine). Host only.
 
 #include <laplace/engine/break_point_subjects.hpp>
+#include <laplace/math/normal.hpp>
 #include <laplace/engine/weighted_points.hpp>
 #include <laplace/optimizers/bfgs.hpp>
 #include <laplace/optimizers/objective.hpp>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -20,6 +22,38 @@
 #include <vector>
 
 namespace laplace::engine {
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief What fit_break_points() is doing.
+ */
+enum class break_point_stage : int {
+  starts,     ///< the search with few points from every start
+  finish,     ///< the searches from the best starts, with more points
+  check,      ///< the search with other points
+  limits,     ///< the hyperparameters whose likelihood may level off
+  intervals   ///< the held fits of the intervals
+};
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief State of a fit after one round, for `break_point_fit_options::progress`.
+ */
+struct break_point_progress {
+  break_point_stage stage = break_point_stage::starts;  ///< what the fit is doing
+  int rounds = 0;               ///< choices of the points so far; in the intervals, those for the present side
+  int n_points = 0;             ///< points of each subject; normals of a history for merged_histories
+  double log_likelihood = 0.0;  ///< at the end of the round
+};
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief An entry of the outer vector that a fit leaves at a given value.
+ */
+struct break_point_held {
+  int entry = 0;       ///< entry of the outer vector, a hyperparameter or a shared coefficient
+  double value = 0.0;  ///< its value
+};
 
 /**
  * \ingroup engine_break_point_subjects
@@ -36,6 +70,23 @@ struct break_point_fit_options {
   double tolerance = 0.1;          ///< largest accepted numerical error of an estimate, in standard errors
   double min_effective_points = 100.0;  ///< a subject with fewer effective points is reported as doubtful
   bool level_intervals = true;          ///< whether the result has the interval of the average level of every position; without them the message says so
+  double confidence_level = 0.95;       ///< of the intervals, between 0 and 1
+  std::vector<break_point_held> held;   ///< entries left at a value, in every start, in the fit and in its intervals
+  /// Called after every round, and between the rounds while the limits are looked for, in the thread that called the
+  /// fit. When it returns false the fit ends there, with `break_point_fit_result::stopped`. Empty: none.
+  std::function<bool(const break_point_progress&)> progress;
+};
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief How the search of one end of a break_point_interval ended.
+ */
+enum class break_point_limit_state : int {
+  not_computed,      ///< the search was stopped
+  found,             ///< `value` is the limit
+  open,              ///< the log-likelihood never falls far enough before the end of the range
+  searches_ran_out,  ///< all the searches allowed were made before one settled at the limit
+  failed             ///< a search ended where the likelihood is not finite, or had no first step
 };
 
 /**
@@ -44,7 +95,7 @@ struct break_point_fit_options {
  */
 struct break_point_limit {
   double value = std::numeric_limits<double>::quiet_NaN();  ///< the limit; infinite where the side is open, NaN where no limit was found
-  bool open = false;           ///< whether the log-likelihood never falls far enough before the end of the range
+  break_point_limit_state state = break_point_limit_state::not_computed;  ///< how the search ended
   bool two_starts = false;     ///< whether a second start, with widely spread positions, was compared
   double loss = 0.0;           ///< loss of log-likelihood at the last held fit
   int searches = 0;            ///< held fits
@@ -54,16 +105,19 @@ struct break_point_limit {
 /**
  * \ingroup engine_break_point_subjects
  * \brief Profile interval of a linear combination of the outer vector: the values at which the log-likelihood, with
- *        everything else estimated again, is within 1.92 of its maximum (95 per cent).
+ *        everything else estimated again, is within half the quantile of a chi-squared law with one degree of freedom of
+ *        its maximum: 1.92 at the confidence level 0.95.
  */
 struct break_point_interval {
   int term = -1;                     ///< break_point_term of the position, or \f$-1\f$
   int break_point = 0;               ///< break-point of the term
   std::vector<double> weights;       ///< the combination: one weight for each entry of the outer vector
+  double confidence_level = 0.95;    ///< that of the options
   double estimate = 0.0;             ///< its estimate
   double standard_error = std::numeric_limits<double>::quiet_NaN();  ///< from the second derivatives at the estimates
   break_point_limit lower, upper;    ///< the two ends
   std::string message;               ///< what the interval is about and what is open or missing, in words
+  bool stopped = false;              ///< whether `progress` asked to stop before both ends were done
   std::vector<double> higher;        ///< outer vector of a held fit above the maximum; empty when there is none
 };
 
@@ -73,6 +127,10 @@ struct break_point_interval {
  */
 struct break_point_fit_result {
   bool converged = false;                  ///< whether the search settled, the check with other points held and the data determine every entry
+  bool settled = false;                    ///< whether the last searches settled; not enough to have converged
+  bool stopped = false;                    ///< whether `progress` asked to stop. Before the end of the search the fit has not converged and `estimate` is the best so far; during the intervals `levels` has those that were done
+  int sent_on = 0;                         ///< fits that went on from a higher maximum found by an interval: 0 or 1
+  int not_finite = -1;                     ///< first subject whose log-density is not finite, at the first start or at `estimate`; \f$-1\f$: none
   std::string message;                     ///< what was checked, and what is wrong or doubtful, in words
   std::vector<double> estimate;            ///< outer vector (break_point_subjects)
   std::vector<double> standard_error;      ///< one for each entry, NaN where the likelihood has no curvature
@@ -84,6 +142,7 @@ struct break_point_fit_result {
   std::vector<double> maxima;              ///< log-likelihood reached from each start by the first search, NaN where it failed
   std::vector<int> at_limit;               ///< entries whose likelihood levels off on one side, for example the logarithm of a variance that goes to zero
   std::vector<int> undetermined;           ///< entries in which the likelihood has no curvature
+  std::vector<int> held;                   ///< entries left at a value by the settings; without a standard error, and in neither of the two lists above
   std::vector<int> doubtful;               ///< subjects with too few effective points
   std::vector<break_point_subject_report> subjects;  ///< one for each subject, at `estimate`
   /// \f$M\f$, by rows, with \f$MM^\top\f$ the covariance matrix of `estimate`, from the second derivatives that gave
@@ -205,6 +264,13 @@ class search {
 
   search(break_point_subjects<List>& c, const break_point_fit_options& o) : c_(c), o_(o) { forget(); }
   int rounds() const { return rounds_; }
+  bool stopped() const { return stopped_; }
+  void stage(break_point_stage s) { stage_ = s; }
+  // Tells the caller of the fit where it is; once it asks to stop, no search goes on.
+  void tell(double value) {
+    const int n = c_.route() == break_point_route::merged_histories ? c_.n_normals() : c_.n_points();
+    if (o_.progress && !stopped_) stopped_ = !o_.progress({stage_, rounds_, n, -value});
+  }
   const vec& standard_errors() const { return se_; }
   bool measured() const { return measured_; }
 
@@ -221,7 +287,7 @@ class search {
     s.u = std::move(u);
     const std::size_t A = s.u.size();
     int still = 0;
-    for (int r = 0; r < max_rounds; ++r) {
+    for (int r = 0; r < max_rounds && !stopped_; ++r) {
       ++rounds_;
       const auto x = view(s.u);
       c_.place_points(x, r > 0, seed);
@@ -235,6 +301,7 @@ class search {
       f.move(report.point);
       s.u.assign(f.u.data(), f.u.data() + A);
       s.value = report.value;
+      tell(s.value);
       still = before - s.value < std::max(gain, noise_ * numerical_error(c_)) ? still + 1 : 0;
       const bool ended = optimizers::optimizer_succeeded(report.status);
       if (still >= 2 || (measured_ && ended && moved(old, s.u, se_) < 0.5 * o_.tolerance)) {
@@ -264,13 +331,16 @@ class search {
   double hold_limits(vec& u, std::uint64_t seed, bool& changed) {
     changed = false;
     const auto value = [&](const vec& x) {
+      if (stopped_) return std::numeric_limits<double>::infinity();
       c_.place_points(view(x), true, seed);
       const double v = c_.value(view(x));
+      tell(v);
       return std::isfinite(v) ? v : std::numeric_limits<double>::infinity();
     };
     double here = value(u);
     const double loss = std::max(0.01, 2.0 * numerical_error(c_));
     for (std::size_t a = 0; a < static_cast<std::size_t>(c_.n_hyperparameters()); ++a) {
+      if (fixed_[a]) continue;
       for (int k = 0; held_[a] != 0.0 && k < 15; ++k) {
         vec one = u, two = u;
         one[a] += held_[a];
@@ -308,10 +378,13 @@ class search {
     for (std::size_t a = 0; a < held_.size(); ++a) {
       if (held_[a] == 0.0) continue;
       for (const double h : {-1.0, 1.0, 2.0}) {
+        if (stopped_) return false;
         vec x = u;
         x[a] += h * held_[a];
         place(x, seed);
-        moved = moved || c_.value(view(x)) < here - gain;
+        const double v = c_.value(view(x));
+        tell(v);
+        moved = moved || v < here - gain;
       }
     }
     place(u, seed);
@@ -322,10 +395,11 @@ class search {
   void forget() {
     const std::size_t A = static_cast<std::size_t>(c_.n_outer());
     held_.resize(A, 0.0);
+    fixed_.resize(A, 0);
     measured_ = false;
     se_.assign(A, std::numeric_limits<double>::quiet_NaN());
     M_.assign(A * A, 0.0);
-    for (std::size_t a = 0; a < A; ++a) M_[a * A + a] = held_[a] == 0.0 ? 1.0 : 0.0;
+    for (std::size_t a = 0; a < A; ++a) M_[a * A + a] = held_[a] == 0.0 && !fixed_[a] ? 1.0 : 0.0;
   }
 
   // The second derivatives H at u, by central differences of the gradient at the points now chosen: the standard
@@ -338,6 +412,7 @@ class search {
     vec H(A * A);
     c_.hold_points(true);
     for (std::size_t a = 0; a < A; ++a) {
+      if (fixed_[a]) continue;
       const double h = 1e-4 * std::max(1.0, std::abs(u[a]));
       optimizers::optimizer_vector up("g", A), down("g", A);
       vec w = u;
@@ -350,7 +425,7 @@ class search {
     c_.hold_points(false);
     std::vector<std::size_t> kept;
     for (std::size_t a = 0; a < A; ++a)
-      if (!held(a) && H[a * A + a] > 1e-6) kept.push_back(a);
+      if (!held(a) && !fixed_[a] && H[a * A + a] > 1e-6) kept.push_back(a);
     const std::size_t n = kept.size();
     vec L;
     for (std::size_t i = 0; i < n; ++i)
@@ -405,6 +480,12 @@ class search {
   }
   // From now on a gain below the numerical error of the log-likelihood counts as none.
   void within_noise() { noise_ = 1.0; }
+  // An entry that the settings of the fit leave at its value: it never moves.
+  void fix(std::size_t a) {
+    fixed_[a] = 1;
+    M_[a * se_.size() + a] = 0.0;
+  }
+  bool fixed(std::size_t a) const { return fixed_[a] != 0; }
   // An entry at a limit stays where it is, also in the second derivatives.
   void stay(std::size_t a) { held_[a] = -1.0; }
   // An entry without a standard error, whose coordinate is empty, moves again.
@@ -415,8 +496,11 @@ class search {
   const break_point_fit_options& o_;
   int rounds_ = 0;
   bool measured_ = false;
+  bool stopped_ = false;
+  break_point_stage stage_ = break_point_stage::starts;
   double noise_ = 0.0;
   vec se_, M_, held_;
+  std::vector<char> fixed_;
 };
 
 inline std::string list_of(const std::vector<int>& v) {
@@ -432,7 +516,7 @@ inline std::string number(double x) {
 
 // The estimates, without intervals.
 template <class List>
-break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector<std::vector<double>>& starts, const break_point_fit_options& o) {
+break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::vector<double>> starts, const break_point_fit_options& o) {
   using search = detail_break_point_fit::search<List>;
   using state = typename search::state;
   if (starts.empty()) throw std::invalid_argument("fit_break_points: no start");
@@ -443,10 +527,29 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   int normals = c.n_normals();
   search s(c, o);
   break_point_fit_result out;
+  for (const auto& h : o.held) {
+    if (h.entry < 0 || h.entry >= c.n_outer() || !std::isfinite(h.value)) throw std::invalid_argument("fit_break_points: a held entry that does not exist, or whose value is not finite");
+    s.fix(static_cast<std::size_t>(h.entry));
+  }
+  for (int a = 0; a < c.n_outer(); ++a)
+    if (s.fixed(static_cast<std::size_t>(a))) out.held.push_back(a);
+  if (static_cast<int>(out.held.size()) == c.n_outer()) throw std::invalid_argument("fit_break_points: every entry is held");
+  for (auto& u : starts)
+    for (const auto& h : o.held) u[static_cast<std::size_t>(h.entry)] = h.value;
 
   c.set_accuracy(o.search_points, normals);
   std::vector<state> found;
-  for (const auto& u : starts) {
+  for (std::size_t i = 0; i < starts.size(); ++i) {
+    const auto& u = starts[i];
+    const auto same = std::find(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(i), u) - starts.begin();
+    if (static_cast<std::size_t>(same) < i) {  // held entries can make two starts equal
+      out.maxima.push_back(out.maxima[static_cast<std::size_t>(same)]);
+      continue;
+    }
+    if (s.stopped()) {
+      out.maxima.push_back(std::numeric_limits<double>::quiet_NaN());
+      continue;
+    }
     found.push_back(s.run(u, seed, 0.1, 6));
     const double v = found.back().value;
     out.maxima.push_back(std::isfinite(v) ? -v : std::numeric_limits<double>::quiet_NaN());
@@ -459,6 +562,8 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
     (void)c.value(search::view(starts[0]));
     for (int g = 0; g < c.n_subjects(); ++g)
       if (!std::isfinite(c.reports()[static_cast<std::size_t>(g)].log_density)) bad.push_back(g);
+    if (!bad.empty()) out.not_finite = bad[0];
+    out.stopped = s.stopped();
     out.estimate = starts[0];
     out.rounds = s.rounds();
     out.message = "Not started: from every start the likelihood is zero or not a number. At the first start this happens for "
@@ -467,8 +572,25 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
     return out;
   }
   found.resize(std::min(found.size(), static_cast<std::size_t>(std::max(1, o.n_finished))));
+  const auto halt = [&](const state& best) {
+    c.place_points(search::view(best.u));
+    out.stopped = true;
+    out.estimate = best.u;
+    out.log_likelihood = -c.value(search::view(best.u));
+    out.standard_error.assign(best.u.size(), std::numeric_limits<double>::quiet_NaN());
+    out.covariance_root.clear();
+    out.log_likelihood_error = detail_break_point_fit::numerical_error(c);
+    out.n_points = histories ? c.n_normals() : c.n_points();
+    out.rounds = s.rounds();
+    out.subjects = c.reports();
+    out.message = "NOT converged. Stopped on request after " + std::to_string(out.rounds) + " rounds: the estimates are the best so far, and nothing was checked.";
+    return out;
+  };
+  if (s.stopped()) return halt(found[0]);
+  s.stage(break_point_stage::finish);
   c.set_accuracy(o.first_points, normals);
   for (auto& f : found) {
+    if (s.stopped()) break;
     s.forget();
     c.place_points(search::view(f.u));
     s.measure(f.u);
@@ -480,12 +602,15 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   int points = histories ? o.first_points : o.last_points;
   const bool exact = histories && c.n_break_points() == 1;  // one break-point: no history is merged
   bool limits = false;
+  if (s.stopped()) return halt(best);
+  s.stage(break_point_stage::limits);
   double level_off = s.hold_limits(best.u, seed, limits);
   s.measure(best.u);
   std::vector<double> first = best.u;  // the estimates of the last pair of computations: best.u holds the second ones
   // The result is judged with the second derivatives at its own estimates.
   bool judged = false;
   const auto judge = [&] {
+    s.stage(break_point_stage::limits);
     if (std::isfinite(best.value) && s.limits_moved(best.u, seed + 1, 2.0 * level_off)) best.settled = false;
     s.measure(best.u);
     if (!exact) out.numerical_error = search::moved(first, best.u, s.standard_errors());
@@ -494,10 +619,14 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   for (int passes = 0;;) {
     c.set_accuracy(points, normals);
     judged = false;
+    if (s.stopped()) return halt(best);
+    s.stage(break_point_stage::finish);
     best = s.run(best.u, seed, 0.005, o.max_rounds);
     if (!std::isfinite(best.value)) break;
+    if (s.stopped()) return halt(best);
     // An entry may reach its limit only now; the search then goes on without it.
     if (passes < 5) {
+      s.stage(break_point_stage::limits);
       level_off = s.hold_limits(best.u, seed, limits);
       if (limits) {
         s.measure(best.u);
@@ -505,8 +634,10 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
         continue;
       }
     }
+    if (s.stopped()) return halt(best);
     if (exact) break;
     first = best.u;
+    s.stage(break_point_stage::check);
     if (histories) c.set_accuracy(points, 2 * normals);
     const state again = s.run(best.u, seed + 1, 0.005, o.max_rounds);
     out.numerical_error = search::moved(best.u, again.u, s.standard_errors());
@@ -526,7 +657,9 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
     s.measure(best.u);
   }
 
-  if (!judged) judge();
+  if (!judged && !s.stopped()) judge();
+  if (s.stopped()) return halt(best);
+  out.settled = best.settled;
   out.estimate = best.u;
   out.standard_error = s.standard_errors();
   out.covariance_root = s.root();
@@ -534,6 +667,8 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   out.n_points = histories ? normals : points;
   out.rounds = s.rounds();
   out.subjects = c.reports();
+  for (int g = c.n_subjects(); g-- > 0;)
+    if (!std::isfinite(out.subjects[static_cast<std::size_t>(g)].log_density)) out.not_finite = g;
   double least = 1.0;
   for (int g = 0; g < c.n_subjects() && !histories; ++g) {
     const double share = out.subjects[static_cast<std::size_t>(g)].effective_share;
@@ -542,7 +677,7 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   }
   out.log_likelihood_error = detail_break_point_fit::numerical_error(c);
   for (std::size_t a = 0; a < out.standard_error.size() && s.measured(); ++a)
-    if (!std::isfinite(out.standard_error[a])) (s.held(a) ? out.at_limit : out.undetermined).push_back(static_cast<int>(a));
+    if (!std::isfinite(out.standard_error[a]) && !s.fixed(a)) (s.held(a) ? out.at_limit : out.undetermined).push_back(static_cast<int>(a));
   out.converged = best.settled && out.numerical_error <= o.tolerance && s.measured() && out.undetermined.empty() &&
                   std::isfinite(out.log_likelihood);
 
@@ -559,6 +694,7 @@ break_point_fit_result maximize(break_point_subjects<List>& c, const std::vector
   if (!s.measured()) out.message += " The second derivatives at the estimate are not those of a maximum, so there are no standard errors.";
   if (!out.undetermined.empty())
     out.message += " The data do not determine the entries " + list_of(out.undetermined) + ": the likelihood has no curvature in them.";
+  if (!out.held.empty()) out.message += " The entries " + list_of(out.held) + " were held at the values given.";
   if (!out.at_limit.empty())
     out.message += " The entries " + list_of(out.at_limit) +
                    " are at a limit, without a standard error: the likelihood levels off on one side, and going further changes it by less than " +
@@ -601,7 +737,7 @@ namespace detail_break_point_fit {
 // The hyperparameters of u changed so that a position has standard deviation d: Newton steps on the logarithm of the
 // deviation along its own gradient, the shortest change. Returns false where the law does not reach it.
 template <class List>
-bool spread_position(break_point_subjects<List>& c, std::vector<double>& u, int term, int k, double d) {
+bool spread_position(break_point_subjects<List>& c, std::vector<double>& u, int term, int k, double d, const std::vector<int>& held) {
   const std::size_t H = static_cast<std::size_t>(c.n_hyperparameters());
   const auto off = [&](const std::vector<double>& x) { return std::log(d / c.position_deviation(search<List>::view(x), term, k)); };
   std::vector<double> x = u, g(H);
@@ -614,6 +750,7 @@ bool spread_position(break_point_subjects<List>& c, std::vector<double>& u, int 
     }
     double gg = 0.0;
     for (std::size_t a = 0; a < H; ++a) {
+      if (std::count(held.begin(), held.end(), static_cast<int>(a))) continue;
       std::vector<double> y = x;
       y[a] += 1e-4;
       g[a] = (miss - off(y)) / 1e-4;
@@ -625,6 +762,12 @@ bool spread_position(break_point_subjects<List>& c, std::vector<double>& u, int 
   return false;
 }
 
+// Root of the quantile of a chi-squared law with one degree of freedom.
+inline double confidence_root(double level) {
+  if (!(level > 0.0 && level < 1.0)) throw std::invalid_argument("break_point_fit_options: confidence_level is not between 0 and 1");
+  return math::Phi_inv(0.5 + 0.5 * level);
+}
+
 }  // namespace detail_break_point_fit
 
 /**
@@ -632,9 +775,10 @@ bool spread_position(break_point_subjects<List>& c, std::vector<double>& u, int 
  * \brief Profile interval of \f$m = w^\top u\f$, a linear combination of the entries of the outer vector.
  *
  * At each value of \f$m\f$ all the other directions of \f$u\f$ are estimated again. Let \f$r(m)\f$ be the root of twice
- * the loss of log-likelihood from its maximum. A limit is where \f$r = 1.96\f$. It is found by Newton steps, whose
+ * the loss of log-likelihood from its maximum. A limit is where \f$r\f$ is the normal quantile of `confidence_level`,
+ * \f$1.96\f$ at \f$0.95\f$. It is found by Newton steps, whose
  * derivative is that of the likelihood along any direction in which \f$m\f$ grows by one, and the last step is not
- * fitted again when \f$r\f$ is within 0.05 of 1.96.
+ * fitted again when \f$r\f$ is within 0.05 of that value (less below the level 0.95, in proportion).
  *
  * With a position (`term` not negative), one more search at the limit starts from positions whose standard deviation
  * is the distance of \f$m\f$ from its estimate, since the likelihood at a held level may have one maximum where the
@@ -658,7 +802,8 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
   using search = detail_break_point_fit::search<List>;
   using detail_break_point_fit::number;
   using vec = std::vector<double>;
-  constexpr double target = 1.959963984540054;
+  const double target = detail_break_point_fit::confidence_root(o.confidence_level);
+  const double close = 0.05 * std::min(1.0, target / 1.96);  // of r to its value at a limit
   const std::size_t A = fit.estimate.size();
   if (weights.size() != A || static_cast<int>(A) != c.n_outer() || fit.covariance_root.size() != A * A || fit.standard_error.size() != A) throw std::invalid_argument("break_point_profile_interval: weights of the wrong length");
   if (c.route() == break_point_route::merged_histories)
@@ -669,6 +814,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
   out.term = term;
   out.break_point = k;
   out.weights = weights;
+  out.confidence_level = o.confidence_level;
   for (std::size_t a = 0; a < A; ++a) out.estimate += weights[a] * fit.estimate[a];
   const double noise = std::max(0.05, 3.0 * fit.log_likelihood_error);
 
@@ -677,6 +823,8 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     const std::string where = sign < 0.0 ? "lower" : "upper";
     const double end = sign < 0.0 ? lo : hi;
     search s(c, o);
+    s.stage(break_point_stage::intervals);
+    for (const int e : fit.held) s.fix(static_cast<std::size_t>(e));
     bool limit = false;  // whether the combination has an entry at a limit, where the second derivatives say nothing
     for (const int e : fit.at_limit) {
       s.stay(static_cast<std::size_t>(e));
@@ -689,11 +837,12 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     double variance = s.along(weights, v);
     if (limit) {  // a first step of one in the entry, which alone moves
       double ww = 0.0;
-      for (const double w : weights) ww += w * w;
-      for (std::size_t a = 0; a < A; ++a) v[a] = weights[a] / ww;
+      for (std::size_t a = 0; a < A; ++a) ww += s.fixed(a) ? 0.0 : weights[a] * weights[a];
+      for (std::size_t a = 0; a < A; ++a) v[a] = s.fixed(a) ? 0.0 : weights[a] / ww;
       variance = ww / (target * target);
     }
     if (!(variance > 0.0)) {
+      L.state = break_point_limit_state::failed;
       out.message += " No " + where + " limit: the second derivatives of the fit do not give its first step.";
       continue;
     }
@@ -706,7 +855,8 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     double inside = at, r_inside = 0.0, outside = std::numeric_limits<double>::quiet_NaN(), r_outside = 0.0;
     bool compared = false, beyond = false, found = false;
     double again = std::numeric_limits<double>::quiet_NaN();  // the loss of a search at t that did not settle
-    while (L.searches < 12 && !found && !L.open) {
+    bool open = false;
+    while (L.searches < 12 && !found && !open && !s.stopped()) {
       bool last = sign * (t - end) >= 0.0;
       if (last) t = end;
       vec u = from;
@@ -714,15 +864,15 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
       auto best = s.run(u, 1, 0.01, o.max_rounds);
       ++L.searches;
       for (;;) {
-        if (!std::isfinite(best.value)) break;
+        if (!std::isfinite(best.value) || s.stopped()) break;
         L.loss = best.value - top;
         if (L.loss < -noise && (out.higher.empty() || L.loss < 0.0)) out.higher = best.u;
         const double r = std::sqrt(2.0 * std::max(L.loss, 0.0));
-        const bool near = std::abs(r - target) < 0.05;
+        const bool near = std::abs(r - target) < close;
         if ((near || (last && r < target)) && !compared) {
           compared = true;
           vec wide = best.u;
-          L.two_starts = term >= 0 && detail_break_point_fit::spread_position(c, wide, term, k, std::abs(t - out.estimate));
+          L.two_starts = term >= 0 && detail_break_point_fit::spread_position(c, wide, term, k, std::abs(t - out.estimate), fit.held);
           bool released = false;  // a limit of the fit need not be one at this value
           for (const int e : fit.at_limit)
             if (weights[static_cast<std::size_t>(e)] == 0.0) {
@@ -732,6 +882,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
           if (L.two_starts || released) {
             const auto other = s.run(wide, 1, 0.01, o.max_rounds);
             ++L.searches;
+            if (s.stopped()) break;
             if (other.value < best.value - 0.01) {
               best = other;
               inside = out.estimate, r_inside = 0.0, outside = std::numeric_limits<double>::quiet_NaN();
@@ -744,9 +895,10 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
           const double farther = sign * (t + 0.5 * (t - out.estimate) - end) > 0.0 ? end : t + 0.5 * (t - out.estimate);
           vec x = best.u;
           for (std::size_t a = 0; a < A; ++a) x[a] += v[a] * (farther - t);
-          if (term >= 0) (void)detail_break_point_fit::spread_position(c, x, term, k, 0.5 * (hi - lo));
+          if (term >= 0) (void)detail_break_point_fit::spread_position(c, x, term, k, 0.5 * (hi - lo), fit.held);
           const auto other = s.run(x, 1, 0.01, o.max_rounds);
           ++L.searches;
+          if (s.stopped()) break;
           if (other.value - top < std::min(L.loss, 0.5 * target * target) - noise) {
             best = other;
             t = farther;
@@ -764,7 +916,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
         (void)c.value_gradient(search::view(best.u), g);
         double slope = 0.0;
         for (std::size_t a = 0; a < A; ++a) slope += sign * v[a] * g(a);
-        const double step = slope > 0.0 && r > 0.2 ? (target - r) * r / slope : std::numeric_limits<double>::quiet_NaN();
+        const double step = slope > 0.0 && r > 4.0 * close ? (target - r) * r / slope : std::numeric_limits<double>::quiet_NaN();
         if (near) {
           L.value = std::isfinite(step) ? t + sign * step : t;
           found = best.settled || std::abs(L.loss - again) < noise;  // with points a second search from there may only agree
@@ -773,7 +925,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
           break;
         }
         if (r < target && last) {
-          L.open = true;
+          open = true;
           L.value = sign * std::numeric_limits<double>::infinity();
           break;
         }
@@ -793,12 +945,20 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
       if (!std::isfinite(best.value)) break;
     }
     L.rounds = s.rounds();
-    if (L.open)
+    if (s.stopped()) {
+      out.stopped = true;
+      out.message += " Stopped on request at the " + where + " limit.";
+      return out;
+    }
+    L.state = open ? break_point_limit_state::open : found ? break_point_limit_state::found
+              : L.searches < 12 ? break_point_limit_state::failed : break_point_limit_state::searches_ran_out;
+    if (open)
       out.message += " The data give no " + where + " limit: at " + number(end) + ", the end of the range, the log-likelihood is only " +
-                     number(L.loss) + " below its maximum (a limit needs 1.92).";
+                     number(L.loss) + " below its maximum (a limit needs " + number(0.5 * target * target) + ").";
     else if (!found)
-      out.message += " No " + where + " limit was found: the searches with this value held did not settle.";
-    if (term >= 0 && (found || L.open) && !L.two_starts)
+      out.message += " No " + where + " limit was found: " + (L.state == break_point_limit_state::failed ? "a search with this value held failed." :
+                     std::to_string(L.searches) + " searches with this value held, all that are allowed, ran out before one settled at the limit.");
+    if (term >= 0 && (found || open) && !L.two_starts)
       out.message += " The " + where + " side was checked from one start only.";
   }
   return out;
@@ -819,40 +979,51 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
  *
  * A fit that converged has in `levels` the interval of the average level of every position
  * (break_point_profile_interval()), unless `level_intervals` is false. When one of their held fits ends above the maximum, the fit goes on from there,
- * once, and the message says it.
+ * once, and the message says it. `held` leaves entries at a value, and `progress` follows the fit and can end it.
  *
  * \param c The model; its number of points is changed.
  * \param starts One outer vector or more, for example from break_point_starts().
  * \param o Settings.
- * \throws std::invalid_argument without a start of the right length.
+ * \throws std::invalid_argument without a start of the right length, or for a `confidence_level` that is not between 0 and 1.
  */
 template <class List>
 break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std::vector<std::vector<double>>& starts,
                                         const break_point_fit_options& o = {}) {
   using detail_break_point_fit::number;
+  (void)detail_break_point_fit::confidence_root(o.confidence_level);
   const int normals = c.n_normals();
   auto out = detail_break_point_fit::maximize(c, starts, o);
+  bool moved = false;  // whether the points are at a held fit
   for (int pass = 0; o.level_intervals && out.converged; ++pass) {
     std::vector<double> higher;
     out.levels.clear();
-    for (std::size_t i = 0; i < c.terms().size() && higher.empty(); ++i) {
+    for (std::size_t i = 0; i < c.terms().size() && higher.empty() && !out.stopped; ++i) {
       const auto& t = c.terms()[i];
       const auto [lo, hi] = std::minmax_element(t.z.begin(), t.z.end());
-      for (int k = 0; k < t.n_break_points && higher.empty(); ++k) {
-        const auto weights = break_point_level_weights(t, k, c.n_hyperparameters(), c.n_outer());
-        if (std::count(weights.begin(), weights.end(), 0.0) == static_cast<std::ptrdiff_t>(weights.size())) continue;  // no level of its own
+      for (int k = 0; k < t.n_break_points && higher.empty() && !out.stopped; ++k) {
+        auto weights = break_point_level_weights(t, k, c.n_hyperparameters(), c.n_outer());
+        auto moving = weights;
+        for (const int e : out.held) moving[static_cast<std::size_t>(e)] = 0.0;
+        if (std::count(moving.begin(), moving.end(), 0.0) == static_cast<std::ptrdiff_t>(moving.size())) continue;  // no level of its own, or a level held
+        moved = true;
         auto level = break_point_profile_interval(c, out, weights, *lo, *hi, o, static_cast<int>(i), k);
         const int position = (k + 1) * (break_point_effect_count(t.kind) + 1) - 1;
         const bool explained = std::any_of(t.constants.begin(), t.constants.end(), [&](const auto& e) { return e.effect == position && !e.value.empty(); });
-        const auto side = [](const break_point_limit& l) { return l.open ? std::string("open") : std::isfinite(l.value) ? number(l.value) : std::string("not found"); };
+        const auto side = [](const break_point_limit& l) { return l.state == break_point_limit_state::open ? std::string("open") : std::isfinite(l.value) ? number(l.value) : std::string("not found"); };
         level.message = " Break-point " + std::to_string(k + 1) + " of term " + std::to_string(i + 1) + ": average position over the subjects of these data " +
-                        number(level.estimate) + ", 95 per cent profile interval from " + side(level.lower) + " to " + side(level.upper) + "." +
+                        number(level.estimate) + ", " + number(100.0 * o.confidence_level) + " per cent profile interval from " + side(level.lower) + " to " + side(level.upper) + "." +
                         (explained ? " It is not the coefficient of the level, which is the position where the explanatory variables are zero." : "") + level.message;
         higher = level.higher;
-        out.levels.push_back(std::move(level));
+        out.stopped = level.stopped;
+        if (!level.stopped) out.levels.push_back(std::move(level));
       }
     }
-    if (higher.empty()) break;
+    if (out.stopped) {
+      out.message += " The intervals of the average positions were stopped on request: only those reported were done.";
+      if (!higher.empty()) out.message += " One of them had found a higher maximum: start again from more places.";
+      out.converged = higher.empty();
+    }
+    if (higher.empty() || out.stopped) break;
     if (pass == 1) {
       out.message += " The search of an interval found a higher maximum again: more starts are needed.";
       out.converged = false;
@@ -860,12 +1031,15 @@ break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std
     }
     c.set_accuracy(c.n_points(), normals);
     out = detail_break_point_fit::maximize(c, {higher}, o);
+    out.sent_on = 1;
+    moved = false;
     out.message += " The search of an interval found a higher maximum than the starts, and the fit went on from it.";
   }
   if (!out.converged) out.levels.clear();
+  if (!out.converged && out.message.rfind("Converged.", 0) == 0) out.message.replace(0, 10, "NOT converged.");
   if (out.converged && !o.level_intervals) out.message += " The intervals of the average positions were left out (level_intervals is false).";
   for (const auto& l : out.levels) out.message += l.message;
-  if (!out.levels.empty()) c.place_points(detail_break_point_fit::search<List>::view(out.estimate));
+  if (moved) c.place_points(detail_break_point_fit::search<List>::view(out.estimate));
   return out;
 }
 

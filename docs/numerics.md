@@ -23109,3 +23109,20 @@ What is left is below $40 \varepsilon e^u$ from $u = 10$, with $\varepsilon = 2.
 Before, the search followed the rounding: it ended at $u$ up to 28.6 with a criterion up to 6.5 below the one found now, a decrease that does not exist. For the curves the criterion is the same within 1e-10 and the weight is the same to the digits compared (4).
 
 **Open.** One straight line in 150 still ends as `not_converged`: the search reached $u = 34.9$, where $\varepsilon e^u$ is 0.3. A surface that is flat in one direction only is not repaired: its matrices together penalize that direction. CUDA was not run.
+
+## Limits of a held fit against their definition (2026-12-25)
+
+**What.** The options of `fit_break_points()` that hold entries of the outer vector at a value (`held`) and set the confidence level of the intervals (`confidence_level`). Together they check a limit from its definition: a separate fit with the average position held at the limit must lose half the square of the normal quantile of the level.
+
+**How.** One simulated sample: 20 subjects, one change of slope, Gaussian units and effects, merged histories. The coefficient of the explanatory variable of the position is held at 0 and the standard deviation of the units at 0.7. Upper limit of the average position; loss of log-likelihood of a new fit with the position held there. gcc, one thread.
+
+| Level | Loss asked | Loss of the held fit |
+|---|---|---|
+| 0.2 | 0.03209 | 0.03209 |
+| 0.8 | 0.8212 | 0.8212 |
+| 0.95 | 1.9207 | 1.9207 |
+| 0.999 | 5.4138 | 5.4138 |
+
+With two entries held at their own estimates the log-likelihood is that of the free fit within 5.7e-14. The search of a limit stops when the root of twice the loss is within 0.05 of the quantile, and one more step brings it to the values above; below the level 0.95 that distance shrinks with the quantile, since at 0.2 the quantile itself is 0.25.
+
+**What it says.** The search works from the level 0.2 to 0.999 in this sample. **Not covered:** the frequency with which intervals at levels other than 0.95 contain the true value, and limits at other levels by weighted points.

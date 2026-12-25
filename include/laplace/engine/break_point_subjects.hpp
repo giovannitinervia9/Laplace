@@ -132,11 +132,27 @@ struct break_point_effect_moments {
   double effective_share = 0.0;    ///< as in break_point_subject_report, of the points of the rows alone
 };
 
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief Thrown by break_point_subjects for a model that it does not take: the reason, and what it is about.
+ */
+struct break_point_refusal : std::invalid_argument {
+  /// \param why The reason, in words.
+  /// \param term_index, subject_index, penalty_index See the members.
+  explicit break_point_refusal(const std::string& why, int term_index = -1, int subject_index = -1, int penalty_index = -1)
+      : std::invalid_argument(why), term(term_index), subject(subject_index), penalty(penalty_index) {}
+  int term;     ///< index of the break_point_term, or \f$-1\f$
+  int subject;  ///< index of the subject, or \f$-1\f$
+  int penalty;  ///< index of the penalty_term, or \f$-1\f$
+};
+
 namespace detail_break_point_subjects {
 
 using host_exec = Kokkos::DefaultHostExecutionSpace;
 
-[[noreturn]] inline void refuse(const std::string& why) { throw std::invalid_argument("break_point_subjects: " + why); }
+[[noreturn]] inline void refuse(const std::string& why, int term = -1, int subject = -1, int penalty = -1) {
+  throw break_point_refusal("break_point_subjects: " + why, term, subject, penalty);
+}
 
 // The law of the effects of one subject: the penalties whose replicates lie in its block, seen as one penalty of
 // the type that break_point_points_log_density() reads. The evaluators belong to the calling thread.
@@ -300,7 +316,7 @@ class break_point_subjects {
    * \param penalties Laws of the effects of the subjects, replicates in coordinates of the model.
    * \param hyperparameters One for each free hyperparameter.
    * \param options Settings.
-   * \throws std::invalid_argument with the reason, for a model outside this version or above `memory_limit`.
+   * \throws break_point_refusal with the reason, for a model outside this version or above `memory_limit`.
    */
   break_point_subjects(const row_model& m, std::vector<break_point_term> terms, std::vector<penalty_term> penalties,
                        std::vector<penalty_hyperparameter> hyperparameters, break_point_subjects_options options = {})
@@ -513,21 +529,22 @@ class break_point_subjects {
       refuse("a recursion, a latent class and a coordinate chart are not in this version");
     if (terms_.empty()) refuse("no break-point");
     for (const auto& t : terms_) {
-      if (t.predictor < 0 || t.predictor >= M.R) refuse("a term enters a predictor that the model does not have");
-      if (t.n_break_points < 1) refuse("a term without break-points");
-      if (static_cast<int>(t.z.size()) != M.n) refuse("the explanatory variable of a term needs one value for each unit");
+      const int i = static_cast<int>(&t - terms_.data());
+      if (t.predictor < 0 || t.predictor >= M.R) refuse("a term enters a predictor that the model does not have", i);
+      if (t.n_break_points < 1) refuse("a term without break-points", i);
+      if (static_cast<int>(t.z.size()) != M.n) refuse("the explanatory variable of a term needs one value for each unit", i);
       const int b = break_point_effect_count(t.kind) + 1;
-      if (static_cast<int>(t.group_effect.size()) != b * t.n_break_points) refuse("a term needs one group_effect for each effect");
+      if (static_cast<int>(t.group_effect.size()) != b * t.n_break_points) refuse("a term needs one group_effect for each effect", i);
       for (int e = 0; e < b * t.n_break_points; ++e) {
-        if (t.group_effect[e] < -1 || t.group_effect[e] >= M.group_width) refuse("a group_effect outside the subject's block");
+        if (t.group_effect[e] < -1 || t.group_effect[e] >= M.group_width) refuse("a group_effect outside the subject's block", i);
         if (t.group_effect[e] < 0 && e % b == b - 1)
-          refuse("a position without an effect by subject: with points held fixed the likelihood would have kinks or jumps");
+          refuse("a position without an effect by subject: with points held fixed the likelihood would have kinks or jumps", i);
       }
       for (const auto& c : t.constants) {
         if (c.effect < 0 || c.effect >= b * t.n_break_points || c.coefficient < 0 || c.coefficient >= M.n_global)
-          refuse("a constant part names an effect or a global coordinate that does not exist");
+          refuse("a constant part names an effect or a global coordinate that does not exist", i);
         if (!c.value.empty() && static_cast<int>(c.value.size()) != M.n_groups)
-          refuse("a constant part needs one value for each subject");
+          refuse("a constant part needs one value for each subject", i);
       }
     }
   }
@@ -557,7 +574,7 @@ class break_point_subjects {
     for (const auto& t : terms_) {
       for (const int s : t.group_effect) {
         column_.push_back(s);
-        if (s >= 0 && ++used[static_cast<std::size_t>(s)] > 1) refuse("a column of the subject's block has two roles");
+        if (s >= 0 && ++used[static_cast<std::size_t>(s)] > 1) refuse("a column of the subject's block has two roles", static_cast<int>(&t - terms_.data()));
       }
       n_positions_ += t.n_break_points;
       ordered_ = ordered_ || t.n_break_points > 1;
@@ -582,7 +599,7 @@ class break_point_subjects {
     for (int b = 0; b < M.n_blocks; ++b) {
       subject& s = subjects_[static_cast<std::size_t>(M.block_groups(b, 0))];
       if (s.n_rows == 0) s.first = M.block_begin(b);
-      if (s.first + s.n_rows != M.block_begin(b)) refuse("the units of a subject are not contiguous");
+      if (s.first + s.n_rows != M.block_begin(b)) refuse("the units of a subject are not contiguous", -1, M.block_groups(b, 0));
       s.n_rows += M.block_end(b) - M.block_begin(b);
     }
     const std::size_t n = static_cast<std::size_t>(M.n);
@@ -635,11 +652,12 @@ class break_point_subjects {
     for (std::size_t t = 0; t < penalties_.size(); ++t) {
       const penalty_term& p = penalties_[t];
       const penalty_evaluator& e = *p.penalty;
-      if (e.normalization() != penalty::penalty_normalization::proper) refuse("the law of the effects must be a proper density");
-      if (e.kinks() != penalty::penalty_kink_geometry::none) refuse("a law with a kink is not in this version");
-      if (e.beta_regularity() < 2 || e.theta_regularity() < 1) refuse("a law without two derivatives in the effects and one in its parameters");
+      const int i = static_cast<int>(t);
+      if (e.normalization() != penalty::penalty_normalization::proper) refuse("the law of the effects must be a proper density", -1, -1, i);
+      if (e.kinks() != penalty::penalty_kink_geometry::none) refuse("a law with a kink is not in this version", -1, -1, i);
+      if (e.beta_regularity() < 2 || e.theta_regularity() < 1) refuse("a law without two derivatives in the effects and one in its parameters", -1, -1, i);
       for (const int a : p.theta_source) {
-        if (a >= static_cast<int>(hyper_.size())) refuse("a penalty reads a hyperparameter that does not exist");
+        if (a >= static_cast<int>(hyper_.size())) refuse("a penalty reads a hyperparameter that does not exist", -1, -1, i);
         if (a >= 0) read[static_cast<std::size_t>(a)] = 1;
       }
       for (const auto& r : p.replicates) {
@@ -647,11 +665,11 @@ class break_point_subjects {
         std::vector<int> at;
         for (const int c : r) {
           const int k = c - M.n_global;
-          if (k < 0) refuse("a penalty on a shared coefficient is not in this version");
-          if (g >= 0 && k / M.group_width != g) refuse("a penalty that links two subjects is not in this version");
+          if (k < 0) refuse("a penalty on a shared coefficient is not in this version", -1, -1, i);
+          if (g >= 0 && k / M.group_width != g) refuse("a penalty that links two subjects is not in this version", -1, k / M.group_width, i);
           g = k / M.group_width;
           at.push_back(law_index_[static_cast<std::size_t>(k % M.group_width)]);
-          if (++covered[static_cast<std::size_t>(k)] > 1) refuse("an effect of a subject with two laws");
+          if (++covered[static_cast<std::size_t>(k)] > 1) refuse("an effect of a subject with two laws", -1, g, i);
         }
         if (g < 0) continue;
         subject& s = subjects_[static_cast<std::size_t>(g)];
@@ -661,8 +679,8 @@ class break_point_subjects {
         s.n_theta += e.theta_size();
       }
     }
-    for (const int c : covered)
-      if (c == 0) refuse("an effect of a subject without a law");
+    for (std::size_t k = 0; k < covered.size(); ++k)
+      if (covered[k] == 0) refuse("an effect of a subject without a law", -1, static_cast<int>(k) / M.group_width);
     for (const int r : read)
       if (r == 0) refuse("a hyperparameter that no penalty reads");
   }
