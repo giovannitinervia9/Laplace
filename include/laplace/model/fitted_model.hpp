@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <laplace/model/description.hpp>
+#include <laplace/model/lowering_decision.hpp>
 #include <laplace/model/model_plan.hpp>
 #include <laplace/model/prediction_request.hpp>
 #include <laplace/model/result_table.hpp>
@@ -133,8 +134,9 @@ class fitted_model {
  public:
   /// \brief The coefficients, one row each.
   ///
-  /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `role` (`integrated`, `on_criterion` or `held`)
-  /// and `state` (`estimated`, `held`, `at_kink` or `boundary`). The coefficients of a block have an empty `equation`.
+  /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `role` (`integrated`, `on_criterion` or `held`),
+  /// `state` (`estimated`, `held`, `at_kink` or `boundary`) and `held_because`, a sentence for a held coefficient. The
+  /// coefficients of a block have an empty `equation`.
   const result_table& coefficient_table() const;
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///
@@ -166,6 +168,9 @@ class fitted_model {
   const model_description& description() const;
   /// The plan that the fit followed.
   const model_plan& plan() const;
+  /// \brief What the library chose in the model and that the description does not say, such as the interval of a smooth or a
+  /// coefficient held at zero.
+  const std::vector<lowering_decision>& lowering_decisions() const;
   /// \brief The covariance of the integrated coefficients, as coefficient_table() shows them.
   ///
   /// `names` has the columns `equation`, `term` and `label`. The numbers on the criterion are taken as known. A

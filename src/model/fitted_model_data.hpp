@@ -27,6 +27,7 @@ struct fitted_model_data {
   model_description description;
   model_plan plan;
   result_table coefficients, hyperparameters, constants, rows;
+  std::vector<lowering_decision> decisions;  // of the model, then of its penalties
   fit_certificate certificate;
   fitted_criterion criterion;
   double conditional_log_likelihood = 0.0;

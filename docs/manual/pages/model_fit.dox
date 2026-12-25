@@ -63,7 +63,7 @@ const lm::fitted_model f = lm::fit(m, data, {.starts = {{"mu[1]", "intercept", "
 
 ## The tables
 
-`coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares, because their natural values depend on several coefficients together.
+`coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares, because their natural values depend on several coefficients together. A held coefficient has the reason in the column `held_because`: the description holds it, or the library does because another term already gives that direction of the model. `lowering_decisions()` lists every choice that the description does not say, such as the interval of the basis of a smooth.
 
 `row_table()` has a row for each row of the data that the fit used: its number in the data, the parameters of the law at the estimates and the log-density of the response. With weights equal to one and no latent classes, the log-densities sum to `conditional_log_likelihood()`.
 

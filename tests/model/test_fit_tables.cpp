@@ -39,7 +39,7 @@ TEST_CASE("fit: the columns of the tables, and the standard errors on the natura
   CHECK(f.certificate().state == lm::certificate_state::converged);
   labels names;
   for (const auto& c : f.coefficient_table().columns()) names.push_back(c.name);
-  CHECK(names == labels{"equation", "term", "label", "estimate", "standard_error", "role", "state"});
+  CHECK(names == labels{"equation", "term", "label", "estimate", "standard_error", "role", "state", "held_because"});
   names.clear();
   for (const auto& c : f.hyper_table().columns()) names.push_back(c.name);
   CHECK(names == labels{"equation", "term", "part", "name", "estimate", "standard_error", "free_estimate",

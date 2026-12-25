@@ -127,8 +127,8 @@ class penalty_lowering {
     std::vector<std::int64_t> rows;   // one per level that has rows
   };
 
-  void decide(const block_place& at, std::string text) {
-    out_.decisions.push_back({at.equation, at.term, std::move(text)});
+  void decide(const block_place& at, std::string text, std::vector<int> held = {}) {
+    out_.decisions.push_back({at.equation, at.term, std::move(text), std::move(held)});
   }
 
   penalized_block& add(const block_place& at, const block_description& description,
@@ -637,7 +637,8 @@ class penalty_lowering {
           out_.held.push_back({replicate.front(), 0.0});
           decide(at, "The law across the levels of " + quoted(f.by) + " leaves their common value free, and the rest of the "
                      "model gives it already: the effect of the level " + quoted(f.levels.front()) +
-                     (b.part.empty() ? "" : " in " + quoted(b.part)) + " is held at 0.");
+                     (b.part.empty() ? "" : " in " + quoted(b.part)) + " is held at 0.",
+                 {replicate.front()});
           continue;
         }
         if (!given.add(eta))
@@ -670,6 +671,7 @@ class penalty_lowering {
 
     names_list empty;
     std::vector<std::vector<int>> replicates = std::exchange(block.replicates, {});
+    std::vector<int> held;
     for (std::size_t g = 0; g < all.size(); ++g) {
       if (first[g] >= 0) {
         e.rows.push_back(first[g]);
@@ -682,11 +684,13 @@ class penalty_lowering {
         const block_law_entry& law = block.table.laws[block.table.laws.size() > 1 ? j : 0];
         const std::size_t place = block.table.laws.size() > 1 ? 0 : j;
         out_.held.push_back({replicates[g][j], law.location.empty() ? 0.0 : law.location[place]});
+        held.push_back(replicates[g][j]);
       }
     }
     if (!empty.empty())
       decide(at, "The effects of the levels of " + quoted(e.by) + " without rows are held at the centre of their law, whose "
-                 "hyperparameters have no value there: " + detail_names::listed_names(empty, empty.front()) + ".");
+                 "hyperparameters have no value there: " + detail_names::listed_names(empty, empty.front()) + ".",
+             std::move(held));
   }
 
   hyperparameter_source lower_equation(std::size_t b, std::size_t k, const block_equations& e) {

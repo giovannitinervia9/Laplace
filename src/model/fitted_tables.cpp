@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -69,17 +70,22 @@ struct table_writer {
     }
   }
 
-  result_table coefficients() const {
-    texts equation, term, label, role, how;
+  result_table coefficients(const std::vector<lowering_decision>& decisions) const {
+    std::map<int, std::string> reason;  // of the coordinates that the lowering holds
+    for (const lowering_decision& d : decisions)
+      for (const int j : d.held) reason.emplace(j, d.text);
+    texts equation, term, label, role, how, why;
     numbers value, errors;
     for (std::size_t j = 0; j < o.x.size(); ++j) {
       const lowered_coordinate& c = s.lowered.coordinates[j];
       value.push_back(estimate[j]), errors.push_back(error[j]), how.push_back(state[j]);
       equation.push_back(c.equation), term.push_back(c.term), label.push_back(c.label);
       role.push_back(!s.roles[j] ? "held" : s.roles[j] == integrated ? "integrated" : "on_criterion");
+      const auto found = reason.find(static_cast<int>(j));
+      why.push_back(s.roles[j] ? "" : found == reason.end() ? "The description holds it." : found->second);
     }
     return result_table({{"equation", equation}, {"term", term}, {"label", label}, {"estimate", value},
-                         {"standard_error", errors}, {"role", role}, {"state", how}});
+                         {"standard_error", errors}, {"role", role}, {"state", how}, {"held_because", why}});
   }
 
   result_table hyperparameters() const {
@@ -161,7 +167,9 @@ struct table_writer {
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d) {
   table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged};
   t.read_coordinates();
-  d.coefficients = t.coefficients();
+  d.decisions = s.lowered.decisions;
+  d.decisions.insert(d.decisions.end(), s.penalties.decisions.begin(), s.penalties.decisions.end());
+  d.coefficients = t.coefficients(d.decisions);
   d.hyperparameters = t.hyperparameters();
   d.constants = t.constants(d.description);
 
@@ -242,6 +250,7 @@ double fitted_model::conditional_log_likelihood() const { return data_->conditio
 const fitted_criterion& fitted_model::criterion() const { return data_->criterion; }
 const model_description& fitted_model::description() const { return data_->description; }
 const model_plan& fitted_model::plan() const { return data_->plan; }
+const std::vector<lowering_decision>& fitted_model::lowering_decisions() const { return data_->decisions; }
 
 fitted_likelihood fitted_model::log_likelihood() const {
   if (data_->criterion.kind == criterion_kind::laplace_marginal) return {likelihood_kind::marginal, -data_->criterion.value};

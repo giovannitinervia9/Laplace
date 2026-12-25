@@ -125,7 +125,7 @@ inline void check_coordinates(const lm::lowered_model& m, const labels& expected
 inline bool decided(const lm::lowered_model& m, const std::string& equation, const std::string& term,
                     const std::string& text) {
   for (const lm::lowering_decision& d : m.decisions)
-    if (d == lm::lowering_decision{equation, term, text}) return true;
+    if (d.equation == equation && d.term == term && d.text == text) return true;
   return false;
 }
 

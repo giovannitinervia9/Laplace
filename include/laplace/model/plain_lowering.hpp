@@ -7,6 +7,7 @@
 #include <laplace/engine/row_model.hpp>
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
+#include <laplace/model/lowering_decision.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -181,15 +182,6 @@ struct lowered_recursion {
   std::vector<lowered_recursion_level> levels;              ///< the levels, in the order of the law's parameters
   std::vector<lowered_recursion_coefficient> coefficients;  ///< the coefficients, in the order of their coordinates
   bool operator==(const lowered_recursion&) const = default;
-};
-
-/// \ingroup model_lowering
-/// \brief Something that was chosen or done and that the description does not say.
-struct lowering_decision {
-  std::string equation;  ///< the equation, or empty
-  std::string term;      ///< the term, or empty
-  std::string text;      ///< a sentence
-  bool operator==(const lowering_decision&) const = default;
 };
 
 /// \ingroup model_lowering

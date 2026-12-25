@@ -75,4 +75,7 @@ TEST_CASE("fit: a start that names nothing, or something held, is refused") {
   m.response("y", lm::named_distrib("gaussian1"));
   m.parameter("mu") = lm::intercept_term() + lm::linear_term("x").hold("x", 0.5) + lm::random_term("g");
   CHECK(refused(m, {"mu", "linear(x)", "x", 1.0}).code() == code::contradictory_statement);
+  const lm::fitted_model f = lm::fit(m, d.table());
+  CHECK(f.coefficient_table().text("label")[1] == "x");
+  CHECK(f.coefficient_table().text("held_because")[1] == "The description holds it.");
 }

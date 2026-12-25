@@ -4,6 +4,7 @@
 #include "fit_common.hpp"
 #include "model_tables.hpp"
 
+#include <laplace/model/start_values.hpp>
 #include <laplace/model/validate.hpp>
 
 using namespace fit_test;
@@ -81,6 +82,20 @@ TEST_CASE("fit: what only the rows show is refused by the lowering, before any s
   CHECK(e.code() == code::not_identified);
   CHECK(std::string(e.what()) == own.what());
   CHECK(steps == 0);
+
+  // nor are starts computed to find the interval of a smooth of a value
+  const auto eta = m.value("eta", lm::intercept_term() + lm::penalized_term("B", lm::ridge_law(), {.difference_order = 1}));
+  m.parameter("mu") = eta;
+  m.parameter("sigma") = lm::smooth_of_term(eta, {.dimension = 5});
+  int built = 0;
+  const auto early = error_of([&] {
+    lm::lower_model_with_ranges(m, t, lm::validate(m, t, lm::missing_rule::refuse), [&](lm::lowered_model&) {
+      ++built;
+      return laplace::engine::row_model{};
+    });
+  });
+  CHECK(early.code() == code::not_identified);
+  CHECK(built == 0);
 }
 
 TEST_CASE("fit: the first level of a random walk beside a constant is shown as held") {
@@ -100,12 +115,17 @@ TEST_CASE("fit: the first level of a random walk beside a constant is shown as h
   const auto f = lm::fit(m, t, {.method = lm::fit_method::penalized_likelihood});
   const lm::result_table& table = f.coefficient_table();
   labels held;
+  std::vector<int> row;
   for (std::size_t i = 0; i < table.text("state").size(); ++i)
     if (table.text("state")[i] == "held") {
-      held.push_back(table.text("term")[i] + " " + table.text("label")[i]);
+      held.push_back(table.text("term")[i] + " " + table.text("label")[i]), row.push_back(static_cast<int>(i));
       CHECK(table.numbers("estimate")[i] == 0.0);
+      CHECK(table.text("held_because")[i].find("the effect of the level `a` is held at 0.") != std::string::npos);
+    } else {
+      CHECK(table.text("held_because")[i].empty());
     }
   REQUIRE(held.size() == 1);
+  CHECK(std::ranges::count(f.lowering_decisions(), row, &lm::lowering_decision::held) == 1);
   CHECK(held.front().find("u") != std::string::npos);
   CHECK(held.front().find("a") != std::string::npos);
 }

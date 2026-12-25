@@ -148,8 +148,8 @@ class plain_lowering {
     refuse(model_error_code::unsupported_combination, equation, term,
            what + " is not among the parts of a model whose parameters are sums of terms linear in their coefficients");
   }
-  void decide(const std::string& equation, const std::string& term, std::string text) {
-    out_.decisions.push_back({equation, term, std::move(text)});
+  void decide(const std::string& equation, const std::string& term, std::string text, std::vector<int> held = {}) {
+    out_.decisions.push_back({equation, term, std::move(text), std::move(held)});
   }
 
   [[noreturn]] static void another_model() {
@@ -722,7 +722,8 @@ class plain_lowering {
         const int j = s.margins.front().basis == smooth_basis::legendre ? 0 : s.columns - 1;
         out_.held.push_back({s.first + j, 0.0});
         decide(s.equation, s.term, "The coefficient " + quoted(labels[static_cast<std::size_t>(j)]) +
-                                       " is held at 0, because the constant is in the equation or belongs to another term.");
+                                       " is held at 0, because the constant is in the equation or belongs to another term.",
+               {s.first + j});
       }
       out_.spec.smooths.push_back(made.block);
       if (made.knots) out_.value_bases.push_back(made.knots);
