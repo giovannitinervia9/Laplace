@@ -67,6 +67,7 @@ TEST_CASE("engine law table: a model without a law is refused at every entry") {
       {"start", [&] { (void)le::row_model_start_value<le::law_table>(m); }},
       {"cumulants", [&] { le::detail_vector::check_cumulant_model<le::law_table>(m, "a caller"); }},
       {"path", [&] { (void)le::recursion_path<le::law_table>(m, c.x0); }},
+      {"values of the units", [&] { (void)le::row_model_unit_law_values<le::law_table>(m, c.x0); }},
       {"nonlinear start", [&] { (void)le::nonlinear_start_values<le::law_table>(m, {}, 0); }},
       {"objective", [&] { le::law_objective<> o(m, c.penalties, {1.0}); }},
       {"criterion", [&] { le::law_criterion k(m, c.penalties, c.hyperparameters, c.outer, {}, c.x0); }}};

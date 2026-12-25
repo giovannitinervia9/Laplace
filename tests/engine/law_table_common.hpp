@@ -194,7 +194,21 @@ outcome marginal_fit(const law_case& c, const criterion_setup<L>& setup) {
   });
 }
 
-// the row passes of the first n_quantities quantities, in the order value, gradient, observed, expected
+// the parameters and the log-density of every unit
+template <class L>
+outcome unit_values(const law_case& c) {
+  return outcome_of([&] {
+    const le::unit_law_values v = le::row_model_unit_law_values<L>(c.model, c.x0);
+    std::vector<entry> e = {{"parameters", v.parameters}, {"log-density", v.log_density}, {"weight", v.weight}};
+    if (v.n_components > 0) e.push_back({"components", v.component_log_density});
+    if (v.n_groups > 0) e.push_back({"groups", v.group_log_density}), e.push_back({"classes", v.class_probability});
+    if (!v.transformed_response.empty()) e.push_back({"response", v.transformed_response});
+    return e;
+  });
+}
+
+// the row passes of the first n_quantities quantities, in the order value, gradient, observed, expected,
+// and the values of the units
 template <class List>
 void compare_rows(const law_case& c, int n_quantities = 4) {
   const le::row_quantity q[] = {le::row_quantity::value, le::row_quantity::gradient,
@@ -204,6 +218,9 @@ void compare_rows(const law_case& c, int n_quantities = 4) {
     check_runs(list);
     check_equal(c.name + ", rows, quantity " + std::to_string(k), list, rows<le::law_table>(c, q[k]));
   }
+  const outcome list = unit_values<List>(c);
+  check_runs(list);
+  check_equal(c.name + ", values of the units", list, unit_values<le::law_table>(c));
 }
 
 template <class List>

@@ -1,0 +1,83 @@
+/**
+\addtogroup engine_unit_values
+
+### What it computes
+
+\ref laplace::engine::row_model_unit_law_values "row_model_unit_law_values()" takes a built model and its coordinates \f$x\f$ and returns, for each of the \f$n\f$ observation units, the law of its response. For unit \f$i\f$ the engine computes the linear predictors \f$\eta_i\f$ and the outputs of the nodes; the \f$P\f$ parameters \f$\theta_i\f$ of the law are read from these values. The result, a \ref laplace::engine::unit_law_values "unit_law_values" on the host, holds in the order of the data
+
+- `parameters`, the table \f$n \times P\f$ of the \f$\theta_{ij}\f$, natural parameters of the distrib in its own order;
+- `log_density`, the log-densities or log-masses \f$\ell_i = \log f(y_i; \theta_i)\f$, not multiplied by the weights;
+- `weight`, the weights \f$w_i\f$, equal to \f$1\f$ in a model without weights.
+
+The value of \ref laplace::engine::assemble_row_model "assemble_row_model()" is \f$-\sum_i w_i \ell_i\f$, without the latent class described below.
+
+```cpp
+#include <laplace/engine/unit_values.hpp>
+
+namespace le = laplace::engine;
+using laws = le::distrib_list<laplace::distrib::gaussian1_distrib>;
+
+const le::row_model model = le::build_row_model(spec, 2);
+const le::unit_law_values v = le::row_model_unit_law_values<laws>(model, x);
+const double sigma_3 = v.parameters[3 * v.n_params + 1];  // the standard deviation of unit 3
+```
+
+### What each kind of model gives
+
+| Model | `log_density` | Also |
+|---|---|---|
+| censored or truncated law | log-density of an exact response, log-probability of the interval of a censored one | |
+| vector response | joint log-density of the observed components; \f$0\f$ if every component is missing | |
+| response through a node, \ref engine_nodes_response | \f$\log f(z_i; \theta_i) + c_i\f$, with \f$z_i\f$ the transformed response and \f$c_i\f$ the contribution value of the model, the log Jacobian of the transformation | `transformed_response`: \f$z_i\f$ |
+| finite mixture of \f$K\f$ components | log-density of the mixture | `component_log_density`: the table \f$n \times K\f$ of \f$\ell_{ik} = \log f(y_i; \theta_{ik})\f$ |
+| recursion, \ref engine_nodes_recursion | log-density given the past of the series, at the filtered state | |
+| hidden Markov chain | the same: the weights of the mixture are the predicted probabilities of the states | `component_log_density`, one column per state |
+| latent class per group, \ref engine_latent_class | log-density of the mixture for the unit alone | `component_log_density`, `group_log_density`, `class_probability` |
+
+With a latent class the units of a group \f$g\f$ are dependent, so the log-likelihood is a sum over the groups and not over the units. With \f$\pi_k\f$ the probability of class \f$k\f$ in the group,
+
+\f[
+F_g = \log \sum_{k=0}^{K-1} \pi_k \prod_{i \in g} f(y_i; \theta_{ik})^{w_i}, \qquad
+p_{gk} = \pi_k \, e^{-F_g} \prod_{i \in g} f(y_i; \theta_{ik})^{w_i}.
+\f]
+
+`group_log_density` holds the \f$F_g\f$, and the value of the row pass is \f$-\sum_g F_g\f$; `class_probability` holds the \f$p_{gk}\f$, the probability of each class given the responses of the group. A group without units has \f$F_g = 0\f$ and probabilities NaN.
+
+### Lists, charts and refusals
+
+One kernel serves every kind of model, over the blocks of the model and on the scratch buffer of the row passes. A smooth of a moving value, a response through a node and a latent class therefore need no list of their kind. A recursion needs a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list", because the pass that filters its states runs first. The list can be \ref laplace::engine::law_table "law_table", for a model that carries its law; the law must then compile everything that the model needs, a smooth included, as for the other passes (\ref engine_law_table).
+
+On a model with coordinate charts \f$x\f$ holds the free coordinates, as in `assemble_row_model()`.
+
+The scaled score of a recursion may not exist at a unit, where the information of the law is not positive. The row pass then gives \f$+\infty\f$; here the units of the series up to that one keep their values and the later ones are NaN.
+
+Refused with `std::invalid_argument`: coordinates of the wrong number, a law that is not in the list or does not fit the model, a recursion on a list of another kind.
+
+### Accuracy
+
+The tests write the predictors, the parameters and the log-density of each unit on the host, from closed forms, and compare them with the kernel, for 19 models. The errors are \f$|a - b| / (1 + |b|)\f$, the largest over the units.
+
+| Model | parameters | log-density | \f$-\sum\f$ against the row pass |
+|---|---|---|---|
+| Gaussian, groups, weights, offset | 9.8e-17 | 2.6e-16 | 3.2e-16 |
+| Gaussian, two crossed groupings | 1.0e-16 | 4.2e-16 | 4.7e-16 |
+| Student t | 1.1e-16 | 2.2e-16 | 7.4e-16 |
+| Weibull, right-censored | 1.0e-16 | 4.9e-16 | 2.5e-16 |
+| smooths of moving values | 7.3e-17 | 1.7e-16 | 2.2e-16 |
+| response through a Box-Cox node | 0 | 3.1e-16 | 4.3e-16 |
+| parameter given by a formula | 1.5e-16 | 2.0e-15 | 0 |
+| mixture of two components | 1.5e-16 | 1.2e-15 | 1.5e-16 |
+| latent class per group | 1.8e-16 | 9.9e-16 | 0 |
+| bivariate Gaussian | 0 | 3.2e-16 | 1.9e-16 |
+| bivariate Gaussian, missing components | 0 | 3.2e-16 | 1.7e-16 |
+| bivariate Gaussian, second component censored | 0 | 1.7e-15 | 1.8e-16 |
+| bivariate Student t | 1.5e-16 | 1.4e-16 | 1.2e-16 |
+| Dirichlet | 1.7e-16 | 5.7e-16 | 0 |
+| `gas` | 1.0e-16 | 1.3e-16 | 8.2e-16 |
+| `gas_pq` | 9.9e-17 | 1.4e-16 | 5.8e-16 |
+| `gas_joint` | 8.7e-17 | 1.5e-16 | 3.6e-16 |
+| hidden Markov chain, 2 states | 6.8e-16 | 2.1e-16 | 1.4e-16 |
+| hidden Markov chain, 3 states | 1.1e-15 | 2.4e-16 | 0 |
+
+The last column compares the value of the row pass with the sum of the values returned. The runs are at 1, 2 and 4 threads, compiled with gcc. The largest error of the log-densities of the components is 1.5e-15, of the \f$F_g\f$ 4.1e-16 and of the \f$p_{gk}\f$ 5.1e-16.
+*/

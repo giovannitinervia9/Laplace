@@ -432,6 +432,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_outer_passes Outer passes
 \ingroup engine_assembly
 \brief Contractions of the third to fifth derivatives for the marginal criterion. */
+/** \defgroup engine_unit_values Values of the units
+\ingroup engine_assembly
+\brief The parameters of the law of every unit and its log-density. */
 /** \defgroup engine_inner Inner fit
 \ingroup engine
 \brief The penalized objective in the model coordinates and its minimization. */

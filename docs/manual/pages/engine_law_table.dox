@@ -17,6 +17,7 @@ The marginal criterion and the inner objectives need the law of a model, a distr
 | `natural_start()` | \ref laplace::engine::row_model_start_value "row_model_start_value()" |
 | `check_cumulants()` | whether a vector response has the pass against a third cumulant |
 | `recursion_path()` | the filtered states of a recursive model, `laplace::engine::recursion_path()` |
+| `unit_law_values_at()` | \ref laplace::engine::row_model_unit_law_values "row_model_unit_law_values()" |
 | `nonlinear_start_values()` | \ref laplace::engine::nonlinear_start_values "nonlinear_start_values()" |
 
 The coordinate charts of a recursion stay in the engine, which applies them before and after a pass, so an operation always reads the natural coordinates.
@@ -79,7 +80,7 @@ The lists can also be compiled in translation units of their own: the constructo
 
 ### Accuracy and tests
 
-A table calls the same functions as its list, so on one thread the numbers of the two are equal to the last digit. The tests compare the row passes, the starts, the inner fits, the criterion with its gradient and Hessian, and the outer fits, on twelve models: a Gaussian law, a gamma law with a formula, one and two smooths of a moving value, a response through a node, the same gamma model with its links written as formulas, a censored law, a vector response and a scalar one with a lasso under the cubic correction, a latent class per group, a score-driven recursion and a hidden Markov chain. With 8 threads the two were equal to the last digit as well; the tests accept a relative difference of \f$10^{-9}\f$ there, since sums of several threads may change order.
+A table calls the same functions as its list, so on one thread the numbers of the two are equal to the last digit. The tests compare the row passes, the values of the units, the starts, the inner fits, the criterion with its gradient and Hessian, and the outer fits, on twelve models: a Gaussian law, a gamma law with a formula, one and two smooths of a moving value, a response through a node, the same gamma model with its links written as formulas, a censored law, a vector response and a scalar one with a lasso under the cubic correction, a latent class per group, a score-driven recursion and a hidden Markov chain. With 8 threads the two were equal to the last digit as well; the tests accept a relative difference of \f$10^{-9}\f$ there, since sums of several threads may change order.
 
 The kernels that existed before the table do not change: the \f$338\f$ test cases of the engine and the \f$139\f$ of the recursions print the same numbers at one thread as before. The time of a fit through the table over the time through its list, both in one program that alternates them, has a median over the rounds between \f$0.988\f$ and \f$1.011\f$, for a Gaussian and a gamma law with \f$200\f$ and \f$20000\f$ rows on \f$1\f$ and \f$12\f$ threads. No cost is visible, and one of one or two per cent would not be seen. The tables are in `docs/numerics.md`.
 

@@ -54,6 +54,7 @@ TEST_CASE("engine law table: a smooth on a table of a plain list is refused by n
       ": the model needs a smooth of a value, which is not compiled for its law (law 0 of the table, compiled for: plain rows, a third cumulant); attach "
       "law_operations_on() with a smooth_distrib_list, alone or joined with other lists";
   check_uncompiled("rows", rows<le::law_table>(c, le::row_quantity::value), "assemble_row_model" + text);
+  check_uncompiled("values of the units", unit_values<le::law_table>(c), "row_model_unit_law_values" + text);
   check_uncompiled("start", start<le::law_table>(c), "row_model_start_value" + text);
   check_uncompiled("criterion", criterion<le::law_table>(c, {}), "row model" + text);
 }

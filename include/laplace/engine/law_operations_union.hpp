@@ -85,6 +85,10 @@ class law_operations_union final : public law_operations {
     return member(m, "recursion_path").recursion_path(m, x);
   }
 
+  unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const override {
+    return member(m, "row_model_unit_law_values").unit_law_values_at(m, x);
+  }
+
   std::vector<nonlinear_start> nonlinear_start_values(const row_model& m, const row_model_spec& s, int curve,
                                                       const penalty_set& penalties,
                                                       const nonlinear_start_options& options) const override {

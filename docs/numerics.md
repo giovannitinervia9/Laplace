@@ -22768,3 +22768,39 @@ $\mathcal I + S$ is equal to the assembled matrix to the last digit, and so is t
 **Counters.** How many steps of the proximal Newton are floored depends on the number of threads: 10, 2 and 13 at 1, 4 and 12 threads on the same lasso, whose start is indefinite and whose curvature is singular at the solution; a polishing step across a kink was met at 4 threads only.
 
 **Open.** No model of the tests makes these events happen at every number of threads: an integral over the kinks that is not finite, a fit certified on the floor of the curvature, iterations shifted, restricted or damped in a kinked fit, a decrement read from the proximal mapping, a polishing step across a kink. Their counters are compared at zero, or only printed. No time was measured.
+
+## The law of every unit of a built model (2026-12-25)
+
+**What.** `row_model_unit_law_values()` (`include/laplace/engine/unit_values.hpp`) returns for each unit the parameters $\theta_i$ of its law and its log-density $\ell_i$, which the row passes compute and do not keep; with a finite mixture the log-density of each component, with a latent class the contribution $F_g$ of each group and the probabilities $p_{gk}$ of its classes.
+
+**References.** The linear predictors are summed on the host from the design of the specification, and the parameters and the log-density are written from closed forms; the states of a recursion come from a filter written on the host. The errors are $|a - b| / (1 + |b|)$, the largest over the units. The last column compares minus the sum of the values with the value of the row pass.
+
+**Measured** (gcc 14.2, `-O3`), the largest error over runs at 1, 2 and 4 threads:
+
+| model | parameters | log-density | sum against the row pass |
+|---|---|---|---|
+| Gaussian, groups, weights, offset | 9.8e-17 | 2.6e-16 | 3.2e-16 |
+| Gaussian, two crossed groupings | 1.0e-16 | 4.2e-16 | 4.7e-16 |
+| Student t | 1.1e-16 | 2.2e-16 | 7.4e-16 |
+| Weibull, right-censored | 1.0e-16 | 4.9e-16 | 2.5e-16 |
+| smooths of moving values | 7.3e-17 | 1.7e-16 | 2.2e-16 |
+| response through a Box-Cox node | 0 | 3.1e-16 | 4.3e-16 |
+| parameter given by a formula | 1.5e-16 | 2.0e-15 | 0 |
+| mixture of two components | 1.5e-16 | 1.2e-15 | 1.5e-16 |
+| latent class per group | 1.8e-16 | 9.9e-16 | 0 |
+| bivariate Gaussian | 0 | 3.2e-16 | 1.9e-16 |
+| bivariate Gaussian, missing components | 0 | 3.2e-16 | 1.7e-16 |
+| bivariate Gaussian, second component censored | 0 | 1.7e-15 | 1.8e-16 |
+| bivariate Student t | 1.5e-16 | 1.4e-16 | 1.2e-16 |
+| Dirichlet | 1.7e-16 | 5.7e-16 | 0 |
+| `gas` | 1.0e-16 | 1.3e-16 | 8.2e-16 |
+| `gas_pq` | 9.9e-17 | 1.4e-16 | 5.8e-16 |
+| `gas_joint` | 8.7e-17 | 1.5e-16 | 3.6e-16 |
+| hidden Markov chain, 2 states | 6.8e-16 | 2.1e-16 | 1.4e-16 |
+| hidden Markov chain, 3 states | 1.1e-15 | 2.4e-16 | 0 |
+
+Log-densities of the components: 1.5e-15. $F_g$: 4.1e-16. $p_{gk}$: 5.1e-16, with two classes far apart (probabilities 0 and 1 to rounding) and close together (some between 0.1 and 0.9).
+
+**What it says.** Every error is a few roundings. The bounds of the tests are 1e-14 for the plain models and the hidden Markov chains, 1.6e-15 for the other recursions, 1e-12 for $p_{gk}$ and 1e-13 for the rest.
+
+**What was chosen.** One kernel serves every kind of model, so that a smooth, a response through a node and a latent class need no list of their kind; only a recursion does. Where the scaled score of a recursion does not exist, the later units of the series are NaN. **Open.** No time was measured. CUDA was not run.

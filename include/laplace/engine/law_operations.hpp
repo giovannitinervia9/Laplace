@@ -22,6 +22,7 @@
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/row_model.hpp>
+#include <laplace/engine/unit_values.hpp>
 #include <laplace/optimizers/newton.hpp>
 #include <laplace/optimizers/proximal_newton.hpp>
 
@@ -108,6 +109,10 @@ class law_operations {
 
   /// \brief The filtered states of a recursive model at `x` (recursion_path()).
   virtual std::vector<double> recursion_path(const row_model& m, const std::vector<double>& x) const = 0;
+
+  /// \brief The parameters and the log-density of every unit at `x`, before any coordinate chart
+  ///        (row_model_unit_law_values()).
+  virtual unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const = 0;
 
   /// \brief The starting values of a model with a nonlinear curve (nonlinear_start_values()).
   virtual std::vector<nonlinear_start> nonlinear_start_values(const row_model& m, const row_model_spec& s, int curve,
@@ -216,6 +221,11 @@ class law_operations_of final : public law_operations {
       (void)x;
       throw std::invalid_argument("recursion_path: the model has no recursion");
     }
+  }
+
+  unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const override {
+    check_compiled(m, "row_model_unit_law_values");
+    return detail_unit_values::unit_law_values_x<List>(m, x);
   }
 
   std::vector<nonlinear_start> nonlinear_start_values(const row_model& m, const row_model_spec& s, int curve,
@@ -346,6 +356,15 @@ inline void check_cumulant_model<law_table>(const row_model& m, const char* who)
 }
 
 }  // namespace detail_vector
+
+namespace detail_unit_values {
+
+template <>
+inline unit_law_values unit_law_values_x<law_table>(const row_model& m, const xview& x) {
+  return detail_law::model_law(m, "row_model_unit_law_values").unit_law_values_at(m, x);
+}
+
+}  // namespace detail_unit_values
 
 template <>
 inline std::vector<double> recursion_path<law_table>(const row_model& m, const std::vector<double>& x) {
