@@ -91,7 +91,7 @@ inline void check_equal(const std::string& name, const outcome& list, const outc
     long different = 0;
     double error = 0.0, size = 1.0;
     for (std::size_t j = 0; j < a.numbers.size(); ++j) {
-      CHECK(std::isfinite(a.numbers[j]));
+      CHECK((std::isfinite(a.numbers[j]) && std::isfinite(b.numbers[j])));
       different += !(a.numbers[j] == b.numbers[j]);
       error = std::max(error, std::abs(a.numbers[j] - b.numbers[j])), size = std::max(size, std::abs(a.numbers[j]));
     }
