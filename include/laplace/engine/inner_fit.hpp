@@ -333,9 +333,15 @@ template <class D>
 concept mv_declares_start_dense =
     requires(const D d, const distrib::distrib_mv_sample_summary& s, double* t) { d.start_value(s, t, t); };
 
+// a law without a start from the summary that gives all its parameters from the sample itself, as the copula does for
+// its components (mvpowerexp1 and mvpowerexp2 declare both starts, and only their theta comes from the sample)
+template <class D>
+concept mv_declares_start_sample = !mv_declares_start_dense<D> && !mv_declares_start_theta<D> &&
+                                   requires(const D d, const double* y, double* t) { d.start_value(y, 1, t); };
+
 template <distrib::multivariate_distrib D>
 std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
-  if constexpr (!mv_declares_start_dense<D> && !mv_declares_start_theta<D>) {
+  if constexpr (!mv_declares_start_dense<D> && !mv_declares_start_theta<D> && !mv_declares_start_sample<D>) {
     (void)m, (void)y, (void)data;
     throw std::invalid_argument("row_model_start_value: the model's distrib declares no start; give x0");
   } else {
@@ -384,6 +390,8 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
     double* const theta = out.data() + D_size;
     if constexpr (mv_declares_start_dense<D>) {
       law.start_value(s, theta, dense);
+    } else if constexpr (mv_declares_start_sample<D>) {
+      law.start_value(sample.data(), n, dense);
     } else {
       if (D_size != d)
         throw std::invalid_argument(
@@ -517,7 +525,8 @@ std::vector<double> natural_start(const row_model& m) {
  * unit and passed to the distrib's `start_value()` (using the sample mean for the dense parameters when the
  * distrib writes \f$\theta\f$ alone). With missing components (NaN), the mean and the variance of a coordinate in this
  * summary are those of its observed values, and the covariances are taken with each missing value at the mean. A censored
- * component is read as the middle of its interval, or as the finite end where the other is infinite.
+ * component is read as the middle of its interval, or as the finite end where the other is infinite. The Gaussian
+ * copula reads the sample itself (elliptical_copula_distrib::start_value()).
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.

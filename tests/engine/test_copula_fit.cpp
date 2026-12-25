@@ -1,6 +1,6 @@
 // Parameter recovery for a three-dimensional heterogeneous elliptical copula
-// (gaussian1, gamma1, weibull margins) and engine refusals (expected determinant
-// information and data-driven start value).
+// (gaussian1, gamma1, weibull margins) and the refusal of the expected information
+// in the determinant.
 #include <doctest/doctest.h>
 
 #include <laplace/bijector/scalar.hpp>
@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <random>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 namespace {
@@ -195,7 +194,7 @@ TEST_CASE("engine copula: 3D heterogeneous inner fit recovers parameters within 
   CHECK(grad_norm < nt.stop_rule.tolerance);
 }
 
-TEST_CASE("engine copula: refusals for expected determinant information and data-driven start") {
+TEST_CASE("engine copula: refusal of the expected determinant information") {
   constexpr int G = 3;
   constexpr int n = 12;
   const copula_law law(corr(2), {0, 1});
@@ -226,17 +225,6 @@ TEST_CASE("engine copula: refusals for expected determinant information and data
   s.distrib_instance = le::make_row_distrib_instance(law);
 
   const le::row_model m = le::build_row_model(s, 5, 8);
-
-  bool start_threw = false;
-  std::string start_msg;
-  try {
-    (void)le::row_model_start_value<copula_list>(m);
-  } catch (const std::exception& e) {
-    start_threw = true;
-    start_msg = e.what();
-  }
-  CHECK(start_threw);
-  CHECK(start_msg.find("give x0") != std::string::npos);
 
   const std::vector<le::penalty_term> pen = {engine_test::group_gaussian_prior(s, 0, 0, 1.0)};
   const std::vector<le::penalty_hyperparameter> hyper = {{engine_test::log_link()}};

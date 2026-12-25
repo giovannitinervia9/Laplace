@@ -29,7 +29,11 @@ All \f$P = \sum_{k=0}^{d-1} p_k + q\f$ scalar parameters are concatenated into a
 
 The law satisfies \ref laplace::distrib::multivariate_distrib "multivariate_distrib" with `normalization = distrib_normalization::proper` and `kind = distrib_kind::continuous`. Calling `theta_state(theta, w)` returns a `state_type` pointing at the caller workspace `w` of `state_size()` doubles, while `scratch_size()` returns \f$P^2\f$ doubles. When any component \f$y_k\f$ lies outside the support of its marginal law, `logpdf()` returns \f$-\infty\f$ and every derivative member writes quiet `NaN`.
 
-In the fitting engine (\ref engine_vector_rows "vector-response row passes"), `elliptical_copula_distrib\<E, D...\>` is passed like any multivariate distribution with `response_dimension = d` and `distrib_instance`. The caller must supply the initial point `x0`, and only observed information is supported.
+In the fitting engine (\ref engine_vector_rows "vector-response row passes"), `elliptical_copula_distrib\<E, D...\>` is passed like any multivariate distribution with `response_dimension = d` and `distrib_instance`. Without an initial point `x0`, the inner fit starts from `start_value()`. Only observed information is supported.
+
+## Starting values
+
+`start_value(y, n, par)` computes starting parameters on the host from a sample of \f$n\f$ units stored unit after unit. \f$\theta_k\f$ is the own start of the law of component \f$k\f$ on the \f$k\f$-th column (\ref distrib_start "Starting values"), and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix, so that every correlation starts at \f$0\f$. The correlation of the sample is not used, because explanatory variables shared by the components change it: two components whose means grow with the same variable look positively correlated even when their correlation at a given value of that variable is negative. `start_value()` throws `std::invalid_argument` when the law of a component declares no start (such as \ref distrib_finite_mixture "finite_mixture_distrib"), naming the component and the position of its law in `D...`.
 
 ## Derivative blocks and simulation
 

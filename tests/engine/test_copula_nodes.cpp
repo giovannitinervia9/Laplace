@@ -2,12 +2,16 @@
 // the correlation parameter is given by a formula reading an earlier link node.
 #include <doctest/doctest.h>
 
+#include <laplace/engine/inner_fit.hpp>
+
 #include "copula_instances.hpp"
 #include "vector_unit_checks.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -69,6 +73,15 @@ TEST_CASE("engine copula: correlation parameter through a formula of an earlier 
   s.distrib_instance = le::make_row_distrib_instance(c.law);
 
   c.model = le::build_row_model(s, P, 8);
+  // a parameter read by a formula has no start from the data
+  std::string start_message;
+  try {
+    (void)le::row_model_start_value<le::distrib_list<copula_law>>(c.model);
+  } catch (const std::invalid_argument& e) {
+    start_message = e.what();
+  }
+  CHECK(start_message.find("(a formula) has no start from the data") != std::string::npos);
+
   const int N = c.model.n_coordinates();
   c.x.resize(N);
   for (int j = 0; j < N; ++j) c.x[j] = rand_uniform(rng, -0.3, 0.3);

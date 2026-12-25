@@ -17,6 +17,7 @@
 #include <laplace/distrib/generic_normal_score.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/generic_rng.hpp>
+#include <laplace/distrib/generic_start.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
@@ -31,7 +32,9 @@
 #include <cstring>
 #include <initializer_list>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 namespace laplace::distrib {
 
@@ -66,6 +69,8 @@ template <class... D>
 struct margin_prototypes {
   template <class F>
   LAPLACE_HD void visit(int, F&&) const {}
+  template <class F>
+  void visit_host(int, F&&) const {}
 };
 
 template <class D, class... R>
@@ -84,12 +89,26 @@ struct margin_prototypes<D, R...> {
       tail.visit(code - 1, f);
     }
   }
+  // visit() for a function that runs on the host only
+  template <class F>
+  void visit_host(int code, F&& f) const {
+    if (code == 0) {
+      f(head);
+    } else {
+      tail.visit_host(code - 1, f);
+    }
+  }
 };
 
 template <class Dk>
 LAPLACE_HD Dk make_law(const Dk& proto, const double* theta) {
   return distrib_with_params(proto, theta);
 }
+
+// whether distrib_start_value(prototype, sample) exists for the law of a component
+template <class D>
+concept margin_declares_start = requires(const D& d, const std::vector<double>& y) { d.start_value(y); } ||
+                                requires(const D& d, const distrib_sample_summary& s) { d.start_value(s); };
 
 template <class D>
 constexpr void check_margin() {
@@ -349,6 +368,40 @@ struct elliptical_copula_distrib {
       }
       return true;
     }
+  }
+
+  /**
+   * \brief Starting parameters from a sample: each component's law from its own column, and correlations 0.
+   *
+   * \f$\theta_k\f$ is distrib_start_value() of the law of component \f$k\f$ on the sample
+   * \f$y_{0k}, \dots, y_{n-1,k}\f$, and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix.
+   * The correlation of the sample is not read: explanatory variables shared by the components change it, even
+   * in sign. Host-only.
+   *
+   * \param y Sample of `n` units, `dim()` values per unit, unit after unit.
+   * \param n Number of units.
+   * \param par Output parameter vector of length `param_size(0)`.
+   * \throws std::invalid_argument when the law of a component declares no start; the message names the
+   * component and the position of its law in `D...`.
+   * \see distrib_start_value(), \ref distrib_start
+   */
+  void start_value(const double* y, int n, double* par) const {
+    const int d = structure.dim;
+    std::vector<double> column(static_cast<std::size_t>(n));
+    for (int k = 0; k < d; ++k) {
+      for (int i = 0; i < n; ++i) column[i] = y[static_cast<std::size_t>(i) * d + k];
+      prototypes.visit_host(margin[k], [&](const auto& proto) {
+        if constexpr (detail_copula::margin_declares_start<std::remove_cvref_t<decltype(proto)>>) {
+          for (double v : distrib_param_values(distrib_start_value(proto, column))) *par++ = v;
+        } else {
+          throw std::invalid_argument("elliptical_copula_distrib: component " + std::to_string(k) + " has law " +
+                                      std::to_string(margin[k]) + " of the list, which declares no start; give x0");
+        }
+      });
+    }
+    std::vector<double> identity(static_cast<std::size_t>(pdmat::packed_size(d)), 0.0);
+    for (int k = 0; k < d; ++k) identity[pdmat::packed_index(k, k)] = 1.0;
+    structure.params_from_matrix(identity.data(), par);
   }
 
   /// Number of workspace doubles required by `rng()`.

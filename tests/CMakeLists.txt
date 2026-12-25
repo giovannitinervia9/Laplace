@@ -370,6 +370,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_copula_gaussian.cpp
   engine/test_copula_criterion.cpp
   engine/test_copula_fit.cpp
+  engine/test_copula_start.cpp
+  engine/test_vector_start.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp
