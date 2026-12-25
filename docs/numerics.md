@@ -22092,6 +22092,62 @@ The run of sample 7 stopped at the finite limit. When the open side is found the
 
 **What it says.** At a held average the likelihood often has two maxima, one where the positions hardly vary and one where they vary much; one search from the estimate finds the first. With two break-points the average may have no limit, because a law so wide that for many subjects the break-point is outside the data costs little. With two or more break-points a limit near the threshold can come out finite where the data set none; more points or another start are the check. 28 limits do not give a rate of misses. **Chosen:** the last rule. The intervals are computed by default whatever the number of break-points; an option leaves them out, and the message then says so.
 
+### Coverage of the interval of the average position
+
+**How.** 800 samples of 40 subjects with 18 Gaussian units and one break-point, 400 with a change of slope and 400 with a jump, fitted by merged histories from 5 places. The true value of the average is that of each sample. The profile intervals were computed after the fits. In each sample the average was also held at its true value and everything else estimated from three starts: the estimates, the estimates with widely spread positions, the true values. The best of the three gives the loss at the true value. gcc, 4 threads, other programs running.
+
+**Measured.** Every fit reported that it converged.
+
+| | slope | jump |
+|---|---|---|
+| Samples with both limits | 397 of 400 | 398 of 400 |
+| Profile interval contains the true value, of these | 362 (0.912) | 372 (0.935) |
+| Interval of the standard error, same samples | 353 (0.889) | 368 (0.925) |
+| Mean width, profile; standard error | 1.088; 0.988 | 0.607; 0.583 |
+| Limits worse than the fit from the true values by 0.10 or more in log-likelihood | 5 of 797, largest 0.50 | 0 of 797 |
+| Loss at the true value at most 1.92, all the samples | 365 of 400 (0.912) | 373 of 400 (0.932) |
+
+Twice the loss at the true value, against its law with many subjects (chi-squared, one degree of freedom):
+
+| | Mean (standard error) | Median | 0.90 quantile | 0.95 quantile |
+|---|---|---|---|---|
+| chi-squared | 1 | 0.45 | 2.71 | 3.84 |
+| slope, 40 subjects | 1.24 (0.09) | 0.60 | 3.28 | 5.08 |
+| jump, 40 subjects | 1.22 (0.09) | 0.61 | 3.21 | 4.31 |
+| slope, 160 subjects, 200 samples | 1.13 (0.12) | 0.48 | 2.92 | 4.65 |
+
+*The search is not the cause.* In all the 61 samples whose interval leaves the true value out, the loss there is above 1.92 also from the best of the three starts. None of the five limits that are worse than the fit from the true values changes whether that value is inside: one sample is outside with a loss of 2.54, four are inside with losses of 0.10 to 0.63.
+
+*Bias.* The estimate is above the true value by 0.057 on average (standard error 0.016) with a slope, about a quarter of its standard error, which adds about 0.05 to the mean of twice the loss; by 0.007 (0.008) with a jump.
+
+*Samples without a limit.* In three with a slope and two with a jump the 12 searches of a side ended before one settled at the limit; in one of the jumps on both sides.
+
+*Fits at a lower maximum.* These fits were made with the intervals left out, and two of the 400 with a jump had converged at a lower maximum. In the first the log-likelihood is 1.70 higher at an average of 5.03, where the positions hardly vary among the subjects given their explanatory variable, than at that of the fit, 5.17; in the second it is 0.13 higher next to the estimate, on a narrow peak. With the intervals, as the library does by default, their search finds both higher maxima and the fit goes on from there. The first then converges, with a lower limit and without an upper one; the second is reported as not converged. The held fits looked at the true value only, so these two are the cases found, not a count.
+
+**What it says.** With 40 subjects the interval covers less than 0.95, 0.91 with a slope and 0.93 with a jump, because the loss at the true value is larger than its law with many subjects says, by a factor of 1.1 to 1.35 at the mean, the median and the two quantiles; the search does not lower the coverage. Multiplied by that mean, the threshold would cover 0.94 and 0.96 of the same samples. With 160 subjects the mean is nearer to 1 and the slope shows no bias (0.003, standard error 0.010), but 0.93 of 200 samples are covered and the difference between 1.24 and 1.13 is smaller than its standard error, so these samples do not show how fast the approximation improves. A second possible cause, the standard deviation of the position estimated too small, is not separated here. **Chosen:** the threshold stays 1.92, and the manual gives the coverage.
+
+### Two break-points, by points
+
+**How.** The samples of the previous tables with two changes of slope (0.35 and -0.35) or two jumps (0.9 and -0.9) at positions with averages 3.33 and 6.67, 14 estimated entries, weighted points, 10 starts from 5 places. gcc, 5 threads, other programs running.
+
+**Measured.** Every fit converged. The numerical error is in standard errors (limit 0.1). A first search is counted as far when it ends more than 10 below the log-likelihood of the fit.
+
+| Term | Samples | Converged | Median time (least, largest), s | Median rounds | Largest numerical error | Fits with 4096, 8192, 16384 points | First searches that end far, of 10 |
+|---|---|---|---|---|---|---|---|
+| slope | 12 | 12 | 379 (158, 563) | 150 | 0.090 | 7, 3, 2 | 3 to 8 |
+| jump | 6 | 6 | 220 (164, 279) | 120 | 0.082 | 5, 1, 0 | 9 or 10 |
+
+Samples whose 95 per cent interval from the standard error contains the true value, of those with a standard error, and mean estimates; a standard deviation at its limit has none:
+
+| Entry | True value | slope: covered | slope: mean | jump: covered | jump: mean |
+|---|---|---|---|---|---|
+| standard deviation of the first position | 0.700 | 10 of 10 | 0.628 | 6 of 6 | 0.649 |
+| standard deviation of the second position | 0.700 | 5 of 6 | 0.800 | 5 of 6 | 0.648 |
+| level of the first position | 3.333 | 9 of 12 | 3.295 | 5 of 6 | 3.246 |
+| level of the second position | 6.667 | 9 of 12 | 6.352 | 6 of 6 | 6.547 |
+
+**What it says.** The fit by points converges on every sample, at about a hundred times the time of the merged histories with one break-point. The samples are too few for a coverage. With a slope the interval of a level misses the true value in 4 of the 8 cases where the standard deviation of that position is held at its limit, and in 2 of the other 16: the standard error takes that deviation as known and is then too small.
+
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 
 **What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.
