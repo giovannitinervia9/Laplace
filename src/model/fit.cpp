@@ -1,0 +1,373 @@
+// fit(): the two routes through the engine, and what is read from it at the end.
+#include "fit_setup.hpp"
+
+#include "name_list.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <utility>
+
+namespace laplace::model {
+
+namespace detail_fit {
+
+namespace {
+
+using code = model_error_code;
+using optimizers::optimizer_point;
+using optimizers::optimizer_vector;
+
+// Calls the user's function after each step of a search, and keeps the exception that it throws apart from the engine's.
+class progress_caller {
+ public:
+  explicit progress_caller(const fit_progress_callback& f) : call_(f), began_(std::chrono::steady_clock::now()) {}
+
+  optimizers::optimizer_trace trace(fit_phase phase) {
+    if (!call_) return {};
+    return [this, phase](const optimizers::optimizer_trace_point& p) {
+      if (phase == fit_phase::coefficient_search && p.iteration == 1) ++searches_;
+      try {
+        if (call_({.phase = phase, .iteration = p.iteration, .coefficient_searches = searches_, .value = p.value,
+                   .decrement = p.decrement, .elapsed_seconds = seconds()}) == fit_request::stop)
+          throw model_error(code::unsupported_combination, {}, "a fit cannot be stopped in this version",
+                            "Set a budget with the option `iteration_budget`, or throw an exception to abandon the fit");
+      } catch (...) {
+        thrown_ = std::current_exception();
+        throw;
+      }
+    };
+  }
+  double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count(); }
+  const std::exception_ptr& thrown() const { return thrown_; }
+
+ private:
+  const fit_progress_callback& call_;
+  std::chrono::steady_clock::time_point began_;
+  std::exception_ptr thrown_;
+  long searches_ = 0;
+};
+
+optimizer_vector host_copy(const numbers& v) {
+  optimizer_vector o("laplace::model::fit", v.size());
+  std::ranges::copy(v, o.data());
+  return o;
+}
+numbers to_numbers(const optimizer_point& v) { return {v.data(), v.data() + v.extent(0)}; }
+
+double log_likelihood_at(const engine::row_model& m, const numbers& x) {
+  Kokkos::View<double*, engine::row_model_view::mem> at("laplace::model::fit_end", x.size());
+  auto host = Kokkos::create_mirror_view(at);
+  std::ranges::copy(x, host.data());
+  Kokkos::deep_copy(at, host);
+  engine::row_assembly a;
+  engine::assemble_row_model<engine::law_table>(m, at, engine::row_quantity::value, a);
+  return -a.value;
+}
+
+search_summary summary_of(const optimizers::optimizer_report& r, double tolerance) {
+  return {.status = status_text(r.status), .value = r.value, .decrement = r.decrement, .tolerance = tolerance,
+          .iterations = r.iterations, .value_evaluations = r.value_evaluations,
+          .gradient_evaluations = r.gradient_evaluations, .curvature_evaluations = r.curvature_evaluations};
+}
+
+engine::row_curvature engine_curvature(curvature_kind k) {
+  switch (k) {
+    case curvature_kind::observed: return engine::row_curvature::observed;
+    case curvature_kind::expected: return engine::row_curvature::expected;
+    default: return engine::row_curvature::observed_else_expected;
+  }
+}
+
+// The variances, the coordinates that nothing determines and the centred constants. `entry(j)` is the diagonal of the
+// inverse P of the curvature, `times(w)` is P w, `slope(w)` the derivative of w' x in u; `held(j)` says that the inverse
+// has a zero row there.
+template <class Entry, class Times, class Slope>
+void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& times, Slope&& slope) {
+  const std::size_t n = o.x.size();
+  numbers diagonal(n, 0.0);
+  for (const engine::symmetric_entries* e : {&o.information, &o.penalty_curvature})
+    for (std::size_t q = 0; q < e->value.size(); ++q)
+      if (e->row[q] == e->column[q]) diagonal[static_cast<std::size_t>(e->row[q])] += e->value[q];
+  o.variance.assign(n, nan);
+  for (std::size_t j = 0; j < n; ++j) {
+    if (s.roles[j] != integrated || o.at_kink[j]) continue;
+    o.variance[j] = entry(static_cast<int>(j));
+    if (o.variance[j] * diagonal[j] > 1e12) o.undetermined.push_back(static_cast<int>(j));
+  }
+  for (const centred_intercept& c : s.centred) {
+    numbers w(n, 0.0);
+    w[static_cast<std::size_t>(c.coordinate)] = 1.0;
+    for (const auto& [j, mean] : c.means) w[static_cast<std::size_t>(j)] = mean;
+    const numbers p = times(w);
+    double v = 0.0;
+    for (std::size_t j = 0; j < n; ++j) v += w[j] * p[j];
+    o.centred_variance.push_back(v);
+    // without a coordinate on the criterion the standard error is the one given u, as for the other coefficients
+    const bool with_u = std::ranges::any_of(s.on_criterion, [&](int j) { return w[static_cast<std::size_t>(j)] != 0.0; });
+    o.centred_slope.push_back(with_u ? slope(w) : numbers{});
+  }
+}
+
+fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options,
+                              planned_options& used, progress_caller& progress) {
+  fit_outcome o;
+  o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
+  o.outer_tolerance = options.outer_tolerance.value_or(o.outer_tolerance);
+  const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(s.penalties);
+  optimizers::newton_optimizer<> inner, outer;
+  inner.stop_rule.tolerance = o.inner_tolerance;
+  outer.stop_rule.tolerance = o.outer_tolerance;
+  if (options.iteration_budget) outer.max_iterations = *options.iteration_budget;
+  inner.trace = progress.trace(fit_phase::coefficient_search);
+  outer.trace = progress.trace(fit_phase::criterion_search);
+  const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+  engine::law_criterion c(s.model, terms, hyper, s.on_criterion, s.fixed,
+                          s.starts.front(), inner);
+  if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
+  if (plan.options.determinant_information == information_kind::expected)
+    c.set_determinant_information(engine::marginal_determinant_information::expected);
+  c.set_kink_orthant_limit(plan.options.kink_orthant_limit);
+  if (plan.options.kink_integral)
+    c.set_kink_integral(*plan.options.kink_integral == kink_integral_kind::orthant_sum
+                            ? engine::marginal_kink_integral::orthant_sum
+                            : engine::marginal_kink_integral::expectation_propagation);
+  if (plan.options.kink_correction)
+    c.set_kink_correction(*plan.options.kink_correction == kink_correction_kind::none ? engine::marginal_kink_correction::none
+                                                                                     : engine::marginal_kink_correction::cubic);
+  const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
+    return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
+  });
+  if (kinked) {
+    used.kink_integral = c.kink_integral_in_use() == engine::marginal_kink_integral::orthant_sum
+                             ? kink_integral_kind::orthant_sum
+                             : kink_integral_kind::expectation_propagation;
+    used.kink_correction =
+        c.kink_correction_in_use() == engine::marginal_kink_correction::none ? kink_correction_kind::none : kink_correction_kind::cubic;
+  }
+
+  // the start: of several, the one where the criterion is lowest
+  const auto outer_start = [&](const numbers& hyper_start, const numbers& x) {
+    numbers u = hyper_start;
+    for (const int j : s.on_criterion) u.push_back(x[static_cast<std::size_t>(j)]);
+    return u;
+  };
+  numbers u0 = outer_start(s.hyper_start, s.starts.front());
+  if (s.starts.size() > 1) {
+    double lowest = std::numeric_limits<double>::infinity();
+    for (const numbers& x : s.starts) {
+      const numbers u = outer_start(s.hyper_start, x);
+      const double v = c.value(host_copy(u));
+      if (v < lowest) lowest = v, u0 = u;
+    }
+    o.starts_tried = static_cast<int>(s.starts.size());
+  }
+  engine::marginal_fit_report r = engine::fit_marginal(c, host_copy(u0), outer);
+  if (r.optimizer.status == optimizers::optimizer_status::start_not_admissible && !s.second_hyper_start.empty()) {
+    r = engine::fit_marginal(c, host_copy(outer_start(s.second_hyper_start, s.starts.front())), outer);
+    ++o.starts_tried;
+  }
+  if (!r.criterion_at_optimum) (void)c.value(r.optimizer.point);
+
+  o.criterion_search = r.optimizer;
+  o.value = r.optimizer.value;
+  o.u = to_numbers(r.optimizer.point);
+  o.x = c.has_point() || r.inner_point_at_optimum.empty() ? c.inner_point() : r.inner_point_at_optimum;
+  for (std::size_t k = 0; k < s.on_criterion.size(); ++k)
+    o.x[static_cast<std::size_t>(s.on_criterion[k])] = o.u[s.penalties.coordinates.size() + k];
+  o.conditional = log_likelihood_at(s.model, o.x);
+  o.at_kink.assign(o.x.size(), 0);
+  o.variance.assign(o.x.size(), nan);
+  o.coefficient_search.tolerance = o.inner_tolerance;
+  if (c.has_point()) {
+    o.coefficient_search.value = c.inner_value();
+    o.coefficient_search.decrement = c.inner_decrement();
+    const double resolution = std::numeric_limits<double>::epsilon() * std::abs(o.coefficient_search.value);
+    o.coefficient_search_ended_well = o.coefficient_search.decrement <= 10.0 * std::max(o.inner_tolerance, resolution);
+    o.coefficient_search.status = o.coefficient_search_ended_well ? "converged" : "not_converged";
+    o.coefficient_pivots = c.inner_curvature_pivots();
+    o.determinant_pivots = c.determinant_pivots();
+    o.information = c.log_likelihood_information();
+    o.penalty_curvature = c.penalty_curvature();
+    o.kinks = c.coordinates_at_kinks();
+    for (const std::vector<int>& k : o.kinks)
+      if (k.size() == 1) o.at_kink[static_cast<std::size_t>(k.front())] = 1;
+    constexpr auto off = engine::inner_curvature_directions::off_kinks;
+    read_inverse(
+        s, o, [&](int j) { return c.inverse_curvature_entry(j, j, off); },
+        [&](const numbers& w) { return c.inverse_curvature_times(w, off); },
+        [&](const numbers& w) { return c.mode_derivative_transpose_times(w); });
+    // ponytail: dense, left out above 10^7 numbers; I9 can solve again from the information and the curvature
+    if (o.x.size() * o.u.size() <= 10'000'000) o.mode_derivative = c.mode_derivative_matrix();
+  } else {
+    o.coefficient_search_ended_well = false;
+    o.coefficient_search.status = status_text(c.counts().last_inner_failure);
+  }
+  o.criterion_gradient = to_numbers(r.optimizer.gradient);
+  if (r.outer_hessian_available) o.criterion_hessian = r.outer_hessian;
+
+  o.counts = c.counts();
+  o.coefficient_search.iterations = o.counts.inner_iterations;
+  o.coefficient_search.value_evaluations = o.counts.inner_kernels.calls[0];
+  o.coefficient_search.gradient_evaluations = o.counts.inner_kernels.calls[1];
+  o.coefficient_search.curvature_evaluations =
+      o.counts.inner_kernels.calls[2] + o.counts.inner_kernels.calls[3] + o.counts.inner_kernels.calls[4];
+
+  // The boundaries last, because they move the criterion. Where V flattens its slope and curvature vanish together, and
+  // V two units further on is no larger; a point that is only badly determined has a minimum, and V rises.
+  if (optimizers::optimizer_succeeded(r.optimizer.status) && !o.criterion_hessian.empty()) {
+    const double tolerance = o.outer_tolerance;
+    for (std::size_t a = 0; a < o.u.size(); ++a) {
+      const double g = o.criterion_gradient[a];
+      if (!(o.criterion_hessian[a * (o.u.size() + 1)] < 200.0 * tolerance) || g == 0.0) continue;
+      const int direction = g > 0.0 ? -1 : 1;
+      numbers further = o.u;
+      further[a] += 2.0 * direction;
+      if (!(c.value(host_copy(further)) <= o.value + 10.0 * tolerance)) continue;
+      o.boundary.push_back({.direction = direction});
+      o.boundary_index.push_back(static_cast<int>(a));
+    }
+  }
+  return o;
+}
+
+fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, const fit_options& options,
+                                progress_caller& progress) {
+  fit_outcome o;
+  o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
+  const engine::row_curvature curvature = engine_curvature(plan.options.inner_curvature);
+  const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+  using matrix = optimizers::sparse_curvature_matrix;
+
+  const auto run = [&](auto& objective, auto newton) {
+    newton.stop_rule.tolerance = o.inner_tolerance;
+    if (options.iteration_budget) newton.max_iterations = *options.iteration_budget;
+    newton.trace = progress.trace(fit_phase::coefficient_search);
+    std::optional<engine::inner_fit_report> best;
+    for (const numbers& x : s.starts) {
+      engine::inner_fit_report r = engine::fit_inner(objective, optimizer_point(host_copy(x)), newton);
+      const auto rank = [](const engine::inner_fit_report& f) {
+        return std::pair(!optimizers::optimizer_succeeded(f.optimizer.status),
+                         std::isfinite(f.optimizer.value) ? f.optimizer.value : std::numeric_limits<double>::infinity());
+      };
+      if (!best || rank(r) < rank(*best)) best = std::move(r);
+    }
+    o.starts_tried = static_cast<int>(s.starts.size());
+    o.x = to_numbers(best->optimizer.point);
+    o.value = best->optimizer.value;
+    o.conditional = log_likelihood_at(s.model, o.x);
+    o.coefficient_search = summary_of(best->optimizer, o.inner_tolerance);
+    o.coefficient_search_ended_well = optimizers::optimizer_succeeded(best->optimizer.status);
+    o.counts.inner_kernels = best->kernels;
+    o.at_kink.assign(o.x.size(), 0);
+    o.variance.assign(o.x.size(), nan);
+    try {
+      engine::factorized_inner_curvature<engine::law_table> k(objective, best->optimizer.point, s.fixed);
+      o.coefficient_pivots = k.pivots();
+      o.information = k.log_likelihood_information();
+      o.penalty_curvature = k.penalty_curvature();
+      for (std::size_t j = 0; j < o.x.size(); ++j)
+        if (s.roles[j] && k.is_held(static_cast<int>(j))) o.at_kink[j] = 1, o.kinks.push_back({static_cast<int>(j)});
+      read_inverse(
+          s, o, [&](int j) { return k.inverse_curvature_entry(j, j); },
+          [&](const numbers& w) { return k.inverse_curvature_times(w); }, [](const numbers&) { return numbers{}; });
+    } catch (const std::invalid_argument&) {
+      // no factor, or kinks without a second derivative: the certificate says it, and there are no standard errors
+    }
+  };
+  bool kinked = false;
+  for (const engine::penalty_term& t : terms) {
+    if (t.penalty->kinks() == penalty::penalty_kink_geometry::none) continue;
+    kinked = true;
+    if (t.penalty->kinks() == penalty::penalty_kink_geometry::radial ||
+        t.penalty->kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
+      o.curvature_has_factor_by_design = false;
+  }
+  if (kinked) {
+    engine::law_composite_objective<matrix> objective(s.model, terms, {}, curvature, s.fixed);
+    run(objective, optimizers::proximal_newton_optimizer<>{});
+  } else {
+    engine::law_objective<matrix> objective(s.model, terms, {}, curvature, s.fixed);
+    run(objective, optimizers::newton_optimizer<>{});
+  }
+  return o;
+}
+
+}  // namespace
+
+std::string status_text(optimizers::optimizer_status status) {
+  using enum optimizers::optimizer_status;
+  switch (status) {
+    case converged: return "converged";
+    case converged_at_resolution: return "converged_at_resolution";
+    case stopped_on_change: return "stopped_on_change";
+    case stalled: return "stalled";
+    case iteration_budget: return "iteration_budget";
+    case evaluation_budget: return "evaluation_budget";
+    case line_search_failed: return "line_search_failed";
+    case start_not_admissible: return "start_not_admissible";
+  }
+  return "unknown";
+}
+
+}  // namespace detail_fit
+
+fitted_model fit(const model_description& model, const data_table& data, const fit_options& options,
+                 const fit_progress_callback& callback) {
+  using namespace detail_fit;
+  progress_caller progress(callback);
+  auto d = std::make_shared<fitted_model_data>();
+  d->description = model;
+  d->plan = check(model, data, options);
+  if (!Kokkos::is_initialized())
+    throw model_error(code::missing_statement, {}, "the library is not started", "Call `Kokkos::initialize()` first");
+  if (const int running = Kokkos::DefaultHostExecutionSpace().concurrency(); options.threads && *options.threads != running)
+    throw model_error(code::not_applicable, {},
+                      "option `threads`: the program runs on " + std::to_string(running) +
+                          " threads, a number fixed when it started",
+                      "Leave the option out, or start the program with the number that you want");
+  std::optional<fit_setup> s;
+  try {
+    s = prepare_fit(model, data, d->plan, options);
+    d->criterion.options = d->plan.options;
+    const bool marginal = d->plan.route == fit_route::marginal_criterion;
+    fit_outcome o = marginal ? maximize_marginal(*s, d->plan, options, d->criterion.options, progress)
+                             : maximize_likelihood(*s, d->plan, options, progress);
+    d->criterion.kind = marginal ? criterion_kind::laplace_marginal : criterion_kind::penalized_likelihood;
+    d->criterion.value = o.value;
+    d->conditional_log_likelihood = o.conditional;
+    const criterion_covariance w = invert_criterion_hessian(o);
+    d->certificate = make_certificate(*s, o, w);
+    write_tables(*s, o, w, *d);
+
+    d->x = std::move(o.x), d->u = std::move(o.u);
+    d->at_kink = std::move(o.at_kink);
+    d->criterion_hessian = std::move(o.criterion_hessian);
+    d->mode_derivative = std::move(o.mode_derivative);
+    d->information = std::move(o.information), d->penalty_curvature = std::move(o.penalty_curvature);
+  } catch (const std::logic_error& e) {  // the engine refuses with invalid_argument, logic_error and out_of_range
+    if (progress.thrown()) std::rethrow_exception(progress.thrown());
+    throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d->plan.rows);
+  }
+  d->response_dimension = s->lowered.spec.response_dimension;
+  d->data_rows = data.rows();
+  d->form_request = s->form_request;
+  d->roles = std::move(s->roles), d->on_criterion = std::move(s->on_criterion), d->centred = std::move(s->centred);
+  d->smooth_products = std::move(s->smooth_products);
+  d->lowered = std::move(s->lowered);
+  // of the rows, what lower_new_rows() reads: the response of the first one
+  engine::row_model_spec first;
+  first.response_dimension = d->response_dimension;
+  first.y.assign(d->lowered.spec.y.begin(), d->lowered.spec.y.begin() + d->response_dimension);
+  d->lowered.spec = std::move(first);
+  d->lowered.value_bases.clear();  // only the specification points at them
+  d->penalties = std::move(s->penalties);
+  d->certificate.elapsed_seconds = progress.seconds();
+  return fitted_model(std::move(d));
+}
+
+}  // namespace laplace::model

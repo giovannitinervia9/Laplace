@@ -296,6 +296,16 @@ add_library(laplace_compiled_laws OBJECT EXCLUDE_FROM_ALL ${LAPLACE_LAW_UNIT_SOU
 add_library(Laplace::compiled_laws ALIAS laplace_compiled_laws)
 target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model)
 
+# From a description and its data to a fitted model (include/laplace/model/fit.hpp). It runs the engine on the table of
+# operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such
+# as Laplace::compiled_laws.
+set(laplace_fit_sources src/model/fit.cpp src/model/fit_setup.cpp src/model/fit_certificate.cpp
+  src/model/fitted_tables.cpp src/model/fit_errors.cpp)
+laplace_kokkos_sources(${laplace_fit_sources})
+add_library(laplace_fit STATIC ${laplace_fit_sources})
+add_library(Laplace::fit ALIAS laplace_fit)
+target_link_libraries(laplace_fit PUBLIC laplace_lowering laplace_engine laplace_dense)
+
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)

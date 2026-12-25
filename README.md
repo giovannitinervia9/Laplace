@@ -141,16 +141,17 @@ include/laplace/       the library headers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
   formula/             formulas given as text: compiler interface, primitives, evaluation
-  model/               the data, the description of a model by name, its validation and plan, the catalogue of laws
-                       and the engine's model of a description
+  model/               the data, the description of a model by name, its validation and plan, the catalogue of laws,
+                       the engine's model of a description, and its fit
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
 src/model/             the data, the description of a model by name, its validation and plan, the catalogue of laws (compiled,
                        standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
                        the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
-                       builds the engine's model and finds its penalized blocks
+                       builds the engine's model and finds its penalized blocks; fit*.cpp run the engine and
+                       write the tables of the fit
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
-                       laplace_tests_model, laplace_tests_laws)
+                       laplace_tests_model, laplace_tests_laws, laplace_tests_fit)
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
 tools/reference/       Python scripts that write tests/data/reference

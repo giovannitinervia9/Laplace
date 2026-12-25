@@ -1,0 +1,179 @@
+// The result of a fit: the tables of the estimates, the certificate that says what the fit reached, the likelihood and the
+// criterion. The header reads the standard library and laplace/model/ only.
+#pragma once
+
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <laplace/model/description.hpp>
+#include <laplace/model/model_plan.hpp>
+#include <laplace/model/result_table.hpp>
+
+namespace laplace::model {
+
+/// \ingroup model_fits
+/// \brief What a fit reached.
+enum class certificate_state {
+  converged,      ///< a minimum of what the fit minimizes
+  boundary,       ///< as `converged`, with coordinates whose estimate is at the end of their domain
+  not_converged,  ///< the search ended before a minimum
+  unknown         ///< the search ended well, and a check of the point could not be made or failed
+};
+
+/// \ingroup model_fits
+/// \brief One search: over the criterion, or over the coefficients.
+struct search_summary {
+  std::string status;                                              ///< how the optimizer ended, such as `converged` or `iteration_budget`
+  double value = std::numeric_limits<double>::quiet_NaN();         ///< the function minimized, at the end
+  double decrement = std::numeric_limits<double>::quiet_NaN();     ///< the decrease that one more step predicts, in units of the log-likelihood
+  double tolerance = std::numeric_limits<double>::quiet_NaN();     ///< what the decrement was compared with
+  long iterations = 0;                                             ///< the iterations; of the coefficients under a criterion: of all their searches
+  long value_evaluations = 0;                                      ///< evaluations of the function
+  long gradient_evaluations = 0;                                   ///< evaluations of its gradient
+  long curvature_evaluations = 0;                                  ///< evaluations of its second derivative
+};
+
+/// \ingroup model_fits
+/// \brief The factor of a symmetric matrix.
+struct curvature_summary {
+  bool positive_definite = false;                                      ///< whether the matrix has a factor
+  double smallest_pivot = std::numeric_limits<double>::quiet_NaN();    ///< the smallest pivot
+  double largest_pivot = std::numeric_limits<double>::quiet_NaN();     ///< the largest pivot
+};
+
+/// \ingroup model_fits
+/// \brief The kind of a certificate_event.
+enum class certificate_event_kind {
+  fallback,          ///< a step or a number came from the second choice of a method
+  inexact_integral,  ///< an integral was approximated beyond the Laplace approximation
+  failed_evaluation  ///< the criterion had no value at a point that the search tried
+};
+
+/// \ingroup model_fits
+/// \brief Something that happened during a fit and that its result does not show.
+struct certificate_event {
+  certificate_event_kind kind = certificate_event_kind::fallback;  ///< the kind
+  std::string name;                                                ///< a name that does not change between versions
+  long count = 0;                                                  ///< how many times
+  std::string text;                                                ///< a sentence
+};
+
+/// \ingroup model_fits
+/// \brief A number on the criterion whose estimate is at the end of its domain.
+struct boundary_coordinate {
+  std::string owner;                                        ///< the equation and the term, or the block
+  std::string name;                                         ///< the hyperparameter, or the label of the coefficient
+  double value = std::numeric_limits<double>::quiet_NaN();  ///< where the search stopped, on the natural scale
+  int direction = 0;                                        ///< 1 or -1: where the criterion no longer changes, on the free scale
+};
+
+/// \ingroup model_fits
+/// \brief What a fit reached, and how.
+///
+/// It is about the point where the fit ended: another point may be better.
+struct fit_certificate {
+  certificate_state state = certificate_state::unknown;  ///< what the fit reached
+  std::string reason;                                    ///< why, in a sentence
+  bool stopped_by_request = false;                       ///< the callback of fit() asked to stop
+  fit_route route = fit_route::marginal_criterion;       ///< what the fit maximized
+  std::optional<search_summary> criterion_search;        ///< the search over the criterion; not set: nothing is on it
+  search_summary coefficient_search;                     ///< the search over the coefficients, at the estimate
+  curvature_summary coefficient_curvature;               ///< the second derivative of what that search minimizes
+  std::optional<curvature_summary> determinant_curvature;  ///< the matrix whose determinant the criterion has
+  std::optional<curvature_summary> criterion_curvature;  ///< the second derivative of the criterion, without the coordinates of `boundary`
+  std::vector<boundary_coordinate> boundary;             ///< the estimates at the end of their domain
+  std::vector<std::string> coefficients_at_kink;         ///< the coefficients, or sums of coefficients, that sit at the kink of their penalty
+  std::vector<certificate_event> events;                 ///< what happened on the way
+  int starts_tried = 1;                                  ///< the number of starting points at which the function was computed
+  double elapsed_seconds = 0.0;                          ///< the time of fit()
+};
+
+/// \ingroup model_fits
+/// \brief Which likelihood a number is.
+enum class likelihood_kind {
+  conditional,  ///< of the response, given every coefficient at its estimate
+  marginal      ///< with the integrated coefficients integrated out by the Laplace approximation
+};
+
+/// \ingroup model_fits
+/// \brief The logarithm of a likelihood.
+struct fitted_likelihood {
+  likelihood_kind kind = likelihood_kind::conditional;  ///< which one
+  double value = std::numeric_limits<double>::quiet_NaN();  ///< its logarithm
+};
+
+/// \ingroup model_fits
+/// \brief The function that a fit minimizes.
+enum class criterion_kind {
+  penalized_likelihood,  ///< minus the log-likelihood plus the penalties
+  laplace_marginal       ///< minus the logarithm of the marginal likelihood by the Laplace approximation
+};
+
+/// \ingroup model_fits
+/// \brief The value of the function that the fit minimized, with every option that changes it.
+struct fitted_criterion {
+  criterion_kind kind = criterion_kind::laplace_marginal;   ///< which function
+  double value = std::numeric_limits<double>::quiet_NaN();  ///< its value: a smaller one is better
+  planned_options options;                                  ///< the options; what the library chose is written in them
+};
+
+struct fitted_model_data;
+
+/// \ingroup model_fits
+/// \brief A fitted model, as fit() returns it.
+///
+/// Copies share the same constant numbers. Of the data it holds the response of the first row, which lower_new_rows() reads,
+/// and what the model learned from the columns, such as the levels of the factors and the knots of the smooths.
+class fitted_model {
+ public:
+  /// \brief The coefficients, one row each.
+  ///
+  /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `role` (`integrated`, `on_criterion` or `held`)
+  /// and `state` (`estimated`, `held`, `at_kink` or `boundary`). The coefficients of a block have an empty `equation`. The
+  /// coordinates that only the engine needs (lowered_coordinate::placeholder) have no row.
+  const result_table& coefficient_table() const;
+  /// \brief The hyperparameters, one row for each block of coefficients that reads one.
+  ///
+  /// Columns: `equation`, `term`, `part`, `name`, `estimate`, `standard_error`, `free_estimate`, `free_standard_error`,
+  /// `state` (`estimated`, `held` or `boundary`) and `shared_name`.
+  const result_table& hyper_table() const;
+  /// \brief The parameters of the law that are one number, on their natural scale.
+  ///
+  /// Columns: `parameter`, `estimate`, `standard_error` and `state` (`estimated`, `held` or `boundary`). A parameter with
+  /// an equation for each component has a row for each, such as `mu[2]`.
+  const result_table& constant_parameter_table() const;
+  /// \brief The law of the response at the estimates, one row for each row of the data that the fit used, in their order.
+  ///
+  /// Columns: `row`, the row of the data counted from one; one column for each parameter of the law, by its name; and
+  /// `log_density`, the logarithm of the density or of the probability of the response, not multiplied by the weight of
+  /// the row. The parameters are those that the law reads: on their natural scale, except the entries of a matrix and
+  /// the shares, which are on their free scale. In a recursion they are the filtered ones, given the past. With components
+  /// there is a column for each parameter of each component, such as `mu[2]`, and none for the weights or the moves.
+  const result_table& row_table() const;
+  /// What the fit reached.
+  const fit_certificate& certificate() const;
+  /// The marginal log-likelihood when the fit has a marginal criterion, the conditional one otherwise.
+  fitted_likelihood log_likelihood() const;
+  /// The log-likelihood of the response given every coefficient at its estimate.
+  double conditional_log_likelihood() const;
+  /// What the fit minimized.
+  const fitted_criterion& criterion() const;
+  /// The model.
+  const model_description& description() const;
+  /// The plan that the fit followed.
+  const model_plan& plan() const;
+
+  /// \brief Made by fit().
+  explicit fitted_model(std::shared_ptr<const fitted_model_data> data) : data_(std::move(data)) {}
+  /// \brief What the functions of the library that take a fitted model read; its type is private to the library.
+  const fitted_model_data& data() const { return *data_; }
+
+ private:
+  std::shared_ptr<const fitted_model_data> data_;
+};
+
+}  // namespace laplace::model

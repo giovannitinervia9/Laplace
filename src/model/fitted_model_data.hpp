@@ -1,0 +1,57 @@
+// What a fitted_model holds. Private to src/model: plain data, without a pointer into the engine and without the data of
+// the user, so that it can be saved.
+#pragma once
+
+#include <laplace/engine/inner_curvature.hpp>
+#include <laplace/model/compiled_forms.hpp>
+#include <laplace/model/fitted_model.hpp>
+#include <laplace/model/penalty_lowering.hpp>
+#include <laplace/model/plain_lowering.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace laplace::model {
+
+// The constant of an equation with smooths that have no factor and no multiplier: the constant shown is the coordinate
+// plus the sum of these numbers times the coefficients of the smooths, so that each curve has mean zero over the rows.
+struct centred_intercept {
+  int coordinate = 0;
+  std::vector<std::pair<int, double>> means;  // a coefficient of a smooth, and the mean of its column
+};
+
+struct fitted_model_data {
+  model_description description;
+  model_plan plan;
+  result_table coefficients, hyperparameters, constants, rows;
+  fit_certificate certificate;
+  fitted_criterion criterion;
+  double conditional_log_likelihood = 0.0;
+
+  // for what follows a fit, on the coordinates of the engine
+  // What lower_new_rows() takes as `fitted`. The rows are not kept: of `spec` there are `response_dimension` and the response
+  // of the first row, and `value_bases` is empty.
+  lowered_model lowered;
+  lowered_penalties penalties;
+  compiled_form_request form_request;
+  int response_dimension = 1;
+  std::int64_t data_rows = 0;                         // of the user's table; those used are plan.rows
+  std::vector<double> x;                              // the coordinates
+  std::vector<double> u;                              // the numbers on the criterion: hyperparameters, then coordinates
+  std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
+  std::vector<int> on_criterion;                      // the coordinates in `u`
+  std::vector<char> at_kink;                          // by coordinate
+  std::vector<double> criterion_hessian;              // in `u`, by columns; empty when it was not computed
+  std::vector<double> mode_derivative;                // of `x` in `u`, by columns; empty when absent or above 10^7 numbers
+  engine::symmetric_entries information;              // of the log-likelihood
+  engine::symmetric_entries penalty_curvature;
+  std::vector<centred_intercept> centred;
+  // For each smooth of `lowered`, curve after curve, the cross products of its design columns over the rows of the curve,
+  // `columns` by `columns`. The columns are centred, except beside a numeric multiplier; empty for a smooth of a value.
+  std::vector<std::vector<double>> smooth_products;
+};
+
+}  // namespace laplace::model

@@ -1,0 +1,118 @@
+/**
+\defgroup model_fits Fitting a described model
+\brief From a description and its data to the estimates, their standard errors and a certificate of what the fit reached.
+
+`fit(model, data, options)` of the header `<laplace/model/fit.hpp>` follows the \ref model_plans "plan" that `check()` makes and returns a \ref laplace::model::fitted_model "fitted_model". In the examples `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::data_table data;
+data.add_column("y", std::vector<double>{1.1, 1.9, 3.2, 3.8, 5.3, 5.9, 7.2, 7.8});
+data.add_column("x", std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0});
+
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x");
+const lm::fitted_model f = lm::fit(m, data);
+std::printf("%s\n", f.certificate().reason.c_str());
+const lm::result_table& t = f.coefficient_table();
+for (std::size_t i = 0; i < t.row_count(); ++i)
+  std::printf("%s | %s | %.4f | %.4f\n", t.text("equation")[i].c_str(), t.text("label")[i].c_str(),
+              t.numbers("estimate")[i], t.numbers("standard_error")[i]);
+\endcode
+
+prints
+
+\code{.unparsed}
+The criterion has a minimum at the estimate.
+mu | intercept | 0.0786 | 0.1650
+mu | x | 0.9881 | 0.0327
+sigma | intercept | -1.5523 | 0.2887
+\endcode
+
+The CMake target is `Laplace::fit`. The program also links `Laplace::catalogue` and the compiled forms of the laws that it fits, such as those of `Laplace::compiled_laws` (\ref model_compiled_forms). Kokkos must be initialized before the call.
+
+## What is maximized
+
+| The plan says | The fit |
+|---|---|
+| `marginal_criterion` | minimizes the \ref engine_marginal_laplace "Laplace marginal criterion" over the hyperparameters and the coefficients on the criterion; the other coefficients are those that minimize the penalized log-likelihood for these values |
+| `penalized_likelihood` | minimizes minus the log-likelihood plus the penalties over all the coefficients that are not held |
+
+With a marginal criterion, `log_likelihood()` is the marginal one and `conditional_log_likelihood()` is that of the response given the coefficients at their estimates. `criterion()` has the value that was minimized with every option that changes it, those chosen by the library included.
+
+## Starting values
+
+The coefficients start from the values that lowered_start_values() finds: those of the law in the response, and a search for the parameters of formulas and named curves. A hyperparameter starts from the information \f$\mathcal I\f$ of the log-likelihood at that point. For a block with the coordinates \f$B\f$ in a model with \f$n\f$ rows,
+
+\f[
+\mathrm{sd}_0 = \Bigl( \frac{n}{\sum_{j \in B} \mathcal I_{jj}} \Bigr)^{1/2}, \qquad
+\lambda_0 = \frac{\sum_{j \in B} \mathcal I_{jj}}{\operatorname{tr} S},
+\f]
+
+where \f$\mathrm{sd}_0\f$ is the starting standard deviation of a coefficient, with one sum for each coordinate of a level over all the levels, \f$\lambda_0\f$ the starting weight of a smooth and \f$S\f$ the matrix of its penalty. If the criterion has no finite value there, the fit starts once more from \f$\mathrm{sd}_0 / 4\f$ and \f$16 \lambda_0\f$. A recursion and some curves have several starts, and the search begins from the one with the lowest criterion.
+
+`fit_options::starts` replaces any of these values. A start is named as in the tables: the equation, the term, and the label of the coefficient or the name of the hyperparameter. The name of a hyperparameter of a part, such as one curve of a smooth by a factor, is preceded by the part and a comma. `start_from()` returns the estimates of a fit as the starts of another.
+
+A law with components finds no starting values in this version. `fit()` takes a mixture, latent classes or hidden states only when `starts` gives them, with constants that differ between the components: where two components are equal the derivatives do not tell them apart, and the search would keep them equal. The other coefficients then start from zero. The likelihood of such a model can have several maxima, and the fit finds one that depends on the starts.
+
+\code{.cpp}
+m.response("count", lm::named_distrib("poisson").mixture(2));
+m.parameter("mu").per_component() = lm::intercept_term();
+const lm::fitted_model f = lm::fit(m, data, {.starts = {{"mu[1]", "intercept", "intercept", 0.0}, {"mu[2]", "intercept", "intercept", 1.5}}});
+\endcode
+
+## The tables
+
+`coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares, because their natural values depend on several coefficients together.
+
+`row_table()` has a row for each row of the data that the fit used: its number in the data, the parameters of the law at the estimates and the log-density of the response. With weights equal to one and no latent classes, the log-densities sum to `conditional_log_likelihood()`.
+
+With components, the coefficients have the equations that \ref model_lowering "the lowering" names, such as `mu[2]`, `component_weight[1]` and `transition[1, 2]`. The numbers of the last two are logarithms of ratios of probabilities, as the description has them. The components keep the order of the starts. `row_table()` has the parameters of every component, without the weights, the moves and the probabilities of the states. Its `log_density` is that of the mixture, and with hidden states it is given the past of the series.
+
+The standard error of an integrated coefficient is the square root of a diagonal entry of \f$P = (\mathcal I + H_S)^{-1}\f$, with \f$H_S\f$ the second derivative of the penalties. It holds the numbers on the criterion at their estimates. The standard error of a number on the criterion comes from the inverse \f$W\f$ of the second derivative of the criterion, and is carried to the natural scale by the derivative of the map.
+
+The constant of an equation that has smooths without a factor or a multiplier is shown as the constant plus the mean of these smooths over the rows, so that each curve has mean zero. With \f$w\f$ the coefficients of this sum and \f$J\f$ the derivative of the estimates in the numbers on the criterion, its standard error is \f$(w^\top P w)^{1/2}\f$ when none of its terms is on the criterion, and \f$(w^\top P w + w^\top J W J^\top w)^{1/2}\f$ otherwise.
+
+A standard error is NaN when it does not exist: for a held value, a coefficient at the kink of its penalty, an estimate at the end of its domain, a coefficient that the data do not determine, and for every row when the fit has not converged.
+
+## The certificate
+
+`certificate()` says what the fit reached. It is about the point where the fit ended: another point may be better.
+
+| State | Meaning |
+|---|---|
+| `converged` | the searches converged, and the curvature in the coefficients and that of the criterion are positive definite |
+| `boundary` | as `converged`, but the criterion no longer changes along some coordinates, listed in `boundary` |
+| `not_converged` | a search ended before a minimum |
+| `unknown` | the searches ended well, but one of the matrices has no factor, or the data and the penalties leave some coefficients free |
+
+`reason` is a sentence, and `events` counts what happened on the way and the tables do not show: steps with a modified curvature, integrals that were approximated, points where the criterion had no value.
+
+A standard deviation that goes to zero, or a smooth that becomes a straight line, has its free coordinate going to infinity, and the criterion becomes flat. Let \f$g\f$ and \f$h\f$ be the first and second derivatives of the criterion \f$V\f$ in the coordinate \f$u_a\f$ and \f$\tau\f$ the tolerance of the search. The coordinate is at a boundary if \f$h < 200 \tau\f$ and \f$V\f$ at \f$u_a - 2 \operatorname{sign}(g)\f$ is at most \f$V(u) + 10 \tau\f$. The second derivative of the criterion is then checked without that coordinate.
+
+A smooth that becomes a straight line can also end as `not_converged`, with the status `stalled`. Its weight \f$\lambda\f$ multiplies the rounding of the matrix \f$S\f$, which for very large \f$\lambda\f$ exceeds what is left of the slope of the criterion. A larger `outer_tolerance`, such as \f$10^{-5}\f$, can stop the search before that point.
+
+A coefficient \f$j\f$ is not determined when \f$P_{jj} (\mathcal I + H_S)_{jj} > 10^{12}\f$, a number that does not depend on the units of the columns. A coefficient that is integrated and grows without a limit, as with separated groups in a Bernoulli model, is not detected: it shows as a very large standard error.
+
+A penalty whose kinks are radial or have an infinite slope has no second derivative to check. The state is then that of the search, and there are no standard errors.
+
+## Progress
+
+The fourth argument of `fit()` is called on the calling thread after each step of a search, with the search, the number of the step, the value and the decrement. An exception that it throws ends the fit and reaches the caller. The answer `stop` is refused in this version. With a penalty that has kinks and a marginal criterion, only the steps of the search over the criterion are reported.
+
+## Refusals
+
+What `check()` refuses is refused with the same error. The other codes are:
+
+| Code | When |
+|---|---|
+| `missing_statement` | Kokkos is not initialized, or the law finds no starting values and none is given |
+| `not_applicable` | `threads` is not the number of threads of the program, which is fixed when it starts |
+| `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
+| `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
+| `unsupported_combination` | the option `restarts` is given |
+| `unsupported_combination` | a hyperparameter has an equation |
+| `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
+
+A fit that does not converge is not an error.
+*/

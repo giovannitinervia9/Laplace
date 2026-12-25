@@ -1,0 +1,404 @@
+// What fit() prepares: the model of the engine, the role of every coordinate and the starting values.
+#include "fit_setup.hpp"
+
+#include "name_list.hpp"
+
+#include <laplace/model/distrib_catalogue.hpp>
+#include <laplace/model/start_values.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+
+namespace laplace::model::detail_fit {
+
+namespace {
+
+using code = model_error_code;
+using detail_names::listed_names;
+using detail_names::quoted;
+using coordinate_key = std::tuple<std::string, std::string, std::string>;  // equation, term, label
+using host_vector = Kokkos::View<double*, engine::row_model_view::mem>;
+
+// the term of the description that has each coordinate; null for a block
+std::vector<const lowered_term*> terms_of(const lowered_model& low) {
+  std::vector<const lowered_term*> out(low.coordinates.size(), nullptr);
+  for (const lowered_term& t : low.terms) {
+    if (t.grouping < 0) {
+      for (int j = 0; j < t.count; ++j) out[static_cast<std::size_t>(t.first + j)] = &t;
+      continue;
+    }
+    const lowered_grouping& g = low.groupings[static_cast<std::size_t>(t.grouping)];
+    for (int level = 0; level < static_cast<int>(g.levels.size()); ++level)
+      for (int j = 0; j < t.count; ++j)
+        out[static_cast<std::size_t>(g.first_coordinate + level * g.width + t.first + j)] = &t;
+  }
+  return out;
+}
+
+bool is_intercept(const lowered_term* t) {
+  return t && t->source && std::holds_alternative<intercept_content>(t->source->content);
+}
+
+// ---------------------------------------------------------------- the constants beside a smooth
+
+std::vector<centred_intercept> centred_intercepts(const fit_setup& s) {
+  const lowered_model& low = s.lowered;
+  const std::vector<const lowered_term*> term = terms_of(low);
+  const auto n = static_cast<double>(low.spec.y.size() / static_cast<std::size_t>(low.spec.response_dimension));
+  std::vector<centred_intercept> out;
+  for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
+    if (!is_intercept(term[c]) || !s.roles[c]) continue;
+    centred_intercept one{static_cast<int>(c), {}};
+    for (const lowered_smooth& m : low.smooths) {
+      if (m.equation != low.coordinates[c].equation || !m.by.empty()) continue;
+      const auto rows = std::ranges::find_if(low.spec.design, [&](const engine::design_entries& d) {
+        return std::ranges::any_of(d.coefficient, [&](int k) { return k >= m.first && k < m.first + m.columns; });
+      });
+      if (rows == low.spec.design.end()) continue;
+      numbers mean(static_cast<std::size_t>(m.columns), 0.0);
+      for (std::size_t e = 0; e < rows->value.size(); ++e)
+        if (rows->coefficient[e] >= 0) mean[static_cast<std::size_t>(rows->coefficient[e] - m.first)] += rows->value[e] / n;
+      for (int j = 0; j < m.columns; ++j) one.means.emplace_back(m.first + j, mean[static_cast<std::size_t>(j)]);
+    }
+    if (!one.means.empty()) out.push_back(std::move(one));
+  }
+  return out;
+}
+
+// as fitted_model_data::smooth_products
+numbers products_of_columns(const lowered_model& low, const lowered_smooth& s) {
+  const auto k = static_cast<std::size_t>(s.columns), curves = static_cast<std::size_t>(s.curves);
+  const auto place = [&](int coefficient) { return static_cast<std::size_t>(coefficient - s.first); };
+  const auto block = std::ranges::find_if(low.spec.design, [&](const engine::design_entries& d) {
+    return std::ranges::any_of(d.coefficient, [&](int c) { return c >= s.first && place(c) < k * curves; });
+  });
+  if (block == low.spec.design.end()) return {};
+  const auto width = static_cast<std::size_t>(block->width);
+  numbers out(curves * k * k, 0.0), sum(curves * k, 0.0), rows(curves, 0.0);
+  for (std::size_t first = 0; first < block->value.size(); first += width) {
+    bool counted = false;
+    for (std::size_t a = first; a < first + width; ++a) {
+      if (block->coefficient[a] < 0) continue;
+      const std::size_t i = place(block->coefficient[a]);
+      if (!counted) rows[i / k] += 1.0, counted = true;
+      sum[i] += block->value[a];
+      for (std::size_t b = first; b < first + width; ++b)
+        if (block->coefficient[b] >= 0) out[i * k + place(block->coefficient[b]) % k] += block->value[a] * block->value[b];
+    }
+  }
+  if (!s.by.empty() && s.levels.empty()) return out;  // a curve that multiplies a number has no constant to leave
+  for (std::size_t i = 0; i < sum.size(); ++i)
+    for (std::size_t j = 0; j < k; ++j)
+      if (rows[i / k] > 0.0) out[i * k + j] -= sum[i] * sum[i / k * k + j] / rows[i / k];
+  return out;
+}
+
+// ---------------------------------------------------------------- starting values
+
+// the starts found in the data; zeros when there are none and the user gives some
+std::vector<numbers> starts_of_law(const fit_setup& s, const row_model_builder& build, bool user_gives) {
+  const auto refuse_or_zeros = [&](const model_error* own, const std::string& why) {
+    if (user_gives) return std::vector<numbers>{numbers(s.lowered.coordinates.size(), 0.0)};
+    if (own) throw *own;
+    throw model_error(code::missing_statement, {},
+                      "the law " + quoted(s.lowered.law.name) + " finds no starting values for this model (" + why + ")",
+                      "Give a start for the constant of each parameter, in the option `starts`");
+  };
+  try {
+    return lowered_start_values(s.lowered, s.penalties, build);
+  } catch (const model_error& e) {
+    if (e.code() != code::missing_statement) throw;
+    return refuse_or_zeros(&e, {});
+  } catch (const std::invalid_argument& e) {
+    return refuse_or_zeros(nullptr, e.what());
+  }
+}
+
+// The diagonal of the information of the log-likelihood at x: the expected one where the law has it.
+numbers information_diagonal(const fit_setup& s, bool expected, const numbers& x) {
+  host_vector at("laplace::model::fit_start", x.size());
+  auto host = Kokkos::create_mirror_view(at);
+  std::ranges::copy(x, host.data());
+  Kokkos::deep_copy(at, host);
+  engine::row_assembly a;
+  engine::assemble_row_model<engine::law_table>(
+      s.model, at, expected ? engine::row_quantity::expected_information : engine::row_quantity::observed_information, a);
+  numbers d(x.size(), 0.0);
+  for (std::size_t q = 0; q < a.information.size(); ++q)
+    if (s.model.information_row[q] >= 0 && s.model.information_row[q] == s.model.information_column[q])
+      d[static_cast<std::size_t>(s.model.information_row[q])] += a.information[q];
+  return d;
+}
+
+// The free starts of the hyperparameters of a block, from the information of its coefficients: a standard deviation is
+// that at which the law says as much as one row does, a weight is the ratio of the traces. `narrow` divides the first by
+// it and multiplies the second by its square.
+numbers block_starts(const penalized_block& b, const numbers& information, double rows, double narrow, bool& fell_back) {
+  const auto positive = [&](double v) {
+    if (v > 0.0 && std::isfinite(v)) return v;
+    fell_back = true;
+    return 1.0;
+  };
+  numbers sd(b.table.coordinates.size(), 0.0);
+  double total = 0.0;
+  for (const std::vector<int>& r : b.replicates)
+    for (std::size_t j = 0; j < r.size(); ++j) {
+      sd[j] += information[static_cast<std::size_t>(r[j])];
+      total += information[static_cast<std::size_t>(r[j])];
+    }
+  for (double& v : sd) v = positive(std::sqrt(rows / v)) / narrow;
+  numbers ratios;
+  for (const block_matrix& m : b.matrices) {
+    double trace = 0.0;
+    for (int i = 0; i < m.size; ++i) trace += m.entries[static_cast<std::size_t>(i) * static_cast<std::size_t>(m.size + 1)];
+    ratios.push_back(positive(total / static_cast<double>(b.replicates.size()) / trace) * narrow * narrow);
+  }
+  return block_start_values(b.table, sd, ratios);
+}
+
+// Coefficients whose law is not centred at zero start where the law puts them.
+void start_effects(const std::vector<engine::penalty_term>& terms, const numbers& engine_values,
+                   const std::set<int>& keep, numbers& x) {
+  for (const engine::penalty_term& t : terms) {
+    const auto e = t.penalty->clone();
+    numbers theta = t.theta_value;
+    for (std::size_t j = 0; j < theta.size(); ++j)
+      if (t.theta_source[j] >= 0) theta[j] = engine_values[static_cast<std::size_t>(t.theta_source[j])];
+    e->set_theta(theta.data());
+    numbers start(static_cast<std::size_t>(e->dim()));
+    if (!e->start_value(start.data())) continue;
+    for (const std::vector<int>& r : t.replicates)
+      for (std::size_t j = 0; j < r.size(); ++j)
+        if (!keep.contains(r[j])) x[static_cast<std::size_t>(r[j])] = start[j];
+  }
+}
+
+// Where two components have the same parameters the derivatives do not tell them apart, and the search keeps them equal.
+void refuse_equal_components(const lowered_model& low, const numbers& x) {
+  std::map<int, std::map<coordinate_key, double>> own;  // of each component, its own coefficients that are not zero
+  for (const lowered_parameter& p : low.parameters)
+    if (p.name != "component_weight" && p.name != "transition" && p.name != "initial_state") own[p.component];
+  for (std::size_t j = 0; j < x.size(); ++j) {
+    const lowered_coordinate& c = low.coordinates[j];
+    if (x[j] == 0.0 || c.equation.starts_with("component_weight") || c.equation.starts_with("initial_state")) continue;
+    for (auto& [k, mine] : own) {  // `mu[2]`, or `mu[2].Asym` for a formula in it
+      const std::string number = "[" + std::to_string(k) + "]";
+      const std::size_t at = c.equation.find(number);
+      if (at != std::string::npos) mine[{std::string(c.equation).erase(at, number.size()), c.term, c.label}] = x[j];
+    }
+  }
+  for (auto a = own.begin(); a != own.end(); ++a)
+    for (auto b = std::next(a); b != own.end(); ++b)
+      if (a->second == b->second)
+        throw model_error(code::missing_statement, {},
+                          "the components " + std::to_string(a->first) + " and " + std::to_string(b->first) +
+                              " start with the same parameters, and the search cannot tell them apart",
+                          "Give them different starts, in the option `starts`");
+}
+
+void find_starts(fit_setup& s, const model_plan& plan, const fit_options& options, const row_model_builder& build) {
+  const lowered_model& low = s.lowered;
+  s.starts = starts_of_law(s, build, !options.starts.empty());
+
+  // the user's, by the names that the tables of a fit print
+  std::map<coordinate_key, int> coefficient;
+  for (std::size_t c = 0; c < low.coordinates.size(); ++c)
+    if (!low.coordinates[c].placeholder) coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
+  std::map<coordinate_key, std::pair<std::size_t, std::size_t>> hyper;  // block, number in it
+  for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b)
+    for (std::size_t k = 0; k < s.penalties.blocks[b].table.hyperparameters.size(); ++k)
+      hyper[{s.penalties.blocks[b].equation, s.penalties.blocks[b].term, hyperparameter_label(s.penalties.blocks[b], k)}] = {b, k};
+  std::map<int, double> given;        // by coordinate
+  std::map<int, double> given_hyper;  // by estimated hyperparameter, on its free scale
+  for (const start_value& v : options.starts) {
+    const coordinate_key key{v.parameter, v.term, v.label};
+    const model_error_place place{.parameter = v.parameter, .term = v.term};
+    const std::string where = "start of " + owner_text(v.parameter, v.term) + ", " + quoted(v.label);
+    const auto c = coefficient.find(key);
+    const auto h = hyper.find(key);
+    if (c != coefficient.end() && h != hyper.end())
+      throw model_error(code::contradictory_statement, place,
+                        where + ": the term has a coefficient and a hyperparameter of this name", "Rename the column");
+    if (c != coefficient.end()) {
+      if (!s.roles[static_cast<std::size_t>(c->second)])
+        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no start");
+      given[c->second] = low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
+    } else if (h != hyper.end()) {
+      const auto [b, k] = h->second;
+      const penalized_block& block = s.penalties.blocks[b];
+      if (block.sources[k].coordinate < 0)
+        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no start");
+      const double free = hyperparameter_free_value(block.table.hyperparameters[k], v.value);
+      if (!std::isfinite(free))
+        throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is outside its domain");
+      given_hyper[block.sources[k].coordinate] = free;
+    } else {
+      std::vector<std::string> names;
+      for (const auto& [other, at] : coefficient)
+        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
+      for (const auto& [other, at] : hyper)
+        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
+      throw model_error(code::unknown_name, place,
+                        where + ": the term has no coefficient or hyperparameter of this name; it has " + listed_names(names, v.label));
+    }
+  }
+  std::set<int> keep;
+  for (const auto& [c, value] : given) keep.insert(c);
+  for (const std::vector<held_coordinate>* list : {&low.held, &std::as_const(s.penalties).held})
+    for (const held_coordinate& h : *list) keep.insert(h.coordinate);
+  for (numbers& x : s.starts) {
+    for (const std::vector<held_coordinate>* list : {&low.held, &std::as_const(s.penalties).held})
+      for (const held_coordinate& h : *list) x[static_cast<std::size_t>(h.coordinate)] = h.value;
+    for (const auto& [c, value] : given) x[static_cast<std::size_t>(c)] = value;
+    for (const centred_intercept& m : s.centred)  // the constant is given as it is shown
+      if (given.contains(m.coordinate))
+        for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
+  }
+
+  if (low.law.components) refuse_equal_components(low, s.starts.front());
+
+  if (s.penalties.blocks.empty()) return;
+  const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;
+  const numbers information = information_diagonal(s, expected, s.starts.front());
+  const auto rows = static_cast<double>(plan.rows.size());
+  bool fell_back = false;
+  const std::size_t size = s.penalties.coordinates.size();
+  s.hyper_start.assign(size, 0.0), s.second_hyper_start.assign(size, 0.0);
+  numbers engine_values(size, 0.0);
+  for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b) {
+    const penalized_block& block = s.penalties.blocks[b];
+    const auto first_reader = [&](const hyperparameter_source& h) {
+      return h.coordinate >= 0 && s.penalties.coordinates[static_cast<std::size_t>(h.coordinate)].block == static_cast<int>(b);
+    };
+    if (std::ranges::none_of(block.sources, first_reader)) continue;
+    const numbers first = block_starts(block, information, rows, 1.0, fell_back);
+    const numbers second = block_starts(block, information, rows, 4.0, fell_back);
+    for (std::size_t k = 0; k < block.sources.size(); ++k)
+      if (first_reader(block.sources[k])) {
+        const auto a = static_cast<std::size_t>(block.sources[k].coordinate);
+        const auto user = given_hyper.find(static_cast<int>(a));
+        s.hyper_start[a] = user == given_hyper.end() ? first[k] : user->second;
+        s.second_hyper_start[a] = user == given_hyper.end() ? second[k] : user->second;
+        const block_hyperparameter& h = block.table.hyperparameters[k];
+        engine_values[a] = hyperparameter_engine_value(h, hyperparameter_natural_value(h, s.hyper_start[a]));
+      }
+  }
+  if (fell_back)
+    s.events.push_back({certificate_event_kind::fallback, "start_without_information", 1,
+                        "The response says nothing of some coefficients at the start, and a hyperparameter of their law "
+                        "started from 1."});
+  const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+  for (numbers& x : s.starts) start_effects(terms, engine_values, keep, x);
+}
+
+}  // namespace
+
+std::string owner_text(const std::string& equation, const std::string& term) {
+  return equation.empty() ? quoted(term) : "equation of " + quoted(equation) + ", term " + quoted(term);
+}
+
+std::string coordinate_text(const lowered_coordinate& c) {
+  return (c.equation.empty() ? "" : c.equation + ", ") + c.term + ", " + c.label;
+}
+
+std::string hyperparameter_label(const penalized_block& b, std::size_t k) {
+  return (b.part.empty() ? "" : b.part + ", ") + b.table.hyperparameters[k].name;
+}
+
+std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& low,
+                                                             const lowered_penalties& penalties, bool likelihood) {
+  const std::size_t n = low.coordinates.size();
+  std::vector<char> held(n, 0), with_law(n, 0);
+  for (const std::vector<held_coordinate>* list : {&low.held, &penalties.held})
+    for (const held_coordinate& h : *list) held[static_cast<std::size_t>(h.coordinate)] = 1;
+  for (const penalized_block& b : penalties.blocks)
+    for (const std::vector<int>& r : b.replicates)
+      for (const int c : r) with_law[static_cast<std::size_t>(c)] = 1;
+
+  // which parameters are locations; those held and the exponent of a transform are not in the table, and are none
+  const model_content& m = model.content();
+  const bool vector = distrib_catalogue().entry(m.distrib->name).vector;
+  std::set<std::string> locations;
+  for (const described_parameter& p : described_parameters(*m.distrib, vector ? m.response->columns : std::vector<std::string>{}))
+    if (p.location) locations.insert(p.name);
+  std::set<std::string> dynamics;  // the equations of the coefficients of a recursion
+  if (low.recursion)
+    for (const lowered_recursion_coefficient& c : low.recursion->coefficients) dynamics.insert(c.equation);
+
+  const std::vector<const lowered_term*> term = terms_of(low);
+  std::vector<std::optional<coordinate_role>> roles(n);
+  for (std::size_t c = 0; c < n; ++c) {
+    if (held[c]) continue;
+    const lowered_coordinate& at = low.coordinates[c];
+    if (term[c] && term[c]->source) {
+      const model_term& t = *term[c]->source;
+      if (const auto said = t.coefficient_roles.find(at.label); said != t.coefficient_roles.end()) {
+        roles[c] = said->second;
+        continue;
+      }
+      if (t.assigned_role) {
+        roles[c] = t.assigned_role;
+        continue;
+      }
+    }
+    const bool location = !dynamics.contains(at.equation) && std::ranges::any_of(at.parameters, [&](int p) {
+      return locations.contains(low.parameters[static_cast<std::size_t>(p)].name);
+    });
+    roles[c] = with_law[c] || likelihood || location ? integrated : on_criterion;
+  }
+  return roles;
+}
+
+fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
+                      const fit_options& options) {
+  if (options.restarts)
+    throw model_error(code::unsupported_combination, {}, "the option `restarts` is not available in this version", "Leave it out");
+  fit_setup s;
+  std::optional<compiled_form_choice> form;  // found once: the window that `build` may add does not change it
+  const row_model_builder build = [&](lowered_model& low) {
+    if (!form) {
+      s.form_request = {.capabilities = plan.law.needed, .windowed = low.windowed};
+      form = find_compiled_form(low.law, s.form_request);
+      if (form_text(form->form.form) != plan.law.form)
+        throw std::logic_error("the plan has the form " + plan.law.form + " and the fit the form " + form_text(form->form.form));
+    }
+    if (form->form.form.windowed && !low.windowed) window_exact_response(low);
+    const int parameters = form->form.write_instance(low.law, low.spec.response_dimension, low.spec);
+    engine::row_model m = engine::build_row_model(low.spec, parameters);
+    engine::attach_law(m, *form->form.operations);
+    return m;
+  };
+  s.lowered = lower_model_with_ranges(model, data, plan.rows, build);
+  s.penalties = lower_penalties(model, data, s.lowered);
+  for (const penalized_block& b : s.penalties.blocks)
+    for (std::size_t k = 0; k < b.sources.size(); ++k)
+      if (!b.sources[k].equation.empty())
+        throw model_error(code::unsupported_combination, {.parameter = b.equation, .term = b.term},
+                          "the hyperparameter " + quoted(hyperparameter_label(b, k)) + " of " + quoted(b.term) +
+                              " has an equation, which fit() does not take in this version",
+                          "Give it one value for all the levels");
+  s.model = build(s.lowered);
+
+  s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
+  for (std::size_t c = 0; c < s.roles.size(); ++c) {
+    if (!s.roles[c]) s.fixed.push_back(static_cast<int>(c));
+    if (s.roles[c] == on_criterion) s.on_criterion.push_back(static_cast<int>(c));
+  }
+  const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty();
+  if (something != (plan.route == fit_route::marginal_criterion))
+    throw std::logic_error("the plan and the fit disagree on what is on the criterion");
+  s.centred = centred_intercepts(s);
+  for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
+  find_starts(s, plan, options, build);
+  return s;
+}
+
+}  // namespace laplace::model::detail_fit

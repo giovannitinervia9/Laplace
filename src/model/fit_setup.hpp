@@ -1,0 +1,97 @@
+// The parts of fit(), private to src/model: what is prepared before the engine runs, what it leaves, and what is written
+// from that.
+#pragma once
+
+#include "fitted_model_data.hpp"
+
+#include <laplace/engine/law_operations.hpp>
+#include <laplace/model/data_table.hpp>
+#include <laplace/model/description.hpp>
+#include <laplace/model/fit.hpp>
+
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace laplace::model::detail_fit {
+
+using numbers = std::vector<double>;
+inline constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+
+struct fit_setup {
+  lowered_model lowered;
+  lowered_penalties penalties;
+  compiled_form_request form_request;
+  engine::row_model model;
+  std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
+  std::vector<int> on_criterion;                      // the coordinates on the criterion, in increasing order
+  std::vector<int> fixed;                             // the coordinates held
+  std::vector<numbers> starts;                        // of the coordinates: one, or several for a recursion
+  numbers hyper_start;                                // the free values of the estimated hyperparameters
+  numbers second_hyper_start;                         // tried when the criterion has no value at the first one
+  std::vector<centred_intercept> centred;
+  std::vector<numbers> smooth_products;               // as in fitted_model_data
+  std::vector<certificate_event> events;
+};
+
+// From a model that check() accepts to the arguments of the engine.
+fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
+                      const fit_options& options);
+
+// The role of every coordinate; none: held.
+std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& lowered,
+                                                             const lowered_penalties& penalties, bool likelihood);
+
+// What the engine leaves at the end of a fit.
+struct fit_outcome {
+  std::optional<optimizers::optimizer_report> criterion_search;
+  search_summary coefficient_search;
+  bool coefficient_search_ended_well = true;
+  numbers x, u;
+  double value = nan;        // of what was minimized
+  double conditional = nan;  // the log-likelihood at x
+  engine::marginal_criterion_counts counts;
+  engine::curvature_pivots coefficient_pivots;
+  std::optional<engine::curvature_pivots> determinant_pivots;
+  bool curvature_has_factor_by_design = true;  // false: a penalty whose kink admits no second derivative there
+  numbers criterion_hessian, criterion_gradient;
+  std::vector<boundary_coordinate> boundary;  // `value` is not filled in
+  std::vector<int> boundary_index;            // in u
+  numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
+  std::vector<int> undetermined;              // coordinates that data and penalties leave free
+  numbers centred_variance;                   // of each centred constant, the hyperparameters fixed
+  std::vector<numbers> centred_slope;         // its derivative in u
+  std::vector<std::vector<int>> kinks;        // for each kink that holds the point, the coordinates it reads
+  std::vector<char> at_kink;                  // by coordinate
+  engine::symmetric_entries information, penalty_curvature;
+  numbers mode_derivative;
+  int starts_tried = 1;
+  double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
+};
+
+// The inverse of the second derivative of the criterion without the coordinates at a boundary, by columns, with zeros
+// there; empty when it has no factor.
+struct criterion_covariance {
+  curvature_summary curvature;
+  numbers entries;
+};
+criterion_covariance invert_criterion_hessian(const fit_outcome& o);
+
+fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const criterion_covariance& w);
+
+void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d);
+
+std::string status_text(optimizers::optimizer_status status);
+
+// "equation, term, label" of a coordinate, and the owner of a hyperparameter
+std::string coordinate_text(const lowered_coordinate& c);
+std::string owner_text(const std::string& equation, const std::string& term);
+// `sigma`, or `group[a], lambda` for a part of a term
+std::string hyperparameter_label(const penalized_block& b, std::size_t k);
+
+// Rethrows an exception of the engine as a model_error in the terms of the user.
+[[noreturn]] void throw_engine_refusal(const std::string& text, const lowered_model* lowered,
+                                       const std::vector<std::int64_t>& rows);
+
+}  // namespace laplace::model::detail_fit

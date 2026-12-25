@@ -820,3 +820,28 @@ target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense
 target_compile_definitions(laplace_tests_laws PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
   LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
 add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)
+
+# laplace_tests_fit: fit() on small models, against the engine run by hand. An executable of its own, since it needs the
+# compiled forms of gaussian1 and gamma1; without them there is none.
+if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+  set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
+    model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
+    model/test_fit_tables.cpp model/test_fit_errors.cpp)
+  if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp)
+    if(TARGET laplace_formula)
+      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp)
+    endif()
+  endif()
+  if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
+      AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp)
+  endif()
+  laplace_kokkos_sources(${laplace_tests_fit_sources})
+  add_executable(laplace_tests_fit main.cpp ${laplace_tests_fit_sources})
+  target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws
+    laplace_doctest)
+  target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
+    LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+  add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
+endif()
