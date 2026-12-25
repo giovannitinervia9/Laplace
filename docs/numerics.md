@@ -22712,3 +22712,31 @@ In a model (`tests/engine/test_vector_multinomial_trials.cpp`), largest differen
 **What it says.** Nothing is lost by reading N from the unit. A wrong total is no longer seen by the law, which cannot tell it from another N: who knows N separately compares it with the counts first, as model validation does.
 
 **Open.** Missing counts stay refused. No time was measured: the sum costs d additions per unit. CUDA was not run.
+
+## The Student score of a continuous distrib and its derivatives (2026-12-25)
+
+**What.** `z = T_nu^-1(F(y; theta))` of a continuous distrib, with T_nu the Student t distribution function (`include/laplace/distrib/generic_student_score.hpp`): `distrib_student_score` and its derivatives in `(theta, nu)`, `distrib_student_score_d1` to `_d4`, with `nu` as the last index.
+
+**How.** On the smaller tail, `t = s z <= 0` solves `A(t, nu) = l`, with `A = log T_nu(t)` and `l` the logarithm of `F` or of `1 - F`. Far in a power tail the root has a closed form, `-exp((C(nu) - l) / nu)`; elsewhere it is the quantile of `student_t1`. The derivatives differentiate the equation order by order and read those of `l` and of `A`. They are formed in `t / m`, `m = max(1, |t|)`: at `log F = -700` and `nu = 4`, `|z|` is about 1e76 and the fourth derivative of `A` in `t` is below the range of a double. For `|t| > 1e50` the derivatives of `A` are those of `C(nu) - nu log(-t)`.
+
+**Measured** (`tests/distrib/test_student_score_{gaussian_gamma,weibull_student}.cpp`; references by `tools/reference/distrib_student_score.py`, mpmath at 110 digits, `z` from the definition by Newton and central differences with relative step 1e-20; 153 cases, `nu` from 0.3 to 1e6, `log F` to about -700). Largest error in units of 2^-52, relative to the largest of the entries of the order and of `M (M / max(1, |z|))^(K - 1)`, `M` the largest first derivative, then divided by `max(1, log |z|)`; gcc, the same with 1, 2, 4 and 8 threads:
+
+| law | order 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| `gaussian1` | 9.60 | 18.6 | 24.1 | 26.5 | 30.9 |
+| `gamma1` | 2.24 | 2.61 | 4.10 | 17.7 | 81.1 |
+| `gamma1`, dispersion 1e-4 | 78.6 | 47.2 | 46.3 | 44.6 | 45.0 |
+| `weibull` | 2.95 | 5.62 | 8.28 | 12.4 | 23.6 |
+| `student_t1` | 3.25 | 5.29 | 5.28 | 6.13 | 10.2 |
+
+The bounds of the tests are twice these numbers. The division is the conditioning of the result: `|z|` is about `exp(-log F / nu)`, and one rounding of `log F` at `z = 2.4e265` moves `z` by 611 units; 666 were measured there.
+
+**Where the error comes from.** For the 141 cases with `|z| <= 1e50` the derivatives were formed again in high precision from the same doubles that the kernel reads. What the kernel's own arithmetic adds is at most 0.8, 2.0, 6.1 and 21.9 units at orders 1 to 4, before the division; the rest comes from the inputs:
+
+- `log F`: compared with mpmath at the same points, it is off by 2.3 units relative for `weibull` at `log |z| = 153`, which gives 362 of the 396 units of `z`; for `gamma1` of dispersion 1e-4 by 6.5 at `log |z| = 70`, 468 of 488, and by 65 near the median, 78 of 79.
+- the third and fourth derivatives of `log F` of `gamma1` (dispersion 0.05, `y` near the median): 16 and 80 units for every `nu`; the normal score has the same loss for the same law.
+- `log T_nu` and its derivatives: up to 8 units of `z` for `nu = 0.3` at `|z|` about 1, and the fourth derivative in the lower tail for `nu` of 4 and 5 (48 to 122 units before the division).
+
+For `nu = 1e6`, the score of `gamma1` and its first derivatives agree with the normal score `x` plus `(x^3 + x) / (4 nu)`: the remainder is 1.5e-13 times `(1 + x^2)^3`, of order `nu^-2`.
+
+**Open.** CUDA was not run; the time per call was not measured. For small `nu` the score of an extreme observation exceeds the range of a double and is returned infinite (`nu = 0.3`: from `log F` of about -214).

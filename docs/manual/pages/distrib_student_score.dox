@@ -1,0 +1,90 @@
+/**
+\defgroup distrib_student_score Student score of a continuous distribution
+\brief Student \f$t\f$ quantile of the distribution function of a continuous distribution, and its derivatives in the parameters and the degrees of freedom.
+
+Defined in `<laplace/distrib/generic_student_score.hpp>` in namespace `laplace::distrib`, this module computes \f$z(y; \theta, \nu) = T_\nu^{-1}(F(y; \theta))\f$ for any continuous distribution, and its derivatives of orders \f$1\f$ to \f$4\f$ in \f$(\theta, \nu)\f$. All functions are marked `LAPLACE_HD`. See \ref student for \f$\log T_\nu\f$ and its derivatives, \ref distrib_generic for the generic quantile, and \ref distrib_normal_score for the score with the normal distribution function in place of \f$T_\nu\f$.
+
+## Definition and domain
+
+Let \f$F(y; \theta)\f$ be the distribution function of a continuous distribution with parameters \f$\theta = (\theta_0, \dots, \theta_{P-1})\f$, where \f$P\f$ is `D::n_params`, and let \f$T_\nu\f$ be the distribution function of the standard Student \f$t\f$ distribution with \f$\nu\f$ degrees of freedom, \f$\nu\f$ real and \f$0 < \nu < \infty\f$. The Student score is
+\f[
+z(y; \theta, \nu) = T_\nu^{-1}\bigl(F(y; \theta)\bigr).
+\f]
+If the random variable \f$Y\f$ has distribution function \f$F\f$, then \f$z(Y; \theta, \nu)\f$ has the standard Student \f$t\f$ distribution with \f$\nu\f$ degrees of freedom.
+
+At and below `d.support_lower()` the score is \f$-\infty\f$, and at and above `d.support_upper()` it is \f$+\infty\f$. For small \f$\nu\f$ the score of an extreme observation exceeds the range of a double, and an infinite value is returned: \f$|z|\f$ grows as \f$F^{-1/\nu}\f$, so with \f$\nu = 0.3\f$ this happens from \f$\log F\f$ of about \f$-214\f$. A NaN \f$y\f$, or a \f$\nu\f$ outside \f$(0, \infty)\f$, gives a quiet NaN. The derivatives are defined where \f$z\f$ is finite.
+
+## Value
+
+Function \ref laplace::distrib::distrib_student_score "distrib_student_score(d, y, nu)" works on the smaller tail. When \f$\log F \le -\log 2\f$ it solves \f$\log T_\nu(z) = \log F\f$; otherwise it solves \f$\log T_\nu(-z) = \log(1 - F)\f$. The equation is solved by the root search of \ref laplace::distrib::distrib_quantile_from_log "distrib_quantile_from_log()" on \ref laplace::distrib::student_t1_distrib "student_t1_distrib". Far in the tail, for \f$t \to -\infty\f$,
+\f[
+\log T_\nu(t) = C(\nu) - \nu \log(-t) + O(\nu^2 / t^2), \qquad C(\nu) = \log t_\nu(0) + \frac{\nu - 1}{2} \log \nu,
+\f]
+where \f$t_\nu\f$ is the density. Where this gives \f$|t| > e^{23} \max(1, \nu)\f$ the solution is \f$t = -\exp((C(\nu) - \log F) / \nu)\f$ in closed form, because the term left out is below one rounding.
+
+## Derivatives
+
+Functions \ref laplace::distrib::distrib_student_score_d1 "distrib_student_score_d1()" to \ref laplace::distrib::distrib_student_score_d4 "distrib_student_score_d4()" take `d`, `y`, `nu`, `z` and the derivatives of lower order, and return a packed `sym_tensor<P + 1, K>`. The indices \f$0, \dots, P - 1\f$ are the parameters \f$\theta\f$ and the index \f$P\f$ is \f$\nu\f$.
+
+Let \f$l = \log F\f$ and \f$s = 1\f$ when \f$z \le 0\f$, and \f$l = \log(1 - F)\f$ and \f$s = -1\f$ when \f$z > 0\f$. With \f$t = s z \le 0\f$ and \f$A(t, \nu) = \log T_\nu(t)\f$, the score solves \f$A(t, \nu) = l\f$. Let \f$\delta_a = 1\f$ when the index \f$a\f$ is \f$\nu\f$ and \f$0\f$ otherwise, and define the directions \f$v_a = (t_a, \delta_a)\f$, \f$v_{ab} = (t_{ab}, 0)\f$ and \f$v_{abc} = (t_{abc}, 0)\f$ in \f$(t, \nu)\f$. Write \f$A^{(K)}[\cdot]\f$ for the derivative of order \f$K\f$ of \f$A\f$ contracted with \f$K\f$ directions, and \f$A_1 = \partial A / \partial t\f$, \f$A_\nu = \partial A / \partial \nu\f$. A derivative of \f$l\f$ with an index equal to \f$\nu\f$ is \f$0\f$. Differentiating the equation gives
+\f[
+\begin{aligned}
+t_a &= \bigl(l_a - A_\nu \delta_a\bigr) / A_1, \\
+t_{ab} &= \bigl(l_{ab} - A^{(2)}[v_a, v_b]\bigr) / A_1, \\
+t_{abc} &= \Bigl(l_{abc} - \sum_{3} A^{(2)}[v_{ab}, v_c] - A^{(3)}[v_a, v_b, v_c]\Bigr) / A_1, \\
+t_{abcd} &= \Bigl(l_{abcd} - \sum_{4} A^{(2)}[v_{abc}, v_d] - \sum_{3} A^{(2)}[v_{ab}, v_{cd}] - \sum_{6} A^{(3)}[v_{ab}, v_c, v_d] - A^{(4)}[v_a, v_b, v_c, v_d]\Bigr) / A_1,
+\end{aligned}
+\f]
+where the number under a sum counts the ways to split the indices, and \f$z_a = s t_a\f$, \f$z_{ab} = s t_{ab}\f$ and so on. The derivatives of \f$A\f$ are those of \ref laplace::math::own::log_student_cdf_d1 "log_student_cdf_d1()" to \ref laplace::math::own::log_student_cdf_d4 "log_student_cdf_d4()".
+
+The formulas are evaluated in the scaled variable \f$t / m\f$ with \f$m = \max(1, |t|)\f$, since for small \f$\nu\f$ the fourth power of \f$t\f$ exceeds the range of a double. For \f$|t| > 10^{50}\f$ the derivatives of \f$A\f$ are those of \f$C(\nu) - \nu \log(-t)\f$.
+
+## Accuracy
+
+Reference values are generated from the definition by `tools/reference/distrib_student_score.py` using `mpmath` (The mpmath development team, 2023) at \f$110\f$ decimal digits: the score by Newton's method on \f$\log T_\nu(z) = \log F(y; \theta)\f$, its derivatives by central differences. The \f$153\f$ cases cover `gaussian1`, `gamma1`, `weibull` and `student_t1`, \f$\nu\f$ from \f$0.3\f$ to \f$10^6\f$, both tails to \f$\log F\f$ of about \f$-700\f$ and scores near \f$0\f$.
+
+The error of an order is the largest over its components, in units of \f$\varepsilon = 2^{-52}\f$, relative to the largest of its reference entries, \f$M (M / \max(1, |z|))^{K-1}\f$ with \f$M\f$ the largest first derivative, and for the score \f$\max(1, |z|)\f$. It is then divided by \f$\max(1, \log |z|)\f$: in a power tail \f$|z|\f$ is about \f$\exp(-\log F / \nu)\f$, so one rounding of \f$\log F\f$ moves the score and all its derivatives by about \f$\log |z|\f$ roundings. The worst errors on the CPU are the same with 1, 2, 4 and 8 threads:
+
+| Law | Order \f$0\f$ | \f$1\f$ | \f$2\f$ | \f$3\f$ | \f$4\f$ |
+|---|---|---|---|---|---|
+| `gaussian1` | 9.60 | 18.6 | 24.1 | 26.5 | 30.9 |
+| `gamma1` | 2.24 | 2.61 | 4.10 | 17.7 | 81.1 |
+| `gamma1`, dispersion \f$10^{-4}\f$ | 78.6 | 47.2 | 46.3 | 44.6 | 45.0 |
+| `weibull` | 2.95 | 5.62 | 8.28 | 12.4 | 23.6 |
+| `student_t1` | 3.25 | 5.29 | 5.28 | 6.13 | 10.2 |
+
+These errors come almost entirely from the functions that the score reads, \f$\log F\f$, \f$\log T_\nu\f$ and their derivatives. With those values combined in high precision, what is left to the formulas of this page is at most \f$0.8\f$, \f$2.0\f$, \f$6.1\f$ and \f$21.9\f$ for orders \f$1\f$ to \f$4\f$, before the division by \f$\log |z|\f$ and for \f$|z| \le 10^{50}\f$. The gamma law of dispersion \f$10^{-4}\f$ has an ill-conditioned \f$F\f$: its \f$\log F\f$ alone is off by up to \f$65\,\varepsilon\f$.
+
+## Example
+
+The following host example evaluates the score of an observation \f$y = 6\f$ of a `gamma1_distrib` with mean \f$2\f$ and dispersion \f$0.5\f$, for \f$\nu = 4\f$, and its derivative in \f$\nu\f$:
+
+```cpp
+#include <iostream>
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/generic_student_score.hpp>
+
+int main() {
+  namespace ld = laplace::distrib;
+  const ld::gamma1_distrib d{2.0, 0.5};
+  const double y = 6.0, nu = 4.0;
+  const double z = ld::distrib_student_score(d, y, nu);
+  const auto z1 = ld::distrib_student_score_d1(d, y, nu, z);
+  std::cout << z << ' ' << z1[2] << '\n';
+}
+```
+
+## Members
+
+Namespace `laplace::distrib` provides:
+
+- \ref laplace::distrib::distrib_student_score "distrib_student_score()" — the score \f$z = T_\nu^{-1}(F(y; \theta))\f$.
+- \ref laplace::distrib::distrib_student_score_d1 "distrib_student_score_d1()" — its first derivatives in \f$(\theta, \nu)\f$.
+- \ref laplace::distrib::distrib_student_score_d2 "distrib_student_score_d2()" — its second derivatives.
+- \ref laplace::distrib::distrib_student_score_d3 "distrib_student_score_d3()" — its third derivatives.
+- \ref laplace::distrib::distrib_student_score_d4 "distrib_student_score_d4()" — its fourth derivatives.
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/
