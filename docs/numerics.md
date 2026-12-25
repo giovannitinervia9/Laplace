@@ -23211,3 +23211,52 @@ The loss of digits in the last row is that of the complete Student t copula at s
 **Evaluations are unchanged.** A criterion that is asked for the entries after each evaluation gives the same value, gradient, Hessian and mode as one that is not asked, equal by `==` at one thread, on a smooth model, on a lasso and on a recursion.
 
 **The criterion after a fit.** Evaluated at five points up to 2 away from the minimum in each coordinate, after `fit_marginal()`, it agrees with a new criterion within 3.4e-14; the compiled law table and the list of laws give the same numbers when they evaluate the same points in the same order. The order matters to the last digits, because an inner fit starts from the last mode.
+
+## Weighted sum of chi-square variables (2026-12-25)
+
+**What.** `weighted_chi_square_cdf(q, weight, df, m)` (`include/laplace/math/weighted_chi_square.hpp`): the two tails, with their logarithms, of Q = sum_j w_j X_j, with X_j independent chi-square variables of nu_j > 0 degrees of freedom and weights w_j > 0.
+
+**Reference.** `tools/reference/weighted_chi_square.py`, 617 cases at 200 bits with mpmath: the Laplace transform of the distribution function expanded in inverse powers and inverted term by term, or, where the series is too long, the convolution integral of the definition. 40 cases computed in both ways agree within 8.2e-76, relative.
+
+**Candidates** (`benchmarks/math_weighted_chi_square.cpp`, gcc, one thread). Errors on the smaller tail: ulp of its logarithm; largest absolute error and median relative error of the probability; cases without a finite value.
+
+| Candidate | log, max ulp | p, max absolute | p, median relative | not finite |
+|---|---|---|---|---|
+| contour | 11.4 | 6.11e-16 | 4.5e-16 | 0 |
+| ruben | 7.68e+16 | 0.486 | 1.7e-15 | 104 |
+| imhof | 8.38e+15 | 0.433 | 6.9e-07 | 101 |
+| saddlepoint | 4.19e+15 | 0.393 | 0.017 | 54 |
+| moments | 1.36e+16 | 0.382 | 0.022 | 0 |
+
+The contour is the inversion integral of the moment generating function on a hyperbola through the saddle point (Weideman and Trefethen, 2007). Ruben's series (1962), with at most 1e6 terms, loses the cases whose weights are far apart: it needs a number of terms of the order of the largest ratio of the weights. Imhof's integral (1961), truncated at 1e-8, has no relative accuracy in the tails. Lugannani and Rice's formula (1980) and the chi-square variable with the same mean and variance (Satterthwaite, 1946) are approximations: their error does not go to zero. In 41 cases the smaller tail is below the range of a double, so a candidate that forms the probability before its logarithm has no finite value there.
+
+**Angle and tolerance of the contour**, over the same cases: largest error of the logarithm, ulp, and median and largest number of points. Here the contour also computes the 100 equal weights, which the function leaves to the incomplete gamma function.
+
+| Angle | tolerance 1e-7 | 1e-9 | 1e-12 |
+|---|---|---|---|
+| 0.4 | 3.67e+04, 75, 543 | 89.3, 87, 714 | 31.5, 146, 1082 |
+| 0.6 | 497, 46, 347 | 80.5, 76, 532 | 30.5, 82, 1245 |
+| 0.7 | 2.96e+04, 43, 264 | 53.5, 50, 526 | 16.4, 78, 624 |
+| 0.8 | 1.52e+05, 43, 262 | 21.2, 47, 337 | 21.2, 76, 521 |
+| 0.9 | 3.64e+03, 44, 259 | 71.3, 46, 259 | 51.5, 77, 515 |
+| 1.0 | 2.58e+05, 45, 256 | 42.9, 46, 509 | 20.5, 81, 509 |
+| 1.2 | 2.15e+05, 48, 900 | 39.5, 49, 900 | 39.5, 83, 1794 |
+
+**Speed**, gcc, one thread, microseconds for one call: median, largest over the cases with an upper tail above about 1e-12. Each case is the minimum of three readings; a candidate stopped after one second on a set, and then the number of cases read is given.
+
+| Cases (df = degrees of freedom) | contour | ruben | imhof | saddlepoint | moments |
+|---|---|---|---|---|---|
+| two or three terms, 1 to 8 df | 14.6, 54.3 | 99.8, 6813 | 36078, 59751 (32 of 143) | 29.9, 38.1 | 0.18, 0.429 |
+| two or three terms, weights in ratios to 1e12 | 14.7, 49.7 | 63885, 272430 (11 of 169) | 46774, 66521 (32 of 169) | 21.1, 35 | 0.177, 0.437 |
+| two terms, df not whole | 15.1, 86.7 | 57.7, 391 | 12575, 54145 (46 of 48) | 20.9, 25.5 | 0.158, 0.24 |
+| 200 to 2000 df in a term | 12.6, 57.6 | 355, 513 | 169, 1619 | 29.4, 39.1 | 0.125, 0.261 |
+| weights near 1e-150 and 1e150 | 11.4, 35.8 | 25.9, 43.4 | 10593, 49788 | 23.4, 27.7 | 0.131, 0.207 |
+| 20 to 40 terms | 137, 561 | 4970, 52621 | 550, 26487 | 318, 1226 | 0.183, 0.292 |
+| one large weight, 2 or 26 terms | 68.8, 272 | 7097, 104438 | 772, 21255 | 152, 276 | 0.194, 0.349 |
+| 100 equal weights | 0.378, 0.486 | 3.3, 3.62 | 904, 2346 | 697, 990 | 0.246, 0.304 |
+
+The machine was loaded by other programs: 85 per cent of its 24 cores before the 12 seconds of the run and 88 after, two processes of about 4 GB among them, so that a single time may be too long.
+
+**Chosen.** The contour with angle 0.8 and tolerance 1e-9. It has the smallest errors, and among the candidates that integrate or sum it has the smallest median time on every set. Equal weights go to the incomplete gamma function. The largest error is 11.4 ulp (three terms of 500 to 2000 degrees of freedom); the bound of the test is 30. The function is marked for the device.
+
+**Open.** The times on a quiet machine; the card.

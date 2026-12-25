@@ -61,7 +61,7 @@ parent here, in tree order; the module pages define their groups without
 
 /** \defgroup special_cdf Distribution functions
 \ingroup special
-\brief The normal, Student t, skew normal and multivariate normal distribution functions. */
+\brief The normal, Student t, skew normal and multivariate normal distribution functions, and that of a weighted sum of chi-square variables. */
 /** \addtogroup normal
 \ingroup special_cdf */
 /** \addtogroup student
@@ -69,6 +69,8 @@ parent here, in tree order; the module pages define their groups without
 /** \addtogroup owen
 \ingroup special_cdf */
 /** \addtogroup mvnormal
+\ingroup special_cdf */
+/** \addtogroup weighted_chi_square
 \ingroup special_cdf */
 
 /** \addtogroup dawson

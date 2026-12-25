@@ -42,6 +42,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_log1prel.cpp
   math/test_stirling.cpp
   math/test_dawson.cpp
+  math/test_weighted_chi_square.cpp
   math/test_mvnormal.cpp
   math/test_mvnormal_near_singular.cpp
   math/test_gaussian_laplace.cpp

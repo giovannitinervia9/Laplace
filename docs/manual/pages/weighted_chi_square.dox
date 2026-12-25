@@ -1,0 +1,80 @@
+/**
+\defgroup weighted_chi_square Weighted sum of chi-square variables
+\brief The distribution function of a sum of independent chi-square variables with positive weights, in both tails.
+
+This module computes the probabilities \f$P(Q \le q)\f$ and \f$P(Q > q)\f$ of a weighted sum \f$Q\f$ of independent chi-square variables, with their logarithms. Include `<laplace/math/weighted_chi_square.hpp>` and call \ref laplace::math::weighted_chi_square_cdf "weighted_chi_square_cdf()", which returns the four values in a \ref laplace::math::weighted_chi_square_probabilities "weighted_chi_square_probabilities". The function is marked `LAPLACE_HD` and allocates no memory. Against references computed with mpmath, the logarithm of the smaller probability is within 11.4 ulp.
+
+## Definition
+
+Let \f$X_1, \dots, X_m\f$ be independent chi-square variables, \f$X_j\f$ with \f$\nu_j > 0\f$ degrees of freedom, and let \f$w_1, \dots, w_m\f$ be positive weights. The sum is
+\f[
+Q = \sum_{j=1}^m w_j X_j .
+\f]
+The degrees of freedom need not be whole numbers. The logarithm of the moment generating function of \f$Q\f$ is
+\f[
+K(s) = \log \mathrm{E}\, e^{s Q} = -\sum_{j=1}^m \frac{\nu_j}{2} \log(1 - 2 w_j s),
+\f]
+which is analytic for every complex \f$s\f$ outside the half line \f$s \ge \sigma\f$, with \f$\sigma = 1 / (2 \max_j w_j)\f$.
+
+## Domain and special values
+
+For \f$q \le 0\f$ the probabilities are exactly \f$P(Q \le q) = 0\f$ and \f$P(Q > q) = 1\f$, and for \f$q = +\infty\f$ they are exactly 1 and 0. The four values are NaN, and `converged` is false, in these cases: a NaN argument, no term, a weight or a number of degrees of freedom that is not positive and finite, and a \f$q\f$ or a weight that is outside \f$[10^{-290}, 10^{290}]\f$ after division by the largest weight. A weight of zero is refused in the same way, so a term without weight is left out by the caller.
+
+## Method
+
+When all the weights are equal to \f$w\f$, \f$Q / w\f$ is a chi-square variable with \f$\sum_j \nu_j\f$ degrees of freedom, and the probabilities come from \ref laplace::math::own::gamma_inc "gamma_inc()" (\ref incomplete_gamma).
+
+Otherwise the probabilities are inversion integrals of the moment generating function,
+\f[
+P(Q > q) = \frac{1}{2 \pi i} \int_{\mathcal{C}_+} \frac{e^{K(s) - s q}}{s} \, \mathrm{d}s, \qquad
+P(Q \le q) = -\frac{1}{2 \pi i} \int_{\mathcal{C}_-} \frac{e^{K(s) - s q}}{s} \, \mathrm{d}s,
+\f]
+where the path \f$\mathcal{C}_+\f$ crosses the real axis between 0 and \f$\sigma\f$, and \f$\mathcal{C}_-\f$ crosses it to the left of 0. The crossing point \f$s_0\f$ is the saddle point of the integrand on that part of the axis, where its modulus is smallest. It is found by bisection to about three digits, since a point near the saddle serves as well. The path is a branch of a hyperbola that opens to the right around the singularities (Weideman and Trefethen, 2007),
+\f[
+s(t) = s_0 + \mu \left\{ \sin\varphi \, (\cosh t - 1) + i \cos\varphi \, \sinh t \right\}, \qquad \mu = \frac{|c - s_0|}{1 - \sin\varphi},
+\f]
+where \f$t\f$ is real, the focus \f$c\f$ is the first singularity to the right of the path (\f$\sigma\f$ for \f$\mathcal{C}_+\f$ and 0 for \f$\mathcal{C}_-\f$), and \f$\varphi = 0.8\f$ is the angle of the hyperbola. The modulus of the integrand decreases like \f$\exp(-q \mu \sin\varphi \cosh t)\f$.
+
+The integral over \f$t\f$ is a trapezoidal sum. The sum ends at the first term smaller than \f$10^{-18}\f$ of the modulus at \f$s_0\f$. The step starts from the width of the integrand at \f$s_0\f$ and is halved until the sum changes by less than \f$10^{-9}\f$, relative. For an analytic integrand each halving squares the error of the rule, so the error left is far below that change. This is an estimate and not a bound; the comparison with the references below checks it.
+
+The value of the integrand at \f$s_0\f$ is a factor of the whole integral. A tail probability therefore keeps its relative accuracy however small it is, and its logarithm is computed where the probability itself is below the range of a double. Only the smaller of the two probabilities is integrated, and the other is its complement.
+
+## Accuracy
+
+The references are 617 values computed with mpmath at 200 bits. They come from the Laplace transform of the distribution function, expanded in inverse powers and inverted term by term, or, where that series is too long, from the convolution integral of the definition; the 40 cases computed in both ways agree to \f$10^{-75}\f$, relative. The table gives the largest error of the logarithm of the smaller probability, in ulp, measured on the CPU.
+
+| Cases | Number | Largest error |
+|---|---|---|
+| two or three terms with 1 to 8 degrees of freedom | 189 | 9.4 |
+| two or three terms with weights in ratios up to \f$10^{12}\f$ | 228 | 7.7 |
+| degrees of freedom that are not whole, from 0.01 to 30 | 57 | 8.4 |
+| 20 to 40 terms | 37 | 5.9 |
+| one weight much larger than the others | 26 | 7.3 |
+| 200 to 2000 degrees of freedom in a term | 32 | 11.4 |
+| weights near \f$10^{-150}\f$ and \f$10^{150}\f$ | 32 | 2.9 |
+| 100 equal weights | 16 | 9.4 |
+
+The integrand is evaluated at 47 points for the median case and at most 337. The accuracy has not been measured on the GPU.
+
+## Example
+
+\code{.cpp}
+#include <laplace/math/weighted_chi_square.hpp>
+
+// P(Q > 7.5) for Q = X_1 + 0.8 X_2 + 0.1 X_3, with 3, 1 and 1 degrees of freedom
+double upper_tail() {
+  const double weight[3] = {1.0, 0.8, 0.1};
+  const double df[3] = {3.0, 1.0, 1.0};
+  return laplace::math::weighted_chi_square_cdf(7.5, weight, df, 3).ccdf;
+}
+\endcode
+
+## References
+
+- J. P. Imhof (1961), Computing the distribution of quadratic forms in normal variables, Biometrika, 48, 419-426.
+- R. Lugannani and S. Rice (1980), Saddle point approximation for the distribution of the sum of independent random variables, Advances in Applied Probability, 12, 475-490.
+- H. Ruben (1962), Probability content of regions under spherical normal distributions, IV: the distribution of homogeneous and non-homogeneous quadratic functions of normal variables, Annals of Mathematical Statistics, 33, 542-570.
+- F. E. Satterthwaite (1946), An approximate distribution of estimates of variance components, Biometrics Bulletin, 2, 110-114.
+- J. A. C. Weideman and L. N. Trefethen (2007), Parabolic and hyperbolic contours for computing the Bromwich integral, Mathematics of Computation, 76, 1341-1356.
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/
