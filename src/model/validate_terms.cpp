@@ -575,22 +575,6 @@ void model_check::check_nonlinear_parameters(const std::vector<nonlinear_paramet
   }
 }
 
-int model_check::formula_inputs(const model_term& term) const {
-  int inputs = 0;
-  std::set<std::string> open;
-  const std::function<void(const model_term&)> walk = [&](const model_term& t) {
-    for_each_inner_sum(t, [&](const term_sum& s) {
-      const std::vector<const model_term*> terms = expanded(s);
-      if (terms.size() == 1 && is_formula(*terms.front()))
-        walk(*terms.front());  // a formula read by a formula becomes a part of it
-      else
-        ++inputs;
-    });
-  };
-  walk(term);
-  return inputs;
-}
-
 void model_check::check(const formula_content& c, const model_term&, const check_place& at) {
   const std::vector<std::string> names = formula_names(c.text);
   if (c.text.find_first_not_of(" \t\r\n") == std::string::npos)
@@ -1170,23 +1154,22 @@ void model_check::check_counts() {
 
   int predictors = 0, formulas = 0, smooths = 0;
   std::vector<std::string> links;
-  const std::function<void(const term_sum&, bool)> count_sum = [&](const term_sum& sum, bool in_formula) {
+  const std::function<void(const term_sum&)> count_sum = [&](const term_sum& sum) {
     if (std::ranges::any_of(sum.terms, [](const model_term& t) { return !reads_only(t); })) ++predictors;
     for (const model_term& t : sum.terms) {
       if (is_formula(t)) {
-        if (!(in_formula && sum.terms.size() == 1)) {
-          ++formulas;
-          const int inputs = formula_inputs(t);
-          if (inputs > formula_input_limit)
-            refuse(model_error_code::capacity_exceeded, {},
-                   quoted(term_identifier(t)) + " has " + std::to_string(inputs) + " parameters and the engine holds " +
-                       std::to_string(formula_input_limit) + " in a formula",
-                   {}, {.term = term_identifier(t)});
-        }
-        for_each_inner_sum(t, [&](const term_sum& s) { count_sum(s, true); });
+        ++formulas;
+        int inputs = 0;  // a formula that it reads is one input, and a node with inputs of its own
+        for_each_inner_sum(t, [&](const term_sum&) { ++inputs; });
+        if (inputs > formula_input_limit)
+          refuse(model_error_code::capacity_exceeded, {},
+                 quoted(term_identifier(t)) + " has " + std::to_string(inputs) + " parameters and the engine holds " +
+                     std::to_string(formula_input_limit) + " in a formula",
+                 {}, {.term = term_identifier(t)});
+        for_each_inner_sum(t, count_sum);
       } else if (is<smooth_of_content>(t)) {
         ++smooths;
-        for_each_inner_sum(t, [&](const term_sum& s) { count_sum(s, false); });
+        for_each_inner_sum(t, count_sum);
       }
     }
   };
@@ -1209,14 +1192,14 @@ void model_check::check_counts() {
     if (p.role == described_parameter_role::law && !of_matrix && link != "identity" && link != "alr")
       links.push_back(p.name + (component ? " of component " + std::to_string(component) : ""));
     if (e && e->terms)
-      count_sum(*e->terms, false);
+      count_sum(*e->terms);
     else
       ++predictors;
   }
   for (const auto& [name, terms] : m_.values)
     if (values_read_.contains(name))
       for (const model_term& t : terms.terms)
-        if (is_formula(t) || is<smooth_of_content>(t)) count_sum(term_sum(t), false);
+        if (is_formula(t) || is<smooth_of_content>(t)) count_sum(term_sum(t));
   if (!too_many) beyond("linear predictors", predictors, predictor_limit);
   std::string detail;
   if (!links.empty()) detail += ": " + std::to_string(links.size()) + " for the links of " + all_quoted(links);

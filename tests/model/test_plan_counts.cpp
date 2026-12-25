@@ -102,6 +102,11 @@ TEST_CASE("plan counts: nodes at the limit and one above") {
                 "the model needs 9 nodes and the engine holds 8: 1 for links, 8 for formulas, curves and sums that contain "
                 "them, 0 for smooths of a value. Write a formula that is read by another inside it, or give a parameter the "
                 "link `identity_map()`");
+  // six formulas that one more reads: validate() counts the same nodes and refuses a seventh
+  const term_sum inner = formula_of(1);
+  std::vector<nonlinear_parameter> read;
+  for (const char* name : {"a", "b", "c", "d", "e", "f"}) read.push_back({name, inner});
+  CHECK(nodes(gaussian(formula_term("a + b + c + d + e + f", read))) == 8);
 }
 
 TEST_CASE("plan counts: the parameters of the law of a chain, the weights included") {

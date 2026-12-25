@@ -91,9 +91,9 @@ These parts of a model are refused together: a score-driven recursion with hidde
 |---|---|
 | parameters of the law of the response, the masses and the weights included | 32 |
 | linear predictors | 32 |
-| nodes: one for each link of a parameter other than the identity, each formula or curve that is not a parameter of another, and each smooth of a value | 8 |
+| nodes: one for each link of a parameter other than the identity, each formula or curve, one that another reads included, and each smooth of a value | 8 |
 | groupings with effects or latent classes | 4 |
-| parameters of a formula | 8 |
+| parameters of a formula or of a curve, one that is itself a formula counting as one | 8 |
 | columns of a vector response; of a copula; with a graph correlation | 32; 16; 16 |
 | points of mass; components; hidden states | 6; 6; 4 |
 | lags of a score-driven term; lags and levels of a declared recursion | 4; 8 and 4 |

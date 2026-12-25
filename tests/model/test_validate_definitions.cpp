@@ -186,6 +186,14 @@ TEST_CASE("validate definitions: more than the engine holds") {
   check_error(gaussian(formula("p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 * x", 9)), code::capacity_exceeded,
               "`formula(p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 * x)` has 9 parameters and the engine holds 8 in a "
               "formula");
+  // a formula that another one reads keeps its own parameters
+  const auto read_by_another = [](lm::term_sum inner) {
+    return gaussian(lm::formula_term("a + b", {{"a", std::move(inner)}, {"b", intercept_term()}}));
+  };
+  check_valid(read_by_another(formula("p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 * x", 8)));
+  check_error(read_by_another(formula("p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 * x", 9)), code::capacity_exceeded,
+              "`formula(p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 * x)` has 9 parameters and the engine holds 8 in a "
+              "formula");
 
   // the matrix of eight responses has 36 parameters
   std::vector<std::string> columns;
@@ -202,6 +210,21 @@ TEST_CASE("validate definitions: more than the engine holds") {
   lm::term_sum sum = formula("p1 * x", 1);
   for (int k = 0; k < 7; ++k) sum = sum + formula("p1 * x + " + std::to_string(k), 1);
   check_error(gaussian(sum), code::capacity_exceeded,
+              "the model needs 9 nodes and the engine holds 8: 1 for the links of `sigma`, 8 for formulas and curves. Hold a "
+              "parameter, or give one the link `identity_map()`, which needs no node");
+
+  // so is a formula that another one reads
+  const auto nested = [](int inner) {
+    std::vector<lm::nonlinear_parameter> read;
+    std::string text = "0";
+    for (int k = 1; k <= inner; ++k) {
+      read.push_back({"q" + std::to_string(k), formula("p1 * x + " + std::to_string(k), 1)});
+      text += " + " + read.back().name;
+    }
+    return gaussian(lm::formula_term(text, read));
+  };
+  check_valid(nested(6));
+  check_error(nested(7), code::capacity_exceeded,
               "the model needs 9 nodes and the engine holds 8: 1 for the links of `sigma`, 8 for formulas and curves. Hold a "
               "parameter, or give one the link `identity_map()`, which needs no node");
 }

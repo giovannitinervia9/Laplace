@@ -41,6 +41,82 @@ TEST_CASE("lowered penalties: a smooth, against the improper Gaussian of the eng
                      {et::smooth_prior(s.first, s.columns, s.penalty.at(0), -1, std::log(2.5))});
 }
 
+TEST_CASE("lowered penalties: a smooth of a value, against the improper Gaussian of the engine's tests") {
+  for (const auto basis : {lm::smooth_basis::bspline, lm::smooth_basis::legendre}) {
+    const lm::smooth_of_term_options o{.basis = basis, .dimension = 6, .range = lm::value_range{1.0, 6.0}};
+    const auto d = gaussian(lm::smooth_of_term(lm::linear_term("x"), o));
+    const auto low = lowered(d);
+    const auto p = lm::lower_penalties(d, small_table(), low);
+    REQUIRE(low.smooths.size() == 1);
+    REQUIRE(p.blocks.size() == 1);
+    CHECK(coordinate_names(p) == labels{"lambda"});
+    const lm::lowered_smooth& s = low.smooths[0];
+    CHECK(p.blocks[0].replicates == std::vector<std::vector<int>>{{2, 3, 4, 5, 6, 7}});
+    check_same_penalty("a smooth of a value", terms_at(p, {2.5}), low.coordinates.size(),
+                       {et::smooth_prior(s.first, s.columns, s.penalty.at(0), -1, std::log(2.5))});
+  }
+}
+
+TEST_CASE("lowered penalties: the smoothing parameter of two smooths of a value, and of one that is read twice") {
+  const auto curve = [](const char* column, lm::hyper_settings hyper) {
+    return lm::smooth_of_term(lm::linear_term(column),
+                              {.dimension = 5, .range = lm::value_range{-2.0, 7.0}, .hyper = std::move(hyper)});
+  };
+  const auto two = [&](const lm::hyper_settings& hyper) {
+    lm::model_description d = gaussian(curve("x", hyper));
+    d.parameter("sigma") = curve("z", hyper);
+    return penalties_of(d);
+  };
+  CHECK(two({}).blocks.size() == 2);
+  CHECK(coordinate_names(two({})) == labels{"lambda", "lambda"});
+  CHECK(two({{"lambda", lm::shared("both")}}).blocks.size() == 2);
+  CHECK(coordinate_names(two({{"lambda", lm::shared("both")}})) == labels{"both"});
+  CHECK(two({{"lambda", lm::hold_value(2.0)}}).coordinates.empty());
+
+  lm::model_description d;
+  const auto f = d.value("f", curve("x", {}));
+  d.response("y", lm::named_distrib("gaussian1"));
+  d.parameter("mu") = f;
+  d.parameter("sigma") = f;
+  const auto once = penalties_of(d);
+  CHECK(once.blocks.size() == 1);
+  CHECK(coordinate_names(once) == labels{"lambda"});
+}
+
+#ifdef LAPLACE_TEST_HAS_FORMULA
+// The coefficient held at zero stays in the block. At zero the penalty is that of the matrix without its row and column,
+// up to a constant that does not depend on the smoothing parameter: both matrices have the same rank.
+TEST_CASE("lowered penalties: a smooth of a value beside a constant") {
+  const auto d = gaussian(lm::intercept_term() +
+                          lm::smooth_of_term(lm::linear_term("z"), {.dimension = 6, .range = lm::value_range{-2.0, 2.0}}));
+  const auto low = lowered(d);
+  const auto p = lm::lower_penalties(d, small_table(), low);
+  const lm::lowered_smooth& s = low.smooths.at(0);
+  REQUIRE(low.held == std::vector<lm::held_coordinate>{{s.first + 5, 0.0}});
+  REQUIRE(p.blocks.size() == 1);
+  CHECK(p.blocks[0].replicates.at(0).size() == 6);
+  CHECK(p.held.empty());
+  numbers smaller;
+  for (std::size_t j = 0; j < 5; ++j)
+    for (std::size_t i = 0; i < 5; ++i) smaller.push_back(s.penalty.at(0)[i + 6 * j]);
+  numbers x(low.coordinates.size());
+  for (std::size_t k = 0; k < x.size(); ++k) x[k] = std::sin(1.3 * static_cast<double>(k) + 0.4);
+  x[static_cast<std::size_t>(s.first + 5)] = 0.0;
+  double constant = 0.0;
+  for (const double lambda : {0.01, 2.5, 400.0}) {
+    CAPTURE(lambda);
+    const penalty_sum a = sum_of(terms_at(p, {lambda}), x);
+    const penalty_sum b = sum_of({et::smooth_prior(s.first, 5, smaller, -1, std::log(lambda))}, x);
+    if (lambda == 0.01) constant = a.value - b.value;
+    CHECK(std::fabs(a.value - b.value - constant) <= 1e-12 * (1.0 + std::fabs(a.value)));
+    for (int k = 0; k < 5; ++k) {
+      const auto at = static_cast<std::size_t>(s.first + k);
+      CHECK(relative(a.gradient[at], b.gradient[at]) <= 1e-13);
+    }
+  }
+}
+#endif
+
 TEST_CASE("lowered penalties: the curves of a factor have a smoothing parameter each, or one that is shared") {
   const auto with = [](lm::hyper_settings hyper) {
     return gaussian(lm::intercept_term() +

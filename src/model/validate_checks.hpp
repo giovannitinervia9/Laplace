@@ -133,7 +133,6 @@ class model_check {
   std::vector<const model_term*> expanded(const term_sum& sum) const;
   // every column that a sum reads, through the named values and the sums inside its terms
   std::set<std::string> columns_read(const term_sum& sum) const;
-  int formula_inputs(const model_term& term) const;
 
   // ---- validate_identify.cpp
   // refuses the terms of a sum that contain the same function without a penalty, and the same term twice

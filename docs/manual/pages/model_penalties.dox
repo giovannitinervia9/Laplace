@@ -38,6 +38,7 @@ A \ref laplace::model::penalized_block "penalized_block" is a law with its copie
 |---|---|---|
 | a smooth of one variable | `quadratic`, with the matrix of its penalty | one |
 | a smooth of several variables | `quadratic`, with a matrix per direction | one |
+| `smooth_of_term()` | `quadratic`, with the matrix of the penalty of the whole basis | one |
 | a smooth by a factor | as above, in a block per curve | one |
 | `random_term()` | its law, `mvgaussian` if it has none | one per level, those without rows included |
 | a block with a grouping | its joint law, or one law per coordinate; `mvgaussian` if it has none | one per level |
@@ -46,6 +47,8 @@ A \ref laplace::model::penalized_block "penalized_block" is a law with its copie
 | `penalized_term()` | its law, on the coefficients or on their differences | one |
 | the same with `groups` | its law | one per group |
 | penalized terms with the same joined name | its law, whose coordinates are the terms | one per column |
+
+The coefficient of a `smooth_of_term()` that `lowered_model::held` fixes, because the constant is elsewhere in the sum, is among the coordinates of its block. At zero it does not change the penalty of the curve, and a value given with `hold()` counts in it.
 
 Each curve of a smooth by a factor has a smoothing parameter of its own. A setting given with `shared()` makes it common to the curves.
 
@@ -65,7 +68,7 @@ The first two use the order of the levels and not the distances between their po
 
 A random walk of order \f$k\f$ does not depend on polynomials of degree below \f$k\f$ in the place of the level, and a precision whose rows sum to zero does not depend on the common value of the effects. When the rest of the model has the same constant, in a coefficient without a law or in the part of a smooth that its penalty leaves free, the data and the law cannot tell the two apart. The effect of the first level is then held at zero, which changes no difference between levels, and `held` lists its coordinate. A fit must keep it fixed, as the coordinates of `lowered_model::held`. When it has a polynomial of a higher degree the model is refused.
 
-This comparison reads the design rows alone. It does not see the constant that a recursion with a given or a free start adds inside its step, nor the coefficients of a free start, and it holds nothing on their account.
+This comparison reads the design rows alone. It does not see the constant that a recursion with a given or a free start adds inside its step, nor the coefficients of a free start, nor what a formula, a curve or a smooth of a value adds to a sum, and it holds nothing on their account.
 
 ## Hyperparameters
 

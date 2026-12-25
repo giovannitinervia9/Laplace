@@ -86,12 +86,16 @@ class penalty_lowering {
       : m_(m), data_(data), low_(lowered) {}
 
   lowered_penalties run() {
+    static_assert(std::variant_size_v<term_content> == 16, "does the new kind of term have a penalty? If so, add it below");
     for (const lowered_term& t : low_.terms) {
       if (!t.source) {
         lower_block(t, m_.blocks.at(t.term));
       } else if (const auto* s = std::get_if<smooth_content>(&t.source->content)) {
         lower_smooth(t, s->options.hyper);
       } else if (const auto* s = std::get_if<tensor_smooth_content>(&t.source->content)) {
+        lower_smooth(t, s->options.hyper);
+      } else if (const auto* s = std::get_if<smooth_of_content>(&t.source->content)) {
+        // the whole basis, with the coefficient that the lowering holds: its value counts in the penalty of the curve
         lower_smooth(t, s->options.hyper);
       } else if (const auto* r = std::get_if<random_content>(&t.source->content)) {
         lower_random(t, *r);

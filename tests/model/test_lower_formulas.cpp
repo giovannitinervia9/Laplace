@@ -203,6 +203,23 @@ TEST_CASE("lowering: formulas with a Box-Cox response, whose nodes come last") {
                 "it, or give a parameter the link `identity_map()`");
 }
 
+TEST_CASE("lowering: a formula of eight parameters that another one of eight reads") {
+  const auto eight = [](const std::string& name, lm::term_sum last) {
+    std::vector<lm::nonlinear_parameter> parameters;
+    std::string text = "x";
+    for (int k = 1; k <= 8; ++k) {
+      parameters.push_back({name + std::to_string(k), k < 8 ? lm::term_sum(lm::intercept_term()) : last});
+      text += " + " + parameters.back().name;
+    }
+    return lm::formula_term(text, parameters);
+  };
+  const auto low = lowered(gaussian(eight("p", eight("q", lm::intercept_term()))));
+  REQUIRE(low.spec.formulas.size() == 2);
+  for (const auto& f : low.spec.formulas) CHECK(f.input.size() == 8);
+  CHECK(low.spec.n_predictors == 16);  // 7 and 8 of the formulas, and that of sigma
+  CHECK_NOTHROW(le::build_row_model(low.spec, 2));
+}
+
 TEST_CASE("lowering: formulas that are refused") {
   check_refused(gaussian(lm::formula_term("a * x +", {{"a", lm::intercept_term()}})), code::invalid_formula,
                 [] {
