@@ -628,6 +628,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_weighted_points.cpp
   engine/test_break_point_subjects.cpp
   engine/test_break_point_fit.cpp
+  engine/test_break_point_interval.cpp
   engine/test_fit_accessors.cpp
   engine/test_fit_accessors_kinked.cpp
   engine/test_fit_report.cpp

@@ -68,7 +68,30 @@ Simulated Gaussian units, 40 subjects with 18 units each, one break-point whose 
 - The 95 per cent intervals contain the true value in 90 to 99 per cent of the samples, and the standard deviation of a position is estimated too small on average (\f$0.55\f$ and \f$0.65\f$ for \f$0.7\f$), as maximum likelihood does with few subjects.
 - Weighted points take longer: four samples with two changes of slope took between 2.5 and 7.5 minutes each.
 - `converged` does not say that the maximum is the highest one. By weighted points a start far from the maximum may stop early, and the fit then says that the search did not settle: of single starts on two small data sets 3 of 10 converged, while all the starts together converged on both. Give several starts.
-- The interval of the level of a position can be too short when the standard deviation of that position is in `at_limit`, because the standard errors take it as known.
+- The standard error of the level of a position can be too small when the standard deviation of that position is in `at_limit`, because it takes that deviation as known; the interval of the next section does not.
+
+### Interval of the average position
+
+A fit that converged gives in `levels`, for every position that has an entry of `constants`, a 95 per cent interval of its average level over the subjects of the data,
+\f[
+m = \frac{1}{G} \sum_g \sum_{t \in C_e} v_{gt}\, c_{q_t},
+\f]
+where \f$e\f$ is the effect of that position and \f$G\f$ the number of subjects. When explanatory variables enter the position, \f$m\f$ is not the coefficient of the level, which is the position where those variables are zero; that coefficient keeps its standard error in `standard_error`, and `message` says which of the two the interval is about. `level_intervals` set to false leaves the intervals out, and `message` says so.
+
+Let \f$\ell(m)\f$ be the largest log-likelihood with the average held at \f$m\f$ and all the other entries estimated again, and \f$\hat\ell\f$ that of the fit. The limits are the two values of \f$m\f$ where \f$r(m) = \sqrt{2\,(\hat\ell - \ell(m))}\f$ is \f$1.96\f$. The standard deviations are estimated again too, so the interval does not take as known one that the fit left at a limit. It follows the shape of the likelihood and need not be symmetric around the estimate.
+
+- *Search.* Each limit is found by Newton steps on \f$r\f$, whose slope comes from the gradient at the held fit. When \f$r\f$ is within \f$0.05\f$ of \f$1.96\f$ the last step is not fitted again.
+- *Second start.* At a held value the likelihood can have one maximum where the positions hardly vary among the subjects and another where they vary much. At the limit one more search therefore starts from positions whose standard deviation is the distance of \f$m\f$ from its estimate, with the hyperparameters that the fit left at a limit free to move. When it ends higher, the limit is looked for again from there. Where the law cannot reach that standard deviation, the message says that the side was checked from one start only.
+- *Fit farther out.* One fit half as far again from the estimate checks the limit. It starts from positions whose standard deviation is half the range of \f$z\f$, since the likelihood may stay high when for many subjects the break-point lies outside the data. When it loses less than at the limit, by more than the numerical error, the search goes on from it.
+- *Error of the points.* In these searches a gain below the numerical error of the log-likelihood counts as none, and a limit is accepted when its search settled or when two searches in a row at the same value agree within that error.
+- *Side without a limit.* When the loss at the end of the range of \f$z\f$ is still less than \f$1.92\f$, the side is `open`, its value is infinite and the message gives the loss there: the data do not bound the average position on that side.
+- *A higher maximum.* A held fit that ends above the maximum shows that the fit had stopped at a lower one. The fit goes on from there, once, and the message says it.
+
+The search is local: a limit is that of the best of the solutions that these starts reach. With two or more break-points, a limit near the threshold can come out finite where the data set none, when the two differ by about the numerical error of the search; more points or another start are the check. In one sample the loss at the end of the range is \f$1.90\f$, where a limit needs \f$1.92\f$: from one start of the search the side is open, from another its limit is \f$5.37\f$.
+
+Time of the intervals of all the positions, divided by that of the fit without them, 40 subjects, 5 threads: \f$0.17\f$ to \f$0.77\f$ in ten samples with one break-point, by merged histories; \f$1.1\f$ to \f$2.4\f$ in two samples with two break-points, by weighted points, where the fits took 477 and 153 seconds.
+
+break_point_profile_interval() gives the same interval for any linear combination of the outer vector, for example the logarithm of a standard deviation.
 
 ### Accuracy
 

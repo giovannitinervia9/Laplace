@@ -22021,7 +22021,7 @@ Bias of the standard deviation of the position, true value 0.700, 5 places. An e
 | 10 | -683.513 | -683.456 | 7 | 2 |
 | 11 | -673.363 | -673.363 | 4 | 1 |
 
-**What it says.** The merged histories have no error from points with one break-point, so the bias of the standard deviation of the position is that of maximum likelihood with 40 subjects. A start at one end of the range is of little use alone, and those near the middle nearly always suffice here. By points several starts are needed, and `converged` does not say that the maximum is the highest. The standard errors of the level of a position take its standard deviation as known where that is held at its limit, so they can be too small. Coverage and bias with two break-points, and by points, are not measured here. **Chosen:** 5 places, since the positions of these samples are in the middle of the range and those of a user's data may not be; `keep_share` 0.25; the points for two break-points or more, since the merged histories took much longer there. A standard deviation held at its limit has no standard error, and the fit counts as converged with a message.
+**What it says.** The merged histories have no error from points with one break-point, so the bias of the standard deviation of the position is that of maximum likelihood with 40 subjects. The same 200 samples fitted again from a standard deviation of 2 for the position reach the same log-likelihoods within 0.01, so the bias does not come from the starts. A start at one end of the range is of little use alone, and those near the middle nearly always suffice here. By points several starts are needed, and `converged` does not say that the maximum is the highest. The standard errors of the level of a position take its standard deviation as known where that is held at its limit, so they can be too small. Coverage and bias with two break-points, and by points, are not measured here. **Chosen:** 5 places, since the positions of these samples are in the middle of the range and those of a user's data may not be; `keep_share` 0.25; the points for two break-points or more, since the merged histories took much longer there. A standard deviation held at its limit has no standard error, and the fit counts as converged with a message.
 
 ### Effects that hardly vary among the subjects
 
@@ -22049,6 +22049,48 @@ The term for the order reads the points whose two positions are closer than a st
 One simulated sample of 40 subjects at the estimates of one fit, 16384 points, six choices of the points: the gradient and its differences agree within 0.004 in 12 of the 14 entries. In the two entries that depend on the order of the positions the differences scatter, from 0.17 to 0.73 and from -0.57 to 0.26, where the gradient gives 0.13 to 0.18 and -0.10 to 0.01: the value itself moves in small steps when a point crosses the order.
 
 **What it says.** At a strip of 0.02 no bias is seen, and one above about 0.04 (1.7 per cent) is excluded; at 0.08 there is one of 0.055 (2 per cent). The weight 4 - 6 t of a point at the share t of the strip removes the part of the error that is linear in the width, so the bias grows with its square: 0.055 at 0.08 gives 0.0035 at 0.02. A narrower strip only adds noise. **Chosen:** 0.02.
+
+### Interval of the average position
+
+**What.** `break_point_profile_interval()`, called by `fit_break_points()` for the average level of every position over the subjects: the values where the root of twice the loss of log-likelihood, with all the other entries estimated again, is 1.96. The search is local, so its starts were chosen on a comparison.
+
+**How.** The samples of 40 subjects used above: seven with one change of slope and three with one jump, by merged histories, and two with two changes of slope (samples 7 and 10), by weighted points: 28 limits. Each limit found was fitted once more from the true values, held at the same average. A limit is missed when the fit from there ends more than 0.1 higher, or when no limit is given. The starts of the second search at a limit: *wide*, positions with a standard deviation equal to the distance from the estimate; *farther*, one fit half as far again from the estimate.
+
+**Measured.** The last column is the time of the intervals of the two samples with two break-points, 5 threads, other programs running.
+
+| Second searches | Missed, of 28 | Searches | Time, s |
+|---|---|---|---|
+| wide | 1 by 0.10; 1 open side | 99 | 2179 |
+| wide, and farther there and back | 1 by 0.10 | 149 | 3427 |
+| wide, then farther; a gain below the numerical error counts as none | 1 not found; 1 open side | 127 | 933 |
+| the same, farther from a standard deviation of half the range, and a limit accepted when two searches agree within the numerical error (chosen) | 0 from the stored estimates; 1 open side from the fit | 124 | 813 |
+
+With *farther* in the place of *wide* the search does not reach the higher solution of one sample with one break-point: 1.92 against 1.81 at the lower limit, 1.95 against 1.72 at the upper one. The four rules were compared from stored estimates. With the chosen one, repeated from the fits themselves, 27 of the 28 limits stand in both runs, none worse than the fit from the true values by more than 0.07. The other is the open side described below: open from the stored estimates, a limit at 5.37 from the fit. In one case, the upper limit of the second position of sample 7, the fit from the true values fails (loss 42) and says nothing.
+
+*The open side.* Sample 7, second position, lower side. The log-likelihood with the average held, mean over 8 choices of 32768 points, less that of the fit; the standard error of each mean is below 0.007:
+
+| Average held at | Standard deviation of the position | Loss |
+|---|---|---|
+| 5.40 | 1.6 | 1.98 |
+| 5.40 | 6.0 | 1.64 |
+| 4.20 | 7.1 | 1.66 |
+| 0.02, the end of the range | 9.7 | 1.90 |
+
+A limit needs 1.92, so the side is open by 0.02, which is of the size of the numerical error of the search: the result depends on the start. A search that stays with the first solution gives a limit at 5.4.
+
+*Two solutions with one break-point.* In two samples the lower limit moves when the positions are allowed to spread: from 4.317 to 4.292 and from 4.790 to 4.767. In a third it moves from 4.426 to 4.371, where the standard deviation of the position is small in both solutions and they differ in the coefficient of the explanatory variable of the position.
+
+*Time of the intervals against that of the fit without them, in the same run, 5 threads:*
+
+| Break-points | Samples | Fit, s | Intervals, s | Ratio |
+|---|---|---|---|---|
+| one, merged histories | 10 | 1.9 to 4.1 | 0.6 to 2.1 | 0.17 to 0.77 |
+| two, points, sample 10 | 1 | 477 | 529 | 1.1 |
+| two, points, sample 7 | 1 | 153 | 295 | 1.9 |
+
+The run of sample 7 stopped at the finite limit. When the open side is found the intervals took 376 s, in a run of their own: about 2.4 times the fit.
+
+**What it says.** At a held average the likelihood often has two maxima, one where the positions hardly vary and one where they vary much; one search from the estimate finds the first. With two break-points the average may have no limit, because a law so wide that for many subjects the break-point is outside the data costs little. With two or more break-points a limit near the threshold can come out finite where the data set none; more points or another start are the check. 28 limits do not give a rate of misses. **Chosen:** the last rule. The intervals are computed by default whatever the number of break-points; an option leaves them out, and the message then says so.
 
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 

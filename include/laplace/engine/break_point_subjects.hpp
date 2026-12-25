@@ -320,6 +320,30 @@ class break_point_subjects {
   break_point_route route() const { return options_.route; }
   /// \return Why the merged histories were not taken; empty when they were or the points were asked for.
   const std::string& no_histories() const { return no_histories_; }
+  /// \return The break-points of the model.
+  const std::vector<break_point_term>& terms() const { return terms_; }
+  /**
+   * \brief Standard deviation of a position under its law, from the second derivatives of the penalties at their centre.
+   * \param u Outer vector.
+   * \param term Index of the break_point_term.
+   * \param k Break-point of the term.
+   * \return The standard deviation: exact for a Gaussian law, an approximation for another.
+   */
+  double position_deviation(const optimizers::optimizer_point& u, int term, int k) {
+    std::size_t at = static_cast<std::size_t>(n_effects_);
+    for (int t = 0; t < term; ++t) {
+      const auto& other = terms_[static_cast<std::size_t>(t)];
+      at += static_cast<std::size_t>(other.n_break_points * (break_point_effect_count(other.kind) + 1));
+    }
+    at += static_cast<std::size_t>((k + 1) * (break_point_effect_count(terms_[static_cast<std::size_t>(term)].kind) + 1) - 1);
+    set_laws(u);
+    worker& w = workers_[0];
+    set_subject(w, 0, u.data() + n_hyperparameters());
+    vec centre(static_cast<std::size_t>(dim_)), sd(static_cast<std::size_t>(dim_));
+    const auto positive = std::make_unique<bool[]>(static_cast<std::size_t>(dim_));
+    start_of_law(design(subjects_[0], w, false), law_of(subjects_[0], w), positive.get(), centre.data(), sd.data(), w.work.data());
+    return sd[at] / start_widening;
+  }
   /// \return Threads used by an evaluation.
   int n_threads() const { return memory_.n_threads; }
 
@@ -863,6 +887,7 @@ class break_point_subjects {
     }
   }
 
+  static constexpr double start_widening = 1.3;  // of the scales of the first round
   // Centre and scales of the law of subject g, for the first round of the fit: the medians of the penalties, or 0,
   // and the curvature there. An effect without a
   // constant part whose law gives no mass below 0 is drawn on the logarithmic scale.
@@ -923,7 +948,7 @@ class break_point_subjects {
           v += t[a] * t[a];
         }
       }
-      sd[e] = 1.3 * std::sqrt(v);
+      sd[e] = start_widening * std::sqrt(v);
       ++i;
     }
   }
