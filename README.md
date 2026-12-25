@@ -141,11 +141,11 @@ include/laplace/       the library headers
   penalty/             penalties and proximal operators
   optimizers/          Newton, trust region, BFGS, L-BFGS
   formula/             formulas given as text: compiler interface, primitives, evaluation
-  model/               the data, the description of a model by name, its validation, the catalogue of laws
+  model/               the data, the description of a model by name, its validation and plan, the catalogue of laws
                        and the engine's model of a description
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
-src/model/             the data, the description of a model by name, its validation and the catalogue of laws (compiled,
+src/model/             the data, the description of a model by name, its validation and plan, the catalogue of laws (compiled,
                        standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
                        the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
                        builds the engine's model and finds its penalized blocks

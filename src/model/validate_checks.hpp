@@ -62,7 +62,7 @@ class model_check {
   // The rows kept, from zero; empty without data. Throws a model_validation_error if anything was found.
   std::vector<std::int64_t> run();
 
- private:
+ protected:
   // ---- what was found
   void refuse(model_error_code code, const check_place& at, const std::string& sentence, std::string remedy = {},
               model_error_place where = {});

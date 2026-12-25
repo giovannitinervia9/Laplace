@@ -1,0 +1,158 @@
+// The plan of a fit: what the library decides for a described model before any number is computed. Plain host data on the
+// standard library alone; laplace/engine/law_capabilities.hpp holds no Kokkos type.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <laplace/engine/law_capabilities.hpp>
+#include <laplace/model/data_table.hpp>
+#include <laplace/model/description.hpp>
+#include <laplace/model/validate.hpp>
+
+namespace laplace::model {
+
+/// \ingroup model_plans
+/// \brief What a fit maximizes.
+enum class fit_route {
+  penalized_likelihood,  ///< the penalized log-likelihood, over every coefficient that is not held
+  marginal_criterion     ///< the Laplace marginal criterion, over the hyperparameters and some of the coefficients
+};
+
+/// \ingroup model_plans
+/// \brief The compiled form of the law of the response.
+///
+/// `needed` and `windowed` are the members of the compiled_form_request with which find_compiled_form() was called, so the
+/// same call with the law of the description gives the same form in the same program.
+struct planned_law {
+  std::string law;                             ///< the name of the law
+  std::string form;                            ///< the name of the compiled form, as form_text() gives it
+  std::string cost;                            ///< what the choice of the form costs; empty: nothing
+  engine::law_capabilities needed;             ///< what the model needs of the kernels
+  bool windowed = false;                       ///< the response is censored or has a window per row
+  std::vector<std::string> held_by_offset;     ///< the held parameters, each fed by a linear predictor of its own
+  bool expected_information = false;           ///< the form has an expected information
+  bool operator==(const planned_law&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief The link of a parameter of the law.
+struct planned_link {
+  std::string parameter;    ///< the parameter, with the component in brackets when each has its own equation
+  map_description link;     ///< the link
+  bool by_default = false;  ///< no equation wrote it
+  bool constant = false;    ///< the parameter has no equation, and is one number
+  bool operator==(const planned_link&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief The role of the coefficients of a term, or of some of them.
+///
+/// A term whose coefficients have different roles has an entry for each: first those that name their coefficients, last the
+/// one for all the others, whose list `coefficients` is empty.
+struct planned_term {
+  /// The equation: a parameter, a named value, or the place of an equation inside a term, such as `mu.Asym`. Empty for a
+  /// block of coefficients and for penalized terms with a joint law.
+  std::string equation;
+  std::string term{};                     ///< the identifier of the term, or the name of the block
+  std::vector<std::string> coefficients;  ///< the labels, as the user wrote them; empty: all those not named elsewhere
+  std::optional<coordinate_role> role;    ///< the role; not set: held
+  std::string reason;                     ///< why
+  bool operator==(const planned_term&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief A hyperparameter of the law of a group of coefficients.
+struct planned_hyperparameter {
+  std::string equation{};                     ///< the equation of the term; empty for a block and for joined terms
+  std::string term{};                         ///< the identifier of the term, or the name of the block
+  std::string part{};                         ///< the level of a curve by levels of a factor; empty: the whole term
+  std::string name{};                         ///< the name that its law gives it
+  hyper_state state = hyper_state::estimate;  ///< what the fit does with it
+  std::string shared_name{};                  ///< those with the same name are one hyperparameter; empty: not shared
+  bool operator==(const planned_hyperparameter&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief How much of something the model uses.
+struct planned_count {
+  std::string what;                   ///< what is counted
+  std::int64_t count = 0;             ///< how much the model uses
+  std::optional<std::int64_t> limit;  ///< what the engine holds for this model; not set: no limit
+  std::string detail{};               ///< what uses it; may be empty
+  bool operator==(const planned_count&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief The step of the engine that a recursion or a chain uses.
+enum class recursion_step_choice {
+  none,          ///< the model has no recursion and no chain
+  one_lag,       ///< `gas`: one lag of the score and one of the state, coefficients with equations
+  several_lags,  ///< `gas_pq`: constant coefficients at lags 1 to 4
+  joint_levels,  ///< `gas_joint`: several levels, scores of other parameters, terms inside the step
+  two_states,    ///< `regime2`: a chain of 2 states whose transitions have equations
+  several_states ///< `regime`: a chain of 2 to 4 states with constant transitions
+};
+
+/// \ingroup model_plans
+/// \brief Where the starting value of a parameter comes from.
+enum class start_origin {
+  user,       ///< fit_options::starts, or the start written beside the parameter of a formula
+  law,        ///< the starting values that the law computes from the response
+  margins,    ///< a copula: each margin by itself
+  curve,      ///< the search for the parameters of a formula or curve
+  components  ///< a law with components: a partition of the response
+};
+
+/// \ingroup model_plans
+/// \brief The starting value of a parameter of the law, or of a formula or curve.
+struct planned_start {
+  std::string parameter;                   ///< the parameter, such as `mu` or `mu.Asym`
+  start_origin origin = start_origin::law; ///< where its value comes from
+  bool operator==(const planned_start&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief The options that change a number, with the values that the fit uses.
+struct planned_options {
+  /// The information in the determinant of the criterion.
+  information_kind determinant_information = information_kind::observed;
+  curvature_kind inner_curvature = curvature_kind::observed_else_expected;  ///< the curvature of the steps of the inner fit
+  std::optional<kink_correction_kind> kink_correction;  ///< not set: no penalty with kinks, or chosen with the integral
+  std::optional<kink_integral_kind> kink_integral;      ///< not set: no penalty with kinks, or chosen from their number
+  int kink_orthant_limit = 3;                           ///< the most kinks for which the sum over orthants is used
+  bool operator==(const planned_options&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief What the library decided for a model. Made by check().
+struct model_plan {
+  fit_route route = fit_route::marginal_criterion;           ///< what the fit maximizes
+  std::string route_reason;                                  ///< why
+  planned_law law;                                           ///< the compiled form of the law
+  recursion_step_choice step = recursion_step_choice::none;  ///< the step of a recursion or chain
+  std::vector<planned_link> links;                           ///< the links, in the order of the parameters of the law
+  std::vector<planned_term> terms;                           ///< the role of every coefficient
+  std::vector<planned_hyperparameter> hyperparameters;       ///< the hyperparameters
+  std::vector<planned_count> counts;                         ///< what the model uses of the capacities
+  std::vector<planned_start> starts;                         ///< where the starting values come from
+  planned_options options;                                   ///< the options that change a number
+  std::vector<std::string> remarks;                          ///< what the user should know and did not ask for
+  std::vector<std::int64_t> rows;                            ///< the rows used, from zero, as validate() returns them
+  bool operator==(const model_plan&) const = default;
+};
+
+/// \ingroup model_plans
+/// \brief Decides how a model would be fitted, without fitting it.
+/// \param model The model.
+/// \param data The table with its columns.
+/// \param options The options of the fit.
+/// \return The plan.
+/// \throw laplace::model::model_validation_error With every error that validate() finds or, for a model without any, with
+/// every reason for which this program cannot fit it.
+/// \see validate(), find_compiled_form()
+model_plan check(const model_description& model, const data_table& data, const fit_options& options = {});
+
+}  // namespace laplace::model

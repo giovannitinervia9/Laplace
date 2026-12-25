@@ -1,0 +1,562 @@
+// check(), third part: the role of every coefficient, the hyperparameters, what the fit maximizes, its options and where
+// its starting values come from.
+#include "curve_names.hpp"
+#include "name_list.hpp"
+#include "plan_checks.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace laplace::model::detail_plan {
+
+using detail_names::listed_names;
+using detail_names::quoted;
+using code = model_error_code;
+
+namespace {
+
+template <class T>
+bool is(const model_term& t) {
+  return std::holds_alternative<T>(t.content);
+}
+
+const char* const has_law = "its coefficients have a law";
+const char* const by_user = "chosen by the user";
+const char* const of_step = "a coefficient of a recursion";
+
+distrib_description with_settings(distrib_description law, const hyper_settings& settings) {
+  for (const auto& [name, setting] : settings) law.hyper(name, setting);
+  return law;
+}
+
+std::vector<std::string> numbered(std::size_t count) {
+  std::vector<std::string> names;
+  for (std::size_t k = 1; k <= count; ++k) names.push_back(std::to_string(k));
+  return names;
+}
+
+kink_kind kink_of(const std::string& law) {
+  if (law == "scad" || law == "mcp") return kink_kind::no_density;
+  if (law == "mvpowerexp1" || law == "mvpowerexp2") return kink_kind::radial;
+  if (law == "powerexp") return kink_kind::cusp;
+  return law == "laplace1" || law == "laplace2" || law == "enet" ? kink_kind::finite : kink_kind::none;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- roles
+
+void plan_check::find_locations(const term_sum& sum) {
+  for (const model_term& t : sum.terms) {
+    if (const auto* v = std::get_if<value_content>(&t.content); v && feeds_location_.insert(v->value).second)
+      find_locations(m_.values.at(v->value));
+    for_each_inner_sum(t, [&](const term_sum& inner) { find_locations(inner); });
+  }
+}
+
+void plan_check::add_role(const std::string& equation, const std::string& term, std::optional<coordinate_role> role,
+                          const std::string& reason, std::int64_t count, std::vector<std::string> coefficients) {
+  if (role == on_criterion) on_criterion_ += count;
+  plan_.terms.push_back({equation, term, std::move(coefficients), role, reason});
+}
+
+void plan_check::assign_term(const placed& t, bool location, const std::string& why) {
+  if (!assigned_.emplace(t.equation, t.term).second) return;
+  const model_term& term = *t.term;
+  if (is<offset_content>(term) || is<parameter_value_content>(term) || is<block_coordinate_content>(term) ||
+      is<recursion_level_content>(term))
+    return;  // no coefficients, or those of a block or of a recursion, which are read once
+  const std::string name = term_identifier(term);
+  const auto inner = [&](const term_sum& sum, const std::string& part) {
+    assign_sum(sum, t.equation + "." + part, location, why);
+  };
+  if (const auto* f = std::get_if<formula_content>(&term.content)) {
+    for (const nonlinear_parameter& p : f->parameters) inner(p.equation, p.name);
+    return;
+  }
+  if (const auto* c = std::get_if<curve_content>(&term.content)) {
+    for (const std::string& p : detail_curves::curve_table().at(c->name).parameters) {
+      const auto said = std::ranges::find(c->parameters, p, &nonlinear_parameter::name);
+      inner(said == c->parameters.end() ? term_sum(intercept_term()) : said->equation, p);
+    }
+    return;
+  }
+  if (const auto* c = std::get_if<score_driven_content>(&term.content)) return assign_step(levels_of(*c, t.equation));
+  if (const auto* s = std::get_if<smooth_of_content>(&term.content)) inner(s->argument, "argument");
+
+  const bool penalized = is<smooth_content>(term) || is<tensor_smooth_content>(term) || is<random_content>(term) ||
+                         is<penalized_content>(term) || is<smooth_of_content>(term);
+  if (penalized) read_law_of(t);
+  const bool likelihood = options_.method == fit_method::penalized_likelihood;
+  if (likelihood && (term.assigned_role == on_criterion ||
+                     std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == on_criterion; })))
+    refuse(code::contradictory_statement, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
+           "its coefficients are put on the criterion, and the options ask for the penalized likelihood, which has none");
+
+  // single coefficients first, those with one role together
+  std::vector<std::string> held, inside, outside;
+  for (const auto& [label, value] : term.held_coefficients) held.push_back(label);
+  for (const auto& [label, role] : term.coefficient_roles) (role == integrated ? inside : outside).push_back(label);
+  const auto single = [&](std::vector<std::string>& labels, std::optional<coordinate_role> role, const char* reason) {
+    const auto n = static_cast<std::int64_t>(labels.size());
+    if (n) add_role(t.equation, name, role, reason, n, std::move(labels));
+  };
+  const std::int64_t count = is<random_content>(term) ? 1 : coefficients_of(term);
+  const std::int64_t others = count - static_cast<std::int64_t>(term.held_coefficients.size() + term.coefficient_roles.size());
+  single(held, {}, "held");
+  single(inside, integrated, by_user);
+  single(outside, on_criterion, by_user);
+  if ((is<intercept_content>(term) || is<linear_content>(term)) && others <= 0) return;  // each was named
+  if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
+  if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);
+  if (penalized) return add_role(t.equation, name, integrated, has_law, others);
+  if (likelihood) return add_role(t.equation, name, integrated, "the penalized likelihood has no criterion", others);
+  if (location) return add_role(t.equation, name, integrated, "it feeds a location", others);
+  add_role(t.equation, name, on_criterion, why, others);
+}
+
+void plan_check::assign_sum(const term_sum& sum, const std::string& equation, bool location, const std::string& why) {
+  for (const placed& t : placed_terms(sum, equation))
+    // a value has one role for all that read it: that of the location if it feeds one
+    assign_term(t, location || feeds_location_.contains(t.equation), why);
+}
+
+void plan_check::assign_step(const std::map<std::string, recursion_level>& levels) {
+  static const term_sum constant{intercept_term()};
+  for (const auto& [parameter, level] : levels) {
+    const auto row = std::ranges::find(rows_, parameter, &law_row::name);
+    const bool location = row != rows_.end() && row->location;
+    const auto lags = [&](const char* letter, const std::map<std::string, std::vector<int>>& drivers) {
+      std::map<std::string, std::vector<int>> all = drivers;
+      if (!all.contains(parameter)) all[parameter] = {1};
+      for (const auto& [from, list] : all)
+        for (const int lag : list) {
+          const std::string name =
+              std::string(letter) + "[" + (from == parameter ? "" : from + ", ") + std::to_string(lag) + "]";
+          const auto said = level.coefficients.find(name);
+          assign_sum(said == level.coefficients.end() ? constant : said->second, parameter + "." + name, false, of_step);
+        }
+    };
+    lags("kappa", level.score_of);
+    lags("xi", level.level_of);
+    const std::string why = "it feeds " + quoted(parameter) + ", which is not a location";
+    assign_sum(level.inside, parameter + ".step", location, why);
+    if (level.start) assign_sum(level.start->equation, parameter + ".start", location, why);
+  }
+}
+
+void plan_check::assign_roles() {
+  for (const law_row& row : rows_)
+    if (row.location && row.terms()) find_locations(*row.terms());
+  static const term_sum constant{intercept_term()};
+  for (const law_row& row : rows_)
+    if (!row.held)
+      assign_sum(row.terms() ? *row.terms() : constant, row.name, row.location,
+                 row.parameter ? "it feeds " + quoted(row.parameter->name) + ", which is not a location"
+                               : "it feeds a weight of the components");
+  if (chain_) {
+    const int states = component_count();
+    for (int from = 1; from <= states; ++from)
+      for (int to = 1; to <= states; ++to) {
+        if (from == to) continue;
+        const auto said = m_.transitions.find({from, to});
+        assign_sum(said == m_.transitions.end() ? constant : said->second,
+                   "transition[" + std::to_string(from) + ", " + std::to_string(to) + "]", false, "it feeds a transition");
+      }
+    if (m_.distrib->components->initial == chain_initial_law::free)
+      for (int k = 1; k < states; ++k)
+        assign_sum(constant, "initial_state[" + std::to_string(k) + "]", false, "it feeds the law of the first state");
+  }
+  for (const auto& [name, r] : m_.recursions) {
+    std::map<std::string, recursion_level> levels = r.levels;
+    for (auto& [parameter, level] : levels)
+      if (!level.start) level.start = r.start;
+    assign_step(levels);
+  }
+  for (const auto& [name, b] : m_.blocks) {
+    add_role({}, name, integrated, has_law, 1);
+    read_block(name, b);
+  }
+  std::set<std::string> shared;
+  for (const planned_hyperparameter& h : plan_.hyperparameters)
+    if (h.state == hyper_state::estimate && (h.shared_name.empty() || shared.insert(h.shared_name).second)) ++estimated_;
+}
+
+// ---------------------------------------------------------------- the laws of the coefficients
+
+void plan_check::read_law(const planned_hyperparameter& place, const block_description& block) {
+  const std::string where = place.equation.empty() ? (m_.blocks.contains(place.term) ? "block " : "terms joined as ")
+                                                   : "equation of " + quoted(place.equation) + ", term ";
+  const check_place at{where + quoted(place.term), place.equation, place.term};
+  attempt(at, [&] {
+    const block_law_table table = describe_block_law(block);
+    for (const block_hyperparameter& h : table.hyperparameters) {
+      planned_hyperparameter one = place;
+      one.name = h.name;
+      one.state = h.setting.state;
+      one.shared_name = h.setting.shared_name;
+      if (one.state == hyper_state::candidates)
+        refuse(code::unsupported_combination, at,
+               quoted(one.name) + " has candidate values, and the choice among them is not in this version", "Hold it at one value");
+      plan_.hyperparameters.push_back(std::move(one));
+    }
+    for (std::size_t k = 0; k < table.laws.size(); ++k)
+      if (const kink_kind kind = kink_of(table.laws[k].law); kind != kink_kind::none)
+        kinks_.push_back({block.laws[k].name, kind, at});
+  });
+}
+
+void plan_check::read_law_of(const placed& t) {
+  planned_hyperparameter place{.equation = t.equation, .term = term_identifier(*t.term)};
+  const auto curves = [&](const std::string& by, const hyper_settings& settings, int matrices) {
+    const block_description block{.laws = {with_settings(named_distrib("quadratic"), settings)},
+                                  .coordinates = {"basis"}, .matrices = matrices};
+    if (by.empty() || data_->kind(by) != column_kind::factor) return read_law(place, block);
+    std::set<double> levels;
+    for (const std::int64_t row : kept_) levels.insert(numbers(by)[static_cast<std::size_t>(row)]);
+    for (const double level : levels) {
+      place.part = by + "[" + data_->labels(by)[static_cast<std::size_t>(level)] + "]";
+      read_law(place, block);
+    }
+  };
+  if (const auto* s = std::get_if<smooth_content>(&t.term->content)) {
+    curves(s->options.by, s->options.hyper, 1);
+  } else if (const auto* surface = std::get_if<tensor_smooth_content>(&t.term->content)) {
+    curves(surface->options.by, surface->options.hyper, static_cast<int>(surface->columns.size()));
+  } else if (const auto* of_value = std::get_if<smooth_of_content>(&t.term->content)) {
+    curves({}, of_value->options.hyper, 1);
+  } else if (const auto* effects = std::get_if<random_content>(&t.term->content)) {
+    distrib_description law = effects->options.law.value_or(mvgaussian_distrib());
+    if (effects->options.structure) law.structure = effects->options.structure;
+    read_law(place, {.laws = {with_settings(std::move(law), effects->options.hyper)}, .coordinates = effects->columns});
+  } else {
+    const auto& p = std::get<penalized_content>(t.term->content);
+    if (!p.joined_name.empty()) {  // the coefficients of a column in all the terms are one copy of the law
+      if (!joined_done_.insert(p.joined_name).second) return;
+      return read_law({.equation = {}, .term = p.joined_name},
+                      {.laws = {p.law}, .coordinates = numbered(static_cast<std::size_t>(joined_.at(p.joined_name).second))});
+    }
+    const penalized_term_options& o = p.options;
+    if (!o.groups.empty()) {
+      std::map<int, std::size_t> size_of;
+      for (const int g : o.groups) ++size_of[g];
+      std::set<std::size_t> sizes;
+      for (const auto& [group, size] : size_of) sizes.insert(size);
+      for (const std::size_t size : sizes) {
+        if (sizes.size() > 1) place.part = "groups of " + std::to_string(size);
+        read_law(place, {.laws = {p.law}, .coordinates = numbered(size)});
+      }
+      return;
+    }
+    block_description block{.laws = {p.law}, .coordinates = {}, .difference_order = o.difference_order.value_or(0)};
+    for (const double w : o.weights)
+      if (w != 0.0) block.weights.push_back(w);
+    block.coordinates = numbered(o.weights.empty() ? static_cast<std::size_t>(coefficients_of(*t.term)) : block.weights.size());
+    read_law(place, block);
+  }
+}
+
+void plan_check::read_block(const std::string& name, const coefficient_block& b) {
+  const check_place at{"block " + quoted(name), {}, name};
+  if (b.coupling)
+    return refuse(code::unsupported_combination, at,
+                  "its coordinates are joined by a coupling, which has no compiled penalty in this version");
+  hyper_settings settings;
+  for (const auto& [parameter, said] : b.hyper) {
+    if (std::holds_alternative<term_sum>(said))
+      return refuse(code::unsupported_combination, at,
+                    "its hyperparameter " + quoted(parameter) + " has an equation, which this version does not read",
+                    "Estimate it, hold it or give it candidates");
+    settings.emplace(parameter, std::get<hyper_setting>(said));
+  }
+  block_description block;
+  block.coordinates = numbered(static_cast<std::size_t>(b.size));
+  for (const block_coordinate& c : b.coordinates) block.coordinates.push_back(c.name);
+  const planned_hyperparameter place{.equation = {}, .term = name};
+  const bool own_laws = std::ranges::any_of(b.coordinates, [](const block_coordinate& c) { return c.law.has_value(); });
+  if (b.across_levels) {
+    // one copy of the law spans the levels, for each coordinate
+    distrib_description law = with_settings(b.law.value_or(mvgaussian_distrib()), settings);
+    const bool independent = law.structure && law.structure->name == "diagonal";
+    if (own_laws || law.name != "mvgaussian" || (block.coordinates.size() > 1 && !independent))
+      return refuse(code::unsupported_combination, at,
+                    "its levels depend on each other, and the law of its coordinates is not Gaussian and independent",
+                    "Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
+    const structure_description& across = b.across_levels->structure;
+    law.structure = across.name == "ar1_correlation" ? common_scale_structure(across) : across;
+    const std::vector<std::string> levels = numbered(static_cast<std::size_t>(levels_used(b.by)));
+    const hyper_settings all = law.parameters;
+    for (const std::string& coordinate : block.coordinates) {
+      planned_hyperparameter own = place;
+      if (block.coordinates.size() > 1) {  // `sd[slope]` is the `sd` of the coordinate `slope`
+        own.part = coordinate;
+        law.parameters.clear();
+        const std::string suffix = "[" + coordinate + "]";
+        for (const auto& [parameter, setting] : all)
+          if (!parameter.ends_with("]")) law.hyper(parameter, setting);
+        for (const auto& [parameter, setting] : all)
+          if (parameter.ends_with(suffix)) law.hyper(parameter.substr(0, parameter.size() - suffix.size()), setting);
+      }
+      read_law(own, {.laws = {law}, .coordinates = levels});
+    }
+    return;
+  }
+  if (!own_laws) {
+    block.laws.push_back(with_settings(b.law.value_or(mvgaussian_distrib()), settings));
+    return read_law(place, block);
+  }
+  for (const block_coordinate& c : b.coordinates) block.laws.push_back(*c.law);
+  for (const auto& [parameter, setting] : settings) {
+    std::size_t k = 0;
+    while (k < block.coordinates.size() && !parameter.starts_with(block.coordinates[k] + ".")) ++k;
+    if (k == block.coordinates.size())
+      return refuse(code::unknown_name, at,
+                    "it has no hyperparameter " + quoted(parameter) + ": each coordinate has a law, and its hyperparameters "
+                    "have the name of the coordinate in front, as in " + quoted(block.coordinates.front() + ".sigma"));
+    block.laws[k].hyper(parameter.substr(block.coordinates[k].size() + 1), setting);
+  }
+  read_law(place, block);
+}
+
+// ---------------------------------------------------------------- what is maximized
+
+void plan_check::choose_route() {
+  const std::string criterion = number_of(estimated_, "estimated hyperparameter") + " and " +
+                                number_of(on_criterion_, "coefficient") + " on the criterion";
+  const bool something = estimated_ + on_criterion_ > 0;
+  if (!options_.method) {
+    plan_.route = something ? fit_route::marginal_criterion : fit_route::penalized_likelihood;
+    plan_.route_reason = something ? criterion : "no hyperparameter is estimated and no coefficient is on the criterion";
+  } else {
+    plan_.route = options_.method == fit_method::penalized_likelihood ? fit_route::penalized_likelihood
+                                                                     : fit_route::marginal_criterion;
+    plan_.route_reason = by_user;
+    if (plan_.route == fit_route::marginal_criterion && !something)
+      refuse(code::not_applicable, {},
+             "the options ask for the marginal criterion, and nothing is on it: no hyperparameter is estimated and no "
+             "coefficient is on the criterion",
+             "Leave `method` out");
+  }
+  if (plan_.route == fit_route::penalized_likelihood) {
+    for (const planned_hyperparameter& h : plan_.hyperparameters)
+      if (h.state == hyper_state::estimate)
+        refuse(code::missing_statement, {},
+               quoted(h.name) + " of " + quoted(h.term) + " is estimated, and the penalized likelihood has no criterion for it",
+               "Hold it, or use `marginal_laplace`", {.parameter = h.equation, .term = h.term});
+    return;
+  }
+  add_count("numbers on the criterion", estimated_ + on_criterion_,
+            classes_ ? std::optional<std::int64_t>(class_criterion_limit) : std::nullopt);
+  if (classes_ && estimated_ + on_criterion_ > class_criterion_limit)
+    refuse(code::capacity_exceeded, {},
+           "latent classes hold " + std::to_string(class_criterion_limit) + " numbers on the criterion, and here " + criterion);
+  if (estimated_ + on_criterion_ > 10)
+    plan_.remarks.push_back("The criterion is maximized over " + std::to_string(estimated_ + on_criterion_) +
+                            " numbers, which takes many evaluations.");
+}
+
+void plan_check::check_kinks() {
+  if (plan_.route == fit_route::penalized_likelihood) return;
+  for (const kinked& k : kinks_) {
+    const std::string why = k.kind == kink_kind::radial       ? "its kink is radial"
+                            : k.kind == kink_kind::no_density ? "it has no normalizing constant"
+                            : k.kind == kink_kind::cusp       ? "the slope of its kink may be infinite"
+                                                              : "";
+    if (!why.empty())
+      refuse(code::unsupported_combination, k.at,
+             "the law " + quoted(k.law) + " is not on the marginal criterion in this version: " + why,
+             "Use `method = penalized_likelihood`, with every hyperparameter held");
+  }
+}
+
+// ---------------------------------------------------------------- options
+
+// what keeps the expected information out of the determinant and of the inner fit; empty: nothing
+std::string plan_check::part_without_expected() const {
+  return recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
+         : box_cox_ ? "a Box-Cox response" : windowed_ ? "a censored response, or one with limits by row" : "";
+}
+
+void plan_check::check_numbers() {
+  const auto wrong = [&](bool is_wrong, const std::string& option, const std::string& what) {
+    if (is_wrong) refuse(code::invalid_number, {"option " + quoted(option)}, what);
+  };
+  const auto& o = options_;
+  wrong(o.kink_orthant_limit && (*o.kink_orthant_limit < 0 || *o.kink_orthant_limit > 4), "kink_orthant_limit",
+        "it goes from 0 to 4");
+  for (const auto& [value, name] : {std::pair(o.inner_tolerance, "inner_tolerance"), std::pair(o.outer_tolerance, "outer_tolerance")})
+    wrong(value && !(*value > 0.0 && std::isfinite(*value)), name, "it must be a number above 0");
+  for (const auto& [value, name] : {std::pair(o.iteration_budget, "iteration_budget"), std::pair(o.restarts, "restarts"),
+                                    std::pair(o.threads, "threads")})
+    wrong(value && *value < 1, name, "it must be at least 1");
+  wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
+  wrong(o.selection && o.selection->kind == selection_kind::cross_validation && o.selection->folds < 2, "selection",
+        "cross-validation needs at least 2 parts of the data");
+}
+
+void plan_check::choose_options() {
+  check_numbers();
+  const fit_options& o = options_;
+  planned_options& p = plan_.options;
+  const bool marginal = plan_.route == fit_route::marginal_criterion;
+  const auto no_effect = [&](const std::string& option, const std::string& why) {
+    refuse(code::not_applicable, {"option " + quoted(option)}, why, "Leave it out");
+  };
+  const auto not_available = [&](const std::string& option, const std::string& with) {
+    refuse(code::unsupported_combination, {"option " + quoted(option)}, "it is not available with " + with, "Leave it out");
+  };
+
+  if (o.determinant_information) {
+    p.determinant_information = *o.determinant_information;
+    std::string with = part_without_expected();
+    if (with.empty() && vector_) with = "the law of a vector";
+    if (with.empty() && !kinks_.empty()) with = "a penalty with kinks";
+    if (!marginal) no_effect("determinant_information", "the penalized likelihood has no determinant");
+    else if (p.determinant_information == information_kind::expected && !with.empty())
+      not_available("determinant_information = expected", with);
+  }
+  if (o.inner_curvature) {
+    p.inner_curvature = *o.inner_curvature;
+    if (marginal && p.inner_curvature != curvature_kind::observed_else_expected)
+      refuse(code::unsupported_combination, {"option `inner_curvature`"},
+             "the marginal criterion fixes it at `observed_else_expected`", "Leave it out");
+    else if (p.inner_curvature == curvature_kind::expected && !part_without_expected().empty())
+      not_available("inner_curvature = expected", part_without_expected());
+  }
+
+  const bool kinks = !kinks_.empty();
+  for (const auto& [set, name] : {std::pair(o.kink_correction.has_value(), "kink_correction"),
+                                  std::pair(o.kink_integral.has_value(), "kink_integral"),
+                                  std::pair(o.kink_orthant_limit.has_value(), "kink_orthant_limit")})
+    if (set && !(kinks && marginal))
+      no_effect(name, kinks ? "the penalized likelihood has no integral of a penalty" : "no penalty of the model has kinks");
+  p.kink_orthant_limit = o.kink_orthant_limit.value_or(p.kink_orthant_limit);
+  if (kinks && marginal) {
+    p.kink_integral = o.kink_integral;
+    p.kink_correction = o.kink_correction;
+    const bool through_node = vector_ && formulas_ + value_smooths_ > 0;
+    const std::string with = recursion_ ? "a score-driven recursion" : entry_->takes_margins ? "the law `copula`"
+                             : through_node ? "a parameter of the law of a vector read through a formula, a curve or a smooth" : "";
+    if (!with.empty() && p.kink_correction == kink_correction_kind::cubic) {
+      not_available("kink_correction = cubic", with);
+    } else if (!with.empty() && !p.kink_correction) {
+      p.kink_correction = kink_correction_kind::none;
+      plan_.remarks.push_back("The criterion has no cubic correction for the penalty with kinks: it is not available with " +
+                              with + ".");
+    } else if (!p.kink_correction && p.kink_integral == kink_integral_kind::expectation_propagation) {
+      p.kink_correction = kink_correction_kind::none;
+    }
+  }
+
+  if (o.restarts && !recursion_ && component_count() == 0)
+    no_effect("restarts", "the model has no recursion and no components, and starts from one point");
+  if (o.selection && std::ranges::none_of(plan_.hyperparameters, [](const planned_hyperparameter& h) {
+        return h.state == hyper_state::candidates;
+      }))
+    no_effect("selection", "no hyperparameter has candidate values");
+  if (o.device == device_kind::gpu)
+    refuse(code::unsupported_combination, {"option `device`"}, "this library runs on the processor", "Leave it out");
+
+  const auto candidates = [&](const distrib_description& law) {
+    for (const auto& [name, setting] : law.parameters)
+      if (setting.state == hyper_state::candidates)
+        refuse(code::unsupported_combination, {"response"},
+               "the parameter " + quoted(name) + " of " + quoted(law.name) +
+                   " has candidate values, and the choice among them is not in this version",
+               "Hold it at one value");
+  };
+  candidates(*m_.distrib);
+  for (const distrib_description& margin : m_.distrib->margins) candidates(margin);
+  for (const law_row& row : rows_)
+    if (row.parameter && !row.held && row.parameter->role == described_parameter_role::law && row.parameter->continuous_order)
+      plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
+                              ", and the steps of the fit and the Laplace approximation assume that it is.");
+}
+
+// ---------------------------------------------------------------- starts
+
+void plan_check::choose_starts() {
+  std::vector<std::string> equations;
+  std::map<std::string, std::vector<std::string>> terms;
+  for (const planned_term& t : plan_.terms) {
+    if (!terms.contains(t.equation) && !t.equation.empty()) equations.push_back(t.equation);
+    terms[t.equation].push_back(t.term);
+  }
+  for (const planned_hyperparameter& h : plan_.hyperparameters) terms[h.equation].push_back(h.term);
+  std::set<std::vector<std::string>> given;
+  for (const start_value& s : options_.starts) {
+    const check_place at{"start of " + (s.parameter.empty() ? "" : quoted(s.parameter) + ", ") + quoted(s.term) +
+                             (s.label.empty() ? "" : ", " + quoted(s.label)), s.parameter, s.term};
+    if (!std::isfinite(s.value)) refuse(code::invalid_number, at, "it is not a finite number");
+    if (!s.parameter.empty() && !terms.contains(s.parameter)) {
+      refuse(code::unknown_name, at, "the model has no equation " + quoted(s.parameter) + "; its equations are " +
+                                         listed_names(equations, s.parameter));
+      continue;
+    }
+    std::vector<std::string> names = terms[s.parameter];
+    std::ranges::sort(names);
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    if (std::ranges::find(names, s.term) == names.end()) {
+      const std::string place = s.parameter.empty() ? "the model has no block or joint law " : "the equation has no term ";
+      refuse(code::unknown_name, at,
+             place + quoted(s.term) + (names.empty() ? "" : "; there are " + listed_names(names, s.term)));
+      continue;
+    }
+    if (!given.insert({s.parameter, s.term, s.label}).second) refuse(code::contradictory_statement, at, "it is given twice");
+    const bool held =
+        std::ranges::any_of(plan_.terms, [&](const planned_term& t) {
+          return t.equation == s.parameter && t.term == s.term && !t.role &&
+                 (t.coefficients.empty() || std::ranges::find(t.coefficients, s.label) != t.coefficients.end());
+        }) ||
+        std::ranges::any_of(plan_.hyperparameters, [&](const planned_hyperparameter& h) {
+          return h.equation == s.parameter && h.term == s.term && h.name == s.label && h.state == hyper_state::hold;
+        });
+    if (held) refuse(code::contradictory_statement, at, "it is held at a value, and takes no start");
+  }
+
+  const auto by_hand = [&](const std::string& equation) {
+    return std::ranges::any_of(options_.starts, [&](const start_value& s) { return s.parameter == equation; });
+  };
+  std::string without;
+  for (const law_row& row : rows_) {
+    if (row.held) continue;
+    bool nonlinear = false;
+    // the parameters of the formulas and curves of an equation, each with its own start
+    const std::function<void(const term_sum&, const std::string&)> walk = [&](const term_sum& sum, const std::string& where) {
+      for (const placed& t : placed_terms(sum, where)) {
+        const auto parameters = [&](const std::vector<nonlinear_parameter>& said, const std::vector<std::string>& names) {
+          nonlinear = true;
+          for (const std::string& name : names) {
+            const std::string equation = t.equation + "." + name;
+            const auto p = std::ranges::find(said, name, &nonlinear_parameter::name);
+            const planned_start one{equation, (p != said.end() && p->start) || by_hand(equation) ? start_origin::user
+                                                                                                 : start_origin::curve};
+            if (std::ranges::find(plan_.starts, one) == plan_.starts.end()) plan_.starts.push_back(one);
+            if (p != said.end()) walk(p->equation, equation);
+          }
+        };
+        if (const auto* f = std::get_if<formula_content>(&t.term->content)) {
+          std::vector<std::string> names;
+          for (const nonlinear_parameter& p : f->parameters) names.push_back(p.name);
+          parameters(f->parameters, names);
+        } else if (const auto* c = std::get_if<curve_content>(&t.term->content)) {
+          parameters(c->parameters, detail_curves::curve_table().at(c->name).parameters);
+        }
+      }
+    };
+    if (row.terms()) walk(*row.terms(), row.name);
+    if (nonlinear) continue;
+    const start_origin origin = by_hand(row.name)         ? start_origin::user
+                                : component_count() > 0   ? start_origin::components
+                                : entry_->takes_margins   ? start_origin::margins
+                                                          : start_origin::law;
+    plan_.starts.push_back({row.name, origin});
+    if (origin == start_origin::law && !entry_->has_start_value) without += (without.empty() ? "" : ", ") + quoted(row.name);
+  }
+  if (!without.empty())
+    refuse(code::missing_statement, {},
+           quoted(entry_->name) + " computes no starting values, and none is given for " + without,
+           "Give a start for the constant of each parameter");
+}
+
+}  // namespace laplace::model::detail_plan

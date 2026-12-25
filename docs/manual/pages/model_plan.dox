@@ -1,0 +1,114 @@
+/**
+\defgroup model_plans The plan of a fit
+\brief What the library decides for a described model before it computes any number.
+
+`check(model, data, options)` of the header `<laplace/model/model_plan.hpp>` returns a \ref laplace::model::model_plan "model_plan": the compiled form of the law, what the fit maximizes, the role of every coefficient, the hyperparameters, how much of each capacity the model uses, the options and the origin of the starting values. It makes no fit. A model that this program cannot fit is refused, with every reason together. In the examples `lm` stands for the namespace `laplace::model`.
+
+\code{.cpp}
+lm::data_table data;
+data.add_column("y", std::vector<double>{1.5, 2.0, 0.5, 3.0, 2.5, 1.0});
+data.add_column("x", std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+data.add_factor("g", std::vector<int>{0, 0, 1, 1, 2, 2}, std::vector<std::string>{"a", "b", "c"});
+
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g");
+const lm::model_plan plan = lm::check(m, data);
+std::printf("%s\n", plan.route_reason.c_str());
+for (const lm::planned_term& t : plan.terms)
+  std::printf("%s | %s | %s\n", t.equation.c_str(), t.term.c_str(), t.reason.c_str());
+for (const lm::planned_count& c : plan.counts)
+  std::printf("%s: %lld\n", c.what.c_str(), static_cast<long long>(c.count));
+\endcode
+
+prints
+
+\code{.unparsed}
+1 estimated hyperparameter and 1 coefficient on the criterion
+mu | intercept | it feeds a location
+mu | linear(x) | it feeds a location
+mu | random(g) | its coefficients have a law
+sigma | intercept | it feeds `sigma`, which is not a location
+linear predictors: 2
+nodes: 1
+parameters of the law: 2
+groupings: 1
+coefficients outside groupings: 3
+numbers on the criterion: 2
+bytes of the dense block of a thread: 144
+\endcode
+
+The function is in the CMake target `Laplace::model` and uses the standard library only. It reads the compiled forms that the program has registered, so the program links the laws that it fits; without them every model is refused. The description is first checked by \ref model_validation "validate()". If that finds errors, they are thrown and no plan is made.
+
+## The law
+
+`law` names the compiled form that \ref laplace::model::find_compiled_form "find_compiled_form()" chose, and holds the request that was made, `needed` and `windowed`. The same request with the law of the description gives the same form in the same program.
+
+| In the model | What the form must have |
+|---|---|
+| a smooth of a value | `smooth_of_value` |
+| a Box-Cox response | `response_through_node` |
+| a score-driven recursion | `score_recursion` |
+| hidden states, latent classes | `hidden_states`, `latent_classes`, with their exact number |
+| the law of a vector | `vector_response` |
+| a penalty with kinks and its cubic correction | `third_cumulant` |
+
+When a law is not compiled with the third cumulant, the criterion is computed without the cubic correction and `remarks` says so. If the options ask for the correction, the model is refused instead.
+
+## Roles
+
+A coefficient is integrated by the Laplace approximation or is on the marginal criterion with the hyperparameters. The first line that applies decides.
+
+| The coefficient | Role |
+|---|---|
+| is held at a value | none |
+| has a role given by the user | that one |
+| has a law, as those of smooths, random effects, penalized terms and blocks | integrated |
+| is in a fit by penalized likelihood | integrated |
+| feeds a location, directly or through a named value | integrated |
+| any other: a scale, a shape, a point of mass, a weight, a transition, a coefficient of a recursion | on the criterion |
+
+The constant, the starting value and the terms inside the step of a recursion have the role of the parameter whose level they move.
+
+If a hyperparameter is estimated or a coefficient is on the criterion, the fit maximizes the marginal criterion. Otherwise it maximizes the penalized likelihood. `fit_options::method` replaces this choice. With the penalized likelihood no hyperparameter can be estimated.
+
+## Recursions
+
+| Step | When it is chosen |
+|---|---|
+| `one_lag` | a coefficient has an equation beyond a constant; it takes one level, one lag of the score and one of the state, and uses two linear predictors |
+| `several_lags` | constant coefficients, one level moved by its own past at lags 1 to 4 without a gap |
+| `joint_levels` | several levels, other lags, or terms inside the step, which must be linear terms |
+| `two_states` | a chain of 2 states with an equation on a transition; it uses two more linear predictors |
+| `several_states` | a chain with constant transitions |
+
+## Limits
+
+Beyond the limits of \ref model_validation "validate()":
+
+| Count | Limit |
+|---|---|
+| linear predictors, with a score-driven recursion, latent classes or a chain of 2 states | 4 |
+| linear predictors, with a chain of 3 or 4 states | 8 |
+| parameters of the law, the weights included, in these models | 8 |
+| linear predictors under one parameter of the law of a vector | 12 |
+| coefficients of latent classes: those outside groupings and those of one level | 32 |
+| hyperparameters and coefficients on the criterion with latent classes | 8 |
+| `joint_levels`: coefficients of the recursion; columns inside the steps; sum of the largest lags of the levels | 16; 16; 8 |
+
+The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights.
+
+With \f$L\f$ coefficients outside groupings and in one level of each grouping, each thread needs a dense block of \f$8\,(2L + L(L + 1)/2)\f$ bytes. All threads together may use `fit_options::memory_limit`, 4 GiB when it is not set.
+
+## What is refused
+
+- **Not in this version**: break-points; the choice among candidate values; effects joined by a coupling; an equation on a hyperparameter of a block; more than one score-driven recursion.
+- **Penalties with kinks on the marginal criterion**: `group_lasso`, `mvpowerexp1` and `mvpowerexp2`, whose kink is radial; `scad` and `mcp`, which have no normalizing constant; `powerexp`, whose kink may have an infinite slope. The penalized likelihood takes them with every hyperparameter held.
+- **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of two parameters.
+- **Options** that have no effect on the model, that contradict it, or that the engine does not take for it, such as the expected information with a recursion.
+- **Starting values** for an equation or a term that the model does not have, and a law that computes none when the user gives none.
+
+`remarks` holds what is not an error: a form that costs more than the plain one, a law whose log-density is not smooth in a parameter, a criterion over more than 10 numbers.
+
+The labels of single coefficients in `starts` are not checked, and the text of a formula is not compiled.
+*/
