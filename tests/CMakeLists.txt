@@ -613,6 +613,11 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_weighted_points.cpp
   engine/test_break_point_subjects.cpp
   engine/test_break_point_fit.cpp
+  engine/test_fit_accessors.cpp
+  engine/test_fit_accessors_kinked.cpp
+  engine/test_fit_report.cpp
+  engine/test_fit_counters.cpp
+  engine/test_recursion_fit_report.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
   engine/test_law_table_plain.cpp

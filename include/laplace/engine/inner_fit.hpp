@@ -1101,6 +1101,18 @@ class row_model_composite_objective {
   }
   /**
    * \ingroup engine_inner_objective
+   * \brief As value_gradient_curvature(), with the observed information whatever curvature was chosen.
+   * \param x Host coordinate vector of length \f$N\f$.
+   * \param g Writable host vector of length \f$N\f$ receiving the gradient of the smooth part.
+   * \param H Curvature matrix receiving the observed Hessian of the smooth part.
+   * \return Value of the smooth part.
+   */
+  double observed_value_gradient_curvature(const optimizers::optimizer_point& x, const optimizers::optimizer_vector& g,
+                                           curvature_type& H) {
+    return smooth_.observed_value_gradient_curvature(x, g, H);
+  }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Evaluates the sum of the kinked penalties at `x`.
    * \param x Host coordinate vector of length \f$N\f$.
    * \return Non-smooth penalty value.

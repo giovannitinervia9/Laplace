@@ -116,6 +116,7 @@
 // far, a slack not positive, and the route of Expectation Propagation.
 
 #include <laplace/dense/dense.hpp>
+#include <laplace/engine/inner_curvature.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/math/gaussian_laplace.hpp>
@@ -139,63 +140,6 @@
 namespace laplace::engine {
 
 namespace detail_marginal {
-
-// The smooth remainder r = pen - sum_j rate_j |s_j - c_j| of a penalty whose kinks have a finite slope, as a
-// smooth penalty: its value, and its derivatives in beta from the wrapped evaluator, which gives those of
-// the remainder above beta_regularity. Its hyperparameters are fixed (no derivative in theta is asked).
-class kink_remainder_evaluator final : public penalty_evaluator {
- public:
-  explicit kink_remainder_evaluator(std::unique_ptr<penalty_evaluator> e) : e_(std::move(e)) {}
-  int dim() const override { return e_->dim(); }
-  int theta_size() const override { return e_->theta_size(); }
-  penalty::penalty_normalization normalization() const override { return e_->normalization(); }
-  penalty::penalty_kink_geometry kinks() const override { return penalty::penalty_kink_geometry::none; }
-  int beta_regularity() const override { return distrib::infinitely_smooth; }
-  int theta_regularity() const override { return e_->theta_regularity(); }
-  bool has_prox() const override { return false; }
-  penalty::penalty_structure structure() const override { return e_->structure(); }
-  bool couples_coordinates() const override { return e_->couples_coordinates(); }
-  double weak_convexity() const override { return 0.0; }
-  penalty::penalty_kink_slope_kind kink_slope_kind() const override { return penalty::penalty_kink_slope_kind::none; }
-  penalty::penalty_kink_slope kink_slope(int) const override { return {0.0, 0.0}; }
-  int kink_map_rows() const override { return 0; }
-  void kink_map_apply(const double*, double*) const override {}
-  void kink_map_apply_transpose(const double*, double*) const override {}
-  int n_blocks() const override { return e_->n_blocks(); }
-  int block_start(int g) const override { return e_->block_start(g); }
-  void set_theta(const double* theta) override { e_->set_theta(theta); }
-  double value(const double* beta) override {
-    const int r = e_->kink_map_rows();
-    std::vector<double> s(r);
-    e_->kink_map_apply(beta, s.data());
-    double v = e_->value(beta);
-    for (int j = 0; j < r; ++j) {
-      const auto k = e_->kink_slope(j);
-      v -= k.rate * std::abs(s[j] - k.location);
-    }
-    return v;
-  }
-  bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
-    if (K > 0) throw std::invalid_argument("kink_remainder_evaluator: the hyperparameters of a kinked penalty are fixed");
-    if (J == 0) {
-      out[0] = value(beta);
-      return true;
-    }
-    return e_->kink_remainder_derivative(J, K, idx, beta, out);
-  }
-  bool kink_remainder_derivative(int, int, const int*, const double*, double*) override {
-    throw std::invalid_argument("kink_remainder_evaluator: the remainder has no kinks");
-  }
-  void prox(const double*, double, double*) override {
-    throw std::invalid_argument("kink_remainder_evaluator: no proximal operator");
-  }
-  std::unique_ptr<penalty_evaluator> clone() const override {
-    return std::make_unique<kink_remainder_evaluator>(e_->clone());
-  }
-
- private:
-  std::unique_ptr<penalty_evaluator> e_;
-};
 
 // X_a = Hi dH_a (N x N, dense) for the A matrices dH_a given in compressed columns (cp: A blocks of
 // N + 1 offsets into rows and vals), then tr(X_a X_b) = tr(Hi dH_a Hi dH_b) for the pairs a <= b in
@@ -325,6 +269,36 @@ struct marginal_criterion_counts {
   long kink_indefinite_refused = 0;     ///< points where \f$H\f$ is not positive definite and route (ii) does not apply: two or more indices at their kink, one through a linear map, a near index off its kink that is not far, a slack not positive, \f$S \ge 0\f$, or the route of Expectation Propagation: \f$+\infty\f$
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
   long branch_switches = 0;  ///< evaluations on a recursive model whose kept inner optimum came from one of the four cold starts, lower than the warm start's by more than 1e-6: V is not smooth in u there
+  // what the inner fits' optimizers reported, summed over every inner fit
+  long inner_iterations = 0;                  ///< iterations of the inner optimizer
+  long inner_shifted_iterations = 0;          ///< inner iterations that stepped with a curvature without a factor, shifted by a multiple of its scaled diagonal
+  long inner_floored_iterations = 0;          ///< inner iterations of a kinked penalty that stepped with the curvature plus the floor \f$\delta I\f$
+  long inner_floor_certified_iterations = 0;  ///< of the shifted iterations of a model without kinks, those whose decrement was read through the curvature plus \f$\delta I\f$
+  long inner_held_restricted_iterations = 0;  ///< inner iterations of a kinked penalty whose curvature had a factor only without the coordinates held at a kink
+  long inner_damped_coordinates = 0;          ///< coordinate updates damped by the proximal Newton of a kinked penalty
+  long inner_converged_at_resolution = 0;     ///< inner fits that ended `converged_at_resolution`: a success, at the rounding of the objective
+  long inner_decrement_from_prox_mapping = 0; ///< inner fits of a kinked penalty whose decrement is the fallback measure of the proximal gradient mapping
+  long polishing_steps_across_kink = 0;       ///< polishing steps not taken because they carry an index across its kink
+  long kink_integral_not_finite = 0;          ///< of `not_positive_definite`, the points where \f$H\f$ had a factor and the integral over the orthants was not finite
+  long dense_trace_fallbacks = 0;             ///< of `dense_trace_evaluations`, those of the selected route: an entry of \f$\dot H_a\f$ outside the pattern of \f$H\f$
+};
+
+/**
+ * \ingroup engine_marginal_laplace
+ * \brief The outer Hessian of a laplace_marginal_criterion with the point where it was computed.
+ *
+ * An optimizer that ends in a failed line search leaves the criterion at a refused trial point; the record stays that
+ * of the last Hessian, which for \ref laplace::optimizers::newton_optimizer "newton_optimizer" is at the point it returns.
+ * \see laplace_marginal_criterion::last_outer_hessian(), marginal_fit_report, \ref engine
+ */
+struct outer_hessian_record {
+  std::vector<double> outer_point;  ///< \f$u\f$; empty before the first Hessian
+  std::vector<double> hessian;      ///< \f$\nabla^2 V(u)\f$, \f$A \times A\f$ by columns, \f$A\f$ the length of \f$u\f$
+  std::vector<double> inner_point;  ///< the mode \f$\hat x(u)\f$
+  double inner_value = std::numeric_limits<double>::quiet_NaN();  ///< the inner objective there, kinked penalties included
+  long inner_iterations = 0;        ///< iterations of the inner fits that the evaluation at \f$u\f$ ran
+  curvature_pivots inner_pivots;        ///< of the observed curvature of the inner objective at the mode
+  curvature_pivots determinant_pivots;  ///< of the matrix whose determinant the criterion reads: the same one, or \f$I_E\f$
 };
 
 /**
@@ -519,6 +493,251 @@ class laplace_marginal_criterion {
    * \return Const reference to `inner_objective`.
    */
   const inner_objective& inner() const { return inner_; }
+
+  // ---------------------------------------------------------------- read after a fit
+  //
+  // At the last point evaluated, with I the observed information of the log-likelihood, S the second derivative of
+  // the penalties, H = I + S and P = H^-1 on the free coordinates, zero on the held ones. Everything comes from the factor
+  // that the evaluation left: no inner fit and no factorization runs, and the next evaluation is not changed.
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether the accessors that read the last point can answer: a point was evaluated and \f$V\f$ is finite there.
+   *
+   * A setter that drops the cached evaluation also makes it `false`.
+   * \return `true` when an evaluation with a finite value is held.
+   */
+  bool has_point() const { return point_ready_ && level_ >= 0 && std::isfinite(V_); }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The outer vector of the last evaluation, the point that the accessors read.
+   * \return \f$u\f$; empty when no evaluation is held.
+   */
+  const std::vector<double>& last_outer_point() const { return u_last_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The last outer Hessian computed, with its point.
+   * \return The record; its vectors are empty before the first Hessian.
+   */
+  const outer_hessian_record& last_outer_hessian() const { return record_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Pivots of the factor of \f$H\f$ at the mode.
+   *
+   * At a point where \f$H\f$ is indefinite through one index at its kink they are those of the block without that index.
+   * \return The pivots. Throws `std::logic_error` when has_point() is `false`, as every accessor below.
+   */
+  curvature_pivots inner_curvature_pivots() const {
+    require_point("inner_curvature_pivots");
+    return detail_inner_curvature::pivots_of(ldlt_);
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Pivots of the matrix whose determinant the criterion reads: \f$H\f$, or \f$I_E\f$ under marginal_determinant_information::expected.
+   * \return The pivots.
+   */
+  curvature_pivots determinant_pivots() const {
+    require_point("determinant_pivots");
+    return detail_inner_curvature::pivots_of(det());
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The product \f$P w\f$, one solve with the factor of \f$H\f$.
+   *
+   * With inner_curvature_directions::off_kinks \f$P\f$ is the inverse restricted to the directions that leave the indices
+   * at their kink where they are: \f$P - Z \Sigma^{-1} Z^\top\f$, with \f$A\f$ the rows of the kink map at those indices,
+   * \f$Z = P A^\top\f$ and \f$\Sigma = A P A^\top\f$. The observed information is used under
+   * marginal_determinant_information::expected too.
+   * \param w Vector of length \f$N\f$; its held entries are not read.
+   * \param directions The directions that are free.
+   * \return \f$P w\f$, zero on held coordinates.
+   * \throws std::invalid_argument when \f$H\f$ is indefinite at the mode (one index at its kink) and `directions` is
+   *         inner_curvature_directions::all_free, since \f$P\f$ is then no covariance.
+   */
+  std::vector<double> inverse_curvature_times(
+      std::vector<double> w, inner_curvature_directions directions = inner_curvature_directions::all_free) const {
+    require_point("inverse_curvature_times");
+    require_length(w, n_, "inverse_curvature_times");
+    require_directions(directions, "inverse_curvature_times");
+    w = hi_times(std::move(w));
+    if (directions == inner_curvature_directions::off_kinks) restrict_off_kinks(w);
+    return w;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The entry \f$P_{ij}\f$, from the selected inverse (computed by the first call when the derivatives have not).
+   *
+   * Every pair of coordinates that meet in a unit or in a replicate of a penalty is on the pattern of the factor. A
+   * whole column is inverse_curvature_times() of a unit vector.
+   * \param i Row.
+   * \param j Column.
+   * \param directions As in inverse_curvature_times(), with the same refusal.
+   * \return \f$P_{ij}\f$; throws `std::out_of_range` outside the pattern of the factor.
+   */
+  double inverse_curvature_entry(int i, int j,
+                                 inner_curvature_directions directions = inner_curvature_directions::all_free) {
+    require_point("inverse_curvature_entry");
+    require_directions(directions, "inverse_curvature_entry");
+    if (i < 0 || i >= n_ || j < 0 || j >= n_)
+      throw std::out_of_range("laplace_marginal_criterion::inverse_curvature_entry: a coordinate outside [0, N)");
+    if (held_[i] || held_[j]) return 0.0;
+    const bool off = directions == inner_curvature_directions::off_kinks && !at_kink_.empty();
+    if (off && (fixed_by_kink(i) || fixed_by_kink(j))) return 0.0;
+    ensure_observed_selected();
+    double p = ldlt_.selected_inverse_entry(i, j);
+    if (!off || indefinite_) return p;  // where H is indefinite the factor is that of the block off the kink
+    ensure_kink_projection();
+    const int z = static_cast<int>(at_kink_.size());
+    for (int l = 0; l < z; ++l) p -= kink_projection_[l][i] * zcol_[near_position(at_kink_[l])][j];
+    return p;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The observed information \f$\mathcal I\f$ of the log-likelihood at the mode, apart from the penalties.
+   * \return Its entries, held coordinates included.
+   */
+  symmetric_entries log_likelihood_information() const {
+    require_point("log_likelihood_information");
+    return laplace::engine::log_likelihood_information(inner_);
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The second derivative \f$S\f$ of the penalties at the mode, for a kinked penalty that of its smooth remainder.
+   *
+   * A term that a penalty adds to the criterion and not to the inner objective is not part of it.
+   * \return Its entries, held coordinates included.
+   */
+  symmetric_entries penalty_curvature() const {
+    require_point("penalty_curvature");
+    return laplace::engine::penalty_curvature(inner_.penalties(), [&](int j) { return xhat_[j]; }, n_);
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The diagonal of \f$P \mathcal I\f$, with \f$P\f$ on inner_curvature_directions::off_kinks: its sum over the coordinates of a term is the term's effective degrees of freedom.
+   *
+   * Zero on held coordinates, the ones estimated on the criterion included, and on a coordinate at its kink.
+   * \return One number per coordinate.
+   */
+  std::vector<double> degrees_of_freedom() {
+    return degrees_of_freedom_by_coordinate(log_likelihood_information(), [&](int i, int j) {
+      return inverse_curvature_entry(i, j, inner_curvature_directions::off_kinks);
+    });
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The product \f$J d\f$, with \f$J = \partial \hat x / \partial u\f$ the derivative of the mode in the outer vector: one solve.
+   *
+   * With \f$s_a = \partial_{u_a} \nabla_x F\f$, \f$J e_a = -P s_a\f$ for a hyperparameter and \f$J e_a = e_c - P H e_c\f$
+   * for coordinate \f$c\f$ estimated on the criterion, \f$P\f$ on inner_curvature_directions::off_kinks: an index at its kink
+   * does not move, which is the derivative as long as the same indices stay at their kink. Where one is about to
+   * leave or to reach its kink the mode has one-sided derivatives only, and this is not detected.
+   * \param d Vector of length n_outer().
+   * \return \f$J d\f$, of length \f$N\f$.
+   */
+  std::vector<double> mode_derivative_times(const std::vector<double>& d) const {
+    require_point("mode_derivative_times");
+    require_length(d, n_outer(), "mode_derivative_times");
+    vec r(n_, 0.0);
+    for_each_cross_entry([&](int a, int i, double v) { r[i] -= d[a] * v; });
+    r = hi_times(std::move(r));
+    restrict_off_kinks(r);
+    for (std::size_t k = 0; k < psi_.size(); ++k) r[psi_[k]] += d[K() + k];
+    return r;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The product \f$J^\top w\f$: one solve, whatever the length of the outer vector.
+   * \param w Vector of length \f$N\f$.
+   * \return \f$J^\top w\f$, of length n_outer(): for \f$w\f$ the gradient of a function of the coordinates, its derivative in \f$u\f$ through the mode.
+   * \see mode_derivative_times()
+   */
+  std::vector<double> mode_derivative_transpose_times(const std::vector<double>& w) const {
+    require_point("mode_derivative_transpose_times");
+    require_length(w, n_, "mode_derivative_transpose_times");
+    vec y = hi_times(w);
+    restrict_off_kinks(y);
+    vec o(n_outer(), 0.0);
+    for_each_cross_entry([&](int a, int i, double v) { o[a] -= v * y[i]; });
+    for (std::size_t k = 0; k < psi_.size(); ++k) o[K() + k] += w[psi_[k]];
+    return o;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The whole \f$J\f$, one solve per outer coordinate.
+   * \return \f$N \times\f$ n_outer() numbers by columns.
+   * \see mode_derivative_times()
+   */
+  std::vector<double> mode_derivative_matrix() const {
+    require_point("mode_derivative_matrix");
+    vec J, d(n_outer(), 0.0);
+    J.reserve(static_cast<std::size_t>(n_) * d.size());
+    for (std::size_t a = 0; a < d.size(); ++a) {
+      d[a] = 1.0;
+      const vec c = mode_derivative_times(d);
+      J.insert(J.end(), c.begin(), c.end());
+      d[a] = 0.0;
+    }
+    return J;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The inner objective \f$F(\hat x)\f$ at the mode, minus the log-likelihood plus every penalty, kinked ones included.
+   * \return The value; one evaluation of the penalties, no kernel.
+   */
+  double inner_value() const {
+    require_point("inner_value");
+    double f = inner_.last_assembly().value + inner_.penalties().value([&](int j) { return xhat_[j]; });
+    const auto zeta = kink_offsets();
+    for (std::size_t j = 0; j < kinks_.size(); ++j) f += kinks_[j].rate * std::abs(zeta[j]);
+    return f;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Iterations of the inner fits that the last evaluation of the value ran, those of the recursion's starts included.
+   *
+   * With a kinked penalty a Hessian asked after a value fits the same point again, from its mode, and the count is that fit's.
+   * \return Number of iterations.
+   */
+  long inner_iterations() const {
+    require_point("inner_iterations");
+    return point_iterations_;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The decrement \f$\tfrac12 g^\top P g\f$ of the inner objective at the mode, \f$g\f$ its gradient: the decrease that one more Newton step would predict.
+   *
+   * With kinks, \f$g\f$ includes the slope of every index off its kink and \f$P\f$ is on inner_curvature_directions::off_kinks;
+   * whether the indices at their kink should stay there is not part of it.
+   * \return The decrement, in the units of the criterion.
+   */
+  double inner_decrement() const {
+    require_point("inner_decrement");
+    vec g = inner_.last_assembly().gradient;
+    inner_.penalties().add_gradient([&](int j) { return xhat_[j]; }, [&](int j, double v) { g[j] += v; });
+    const auto zeta = kink_offsets();
+    for (std::size_t j = 0; j < kinks_.size(); ++j) {
+      if (std::find(at_kink_.begin(), at_kink_.end(), static_cast<int>(j)) != at_kink_.end()) continue;
+      const double slope = zeta[j] > 0.0 ? kinks_[j].rate : -kinks_[j].rate;
+      for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) g[kinks_[j].col[q]] += slope * kinks_[j].val[q];
+    }
+    vec d = hi_times(g);
+    restrict_off_kinks(d);
+    double s = 0.0;
+    for (int j = 0; j < n_; ++j) s += g[j] * d[j];
+    return 0.5 * s;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The kinks that hold the mode: for each index at its kink, the coordinates it reads.
+   *
+   * One coordinate for a kink per coordinate, those of a row of the map for a penalty through a linear map.
+   * \return One list of coordinates per index at its kink; empty without a kinked penalty.
+   */
+  std::vector<std::vector<int>> coordinates_at_kinks() const {
+    require_point("coordinates_at_kinks");
+    std::vector<std::vector<int>> o;
+    for (int j : at_kink_) o.push_back(kinks_[j].col);
+    return o;
+  }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Whether each inner fit ends with one Newton step taken with the factor of \f$H\f$ (default `true`).
@@ -528,6 +747,21 @@ class laplace_marginal_criterion {
    * \param on `false` to skip the step.
    */
   void set_polishing(bool on) { polish_ = on; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Sets the iteration budget of every inner fit, with kinked penalties too, and drops the cached evaluation.
+   *
+   * The constructor gives the inner fits of a kinked penalty the larger of `inner_newton.max_iterations` and the default
+   * of `proximal_newton_optimizer`; this setter takes the number as it is.
+   * \param iterations The budget, at least 1; `std::invalid_argument` otherwise.
+   */
+  void set_inner_iteration_budget(int iterations) {
+    if (iterations < 1)
+      throw std::invalid_argument("laplace_marginal_criterion: the budget of the inner fits must be at least 1");
+    newton_.max_iterations = prox_.max_iterations = iterations;
+    level_ = -1;
+    u_last_.clear();
+  }
   /**
    * \ingroup engine_marginal_laplace
    * \brief How \f$H^{-1}\f$ is formed for the gradient, the passes and the Hessian (default latent_inverse_route::automatic).
@@ -790,12 +1024,7 @@ class laplace_marginal_criterion {
   }
   // route B: each kink index j is a functional s_j = a_j' x of the model coordinates (a_j sparse), with
   // its location c_j and rate lambda_j (fixed: a kinked penalty's hyperparameters are fixed)
-  struct kink_functional {
-    double location = 0.0, rate = 0.0;
-    std::vector<int> col;
-    std::vector<double> val;
-    bool unit = false;  // a_j = e_col[0]: a kink per coordinate
-  };
+  using kink_functional = detail_inner_curvature::kink_functional;
   std::vector<kink_functional> kinks_;
   std::optional<row_model_composite_objective<List, optimizers::sparse_curvature_matrix>> composite_;
   optimizers::proximal_newton_optimizer<> prox_{};
@@ -834,6 +1063,101 @@ class laplace_marginal_criterion {
   dev_matrix Hid_;                // the dense Hi on the device (the trace products)
   row_model_view::dview Hinfo_;  // Hi on the information layout, on the device (the passes)
 
+  // what the accessors after a fit keep (their section above)
+  outer_hessian_record record_;           // written by hessian()
+  bool point_ready_ = false;              // fit_value() returned at u_last_
+  long point_iterations_ = 0;             // inner iterations of that call
+  bool have_observed_selected_ = false;   // under expected: ldlt_ holds its selected inverse
+  std::vector<vec> kink_projection_;      // Z_Z Sigma_ZZ^-1 by columns, one per index at its kink; empty until asked
+
+  void require_point(const char* who) const {
+    if (!has_point())
+      throw std::logic_error(std::string("laplace_marginal_criterion::") + who +
+                             ": no evaluation with a finite value is held; evaluate the criterion first");
+  }
+  static void require_length(const vec& w, int n, const char* who) {
+    if (static_cast<int>(w.size()) != n)
+      throw std::invalid_argument(std::string("laplace_marginal_criterion::") + who + ": a vector of " + std::to_string(n) +
+                                  " entries is needed");
+  }
+  void require_directions(inner_curvature_directions d, const char* who) const {
+    if (indefinite_ && d == inner_curvature_directions::all_free)
+      throw std::invalid_argument(std::string("laplace_marginal_criterion::") + who +
+                                  ": the curvature at the mode is indefinite through coordinate " + std::to_string(ind_z_) +
+                                  ", which sits at its kink, so its inverse is no covariance; ask for "
+                                  "inner_curvature_directions::off_kinks");
+  }
+  int near_position(int j) const { return static_cast<int>(std::find(near_.begin(), near_.end(), j) - near_.begin()); }
+  // coordinate i is one whose own kink holds it
+  bool fixed_by_kink(int i) const {
+    for (int j : at_kink_)
+      if (kinks_[j].unit && kinks_[j].col[0] == i) return true;
+    return false;
+  }
+  // project_off_kinks(), with an exact zero at the coordinates that their own kink holds
+  void restrict_off_kinks(vec& w) const {
+    project_off_kinks(w);
+    for (int j : at_kink_)
+      if (kinks_[j].unit) w[kinks_[j].col[0]] = 0.0;
+  }
+  // the selected inverse of the observed H: det()'s own when that is the matrix, else one of ldlt_
+  void ensure_observed_selected() {
+    bool& have = expected() ? have_observed_selected_ : have_selected_;
+    if (!have) have = ldlt_.compute_selected_inverse();
+  }
+  void ensure_kink_projection() {
+    if (!kink_projection_.empty()) return;
+    const int z = static_cast<int>(at_kink_.size()), k = static_cast<int>(near_.size());
+    vec S(static_cast<std::size_t>(z) * z);
+    for (int i = 0; i < z; ++i)
+      for (int l = 0; l < z; ++l) S[i + z * l] = sig_[near_position(at_kink_[i]) + k * near_position(at_kink_[l])];
+    kink_projection_.assign(z, vec(n_, 0.0));
+    for (int l = 0; l < z; ++l) {
+      vec e(z, 0.0);
+      e[l] = 1.0;
+      const auto y = small_solve(z, S, e);
+      for (int i = 0; i < z; ++i) {
+        const auto& col = zcol_[near_position(at_kink_[i])];
+        for (int r = 0; r < n_; ++r) kink_projection_[l][r] += col[r] * y[i];
+      }
+    }
+  }
+  // f(a, i, v) for the entries of s_a = d(grad_x F)/du_a: phi'_a d2pen/(dx_i dtheta_j) for a hyperparameter, column c of
+  // H (held rows included) for a coordinate c estimated on the criterion
+  template <class F>
+  void for_each_cross_entry(F&& f) const {
+    const auto& pen = inner_.penalties();
+    auto x = [&](int j) { return xhat_[j]; };
+    vec b, buf;
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      const auto& term = pen.terms()[t];
+      auto& e = pen.evaluator(t);
+      buf.resize(std::max(e.tensor_size(1), 1));
+      for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
+        const int a = term.theta_source[j];
+        if (a < 0) continue;
+        const double d1 = hyper_[a].map.inverse_d1(u_last_[a]);
+        for (const auto& rep : term.replicates) {
+          pen.gather(x, t, rep, b);
+          if (e.derivative(1, 1, &j, b.data(), buf.data()))
+            for_each_penalty_entry(e, 1, buf.data(), [&](const int* c, double v) { f(a, rep[c[0]], d1 * v); });
+        }
+      }
+    }
+    if (psi_.empty()) return;
+    std::vector<int> outer(n_, -1);
+    for (std::size_t k = 0; k < psi_.size(); ++k) outer[psi_[k]] = K() + static_cast<int>(k);
+    const auto& info = inner_.last_assembly().information;
+    for (std::size_t q = 0; q < info.size(); ++q) {
+      const int r = model_->information_row[q], c = model_->information_column[q];
+      if (outer[c] >= 0) f(outer[c], r, info[q]);
+      if (r != c && outer[r] >= 0) f(outer[r], c, info[q]);
+    }
+    pen.for_each_hessian_entry(x, [&](int r, int c, double v) {
+      if (outer[c] >= 0) f(outer[c], r, v);
+    });
+  }
+
   int K() const { return static_cast<int>(hyper_.size()); }
 
   // the least beta_regularity of the penalties; each evaluation level asks one order in beta of them
@@ -860,7 +1184,7 @@ class laplace_marginal_criterion {
       kinked = true;
       check_kinked_term(t);
       penalty_term r = t;
-      r.penalty = std::make_shared<detail_marginal::kink_remainder_evaluator>(t.penalty->clone());
+      r.penalty = std::make_shared<detail_inner_curvature::kink_remainder_evaluator>(t.penalty->clone());
       smooth.push_back(std::move(r));
     }
     return kinked ? smooth : p;
@@ -933,7 +1257,11 @@ class laplace_marginal_criterion {
       have_hi_ = false, have_selected_ = false, hid_current_ = false, hinfo_current_ = false;
       level_ = 0;
       want_order4_ = want4;
+      point_ready_ = false, have_observed_selected_ = false, kink_projection_.clear();
+      const long iterations = counts_.inner_iterations;
       fit_value(u);
+      point_iterations_ = counts_.inner_iterations - iterations;
+      point_ready_ = true;
     }
     if (level >= 1 && std::isfinite(V_)) derivatives(level);
     level_ = std::max(level_, level);
@@ -944,10 +1272,19 @@ class laplace_marginal_criterion {
     for (int k = 0; k < 5; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
     counts_.inner_kernels.seconds += r.kernels.seconds;
     counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
+    counts_.inner_kernels.expected_not_finite += r.kernels.expected_not_finite;
     counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
     counts_.inner_kernels.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
     counts_.inner_kernels.reused += r.kernels.reused;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
+    counts_.inner_iterations += r.optimizer.iterations;
+    counts_.inner_shifted_iterations += r.optimizer.shifted_iterations;
+    counts_.inner_floored_iterations += r.optimizer.floored_iterations;
+    counts_.inner_floor_certified_iterations += r.optimizer.floor_certified_iterations;
+    counts_.inner_held_restricted_iterations += r.optimizer.held_restricted_iterations;
+    counts_.inner_damped_coordinates += r.optimizer.damped_coordinates;
+    if (r.optimizer.status == optimizers::optimizer_status::converged_at_resolution) ++counts_.inner_converged_at_resolution;
+    if (r.optimizer.decrement_from_prox_mapping) ++counts_.inner_decrement_from_prox_mapping;
   }
 
   void fit_value(const optimizers::optimizer_point& u) {
@@ -1092,25 +1429,7 @@ class laplace_marginal_criterion {
     for (const auto& t : kinked_terms_) {
       auto e = t.penalty->clone();
       e->set_theta(t.theta_value.data());
-      const int r = e->kink_map_rows(), d = e->dim();
-      std::vector<double> D(static_cast<std::size_t>(r) * d), unit(d, 0.0), s(r);
-      for (int j = 0; j < d; ++j) {
-        unit[j] = 1.0;
-        e->kink_map_apply(unit.data(), s.data());
-        unit[j] = 0.0;
-        for (int i = 0; i < r; ++i) D[i * d + j] = s[i];
-      }
-      const bool per_coordinate = e->kinks() == penalty::penalty_kink_geometry::per_coordinate;
-      for (const auto& rep : t.replicates)
-        for (int i = 0; i < r; ++i) {
-          const auto ks = e->kink_slope(i);
-          if (ks.rate == 0.0) continue;
-          kink_functional k;
-          k.location = ks.location, k.rate = ks.rate, k.unit = per_coordinate;
-          for (int j = 0; j < d; ++j)
-            if (D[i * d + j] != 0.0) k.col.push_back(rep[j]), k.val.push_back(D[i * d + j]);
-          kinks_.push_back(std::move(k));
-        }
+      detail_inner_curvature::append_kink_functionals(*e, t.replicates, kinks_);
     }
   }
   // s_j - c_j at x^ for every kink index
@@ -1129,10 +1448,7 @@ class laplace_marginal_criterion {
   // column per row, s_j - c_j carries the rounding of the map, and the test admits 64 eps of
   // |c_j| + sum |a_jq x_q|
   bool at_kink(std::size_t j, double zeta) const {
-    if (kinks_[j].unit) return zeta == 0.0;
-    double scale = std::abs(kinks_[j].location);
-    for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) scale += std::abs(kinks_[j].val[q] * xhat_[kinks_[j].col[q]]);
-    return std::abs(zeta) <= 64.0 * std::numeric_limits<double>::epsilon() * scale;
+    return detail_inner_curvature::at_kink(kinks_[j], zeta, [&](int q) { return xhat_[q]; });
   }
   std::vector<double> kink_dense(std::size_t j) const {
     std::vector<double> a(n_, 0.0);
@@ -1380,7 +1696,10 @@ class laplace_marginal_criterion {
         const double z2 = zeta[j] + kink_dot(j, d);
         crosses = crosses || z2 * zeta[j] <= 0.0;
       }
-      if (crosses) break;
+      if (crosses) {
+        ++counts_.polishing_steps_across_kink;
+        break;
+      }
       for (int j = 0; j < n_; ++j)
         if (!held_[j]) xhat_[j] += d[j];
       ++counts_.polishing_steps;
@@ -1460,6 +1779,7 @@ class laplace_marginal_criterion {
         counts_.kink_orthants += 1L << k;
         if (!std::isfinite(logL)) {
           ++counts_.not_positive_definite;
+          ++counts_.kink_integral_not_finite;
           return;
         }
       }
@@ -4436,6 +4756,7 @@ class laplace_marginal_criterion {
     }
     detail_marginal::trace_products(Hid_, N, A, cp, rows, vals, trxx_all);
     ++counts_.dense_trace_evaluations;
+    if (selected_) ++counts_.dense_trace_fallbacks;
     }
     counts_.seconds_trace_products += std::chrono::duration<double>(clock::now() - tt).count();
     vec ht = hi_times(tau);  // P Hi tau: x^_ab keeps the indices at their kink there (nothing without them)
@@ -4499,6 +4820,7 @@ class laplace_marginal_criterion {
         if (cubic_active_ && !near_.empty()) h += ct124[ab] + ct5[ab];
         hess_[a + A * b] = hess_[b + A * a] = h;
       }
+    record_ = {u_last_, hess_, xhat_, inner_value(), point_iterations_, detail_inner_curvature::pivots_of(ldlt_), detail_inner_curvature::pivots_of(det())};
     if (w_stale_) cubic_omega();
   }
 };
@@ -4521,6 +4843,14 @@ struct marginal_fit_report {
   double inner_value_start_at_check = std::numeric_limits<double>::quiet_NaN();  ///< lowest inner F of the starts at the check
   double value_before_restart = std::numeric_limits<double>::quiet_NaN();  ///< V at the end of the first outer fit, when it restarted
   long outer_iterations_before_restart = 0;  ///< iterations of the first outer fit, when it restarted
+  bool outer_hessian_available = false;  ///< the fields below up to `determinant_pivots` are filled: the outer optimizer computed the Hessian at `optimizer.point`
+  std::vector<double> outer_hessian;     ///< \f$\nabla^2 V\f$ at `optimizer.point`, \f$A \times A\f$ by columns
+  std::vector<double> inner_point_at_optimum;  ///< the mode at `optimizer.point`; `inner_point` is the mode at the last point evaluated, a refused trial point after a failed line search
+  double inner_value_at_optimum = std::numeric_limits<double>::quiet_NaN();  ///< the inner objective at that mode, kinked penalties included
+  long inner_iterations_at_optimum = 0;  ///< iterations of the inner fits that the evaluation at `optimizer.point` ran
+  curvature_pivots inner_pivots;         ///< of the observed curvature of the inner objective at `optimizer.point`
+  curvature_pivots determinant_pivots;   ///< of the matrix whose determinant the criterion reads there
+  bool criterion_at_optimum = false;     ///< the criterion's accessors answer at `optimizer.point`; when `false`, evaluate the criterion there before reading them
 };
 
 namespace detail_marginal_fit {
@@ -4533,6 +4863,45 @@ concept criterion_with_recursion_starts = requires(C& c, const C& cc) {
   { cc.last_warm_inner_value() } -> std::convertible_to<double>;
   { cc.last_start_inner_value() } -> std::convertible_to<double>;
 };
+template <class C>
+concept criterion_with_hessian_record = requires(const C& c) {
+  { c.last_outer_hessian() } -> std::convertible_to<const outer_hessian_record&>;
+  { c.counts() } -> std::convertible_to<const marginal_criterion_counts&>;
+  { c.has_point() } -> std::convertible_to<bool>;
+};
+// the Hessians a criterion has computed or answered so far (0 for a criterion without the record)
+template <class C>
+long hessian_evaluations(const C& c) {
+  if constexpr (criterion_with_hessian_record<C>) return c.counts().evaluations[2];
+  else return 0;
+}
+inline bool same_point(const std::vector<double>& u, const optimizers::optimizer_report& o) {
+  bool same = !u.empty() && u.size() == o.point.extent(0);
+  for (std::size_t a = 0; same && a < u.size(); ++a) same = u[a] == o.point(a);
+  return same;
+}
+// the record of the last Hessian into the report, when the minimization that began after `before` Hessians computed
+// one and it is at the point it returned; no evaluation
+template <class C>
+void take_hessian_record(marginal_fit_report& r, const C& c, long before) {
+  r.outer_hessian_available = false;
+  r.outer_hessian.clear(), r.inner_point_at_optimum.clear();
+  r.inner_value_at_optimum = std::numeric_limits<double>::quiet_NaN(), r.inner_iterations_at_optimum = 0;
+  r.inner_pivots = r.determinant_pivots = curvature_pivots{};
+  if constexpr (criterion_with_hessian_record<C>) {
+    const auto& h = c.last_outer_hessian();
+    if (c.counts().evaluations[2] == before || !same_point(h.outer_point, r.optimizer)) return;
+    r.outer_hessian_available = true;
+    r.outer_hessian = h.hessian, r.inner_point_at_optimum = h.inner_point;
+    r.inner_value_at_optimum = h.inner_value, r.inner_iterations_at_optimum = h.inner_iterations;
+    r.inner_pivots = h.inner_pivots, r.determinant_pivots = h.determinant_pivots;
+  }
+}
+template <class C>
+bool criterion_is_at(const C& c, const optimizers::optimizer_report& o) {
+  if constexpr (criterion_with_hessian_record<C>) return c.has_point() && same_point(c.last_outer_point(), o);
+  else return false;
+}
 }  // namespace detail_marginal_fit
 
 /**
@@ -4556,11 +4925,13 @@ concept criterion_with_recursion_starts = requires(C& c, const C& cc) {
 template <class Criterion, class Newton = optimizers::newton_optimizer<>>
 marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimizer_point& u0, const Newton& newton = {}) {
   marginal_fit_report r;
+  long hessians = detail_marginal_fit::hessian_evaluations(criterion);
   if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
     if (criterion.n_recursion_starts() > 0 && criterion.recursion_starts()) {
       criterion.set_recursion_starts(false);
       r.optimizer = optimizers::minimize(newton, criterion, u0);
       r.inner_point = criterion.inner_point();
+      detail_marginal_fit::take_hessian_record(r, criterion, hessians);
       {  // also after a failed first fit, from its last point
         criterion.set_recursion_starts(true);
         (void)criterion.value(r.optimizer.point);
@@ -4572,8 +4943,10 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
           r.value_before_restart = r.optimizer.value;
           r.outer_iterations_before_restart = r.optimizer.iterations;
           criterion.set_recursion_starts(false);
+          hessians = detail_marginal_fit::hessian_evaluations(criterion);
           r.optimizer = optimizers::minimize(newton, criterion, r.optimizer.point);
           r.inner_point = criterion.inner_point();
+          detail_marginal_fit::take_hessian_record(r, criterion, hessians);
         }
       }
       criterion.set_recursion_starts(true);
@@ -4584,6 +4957,8 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
   r.optimizer = optimizers::minimize(newton, criterion, u0);
   r.counts = criterion.counts();
   r.inner_point = criterion.inner_point();
+  detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+  r.criterion_at_optimum = detail_marginal_fit::criterion_is_at(criterion, r.optimizer);
   return r;
 }
 

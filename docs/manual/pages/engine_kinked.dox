@@ -169,6 +169,19 @@ On route (ii), the criterion always forms \f$H_I\f$ as a dense matrix regardless
 
 Each finite evaluation of the value on route (ii) increments `kink_indefinite_points` in \ref laplace::engine::marginal_criterion_counts "marginal_criterion_counts". Points where \f$H\f$ is not positive definite and route (ii) does not apply are refused with \f$+\infty\f$ (filling `g` and `H` with quiet NaN) and increment `kink_indefinite_refused`: two or more indices at their kink; an index at its kink through a linear map with more than one column; a near index off its kink that fails the pruning bound above; a slack \f$\lambda \pm g_z\f$ (with \f$g_z\f$ the smooth gradient at \f$z\f$) that is not positive (no basin); \f$S \ge 0\f$ where \f$H\f$ failed to factor; and the route of Expectation Propagation. When \f$H_{FF}\f$ is not positive definite or no index sits at its kink, the refusal stays in `not_positive_definite`.
 
+\anchor engine_kinked_after_fit
+#### Reading the inverse at a kink
+
+The functions of \ref engine_marginal_after_fit "What is read after a fit" take \f$H_f\f$ for \f$H\f$, and \f$S\f$ holds the smooth remainders of the kinked penalties. `inverse_curvature_times()` and `inverse_curvature_entry()` take a second argument, \ref laplace::engine::inner_curvature_directions "inner_curvature_directions". With `all_free` (the default) they return \f$P = H_f^{-1}\f$, the matrix in \f$V_B\f$. With `off_kinks` the indices in \f$Z\f$ are kept where they are, and the matrix is
+\f[
+P_Z = P - P A_Z^\top (A_Z P A_Z^\top)^{-1} A_Z P,
+\f]
+with \f$A_Z\f$ the rows \f$a_j^\top\f$ for \f$j \in Z\f$: for kinks per coordinate, the inverse of the block of \f$H_f\f$ without the coordinates in \f$Z\f$, padded with zeros. On route (ii) \f$H_f^{-1}\f$ is not positive definite, `all_free` throws `std::invalid_argument`, and `off_kinks` gives the \f$P\f$ of that section.
+
+`degrees_of_freedom()` and \f$J\f$ always use \f$P_Z\f$, so a coordinate at its kink has \f$d_j = 0\f$ and does not move with \f$u\f$. That is the derivative of the mode as long as \f$Z\f$ stays the same around \f$u\f$; where an index is about to reach or to leave its kink the mode has one-sided derivatives only, and nothing signals it. `coordinates_at_kinks()` lists, for each index in \f$Z\f$, the coordinates it reads. `inner_decrement()` includes the slopes \f$\lambda_j \operatorname{sign}(\zeta_j)\, a_j\f$ of the indices off their kink, and does not tell whether those in \f$Z\f$ should stay there.
+
+In `marginal_criterion_counts`, `polishing_steps_across_kink` counts the polishing steps skipped because they would carry an index across its kink, and `kink_integral_not_finite` the points refused because \f$\log L\f$ on the orthant route is not finite; the latter are also in `not_positive_definite`.
+
 ## Accuracy and tests
 
 | Test suite and model | Reference or check | Tolerance |

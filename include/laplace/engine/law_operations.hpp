@@ -409,6 +409,7 @@ using law_composite_objective = row_model_composite_objective<law_table, Curvatu
   LAPLACE_LAW_TABLE_OBJECTIVE_INSTANCES(EXT, laplace::optimizers::sparse_curvature_matrix)                        \
   LAPLACE_LAW_TABLE_OBJECTIVE_INSTANCES(EXT, laplace::optimizers::dense_curvature_matrix)                         \
   EXT template class laplace::engine::laplace_marginal_criterion<laplace::engine::law_table>;                     \
+  EXT template class laplace::engine::factorized_inner_curvature<laplace::engine::law_table>;                     \
   EXT template laplace::engine::marginal_fit_report laplace::engine::fit_marginal(                                \
       laplace::engine::law_criterion&, const laplace::optimizers::optimizer_point&,                               \
       const laplace::optimizers::newton_optimizer<>&);

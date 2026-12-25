@@ -27,6 +27,12 @@ For a model with a recursion (\ref engine_nodes_recursion "Recursive node"), the
 
 Called without `x0`, \ref laplace::engine::fit_inner "fit_inner(objective, newton)" runs all four starts of `row_model_start_values<List>()` on a recursive model and keeps the succeeded optimum with the lowest objective value \f$F\f$ (or the first start's report if none succeed). In the returned \ref laplace::engine::inner_fit_report "inner_fit_report", `starts` records the number of starts run (\f$4\f$ on a recursive model, \f$1\f$ otherwise), `start_kept` records the zero-based index of the kept start, and `kernels` sums the `row_kernel_counts` over every start.
 
+### Curvature after a fit
+
+\ref laplace::engine::factorized_inner_curvature "factorized_inner_curvature\<List\>(objective, x, held)" (in `<laplace/engine/inner_curvature.hpp>`) serves a model fitted by `fit_inner()` alone, with no hyperparameter to estimate. It assembles the observed Hessian \f$H = \mathcal I + S\f$ of the objective at `x`, \f$\mathcal I\f$ being the observed information of the log-likelihood and \f$S\f$ the second derivative of the penalties, factorizes it on the coordinates that are not in `held`, and throws `std::invalid_argument` when it is not positive definite. It gives solves with \f$H\f$, the entries of \f$H^{-1}\f$ on the pattern of the factor, \f$\mathcal I\f$ and \f$S\f$ apart, the pivots, and the degrees of freedom \f$d_j = \sum_k (H^{-1})_{jk} \mathcal I_{kj}\f$.
+
+Built from a `row_model_composite_objective`, it holds the coordinates at their kink like those in `held` (`is_held()`), and \f$S\f$ includes the second derivatives of the kinked penalties, which are smooth off their kinks. It throws `std::invalid_argument` for kinks that are radial or of infinite slope, and for an index at its kink through a map that reads more than one coordinate.
+
 ## Example
 
 The host function below builds a Gaussian model with \f$\mu_i = \beta_0 + \beta_1 x_i\f$ and \f$\log \sigma_i = \gamma_0\f$ using a `link` node and fits it with `fit_inner()`:

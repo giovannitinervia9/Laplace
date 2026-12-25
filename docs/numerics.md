@@ -22740,3 +22740,31 @@ The bounds of the tests are twice these numbers. The division is the conditionin
 For `nu = 1e6`, the score of `gamma1` and its first derivatives agree with the normal score `x` plus `(x^3 + x) / (4 nu)`: the remainder is 1.5e-13 times `(1 + x^2)^3`, of order `nu^-2`.
 
 **Open.** CUDA was not run; the time per call was not measured. For small `nu` the score of an extreme observation exceeds the range of a double and is returned infinite (`nu = 0.3`: from `log F` of about -214).
+
+## What the marginal criterion hands over after a fit (2026-12-24)
+
+**What.** `include/laplace/engine/inner_curvature.hpp` splits the curvature of the inner objective, $H = \mathcal I + S$, into the observed information of the log-likelihood $\mathcal I$ and the second derivative of the penalties $S$, and factorizes it after an inner fit with or without a criterion (`factorized_inner_curvature`). `laplace_marginal_criterion` gives at its last point the solves with $H$, the entries of $H^{-1}$ on the pattern of the factor, the degrees of freedom per coordinate (the diagonal of $H^{-1}\mathcal I$), and the derivative $J$ of the inner mode in the outer vector. The report of `fit_marginal()` also holds the outer Hessian, the inner point, the pivots and the counters of the inner fits. With a kinked penalty $S$ is the second derivative of the smooth remainder, and the solves leave out the coordinates at their kink, or take all the free coordinates when asked.
+
+**References.** Solves, entries and degrees of freedom: a dense inverse formed from the same entries of $\mathcal I$ and $S$. $J$: central differences of the inner mode, fitted again at the displaced outer points, extrapolated from two steps. Outer Hessian: the same differences of the exact gradient. `factorized_inner_curvature` for a Gaussian regression: the closed form.
+
+**Measured** (gcc 14.2, `-O3`), the largest error over runs at 1, 4 and 12 threads:
+
+| model | solves | entries of the inverse | degrees of freedom | $J$ against differences |
+|---|---|---|---|---|
+| Gaussian, a law on the group effects | 1.1e-15 | 8.6e-16 | 5.8e-15 | 3.2e-13 |
+| Student t law on the group effects | 4.1e-15 | 3.7e-15 | 1.5e-14 | 3.7e-13 |
+| two crossed groupings | 4.5e-15 | 4.5e-15 | 1.2e-14 | 5.9e-13 |
+| covariance over the effects of two predictors | 3.6e-15 | 2.7e-15 | 4.9e-15 | 3.6e-11 |
+| lasso, coordinates at their kink | 2.0e-16 | 9.6e-18 | 3.4e-16 | 2.2e-12 |
+| lasso on differences of coordinates | 3.8e-16 | 1.6e-16 | | 1.7e-12 |
+| curvature indefinite through one index at its kink | 1.9e-15 | 1.9e-15 | 4.4e-15 | 1.7e-12 |
+| score-driven recursion | 4.4e-16 | 3.2e-16 | 6.7e-16 | 1.1e-10 |
+| Gaussian regression, closed form | 9.2e-15 | 7.9e-15 | | |
+
+$\mathcal I + S$ is equal to the assembled matrix to the last digit, and so is the inner value to that of the objective. The outer Hessian of the report is within 5.4e-14 of the differences for the group model. For a recursion, a second criterion that starts from the mode of the report gives the same outer Hessian within 1.5e-15.
+
+**What it says.** The errors of the solves are a few roundings; those of $J$ are the errors of the differences, whose reference is a fit. The bounds of the tests are 1e-13 for the algebra, 1e-9 for $J$ (5e-9 for the recursion) and 1e-10 for the Hessians.
+
+**Counters.** How many steps of the proximal Newton are floored depends on the number of threads: 10, 2 and 13 at 1, 4 and 12 threads on the same lasso, whose start is indefinite and whose curvature is singular at the solution; a polishing step across a kink was met at 4 threads only.
+
+**Open.** No model of the tests makes these events happen at every number of threads: an integral over the kinks that is not finite, a fit certified on the floor of the curvature, iterations shifted, restricted or damped in a kinked fit, a decrement read from the proximal mapping, a polishing step across a kink. Their counters are compared at zero, or only printed. No time was measured.

@@ -1,0 +1,431 @@
+#pragma once
+
+// What is read from the curvature at the minimum of an inner objective, after a fit (laplace::engine).
+//
+// At a point x the curvature of the inner objective is the sum of two parts: the observed information of the
+// log-likelihood, and the second derivative of the penalties. This header keeps them apart as lists of entries
+// (log_likelihood_information, penalty_curvature), gives the degrees of freedom of the coordinates, which read both
+// the inverse of the sum and the first part, and holds the factor of the sum for a fit that has no marginal
+// criterion (factorized_inner_curvature). A fit through laplace_marginal_criterion reads the same quantities from the
+// criterion, which holds the factor already. Host code; the factorization is sparse_ldlt's.
+
+#include <laplace/engine/inner_fit.hpp>
+#include <laplace/sparse/sparse_ldlt.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace laplace::engine {
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief A symmetric matrix over the \f$N\f$ model coordinates as the list of its lower triangle, each pair once.
+ * \see log_likelihood_information(), penalty_curvature(), \ref engine
+ */
+struct symmetric_entries {
+  int n = 0;                  ///< the dimension \f$N\f$
+  std::vector<int> row;       ///< row of each entry, at least its column
+  std::vector<int> column;    ///< column of each entry
+  std::vector<double> value;  ///< the entries
+};
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief Pivots of the factor \f$L D L^\top\f$ of a curvature.
+ *
+ * A held coordinate has the row of the identity in the factorized matrix, hence a pivot equal to 1.
+ * \see factorized_inner_curvature, laplace_marginal_criterion::inner_curvature_pivots(), \ref engine
+ */
+struct curvature_pivots {
+  bool available = false;  ///< `false` when no positive definite factor is held; the other fields then have no meaning
+  double smallest = std::numeric_limits<double>::quiet_NaN();             ///< smallest entry of \f$D\f$
+  double largest = std::numeric_limits<double>::quiet_NaN();              ///< largest entry of \f$D\f$
+  double log_abs_determinant = std::numeric_limits<double>::quiet_NaN();  ///< sum of \f$\log|D_{ii}|\f$
+  long factor_nonzeros = 0;  ///< entries of \f$L\f$ below its diagonal
+};
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief The directions in which the inverse of a curvature lets the coordinates move.
+ *
+ * They differ only at a mode where a penalty has indices that sit at their kink.
+ * \see laplace_marginal_criterion::inverse_curvature_times(), \ref engine_kinked
+ */
+enum class inner_curvature_directions : int {
+  all_free,   ///< every coordinate that is not held
+  off_kinks,  ///< the active set: only the directions that leave every index at its kink where it is
+};
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief The observed information of the log-likelihood at the last assembly of an objective, held coordinates included.
+ *
+ * The entries are those of row_model_objective::last_assembly(), which holds an information only after an evaluation
+ * that asked for the curvature.
+ * \param objective The inner objective.
+ * \return Minus the second derivative of the weighted log-likelihood in the coordinates.
+ */
+template <class List, class Curvature>
+symmetric_entries log_likelihood_information(const row_model_objective<List, Curvature>& objective) {
+  const row_model& m = detail_inner_start::model_access::of(objective);
+  symmetric_entries e;
+  e.n = m.n_coordinates();
+  e.row = m.information_row;
+  e.column = m.information_column;
+  e.value = objective.last_assembly().information;
+  if (e.value.size() != e.row.size())
+    throw std::logic_error("log_likelihood_information: the last assembly holds no information");
+  return e;
+}
+
+namespace detail_inner_curvature {
+
+// the entries (column * n + row, value), those at one pair summed
+inline symmetric_entries merged(std::vector<std::pair<long long, double>> all, int n) {
+  std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  symmetric_entries e;
+  e.n = n;
+  for (std::size_t q = 0; q < all.size(); ++q) {
+    if (q > 0 && all[q].first == all[q - 1].first) {
+      e.value.back() += all[q].second;
+      continue;
+    }
+    e.column.push_back(static_cast<int>(all[q].first / n));
+    e.row.push_back(static_cast<int>(all[q].first % n));
+    e.value.push_back(all[q].second);
+  }
+  return e;
+}
+inline symmetric_entries sum(const symmetric_entries& a, const symmetric_entries& b) {
+  std::vector<std::pair<long long, double>> all;
+  for (const auto* e : {&a, &b})
+    for (std::size_t q = 0; q < e->value.size(); ++q)
+      all.push_back({static_cast<long long>(e->column[q]) * a.n + e->row[q], e->value[q]});
+  return merged(std::move(all), a.n);
+}
+
+}  // namespace detail_inner_curvature
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief The second derivative of the penalties at `x`, held coordinates included.
+ * \tparam X Callable supporting `x(j)` for coordinate index `j`.
+ * \param penalties The penalty terms at their current hyperparameters.
+ * \param x Model coordinates.
+ * \param n Number of model coordinates.
+ * \return The entries of the lower triangle, sorted by column and row, those of different terms at one pair summed.
+ */
+template <class X>
+symmetric_entries penalty_curvature(const penalty_set& penalties, const X& x, int n) {
+  std::vector<std::pair<long long, double>> all;
+  penalties.for_each_hessian_entry(x, [&](int r, int c, double v) {
+    if (r >= c) all.push_back({static_cast<long long>(c) * n + r, v});
+  });
+  return detail_inner_curvature::merged(std::move(all), n);
+}
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief The diagonal of \f$P \mathcal I\f$: \f$d_j = \sum_k P_{jk} \mathcal I_{kj}\f$, with \f$\mathcal I\f$ the information of the log-likelihood.
+ *
+ * \f$P\f$ is the inverse of the curvature of the penalized objective. The sum of \f$d_j\f$ over the coordinates of a term
+ * is the effective degrees of freedom of the term.
+ * \tparam InverseEntry Callable `inverse_entry(i, j)` giving \f$P_{ij}\f$.
+ * \param information \f$\mathcal I\f$, by its lower triangle.
+ * \param inverse_entry \f$P\f$ at the pairs where \f$\mathcal I\f$ has an entry; zero on held coordinates.
+ * \return One number per coordinate.
+ */
+template <class InverseEntry>
+std::vector<double> degrees_of_freedom_by_coordinate(const symmetric_entries& information, InverseEntry&& inverse_entry) {
+  std::vector<double> d(static_cast<std::size_t>(information.n), 0.0);
+  for (std::size_t q = 0; q < information.value.size(); ++q) {
+    const int r = information.row[q], c = information.column[q];
+    const double t = inverse_entry(r, c) * information.value[q];
+    d[static_cast<std::size_t>(r)] += t;
+    if (r != c) d[static_cast<std::size_t>(c)] += t;
+  }
+  return d;
+}
+
+namespace detail_inner_curvature {
+
+struct kink_functional {
+  double location = 0.0, rate = 0.0;
+  std::vector<int> col;
+  std::vector<double> val;
+  bool unit = false;  // a_j = e_col[0]: a kink per coordinate
+};
+
+// the kink functionals of every replicate of a kinked penalty at its current hyperparameters, from its kink map (D by its
+// columns) and its kink_slope; indices of rate 0 carry no kink
+inline void append_kink_functionals(const penalty_evaluator& e, const std::vector<std::vector<int>>& replicates,
+                                    std::vector<kink_functional>& out) {
+  const int r = e.kink_map_rows(), d = e.dim();
+  std::vector<double> D(static_cast<std::size_t>(r) * d), unit(d, 0.0), s(r);
+  for (int j = 0; j < d; ++j) {
+    unit[j] = 1.0;
+    e.kink_map_apply(unit.data(), s.data());
+    unit[j] = 0.0;
+    for (int i = 0; i < r; ++i) D[i * d + j] = s[i];
+  }
+  const bool per_coordinate = e.kinks() == penalty::penalty_kink_geometry::per_coordinate;
+  for (const auto& rep : replicates)
+    for (int i = 0; i < r; ++i) {
+      const auto ks = e.kink_slope(i);
+      if (ks.rate == 0.0) continue;
+      kink_functional k;
+      k.location = ks.location, k.rate = ks.rate, k.unit = per_coordinate;
+      for (int j = 0; j < d; ++j)
+        if (D[i * d + j] != 0.0) k.col.push_back(rep[j]), k.val.push_back(D[i * d + j]);
+      out.push_back(std::move(k));
+    }
+}
+
+// whether index k sits at its kink, its offset zeta = s - c given: exactly for a kink per coordinate, within 64 eps of
+// |c| + sum |a_q x_q| through a map
+template <class X>
+bool at_kink(const kink_functional& k, double zeta, X&& x) {
+  if (k.unit) return zeta == 0.0;
+  double scale = std::abs(k.location);
+  for (std::size_t q = 0; q < k.col.size(); ++q) scale += std::abs(k.val[q] * x(k.col[q]));
+  return std::abs(zeta) <= 64.0 * std::numeric_limits<double>::epsilon() * scale;
+}
+
+// The smooth remainder r = pen - sum_j rate_j |s_j - c_j| of a penalty whose kinks have a finite slope, as a
+// smooth penalty: its value, and its derivatives in beta from the wrapped evaluator, which gives those of
+// the remainder above beta_regularity. Its hyperparameters are fixed (no derivative in theta is asked).
+class kink_remainder_evaluator final : public penalty_evaluator {
+ public:
+  explicit kink_remainder_evaluator(std::unique_ptr<penalty_evaluator> e) : e_(std::move(e)) {}
+  int dim() const override { return e_->dim(); }
+  int theta_size() const override { return e_->theta_size(); }
+  penalty::penalty_normalization normalization() const override { return e_->normalization(); }
+  penalty::penalty_kink_geometry kinks() const override { return penalty::penalty_kink_geometry::none; }
+  int beta_regularity() const override { return distrib::infinitely_smooth; }
+  int theta_regularity() const override { return e_->theta_regularity(); }
+  bool has_prox() const override { return false; }
+  penalty::penalty_structure structure() const override { return e_->structure(); }
+  bool couples_coordinates() const override { return e_->couples_coordinates(); }
+  double weak_convexity() const override { return 0.0; }
+  penalty::penalty_kink_slope_kind kink_slope_kind() const override { return penalty::penalty_kink_slope_kind::none; }
+  penalty::penalty_kink_slope kink_slope(int) const override { return {0.0, 0.0}; }
+  int kink_map_rows() const override { return 0; }
+  void kink_map_apply(const double*, double*) const override {}
+  void kink_map_apply_transpose(const double*, double*) const override {}
+  int n_blocks() const override { return e_->n_blocks(); }
+  int block_start(int g) const override { return e_->block_start(g); }
+  void set_theta(const double* theta) override { e_->set_theta(theta); }
+  double value(const double* beta) override {
+    const int r = e_->kink_map_rows();
+    std::vector<double> s(r);
+    e_->kink_map_apply(beta, s.data());
+    double v = e_->value(beta);
+    for (int j = 0; j < r; ++j) {
+      const auto k = e_->kink_slope(j);
+      v -= k.rate * std::abs(s[j] - k.location);
+    }
+    return v;
+  }
+  bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
+    if (K > 0) throw std::invalid_argument("kink_remainder_evaluator: the hyperparameters of a kinked penalty are fixed");
+    if (J == 0) {
+      out[0] = value(beta);
+      return true;
+    }
+    return e_->kink_remainder_derivative(J, K, idx, beta, out);
+  }
+  bool kink_remainder_derivative(int, int, const int*, const double*, double*) override {
+    throw std::invalid_argument("kink_remainder_evaluator: the remainder has no kinks");
+  }
+  void prox(const double*, double, double*) override {
+    throw std::invalid_argument("kink_remainder_evaluator: no proximal operator");
+  }
+  std::unique_ptr<penalty_evaluator> clone() const override {
+    return std::make_unique<kink_remainder_evaluator>(e_->clone());
+  }
+
+ private:
+  std::unique_ptr<penalty_evaluator> e_;
+};
+
+inline curvature_pivots pivots_of(const sparse::sparse_ldlt& f) {
+  curvature_pivots p;
+  p.available = true;
+  p.smallest = f.min_pivot(), p.largest = f.max_pivot();
+  p.log_abs_determinant = f.log_abs_determinant();
+  p.factor_nonzeros = f.factor_nonzeros();
+  return p;
+}
+
+}  // namespace detail_inner_curvature
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief The curvature of an inner objective at a point, factorized once, with its two parts.
+ *
+ * For a fit of fit_inner() alone, a model without hyperparameters to estimate. With \f$\mathcal I\f$ the observed information of
+ * the log-likelihood and \f$S\f$ the second derivative of the penalties, it holds the factor of \f$H = \mathcal I + S\f$ on the
+ * coordinates that are not held, \f$P\f$ denoting its inverse padded with zeros on the held ones. The construction runs one
+ * assembly of the observed information (none when the objective has it at `x` already) and one factorization.
+ *
+ * \tparam List distrib_list of the objective.
+ * \see fit_inner(), laplace_marginal_criterion, \ref engine
+ */
+template <class List>
+class factorized_inner_curvature {
+ public:
+  /**
+   * \brief Assembles and factorizes the curvature at `x`.
+   * \param objective The inner objective; its cached assembly becomes the one at `x`.
+   * \param x Host vector of length \f$N\f$, the minimum of a fit.
+   * \param held Coordinates held in the fit, those that the objective holds included.
+   * \throws std::invalid_argument when a coordinate of `held` is outside \f$[0, N)\f$, when the objective holds a
+   *         coordinate that is not in `held`, or when the matrix is not positive definite.
+   */
+  factorized_inner_curvature(row_model_objective<List, optimizers::sparse_curvature_matrix>& objective,
+                             const optimizers::optimizer_point& x, const std::vector<int>& held = {})
+      : n_(static_cast<int>(x.extent(0))) {
+    hold(held);
+    assemble(objective, objective, x);
+    factorize();
+  }
+  /**
+   * \brief As the first constructor, for a fit with kinked penalties: the coordinates at their kink count as held.
+   *
+   * \f$S\f$ then holds the second derivatives of the smooth penalties and of the smooth remainders of the kinked ones.
+   * The kinks must be of finite slope, and an index at its kink must read one coordinate.
+   * \param objective The composite objective; its cached assembly becomes the one at `x`.
+   * \param x Host vector of length \f$N\f$, the minimum of a fit.
+   * \param held Coordinates held in the fit.
+   * \throws std::invalid_argument also for a kink that is radial or of infinite slope, and for an index at its kink through
+   *         a map that reads more than one coordinate.
+   */
+  factorized_inner_curvature(row_model_composite_objective<List, optimizers::sparse_curvature_matrix>& objective,
+                             const optimizers::optimizer_point& x, const std::vector<int>& held = {})
+      : n_(static_cast<int>(x.extent(0))) {
+    hold(held);
+    const auto& kinked = objective.kinked();
+    std::vector<detail_inner_curvature::kink_functional> kinks;
+    for (int t = 0; t < static_cast<int>(kinked.terms().size()); ++t) {
+      const auto& e = kinked.evaluator(t);
+      if (e.kinks() == penalty::penalty_kink_geometry::radial || e.kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
+        throw std::invalid_argument("factorized_inner_curvature: a penalty whose kinks are radial or of infinite slope");
+      detail_inner_curvature::append_kink_functionals(e, kinked.terms()[static_cast<std::size_t>(t)].replicates, kinks);
+    }
+    assemble(objective, objective.smooth(), x);
+    for (const auto& k : kinks) {
+      double zeta = -k.location;
+      for (std::size_t q = 0; q < k.col.size(); ++q) zeta += k.val[q] * x(k.col[q]);
+      if (!detail_inner_curvature::at_kink(k, zeta, [&](int q) { return x(q); })) continue;
+      if (k.col.size() != 1)
+        throw std::invalid_argument("factorized_inner_curvature: an index at its kink through a map that reads more than one coordinate");
+      held_[static_cast<std::size_t>(k.col[0])] = 1;
+    }
+    std::vector<penalty_term> remainders = kinked.terms();
+    for (auto& t : remainders) t.penalty = std::make_shared<detail_inner_curvature::kink_remainder_evaluator>(t.penalty->clone());
+    const auto kinked_part = laplace::engine::penalty_curvature(penalty_set(std::move(remainders), kinked.hyperparameters(), n_), x, n_);
+    penalty_ = detail_inner_curvature::sum(penalty_, kinked_part);
+    factorize();
+  }
+
+  /** \brief The pivots of the factor. \return Smallest, largest, the log determinant and the size of the factor. */
+  curvature_pivots pivots() const { return detail_inner_curvature::pivots_of(ldlt_); }
+  /**
+   * \brief The product \f$P w\f$, one solve.
+   * \param w Vector of length \f$N\f$; its held entries are not read.
+   * \return \f$P w\f$, zero on held coordinates.
+   */
+  std::vector<double> inverse_curvature_times(std::vector<double> w) const {
+    if (static_cast<int>(w.size()) != n_)
+      throw std::invalid_argument("factorized_inner_curvature: a vector of N entries is needed");
+    for (std::size_t j = 0; j < w.size(); ++j)
+      if (held_[j]) w[j] = 0.0;
+    ldlt_.solve(w.data());
+    for (std::size_t j = 0; j < w.size(); ++j)
+      if (held_[j]) w[j] = 0.0;
+    return w;
+  }
+  /**
+   * \brief The entry \f$P_{ij}\f$, from the selected inverse, which the first call computes.
+   * \param i Row.
+   * \param j Column.
+   * \return \f$P_{ij}\f$, zero on a held coordinate; throws `std::out_of_range` outside the pattern of the factor.
+   */
+  double inverse_curvature_entry(int i, int j) {
+    if (i < 0 || i >= n_ || j < 0 || j >= n_)
+      throw std::out_of_range("factorized_inner_curvature: a coordinate outside [0, N)");
+    if (held_[static_cast<std::size_t>(i)] || held_[static_cast<std::size_t>(j)]) return 0.0;
+    if (!selected_) selected_ = ldlt_.compute_selected_inverse();
+    return ldlt_.selected_inverse_entry(i, j);
+  }
+  /** \brief The observed information \f$\mathcal I\f$ of the log-likelihood. \return Its entries, held coordinates included. */
+  const symmetric_entries& log_likelihood_information() const { return information_; }
+  /** \brief The second derivative \f$S\f$ of the penalties. \return Its entries, held coordinates included. */
+  const symmetric_entries& penalty_curvature() const { return penalty_; }
+  /** \brief Whether a coordinate has no variance here: held in the fit, or at its kink. \param j The coordinate. \return `true` when its row and column of \f$P\f$ are zero. */
+  bool is_held(int j) const { return held_.at(static_cast<std::size_t>(j)) != 0; }
+  /** \brief The diagonal of \f$P \mathcal I\f$ (degrees_of_freedom_by_coordinate()). \return One number per coordinate, zero on held ones. */
+  std::vector<double> degrees_of_freedom() {
+    return degrees_of_freedom_by_coordinate(information_, [&](int i, int j) { return inverse_curvature_entry(i, j); });
+  }
+
+ private:
+  void hold(const std::vector<int>& held) {
+    held_.assign(static_cast<std::size_t>(n_), 0);
+    for (int h : held) {
+      if (h < 0 || h >= n_) throw std::invalid_argument("factorized_inner_curvature: a held coordinate outside [0, N)");
+      held_[static_cast<std::size_t>(h)] = 1;
+    }
+  }
+  // the two parts of the smooth objective at x (`evaluated` is that objective or the composite one that owns it)
+  template <class Objective>
+  void assemble(Objective& evaluated, const row_model_objective<List, optimizers::sparse_curvature_matrix>& smooth,
+                const optimizers::optimizer_point& x) {
+    optimizers::optimizer_vector g("laplace::engine::factorized_inner_curvature::g", static_cast<std::size_t>(n_));
+    optimizers::sparse_curvature_matrix A;
+    (void)evaluated.observed_value_gradient_curvature(x, g, A);
+    information_ = laplace::engine::log_likelihood_information(smooth);
+    penalty_ = laplace::engine::penalty_curvature(smooth.penalties(), x, n_);
+    // a coordinate held by the objective has the row of the identity in A, and not I_jj + S_jj on the diagonal
+    std::vector<double> diagonal(static_cast<std::size_t>(n_), 0.0);
+    for (const auto* e : {&information_, &penalty_})
+      for (std::size_t q = 0; q < e->value.size(); ++q)
+        if (e->row[q] == e->column[q]) diagonal[static_cast<std::size_t>(e->row[q])] += e->value[q];
+    for (int c = 0; c < n_; ++c)
+      if (!held_[static_cast<std::size_t>(c)] && A.values[static_cast<std::size_t>(A.col_ptr[c])] == 1.0 &&
+          std::abs(diagonal[static_cast<std::size_t>(c)] - 1.0) > 1e-12)
+        throw std::invalid_argument("factorized_inner_curvature: the objective holds coordinate " + std::to_string(c) +
+                                    ", which `held` leaves out");
+  }
+  void factorize() {
+    symmetric_entries diagonal;  // every column starts with its diagonal entry
+    diagonal.n = n_;
+    for (int j = 0; j < n_; ++j) diagonal.row.push_back(j), diagonal.column.push_back(j), diagonal.value.push_back(0.0);
+    const auto a = detail_inner_curvature::sum(detail_inner_curvature::sum(diagonal, information_), penalty_);
+    std::vector<int> start(static_cast<std::size_t>(n_) + 1, 0);
+    std::vector<double> value = a.value;
+    for (std::size_t q = 0; q < value.size(); ++q) {
+      ++start[static_cast<std::size_t>(a.column[q]) + 1];
+      if (held_[static_cast<std::size_t>(a.row[q])] || held_[static_cast<std::size_t>(a.column[q])])
+        value[q] = a.row[q] == a.column[q] ? 1.0 : 0.0;
+    }
+    for (int c = 0; c < n_; ++c) start[static_cast<std::size_t>(c) + 1] += start[static_cast<std::size_t>(c)];
+    if (ldlt_.factorize(n_, start.data(), a.row.data(), value.data()) != sparse::sparse_ldlt_outcome::positive_definite)
+      throw std::invalid_argument("factorized_inner_curvature: the curvature at x is not positive definite");
+  }
+
+  int n_;
+  std::vector<char> held_;
+  symmetric_entries information_, penalty_;
+  sparse::sparse_ldlt ldlt_;
+  bool selected_ = false;
+};
+
+}  // namespace laplace::engine

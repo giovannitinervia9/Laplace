@@ -149,6 +149,38 @@ In `tests/engine/test_recursion_starts.cpp` (gcc, \f$8\f$ threads; outer toleran
 | Weak \f$\kappa\f$ (\f$6 \times 40\f$, \f$\kappa = 0.02\f$, seed \f$22\f$, stalled first fit) | \f$319.778\f$, \f$319.614\f$ | \f$335.142\f$, \f$341.098\f$ | \f$V\f$ \f$3.3 \times 10^{-14}\f$, \f$u\f$ \f$7.9 \times 10^{-7}\f$ (relative), recheck \f$1.7 \times 10^{-16}\f$ | \f$10^{-8}\f$ (\f$V\f$, recheck), \f$2 \times 10^{-6}\f$ (\f$u\f$) |
 | Identified (\f$10 \times 100\f$, \f$\kappa = 0.6\f$, seed \f$1\f$) | \f$1324.83\f$, \f$1324.83\f$ | \f$1464.05\f$, no restart | \f$28\f$ vs \f$23\f$ inner fits (\f$1 + 4\f$ at check); \f$V\f$, \f$u\f$ and the inner point identical on gcc; on CUDA, 8 runs, \f$V\f$ and the inner point within \f$7.8 \times 10^{-16}\f$ relative, \f$u\f$ within \f$6.3 \times 10^{-7}\f$ (atomic additions in the outer passes; flat criterion at \f$u \approx -13.2\f$) | \f$10^{-14}\f$ (\f$V\f$, inner point), \f$2 \times 10^{-6}\f$ (\f$u\f$) relative, exact iterations and fit count |
 
+\anchor engine_marginal_after_fit
+### What is read after a fit
+
+After an evaluation with a finite \f$V\f$ the criterion answers at that point (`last_outer_point()`), and `has_point()` is `true`; without one, or after a setter that drops the cached evaluation, the functions below throw `std::logic_error`. They read the factor of \f$H\f$ that the evaluation left. None runs an inner fit or a factorization, and the evaluations that follow are the ones that would have followed without the call.
+
+Write \f$H = \mathcal I + S\f$, with \f$\mathcal I\f$ the observed information of the log-likelihood and \f$S\f$ the second derivative of the penalties, both at \f$\hat x\f$, and \f$P\f$ for \f$H^{-1}\f$ on the \f$q\f$ free coordinates, padded with zeros on the held ones. \f$P\f$ comes from the observed information under `marginal_determinant_information::expected` too.
+
+| Function | Result | Work |
+|---|---|---|
+| `inverse_curvature_times(w)` | \f$P w\f$ | one solve |
+| `inverse_curvature_entry(i, j)` | \f$P_{ij}\f$ on the pattern of the factor; `std::out_of_range` outside it | the selected inverse at the first call, unless the derivatives computed it |
+| `log_likelihood_information()`, `penalty_curvature()` | \f$\mathcal I\f$ and \f$S\f$, the lower triangle as a list of entries, held coordinates included | none, and one derivative of the penalties |
+| `degrees_of_freedom()` | \f$d_j = \sum_k P_{jk} \mathcal I_{kj}\f$ for every coordinate | the selected inverse |
+| `mode_derivative_times(d)` | \f$J d\f$ | one solve |
+| `mode_derivative_transpose_times(w)` | \f$J^\top w\f$ | one solve |
+| `mode_derivative_matrix()` | \f$J\f$ | \f$n_u\f$ solves |
+| `inner_decrement()` | \f$\tfrac12 g^\top P g\f$, \f$g\f$ the gradient of \f$F\f$ at \f$\hat x\f$ | one solve |
+| `inner_value()`, `inner_iterations()` | \f$F(\hat x)\f$ with every penalty, and the iterations of the inner fits that the evaluation ran | the penalties |
+| `inner_curvature_pivots()`, `determinant_pivots()` | smallest and largest pivot, \f$\log\f$ determinant and size of the factor of \f$H\f$, and of the matrix whose determinant is in \f$V\f$ | none |
+
+The sum of \f$d_j\f$ over the coordinates of a term is the effective degrees of freedom of the term, and over all of them it is \f$q - \operatorname{tr}(P S)\f$. A coordinate of \f$\psi\f$ is held in the inner fit, so it counts \f$0\f$.
+
+\f$J = \partial \hat x / \partial u\f$ is the derivative of the mode. Differentiating \f$\nabla_x F(\hat x(u); u) = 0\f$ on the free coordinates gives
+\f[
+J e_a = -P\, \frac{\partial \nabla_x F}{\partial u_a}, \qquad J e_c = e_c - P H e_c,
+\f]
+the first for a hyperparameter, the second for a coordinate \f$c\f$ of \f$\psi\f$ (\f$e_c\f$ its unit vector, \f$H e_c\f$ the column of \f$H\f$ with its held rows). For a function \f$f(x)\f$ with gradient \f$w\f$, \f$J^\top w\f$ is the derivative in \f$u\f$ of \f$f(\hat x(u))\f$. With penalties that have kinks see \ref engine_kinked_after_fit "Reading the inverse at a kink".
+
+`last_outer_hessian()` is the last \f$\nabla^2 V\f$ computed, with its \f$u\f$, its mode, the inner value and iterations, and its pivots. `fit_marginal()` copies it into `marginal_fit_report` when it belongs to the returned point (`outer_hessian_available`), without any evaluation more: `newton_optimizer` computes the Hessian at every point it accepts, so the record is there for each fit by Newton, also when its budget runs out, and after a line search that failed, when the criterion itself is left at the last trial point. `criterion_at_optimum` says whether the functions of the table answer at the returned point; when it is `false`, evaluate the criterion there first. An outer optimizer that uses no curvature leaves `outer_hessian_available` at `false`.
+
+`marginal_criterion_counts` also sums what the inner fits' optimizers report: `inner_iterations`, steps taken with a repaired curvature (`inner_shifted_iterations`, `inner_floored_iterations`, `inner_floor_certified_iterations`, `inner_held_restricted_iterations`), `inner_damped_coordinates`, and the inner fits that ended at the resolution of the objective (`inner_converged_at_resolution`) or with the fallback measure of a kinked penalty (`inner_decrement_from_prox_mapping`). `set_inner_iteration_budget()` sets the budget of the inner fits. `dense_trace_fallbacks` counts the outer Hessians on `selected` whose traces fell back to the dense \f$H_I\f$.
+
 ## Marginal fit example
 
 The host function below extends the Gaussian model of the example on \ref engine_inner_fit "Start and inner optimization" with a random group intercept \f$\alpha_g \sim \mathcal{N}(0, \sigma_\alpha^2)\f$, \f$\sigma_\alpha = e^{u_0}\f$, using a `distrib_penalty` over `univariate_as_multivariate<gaussian1_distrib>` reading outer coordinate `0` through `scalar_bijector::lower_bounded(0.0)`, and minimizes \f$V(u_0)\f$ with `fit_marginal()`:
