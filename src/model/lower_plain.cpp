@@ -6,6 +6,7 @@
 //
 // lower_new_rows() is the same walk with a pointer to the model of the fit: what is chosen from the data comes from there.
 #include "engine_map.hpp"
+#include "lower_latent.hpp"
 #include "lower_nonlinear.hpp"
 #include "lower_recursion.hpp"
 #include "lower_response.hpp"
@@ -100,6 +101,7 @@ class plain_lowering {
       for (const placed_term& t : equations_[p]) placed.emplace_back(static_cast<int>(p), &rows_of(t));
     std::vector<std::pair<int, const term_rows*>> read = placed;
     if (recursion_) number_recursion(placed, read);
+    if (chain_) number_chain(placed);
     lower_value_smooths();
     out_.spec.n_global = static_cast<int>(out_.coordinates.size());
     for (const auto& [p, r] : placed) {
@@ -109,7 +111,10 @@ class plain_lowering {
       }
       if (!r->offset.empty()) add_offset(p, r->offset);
     }
+    const bool classes = m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes;
+    const bool unread = classes && prepare_classes(m_.distrib->components->by);
     lower_groupings(placed);
+    if (classes) finish_classes(unread);
     if (recursion_) finish_recursion();
     find_parameters(read);
     if (fitted_) {
@@ -119,6 +124,8 @@ class plain_lowering {
       return std::move(out_);
     }
     for (const auto& [t, r] : term_rows_) hold_coefficients(t);
+    for (held_coordinate& h : out_.held)
+      if (out_.coordinates[static_cast<std::size_t>(h.coordinate)].negated) h.value = 0.0 - h.value;
     std::ranges::sort(out_.held, {}, &held_coordinate::coordinate);
     return std::move(out_);
   }
@@ -147,14 +154,14 @@ class plain_lowering {
   }
 
   void refuse_what_is_not_plain() const {
-    if (fitted_ && fitted_->recursion)
+    const bool hidden = m_.distrib && m_.distrib->components && m_.distrib->components->kind == component_kind::hidden_states;
+    if (fitted_ && (fitted_->recursion || hidden))
       throw model_error(model_error_code::unsupported_combination, {},
-                        "new rows of a model with a recursion: their state depends on the rows before them, and it is not "
-                        "computed in this version");
+                        std::string("new rows of a model with ") + (hidden ? "hidden states" : "a recursion") +
+                            ": their state depends on the rows before them, and it is not computed in this version");
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
-    if (m_.distrib->components) not_plain("a law with components");
     if (r.kind == response_kind::box_cox) detail_lowering::check_box_cox(r, *m_.distrib);
   }
 
@@ -315,6 +322,17 @@ class plain_lowering {
       const auto at = map.find(p.name);
       return at != map.end() || p.bare_name.empty() ? at : map.find(p.bare_name);
     };
+    const std::optional<component_description>& components = m_.distrib->components;
+    const bool chain = components && components->kind == component_kind::hidden_states;
+    const auto is_law = [&](const described_parameter& p) {  // the moves and the first state are not in the law's parameters
+      return p.role != described_parameter_role::transition && p.role != described_parameter_role::initial_state;
+    };
+    const auto n_law = static_cast<std::size_t>(std::ranges::count_if(table, is_law));
+    if (components && components->kind != component_kind::mixture)
+      detail_lowering::check_latent_law(*components, static_cast<int>(n_law) + (chain ? components->count - 1 : 0));
+    if (chain) chain_ = detail_lowering::plan_chain(m_);
+    std::map<std::string, std::size_t> met;  // the first parameter that reads an equation; components may share it
+    std::pair<std::string, int> reader;      // the equation being read, and the component if it is of one alone
     // until all the predictors are met, the nodes are counted from the most that there can be
     s.n_predictors = engine::row_predictor_capacity;
     out_.parameters.resize(table.size());
@@ -324,17 +342,28 @@ class plain_lowering {
     const auto lower_parameter = [&](std::size_t index) {
       if (s.param_value[index] >= 0) return;
       const described_parameter& p = table[index];
-      const auto said = named(m_.parameters, p);
-      const parameter_equation* e = said == m_.parameters.end() ? nullptr : &said->second.equation;
-      const map_description link = e && e->link ? *e->link : p.default_link;
+      const detail_lowering::parameter_source source = detail_lowering::source_of(m_, p);
+      const map_description link = source.link ? *source.link : p.default_link;
       // the matrix of a vector law, the shares and the points of mass are on their free scale inside the law
       const bool own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
                              (vector && (!p.bare_name.empty() ? !p.location : p.name == "correlation"));
       if (own_scale && link != p.default_link)
-        refuse(model_error_code::unsupported_combination, p.name, {},
+        refuse(model_error_code::unsupported_combination, source.equation, {},
                "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",
                "Leave the link out");
-      lowered_parameter lowered{p.name, link, {}};
+      free_scale_.resize(table.size());
+      free_scale_[index] = own_scale;
+      lowered_parameter lowered{p.name, link, {}, p.component, p.to};
+      if (const auto [at, added] = met.try_emplace(source.equation, index); !added) {
+        out_.parameters[index] = out_.parameters[at->second];
+        out_.parameters[index].component = p.component;
+        s.param_value[index] = s.param_value[at->second];
+        return;
+      }
+      if (!is_law(p) && (chain_->by_coordinate || p.role == described_parameter_role::initial_state)) {
+        out_.parameters[index] = std::move(lowered);  // a coordinate read by the step: number_chain()
+        return;
+      }
       if (const auto setting = named(settings, p); setting != settings.end()) {
         if (setting->second.state == hyper_state::candidates) not_plain("a parameter chosen among candidates", p.name);
         if (setting->second.state == hyper_state::hold) lowered.held = setting->second.values.at(0);
@@ -347,18 +376,35 @@ class plain_lowering {
         add_offset(value, numbers(rows_.size(), own_scale ? engine_map(link).forward(*lowered.held) : *lowered.held));
         if (!own_scale) lowered.link = identity_map();
       } else {
-        const std::vector<placed_term> terms = terms_of(e && e->terms ? *e->terms : constant(), p.name);
-        value = value_of(terms, true);
+        const std::vector<placed_term> terms = terms_of(source.terms ? *source.terms : constant(), source.equation);
+        const std::pair before = std::exchange(reader, {source.equation, source.equation == p.name ? 0 : p.component});
+        value = value_of(terms, !components);  // only a recursion driven by scores needs a predictor for each parameter
+        reader = before;
+        if (p.role == described_parameter_role::component_weight && components->kind == component_kind::latent_classes &&
+            value >= engine::row_predictor_capacity)
+          refuse(model_error_code::unsupported_combination, source.equation, {},
+                 "the weight of a latent class is a sum of terms linear in their coefficients, without formulas, curves, "
+                 "smooths of a value and values of parameters");
         own_predictors_[index] = linear_part(terms, value);
       }
-      s.param_value[index] = own_scale ? value : linked(value, lowered.link);
+      // the engine reads the logarithm of the probability of staying over that of the move
+      s.param_value[index] = p.role == described_parameter_role::transition ? linked(value, affine_map(0.0, -1.0))
+                             : own_scale                                    ? value
+                                                                            : linked(value, lowered.link);
       out_.parameters[index] = std::move(lowered);
-      free_scale_.resize(table.size());
-      free_scale_[index] = own_scale;
     };
     natural_value_ = [&](const placed_term& t) {
-      const std::string& name = std::get<parameter_value_content>(t.term->content).parameter;
+      const auto& [name, component] = std::get<parameter_value_content>(t.term->content);
       auto at = std::ranges::find(table, name, &described_parameter::name);
+      if (components && (component || detail_lowering::source_of(m_, *at).equation != name)) {
+        // without a number, the component of the equation that reads it
+        if (!component && (!reader.second || (t.equation != reader.first && !t.equation.starts_with(reader.first + "."))))
+          refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+                 quoted(name) + " differs between the components, and an equation that they share reads it",
+                 "Say which component is read, as in `component(1).value()`, or give each component an equation of its own");
+        const int read = component ? component : reader.second;
+        at = std::ranges::find_if(table, [&](const described_parameter& p) { return p.name == name && p.component == read; });
+      }
       if (at == table.end()) at = std::ranges::find(table, name, &described_parameter::bare_name);
       const auto index = static_cast<std::size_t>(at - table.begin());
       lower_parameter(index);
@@ -368,9 +414,20 @@ class plain_lowering {
                quoted(name) + " is a share, which depends on the equations of all the shares, and cannot be read in this version");
       return linked(s.param_value[index], out_.parameters[index].link);
     };
-    for (std::size_t index = 0; index < table.size(); ++index) lower_parameter(index);
+    for (std::size_t index = 0; index < table.size(); ++index) {
+      if (index == n_law)  // the predictors of the states follow those of the law
+        for (int k = 1; k < components->count; ++k) chain_->states.push_back(new_predictor({}));
+      lower_parameter(index);
+    }
     number_values();
     parameter_values_ = s.param_value;
+    if (chain_) {
+      if (!chain_->by_coordinate) chain_->moves = {s.param_value[n_law], s.param_value[n_law + 1]};
+      s.param_value.resize(n_law);
+      s.param_value.insert(s.param_value.end(), chain_->states.begin(), chain_->states.end());
+    }
+    if (components && components->kind != component_kind::mixture)
+      detail_lowering::check_latent_predictors(*components, s.n_predictors);
     if (box_cox) detail_lowering::add_box_cox_nodes(s);
     check_nodes();
   }
@@ -1075,6 +1132,15 @@ class plain_lowering {
   static std::string part_of(const detail_lowering::step_level& l, const std::string& part) { return l.name + "." + part; }
 
   void find_recursion() {
+    if (m_.distrib->components) {
+      for (const std::vector<placed_term>& equation : equations_)
+        for (const placed_term& t : equation)
+          if (std::holds_alternative<score_driven_content>(t.term->content) ||
+              std::holds_alternative<recursion_level_content>(t.term->content))
+            refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+                   "a recursion driven by scores does not go with a mixture in this version");
+      return;
+    }
     std::vector<std::vector<const model_term*>> terms;
     for (const std::vector<placed_term>& equation : equations_) {
       terms.emplace_back();
@@ -1145,7 +1211,7 @@ class plain_lowering {
     }
     for (std::size_t k = 0; k < r.levels.size(); ++k)
       if (r.levels[k].inside) number_inside(k, terms_of(*r.levels[k].inside, part_of(r.levels[k], "step")), read);
-    find_first_rows();
+    find_first_rows(r.series, r.order);
     if (r.start == recursion_start_kind::free)
       for (detail_lowering::step_level& l : r.levels)
         keep(start_rows(l, terms_of(l.start->equation, part_of(l, "start"))), l.start_slot, l.predictor);
@@ -1181,17 +1247,17 @@ class plain_lowering {
   }
 
   // the series counted from zero, without the levels that have no rows, and the row where each begins
-  void find_first_rows() {
+  void find_first_rows(const std::string& series, const std::string& by) {
     series_.assign(rows_.size(), 0);
-    if (!recursion_->series.empty()) {
-      const std::vector<int> code = codes(recursion_->series);
+    if (!series.empty()) {
+      const std::vector<int> code = codes(series);
       std::map<int, int> index;
       for (const int c : code) index[c] = 0;
       int next = 0;
       for (auto& [c, k] : index) k = next++;
       for (std::size_t i = 0; i < code.size(); ++i) series_[i] = index.at(code[i]);
     }
-    const numbers& order = column(recursion_->order);
+    const numbers& order = column(by);
     first_rows_.assign(static_cast<std::size_t>(*std::ranges::max_element(series_)) + 1, rows_.size());
     for (std::size_t i = 0; i < series_.size(); ++i) {
       std::size_t& first = first_rows_[static_cast<std::size_t>(series_[i])];
@@ -1266,6 +1332,68 @@ class plain_lowering {
     detail_lowering::write_recursion(*recursion_, series_, column(recursion_->order), std::move(given), out_.spec);
   }
 
+  // ---- latent classes and hidden states
+
+  // The engine draws the class of each level of its first grouping, which must have coordinates. Says whether no term has
+  // any: then each level has one that no row reads.
+  bool prepare_classes(const std::string& by) {
+    const bool unread = groupings_.empty();
+    grouping_plan& g = grouping(by);
+    if (unread) g.width = 1, g.places.push_back({}), g.columns = {by};
+    if (g.columns != std::vector<std::string>{by})
+      throw model_error(model_error_code::unsupported_combination, {.column = g.columns.back()},
+                        "the levels of " + quoted(by) + " have latent classes, and their effects are read by " +
+                            quoted(g.columns.back()) + " as well, which this version does not hold");
+    return unread;
+  }
+
+  void finish_classes(bool unread) {
+    const component_description& c = *m_.distrib->components;
+    out_.spec.reduction.kind = engine::row_reduction_kind::log_sum_exp;
+    out_.spec.latent_classes = c.count;
+    if (!unread) return;
+    const lowered_grouping& g = out_.groupings.front();
+    for (std::size_t l = 0; l < g.levels.size(); ++l) {
+      const int coordinate = g.first_coordinate + static_cast<int>(l);
+      lowered_coordinate& k = out_.coordinates[static_cast<std::size_t>(coordinate)];
+      k = {}, k.placeholder = true;
+      out_.held.push_back({coordinate, 0.0});
+    }
+    decide({}, {}, "No term has effects of " + quoted(c.by) + ", the grouping of the latent classes: the engine needs one "
+                   "coordinate for each of its levels, which is held at 0 and is not a parameter of the model.");
+  }
+
+  // Gives coordinates to the moves that are constants and to the first state, and writes the chain.
+  void number_chain(const std::vector<std::pair<int, const term_rows*>>& placed) {
+    const component_description& c = *m_.distrib->components;
+    find_first_rows(c.series, c.order);
+    const bool free = c.initial == chain_initial_law::free;
+    if (free && first_rows_.size() < 2)
+      refuse(model_error_code::not_identified, "initial_state[1]", {},
+             "there is one series, and one first state says nothing of its probability",
+             "Leave `initial` out, and the states have equal probabilities in the first row");
+    for (std::size_t p = 0; p < out_.parameters.size(); ++p) {
+      const lowered_parameter& a = out_.parameters[p];
+      described_parameter d;
+      d.name = a.name, d.component = a.component, d.to = a.to;
+      const bool start = a.name == "initial_state";
+      d.role = start ? described_parameter_role::initial_state : described_parameter_role::transition;
+      if (!start && (a.to == 0 || !chain_->by_coordinate)) continue;
+      const detail_lowering::parameter_source source = detail_lowering::source_of(m_, d);
+      const placed_term t = terms_of(source.terms ? *source.terms : constant(), source.equation).front();
+      const term_rows& rows = rows_of(t);
+      if (std::ranges::any_of(placed, [&](const auto& other) { return other.second == &rows; }))
+        refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+               "a constant is read by a move between states and by an equation that is not of a move",
+               "Give each its own constant");
+      (start ? chain_->start : chain_->moves).push_back(rows.first);
+      out_.coordinates[static_cast<std::size_t>(rows.first)].negated = !start;
+      chain_reads_.emplace_back(p, rows.first);
+    }
+    if (!free) decide({}, {}, "The hidden states have equal probabilities in the first row of each series.");
+    detail_lowering::write_chain(*chain_, series_, column(c.order), out_.spec);
+  }
+
   // the parameters whose equations have each coordinate, whether or not a row reads it
   void find_parameters(const std::vector<std::pair<int, const term_rows*>>& placed) {
     // the parameters that each value reaches; a node reads earlier values only
@@ -1274,7 +1402,8 @@ class plain_lowering {
     static_assert(engine::row_param_capacity <= 32);
     std::vector<std::uint32_t> reaches(static_cast<std::size_t>(R) + spec.nodes.size(), 0);  // one bit per parameter
     for (std::size_t p = 0; p < parameter_values_.size(); ++p)
-      reaches[static_cast<std::size_t>(parameter_values_[p])] |= std::uint32_t{1} << p;
+      if (parameter_values_[p] >= 0)  // otherwise a coordinate that the step of a chain reads
+        reaches[static_cast<std::size_t>(parameter_values_[p])] |= std::uint32_t{1} << p;
     std::size_t smooth = value_smooths_.size();
     std::vector<std::uint32_t> read(out_.coordinates.size(), 0);
     for (std::size_t k = spec.nodes.size(); k-- > 0;) {
@@ -1297,6 +1426,7 @@ class plain_lowering {
           read[static_cast<std::size_t>(g.first_coordinate + l.place) + level * static_cast<std::size_t>(g.width)] |= bit;
       }
     }
+    for (const auto& [p, c] : chain_reads_) read[static_cast<std::size_t>(c)] |= std::uint32_t{1} << p;
     for (std::size_t c = 0; c < read.size(); ++c)
       for (int p = 0; p < static_cast<int>(out_.parameters.size()); ++p)
         if ((read[c] >> p) & 1u) out_.coordinates[c].parameters.push_back(p);
@@ -1358,6 +1488,8 @@ class plain_lowering {
   std::vector<std::pair<std::size_t, std::string>> grouped_terms_;  // index in out_.terms, factor
   std::optional<detail_lowering::recursion_plan> recursion_;
   std::vector<std::pair<const term_rows*, int*>> slots_;  // of the recursion: a coordinate, and where its place goes
+  std::optional<detail_lowering::chain_plan> chain_;
+  std::vector<std::pair<std::size_t, int>> chain_reads_;  // a parameter of the chain and its coordinate
   std::vector<int> series_;
   std::vector<std::size_t> first_rows_;  // by series
 };

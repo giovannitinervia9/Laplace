@@ -190,6 +190,46 @@ The levels of one recursion have starts of the same kind.
 
 They are linear terms, at most 16 coefficients for all the levels. The value of a column in a row enters the state of the next row of the series. A factor takes the coding `treatment` or `sum`, because the constant is that of the equation.
 
+## Mixtures, latent classes and hidden states
+
+A law with components repeats its parameters, those of component 1 first. `parameters` lists them in this order, and `component` says to which one each belongs. The weights of a mixture or of latent classes follow, and for hidden states the moves, row by row, and the first state when it is free. A model with two components and an equation of `mu` for each,
+
+\code{.cpp}
+m.response("y", lm::named_distrib("gaussian1").mixture(2));
+m.parameter("mu").per_component() = lm::intercept_term();
+\endcode
+
+has the parameters `mu` and `sigma` of component 1, `mu` and `sigma` of component 2, and one weight. The equations have these names:
+
+| Equation of the coordinates | What it is |
+|---|---|
+| `sigma` | the equation that the components share |
+| `mu[2]` | the equation of component 2 alone |
+| `component_weight[1]` | the weight of component 1 |
+| `transition[1, 2]` | the move from state 1 to state 2 |
+| `initial_state[1]` | the probability of state 1 in the first row |
+
+An equation that the components share is one linear predictor, which feeds the parameter of each of them. So is a parameter that the law holds. The equations of the components that are the same declared value share its predictor too. `component_weight()` gives one form to the weights, each with coefficients of its own.
+
+The values of a weight's equation are \f$\log(\pi_k / \pi_K)\f$, where \f$\pi_k\f$ is the probability of component \f$k\f$ and \f$K\f$ is the last one. Those of a move are \f$\log(\Gamma_{jk} / \Gamma_{jj})\f$, where \f$\Gamma_{jk}\f$ is the probability of going from state \f$j\f$ to state \f$k\f$: a larger value makes the move more likely.
+
+### Latent classes
+
+The class of each level of the grouping is drawn once, and the grouping is the first of the engine's model. When no term has effects of it, the engine still needs one coordinate for each level, which no row reads. It is not a parameter of the model: it has no names, `placeholder` of its \ref laplace::model::lowered_coordinate "lowered_coordinate" is true, and a table or a count of the parameters leaves it out. It is listed in `held` at 0 and must stay out of the curvature of a fit, where it has a row of zeros.
+
+### Hidden states
+
+The chain is a \ref engine_nodes_recursion "recursion" of the engine's model, on \f$K - 1\f$ linear predictors without coordinates that follow those of the law. The step depends on the moves:
+
+| Moves | Step |
+|---|---|
+| all of them constants | `regime`: each move is one coordinate and takes no predictor |
+| one with a variable or an effect, two states | `regime2`: each move is a value of the model |
+
+The engine reads the opposite logarithm, \f$\log(\Gamma_{jj} / \Gamma_{jk})\f$. With `regime2` a node changes the sign. With `regime` the coordinate is minus the coefficient of the description, and `negated` of its \ref laplace::model::lowered_coordinate "lowered_coordinate" is true; the values in `held` are those of the coordinates. A declared value read by two moves gives them one coefficient: this is how a symmetric chain is written.
+
+With the uniform start the states have equal probabilities in the first row of each series. A free start needs at least two series.
+
 ## New rows
 
 \ref laplace::model::lower_new_rows "lower_new_rows()" builds the engine's model of other data in the coordinates of a model already lowered. Lowering the new data by itself would choose the ends of the bases, the levels and the references again, and its coordinates would not be those of the fit.
@@ -206,9 +246,10 @@ const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_
 - Levels are matched by label. Their order and their codes may be others, and levels that no row uses do not matter.
 - A level without coefficients in a `linear_term()` or in a smooth by a factor is refused, also when the factor of the fit had it without rows.
 - A level that a grouping does not have is refused. With `new_level_rule::at_zero`, its effects are zero in that row, and those of the other groupings stay.
+- With latent classes the columns include their grouping, and the engine takes new rows only if the values of each weight are the same in all the rows of a level. With `new_level_rule::at_zero`, the rows of new levels count as rows of the first one.
 - Beyond the interval of the fit, or the `range` of a smooth of a value, B-splines and Legendre polynomials go on as straight lines, and periodic bases repeat.
 
-Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion is refused: the state of a row depends on the rows before it.
+Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it.
 
 ## What was chosen
 
@@ -216,11 +257,13 @@ Every new row has the response of the first row of the fit in place of its own, 
 
 ## What is refused
 
-A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, break-points, a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: break-points, a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
 
 A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 
 A recursion is refused when the model has two of them, when a coefficient has an equation and the step is not `gas`, when nothing moves a level, and when the model exceeds what the engine holds: 4 linear predictors, 16 coefficients, and largest lags of the levels that sum to 8. It is refused too when the constant that goes inside the step is read by another equation, when a coefficient on the scale of the chart is read from a declared value, and when `scaling` is not zero with a censored response or limits by row, whose law has no expected information.
+
+Latent classes and two hidden states are refused beyond 4 linear predictors, and 3 or 4 hidden states beyond 8; the predictors of the weights or of the states and those of held parameters count. In each of these models the law has at most 8 parameters, with the weights or the states. Two Gaussian states with a mean and a standard deviation each need 5 predictors, one too many. Also refused are a move that is not a constant with 3 or 4 states, a weight of a latent class that contains a node, effects of the latent classes' grouping read with `at()`, a constant shared by a move and by an equation of another kind, a recursion driven by scores in a mixture, and an equation that the components share when it reads a parameter that differs between them.
 
 The result does not say which compiled form the law takes. The penalties of its coordinates are found by \ref model_penalties "lower_penalties()". `spec.distrib` keeps its default, and the `size` of a multinomial law, which is a constant of the law, is not in the specification. The law with `size = 0` reads the number of trials of each row from its counts (\ref distrib_multinomial_trials "units with different numbers of trials"), whose sum model validation has compared with the column `size`.
 */

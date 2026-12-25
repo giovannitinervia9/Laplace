@@ -365,8 +365,6 @@ TEST_CASE("lowering: the parts of a model that are not sums of linear terms are 
   const auto law = [](lm::response_description r, lm::distrib_description l) {
     return validate_test::with_law(std::move(r), std::move(l));
   };
-  check_refused(law("y", lm::named_distrib("gaussian1").mixture(2)), code::unsupported_combination,
-                "a law with components" + end);
   check_refused(law("y", lm::named_distrib("student_t1").hyper("nu", lm::candidate_values({3.0, 5.0}))),
                 code::unsupported_combination, "equation of `nu`: a parameter chosen among candidates" + end);
 }

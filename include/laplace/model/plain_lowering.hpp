@@ -20,10 +20,14 @@ namespace laplace::model {
 /// \brief A coordinate of the engine's model in the words of the description.
 struct lowered_coordinate {
   std::string equation;  ///< the parameter, the declared value or the part of a recursion whose equation has it, `mu.Asym` for the
-                         ///< equation of the parameter `Asym` of a formula in that of `mu`; empty for a block
+                         ///< equation of the parameter `Asym` of a formula in that of `mu`, `mu[2]` for the equation of one
+                         ///< component; empty for a block
   std::string term;      ///< the identifier of its term, unique in the equation; the name of the block for a block
   std::string label;     ///< its name in the term, such as `x1`, `treatment[b]`, `basis[3]` or `plate[a]`
   std::vector<int> parameters{};  ///< the parameters of the law that it feeds, by index in lowered_model::parameters
+  bool negated = false;  ///< it is minus the coefficient of the description, as for a constant move between hidden states
+  bool placeholder = false;  ///< it is not of the model: the engine needs it and no row reads it. It is held at 0, has no
+                             ///< names, and is not to be counted among the parameters or shown
   bool operator==(const lowered_coordinate&) const = default;
 };
 
@@ -58,6 +62,8 @@ struct lowered_parameter {
   std::string name;            ///< its name
   map_description link;        ///< its link, or the map of the law's own free scale, which takes no node
   std::optional<double> held;  ///< the value at which the law holds it, on its natural scale
+  int component = 0;           ///< the component or hidden state, counted from one, for a move the state left; 0: none
+  int to = 0;                  ///< for a move, the state reached, counted from one; 0 otherwise
   bool operator==(const lowered_parameter&) const = default;
 };
 
@@ -214,7 +220,7 @@ struct lowered_model {
 /// \ingroup model_lowering
 /// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients, of
 ///   formulas, of named curves, of smooths of a value and of values of other parameters, with at most one recursion
-///   driven by scores.
+///   driven by scores. The law of one number may have components: a mixture, latent classes or hidden states.
 ///
 /// The same arguments give the same result. It launches no kernel, but Kokkos must be initialized: the knots of a
 /// B-spline are stored in Views.
@@ -249,8 +255,8 @@ enum class new_level_rule {
 /// \param rows The rows of `data` to use, counted from zero, complete in `fitted.columns` (data_table::complete_rows()).
 /// \param new_levels What to do with a level of a grouping that is not in `fitted`.
 /// \throw laplace::model::model_error For a column that is missing, of another kind or width, or without a finite value in
-///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion (code
-///   `unsupported_combination`).
+///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion or with hidden
+///   states (code `unsupported_combination`).
 /// \throw std::invalid_argument If `fitted` is not the lowering of `model`.
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
                              const std::vector<std::int64_t>& rows, new_level_rule new_levels = new_level_rule::refuse);
