@@ -220,6 +220,33 @@ TEST_CASE("lowering: a formula of eight parameters that another one of eight rea
   CHECK_NOTHROW(le::build_row_model(low.spec, 2));
 }
 
+TEST_CASE("lowering: the default link applies to a formula and to a curve that is a whole equation") {
+  const lm::term_sum a = lm::intercept_term() + lm::random_term("g"), one = lm::intercept_term();
+  const lm::term_sum formula = lm::formula_term("a * exp(-b * x)", {{"a", a}, {"b", one}});
+  const lm::term_sum curve = lm::curve_term("logistic3", "x", {{"A", a}});
+  for (const auto& [law, written] : {std::pair("gamma1", lm::log_map()), std::pair("bernoulli", lm::logit_map())})
+    for (const lm::term_sum& whole : {formula, curve}) {
+      CAPTURE(law);
+      lm::data_table data = small_table();
+      data.add_column("event", numbers{1, 0, 1, 1, 0, 1});
+      const auto model = [&](const std::optional<lm::map_description>& link, bool named) {
+        lm::model_description d;
+        d.response(std::string(law) == "gamma1" ? "y" : "event", lm::named_distrib(law));
+        if (link) d.parameter("mu").link(*link);
+        d.parameter("mu") = named ? lm::term_sum(d.value("eta", whole)) : whole;
+        return d;
+      };
+      const auto low = lowered(model(std::nullopt, false), data);
+      check_same_spec(low.spec, lowered(model(written, false), data).spec);
+      check_same_spec(lowered(model(std::nullopt, true), data).spec, lowered(model(written, true), data).spec);
+      const auto& link = low.spec.nodes.at(static_cast<std::size_t>(low.spec.param_value.at(0) - low.spec.n_predictors));
+      CHECK(static_cast<int>(link.kind) == static_cast<int>(le::pointwise_node_kind::link));
+      CHECK(static_cast<int>(low.spec.nodes.at(static_cast<std::size_t>(link.input[0] - low.spec.n_predictors)).kind) ==
+            static_cast<int>(le::pointwise_node_kind::formula));
+      CHECK(lowered(model(lm::identity_map(), false), data).spec.nodes.size() == low.spec.nodes.size() - 1);
+    }
+}
+
 TEST_CASE("lowering: formulas that are refused") {
   check_refused(gaussian(lm::formula_term("a * x +", {{"a", lm::intercept_term()}})), code::invalid_formula,
                 [] {

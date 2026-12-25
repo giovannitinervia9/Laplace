@@ -156,16 +156,13 @@ TEST_CASE("validate law: the link of an equation") {
   const lm::plain_term curve =
       lm::formula_term("exp(a + b * x)", {{"a", lm::intercept_term()}, {"b", lm::intercept_term()}});
   m.parameter("mu") = curve;
-  const std::string guard =
-      "parameter `mu`: its whole equation is `formula(exp(a + b * x))`, which the default link `log` would transform. Write "
-      "the link: `link(identity_map())` if the curve is the parameter itself, or `link(log_map())`";
-  check_error(m, code::missing_statement, guard);
+  check_valid(m);  // the default link `log` applies to a formula as to any equation
   m.parameter("mu").link(lm::identity_map()) = curve;
   check_valid(m);
   m = with_law("y", named_distrib("gamma1"));  // through a named value
   m.parameter("mu") = m.value("curve", curve);
-  check_error(m, code::missing_statement, guard);
-  check_valid(gaussian(curve));  // the default link of a mean is the identity
+  check_valid(m);
+  check_valid(gaussian(curve));
   m = with_law("y", named_distrib("gamma1"));
   m.parameter("mu").link({"power", {}}) = lm::intercept_term();
   check_error(m, code::invalid_number, "parameter `mu`: the map `power`: it takes 1 numbers, not 0");

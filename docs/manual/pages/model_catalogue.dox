@@ -56,6 +56,8 @@ The default link follows from the domain, by \ref laplace::model::default_link_m
 | below a number | `upper_bounded_map()` |
 | between two other numbers | `bounded_map()` |
 
+It applies to an equation that is one formula or one curve alone as to any other. With the default link `log_map()`, the equation `formula_term("exp(a + b * x)", ...)` gives the logarithm of the parameter; with `link(identity_map())` it gives the parameter itself.
+
 ## The parameters of a described law
 
 \ref laplace::model::described_parameters "described_parameters()" takes a law as it is written in a description and returns its parameters after its properties:

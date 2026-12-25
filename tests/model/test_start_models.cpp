@@ -124,6 +124,9 @@ TEST_CASE("starts: formulas for two parameters") {
   lm::model_description other = gaussian(one);
   other.parameter("sigma").link(lm::log_map()) = spread;
   const auto second = starts_of(other, data);
+  lm::model_description by_default = gaussian(one);  // the default link of sigma is the logarithm too
+  by_default.parameter("sigma") = spread;
+  CHECK(starts_of(by_default, data) == second);
   CHECK(at(both[0], low, "sigma.a") == second.at(0).at(1));
   CHECK(at(both[0], low, "sigma.b") == second.at(0).at(2));
   CHECK(at(both[0], low, "sigma.b") != 0.0);

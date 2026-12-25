@@ -50,8 +50,6 @@ One fault can lead to a second one: a coordinate of a block with a mistyped name
 | parts that cannot be fitted together | see below | `unsupported_combination` |
 | counts | see below | `capacity_exceeded` |
 
-An equation that is one formula or one curve alone needs its link to be written, unless the default link of the parameter is the identity. The formula could be the parameter itself or its logarithm, and the two are different models.
-
 ## Two terms with the same function
 
 A smooth has functions that its penalty does not reach. With `derivative_penalty(2)`, the usual one, they are the constant and the straight line in its column. Those of a surface are the products of those of its margins, so a surface in `x` and `z` has the lines in `x` and in `z` and the product of the two columns. If another term of the equation has one of these functions without a penalty, the data cannot tell the two coefficients apart, and `validate()` refuses the model and names the function:

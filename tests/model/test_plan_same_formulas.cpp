@@ -28,6 +28,20 @@ TEST_CASE("plan and lowering: formulas and named curves") {
   check_same("of the exponent of a transform", m);
 }
 
+TEST_CASE("plan and lowering: the default link applies to a formula and to a curve that is a whole equation") {
+  for (const term_sum& whole : {term_sum(formula_term("a * exp(-b * x)", {{"a", one() + random_term("g")}, {"b", one()}})),
+                                term_sum(curve_term("logistic3", "x"))}) {
+    model_description m = with_law("y", named_distrib("gamma1")), written = m;
+    m.parameter("mu") = whole;
+    written.parameter("mu").link(log_map()) = whole;
+    check_same("default", m);
+    check_same("written", written);
+    const model_plan p = plan_of(m, same_table()), q = plan_of(written, same_table());
+    CHECK(count_of(p, "nodes") == count_of(q, "nodes"));
+    CHECK(count_of(p, "linear predictors") == count_of(q, "linear predictors"));
+  }
+}
+
 TEST_CASE("plan and lowering: a score needs a linear predictor of its own") {
   model_description m = with_law("y", named_distrib("gaussian1"));
   auto f = m.score_driven("f", {.order = "x"});

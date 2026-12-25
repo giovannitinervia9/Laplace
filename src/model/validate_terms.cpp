@@ -291,14 +291,6 @@ void model_check::check_equation(const parameter_equation& e, const described_pa
     return;
   }
   check_sum(*e.terms, at);
-  const std::vector<const model_term*> terms = expanded(*e.terms);
-  if (!e.link && target && terms.size() == 1 && is_formula(*terms.front()) && target->default_link.name != "identity" &&
-      target->default_link.name != "alr")
-    refuse(model_error_code::missing_statement, at,
-           "its whole equation is " + quoted(term_identifier(*terms.front())) + ", which the default link " +
-               quoted(target->default_link.name) + " would transform",
-           "Write the link: `link(identity_map())` if the curve is the parameter itself, or `link(" +
-               target->default_link.name + "_map(" + (target->default_link.numbers.empty() ? "" : "...") + "))`");
 }
 
 void model_check::check_sum(const term_sum& sum, const check_place& at) {
