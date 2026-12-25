@@ -267,3 +267,28 @@ TEST_CASE("lowering: a copula needs every component of a row") {
   CHECK(text.find("row 4") != std::string::npos);
   CHECK(lowered(d, t, lm::missing_rule::drop_rows).spec.y.size() == 2 * (n - 1));
 }
+
+TEST_CASE("lowering: a law of a vector beyond the parameters and the nodes of one response") {
+  lm::data_table t;
+  t.add_column("age", some_values(9));
+  labels columns;
+  std::vector<lm::distrib_description> margins;
+  for (int k = 1; k <= 8; ++k) {
+    columns.push_back("r" + std::to_string(k));
+    margins.push_back(lm::named_distrib("gamma1"));
+    t.add_column(columns.back(), some_values(k));
+  }
+  lm::model_description d;
+  d.response(columns, lm::copula_distrib(margins, lm::unstructured_correlation()));
+  d.parameter("correlation[28]") = lm::intercept_term() + lm::linear_term("age");
+  const auto m = lowered(d, t);
+  CHECK(m.spec.param_value.size() == 44);
+  CHECK(m.spec.n_predictors == 44);
+  CHECK(m.spec.nodes.size() == 16);
+  // each coordinate has its own parameter, the last two the last one
+  REQUIRE(m.coordinates.size() == 45);
+  for (int c = 0; c < 45; ++c) CHECK(m.coordinates[c].parameters == std::vector<int>{std::min(c, 43)});
+  const le::row_model built = le::build_row_model(m.spec, 44, 16);
+  CHECK(built.view.has_wide_layer);
+  for (int j = 0; j < 44; ++j) CHECK(built.view.parameter_value(j) == m.spec.param_value[j]);
+}

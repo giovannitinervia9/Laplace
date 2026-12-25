@@ -170,3 +170,24 @@ TEST_CASE("plan counts: the limits are those of the engine") {
   CHECK(plan::class_criterion_limit == laplace::engine::detail_latent::latent_direction_capacity);
   CHECK(plan::vector_value_limit == laplace::engine::detail_vector::vector_unit_direction_capacity);
 }
+
+TEST_CASE("plan counts: a law of a vector has no limit of nodes and takes 250 linear predictors") {
+  using namespace lm;
+  std::vector<std::string> columns;
+  data_table t = small_table();
+  std::vector<distrib_description> margins;
+  for (int k = 1; k <= 8; ++k) {
+    columns.push_back("r" + std::to_string(k));
+    margins.push_back(named_distrib("gamma1"));
+    t.add_column(columns.back(), numbers{1, 2, 3, 4, 5, 6.0 + k});
+  }
+  const model_plan plan = plan_of(with_law(columns, copula_distrib(margins, unstructured_correlation())), t);
+  const auto count = [&](const std::string& what) {
+    return *std::ranges::find(plan.counts, what, &planned_count::what);
+  };
+  CHECK(count("nodes").count == 16);
+  CHECK_FALSE(count("nodes").limit.has_value());
+  CHECK(count("linear predictors").count == 44);
+  CHECK(count("linear predictors").limit == 250);
+  CHECK(count("parameters of the law").limit == 250);
+}

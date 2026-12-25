@@ -19,6 +19,7 @@ TEST_CASE("validate limits: the capacities are those of the engine") {
   CHECK(lv::law_parameter_limit == laplace::engine::row_param_capacity);
   CHECK(lv::predictor_limit == laplace::engine::row_predictor_capacity);
   CHECK(lv::node_limit == laplace::engine::row_node_capacity);
+  CHECK(lv::vector_predictor_limit == laplace::engine::row_vector_predictor_capacity);
   CHECK(lv::grouping_limit == laplace::engine::row_grouping_capacity);
   CHECK(lv::formula_input_limit == laplace::engine::formula_node_input_capacity);
   CHECK(lv::vector_response_limit == laplace::distrib::detail_mv_unit::structured_unit_max_dim);

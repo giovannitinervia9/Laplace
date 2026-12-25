@@ -89,9 +89,9 @@ These parts of a model are refused together: a score-driven recursion with hidde
 
 | Count | Limit |
 |---|---|
-| parameters of the law of the response, the masses and the weights included | 32 |
-| linear predictors | 32 |
-| nodes: one for each link of a parameter other than the identity, each formula or curve, one that another reads included, and each smooth of a value | 8 |
+| parameters of the law of the response, the masses and the weights included; of the law of a vector | 32; 250 |
+| linear predictors; with the law of a vector | 32; 250 |
+| nodes: one for each link of a parameter other than the identity, each formula or curve, one that another reads included, and each smooth of a value | 8; no limit with the law of a vector |
 | groupings with effects or latent classes | 4 |
 | parameters of a formula or of a curve, one that is itself a formula counting as one | 8 |
 | columns of a vector response; of a copula; with a graph correlation | 32; 16; 16 |

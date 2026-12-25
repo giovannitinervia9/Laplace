@@ -208,9 +208,9 @@ TEST_CASE("vector_rows: refusals") {
     v.unit_record_size = d + 1;
     CHECK_THROWS_AS(le::detail_vector::check_vector_model("test", v, P, d), std::invalid_argument);
   }
-  SUBCASE("P exceeds row_param_capacity") {
+  SUBCASE("P differs from that of the model") {
     CHECK_THROWS_AS(
-        le::detail_vector::check_vector_model("test", c_mvg.model.view, le::row_param_capacity + 1, d),
+        le::detail_vector::check_vector_model("test", c_mvg.model.view, P + 1, d),
         std::invalid_argument);
   }
   SUBCASE("has_response, has_contribution") {

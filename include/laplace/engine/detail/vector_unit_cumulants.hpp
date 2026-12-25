@@ -79,13 +79,13 @@ void check_cumulant_model(const row_model& m, const char* who) {
 // Derivatives of orders 1 to 5 of the map from the linear predictor to parameter j: g[(k - 1) P + j].
 LAPLACE_HD void unit_link_table(const row_model_view& M, int P, const double* eta, double* theta, double* g) {
   for (int j = 0; j < P; ++j) {
-    const int v = static_cast<int>(M.param_value[j]);
+    const int v = M.parameter_value(j);
     if (v < M.R) {
       theta[j] = eta[v];
       g[j] = 1.0;
       for (int k = 1; k < 5; ++k) g[k * P + j] = 0.0;
     } else {
-      const pointwise_node& nd = M.nodes[v - M.R];
+      const pointwise_node& nd = M.node(v - M.R);
       const double u = eta[nd.input[0]];
       theta[j] = nd.link.inverse(u);
       g[j] = nd.link.inverse_d1(u);
@@ -159,7 +159,7 @@ void assemble_vector_cumulant_rows(const row_model_view& M, const D& law,
   if (M.n_blocks == 0 || (n5 == 0 && nJ == 0)) return;
 
   bool links = false;
-  for (int j = 0; j < P; ++j) links = links || static_cast<int>(M.param_value[j]) >= M.R;
+  for (int j = 0; j < P; ++j) links = links || M.parameter_value(j) >= M.R;
 
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;

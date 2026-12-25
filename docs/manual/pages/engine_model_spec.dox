@@ -3,7 +3,7 @@
 
 ## Model specification and design rows
 
-A model operates on \f$n\f$ observation units, \f$1 \le R \le 32\f$ linear predictors per unit (`row_predictor_capacity = 32`), and a distribution with \f$1 \le P \le 32\f$ natural parameters (`row_param_capacity = 32`). Each unit \f$i \in \{0, \dots, n - 1\}\f$ has linear predictors
+A model operates on \f$n\f$ observation units, \f$1 \le R \le 32\f$ linear predictors per unit (`row_predictor_capacity = 32`), and a distribution with \f$1 \le P \le 32\f$ natural parameters (`row_param_capacity = 32`). With a vector response (`response_dimension` above \f$1\f$) \f$R\f$ goes to \f$250\f$ (`row_vector_predictor_capacity`), and the numbers of parameters and of nodes have no limit of their own. Each unit \f$i \in \{0, \dots, n - 1\}\f$ has linear predictors
 \f[
 \eta_r(i) = o_r(i) + \sum_{e=0}^{W - 1} v_{ie}\, x_{c(i, e)}, \qquad r = 0, \dots, R - 1,
 \f]

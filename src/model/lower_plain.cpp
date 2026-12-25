@@ -21,6 +21,7 @@
 #include <laplace/model/plain_lowering.hpp>
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -317,10 +318,14 @@ class plain_lowering {
     const bool box_cox = m_.response->kind == response_kind::box_cox;
     if (box_cox) table.push_back(detail_lowering::box_cox_exponent());
     engine::row_model_spec& s = out_.spec;
-    if (table.size() > static_cast<std::size_t>(std::min(engine::row_predictor_capacity, engine::row_param_capacity)))
+    limited_ = !vector;
+    predictor_limit_ = vector ? engine::row_vector_predictor_capacity : engine::row_predictor_capacity;
+    // a parameter takes a predictor of its own, so the parameters of the law of a vector are at most the predictors
+    const int parameter_limit = vector ? predictor_limit_ : std::min(predictor_limit_, engine::row_param_capacity);
+    if (table.size() > static_cast<std::size_t>(parameter_limit))
       throw model_error(model_error_code::capacity_exceeded, {},
                         "the law has " + std::to_string(table.size()) + " parameters, those held included, and the "
-                        "engine holds " + std::to_string(std::min(engine::row_predictor_capacity, engine::row_param_capacity)));
+                        "engine holds " + std::to_string(parameter_limit));
 
     const auto named = [](const auto& map, const described_parameter& p) {
       const auto at = map.find(p.name);
@@ -338,7 +343,7 @@ class plain_lowering {
     std::map<std::string, std::size_t> met;  // the first parameter that reads an equation; components may share it
     std::pair<std::string, int> reader;      // the equation being read, and the component if it is of one alone
     // until all the predictors are met, the nodes are counted from the most that there can be
-    s.n_predictors = engine::row_predictor_capacity;
+    s.n_predictors = predictor_limit_;
     out_.parameters.resize(table.size());
     s.param_value.assign(table.size(), -1);
     own_predictors_.assign(table.size(), -1);
@@ -439,9 +444,9 @@ class plain_lowering {
   // ---- values: the linear predictors, then the nodes
 
   int new_predictor(std::vector<placed_term> terms) {
-    if (equations_.size() == static_cast<std::size_t>(engine::row_predictor_capacity))
+    if (equations_.size() == static_cast<std::size_t>(predictor_limit_))
       throw model_error(model_error_code::capacity_exceeded, {},
-                        "the model needs more than " + std::to_string(engine::row_predictor_capacity) +
+                        "the model needs more than " + std::to_string(predictor_limit_) +
                             " linear predictors, which is what the engine holds");
     equations_.push_back(std::move(terms));
     return static_cast<int>(equations_.size()) - 1;
@@ -499,7 +504,7 @@ class plain_lowering {
 
   // the predictor of the terms linear in their coefficients, to which a recursion adds its state; -1: there are none
   int linear_part(const std::vector<placed_term>& terms, int value) const {
-    if (value < engine::row_predictor_capacity) return value;
+    if (value < predictor_limit_) return value;
     std::vector<placed_term> linear;
     for (const placed_term& t : terms)
       if (!is_node(*t.term)) linear.push_back(t);
@@ -634,7 +639,7 @@ class plain_lowering {
 
   void check_nodes() {
     const engine::row_model_spec& s = out_.spec;
-    if (s.nodes.size() <= static_cast<std::size_t>(engine::row_node_capacity)) return;
+    if (!limited_ || s.nodes.size() <= static_cast<std::size_t>(engine::row_node_capacity)) return;
     const auto count = [&](engine::pointwise_node_kind kind) {
       return std::to_string(std::ranges::count(s.nodes, kind, &engine::pointwise_node::kind));
     };
@@ -1400,16 +1405,17 @@ class plain_lowering {
     // the parameters that each value reaches; a node reads earlier values only
     const engine::row_model_spec& spec = out_.spec;
     const int R = spec.n_predictors;
-    static_assert(engine::row_param_capacity <= 32);
-    std::vector<std::uint32_t> reaches(static_cast<std::size_t>(R) + spec.nodes.size(), 0);  // one bit per parameter
+    static_assert(std::max(engine::row_param_capacity, engine::row_vector_predictor_capacity) <= 256);
+    using parameter_set = std::bitset<256>;
+    std::vector<parameter_set> reaches(static_cast<std::size_t>(R) + spec.nodes.size());  // one bit per parameter
     for (std::size_t p = 0; p < parameter_values_.size(); ++p)
       if (parameter_values_[p] >= 0)  // otherwise a coordinate that the step of a chain reads
-        reaches[static_cast<std::size_t>(parameter_values_[p])] |= std::uint32_t{1} << p;
+        reaches[static_cast<std::size_t>(parameter_values_[p])].set(p);
     std::size_t smooth = value_smooths_.size();
-    std::vector<std::uint32_t> read(out_.coordinates.size(), 0);
+    std::vector<parameter_set> read(out_.coordinates.size());
     for (std::size_t k = spec.nodes.size(); k-- > 0;) {
       const engine::pointwise_node& node = spec.nodes[k];
-      const std::uint32_t bits = reaches[static_cast<std::size_t>(R) + k];
+      const parameter_set bits = reaches[static_cast<std::size_t>(R) + k];
       if (node.kind == engine::pointwise_node_kind::formula)
         for (const int v : spec.formulas[static_cast<std::size_t>(node.formula)].input) reaches[static_cast<std::size_t>(v)] |= bits;
       else
@@ -1419,7 +1425,7 @@ class plain_lowering {
       for (int c = own.first; c < own.first + own.count; ++c) read[static_cast<std::size_t>(c)] |= bits;
     }
     for (const auto& [p, r] : placed) {
-      const std::uint32_t bit = reaches[static_cast<std::size_t>(p)];
+      const parameter_set bit = reaches[static_cast<std::size_t>(p)];
       for (int c = r->first; c < r->first + r->count; ++c) read[static_cast<std::size_t>(c)] |= bit;
       for (const level_rows& l : r->levels) {
         const lowered_grouping& g = *std::ranges::find(out_.groupings, l.factor, &lowered_grouping::factor);
@@ -1427,10 +1433,10 @@ class plain_lowering {
           read[static_cast<std::size_t>(g.first_coordinate + l.place) + level * static_cast<std::size_t>(g.width)] |= bit;
       }
     }
-    for (const auto& [p, c] : chain_reads_) read[static_cast<std::size_t>(c)] |= std::uint32_t{1} << p;
+    for (const auto& [p, c] : chain_reads_) read[static_cast<std::size_t>(c)].set(static_cast<std::size_t>(p));
     for (std::size_t c = 0; c < read.size(); ++c)
       for (int p = 0; p < static_cast<int>(out_.parameters.size()); ++p)
-        if ((read[c] >> p) & 1u) out_.coordinates[c].parameters.push_back(p);
+        if (read[c].test(static_cast<std::size_t>(p))) out_.coordinates[c].parameters.push_back(p);
   }
 
   void hold_coefficients(const placed_term& t) {
@@ -1478,6 +1484,9 @@ class plain_lowering {
   std::map<std::string, int> data_columns_;  // read by the nodes
   std::set<std::string> inner_equations_;
   std::vector<bool> free_scale_;  // the parameters that the law reads on a scale of its own
+  // what the engine holds: with one response its three capacities, with several the number of predictors alone
+  int predictor_limit_ = engine::row_predictor_capacity;
+  bool limited_ = true;
   std::vector<int> own_predictors_;  // of the parameters, by index: see linear_part()
   std::vector<int> parameter_values_;  // of the parameters of the law, then of the exponent of a transform
   std::function<int(const placed_term&)> natural_value_;  // of the parameter that a term reads

@@ -381,8 +381,9 @@ class laplace_marginal_criterion {
     for (int a = 0; a < K(); ++a)
       if (!seen[a]) throw std::invalid_argument("laplace_marginal_criterion: an outer hyperparameter that no penalty reads");
     if (n_outer() < 1) throw std::invalid_argument("laplace_marginal_criterion: an empty outer vector");
-    // the order-four pass on the scratch route must fit the device
-    detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
+    // the order-four pass on the scratch route must fit the device; the vector pass checks its own buffer
+    if (!detail_rows::model_distrib_is_vector<List>(m))
+      detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
     if (!kinked_terms_.empty()) {
       composite_.emplace(m, penalties_, natural_at_zero(hyper_), row_curvature::observed_else_expected, held_list_);
       prox_.stop_rule.tolerance = inner_newton.stop_rule.tolerance;

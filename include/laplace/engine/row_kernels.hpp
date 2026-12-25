@@ -384,11 +384,12 @@ LAPLACE_HD double node_value_in(node_type_list<Ts...>, const row_model_view& M, 
 }
 
 // The walk of the pointwise nodes of unit i for the values alone (the value kernel): plain numbers,
-// no derivatives and no supports. Only the kernels instantiated with Smooth compile the smooth node's value.
-template <bool Smooth = false>
+// no derivatives and no supports. Only the kernels instantiated with Smooth compile the smooth node's value, and only
+// those with Wide read the nodes of a model with row_model_view::has_wide_layer.
+template <bool Smooth = false, bool Wide = false>
 LAPLACE_HD void walk_node_values(const row_model_view& M, int i, double* v, const double* xl = nullptr) {
   for (int k = 0; k < M.n_nodes; ++k) {
-    const pointwise_node& nd = M.nodes[k];
+    const pointwise_node& nd = Wide ? M.node(k) : M.nodes[k];
     if constexpr (Smooth) {
       if (k == M.smooth_node) {
         v[M.R + k] = smooth_of_value_node_type::value_at(M.smooth, v[nd.input[0]], xl);

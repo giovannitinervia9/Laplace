@@ -415,7 +415,7 @@ void assemble_vector_outer_rows(const row_model_view& M, const D& law,
             detail_vector::eval_unit_values<Order>(M, Y, i, xl, gen_base + GL.val, gen_base + GL.T, gen_base + GL.work,
                                                    lv);
             double* const th = gen_base + GL.theta;
-            for (int j = 0; j < P; ++j) th[j] = gen_base[GL.val + static_cast<int>(M.param_value[j])];
+            for (int j = 0; j < P; ++j) th[j] = gen_base[GL.val + M.parameter_value(j)];
             detail_vector::general_prepare_outer(M, Y, GL, b, P, nA, Hi, vl, lv, gen_base);
             auto u = kernel.prepare(y, th, Order, nA, gen_kws, true);
             kernel.d1(u, gen_base + GL.l);

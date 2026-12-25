@@ -649,6 +649,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_values_plain.cpp
   engine/test_unit_values_nodes.cpp
   engine/test_unit_values_vector.cpp
+  engine/test_vector_wide.cpp
+  engine/test_vector_wide_criterion.cpp
   engine/test_unit_values_latent.cpp
   engine/test_unit_values_recursion.cpp
   engine/test_unit_values_regime.cpp

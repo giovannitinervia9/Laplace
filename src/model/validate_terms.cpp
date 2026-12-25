@@ -1193,11 +1193,13 @@ void model_check::check_counts() {
   beyond("groupings", static_cast<int>(groupings_.size()), grouping_limit,
          ": " + all_quoted({groupings_.begin(), groupings_.end()}));
 
+  const bool vector = entry_ && entry_->vector;
   const auto of_the_law = [](const described_parameter& p) {
     return p.role != described_parameter_role::transition && p.role != described_parameter_role::initial_state;
   };
   const bool too_many = beyond("parameters of the law of the response",
-                               static_cast<int>(std::ranges::count_if(free_, of_the_law)), law_parameter_limit, {},
+                               static_cast<int>(std::ranges::count_if(free_, of_the_law)),
+                               vector ? vector_predictor_limit : law_parameter_limit, {},
                                entry_ && entry_->takes_structure
                                    ? "Use a structure with fewer parameters, such as `factor_structure(1)` or "
                                      "`scaled_structure(ar1_correlation())`, or fewer responses"
@@ -1251,7 +1253,8 @@ void model_check::check_counts() {
     if (values_read_.contains(name))
       for (const model_term& t : terms.terms)
         if (is_formula(t) || is<smooth_of_content>(t)) count_sum(term_sum(t));
-  if (!too_many) beyond("linear predictors", predictors, predictor_limit);
+  if (!too_many) beyond("linear predictors", predictors, vector ? vector_predictor_limit : predictor_limit);
+  if (vector) return;
   std::string detail;
   if (!links.empty()) detail += ": " + std::to_string(links.size()) + " for the links of " + all_quoted(links);
   for (const auto& [n, what] : {std::pair(formulas, "formulas and curves"), std::pair(smooths, "smooths of a value")})

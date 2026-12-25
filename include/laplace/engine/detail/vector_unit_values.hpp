@@ -10,9 +10,12 @@
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace laplace::engine {
 
@@ -20,19 +23,64 @@ namespace detail_vector {
 
 inline constexpr int vector_unit_direction_capacity = 12;
 
+// N numbers kept in the object, or more of them in the memory of the pass (unit_value_layout::store).
+template <class T, int N>
+struct layout_array {
+  T own[N] = {};
+  const T* wide = nullptr;
+  LAPLACE_HD const T& operator[](int i) const { return wide ? wide[i] : own[i]; }
+};
+
+// The tables of the values of a unit while build_unit_value_layout() writes them.
+struct unit_value_tables {
+  std::vector<unsigned char> used, identity, dir;
+  std::vector<int> size, offset, sum1, sum2;
+};
+
 struct unit_value_layout {
   int K = 0;         // derivative order of the pass
   int NB = 0;        // directions of the unit: R predictors, then K channels when the smooth is used
   int n_values = 0;  // R + M.n_nodes
   int n_leaves = 0;  // design entries, then K * row width channel entries
   bool smooth = false;                     // a parameter depends on the smooth node
-  bool used[row_value_capacity] = {};      // the value's derivatives are needed
-  bool identity[row_value_capacity] = {};  // a node whose inputs are distinct linear predictors
-  int size[row_value_capacity] = {};       // number of directions m of the value
-  int offset[row_value_capacity] = {};     // start of its table in the table buffer
-  signed char dir[row_value_capacity][vector_unit_direction_capacity] = {};
+  layout_array<unsigned char, row_value_capacity> used;      // the value's derivatives are needed
+  layout_array<unsigned char, row_value_capacity> identity;  // a node whose inputs are distinct linear predictors
+  layout_array<int, row_value_capacity> size;                // number of directions m of the value
+  layout_array<int, row_value_capacity> offset;              // start of its table in the table buffer
+  layout_array<unsigned char, row_value_capacity * vector_unit_direction_capacity> directions;
   int table_doubles = 0, work_doubles = 0;
-  int sum1[row_param_capacity + 1] = {}, sum2[row_param_capacity + 1] = {};  // running sums of m and m^2 over parameters
+  int sum1_total = 0, sum2_total = 0;  // the last entries of sum1 and sum2, for the host
+  layout_array<int, row_param_capacity + 1> sum1, sum2;  // running sums of m and m^2 over parameters
+  Kokkos::View<int*, row_model_view::mem> wide_ints;     // the arrays of a model with a wide layer
+  Kokkos::View<unsigned char*, row_model_view::mem> wide_bytes;
+
+  // The directions of value v, increasing or in the order of its first reader.
+  LAPLACE_HD const unsigned char* dir(int v) const { return &directions[v * vector_unit_direction_capacity]; }
+
+  // Keeps the tables in the object, or on the device when the model has a wide layer.
+  void store(const unit_value_tables& t, bool wide) {
+    const auto place = [wide](auto& to, const auto& from, auto& all, std::size_t& at) {
+      if (!wide) {
+        std::copy(from.begin(), from.end(), to.own);
+        return;
+      }
+      for (std::size_t q = 0; q < from.size(); ++q) all[at + q] = from[q];
+      at += from.size();
+    };
+    std::vector<int> ints(wide ? t.size.size() + t.offset.size() + t.sum1.size() + t.sum2.size() : 0);
+    std::vector<unsigned char> bytes(wide ? t.used.size() + t.identity.size() + t.dir.size() : 0);
+    std::size_t ni = 0, nb = 0;
+    place(size, t.size, ints, ni), place(offset, t.offset, ints, ni), place(sum1, t.sum1, ints, ni);
+    place(sum2, t.sum2, ints, ni);
+    place(used, t.used, bytes, nb), place(identity, t.identity, bytes, nb), place(directions, t.dir, bytes, nb);
+    if (!wide) return;
+    wide_ints = detail_formula_node::copy_to_mem("laplace::engine::unit_value_ints", ints);
+    wide_bytes = detail_formula_node::copy_to_mem("laplace::engine::unit_value_bytes", bytes);
+    size.wide = wide_ints.data(), offset.wide = size.wide + t.size.size(), sum1.wide = offset.wide + t.offset.size();
+    sum2.wide = sum1.wide + t.sum1.size();
+    used.wide = wide_bytes.data(), identity.wide = used.wide + t.used.size();
+    directions.wide = identity.wide + t.identity.size();
+  }
 };
 
 inline detail_formula_node::formula_data host_formula_data(const row_model_view& M, int index) {
@@ -47,7 +95,8 @@ inline detail_formula_node::formula_data host_formula_data(const row_model_view&
   return h_fd(0);
 }
 
-inline unit_value_layout build_unit_value_layout(const char* who, const row_model_view& M, int P, int K) {
+inline unit_value_layout build_unit_value_layout(const char* who, const row_model_view& M, int P, int K,
+                                                 unit_value_tables* tables = nullptr) {
   unit_value_layout Y;
   Y.K = K;
   const int R = M.R;
@@ -55,10 +104,16 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
 
   if (M.smooths)
     throw std::invalid_argument(std::string(who) + ": several smooth_of_value nodes with a multivariate distrib are not in this version");
-  int node_n_in[row_node_capacity] = {};
-  int node_in[row_node_capacity][formula_node_input_capacity] = {};
+  unit_value_tables t;
+  const auto nv = static_cast<std::size_t>(Y.n_values);
+  t.used.assign(nv, 0), t.identity.assign(nv, 0), t.dir.assign(nv * vector_unit_direction_capacity, 0);
+  t.size.assign(nv, 0), t.offset.assign(nv, 0);
+  t.sum1.assign(static_cast<std::size_t>(P) + 1, 0), t.sum2.assign(static_cast<std::size_t>(P) + 1, 0);
+  const auto at = [](int v, int a) { return static_cast<std::size_t>(v) * vector_unit_direction_capacity + a; };
+  std::vector<int> node_n_in(static_cast<std::size_t>(M.n_nodes), 0);
+  std::vector<std::array<int, formula_node_input_capacity>> node_in(static_cast<std::size_t>(M.n_nodes));
   for (int k = 0; k < M.n_nodes; ++k) {
-    const pointwise_node& nd = M.nodes[k];
+    const pointwise_node& nd = M.node(k);
     if (nd.kind == pointwise_node_kind::formula) {
       const auto fd = host_formula_data(M, nd.formula);
       node_n_in[k] = fd.n_inputs;
@@ -78,26 +133,26 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
   }
 
   for (int j = 0; j < P; ++j) {
-    const int v = static_cast<int>(M.param_value[j]);
-    if (v >= 0 && v < Y.n_values) Y.used[v] = true;
+    const int v = M.parameter_value(j);
+    if (v >= 0 && v < Y.n_values) t.used[v] = true;
   }
   for (int k = M.n_nodes - 1; k >= 0; --k) {
-    if (!Y.used[R + k]) continue;
-    for (int j = 0; j < node_n_in[k]; ++j) Y.used[node_in[k][j]] = true;
+    if (!t.used[R + k]) continue;
+    for (int j = 0; j < node_n_in[k]; ++j) t.used[node_in[k][j]] = true;
   }
-  Y.smooth = M.smooth_node >= 0 && Y.used[R + M.smooth_node];
+  Y.smooth = M.smooth_node >= 0 && t.used[R + M.smooth_node];
 
   for (int r = 0; r < R; ++r) {
-    Y.size[r] = 1;
-    Y.dir[r][0] = static_cast<signed char>(r);
+    t.size[r] = 1;
+    t.dir[at(r, 0)] = static_cast<unsigned char>(r);
   }
 
   for (int k = 0; k < M.n_nodes; ++k) {
     const int v = R + k;
-    if (!Y.used[v]) continue;
+    if (!t.used[v]) continue;
     if (k == M.smooth_node) {
       const int u = node_in[k][0];
-      const int mu = Y.size[u];
+      const int mu = t.size[u];
       const int m = mu + K;
       if (m > vector_unit_direction_capacity) {
         throw std::invalid_argument(std::string(who) + ": value " + std::to_string(v) +
@@ -105,9 +160,9 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
                                     std::to_string(vector_unit_direction_capacity) +
                                     " directions (linear predictors and channels of the smooth)");
       }
-      for (int a = 0; a < mu; ++a) Y.dir[v][a] = Y.dir[u][a];
-      for (int q = 0; q < K; ++q) Y.dir[v][mu + q] = static_cast<signed char>(R + q);
-      Y.size[v] = m;
+      for (int a = 0; a < mu; ++a) t.dir[at(v, a)] = t.dir[at(u, a)];
+      for (int q = 0; q < K; ++q) t.dir[at(v, mu + q)] = static_cast<unsigned char>(R + q);
+      t.size[v] = m;
     } else {
       const int n_in = node_n_in[k];
       bool is_id = true;
@@ -124,18 +179,18 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
                                       std::to_string(vector_unit_direction_capacity) +
                                       " directions (linear predictors and channels of the smooth)");
         }
-        Y.identity[v] = true;
-        Y.size[v] = n_in;
-        for (int a = 0; a < n_in; ++a) Y.dir[v][a] = static_cast<signed char>(node_in[k][a]);
+        t.identity[v] = true;
+        t.size[v] = n_in;
+        for (int a = 0; a < n_in; ++a) t.dir[at(v, a)] = static_cast<unsigned char>(node_in[k][a]);
       } else {
         int m = 0;
         for (int a = 0; a < n_in; ++a) {
           const int u = node_in[k][a];
-          for (int b = 0; b < Y.size[u]; ++b) {
-            const signed char d = Y.dir[u][b];
+          for (int b = 0; b < t.size[u]; ++b) {
+            const unsigned char d = t.dir[at(u, b)];
             bool seen = false;
             for (int c = 0; c < m; ++c) {
-              if (Y.dir[v][c] == d) {
+              if (t.dir[at(v, c)] == d) {
                 seen = true;
                 break;
               }
@@ -147,11 +202,11 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
                                             std::to_string(vector_unit_direction_capacity) +
                                             " directions (linear predictors and channels of the smooth)");
               }
-              Y.dir[v][m++] = d;
+              t.dir[at(v, m++)] = d;
             }
           }
         }
-        Y.size[v] = m;
+        t.size[v] = m;
       }
     }
   }
@@ -161,11 +216,11 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
 
   int off = 0;
   for (int v = 0; v < Y.n_values; ++v) {
-    if (v < R || Y.used[v]) {
-      Y.offset[v] = off;
-      off += detail_runtime::rt_value_stride(Y.size[v], K);
+    if (v < R || t.used[v]) {
+      t.offset[v] = off;
+      off += detail_runtime::rt_value_stride(t.size[v], K);
     } else {
-      Y.offset[v] = 0;
+      t.offset[v] = 0;
     }
   }
   Y.table_doubles = off;
@@ -173,15 +228,15 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
   int max_work = 0;
   for (int k = 0; k < M.n_nodes; ++k) {
     const int v = R + k;
-    if (!Y.used[v]) continue;
+    if (!t.used[v]) continue;
     int w = 0;
     if (k == M.smooth_node) {
-      const int mu = Y.size[node_in[k][0]];
+      const int mu = t.size[node_in[k][0]];
       w = (K + 1) * detail_runtime::rt_value_stride(mu, K) + detail_runtime::rt_chain_work_doubles(3);
     } else {
       const int n = node_n_in[k];
       const int n3 = n > 3 ? n : 3;
-      const int m = Y.size[v];
+      const int m = t.size[v];
       w = detail_runtime::rt_value_stride(n3, K) + n * detail_runtime::rt_value_stride(m, K) +
           detail_runtime::rt_chain_work_doubles(n3) + detail_node::packed_size(3, 5);
     }
@@ -189,23 +244,26 @@ inline unit_value_layout build_unit_value_layout(const char* who, const row_mode
   }
   Y.work_doubles = max_work;
 
-  Y.sum1[0] = 0;
-  Y.sum2[0] = 0;
+  t.sum1[0] = 0;
+  t.sum2[0] = 0;
   for (int j = 0; j < P; ++j) {
-    const int mj = Y.size[static_cast<int>(M.param_value[j])];
-    Y.sum1[j + 1] = Y.sum1[j] + mj;
-    Y.sum2[j + 1] = Y.sum2[j] + mj * mj;
+    const int mj = t.size[M.parameter_value(j)];
+    t.sum1[j + 1] = t.sum1[j] + mj;
+    t.sum2[j + 1] = t.sum2[j] + mj * mj;
   }
+  Y.sum1_total = t.sum1.back(), Y.sum2_total = t.sum2.back();
+  Y.store(t, M.has_wide_layer);
+  if (tables != nullptr) *tables = std::move(t);
   return Y;
 }
 
 inline bool needs_general_route(const row_model_view& M, int P) {
   for (int j = 0; j < P; ++j) {
-    const int v = static_cast<int>(M.param_value[j]);
+    const int v = M.parameter_value(j);
     if (v < M.R) continue;
     const int k = v - M.R;
     if (k >= M.n_nodes) return true;
-    const pointwise_node& nd = M.nodes[k];
+    const pointwise_node& nd = M.node(k);
     if (nd.kind != pointwise_node_kind::link || nd.input[0] < 0 || nd.input[0] >= M.R) return true;
   }
   return false;
@@ -244,7 +302,7 @@ LAPLACE_HD_NOINLINE void eval_unit_values(const row_model_view& M, const unit_va
 
   for (int k = 0; k < M.n_nodes; ++k) {
     const int v = R + k;
-    const pointwise_node& nd = M.nodes[k];
+    const pointwise_node& nd = M.node(k);
     if (!Y.used[v]) {
       if (k == M.smooth_node) {
         val[v] = smooth_of_value_node_type::value_at(M.smooth, val[nd.input[0]], xl);
@@ -380,10 +438,10 @@ LAPLACE_HD_NOINLINE void eval_unit_values(const row_model_view& M, const unit_va
         if (mu == 0) continue;
         int map[vector_unit_direction_capacity];
         for (int a = 0; a < mu; ++a) {
-          const signed char da = Y.dir[u][a];
+          const unsigned char da = Y.dir(u)[a];
           int pos_m = 0;
           for (int b = 0; b < m; ++b) {
-            if (Y.dir[v][b] == da) {
+            if (Y.dir(v)[b] == da) {
               pos_m = b;
               break;
             }
@@ -423,11 +481,11 @@ inline LAPLACE_HD_NOINLINE void general_add_gradient(const row_model_view& M, co
   const int NB = Y.NB;
   for (int q = 0; q < NB; ++q) G[q] = 0.0;
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     const double* const T1 = T + Y.offset[vj] + 1;
     const double l1j = l1[j];
-    for (int a = 0; a < mj; ++a) G[Y.dir[vj][a]] += T1[a] * l1j;
+    for (int a = 0; a < mj; ++a) G[Y.dir(vj)[a]] += T1[a] * l1j;
   }
   for (int e = 0; e < lv.n; ++e) {
     const int s = lv.slot[e];
@@ -442,28 +500,28 @@ inline LAPLACE_HD_NOINLINE void general_add_information(const row_model_view& M,
   for (int q = 0; q < NB * NB; ++q) I[q] = 0.0;
   const double sign = observed ? -wi : wi;
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     const double* const T1j = T + Y.offset[vj] + 1;
     for (int k = 0; k < P; ++k) {
-      const int vk = static_cast<int>(M.param_value[k]);
+      const int vk = M.parameter_value(k);
       const int mk = Y.size[vk];
       const double* const T1k = T + Y.offset[vk] + 1;
       const double wH = sign * H[j * P + k];
       for (int a = 0; a < mj; ++a) {
-        const int da = Y.dir[vj][a];
+        const int da = Y.dir(vj)[a];
         const double c = wH * T1j[a];
-        for (int b = 0; b < mk; ++b) I[da * NB + Y.dir[vk][b]] += c * T1k[b];
+        for (int b = 0; b < mk; ++b) I[da * NB + Y.dir(vk)[b]] += c * T1k[b];
       }
     }
     if (observed && vj >= M.R && mj > 0) {
       const double* const T2j = T + Y.offset[vj] + detail_runtime::rt_block_offset(mj, 2);
       const double wl = -wi * l1[j];
       for (int a = 0; a < mj; ++a) {
-        const int da = Y.dir[vj][a];
+        const int da = Y.dir(vj)[a];
         for (int b = 0; b < mj; ++b) {
           const int pair[2] = {a, b};
-          I[da * NB + Y.dir[vj][b]] += wl * T2j[detail_runtime::rt_any_position(pair, 2, mj)];
+          I[da * NB + Y.dir(vj)[b]] += wl * T2j[detail_runtime::rt_any_position(pair, 2, mj)];
         }
       }
     }
@@ -522,8 +580,8 @@ inline general_outer_layout build_general_outer_layout(const unit_value_layout& 
   general_outer_layout L;
   int off = 0;
   const int NB = Y.NB;
-  const int sum1P = Y.sum1[P];
-  const int sum2P = Y.sum2[P];
+  const int sum1P = Y.sum1_total;
+  const int sum2P = Y.sum2_total;
   const int nAA = nA * (nA + 1) / 2;
 
   L.val = off;
@@ -620,13 +678,13 @@ inline LAPLACE_HD_NOINLINE void general_prepare_outer(const row_model_view& M, c
   }
 
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     const double* const T1j = T + Y.offset[vj] + 1;
     double* const JMj = JM + j * NB;
     for (int q = 0; q < NB; ++q) {
       double v = 0.0;
-      for (int a = 0; a < mj; ++a) v += T1j[a] * M_[Y.dir[vj][a] * NB + q];
+      for (int a = 0; a < mj; ++a) v += T1j[a] * M_[Y.dir(vj)[a] * NB + q];
       JMj[q] = v;
     }
   }
@@ -634,11 +692,11 @@ inline LAPLACE_HD_NOINLINE void general_prepare_outer(const row_model_view& M, c
   for (int j = 0; j < P; ++j) {
     const double* const JMj = JM + j * NB;
     for (int k = 0; k < P; ++k) {
-      const int vk = static_cast<int>(M.param_value[k]);
+      const int vk = M.parameter_value(k);
       const int mk = Y.size[vk];
       const double* const T1k = T + Y.offset[vk] + 1;
       double v = 0.0;
-      for (int bb = 0; bb < mk; ++bb) v += JMj[Y.dir[vk][bb]] * T1k[bb];
+      for (int bb = 0; bb < mk; ++bb) v += JMj[Y.dir(vk)[bb]] * T1k[bb];
       Mt[j * P + k] = v;
     }
   }
@@ -658,11 +716,11 @@ inline LAPLACE_HD_NOINLINE void general_prepare_outer(const row_model_view& M, c
       const double* const xid = xi + dd * NB;
       double* const xtd = xt + dd * P;
       for (int j = 0; j < P; ++j) {
-        const int vj = static_cast<int>(M.param_value[j]);
+        const int vj = M.parameter_value(j);
         const int mj = Y.size[vj];
         const double* const T1j = T + Y.offset[vj] + 1;
         double v = 0.0;
-        for (int a = 0; a < mj; ++a) v += T1j[a] * xid[Y.dir[vj][a]];
+        for (int a = 0; a < mj; ++a) v += T1j[a] * xid[Y.dir(vj)[a]];
         xtd[j] = v;
       }
     }
@@ -690,7 +748,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
   double* const c3 = base + L.c3;
 
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     if (vj < M.R || mj == 0) {
       s[j] = 0.0;
@@ -699,10 +757,10 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
     const double* const T2j = T + Y.offset[vj] + detail_runtime::rt_block_offset(mj, 2);
     double sv = 0.0;
     for (int a = 0; a < mj; ++a) {
-      const int da = Y.dir[vj][a];
+      const int da = Y.dir(vj)[a];
       for (int b = 0; b < mj; ++b) {
         const int pair[2] = {a, b};
-        sv += T2j[detail_runtime::rt_any_position(pair, 2, mj)] * M_[da * NB + Y.dir[vj][b]];
+        sv += T2j[detail_runtime::rt_any_position(pair, 2, mj)] * M_[da * NB + Y.dir(vj)[b]];
       }
     }
     s[j] = sv;
@@ -716,7 +774,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
   }
 
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     const int o1 = Y.sum1[j];
     if (vj < M.R || mj == 0) {
@@ -729,17 +787,17 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
     const double* const Hj = H + j * P;
     const double* const T3j = T + Y.offset[vj] + detail_runtime::rt_block_offset(mj, 3);
     for (int a = 0; a < mj; ++a) {
-      const int da = Y.dir[vj][a];
+      const int da = Y.dir(vj)[a];
       double uv = 0.0;
       for (int k = 0; k < P; ++k) uv += Hj[k] * JM[k * NB + da];
       U[o1 + a] = uv;
 
       double t3v = 0.0;
       for (int b = 0; b < mj; ++b) {
-        const int db = Y.dir[vj][b];
+        const int db = Y.dir(vj)[b];
         for (int c = 0; c < mj; ++c) {
           const int tri[3] = {a, b, c};
-          t3v += T3j[detail_runtime::rt_any_position(tri, 3, mj)] * M_[db * NB + Y.dir[vj][c]];
+          t3v += T3j[detail_runtime::rt_any_position(tri, 3, mj)] * M_[db * NB + Y.dir(vj)[c]];
         }
       }
       t3M[o1 + a] = t3v;
@@ -748,11 +806,11 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
 
   for (int q = 0; q < NB; ++q) c3[q] = 0.0;
   for (int j = 0; j < P; ++j) {
-    const int vj = static_cast<int>(M.param_value[j]);
+    const int vj = M.parameter_value(j);
     const int mj = Y.size[vj];
     const double* const T1j = T + Y.offset[vj] + 1;
     const double ch = c3t[j] + Hs[j];
-    for (int a = 0; a < mj; ++a) c3[Y.dir[vj][a]] += ch * T1j[a];
+    for (int a = 0; a < mj; ++a) c3[Y.dir(vj)[a]] += ch * T1j[a];
     if (vj >= M.R && mj > 0) {
       const double* const T2j = T + Y.offset[vj] + detail_runtime::rt_block_offset(mj, 2);
       const int o1 = Y.sum1[j];
@@ -763,7 +821,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
           const int pair[2] = {a, b};
           t2u += T2j[detail_runtime::rt_any_position(pair, 2, mj)] * U[o1 + b];
         }
-        c3[Y.dir[vj][a]] += 2.0 * t2u + lj * t3M[o1 + a];
+        c3[Y.dir(vj)[a]] += 2.0 * t2u + lj * t3M[o1 + a];
       }
     }
   }
@@ -790,7 +848,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
     double* const z = base + L.z;
 
     for (int j = 0; j < P; ++j) {
-      const int vj = static_cast<int>(M.param_value[j]);
+      const int vj = M.parameter_value(j);
       const int mj = Y.size[vj];
       const int o2 = Y.sum2[j];
       if (vj < M.R || mj == 0) {
@@ -807,10 +865,10 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
         for (int b = a; b < mj; ++b) {
           double t4m = 0.0;
           for (int c = 0; c < mj; ++c) {
-            const int dc = Y.dir[vj][c];
+            const int dc = Y.dir(vj)[c];
             for (int d = 0; d < mj; ++d) {
               const int quad[4] = {a, b, c, d};
-              t4m += T4j[detail_runtime::rt_any_position(quad, 4, mj)] * M_[dc * NB + Y.dir[vj][d]];
+              t4m += T4j[detail_runtime::rt_any_position(quad, 4, mj)] * M_[dc * NB + Y.dir(vj)[d]];
             }
           }
           double t3u = 0.0;
@@ -836,7 +894,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
       double* const Bd = B_all + d * P * P;
 
       for (int j = 0; j < P; ++j) {
-        const int vj = static_cast<int>(M.param_value[j]);
+        const int vj = M.parameter_value(j);
         const int mj = Y.size[vj];
         const int o1 = Y.sum1[j];
         double hxtv = 0.0;
@@ -856,21 +914,21 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
           double av = 0.0;
           for (int b = 0; b < mj; ++b) {
             const int pair[2] = {a, b};
-            av += T2j[detail_runtime::rt_any_position(pair, 2, mj)] * xid[Y.dir[vj][b]];
+            av += T2j[detail_runtime::rt_any_position(pair, 2, mj)] * xid[Y.dir(vj)[b]];
           }
           Ad[o1 + a] = av;
-          t3xv += t3M[o1 + a] * xid[Y.dir[vj][a]];
+          t3xv += t3M[o1 + a] * xid[Y.dir(vj)[a]];
         }
         t3xd[j] = t3xv;
         for (int k = 0; k < P; ++k) {
           double bv = 0.0;
-          for (int a = 0; a < mj; ++a) bv += Ad[o1 + a] * JM[k * NB + Y.dir[vj][a]];
+          for (int a = 0; a < mj; ++a) bv += Ad[o1 + a] * JM[k * NB + Y.dir(vj)[a]];
           Bd[j * P + k] = bv;
         }
       }
 
       for (int j = 0; j < P; ++j) {
-        const int vj = static_cast<int>(M.param_value[j]);
+        const int vj = M.parameter_value(j);
         const int mj = Y.size[vj];
         const int o1j = Y.sum1[j];
         if (vj < M.R || mj == 0) {
@@ -879,15 +937,15 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
         }
         const double* const Hj = H + j * P;
         for (int a = 0; a < mj; ++a) {
-          const int da = Y.dir[vj][a];
+          const int da = Y.dir(vj)[a];
           double yv = 0.0;
           for (int k = 0; k < P; ++k) {
-            const int vk = static_cast<int>(M.param_value[k]);
+            const int vk = M.parameter_value(k);
             if (vk < M.R) continue;
             const int mk = Y.size[vk];
             const int o1k = Y.sum1[k];
             double ma = 0.0;
-            for (int b = 0; b < mk; ++b) ma += M_[da * NB + Y.dir[vk][b]] * Ad[o1k + b];
+            for (int b = 0; b < mk; ++b) ma += M_[da * NB + Y.dir(vk)[b]] * Ad[o1k + b];
             yv += Hj[k] * ma;
           }
           Yd[o1j + a] = yv;
@@ -906,22 +964,22 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
 
       for (int q = 0; q < NB * NB; ++q) C[q] = 0.0;
       for (int j = 0; j < P; ++j) {
-        const int vj = static_cast<int>(M.param_value[j]);
+        const int vj = M.parameter_value(j);
         const int mj = Y.size[vj];
         const double* const T1j = T + Y.offset[vj] + 1;
         const int o1j = Y.sum1[j];
         for (int k = 0; k < P; ++k) {
-          const int vk = static_cast<int>(M.param_value[k]);
+          const int vk = M.parameter_value(k);
           const int mk = Y.size[vk];
           const double* const T1k = T + Y.offset[vk] + 1;
           const double cjk = Ctd[j * P + k];
           const double hjk = H[j * P + k];
           for (int a = 0; a < mj; ++a) {
-            const int da = Y.dir[vj][a];
+            const int da = Y.dir(vj)[a];
             const double t1ja = T1j[a];
             const double adja = vj >= M.R ? Ad[o1j + a] : 0.0;
             for (int b = 0; b < mk; ++b) {
-              const int db = Y.dir[vk][b];
+              const int db = Y.dir(vk)[b];
               const double t1kb = T1k[b];
               C[da * NB + db] += t1ja * cjk * t1kb;
               if (vj >= M.R) {
@@ -938,14 +996,14 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
           const double hxtj = Hxtd[j];
           const double lj = l[j];
           for (int a = 0; a < mj; ++a) {
-            const int da = Y.dir[vj][a];
+            const int da = Y.dir(vj)[a];
             for (int b = 0; b < mj; ++b) {
-              const int db = Y.dir[vj][b];
+              const int db = Y.dir(vj)[b];
               const int pair[2] = {a, b};
               double t3x_ab = 0.0;
               for (int c = 0; c < mj; ++c) {
                 const int tri[3] = {a, b, c};
-                t3x_ab += T3j[detail_runtime::rt_any_position(tri, 3, mj)] * xid[Y.dir[vj][c]];
+                t3x_ab += T3j[detail_runtime::rt_any_position(tri, 3, mj)] * xid[Y.dir(vj)[c]];
               }
               C[da * NB + db] += hxtj * T2j[detail_runtime::rt_any_position(pair, 2, mj)] + lj * t3x_ab;
             }
@@ -1002,7 +1060,7 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
           }
           nval += sj * s_ct_xt + 2.0 * ct_b + t3xd[j] * Hxte[j] + t3xe[j] * Hxtd[j];
 
-          const int vj = static_cast<int>(M.param_value[j]);
+          const int vj = M.parameter_value(j);
           const int mj = Y.size[vj];
           if (vj >= M.R && mj > 0) {
             const int o1 = Y.sum1[j];
@@ -1011,9 +1069,9 @@ LAPLACE_HD_NOINLINE void general_accumulate_outer(const row_model_view& M, const
             double xkx = 0.0;
             for (int a = 0; a < mj; ++a) {
               ay += Ad[o1 + a] * Ye[o1 + a];
-              const double xda = xid[Y.dir[vj][a]];
+              const double xda = xid[Y.dir(vj)[a]];
               for (int b = 0; b < mj; ++b) {
-                xkx += xda * Kmat[o2 + a * mj + b] * xie[Y.dir[vj][b]];
+                xkx += xda * Kmat[o2 + a * mj + b] * xie[Y.dir(vj)[b]];
               }
             }
             nval += 2.0 * ay + xkx;

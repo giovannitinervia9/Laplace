@@ -22,10 +22,13 @@
 
 namespace laplace::model::detail_validate {
 
-// What the engine holds (laplace/engine/, laplace/distrib/); a test compares these numbers with the constants there.
+// What the engine holds (laplace/engine/, laplace/distrib/); a test compares these numbers with the constants there. The
+// first three are those of a law of one response; that of a vector is limited by its linear predictors alone, and each
+// of its parameters takes one.
 inline constexpr int law_parameter_limit = 32;
 inline constexpr int predictor_limit = 32;
 inline constexpr int node_limit = 8;
+inline constexpr int vector_predictor_limit = 250;
 inline constexpr int grouping_limit = 4;
 inline constexpr int formula_input_limit = 8;
 inline constexpr int vector_response_limit = 32;

@@ -6,6 +6,7 @@
 #include "formula_models.hpp"
 #include "vector_instances.hpp"
 #include "vector_unit_checks.hpp"
+#include "vector_wide_common.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -101,4 +102,5 @@ TEST_CASE("vector_formula: growth and loading mvgaussian1 FD") {
 
   check_rows_fd(c, bound_fd, bound_exact);
   check_outer_fd(c, 2026122302ULL, bound_fd, bound_exact);
+  vector_wide_test::check_storages(c);
 }

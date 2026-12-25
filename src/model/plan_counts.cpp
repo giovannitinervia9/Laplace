@@ -664,7 +664,7 @@ void plan_check::count() {
 
   // ---- linear predictors
   std::string holder = "the engine holds ";
-  int limit = detail_validate::predictor_limit;
+  int limit = vector_ ? detail_validate::vector_predictor_limit : detail_validate::predictor_limit;
   if (recursion_) holder = "a score-driven recursion holds ", limit = structured_predictor_limit;
   if (classes_) holder = "latent classes hold ", limit = structured_predictor_limit;
   if (chain_) {
@@ -688,8 +688,9 @@ void plan_check::count() {
   detail = text(static_cast<std::int64_t>(links_.size())) + " for links, " + text(formulas) +
            " for formulas, curves and sums that contain them, " + text(smooths) + " for smooths of a value" +
            (box_cox_ ? ", 2 for the Box-Cox transform" : "");
-  add_count("nodes", nodes, detail_validate::node_limit, nodes ? detail : "");
-  if (nodes > detail_validate::node_limit)
+  add_count("nodes", nodes, vector_ ? std::nullopt : std::optional<std::int64_t>(detail_validate::node_limit),
+            nodes ? detail : "");
+  if (!vector_ && nodes > detail_validate::node_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(nodes) + " nodes and the engine holds " + text(detail_validate::node_limit) + ": " + detail,
            "Write a formula that is read by another inside it, or give a parameter the link `identity_map()`");
@@ -699,7 +700,8 @@ void plan_check::count() {
   for (const described_parameter& p : table_)
     parameters += p.role == described_parameter_role::law || p.role == described_parameter_role::atom_mass;
   const bool structured = recursion_ || chain_ || classes_;
-  limit = structured ? structured_parameter_limit : detail_validate::law_parameter_limit;
+  limit = structured ? structured_parameter_limit
+          : vector_ ? detail_validate::vector_predictor_limit : detail_validate::law_parameter_limit;
   add_count("parameters of the law", parameters, limit, component_count() ? "the weights of the components included" : "");
   if (parameters > limit)
     refuse(code::capacity_exceeded, {},

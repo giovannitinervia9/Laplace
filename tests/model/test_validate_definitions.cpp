@@ -195,16 +195,18 @@ TEST_CASE("validate definitions: more than the engine holds") {
               "`formula(p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 * x)` has 9 parameters and the engine holds 8 in a "
               "formula");
 
-  // the matrix of eight responses has 36 parameters
+  // a matrix of 21 responses has 231 parameters; with 20 the law has 230 in all
   std::vector<std::string> columns;
-  for (int k = 1; k <= 8; ++k) {
+  for (int k = 1; k <= 21; ++k) {
     columns.push_back("r" + std::to_string(k));
     t.add_column(columns.back(), numbers{1, 2, 3, 4, 5, 6.0 + k});
   }
   check_error(with_law(columns, lm::mvgaussian_distrib(lm::unstructured_structure())), t, code::capacity_exceeded,
-              "the model needs 44 parameters of the law of the response and the engine holds 32. Use a structure with fewer "
+              "the model needs 252 parameters of the law of the response and the engine holds 250. Use a structure with fewer "
               "parameters, such as `factor_structure(1)` or `scaled_structure(ar1_correlation())`, or fewer responses");
   check_valid(with_law(columns, lm::mvgaussian_distrib(lm::scaled_structure(lm::ar1_correlation()))), t);
+  columns.pop_back();
+  check_valid(with_law(columns, lm::mvgaussian_distrib(lm::unstructured_structure())), t);
 
   // one node for the link of the scale and one for each formula
   lm::term_sum sum = formula("p1 * x", 1);

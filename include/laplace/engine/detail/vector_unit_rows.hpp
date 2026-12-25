@@ -65,10 +65,6 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
                                 ") differs from the distribution dimension d (" + std::to_string(d) + ")" +
                                 (Q > 0 ? " plus its " + std::to_string(Q) + " data fields" : ""));
   }
-  if (P < 1 || P > row_param_capacity) {
-    throw std::invalid_argument(std::string(who) + ": parameter count P (" + std::to_string(P) +
-                                ") exceeds row_param_capacity (" + std::to_string(row_param_capacity) + ")");
-  }
   if (M.P != P) {
     throw std::invalid_argument(std::string(who) + ": model parameter count (" + std::to_string(M.P) +
                                 ") differs from kernel parameter count P (" + std::to_string(P) + ")");
@@ -80,13 +76,13 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
     throw std::invalid_argument(std::string(who) + ": a contribution value is not supported for a vector unit");
   }
   for (int j = 0; j < P; ++j) {
-    const int v = static_cast<int>(M.param_value[j]);
+    const int v = M.parameter_value(j);
     if (v < 0 || v >= M.R + M.n_nodes) {
       throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) + "] (" +
                                   std::to_string(v) + ") is outside [0, " + std::to_string(M.R + M.n_nodes) + ")");
     }
     if (v >= M.R) {
-      const auto kind = M.nodes[v - M.R].kind;
+      const auto kind = M.node(v - M.R).kind;
       if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
         throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
                                     "] must not be a node of the response");
@@ -94,10 +90,11 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
     }
   }
   if (needs_general_route(M, P)) {
-    const unit_value_layout Y = build_unit_value_layout(who, M, P, 4);
+    unit_value_tables tables;
+    build_unit_value_layout(who, M, P, 4, &tables);
     for (int k = 0; k < M.n_nodes; ++k) {
-      if (!Y.used[M.R + k]) continue;
-      const auto kind = M.nodes[k].kind;
+      if (!tables.used[static_cast<std::size_t>(M.R + k)]) continue;
+      const auto kind = M.node(k).kind;
       if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
         throw std::invalid_argument(std::string(who) + ": a parameter must not be a node of the response");
       }
@@ -110,8 +107,8 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
 struct unit_links {
   // Returns the linear predictor index r(j) feeding parameter j.
   LAPLACE_HD static int predictor_of(const row_model_view& M, int j) {
-    const int v = static_cast<int>(M.param_value[j]);
-    return v < M.R ? v : M.nodes[v - M.R].input[0];
+    const int v = M.parameter_value(j);
+    return v < M.R ? v : M.node(v - M.R).input[0];
   }
 
   // Returns true on the host when every parameter reads its own predictor
@@ -119,7 +116,7 @@ struct unit_links {
   static bool is_direct(const row_model_view& M, int P) {
     if (M.R != P) return false;
     for (int j = 0; j < P; ++j) {
-      if (static_cast<int>(M.param_value[j]) != j) return false;
+      if (M.parameter_value(j) != j) return false;
     }
     return true;
   }
@@ -145,7 +142,7 @@ struct unit_links {
     (void)g3;
     (void)g4;
     for (int j = 0; j < P; ++j) {
-      const int v = static_cast<int>(M.param_value[j]);
+      const int v = M.parameter_value(j);
       if (v < M.R) {
         theta[j] = eta[v];
         if constexpr (K >= 1) {
@@ -161,7 +158,7 @@ struct unit_links {
           g4[j] = 0.0;
         }
       } else {
-        const pointwise_node& nd = M.nodes[v - M.R];
+        const pointwise_node& nd = M.node(v - M.R);
         const double u = eta[nd.input[0]];
         theta[j] = nd.link.inverse(u);
         if constexpr (K >= 1) {
@@ -425,7 +422,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
             if (general) {
               const detail_vector::unit_leaves lv{Y.n_leaves, lv_slot, lv_base, lv_val};
               detail_vector::eval_unit_values<S::order>(M, Y, i, xl, val_gen, T_gen, work_gen, lv);
-              for (int j = 0; j < P; ++j) theta[j] = val_gen[static_cast<int>(M.param_value[j])];
+              for (int j = 0; j < P; ++j) theta[j] = val_gen[M.parameter_value(j)];
               const auto u = kernel.prepare(y, theta, S::order, 0, kws, reuse);
               f -= wi * kernel.value(u);
               if constexpr (S::want_g) {

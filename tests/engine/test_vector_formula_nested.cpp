@@ -4,6 +4,7 @@
 
 #include "vector_instances.hpp"
 #include "vector_unit_checks.hpp"
+#include "vector_wide_common.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -76,6 +77,7 @@ TEST_CASE("vector_formula_nested: link -> formula -> formula -> link FD") {
 
   check_rows_fd(c, bound_fd, bound_exact);
   check_outer_fd(c, 2026122312ULL, bound_fd, bound_exact);
+  vector_wide_test::check_storages(c);
 }
 
 TEST_CASE("vector_formula_nested: composition of 9 predictors (unsubstituted) FD") {
@@ -117,6 +119,7 @@ TEST_CASE("vector_formula_nested: composition of 9 predictors (unsubstituted) FD
 
   check_rows_fd(c, bound_fd, bound_exact);
   check_outer_fd(c, 2026122314ULL, bound_fd, bound_exact);
+  vector_wide_test::check_storages(c);
 }
 
 TEST_CASE("vector_formula_nested: refusal when value depends on 13 directions") {

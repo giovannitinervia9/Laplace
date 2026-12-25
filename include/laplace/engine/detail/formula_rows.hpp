@@ -70,7 +70,7 @@ inline LAPLACE_HD_NOINLINE void fill_formula_leaves(const row_model_view& M, int
   for (int q = 0; q < pg.n_leaves;) {
     const int val = pg.leaves[q].value;
     const int ord = pg.leaves[q].order;
-    const pointwise_node& nd = M.nodes[val - M.R];
+    const pointwise_node& nd = M.node(val - M.R);
     double lx[pointwise_node_input_capacity];
     const int ni = nd.n_inputs();
     for (int j = 0; j < ni; ++j) lx[j] = values[static_cast<std::size_t>(nd.input[j]) * stride];

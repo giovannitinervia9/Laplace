@@ -6,10 +6,13 @@
 
 #include "vector_instances.hpp"
 #include "vector_unit_checks.hpp"
+#include "vector_wide_common.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -81,4 +84,36 @@ TEST_CASE("vector_formula_smooth: mvgaussian2 formula -> Legendre smooth -> form
 
   check_rows_fd(c, bound_fd, bound_exact);
   check_outer_fd(c, 2026122332ULL, bound_fd, bound_exact);
+  vector_wide_test::check_storages(c);
+}
+
+TEST_CASE("vector_formula_smooth: two smooths of a value with a vector response are refused by name") {
+  constexpr int d = 2, P = 5, n = 12, J = 4;
+  const mvg2_t law{log_chol(d)};
+  le::row_model_spec s;
+  s.n_predictors = P;
+  s.n_global = P + 2 * J;
+  s.response_dimension = d;
+  for (int i = 0; i < n * d; ++i) s.y.push_back(0.1 * i - 1.0);
+  for (int r = 0; r < P; ++r) s.design.push_back(le::design_column(r, std::vector<double>(n, 1.0), r));
+  s.smooths.resize(2);
+  for (int k = 0; k < 2; ++k) {
+    le::pointwise_node sm;
+    sm.kind = le::pointwise_node_kind::smooth_of_value;
+    sm.input[0] = k;
+    s.nodes.push_back(sm);
+    s.smooths[k].coefficient_first = P + k * J;
+    s.smooths[k].basis = le::smooth_basis_kind::legendre;
+    s.smooths[k].legendre = lbas::make_legendre_basis(-3.0, 3.0, J - 1);
+  }
+  s.param_value = {P, P + 1, 2, 3, 4};
+  s.distrib = 0;
+  s.distrib_instance = le::make_row_distrib_instance(law);
+  std::string message;
+  try {
+    le::build_row_model(s, P, 4);
+  } catch (const std::invalid_argument& e) {
+    message = e.what();
+  }
+  CHECK(message.find("several smooth_of_value nodes with a multivariate distrib are not in this version") != std::string::npos);
 }

@@ -3,7 +3,7 @@
 
 ## Pointwise nodes, supports, and packed tensors
 
-Per-unit model values are numbered sequentially: indices \f$0, \dots, R - 1\f$ hold the linear predictors \f$\eta_0, \dots, \eta_{R-1}\f$, and index \f$R + k\f$ holds the output of node \f$k\f$ (\f$0 \le k < n_{\mathrm{nodes}} \le 8\f$, `row_node_capacity = 8`, `row_value_capacity = 12`). Nodes must be listed in topological order so that every input of node \f$k\f$ has index strictly less than \f$R + k\f$. The array `row_model_spec::param_value` maps each of the \f$P\f$ distribution parameters to one value index.
+Per-unit model values are numbered sequentially: indices \f$0, \dots, R - 1\f$ hold the linear predictors \f$\eta_0, \dots, \eta_{R-1}\f$, and index \f$R + k\f$ holds the output of node \f$k\f$ (\f$0 \le k < n_{\mathrm{nodes}} \le 8\f$, `row_node_capacity = 8`, `row_value_capacity = 40`; a vector response has no limit of nodes, see \ref engine_vector_rows "Vector-response units"). Nodes must be listed in topological order so that every input of node \f$k\f$ has index strictly less than \f$R + k\f$. The array `row_model_spec::param_value` maps each of the \f$P\f$ distribution parameters to one value index.
 
 Pointwise node kinds (`pointwise_node_kind`) include:
 - `link`: takes one input \f$u\f$ and evaluates \f$\varphi^{-1}(u)\f$, where \f$\varphi\f$ is `pointwise_node::link`, a `bijector::scalar_bijector` (\ref bijector_scalar "scalar bijectors").

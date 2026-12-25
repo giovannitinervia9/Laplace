@@ -77,7 +77,7 @@ namespace laplace::engine {
 
 /**
  * \ingroup engine_model_spec
- * \brief Largest number of linear predictors of a unit. The node layer has compile-time forms for
+ * \brief Largest number of linear predictors of a unit with one response. The node layer has compile-time forms for
  *        \f$R = 1, \dots, 4\f$; a model with more runs its run-time form on the scratch route, bounded in practice
  *        by the scratch its unit tensors need (row_block_scratch_bytes()).
  * \see row_model_spec, \ref engine
@@ -85,7 +85,15 @@ namespace laplace::engine {
 inline constexpr int row_predictor_capacity = 32;
 /**
  * \ingroup engine_model_spec
- * \brief Largest number of pointwise nodes allowed in a model.
+ * \brief Largest number of linear predictors of a unit whose response is a vector. Its natural parameters and its nodes
+ *        have no limit of their own: beyond row_param_capacity, row_node_capacity or row_predictor_capacity the model
+ *        keeps them in memory of its own (row_model_view::has_wide_layer).
+ * \see row_model_spec, \ref engine
+ */
+inline constexpr int row_vector_predictor_capacity = 250;  // a direction of a unit value is an unsigned char
+/**
+ * \ingroup engine_model_spec
+ * \brief Largest number of pointwise nodes of a model with one response.
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_node_capacity = 8;
@@ -98,7 +106,7 @@ static_assert(row_node_capacity <= detail_smooths::smooth_set_capacity, "a smoot
 inline constexpr int row_value_capacity = row_predictor_capacity + row_node_capacity;
 /**
  * \ingroup engine_model_spec
- * \brief Largest number of natural parameters of a distribution supported by the row kernels.
+ * \brief Largest number of natural parameters of a law of one response.
  * \see row_model_spec, \ref engine
  */
 inline constexpr int row_param_capacity = 32;
@@ -443,6 +451,7 @@ struct row_model_view {
   bool has_weight = false, has_offset = false;
   bool has_response = false;      ///< the distrib's response is the value param_value[P], not the data y
   bool has_contribution = false;  ///< the value param_value[P + 1] is added to every unit's log-density, by the node layer
+  bool has_wide_layer = false;  ///< the parameters' values and the nodes are in row_model::wide_layer, not in `param_value` and `nodes`: a vector response beyond the capacities of one response
   bool has_missing = false;  ///< whether `unit_record` held a NaN, a missing component of a vector response, when the model was built; the response of a built model is not replaced, so a new response needs a new model
   int unit_record_size = 1;  ///< doubles of a unit's record: the response, then the distrib's data fields
   d2view unit_record;        ///< \f$n \times\f$ unit_record_size, LayoutRight: unit \f$i\f$'s record is contiguous
@@ -465,7 +474,17 @@ struct row_model_view {
   int unit_formula = -1;  ///< index in formulas of the unit's log-density programs, or -1 for none
   // signed char: a value index is below row_value_capacity (40); with int the 32 entries made every kernel's copy of
   // the view 104 bytes larger than with 6, and the gradient route of benchmarks/engine_scale one 7 per cent slower
-  signed char param_value[row_param_capacity] = {};
+  // With has_wide_layer the same 32 bytes hold the addresses of the layer that the model owns, so the view does not grow.
+  struct wide_layer_view {
+    const int* param_value;
+    const pointwise_node* nodes;
+    const int* host_param_value;
+    const pointwise_node* host_nodes;
+  };
+  union {
+    signed char param_value[row_param_capacity] = {};
+    wide_layer_view wide;
+  };
   /// The scratch route's buffers (row_accumulator_route::scratch): one slot of a block's sums per thread that
   /// holds one, grown on the host by the launch that needs more and never shrunk; freed with this view, so a
   /// model's device memory goes when the model goes. Empty until the first launch on the scratch route.
@@ -475,6 +494,29 @@ struct row_model_view {
   /// The route the last outer pass took (assemble_outer_rows decides it at the launch, from the kernel's frame on a
   /// device); stack until a pass runs.
   mutable row_accumulator_route outer_route_taken = row_accumulator_route::stack;
+
+  /**
+   * \ingroup engine_model_spec
+   * \brief The value read by a parameter of the law, wherever the model keeps it.
+   * \param j Parameter.
+   * \return Index of the value: a linear predictor below `R`, then the nodes.
+   */
+  LAPLACE_HD int parameter_value(int j) const {
+    if (!has_wide_layer) return param_value[j];
+    KOKKOS_IF_ON_HOST((return wide.host_param_value[j];))
+    KOKKOS_IF_ON_DEVICE((return wide.param_value[j];))
+  }
+  /**
+   * \ingroup engine_model_spec
+   * \brief A node, wherever the model keeps it.
+   * \param k Node.
+   * \return The node.
+   */
+  LAPLACE_HD const pointwise_node& node(int k) const {
+    if (!has_wide_layer) return nodes[k];
+    KOKKOS_IF_ON_HOST((return wide.host_nodes[k];))
+    KOKKOS_IF_ON_DEVICE((return wide.nodes[k];))
+  }
 
   /**
    * \ingroup engine_model_spec
@@ -592,6 +634,14 @@ struct row_model {
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the B-spline knots of the `smooth_of_value` nodes, one after the other (empty without them)
   std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the smooths of the model and their lists of entries, null without a smooth or with a vector response
   std::shared_ptr<detail_formula_node::formula_storage> formula_storage;  ///< memory of the formula nodes' programs and slots, null without them
+  /// The values of the parameters and the nodes of a model with row_model_view::has_wide_layer, on the device and on the host.
+  struct wide_layer_storage {
+    Kokkos::View<int*, row_model_view::mem> param_value;
+    Kokkos::View<pointwise_node*, row_model_view::mem> nodes;
+    Kokkos::View<int*, row_model_view::mem>::host_mirror_type host_param_value;
+    Kokkos::View<pointwise_node*, row_model_view::mem>::host_mirror_type host_nodes;
+  };
+  std::shared_ptr<wide_layer_storage> wide_layer;  ///< null in the other models
   std::vector<row_chart_instance> chart_instances;  ///< the instances of the model's charts (empty for none)
   /// The operations of the model's law, read by the functions on law_table and set by attach_law(); null without one. The
   /// model does not own the object, which has static storage, so a copy of the model keeps a valid pointer. Host only.
@@ -627,6 +677,10 @@ inline bool force_runtime_layer = false;
 // Tests set this to build a model with one smooth_of_value node in the form of a model with several
 // (detail/smooth_set.hpp), to compare the two.
 inline bool force_smooth_list = false;
+
+// Tests set this to keep the values of the parameters and the nodes of a vector response in the model's own memory
+// (row_model_view::has_wide_layer) where they fit in the view, to compare the two.
+inline bool force_wide_layer = false;
 
 }  // namespace detail_scratch
 
@@ -972,10 +1026,24 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     while (i < n && std::isnan(s.y[static_cast<std::size_t>(i) * resp_dim + j])) ++i;
     if (i == n) refuse("component " + std::to_string(j) + " of the response is missing (NaN) in every unit");
   }
-  if (R < 1 || R > row_predictor_capacity) refuse("the number of linear predictors must be 1 to " + std::to_string(row_predictor_capacity));
-  if (nn > row_node_capacity) refuse("more than " + std::to_string(row_node_capacity) + " nodes");
-  if (P < 1 || P > row_param_capacity || static_cast<int>(s.param_value.size()) != P)
-    refuse("param_value must name one value for each of the distrib's parameters");
+  const auto check_capacity = [&](int count, const char* what, int limit, const char* name) {
+    if (count > limit)
+      refuse("the model needs " + std::to_string(count) + " " + what + ", and the engine holds " + std::to_string(limit) +
+             " with " + (resp_dim > 1 ? "a vector response" : "one response") + " (" + name + ")");
+  };
+  if (R < 1) refuse("the model needs at least one linear predictor");
+  if (P < 1 || static_cast<int>(s.param_value.size()) != P)
+    refuse("param_value names " + std::to_string(s.param_value.size()) + " values, and the distrib has " +
+           std::to_string(P) + " parameters");
+  if (resp_dim > 1) {
+    check_capacity(R, "linear predictors", row_vector_predictor_capacity, "row_vector_predictor_capacity");
+  } else {
+    check_capacity(P, "parameters of the distrib", row_param_capacity, "row_param_capacity");
+    check_capacity(R, "linear predictors", row_predictor_capacity, "row_predictor_capacity");
+    check_capacity(nn, "nodes", row_node_capacity, "row_node_capacity");
+  }
+  const bool wide = P > row_param_capacity || R > row_predictor_capacity || nn > row_node_capacity ||
+                    detail_scratch::force_wide_layer;
   if (rows_per_block < 1) refuse("rows_per_block must be positive");
   const bool grouped = !s.group.empty();
   if (grouped && (static_cast<int>(s.group.size()) != n || s.n_groups < 1 || s.group_width < 1))
@@ -1059,6 +1127,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     }
   }
   if (n_smooths != static_cast<int>(s.smooths.size())) refuse("smooths has more blocks than the model has smooth_of_value nodes");
+  if (n_smooths > 1 && resp_dim > 1) refuse("several smooth_of_value nodes with a multivariate distrib are not in this version");
   for (int v : s.param_value)
     if (v < 0 || v >= n_values) refuse("param_value names a value that does not exist");
   const bool resp = s.response_value >= 0;
@@ -1309,7 +1378,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
 
   std::vector<int> smooth_nodes;
   for (int k = 0; k < nn; ++k) {
-    v.nodes[k] = s.nodes[k];
+    if (!wide) v.nodes[k] = s.nodes[k];
     if (s.nodes[k].kind == pointwise_node_kind::smooth_of_value) smooth_nodes.push_back(k);
   }
   if (n_smooths > 0) {
@@ -1327,7 +1396,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     v.n_smooths = n_smooths, v.smooth_node = smooth_nodes[0], v.smooth = blocks[0];
     if (s.response_dimension == 1)  // the passes of a vector response read no list
       m.smooth_storage = detail_smooths::make_smooth_storage(R, s.nodes, s.formulas, smooth_nodes, blocks);
-    if (n_smooths > 1 || detail_scratch::force_smooth_list) {
+    if (n_smooths > 1 || (m.smooth_storage && detail_scratch::force_smooth_list)) {
       v.smooths = m.smooth_storage->device.data(), v.host_smooths = &m.smooth_storage->host;
     }
   }
@@ -1366,7 +1435,22 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
     v.formulas = detail_formula_node::build_formula_set(run_specs, R, smooth_nodes, st,
                                                         detail_scratch::device_free_bytes());
   }
-  for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
+  if (wide) {
+    m.wide_layer = std::make_shared<row_model::wide_layer_storage>();
+    auto& st = *m.wide_layer;
+    st.param_value = Kokkos::View<int*, V::mem>("laplace::engine::wide_param_value", P);
+    st.nodes = Kokkos::View<pointwise_node*, V::mem>("laplace::engine::wide_nodes", nn);
+    st.host_param_value = Kokkos::create_mirror_view(st.param_value);
+    st.host_nodes = Kokkos::create_mirror_view(st.nodes);
+    for (int j = 0; j < P; ++j) st.host_param_value(j) = s.param_value[j];
+    for (int k = 0; k < nn; ++k) st.host_nodes(k) = s.nodes[k];
+    Kokkos::deep_copy(st.param_value, st.host_param_value);
+    Kokkos::deep_copy(st.nodes, st.host_nodes);
+    v.has_wide_layer = true;
+    v.wide = {st.param_value.data(), st.nodes.data(), st.host_param_value.data(), st.host_nodes.data()};
+  } else {
+    for (int j = 0; j < P; ++j) v.param_value[j] = static_cast<signed char>(s.param_value[j]);
+  }
   if (resp) {  // the response is the distrib's input P in the node layer; the contribution (P + 1) a step of the layer
     v.has_response = true, v.has_contribution = s.contribution_value >= 0;
     v.param_value[P] = static_cast<signed char>(s.response_value);
@@ -1376,7 +1460,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   v.device_stack_memory_share = s.device_stack_memory_share;
   v.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
-  if (v.n_local() > row_stack_local_capacity || row_runtime_layer(v))
+  // (a model with a wide layer runs none of them: the passes of a vector response check their own memory)
+  if (!wide && (v.n_local() > row_stack_local_capacity || row_runtime_layer(v)))
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
                                   " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
                                   v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);

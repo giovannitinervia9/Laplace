@@ -22979,7 +22979,7 @@ Largest relative errors on value, gradient and information, nested and crossed r
 | 8 | 6.9 | 3.5 | 2.5 |
 | 9 | 10 | 6.6 | 3.7 |
 
-The two ways alternated in one process, 7 repetitions each, the minimum kept. The machine was loaded by other programs (86 per cent before, 76 after): the spread, median over minimum, was 12 per cent in the median case and 29 at most. At 4 components the rows were ahead by a small margin, which decided the threshold together with the memory; at 2 and 3 the difference was within the noise. **Open.** The times at 2 to 5 components are to be repeated on a quiet machine. CUDA was not run.
+The two ways alternated in one process, 7 repetitions each, the minimum kept. The machine was loaded by other programs (86 per cent before, 76 after): the spread, median over minimum, was 12 per cent in the median case and 29 at most. At 4 components the rows were ahead by a small margin, which decided the threshold together with the memory; at 2 and 3 the difference was within the noise. Repeated at 2 to 5 components, still on a loaded machine (77 to 82 per cent; spread 6 per cent in the median case, 26 at most), the same mean over the six cases of each law gives, for the Gaussian over D R D, the Gaussian copula and the Student t copula: 0.96, 1.00 and 1.00 at 2; 1.06, 1.02 and 0.99 at 3; 1.37, 1.07 and 1.01 at 4; 2.00, 1.25 and 1.13 at 5. The threshold stays. CUDA was not run.
 
 ## A filtered level inside a formula of several inputs (2026-12-25)
 
@@ -23032,3 +23032,30 @@ Largest error of a mean, in standard deviations given the response, and of an en
 A panel is now at most 8 / sqrt(p d^2) wide, with p the sum of the inverse variances of the rows and d^2 the mean square of the largest change under its law; with 16 in place of 8 the errors reach 1e-4. With two or more break-points it is 24 / sqrt(p d^2), because the merging sets the error there: on one subject with 12 rows of standard deviation 0.1 to 0.5 the same rule with 28 is within 7e-4 in the log-density of the one with 6, and 8 made a fit with two changes of slope and its intervals five times slower (59 to 313 s) with the same estimates. A panel is not made narrower than 1/32 of the standard deviation of the position (1/4 with two or more break-points, where the cost grows with the square of the nodes). Beyond that, and when the rows become much more precise after the nodes were chosen, the effective share of the subject is 0. A jump needs none of this: between two rows the density does not depend on its position but through the law.
 
 **What it says.** With one break-point the histories give the moments to about 1e-9 and a positive definite matrix in every case tried. With two or more the default is the points: 4096 give a mean within 0.02 standard deviations. **Not covered:** more than two break-points, effects that are not Gaussian (the averages over the points take any law, but no reference checks them here), CUDA.
+
+## Vector responses with many components: storage at run time (2026-12-25)
+
+**What.** A Gaussian or Student t law, or a copula, of d components with a free correlation has a number of parameters that grows with d^2: 14 with 4 components of two parameters, 44 with 8, 152 with 16. A row model kept the values read by the parameters and the nodes in arrays of fixed size inside `row_model_view` (32 parameters, 32 linear predictors, 8 nodes). With a vector response, a model beyond any of the three now keeps them in memory that `row_model` owns, on the device and on the host.
+
+**Chosen.** Models within the three limits keep the arrays. The four addresses of the new memory share the 32 bytes of the array of the parameters' values, so the view does not grow (1464 bytes before and after). Limits that remain: 32 parameters, 32 predictors and 8 nodes with one response; 250 predictors with a vector response, without limits of their own on parameters and nodes; 12 directions for a value of a unit; one smooth of a value for a vector response.
+
+**Accuracy**, gcc, the largest of 1, 2, 4 and 8 threads. Gaussian law with a free correlation and components with a mean and a scale each, 40 units, 5 groups; relative errors against central differences:
+
+| | 4 components, 14 parameters, 2 nodes | 8 components, 44 parameters, 9 nodes |
+|---|---|---|
+| Gradient against differences of the value | 4.8e-10 | 3.2e-10 |
+| Observed information, of the gradient | 2.2e-11 | 4.3e-11 |
+| Trace of the outer pass, of the information | 3.2e-10 | 9.5e-10 |
+| Third derivative along a direction, of the information | 6.3e-11 | 9.4e-11 |
+| Fourth derivative, trace along two directions, of the trace of the outer pass | 5.5e-12 | 1.5e-11 |
+| Third derivative along two directions, against the one along a single direction times the second (no differences) | 2.8e-16 | 3.3e-16 |
+| Criterion, gradient | 5.1e-11 | 1.5e-10 |
+| Criterion, Hessian | 2.5e-12 | 3.8e-12 |
+
+The criterion has 120 and 160 units. The two storages, forced on the same models, agree to the last digit at one thread.
+
+**Unchanged.** Six models (two of one response, four of a vector) give in the five passes (value, gradient, information, outer orders 3 and 4) the same bytes as before at one thread.
+
+**Time**, gcc, one thread, new over old, the two versions alternated in one process, five series of 150 repetitions of at least 4 ms each, minimum kept. The machine was loaded by other programs (79 to 90 per cent). Geometric mean of the 30 ratios: 1.000. With one response (10 ratios) the largest is 1.017. Above or at 3 per cent there is only the outer pass of order 3 with a vector response: `mvstudent_t1` 1.033 (490 against 475 us), the same law with a chain of nodes 1.049 (677 against 646 us), `mvgaussian2` 1.030 (194 against 189 us); `mvgaussian1` gives 1.002. The pass of order 4 of the chain, more than three times as long, gives 1.029. The cause was not looked for further: the tables of the values of a unit are now read through a test of where they are kept.
+
+**Repaired on the way.** Two smooths of a value with a vector response read a null address: `build_row_model()` refuses them. The constructor of the marginal criterion refused a vector model for the memory of the pass of one response, which such a model never runs (103 MB per thread with 8 components); each pass of a vector response checks its own buffers. CUDA was not run.

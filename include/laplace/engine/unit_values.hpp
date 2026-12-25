@@ -105,6 +105,8 @@ void for_each_block(const char* name, const row_model_view& M, int doubles, cons
 
 // All the values of sorted unit i (predictors, then nodes) at the local coordinates xl, with the filtered states of a
 // recursion read from its store. gas, gas_pq and regime2 have one state that enters, on the state's predictor.
+// Wide: the nodes may be those of a model with a wide layer (a vector response).
+template <bool Wide = false>
 LAPLACE_HD void unit_values(const row_model_view& M, const detail_recursion::recursion_view& rv, int i,
                             const double* xl, double* v) {
   detail_vector::unit_links::eval_eta(M, i, xl, v);
@@ -115,7 +117,7 @@ LAPLACE_HD void unit_values(const row_model_view& M, const detail_recursion::rec
       v[rv.state_predictor] += rv.store(i, 0);
     }
   }
-  detail_rows::walk_node_values<true>(M, i, v, xl);
+  detail_rows::walk_node_values<true, Wide>(M, i, v, xl);
 }
 
 template <class D>
@@ -165,15 +167,17 @@ void evaluate_units(const row_model& m, const D& law, const xview& x, const devi
   const detail_recursion::recursion_view rv;  // a vector response has no recursion
   const distrib::mv_unit_incomplete_kernel<D> kernel(law, M.has_missing);
   for_each_block(
-      "laplace::engine::unit_law_values_vector", M, M.n_local() + kernel.scratch_size(0, 0),
+      "laplace::engine::unit_law_values_vector", M,
+      M.n_local() + M.R + M.n_nodes + M.P + static_cast<int>(kernel.scratch_size(0, 0)),
       KOKKOS_LAMBDA(const int b, double* xl) {
         const int L = M.n_local();
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
+        double* const v = xl + L;
+        double* const th = v + M.R + M.n_nodes;
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-          double v[row_value_capacity], th[row_param_capacity];
-          unit_values(M, rv, i, xl, v);
-          for (int j = 0; j < M.P; ++j) o.parameters(i, j) = th[j] = v[M.param_value[j]];
-          const auto u = kernel.prepare(&M.unit_record(i, 0), th, 0, 0, xl + L);
+          unit_values<true>(M, rv, i, xl, v);
+          for (int j = 0; j < M.P; ++j) o.parameters(i, j) = th[j] = v[M.parameter_value(j)];
+          const auto u = kernel.prepare(&M.unit_record(i, 0), th, 0, 0, th + M.P);
           o.log_density(i) = kernel.value(u);
         }
       });

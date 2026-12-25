@@ -60,6 +60,12 @@ where \f$s\f$ is the \f$P\f$-vector with entries \f$s_j = T_{2,j} : M = \sum_{a,
 
 A value may depend on at most \f$12\f$ directions (linear predictors, plus the channels of the smooth node); a larger count is refused with `std::invalid_argument` naming the value. That limit is the length of fixed arrays in the kernels, while the numbers of parameters, predictors, and components have no limit of their own from this route. All work arrays for the general route live in the per-thread scratch buffer.
 
+### Many components
+
+The number of parameters grows with the square of the number of components: a Gaussian law with a free covariance has \f$14\f$ parameters with \f$4\f$ components, \f$44\f$ with \f$8\f$ and \f$152\f$ with \f$16\f$. With `response_dimension` above \f$1\f$, a model may have up to \f$250\f$ linear predictors (\ref laplace::engine::row_vector_predictor_capacity "row_vector_predictor_capacity") and any number of parameters and nodes; what is left is the memory of a thread, which each pass checks before it starts. `build_row_model()` refuses a model beyond a limit with a message that names the limit and the number that the model needs.
+
+Up to \f$32\f$ parameters, \f$32\f$ predictors and \f$8\f$ nodes, the values read by the parameters and the nodes are in \ref laplace::engine::row_model_view "row_model_view", which every kernel copies. Beyond any of the three they are in memory that `row_model` owns, on the device and on the host (`row_model_view::has_wide_layer`). \ref laplace::engine::row_model_view::parameter_value "parameter_value()" and \ref laplace::engine::row_model_view::node "node()" read them in both cases.
+
 ### Missing components
 
 A NaN in the response of a unit is a missing component: the unit contributes the log-density of its observed components (\ref distrib_mv_unit "Missing components" on the page of the unit kernels), to the value, to every derivative, and to the expected information. A unit without observed components contributes \f$0\f$. `build_row_model()` records in `row_model_view::has_missing` whether the response holds a NaN; without one, the passes call the kernels of the complete law only. The multivariate Gaussian and Student \f$t\f$ over a log-Cholesky matrix admit missing components, and every other vector law is refused with `std::invalid_argument`. A model in which a component is missing in every unit is refused by `build_row_model()`, with a message that names the component, since its parameters would have no information. An infinite value is not a missing one and goes to the kernel of the complete law. The response is fixed when the model is built: a new response needs a new model. In the start without `x0`, the mean and the variance of each coordinate are those of its observed values.
@@ -76,7 +82,7 @@ The law \ref distrib_mv_censored "mv_censored_distrib" admits units with exact, 
 
 ### Validation and memory
 
-Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$ plus the data fields of the law, a parameter count other than \f$P\f$ or above `row_param_capacity`, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.
+Both functions throw `std::invalid_argument` if the model has a record size other than \f$d\f$ plus the data fields of the law, a parameter count other than \f$P\f$, a response through a node, or a contribution value. They also throw `std::invalid_argument` if any parameter reads an index outside the model's values or a node of the response (`box_cox_of_data`, `box_cox_log_jacobian`), or if any needed value depends on more than \f$12\f$ directions.
 `assemble_vector_rows()` refuses `row_quantity::complete_data_information`, and refuses `row_quantity::expected_information` when `D` does not satisfy
 `distrib::mv_unit_has_expected_info`. `assemble_vector_outer_rows()` refuses a negative `n_directions` or a matrix `V` with fewer than `n_directions` columns at
 order \f$4\f$.

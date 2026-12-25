@@ -450,7 +450,7 @@ inline void place_model_value(const row_model_view& V, const std::vector<int>& i
     if (intercept[k] >= 0 && std::isfinite(a)) x[intercept[k]] = a - offset_mean[k];
     return;
   }
-  const auto& nd = V.nodes[k - R];
+  const auto& nd = V.node(k - R);
   if (nd.kind == pointwise_node_kind::smooth_of_value) {
     // Set the constant smooth s = a: every B-spline coefficient is a (partition of unity),
     // or the Legendre coefficient of degree 0 is a * sqrt(upper - lower) and the rest are 0.
@@ -493,12 +493,12 @@ std::vector<double> natural_start(const row_model& m) {
 
   std::vector<double> x(N, 0.0);
   for (int p = 0; p < V.P; ++p) {
-    const int k = V.param_value[p];
-    if (k < R || declare_node(V.nodes[k - R]).has_inverse || V.nodes[k - R].kind == pointwise_node_kind::smooth_of_value) {
+    const int k = V.parameter_value(p);
+    if (k < R || declare_node(V.node(k - R)).has_inverse || V.node(k - R).kind == pointwise_node_kind::smooth_of_value) {
       detail_inner_start::place_model_value(V, intercept, offset_mean, x, k, theta[p]);
       continue;
     }
-    const auto& nd = V.nodes[k - R];
+    const auto& nd = V.node(k - R);
     if (nd.kind == pointwise_node_kind::formula)
       refuse("node " + std::to_string(k - R) +
              " (a formula) has no start from the data; nonlinear_start_values() computes one");
@@ -1257,19 +1257,23 @@ inline long long first_nonfinite_formula(const row_model_view& M,
                                          const Kokkos::View<const double*, row_model_view::mem>& x) {
   const long long sentinel = static_cast<long long>(M.n) * static_cast<long long>(M.n_nodes);
   long long best = sentinel;
+  // the values of a unit, on the stack within the capacities of one response
+  const Kokkos::View<double**, Kokkos::LayoutRight, row_model_view::mem> wide(
+      "laplace::engine::check_formula_wide", M.has_wide_layer ? M.n_blocks : 0, M.R + M.n_nodes);
   Kokkos::parallel_reduce(
       "laplace::engine::check_formula_values", Kokkos::RangePolicy<row_model_view::exec>(0, M.n_blocks),
       KOKKOS_LAMBDA(const int b, long long& cur) {
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-          double v[row_value_capacity];
+          double own[row_value_capacity];
+          double* const v = M.has_wide_layer ? &wide(b, 0) : own;
           for (int r = 0; r < M.R; ++r) v[r] = M.has_offset ? M.offset(i, r) : 0.0;
           for (int e = 0; e < M.width; ++e) {
             const int s = M.design_slot(i, e);
             if (s >= 0) v[M.entry_predictor(e)] += M.design_value(i, e) * x(M.global_index(s, b));
           }
-          detail_rows::walk_node_values<true>(M, i, v, x.data());
+          detail_rows::walk_node_values<true, true>(M, i, v, x.data());
           for (int k = 0; k < M.n_nodes; ++k) {
-            if (M.nodes[k].kind == pointwise_node_kind::formula && !Kokkos::isfinite(v[M.R + k])) {
+            if (M.node(k).kind == pointwise_node_kind::formula && !Kokkos::isfinite(v[M.R + k])) {
               const long long idx = static_cast<long long>(i) * M.n_nodes + k;
               if (idx < cur) cur = idx;
             }
