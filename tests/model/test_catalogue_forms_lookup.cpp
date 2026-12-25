@@ -1,5 +1,5 @@
 // The forms that LAPLACE_LAW_UNITS compiled, and find_compiled_form(): what it takes and every refusal with its text. The
-// texts that list the compiled laws are those of the default units.
+// texts that list the compiled laws are those of the default units, and of the copula of test_catalogue_forms_copula.cpp.
 #include "refusal_common.hpp"
 
 #include <laplace/engine/law_operations.hpp>
@@ -79,8 +79,8 @@ TEST_CASE("compiled forms: a form that is not compiled") {
     return ". Name the unit `" + unit + "` in LAPLACE_LAW_UNITS and build again, or compile it" + by_macro;
   };
   check_refused(code::not_compiled, "",
-                "`weibull` has no compiled form in this program; the laws that have one are `bernoulli`, `negbin2`, "
-                "`poisson`, `binomial`, `gamma1`, `gaussian1`, `mvgaussian`, `student_t1`" + name_unit("weibull-plain"),
+                "`weibull` has no compiled form in this program; the laws that have one are `bernoulli`, `copula`, "
+                "`negbin2`, `poisson`, `binomial`, `gamma1`, `gaussian1`, `mvgaussian`, `student_t1`" + name_unit("weibull-plain"),
                 [&] { lm::find_compiled_form(law("weibull")); });
   check_refused(code::not_compiled, "",
                 "`negbin2` in the form `plain` is not compiled for a score-driven recursion; it is compiled for plain "
