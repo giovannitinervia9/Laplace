@@ -305,6 +305,15 @@ struct lognormal1_distrib {
   LAPLACE_HD double center() const { return math::exp(mu); }
   /// Typical spread \f$\exp(\mu)\sqrt{v}\f$ (the first-order standard deviation of \f$Y\f$; a rough quadrature hint).
   LAPLACE_HD double scale() const { return math::exp(mu) * Kokkos::sqrt(v); }
+  /**
+   * \brief Mean \f$e^{\mu + v/2}\f$ and variance \f$e^{2\mu + v}(e^v - 1)\f$ of the law; either is infinite when it exceeds the largest double.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    // e^(2 mu + v) (e^v - 1) = e^(2 (mu + v)) (1 - e^-v): never 0 times infinity
+    const double e = math::exp(mu + v);
+    return {math::exp(mu + 0.5 * v), e * (e * -Kokkos::expm1(-v))};
+  }
   /// Kinks in parameter \f$\theta_j\f$ for observation \f$y\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }
   /// Kinks in observation \f$y\f$ (none).

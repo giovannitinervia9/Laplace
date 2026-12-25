@@ -633,6 +633,12 @@ struct pseudohuber_distrib {
   /// \brief Typical spread (the standard deviation \f$\sigma\f$).
   /// \return \c sigma.
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \ingroup distrib_pseudohuber
+   * \brief Mean \f$\mu\f$ and variance \f$\sigma^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, sigma * sigma}; }
   /// \ingroup distrib_pseudohuber
   /// \brief Non-smooth points in any parameter (none).
   /// \return Empty \c distrib_kinks.

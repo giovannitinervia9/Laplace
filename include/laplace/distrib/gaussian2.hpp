@@ -380,6 +380,11 @@ struct gaussian2_distrib {
   LAPLACE_HD double center() const { return mu; }
   /// Typical spread (\f$\sqrt{v}\f$).
   LAPLACE_HD double scale() const { return Kokkos::sqrt(v); }
+  /**
+   * \brief Mean \f$\mu\f$ and variance \f$v\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, v}; }
   /// Kinks in parameter \f$\theta_j\f$ for observation \f$y\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }
   /// Kinks in observation \f$y\f$ (none).

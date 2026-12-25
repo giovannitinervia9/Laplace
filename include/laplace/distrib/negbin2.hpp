@@ -341,6 +341,12 @@ struct negbin2_distrib {
   /// \ingroup distrib_negbin2
   /// \brief Typical spread \f$\sqrt{\mu + \mu^2/\theta}\f$.
   LAPLACE_HD double scale() const { return Kokkos::sqrt(mu + mu * mu / theta); }
+  /**
+   * \ingroup distrib_negbin2
+   * \brief Mean \f$\mu\f$ and variance \f$\mu(1 + \mu/\theta)\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 + mu / theta)}; }
   /// \ingroup distrib_negbin2
   /// \brief Non-smooth points in the parameters (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

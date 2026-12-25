@@ -463,6 +463,12 @@ struct geometric_distrib {
   /// \ingroup distrib_geometric
   /// \brief Typical spread (\f$\sqrt{\mu(1+\mu)}\f$).
   LAPLACE_HD double scale() const { return Kokkos::sqrt(mu * (1.0 + mu)); }
+  /**
+   * \ingroup distrib_geometric
+   * \brief Mean \f$\mu\f$ and variance \f$\mu(1 + \mu)\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 + mu)}; }
   /// \ingroup distrib_geometric
   /// \brief Non-smooth points in parameter \f$\mu\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

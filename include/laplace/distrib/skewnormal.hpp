@@ -685,6 +685,12 @@ struct skewnormal_distrib {
   /// \ingroup distrib_skewnormal
   /// \brief Typical spread (the standard deviation \f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \ingroup distrib_skewnormal
+   * \brief Mean \f$\mu\f$ and variance \f$\sigma^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, sigma * sigma}; }
   /// \ingroup distrib_skewnormal
   /// \brief Non-smooth points in the parameters with respect to \f$y\f$ (none).
   // no kink in y for any parameter; the non-smooth point of gamma at zero sits

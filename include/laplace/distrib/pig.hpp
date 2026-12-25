@@ -903,6 +903,12 @@ struct pig_distrib {
   /// \ingroup distrib_pig
   /// \brief Typical spread \f$\sqrt{\mu + \mu^2/(s - \mu)}\f$.
   LAPLACE_HD double scale() const { return Kokkos::sqrt(mu + mu * mu / excess()); }
+  /**
+   * \ingroup distrib_pig
+   * \brief Mean \f$\mu\f$ and variance \f$\mu(1 + \mu/(s - \mu))\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 + mu / excess())}; }
   /// \ingroup distrib_pig
   /// \brief Non-smooth points in the parameters (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

@@ -301,6 +301,12 @@ struct poisson_distrib {
   /// \ingroup distrib_poisson
   /// \brief Typical spread (\f$\sqrt{\mu}\f$).
   LAPLACE_HD double scale() const { return Kokkos::sqrt(mu); }
+  /**
+   * \ingroup distrib_poisson
+   * \brief Mean \f$\mu\f$ and variance \f$\mu\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu}; }
   /// \ingroup distrib_poisson
   /// \brief Non-smooth points in parameter \f$\mu\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

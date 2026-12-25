@@ -435,6 +435,12 @@ struct gamma1_distrib {
   /// \ingroup distrib_gamma1
   /// \brief Typical spread (\f$\mu\sqrt{\phi}\f$).
   LAPLACE_HD double scale() const { return mu * Kokkos::sqrt(phi); }
+  /**
+   * \ingroup distrib_gamma1
+   * \brief Mean \f$\mu\f$ and variance \f$\phi\mu^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, phi * mu * mu}; }
   /// \ingroup distrib_gamma1
   /// \brief Kinks in parameter \f$\theta_j\f$ for observation \f$y\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

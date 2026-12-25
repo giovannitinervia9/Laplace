@@ -23159,3 +23159,28 @@ The loss of digits in the last row is that of the complete Student t copula at s
 **Start.** Each law starts from the observed values of its component. The multivariate Gaussian and Student t spread the observed values about their mean before they start, which can take a positive component below zero; a copula leaves the values as they are. The start of the four multivariate laws has the same bytes as before (d = 3, two samples of 200 units each). **Chosen:** a component observed in no unit, or in one with a law of more than one parameter, is refused by name, and the starting values are asked for; test bounds of about twice the measured errors.
 
 **Open.** The time per unit was not measured. CUDA was not run.
+
+## Mean and variance in closed form of the laws of one number (2026-12-25)
+
+**What.** `mean_and_variance()` of 32 univariate laws, of `finite_mixture_distrib`, `atom_mixture_distrib` and `fixed`. A moment that does not exist is NaN; an infinite one is +infinity, as is a finite one above the largest double. Student t and skew t have an infinite variance for 1 < nu <= 2 and neither moment for nu <= 1. In a mixture a part whose weight is 0 in double precision is skipped, since 0 times an infinite variance would be NaN. The other univariate laws and wrappers do not have the function: `vonmises` (an angle has no mean on the line), `mcp` and `scad` (penalties), and the truncated, censored and transformed laws, whose moments are not those of the parent.
+
+**References.** `tools/reference/distrib_moments.py` (mpmath) writes `tests/data/reference/distrib_moments.csv`, 200 points. Each value is the integral of the density at 240 bits (trapezoidal rule after a change of variable, the step halved until two results agree to 1e-30) or the sum of the masses above 2^-110 of the largest. Every density or mass also integrates or sums to 1, within 1e-28 or 1e-25. The formulas of the headers are not used. The points include 1 + 2^-20, 1.05, 2, 2 + 2^-20 and 2.05 degrees of freedom, and counts with means up to 5e6. One more point, a negative binomial of mean 1e200 with its mass at 0 adjusted, has a variance above the range of double; its mean comes from P(Y = 0), since the terms are too many to sum.
+
+**Accuracy**, gcc, the largest error over the points of each law, in units of 2^-52: of the mean relative to the larger of |mean| and the standard deviation, of the variance relative to itself. The Cauchy law, which has neither moment, is checked to return NaN.
+
+| Law | Points | Mean | Variance |
+|---|---|---|---|
+| `weibull`, shape 0.05 to 1e6 | 14 | 0 | 15.1 |
+| `skewt`, 1 + 2^-20 to 100 degrees of freedom | 27 | 1.6 | 6.5 |
+| `lognormal1` | 4 | 2.1 | 1.4 |
+| `enet` | 30 | 0 | 1.6 |
+| the other 27 laws | 105 | 0.3 | 0.8 |
+| finite mixtures of 2 Gaussians, of 3 Poisson | 5 | 0.9 | 1.0 |
+| atoms: zero-adjusted Poisson | 4 | 0.4 | 3.5 |
+| atoms: the other four | 11 | 0.8 | 1.5 |
+
+**What was chosen.** The variance of a Weibull is m^2 (e^L - 1), with L = log Gamma(1 + 2x) - 2 log Gamma(1 + x), x the inverse of the shape and m the mean. L is a difference of two close numbers for a large shape: computed that way in double precision the variance is wrong by 2.2e-4 relative at shape 1e6. For x up to 1/4 a series is used whose first term already has the size of the sum; above 1/4, the duplication formula of the gamma function gives e^L as one ratio, and the subtraction of 1 multiplies the rounding error by at most 13, the inverse of e^L - 1 at x = 1/4. In the skew t, Gamma((nu - 1)/2) is written as Gamma((nu + 1)/2) times 2/(nu - 1), so that nothing is lost for nu just above 1. The variance of a mixture is the weighted sum of the variances plus the sum over pairs of pi_j pi_k (m_j - m_k)^2, with weights pi and means m: no term is subtracted.
+
+**Limit.** For counts with an adjusted atom, the moments of the parent without its mass at the atom are obtained by subtraction. The variance loses digits when the parent has almost all its mass there and the atom itself has little; the zero-adjusted Poisson with mean 0.01 and 0.05 stays within 3.5.
+
+**Bounds of the tests**: twice the error measured, rounded up, and at least 2. CUDA was not run.

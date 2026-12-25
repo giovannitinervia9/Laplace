@@ -179,6 +179,24 @@ LAPLACE_HD_FORCEINLINE double phi_value(double x) {
   return s;
 }
 
+// Var Y / m^2 = Gamma(1 + 2x)/Gamma(1 + x)^2 - 1 with x = 1/sigma. Up to x_series it is e^L - 1 with
+// L = 2 sum_(j >= 1) c_j (2^j - 1) x^(j + 1), c_j the coefficients of phi: L is about x^2 pi^2/6 and is
+// not formed as a difference of log-gammas. Above, by the duplication formula, the ratio is
+// 4^x Gamma(x + 1/2)/(sqrt(pi) Gamma(x + 1)).
+LAPLACE_HD_FORCEINLINE double squared_cv(double x) {
+  if (x > x_series)
+    return Kokkos::exp2(2.0 * x) * (math::exp(-math::lgamma_half_ratio(x + 0.5)) * 0.56418958354775628695) - 1.0;
+  double s = 0.0, xp = x, two = 1.0;
+  for (int j = 1; j <= zeta_terms; ++j) {
+    xp *= x;
+    two *= 2.0;
+    const double term = phi_coef(j) * (two - 1.0) * xp;
+    s += term;
+    if (Kokkos::fabs(term) <= 1e-17 * Kokkos::fabs(s)) break;
+  }
+  return Kokkos::expm1(2.0 * s);
+}
+
 // f[k] = d^k phi/dx^k and fP[k] = d^k (phi(x) - log x)/dx^k, k = 0..K
 template <int K>
 LAPLACE_HD void phi_derivs(double x, double* f, double* fP) {
@@ -950,6 +968,15 @@ struct weibull_distrib {
     const double x = 1.0 / sigma;
     const double L = 2.0 * x * (detail_weibull::phi_value(2.0 * x) - detail_weibull::phi_value(x));
     return m * math::exp(0.5 * L) * Kokkos::sqrt(-Kokkos::expm1(-L));
+  }
+  /**
+   * \brief Mean \f$m\f$ and variance \f$m^2(e^L - 1)\f$ of the law, with \f$L = \log\Gamma(1 + 2x) - 2\log\Gamma(1 + x)\f$ and \f$x = 1/\sigma\f$.
+   *
+   * The variance is infinite when it exceeds the largest double (a very small \f$\sigma\f$).
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {m, m * (m * detail_weibull::squared_cv(1.0 / sigma))};
   }
   /// \ingroup distrib_weibull
   /// \brief Non-smooth points in the parameters (none). \return Empty `distrib_kinks`.

@@ -28,6 +28,7 @@ Every distribution provides static metadata, log-density or log-mass evaluations
 | `y_kinks()` | `distrib_kinks` | Continuous | Non-smooth points in \f$y\f$ at parameters \f$\theta\f$ (optional in \ref distrib_generic). |
 | `expected_info()` | `sym_tensor<P, 2>` | Optional | Expected Fisher information \f$I(\theta) = -\mathbb{E}\left[\frac{\partial^2}{\partial\theta^2} \log f(Y; \theta)\right]\f$. |
 | `expected_info_d1()` ... `_d4()` | `expected_info_tensor<P, K>` | Optional | Parameter derivatives \f$\frac{\partial^K}{\partial\theta^K} I_{ab}(\theta)\f$ for \f$K \in \{1, \dots, 4\}\f$. |
+| `mean_and_variance()` | `distrib_mean_variance` | Optional | Mean and variance in closed form, see \ref distrib_moments_closed "Mean and variance". |
 | `cdf(y)` | `double` | Optional | Cumulative distribution function \f$F(y) = \mathbb{P}(Y \le y)\f$. |
 | `ccdf(y)` | `double` | Optional | Complementary cumulative distribution function \f$1 - F(y) = \mathbb{P}(Y > y)\f$. |
 | `log_cdf(y)` | `double` | Optional | Logarithm of the cumulative distribution function, \f$\log F(y)\f$. |
@@ -62,6 +63,39 @@ Three free functions query these members: \ref laplace::distrib::distrib_n_atoms
 
 - `logpdf(y)` is a single log-density with respect to Lebesgue measure plus a counting measure on the atoms, returning the log mass at an atom and the log density elsewhere. A quadrature node landing on an atom would therefore read a mass as a density, and what prevents it is that every integrand of the generic cumulative and expectation routes returns zero at an atom point, the continuous part carrying no mass there. Reporting an atom through `y_kinks()` is not sufficient: a cut makes the atom a panel end, and `tanh_sinh_quad()` does evaluate its integrand at a panel end when a node's distance to it underflows. The atom points are still passed to the panel routines as cuts, for the panel split they buy, alongside the kinks of `y_kinks()`; at most 8 cuts are kept, being at most 2 kinks and at most 6 atom points. See `docs/numerics.md`, "The generic cumulative routes of a law that carries atoms", for the measurement.
 - `logpdf_dy_dk<J, K>(y)` with \f$J \ge 1\f$ has no meaning at an atom, because the derivative in \f$y\f$ of a point mass is not defined.
+
+\anchor distrib_moments_closed
+### Mean and variance
+
+A distribution of one number whose first two moments have a closed form declares `LAPLACE_HD distrib_mean_variance mean_and_variance() const`, which returns a \ref laplace::distrib::distrib_mean_variance "distrib_mean_variance" with the fields `mean` and `variance`. The concept \ref laplace::distrib::declares_mean_and_variance "declares_mean_and_variance" tells whether a type has the member. The formula is in the documentation of each member.
+
+Two cases are kept apart by the returned value. A moment that does not exist is `NaN`; an infinite moment is \f$+\infty\f$, and so is a finite one above the largest double, as for a lognormal whose logarithm has a large variance. The single distributions with a moment that is infinite or does not exist are these, with \f$\nu\f$ the degrees of freedom:
+
+| Distribution | Mean | Variance |
+|---|---|---|
+| Cauchy | does not exist | does not exist |
+| `student_t1_distrib`, `skewt_distrib`, \f$1 < \nu \le 2\f$ | finite | infinite |
+| `student_t1_distrib`, `skewt_distrib`, \f$\nu \le 1\f$ | does not exist | does not exist |
+
+A finite mixture and a mixture with atoms have the member when the distribution they are built from has it, and so does a distribution with held parameters. With weights \f$\pi_k\f$, means \f$m_k\f$ and variances \f$v_k\f$ of the parts, both mixtures compute
+\f[
+\mathbb{E}[Y] = \sum_k \pi_k m_k, \qquad \operatorname{Var}(Y) = \sum_k \pi_k v_k + \sum_{j < k} \pi_j \pi_k (m_j - m_k)^2,
+\f]
+where no term is subtracted. A part with an infinite variance makes the variance \f$+\infty\f$, a part without a mean makes both moments `NaN`, and a part whose weight is 0 in double precision does not count. The member is absent from the von Mises distribution, whose observation is an angle, from the penalty distributions `mcp_distrib` and `scad_distrib`, and from the truncated, censored and transformed distributions.
+
+Largest errors against references computed with mpmath (2023) from the density or the mass by `tools/reference/distrib_moments.py`, on gcc, in units of \f$2^{-52}\f$: of the mean relative to the larger of its absolute value and the standard deviation, of the variance relative to itself.
+
+| Distribution | Mean | Variance |
+|---|---|---|
+| `weibull_distrib`, shape from 0.05 to \f$10^6\f$ | 0 | 15.1 |
+| `skewt_distrib`, \f$\nu\f$ from \f$1 + 2^{-20}\f$ to 100 | 1.6 | 6.5 |
+| `lognormal1_distrib` | 2.1 | 1.4 |
+| `enet_distrib` | 0 | 1.6 |
+| the other single distributions | 0.3 | 0.8 |
+| finite mixtures | 0.9 | 1.0 |
+| mixtures with atoms | 0.8 | 3.5 |
+
+For a discrete distribution with adjusted atoms, the variance loses digits when the parent has almost all its mass at the adjusted points and the atoms have little: the moments of the parent without that mass come from a subtraction.
 
 ## Symmetric tensors and combinatorial helpers
 
@@ -125,10 +159,11 @@ void evaluate_gaussian_kernel(Kokkos::View<const double*> y,
 
 ## Module types and functions
 
-In `laplace::distrib`, the enumeration \ref laplace::distrib::distrib_kind "distrib_kind" distinguishes `continuous` and `discrete` distributions, \ref laplace::distrib::distrib_param_info "distrib_param_info" describes natural parameter properties, and \ref laplace::distrib::distrib_kinks "distrib_kinks" records non-smooth points and continuity orders. Packed derivative storage is provided by \ref laplace::distrib::sym_tensor "sym_tensor" and \ref laplace::distrib::expected_info_tensor "expected_info_tensor", using the constants \ref laplace::distrib::distrib_infinity "distrib_infinity" for infinite bounds and \ref laplace::distrib::infinitely_smooth "infinitely_smooth" for \f$C^\infty\f$ regularity. Tensor sizing and indexing are computed by \ref laplace::distrib::binomial_coef "binomial_coef()", \ref laplace::distrib::sym_tensor_size "sym_tensor_size()", and \ref laplace::distrib::sym_tensor_position "sym_tensor_position()", and atom metadata is queried through \ref laplace::distrib::distrib_n_atoms "distrib_n_atoms()", \ref laplace::distrib::distrib_atom_point "distrib_atom_point()", and \ref laplace::distrib::distrib_atom_log_mass "distrib_atom_log_mass()".
+In `laplace::distrib`, the enumeration \ref laplace::distrib::distrib_kind "distrib_kind" distinguishes `continuous` and `discrete` distributions, \ref laplace::distrib::distrib_param_info "distrib_param_info" describes natural parameter properties, and \ref laplace::distrib::distrib_kinks "distrib_kinks" records non-smooth points and continuity orders. The mean and the variance are returned in a \ref laplace::distrib::distrib_mean_variance "distrib_mean_variance". Packed derivative storage is provided by \ref laplace::distrib::sym_tensor "sym_tensor" and \ref laplace::distrib::expected_info_tensor "expected_info_tensor", using the constants \ref laplace::distrib::distrib_infinity "distrib_infinity" for infinite bounds and \ref laplace::distrib::infinitely_smooth "infinitely_smooth" for \f$C^\infty\f$ regularity. Tensor sizing and indexing are computed by \ref laplace::distrib::binomial_coef "binomial_coef()", \ref laplace::distrib::sym_tensor_size "sym_tensor_size()", and \ref laplace::distrib::sym_tensor_position "sym_tensor_position()", and atom metadata is queried through \ref laplace::distrib::distrib_n_atoms "distrib_n_atoms()", \ref laplace::distrib::distrib_atom_point "distrib_atom_point()", and \ref laplace::distrib::distrib_atom_log_mass "distrib_atom_log_mass()".
 
 ## References
 
 - T. J. Dekker (1971), A floating-point technique for extending the available precision, Numerische Mathematik, 18(3), 224–242. https://doi.org/10.1007/bf01397083
 - E. L. Lehmann and G. Casella (1998), Theory of Point Estimation, 2nd edition, Springer. https://doi.org/10.1007/b98854
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
 */

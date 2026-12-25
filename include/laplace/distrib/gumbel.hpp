@@ -472,6 +472,13 @@ struct gumbel_distrib {
   LAPLACE_HD double center() const { return mu; }
   /// Typical spread (\f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \brief Mean \f$\mu + \gamma_E\sigma\f$ and variance \f$\pi^2\sigma^2/6\f$ of the law, with \f$\gamma_E\f$ Euler's constant.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {mu + 0.57721566490153286061 * sigma, 1.6449340668482264365 * (sigma * sigma)};
+  }
 
   /**
    * \ingroup distrib_gumbel

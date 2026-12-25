@@ -254,6 +254,12 @@ struct binomial_distrib {
   /// \ingroup distrib_binomial
   /// \brief Typical spread (\f$\sqrt{n\mu(1-\mu)}\f$).
   LAPLACE_HD double scale() const { return Kokkos::sqrt(size * mu * (1.0 - mu)); }
+  /**
+   * \ingroup distrib_binomial
+   * \brief Mean \f$n\mu\f$ and variance \f$n\mu(1 - \mu)\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {size * mu, size * mu * (1.0 - mu)}; }
   /// \ingroup distrib_binomial
   /// \brief Non-smooth points in parameter \f$\mu\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

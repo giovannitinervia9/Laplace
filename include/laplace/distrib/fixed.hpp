@@ -805,6 +805,15 @@ struct fixed_distrib<D, C...> : detail_fixed::forwarded_y_regularity<D, D::kind>
   LAPLACE_HD double center() const { return parent.center(); }
   /// \brief Rough spread, for placing a quadrature. \return The parent's.
   LAPLACE_HD double scale() const { return parent.scale(); }
+  /**
+   * \brief Mean and variance of the law, the parent's. Declared only when the parent declares them.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const
+    requires(declares_mean_and_variance<D>)
+  {
+    return parent.mean_and_variance();
+  }
   /// \brief Non-smooth points of \f$\log f\f$ in \f$y\f$, the parent's. \return The kinks.
   LAPLACE_HD distrib_kinks y_kinks() const { return parent.y_kinks(); }
   /**

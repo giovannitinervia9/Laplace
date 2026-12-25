@@ -691,6 +691,12 @@ struct beta_distrib {
   /// \brief Typical spread (the standard deviation \f$\sqrt{\mu(1 - \mu)/(\phi + 1)}\f$).
   /// \return Standard deviation.
   LAPLACE_HD double scale() const { return Kokkos::sqrt(mu * (1.0 - mu) / (phi + 1.0)); }
+  /**
+   * \ingroup distrib_beta
+   * \brief Mean \f$\mu\f$ and variance \f$\mu(1 - \mu)/(1 + \phi)\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 - mu) / (1.0 + phi)}; }
   /// \ingroup distrib_beta
   /// \brief Non-smooth points in the parameters (none).
   /// \return Empty `distrib_kinks`.

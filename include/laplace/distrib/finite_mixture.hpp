@@ -370,6 +370,32 @@ struct finite_mixture_distrib : detail_finite_mixture::observation_regularity<D,
     }
     return Kokkos::sqrt(v);
   }
+  /**
+   * \brief Mean \f$\sum_k \pi_k m_k\f$ and variance \f$\sum_k \pi_k v_k + \sum_{j < k} \pi_j \pi_k (m_j - m_k)^2\f$ of the mixture.
+   *
+   * \f$m_k\f$ and \f$v_k\f$ are the components' own; the member is declared only when the component family has them.
+   * A component with an infinite variance makes the variance \f$+\infty\f$, and one without a mean (NaN) makes both moments NaN.
+   * A component whose weight is 0 in double precision does not count.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const
+    requires(declares_mean_and_variance<D>)
+  {
+    double w[K], m[K];
+    log_weights(w);
+    distrib_mean_variance r{0.0, 0.0};
+    for (int k = 0; k < K; ++k) {
+      w[k] = math::exp(w[k]);
+      if (w[k] == 0.0) continue;  // 0 times an infinite variance would be NaN
+      const distrib_mean_variance c = component[k].mean_and_variance();
+      m[k] = c.mean;
+      r.mean += w[k] * c.mean;
+      r.variance += w[k] * c.variance;
+      for (int j = 0; j < k; ++j)  // equal means add nothing, two infinite ones included
+        if (w[j] != 0.0 && m[j] != m[k]) r.variance += w[j] * w[k] * ((m[k] - m[j]) * (m[k] - m[j]));
+    }
+    return r;
+  }
   /// The components' kinks in \f$y\f$, together (at most 8 points).
   LAPLACE_HD distrib_kinks y_kinks() const {
     distrib_kinks r;

@@ -666,6 +666,14 @@ struct betabinom_distrib {
   LAPLACE_HD double scale() const {
     return Kokkos::sqrt(size * mu * (1.0 - mu) * (1.0 + (size - 1.0) * sigma / (1.0 + sigma)));
   }
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Mean \f$n\mu\f$ and variance \f$n\mu(1 - \mu)(1 + n\sigma)/(1 + \sigma)\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {size * mu, size * mu * (1.0 - mu) * ((1.0 + size * sigma) / (1.0 + sigma))};
+  }
   /// \ingroup distrib_betabinom
   /// \brief Non-smooth points in the parameters (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

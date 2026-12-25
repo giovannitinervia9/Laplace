@@ -1035,6 +1035,14 @@ struct enet_distrib {
   }
   /**
    * \ingroup distrib_enet
+   * \brief Mean \f$\mu\f$ and variance \f$-2\,\partial A/\partial c\f$ of the law, with \f$A\f$ the logarithm of the normalizing constant and \f$c = \lambda(1 - \alpha)\f$.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {mu, detail_enet::variance_ac(lambda * alpha, lambda * (1.0 - alpha))};
+  }
+  /**
+   * \ingroup distrib_enet
    * \brief Non-smooth points in parameter \f$\theta_j\f$ at observation \f$y\f$: \f$\mu = y\f$
    * (with \c continuous_order \f$= 0\f$) for \f$j = 0\f$, and none for \c lambda and \c alpha.
    * \param j Parameter index (\f$0\f$ for \c mu, \f$1\f$ for \c lambda, \f$2\f$ for \c alpha).

@@ -763,6 +763,12 @@ struct powerexp_distrib {
   /// \ingroup distrib_powerexp
   /// \brief Typical spread (\f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \ingroup distrib_powerexp
+   * \brief Mean \f$\mu\f$ and variance \f$\sigma^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, sigma * sigma}; }
 
   /**
    * \ingroup distrib_powerexp

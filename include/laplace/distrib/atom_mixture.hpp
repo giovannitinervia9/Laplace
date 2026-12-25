@@ -1107,6 +1107,70 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   LAPLACE_HD double center() const { return parent.center(); }
   /// \brief Rough spread, for placing a quadrature. \return The parent's.
   LAPLACE_HD double scale() const { return parent.scale(); }
+  /**
+   * \brief Mean and variance of the mixture of the atoms and the parent's cell.
+   *
+   * With \f$\pi_i\f$ the masses of the cells, \f$x_i\f$ the atoms and, for the parent's cell, the mean \f$x_N\f$ and the variance
+   * \f$v_N\f$ of the parent without its mass at the adjusted points, the mean is \f$\sum_i \pi_i x_i\f$ and the variance
+   * \f$\pi_N v_N + \sum_{j < i} \pi_i \pi_j (x_i - x_j)^2\f$. Declared only when the parent declares them.
+   *
+   * An infinite variance of the parent makes the variance \f$+\infty\f$. A cell whose mass is 0 in double precision does not count.
+   *
+   * Over a discrete parent with adjusted points \f$v_N\f$ is a difference: when the parent has almost all its mass on those
+   * points and the atoms have little, the variance loses digits.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const
+    requires(declares_mean_and_variance<D>)
+  {
+    constexpr int N = n_atom_points;
+    double w[7], q[N], x[N + 1];
+    log_cells(w);
+    for (int i = 0; i <= N; ++i) w[i] = math::exp(w[i]);
+    const distrib_mean_variance p = parent.mean_and_variance();
+    double mean_n = p.mean, var_n = p.variance;  // of the parent off the adjusted points
+    if constexpr (D::kind == distrib_kind::discrete) {
+      constexpr bool md[] = {(M == atom_mode::inflated)...};
+      double removed = 0.0, sum = p.mean, last = 0.0;
+      int n_removed = 0;
+      for (int i = 0; i < N; ++i) {
+        const double lq = md[i] ? -distrib_infinity : parent_log_value(point[i]);
+        q[i] = math::exp(lq);
+        if (q[i] == 0.0) continue;
+        removed += q[i];
+        sum -= q[i] * point[i];
+        last = lq;
+        ++n_removed;
+      }
+      if (n_removed > 0) {
+        const double R = n_removed == 1 ? -Kokkos::expm1(last) : 1.0 - removed;
+        mean_n = sum / R;
+        // the parent's variance is that of the mixture of the removed points and the rest
+        if (p.variance < distrib_infinity) {
+          double v = p.variance;
+          for (int i = 0; i < N; ++i) {
+            if (q[i] == 0.0) continue;
+            v -= R * q[i] * ((mean_n - point[i]) * (mean_n - point[i]));
+            for (int j = 0; j < i; ++j) v -= q[i] * q[j] * ((point[i] - point[j]) * (point[i] - point[j]));
+          }
+          var_n = v / R;
+        }
+      }
+    } else {
+      (void)q;
+    }
+    for (int i = 0; i < N; ++i) x[i] = point[i];
+    x[N] = mean_n;
+    // a mass of 0 is skipped: 0 times an infinite moment would be NaN
+    distrib_mean_variance r{0.0, w[N] == 0.0 ? 0.0 : w[N] * var_n};
+    for (int i = 0; i <= N; ++i) {
+      if (w[i] == 0.0) continue;
+      r.mean += w[i] * x[i];
+      for (int j = 0; j < i; ++j)
+        if (w[j] != 0.0 && x[j] != x[i]) r.variance += w[i] * w[j] * ((x[i] - x[j]) * (x[i] - x[j]));
+    }
+    return r;
+  }
 
   /**
    * \brief Non-smooth points of \f$\log f\f$ in \f$y\f$, the parent's; an atom is not one of them.

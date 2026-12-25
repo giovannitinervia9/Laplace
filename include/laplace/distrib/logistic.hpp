@@ -406,6 +406,13 @@ struct logistic_distrib {
   /// Typical spread (\f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
   /**
+   * \brief Mean \f$\mu\f$ and variance \f$\pi^2\sigma^2/3\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {mu, 3.2898681336964528729 * (sigma * sigma)};
+  }
+  /**
    * \ingroup distrib_logistic
    * \brief Non-smooth points in parameter \f$\theta_j\f$ for observation \f$y\f$: none, for both parameters.
    * \return Kinks descriptor \c distrib_kinks with \c count = 0.

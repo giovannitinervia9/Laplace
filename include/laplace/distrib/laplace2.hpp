@@ -430,6 +430,11 @@ struct laplace2_distrib {
   LAPLACE_HD double center() const { return mu; }
   /// Typical spread, the scale \f$1/\lambda\f$.
   LAPLACE_HD double scale() const { return 1.0 / lambda; }
+  /**
+   * \brief Mean \f$\mu\f$ and variance \f$2/\lambda^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, 2.0 / lambda / lambda}; }
 
   /**
    * \ingroup distrib_laplace2

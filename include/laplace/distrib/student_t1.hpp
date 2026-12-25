@@ -772,6 +772,17 @@ struct student_t1_distrib {
   /// Typical spread (scale \f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
   /**
+   * \brief Mean \f$\mu\f$ and variance \f$\sigma^2\nu/(\nu - 2)\f$ of the law.
+   *
+   * The mean exists for \f$\nu > 1\f$ and is NaN at or below it, where it does not exist, nor does the variance.
+   * For \f$1 < \nu \le 2\f$ the variance is \f$+\infty\f$.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    if (!(nu > 1.0)) return {math::detail::quiet_nan(), math::detail::quiet_nan()};
+    return {mu, nu > 2.0 ? sigma * sigma * (nu / (nu - 2.0)) : distrib_infinity};
+  }
+  /**
    * \ingroup distrib_student_t1
    * \brief Return parameter-domain non-smooth points (none for Student t).
    * \return Empty kink list.

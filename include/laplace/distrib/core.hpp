@@ -24,6 +24,7 @@
 //   param_values()                (host; required with at_unit) the parameters read back, the
 //                                 inverse of at_unit in theta; without it the leading doubles
 //                                 (distrib_param_values)
+//   mean_and_variance()           (optional) the first two moments in closed form
 //   n_atoms, atom_point(i)        (optional) points carrying mass beyond what kind implies,
 //   atom_log_mass(i)              read through distrib_n_atoms() and its two companions
 //   param_kinks(j, y)             points of theta_j, placed by y, at which l is not smooth
@@ -41,6 +42,7 @@
 #include <Kokkos_NumericTraits.hpp>
 
 #include <array>
+#include <concepts>
 #include <cstring>
 #include <limits>
 #include <type_traits>
@@ -211,6 +213,34 @@ LAPLACE_HD double distrib_atom_log_mass(const D& d, int i) {
   if constexpr (requires { d.atom_log_mass(i); }) return d.atom_log_mass(i);
   else return (void)d, (void)i, -distrib_infinity;
 }
+
+// Mean and variance. A law whose first two moments have a closed form declares
+//   LAPLACE_HD distrib_mean_variance mean_and_variance() const;
+// The other laws declare nothing, and a caller integrates (moment_by_integral, generic_expectation.hpp).
+/**
+ * \ingroup distrib_core
+ * \brief Mean and variance of a law of one number, returned by its member `mean_and_variance()`.
+ *
+ * A moment that does not exist is NaN, and so is a variance without a mean. An infinite moment is \f$+\infty\f$, and so is a
+ * finite one above the largest double; the documentation of each law says where its variance is infinite.
+ */
+struct distrib_mean_variance {
+  /// \f$\mathbb{E}[Y]\f$.
+  double mean;
+  /// \f$\mathbb{E}[(Y - \mathbb{E}[Y])^2]\f$.
+  double variance;
+};
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution has its mean and variance in closed form (a member `mean_and_variance()`).
+ * \tparam D Distribution type.
+ * \see distrib_mean_variance
+ */
+template <class D>
+concept declares_mean_and_variance = requires(const D d) {
+  { d.mean_and_variance() } -> std::same_as<distrib_mean_variance>;
+};
 
 // Data fields: values a distribution needs that are data, not parameters (the size of the
 // binomial). A distribution that has them declares n_data and data_fields[] and keeps them as

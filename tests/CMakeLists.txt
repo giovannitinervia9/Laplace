@@ -52,6 +52,11 @@ set(LAPLACE_TEST_SOURCES
   math/test_psi_remainder.cpp
   distrib/test_pilot.cpp
   distrib/test_generic.cpp
+  distrib/test_moments_real.cpp
+  distrib/test_moments_positive.cpp
+  distrib/test_moments_counts.cpp
+  distrib/test_moments_student.cpp
+  distrib/test_moments_wrappers.cpp
   distrib/test_gaussian2.cpp
   distrib/test_gaussian3.cpp
   distrib/test_cauchy.cpp

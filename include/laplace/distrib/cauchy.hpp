@@ -456,6 +456,13 @@ struct cauchy_distrib {
   /// Typical spread (\f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
   /**
+   * \brief Mean and variance of the law: both NaN, since a Cauchy variable has no mean and so no variance.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    return {math::detail::quiet_nan(), math::detail::quiet_nan()};
+  }
+  /**
    * \ingroup distrib_cauchy
    * \brief Non-smooth points in parameter \f$\theta_j\f$ for observation \f$y\f$: none, for both parameters.
    * \return Kinks descriptor \c distrib_kinks with \c count = 0.

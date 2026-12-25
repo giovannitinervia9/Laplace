@@ -722,6 +722,11 @@ struct invgauss_distrib {
   LAPLACE_HD double center() const { return mu; }
   /// Rough spread: the standard deviation \f$\sqrt{\phi\mu^3}\f$.
   LAPLACE_HD double scale() const { return Kokkos::sqrt(phi * mu * mu * mu); }
+  /**
+   * \brief Mean \f$\mu\f$ and variance \f$\phi\mu^3\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, phi * mu * mu * mu}; }
   /// No non-smooth points in either parameter.
   LAPLACE_HD distrib_kinks param_kinks(int /*j*/, double /*y*/) const { return distrib_kinks{}; }
   /// No non-smooth points in y.

@@ -449,6 +449,12 @@ struct laplace1_distrib {
   /// \ingroup distrib_laplace1
   /// \brief Typical spread (\f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \ingroup distrib_laplace1
+   * \brief Mean \f$\mu\f$ and variance \f$2\sigma^2\f$ of the law.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, 2.0 * sigma * sigma}; }
   // mu: kink at y, continuous (order 0); sigma: none
   /**
    * \ingroup distrib_laplace1

@@ -454,6 +454,16 @@ struct student_t2_distrib {
   /// Typical spread (standard deviation \f$\sigma\f$).
   LAPLACE_HD double scale() const { return sigma; }
   /**
+   * \brief Mean \f$\mu\f$ and variance \f$\sigma^2\f$ of the law.
+   *
+   * Both are NaN outside the domain \f$\nu > 2\f$, where no law has the standard deviation \f$\sigma\f$.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    if (!(nu > 2.0)) return {math::detail::quiet_nan(), math::detail::quiet_nan()};
+    return {mu, sigma * sigma};
+  }
+  /**
    * \ingroup distrib_student_t2
    * \brief Return parameter-domain non-smooth points (none for Student t).
    * \return Empty kink list.

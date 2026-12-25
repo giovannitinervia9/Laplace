@@ -59,6 +59,7 @@
 #include <laplace/math/chain_pair.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/incomplete_beta_deriv.hpp>
+#include <laplace/math/stirling.hpp>
 #include <laplace/math/student.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -519,6 +520,25 @@ struct skewt_distrib {
   LAPLACE_HD double center() const { return mu; }
   /// \brief Typical spread \f$\sigma\f$ used by generic quadrature and root-finding helpers.
   LAPLACE_HD double scale() const { return sigma; }
+  /**
+   * \brief Mean \f$\mu + \sigma b\delta\f$ and variance \f$\sigma^2(\nu/(\nu - 2) - b^2\delta^2)\f$ of the law.
+   *
+   * Here \f$\delta = \alpha/\sqrt{1 + \alpha^2}\f$ and \f$b = \sqrt{\nu/\pi}\,\Gamma((\nu - 1)/2)/\Gamma(\nu/2)\f$
+   * (Azzalini and Capitanio, 2003).
+   * The mean exists for \f$\nu > 1\f$ and is NaN at or below it, where it does not exist, nor does the variance.
+   * For \f$1 < \nu \le 2\f$ the variance is \f$+\infty\f$.
+   * \return The two moments.
+   */
+  LAPLACE_HD distrib_mean_variance mean_and_variance() const {
+    if (!(nu > 1.0)) return {math::detail::quiet_nan(), math::detail::quiet_nan()};
+    // Gamma((nu - 1)/2) = Gamma((nu + 1)/2) 2/(nu - 1): nothing is lost as nu tends to 1
+    const double b = Kokkos::sqrt(nu / 3.14159265358979323846) * math::exp(math::lgamma_half_ratio(0.5 * nu)) *
+                     (2.0 / (nu - 1.0));
+    const double a = Kokkos::fabs(alpha);
+    const double bd = b * (a > 1.0 ? 1.0 / Kokkos::sqrt(1.0 + (1.0 / a) * (1.0 / a)) : a / Kokkos::sqrt(1.0 + a * a));
+    return {mu + (alpha < 0.0 ? -sigma : sigma) * bd,
+            nu > 2.0 ? sigma * sigma * (nu / (nu - 2.0) - bd * bd) : distrib_infinity};
+  }
   /// \brief Return non-smooth points in parameter \p j (empty: smooth everywhere in \f$(\mu, \sigma, \alpha, \nu)\f$).
   LAPLACE_HD distrib_kinks param_kinks(int /*j*/, double /*y*/) const { return distrib_kinks{}; }
   /// \brief Return non-smooth points in \f$y\f$ (empty: infinitely smooth on \f$\mathbb{R}\f$).
