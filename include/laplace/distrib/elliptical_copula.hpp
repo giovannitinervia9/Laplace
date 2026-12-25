@@ -1,4 +1,4 @@
-// elliptical_copula_distrib<E, D...>: Gaussian copula with heterogeneous
+// elliptical_copula_distrib<E, D...>: Gaussian or Student t copula with heterogeneous
 // univariate continuous margins chosen at runtime from the compiled list D...
 //
 // With normal scores z_k = Phi^-1(F_k(y_k; theta_k)), z = (z_1, ..., z_d),
@@ -10,6 +10,14 @@
 //
 // All P = sum_k p_k + q parameters are concatenated in a single dense parameter
 // vector (theta_1, ..., theta_d, eta).
+//
+// Student t copula (E = mvstudent_t1_distrib<S> or mvstudent_t2_distrib<S>), nu degrees of freedom:
+// with z_k = T_nu^-1(F_k(y_k; theta_k)),
+//
+//   log p(y; theta_1, ..., theta_d, eta, nu)
+//     = log t_d(z; R, nu) + sum_k [ log f_k(y_k; theta_k) - log t_nu(z_k) ],
+//
+// and nu is the last parameter.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -22,8 +30,11 @@
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/distrib/mvstudent_t1.hpp>
+#include <laplace/distrib/mvstudent_t2.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/normal.hpp>
+#include <laplace/math/student.hpp>
 #include <laplace/pdmat/core.hpp>
 #include <laplace/pdmat/log_cholesky_map.hpp>
 
@@ -58,6 +69,24 @@ struct elliptical_part<mvgaussian2_distrib<S>> {
   using inner_law = mvgaussian2_distrib<detail_mv_unit::log_chol>;
   using unit = mv_unit_kernel<inner_law>;
 };
+
+template <pdmat::pdmat_structure S>
+struct elliptical_part<mvstudent_t1_distrib<S>> {
+  using structure_type = S;
+  static constexpr bool precision = false;
+  static constexpr bool student = true;
+};
+
+template <pdmat::pdmat_structure S>
+struct elliptical_part<mvstudent_t2_distrib<S>> {
+  using structure_type = S;
+  static constexpr bool precision = true;
+  static constexpr bool student = true;
+};
+
+// whether the copula of E is the Student t one, whose last parameter is nu
+template <class E>
+concept student_part = requires { requires elliptical_part<E>::student; };
 
 template <class S>
 concept has_unit_diagonal_inverse = requires {
@@ -124,7 +153,7 @@ constexpr void check_margin() {
 
 /**
  * \ingroup distrib_elliptical_copula
- * \brief Gaussian copula distribution with continuous univariate margins selected from `D...`.
+ * \brief Gaussian or Student t copula distribution with continuous univariate margins selected from `D...`.
  *
  * Models \f$Y = (Y_1, \dots, Y_d)\f$ whose normal scores \f$z_k = \Phi^{-1}(F_k(Y_k; \theta_k))\f$
  * follow a zero-mean multivariate Gaussian with correlation matrix \f$R(\eta)\f$ (covariance form
@@ -132,13 +161,20 @@ constexpr void check_margin() {
  * (precision form `mvgaussian2_distrib<S>` with `S::unit_diagonal_inverse`). All \f$P = \sum_k p_k + q\f$
  * parameters are stored in one dense vector \f$(\theta_1, \dots, \theta_d, \eta)\f$.
  *
- * \tparam E Elliptical Gaussian coupling (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`).
+ * With `mvstudent_t1_distrib<S>` or `mvstudent_t2_distrib<S>` the scores are
+ * \f$z_k = T_\nu^{-1}(F_k(Y_k; \theta_k))\f$ and follow a multivariate Student t with \f$\nu\f$ degrees of
+ * freedom; the parameters are \f$(\theta_1, \dots, \theta_d, \eta, \nu)\f$.
+ *
+ * \tparam E Elliptical coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, `mvstudent_t1_distrib<S>` or
+ * `mvstudent_t2_distrib<S>`).
  * \tparam D Compiled list of univariate continuous margin distribution types.
  */
 template <class E, class... D>
 struct elliptical_copula_distrib {
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
   static constexpr bool precision = detail_copula::elliptical_part<E>::precision;
+  /// Whether the copula is the Student t one, with the degrees of freedom \f$\nu\f$ as last parameter.
+  static constexpr bool student = detail_copula::student_part<E>;
 
   static_assert(sizeof...(D) >= 1, "elliptical_copula_distrib: at least one margin type is required");
   static_assert((true && ... && (detail_copula::check_margin<D>(), true)));
@@ -240,10 +276,10 @@ struct elliptical_copula_distrib {
     return off;
   }
 
-  /// Total number of scalar parameters \f$P = \sum_k p_k + q\f$.
+  /// Total number of scalar parameters: \f$P = \sum_k p_k + q\f$, plus 1 for a Student t copula.
   LAPLACE_HD int param_size(int j) const {
     (void)j;
-    return margin_param_offset(structure.dim) + structure.n_params();
+    return margin_param_offset(structure.dim) + structure.n_params() + (student ? 1 : 0);
   }
 
   /// Offset of parameter slot \p j (always 0).
@@ -322,7 +358,9 @@ struct elliptical_copula_distrib {
    * \brief Evaluate derivatives of the log-density with respect to \f$y\f$ (`J = 0` or `J = 1, A = 0`).
    *
    * Returns `false` for `K >= 1`. For `J = 1, K = 0, A = 0`, computes
-   * \f$\partial_{y_k} \ell = \partial_{y_k} \log f_k + (z_k - (R^{-1} z)_k) \frac{\partial z_k}{\partial y_k}\f$.
+   * \f$\partial_{y_k} \ell = \partial_{y_k} \log f_k + (z_k - (R^{-1} z)_k) \frac{\partial z_k}{\partial y_k}\f$
+   * for the Gaussian copula; for the Student t one the factor of \f$\partial z_k / \partial y_k\f$ is the derivative in
+   * \f$z_k\f$ of \f$\log t_d(z; R, \nu) - \log t_\nu(z_k)\f$.
    */
   template <int J, int K, int... A>
   LAPLACE_HD bool logpdf_dy_dk(const state_type& st, const double* y, const double* par, const int* idx, double* out,
@@ -354,15 +392,18 @@ struct elliptical_copula_distrib {
       int off = 0;
       for (int k = 0; k < d; ++k) {
         const double yk = y[k];
-        const double zk = u.z[k];
-        const double fk = u.fk[k];
-        const double l1k = u.l1[k];
+        double slope;  // (d l / d z_k) dz_k / dy_k
+        if constexpr (student) {
+          slope = kern.score_slope(u, k);
+        } else {
+          const double zk = u.z[k];
+          const double dz_dy = math::exp(u.fk[k] + 0.5 * zk * zk + detail_normal_score::half_log_2pi);
+          slope = (zk - u.l1[k]) * dz_dy;
+        }
         prototypes.visit(margin[k], [&](const auto& proto) {
           using Dk = std::remove_cvref_t<decltype(proto)>;
           const Dk dk = detail_copula::make_law(proto, par + off);
-          const double df_dy = detail_normal_score::eval_logpdf_dy_dk<1, 0>(dk, yk)[0];
-          const double dz_dy = math::exp(fk + 0.5 * zk * zk + detail_normal_score::half_log_2pi);
-          out[k] = df_dy + (zk - l1k) * dz_dy;
+          out[k] = detail_normal_score::eval_logpdf_dy_dk<1, 0>(dk, yk)[0] + slope;
           off += Dk::n_params;
         });
       }
@@ -376,7 +417,7 @@ struct elliptical_copula_distrib {
    * \f$\theta_k\f$ is distrib_start_value() of the law of component \f$k\f$ on the sample
    * \f$y_{0k}, \dots, y_{n-1,k}\f$, and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix.
    * The correlation of the sample is not read: explanatory variables shared by the components change it, even
-   * in sign. Host-only.
+   * in sign. The degrees of freedom of a Student t copula start at 5. Host-only.
    *
    * \param y Sample of `n` units, `dim()` values per unit, unit after unit.
    * \param n Number of units.
@@ -402,6 +443,7 @@ struct elliptical_copula_distrib {
     std::vector<double> identity(static_cast<std::size_t>(pdmat::packed_size(d)), 0.0);
     for (int k = 0; k < d; ++k) identity[pdmat::packed_index(k, k)] = 1.0;
     structure.params_from_matrix(identity.data(), par);
+    if constexpr (student) par[structure.n_params()] = 5.0;
   }
 
   /// Number of workspace doubles required by `rng()`.
@@ -445,6 +487,18 @@ struct elliptical_copula_distrib {
         z[i] = t;
       }
     }
+    if constexpr (student) {
+      const double nu = par[eta_off + structure.n_params()];
+      const double sw = Kokkos::sqrt(2.0 * standard_gamma_by_inversion(0.5 * nu, src) / nu);
+      for (int k = 0; k < d; ++k) z[k] /= sw;
+    }
+    const auto log_cdf = [&](double t) {  // of a score, at t <= 0
+      if constexpr (student) {
+        return math::log_student_cdf(t, par[eta_off + structure.n_params()]);
+      } else {
+        return math::log_Phi(t);
+      }
+    };
 
     int off = 0;
     for (int k = 0; k < d; ++k) {
@@ -452,8 +506,8 @@ struct elliptical_copula_distrib {
       prototypes.visit(margin[k], [&](const auto& proto) {
         using Dk = std::remove_cvref_t<decltype(proto)>;
         const Dk dk = detail_copula::make_law(proto, par + off);
-        y[k] = (zk <= 0.0) ? distrib_quantile_from_log(dk, math::log_Phi(zk))
-                           : distrib_quantile_from_log_upper(dk, math::log_Phi(-zk));
+        y[k] = (zk <= 0.0) ? distrib_quantile_from_log(dk, log_cdf(zk))
+                           : distrib_quantile_from_log_upper(dk, log_cdf(-zk));
         off += Dk::n_params;
       });
     }
@@ -463,3 +517,4 @@ struct elliptical_copula_distrib {
 }  // namespace laplace::distrib
 
 #include <laplace/distrib/detail/elliptical_copula_unit.hpp>
+#include <laplace/distrib/detail/student_copula_unit.hpp>

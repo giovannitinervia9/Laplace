@@ -13,8 +13,9 @@
 namespace copula_unit_test {
 
 template <class Copula>
-void check_copula_cases(const Copula& law, const char* name, const char* form, const double (&bound)[6]) {
-  const std::string path = std::string(LAPLACE_REFERENCE_DIR) + "/distrib_elliptical_copula.csv";
+void check_copula_cases(const Copula& law, const char* name, const char* form, const double (&bound)[6],
+                        const char* file = "distrib_elliptical_copula.csv") {
+  const std::string path = std::string(LAPLACE_REFERENCE_DIR) + "/" + file;
   const auto cases = mv_unit_test::read_cases(path, name, form);
   REQUIRE(!cases.empty());
 

@@ -1,6 +1,6 @@
 /**
-\defgroup distrib_elliptical_copula Gaussian copula
-\brief Gaussian copula distribution with heterogeneous continuous univariate margins selected at runtime from a compiled list.
+\defgroup distrib_elliptical_copula Gaussian and Student t copulas
+\brief Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins selected at runtime from a compiled list.
 
 Defined in `<laplace/distrib/elliptical_copula.hpp>` as \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>", in namespace `laplace::distrib`, with specialized unit-derivative kernel \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>". It follows the interface of \ref distrib_multivariate "Multivariate". Every member and kernel function is marked `LAPLACE_HD` for execution on host CPUs and inside Kokkos kernels on the device. Against \f$260\f$-digit `mpmath` references on `gcc`, derivative outputs through order \f$4\f$ stay within \f$23.3\f$ units of \f$2^{-52}\f$ times the largest entry of each output on `unstructured_corr_pdmat`, `ar1_pdmat`, and `unit_diagonal_inverse_pdmat<ar1_pdmat>`, and reach \f$403\f$ units on `matrix_log_corr_pdmat`.
 
@@ -34,6 +34,24 @@ In the fitting engine (\ref engine_vector_rows "vector-response row passes"), `e
 ## Starting values
 
 `start_value(y, n, par)` computes starting parameters on the host from a sample of \f$n\f$ units stored unit after unit. \f$\theta_k\f$ is the own start of the law of component \f$k\f$ on the \f$k\f$-th column (\ref distrib_start "Starting values"), and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix, so that every correlation starts at \f$0\f$. The correlation of the sample is not used, because explanatory variables shared by the components change it: two components whose means grow with the same variable look positively correlated even when their correlation at a given value of that variable is negative. `start_value()` throws `std::invalid_argument` when the law of a component declares no start (such as \ref distrib_finite_mixture "finite_mixture_distrib"), naming the component and the position of its law in `D...`.
+
+## Student copula
+
+With `E = mvstudent_t1_distrib<S>` (\ref distrib_mvstudent_t1 "mvstudent_t1", correlation matrix, `S::unit_diagonal`) or `E = mvstudent_t2_distrib<S>` (\ref distrib_mvstudent_t2 "mvstudent_t2", its inverse, `S::unit_diagonal_inverse`), the components are joined through the Student scores \f$z_k = T_\nu^{-1}(F_k(y_k; \theta_k))\f$ (\ref distrib_student_score "Student score"), where \f$T_\nu\f$ is the distribution function of the standard Student \f$t\f$ law with \f$\nu\f$ degrees of freedom:
+\f[
+\ell(y; \theta_0, \dots, \theta_{d-1}, \eta, \nu) = \log t_d\bigl(z; R(\eta), \nu\bigr) + \sum_{k=0}^{d-1} \bigl[\log f_k(y_k; \theta_k) - \log t_\nu(z_k)\bigr],
+\f]
+with \f$t_d(\cdot; R, \nu)\f$ the \f$d\f$-variate Student \f$t\f$ density of location \f$0\f$ and scale matrix \f$R\f$, and \f$t_\nu\f$ the univariate density. The components keep their own laws \f$F_k\f$, and \f$\nu > 0\f$ is real and concerns the dependence only. It is the last entry of `par`, so \f$P = \sum_k p_k + q + 1\f$, and it can have its own linear predictor, through a logarithmic link. The member `student` tells the two copulas apart.
+
+What the Student \f$t\f$ copula adds is dependence in the tails: two components are extreme together more often than under a Gaussian copula with the same \f$R\f$, the more so the smaller \f$\nu\f$. It has these limits.
+
+- One \f$\nu\f$ serves all the pairs of components, and the lower and the upper tail have the same dependence.
+- With \f$R\f$ the identity the components are uncorrelated in their scores, but they are not independent.
+- As \f$\nu \to \infty\f$ the law tends to the Gaussian copula and the log-density no longer depends on \f$\nu\f$. When the data do not call for a heavy tail, the estimate of \f$\log \nu\f$ moves off without bound and its curvature tends to \f$0\f$. In the Laplace marginal criterion, which integrates over the fixed coefficients too (\ref engine_marginal_laplace "Laplace marginal criterion"), the logarithm of the determinant then tends to \f$-\infty\f$, so the criterion improves without bound along this direction for a reason unrelated to the data. In that case hold \f$\nu\f$ at a value or use the Gaussian copula.
+
+For small \f$\nu\f$ the score of an extreme observation exceeds the range of a double, \f$|z_k|\f$ being about \f$\exp(-\log F_k / \nu)\f$, while the log-density stays moderate, because the multivariate and the univariate terms grow with \f$\log |z_k|\f$ and compensate. Both are therefore computed from \f$\log |z_k|\f$, and the log-density and its derivatives are finite wherever \f$\log f_k\f$ and \f$\log F_k\f$ (or \f$\log(1 - F_k)\f$, on the smaller tail) are. Where one of them is not finite, at or beyond the end of the support of a component, and for \f$\nu\f$ outside \f$(0, \infty)\f$, `logpdf()` returns \f$-\infty\f$ and the derivatives are quiet `NaN`.
+
+`start_value()` starts \f$\nu\f$ at \f$5\f$. `rng()` divides the correlated normal variates by \f$\sqrt{g / \nu}\f$, \f$g\f$ a chi-square variate with \f$\nu\f$ degrees of freedom drawn by inversion, and inverts each component at \f$\log T_\nu\f$ in place of \f$\log \Phi\f$. `logpdf_dy_dk<1, 0>()` is \f$\partial \log f_k / \partial y_k + (\partial \ell / \partial z_k)\, \partial z_k / \partial y_k\f$ with \f$\partial z_k / \partial y_k = f_k(y_k) / t_\nu(z_k)\f$. As for the Gaussian copula, there is no expected information, no rule for missing components and no derivative beyond order \f$4\f$, so the cubic correction of a penalty with kinks is refused.
 
 ## Derivative blocks and simulation
 
@@ -92,6 +110,31 @@ n_{ab} &= n_{ab, \mathrm{in}} + g_M^\top C_{a, \mathrm{in}} \xi_b^{\mathrm{in}} 
 \f]
 with the Frobenius inner product \f$\langle X, Y \rangle = \sum_{i, j} X_{ij} Y_{ij}\f$.
 
+### Kernel of the Student copula
+
+The chain rule is the same, with a Student \f$t\f$ inner kernel of parameters \f$(\mu, \lambda, \nu)\f$. Since \f$\nu\f$ enters every score, the blocks are formed on the longer vector \f$(\theta_0, \nu_0, \dots, \theta_{d-1}, \nu_{d-1}, \eta, \nu_d)\f$ of \f$P + d\f$ numbers, with one copy of \f$\nu\f$ per component and one for the inner density. If \f$E\f$ is the \f$(P + d) \times P\f$ matrix of zeros and ones that copies the parameters into it, and \f$g\f$, \f$H\f$, \f$c_3\f$, \f$C_a\f$, \f$n_{ab}\f$ are the outputs on the longer vector at the matrix \f$E M E^\top\f$ and the directions \f$E x_a\f$, the outputs are \f$E^\top g\f$, \f$E^\top H E\f$, \f$E^\top c_3\f$, \f$E^\top C_a E\f$ and \f$n_{ab}\f$.
+
+Write \f$\gamma(z, \nu) = \log t_\nu(z)\f$ and, for the parameters \f$(\theta_k, \nu_k)\f$ of block \f$k\f$, \f$v_a = (z_{k,a}, \delta_a)\f$ with \f$\delta_a = 1\f$ when \f$a\f$ is \f$\nu_k\f$ and \f$0\f$ otherwise, \f$v_{ab} = (z_{k,ab}, 0)\f$ and so on. With \f$\gamma^{(K)}[\cdot]\f$ the derivative of order \f$K\f$ contracted with \f$K\f$ directions, and \f$\varphi_k\f$ having zero derivatives in \f$\nu_k\f$, the weighted tables of block \f$k\f$ are
+\f[
+\begin{aligned}
+W_{k,a}^{(1)} &= \varphi_{k,a} - \ell_{1,k} z_{k,a} - \gamma^{(1)}[v_a], \\
+W_{k,ab}^{(2)} &= \varphi_{k,ab} - \ell_{1,k} z_{k,ab} - \gamma^{(1)}[v_{ab}] - \gamma^{(2)}[v_a, v_b], \\
+W_{k,abc}^{(3)} &= \varphi_{k,abc} - \ell_{1,k} z_{k,abc} - \gamma^{(1)}[v_{abc}] - \sum_{3} \gamma^{(2)}[v_{ab}, v_c] - \gamma^{(3)}[v_a, v_b, v_c], \\
+W_{k,abcd}^{(4)} &= \varphi_{k,abcd} - \ell_{1,k} z_{k,abcd} - \gamma^{(1)}[v_{abcd}] - \sum_{4} \gamma^{(2)}[v_{abc}, v_d] - \sum_{3} \gamma^{(2)}[v_{ab}, v_{cd}] \\
+&\quad - \sum_{6} \gamma^{(3)}[v_{ab}, v_c, v_d] - \gamma^{(4)}[v_a, v_b, v_c, v_d],
+\end{aligned}
+\f]
+where the number under a sum counts the ways to split the indices.
+
+The scores are carried as \f$z_k / m_k\f$ and \f$\log m_k\f$, \f$m_k = \max(1, |z_k|)\f$. When some \f$m_k\f$ exceeds \f$10^{16}\f$, the inner kernel is evaluated at \f$z / m\f$ with \f$m = \max_k m_k\f$, and its radial part becomes a function of \f$\delta = z^\top R^{-1} z / m^2\f$ through
+\f[
+\log\!\left(1 + \frac{m^2 \delta}{\nu}\right) = 2 \log m + \log\!\left(\delta + \frac{\nu}{m^2}\right) - \log \nu.
+\f]
+
+### Workspace
+
+Most of the workspace of both kernels holds the derivatives of \f$\lambda(\eta)\f$ up to the order asked for, \f$d(d+1)/2\f$ rows with one entry for each distinct derivative in the \f$q\f$ matrix parameters. With a free correlation, \f$q = d(d-1)/2\f$, at order \f$4\f$ this is about \f$17\f$ KB per thread for \f$d = 4\f$, \f$10\f$ MB for \f$d = 8\f$ and \f$10\f$ GB for \f$d = 16\f$; with one parameter, as in `ar1_pdmat`, it is about \f$4\f$ KB for \f$d = 16\f$. `scratch_size(order, A)` gives the number of doubles. The fitting engine takes laws of at most \f$32\f$ parameters: with a free correlation and components of two parameters, up to \f$6\f$ components for either copula, whose tables take less than \f$1\f$ MB per thread.
+
 ## Accuracy
 
 See \ref accuracy "How accuracy is measured" for the error definitions. Reference values in `tests/data/reference/distrib_elliptical_copula.csv` are generated by `tools/reference/distrib_elliptical_copula.py` using `mpmath` (The mpmath development team, 2023) at \f$260\f$ decimal digits directly from the definition of the copula log-density, with parameter derivatives computed by central finite differences of step \f$10^{-40}\f$ over \f$5\f$ points per case and normal scores up to about \f$5\f$.
@@ -107,6 +150,24 @@ The table below gives the worst errors measured on `gcc` (`tests/distrib/test_co
 | `gamma1`, `student_t1`, `gaussian1`; precision (`unit_diagonal_inverse_pdmat<ar1_pdmat>`) | 1.0 (4) | 2.5 (8) | 3.9 (12) | 6.5 (20) | 8.4 (26) | 7.6 (23) |
 
 With `gaussian1` margins, the law equals the multivariate Gaussian with covariance \f$D R D\f$ (`mvgaussian1_distrib<unit_diagonal_scaled_pdmat<S>>`), where \f$D\f$ is the diagonal matrix of standard deviations. In `tests/engine/test_copula_gaussian.cpp` on `gcc`, the value of the Laplace marginal criterion with correlated group effects is the same, and its gradient and Hessian agree within \f$1.2 \times 10^{-15}\f$ (test bound \f$10^{-13}\f$), and the inner fit agrees within the test bound of \f$10^{-13}\f$. In `tests/engine/test_copula_criterion.cpp`, the gradient and Hessian of the marginal criterion with `gamma1` and `weibull` margins agree with Richardson central differences within the test bound of \f$10^{-9}\f$. In `tests/distrib/test_copula_law.cpp`, `logpdf()` and `logpdf_dk()` match `mv_unit_kernel` within \f$10^{-14}\f$, `logpdf_dy_dk<1, 0>()` matches central differences within \f$10^{-7}\f$, at \f$\eta = 0\f$ for `ar1_pdmat` the log-density equals the sum of the marginal log-densities within \f$10^{-13}\f$, and across \f$200{,}000\f$ draws the sample means stay within \f$5\f$ standard errors and the sample normal-score correlation within \f$0.01\f$ of \f$\tanh \eta\f$.
+
+### Student copula
+
+Reference values in `tests/data/reference/distrib_student_copula.csv` are generated in the same way by `tools/reference/distrib_student_copula.py`, which finds each score from the definition \f$T_\nu(z_k) = F_k\f$. The errors, in the same units, are the same with \f$1\f$, \f$2\f$, \f$4\f$ and \f$8\f$ threads (`tests/distrib/test_student_copula_unit_covariance.cpp` and `tests/distrib/test_student_copula_unit_precision.cpp`; CUDA was not run):
+
+| Case | `value` | `d1` | `d2` | `c3` | `C` | `n` |
+|---|---|---|---|---|---|---|
+| `gaussian1`, `gamma1`; `unstructured_corr_pdmat` | 4.3 (9) | 16.6 (35) | 1.7 (4) | 5.2 (11) | 5.0 (10) | 71.0 (150) |
+| `weibull`, `student_t1`, `gamma1`; `unstructured_corr_pdmat` | 1.8 (4) | 44.0 (90) | 6.2 (13) | 12.9 (26) | 27.5 (56) | 218 (440) |
+| `gamma1`, `gamma1`, `student_t1`; `ar1_pdmat` | 6.5 (13) | 181 (370) | 11.6 (24) | 24.1 (49) | 18.8 (38) | 101 (210) |
+| `gamma1`, `student_t1`, `gaussian1`; precision (`unit_diagonal_inverse_pdmat<ar1_pdmat>`) | 0.8 (2) | 2.2 (5) | 2.5 (5) | 11.1 (23) | 4.8 (10) | 265 (530) |
+| `gaussian1`, `gamma1`; \f$\nu = 10^6\f$ | 1.7 (4) | 2.9 (6) | 3.6 (8) | 4.1 (9) | 3.1 (7) | 3.4 (7) |
+| `gaussian1`, `gamma1`; far scores | 2.0 (4) | 4.2e3 (8.5e3) | 2.2e3 (4.4e3) | 6.9e6 (1.4e7) | 3.5e6 (7.1e6) | 8.8e9 (1.8e10) |
+| `gamma1`, `student_t1`, `gaussian1`, precision; far scores | 1.2 (3) | 2.2 (5) | 2.2e3 (4.4e3) | 7.9e6 (1.6e7) | 4.5e6 (9.1e6) | 4.6e10 (9.2e10) |
+
+The first four cases have \f$5\f$ points each and \f$\nu\f$ between \f$1.5\f$ and \f$20\f$. In the last two, of \f$5\f$ and \f$2\f$ points, \f$\log F_k\f$ or \f$\log(1 - F_k)\f$ is near \f$-700\f$ for one or two components, with \f$\nu = 1/2\f$ in all points but one, and \f$|z_k|\f$ reaches about \f$e^{1400}\f$, beyond the range of a double. The value keeps its accuracy there. The derivatives lose digits with their order, because terms that grow like the powers of \f$\partial \log |z_k| / \partial \nu\f$, about \f$2800\f$ at these points, cancel: the relative error is at most \f$10^{-12}\f$ for `d1` and `d2`, \f$2 \times 10^{-9}\f$ for `c3` and `C` and \f$1.1 \times 10^{-5}\f$ for `n`.
+
+In `tests/distrib/test_student_copula_law.cpp`, with `student_t1` components that share the degrees of freedom of the copula the law is the multivariate Student \f$t\f$, and all the outputs along the common directions agree with its kernel within \f$1.3 \times 10^{-12}\f$. The relative distance of the value and of every derivative in the other parameters from the Gaussian copula is at most \f$7.7 \times 10^{-3}\f$ at \f$\nu = 10^4\f$ and \f$7.7 \times 10^{-5}\f$ at \f$\nu = 10^6\f$, as an error of order \f$1 / \nu\f$ requires.
 
 ## Example
 
@@ -161,8 +222,8 @@ void copula_density_and_rng(int n_units, std::uint64_t seed) {
 
 ## Module types
 
-- \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>" — Gaussian copula distribution with heterogeneous continuous univariate margins
-- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>" — specialized unit-derivative kernel for the Gaussian copula
+- \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>" — Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>" — specialized unit-derivative kernels for the two copulas
 
 ## References
 

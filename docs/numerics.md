@@ -22804,3 +22804,33 @@ Log-densities of the components: 1.5e-15. $F_g$: 4.1e-16. $p_{gk}$: 5.1e-16, wit
 **What it says.** Every error is a few roundings. The bounds of the tests are 1e-14 for the plain models and the hidden Markov chains, 1.6e-15 for the other recursions, 1e-12 for $p_{gk}$ and 1e-13 for the rest.
 
 **What was chosen.** One kernel serves every kind of model, so that a smooth, a response through a node and a latent class need no list of their kind; only a recursion does. Where the scaled score of a recursion does not exist, the later units of the series are NaN. **Open.** No time was measured. CUDA was not run.
+
+## Student t copula of continuous components (2026-12-25)
+
+**What.** `elliptical_copula_distrib<E, D...>` with `E = mvstudent_t1_distrib<S>` or `mvstudent_t2_distrib<S>` (`include/laplace/distrib/elliptical_copula.hpp`): the components are joined through z_k = T_nu^-1(F_k(y_k; theta_k)), and log p = log t_d(z; R(eta), nu) + sum_k [log f_k - log t_nu(z_k)]. nu is the last parameter. Its unit kernel (`detail/student_copula_unit.hpp`) gives value, gradient, Hessian and the contracted derivatives of orders 3 and 4.
+
+**How.** nu enters every score, so the chain rule by blocks runs on a longer vector, with one copy of nu per component and one for the inner density, and the outputs are folded back with the 0/1 matrix that makes the copies. For nu = 1/2 and log F = -700 a score is about e^1400. Each score is therefore carried as z / m and log m, m = max(1, |z|); above m = 1e16 the inner density is evaluated at z / m, with log(1 + m^2 delta / nu) = 2 log m + log(delta + nu / m^2) - log nu. The derivatives of the scores (`generic_student_score.hpp`) are computed divided by m, and the public functions multiply them back.
+
+**Accuracy**, gcc, against mpmath with 260 digits from the definition (`tools/reference/distrib_student_copula.py`), in units of 2^-52 of the largest entry of the output, the same at 1, 2, 4 and 8 threads:
+
+| Components; structure | points | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| Gaussian, gamma; unstructured | 5 | 4.3 | 16.6 | 1.7 | 5.2 | 5.0 | 71.0 |
+| Weibull, Student t, gamma; unstructured | 5 | 1.8 | 44.0 | 6.2 | 12.9 | 27.5 | 218 |
+| gamma, gamma, Student t; AR(1) | 5 | 6.5 | 181 | 11.6 | 24.1 | 18.8 | 101 |
+| gamma, Student t, Gaussian; precision, inverse unit diagonal of AR(1) | 5 | 0.8 | 2.2 | 2.5 | 11.1 | 4.8 | 265 |
+| Gaussian, gamma; nu = 1e6 | 3 | 1.7 | 2.9 | 3.6 | 4.1 | 3.1 | 3.4 |
+| Gaussian, gamma; log F or log(1 - F) near -700 | 5 | 2.0 | 4.2e3 | 2.2e3 | 6.9e6 | 3.5e6 | 8.8e9 |
+| gamma, Student t, Gaussian, precision; the same | 2 | 1.2 | 2.2 | 2.2e3 | 7.9e6 | 4.5e6 | 4.6e10 |
+
+With Student t components of the same nu the law is the multivariate Student t: all outputs agree with its kernel within 1.3e-12. The distance from the Gaussian copula, relative and with nu held, is at most 7.7e-3 at nu = 1e4 and 7.7e-5 at nu = 1e6 over the value and all the derivatives.
+
+**What it says.** At ordinary points the errors are at most 6e-14. At far scores the value keeps its accuracy and the derivatives lose digits with the order, because terms that grow like powers of d log|z| / d nu (about 2800 there) cancel: 1e-12 at orders 1 and 2, 2e-9 for c3 and C, 1.1e-5 for n. **Chosen:** test bounds of about twice the measured errors; minus infinity for the value and NaN for the derivatives where log f or log F is not finite or nu is outside (0, infinity).
+
+**Memory per thread**, 16 Student t components, gcc. Stack of the kernel, measured by filling the stack with a pattern: 10.4, 10.8 and 13.4 KB at orders 2, 3 and 4 (Gaussian copula 7.4, 8.3 and 9.9 KB), against the 512 KB that CUDA allows; the frame on CUDA was not measured. The workspace passed to `prepare()` is dominated by the table of derivatives of the log-Cholesky coordinates in the parameters of the matrix, the same for the two copulas: with a free correlation at order 4 it takes 17 KB for 4 components, 10 MB for 8 and 10 GB for 16; at order 3, 7 KB, 1.3 MB and 0.33 GB. With one parameter (AR(1)) the table takes 4 KB for 16 components. A free correlation of many components can therefore not be used at order 4.
+
+**In the engine** (`tests/engine/test_student_copula_fit.cpp`), Gaussian and gamma components, an explanatory variable on both means: a fit of 1500 simulated units from its own start converges in 6 iterations to the maximum reached from the coefficients of the simulation, within 1.8e-11. With group effects shared by the two means, gradient and Hessian of the marginal criterion agree with central differences within 3.4e-11 and 1.1e-11. Over 40 simulated samples of the same model (a run outside the tests) twice the difference of the log-likelihoods at the maximum and at the truth has mean 8.09 and variance 18.2, against 8 and 16 of the chi-square with 8 degrees of freedom, and the mean error of each coefficient is within 1.5 of its standard errors.
+
+**The Gaussian copula** gives the outputs it gave before this change, to the last digit: value, orders 1 to 4, derivative in y and 200 simulated units for each of the 25 reference points of five structures, one thread.
+
+**Limit.** As nu grows the log-density stops depending on it, the curvature in log nu tends to 0 and the logarithm of the determinant in the marginal criterion to minus infinity: when the data do not call for a heavy tail, nu is to be held or the Gaussian copula used. **Open:** the time per unit was not measured. CUDA was not run.

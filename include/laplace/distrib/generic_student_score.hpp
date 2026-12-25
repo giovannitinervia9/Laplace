@@ -22,7 +22,9 @@
 // Far tail. For t -> -inf, log T_nu(t) = C(nu) - nu log(-t) + O(nu^2 / t^2),
 //   C(nu) = c(nu) + (nu - 1)/2 log nu,   c(nu) = log t_nu(0).
 // Beyond max(1, nu) far_value the score is -exp((C(nu) - l) / nu), and beyond far_partials the
-// derivatives of A are those of this expression; the term left out is below one rounding.
+// derivatives of A are those of this expression; the term left out is below one rounding. These two
+// expressions need only log(-t), so the point and the scaled derivatives z_a / m stay finite where the
+// score itself exceeds the double range (functions scaled_d1() to scaled_d4()).
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -53,19 +55,24 @@ LAPLACE_HD void far_constant(double nu, double* C) {
   if constexpr (K >= 4) C[4] = 24.0 * C[4] + r * r * r * (1.0 + 3.0 * r);
 }
 
-// t <= 0 with log T_nu(t) = l, l <= -log 2
-LAPLACE_HD double lower_quantile(double l, double nu) {
-  if (!(nu > 0.0) || !(nu < distrib_infinity)) return math::detail::quiet_nan();
+// t <= 0 with log T_nu(t) = l, l <= -log 2; log_m = log max(1, |t|), finite also where t is not
+LAPLACE_HD double lower_quantile(double l, double nu, double& log_m) {
+  if (!(nu > 0.0) || !(nu < distrib_infinity)) return log_m = math::detail::quiet_nan();
   double C[1];
   far_constant<0>(nu, C);
   const double w = (C[0] - l) / nu;
-  if (w > log_far_value + math::log(Kokkos::fmax(1.0, nu))) return -math::exp(w);
-  return distrib_quantile_from_log(student_t1_distrib{0.0, 1.0, nu}, l);
+  if (w > log_far_value + math::log(Kokkos::fmax(1.0, nu))) {
+    log_m = w;
+    return -math::exp(w);
+  }
+  const double t = distrib_quantile_from_log(student_t1_distrib{0.0, 1.0, nu}, l);
+  log_m = t < -1.0 ? math::log(-t) : 0.0;
+  return t;
 }
 
-// m^(K - j) d^K A / dt^(K - j) dnu^j, j = 0..K, at t <= 0, with m = max(1, |t|)
+// m^(K - j) d^K A / dt^(K - j) dnu^j, j = 0..K, at t <= 0, with m = max(1, |t|) and log_m = log m
 template <int K>
-LAPLACE_HD math::own::mixed_partials<K> scaled_partials(double t, double nu, double m) {
+LAPLACE_HD math::own::mixed_partials<K> scaled_partials(double t, double nu, double m, double log_m) {
   math::own::mixed_partials<K> r;
   if (m > far_partials) {
     double C[K + 1];
@@ -75,7 +82,7 @@ LAPLACE_HD math::own::mixed_partials<K> scaled_partials(double t, double nu, dou
     for (int j = 0; j <= K; ++j) r.c[j] = 0.0;
     r.c[0] = nu * f;
     if constexpr (K >= 2) r.c[1] = f / (K - 1);
-    r.c[K] = K == 1 ? C[1] - math::log(m) : C[K];
+    r.c[K] = K == 1 ? C[1] - log_m : C[K];
     return r;
   }
   if constexpr (K == 1) r = math::log_student_cdf_d1(t, nu);
@@ -109,21 +116,158 @@ LAPLACE_HD double contract(const math::own::mixed_partials<static_cast<int>(size
   return r;
 }
 
-// what every order shares: the tail, the scale and the first derivatives
-template <int Q>
-struct point {
+// The score as t = s z <= 0 on the smaller tail, with its scale m = max(1, |t|). Where |t| exceeds
+// the double range t and m are infinite and log_m is not.
+struct score_point {
   bool lower;
-  double s, t, m;
-  LAPLACE_HD explicit point(double z) : lower(z <= 0.0), s(lower ? 1.0 : -1.0), t(s * z), m(Kokkos::fmax(1.0, -t)) {}
-  LAPLACE_HD void first(const sym_tensor<Q, 1>& z1, direction* v) const {
-    for (int a = 0; a < Q; ++a) v[a] = {s * z1[a] / m, a == Q - 1 ? 1.0 : 0.0};
-  }
-  LAPLACE_HD void second(const sym_tensor<Q, 2>& z2, direction (&v)[Q][Q]) const {
-    int k = 0;
-    for (int a = 0; a < Q; ++a)
-      for (int b = a; b < Q; ++b, ++k) v[a][b] = v[b][a] = {s * z2[k] / m, 0.0};
-  }
+  double s, t, m, log_m;
 };
+
+LAPLACE_HD score_point point_at(double z) {
+  score_point p{z <= 0.0, z <= 0.0 ? 1.0 : -1.0, -Kokkos::fabs(z), Kokkos::fmax(1.0, Kokkos::fabs(z)), 0.0};
+  if (p.m > 1.0) p.log_m = math::log(p.m);
+  return p;
+}
+
+// y inside the support of d
+template <class D>
+LAPLACE_HD score_point solve(const D& d, double y, double nu) {
+  score_point p{true, 1.0, 0.0, 1.0, 0.0};
+  double l = distrib_log_cdf(d, y);
+  if (!(l <= log_half)) {
+    p.lower = false;
+    p.s = -1.0;
+    l = distrib_log_ccdf(d, y);
+  }
+  p.t = lower_quantile(l, nu, p.log_m);
+  p.m = Kokkos::fmax(1.0, -p.t);
+  return p;
+}
+
+template <int K, class D>
+LAPLACE_HD sym_tensor<D::n_params, K> log_tail_dk(const D& d, double y, bool lower) {
+  return lower ? distrib_log_cdf_dk<K>(d, y) : distrib_log_ccdf_dk<K>(d, y);
+}
+
+// the directions v_a and v_ab from the scaled derivatives u_a = z_a / m and u_ab = z_ab / m
+template <int Q>
+LAPLACE_HD void first_directions(double s, const sym_tensor<Q, 1>& u1, direction (&v)[Q]) {
+  for (int a = 0; a < Q; ++a) v[a] = {s * u1[a], a == Q - 1 ? 1.0 : 0.0};
+}
+template <int Q>
+LAPLACE_HD void second_directions(double s, const sym_tensor<Q, 2>& u2, direction (&v)[Q][Q]) {
+  int k = 0;
+  for (int a = 0; a < Q; ++a)
+    for (int b = a; b < Q; ++b, ++k) v[a][b] = v[b][a] = {s * u2[k], 0.0};
+}
+template <int Q>
+LAPLACE_HD direction third_direction(double s, const sym_tensor<Q, 3>& u3, int a, int b, int c) {  // a <= b <= c
+  const int i[3] = {a, b, c};
+  return {s * u3[sym_tensor_position<Q, 3>(i)], 0.0};
+}
+
+// z_a / m
+template <class D>
+LAPLACE_HD sym_tensor<D::n_params + 1, 1> scaled_d1(const D& d, double y, double nu, const score_point& p) {
+  constexpr int P = D::n_params;
+  const auto A1 = scaled_partials<1>(p.t, nu, p.m, p.log_m);
+  const sym_tensor<P, 1> l1 = log_tail_dk<1>(d, y, p.lower);
+  const double f = p.s / A1.c[0];
+  sym_tensor<P + 1, 1> out;
+  for (int a = 0; a < P; ++a) out[a] = f * l1[a];
+  out[P] = -f * A1.c[1];
+  return out;
+}
+
+// z_ab / m
+template <class D>
+LAPLACE_HD sym_tensor<D::n_params + 1, 2> scaled_d2(const D& d, double y, double nu, const score_point& p,
+                                                    const sym_tensor<D::n_params + 1, 1>& u1) {
+  constexpr int P = D::n_params, Q = P + 1;
+  const auto A1 = scaled_partials<1>(p.t, nu, p.m, p.log_m);
+  const auto A2 = scaled_partials<2>(p.t, nu, p.m, p.log_m);
+  const sym_tensor<P, 2> l2 = log_tail_dk<2>(d, y, p.lower);
+  direction v[Q];
+  first_directions(p.s, u1, v);
+  const double f = p.s / A1.c[0];
+  sym_tensor<Q, 2> out;
+  int idx = 0, il = 0;  // il: the components without nu, in the order of l2
+  for (int a = 0; a < Q; ++a)
+    for (int b = a; b < Q; ++b, ++idx) {
+      const double l = b < P ? l2[il++] : 0.0;
+      out[idx] = f * (l - contract(A2, v[a], v[b]));
+    }
+  return out;
+}
+
+// z_abc / m
+template <class D>
+LAPLACE_HD sym_tensor<D::n_params + 1, 3> scaled_d3(const D& d, double y, double nu, const score_point& p,
+                                                    const sym_tensor<D::n_params + 1, 1>& u1,
+                                                    const sym_tensor<D::n_params + 1, 2>& u2) {
+  constexpr int P = D::n_params, Q = P + 1;
+  const auto A1 = scaled_partials<1>(p.t, nu, p.m, p.log_m);
+  const auto A2 = scaled_partials<2>(p.t, nu, p.m, p.log_m);
+  const auto A3 = scaled_partials<3>(p.t, nu, p.m, p.log_m);
+  const sym_tensor<P, 3> l3 = log_tail_dk<3>(d, y, p.lower);
+  direction v[Q], vv[Q][Q];
+  first_directions(p.s, u1, v);
+  second_directions(p.s, u2, vv);
+  const double f = p.s / A1.c[0];
+  sym_tensor<Q, 3> out;
+  int idx = 0, il = 0;
+  for (int a = 0; a < Q; ++a)
+    for (int b = a; b < Q; ++b)
+      for (int c = b; c < Q; ++c, ++idx) {
+        const double l = c < P ? l3[il++] : 0.0;
+        out[idx] = f * (l - contract(A2, vv[a][b], v[c]) - contract(A2, vv[a][c], v[b]) -
+                        contract(A2, vv[b][c], v[a]) - contract(A3, v[a], v[b], v[c]));
+      }
+  return out;
+}
+
+// z_abcd / m
+template <class D>
+LAPLACE_HD sym_tensor<D::n_params + 1, 4> scaled_d4(const D& d, double y, double nu, const score_point& p,
+                                                    const sym_tensor<D::n_params + 1, 1>& u1,
+                                                    const sym_tensor<D::n_params + 1, 2>& u2,
+                                                    const sym_tensor<D::n_params + 1, 3>& u3) {
+  constexpr int P = D::n_params, Q = P + 1;
+  const auto A1 = scaled_partials<1>(p.t, nu, p.m, p.log_m);
+  const auto A2 = scaled_partials<2>(p.t, nu, p.m, p.log_m);
+  const auto A3 = scaled_partials<3>(p.t, nu, p.m, p.log_m);
+  const auto A4 = scaled_partials<4>(p.t, nu, p.m, p.log_m);
+  const sym_tensor<P, 4> l4 = log_tail_dk<4>(d, y, p.lower);
+  direction v[Q], vv[Q][Q];
+  first_directions(p.s, u1, v);
+  second_directions(p.s, u2, vv);
+  const auto vvv = [&](int a, int b, int c) { return third_direction(p.s, u3, a, b, c); };
+  const double f = p.s / A1.c[0];
+  sym_tensor<Q, 4> out;
+  int idx = 0, il = 0;
+  for (int a = 0; a < Q; ++a)
+    for (int b = a; b < Q; ++b)
+      for (int c = b; c < Q; ++c)
+        for (int e = c; e < Q; ++e, ++idx) {
+          const double l = e < P ? l4[il++] : 0.0;
+          const double r2 = contract(A2, vvv(a, b, c), v[e]) + contract(A2, vvv(a, b, e), v[c]) +
+                            contract(A2, vvv(a, c, e), v[b]) + contract(A2, vvv(b, c, e), v[a]) +
+                            contract(A2, vv[a][b], vv[c][e]) + contract(A2, vv[a][c], vv[b][e]) +
+                            contract(A2, vv[a][e], vv[b][c]);
+          const double r3 = contract(A3, vv[a][b], v[c], v[e]) + contract(A3, vv[a][c], v[b], v[e]) +
+                            contract(A3, vv[a][e], v[b], v[c]) + contract(A3, vv[b][c], v[a], v[e]) +
+                            contract(A3, vv[b][e], v[a], v[c]) + contract(A3, vv[c][e], v[a], v[b]);
+          out[idx] = f * (l - r2 - r3 - contract(A4, v[a], v[b], v[c], v[e]));
+        }
+  return out;
+}
+
+template <int Q, int K>
+LAPLACE_HD sym_tensor<Q, K> times(const sym_tensor<Q, K>& a, double f) {
+  sym_tensor<Q, K> r;
+  for (int i = 0; i < sym_tensor_size(Q, K); ++i) r[i] = a[i] * f;
+  return r;
+}
 
 }  // namespace detail_student_score
 
@@ -150,9 +294,8 @@ LAPLACE_HD double distrib_student_score(const D& d, double y, double nu) {
   if (!(nu > 0.0) || !(nu < distrib_infinity)) return math::detail::quiet_nan();
   if (y <= d.support_lower()) return -distrib_infinity;
   if (y >= d.support_upper()) return distrib_infinity;
-  const double lc = distrib_log_cdf(d, y);
-  if (lc <= detail_student_score::log_half) return detail_student_score::lower_quantile(lc, nu);
-  return -detail_student_score::lower_quantile(distrib_log_ccdf(d, y), nu);
+  const detail_student_score::score_point p = detail_student_score::solve(d, y, nu);
+  return p.s * p.t;
 }
 
 /**
@@ -169,15 +312,8 @@ LAPLACE_HD double distrib_student_score(const D& d, double y, double nu) {
 template <class D>
 LAPLACE_HD sym_tensor<D::n_params + 1, 1> distrib_student_score_d1(const D& d, double y, double nu, double z) {
   static_assert(D::kind == distrib_kind::continuous, "distrib_student_score_d1 requires a continuous distribution");
-  constexpr int P = D::n_params;
-  const detail_student_score::point<P + 1> p(z);
-  const auto A1 = detail_student_score::scaled_partials<1>(p.t, nu, p.m);
-  const sym_tensor<P, 1> l1 = p.lower ? distrib_log_cdf_dk<1>(d, y) : distrib_log_ccdf_dk<1>(d, y);
-  const double f = p.s * p.m / A1.c[0];
-  sym_tensor<P + 1, 1> out;
-  for (int a = 0; a < P; ++a) out[a] = f * l1[a];
-  out[P] = -f * A1.c[1];
-  return out;
+  const detail_student_score::score_point p = detail_student_score::point_at(z);
+  return detail_student_score::times(detail_student_score::scaled_d1(d, y, nu, p), p.m);
 }
 
 /**
@@ -196,22 +332,10 @@ template <class D>
 LAPLACE_HD sym_tensor<D::n_params + 1, 2> distrib_student_score_d2(const D& d, double y, double nu, double z,
                                                                    const sym_tensor<D::n_params + 1, 1>& z1) {
   static_assert(D::kind == distrib_kind::continuous, "distrib_student_score_d2 requires a continuous distribution");
-  constexpr int P = D::n_params, Q = P + 1;
-  const detail_student_score::point<Q> p(z);
-  const auto A1 = detail_student_score::scaled_partials<1>(p.t, nu, p.m);
-  const auto A2 = detail_student_score::scaled_partials<2>(p.t, nu, p.m);
-  const sym_tensor<P, 2> l2 = p.lower ? distrib_log_cdf_dk<2>(d, y) : distrib_log_ccdf_dk<2>(d, y);
-  detail_student_score::direction v[Q];
-  p.first(z1, v);
-  const double f = p.s * p.m / A1.c[0];
-  sym_tensor<Q, 2> out;
-  int idx = 0, il = 0;  // il: the components without nu, in the order of l2
-  for (int a = 0; a < Q; ++a)
-    for (int b = a; b < Q; ++b, ++idx) {
-      const double l = b < P ? l2[il++] : 0.0;
-      out[idx] = f * (l - contract(A2, v[a], v[b]));
-    }
-  return out;
+  const detail_student_score::score_point p = detail_student_score::point_at(z);
+  const double r = 1.0 / p.m;
+  using detail_student_score::times;
+  return times(detail_student_score::scaled_d2(d, y, nu, p, times(z1, r)), p.m);
 }
 
 /**
@@ -232,26 +356,10 @@ LAPLACE_HD sym_tensor<D::n_params + 1, 3> distrib_student_score_d3(const D& d, d
                                                                    const sym_tensor<D::n_params + 1, 1>& z1,
                                                                    const sym_tensor<D::n_params + 1, 2>& z2) {
   static_assert(D::kind == distrib_kind::continuous, "distrib_student_score_d3 requires a continuous distribution");
-  constexpr int P = D::n_params, Q = P + 1;
-  const detail_student_score::point<Q> p(z);
-  const auto A1 = detail_student_score::scaled_partials<1>(p.t, nu, p.m);
-  const auto A2 = detail_student_score::scaled_partials<2>(p.t, nu, p.m);
-  const auto A3 = detail_student_score::scaled_partials<3>(p.t, nu, p.m);
-  const sym_tensor<P, 3> l3 = p.lower ? distrib_log_cdf_dk<3>(d, y) : distrib_log_ccdf_dk<3>(d, y);
-  detail_student_score::direction v[Q], vv[Q][Q];
-  p.first(z1, v);
-  p.second(z2, vv);
-  const double f = p.s * p.m / A1.c[0];
-  sym_tensor<Q, 3> out;
-  int idx = 0, il = 0;
-  for (int a = 0; a < Q; ++a)
-    for (int b = a; b < Q; ++b)
-      for (int c = b; c < Q; ++c, ++idx) {
-        const double l = c < P ? l3[il++] : 0.0;
-        out[idx] = f * (l - contract(A2, vv[a][b], v[c]) - contract(A2, vv[a][c], v[b]) -
-                        contract(A2, vv[b][c], v[a]) - contract(A3, v[a], v[b], v[c]));
-      }
-  return out;
+  const detail_student_score::score_point p = detail_student_score::point_at(z);
+  const double r = 1.0 / p.m;
+  using detail_student_score::times;
+  return times(detail_student_score::scaled_d3(d, y, nu, p, times(z1, r), times(z2, r)), p.m);
 }
 
 /**
@@ -274,38 +382,10 @@ LAPLACE_HD sym_tensor<D::n_params + 1, 4> distrib_student_score_d4(const D& d, d
                                                                    const sym_tensor<D::n_params + 1, 2>& z2,
                                                                    const sym_tensor<D::n_params + 1, 3>& z3) {
   static_assert(D::kind == distrib_kind::continuous, "distrib_student_score_d4 requires a continuous distribution");
-  constexpr int P = D::n_params, Q = P + 1;
-  const detail_student_score::point<Q> p(z);
-  const auto A1 = detail_student_score::scaled_partials<1>(p.t, nu, p.m);
-  const auto A2 = detail_student_score::scaled_partials<2>(p.t, nu, p.m);
-  const auto A3 = detail_student_score::scaled_partials<3>(p.t, nu, p.m);
-  const auto A4 = detail_student_score::scaled_partials<4>(p.t, nu, p.m);
-  const sym_tensor<P, 4> l4 = p.lower ? distrib_log_cdf_dk<4>(d, y) : distrib_log_ccdf_dk<4>(d, y);
-  detail_student_score::direction v[Q], vv[Q][Q];
-  p.first(z1, v);
-  p.second(z2, vv);
-  const auto vvv = [&](int a, int b, int c) {  // a <= b <= c
-    const int i[3] = {a, b, c};
-    return detail_student_score::direction{p.s * z3[sym_tensor_position<Q, 3>(i)] / p.m, 0.0};
-  };
-  const double f = p.s * p.m / A1.c[0];
-  sym_tensor<Q, 4> out;
-  int idx = 0, il = 0;
-  for (int a = 0; a < Q; ++a)
-    for (int b = a; b < Q; ++b)
-      for (int c = b; c < Q; ++c)
-        for (int e = c; e < Q; ++e, ++idx) {
-          const double l = e < P ? l4[il++] : 0.0;
-          const double r2 = contract(A2, vvv(a, b, c), v[e]) + contract(A2, vvv(a, b, e), v[c]) +
-                            contract(A2, vvv(a, c, e), v[b]) + contract(A2, vvv(b, c, e), v[a]) +
-                            contract(A2, vv[a][b], vv[c][e]) + contract(A2, vv[a][c], vv[b][e]) +
-                            contract(A2, vv[a][e], vv[b][c]);
-          const double r3 = contract(A3, vv[a][b], v[c], v[e]) + contract(A3, vv[a][c], v[b], v[e]) +
-                            contract(A3, vv[a][e], v[b], v[c]) + contract(A3, vv[b][c], v[a], v[e]) +
-                            contract(A3, vv[b][e], v[a], v[c]) + contract(A3, vv[c][e], v[a], v[b]);
-          out[idx] = f * (l - r2 - r3 - contract(A4, v[a], v[b], v[c], v[e]));
-        }
-  return out;
+  const detail_student_score::score_point p = detail_student_score::point_at(z);
+  const double r = 1.0 / p.m;
+  using detail_student_score::times;
+  return times(detail_student_score::scaled_d4(d, y, nu, p, times(z1, r), times(z2, r), times(z3, r)), p.m);
 }
 
 }  // namespace laplace::distrib
