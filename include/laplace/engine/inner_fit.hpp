@@ -377,8 +377,9 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
       }
     }
     // For the start only, a missing component is read as the mean of the observed ones, and the deviations of these are
-    // enlarged so that the variance of the coordinate stays that of its observed values.
-    if (missing)
+    // enlarged so that the variance of the coordinate stays that of its observed values. A law that reads the sample
+    // itself finds the NaN there.
+    if (missing && !mv_declares_start_sample<D>)
       for (int j = 0; j < d; ++j) {
         double sum = 0.0;
         int count = 0;
@@ -536,8 +537,8 @@ std::vector<double> natural_start(const row_model& m) {
  * unit and passed to the distrib's `start_value()` (using the sample mean for the dense parameters when the
  * distrib writes \f$\theta\f$ alone). With missing components (NaN), the mean and the variance of a coordinate in this
  * summary are those of its observed values, and the covariances are taken with each missing value at the mean. A censored
- * component is read as the middle of its interval, or as the finite end where the other is infinite. The Gaussian
- * copula reads the sample itself (elliptical_copula_distrib::start_value()).
+ * component is read as the middle of its interval, or as the finite end where the other is infinite. A copula reads the
+ * sample itself, and each component from its observed values (elliptical_copula_distrib::start_value()).
  *
  * \tparam List `distrib_list` of the distribs the model may name.
  * \param m Built model.

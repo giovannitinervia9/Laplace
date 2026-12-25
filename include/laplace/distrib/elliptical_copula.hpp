@@ -417,22 +417,32 @@ struct elliptical_copula_distrib {
    * \f$\theta_k\f$ is distrib_start_value() of the law of component \f$k\f$ on the sample
    * \f$y_{0k}, \dots, y_{n-1,k}\f$, and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix.
    * The correlation of the sample is not read: explanatory variables shared by the components change it, even
-   * in sign. The degrees of freedom of a Student t copula start at 5. Host-only.
+   * in sign. A NaN is a missing component and is left out of its column. The degrees of freedom of a Student t copula
+   * start at 5. Host-only.
    *
    * \param y Sample of `n` units, `dim()` values per unit, unit after unit.
    * \param n Number of units.
    * \param par Output parameter vector of length `param_size(0)`.
    * \throws std::invalid_argument when the law of a component declares no start; the message names the
-   * component and the position of its law in `D...`.
+   * component and the position of its law in `D...`. Also when missing values leave a component without observed
+   * values, or with a single one and a law of more than one parameter, whose spread it does not tell.
    * \see distrib_start_value(), \ref distrib_start
    */
   void start_value(const double* y, int n, double* par) const {
     const int d = structure.dim;
-    std::vector<double> column(static_cast<std::size_t>(n));
+    std::vector<double> column;
     for (int k = 0; k < d; ++k) {
-      for (int i = 0; i < n; ++i) column[i] = y[static_cast<std::size_t>(i) * d + k];
+      column.clear();
+      for (int i = 0; i < n; ++i)
+        if (const double v = y[static_cast<std::size_t>(i) * d + k]; v == v) column.push_back(v);
       prototypes.visit_host(margin[k], [&](const auto& proto) {
-        if constexpr (detail_copula::margin_declares_start<std::remove_cvref_t<decltype(proto)>>) {
+        using Dk = std::remove_cvref_t<decltype(proto)>;
+        if constexpr (detail_copula::margin_declares_start<Dk>) {
+          const int seen = static_cast<int>(column.size());
+          if (seen < n && seen < (Dk::n_params > 1 ? 2 : 1))
+            throw std::invalid_argument("elliptical_copula_distrib: component " + std::to_string(k) +
+                                        " is observed in " + std::to_string(seen) +
+                                        " units, too few for the start of its law; give x0");
           for (double v : distrib_param_values(distrib_start_value(proto, column))) *par++ = v;
         } else {
           throw std::invalid_argument("elliptical_copula_distrib: component " + std::to_string(k) + " has law " +

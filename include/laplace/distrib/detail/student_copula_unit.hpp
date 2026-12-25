@@ -30,6 +30,9 @@
 // m_k = max(1, |z_k|), and the inner density is evaluated at z / m, where m = 1 when every m_k is
 // at most 1e16 and m = max_k m_k otherwise; log m enters its radial part (scaled_student_radial).
 // The multivariate and the univariate terms, each of size nu log m, are formed from the logarithms.
+//
+// Missing components (a NaN of y) as in elliptical_copula_unit.hpp: the inner kernel is that of the
+// observed ones, whose scores alone enter m, and G_k, W_k and the univariate term are 0.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -40,6 +43,7 @@
 #include <laplace/distrib/generic_normal_score.hpp>
 #include <laplace/distrib/generic_student_score.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/multivariate_unit_missing.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/pdmat/log_cholesky_map.hpp>
 
@@ -88,6 +92,20 @@ struct scaled_student_radial : detail_mv_unit::student_radial {
     }
   }
 };
+
+// The inner kernel, whose parameters are followed by log m: of a complete unit, or of the observed components.
+template <bool Precision>
+struct complete_unit : detail_mv_unit::elliptical_unit<Precision, scaled_student_radial> {
+  template <class Law>
+  LAPLACE_HD explicit complete_unit(const Law& law)
+      : detail_mv_unit::elliptical_unit<Precision, scaled_student_radial>(law.dim()) {}
+};
+template <bool Precision>
+using inner_law = std::conditional_t<Precision, mvstudent_t2_distrib<detail_mv_unit::log_chol>,
+                                     mvstudent_t1_distrib<detail_mv_unit::log_chol>>;
+template <bool Precision>
+using inner_unit = mv_unit_incomplete_kernel<inner_law<Precision>, complete_unit<Precision>,
+                                             detail_mv_unit::observed_unit_kernel<Precision, scaled_student_radial>>;
 
 // g = log t_nu at a score
 LAPLACE_HD double log_t(const ss::score_point& p, double nu) {
@@ -223,15 +241,13 @@ template <class E, class... D>
   requires detail_copula::student_part<E>
 struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     : detail_block_chain::block_chain_unit<
-          detail_mv_unit::elliptical_unit<detail_copula::elliptical_part<E>::precision,
-                                          detail_student_copula::scaled_student_radial>,
+          detail_student_copula::inner_unit<detail_copula::elliptical_part<E>::precision>,
           elliptical_copula_distrib<E, D...>::max_dim + 1 +
               detail_mv_unit::lambda_blocks<typename detail_copula::elliptical_part<E>::structure_type>::capacity(
                   elliptical_copula_distrib<E, D...>::max_dim)> {
   using distrib_type = elliptical_copula_distrib<E, D...>;
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
-  using inner_kernel_type = detail_mv_unit::elliptical_unit<detail_copula::elliptical_part<E>::precision,
-                                                            detail_student_copula::scaled_student_radial>;
+  using inner_kernel_type = detail_student_copula::inner_unit<detail_copula::elliptical_part<E>::precision>;
   static constexpr int max_dim = distrib_type::max_dim;
   using blocks_type = detail_mv_unit::lambda_blocks<structure_type>;
   using chain_type =
@@ -243,9 +259,12 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
   /// Underlying copula distribution.
   distrib_type law;
+  /// Whether a response may hold a NaN, which is then a missing component.
+  bool missing;
 
   /// Per-unit prepared state referencing caller-owned inputs and workspace.
   struct unit_type : chain_type::unit_type {
+    const double* y = nullptr;
     int d = 0;
     double nu = 0.0;
 
@@ -271,8 +290,13 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     double* long_C = nullptr;
   };
 
-  /// Construct the kernel from a copula distribution instance.
-  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l) : law(l) {}
+  /**
+   * \brief Construct the kernel from a copula distribution instance.
+   * \param l Copula distribution.
+   * \param may_miss Whether a response may hold a NaN: the unit is then the log-density of its observed components.
+   * With `false` a NaN gives the value \f$-\infty\f$.
+   */
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l, bool may_miss = false) : law(l), missing(may_miss) {}
 
   /// Total number of scalar parameters \f$P = \sum_k p_k + q + 1\f$.
   LAPLACE_HD int param_size() const { return law.param_size(0); }
@@ -298,6 +322,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
                                bool reuse = false) const {
     unit_type u{};
     carve(order, A, w, u);
+    u.y = y;
     const int d = u.d;
     const double nu = u.nu = par[param_size() - 1];
     const blocks_type map{law.structure};
@@ -307,6 +332,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.valid = nu > 0.0 && nu < distrib_infinity;
     for (int k = 0; k < d && u.valid; ++k) {
       const double yk = y[k];
+      if (is_missing(u, k)) continue;
       law.prototypes.visit(law.margin[k], [&](const auto& proto) {
         const auto dk = detail_copula::make_law(proto, par + (u.o[k] - k));
         const double fk = dk.logpdf(yk);
@@ -325,6 +351,14 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     if (log_m <= detail_student_copula::log_far) log_m = 0.0;
 
     for (int k = 0; k < d; ++k) {
+      if (is_missing(u, k)) {
+        u.zeros[k] = y[k];
+        u.fk[k] = u.gk[k] = u.ratio[k] = u.s[k] = 0.0;
+        if (order < 1) continue;
+        double* Wk = this->W_ptr(u, k, 1);
+        for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) u.G[k][i] = Wk[i] = 0.0;
+        continue;
+      }
       const score_point& p = u.score[k];
       u.zeros[k] = 0.0;
       u.gk[k] = detail_student_copula::log_t(p, nu);
@@ -338,7 +372,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.s[u.N] = log_m;
     for (int i = 0; i < order; ++i) u.G[u.B - 1][i] = i == 0 ? 1.0 : 0.0;
 
-    const inner_kernel_type inner(d);
+    const inner_kernel_type inner = inner_kernel(d);
     u.inner = inner.prepare(u.zeros, u.s, order, A, u.inner_w);
     if (order >= 1) {
       inner.d1(u.inner, u.l1);
@@ -356,7 +390,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
   /// Evaluate the copula log-density \f$\ell(y; \mathrm{par})\f$.
   LAPLACE_HD double value(const unit_type& u) const {
     if (!u.valid) return -distrib_infinity;
-    double s = inner_kernel_type(u.d).value(u.inner);
+    double s = inner_kernel(u.d).value(u.inner);
     for (int k = 0; k < u.d; ++k) s += u.fk[k] - u.gk[k];
     return s;
   }
@@ -395,7 +429,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     for (int a = 0; a < u.A; ++a)
       for (int b = 0; b < u.B; ++b)
         for (int p = 0; p < u.p[b]; ++p) u.long_xi[a * u.P + u.o[b] + p] = xi[a * P + position(u, b, p)];
-    chain_type::set_directions(inner_kernel_type(u.d), u, u.long_xi);
+    chain_type::set_directions(inner_kernel(u.d), u, u.long_xi);
   }
 
   /// Evaluate contracted third derivatives `c3` (length \f$P\f$) and `C` (\f$A \times P \times P\f$).
@@ -411,7 +445,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
         for (int c = 0; c < u.B; ++c)
           for (int q = 0; q < u.p[c]; ++q)
             u.long_M[(u.o[b] + p) * u.P + u.o[c] + q] = M[position(u, b, p) * P + position(u, c, q)];
-    chain_type::d3_contracted(inner_kernel_type(u.d), u, u.long_M, u.long_1, u.long_C);
+    chain_type::d3_contracted(inner_kernel(u.d), u, u.long_M, u.long_1, u.long_C);
     fold(u, u.long_1, c3);
     for (int a = 0; a < u.A; ++a) fold_matrix(u, u.long_C + a * u.P * u.P, C + a * P * P);
   }
@@ -424,10 +458,17 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
    */
   LAPLACE_HD void d4_contracted(const unit_type& u, const double* M, double* n) const {
     (void)M;
-    chain_type::d4_contracted(inner_kernel_type(u.d), u, u.long_M, n);
+    chain_type::d4_contracted(inner_kernel(u.d), u, u.long_M, n);
   }
 
  private:
+  LAPLACE_HD inner_kernel_type inner_kernel(int d) const {
+    return inner_kernel_type(detail_student_copula::inner_law<distrib_type::precision>{detail_mv_unit::log_chol{d}},
+                             missing);
+  }
+
+  LAPLACE_HD bool is_missing(const unit_type& u, int k) const { return missing && u.y[k] != u.y[k]; }
+
   // the parameter that entry p of block b of the longer vector copies
   LAPLACE_HD int position(const unit_type& u, int b, int p) const {
     if (b < u.d && p < u.p[b] - 1) return u.o[b] - b + p;
@@ -505,7 +546,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.s = carve_slice(w, off, u.N + 1);
     u.G_d = carve_slice(w, off, map.table_size(order));
     u.map_w = carve_slice(w, off, map.scratch_size(order));
-    u.inner_w = carve_slice(w, off, inner_kernel_type(d).scratch_size(order, A));
+    u.inner_w = carve_slice(w, off, inner_kernel(d).scratch_size(order, A));
     for (int k = 0; k < d; ++k) u.G[k] = carve_slice(w, off, chain_type::table_size(1, u.p[k], order));
     if (w != nullptr) map.attach(u, d, u.G_d, order);
     u.G[u.B - 1] = carve_slice(w, off, chain_type::table_size(1, 1, order));

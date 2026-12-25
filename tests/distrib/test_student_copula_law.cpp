@@ -34,7 +34,7 @@ using gauss_copula =
 
 static_assert(ld::multivariate_distrib<t_copula>);
 static_assert(!ld::mv_unit_has_triples<t_copula>);
-static_assert(!ld::mv_unit_admits_missing<t_copula>);
+static_assert(ld::mv_unit_admits_missing<t_copula>);
 static_assert(!ld::mv_unit_has_expected_info<t_copula>);
 
 struct outputs {

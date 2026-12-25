@@ -33,7 +33,7 @@ In the fitting engine (\ref engine_vector_rows "vector-response row passes"), `e
 
 ## Starting values
 
-`start_value(y, n, par)` computes starting parameters on the host from a sample of \f$n\f$ units stored unit after unit. \f$\theta_k\f$ is the own start of the law of component \f$k\f$ on the \f$k\f$-th column (\ref distrib_start "Starting values"), and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix, so that every correlation starts at \f$0\f$. The correlation of the sample is not used, because explanatory variables shared by the components change it: two components whose means grow with the same variable look positively correlated even when their correlation at a given value of that variable is negative. `start_value()` throws `std::invalid_argument` when the law of a component declares no start (such as \ref distrib_finite_mixture "finite_mixture_distrib"), naming the component and the position of its law in `D...`.
+`start_value(y, n, par)` computes starting parameters on the host from a sample of \f$n\f$ units stored unit after unit. \f$\theta_k\f$ is the own start of the law of component \f$k\f$ on the \f$k\f$-th column (\ref distrib_start "Starting values"), and \f$\eta\f$ is `structure.params_from_matrix()` of the identity matrix, so that every correlation starts at \f$0\f$. The correlation of the sample is not used, because explanatory variables shared by the components change it: two components whose means grow with the same variable look positively correlated even when their correlation at a given value of that variable is negative. `start_value()` throws `std::invalid_argument` when the law of a component declares no start (such as \ref distrib_finite_mixture "finite_mixture_distrib"), naming the component and the position of its law in `D...`. A NaN in the sample is a missing component, and each law reads the observed values of its column. When missing values leave a component without any, or with a single one and a law of more than one parameter, `start_value()` throws `std::invalid_argument` and names the component.
 
 ## Student copula
 
@@ -51,7 +51,13 @@ What the Student \f$t\f$ copula adds is dependence in the tails: two components 
 
 For small \f$\nu\f$ the score of an extreme observation exceeds the range of a double, \f$|z_k|\f$ being about \f$\exp(-\log F_k / \nu)\f$, while the log-density stays moderate, because the multivariate and the univariate terms grow with \f$\log |z_k|\f$ and compensate. Both are therefore computed from \f$\log |z_k|\f$, and the log-density and its derivatives are finite wherever \f$\log f_k\f$ and \f$\log F_k\f$ (or \f$\log(1 - F_k)\f$, on the smaller tail) are. Where one of them is not finite, at or beyond the end of the support of a component, and for \f$\nu\f$ outside \f$(0, \infty)\f$, `logpdf()` returns \f$-\infty\f$ and the derivatives are quiet `NaN`.
 
-`start_value()` starts \f$\nu\f$ at \f$5\f$. `rng()` divides the correlated normal variates by \f$\sqrt{g / \nu}\f$, \f$g\f$ a chi-square variate with \f$\nu\f$ degrees of freedom drawn by inversion, and inverts each component at \f$\log T_\nu\f$ in place of \f$\log \Phi\f$. `logpdf_dy_dk<1, 0>()` is \f$\partial \log f_k / \partial y_k + (\partial \ell / \partial z_k)\, \partial z_k / \partial y_k\f$ with \f$\partial z_k / \partial y_k = f_k(y_k) / t_\nu(z_k)\f$. As for the Gaussian copula, there is no expected information, no rule for missing components and no derivative beyond order \f$4\f$, so the cubic correction of a penalty with kinks is refused.
+`start_value()` starts \f$\nu\f$ at \f$5\f$. `rng()` divides the correlated normal variates by \f$\sqrt{g / \nu}\f$, \f$g\f$ a chi-square variate with \f$\nu\f$ degrees of freedom drawn by inversion, and inverts each component at \f$\log T_\nu\f$ in place of \f$\log \Phi\f$. `logpdf_dy_dk<1, 0>()` is \f$\partial \log f_k / \partial y_k + (\partial \ell / \partial z_k)\, \partial z_k / \partial y_k\f$ with \f$\partial z_k / \partial y_k = f_k(y_k) / t_\nu(z_k)\f$. As for the Gaussian copula, there is no expected information and no derivative beyond order \f$4\f$, so the cubic correction of a penalty with kinks is refused.
+
+## Missing components
+
+Both copulas admit \ref distrib_mv_unit "missing components", marked by a NaN of the response. If \f$o\f$ is the set of the observed components of a unit, the unit contributes the log-density of the copula of those components, with their own laws and with the rows and columns \f$o\f$ of the correlation matrix, \f$R_{oo}(\eta)\f$; the Student \f$t\f$ copula keeps its \f$\nu\f$. With the inverse of the matrix, \f$R_{oo}\f$ is a block of \f$Q(\eta)^{-1}\f$. With a single observed component the unit contributes \f$\log f_k(y_k; \theta_k)\f$, which does not depend on \f$\eta\f$ nor on \f$\nu\f$, and without any it contributes \f$0\f$. The derivatives in the parameters \f$\theta_k\f$ of a missing component are \f$0\f$.
+
+The kernel reads the missing components when it is constructed as `mv_unit_kernel<...>(law, true)`, which is what the fitting engine does when the response holds a NaN. Constructed with the law alone, and in the members of the distribution such as `logpdf()`, a NaN gives \f$-\infty\f$.
 
 ## Derivative blocks and simulation
 
@@ -109,6 +115,8 @@ n_{ab} &= n_{ab, \mathrm{in}} + g_M^\top C_{a, \mathrm{in}} \xi_b^{\mathrm{in}} 
 \end{aligned}
 \f]
 with the Frobenius inner product \f$\langle X, Y \rangle = \sum_{i, j} X_{ij} Y_{ij}\f$.
+
+With missing components the inner kernel is the one of the observed components of the Gaussian law (\ref distrib_mv_unit "Unit derivatives"), evaluated at a response that is \f$0\f$ at the observed components and missing at the others. It keeps the \f$N\f$ inner parameters and does not depend on \f$\mu_k\f$ when component \f$k\f$ is missing. For those components \f$G_k^{(K)}\f$, \f$W_k^{(K)}\f$, and the marginal term are \f$0\f$, and the chain rule is the same.
 
 ### Kernel of the Student copula
 

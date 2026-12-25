@@ -27,12 +27,17 @@
 // Derivatives:
 //   value = inner.value + sum_k (f_k + z_k^2 / 2 + log(2 pi) / 2);
 //   orders 1 to 4 by the chain rule by blocks of block_chain_unit.hpp.
+//
+// Missing components (a NaN of y): `inner` is then the kernel of the observed components, at a
+// response that is 0 where y is observed and NaN elsewhere. It does not depend on the mu_k of a
+// missing component; G_k, W_k and the marginal term of that component are 0.
 #pragma once
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/generic_normal_score.hpp>
 #include <laplace/distrib/detail/lambda_table.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/multivariate_unit_missing.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/pdmat/log_cholesky_map.hpp>
 
@@ -123,14 +128,14 @@ LAPLACE_HD void fill_margin_W4(int pk, double e, const double* g1, const double*
  */
 template <class E, class... D>
 struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
-    : detail_block_chain::block_chain_unit<typename detail_copula::elliptical_part<E>::unit,
+    : detail_block_chain::block_chain_unit<mv_unit_incomplete_kernel<typename detail_copula::elliptical_part<E>::inner_law>,
                                            elliptical_copula_distrib<E, D...>::max_dim +
                                                detail_mv_unit::lambda_blocks<typename detail_copula::elliptical_part<
                                                    E>::structure_type>::capacity(elliptical_copula_distrib<E, D...>::max_dim)> {
   using distrib_type = elliptical_copula_distrib<E, D...>;
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
   using inner_law_type = typename detail_copula::elliptical_part<E>::inner_law;
-  using inner_kernel_type = typename detail_copula::elliptical_part<E>::unit;
+  using inner_kernel_type = mv_unit_incomplete_kernel<inner_law_type>;
   static constexpr int max_dim = distrib_type::max_dim;
   using blocks_type = detail_mv_unit::lambda_blocks<structure_type>;
   using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + blocks_type::capacity(max_dim)>;
@@ -140,6 +145,8 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
   /// Underlying elliptical copula distribution.
   distrib_type law;
+  /// Whether a response may hold a NaN, which is then a missing component.
+  bool missing;
 
   /// Per-unit prepared state referencing caller-owned inputs and workspace.
   struct unit_type : chain_type::unit_type {
@@ -159,8 +166,13 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     double* inner_w = nullptr;
   };
 
-  /// Construct the kernel from a copula distribution instance.
-  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l) : law(l) {}
+  /**
+   * \brief Construct the kernel from a copula distribution instance.
+   * \param l Copula distribution.
+   * \param may_miss Whether a response may hold a NaN: the unit is then the log-density of its observed components.
+   * With `false` a NaN gives the value \f$-\infty\f$.
+   */
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l, bool may_miss = false) : law(l), missing(may_miss) {}
 
   /// Total number of scalar parameters \f$P = \sum_k p_k + q\f$.
   LAPLACE_HD int param_size() const { return law.param_size(0); }
@@ -199,6 +211,12 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
       u.zeros[k] = 0.0;
       const double yk = y[k];
       const double* thk = par + u.o[k];
+      if (missing && yk != yk) {
+        u.zeros[k] = yk;
+        u.fk[k] = u.z[k] = u.s[k] = 0.0;
+        for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) u.G[k][i] = 0.0;
+        continue;
+      }
       law.prototypes.visit(law.margin[k], [&](const auto& proto) {
         using Dk = std::remove_cvref_t<decltype(proto)>;
         const Dk dk = detail_copula::make_law(proto, thk);
@@ -240,7 +258,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
       });
     }
 
-    const inner_kernel_type inner{inner_law_type{detail_mv_unit::log_chol{d}}};
+    const inner_kernel_type inner = inner_kernel(d);
     u.inner = inner.prepare(u.zeros, u.s, order, A, u.inner_w);
 
     if (order >= 1 && u.valid) {
@@ -249,6 +267,11 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
       for (int k = 0; k < d; ++k) {
         const double yk = y[k];
         const double* thk = par + u.o[k];
+        if (missing && yk != yk) {
+          double* Wk = this->W_ptr(u, k, 1);
+          for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) Wk[i] = 0.0;
+          continue;
+        }
         const double ek = u.z[k] - u.l1[k];
         law.prototypes.visit(law.margin[k], [&](const auto& proto) {
           using Dk = std::remove_cvref_t<decltype(proto)>;
@@ -291,9 +314,10 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
   /// Evaluate the copula log-density \f$\ell(y; \mathrm{par})\f$.
   LAPLACE_HD double value(const unit_type& u) const {
     if (!u.valid) return -distrib_infinity;
-    const inner_kernel_type inner{inner_law_type{detail_mv_unit::log_chol{u.d}}};
+    const inner_kernel_type inner = inner_kernel(u.d);
     double s = inner.value(u.inner);
     for (int k = 0; k < u.d; ++k) {
+      if (missing && u.y[k] != u.y[k]) continue;
       s += u.fk[k] + 0.5 * u.z[k] * u.z[k] + detail_normal_score::half_log_2pi;
     }
     return s;
@@ -301,12 +325,12 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
   /// Attach the \f$A\f$ outer contraction directions \f$\xi_0, \dots, \xi_{A-1}\f$ (\f$A \times P\f$, row-major).
   LAPLACE_HD void set_directions(unit_type& u, const double* xi) const {
-    chain_type::set_directions(inner_kernel_type{inner_law_type{detail_mv_unit::log_chol{u.d}}}, u, xi);
+    chain_type::set_directions(inner_kernel(u.d), u, xi);
   }
 
   /// Evaluate contracted third derivatives `c3` (length \f$P\f$) and `C` (\f$A \times P \times P\f$).
   LAPLACE_HD void d3_contracted(const unit_type& u, const double* M, double* c3, double* C) const {
-    chain_type::d3_contracted(inner_kernel_type{inner_law_type{detail_mv_unit::log_chol{u.d}}}, u, M, c3, C);
+    chain_type::d3_contracted(inner_kernel(u.d), u, M, c3, C);
   }
 
   /**
@@ -316,16 +340,20 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
    * intermediate products are reused from `u`.
    */
   LAPLACE_HD void d4_contracted(const unit_type& u, const double* M, double* n) const {
-    chain_type::d4_contracted(inner_kernel_type{inner_law_type{detail_mv_unit::log_chol{u.d}}}, u, M, n);
+    chain_type::d4_contracted(inner_kernel(u.d), u, M, n);
   }
 
  private:
+  LAPLACE_HD inner_kernel_type inner_kernel(int d) const {
+    return inner_kernel_type(inner_law_type{detail_mv_unit::log_chol{d}}, missing);
+  }
+
   LAPLACE_HD int carve(int order, int A, double* w, unit_type& u) const {
     using detail_block_chain::carve_slice;
     const int d = law.dim();
     const int m = pdmat::packed_size(d);
     const blocks_type map{law.structure};
-    const inner_kernel_type inner{inner_law_type{detail_mv_unit::log_chol{d}}};
+    const inner_kernel_type inner = inner_kernel(d);
     const int q = law.structure.n_params();
     for (int k = 0; k < d; ++k) chain_type::add_block(u, 1, law.margin_param_count(k), order);
     map.template add<chain_type>(u, order);
@@ -346,6 +374,18 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     chain_type::carve(u, order, A, w, off);
     return off;
   }
+};
+
+// The kernel of a copula, Gaussian or Student t, reads its missing components itself.
+template <class E, class... D>
+struct mv_unit_missing_rule<elliptical_copula_distrib<E, D...>> {
+  static constexpr bool available = true;
+};
+template <class E, class... D>
+struct mv_unit_incomplete_kernel<elliptical_copula_distrib<E, D...>> : mv_unit_kernel<elliptical_copula_distrib<E, D...>> {
+  static constexpr bool admits = true;
+  LAPLACE_HD mv_unit_incomplete_kernel(const elliptical_copula_distrib<E, D...>& law, bool may_miss)
+      : mv_unit_kernel<elliptical_copula_distrib<E, D...>>(law, may_miss) {}
 };
 
 }  // namespace laplace::distrib

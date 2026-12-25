@@ -17,7 +17,8 @@ namespace laplace::distrib {
  *
  * The primary template marks a distribution as unavailable. The multivariate Gaussian and Student \f$t\f$, by
  * covariance and by precision, over `unstructured_pdmat<log_cholesky_bijector>` set `available = true`, `kernel` (the
- * interface of mv_unit_kernel) and `rule` (the interface of mv_unit_triples_rule).
+ * interface of mv_unit_kernel) and `rule` (the interface of mv_unit_triples_rule). A law whose own kernel reads the
+ * missing components sets `available = true` and specializes mv_unit_incomplete_kernel.
  *
  * \tparam D Multivariate distribution type.
  */
@@ -89,7 +90,8 @@ template <class D>
 struct observed_kernel_of {
   using type = no_observed_kernel;
 };
-template <mv_unit_admits_missing D>
+template <class D>
+  requires requires { typename mv_unit_missing_rule<D>::kernel; }
 struct observed_kernel_of<D> {
   using type = typename mv_unit_missing_rule<D>::kernel;
 };
@@ -107,20 +109,23 @@ struct observed_kernel_of<D> {
  * response is not inspected.
  *
  * \tparam D Multivariate distribution satisfying `multivariate_distrib`.
+ * \tparam Complete Kernel of a complete response, constructed from a `D`.
+ * \tparam Observed Kernel of the observed components, constructed from the dimension.
  */
-template <multivariate_distrib D>
+template <multivariate_distrib D, class Complete = mv_unit_kernel<D>,
+          class Observed = typename detail_mv_unit::observed_kernel_of<D>::type>
 struct mv_unit_incomplete_kernel {
   /// Whether this law admits missing components.
   static constexpr bool admits = mv_unit_admits_missing<D>;
-  using observed_type = typename detail_mv_unit::observed_kernel_of<D>::type;
+  using observed_type = Observed;
 
   /// Whether the kernel of a complete response can keep the derivatives of its matrix between units.
-  static constexpr bool keeps_table = detail_mv_unit::keeps_lambda_table<mv_unit_kernel<D>>;
+  static constexpr bool keeps_table = detail_mv_unit::keeps_lambda_table<Complete>;
   static_assert(!(admits && keeps_table),
                 "the kernel of an incomplete response writes over the workspace that would hold the kept table");
 
   /// Kernel of a complete response.
-  mv_unit_kernel<D> complete;
+  Complete complete;
   /// Number of components.
   int d;
   /// Whether a response may hold a NaN.
@@ -129,7 +134,7 @@ struct mv_unit_incomplete_kernel {
   /// Per-unit prepared state: that of one of the two kernels.
   struct unit_type {
     /// State of a complete response.
-    typename mv_unit_kernel<D>::unit_type full{};
+    typename Complete::unit_type full{};
     /// State of a response with missing components.
     typename observed_type::unit_type part{};
     /// Which of the two is prepared.

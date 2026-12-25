@@ -22401,7 +22401,7 @@ The row of mvgaussian2 with one missing component holds six rounds at 20000 unit
 
 **Chosen.** The directional route above. A model whose response holds no NaN calls the kernels of the complete law, as before. A component missing in every unit is refused when the model is built, and an infinite value is not a missing one. Without starting values, the start of a coordinate uses its observed values only. The bounds of the unit tests are about three times the largest measured error of each output.
 
-**Open.** A faster precision form: factor the block Q_mm of the missing components alone, with log det = log det Q - log det Q_mm and the quadratic form as that of the complete unit with zero residual on the missing components minus its projection on them; not tried, and the subtraction has to be measured where the two terms cancel. Missing components in the Gaussian copula, and over matrix structures other than the log-Cholesky one, are refused; so are the multinomial and the Dirichlet, where a missing category changes the law. CUDA was not run.
+**Open.** A faster precision form: factor the block Q_mm of the missing components alone, with log det = log det Q - log det Q_mm and the quadratic form as that of the complete unit with zero residual on the missing components minus its projection on them; not tried, and the subtraction has to be measured where the two terms cancel. Missing components over matrix structures other than the log-Cholesky one are refused, except in a copula (section of 2026-12-25); so are the multinomial and the Dirichlet, where a missing category changes the law. CUDA was not run.
 
 ## The multiple of the stall rule: from 4 to 64 (2026-12-23)
 
@@ -23126,3 +23126,36 @@ Before, the search followed the rounding: it ended at $u$ up to 28.6 with a crit
 With two entries held at their own estimates the log-likelihood is that of the free fit within 5.7e-14. The search of a limit stops when the root of twice the loss is within 0.05 of the quantile, and one more step brings it to the values above; below the level 0.95 that distance shrinks with the quantile, since at 0.2 the quantile itself is 0.25.
 
 **What it says.** The search works from the level 0.2 to 0.999 in this sample. **Not covered:** the frequency with which intervals at levels other than 0.95 contain the true value, and limits at other levels by weighted points.
+
+## Missing components in the Gaussian and Student t copulas (2026-12-25)
+
+**What.** A NaN in the response of a unit is a missing component of `elliptical_copula_distrib`: the unit contributes the log-density of its observed components, which follow the copula whose matrix is the block of theirs, with their own laws and, for the Student t, the same nu. It holds by correlation matrix and by precision, for the value and every derivative of the engine's passes to order 4. Leaving the missing components out of the likelihood is right when they are missing at random.
+
+**How.** The inner kernel, which reads the scores as the residuals of a log-Cholesky law, becomes that of the observed components of `mvgaussian1`, `mvgaussian2`, `mvstudent_t1` or `mvstudent_t2`. A missing component has no score and no term of its own law, and the derivatives in its parameters are zero. A model whose response holds no NaN builds the kernels as before.
+
+**Accuracy**, gcc, against mpmath with 260 digits from the definition (`tools/reference/distrib_copula_missing.py`), in units of 2^-52 of the largest entry of the output, the same at 1, 2, 4 and 8 threads:
+
+| Copula, components; structure | points | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| Gaussian; Weibull, Student t, gamma; unstructured | 6 | 1.6 | 3.0 | 3.1 | 17.9 | 4.9 | 25.6 |
+| Gaussian; gamma, Student t, Gaussian; precision, inverse unit diagonal of AR(1) | 5 | 0.8 | 2.6 | 5.9 | 7.3 | 2.8 | 17.6 |
+| Gaussian; Gaussian, gamma, Gaussian, gamma; unstructured | 2 | 0 | 2.9 | 3.5 | 4.2 | 2.6 | 13.0 |
+| Student t; Weibull, Student t, gamma; unstructured | 5 | 0.8 | 5.9 | 4.7 | 10.2 | 8.0 | 4.4 |
+| Student t; gamma, Student t, Gaussian; precision, inverse unit diagonal of AR(1) | 4 | 1.3 | 3.2 | 1.8 | 2.6 | 1.6 | 2.3 |
+| the same, nu = 1/2, log F or log(1 - F) of an observed component near -700 | 2 | 0.5 | 1.5 | 6.5e2 | 5.1e6 | 9.5e6 | 5.8e10 |
+
+The loss of digits in the last row is that of the complete Student t copula at such scores. Complete units give the same numbers with and without the reading of a NaN, difference 0.
+
+**In the engine** (`tests/engine/test_copula_missing.cpp`), Gaussian and gamma components, an explanatory variable on both means, a fifth of the units without the first component, a fifth without the second and a twentieth without both; the largest over 1, 2, 4 and 8 threads:
+
+| check | Gaussian copula | Student t copula |
+|---|---|---|
+| objective against the sum by units of the log-densities of the observed components | 5.0e-12 on 2743 | 3.6e-12 on 2714 |
+| gradient against differences of the value, relative | 6.5e-11 | 2.0e-10 |
+| iterations of a fit of 1500 units from its own start | 6 | 6 |
+| gradient of the marginal criterion with group effects against differences | 1.4e-11 | 5.8e-11 |
+| its Hessian | 5.8e-12 | 4.3e-12 |
+
+**Start.** Each law starts from the observed values of its component. The multivariate Gaussian and Student t spread the observed values about their mean before they start, which can take a positive component below zero; a copula leaves the values as they are. The start of the four multivariate laws has the same bytes as before (d = 3, two samples of 200 units each). **Chosen:** a component observed in no unit, or in one with a law of more than one parameter, is refused by name, and the starting values are asked for; test bounds of about twice the measured errors.
+
+**Open.** The time per unit was not measured. CUDA was not run.

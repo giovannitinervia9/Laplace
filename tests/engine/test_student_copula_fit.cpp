@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -180,15 +179,4 @@ TEST_CASE("engine Student copula: refused by name") {
   });
   INFO(cubic);
   CHECK(cubic.find("marginal_kink_correction::none") != std::string::npos);
-
-  // a missing component
-  le::row_model_spec gap = simulate(60, 0, 2026122514ULL);
-  gap.y[7] = std::numeric_limits<double>::quiet_NaN();
-  const std::string missing = message_of([&] {
-    const le::row_model mg = le::build_row_model(gap, 6, 10);
-    le::row_model_objective<list, lo::dense_curvature_matrix> obj(mg, {}, {}, le::row_curvature::observed);
-    le::fit_inner(obj, to_vec(truth), newton(1e-8));
-  });
-  INFO(missing);
-  CHECK(missing.find("missing component") != std::string::npos);
 }

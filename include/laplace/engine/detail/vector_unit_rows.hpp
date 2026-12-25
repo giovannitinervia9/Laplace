@@ -533,7 +533,7 @@ void check_distrib(const row_model& m) {
   if (m.view.has_missing && !distrib::mv_unit_admits_missing<D>)
     throw std::invalid_argument(
         "row model: the response has a missing component (a NaN), and only the multivariate Gaussian and Student t "
-        "over a log-Cholesky matrix admit one in this version");
+        "over a log-Cholesky matrix and the copulas admit one in this version");
 }
 
 template <distrib::multivariate_distrib D>
