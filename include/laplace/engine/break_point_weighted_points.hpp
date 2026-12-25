@@ -241,8 +241,39 @@ struct break_point_points_result {
   double effective_share = 0.0;
 };
 
+namespace detail {
+
+// The terms of the average over the points, in W divided by the largest one, whose logarithm is `top`; their sum and
+// the sum of their squares. `top` is minus infinity where every term is zero.
+struct break_point_point_weights_result {
+  double top = -distrib::distrib_infinity, sum = 0.0, squares = 0.0;
+};
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
+template <class Rows, class P>
+LAPLACE_HD break_point_point_weights_result break_point_point_weights(const break_point_design& s, const Rows& rows, const P& law,
+                                                                      const typename P::state_type& st, int n_points,
+                                                                      const double* u, const double* log_g, double* W,
+                                                                      double* moved, double* work) {
+  const double inf = distrib::distrib_infinity;
+  break_point_point_weights_result o;
+  for (int r = 0; r < n_points; ++r) {
+    W[r] = break_point_effects_log_density(s, rows, law, st, s.at_point(u + static_cast<std::size_t>(r) * s.dim(), moved), work) - log_g[r];
+    if (W[r] != W[r]) W[r] = -inf;
+    if (W[r] > o.top) o.top = W[r];
+  }
+  if (!(o.top > -inf)) return o;
+  for (int r = 0; r < n_points; ++r) {
+    W[r] = Kokkos::exp(W[r] - o.top);
+    o.sum += W[r];
+    o.squares += W[r] * W[r];
+  }
+  return o;
+}
+
+}  // namespace detail
+
 /// \ingroup engine_break_point
-/// \return Doubles of `work` needed by break_point_points_log_density().
+/// \return Doubles of `work` needed by break_point_points_log_density() and by break_point_points_moments().
 LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <class P>
 LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s, const P& law, int n_points) {
@@ -299,24 +330,13 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
   double* d = der + D;
   double* moved = d + R + R * (R + 1) / 2;
   const double inf = distrib::distrib_infinity;
-  double top = -inf;
-  for (int r = 0; r < n_points; ++r) {
-    W[r] = break_point_effects_log_density(s, rows, law, st, s.at_point(u + static_cast<std::size_t>(r) * D, moved), w1) - log_g[r];
-    if (W[r] != W[r]) W[r] = -inf;
-    if (W[r] > top) top = W[r];
-  }
+  const auto [top, s1, s2] = detail::break_point_point_weights(s, rows, law, st, n_points, u, log_g, W, moved, w1);
   if (d_offset != nullptr) {
     for (int j = 0; j < s.n_rows * R; ++j) d_offset[j] = 0.0;
     for (int i = 0; i < D; ++i) d_shift[i] = 0.0;
     for (int i = 0; i < T; ++i) d_theta[i] = 0.0;
   }
   if (!(top > -inf)) return {-inf, 0.0};
-  double s1 = 0.0, s2 = 0.0;
-  for (int r = 0; r < n_points; ++r) {
-    W[r] = Kokkos::exp(W[r] - top);
-    s1 += W[r];
-    s2 += W[r] * W[r];
-  }
   const break_point_points_result res{top + Kokkos::log(s1 / n_points), s1 * s1 / (n_points * s2)};
   if (d_offset == nullptr) return res;
   int idx[1] = {0};
@@ -377,6 +397,52 @@ LAPLACE_HD break_point_points_result break_point_points_log_density(
 }
 
 /// \ingroup engine_break_point
+/**
+ * \ingroup engine_break_point
+ * \brief Mean and covariance matrix of the effects of one subject given its rows, from the points of
+ *        break_point_points_log_density().
+ *
+ * They are the averages over the points with the weights of the log-density, so the covariance matrix has no negative
+ * eigenvalue but for rounding. The law given the rows is that of the ordered break-points: the probability of the order
+ * divides both the joint density and that of the rows, and does not enter.
+ *
+ * \param s, rows, law, st, n_points, u, log_g As in break_point_points_log_density().
+ * \param mean Output, length `s.dim()`: the mean of the total effects; an effect of `s.fixed` has its constant part.
+ * \param covariance Output, lower triangle by rows, `s.dim() * (s.dim() + 1) / 2` doubles; zero for an effect of
+ *   `s.fixed`. Both outputs are quiet NaN where no point has a positive weight.
+ * \param work Scratch, break_point_points_work_size() doubles.
+ * \return The log-density and the effective share, as break_point_points_log_density().
+ */
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
+template <class Rows, class P>
+LAPLACE_HD break_point_points_result break_point_points_moments(const break_point_design& s, const Rows& rows, const P& law,
+                                                                const typename P::state_type& st, int n_points, const double* u,
+                                                                const double* log_g, double* mean, double* covariance, double* work) {
+  const int D = s.dim();
+  double* W = work;
+  double* moved = W + n_points;
+  double* d = moved + D;
+  const auto [top, s1, s2] = detail::break_point_point_weights(s, rows, law, st, n_points, u, log_g, W, moved, d);
+  const bool some = s1 > 0.0;
+  const double start = some ? 0.0 : Kokkos::Experimental::quiet_NaN_v<double>;
+  for (int i = 0; i < D; ++i) mean[i] = start;
+  for (int q = 0; q < D * (D + 1) / 2; ++q) covariance[q] = start;
+  if (!some) return {-distrib::distrib_infinity, 0.0};
+  for (int r = 0; r < n_points; ++r) {
+    const double* ur = s.at_point(u + static_cast<std::size_t>(r) * D, moved);
+    for (int i = 0; i < D; ++i) mean[i] += W[r] / s1 * ur[i];
+  }
+  for (int r = 0; r < n_points; ++r) {
+    const double* ur = s.at_point(u + static_cast<std::size_t>(r) * D, moved);
+    for (int i = 0; i < D; ++i) d[i] = s.fixed != nullptr && s.fixed[i] ? 0.0 : ur[i] - mean[i];
+    for (int i = 0, q = 0; i < D; ++i)
+      for (int j = 0; j <= i; ++j, ++q) covariance[q] += W[r] / s1 * d[i] * d[j];
+  }
+  for (int i = 0; i < D; ++i)
+    if (s.fixed != nullptr && s.fixed[i]) mean[i] = s.shift[i];
+  return {top + Kokkos::log(s1 / n_points), s1 * s1 / (n_points * s2)};
+}
+
 /// \brief Adds to `by_law` and `by_rows`, length `s.dim()`, the variances over the weighted points of one subject of the
 ///        derivatives in its effects of the log-density of the law and of the rows.
 LAPLACE_BREAK_POINT_NO_EXEC_CHECK
@@ -392,14 +458,8 @@ LAPLACE_HD void break_point_derivative_spread(const break_point_design& s, const
   double* d = der + D;
   double* sum = d + R + R * (R + 1) / 2;  // means and mean squares of both, and the derivative of the rows: 5 D
   double* dr = sum + 4 * D;
-  double top = -distrib::distrib_infinity, s1 = 0.0;
-  for (int r = 0; r < n_points; ++r) {
-    W[r] = break_point_effects_log_density(s, rows, law, st, u + static_cast<std::size_t>(r) * D, w1) - log_g[r];
-    if (W[r] != W[r]) W[r] = -distrib::distrib_infinity;
-    if (W[r] > top) top = W[r];
-  }
-  if (!(top > -distrib::distrib_infinity)) return;
-  for (int r = 0; r < n_points; ++r) s1 += W[r] = Kokkos::exp(W[r] - top);
+  const double s1 = detail::break_point_point_weights(s, rows, law, st, n_points, u, log_g, W, dr, w1).sum;
+  if (!(s1 > 0.0)) return;
   for (int i = 0; i < 4 * D; ++i) sum[i] = 0.0;
   const int none[1] = {0};
   for (int r = 0; r < n_points; ++r) {

@@ -22,9 +22,26 @@ with the integral over positions in order within each term. \f$P_g\f$ is the pro
 \ref laplace::engine::break_point_route "break_point_route" says how the integral is computed (\ref engine_break_point).
 
 - `weighted_points` serves every smooth law of the effects and every response. The points of a subject are chosen by `place_points()` and are held fixed until its next call, except those of the effects that hardly vary (next section). They fit the parameters at which they were chosen, and `effective_share` falls as the parameters move away; \ref laplace::engine::break_point_subject_report "break_point_subject_report" gives it for each subject.
-- `merged_histories` serves Gaussian effects and rows of `gaussian1_distrib` without weights, for one term on the mean, when the other effects of the subject are at most a level and a slope in the same \f$z\f$. `place_points()` then sets the quadrature nodes, over ten standard deviations on each side of the mean of every position. The nodes serve the laws they were chosen for: `effective_share` is \f$1\f$ while every position keeps at least \f$0.4\f$ of the standard deviation it had and its mean plus or minus \f$7\f$ standard deviations lies in the range of the nodes, and \f$0\f$ otherwise, where the value cannot be trusted.
+- `merged_histories` serves Gaussian effects and rows of `gaussian1_distrib` without weights, for one term on the mean, when the other effects of the subject are at most a level and a slope in the same \f$z\f$. `place_points()` then sets the quadrature nodes, over ten standard deviations on each side of the mean of every position. They are closer together where the rows of a change of slope are precise, down to a limit that bounds the cost. The nodes serve the laws and the rows they were chosen for: `effective_share` is \f$1\f$ while every position keeps at least \f$0.4\f$ of the standard deviation it had, its mean plus or minus \f$7\f$ standard deviations lies in the range of the nodes, and the rows do not need nodes much closer than those chosen; it is \f$0\f$ otherwise, where the value cannot be trusted.
 
 With `automatic` the second route is taken for one break-point, where the model allows it, and `no_histories()` gives the reason where it is not taken. With two break-points or more `automatic` takes the points, which are faster there; the histories remain available on request. A law is taken as Gaussian when the third derivatives of its penalty in the effects are zero. Its mean and covariance come from the first and second derivatives: with \f$H\f$ the second derivatives and \f$S = H^{-1}\f$ the covariance, \f$\partial S = -S\, (\partial H)\, S\f$.
+
+### Effects of each subject given its response
+
+`effect_moments()` gives for every subject the mean and the covariance matrix of its effects \f$u\f$ given its response, at an outer vector where the points were chosen, as after a fit. `effects()` says which effect each entry is: a column of the subject's block, or a change or a position of a term. The effects are total; what varies among the subjects is `mean` less `constant`.
+
+- By weighted points they are the averages over the points with the weights of the likelihood, for any law of the effects and any response.
+- By merged histories, let \f$m\f$ and \f$S\f$ be the mean and the covariance matrix of the Gaussian law of the effects, \f$\ell\f$ the logarithm of the integral of \f$p(y \mid u)\, p(u)\f$ over positions in order, and \f$G\f$ the symmetric matrix of its derivatives in the entries of \f$S\f$. Then
+\f[
+E(u \mid y) = m + S\, \frac{\partial \ell}{\partial m}, \qquad
+E\left[(u - m)(u - m)^\top \mid y\right] = S + 2\, S G S .
+\f]
+
+The probability \f$P_g\f$ of the order divides the joint density and that of the response alike, so it does not enter: the derivatives of the whole log-likelihood, which contains \f$-\log P_g\f$, would give other numbers.
+
+A subject without rows adds exactly \f$0\f$ to the log-likelihood and to its gradient. Its effects keep their own law, restricted to the order of the positions: mean \f$m\f$ and covariance \f$S\f$ with one break-point in each term, moved by the restriction with more. By points these moments have the error of the points. Without rows nothing shows that a shared level enters through the level of the subject, so `constant` is \f$0\f$ there; `mean` less `constant` is right in every case.
+
+What is guaranteed of the covariance matrix depends on the route. By points it is an average of squares, so it has no negative eigenvalue but for rounding. By merged histories it is a difference of close numbers when the response says much about the effects. With \f$K = 1\f$ its error is that of the quadrature, about \f$10^{-9}\f$ of the variances given the response, and it was positive definite in every case measured. With \f$K \ge 2\f$ the merging leaves an error, and for precise rows and break-points close together the matrix may not be positive definite: take the points, which `automatic` does.
 
 ### Effects that hardly vary among the subjects
 
@@ -103,6 +120,8 @@ Measured on gcc with 6 subjects of 9 to 11 units, a level and a slope of each su
 |---|---|
 | Log-likelihood by weighted points, \f$8192\f$ points, against merged histories: one subject; the 6 together | \f$5.3 \times 10^{-3}\f$; \f$9.9 \times 10^{-3}\f$ |
 | The same with one covariance matrix for the four effects | \f$7.2 \times 10^{-4}\f$ (the 6 together) |
+| Mean of the effects given the response, in standard deviations, and covariance matrix, relative; against mpmath, one subject, merged histories: \f$K = 1\f$; \f$K = 2\f$ | \f$1.4 \times 10^{-10}\f$, \f$1.3 \times 10^{-9}\f$; \f$0.013\f$, \f$0.021\f$ |
+| The same by \f$4096\f$ points, \f$K = 1\f$ and \f$2\f$ | \f$0.016\f$, \f$0.040\f$ |
 | Merged histories against the reference, one subject: \f$K = 1\f$; \f$K = 2\f$ | \f$1.9 \times 10^{-12}\f$; \f$5.3 \times 10^{-5}\f$ |
 | Gradient by weighted points against differences, relative to its largest entry | \f$9.4 \times 10^{-11}\f$ |
 | Gradient by merged histories, \f$K = 1\f$, against differences | \f$6.1 \times 10^{-11}\f$ |

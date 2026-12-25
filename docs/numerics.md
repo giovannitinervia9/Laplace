@@ -22122,7 +22122,7 @@ Twice the loss at the true value, against its law with many subjects (chi-square
 
 *Samples without a limit.* In three with a slope and two with a jump the 12 searches of a side ended before one settled at the limit; in one of the jumps on both sides.
 
-*Fits at a lower maximum.* These fits were made with the intervals left out, and two of the 400 with a jump had converged at a lower maximum. In the first the log-likelihood is 1.70 higher at an average of 5.03, where the positions hardly vary among the subjects given their explanatory variable, than at that of the fit, 5.17; in the second it is 0.13 higher next to the estimate, on a narrow peak. With the intervals, as the library does by default, their search finds both higher maxima and the fit goes on from there. The first then converges, with a lower limit and without an upper one; the second is reported as not converged. The held fits looked at the true value only, so these two are the cases found, not a count.
+*Fits at a lower maximum.* These fits were made with the intervals left out, and two of the 400 with a jump had converged at a lower maximum. In the first the log-likelihood is 1.70 higher at an average of 5.03, where the positions hardly vary among the subjects given their explanatory variable, than at that of the fit, 5.17; in the second it is 0.13 higher next to the estimate, on a narrow peak. With the intervals, as the library does by default, their search finds both higher maxima and the fit goes on from there. The first then converges, with a lower limit and without an upper one; the second is reported as not converged. The held fits looked at the true value only, so these two are the cases found, not a count. For a count, all the 400 samples were fitted again as the library does by default and from the true values: no fit ends lower than that from the true values by 0.1 or more, 399 converge, and these two are the only ones that an interval sends on.
 
 **What it says.** With 40 subjects the interval covers less than 0.95, 0.91 with a slope and 0.93 with a jump, because the loss at the true value is larger than its law with many subjects says, by a factor of 1.1 to 1.35 at the mean, the median and the two quantiles; the search does not lower the coverage. Multiplied by that mean, the threshold would cover 0.94 and 0.96 of the same samples. With 160 subjects the mean is nearer to 1 and the slope shows no bias (0.003, standard error 0.010), but 0.93 of 200 samples are covered and the difference between 1.24 and 1.13 is smaller than its standard error, so these samples do not show how fast the approximation improves. A second possible cause, the standard deviation of the position estimated too small, is not separated here. **Chosen:** the threshold stays 1.92, and the manual gives the coverage.
 
@@ -22995,3 +22995,40 @@ The two ways alternated in one process, 7 repetitions each, the minimum kept. Th
 Largest relative errors, nested and crossed route, gcc. For the first model the gradient of the marginal criterion agrees with central differences of order $h^4$ ($h = 10^{-3}$) within 6.0e-9 and the Hessian within 7.1e-8, relative to one plus the largest entry.
 
 **Open.** Nothing protects such a fit against a local optimum of the inner problem: other values of `x0` have to be tried by the caller. The card.
+
+## Effects of a subject with break-points given its response, and precise rows (2026-12-25)
+
+**What.** `break_point_subjects::effect_moments()`: mean and covariance matrix of the effects of every subject given its response. By weighted points they are the weighted averages over the points (`break_point_points_moments()`). By merged histories they come from the derivatives of the log-density of the rows in the mean m and the covariance S of the law: m + S dl/dm for the mean, S + 2 S G S for the second moment about m, with G the symmetric matrix of the derivatives in S. A subject without rows adds exactly 0 to the value and to the gradient. The quadrature of the histories now follows the precision of the rows.
+
+**How.** One subject with a level and one or two break-points, correlated Gaussian effects, Gaussian rows. References by `tools/reference/engine_break_point_moments.py` (mpmath, 30 digits) from the definition: moments given the positions in closed form, averaged over the positions in order. In the two cases marked precise the standard deviation of the rows is 0.03 against changes of 0.8 and 1.5. With two break-points the order has probability 0.63 and 0.41. Points: 4096, histories: 8 normals. gcc.
+
+| Case | Histories: mean, covariance | Points: mean, covariance |
+|---|---|---|
+| slope | 1.3e-10, 7.2e-10 | 0.0075, 0.0092 |
+| jump | 3.0e-14, 7.2e-13 | 0.0065, 0.018 |
+| slope, precise | 1.4e-10, 1.3e-9 | 0.0091, 0.0076 |
+| jump, precise | 9.4e-12, 1.0e-9 | 0.011, 0.020 |
+| two slopes | 0.013, 0.021 | 0.0050, 0.018 |
+| two jumps | 0.0047, 0.0039 | 0.016, 0.040 |
+
+Largest error of a mean, in standard deviations given the response, and of an entry of the covariance matrix, divided by the two standard deviations. With two break-points the error of the histories is that of merging. The derivatives of the whole log-likelihood, which has also the probability of the order, would move the mean by 0.89 and 1.33 standard deviations in the last two cases.
+
+*Without rows.* Against the closed form of the Gaussian law restricted to the order: histories 1.8e-14 (one break-point), 0.0018 (two); points 0.020 for a mean and 0.024 for the covariance.
+
+*Covariance near a limit.* S + 2 S G S less the product of the means is a difference of close numbers when the rows say much. In the precise cases the smallest variance is 4e-4 of that of the law, and the smallest eigenvalue of the covariance matrix scaled to unit variances is 0.11 and 0.23 (its own scale: 2.0e-5 and 6.3e-5), so an error of 1.3e-9 leaves it positive definite. With two changes of slope, 12 rows of standard deviation 0.05 and 0.02 and break-points one unit apart, the matrix is close to singular (last pivot of its scaled Cholesky factor 0.008 and 0.001) and that of the merged histories was not positive definite with 8 and 16 normals, and at 0.02 with 32 either. The averages over the points cannot have this fault.
+
+*Precise rows.* The nodes of a position lay in panels as wide as its standard deviation under the law, whatever the rows. As a function of the position of a change of slope the density of the rows can be much narrower, and the value was then wrong without a sign. One subject, change -0.8, position with standard deviation 0.9, 8 and 40 rows of standard deviation s; error of the log-density, against panels sixteen times narrower than the new rule asks, bounded by the finest allowed:
+
+| s | before | after |
+|---|---|---|
+| 0.5 and 1 | 7e-11 | 7e-11 |
+| 0.2 | 3e-8 | 3e-8 |
+| 0.1 | 9e-5 | 3e-8 |
+| 0.05 | 0.02 | 2e-8 |
+| 0.03 | 0.1 | 2e-8 |
+| 0.01 | 3 | 2e-8 |
+| 0.003 | 50 | share 0 |
+
+A panel is now at most 8 / sqrt(p d^2) wide, with p the sum of the inverse variances of the rows and d^2 the mean square of the largest change under its law; with 16 in place of 8 the errors reach 1e-4. With two or more break-points it is 24 / sqrt(p d^2), because the merging sets the error there: on one subject with 12 rows of standard deviation 0.1 to 0.5 the same rule with 28 is within 7e-4 in the log-density of the one with 6, and 8 made a fit with two changes of slope and its intervals five times slower (59 to 313 s) with the same estimates. A panel is not made narrower than 1/32 of the standard deviation of the position (1/4 with two or more break-points, where the cost grows with the square of the nodes). Beyond that, and when the rows become much more precise after the nodes were chosen, the effective share of the subject is 0. A jump needs none of this: between two rows the density does not depend on its position but through the law.
+
+**What it says.** With one break-point the histories give the moments to about 1e-9 and a positive definite matrix in every case tried. With two or more the default is the points: 4096 give a mean within 0.02 standard deviations. **Not covered:** more than two break-points, effects that are not Gaussian (the averages over the points take any law, but no reference checks them here), CUDA.

@@ -107,6 +107,31 @@ struct break_point_subject_report {
   double placed_share = 0.0;     ///< the same at the parameters where the points were chosen
 };
 
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief Which effect of a subject an entry of break_point_effect_moments is.
+ */
+struct break_point_effect_place {
+  int column = -1;  ///< column of the subject's block, or -1 for an effect that is the same for every subject
+  int term = -1;    ///< index of the break_point_term, or -1 for an effect of the predictors
+  int effect = -1;  ///< place in `break_point_term::group_effect`, or -1
+};
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief Mean and covariance matrix of the effects of one subject given its response.
+ *
+ * The effects are total: what varies among the subjects is `mean` less `constant`.
+ */
+struct break_point_effect_moments {
+  /// The part of the effects that is not random: the shared coefficients that enter through them. A shared coefficient
+  /// whose column is not proportional to that of an effect over the rows of the subject is in the predictor, not here.
+  std::vector<double> constant;
+  std::vector<double> mean;        ///< mean of the total effects
+  std::vector<double> covariance;  ///< lower triangle by rows; zero for an effect that is the same for every subject
+  double effective_share = 0.0;    ///< as in break_point_subject_report, of the points of the rows alone
+};
+
 namespace detail_break_point_subjects {
 
 using host_exec = Kokkos::DefaultHostExecutionSpace;
@@ -259,7 +284,8 @@ struct subject_rows {
  * place_points() chooses the points, or the quadrature nodes of the histories, at an outer vector; value() and
  * value_gradient() then hold them fixed. The subjects are shared among the threads one at a time, and the sum is taken
  * in the order of the subjects, so the result does not depend on the number of threads. A subject whose value is
- * not finite makes the value \f$+\infty\f$, which the optimizers refuse as a trial point.
+ * not finite makes the value \f$+\infty\f$, which the optimizers refuse as a trial point. A subject without rows
+ * adds exactly 0 to the value and to the gradient.
  *
  * \tparam List distrib_list that the model's distrib indexes.
  * \see break_point_term, break_point_points_log_density(), \ref engine
@@ -384,6 +410,33 @@ class break_point_subjects {
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
     return evaluate(u, &g);
+  }
+
+  /// \return What the entries of break_point_effect_moments are, in their order.
+  std::vector<break_point_effect_place> effects() const {
+    std::vector<break_point_effect_place> p;
+    for (int l = 0; l < n_effects_; ++l) p.push_back({column_[static_cast<std::size_t>(l)], -1, -1});
+    for (std::size_t t = 0; t < terms_.size(); ++t)
+      for (std::size_t e = 0; e < terms_[t].group_effect.size(); ++e) p.push_back({terms_[t].group_effect[e], static_cast<int>(t), static_cast<int>(e)});
+    return p;
+  }
+  /**
+   * \brief Mean and covariance matrix of the effects of every subject given its response, by the route of the value.
+   *
+   * By the points they are weighted averages. By the merged histories, with \f$u \sim N(m, S)\f$ and \f$\ell\f$ the
+   * log-density of the rows, before the probability of the order is taken away, the mean is
+   * \f$m + S\,\partial\ell/\partial m\f$ and the mean of \f$(u - m)(u - m)^\top\f$ is \f$S + 2 S G S\f$, with
+   * \f$G\f$ the symmetric matrix of the derivatives of \f$\ell\f$ in \f$S\f$. The effects of a subject without rows
+   * have their own law, restricted to the order of the break-points.
+   * \param u Outer vector; place_points() must have chosen the points at it or near it, as fit_break_points() does
+   *   at the estimates.
+   * \return One entry for each subject; quiet NaN where the log-density of the subject is not finite.
+   */
+  std::vector<break_point_effect_moments> effect_moments(const optimizers::optimizer_point& u) {
+    if (!placed_) detail_break_point_subjects::refuse("place_points() comes before the moments of the effects");
+    std::vector<break_point_effect_moments> out(subjects_.size());
+    run(u, [&](worker& w, int g) { subject_moments(w, g, out[static_cast<std::size_t>(g)]); });
+    return out;
   }
 
  private:
@@ -695,6 +748,7 @@ class break_point_subjects {
   // A fiftieth of the narrowest range of the explanatory variables of a subject.
   double gap_of(const subject& s) const {
     double gap = distrib::distrib_infinity;
+    if (s.n_rows == 0) return 1.0;
     for (const auto& t : s.sets) {
       const auto [lo, hi] = std::minmax_element(t.z, t.z + s.n_rows);
       if (*hi > *lo) gap = std::min(gap, 0.02 * (*hi - *lo));
@@ -714,6 +768,7 @@ class break_point_subjects {
       const std::size_t at = static_cast<std::size_t>(g);
       const law_type law = law_of(s, w);
       std::copy(w.shift.begin(), w.shift.end(), placed_shift_.begin() + static_cast<std::ptrdiff_t>(at * D));
+      if (s.n_rows == 0) return;
       with_rows(s, [&](const auto& rows) {
         break_point_derivative_spread(design(s, w, true), rows, law, typename law_type::state_type{}, options_.n_points, &points_[at * N * D],
                                       &log_g_[at * N], &by_law[at * D], &by_rows[at * D], w.work.data());
@@ -1056,6 +1111,35 @@ class break_point_subjects {
     return a * (a + 1) / 2 + b;
   }
 
+  // The rows of a subject less what is not an effect, by increasing z, and their variances.
+  template <class Rows>
+  void histories_rows(const subject& s, const Rows& rows, worker& w) const {
+    const std::size_t R = static_cast<std::size_t>(view().R), n = static_cast<std::size_t>(s.n_rows);
+    w.y.resize(n);
+    w.variance.resize(n);
+    for (std::size_t k = 0; k < n; ++k) {
+      const int j = s.by_z[k];
+      const double* eta = w.offset.data() + static_cast<std::size_t>(j) * R;
+      const double sd = rows.parameter(j, eta, 1).v;
+      w.y[k] = view().unit_record(s.first + j, 0) - eta[terms_[0].predictor];
+      w.variance[k] = sd * sd;
+    }
+  }
+  // Widest panel that still follows the density of the rows as a function of a position, whose rows bend it by at
+  // most the square of the change times the sum of their inverse variances. A jump bends nothing between two rows.
+  double widest_panel(const worker& w) const {
+    if (terms_[0].kind == break_point_kind::jump) return distrib::distrib_infinity;
+    double precision = 0.0, change = 0.0;
+    for (const double v : w.variance) precision += 1.0 / v;
+    const int block = break_point_effect_count(terms_[0].kind) + 1;
+    for (int k = 0; k < terms_[0].n_break_points; ++k) {
+      const std::size_t i = static_cast<std::size_t>(2 + k * block);
+      change = std::max(change, w.mean[i] * w.mean[i] + w.covariance[i * (i + 1) / 2 + i]);
+    }
+    // Errors in the log-density up to 3e-8 with 8 and 1e-4 with 16; with more break-points 24 is below the merging's.
+    return (terms_[0].n_break_points == 1 ? 8.0 : 24.0) / std::sqrt(precision * change);
+  }
+
   // The quadrature nodes of every subject at u, over every position's mean plus or minus 10 standard deviations, and
   // the scratch they need.
   void place_nodes(const optimizers::optimizer_point& u) {
@@ -1084,6 +1168,10 @@ class break_point_subjects {
         width = std::min(width, sd);
       }
       if (!(lo < hi) || !std::isfinite(hi - lo)) continue;
+      with_rows(s, [&](const auto& rows) { histories_rows(s, rows, w); });
+      // Not finer than this, to bound the cost: evaluate_histories() then says that the nodes do not serve.
+      const double finest = width / (K == 1 ? 32.0 : 4.0), needed = widest_panel(w);
+      if (needed < width) width = std::max(needed, finest);
       s.lo = lo;
       s.hi = hi;
       s.width = width;
@@ -1115,21 +1203,13 @@ class break_point_subjects {
     if (s.node.empty() || !gaussian_law(w, law)) return;
     const std::size_t R = static_cast<std::size_t>(view().R), n = static_cast<std::size_t>(s.n_rows);
     const std::size_t mean_at = static_cast<std::size_t>(terms_[0].predictor);
-    w.y.resize(n);
-    w.variance.resize(n);
     w.d_y.resize(n);
     w.d_variance.resize(n);
     w.d_mean.resize(w.mean.size());
     w.d_covariance.resize(w.covariance.size());
     with_rows(s, [&]<class Rows>(const Rows& rows) {
       if constexpr (Rows::gaussian) {
-        for (std::size_t k = 0; k < n; ++k) {
-          const int j = s.by_z[k];
-          const double* eta = w.offset.data() + static_cast<std::size_t>(j) * R;
-          const double sd = rows.parameter(j, eta, 1).v;
-          w.y[k] = view().unit_record(s.first + j, 0) - eta[mean_at];
-          w.variance[k] = sd * sd;
-        }
+        histories_rows(s, rows, w);
         break_point_subject b;
         b.kind = terms_[0].kind;
         b.n_break_points = terms_[0].n_break_points;
@@ -1148,8 +1228,9 @@ class break_point_subjects {
         report.log_density =
             gradient ? break_point_histories_log_density_gradient(b, nodes, options_.n_normals, w.histories.data(), w.index.data(), d)
                      : break_point_histories_log_density(b, nodes, options_.n_normals, w.histories.data(), w.index.data());
-        // The nodes are good for the laws they were chosen for: not for a much narrower one, nor outside their range.
-        report.effective_share = 1.0;
+        // The nodes are good for the laws they were chosen for: not for a much narrower one, nor for much more precise
+        // rows, nor outside their range.
+        report.effective_share = widest_panel(w) < 0.4 * s.width ? 0.0 : 1.0;
         for (int k = 0; k < b.n_break_points; ++k) {
           const std::size_t i = static_cast<std::size_t>(2 + (k + 1) * (break_point_effect_count(b.kind) + 1) - 1);
           const double sd = std::sqrt(w.covariance[i * (i + 1) / 2 + i]);
@@ -1174,16 +1255,14 @@ class break_point_subjects {
     });
   }
 
-  // From the derivatives in the mean and the covariance to those in the constant part and in the parameters of the
-  // laws: with H the second derivatives of the penalty and S = H^-1, dS = -S dH S and d(mean) = -S d(gradient).
-  void histories_law_gradient(worker& w, const law_type& law, int n_theta) const {
+  // S m and S G S, with m the derivative in the mean of the effects that have a law and G the symmetric matrix of the
+  // derivatives in their covariance matrix S; the packed derivative off the diagonal is that of both symmetric entries.
+  void law_products(const worker& w, vec& Sm, vec& A) const {
     const std::size_t n = static_cast<std::size_t>(n_law_), D = static_cast<std::size_t>(dim_);
-    const typename law_type::state_type st{};
-    vec m(n, 0.0), C(n * n, 0.0);  // derivatives in the law's own mean and in the full matrix S
+    vec m(n, 0.0), C(n * n, 0.0);
     for (std::size_t e = 0, i = 0; e < D; ++e) {
-      w.d_shift[e] = w.d_mean[static_cast<std::size_t>(state_[e])];
       if (fixed_[e]) continue;
-      m[i] = w.d_shift[e];
+      m[i] = w.d_mean[static_cast<std::size_t>(state_[e])];
       for (std::size_t f = 0, j = 0; f <= e; ++f) {
         if (fixed_[f]) continue;
         const double q = w.d_covariance[packed(e, f)];
@@ -1192,7 +1271,9 @@ class break_point_subjects {
       }
       ++i;
     }
-    vec Sm(n, 0.0), SC(n * n, 0.0), A(n * n, 0.0);  // S m and S C S
+    vec SC(n * n, 0.0);
+    Sm.assign(n, 0.0);
+    A.assign(n * n, 0.0);
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < n; ++j) {
         Sm[i] += w.S[i * n + j] * m[j];
@@ -1201,6 +1282,16 @@ class break_point_subjects {
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < n; ++j)
         for (std::size_t k = 0; k < n; ++k) A[i * n + j] += SC[i * n + k] * w.S[k * n + j];
+  }
+
+  // From the derivatives in the mean and the covariance to those in the constant part and in the parameters of the
+  // laws: with H the second derivatives of the penalty and S = H^-1, dS = -S dH S and d(mean) = -S d(gradient).
+  void histories_law_gradient(worker& w, const law_type& law, int n_theta) const {
+    const std::size_t n = static_cast<std::size_t>(n_law_);
+    const typename law_type::state_type st{};
+    vec Sm, A;
+    law_products(w, Sm, A);
+    for (std::size_t e = 0; e < static_cast<std::size_t>(dim_); ++e) w.d_shift[e] = w.d_mean[static_cast<std::size_t>(state_[e])];
     for (int t = 0; t < n_theta; ++t) {
       const int idx[1] = {t};
       double v = 0.0;
@@ -1213,6 +1304,44 @@ class break_point_subjects {
     }
   }
 
+  void subject_moments(worker& w, int g, break_point_effect_moments& o) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    const law_type law = law_of(s, w);
+    const std::size_t D = static_cast<std::size_t>(dim_), N = static_cast<std::size_t>(options_.n_points), at = static_cast<std::size_t>(g);
+    o.constant = w.shift;
+    o.mean.assign(D, std::numeric_limits<double>::quiet_NaN());
+    o.covariance.assign(D * (D + 1) / 2, std::numeric_limits<double>::quiet_NaN());
+    if (options_.route == break_point_route::weighted_points) {
+      with_rows(s, [&](const auto& rows) {
+        o.effective_share = break_point_points_moments(design(s, w, true), rows, law, typename law_type::state_type{}, options_.n_points,
+                                                       &points_[at * N * D], &log_g_[at * N], o.mean.data(), o.covariance.data(), w.work.data())
+                                .effective_share;
+      });
+      return;
+    }
+    const break_point_subject_report kept = reports_[at];
+    evaluate_histories(w, g, law, true, [&](double sign, int) {
+      o.effective_share = reports_[at].effective_share;
+      if (sign < 0.0 || !std::isfinite(reports_[at].log_density)) return;  // the probability of the order does not enter
+      const std::size_t n = static_cast<std::size_t>(n_law_);
+      vec Sm, A;
+      law_products(w, Sm, A);
+      std::fill(o.covariance.begin(), o.covariance.end(), 0.0);
+      for (std::size_t e = 0, i = 0; e < D; ++e) {
+        o.mean[e] = w.mean[static_cast<std::size_t>(state_[e])];
+        if (fixed_[e]) continue;
+        o.mean[e] += Sm[i];
+        for (std::size_t f = 0, j = 0; f <= e; ++f)
+          if (!fixed_[f]) {
+            o.covariance[e * (e + 1) / 2 + f] = w.S[i * n + j] + 2.0 * A[i * n + j] - Sm[i] * Sm[j];
+            ++j;
+          }
+        ++i;
+      }
+    });
+    reports_[at] = kept;
+  }
+
   void evaluate_subject(worker& w, int g, const double* map_d1, bool gradient) {
     const subject& s = subjects_[static_cast<std::size_t>(g)];
     const law_type law = law_of(s, w);
@@ -1220,6 +1349,10 @@ class break_point_subjects {
     const std::size_t D = static_cast<std::size_t>(dim_), N = static_cast<std::size_t>(options_.n_points), at = static_cast<std::size_t>(g);
     double* out = &subject_gradient_[at * static_cast<std::size_t>(n_outer())];
     if (gradient) std::fill(out, out + n_outer(), 0.0);
+    if (s.n_rows == 0) {  // no response, whatever its effects
+      reports_[at] = {0.0, 1.0, reports_[at].placed_share};
+      return;
+    }
     const auto add = [&](double sign, int n_rows) { add_derivatives(w, g, map_d1, sign, n_rows, out); };
     if (options_.route == break_point_route::merged_histories) {
       evaluate_histories(w, g, law, gradient, add);
