@@ -21,10 +21,19 @@ with the integral over positions in order within each term. \f$P_g\f$ is the pro
 
 \ref laplace::engine::break_point_route "break_point_route" says how the integral is computed (\ref engine_break_point).
 
-- `weighted_points` serves every smooth law of the effects and every response. The points of a subject are chosen by `place_points()` and are held fixed until its next call, so \f$\ell\f$ is a smooth function of \f$(\alpha, c)\f$ between two calls. They fit the parameters at which they were chosen, and `effective_share` falls as the parameters move away; \ref laplace::engine::break_point_subject_report "break_point_subject_report" gives it for each subject.
-- `merged_histories` serves Gaussian effects and rows of `gaussian1_distrib` without weights, for one term on the mean, when the other effects of the subject are at most a level and a slope in the same \f$z\f$. `place_points()` then sets the quadrature nodes, over ten standard deviations on each side of the mean of every position.
+- `weighted_points` serves every smooth law of the effects and every response. The points of a subject are chosen by `place_points()` and are held fixed until its next call, except those of the effects that hardly vary (next section). They fit the parameters at which they were chosen, and `effective_share` falls as the parameters move away; \ref laplace::engine::break_point_subject_report "break_point_subject_report" gives it for each subject.
+- `merged_histories` serves Gaussian effects and rows of `gaussian1_distrib` without weights, for one term on the mean, when the other effects of the subject are at most a level and a slope in the same \f$z\f$. `place_points()` then sets the quadrature nodes, over ten standard deviations on each side of the mean of every position. The nodes serve the laws they were chosen for: `effective_share` is \f$1\f$ while every position keeps at least \f$0.4\f$ of the standard deviation it had and its mean plus or minus \f$7\f$ standard deviations lies in the range of the nodes, and \f$0\f$ otherwise, where the value cannot be trusted.
 
-With `automatic` the second route is taken where the model allows it, and `no_histories()` gives the reason where it does not. A law is taken as Gaussian when the third derivatives of its penalty in the effects are zero. Its mean and covariance come from the first and second derivatives: with \f$H\f$ the second derivatives and \f$S = H^{-1}\f$ the covariance, \f$\partial S = -S\, (\partial H)\, S\f$.
+With `automatic` the second route is taken for one break-point, where the model allows it, and `no_histories()` gives the reason where it is not taken. With two break-points or more `automatic` takes the points, which are faster there; the histories remain available on request. A law is taken as Gaussian when the third derivatives of its penalty in the effects are zero. Its mean and covariance come from the first and second derivatives: with \f$H\f$ the second derivatives and \f$S = H^{-1}\f$ the covariance, \f$\partial S = -S\, (\partial H)\, S\f$.
+
+### Effects that hardly vary among the subjects
+
+With the points of an effect held fixed, a constant part \f$m\f$ enters the likelihood through the law of the effect alone. For a Gaussian law with standard deviation \f$\sigma\f$ the derivative in \f$m\f$ is the average of \f$(u - m)/\sigma^2\f$ over the weighted points, and the second derivative is the difference of two terms of size \f$1/\sigma^2\f$. The error of both grows without bound as \f$\sigma\f$ goes to zero, while the derivatives themselves do not.
+
+`place_points()` therefore compares, over the weighted points of all the subjects, the variance of the derivative of the law in each effect with that of the derivative of the rows. Where the second is smaller, the points of the effect move with \f$m\f$ until the next call: the law reads the same values and the derivative goes through the rows. `carried()` tells which effects these are. The position of a jump is never one of them, since the rows have no derivative in it.
+
+- With a position that moves its points the value has kinks, where a point passes a row, and steps of the size of the weight of one point, where two positions change order. The gradient has the average of the steps, from the points whose two positions are closer than a fiftieth of the range of \f$z\f$. The error of this average grows with the square of that width and its noise falls with it: in the second derivative of the table below, a width four times as large gives a bias of \f$0.055\f$ with standard error \f$0.009\f$.
+- The second derivatives need the kinks too. After `hold_points(true)` the points stay and only the form of the gradient changes, so that its differences give the second derivatives of the integral, first through the rows and then through the law.
 
 ### Order of the work and memory
 
@@ -36,6 +45,31 @@ The constructor throws `std::invalid_argument` with the reason for: a position w
 
 The functions run on the host.
 
+### Fit
+
+`fit_break_points()` maximizes the marginal likelihood. One search is a sequence of rounds: the points (or the nodes) are chosen at the current estimates and held fixed while `bfgs_optimizer` moves the outer vector, then they are chosen again. A trial is refused where a subject keeps less than `keep_share` of the effective share that its points had when they were chosen. The search ends when a new choice of the points moves no estimate by more than half of `tolerance`, in standard errors, or when two choices in a row gain almost nothing.
+
+The likelihood has several local maxima in the positions, so the fit takes several starts. break_point_starts() places the levels of the positions on every increasing choice of `n_places` places that divide the range of \f$z\f$ evenly. Every start gets a short search with `search_points` points, the best `n_finished` go on with `first_points`, and the best of these to the end with `last_points`.
+
+- *Numerical error.* The last estimates are computed again with other points, or with twice the normals for merged histories with \f$K \ge 2\f$. `numerical_error` is the largest difference in units of the standard errors at the last estimates; above `tolerance` the points are doubled, up to `max_points`. With \f$K = 1\f$ the histories have nothing to check.
+- *Standard errors* come from the second derivatives of the log-likelihood, by central differences of its gradient, with the points of every effect held.
+- *Limits.* The logarithm of a standard deviation may have no finite estimate: the likelihood rises, by less and less, as the effect stops varying among the subjects. An entry is taken as such when two further unit steps in that direction change the log-likelihood by less than \f$0.01\f$, or than twice its numerical error if that is larger. It goes back to the last unit step at which the log-likelihood is within the same distance of the value reached, or stays where it is when no step back is. It is then held there, is listed in `at_limit` and has no standard error. After each further search it is looked at again, and it goes further while one of the next two steps gains more than that distance. The fit counts as converged, and `message` gives a bound for the gain that is left.
+- *Result.* `converged` is true when the search settled, the numerical error is within `tolerance`, the second derivatives are those of a maximum and no entry is without curvature. `message` says in words what failed and names the subjects with fewer than `min_effective_points` effective points.
+
+#### What to expect of a fit
+
+Simulated Gaussian units, 40 subjects with 18 units each, one break-point whose position has standard deviation \f$0.7\f$ on a range of \f$10\f$, merged histories, starts from 5 places, 5 threads of a shared machine:
+
+| Term | Converged | Median time |
+|---|---|---|
+| slope | 100 of 100 | 3 s |
+| jump | 100 of 100 | 3 s |
+
+- The 95 per cent intervals contain the true value in 90 to 99 per cent of the samples, and the standard deviation of a position is estimated too small on average (\f$0.55\f$ and \f$0.65\f$ for \f$0.7\f$), as maximum likelihood does with few subjects.
+- Weighted points take longer: four samples with two changes of slope took between 2.5 and 7.5 minutes each.
+- `converged` does not say that the maximum is the highest one. By weighted points a start far from the maximum may stop early, and the fit then says that the search did not settle: of single starts on two small data sets 3 of 10 converged, while all the starts together converged on both. Give several starts.
+- The interval of the level of a position can be too short when the standard deviation of that position is in `at_limit`, because the standard errors take it as known.
+
 ### Accuracy
 
 Measured on gcc with 6 subjects of 9 to 11 units, a level and a slope of each subject and one or two break-points of a kind, and with a model of two terms: a change of slope in the mean with gamma effects joined by a Gaussian copula to the level, and a jump in the logarithm of the standard deviation. Reference for the log-likelihood: the merged histories called for each subject with other nodes.
@@ -45,6 +79,8 @@ Measured on gcc with 6 subjects of 9 to 11 units, a level and a slope of each su
 | Log-likelihood by weighted points, \f$8192\f$ points, against merged histories: one subject; the 6 together | \f$5.3 \times 10^{-3}\f$; \f$9.9 \times 10^{-3}\f$ |
 | The same with one covariance matrix for the four effects | \f$7.2 \times 10^{-4}\f$ (the 6 together) |
 | Merged histories against the reference, one subject: \f$K = 1\f$; \f$K = 2\f$ | \f$1.9 \times 10^{-12}\f$; \f$5.3 \times 10^{-5}\f$ |
-| Gradient by weighted points against differences, relative to its largest entry | \f$1.5 \times 10^{-11}\f$ |
+| Gradient by weighted points against differences, relative to its largest entry | \f$9.4 \times 10^{-11}\f$ |
 | Gradient by merged histories, \f$K = 1\f$, against differences | \f$6.1 \times 10^{-11}\f$ |
+| Second derivative in the level of a position with standard deviation \f$0.1\f$, \f$65536\f$ points, mean over \f$240\f$ choices of the points less the merged histories: positions close (value \f$2.605\f$); apart (\f$-0.778\f$) | \f$0.016\f$, standard error \f$0.014\f$; \f$0.004\f$, standard error \f$0.004\f$ |
+| The same, spread over the choices: close; apart | \f$0.21\f$; \f$0.066\f$ |
 */

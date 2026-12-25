@@ -610,6 +610,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_histories_gradient.cpp
   engine/test_break_point_weighted_points.cpp
   engine/test_break_point_subjects.cpp
+  engine/test_break_point_fit.cpp
   engine/test_order5.cpp
   engine/test_outer_order5.cpp
   engine/test_law_table_plain.cpp

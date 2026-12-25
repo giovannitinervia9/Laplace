@@ -21972,6 +21972,84 @@ The figures printed by the test are the same with 1 and 5 threads (six digits). 
 
 **What it says.** The two routes share only the reading of the model and of the penalties, and agree within the error of the points. The threads take one subject at a time and the sum is made in the order of the subjects. A coefficient shared by the subjects whose column is a multiple of the column of an effect, such as a common level beside a level by subject, is a part of the total effect and not of the offset: the points then stay good when it moves. With it in the offset, a fit of 40 subjects with 18 Poisson units each could not leave its start; the value at the points' own parameters is the same. **Chosen:** merged histories wherever the model allows them, since they have no error from the points; the quadrature nodes and the points are chosen by `place_points()` and held fixed between two calls. **Not covered:** the gradient of the merged histories for K = 2 through this class, whose value has small jumps where the merging changes; time; CUDA.
 
+## Fit of a model with random break-points (2026-12-25)
+
+**What.** `fit_break_points()` (`engine/break_point_fit.hpp`): maximum likelihood over the hyperparameters and the coefficients shared by the subjects, on `break_point_subjects`. The points of a subject are chosen, held fixed while BFGS moves the estimates, and chosen again; every start gets a short search, the best three go on, and the last estimates are computed again with other points. The numerical error is their difference in units of the standard errors at the last estimates; above the limit of 0.1 the points are doubled, up to 16384. Two changes to `break_point_subjects`: the effective share of a subject integrated by merged histories is 0 when the quadrature nodes no longer cover the law of a position, and `automatic` takes the points from two break-points on.
+
+**How.** Simulated Gaussian units, 40 subjects with 18 units each: a level and a slope of the subject, one change of slope or one jump of random size at a random position whose level depends on an explanatory variable of the subject. The standard deviations of the effects, the shared coefficients and the standard deviation of the units are estimated, by merged histories. Starts differ in the level of the position only: 3, 5 or 9 places over the range of the variable. gcc, 5 threads, other programs running, so times are rough.
+
+**Measured.** A miss is a fit more than 0.1 below the best log-likelihood found for the sample with any number of places. Coverage is that of the 95 per cent intervals, least and largest entry, over the entries with a standard error.
+
+| Term | Places | Samples | Converged | Misses | Coverage | Median and largest time, s |
+|---|---|---|---|---|---|---|
+| slope | 3 | 100 | 100 | 0 | 0.91, 0.99 | 1.7, 3.2 |
+| slope | 5 | 100 | 100 | 0 | 0.90, 0.99 | 2.8, 4.5 |
+| slope | 9 | 100 | 100 | 0 | 0.91, 0.99 | 4.8, 9.7 |
+| jump | 3 | 100 | 100 | 0 | 0.90, 0.98 | 2.2, 4.0 |
+| jump | 5 | 100 | 100 | 1 | 0.90, 0.98 | 2.9, 4.4 |
+| jump | 9 | 100 | 100 | 1 | 0.90, 0.98 | 5.1, 8.6 |
+
+Starts from which the first search ends more than 1 below the best log-likelihood, out of 100, by place from left to right:
+
+| Places | slope | jump |
+|---|---|---|
+| 3 | 0, 0, 1 | 86, 0, 67 |
+| 5 | 28, 0, 0, 0, 40 | 100, 4, 0, 2, 97 |
+| 9 | 85, 7, 0, 0, 0, 0, 0, 15, 84 | 100, 99, 32, 0, 0, 0, 24, 91, 100 |
+
+Bias of the standard deviation of the position, true value 0.700, 5 places. An estimate at its limit counts as 0 in the mean; the last two columns are on the logarithm.
+
+| Term | Samples at the limit | Mean estimate (its standard error) | Median error, all samples | Median error without those at the limit |
+|---|---|---|---|---|
+| slope | 13 of 100 | 0.552 (0.033) | -0.184 | -0.115 |
+| jump | 0 of 100 | 0.647 (0.016) | -0.062 | -0.062 |
+
+*Limits.* The log-likelihood of a standard deviation that goes to zero levels off, and the entry is held where it does, within 0.01 or twice the numerical error of the log-likelihood. With few points that error is large, so the entry is held early. It is therefore looked at again with every number of points, and goes on by unit steps of the logarithm while one of the next two gains more than the loss. One data set without variation of the level (12 subjects, one jump), one start, 128 points and then 4096; log-likelihoods by merged histories at the estimates:
+
+| | Held once | Looked at again |
+|---|---|---|
+| Below the maximum | 0.284 | 0.0025 |
+| Gain 4 steps further | 0.286 | 0.0054 |
+| Largest gain that the message states | 0.268 | 0.096 |
+
+*Starts by points.* A start far from the maximum is a weak point of the search. The rounds end where a subject keeps too small a part of its effective share, after few steps in coordinates that are not scaled before the second derivatives are known. Scaling them by the second derivatives from the first round was tried and left out. Single starts at 5 places on two data sets of 12 subjects with one jump, default settings: 3 of 10 converge without the scaling and 3 of 10 with it, all others are reported as not converged; from all the starts together the log-likelihood is -96.266 and -94.491 without it, -96.276 and -95.072 with it, where merged histories give -96.264 and -94.484. Four samples of 40 subjects with two changes of slope, 10 starts:
+
+| Sample | Log-likelihood, not scaled | Scaled | First searches within 10 of it, not scaled | Scaled |
+|---|---|---|---|---|
+| 5 | -705.225 | -705.268, not converged | 7 | 2 |
+| 7 | -628.860 | -628.836 | 6 | 1 |
+| 10 | -683.513 | -683.456 | 7 | 2 |
+| 11 | -673.363 | -673.363 | 4 | 1 |
+
+**What it says.** The merged histories have no error from points with one break-point, so the bias of the standard deviation of the position is that of maximum likelihood with 40 subjects. A start at one end of the range is of little use alone, and those near the middle nearly always suffice here. By points several starts are needed, and `converged` does not say that the maximum is the highest. The standard errors of the level of a position take its standard deviation as known where that is held at its limit, so they can be too small. Coverage and bias with two break-points, and by points, are not measured here. **Chosen:** 5 places, since the positions of these samples are in the middle of the range and those of a user's data may not be; `keep_share` 0.25; the points for two break-points or more, since the merged histories took much longer there. A standard deviation held at its limit has no standard error, and the fit counts as converged with a message.
+
+### Effects that hardly vary among the subjects
+
+**What.** With points held fixed, the derivatives in a constant part of an effect go through its law and have an error that grows as the standard deviation of the effect goes to zero. `place_points()` now moves the points of such an effect with its constant part, so that the derivative goes through the rows (`carried()`), and adds a term for the order of two positions.
+
+**Measured.** Second derivative of minus the log-likelihood in the level of the second position, whose standard deviation is 0.1 (6 subjects, two changes of slope), from differences of the gradient with step 0.001. Mean and spread over choices of the points, less the value by merged histories: 2.605 when the two positions are close, -0.778 when they are apart.
+
+| Positions | Points | Choices | Mean less histories (its standard error) | Spread | Spread, derivative through the law |
+|---|---|---|---|---|---|
+| close | 4096 | 48 | -0.102 (0.150) | 1.039 | 5.48 |
+| close | 16384 | 48 | 0.110 (0.075) | 0.517 | |
+| close | 65536 | 240 | 0.016 (0.014) | 0.210 | 0.79 (48 choices) |
+| apart | 4096 | 48 | 0.017 (0.023) | 0.157 | 4.75 |
+| apart | 16384 | 48 | 0.014 (0.014) | 0.093 | |
+| apart | 65536 | 240 | 0.004 (0.004) | 0.066 | 1.17 (48 choices) |
+
+The term for the order reads the points whose two positions are closer than a strip, a share of the range of z. Close positions, 65536 points, 240 choices:
+
+| Strip, share of the range | Mean less histories (its standard error) | Spread |
+|---|---|---|
+| 0.02 | 0.016 (0.014) | 0.210 |
+| 0.08 | 0.055 (0.009) | 0.136 |
+| 0.000001 | -2.8 (1.8) | 27.7 |
+
+One simulated sample of 40 subjects at the estimates of one fit, 16384 points, six choices of the points: the gradient and its differences agree within 0.004 in 12 of the 14 entries. In the two entries that depend on the order of the positions the differences scatter, from 0.17 to 0.73 and from -0.57 to 0.26, where the gradient gives 0.13 to 0.18 and -0.10 to 0.01: the value itself moves in small steps when a point crosses the order.
+
+**What it says.** At a strip of 0.02 no bias is seen, and one above about 0.04 (1.7 per cent) is excluded; at 0.08 there is one of 0.055 (2 per cent). The weight 4 - 6 t of a point at the share t of the strip removes the part of the error that is linear in the width, so the bias grows with its square: 0.055 at 0.08 gives 0.0035 at 0.02. A narrower strip only adds noise. **Chosen:** 0.02.
+
 ## Hyperparameters of a penalty with explanatory variables (2026-12-23)
 
 **What.** `make_design_penalty_terms()` (`include/laplace/engine/penalty_design.hpp`) gives each replicate g of a penalty without kinks hyperparameters of its own, theta_gj = m_j^-1(zeta_gj) with zeta_gj = sum_c w_gjc alpha_c: m_j a scalar bijector, w_gj the replicate's row of explanatory variables, alpha_c coefficients that are outer coordinates of the marginal criterion. For example the standard deviation of a group effect, the dispersion of a gamma effect or the correlation of two effects depends on a variable of the group.

@@ -246,7 +246,7 @@ lo::optimizer_vector to_view(const host_vector& v) {
   return o;
 }
 
-double gradient_error(le::break_point_subjects<distribs>& c, const host_vector& u) {
+double gradient_error(le::break_point_subjects<distribs>& c, const host_vector& u, double h = 1e-3) {
   const lo::optimizer_vector x = to_view(u), g("g", u.size());
   const double v = c.value(x);
   CHECK(c.value_gradient(x, g) == v);
@@ -258,7 +258,6 @@ double gradient_error(le::break_point_subjects<distribs>& c, const host_vector& 
       w[a] += t;
       return c.value(to_view(w));
     };
-    const double h = 1e-3;
     const double d = (8.0 * (at(h) - at(-h)) - (at(2.0 * h) - at(-2.0 * h))) / (12.0 * h);
     worst = std::max(worst, std::abs(d - g(a)) / scale);
   }
@@ -293,8 +292,11 @@ TEST_CASE("break_point_subjects: Gaussian effects, the two routes and the histor
       for (const bool fixed_change : {false, true}) {
         const fixture f = gaussian_model(kind, K, fixed_change);
         const le::row_model m = le::build_row_model(f.spec, 2, 4);
-        auto c = make(m, f, 8192, le::break_point_route::weighted_points), h = make(m, f, 1);
-        REQUIRE(h.route() == le::break_point_route::merged_histories);
+        auto c = make(m, f, 8192, le::break_point_route::weighted_points), h = make(m, f, 1, le::break_point_route::merged_histories);
+        // Left to itself the class takes the histories for one break-point only.
+        const auto left = make(m, f, 1);
+        CHECK(left.route() == (K == 1 ? le::break_point_route::merged_histories : le::break_point_route::weighted_points));
+        CHECK(left.no_histories().empty() == (K == 1));
         const lo::optimizer_vector u = to_view(f.u);
         c.place_points(u);
         h.place_points(u);
@@ -344,9 +346,16 @@ TEST_CASE("break_point_subjects: gradient against differences" * doctest::skip(o
   struct job {
     fixture f;
     le::break_point_route route;
+    double step = 1e-3;
   };
   const auto points = le::break_point_route::weighted_points, histories = le::break_point_route::merged_histories;
-  for (const job& j : {job{gaussian_model(le::break_point_kind::slope, 2), points}, job{gaussian_model(le::break_point_kind::jump, 2, true), points},
+  // The positions of a slope may move the points: the value then has kinks, passed by a short step, and steps at the
+  // edge of the order of the positions, so here no subject has them close.
+  fixture apart = gaussian_model(le::break_point_kind::slope, 2);
+  apart.u[4] = apart.u[5] = std::log(0.25);
+  apart.u[11] = 2.0;
+  apart.u[13] = 8.0;
+  for (const job& j : {job{apart, points, 1e-5}, job{gaussian_model(le::break_point_kind::jump, 2, true), points},
                        job{two_terms(), points}, job{gaussian_model(le::break_point_kind::slope, 1), histories},
                        job{gaussian_model(le::break_point_kind::jump, 1, true), histories}}) {
     const fixture& f = j.f;
@@ -355,7 +364,7 @@ TEST_CASE("break_point_subjects: gradient against differences" * doctest::skip(o
     REQUIRE(c.n_outer() == static_cast<int>(f.u.size()));
     const lo::optimizer_vector u = to_view(f.u);
     c.place_points(u);
-    const double e = gradient_error(c, f.u);
+    const double e = gradient_error(c, f.u, j.step);
     // The previous mixtures as the start, another seed: another set of points for the same function.
     const double before = c.value(u);
     c.place_points(u, true, 7);
@@ -369,6 +378,78 @@ TEST_CASE("break_point_subjects: gradient against differences" * doctest::skip(o
 
 // The units say much more on a subject than the law of its effects. A common level left in the offset would move them
 // away from the points; it moves the law instead, and the points stay good.
+// A second position that hardly varies among the subjects and is close to the first: its constant part moves the points.
+// The merged histories have no error from points, so they give the gradient and the second derivatives to compare with.
+TEST_CASE("break_point_subjects: the constant part of an effect that hardly varies" * doctest::skip(on_device) * doctest::test_suite("slow")) {
+  fixture f = gaussian_model(le::break_point_kind::slope, 2);
+  f.u[5] = std::log(0.1);
+  f.u.back() = 4.6;
+  const std::size_t A = f.u.size();
+  const le::row_model m = le::build_row_model(f.spec, 2, 4);
+  auto c = make(m, f, 65536, le::break_point_route::weighted_points), e = make(m, f, 256, le::break_point_route::merged_histories);
+  e.set_accuracy(256, 32);
+  const lo::optimizer_vector u = to_view(f.u), g("g", A), exact("g", A);
+  c.place_points(u);
+  e.place_points(u);
+  CHECK(c.carried()[5]);
+  (void)c.value_gradient(u, g);
+  (void)e.value_gradient(u, exact);
+  double worst = 0.0, differences = 0.0;
+  for (std::size_t a = 0; a < A; ++a) worst = std::max(worst, std::abs(g(a) - exact(a)));
+  const auto slope = [&](std::size_t a, double h) {
+    host_vector w = f.u;
+    w[a] += h;
+    const double up = c.value(to_view(w));
+    w[a] -= 2.0 * h;
+    return (up - c.value(to_view(w))) / (2.0 * h);
+  };
+  for (std::size_t a = f.hyper.size(); a < A; ++a) differences = std::max(differences, std::abs(slope(a, 0.02) - g(a)));
+  MESSAGE("MEASURE against the histories: gradient " << worst << ", its differences " << differences);
+  CHECK(worst < 0.1);
+  CHECK(differences < 0.1);
+  // The second derivative in the level of the second position, as a mean over several choices of the points: the bounds
+  // are four standard errors of the mean, from the spread over 48 choices (0.215 and 0.157).
+  fixture apart = f;
+  apart.u[4] = std::log(0.25);
+  apart.u[11] = 2.0;
+  apart.u.back() = 8.0;
+  struct job {
+    const fixture* at;
+    int points, seeds;
+    double bound;
+  };
+  for (const job& j : {job{&f, 65536, 8, 0.31}, job{&apart, 4096, 16, 0.16}}) {
+    auto by_points = make(m, *j.at, j.points, le::break_point_route::weighted_points);
+    const auto second = [&](auto& model) {
+      host_vector w = j.at->u;
+      lo::optimizer_vector up("g", A), down("g", A);
+      w[A - 1] += 1e-3;
+      (void)model.value_gradient(to_view(w), up);
+      w[A - 1] -= 2e-3;
+      (void)model.value_gradient(to_view(w), down);
+      return (up(A - 1) - down(A - 1)) / 2e-3;
+    };
+    e.place_points(to_view(j.at->u));
+    const double size = second(e);
+    double mean = 0.0;
+    for (int k = 1; k <= j.seeds; ++k) {
+      by_points.place_points(to_view(j.at->u), false, k);
+      by_points.hold_points(true);
+      mean += second(by_points) / j.seeds;
+      by_points.hold_points(false);
+    }
+    MESSAGE("MEASURE second derivative, mean less that of the histories " << mean - size << " of " << size);
+    CHECK(std::abs(mean - size) < j.bound);
+  }
+  // The position of a jump never moves the points: the rows have no derivative in it.
+  fixture jump = gaussian_model(le::break_point_kind::jump, 2);
+  jump.u[5] = std::log(0.1);
+  const le::row_model mj = le::build_row_model(jump.spec, 2, 4);
+  auto cj = make(mj, jump, 256, le::break_point_route::weighted_points);
+  cj.place_points(to_view(jump.u));
+  CHECK_FALSE(cj.carried()[5]);
+}
+
 TEST_CASE("break_point_subjects: the points stay good when a common level moves" * doctest::skip(on_device)) {
   fixture f = gaussian_model(le::break_point_kind::slope, 1);
   const std::size_t level = f.hyper.size();
@@ -383,6 +464,27 @@ TEST_CASE("break_point_subjects: the points stay good when a common level moves"
   for (const auto& r : c.reports()) least = std::min(least, r.effective_share / r.placed_share);
   MESSAGE("MEASURE share kept " << least);
   CHECK(least > 0.5);
+}
+
+// The nodes of the histories are chosen for the laws at place_points(): where they no longer serve, the share says so.
+TEST_CASE("break_point_subjects: nodes of the histories that no longer serve" * doctest::skip(on_device)) {
+  const fixture f = gaussian_model(le::break_point_kind::slope, 1);
+  const le::row_model m = le::build_row_model(f.spec, 2, 4);
+  auto c = make(m, f, 256, le::break_point_route::merged_histories);
+  const std::size_t level = f.hyper.size(), sd = level - 1, position = level + 5;
+  for (const auto& [entry, h] : {std::pair{sd, -0.8}, {sd, -4.0}, {sd, 1.0}, {position, 0.5}, {position, 30.0}}) {
+    host_vector u = f.u;
+    u[entry] += h;
+    c.place_points(to_view(f.u));
+    const double kept = c.value(to_view(u));
+    double share = 1.0;
+    for (const auto& r : c.reports()) share = std::min(share, r.effective_share);
+    c.place_points(to_view(u));
+    const double again = c.value(to_view(u));
+    MESSAGE("MEASURE nodes entry " << entry << " by " << h << " share " << share << " error " << kept - again);
+    if (share > 0.0) CHECK(std::abs(kept - again) < 1e-6);
+    CHECK((share > 0.0) == (std::abs(h) < 1.0));
+  }
 }
 
 TEST_CASE("break_point_subjects: what it refuses") {

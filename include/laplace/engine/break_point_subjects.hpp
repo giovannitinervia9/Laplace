@@ -62,7 +62,8 @@ struct break_point_term {
  * \ingroup engine_break_point_subjects
  * \brief How the effects of a subject are integrated out.
  *
- * - `automatic`: `merged_histories` for a model it can take, `weighted_points` otherwise.
+ * - `automatic`: `merged_histories` for a model with one break-point that it can take, `weighted_points` otherwise.
+ *   With two break-points or more the points are faster.
  * - `weighted_points`: break_point_points_log_density(), for any smooth law and any response.
  * - `merged_histories`: break_point_histories_log_density(), for Gaussian effects, gaussian1_distrib rows without
  *   weights, one term, and effects of the subject that are at most a level and a slope in the term's variable.
@@ -100,7 +101,9 @@ struct break_point_memory {
  */
 struct break_point_subject_report {
   double log_density = 0.0;      ///< log-density of its rows, the positions restricted to their order
-  double effective_share = 0.0;  ///< effective share of its points, the smaller of the rows' and the order's; 1 for merged histories
+  /// Effective share of its points, the smaller of the rows' and the order's. For merged histories 1, or 0 where their
+  /// nodes no longer serve the law of a position.
+  double effective_share = 0.0;
   double placed_share = 0.0;     ///< the same at the parameters where the points were chosen
 };
 
@@ -293,6 +296,8 @@ class break_point_subjects {
   int n_subjects() const { return static_cast<int>(subjects_.size()); }
   /// \return Number of break-points of a subject, over all the terms.
   int n_break_points() const { return n_positions_; }
+  /// \return Points of each subject.
+  int n_points() const { return options_.n_points; }
   /// \return Normals kept by a merged history.
   int n_normals() const { return options_.n_normals; }
   /**
@@ -313,7 +318,7 @@ class break_point_subjects {
   const std::vector<break_point_subject_report>& reports() const { return reports_; }
   /// \return How the effects are integrated out, never `automatic`.
   break_point_route route() const { return options_.route; }
-  /// \return Why the merged histories cannot take the model; empty when they can.
+  /// \return Why the merged histories were not taken; empty when they were or the points were asked for.
   const std::string& no_histories() const { return no_histories_; }
   /// \return Threads used by an evaluation.
   int n_threads() const { return memory_.n_threads; }
@@ -330,9 +335,16 @@ class break_point_subjects {
     else
       run(u, [&](worker& w, int g) { place_subject(w, g, warm, seed); });
     placed_ = true;
+    if (options_.route == break_point_route::weighted_points) choose_carried(u);
     (void)value(u);
     for (auto& r : reports_) r.placed_share = r.effective_share;
   }
+  /// \brief Whether the points of the carried effects stay where they are: the gradient then has the second
+  ///        derivatives of the likelihood as its own differences, but is not that of value().
+  /// \param hold Whether they stay.
+  void hold_points(bool hold) { hold_ = hold; }
+  /// \return For each effect of a subject, whether its constant part moves the points.
+  std::vector<bool> carried() const { return std::vector<bool>(carried_.get(), carried_.get() + dim_); }
   /// \brief As place_points(), with the seed of the options and no previous mixtures.
   void place_points(const optimizers::optimizer_point& u) { place_points(u, false, options_.seed); }
 
@@ -363,12 +375,13 @@ class break_point_subjects {
     // Merged histories: the rows by increasing z, and the quadrature nodes of the positions.
     std::vector<int> by_z, interval;
     vec z, node, log_weight;
+    double lo = 0.0, hi = 0.0, width = 0.0;  // range of the nodes and widest panel
   };
   // What one thread owns.
   struct worker {
     std::vector<std::unique_ptr<penalty_evaluator>> evaluators;
     std::vector<law_type::piece> pieces;
-    vec offset, shift, d_offset, d_shift, d_theta, work;
+    vec offset, shift, carry, d_offset, d_shift, d_theta, work;
     // Merged histories: the Gaussian law of the effects, packed by rows, the rows, and the derivatives in both.
     vec mean, covariance, y, variance, d_mean, d_covariance, d_y, d_variance, S, b, m1, m2, histories;
     std::vector<int> index;
@@ -390,7 +403,9 @@ class break_point_subjects {
   std::vector<int> column_;            // for each effect of a subject, its column in the block, or -1
   std::vector<int> law_index_;         // for each column of the block, its place among the effects with a law
   std::vector<int> effect_predictor_;  // predictor of each of the first n_effects_ effects
-  std::unique_ptr<bool[]> fixed_;
+  std::unique_ptr<bool[]> fixed_, carried_;
+  bool any_carried_ = false, hold_ = false;
+  vec placed_shift_;                   // subjects x effects: constant parts when the points were drawn
   std::vector<char> positive_;         // subjects x effects
   int n_effects_ = 0, dim_ = 0, n_law_ = 0, n_positions_ = 0;
   bool ordered_ = false;               // some set has two break-points or more
@@ -472,6 +487,7 @@ class break_point_subjects {
     }
     dim_ = static_cast<int>(column_.size());
     fixed_ = std::make_unique<bool[]>(static_cast<std::size_t>(dim_));
+    carried_ = std::make_unique<bool[]>(static_cast<std::size_t>(dim_));
     law_index_.assign(static_cast<std::size_t>(w), -1);
     for (int i = 0; i < dim_; ++i) {
       const int s = column_[static_cast<std::size_t>(i)];
@@ -622,6 +638,8 @@ class break_point_subjects {
     if (options_.n_points < 1 || options_.n_normals < 1) refuse("n_points and n_normals must be positive");
     if (options_.route == break_point_route::weighted_points) return;
     no_histories_ = histories_refusal();
+    if (no_histories_.empty() && options_.route == break_point_route::automatic && n_positions_ > 1)
+      no_histories_ = "two or more break-points, unless asked for: the points are faster";
     if (no_histories_.empty())
       options_.route = break_point_route::merged_histories;
     else if (options_.route == break_point_route::automatic)
@@ -642,7 +660,52 @@ class break_point_subjects {
     d.offset = w.offset.data();
     d.shift = w.shift.data();
     d.fixed = fixed_.get();
+    if (any_carried_) {
+      d.carried = carried_.get();
+      d.carry = w.carry.data();
+      d.gap = gap_of(s);
+    }
     return d;
+  }
+
+  // A fiftieth of the narrowest range of the explanatory variables of a subject.
+  double gap_of(const subject& s) const {
+    double gap = distrib::distrib_infinity;
+    for (const auto& t : s.sets) {
+      const auto [lo, hi] = std::minmax_element(t.z, t.z + s.n_rows);
+      if (*hi > *lo) gap = std::min(gap, 0.02 * (*hi - *lo));
+    }
+    return std::isfinite(gap) ? gap : 1.0;
+  }
+
+  // The constant part of an effect moves the points where the derivative through the rows varies less over them than
+  // the one through the law, as when the effect hardly varies among the subjects.
+  void choose_carried(const optimizers::optimizer_point& u) {
+    const std::size_t D = static_cast<std::size_t>(dim_), N = static_cast<std::size_t>(options_.n_points);
+    any_carried_ = false;
+    std::fill(carried_.get(), carried_.get() + D, false);
+    vec by_law(subjects_.size() * D, 0.0), by_rows(subjects_.size() * D, 0.0);
+    run(u, [&](worker& w, int g) {
+      const subject& s = subjects_[static_cast<std::size_t>(g)];
+      const std::size_t at = static_cast<std::size_t>(g);
+      const law_type law = law_of(s, w);
+      std::copy(w.shift.begin(), w.shift.end(), placed_shift_.begin() + static_cast<std::ptrdiff_t>(at * D));
+      with_rows(s, [&](const auto& rows) {
+        break_point_derivative_spread(design(s, w, true), rows, law, typename law_type::state_type{}, options_.n_points, &points_[at * N * D],
+                                      &log_g_[at * N], &by_law[at * D], &by_rows[at * D], w.work.data());
+      });
+    });
+    std::vector<char> smooth(D, 1);
+    std::size_t at = static_cast<std::size_t>(n_effects_);
+    for (const auto& t : terms_)
+      for (int k = 0, b = break_point_effect_count(t.kind) + 1; k < t.n_break_points; ++k, at += static_cast<std::size_t>(b))
+        if (t.kind != break_point_kind::slope) smooth[at + static_cast<std::size_t>(b) - 1] = 0;  // the position of a jump
+    for (std::size_t i = 0; i < D; ++i) {
+      double a = 0.0, b = 0.0;
+      for (std::size_t g = 0; g < subjects_.size(); ++g) a += by_law[g * D + i], b += by_rows[g * D + i];
+      carried_[i] = !fixed_[i] && smooth[i] && b < a;
+      any_carried_ = any_carried_ || carried_[i];
+    }
   }
 
   law_type law_of(const subject& s, worker& w) const {
@@ -690,6 +753,7 @@ class break_point_subjects {
       order_mixtures_.resize(G * mixture);
       order_components_.resize(G, 0);
     }
+    placed_shift_.resize(G * D);
     subject_gradient_.resize(G * static_cast<std::size_t>(n_outer()));
     reports_.resize(G);
     workers_.resize(static_cast<std::size_t>(memory_.n_threads));
@@ -699,6 +763,7 @@ class break_point_subjects {
       w.offset.resize(rows * R);
       w.d_offset.resize(rows * R);
       w.shift.resize(D);
+      w.carry.resize(D);
       w.d_shift.resize(D);
       w.d_theta.resize(static_cast<std::size_t>(max_theta));
       w.work.resize(work);
@@ -737,6 +802,8 @@ class break_point_subjects {
         w.shift[static_cast<std::size_t>(at + k.effect)] += (k.value.empty() ? 1.0 : k.value[static_cast<std::size_t>(g)]) * c[k.coefficient];
       at += static_cast<int>(t.group_effect.size());
     }
+    for (std::size_t i = 0; i < w.carry.size(); ++i)
+      w.carry[i] = hold_ || !any_carried_ ? 0.0 : w.shift[i] - placed_shift_[static_cast<std::size_t>(g) * w.carry.size() + i];
   }
 
   // Runs body(worker, subject) for every subject, the threads taking one subject at a time.
@@ -992,6 +1059,9 @@ class break_point_subjects {
         width = std::min(width, sd);
       }
       if (!(lo < hi) || !std::isfinite(hi - lo)) continue;
+      s.lo = lo;
+      s.hi = hi;
+      s.width = width;
       const int q = break_point_node_count(s.z.data(), s.n_rows, lo, hi, width, per_panel);
       const std::size_t m = static_cast<std::size_t>(q);
       s.node.resize(m);
@@ -1053,7 +1123,13 @@ class break_point_subjects {
         report.log_density =
             gradient ? break_point_histories_log_density_gradient(b, nodes, options_.n_normals, w.histories.data(), w.index.data(), d)
                      : break_point_histories_log_density(b, nodes, options_.n_normals, w.histories.data(), w.index.data());
+        // The nodes are good for the laws they were chosen for: not for a much narrower one, nor outside their range.
         report.effective_share = 1.0;
+        for (int k = 0; k < b.n_break_points; ++k) {
+          const std::size_t i = static_cast<std::size_t>(2 + (k + 1) * (break_point_effect_count(b.kind) + 1) - 1);
+          const double sd = std::sqrt(w.covariance[i * (i + 1) / 2 + i]);
+          if (sd < 0.4 * s.width || w.mean[i] - 7.0 * sd < s.lo || w.mean[i] + 7.0 * sd > s.hi) report.effective_share = 0.0;
+        }
         if (gradient) {
           std::fill(w.d_offset.begin(), w.d_offset.end(), 0.0);
           for (std::size_t k = 0; k < n; ++k) {
