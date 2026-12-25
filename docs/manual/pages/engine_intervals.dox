@@ -1,0 +1,38 @@
+/**
+\addtogroup engine_intervals
+
+The header `<laplace/engine/interval_request.hpp>` has the request of a confidence interval, \ref laplace::engine::interval_request "interval_request", and the function that gives the value of its statistic, \ref laplace::engine::interval_statistic_value "interval_statistic_value()".
+
+### The statistics
+
+Let \f$\varphi\f$ be the free numbers of a fit, and \f$M(\varphi)\f$ what it minimizes, minus a log-likelihood or minus the logarithm of a marginal criterion, with estimate \f$\hat\varphi\f$. The quantity of interest is \f$m = w^\top \varphi\f$ for a vector \f$w\f$ of weights, with estimate \f$\hat m\f$. For a value \f$b\f$, the restricted fit minimizes \f$M\f$ over the \f$\varphi\f$ with \f$w^\top\varphi = b\f$; \f$\tilde\varphi\f$ is where the minimum is and \f$M_p(b)\f$ its value. With
+\f[
+v(\varphi) = w^\top \{\nabla^2 M(\varphi)\}^{-1} w, \qquad M_p'(b) = \frac{w^\top \nabla M(\tilde\varphi)}{w^\top w}, \qquad M_p''(b) = \frac{1}{v(\tilde\varphi)},
+\f]
+the statistics of the hypothesis \f$m = b\f$ are
+
+| Type | Statistic | From the restricted fit |
+|---|---|---|
+| `wald_statistic` | \f$(b - \hat m)^2 / v(\hat\varphi)\f$ | nothing |
+| `lrt_statistic` | \f$2 \{M_p(b) - M(\hat\varphi)\}\f$ | the value |
+| `score_statistic` | \f$M_p'(b)^2\, v(\tilde\varphi)\f$ | the slope and the variance |
+| `gradient_statistic` | \f$M_p'(b)\,(b - \hat m)\f$ | the slope |
+
+Numbers held at a value or at a limit are left out of \f$\varphi\f$, \f$w\f$ and \f$\nabla^2 M\f$, since \f$M\f$ has a derivative in them that is not zero. A quantity with weights on held numbers only has no interval.
+
+The expression of \f$M_p'(b)\f$ holds exactly at the restricted minimum. A search stops near it, and there \f$d^\top \nabla M\f$ with \f$d = \{\nabla^2 M\}^{-1} w / v\f$ is the better value: \f$w^\top d = 1\f$, and the distance from the minimum enters only at the second order.
+
+Each statistic is compared with a chi-squared law with one degree of freedom, and the interval goes from a value below \f$\hat m\f$ at which the statistic crosses the quantile `level` of that law to one above. The search goes by steps, so it finds a crossing and not surely the first one from \f$\hat m\f$. This matters for the gradient statistic above all: where the profile levels off its slope returns to \f$0\f$, and the statistic can pass the quantile and come back. The four agree when \f$M_p\f$ is a parabola. The likelihood ratio does not change when the quantity is written on another scale, for example a standard deviation or its logarithm; the other three do.
+
+The statistic of a new request is `wald_statistic`, which needs no restricted fit. The fits of models with random break-points use `lrt_statistic` unless another one is asked. `iteration_budget` bounds the steps of one restricted fit, not the number of restricted fits.
+
+### Where the profile is not convex
+
+The score statistic has \f$M_p''(b)\f$ in the denominator. It grows without bound where that curvature goes to \f$0\f$, and beyond that point the formula would give a negative number. The function returns \f$+\infty\f$ there with the state `not_convex`, which a statistic that is only large does not have. The score interval therefore always ends before the inflection of the profile, also where the likelihood ratio finds no end. The end itself is a crossing with the state `computed`, so its state does not tell that the inflection made it. What to rely on is the likelihood ratio at that end: well below the quantile, it says that the data exclude the values beyond the end less than the level promises. It does not say that they set no limit there, because the profile can rise again farther out. Only a search with the likelihood ratio tells whether that side is open.
+
+This is an effect of the scale and says nothing about the data. Take ten group means with variance \f$0.2 + s^2\f$ around a common mean and sum of squares \f$3.5\f$, and let the quantity be \f$\log s\f$. The estimate of \f$s\f$ is \f$0.387\f$. The curvature is \f$0\f$ at \f$s = 0.234\f$, and the score interval at level \f$0.95\f$ ends at \f$s = 0.243\f$, where the likelihood ratio is \f$0.50\f$ against the quantile \f$3.84\f$. The likelihood ratio stays below \f$1.91\f$ however small \f$s\f$ is, so its interval reaches \f$0\f$.
+
+### Accuracy
+
+The statistics were compared with values computed by mpmath from the definition (`tools/reference/engine_interval_statistics.py`), for \f$\log s\f$ and for the common mean of this example, on both sides of the inflection: the largest relative error is 1.8e-14.
+*/

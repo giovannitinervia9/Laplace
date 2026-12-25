@@ -23059,3 +23059,17 @@ The criterion has 120 and 160 units. The two storages, forced on the same models
 **Time**, gcc, one thread, new over old, the two versions alternated in one process, five series of 150 repetitions of at least 4 ms each, minimum kept. The machine was loaded by other programs (79 to 90 per cent). Geometric mean of the 30 ratios: 1.000. With one response (10 ratios) the largest is 1.017. Above or at 3 per cent there is only the outer pass of order 3 with a vector response: `mvstudent_t1` 1.033 (490 against 475 us), the same law with a chain of nodes 1.049 (677 against 646 us), `mvgaussian2` 1.030 (194 against 189 us); `mvgaussian1` gives 1.002. The pass of order 4 of the chain, more than three times as long, gives 1.029. The cause was not looked for further: the tables of the values of a unit are now read through a test of where they are kept.
 
 **Repaired on the way.** Two smooths of a value with a vector response read a null address: `build_row_model()` refuses them. The constructor of the marginal criterion refused a vector model for the memory of the pass of one response, which such a model never runs (103 MB per thread with 8 components); each pass of a vector response checks its own buffers. CUDA was not run.
+
+## The four statistics of an interval (2026-12-25)
+
+`interval_statistic_value()` (`engine/interval_request.hpp`) has the Wald, likelihood ratio, score and gradient statistics from the value, the slope and the curvature of a restricted fit.
+
+**Reference**: mpmath at 40 digits, from the definition (`tools/reference/engine_interval_statistics.py`). Ten group means with mean 1, sum of squares 3.5 and variance 0.2 + s^2; the restricted minimum by a root, its slope and curvature as derivatives of the profile. The test has the gradient and the second derivatives by hand, so the two routes share only the density. Eight values of log s and four of the mean, on both sides of the inflection.
+
+| | Largest relative error |
+|---|---|
+| the 43 finite statistics | 1.8e-14 |
+
+The other five are the score statistic where the curvature is not positive: infinite, with the state `not_convex`.
+
+**The score interval ends before the inflection.** The estimate of s is 0.387 and the curvature in log s is 0 at 0.2335. At level 0.95 the score interval ends at 0.243, where the likelihood ratio is 0.50 against the quantile 3.84. The likelihood ratio stays below 1.904 down to s = 0, so its interval reaches 0.
