@@ -604,6 +604,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_gaspq_outer.cpp
   engine/test_coordinate_chart.cpp
   engine/test_recursion_gaspq_chart.cpp
+  engine/test_recursion_coef_gaspq.cpp
+  engine/test_recursion_coef_joint.cpp
+  engine/test_recursion_coef_regime.cpp
+  engine/test_recursion_coef_refusals.cpp
   engine/test_recursion_criterion.cpp
   engine/test_recursion_starts.cpp
   engine/test_recursion_reference.cpp

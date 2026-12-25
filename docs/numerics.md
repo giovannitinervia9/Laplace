@@ -22834,3 +22834,23 @@ With Student t components of the same nu the law is the multivariate Student t: 
 **The Gaussian copula** gives the outputs it gave before this change, to the last digit: value, orders 1 to 4, derivative in y and 200 simulated units for each of the 25 reference points of five structures, one thread.
 
 **Limit.** As nu grows the log-density stops depending on it, the curvature in log nu tends to 0 and the logarithm of the determinant in the marginal criterion to minus infinity: when the data do not call for a heavy tail, nu is to be held or the Gaussian copula used. **Open:** the time per unit was not measured. CUDA was not run.
+
+## Explanatory variables and random effects on the coefficients of a recursion (2026-12-24)
+
+**What.** Under `gas_pq`, `gas_joint` and `regime` a coefficient of the step can vary by unit, $\theta_{e,t} = x_{s(e)} + \sum_c a_{t,c}\, x_{s(e,c)}$: $x_{s(e)}$ is the coordinate of the coefficient $e$, $a_{t,c}$ the value for unit $t$ of a column of `coefficient_covariates` (1 without a column), $x_{s(e,c)}$ the coordinate of the term $c$; a slot of a grouping gives a random effect. The step from unit $t$ to $t+1$, and every later lag of the same contribution, uses the coefficient of unit $t$.
+
+**How.** The derivatives of the step in its coefficients are those that existed. Only the row of the map from the coordinates to the leaves changes: from a single 1 to a 1 and the values $a_{t,c}$. The outer passes, and with them the marginal criterion, refuse a recursion with such terms.
+
+**Reference.** `tools/reference/engine_recursive_coef.py` (mpmath, 40 digits against 60 within 1e-20): value, gradient and observed information of the objective written from the lag form of each recursion, without the recursive derivatives.
+
+| model | against mpmath | covariate 0 against no terms | another route |
+|---|---|---|---|
+| `gas_pq(2, 1)`, Student t, score power 0 and 1 | 3.3e-15 | 0 | `gas` with predictors on $\kappa$ and $\xi$: 1.7e-14 |
+| `gas_joint`, two levels | 5.0e-15 | 0 | |
+| `regime`, three Poisson states | 5.7e-15 | 0 | two states against `regime2` with a predictor on the transitions: 7.2e-16 |
+
+Largest relative errors on value, gradient and information, nested and crossed route, gcc.
+
+**Models without terms.** The 520 cases that existed, run at one thread, print the same values with and without the change, apart from times and addresses. Two cases on random break-points are left out of this statement: their code changed between the two trees compared.
+
+**Open.** The outer passes with coefficient terms; the card.

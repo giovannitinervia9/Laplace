@@ -386,9 +386,16 @@ inline std::size_t outer_runtime_ws_bytes(const row_model_view& M, int order, bo
 // The bases of the unit tensors of an outer pass: the predictors, plus `order` channels for each smooth
 inline int outer_bases(const row_model_view& M, int order) { return M.R + M.n_smooths * order; }
 
+// Refuses the outer passes of a recursion whose coefficients have explanatory variables.
+inline void refuse_coefficient_terms(const std::string& who, const row_model& m) {
+  if (m.rec.n_series > 0 && m.rec.n_coefficient_terms > 0)
+    throw std::invalid_argument(who + ": a recursion with coefficient_terms has no outer passes in this version");
+}
+
 // Refuses an outer pass of order 4 or 5 with A directions on the scratch route whose buffers do not fit (row_model.hpp).
 inline void check_outer_scratch(const std::string& who, const row_model& m, int A, int order = 4,
                                 bool third_moment = false) {
+  refuse_coefficient_terms(who, m);
   const int ord = order >= 4 ? order : 4;
   const row_model_view vo = outer_pass_view(m, ord, true), ve = outer_pass_view(m, ord, false);
   const std::size_t uw = std::max(outer_unit_ws_bytes(vo, ord, true), outer_unit_ws_bytes(ve, ord, false));
@@ -1007,6 +1014,7 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
     }
   }
   if (m.rec.n_series > 0) {
+    detail_outer::refuse_coefficient_terms("assemble_outer_row_model", m);
     if (order == 5)
       throw std::invalid_argument("assemble_outer_row_model: on a model with a recursion order 5 is not in this "
                                   "version");

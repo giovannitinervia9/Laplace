@@ -855,6 +855,25 @@ namespace detail_row_model {
 
 }  // namespace detail_row_model
 
+namespace detail_recursion {
+
+// The checks of a recursion's coefficient terms that need the groupings and the charts of the built model
+inline void check_coefficient_slots(const row_model_spec& s, const row_model& m) {
+  if (m.rec.n_series == 0) return;
+  const auto& V = m.view;
+  for (const auto& ct : s.reduction.recursion.coefficient_terms) {
+    if (ct.slot >= V.n_global && V.grouping_groups[V.slot_grouping(ct.slot)] == 0)
+      refuse_recursion("a coefficient term slot of a grouping that reads another grouping's coordinates");
+    for (const auto& ch : s.charts)
+      for (int sl : ch.slots)
+        if (sl == ct.slot || sl == m.rec.term_slot[ct.coefficient])
+          refuse_recursion("a chart on a coefficient that has coefficient_terms: the chart keeps constant "
+                           "coefficients in the stationary region, which says nothing of coefficients that vary by unit");
+  }
+}
+
+}  // namespace detail_recursion
+
 namespace detail_chart {
 
 inline void build_chart_instances(const row_model_spec& s, row_model& m) {
@@ -1375,6 +1394,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   // a regime chain (step 4) compiles its passes at R <= 8 and reads no run-time layer
   if (m.rec.n_series > 0 && row_runtime_layer(v) && !(m.rec.step == 4 && v.n_inputs() <= 8 && v.smooth_node < 0))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
+  detail_recursion::check_coefficient_slots(s, m);
   detail_chart::build_chart_instances(s, m);
   return m;
 }

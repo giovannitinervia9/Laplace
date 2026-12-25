@@ -125,6 +125,18 @@ LAPLACE_HD double slot_coordinate(const row_model_view& M, const xview& x, int l
   return x(M.global_index(l, b));
 }
 
+// Coefficient e of the vector-state step at sorted position i of block b: its slot's coordinate plus its
+// explanatory-variable terms
+LAPLACE_HD double step_coefficient(const row_model_view& M, const recursion_view& rv, const xview& x, int i, int e,
+                                   int b) {
+  double v = slot_coordinate(M, x, rv.term_slot[e], b);
+  for (int c = 1; c < coefficient_row_size(rv, e); ++c) {
+    const coefficient_row_entry r = coefficient_row(rv, i, e, c);
+    v += r.value * slot_coordinate(M, x, r.slot, b);
+  }
+  return v;
+}
+
 // Runs body(k, xl) for k in [0, n), where xl holds L = M.n_local() doubles for the thread: on its stack (the stack
 // route, L <= row_stack_local_capacity and the scratch route not forced) or in a slot of the model's scratch buffer
 // (the scratch route)

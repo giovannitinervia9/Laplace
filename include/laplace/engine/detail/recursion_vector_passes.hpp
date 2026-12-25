@@ -5,7 +5,8 @@
 // the value, gradient and information of F(x) = -sum_t l_t over the NQ = E + S + n_th leaves
 // q_t = (eta_lin_t (E), z_t (S), theta (n_th)) of each unit, with E linear predictors, K levels whose state blocks
 // z_{t,o_k} .. z_{t,o_k+S_k-1} sum to S components, z_{t,o_k} entering predictor G_k, and n_th term coefficients
-// read directly from local slots.
+// read from local slots: a coefficient is its slot's coordinate plus its explanatory-variable terms
+// (step_coefficient), and its row of K_t (coefficient_row) holds 1 on its slot and the variables on theirs.
 //
 // The log-density l_t depends only on the leaves that read a predictor: a < E with c(a) = a, and E + o_k with
 // c(E + o_k) = G_k. The step Phi_s(w_t) = (LV_s + SH_s) + SC_s (gas_joint_step_type, the levels and exogenous terms
@@ -18,13 +19,13 @@
 // A (one thread per series, in order): z_1 from the start rule (zero except z_{1,o_k} for free/given starts),
 //   z_{t+1} = Phi(w_t) plus the level and exogenous terms on components o_k; stores z_t and accumulates F -= l_t.
 // B (one thread per unit): stores P_t (S x NQ) and l_z,t (dl_t/deta_{G_k}, one per level).
-// C (one thread per series): forward (nested route) carries Z_t (S x L) through P_t, the term slots and, on rows
+// C (one thread per series): forward (nested route) carries Z_t (S x L) through P_t, the coefficients' rows and, on rows
 //   o_k, the level, exogenous and free-start slots; backward carries lam_t (S) by
 //   lam_t[j] = -(l_z,t of level k when j = o_k, else 0) + sum_s P_t[s][E+j] lam_{t+1}[s] and stores lam_{t+1}.
 // D (one thread per block on the nested route, or one thread per series over S_s on the crossed route, carrying Z):
 //   g_t[a] = -l^(1)_{c(a)} on the predictor leaves (else 0), Mt[a][b] = -l^(2)_{c(a) c(b)}
 //   + sum_s lam_{t+1}[s] Hphi_s[a][b] (observed) or the expected information on the predictor leaves (expected
-//   given the past), then gl += K_t' g_t and Hl += K_t' Mt K_t over the NQ rows of K_t = (X_t; Z_t; theta unit rows).
+//   given the past), then gl += K_t' g_t and Hl += K_t' Mt K_t over the NQ rows of K_t = (X_t; Z_t; theta rows).
 
 #include <laplace/engine/detail/recursion_passes.hpp>
 
@@ -373,7 +374,7 @@ double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& 
             break;
           }
           const int bi = rv.block_of(i);
-          for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.step_slot[t], bi);
+          for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
           vector_step_inputs<E, 1>(rv, z, u, x_theta, w);
           gas_pq_step_type::value(rv.score_lags, rv.state_lags, w, zn);
           if (rv.level_slot >= 0) zn[0] += slot_coordinate(M, x, rv.level_slot, bi);
@@ -406,7 +407,7 @@ void pq_step_gradient_pass(const row_model_view& M, const recursion_view& rv, co
         double u, du[E];
         (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
         const int bi = rv.block_of(i);
-        for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.step_slot[t], bi);
+        for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
         vector_step_inputs<E, 2>(rv, z, u, x_theta, w);
         gas_pq_step_type::d1(rv.score_lags, rv.state_lags, w, f1);
         vector_step_leaf_d1<E>(rv, f1, du, rv.state_predictor, Pmat);
@@ -454,7 +455,7 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
       (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       double x_theta[TC], w[INC], f1[SC * INC], Hk[NQPC];
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.step_slot[t], bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
       vector_step_inputs<E, K>(rv, z, u, x_theta, w);
       gas_pq_step_type::d1(rv.score_lags, rv.state_lags, w, f1);
       for (int k = 0; k < S; ++k) {
@@ -523,7 +524,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
             break;
           }
           const int bi = rv.block_of(i);
-          for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
+          for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
           joint_step_inputs<E>(rv, z, u, x_theta, w);
           vector_step_value(rv, g, w, zn);
           for (int lk = 0; lk < rv.n_levels; ++lk) {
@@ -566,7 +567,7 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
         (void)joint_scores<E, P, 1>(rv, d, pin, out, u, du, nullptr, sw);
         const int bi = rv.block_of(i);
-        for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
+        for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
         joint_step_inputs<E>(rv, z, u, x_theta, w);
         vector_step_d1(rv, g, w, f1);
         joint_step_leaf_d1<E>(rv, f1, du, Pmat);
@@ -614,7 +615,10 @@ void vector_forward_backward_pass(const row_model_view& M, const recursion_view&
                       rv.store(i, cols.P + kk * NQ + M.entry_predictor(e)) * M.design_value(i, e);
               }
               for (int t = 0; t < n_theta; ++t)
-                rv.store(in, cols.Z + kk * L + rv.term_slot[t]) += rv.store(i, cols.P + kk * NQ + E + S + t);
+                for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+                  const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+                  rv.store(in, cols.Z + kk * L + r.slot) += rv.store(i, cols.P + kk * NQ + E + S + t) * r.value;
+                }
               for (int lk = 0; lk < rv.n_levels; ++lk) {
                 if (kk == rv.level_offset[lk] && rv.level_slot_of[lk] >= 0)
                   rv.store(in, cols.Z + kk * L + rv.level_slot_of[lk]) += 1.0;
@@ -694,7 +698,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       (void)joint_scores<E, P, 2>(rv, d, pin, out, u, du, hu, sw);
       double x_theta[TC], w[INC], f1[SC * INC], Hk[NQPC];
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       vector_step_d1(rv, joint_layout(rv), w, f1);
       if (rv.step == 4) {
@@ -777,7 +781,7 @@ LAPLACE_HD void vector_accumulate_block(const row_model_view& M, const recursion
   }
   for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
     f -= vector_unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
-    // the rows of the leaves over the local slots: the design rows (E), Z_t (S), then the theta unit rows (n_theta)
+    // the rows of the leaves over the local slots: the design rows (E), Z_t (S), then the theta rows (n_theta)
     for (int q = 0; q < E; ++q)
       for (int l = 0; l < L; ++l) Kt[q * L + l] = 0.0;
     for (int e = 0; e < M.width; ++e) {
@@ -788,7 +792,10 @@ LAPLACE_HD void vector_accumulate_block(const row_model_view& M, const recursion
       for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = rv.store(i, cols.Z + j * L + l);
     for (int t = 0; t < n_theta; ++t) {
       for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
-      Kt[(E + S + t) * L + rv.term_slot[t]] = 1.0;
+      for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+        const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+        Kt[(E + S + t) * L + r.slot] += r.value;
+      }
     }
     vector_leaf_rows_update(NQ, L, want_h, [&](int q) { return Kt + q * L; }, g, Mt, gl, Hl, T);
   }
@@ -842,8 +849,11 @@ LAPLACE_HD void vector_accumulate_series(const row_model_view& M, const recursio
       }
     }
     for (int t = 0; t < n_theta; ++t) {
-      const int p = rv.unit_slot(i, rv.term_slot[t]);
-      if (p >= 0) Kt[(E + t) * m + p] = 1.0;
+      for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+        const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+        const int p = rv.unit_slot(i, r.slot);
+        if (p >= 0) Kt[(E + t) * m + p] += r.value;
+      }
     }
     vector_leaf_rows_update(
         NQ, m, want_h, [&](int q) { return q < E ? Kt + q * m : (q < E + S ? Z + (q - E) * m : Kt + (q - S) * m); }, g,
@@ -866,8 +876,11 @@ LAPLACE_HD void vector_accumulate_series(const row_model_view& M, const recursio
         }
       }
       for (int t = 0; t < n_theta; ++t) {
-        const int p = rv.unit_slot(i, rv.term_slot[t]);
-        if (p >= 0) Z[k * m + p] += rv.store(i, cols.P + k * NQ + E + S + t);
+        for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+          const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+          const int p = rv.unit_slot(i, r.slot);
+          if (p >= 0) Z[k * m + p] += rv.store(i, cols.P + k * NQ + E + S + t) * r.value;
+        }
       }
       for (int lk = 0; lk < rv.n_levels; ++lk) {
         if (k == rv.level_offset[lk] && rv.level_slot_of[lk] >= 0) {

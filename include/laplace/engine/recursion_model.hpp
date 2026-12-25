@@ -93,6 +93,22 @@ struct row_recursion_exog_term {
 
 /**
  * \ingroup engine_nodes_recursion
+ * \brief One explanatory-variable term of a step coefficient of `gas_pq`, `gas_joint` or `regime`.
+ *
+ * Adds \f$a_{t,c} \cdot x_{\mathrm{slot}}\f$ to coefficient \f$\theta_{e,t}\f$ of the step, \f$e =\f$ `coefficient` and
+ * \f$c =\f$ `covariate`, so that \f$\theta_{e,t} = x_{\mathrm{slot}(e)} + \sum_c a_{t,c} x_{\mathrm{slot}(e,c)}\f$ with
+ * \f$\mathrm{slot}(e)\f$ the slot of `row_recursion::step_slot` or of the term. A slot of a grouping gives the
+ * coefficient a random effect.
+ * \see row_recursion, gas_pq_step_type, gas_joint_step_type, regime_step_type, \ref engine_nodes_recursion
+ */
+struct row_recursion_coefficient_term {
+  int coefficient = 0;  ///< the coefficient: an index of `step_slot` (gas_pq, regime) or of `terms` (gas_joint)
+  int covariate = -1;   ///< the covariate in [0, n_coefficient_covariates), or -1 for the constant 1
+  int slot = -1;        ///< the local slot of its coordinate
+};
+
+/**
+ * \ingroup engine_nodes_recursion
  * \brief A recursion on a chain: the series, the order within each series and the step.
  *
  * The state \f$z_t\f$ of a series is added to the linear predictor \f$G =\f$ `state_predictor` at unit \f$t\f$ and
@@ -113,6 +129,9 @@ struct row_recursion_exog_term {
  * `filtered_predictors[k]`, which feeds the mixture's log-ratio coordinate \f$k\f$ alone; the step reads the
  * \f$K S\f$ transition coordinates \f$\gamma_{jm} = \log(\Gamma_{jj}/\Gamma_{jm})\f$ from `step_slot`, row-major with the
  * diagonal skipped (regime_step_type); `start_slots` (free start) and `start_given` (\f$S\f$ per series) as `gas_joint`.
+ * With `step` = 1, 2 or 4, `coefficient_terms` add explanatory variables and random effects to the step's
+ * coefficients. The coefficient applied to the state and the score of unit \f$t\f$ is the one of unit \f$t\f$, whatever
+ * the lag of the term: in a `gas_pq` the term of lag \f$j\f$ adds \f$\kappa_{j,t+1-j} u_{t+1-j}\f$ to \f$z_{t+1}\f$.
  * \see row_reduction, gas_step_type, gas_pq_step_type, gas_joint_step_type, \ref engine_nodes_recursion
  */
 struct row_recursion {
@@ -140,6 +159,9 @@ struct row_recursion {
   int n_exog = 0;                                 ///< gas_joint: exogenous covariates per unit
   std::vector<double> exog;                       ///< gas_joint: n_units x n_exog, row-major, units in input order
   std::vector<row_recursion_exog_term> exog_terms;///< gas_joint: the covariates' terms
+  int n_coefficient_covariates = 0;               ///< gas_pq, gas_joint, regime: explanatory variables of the coefficients, per unit
+  std::vector<double> coefficient_covariates;     ///< n_units x n_coefficient_covariates, row-major, units in input order
+  std::vector<row_recursion_coefficient_term> coefficient_terms;  ///< gas_pq, gas_joint, regime: the terms of the coefficients
 };
 
 /**
@@ -187,6 +209,12 @@ struct recursion_view {
   int n_exog = 0, n_exog_terms = 0;
   int exog_level[16] = {}, exog_covariate[16] = {}, exog_slot[16] = {};
   Kokkos::View<double**, Kokkos::LayoutRight, mem> exog;  // sorted position x n_exog (gas_joint with covariates)
+  // the terms of the coefficients: those of coefficient e are coefficient_begin(e) .. coefficient_begin(e + 1) - 1,
+  // each a (covariate, slot) row of coefficient_term; coefficient_covariate is sorted position x covariate
+  int n_coefficient_terms = 0;
+  Kokkos::View<int*, mem> coefficient_begin;
+  Kokkos::View<int* [2], Kokkos::LayoutRight, mem> coefficient_term;
+  Kokkos::View<double**, Kokkos::LayoutRight, mem> coefficient_covariate;
   Kokkos::View<double*, mem> start_given;  // given start: z_1 per series (empty otherwise)
   int stride = 0;
   bool crossed = false;
@@ -197,6 +225,28 @@ struct recursion_view {
   Kokkos::View<std::size_t*, mem> pair_begin;
   Kokkos::View<int**, Kokkos::LayoutRight, mem> unit_slot;
 };
+
+// Entry c of the row of coefficient e at sorted position i: theta_{e,i} = sum_c value_c x[slot_c]. Entry 0 is the
+// coefficient's own slot with value 1; the others are its explanatory-variable terms.
+struct coefficient_row_entry {
+  int slot = -1;
+  double value = 1.0;
+};
+LAPLACE_HD int coefficient_row_size(const recursion_view& rv, int e) {
+  return rv.n_coefficient_terms > 0 ? 1 + rv.coefficient_begin(e + 1) - rv.coefficient_begin(e) : 1;
+}
+LAPLACE_HD coefficient_row_entry coefficient_row(const recursion_view& rv, int i, int e, int c) {
+  coefficient_row_entry r;
+  if (c == 0) {
+    r.slot = rv.term_slot[e];
+    return r;
+  }
+  const int q = rv.coefficient_begin(e) + c - 1;
+  const int a = rv.coefficient_term(q, 0);
+  r.slot = rv.coefficient_term(q, 1);
+  r.value = a >= 0 ? rv.coefficient_covariate(i, a) : 1.0;
+  return r;
+}
 
 // Copies the joint step layout fields out of a recursion_view for gas_joint_step_type.
 LAPLACE_HD joint_step_layout joint_layout(const recursion_view& rv) {
@@ -319,8 +369,8 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
         !c.exog.empty() || !c.exog_terms.empty())
       refuse_recursion("regime has no drivers, terms, levels or exogenous terms");
     if (!c.step_value.empty())
-      refuse_recursion("regime reads its transition coordinates from step_slot (covariates on the transition matrix "
-                       "are not in this version): leave step_value empty");
+      refuse_recursion("regime reads its transition coordinates from step_slot (and their explanatory variables from "
+                       "coefficient_terms): leave step_value empty");
     if (static_cast<int>(c.step_slot.size()) != (Sn + 1) * Sn)
       refuse_recursion("regime: step_slot needs K (K - 1) local slots, the transition coordinates");
     for (int sl : c.step_slot)
@@ -458,6 +508,25 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
       if (et.covariate < 0 || et.covariate >= c.n_exog)
         refuse_recursion("an exog term covariate must be in [0, n_exog)");
       if (et.slot < 0 || et.slot >= L) refuse_recursion("an exog term slot must name a local slot");
+    }
+  }
+  if (c.n_coefficient_covariates < 0) refuse_recursion("n_coefficient_covariates must be non-negative");
+  if (c.coefficient_covariates.size() !=
+      static_cast<std::size_t>(n) * static_cast<std::size_t>(c.n_coefficient_covariates))
+    refuse_recursion("coefficient_covariates must have n_units * n_coefficient_covariates entries");
+  for (double v : c.coefficient_covariates)
+    if (!std::isfinite(v)) refuse_recursion("coefficient_covariates values must be finite");
+  if (!c.coefficient_terms.empty()) {
+    if (c.step == 0 || c.step == 3)
+      refuse_recursion("coefficient_terms are read by gas_pq, gas_joint and regime: gas and regime2 read their "
+                       "coefficients from step_value, where a linear predictor carries the explanatory variables");
+    const int n_coef = static_cast<int>(c.step == 2 ? c.terms.size() : c.step_slot.size());
+    for (const auto& ct : c.coefficient_terms) {
+      if (ct.coefficient < 0 || ct.coefficient >= n_coef)
+        refuse_recursion("a coefficient term must name a coefficient of the step");
+      if (ct.covariate < -1 || ct.covariate >= c.n_coefficient_covariates)
+        refuse_recursion("a coefficient term covariate must be -1 or in [0, n_coefficient_covariates)");
+      if (ct.slot < 0 || ct.slot >= L) refuse_recursion("a coefficient term slot must name a local slot");
     }
   }
   if (c.expected != row_leaf_matrix::expected_given_past)
@@ -609,6 +678,27 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
           hx(pos[i], col) = c.exog[static_cast<std::size_t>(i) * static_cast<std::size_t>(c.n_exog) + col];
       rv.exog = Kokkos::create_mirror_view_and_copy(mem(), hx);
     }
+  }
+  rv.n_coefficient_terms = static_cast<int>(c.coefficient_terms.size());
+  if (rv.n_coefficient_terms > 0) {
+    std::vector<int> cb(static_cast<std::size_t>(rv.n_terms) + 1, 0);
+    Kokkos::View<int* [2], Kokkos::LayoutRight, Kokkos::HostSpace> ht("laplace::engine::recursion_coefficient_term",
+                                                                      c.coefficient_terms.size());
+    int q = 0;
+    for (int e = 0; e < rv.n_terms; ++e) {
+      for (const auto& ct : c.coefficient_terms)
+        if (ct.coefficient == e) ht(q, 0) = ct.covariate, ht(q, 1) = ct.slot, ++q;
+      cb[static_cast<std::size_t>(e) + 1] = q;
+    }
+    Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace> hc("laplace::engine::recursion_coefficient_covariate",
+                                                                      n, c.n_coefficient_covariates);
+    for (int i = 0; i < n; ++i)
+      for (int col = 0; col < c.n_coefficient_covariates; ++col)
+        hc(pos[i], col) = c.coefficient_covariates[static_cast<std::size_t>(i) *
+                                                       static_cast<std::size_t>(c.n_coefficient_covariates) + col];
+    rv.coefficient_begin = to_dev(cb, "laplace::engine::recursion_coefficient_begin");
+    rv.coefficient_term = Kokkos::create_mirror_view_and_copy(mem(), ht);
+    rv.coefficient_covariate = Kokkos::create_mirror_view_and_copy(mem(), hc);
   }
   rv.start = static_cast<int>(c.start);
   rv.start_slot = c.start_slot;
