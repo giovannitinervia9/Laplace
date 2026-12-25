@@ -138,7 +138,9 @@ A level is moved by the score of its own parameter at lag 1 and by its own value
 
 ## Hyperparameters and roles
 
-A hyperparameter has one of three settings: \ref laplace::model::estimate_value "estimate_value()", \ref laplace::model::hold_value "hold_value()", or \ref laplace::model::candidate_values "candidate_values()", which takes a list or a grid made by \ref laplace::model::log_grid "log_grid()". The numbers are on the natural scale. Two hyperparameters with the same \ref laplace::model::shared "shared()" name are one. In a block, `u.hyper(name)` receives a setting or an equation, and the later assignment replaces the earlier.
+A hyperparameter has one of three settings: \ref laplace::model::estimate_value "estimate_value()", \ref laplace::model::hold_value "hold_value()", or \ref laplace::model::candidate_values "candidate_values()", which takes a list, a grid made by \ref laplace::model::log_grid "log_grid()", or \ref laplace::model::grid_from_data "grid_from_data()", whose values \ref model_block_laws "depend on the data". The numbers are on the natural scale. Two hyperparameters with the same \ref laplace::model::shared "shared()" name are one. In a block, `u.hyper(name)` receives a setting or an equation, and the later assignment replaces the earlier.
+
+The rule that chooses among candidates is `fit_options::selection`: \ref laplace::model::marginal_criterion_rule "marginal_criterion_rule()", \ref laplace::model::cross_validation "cross_validation()" or \ref laplace::model::information_criterion "information_criterion()".
 
 The role of a coefficient is \ref laplace::model::integrated "integrated" or \ref laplace::model::on_criterion "on_criterion", given on a term or on a block. A description without a role leaves the choice open.
 

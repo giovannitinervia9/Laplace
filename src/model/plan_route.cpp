@@ -198,9 +198,6 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
       one.name = h.name;
       one.state = h.setting.state;
       one.shared_name = h.setting.shared_name;
-      if (one.state == hyper_state::candidates)
-        refuse(code::unsupported_combination, at,
-               quoted(one.name) + " has candidate values, and the choice among them is not in this version", "Hold it at one value");
       if (const term_sum* equation = b ? detail_hyper::equation_of(*b, block, h) : nullptr) read_equation(one, *equation, at);
       plan_.hyperparameters.push_back(std::move(one));
     }
@@ -374,11 +371,7 @@ void plan_check::choose_route() {
 void plan_check::check_kinks() {
   if (plan_.route == fit_route::penalized_likelihood) return;
   for (const kinked& k : kinks_) {
-    const std::string why = k.kind == kink_kind::radial       ? "its kink is radial"
-                            : k.kind == kink_kind::no_density ? "it has no normalizing constant"
-                            : k.kind == kink_kind::cusp       ? "the slope of its kink may be infinite"
-                                                              : "";
-    if (!why.empty())
+    if (const std::string why = off_criterion(k.kind); !why.empty())
       refuse(code::unsupported_combination, k.at,
              "the law " + quoted(k.law) + " is not on the marginal criterion in this version: " + why,
              "Use `method = penalized_likelihood`, with every hyperparameter held");
@@ -406,8 +399,6 @@ void plan_check::check_numbers() {
                                     std::pair(o.threads, "threads")})
     wrong(value && *value < 1, name, "it must be at least 1");
   wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
-  wrong(o.selection && o.selection->kind == selection_kind::cross_validation && o.selection->folds < 2, "selection",
-        "cross-validation needs at least 2 parts of the data");
 }
 
 void plan_check::choose_options() {
@@ -466,10 +457,7 @@ void plan_check::choose_options() {
 
   if (o.restarts && !recursion_ && component_count() == 0)
     no_effect("restarts", "the model has no recursion and no components, and starts from one point");
-  if (o.selection && std::ranges::none_of(plan_.hyperparameters, [](const planned_hyperparameter& h) {
-        return h.state == hyper_state::candidates;
-      }))
-    no_effect("selection", "no hyperparameter has candidate values");
+  check_selection();
   if (o.device == device_kind::gpu)
     refuse(code::unsupported_combination, {"option `device`"}, "this library runs on the processor", "Leave it out");
 

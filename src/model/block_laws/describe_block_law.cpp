@@ -207,9 +207,10 @@ void apply_settings(const distrib_description& law, bool kinks, hyper_table& tab
                         quoted(h.name) + " of " + quoted(law.name) + " cannot be estimated in this version",
                         "Hold it, or give candidate values and a rule that chooses among them");
     const std::size_t count = h.setting.values.size();
+    const int grids = h.setting.grid.has_value() + h.setting.data_grid.has_value();
     const bool fits = h.setting.state == hyper_state::estimate ? count == 0
                       : h.setting.state == hyper_state::hold   ? count == 1
-                                                               : h.setting.grid.has_value() == (count == 0);
+                                                               : grids + (count > 0) == 1;
     if (!fits)
       throw model_error(code::missing_statement, {.parameter = h.name},
                         quoted(h.name) + " of " + quoted(law.name) +
@@ -411,6 +412,30 @@ void check_map(const block_description& block, const one_law& r) {
                           std::to_string(block.coordinates.size()));
 }
 
+// A grid from the data starts at the strength that sets every coefficient to zero: the law must have one, and the penalty
+// must have its kink where the coefficients are zero.
+void check_data_grids(const block_description& block, const block_law_table& t) {
+  static const std::map<std::string, std::string> strengths = {{"lasso", "lambda"},       {"elastic_net", "lambda"},
+                                                               {"scad", "lambda"},        {"mcp", "lambda"},
+                                                               {"group_lasso", "sigma"},  {"laplace1", "sigma"},
+                                                               {"laplace2", "lambda"},    {"enet", "lambda"}};
+  for (const block_hyperparameter& h : t.hyperparameters) {
+    if (!h.setting.data_grid) continue;
+    const std::string& law = block.laws[static_cast<std::size_t>(h.law)].name;
+    const auto strength = strengths.find(law);
+    std::string why;
+    if (t.laws.size() > 1) why = "each coordinate of the block has a law of its own";
+    else if (strength == strengths.end()) why = "no strength of this law sets the coefficients to zero";
+    else if (strength->second != h.name) why = "it is not the strength of the law, which is " + quoted(strength->second);
+    else if (t.difference_order > 0) why = "the law is on differences, and does not set the coefficients to zero";
+    else if (!t.laws.front().location.empty()) why = "the law is centred at a value that is not zero";
+    if (!why.empty())
+      throw model_error(code::not_applicable, {.parameter = h.name},
+                        quoted(h.name) + " of " + quoted(law) + " takes no grid from the data: " + why,
+                        "Give the candidates as numbers");
+  }
+}
+
 }  // namespace
 
 std::vector<std::string> block_law_names() {
@@ -461,6 +486,7 @@ block_law_table describe_block_law(const block_description& block) {
       if (!t.hyperparameters[a].setting.shared_name.empty() &&
           t.hyperparameters[a].setting.shared_name == t.hyperparameters[b].setting.shared_name)
         check_shared_hyperparameters(t.hyperparameters[a], t.hyperparameters[b]);
+  check_data_grids(block, t);
   return t;
 }
 

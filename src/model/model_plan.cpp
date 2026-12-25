@@ -22,6 +22,8 @@ using detail_names::quoted;
 using code = model_error_code;
 
 model_plan plan_check::make() {
+  if (options_.selection && !options_.selection->by.empty())
+    use_factor(options_.selection->by, {"option `selection`"});  // read like a column of the model: missing values count
   plan_.rows = run();  // throws what validate() throws
   kept_ = plan_.rows;  // run() gave it away, and numbers of rows are read again below
   find_parts();

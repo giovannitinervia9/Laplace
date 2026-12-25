@@ -62,7 +62,8 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
 /// \ingroup model_block_laws
 /// \brief The free coordinates from which the hyperparameters start.
 ///
-/// A held value is itself, and candidates give the first of them. An estimated one starts so that the coefficients have
+/// A held value is itself, and candidates give the first of them; those of a grid from the data are not known yet, and
+/// give 1. An estimated one starts so that the coefficients have
 /// the standard deviations `sd`, no correlation, and the shape that its law starts from. A scale that several coordinates
 /// share starts from the root mean square of theirs, each times its weight; that of a law of differences reads `sd` as
 /// the standard deviations of the differences. A weight of a matrix starts at its trace ratio.
@@ -75,6 +76,24 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
 /// given.
 std::vector<double> block_start_values(const block_law_table& table, const std::vector<double>& sd,
                                        const std::vector<double>& trace_ratios = {});
+
+/// \ingroup model_block_laws
+/// \brief The candidate values of the strength of a law whose setting is a grid from the data, strongest first.
+///
+/// The first value is the weakest penalty at which every coefficient of the block is zero, given the gradient of the
+/// log-likelihood there. With \f$g_{jc}\f$ the derivative in coefficient \f$j\f$ of copy \f$c\f$ and \f$w_j\f$ its weight, it is
+/// \f$\lambda = \max_{j,c}\lvert g_{jc}\rvert / w_j\f$ for `lasso`, `laplace2`, `scad` and `mcp`, that number over
+/// \f$\alpha\f$ for `elastic_net` and `enet`, \f$\sigma = 1/\lambda\f$ for `laplace1`, and
+/// \f$\sigma = 1/(2\max_c \lVert g_c\rVert)\f$ for `group_lasso`. For `scad` and `mcp` zero is then a local minimum.
+/// \param table The law of the block, with one setting made by grid_from_data().
+/// \param gradients The derivatives of the log-likelihood in the coefficients of each copy of the block, one per
+/// coordinate, where the block is zero and everything else is fitted.
+/// \param natural One natural value per hyperparameter; only that of `alpha` is read.
+/// \return As many values as the grid has, on the natural scale.
+/// \throw laplace::model::model_error If no setting is a grid from the data, a length is wrong, a derivative is not
+/// finite, or all of them are zero.
+std::vector<double> block_data_grid(const block_law_table& table, const std::vector<std::vector<double>>& gradients,
+                                    const std::vector<double>& natural);
 
 /// \ingroup model_block_laws
 /// \brief The standard deviations and the correlations of the coordinates of a block.

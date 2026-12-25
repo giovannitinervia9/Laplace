@@ -55,14 +55,24 @@ std::string value_interval::text() const {
 
 void model_check::check_setting(const std::string& name, const hyper_setting& s, const check_place& at) {
   const std::string who = quoted(name);
-  if (s.state == hyper_state::estimate && (!s.values.empty() || s.grid))
+  if (s.state == hyper_state::estimate && (!s.values.empty() || s.grid || s.data_grid))
     refuse(model_error_code::contradictory_statement, at, who + " is estimated and is given numbers");
-  if (s.state == hyper_state::hold && (s.values.size() != 1 || s.grid))
+  if (s.state == hyper_state::hold && (s.values.size() != 1 || s.grid || s.data_grid))
     refuse(model_error_code::contradictory_statement, at, who + " is held, which takes exactly one number");
-  if (s.state == hyper_state::candidates && s.values.empty() && !s.grid)
+  if (s.state == hyper_state::candidates && s.values.empty() && !s.grid && !s.data_grid)
     refuse(model_error_code::missing_statement, at, who + " has no candidate values");
-  if (s.state == hyper_state::candidates && !s.values.empty() && s.grid)
+  if (s.state == hyper_state::candidates && !s.values.empty() && (s.grid || s.data_grid))
     refuse(model_error_code::contradictory_statement, at, who + " has both a list and a grid of candidate values");
+  if (s.grid && s.data_grid)
+    refuse(model_error_code::contradictory_statement, at, who + " has two grids of candidate values");
+  if (s.data_grid && (!(s.data_grid->ratio > 0.0 && s.data_grid->ratio < 1.0) || s.data_grid->count < 2))
+    refuse(model_error_code::invalid_number, at,
+           who + ": a grid from the data needs 0 < ratio < 1 and at least 2 values");
+  if (s.data_grid && !s.shared_name.empty())
+    refuse(model_error_code::not_applicable, at,
+           who + " is the shared hyperparameter " + quoted(s.shared_name) +
+               ", and a grid from the data is made for one block of coefficients",
+           "Give the candidates as numbers");
   if (s.grid && (!(s.grid->from > 0.0) || !(s.grid->to > s.grid->from) || !std::isfinite(s.grid->to) ||
                  s.grid->count < 2))
     refuse(model_error_code::invalid_number, at,

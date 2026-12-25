@@ -223,6 +223,7 @@ void write(json_writer& w, selection_kind v) {
   switch (v) {
     LAPLACE_ENUM_CASE(selection_kind, cross_validation);
     LAPLACE_ENUM_CASE(selection_kind, information_criterion);
+    LAPLACE_ENUM_CASE(selection_kind, marginal_criterion);
   }
 }
 #undef LAPLACE_ENUM_CASE
@@ -320,6 +321,13 @@ void write(json_writer& w, const hyper_setting& v) {
     member(w, "from", v.grid->from);
     member(w, "to", v.grid->to);
     member(w, "count", v.grid->count);
+    w.end('}');
+  }
+  if (v.data_grid) {
+    w.key("grid_from_data");
+    w.begin('{');
+    member(w, "count", v.data_grid->count);
+    member(w, "ratio", v.data_grid->ratio);
     w.end('}');
   }
   optional_member(w, "shared", v.shared_name);
@@ -700,6 +708,8 @@ void write(json_writer& w, const selection_rule& v) {
   member(w, "kind", v.kind);
   if (v.folds != 0) member(w, "folds", v.folds);
   optional_member(w, "criterion", v.criterion);
+  optional_member(w, "by", v.by);
+  if (v.one_standard_error) member(w, "one_standard_error", true);
   w.end('}');
 }
 void write(json_writer& w, const start_value& v) {

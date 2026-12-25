@@ -652,31 +652,38 @@ enum class missing_rule { refuse, drop_rows };
 enum class device_kind { cpu, gpu };
 /// \ingroup model_whole
 /// \brief How one of the candidate values of a hyperparameter is chosen.
-enum class selection_kind { cross_validation, information_criterion };
+enum class selection_kind { cross_validation, information_criterion, marginal_criterion };
 
 /// \ingroup model_whole
 /// \brief Options of cross_validation().
 struct cross_validation_options {
-  int folds = 10;  ///< the number of parts of the data
+  int folds = 10;                   ///< the number of parts of the data
+  std::string by{};                 ///< a factor whose levels are never divided between two parts; empty: none
+  bool one_standard_error = false;  ///< the strongest value whose score is within one standard error of the best
 };
 /// \ingroup model_whole
 /// \brief The rule that chooses among the values given with candidate_values().
 struct selection_rule {
   selection_kind kind = selection_kind::cross_validation;  ///< the rule
   int folds = 0;                                           ///< cross-validation: the number of parts
-  std::string criterion;                                   ///< information criterion: its name
+  std::string criterion{};                                 ///< information criterion: its name
+  std::string by{};                                        ///< cross-validation: the factor whose levels stay together
+  bool one_standard_error = false;                         ///< cross-validation: the strongest value close to the best
   bool operator==(const selection_rule&) const = default;
 };
 /// \ingroup model_whole
 /// \brief Chooses the value that predicts best the parts of the data left out one at a time.
 inline selection_rule cross_validation(cross_validation_options options = {}) {
-  return {selection_kind::cross_validation, options.folds, {}};
+  return {selection_kind::cross_validation, options.folds, {}, std::move(options.by), options.one_standard_error};
 }
 /// \ingroup model_whole
-/// \brief Chooses the value with the smallest information criterion, given by name.
+/// \brief Chooses the value with the smallest information criterion: `conditional_aic` or `conditional_bic`.
 inline selection_rule information_criterion(std::string name) {
   return {selection_kind::information_criterion, 0, std::move(name)};
 }
+/// \ingroup model_whole
+/// \brief Chooses the value with the best marginal criterion, the one by which hyperparameters are estimated.
+inline selection_rule marginal_criterion_rule() { return {selection_kind::marginal_criterion}; }
 
 /// \ingroup model_whole
 /// \brief The starting value of one coefficient, on the natural scale.

@@ -34,15 +34,25 @@ struct log_spaced_values {
 };
 
 /// \ingroup model_laws
+/// \brief A grid that the data place: from the weakest penalty at which a whole block of coefficients is zero, down to
+/// that strength times `ratio`, equally spaced in the logarithm. Made by grid_from_data().
+struct data_spaced_values {
+  int count = 50;       ///< how many values
+  double ratio = 1e-3;  ///< the last strength over the first, between 0 and 1
+  bool operator==(const data_spaced_values&) const = default;
+};
+
+/// \ingroup model_laws
 /// \brief The setting of one hyperparameter: its state, its numbers on the natural scale and the name it is shared by.
 ///
 /// The natural scale is that of the quantity itself (a standard deviation, a correlation, a rate).
 /// \see estimate_value(), hold_value(), candidate_values(), shared()
 struct hyper_setting {
   hyper_state state = hyper_state::estimate;  ///< what the fit does with it
-  std::vector<double> values;                 ///< hold: one number; candidates: the list, empty when `grid` is set
+  std::vector<double> values;                 ///< hold: one number; candidates: the list, empty when a grid is set
   std::optional<log_spaced_values> grid;      ///< candidates given by log_grid()
   std::string shared_name;                    ///< settings with the same non-empty name are one hyperparameter
+  std::optional<data_spaced_values> data_grid{};  ///< candidates given by grid_from_data()
 
   /// \brief Gives the setting a name; two settings with the same name are one hyperparameter.
   hyper_setting& shared(std::string name) {
@@ -79,12 +89,31 @@ hyper_setting candidate_values(Grid grid) {
 }
 
 /// \ingroup model_laws
+/// \brief The hyperparameter is chosen among the values of a grid that the data place, made by grid_from_data().
+///
+/// Only the strength of `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `laplace1`, `laplace2` and `enet` takes it.
+template <std::same_as<data_spaced_values> Grid>
+hyper_setting candidate_values(Grid grid) {
+  return {hyper_state::candidates, {}, {}, {}, grid};
+}
+
+/// \ingroup model_laws
 /// \brief A grid of `count` values from `from` to `to`, equally spaced in the logarithm.
 /// \throw laplace::model::model_error Unless `0 < from < to` and `count >= 2`.
 inline log_spaced_values log_grid(double from, double to, int count) {
   if (!(from > 0.0) || !(to > from) || count < 2)
     throw model_error(model_error_code::invalid_number, {}, "log_grid: needs 0 < from < to and at least 2 values");
   return {from, to, count};
+}
+
+/// \ingroup model_laws
+/// \brief A grid of `count` values from the weakest penalty that sets the whole block to zero, down to that strength
+/// times `ratio`.
+/// \throw laplace::model::model_error Unless `0 < ratio < 1` and `count >= 2`.
+inline data_spaced_values grid_from_data(int count = 50, double ratio = 1e-3) {
+  if (!(ratio > 0.0 && ratio < 1.0) || count < 2)
+    throw model_error(model_error_code::invalid_number, {}, "grid_from_data: needs 0 < ratio < 1 and at least 2 values");
+  return {count, ratio};
 }
 
 /// \ingroup model_laws

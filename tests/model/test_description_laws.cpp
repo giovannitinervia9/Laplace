@@ -4,6 +4,7 @@
 
 #include "description_models.hpp"
 
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,10 +22,15 @@ TEST_CASE("law description: settings of a hyperparameter") {
                      law(lm::candidate_values({0.1})), law(lm::candidate_values({0.1, 0.2})),
                      law(lm::candidate_values(lm::log_grid(0.1, 0.2, 2))),
                      law(lm::candidate_values(lm::log_grid(0.1, 0.2, 3))), law(lm::shared("tau")),
-                     law(lm::shared("rho")), law(lm::candidate_values({0.1, 0.2}).shared("tau"))}));
+                     law(lm::shared("rho")), law(lm::candidate_values({0.1, 0.2}).shared("tau")),
+                     law(lm::candidate_values(lm::grid_from_data())), law(lm::candidate_values(lm::grid_from_data(10))),
+                     law(lm::candidate_values(lm::grid_from_data(50, 0.01)))}));
+  CHECK(lm::candidate_values(lm::grid_from_data()).data_grid == lm::data_spaced_values{50, 1e-3});
   CHECK(refusal([&] { lm::log_grid(0.0, 1.0, 5); }) == lm::model_error_code::invalid_number);
   CHECK(refusal([&] { lm::log_grid(1.0, 1.0, 5); }) == lm::model_error_code::invalid_number);
   CHECK(refusal([&] { lm::log_grid(0.1, 1.0, 1); }) == lm::model_error_code::invalid_number);
+  for (const auto& [count, ratio] : {std::pair(1, 0.1), std::pair(5, 0.0), std::pair(5, 1.0), std::pair(5, std::nan(""))})
+    CHECK(refusal([&, count = count, ratio = ratio] { lm::grid_from_data(count, ratio); }) == lm::model_error_code::invalid_number);
 }
 
 TEST_CASE("law description: maps") {

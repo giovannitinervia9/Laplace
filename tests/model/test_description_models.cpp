@@ -177,4 +177,22 @@ TEST_CASE("fit options: the text of every option") {
   p.inner_curvature = lm::curvature_kind::expected;
   CHECK(lm::fit_options_text(p) != text);
   CHECK(lm::cross_validation().folds == 10);
+
+  const auto rule = [](lm::selection_rule r) {
+    lm::fit_options one;
+    one.selection = std::move(r);
+    return lm::fit_options_text(one);
+  };
+  CHECK(rule(lm::marginal_criterion_rule()) ==
+        "{\n  \"format\": 1,\n  \"selection\": {\n    \"kind\": \"marginal_criterion\"\n  }\n}");
+  CHECK(rule(lm::cross_validation({.folds = 5, .by = "hospital", .one_standard_error = true})) ==
+        "{\n  \"format\": 1,\n  \"selection\": {\n    \"kind\": \"cross_validation\",\n    \"folds\": 5,\n"
+        "    \"by\": \"hospital\",\n    \"one_standard_error\": true\n  }\n}");
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::penalized_term("X", lm::lasso_law({.lambda = lm::candidate_values(lm::grid_from_data(20, 0.25))}));
+  std::string compact;
+  for (const char c : lm::description_text(m))
+    if (c != ' ' && c != '\n') compact += c;
+  CHECK(contains(compact, "\"lambda\":{\"state\":\"candidates\",\"grid_from_data\":{\"count\":20,\"ratio\":0.25}}"));
 }

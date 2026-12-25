@@ -17,6 +17,7 @@
 #include "../map_values.hpp"
 #include "../name_list.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -234,7 +235,8 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     const block_hyperparameter& h = t.hyperparameters[k];
     const std::size_t ratio = h.start == block_start_rule::trace_ratio ? weight++ : 0;
     if (h.setting.state != hyper_state::estimate) {
-      free[k] = hyperparameter_free_value(h, h.setting.grid ? h.setting.grid->from : h.setting.values.front());
+      free[k] = hyperparameter_free_value(
+          h, h.setting.data_grid ? 1.0 : h.setting.grid ? h.setting.grid->from : h.setting.values.front());
     } else if (h.start == block_start_rule::trace_ratio) {
       if (ratio >= trace_ratios.size())
         throw model_error(code::missing_statement, {.parameter = h.name},
@@ -247,6 +249,51 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     }
   }
   return free;
+}
+
+std::vector<double> block_data_grid(const block_law_table& t, const std::vector<std::vector<double>>& gradients,
+                                    const std::vector<double>& natural) {
+  const auto h = std::ranges::find_if(t.hyperparameters, [](const auto& one) { return one.setting.data_grid.has_value(); });
+  if (h == t.hyperparameters.end())
+    throw model_error(code::not_applicable, {}, "block_data_grid: no hyperparameter has a grid from the data");
+  if (natural.size() != t.hyperparameters.size())
+    throw model_error(code::length_mismatch, {},
+                      "block_data_grid: " + std::to_string(natural.size()) + " values for " +
+                          std::to_string(t.hyperparameters.size()) + " hyperparameters");
+  const block_law_entry& e = t.laws.front();
+  const bool norms = e.form == block_law_form::elliptical;  // the penalty is the norm of a copy, not a sum of moduli
+  double steepest = 0.0;
+  for (const std::vector<double>& g : gradients) {
+    if (g.size() != t.coordinates.size())
+      throw model_error(code::length_mismatch, {},
+                        "block_data_grid: " + std::to_string(g.size()) + " derivatives for " +
+                            std::to_string(t.coordinates.size()) + " coordinates");
+    double norm = 0.0;
+    for (std::size_t i = 0; i < g.size(); ++i) {
+      if (!std::isfinite(g[i])) throw model_error(code::invalid_number, {}, "block_data_grid: a derivative is not finite");
+      const double slope = std::fabs(g[i]) / (t.weights.empty() ? 1.0 : t.weights[i]);
+      norm = norms ? std::hypot(norm, slope) : std::fmax(norm, slope);
+    }
+    steepest = std::fmax(steepest, norm);
+  }
+  if (!(steepest > 0.0))
+    throw model_error(code::not_applicable, {.parameter = h->name},
+                      detail_names::quoted(h->name) + " takes no grid from the data: with every coefficient at zero the "
+                                                      "log-likelihood has no slope in them, and any strength leaves them there",
+                      "Give the candidates as numbers");
+  if (e.law == "enet") {  // the kink has slope lambda alpha
+    const auto alpha = std::ranges::find(t.hyperparameters, "alpha", &block_hyperparameter::name);
+    steepest /= natural[static_cast<std::size_t>(alpha - t.hyperparameters.begin())];
+  }
+  if (norms) steepest *= 2.0;  // the penalty is the norm over 2 sigma
+  const bool scale = norms || e.law == "laplace1";
+  const data_spaced_values& grid = *h->setting.data_grid;
+  std::vector<double> values;
+  for (int k = 0; k < grid.count; ++k) {
+    const double strength = steepest * std::pow(grid.ratio, static_cast<double>(k) / (grid.count - 1));
+    values.push_back(scale ? 1.0 / strength : strength);
+  }
+  return values;
 }
 
 // ---------------------------------------------------------------- the covariance

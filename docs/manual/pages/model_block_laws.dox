@@ -75,6 +75,21 @@ In `mvgaussian2` and `mvpowerexp2` the matrix is a precision, and the same param
 
 A hyperparameter is estimated unless it is held or given candidates. A setting on the name without its label (`sd`) holds for every copy that has no setting of its own. The hyperparameters of a law with kinks cannot be estimated and have no default value: a description that gives neither a value nor candidates is refused.
 
+## A grid that the data place
+
+The strength of a penalty with a kink at zero has a value beyond which every coefficient of the block is zero. A setting made by \ref laplace::model::grid_from_data "grid_from_data(count, ratio)" starts there and goes down to that strength times `ratio`, in `count` values equally spaced in the logarithm. block_data_grid() computes them from the derivatives of the log-likelihood at the fit where the block is zero. Let \f$g_{jc}\f$ be the derivative in coefficient \f$j\f$ of copy \f$c\f$ of the block, \f$g_c\f$ the vector of those of copy \f$c\f$, \f$w_j\f$ the weight of coefficient \f$j\f$ (1 without weights) and \f$m = \max_{j,c}\lvert g_{jc}\rvert / w_j\f$.
+
+| Law | First value |
+|---|---|
+| `lasso`, `laplace2`, `scad`, `mcp` | \f$\lambda = m\f$ |
+| `elastic_net`, `enet` | \f$\lambda = m/\alpha\f$, with \f$\alpha\f$ the hyperparameter `alpha` |
+| `laplace1` | \f$\sigma = 1/m\f$ |
+| `group_lasso` | \f$\sigma = 1/(2\max_c\lVert g_c\rVert)\f$ |
+
+A scale \f$\sigma\f$ grows along the grid, because the penalty is weaker where the scale is larger. For `scad` and `mcp`, which are not convex, zero is a local minimum at the first value and may not be the only one.
+
+A grid from the data is refused for the other hyperparameters and laws, for a law on differences, for one centred at a value that is not zero, for a block with a law for each coordinate and for a shared hyperparameter.
+
 ## Three scales
 
 Each hyperparameter is one number on three scales:
@@ -88,6 +103,8 @@ hyperparameter_natural_derivative() is \f$dv/du\f$, which takes a standard error
 Two hyperparameters can be one only when the domains, the links and the maps agree; check_shared_hyperparameters() refuses the others.
 
 ## Starts
+
+The first candidate is the start of a hyperparameter with candidates, and 1 that of a grid from the data, whose values are not known yet.
 
 block_start_values() takes a standard deviation \f$s_i\f$ for each coordinate, since an intercept and a slope of one block have different units. A matrix starts at the diagonal matrix of the \f$s_i^2\f$, or at the identity when the structure has no scale. A factor structure reaches it with the first coordinate of each factor loaded by \f$s_i/2\f$, because with all loadings at zero the likelihood has no slope in them. A scale that several coordinates share, that of a structure with one scale, of a known precision or of one law of all the coefficients, starts from the root mean square of the \f$s_i\f$, each times the weight of its coordinate. With one law per coordinate each law has its own \f$s_i\f$. A law of differences takes the \f$s_i\f$ as standard deviations of the differences.
 

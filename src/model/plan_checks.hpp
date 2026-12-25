@@ -3,7 +3,7 @@
 //
 // The members are defined in three units: model_plan.cpp (the law, its form, the parts that do not go together),
 // plan_counts.cpp (the equations, linear predictors, nodes, recursions, memory) and plan_route.cpp (roles,
-// hyperparameters, route, options, starts).
+// hyperparameters, route, options, starts); plan_selection.cpp has the choice among candidate values.
 #pragma once
 
 #include <laplace/model/block_laws.hpp>
@@ -55,6 +55,14 @@ struct law_row {
 
 // How a law of coefficients is not smooth.
 enum class kink_kind { none, finite, radial, cusp, no_density };
+
+// why a law with such a kink is not on the marginal criterion; empty: it is
+inline std::string off_criterion(kink_kind kind) {
+  return kind == kink_kind::radial       ? "its kink is radial"
+         : kind == kink_kind::no_density ? "it has no normalizing constant"
+         : kind == kink_kind::cusp       ? "the slope of its kink may be infinite"
+                                         : "";
+}
 
 class plan_check : public detail_validate::model_check {
  public:
@@ -117,6 +125,9 @@ class plan_check : public detail_validate::model_check {
   void choose_options();
   void choose_starts();
   std::string part_without_expected() const;
+
+  // ---- plan_selection.cpp
+  void check_selection();
 
   const fit_options& options_;
   model_plan plan_;

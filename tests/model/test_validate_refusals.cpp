@@ -38,6 +38,21 @@ TEST_CASE("validate refusals: settings of a hyperparameter") {
               "response: `mu` has both a list and a grid of candidate values");
   check_error(held({candidates, {}, lm::log_spaced_values{2.0, 1.0, 3}, {}}), code::invalid_number,
               "response: `mu`: a grid of candidate values needs 0 < from < to and at least 2 values");
+  const lm::data_spaced_values from_data{5, 0.1};
+  check_error(held({candidates, {1.0}, {}, {}, from_data}), code::contradictory_statement,
+              "response: `mu` has both a list and a grid of candidate values");
+  check_error(held({candidates, {}, lm::log_spaced_values{1.0, 2.0, 3}, {}, from_data}), code::contradictory_statement,
+              "response: `mu` has two grids of candidate values");
+  check_error(held({hold, {1.0}, {}, {}, from_data}), code::contradictory_statement,
+              "response: `mu` is held, which takes exactly one number");
+  check_error(held({estimate, {}, {}, {}, from_data}), code::contradictory_statement,
+              "response: `mu` is estimated and is given numbers");
+  for (const lm::data_spaced_values wrong : {lm::data_spaced_values{1, 0.1}, lm::data_spaced_values{5, 1.0}})
+    check_error(held({candidates, {}, {}, {}, wrong}), code::invalid_number,
+                "response: `mu`: a grid from the data needs 0 < ratio < 1 and at least 2 values");
+  check_error(held({candidates, {}, {}, "tau", from_data}), code::not_applicable,
+              "response: `mu` is the shared hyperparameter `tau`, and a grid from the data is made for one block of "
+              "coefficients. Give the candidates as numbers");
   check_error(held({hold, {infinite}, {}, {}}), code::invalid_number,
               "response: `mu` is given inf, which is not a finite number");
 }
