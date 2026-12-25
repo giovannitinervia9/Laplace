@@ -22,6 +22,11 @@ and the objective is \f$-\sum_g F_g\f$ plus the penalties. The weights are read 
 build refuses a weight coordinate that could vary within a group: each must be fed by a linear predictor (not a
 node's output) whose design entries and offset are the same for every unit of a group.
 
+The grouping only says which units share a class. When no coordinate depends on the group (no random effects),
+\ref laplace::engine::row_model_spec::group_width "row_model_spec::group_width" is 0: the coordinates of the model are
+then the global ones, and the information has their block only. Under every other reduction a grouping needs
+`group_width` of at least 1.
+
 The kernels are compiled only for \ref laplace::engine::latent_class_distrib_list "latent_class_distrib_list\<Ds...\>"
 (\ref laplace::engine::distrib_list_compiles_latent_v "distrib_list_compiles_latent_v" is `true`), whose distribs are
 finite mixtures; a latent-class model assembled through another list is refused, and so is a mixture whose number of

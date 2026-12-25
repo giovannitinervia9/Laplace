@@ -338,6 +338,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_outer.cpp
   engine/test_latent_class_criterion.cpp
   engine/test_latent_class_complete.cpp
+  engine/test_latent_class_no_effects.cpp
   engine/test_unit_record.cpp
   engine/test_censored_weibull_fit.cpp
   engine/test_censored_weibull_criterion.cpp

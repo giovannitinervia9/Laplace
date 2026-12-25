@@ -264,7 +264,7 @@ struct row_model_spec {
   std::vector<std::vector<double>> offset;      ///< per predictor, \f$n\f$ each, or empty for 0
   int n_global = 0;                             ///< global coordinates
   std::vector<int> group;                       ///< group of each unit in \f$[0, G)\f$, or empty
-  int n_groups = 0, group_width = 0;            ///< \f$G\f$ and the coordinates of one group
+  int n_groups = 0, group_width = 0;            ///< \f$G\f$ and the coordinates of one group; the width may be 0 with a latent class per group
   std::vector<row_grouping> crossed;            ///< further groupings; those with `block == -1` own coordinates after the first grouping's
   std::vector<design_entries> design;
   std::vector<std::vector<double>> data_column; ///< columns read by the nodes, \f$n\f$ each
@@ -1046,8 +1046,10 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
                     detail_scratch::force_wide_layer;
   if (rows_per_block < 1) refuse("rows_per_block must be positive");
   const bool grouped = !s.group.empty();
-  if (grouped && (static_cast<int>(s.group.size()) != n || s.n_groups < 1 || s.group_width < 1))
-    refuse("a grouping needs a group for every unit, n_groups >= 1 and group_width >= 1");
+  const int least_width = s.reduction.kind == row_reduction_kind::log_sum_exp ? 0 : 1;  // a latent class needs no effects
+  if (grouped && (static_cast<int>(s.group.size()) != n || s.n_groups < 1 || s.group_width < least_width))
+    refuse(least_width == 1 ? "a grouping needs a group for every unit, n_groups >= 1 and group_width >= 1"
+                            : "a latent class per group needs a group for every unit, n_groups >= 1 and group_width >= 0");
   if (!grouped && (s.n_groups != 0 || s.group_width != 0)) refuse("group coordinates without a grouping");
   if (!grouped && !s.crossed.empty()) refuse("a crossed grouping without a first grouping");
   // the groupings: the first, then the crossed ones
