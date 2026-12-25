@@ -77,7 +77,7 @@ class recursion_reader {
     level.level_of[own].resize(static_cast<std::size_t>(o.state_lags.value_or(1)));
     for (std::vector<int>* lags : {&level.score_of[own], &level.level_of[own]}) std::iota(lags->begin(), lags->end(), 1);
     r_.order = o.order, r_.series = o.series, r_.scaling = o.scaling;
-    r_.levels.push_back({.parameter = parameter, .predictor = r_.predictors[static_cast<std::size_t>(parameter)],
+    r_.levels.push_back({.parameter = parameter, .predictor = predictor_of(parameter, parameter),
                          .name = own, .start = o.start ? &*o.start : nullptr});
     add_coefficients({&level}, {&c.coefficients});
   }
@@ -91,7 +91,7 @@ class recursion_reader {
       if (at == d.levels.end()) continue;
       const recursion_level& l = at->second;
       const std::optional<recursion_start>& start = l.start ? l.start : d.start;
-      r_.levels.push_back({.parameter = static_cast<int>(p), .predictor = r_.predictors[p], .name = at->first,
+      r_.levels.push_back({.parameter = static_cast<int>(p), .predictor = predictor_of(static_cast<int>(p), static_cast<int>(p)), .name = at->first,
                            .inside = l.inside.terms.empty() ? nullptr : &l.inside, .start = start ? &*start : nullptr});
       levels.push_back(&l);
       equations.push_back(&l.coefficients);
@@ -114,10 +114,28 @@ class recursion_reader {
   }
 
  private:
+  // the predictor to which a level adds its state, and of which a score is the derivative
+  int predictor_of(int parameter, int level) const {
+    const int predictor = r_.predictors[static_cast<std::size_t>(parameter)];
+    const std::string& name = parameters_[static_cast<std::size_t>(parameter)].name;
+    const std::string& of = parameters_[static_cast<std::size_t>(level)].name;
+    if (predictor < 0)
+      refuse_recursion(model_error_code::unsupported_combination, of, {},
+                       "it needs the score of " + quoted(name) + ", whose equation has no term linear in its coefficients",
+                       "Add `intercept_term()` to the equation of " + quoted(name));
+    for (std::size_t p = 0; p < parameters_.size(); ++p)
+      if (static_cast<int>(p) != parameter && r_.predictors[p] == predictor)
+        refuse_recursion(model_error_code::unsupported_combination, of, {},
+                         "it needs the score of " + quoted(name) + ", whose linear terms are also those of " +
+                             quoted(parameters_[p].name) + ", so the two scores are one");
+    return predictor;
+  }
+
   void add_coefficients(const std::vector<const recursion_level*>& levels,
                         const std::vector<const std::map<std::string, term_sum>*>& equations) {
     const auto add = [&](std::size_t k, int source, bool of_level, const std::vector<int>& lags) {
       const bool own = r_.levels[k].parameter == source;
+      predictor_of(source, r_.levels[k].parameter);
       for (const int lag : lags) {
         step_coefficient c{.name = coefficient_name(of_level, own ? "" : parameters_[static_cast<std::size_t>(source)].name, lag),
                            .level = k, .source = source, .of_level = of_level, .lag = lag};
@@ -259,17 +277,9 @@ void refuse_recursion(model_error_code code, const std::string& parameter, const
   throw model_error(code, {.parameter = parameter}, where.empty() ? sentence : where + ": " + sentence, std::move(remedy));
 }
 
-std::vector<int> parameter_predictors(const engine::row_model_spec& s) {
-  std::vector<int> predictors = s.param_value;
-  for (int& v : predictors)
-    while (v >= s.n_predictors) v = s.nodes[static_cast<std::size_t>(v - s.n_predictors)].input[0];
-  return predictors;
-}
-
 std::optional<recursion_plan> plan_recursion(const model_content& m, const std::vector<lowered_parameter>& parameters,
                                              const std::vector<std::vector<const model_term*>>& equations,
-                                             const engine::row_model_spec& s) {
-  const std::vector<int> predictors = parameter_predictors(s);
+                                             const std::vector<int>& predictors, const engine::row_model_spec& s) {
   recursion_reader reader(m, parameters, predictors);
   std::set<std::string> placed;
   std::size_t recursions = m.recursions.size();

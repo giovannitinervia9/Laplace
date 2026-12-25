@@ -249,12 +249,16 @@ target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 # because the engine's structures and the bases are in headers that include Kokkos, and Laplace::model is not to need it.
 # It launches no kernel and names no law; the constraint of a smooth calls the dense linear algebra. The penalties of its
 # blocks (include/laplace/model/penalty_lowering.hpp) are those of Laplace::block_laws.
-laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_recursion.cpp src/model/lower_response.cpp
-  src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
-add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_recursion.cpp src/model/lower_response.cpp
-  src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
+laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
+  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
+add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
+  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
 add_library(Laplace::lowering ALIAS laplace_lowering)
 target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_block_laws laplace_dense)
+if(TARGET laplace_formula)  # without it a formula or a curve is refused by name
+  target_link_libraries(laplace_lowering PUBLIC laplace_formula)
+  target_compile_definitions(laplace_lowering PRIVATE LAPLACE_MODEL_HAS_FORMULA)
+endif()
 
 # The laws of blocks of coefficients as compiled penalties (include/laplace/model/block_penalties.hpp). The units launch
 # no kernel, but read the headers of the laws and of the engine, so a CUDA build compiles them with nvcc. The penalties

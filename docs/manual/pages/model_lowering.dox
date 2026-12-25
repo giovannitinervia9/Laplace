@@ -2,7 +2,7 @@
 \defgroup model_lowering From a description to the engine's model
 \brief The linear predictors, coordinates, groupings and design rows of a description.
 
-The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients, with a response that is observed exactly, censored, limited to a window or transformed, and with or without a recursion driven by scores. In the examples `lm` stands for the namespace `laplace::model`.
+The header `<laplace/model/plain_lowering.hpp>` turns a \ref laplace::model::model_description "model_description" and its data into a \ref laplace::engine::row_model_spec "row_model_spec", the model that the engine takes (\ref engine_model_spec "Specification and data"). It covers the models in which each parameter of the law is a sum of terms linear in their coefficients, of formulas, of named curves and of smooths of a value of the model, with a response that is observed exactly, censored, limited to a window or transformed, and with or without a recursion driven by scores. In the examples `lm` stands for the namespace `laplace::model`.
 
 \code{.cpp}
 lm::data_table data;
@@ -32,7 +32,7 @@ The function is in the CMake target `Laplace::lowering`. It is host code that la
 
 ## Parameters
 
-Parameter \f$p\f$ of the law, in the law's order, reads the linear predictor \f$p\f$ through its link. A link other than the identity is a node of the model. The matrix of a vector law, its shares and the points of mass are read by the law on a free scale of their own; they take no node, and no link other than their default one.
+When every term is linear in its coefficients, parameter \f$p\f$ of the law, in the law's order, reads the linear predictor \f$p\f$ through its link. A link other than the identity is a node of the model. The matrix of a vector law, its shares and the points of mass are read by the law on a free scale of their own; they take no node, and no link other than their default one.
 
 A parameter without an equation has a constant. A parameter that the law holds at a value has a predictor without coordinates, whose offset is that value. An equation written for a name that several coordinates of a vector response share, such as `mu`, is the equation of each of them, with separate coefficients. A term of a declared value has one set of coefficients, whichever equations read the value.
 
@@ -59,11 +59,39 @@ The constant bounds of the law are intersected with the window of each row and l
 
 \ref laplace::model::window_exact_response "window_exact_response()" writes a response observed exactly in the same form, with the same likelihood, for a law that is compiled only there.
 
-The Box-Cox transform of a response reads its exponent from one more parameter, `exponent`, which follows those of the law in `parameters`. It has an equation as the others do, a constant when none is given, and the identity as its default link. `spec.param_value` lists the parameters of the law alone. Two nodes follow the links: `spec.response_value` names the transformed response and `spec.contribution_value` the logarithm of the derivative of the transform, which makes the likelihood that of the response as observed. The law is that of the transformed values.
+The Box-Cox transform of a response reads its exponent from one more parameter, `exponent`, which follows those of the law in `parameters`. It has an equation as the others do, a constant when none is given, and the identity as its default link. `spec.param_value` lists the parameters of the law alone. Two nodes follow all the others: `spec.response_value` names the transformed response and `spec.contribution_value` the logarithm of the derivative of the transform, which makes the likelihood that of the response as observed. The law is that of the transformed values.
+
+## Formulas, curves and values
+
+A formula, a named curve and a smooth of a value are nodes of the engine's model (\ref engine_nodes "Nodes"). Each of their parameters or arguments has an equation, whose terms linear in the coefficients form one linear predictor. The predictors are then numbered in the order in which the equations read them, and `spec.param_value` says which value feeds each parameter of the law.
+
+\code{.cpp}
+m.parameter("mu") = lm::formula_term("A * exp(-r * x)", {{"A", lm::intercept_term() + lm::random_term("g")},
+                                                         {"r", lm::intercept_term(), lm::log_map()}});
+\endcode
+
+In this model the predictors are those of `A`, of the logarithm of `r` and of the logarithm of `sigma`. The coordinates of `A` have the equation `mu.A`.
+
+- A formula is one node, and so is a curve. The names of a formula that are not its parameters are columns of the data. The parameters of a curve that have no equation have a constant, and those without a link have the curve's own (\ref engine_nodes_curves). A link other than the identity is a node before the formula; in a curve the logarithm takes none.
+- When a node stands in a sum with other terms, the sum is one more node. The terms linear in the coefficients count together as one part of it, and a sum has at most 8 parts.
+- The same sum read in several places is one value with one set of coefficients. A formula that reads the equation of a parameter reads its predictor. Two parameters with the same equation keep a predictor each.
+- `parameter("sigma").value()` is the value after the link. The shares of a law, on the scale `alr`, cannot be read this way.
+
+`nonlinear_terms` lists the formulas and the curves: the value of each one and, for each parameter, its link, the value of its equation and the start that the description gives.
+
+Formulas, curves and sums with a node need the component for formulas (\ref formula). A library built without it refuses them.
+
+### Smooths of a value
+
+The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same defaults as a smooth of a column. Its interval is the option `range`, which must be given, because the argument moves with the coefficients. Where the argument is outside the interval, the curve goes on as a straight line.
+
+The coordinates of these smooths follow all the others that belong to no grouping. When the sum has a constant, or an earlier smooth that kept it, one coefficient is held at zero and listed in `held`: the last one of a B-spline, the first one of a Legendre basis. The matrices in `smooths` are those of the whole basis, and the margin has no column.
+
+The knots of the B-splines are in `value_bases`, and the specification points at them: keep the `lowered_model`, or a copy of it or of `value_bases`, until the engine's model is built.
 
 ## Coordinates and labels
 
-`coordinates` gives, for every coordinate of the engine's model, its equation, its term and its label. The coordinates that belong to no grouping come first, in the order of the parameters and of the terms in each equation. Those of the groupings follow, level by level.
+`coordinates` gives, for every coordinate of the engine's model, its equation, its term and its label. The coordinates that belong to no grouping come first, in the order of the predictors and of the terms in each equation. Those of the groupings follow, level by level.
 
 | Term | Labels |
 |---|---|
@@ -77,7 +105,7 @@ The Box-Cox transform of a response reads its exponent from one more parameter, 
 | a block with a grouping | `g[a], slope`, with the name of its coordinate |
 | a block without a grouping | `slope`, or `copy[2], slope` when it has copies |
 
-Each coordinate has the list of the parameters that it feeds, as indices in `parameters`: those whose equations have it, directly or through a declared value. A level without rows feeds the same parameters as the others.
+Each coordinate has the list of the parameters that it feeds, as indices in `parameters`: those whose equations have it, directly, through a declared value or through a node. A level without rows feeds the same parameters as the others.
 
 A coefficient that the description holds keeps its coordinate and its place in the design. `held` lists the coordinate and the value, which a fit must keep fixed. A held constant or column does not count for the constraints of the smooths, because the data do not estimate it.
 
@@ -138,6 +166,8 @@ The parts of the step have equations of their own, and their coordinates follow 
 
 The names in these equations are also those that `coefficient()` takes. `recursion` lists the coefficients, each with its coordinate or its predictor, and the levels.
 
+The state enters the predictor of the terms linear in their coefficients, and the score is the derivative of the log-density in that predictor. In a sum with a formula, the state is one more linear term. When another equation reads the value of a parameter that has a level, the score contains the derivative through that equation too. A parameter gives no score when its equation has no linear term, or when another parameter has the same predictor. A term `score_driven_term()` inside the equation of a parameter of a formula is refused by \ref laplace::model::validate "validate()".
+
 ### The scale of the coefficients
 
 The coefficients of the past of a level are estimated on a scale that keeps the recursion stationary: the `atanh` link with `gas`, the chart `pacf_ar` (\ref laplace::engine::row_coordinate_chart "row_coordinate_chart") with the other steps. The chart needs the lags 1 to \f$q\f$ or one lag alone, and levels that do not move each other in a circle. Otherwise the coefficients are free, and a sentence of `decisions` says that nothing keeps the recursion stationary.
@@ -166,7 +196,7 @@ They are linear terms, at most 16 coefficients for all the levels. The value of 
 
 ## What is refused
 
-A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, formulas, named curves, smooths of a moving value, break-points, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`.
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: laws with components, break-points, a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
 
 A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 

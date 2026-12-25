@@ -4,6 +4,7 @@
 // numbers and the rows of every term. The coordinates of the groupings follow, and their number depends on the whole
 // model, so their rows are kept aside and written at the end.
 #include "engine_map.hpp"
+#include "lower_nonlinear.hpp"
 #include "lower_recursion.hpp"
 #include "lower_response.hpp"
 #include "lower_smooth.hpp"
@@ -15,11 +16,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -52,6 +56,18 @@ struct term_rows {
   int first = 0, count = 0;  // its coordinates that belong to no grouping
 };
 
+// A sum in which nodes stand beside terms linear in the coefficients.
+struct node_sum {
+  int linear = -1;  // the predictor of the latter; -1: none
+  std::vector<placed_term> smooths;  // of a value
+};
+
+// the term is a node of the engine, not rows of the design
+bool is_node(const model_term& t) {
+  return std::holds_alternative<formula_content>(t.content) || std::holds_alternative<curve_content>(t.content) ||
+         std::holds_alternative<smooth_of_content>(t.content) || std::holds_alternative<parameter_value_content>(t.content);
+}
+
 struct grouping_plan {
   std::string factor;
   int width = 0;
@@ -69,12 +85,15 @@ class plain_lowering {
     lower_response();
     lower_parameters();
     find_recursion();
-    for (std::size_t p = 0; p < equations_.size(); ++p) find_constraints(equations_[p]);
+    std::vector<bool> with_constant;
+    for (const std::vector<placed_term>& equation : equations_) with_constant.push_back(find_constraints(equation));
+    find_constrained_nodes(with_constant);
     std::vector<std::pair<int, const term_rows*>> placed;  // predictor, rows
     for (std::size_t p = 0; p < equations_.size(); ++p)
       for (const placed_term& t : equations_[p]) placed.emplace_back(static_cast<int>(p), &rows_of(t));
     std::vector<std::pair<int, const term_rows*>> read = placed;
     if (recursion_) number_recursion(placed, read);
+    lower_value_smooths();
     out_.spec.n_global = static_cast<int>(out_.coordinates.size());
     for (const auto& [p, r] : placed) {
       for (engine::design_entries d : r->design) {
@@ -209,18 +228,24 @@ class plain_lowering {
     const bool box_cox = m_.response->kind == response_kind::box_cox;
     if (box_cox) table.push_back(detail_lowering::box_cox_exponent());
     engine::row_model_spec& s = out_.spec;
-    s.n_predictors = static_cast<int>(table.size());
-    if (s.n_predictors > engine::row_predictor_capacity || s.n_predictors > engine::row_param_capacity)
+    if (table.size() > static_cast<std::size_t>(std::min(engine::row_predictor_capacity, engine::row_param_capacity)))
       throw model_error(model_error_code::capacity_exceeded, {},
-                        "the law has " + std::to_string(s.n_predictors) + " parameters, those held included, and the "
+                        "the law has " + std::to_string(table.size()) + " parameters, those held included, and the "
                         "engine holds " + std::to_string(std::min(engine::row_predictor_capacity, engine::row_param_capacity)));
 
     const auto named = [](const auto& map, const described_parameter& p) {
       const auto at = map.find(p.name);
       return at != map.end() || p.bare_name.empty() ? at : map.find(p.bare_name);
     };
-    for (const described_parameter& p : table) {
-      const int predictor = static_cast<int>(out_.parameters.size());
+    // until all the predictors are met, the nodes are counted from the most that there can be
+    s.n_predictors = engine::row_predictor_capacity;
+    out_.parameters.resize(table.size());
+    s.param_value.assign(table.size(), -1);
+    own_predictors_.assign(table.size(), -1);
+    // the value that feeds a parameter; another equation may ask for it first
+    const auto lower_parameter = [&](std::size_t index) {
+      if (s.param_value[index] >= 0) return;
+      const described_parameter& p = table[index];
       const auto said = named(m_.parameters, p);
       const parameter_equation* e = said == m_.parameters.end() ? nullptr : &said->second.equation;
       const map_description link = e && e->link ? *e->link : p.default_link;
@@ -236,33 +261,232 @@ class plain_lowering {
         if (setting->second.state == hyper_state::candidates) not_plain("a parameter chosen among candidates", p.name);
         if (setting->second.state == hyper_state::hold) lowered.held = setting->second.values.at(0);
       }
-      std::vector<placed_term>& equation = equations_.emplace_back();
+      int value = -1;
       if (lowered.held) {
         // a held parameter is a predictor with an offset alone, on the scale that the law reads
         if (p.default_link.name == "alr") not_plain("a share held at a value", p.name);
-        const double value = own_scale ? engine_map(link).forward(*lowered.held) : *lowered.held;
-        add_offset(predictor, numbers(rows_.size(), value));
+        own_predictors_[index] = value = new_predictor({});
+        add_offset(value, numbers(rows_.size(), own_scale ? engine_map(link).forward(*lowered.held) : *lowered.held));
         if (!own_scale) lowered.link = identity_map();
       } else {
-        expand(e && e->terms ? *e->terms : constant(), p.name, equation);
+        const std::vector<placed_term> terms = terms_of(e && e->terms ? *e->terms : constant(), p.name);
+        value = value_of(terms, true);
+        own_predictors_[index] = linear_part(terms, value);
       }
-      int value = predictor;
-      if (!own_scale && lowered.link.name != "identity") {
-        engine::pointwise_node node;
-        node.kind = engine::pointwise_node_kind::link;
-        node.input[0] = predictor;
-        node.link = engine_map(link);
-        value = s.n_predictors + static_cast<int>(s.nodes.size());
-        s.nodes.push_back(node);
-      }
-      s.param_value.push_back(value);
-      out_.parameters.push_back(std::move(lowered));
-    }
+      s.param_value[index] = own_scale ? value : linked(value, lowered.link);
+      out_.parameters[index] = std::move(lowered);
+      free_scale_.resize(table.size());
+      free_scale_[index] = own_scale;
+    };
+    natural_value_ = [&](const placed_term& t) {
+      const std::string& name = std::get<parameter_value_content>(t.term->content).parameter;
+      auto at = std::ranges::find(table, name, &described_parameter::name);
+      if (at == table.end()) at = std::ranges::find(table, name, &described_parameter::bare_name);
+      const auto index = static_cast<std::size_t>(at - table.begin());
+      lower_parameter(index);
+      if (!free_scale_[index]) return s.param_value[index];
+      if (out_.parameters[index].link.name == "alr")
+        refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+               quoted(name) + " is a share, which depends on the equations of all the shares, and cannot be read in this version");
+      return linked(s.param_value[index], out_.parameters[index].link);
+    };
+    for (std::size_t index = 0; index < table.size(); ++index) lower_parameter(index);
+    number_values();
+    parameter_values_ = s.param_value;
     if (box_cox) detail_lowering::add_box_cox_nodes(s);
-    if (static_cast<int>(s.nodes.size()) > engine::row_node_capacity)
+    check_nodes();
+  }
+
+  // ---- values: the linear predictors, then the nodes
+
+  int new_predictor(std::vector<placed_term> terms) {
+    if (equations_.size() == static_cast<std::size_t>(engine::row_predictor_capacity))
       throw model_error(model_error_code::capacity_exceeded, {},
-                        "the links need " + std::to_string(s.nodes.size()) + " nodes and the engine holds " +
-                            std::to_string(engine::row_node_capacity));
+                        "the model needs more than " + std::to_string(engine::row_predictor_capacity) +
+                            " linear predictors, which is what the engine holds");
+    equations_.push_back(std::move(terms));
+    return static_cast<int>(equations_.size()) - 1;
+  }
+
+  // the value `v` through the inverse of a link, one node for all that read it
+  int linked(int v, const map_description& link) {
+    if (link.name == "identity") return v;
+    for (const auto& [input, map, value] : links_)
+      if (input == v && map == link) return value;
+    engine::row_model_spec& s = out_.spec;
+    engine::pointwise_node node;
+    node.kind = engine::pointwise_node_kind::link;
+    node.input[0] = v;
+    node.link = engine_map(link);
+    s.nodes.push_back(node);
+    links_.emplace_back(v, link, s.n_predictors + static_cast<int>(s.nodes.size()) - 1);
+    return std::get<2>(links_.back());
+  }
+
+  std::vector<placed_term> terms_of(const term_sum& sum, const std::string& equation) {
+    std::vector<placed_term> terms;
+    expand(sum, equation, terms);
+    return terms;
+  }
+
+  // The value of a sum: a predictor for the terms linear in their coefficients, a node for each of the others, and one
+  // more for their sum. The same sum is one value, but two parameters never share a predictor.
+  int value_of(const std::vector<placed_term>& terms, bool of_parameter) {
+    if (const auto at = values_.find(terms); at != values_.end())
+      if (!of_parameter || std::ranges::any_of(terms, [](const placed_term& t) { return is_node(*t.term); }) ||
+          of_parameters_.insert(at->second).second)
+        return at->second;
+    std::vector<placed_term> linear, nodes;
+    for (const placed_term& t : terms) (is_node(*t.term) ? nodes : linear).push_back(t);
+    int value = -1;
+    if (nodes.empty()) {
+      value = new_predictor(terms);
+      if (of_parameter) of_parameters_.insert(value);
+    } else {
+      node_sum sum;
+      std::vector<int> parts;
+      if (!linear.empty()) parts.push_back(sum.linear = value_of(linear, false));
+      for (const placed_term& t : nodes) {
+        parts.push_back(node_of(t));
+        if (std::holds_alternative<smooth_of_content>(t.term->content)) sum.smooths.push_back(t);
+      }
+      sums_.push_back(std::move(sum));
+      value = parts.size() == 1 ? parts.front()
+                                : at_term(nodes.front(), [&] { return detail_lowering::add_sum(out_.spec, parts); });
+    }
+    values_.emplace(terms, value);
+    return value;
+  }
+
+  // the predictor of the terms linear in their coefficients, to which a recursion adds its state; -1: there are none
+  int linear_part(const std::vector<placed_term>& terms, int value) const {
+    if (value < engine::row_predictor_capacity) return value;
+    std::vector<placed_term> linear;
+    for (const placed_term& t : terms)
+      if (!is_node(*t.term)) linear.push_back(t);
+    return linear.empty() ? -1 : values_.at(linear);
+  }
+
+  // f(), whose model_error gets the place of the term
+  template <class F>
+  std::invoke_result_t<F> at_term(const placed_term& t, F&& f) {
+    try {
+      return f();
+    } catch (const model_error& e) {
+      if (!e.place().term.empty()) throw;
+      refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
+    } catch (const std::invalid_argument& e) {
+      refuse(model_error_code::invalid_number, t.equation, identifier(t), e.what());
+    }
+  }
+
+  // the name of the equation of a part of a term, such as `mu.Asym`
+  std::string inner_equation(const placed_term& t, const std::string& part) {
+    const std::string name = t.equation + "." + part;
+    std::string unique = name;
+    for (int k = 2; !inner_equations_.insert(unique).second; ++k) unique = name + " (" + std::to_string(k) + ")";
+    return unique;
+  }
+
+  int node_of(const placed_term& t) {
+    if (const auto at = node_values_.find(t); at != node_values_.end()) return at->second;
+    int value = -1;
+    if (const auto* f = std::get_if<formula_content>(&t.term->content)) {
+      value = add_nonlinear(t, f->parameters, [&](const std::vector<int>& read, const auto&) {
+        std::vector<int> natural;
+        std::vector<std::string> names;
+        for (std::size_t j = 0; j < read.size(); ++j) {
+          names.push_back(f->parameters[j].name);
+          natural.push_back(linked(read[j], f->parameters[j].link.value_or(identity_map())));
+        }
+        return detail_lowering::add_formula(out_.spec, f->text, names, natural,
+                                            [&](const std::string& name) { return data_column(name); });
+      });
+    } else if (const auto* c = std::get_if<curve_content>(&t.term->content)) {
+      std::vector<nonlinear_parameter>& all = curves_[t] = detail_lowering::curve_parameters(c->name);
+      for (nonlinear_parameter& p : all)
+        if (const auto said = std::ranges::find(c->parameters, p.name, &nonlinear_parameter::name); said != c->parameters.end()) {
+          p.equation = said->equation, p.start = said->start;
+          if (said->link) p.link = said->link;
+        }
+      value = add_nonlinear(t, all, [&](const std::vector<int>& read, const std::vector<bijector::scalar_bijector>& links) {
+        return detail_lowering::add_curve(out_.spec, c->name, read, links, data_column(c->column));
+      });
+    } else if (const auto* smooth = std::get_if<smooth_of_content>(&t.term->content)) {
+      detail_lowering::value_smooth made = at_term(t, [&] { return detail_lowering::make_value_smooth(smooth->options); });
+      const int argument = value_of(terms_of(smooth->argument, inner_equation(t, "argument")), false);
+      if (!value_smooths_.empty() && out_.spec.response_dimension > 1)
+        refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+               "it is the second smooth of a value of the model, and a model with the law of a vector takes one in this version");
+      engine::pointwise_node node;
+      node.kind = engine::pointwise_node_kind::smooth_of_value;
+      node.input[0] = argument;
+      out_.spec.nodes.push_back(node);
+      value = out_.spec.n_predictors + static_cast<int>(out_.spec.nodes.size()) - 1;
+      // the argument may have a smooth of its own, which comes first among the nodes and here
+      made.smooth.equation = t.equation, made.smooth.term = identifier(t);
+      value_smooths_.emplace_back(t, std::move(made));
+    } else {
+      value = natural_value_(t);
+    }
+    node_values_.emplace(t, value);
+    return value;
+  }
+
+  template <class Add>
+  int add_nonlinear(const placed_term& t, const std::vector<nonlinear_parameter>& parameters, Add&& add) {
+    lowered_nonlinear_term lowered{t.equation, identifier(t), -1, {}};
+    std::vector<int> read;
+    std::vector<bijector::scalar_bijector> links;
+    for (const nonlinear_parameter& p : parameters) {
+      read.push_back(value_of(terms_of(p.equation, inner_equation(t, p.name)), false));
+      const map_description link = p.link.value_or(identity_map());
+      // a link of a formula is a node as soon as it is read; the engine writes those of a curve
+      if (std::holds_alternative<formula_content>(t.term->content)) linked(read.back(), link);
+      links.push_back(engine_map(link));
+      lowered.parameters.push_back({p.name, link, read.back(), p.start});
+    }
+    lowered.value = at_term(t, [&] { return add(read, links); });
+    out_.nonlinear_terms.push_back(std::move(lowered));
+    return out_.nonlinear_terms.back().value;
+  }
+
+  int data_column(const std::string& name) {
+    engine::row_model_spec& s = out_.spec;
+    const auto [at, added] = data_columns_.try_emplace(name, static_cast<int>(s.data_column.size()));
+    if (added) s.data_column.push_back(column(name));
+    return at->second;
+  }
+
+  // the nodes follow the predictors, whose number is known now
+  void number_values() {
+    engine::row_model_spec& s = out_.spec;
+    const int from = s.n_predictors, shift = from - static_cast<int>(equations_.size());
+    const auto renumber = [&](int& v) { v -= v >= from ? shift : 0; };
+    for (engine::pointwise_node& node : s.nodes) renumber(node.input[0]);
+    for (engine::formula_node_spec& f : s.formulas) std::ranges::for_each(f.input, renumber);
+    std::ranges::for_each(s.param_value, renumber);
+    for (lowered_nonlinear_term& t : out_.nonlinear_terms) {
+      renumber(t.value);
+      for (lowered_nonlinear_parameter& p : t.parameters) renumber(p.value);
+    }
+    s.n_predictors -= shift;
+    if (!s.offset.empty()) s.offset.resize(equations_.size());
+  }
+
+  void check_nodes() {
+    const engine::row_model_spec& s = out_.spec;
+    if (s.nodes.size() <= static_cast<std::size_t>(engine::row_node_capacity)) return;
+    const auto count = [&](engine::pointwise_node_kind kind) {
+      return std::to_string(std::ranges::count(s.nodes, kind, &engine::pointwise_node::kind));
+    };
+    throw model_error(model_error_code::capacity_exceeded, {},
+                      "the model needs " + std::to_string(s.nodes.size()) + " nodes and the engine holds " +
+                          std::to_string(engine::row_node_capacity) + ": " + count(engine::pointwise_node_kind::link) +
+                          " for links, " + count(engine::pointwise_node_kind::formula) +
+                          " for formulas, curves and sums that contain them, " +
+                          count(engine::pointwise_node_kind::smooth_of_value) + " for smooths of a value" + (s.response_value >= 0 ? ", 2 for the Box-Cox transform" : ""),
+                      "Write a formula that is read by another inside it, or give a parameter the link `identity_map()`");
   }
 
   void add_offset(int predictor, const numbers& v) {
@@ -296,7 +520,8 @@ class plain_lowering {
 
   // Every basis spans the constant. A smooth loses it when its equation has a constant or an earlier smooth without a
   // factor; one that a number multiplies spans that number instead. One curve per level of a factor always loses it.
-  void find_constraints(const std::vector<placed_term>& equation) {
+  // Says whether the equation has a constant in the end.
+  bool find_constraints(const std::vector<placed_term>& equation) {
     std::set<std::string> spanned;  // numeric columns, and "" for the constant
     std::set<std::string> with_effect;
     for (const placed_term& t : equation) {
@@ -328,6 +553,43 @@ class plain_lowering {
         decide(t.equation, identifier(t),
                "The curves of the levels of " + quoted(*by) + " have no constant of their own, and the equation has no "
                "effect of " + quoted(*by) + ": add `linear_term(\"" + *by + "\")` if the levels differ in their mean.");
+    }
+    return spanned.contains("");
+  }
+
+  // The same for the smooths of a value: the first of a sum keeps the constant if nothing else of the sum has one.
+  void find_constrained_nodes(const std::vector<bool>& with_constant) {
+    for (const node_sum& sum : sums_) {
+      bool constant = sum.linear >= 0 && with_constant[static_cast<std::size_t>(sum.linear)];
+      for (const placed_term& t : sum.smooths) {
+        if (!t.term->held_values.empty() || !t.term->held_coefficients.empty()) continue;
+        if (constant) constrained_.insert(t);
+        constant = true;
+      }
+    }
+  }
+
+  // The coordinates of the smooths of a value, after those of the rows of the design. The engine evaluates the whole
+  // basis, so the constant leaves it through a coefficient held at zero.
+  void lower_value_smooths() {
+    for (std::size_t k = 0; k < value_smooths_.size(); ++k) {
+      auto& [t, made] = value_smooths_[k];
+      lowered_smooth& s = made.smooth;
+      std::vector<std::string> labels;
+      for (int j = 1; j <= s.columns; ++j) labels.push_back("basis[" + std::to_string(j) + "]");
+      s.first = made.block.coefficient_first = new_coordinates(t, labels);
+      term_rows_[t].first = s.first, term_rows_[t].count = s.columns;
+      report_margins(s);
+      decide(s.equation, s.term, "Where the argument is outside this interval, the curve goes on as a straight line.");
+      if (constrained_.contains(t)) {
+        const int j = s.margins.front().basis == smooth_basis::legendre ? 0 : s.columns - 1;
+        out_.held.push_back({s.first + j, 0.0});
+        decide(s.equation, s.term, "The coefficient " + quoted(labels[static_cast<std::size_t>(j)]) +
+                                       " is held at 0, because the constant is in the equation or belongs to another term.");
+      }
+      out_.spec.smooths.push_back(made.block);
+      if (made.knots) out_.value_bases.push_back(made.knots);
+      out_.smooths.push_back(std::move(s));
     }
   }
 
@@ -510,21 +772,22 @@ class plain_lowering {
       if (!by.empty())
         for (std::size_t e = 0; e < r.rows.value.size(); ++e) r.rows.value[e] *= column(by)[e / width];
     }
-    report(s);
+    report_margins(s);
+    report_constraint(s);
     term_rows out = numbered({{std::move(r.rows)}, std::move(labels)}, t);
     s.first = out_.terms.back().first;
     out_.smooths.push_back(std::move(s));
     return out;
   }
 
-  void report(const lowered_smooth& s) {
+  void report_margins(const lowered_smooth& s) {
     using detail_names::number_text;
     static const std::map<smooth_basis, std::string> names = {{smooth_basis::bspline, "B-spline"},
                                                               {smooth_basis::cyclic, "periodic B-spline"},
                                                               {smooth_basis::fourier, "Fourier"},
                                                               {smooth_basis::legendre, "Legendre"}};
     for (const lowered_margin& m : s.margins) {
-      std::string text = "The basis of " + quoted(m.column) + " is " + names.at(m.basis) + " with " +
+      std::string text = "The basis of " + (m.column.empty() ? "the argument" : quoted(m.column)) + " is " + names.at(m.basis) + " with " +
                          std::to_string(m.dimension) + " functions";
       if (m.basis != smooth_basis::fourier) text += " of degree " + std::to_string(m.degree);
       text += " from " + number_text(m.lower) + " to " + number_text(m.upper) + "; its penalty is on ";
@@ -536,6 +799,9 @@ class plain_lowering {
                 (m.penalty.kind == smooth_penalty_kind::harmonic ? " and a constant." : ".");
       decide(s.equation, s.term, std::move(text));
     }
+  }
+
+  void report_constraint(const lowered_smooth& s) {
     const std::string other = s.by.empty() || !s.levels.empty() ? "the constant" : quoted(s.by);
     if (s.dropped_column >= 0)
       decide(s.equation, s.term, "Basis function " + std::to_string(s.dropped_column + 1) + " is left out, because " +
@@ -699,14 +965,22 @@ class plain_lowering {
       terms.emplace_back();
       for (const placed_term& t : equation) terms.back().push_back(t.term);
     }
-    recursion_ = detail_lowering::plan_recursion(m_, out_.parameters, terms, out_.spec);
+    recursion_ = detail_lowering::plan_recursion(m_, out_.parameters, terms, own_predictors_, out_.spec);
     if (recursion_ && out_.windowed && recursion_->scaling.value_or(0.0) != 0.0)
       detail_lowering::refuse_recursion(model_error_code::unsupported_combination, {}, {},
                                         "the scores of a recursion cannot be scaled when the response is censored or has limits by "
                                         "row, because its law has no expected information",
                                         "Leave `scaling` out");
     if (!recursion_ || recursion_->step != engine::recursion_step_kind::gas) return;
+    const int before = out_.spec.n_predictors;
     recursion_->state_value = detail_lowering::add_coefficient_predictors(out_.spec);
+    const int added = out_.spec.n_predictors - before;
+    for (lowered_nonlinear_term& t : out_.nonlinear_terms) {  // the nodes have moved
+      t.value += added;
+      for (lowered_nonlinear_parameter& p : t.parameters) p.value += p.value >= before ? added : 0;
+    }
+    parameter_values_ = out_.spec.param_value;
+    check_nodes();
     for (const detail_lowering::step_coefficient& c : recursion_->coefficients)
       expand(c.equation ? *c.equation : constant(), part_of(recursion_->levels.front(), c.name), equations_.emplace_back());
   }
@@ -718,11 +992,6 @@ class plain_lowering {
     using detail_lowering::refuse_recursion;
     detail_lowering::recursion_plan& r = *recursion_;
     lowered_recursion& record = out_.recursion.emplace();
-    const auto terms_of = [&](const term_sum& sum, const std::string& equation) {
-      std::vector<placed_term> terms;
-      expand(sum, equation, terms);
-      return terms;
-    };
     const auto keep = [&](const term_rows& rows, int& slot, int predictor) {
       slots_.emplace_back(&rows, &slot);
       read.emplace_back(predictor, &rows);
@@ -884,10 +1153,28 @@ class plain_lowering {
 
   // the parameters whose equations have each coordinate, whether or not a row reads it
   void find_parameters(const std::vector<std::pair<int, const term_rows*>>& placed) {
-    std::vector<std::uint32_t> read(out_.coordinates.size(), 0);  // one bit per predictor
-    static_assert(engine::row_predictor_capacity <= 32);
+    // the parameters that each value reaches; a node reads earlier values only
+    const engine::row_model_spec& spec = out_.spec;
+    const int R = spec.n_predictors;
+    static_assert(engine::row_param_capacity <= 32);
+    std::vector<std::uint32_t> reaches(static_cast<std::size_t>(R) + spec.nodes.size(), 0);  // one bit per parameter
+    for (std::size_t p = 0; p < parameter_values_.size(); ++p)
+      reaches[static_cast<std::size_t>(parameter_values_[p])] |= std::uint32_t{1} << p;
+    std::size_t smooth = value_smooths_.size();
+    std::vector<std::uint32_t> read(out_.coordinates.size(), 0);
+    for (std::size_t k = spec.nodes.size(); k-- > 0;) {
+      const engine::pointwise_node& node = spec.nodes[k];
+      const std::uint32_t bits = reaches[static_cast<std::size_t>(R) + k];
+      if (node.kind == engine::pointwise_node_kind::formula)
+        for (const int v : spec.formulas[static_cast<std::size_t>(node.formula)].input) reaches[static_cast<std::size_t>(v)] |= bits;
+      else
+        reaches[static_cast<std::size_t>(node.input[0])] |= bits;
+      if (node.kind != engine::pointwise_node_kind::smooth_of_value) continue;
+      const term_rows& own = term_rows_.at(value_smooths_[--smooth].first);
+      for (int c = own.first; c < own.first + own.count; ++c) read[static_cast<std::size_t>(c)] |= bits;
+    }
     for (const auto& [p, r] : placed) {
-      const std::uint32_t bit = std::uint32_t{1} << p;
+      const std::uint32_t bit = reaches[static_cast<std::size_t>(p)];
       for (int c = r->first; c < r->first + r->count; ++c) read[static_cast<std::size_t>(c)] |= bit;
       for (const level_rows& l : r->levels) {
         const lowered_grouping& g = *std::ranges::find(out_.groupings, l.factor, &lowered_grouping::factor);
@@ -896,7 +1183,7 @@ class plain_lowering {
       }
     }
     for (std::size_t c = 0; c < read.size(); ++c)
-      for (int p = 0; p < out_.spec.n_predictors; ++p)
+      for (int p = 0; p < static_cast<int>(out_.parameters.size()); ++p)
         if ((read[c] >> p) & 1u) out_.coordinates[c].parameters.push_back(p);
   }
 
@@ -930,7 +1217,20 @@ class plain_lowering {
   const data_table& data_;
   const std::vector<std::int64_t>& rows_;
   lowered_model out_;
-  std::vector<std::vector<placed_term>> equations_;  // one per parameter
+  std::vector<std::vector<placed_term>> equations_;  // one per linear predictor
+  std::map<std::vector<placed_term>, int> values_;
+  std::set<int> of_parameters_;  // the predictors that are the equation of a parameter
+  std::map<placed_term, int> node_values_;
+  std::vector<std::tuple<int, map_description, int>> links_;  // what is read, the link, its value
+  std::vector<node_sum> sums_;
+  std::vector<std::pair<placed_term, detail_lowering::value_smooth>> value_smooths_;  // in the order of their nodes
+  std::map<placed_term, std::vector<nonlinear_parameter>> curves_;  // with the equations left out, whose terms are read
+  std::map<std::string, int> data_columns_;  // read by the nodes
+  std::set<std::string> inner_equations_;
+  std::vector<bool> free_scale_;  // the parameters that the law reads on a scale of its own
+  std::vector<int> own_predictors_;  // of the parameters, by index: see linear_part()
+  std::vector<int> parameter_values_;  // of the parameters of the law, then of the exponent of a transform
+  std::function<int(const placed_term&)> natural_value_;  // of the parameter that a term reads
   std::map<std::string, numbers> columns_;
   std::map<placed_term, std::string> identifiers_;
   std::set<std::pair<std::string, std::string>> taken_;  // equation, identifier

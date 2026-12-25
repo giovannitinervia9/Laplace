@@ -40,7 +40,8 @@ enum class model_error_code : int {
   unsupported_combination = 108,  ///< Two parts of a model that cannot be fitted together in this version.
   not_constant_in_level = 109,    ///< A column that must have one value within a level has several.
   repeated_position = 110,        ///< Two rows, or two levels, have the same position in an order.
-  not_identified = 111            ///< Coefficients that no data can tell apart.
+  not_identified = 111,           ///< Coefficients that no data can tell apart.
+  invalid_formula = 114           ///< The text of a formula cannot be read or differentiated.
 };
 
 /**

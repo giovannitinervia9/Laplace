@@ -1,12 +1,15 @@
 #pragma once
 // From a description by names and its data to the model that the engine fits (laplace::engine::row_model_spec), for
-// models whose parameters are sums of terms that are linear in their coefficients.
+// models whose parameters are sums of terms that are linear in their coefficients, of formulas, of named curves and of
+// smooths of a value of the model.
 
+#include <laplace/basis/bspline.hpp>
 #include <laplace/engine/row_model.hpp>
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,10 +19,11 @@ namespace laplace::model {
 /// \ingroup model_lowering
 /// \brief A coordinate of the engine's model in the words of the description.
 struct lowered_coordinate {
-  std::string equation;  ///< the parameter, the declared value or the part of a recursion whose equation has it; empty for a block
+  std::string equation;  ///< the parameter, the declared value or the part of a recursion whose equation has it, `mu.Asym` for the
+                         ///< equation of the parameter `Asym` of a formula in that of `mu`; empty for a block
   std::string term;      ///< the identifier of its term, unique in the equation; the name of the block for a block
   std::string label;     ///< its name in the term, such as `x1`, `treatment[b]`, `basis[3]` or `plate[a]`
-  std::vector<int> parameters{};  ///< the parameters of the law whose equations have it, by index in lowered_model::parameters
+  std::vector<int> parameters{};  ///< the parameters of the law that it feeds, by index in lowered_model::parameters
   bool operator==(const lowered_coordinate&) const = default;
 };
 
@@ -48,8 +52,8 @@ struct held_coordinate {
 };
 
 /// \ingroup model_lowering
-/// \brief A parameter of the law of the response, or the exponent of its Box-Cox transform. Parameter `p` reads the
-///        linear predictor `p`.
+/// \brief A parameter of the law of the response, or the exponent of its Box-Cox transform. The value that feeds a
+///        parameter of the law is in `spec.param_value`.
 struct lowered_parameter {
   std::string name;            ///< its name
   map_description link;        ///< its link, or the map of the law's own free scale, which takes no node
@@ -72,7 +76,7 @@ struct lowered_grouping {
 /// \ingroup model_lowering
 /// \brief One direction of a smooth, with everything that was chosen: it rebuilds the basis at new values.
 struct lowered_margin {
-  std::string column;                          ///< the explanatory variable
+  std::string column;                          ///< the explanatory variable; empty for a smooth of a value
   smooth_basis basis = smooth_basis::bspline;  ///< the basis
   int dimension = 0;                           ///< the number of basis functions
   int degree = 0;                              ///< the degree of the pieces, or of the polynomials; 0 for Fourier
@@ -101,6 +105,26 @@ struct lowered_smooth {
   std::vector<double> transform;             ///< \f$T\f$, functions by `columns`: the rows are \f$b(x)^\top T\f$; empty: none
   std::vector<std::vector<double>> penalty;  ///< one matrix `columns` by `columns` per direction
   bool operator==(const lowered_smooth&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A parameter of a formula or of a curve.
+struct lowered_nonlinear_parameter {
+  std::string name;             ///< its name in the formula or in the curve
+  map_description link;         ///< its link
+  int value = -1;               ///< the value of its equation, before the link: a linear predictor or a node of the engine's model
+  std::optional<double> start;  ///< the starting value that the description gives, on the natural scale
+  bool operator==(const lowered_nonlinear_parameter&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A formula or a named curve, which has no coordinates of its own.
+struct lowered_nonlinear_term {
+  std::string equation;  ///< as in lowered_coordinate
+  std::string term;      ///< as in lowered_coordinate
+  int value = -1;        ///< its value in the engine's model
+  std::vector<lowered_nonlinear_parameter> parameters;  ///< all its parameters, those of a curve in the curve's order
+  bool operator==(const lowered_nonlinear_term&) const = default;
 };
 
 /// \ingroup model_lowering
@@ -157,23 +181,27 @@ struct lowered_model {
   std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met
   std::vector<lowered_grouping> groupings;      ///< the groupings, in the engine's order
   std::vector<lowered_smooth> smooths;          ///< the smooths, in the order met
+  std::vector<lowered_nonlinear_term> nonlinear_terms;  ///< the formulas and the curves, in the order of their nodes
+  /// the knots that `spec.smooths` points at, shared by the copies of the model: keep one as long as `spec`
+  std::vector<std::shared_ptr<const basis::bspline_basis_owner>> value_bases;
   std::optional<lowered_recursion> recursion;   ///< the recursion driven by scores, if the model has one
   std::vector<held_coordinate> held;            ///< the coordinates to keep fixed in the fit, in increasing order
   std::vector<lowering_decision> decisions;     ///< what was chosen
 };
 
 /// \ingroup model_lowering
-/// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients,
-/// with at most one recursion driven by scores.
+/// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients, of
+///   formulas, of named curves, of smooths of a value and of values of other parameters, with at most one recursion
+///   driven by scores.
 ///
 /// The same arguments give the same result. It launches no kernel, but Kokkos must be initialized: the knots of a
 /// B-spline are stored in Views.
 /// \param model A description that validate() accepts for `data`; what validate() checks is not checked again.
 /// \param data Its data.
 /// \param rows The rows to use, as validate() returns them.
-/// \throw laplace::model::model_error For a part of the model that is neither (code `unsupported_combination`),
-///   for what the rows cannot identify, for a basis that cannot be built, and for more parameters or groupings than the
-///   engine holds.
+/// \throw laplace::model::model_error For a part of the model that is none of these (code `unsupported_combination`),
+///   for what the rows cannot identify, for a basis that cannot be built, for a formula that does not compile, and for
+///   more parameters, predictors, nodes or groupings than the engine holds.
 lowered_model lower_plain_model(const model_description& model, const data_table& data,
                                 const std::vector<std::int64_t>& rows);
 

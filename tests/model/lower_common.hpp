@@ -61,6 +61,7 @@ inline void check_same_spec(const le::row_model_spec& a, const le::row_model_spe
     const auto &p = a.nodes[k], &q = b.nodes[k];
     CHECK(static_cast<int>(p.kind) == static_cast<int>(q.kind));
     CHECK(p.input[0] == q.input[0]);
+    CHECK(p.formula == q.formula);
     CHECK(p.data_column == q.data_column);
     CHECK(static_cast<int>(p.link.map) == static_cast<int>(q.link.map));
     CHECK(p.link.inverted == q.link.inverted);
@@ -71,8 +72,32 @@ inline void check_same_spec(const le::row_model_spec& a, const le::row_model_spe
     CHECK(p.link.lower == q.link.lower);
     CHECK(p.link.upper == q.link.upper);
   }
-  CHECK(a.smooths.size() == b.smooths.size());
-  CHECK(a.formulas.size() == b.formulas.size());
+  REQUIRE(a.smooths.size() == b.smooths.size());
+  for (std::size_t k = 0; k < a.smooths.size(); ++k) {
+    const auto &p = a.smooths[k], &q = b.smooths[k];
+    CHECK(p.coefficient_first == q.coefficient_first);
+    REQUIRE(static_cast<int>(p.basis) == static_cast<int>(q.basis));
+    if (p.basis == le::smooth_basis_kind::legendre) {
+      CHECK(p.legendre.lower == q.legendre.lower);
+      CHECK(p.legendre.upper == q.legendre.upper);
+      CHECK(p.legendre.max_degree == q.legendre.max_degree);
+      CHECK(static_cast<int>(p.legendre.outside) == static_cast<int>(q.legendre.outside));
+      continue;
+    }
+    CHECK(static_cast<int>(p.spline.outside) == static_cast<int>(q.spline.outside));
+    REQUIRE(p.spline.dim == q.spline.dim);
+    REQUIRE(p.spline.degree == q.spline.degree);
+    for (int j = 0; j <= p.spline.dim + p.spline.degree; ++j) CHECK(p.spline.knots[j] == q.spline.knots[j]);
+  }
+  REQUIRE(a.formulas.size() == b.formulas.size());
+  for (std::size_t k = 0; k < a.formulas.size(); ++k) {
+    CAPTURE(k);
+    CHECK(a.formulas[k].text == b.formulas[k].text);
+    CHECK(a.formulas[k].input == b.formulas[k].input);
+    CHECK(a.formulas[k].data_column == b.formulas[k].data_column);
+    CHECK(a.formulas[k].param_names == b.formulas[k].param_names);
+    CHECK(a.formulas[k].data_names == b.formulas[k].data_names);
+  }
   CHECK(a.param_value == b.param_value);
   CHECK(a.response_value == b.response_value);
   CHECK(a.contribution_value == b.contribution_value);

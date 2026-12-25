@@ -707,7 +707,9 @@ endforeach()
 laplace_kokkos_sources(model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
-  model/test_lower_groupings.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
+  model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
+  model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
+  model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_validate_identify.cpp
   model/test_penalties_effects.cpp model/test_penalties_terms.cpp model/test_penalties_levels.cpp
@@ -726,8 +728,10 @@ add_executable(laplace_tests_model main.cpp
   model/test_validate_models.cpp model/test_validate_law.cpp model/test_validate_terms.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
   model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
-  model/test_lower_smooths.cpp model/test_lower_groupings.cpp model/test_link_value.cpp
+  model/test_lower_smooths.cpp model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
+  model/test_lower_value_smooths.cpp model/test_link_value.cpp
   model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
+  model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_validate_identify.cpp
   model/test_penalties_effects.cpp model/test_penalties_terms.cpp model/test_penalties_levels.cpp
@@ -740,4 +744,7 @@ target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::bloc
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
   LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
   LAPLACE_TEST_MODEL_DIR="${PROJECT_SOURCE_DIR}/tests/data/model")
+if(TARGET laplace_formula)
+  target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_HAS_FORMULA)
+endif()
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)

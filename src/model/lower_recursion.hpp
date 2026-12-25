@@ -54,14 +54,12 @@ struct recursion_plan {
   int state_value = -1;  // of `gas`: the value of the model that gives the coefficient of the past state
 };
 
-// The linear predictor of each parameter, found from the value that feeds it through its links.
-std::vector<int> parameter_predictors(const engine::row_model_spec& s);
-
-// The recursion that `equations` place, one list of terms per linear predictor of `s`; none if there is none. The step is
+// The recursion that `equations` place, one list of terms per linear predictor of `s`; none if there is none. `predictors`
+// has, for each parameter, the predictor of the linear terms of its equation, -1 for an equation without them. The step is
 // chosen and what it cannot hold is refused.
 std::optional<recursion_plan> plan_recursion(const model_content& m, const std::vector<lowered_parameter>& parameters,
                                              const std::vector<std::vector<const model_term*>>& equations,
-                                             const engine::row_model_spec& s);
+                                             const std::vector<int>& predictors, const engine::row_model_spec& s);
 
 // Two linear predictors after the others, for the coefficients of `gas`, the second through an atanh link: the value that
 // this link gives is returned.

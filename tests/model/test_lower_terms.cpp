@@ -362,8 +362,6 @@ TEST_CASE("lowering: the data of a law and a point of mass") {
 
 TEST_CASE("lowering: the parts of a model that are not sums of linear terms are refused") {
   const std::string end = " is not among the parts of a model whose parameters are sums of terms linear in their coefficients";
-  check_refused(gaussian(lm::formula_term("a * x", {{"a", lm::intercept_term()}})), code::unsupported_combination,
-                "equation of `mu`, term `formula(a * x)`: a term of this kind" + end);
   const auto law = [](lm::response_description r, lm::distrib_description l) {
     return validate_test::with_law(std::move(r), std::move(l));
   };
