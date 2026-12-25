@@ -53,8 +53,8 @@ int add_formula(engine::row_model_spec& s, const std::string& text, const std::v
 }
 
 int add_curve(engine::row_model_spec& s, const std::string& name, const std::vector<int>& values,
-              const std::vector<bijector::scalar_bijector>& links, int column) {
-  return compiled([&] { return engine::add_nonlinear_model(s, curve(name).kind, values, {column}, links); });
+              const std::vector<bijector::scalar_bijector>& links, const std::vector<int>& columns) {
+  return compiled([&] { return engine::add_nonlinear_model(s, curve(name).kind, values, columns, links); });
 }
 
 int add_sum(engine::row_model_spec& s, const std::vector<int>& values) {
@@ -72,18 +72,18 @@ int add_sum(engine::row_model_spec& s, const std::vector<int>& values) {
   return add_formula(s, text, names, values, {});
 }
 
-value_smooth make_value_smooth(const smooth_of_term_options& o) {
+value_smooth make_value_smooth(const smooth_of_term_options& o, const std::optional<value_range>& range) {
   const smooth_basis kind = o.basis.value_or(smooth_basis::bspline);
   if (kind != smooth_basis::bspline && kind != smooth_basis::legendre)
     throw model_error(model_error_code::unsupported_combination, {},
                       "a smooth of a value of the model has a B-spline or a Legendre basis, not a periodic one, in this version");
-  if (!o.range)
+  if (!range)
     throw model_error(model_error_code::missing_statement, {},
                       "the basis needs the interval of its argument, which is a value of the model and not a column",
                       "Give `range`");
   value_smooth out;
   // over the two ends of the range the basis of a column has that range
-  const std::vector<double> ends = {o.range->from, o.range->to};
+  const std::vector<double> ends = {range->from, range->to};
   out.smooth = make_smooth_rows({{o.basis, o.dimension, o.degree, o.penalty}}, {ends}, false).smooth;
   const lowered_margin& m = out.smooth.margins.front();
   if (kind == smooth_basis::legendre) {

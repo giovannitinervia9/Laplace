@@ -1,0 +1,22 @@
+// The lowering of a model whose smooths of a value may lack their interval. Private to src/model.
+#pragma once
+
+#include <laplace/model/plain_lowering.hpp>
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace laplace::model::detail_lowering {
+
+// The interval of the argument of a smooth of a value, by its equation and term as in lowered_smooth.
+using argument_ranges = std::map<std::pair<std::string, std::string>, value_range>;
+
+// As lower_plain_model(), with the intervals of `ranges` for the smooths of a value that the description leaves without one.
+// A smooth without an interval in either place is refused, or has that from 0 to 1 and is entered in `assumed`, if given.
+lowered_model lower_with_ranges(const model_description& model, const data_table& data, const std::vector<std::int64_t>& rows,
+                                const argument_ranges& ranges, argument_ranges* assumed);
+
+}  // namespace laplace::model::detail_lowering

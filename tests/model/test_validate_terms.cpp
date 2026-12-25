@@ -204,9 +204,12 @@ TEST_CASE("validate terms: curves") {
   check_error(gaussian(lm::curve_term("gompertz", "x", {{"B", intercept_term()}})), code::unknown_name,
               "parameter `mu`, term `curve(gompertz, x)`: the curve `gompertz` has no parameter `B`; its parameters are `A`, "
               "`s`, `xm`");
-  check_error(gaussian(lm::curve_term("compartment1", "x")), code::not_applicable,
-              "parameter `mu`, term `curve(compartment1, x)`: the curve `compartment1` is a function of 2 columns, and "
-              "`curve_term()` takes one. Write the curve with `formula_term()`");
+  check_valid(gaussian(lm::curve_term("compartment1", {"one", "x"})));
+  check_error(gaussian(lm::curve_term("compartment1", "x")), code::contradictory_statement,
+              "parameter `mu`, term `curve(compartment1, x)`: the curve `compartment1` is a function of 2 columns, `D`, `t`, and "
+              "1 is given");
+  check_error(gaussian(lm::curve_term("hill", {"x", "one"})), code::contradictory_statement,
+              "parameter `mu`, term `curve(hill, x, one)`: the curve `hill` is a function of one column, and 2 are given");
   check_error(gaussian(lm::curve_term("hill", "z")), code::invalid_number,
               "parameter `mu`, term `curve(hill, z)`: the curve `hill` needs a column that is not negative, and `z` is -1 at "
               "row 2");

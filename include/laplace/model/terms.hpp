@@ -312,7 +312,7 @@ struct formula_content {
 /// \brief Content of curve_term().
 struct curve_content {
   std::string name;                             ///< the name of the curve
-  std::string column;                           ///< the column it is a function of
+  std::vector<std::string> columns;             ///< the columns it is a function of, in the order of the curve
   std::vector<nonlinear_parameter> parameters;  ///< the parameters that are given an equation
   bool operator==(const curve_content&) const = default;
 };
@@ -614,13 +614,13 @@ inline plain_term formula_term(std::string text, std::vector<nonlinear_parameter
 }
 
 /// \ingroup model_terms
-/// \brief A curve of the library by name, as a function of a column.
+/// \brief A curve of the library by name, as a function of a column, or of two.
 /// \param name The name of the curve.
-/// \param column The column.
+/// \param columns The column; for `compartment1`, the dose and the time.
 /// \param parameters The parameters that are given an equation; the others are constants.
-inline plain_term curve_term(std::string name, std::string column, std::vector<nonlinear_parameter> parameters = {}) {
+inline plain_term curve_term(std::string name, column_list columns, std::vector<nonlinear_parameter> parameters = {}) {
   return detail_description::make_term<plain_term>(
-      curve_content{std::move(name), std::move(column), std::move(parameters)});
+      curve_content{std::move(name), std::move(columns.names), std::move(parameters)});
 }
 
 /// \ingroup model_terms
@@ -715,7 +715,7 @@ inline std::string term_identifier(const model_term& term) {
     }
     std::string operator()(const penalized_content& c) const { return "penalized(" + joined(c.columns, ", ") + ")"; }
     std::string operator()(const formula_content& c) const { return "formula(" + c.text + ")"; }
-    std::string operator()(const curve_content& c) const { return "curve(" + c.name + ", " + c.column + ")"; }
+    std::string operator()(const curve_content& c) const { return "curve(" + c.name + ", " + joined(c.columns, ", ") + ")"; }
     std::string operator()(const value_content& c) const { return c.value; }
     std::string operator()(const parameter_value_content& c) const {
       return "value(" + c.parameter + (c.component ? "[" + std::to_string(c.component) + "]" : "") + ")";

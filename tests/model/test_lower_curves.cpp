@@ -18,7 +18,7 @@ namespace {
 
 constexpr int n = 40;
 
-// the specification of tests/engine/test_nonlinear_models_node.cpp, for a curve of one column
+// the specification of tests/engine/test_nonlinear_models_node.cpp
 le::row_model_spec curve_spec(const le::nonlinear_model_entry& entry,
                               const std::vector<laplace::bijector::scalar_bijector>& links = {}) {
   numbers one(n, 1.0), t(n), w(n), y(n);
@@ -34,8 +34,10 @@ le::row_model_spec curve_spec(const le::nonlinear_model_entry& entry,
     s.design.push_back(le::design_column(r, w, 2 * r + 1));
     if (r < J) values.push_back(r);
   }
+  std::vector<int> columns = {0};
   s.data_column = {t};
-  const int curve = le::add_nonlinear_model(s, entry.kind, values, {0}, links);
+  if (entry.data.size() == 2) s.data_column.push_back(t), s.data_column[0].assign(n, 4.0), columns.push_back(1);
+  const int curve = le::add_nonlinear_model(s, entry.kind, values, columns, links);
   s.nodes.push_back(engine_test::link_node(J));
   s.param_value = {curve, s.n_predictors + static_cast<int>(s.nodes.size()) - 1};
   return s;
@@ -45,34 +47,33 @@ lm::data_table table_of(const le::row_model_spec& s) {
   lm::data_table t;
   t.add_column("y", s.y);
   t.add_column("dose", s.data_column[0]);
+  if (s.data_column.size() > 1) t.add_column("time", s.data_column[1]);
   t.add_column("w", s.design[1].value);
   return t;
 }
 
-lm::model_description description(const std::string& curve, std::vector<lm::nonlinear_parameter> parameters) {
-  lm::model_description m = gaussian(lm::curve_term(curve, "dose", std::move(parameters)));
+lm::model_description description(const std::string& curve, std::vector<lm::nonlinear_parameter> parameters,
+                                  lm::column_list columns = "dose") {
+  lm::model_description m = gaussian(lm::curve_term(curve, std::move(columns), std::move(parameters)));
   m.parameter("sigma") = lm::intercept_term() + lm::linear_term("w");
   return m;
 }
 
 }  // namespace
 
-TEST_CASE("lowering: the named curves of one column") {
-  int curves = 0;
+TEST_CASE("lowering: the named curves") {
   for (const le::nonlinear_model_entry& entry : le::nonlinear_model_table()) {
-    if (entry.data.size() > 1) continue;
     CAPTURE(entry.name);
-    ++curves;
     // in another order than the curve's
     std::vector<lm::nonlinear_parameter> parameters;
     for (std::size_t j = entry.parameters.size(); j-- > 0;)
       parameters.push_back({entry.parameters[j].name, lm::intercept_term() + lm::linear_term("w")});
     const le::row_model_spec s = curve_spec(entry);
-    const auto m = lowered(description(entry.name, parameters), table_of(s));
+    const lm::column_list columns = entry.data.size() == 2 ? lm::column_list{"dose", "time"} : lm::column_list("dose");
+    const auto m = lowered(description(entry.name, parameters, columns), table_of(s));
     check_same_spec(m.spec, s);
     CHECK_NOTHROW(le::build_row_model(m.spec, 2));
   }
-  CHECK(curves == 11);
 }
 
 TEST_CASE("lowering: links, starts and parameters of a curve that are not given") {

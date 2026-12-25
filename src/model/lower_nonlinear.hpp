@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,15 +23,15 @@ std::vector<nonlinear_parameter> curve_parameters(const std::string& name);
 int add_formula(engine::row_model_spec& s, const std::string& text, const std::vector<std::string>& parameters,
                 const std::vector<int>& values, const std::function<int(const std::string&)>& column);
 int add_curve(engine::row_model_spec& s, const std::string& name, const std::vector<int>& values,
-              const std::vector<bijector::scalar_bijector>& links, int column);
+              const std::vector<bijector::scalar_bijector>& links, const std::vector<int>& columns);
 int add_sum(engine::row_model_spec& s, const std::vector<int>& values);
 
-// The basis of a smooth of a value over its range. `first`, the names and `block.coefficient_first` are left to the caller.
+// The basis of a smooth of a value over `range`, which takes the place of that of the options. `first`, the names and `block.coefficient_first` are left to the caller.
 struct value_smooth {
   lowered_smooth smooth;
   engine::smooth_of_value_block block;
   std::shared_ptr<const basis::bspline_basis_owner> knots;  // that `block` points at
 };
-value_smooth make_value_smooth(const smooth_of_term_options& options);
+value_smooth make_value_smooth(const smooth_of_term_options& options, const std::optional<value_range>& range);
 
 }  // namespace laplace::model::detail_lowering

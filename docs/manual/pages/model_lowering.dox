@@ -83,11 +83,40 @@ Formulas, curves and sums with a node need the component for formulas (\ref form
 
 ### Smooths of a value
 
-The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same defaults as a smooth of a column. Its interval is the option `range`, which must be given, because the argument moves with the coefficients. Where the argument is outside the interval, the curve goes on as a straight line.
+The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same defaults as a smooth of a column. Its interval is the option `range`. `lower_plain_model()` needs it, because the argument moves with the coefficients; \ref laplace::model::lower_model_with_ranges "lower_model_with_ranges()" finds one when it is not given (below). Where the argument is outside the interval, the curve goes on as a straight line.
 
 The coordinates of these smooths follow all the others that belong to no grouping. When the sum has a constant, or an earlier smooth that kept it, one coefficient is held at zero and listed in `held`: the last one of a B-spline, the first one of a Legendre basis. The matrices in `smooths` are those of the whole basis, and the margin has no column.
 
 The knots of the B-splines are in `value_bases`, and the specification points at them: keep the `lowered_model`, or a copy of it or of `value_bases`, until the engine's model is built.
+
+## Starting values
+
+\ref laplace::model::lowered_start_values "lowered_start_values()", of the header `<laplace/model/start_values.hpp>`, returns starting values for all the coordinates of a lowered model: one vector, or several, the best first. It needs the engine's model, which depends on the compiled law, so its last argument is a function that builds one from a `lowered_model`.
+
+\code{.cpp}
+const auto build = [](lm::lowered_model& low) {
+  // writes the law in low.spec, then
+  engine::row_model m = engine::build_row_model(low.spec, 2);
+  engine::attach_law(m, law);
+  return m;
+};
+const auto starts = lm::lowered_start_values(low, lm::lower_penalties(m, data, low), build);
+\endcode
+
+A model without formulas and curves has the engine's starts from the law. Otherwise the parameters of the law that read no formula start from the law, and the formula of each other parameter goes to the search of the engine (\ref engine_nodes_curves), one parameter after another in the order of the law.
+
+- The search reads one formula for the whole parameter. A formula or a curve in a sum, or inside another formula, is written into it. A named curve then loses the grid made for it, unless the rest of the sum is zero at the start, as effects with a law and the state of a recursion are. When a link stands between two formulas it can be the logarithm or the logit.
+- A `start` in the description is a value on the natural scale of the parameter. It is placed on the coefficients of its equation, and the search keeps it fixed. An equation that is itself a formula, a curve or a sum with one, or whose coefficients are all held or have a law, has no place for it and is refused.
+- A coefficient with a law starts at zero, and a held one at its value.
+- With a recursion there are the four starts of the engine, each with the result of the search, which does not read the recursion.
+- The parameters of a law of several columns start from the law: in a copula each margin starts from its own column, the correlations at 0 and the degrees of freedom at 5. The search does not take such a response, so every parameter of a formula or a curve in a margin needs its `start`.
+- With a Box-Cox response the search reads \f$y - 1\f$, the transform at exponent 1, and the exponent starts there.
+
+A mixture, latent classes and hidden states have no starting values from the data, with or without formulas, and are refused with the code `missing_statement`: at a start with the same parameters for every component the derivatives of the likelihood cannot separate them. Their starts come from the options of the fit, also when every parameter of a formula has its `start`.
+
+When the search finds nothing for a formula or a curve, the error has the code `missing_statement` and names the parameters whose `start` is needed. This is always so for a formula that the law reads only inside a smooth of a value.
+
+`lower_model_with_ranges()` gives a smooth of a value without `range` the interval of its argument at the first starting value, with a quarter of its length added at each end. `decisions` says so with the numbers. An argument that has the same value in every row at the start gives no interval, and the smooth is refused until `range` is given: this is the case of a linear predictor with a constant, whose slopes start at zero.
 
 ## Coordinates and labels
 

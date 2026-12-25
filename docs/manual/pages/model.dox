@@ -68,7 +68,7 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
 | `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
 | `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
-| `curve_term(name, column, parameters)` | a curve given by name | for each parameter an equation, a link and a start |
+| `curve_term(name, columns, parameters)` | a curve given by name, of one column, or of the dose and the time for `compartment1` | for each parameter an equation, a link and a start |
 | `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `hyper` |
 | `score_driven_term(options)` | a state moved by the score of the parameter in whose equation it is | `order`, `series`, `score_lags`, `state_lags`, `scaling`, `start`; `coefficient(name, equation)` |
 | `break_point_term(column)` | changes along a column at positions to be estimated | `kind`, `count`; `position()`, `change()`, `jump()` |

@@ -160,7 +160,7 @@ std::set<std::string> model_check::columns_read(const term_sum& sum) const {
                                     }))
                                   add(name);
                             },
-                            [&](const curve_content& c) { add(c.column); },
+                            [&](const curve_content& c) { columns.insert(c.columns.begin(), c.columns.end()); },
                             [&](const value_content& c) {
                               const auto at = m_.values.find(c.value);
                               if (at != m_.values.end() && open.insert(c.value).second) walk(at->second);
@@ -601,23 +601,25 @@ void model_check::check(const formula_content& c, const model_term&, const check
 void model_check::check(const curve_content& c, const model_term&, const check_place& at) {
   const auto& table = detail_curves::curve_table();
   const auto curve = table.find(c.name);
-  const bool usable = use_numeric(c.column, at);
+  bool usable = !c.columns.empty();
+  for (const std::string& column : c.columns) usable = use_numeric(column, at) && usable;
   if (curve == table.end()) {
     refuse(model_error_code::unknown_name, at,
            "there is no curve " + quoted(c.name) + "; the curves are " + listed_names(keys(table), c.name));
   } else {
-    if (curve->second.data.size() > 1)
-      refuse(model_error_code::not_applicable, at,
-             "the curve " + quoted(c.name) + " is a function of " + std::to_string(curve->second.data.size()) +
-                 " columns, and `curve_term()` takes one",
-             "Write the curve with `formula_term()`");
+    const std::vector<std::string>& data = curve->second.data;
+    if (c.columns.size() != data.size())
+      refuse(model_error_code::contradictory_statement, at,
+             "the curve " + quoted(c.name) + " is a function of " +
+                 (data.size() == 1 ? "one column" : std::to_string(data.size()) + " columns, " + listed_names(data, "")) +
+                 ", and " + std::to_string(c.columns.size()) + (c.columns.size() == 1 ? " is" : " are") + " given");
     for (const nonlinear_parameter& p : c.parameters)
       if (std::ranges::find(curve->second.parameters, p.name) == curve->second.parameters.end())
         refuse(model_error_code::unknown_name, at,
                "the curve " + quoted(c.name) + " has no parameter " + quoted(p.name) + "; its parameters are " +
                    listed_names(curve->second.parameters, p.name));
     if (curve->second.from_zero && usable && data_)
-      on_rows_.push_back([this, name = c.name, column = c.column, at] {
+      on_rows_.push_back([this, name = c.name, column = c.columns.back(), at] {
         const std::vector<double>& v = numbers(column);
         for (const std::int64_t i : kept_)
           if (v[static_cast<std::size_t>(i)] < 0.0)

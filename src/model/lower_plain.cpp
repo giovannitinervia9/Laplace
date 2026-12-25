@@ -8,6 +8,7 @@
 #include "engine_map.hpp"
 #include "lower_latent.hpp"
 #include "lower_nonlinear.hpp"
+#include "lower_plain.hpp"
 #include "lower_recursion.hpp"
 #include "lower_response.hpp"
 #include "lower_smooth.hpp"
@@ -82,10 +83,11 @@ struct grouping_plan {
 
 class plain_lowering {
  public:
-  // `fitted`: the model whose choices are to be kept; none: they are made here
+  // `fitted`: the model whose choices are to be kept; none: they are made here. `ranges`, `assumed`: see lower_plain.hpp
   plain_lowering(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
-                 const lowered_model* fitted = nullptr, new_level_rule new_levels = new_level_rule::refuse)
-      : m_(m), data_(data), rows_(rows), fitted_(fitted), new_levels_(new_levels) {}
+                 const lowered_model* fitted = nullptr, new_level_rule new_levels = new_level_rule::refuse,
+                 const detail_lowering::argument_ranges* ranges = nullptr, detail_lowering::argument_ranges* assumed = nullptr)
+      : m_(m), data_(data), rows_(rows), fitted_(fitted), new_levels_(new_levels), ranges_(ranges), assumed_(assumed) {}
 
   lowered_model run() {
     refuse_what_is_not_plain();
@@ -523,6 +525,22 @@ class plain_lowering {
     return unique;
   }
 
+  // the interval of the argument of a smooth of a value; none: nobody gives it
+  std::optional<value_range> range_of(const placed_term& t, const smooth_of_term_options& options) {
+    if (options.range) return options.range;
+    if (fitted_) {
+      const auto at = std::ranges::find_if(
+          fitted_->smooths, [&](const lowered_smooth& s) { return s.equation == t.equation && s.term == identifier(t); });
+      if (at == fitted_->smooths.end() || at->margins.size() != 1) another_model();
+      return value_range{at->margins.front().lower, at->margins.front().upper};
+    }
+    const std::pair key{t.equation, identifier(t)};
+    if (ranges_)
+      if (const auto at = ranges_->find(key); at != ranges_->end()) return at->second;
+    if (!assumed_) return std::nullopt;
+    return assumed_->try_emplace(key, value_range{0.0, 1.0}).first->second;
+  }
+
   int node_of(const placed_term& t) {
     if (const auto at = node_values_.find(t); at != node_values_.end()) return at->second;
     int value = -1;
@@ -545,10 +563,13 @@ class plain_lowering {
           if (said->link) p.link = said->link;
         }
       value = add_nonlinear(t, all, [&](const std::vector<int>& read, const std::vector<bijector::scalar_bijector>& links) {
-        return detail_lowering::add_curve(out_.spec, c->name, read, links, data_column(c->column));
+        std::vector<int> columns;
+        for (const std::string& name : c->columns) columns.push_back(data_column(name));
+        return detail_lowering::add_curve(out_.spec, c->name, read, links, columns);
       });
     } else if (const auto* smooth = std::get_if<smooth_of_content>(&t.term->content)) {
-      detail_lowering::value_smooth made = at_term(t, [&] { return detail_lowering::make_value_smooth(smooth->options); });
+      detail_lowering::value_smooth made =
+          at_term(t, [&] { return detail_lowering::make_value_smooth(smooth->options, range_of(t, smooth->options)); });
       const int argument = value_of(terms_of(smooth->argument, inner_equation(t, "argument")), false);
       if (!value_smooths_.empty() && out_.spec.response_dimension > 1)
         refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
@@ -1463,6 +1484,8 @@ class plain_lowering {
   const std::vector<std::int64_t>& rows_;
   const lowered_model* fitted_;
   new_level_rule new_levels_;
+  const detail_lowering::argument_ranges* ranges_;
+  detail_lowering::argument_ranges* assumed_;
   lowered_model out_;
   std::vector<std::vector<placed_term>> equations_;  // one per linear predictor
   std::map<std::vector<placed_term>, int> values_;
@@ -1499,6 +1522,12 @@ class plain_lowering {
 lowered_model lower_plain_model(const model_description& model, const data_table& data,
                                 const std::vector<std::int64_t>& rows) {
   return plain_lowering(model.content(), data, rows).run();
+}
+
+lowered_model detail_lowering::lower_with_ranges(const model_description& model, const data_table& data,
+                                                 const std::vector<std::int64_t>& rows, const argument_ranges& ranges,
+                                                 argument_ranges* assumed) {
+  return plain_lowering(model.content(), data, rows, nullptr, new_level_rule::refuse, &ranges, assumed).run();
 }
 
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,

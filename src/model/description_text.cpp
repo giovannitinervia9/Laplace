@@ -494,7 +494,7 @@ struct content_writer {
   void operator()(const curve_content& c) const {
     kind("curve");
     member(w, "name", c.name);
-    member(w, "column", c.column);
+    member(w, "columns", c.columns);
     optional_member(w, "parameters", c.parameters);
   }
   void operator()(const value_content& c) const {
