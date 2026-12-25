@@ -200,6 +200,7 @@ struct lowering_decision {
 /// `law` and `windowed`. A multinomial law is made with `size = 0`: `validate()` has compared the counts of each row with `size`.
 struct lowered_model {
   engine::row_model_spec spec;                  ///< the model of the engine
+  std::vector<std::int64_t> rows;               ///< the rows of the table that its rows are, from zero
   distrib_description law;                      ///< the law to compile: as described, without the constant bounds if the rows have them
   bool windowed = false;                        ///< the last three data of the law are `entry`, `exit` and `upper`, for each row
   std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order, then `exponent` if any
@@ -247,7 +248,7 @@ enum class new_level_rule {
 /// the groupings are those of `fitted`, and levels are matched by label. Of the data only `fitted.columns` are read, so the
 /// new rows need no response. In its place every row has that of the first row of `fitted`, or the interval of the whole line
 /// if `fitted.windowed`; a window then has only the constant bounds of the law. The rows have no weights. Everything in the
-/// result other than `spec` equals `fitted`, except that `value_bases` are the result's own.
+/// result other than `spec` and `rows` equals `fitted`, except that `value_bases` are the result's own.
 /// \param model The description that `fitted` was built from.
 /// \param fitted What lower_plain_model() returned for the data of the fit. Of its `spec` only the response of the first
 ///   row and `response_dimension` are read.

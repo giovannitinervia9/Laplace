@@ -20,13 +20,6 @@ lm::model_description penalized(lm::distrib_description law, lm::penalized_term_
 
 }  // namespace
 
-TEST_CASE("lowered penalties: refused hyperparameters") {
-  const auto equation = [](lm::block_handle& u) { u.hyper("sd") = lm::intercept_term() + lm::linear_term("of_g"); };
-  check_penalties_refused(with_effects(equation), code::unsupported_combination,
-                          "block `u`: its hyperparameter `sd` has an equation, which this version does not read. Estimate "
-                          "it, hold it or give it candidates");
-}
-
 TEST_CASE("lowered penalties: refused laws carry the place of the term") {
   try {
     penalties_of(gaussian(lm::intercept_term() + lm::random_term("g", {.law = lm::mvstudent_distrib()})));

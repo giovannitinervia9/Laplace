@@ -179,6 +179,8 @@ void plan_check::refuse_combinations() {
   not_verified(box_cox_ && weights_, weights, transform);
   not_verified(chain_ && !kinks_.empty(), kinks, chain);
   not_verified(classes_ && !kinks_.empty(), kinks, classes);
+  not_verified(equations_ && (recursion_ || chain_ || classes_ || vector_), "an equation of a hyperparameter",
+               recursion_ ? "a score-driven recursion" : chain_ ? chain : classes_ ? classes : "the law of a vector");
   not_verified(recursion_ && windowed_, "a censored response, or one with limits by row,", "a score-driven recursion");
 
   // two groupings are crossed unless each level of one lies in one level of the other

@@ -1,6 +1,7 @@
 // check(), third part: the role of every coefficient, the hyperparameters, what the fit maximizes, its options and where
 // its starting values come from.
 #include "curve_names.hpp"
+#include "hyper_equation.hpp"
 #include "name_list.hpp"
 #include "plan_checks.hpp"
 
@@ -173,18 +174,20 @@ void plan_check::assign_roles() {
       if (!level.start) level.start = r.start;
     assign_step(levels);
   }
+  for (const auto& [equation, term] : assigned_)
+    if (m_.values.contains(equation)) values_in_predictors_.insert(equation);
   for (const auto& [name, b] : m_.blocks) {
     add_role({}, name, integrated, has_law, 1);
     read_block(name, b);
   }
   std::set<std::string> shared;
   for (const planned_hyperparameter& h : plan_.hyperparameters)
-    if (h.state == hyper_state::estimate && (h.shared_name.empty() || shared.insert(h.shared_name).second)) ++estimated_;
+    if (h.state == hyper_state::estimate && h.terms.empty() && (h.shared_name.empty() || shared.insert(h.shared_name).second)) ++estimated_;
 }
 
 // ---------------------------------------------------------------- the laws of the coefficients
 
-void plan_check::read_law(const planned_hyperparameter& place, const block_description& block) {
+void plan_check::read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b) {
   const std::string where = place.equation.empty() ? (m_.blocks.contains(place.term) ? "block " : "terms joined as ")
                                                    : "equation of " + quoted(place.equation) + ", term ";
   const check_place at{where + quoted(place.term), place.equation, place.term};
@@ -198,6 +201,7 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
       if (one.state == hyper_state::candidates)
         refuse(code::unsupported_combination, at,
                quoted(one.name) + " has candidate values, and the choice among them is not in this version", "Hold it at one value");
+      if (const term_sum* equation = b ? detail_hyper::equation_of(*b, block, h) : nullptr) read_equation(one, *equation, at);
       plan_.hyperparameters.push_back(std::move(one));
     }
     for (std::size_t k = 0; k < table.laws.size(); ++k)
@@ -261,24 +265,24 @@ void plan_check::read_block(const std::string& name, const coefficient_block& b)
   if (b.coupling)
     return refuse(code::unsupported_combination, at,
                   "its coordinates are joined by a coupling, which has no compiled penalty in this version");
-  hyper_settings settings;
-  for (const auto& [parameter, said] : b.hyper) {
-    if (std::holds_alternative<term_sum>(said))
-      return refuse(code::unsupported_combination, at,
-                    "its hyperparameter " + quoted(parameter) + " has an equation, which this version does not read",
-                    "Estimate it, hold it or give it candidates");
-    settings.emplace(parameter, std::get<hyper_setting>(said));
-  }
   block_description block;
   block.coordinates = numbered(static_cast<std::size_t>(b.size));
   for (const block_coordinate& c : b.coordinates) block.coordinates.push_back(c.name);
   const planned_hyperparameter place{.equation = {}, .term = name};
-  const bool own_laws = std::ranges::any_of(b.coordinates, [](const block_coordinate& c) { return c.law.has_value(); });
   if (b.across_levels) {
+    hyper_settings settings;
+    for (const auto& [parameter, said] : b.hyper) {
+      if (detail_hyper::is_equation(said))
+        return refuse(code::unsupported_combination, at,
+                      "one copy of its law spans the levels, so its hyperparameter " + quoted(parameter) +
+                          " cannot change with the level",
+                      "Estimate it or hold it");
+      settings.emplace(parameter, std::get<hyper_setting>(said));
+    }
     // one copy of the law spans the levels, for each coordinate
     distrib_description law = with_settings(b.law.value_or(mvgaussian_distrib()), settings);
     const bool independent = law.structure && law.structure->name == "diagonal";
-    if (own_laws || law.name != "mvgaussian" || (block.coordinates.size() > 1 && !independent))
+    if (detail_hyper::has_own_laws(b) || law.name != "mvgaussian" || (block.coordinates.size() > 1 && !independent))
       return refuse(code::unsupported_combination, at,
                     "its levels depend on each other, and the law of its coordinates is not Gaussian and independent",
                     "Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
@@ -301,21 +305,33 @@ void plan_check::read_block(const std::string& name, const coefficient_block& b)
     }
     return;
   }
-  if (!own_laws) {
-    block.laws.push_back(with_settings(b.law.value_or(mvgaussian_distrib()), settings));
-    return read_law(place, block);
+  if (attempt(at, [&] { detail_hyper::give_laws(b, block); })) read_law(place, block, &b);
+}
+
+// The coefficients of an equation are on the criterion in the place of the hyperparameter.
+void plan_check::read_equation(planned_hyperparameter& h, const term_sum& equation, const check_place& at) {
+  equations_ = true;
+  const std::string name = h.term + "." + h.name;
+  h.state = hyper_state::hold;  // unless a coefficient is estimated
+  assign_sum(equation, name, false, "it feeds a hyperparameter");
+  for (const placed& t : placed_terms(equation, name)) {
+    const std::string term = term_identifier(*t.term);
+    h.terms.push_back(term);
+    if (!is<offset_content>(*t.term) && values_in_predictors_.contains(t.equation))
+      refuse(code::unsupported_combination, at,
+             "the equation of " + quoted(h.name) + " reads the value " + quoted(t.equation) +
+                 ", which an equation of the model reads too: its coefficients would be on the criterion and in the "
+                 "predictors at once",
+             "Declare another value with the same terms");
+    for (const planned_term& p : plan_.terms) {
+      if (p.equation != t.equation || p.term != term || !p.role) continue;
+      h.state = hyper_state::estimate;
+      if (p.role == integrated && p.reason == by_user)
+        refuse(code::not_applicable, at,
+               "the equation of " + quoted(h.name) + ", term " + quoted(term) +
+                   ": its coefficients are on the criterion and cannot be integrated");
+    }
   }
-  for (const block_coordinate& c : b.coordinates) block.laws.push_back(*c.law);
-  for (const auto& [parameter, setting] : settings) {
-    std::size_t k = 0;
-    while (k < block.coordinates.size() && !parameter.starts_with(block.coordinates[k] + ".")) ++k;
-    if (k == block.coordinates.size())
-      return refuse(code::unknown_name, at,
-                    "it has no hyperparameter " + quoted(parameter) + ": each coordinate has a law, and its hyperparameters "
-                    "have the name of the coordinate in front, as in " + quoted(block.coordinates.front() + ".sigma"));
-    block.laws[k].hyper(parameter.substr(block.coordinates[k].size() + 1), setting);
-  }
-  read_law(place, block);
 }
 
 // ---------------------------------------------------------------- what is maximized

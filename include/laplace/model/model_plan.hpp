@@ -72,6 +72,9 @@ struct planned_hyperparameter {
   std::string name{};                         ///< the name that its law gives it
   hyper_state state = hyper_state::estimate;  ///< what the fit does with it
   std::string shared_name{};                  ///< those with the same name are one hyperparameter; empty: not shared
+  /// The terms of its equation, whose coefficients are among model_plan::terms with the equation "block.name", such as
+  /// `u.sd[1]`, or with the name of the value that has them. Empty: it has no equation.
+  std::vector<std::string> terms{};
   bool operator==(const planned_hyperparameter&) const = default;
 };
 

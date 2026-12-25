@@ -92,6 +92,7 @@ class plain_lowering {
   lowered_model run() {
     refuse_what_is_not_plain();
     if (fitted_) detail_lowering::check_new_columns(*fitted_, data_, rows_);
+    out_.rows = rows_;
     lower_response();
     lower_parameters();
     find_recursion();

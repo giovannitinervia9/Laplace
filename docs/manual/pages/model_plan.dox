@@ -68,6 +68,8 @@ A coefficient is integrated by the Laplace approximation or is on the marginal c
 | feeds a location, directly or through a named value | integrated |
 | any other: a scale, a shape, a point of mass, a weight, a transition, a coefficient of a recursion | on the criterion |
 
+The coefficients of the equation of a hyperparameter are on the criterion in its place, and count there instead of it. `planned_hyperparameter::terms` names their terms, which are in `terms` under the name of the block and of the hyperparameter, such as `u.sd[1]`.
+
 The constant, the starting value and the terms inside the step of a recursion have the role of the parameter whose level they move.
 
 If a hyperparameter is estimated or a coefficient is on the criterion, the fit maximizes the marginal criterion. Otherwise it maximizes the penalized likelihood. `fit_options::method` replaces this choice. With the penalized likelihood no hyperparameter can be estimated.
@@ -102,9 +104,9 @@ With \f$L\f$ coefficients outside groupings and in one level of each grouping, e
 
 ## What is refused
 
-- **Not in this version**: break-points; the choice among candidate values; effects joined by a coupling; an equation on a hyperparameter of a block; more than one score-driven recursion.
+- **Not in this version**: break-points; the choice among candidate values; effects joined by a coupling; more than one score-driven recursion.
 - **Penalties with kinks on the marginal criterion**: `group_lasso`, `mvpowerexp1` and `mvpowerexp2`, whose kink is radial; `scad` and `mcp`, which have no normalizing constant; `powerexp`, whose kink may have an infinite slope. The penalized likelihood takes them with every hyperparameter held.
-- **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of two parameters.
+- **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of two parameters; an equation of a hyperparameter with a score-driven recursion, hidden states, latent classes or the law of a vector.
 - **Options** that have no effect on the model, that contradict it, or that the engine does not take for it, such as the expected information with a recursion.
 - **Starting values** for an equation or a term that the model does not have, and a law that computes none when the user gives none.
 

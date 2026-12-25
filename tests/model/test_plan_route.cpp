@@ -140,16 +140,61 @@ TEST_CASE("plan route: laws with kinks on the marginal criterion") {
   CHECK(accepted(with(elastic_net_law({.lambda = hold_value(0.1), .alpha = hold_value(0.5)}))) == "");
 }
 
-TEST_CASE("plan route: blocks whose hyperparameters this version does not read") {
+TEST_CASE("plan route: an equation of a hyperparameter puts its coefficients on the criterion") {
   using namespace lm;
   model_description m = gaussian(intercept_term());
   auto u = m.effects("u", {.by = "g", .size = 1});
   m.parameter("mu") = intercept_term() + u[1];
   CHECK(hyperparameters(plan_of(m)) == lines{"u sd[1]: estimated"});
   u.hyper("sd") = intercept_term() + linear_term("of_g");
-  check_refusal(m, code::unsupported_combination,
-                "block `u`: its hyperparameter `sd` has an equation, which this version does not read. Estimate it, hold it or "
-                "give it candidates");
+  lm::model_plan p = plan_of(m);
+  CHECK(hyperparameters(p) == lines{"u sd[1]: estimated"});
+  CHECK(p.hyperparameters[0].terms == lines{"intercept", "linear(of_g)"});
+  CHECK(roles(p) == lines{"mu: intercept -> integrated", "sigma: intercept -> criterion", ": u -> integrated",
+                          "u.sd[1]: intercept -> criterion", "u.sd[1]: linear(of_g) -> criterion"});
+  CHECK(count_of(p, "numbers on the criterion") == 3);
+  CHECK(p.route_reason == "0 estimated hyperparameters and 3 coefficients on the criterion");
+  CHECK(accepted(m, small_table(), {.starts = {{.parameter = "u.sd[1]", .term = "linear(of_g)", .value = 0.1}}}) == "");
+
+  // what the criterion has is what lower_penalties() numbers, for a value that two equations read as well
+  model_description two = gaussian(intercept_term());
+  const auto common = two.value("common", linear_term("of_g"));
+  auto v = two.effects("v", {.by = "g", .size = 2});
+  v.hyper("sd[1]") = intercept_term() + common;
+  v.hyper("sd[2]") = common;
+  two.parameter("mu") = intercept_term() + v[1] + v[2] * column("x");
+  p = plan_of(two);
+  CHECK(hyperparameters(p) == lines{"v sd[1]: estimated", "v sd[2]: estimated", "v correlation: estimated"});
+  CHECK(count_of(p, "numbers on the criterion") == 4);  // sigma, the constant, common, the correlation
+
+  // nothing of it is estimated
+  u.hyper("sd") = term_sum(linear_term("of_g").hold(0.1));
+  CHECK(hyperparameters(plan_of(m)) == lines{"u sd[1]: held"});
+  m.parameter("sigma") = term_sum(intercept_term().role(integrated));
+  CHECK(plan_of(m).route == fit_route::penalized_likelihood);
+}
+
+TEST_CASE("plan route: an equation of a hyperparameter beside what it is not verified with") {
+  using namespace lm;
+  const std::string start = "an equation of a hyperparameter and ", end = " in one model: not verified in this version";
+  const auto add = [](model_description& m, const char* parameter) {
+    auto u = m.effects("u", {.by = "g", .size = 1});
+    u.hyper("sd") = intercept_term() + linear_term("of_g");
+    m.parameter(parameter) = intercept_term() + u[1];
+  };
+  model_description m = gaussian(intercept_term());
+  add(m, "mu");
+  m.parameter("sigma") = intercept_term() + score_driven_term({.order = "x"});
+  check_refusal(m, code::unsupported_combination, start + "a score-driven recursion" + end);
+
+  m = with_law({"y", "y2"}, mvgaussian_distrib());
+  add(m, "mu");
+  check_refusal(m, code::unsupported_combination, start + "the law of a vector" + end);
+
+  m = with_law("y", named_distrib("gaussian1").latent_classes(2, {.by = "g"}));
+  add(m, "mu");
+  m.parameter("sigma").per_component() = intercept_term();
+  check_refusal(m, code::unsupported_combination, start + "latent classes" + end);
 }
 
 TEST_CASE("plan route: a block with a law for each coordinate, and one whose levels depend on each other") {

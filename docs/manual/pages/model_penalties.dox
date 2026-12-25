@@ -76,11 +76,45 @@ This comparison reads the design rows alone. It does not see the constant that a
 
 `make_lowered_penalty_terms(p, first_outer)` makes the \ref laplace::engine::penalty_term "penalty terms" of the engine. Hyperparameter \f$k\f$ of `coordinates` is read from the outer coordinate `first_outer` + \f$k\f$, on the scale that \ref laplace::model::engine_hyperparameter "engine_hyperparameter()" gives. The terms own the matrices that they read.
 
+## Equations of hyperparameters
+
+A hyperparameter of a block with a grouping can have an equation, whose explanatory variables are constant within each level. The equation is on the scale of the default link of the hyperparameter: for `sd` with an explanatory variable \f$w\f$, the standard deviation of the effects of level \f$g\f$ is \f$\exp(\alpha_0 + \alpha_1 w_g)\f$, where \f$\alpha_0\f$ and \f$\alpha_1\f$ are the coefficients of the equation.
+
+\code{.cpp}
+data.add_column("w", std::vector<double>{0.0, 0.0, 1.0, 1.0});
+
+lm::model_description m;
+auto u = m.effects("u", {.by = "g", .size = 1});
+u.hyper("sd") = lm::intercept_term() + lm::linear_term("w");
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + u[1];
+const lm::lowered_penalties p = lm::lower_penalties(m, data, lm::lower_plain_model(m, data, lm::validate(m, data)));
+for (const lm::penalty_coordinate& c : p.coordinates) std::printf("%s\n", c.name.c_str());
+\endcode
+
+prints
+
+\code{.unparsed}
+sd[1]: intercept
+sd[1]: w
+\endcode
+
+Every coefficient that is not held is an entry of `coordinates`, with `coefficient` set, and is on the marginal criterion in the place of the hyperparameter. `sources` holds the columns of the equation, with one number per level, taken from the first row of the level among those that the model keeps.
+
+- An equation given to a bare name, such as `sd` in a block of two coordinates, gives each hyperparameter of that name coefficients of its own. What is said of `sd[2]` counts before it.
+- A declared value gives the same coefficients to every equation of hyperparameters that reads it.
+- A level without rows has no value of the explanatory variables. It leaves the block, and `held` keeps its effects at the centre of their law.
+- The equation of a free coordinate of a matrix, as those of the unstructured correlation of three or more coordinates, moves that coordinate and not an entry of the matrix; `decisions` says so.
+
+The levels with the same values share a \ref laplace::engine::penalty_term "penalty term", so an equation with a different value in each level makes as many terms as levels. `lowered_outer_hyperparameters(p)` gives the maps of `coordinates` for the marginal criterion: a coefficient has the identity.
+
 ## What is refused
 
 The errors name the equation and the term, or the block. Besides what \ref model_block_laws refuses, these are refused:
 
-- an equation for a hyperparameter;
+- an equation of a hyperparameter in a block with `across_levels()`, whose law spans the levels, or in a law with kinks;
+- an equation with coefficients to integrate, or with a declared value that an equation of the model reads too;
+- an equation in a block some of whose levels are read through another column and have no row of their own;
 - effects joined by a coupling;
 - dependence across the levels together with dependence between coordinates, or with a law that is not Gaussian;
 - a level without a position, when the levels are ordered by a column;

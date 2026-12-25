@@ -2,6 +2,8 @@
 // make_lowered_penalty_terms(), which hands them to the factory of block laws.
 #include <laplace/model/penalty_lowering.hpp>
 
+#include "hyper_equation.hpp"
+#include "lower_hyper_equation.hpp"
 #include "name_list.hpp"
 
 #include <algorithm>
@@ -12,6 +14,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -115,6 +118,13 @@ class penalty_lowering {
     int order;
     std::string by, order_column;
     names_list levels;  // in the order of the replicate
+  };
+
+  // the equations of the hyperparameters of a block
+  struct block_equations {
+    std::string by;
+    std::vector<const term_sum*> of;  // one per hyperparameter; null: it has none
+    std::vector<std::int64_t> rows;   // one per level that has rows
   };
 
   void decide(const block_place& at, std::string text) {
@@ -273,34 +283,27 @@ class penalty_lowering {
     if (b.coupling)
       at.refuse(code::unsupported_combination, "its coordinates are joined by a coupling, which has no compiled penalty in "
                                                "this version");
-    hyper_settings settings;
-    for (const auto& [name, said] : b.hyper) {
-      if (std::holds_alternative<term_sum>(said))
-        at.refuse(code::unsupported_combination,
-                  "its hyperparameter " + quoted(name) + " has an equation, which this version does not read",
-                  "Estimate it, hold it or give it candidates");
-      settings.emplace(name, std::get<hyper_setting>(said));
+    if (b.across_levels) {
+      hyper_settings settings;
+      for (const auto& [name, said] : b.hyper) {
+        if (detail_hyper::is_equation(said))
+          at.refuse(code::unsupported_combination, "one copy of its law spans the levels, so its hyperparameter " +
+                                                       quoted(name) + " cannot change with the level",
+                    "Estimate it or hold it");
+        settings.emplace(name, std::get<hyper_setting>(said));
+      }
+      return lower_across_levels(at, t, b, names, settings, detail_hyper::has_own_laws(b));
     }
-    const bool own_laws = std::ranges::any_of(b.coordinates, [](const block_coordinate& c) { return c.law.has_value(); });
-    if (b.across_levels) return lower_across_levels(at, t, b, names, settings, own_laws);
 
     block_description d{.laws = {}, .coordinates = names};
-    if (own_laws) {
-      for (const block_coordinate& c : b.coordinates) d.laws.push_back(*c.law);
-      for (const auto& [name, setting] : settings) {
-        std::size_t k = 0;
-        while (k < names.size() && !name.starts_with(names[k] + ".")) ++k;
-        if (k == names.size())
-          at.refuse(code::unknown_name, "it has no hyperparameter " + quoted(name) + ": each coordinate has a law, and its "
-                                        "hyperparameters have the name of the coordinate in front, as in " +
-                                            quoted(names.front() + ".sigma"));
-        d.laws[k].hyper(name.substr(names[k].size() + 1), setting);
-      }
-    } else {
-      d.laws.push_back(with_settings(b.law.value_or(named_distrib("mvgaussian")), settings));
-    }
+    at.placed([&] { detail_hyper::give_laws(b, d); });
     if (t.grouping >= 0) {
-      add(at, d, of_levels(t), levels_of(t));
+      const penalized_block& added = add(at, d, of_levels(t), levels_of(t));
+      std::vector<const term_sum*> equations;
+      for (const block_hyperparameter& h : added.table.hyperparameters)
+        equations.push_back(detail_hyper::equation_of(b, d, h));
+      if (std::ranges::any_of(equations, [](const term_sum* e) { return e != nullptr; }))
+        equations_.emplace(out_.blocks.size() - 1, block_equations{b.by, std::move(equations), {}});
       return;
     }
     const int size = static_cast<int>(names.size());
@@ -571,6 +574,86 @@ class penalty_lowering {
 
   // ---- hyperparameters
 
+  // The first row of each level. The levels without rows leave the block: an equation has no value there.
+  void find_level_rows(penalized_block& block, block_equations& e) {
+    const block_place at = place_of(block);
+    const names_list all = std::exchange(block.replicate_labels, {});
+    const auto read = [&](const std::string& column) {
+      std::vector<std::int32_t> level(static_cast<std::size_t>(data_.rows()));
+      data_.read_codes(column, level);
+      return level;
+    };
+    std::vector<std::int64_t> first(all.size(), -1);
+    const std::vector<std::int32_t> level = read(e.by);
+    for (const std::int64_t row : low_.rows)
+      if (const auto g = level[static_cast<std::size_t>(row)]; g >= 0 && first[static_cast<std::size_t>(g)] < 0)
+        first[static_cast<std::size_t>(g)] = row;
+
+    std::set<std::string> elsewhere;  // the levels that rows read through another column
+    for (const lowered_grouping& g : low_.groupings) {
+      if (g.factor != e.by || g.column == e.by) continue;
+      const std::vector<std::int32_t> other = read(g.column);
+      for (const std::int64_t row : low_.rows)
+        if (const auto c = other[static_cast<std::size_t>(row)]; c >= 0)
+          elsewhere.insert(data_.labels(g.column)[static_cast<std::size_t>(c)]);
+    }
+    names_list empty;
+    std::vector<std::vector<int>> replicates = std::exchange(block.replicates, {});
+    for (std::size_t g = 0; g < all.size(); ++g) {
+      if (first[g] >= 0) {
+        e.rows.push_back(first[g]);
+        block.replicates.push_back(std::move(replicates[g]));
+        block.replicate_labels.push_back(all[g]);
+        continue;
+      }
+      if (elsewhere.contains(all[g]))
+        at.refuse(code::missing_value, "the level " + quoted(all[g]) + " of " + quoted(e.by) + " has effects in the model and "
+                                       "no row of its own, so the equations of its hyperparameters have no value there",
+                  {}, {.column = e.by, .level = all[g]});
+      empty.push_back(all[g]);
+      for (std::size_t j = 0; j < replicates[g].size(); ++j) {
+        const block_law_entry& law = block.table.laws[block.table.laws.size() > 1 ? j : 0];
+        const std::size_t place = block.table.laws.size() > 1 ? 0 : j;
+        out_.held.push_back({replicates[g][j], law.location.empty() ? 0.0 : law.location[place]});
+      }
+    }
+    if (!empty.empty())
+      decide(at, "The effects of the levels of " + quoted(e.by) + " without rows are held at the centre of their law, whose "
+                 "hyperparameters have no value there: " + detail_names::listed_names(empty, empty.front()) + ".");
+  }
+
+  hyperparameter_source lower_equation(std::size_t b, std::size_t k, const block_equations& e) {
+    const block_place at = place_of(out_.blocks[b]);
+    const block_hyperparameter& h = out_.blocks[b].table.hyperparameters[k];
+    const detail_lowering::hyper_columns read =
+        at.placed([&] { return detail_lowering::lower_hyper_equation(m_, data_, *e.of[k], h.name, e.rows); });
+    for (const std::string& text : read.decisions) decide(at, text);
+    if (h.meaning.starts_with("free coordinate"))
+      decide(at, quoted(h.name) + " is a free coordinate of the matrix and not one of its entries: the coefficients of its "
+                 "equation have no reading of their own.");
+    hyperparameter_source source;
+    for (const detail_lowering::hyper_column& c : read.columns) {
+      if (!c.value.empty() && std::ranges::any_of(low_.coordinates, [&](const lowered_coordinate& other) {
+            return other.equation == c.value;
+          }))
+        at.refuse(code::unsupported_combination, "the equation of " + quoted(h.name) + " reads the value " + quoted(c.value) +
+                                                     ", which an equation of the model reads too: its coefficients would be "
+                                                     "on the criterion and in the predictors at once",
+                  "Declare another value with the same terms");
+      if (c.held) {
+        source.equation.push_back({-1, *c.held, c.weights});
+        continue;
+      }
+      const std::string& owner = c.value.empty() ? h.name : c.value;
+      int coordinate = static_cast<int>(out_.coordinates.size());
+      if (!c.value.empty()) coordinate = of_values_.try_emplace({c.value, c.term, c.label}, coordinate).first->second;
+      if (coordinate == static_cast<int>(out_.coordinates.size()))
+        out_.coordinates.push_back({owner + ": " + c.label, static_cast<int>(b), static_cast<int>(k), true});
+      source.equation.push_back({coordinate, 1.0, c.weights});
+    }
+    return source;
+  }
+
   void read_hyperparameters() {
     struct first_reader {
       const block_hyperparameter* parameter;
@@ -580,8 +663,14 @@ class penalty_lowering {
     for (std::size_t b = 0; b < out_.blocks.size(); ++b) {
       penalized_block& block = out_.blocks[b];
       const block_place at = place_of(block);
+      const auto with_equations = equations_.find(b);
+      if (with_equations != equations_.end()) find_level_rows(block, with_equations->second);
       for (std::size_t k = 0; k < block.table.hyperparameters.size(); ++k) {
         const block_hyperparameter& h = block.table.hyperparameters[k];
+        if (with_equations != equations_.end() && with_equations->second.of[k]) {
+          block.sources.push_back(lower_equation(b, k, with_equations->second));
+          continue;
+        }
         const std::string& name = h.setting.shared_name;
         if (const auto first = shared.find(name); !name.empty() && first != shared.end()) {
           // validate() has refused settings with one name that differ
@@ -608,6 +697,8 @@ class penalty_lowering {
   lowered_penalties out_;
   std::set<std::string> joined_;
   std::vector<flat_levels> flat_;
+  std::map<std::size_t, block_equations> equations_;  // by block
+  std::map<std::tuple<std::string, std::string, std::string>, int> of_values_;  // value, term and label: its coordinate
 };
 
 }  // namespace
@@ -624,16 +715,29 @@ std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penal
     numbers natural;
     for (std::size_t k = 0; k < b.sources.size(); ++k) {
       const hyperparameter_source& s = b.sources[k];
-      if (s.coordinate < 0 && !s.value)
+      if (s.coordinate < 0 && !s.value && s.equation.empty())
         at.refuse(code::missing_statement, "its hyperparameter " + quoted(b.table.hyperparameters[k].name) +
                                                " has candidate values, and none is chosen");
-      outer.push_back(s.coordinate < 0 ? -1 : first_outer + s.coordinate);
+      // that of an equation is given with it below
+      outer.push_back(!s.equation.empty() ? 0 : s.coordinate < 0 ? -1 : first_outer + s.coordinate);
       natural.push_back(s.value.value_or(std::numeric_limits<double>::quiet_NaN()));
     }
     auto own = at.placed([&] { return make_block_penalty_terms(b.table, b.replicates, outer, natural, b.matrices); });
+    if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); }))
+      own = detail_lowering::terms_with_equations(b, std::move(own), first_outer,
+                                                  first_outer + static_cast<int>(penalties.coordinates.size()));
     std::ranges::move(own, std::back_inserter(terms));
   }
   return terms;
+}
+
+std::vector<engine::penalty_hyperparameter> lowered_outer_hyperparameters(const lowered_penalties& penalties) {
+  std::vector<engine::penalty_hyperparameter> all;
+  for (const penalty_coordinate& c : penalties.coordinates)
+    all.push_back(c.coefficient ? engine::penalty_hyperparameter{}
+                                : engine_hyperparameter(penalties.blocks[static_cast<std::size_t>(c.block)]
+                                                            .table.hyperparameters[static_cast<std::size_t>(c.hyperparameter)]));
+  return all;
 }
 
 }  // namespace laplace::model

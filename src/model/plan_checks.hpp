@@ -107,7 +107,9 @@ class plan_check : public detail_validate::model_check {
   void add_role(const std::string& equation, const std::string& term, std::optional<coordinate_role> role,
                 const std::string& reason, std::int64_t count, std::vector<std::string> coefficients = {});
   void read_law_of(const placed& t);
-  void read_law(const planned_hyperparameter& place, const block_description& block);
+  // `b`: the block of the description, whose hyperparameters may have equations
+  void read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b = nullptr);
+  void read_equation(planned_hyperparameter& h, const term_sum& equation, const check_place& at);
   void read_block(const std::string& name, const coefficient_block& b);
   void choose_route();
   void check_kinks();
@@ -136,6 +138,8 @@ class plan_check : public detail_validate::model_check {
   std::set<std::string> feeds_location_;       // the named values that reach a location
   std::set<std::pair<std::string, const model_term*>> assigned_;  // the terms that have their role
   std::set<std::string> joined_done_;
+  std::set<std::string> values_in_predictors_;  // the named values that the equations of the model read
+  bool equations_ = false;                      // a hyperparameter has an equation
   std::int64_t ordinary_ = 0;                  // coefficients outside groupings
   std::pair<std::int64_t, std::string> largest_{0, {}};  // the term with most coefficients outside groupings
   std::map<std::string, std::int64_t> in_level_;          // coefficients in one level of each grouping

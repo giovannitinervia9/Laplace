@@ -23,10 +23,21 @@ enum class block_owner_kind {
 };
 
 /// \ingroup model_penalties
-/// \brief Where a hyperparameter of a penalized block is read. Neither member is set while it has candidates.
+/// \brief A column of the equation of a hyperparameter.
+struct equation_column {
+  int coordinate = -1;          ///< its coefficient in lowered_penalties::coordinates; -1: an offset or a held coefficient
+  double value = 1.0;           ///< the coefficient, when `coordinate` is -1
+  std::vector<double> weights;  ///< the numbers that multiply it, one per copy of penalized_block::replicates
+  bool operator==(const equation_column&) const = default;
+};
+
+/// \ingroup model_penalties
+/// \brief Where a hyperparameter of a penalized block is read. No member is set while it has candidates.
 struct hyperparameter_source {
   int coordinate = -1;          ///< estimated: its number in lowered_penalties::coordinates; -1 otherwise
   std::optional<double> value;  ///< held: its natural value. With candidates, whoever chooses one writes it here
+  /// With an equation: `default_link` of the hyperparameter of each copy is the sum of the columns times their coefficients.
+  std::vector<equation_column> equation{};
   bool operator==(const hyperparameter_source&) const = default;
 };
 
@@ -45,11 +56,12 @@ struct penalized_block {
 };
 
 /// \ingroup model_penalties
-/// \brief An estimated hyperparameter, once however many blocks read it.
+/// \brief An estimated hyperparameter, or a coefficient of its equation, once however many blocks read it.
 struct penalty_coordinate {
-  std::string name;        ///< the name that it is shared by, or the one that its law gives it
-  int block = 0;           ///< the first block that reads it: its table gives the scale, the domain and the start
-  int hyperparameter = 0;  ///< its number in that table
+  std::string name;          ///< the name that it is shared by, or the one that its law gives it; `sd: x` for a coefficient
+  int block = 0;             ///< the first block that reads it: its table gives the scale, the domain and the start
+  int hyperparameter = 0;    ///< its number in that table
+  bool coefficient = false;  ///< a coefficient of an equation, which has neither a natural scale nor a domain
   bool operator==(const penalty_coordinate&) const = default;
 };
 
@@ -57,7 +69,7 @@ struct penalty_coordinate {
 /// \brief The penalized blocks of a model.
 struct lowered_penalties {
   std::vector<penalized_block> blocks;          ///< in the order of lowered_model::terms
-  std::vector<penalty_coordinate> coordinates;  ///< the estimated hyperparameters, in the order met
+  std::vector<penalty_coordinate> coordinates;  ///< what the criterion has of the penalties, in the order met
   /// Coefficients that the fit must keep fixed besides lowered_model::held, because their law and the data leave them free.
   std::vector<held_coordinate> held;
   std::vector<lowering_decision> decisions;  ///< what was chosen
@@ -82,5 +94,10 @@ lowered_penalties lower_penalties(const model_description& model, const data_tab
 /// \throw laplace::model::model_error If a hyperparameter with candidates has no value, a value is outside its domain, or
 ///   a matrix is not symmetric and positive semidefinite.
 std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penalties& penalties, int first_outer);
+
+/// \ingroup model_penalties
+/// \brief The maps of `penalties.coordinates`, as the marginal criterion takes them: that of engine_hyperparameter() for a
+/// hyperparameter, the identity for a coefficient of an equation.
+std::vector<engine::penalty_hyperparameter> lowered_outer_hyperparameters(const lowered_penalties& penalties);
 
 }  // namespace laplace::model
