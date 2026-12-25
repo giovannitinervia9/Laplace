@@ -349,6 +349,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     d->criterion_hessian = std::move(o.criterion_hessian);
     d->mode_derivative = std::move(o.mode_derivative);
     d->information = std::move(o.information), d->penalty_curvature = std::move(o.penalty_curvature);
+    d->criterion_covariance = w.entries;
   } catch (const std::logic_error& e) {  // the engine refuses with invalid_argument, logic_error and out_of_range
     if (progress.thrown()) std::rethrow_exception(progress.thrown());
     throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d->plan.rows);

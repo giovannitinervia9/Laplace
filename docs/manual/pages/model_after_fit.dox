@@ -1,0 +1,100 @@
+/**
+\defgroup model_after_fit After a fit
+\brief The covariance of the estimates of a fitted model, and the law of the response on the rows of the fit and on new ones.
+
+A \ref laplace::model::fitted_model "fitted_model" answers these questions without the data of the fit. This page describes what the numbers are; \ref model_fits describes the fit and its tables. In the examples `lm` stands for the namespace `laplace::model`, and `f` is a fit of `mu ~ intercept + x` with a random effect of `g`.
+
+\code{.cpp}
+lm::data_table more;
+more.add_column("x", std::vector<double>{0.5, 2.0});
+more.add_factor("g", std::vector<int>{0, 1}, {"a", "new"});
+const lm::result_table p = f.predict(more, {.quantities = {lm::predicted_parameters(), lm::predicted_link_values()},
+                                            .new_levels = lm::new_level_rule::at_zero});
+const std::vector<double>& mean = p.numbers("mu");
+const std::vector<double>& log_sigma = p.numbers("link(sigma)");
+
+const lm::named_covariance c = f.covariance();
+const std::size_t n = c.names.row_count();  // c.values[a * n + b] is the covariance of the coefficients a and b
+\endcode
+
+## The covariance of the coefficients
+
+Let \f$\mathcal I\f$ be the observed information of the log-likelihood at the estimates and \f$H_S\f$ the second derivative of the penalties. `covariance()` returns entries of
+
+\f[
+P = (\mathcal I + H_S)^{-1}
+\f]
+
+over the integrated coefficients, each column by one solve with the sparse factor of \f$\mathcal I + H_S\f$. The numbers on the criterion are taken as known, at their estimates, and have no row here. In a fit by penalized likelihood every coefficient that is not held has a row.
+
+The coefficients are those that `coefficient_table()` shows. A constant that is shown with the mean of its smooths is the sum \f$w^\top x\f$ of several coordinates \f$x\f$ of the model, and its row has \f$w^\top P\f$. The square root of a diagonal entry is the standard error of the table, except for such a constant when one of its smooths is on the criterion: the table then adds the uncertainty of the criterion.
+
+| Coefficient | Its row and column |
+|---|---|
+| integrated | the covariances |
+| at the kink of its penalty, or not determined by the data | NaN; the others are computed with the coefficient at its kink held there |
+| held, or on the criterion | none |
+
+`terms` restricts the matrix to some terms, by the names of the column `term`; a name takes the term in every equation that has it. The matrix has 8 bytes per entry, so a model with many levels needs this argument. A penalty on sums of coefficients with one of the sums at its kink is refused.
+
+## The covariance of the numbers on the criterion
+
+`criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it.
+
+The two matrices are not blocks of one covariance: the first is conditional on the numbers of the second.
+
+## The law of each row
+
+`fitted_value_table()` gives the law of the rows of the fit, and `predict()` that of the rows of other data. Both tables have one row for each row of the data, in the same order. A row that the fit dropped for a missing value is NaN, and so is one of the new data under `missing_rule::drop_rows`; the default refuses it by column and row.
+
+| Quantity | Columns | Values |
+|---|---|---|
+| `predicted_parameters()` | `mu`, `sigma`, ... | the parameters of the law, on their natural scale |
+| `predicted_link_values()` | `link(mu)`, `link(sigma)`, ... | the values of the equations |
+
+A share and a probability of a point of mass are probabilities here, while `row_table()` has the number that the law reads. With \f$\eta_k\f$ the values of the equations of the shares that are parameters, the share \f$k\f$ is
+
+\f[
+\pi_k = \frac{e^{\eta_k}}{1 + \sum_j e^{\eta_j}} ,
+\f]
+
+and the last one, which is not a parameter, is what is left. The entries of a correlation matrix stay on the free scale of the matrix, where one entry alone has no natural value.
+
+A law with components has a column for each of them, `mu[1]` and `mu[2]`, also when they share an equation and the numbers are the same.
+
+| Law | Its other columns |
+|---|---|
+| mixture | `component_weight[k]`: the weight of component \f$k\f$ in the row |
+| latent classes | `component_weight[k]`: the probability of class \f$k\f$ before the responses of the level are seen, for a new level as for one of the fit |
+| hidden states | `state_probability[k]`: the probability of state \f$k\f$ given the earlier rows of the series |
+
+The last component has no column: its probability is what is left. Nothing here uses the response of the row itself, so these are not the probabilities that classify a row.
+
+A link value is computed from the terms of its equation, so it keeps its digits when the parameter is at an end of its domain to the last bit. If the equation has a formula, a curve or a smooth of a value, or if the model has a recursion, it is the link of the parameter, and it is infinite there.
+
+## New rows
+
+New data need the columns of the explanatory variables, the groupings and the data of the law, such as the number of trials. They need no response. Nothing is chosen again from them: the bases, the references and the levels are those of the fit (\ref model_lowering), so a row equal to one of the fit gets the same numbers. Beyond the interval of the fit, B-splines and Legendre polynomials go on as straight lines and periodic bases repeat.
+
+| `prediction_request` | Effects of the levels |
+|---|---|
+| `effects = conditional`, `new_levels = refuse` | the estimates; a level that the fit does not have is an error |
+| `effects = conditional`, `new_levels = at_zero` | the estimates, and zero for a new level |
+| `effects = at_zero` | zero for every level |
+
+With a link that is not linear, the parameter at effects equal to zero is not the mean of the parameter over the levels. A smooth and a penalized matrix are not effects of levels and keep their coefficients. A new level of a factor in a linear term has no coefficient and is always refused.
+
+With latent classes each row is read alone: the weights may differ between new rows of one level, which a fit does not allow.
+
+## Refusals
+
+| Code | When |
+|---|---|
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse |
+| `unknown_name` | a term, or a column that the new data do not have |
+| `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
+| `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
+| `capacity_exceeded` | a covariance that does not fit in memory |
+
+A prediction from a fit that has not converged is computed. `certificate()` says what the fit reached.
+*/

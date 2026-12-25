@@ -1,6 +1,7 @@
 // The tables of a fit, and the functions of result_table and fitted_model.
 #include "fit_setup.hpp"
 
+#include "after_fit/row_laws.hpp"
 #include "name_list.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
@@ -179,6 +180,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
   }
   columns.push_back({"log_density", v.log_density});
   d.rows = result_table(std::move(columns));
+  d.link_values = link_values_of_rows(s.lowered, o.x, v.parameters);
 }
 
 }  // namespace detail_fit

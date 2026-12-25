@@ -64,6 +64,7 @@ struct lowered_parameter {
   std::optional<double> held;  ///< the value at which the law holds it, on its natural scale
   int component = 0;           ///< the component or hidden state, counted from one, for a move the state left; 0: none
   int to = 0;                  ///< for a move, the state reached, counted from one; 0 otherwise
+  bool free_scale = false;     ///< whether the law reads the value of the equation itself, before the inverse of `link`
   bool operator==(const lowered_parameter&) const = default;
 };
 

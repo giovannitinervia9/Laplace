@@ -485,3 +485,5 @@ parent here, in tree order; the module pages define their groups without
 \ingroup model */
 /** \addtogroup model_fits
 \ingroup model */
+/** \addtogroup model_after_fit
+\ingroup model */

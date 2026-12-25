@@ -52,6 +52,8 @@ struct fitted_model_data {
   // For each smooth of `lowered`, curve after curve, the cross products of its design columns over the rows of the curve,
   // `columns` by `columns`. The columns are centred, except beside a numeric multiplier; empty for a smooth of a value.
   std::vector<std::vector<double>> smooth_products;
+  std::vector<double> criterion_covariance;      // the inverse of `criterion_hessian`, zero at a boundary; empty without a factor
+  std::vector<std::vector<double>> link_values;  // on the rows used, by parameter; empty: the column of `rows`
 };
 
 }  // namespace laplace::model

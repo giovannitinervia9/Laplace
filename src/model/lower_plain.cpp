@@ -360,9 +360,7 @@ class plain_lowering {
         refuse(model_error_code::unsupported_combination, source.equation, {},
                "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",
                "Leave the link out");
-      free_scale_.resize(table.size());
-      free_scale_[index] = own_scale;
-      lowered_parameter lowered{p.name, link, {}, p.component, p.to};
+      lowered_parameter lowered{p.name, link, {}, p.component, p.to, own_scale};
       if (const auto [at, added] = met.try_emplace(source.equation, index); !added) {
         out_.parameters[index] = out_.parameters[at->second];
         out_.parameters[index].component = p.component;
@@ -417,7 +415,7 @@ class plain_lowering {
       if (at == table.end()) at = std::ranges::find(table, name, &described_parameter::bare_name);
       const auto index = static_cast<std::size_t>(at - table.begin());
       lower_parameter(index);
-      if (!free_scale_[index]) return s.param_value[index];
+      if (!out_.parameters[index].free_scale) return s.param_value[index];
       if (out_.parameters[index].link.name == "alr")
         refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
                quoted(name) + " is a share, which depends on the equations of all the shares, and cannot be read in this version");
@@ -1483,7 +1481,6 @@ class plain_lowering {
   std::map<placed_term, std::vector<nonlinear_parameter>> curves_;  // with the equations left out, whose terms are read
   std::map<std::string, int> data_columns_;  // read by the nodes
   std::set<std::string> inner_equations_;
-  std::vector<bool> free_scale_;  // the parameters that the law reads on a scale of its own
   // what the engine holds: with one response its three capacities, with several the number of predictors alone
   int predictor_limit_ = engine::row_predictor_capacity;
   bool limited_ = true;

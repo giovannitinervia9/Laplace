@@ -300,7 +300,8 @@ target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::mode
 # operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such
 # as Laplace::compiled_laws.
 set(laplace_fit_sources src/model/fit.cpp src/model/fit_setup.cpp src/model/fit_certificate.cpp
-  src/model/fitted_tables.cpp src/model/fit_errors.cpp)
+  src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/after_fit/row_laws.cpp
+  src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp)
 laplace_kokkos_sources(${laplace_fit_sources})
 add_library(laplace_fit STATIC ${laplace_fit_sources})
 add_library(Laplace::fit ALIAS laplace_fit)

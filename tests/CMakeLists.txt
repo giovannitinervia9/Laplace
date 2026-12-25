@@ -832,7 +832,8 @@ add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)
 if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
   set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
     model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
-    model/test_fit_tables.cpp model/test_fit_errors.cpp)
+    model/test_fit_tables.cpp model/test_fit_errors.cpp
+    model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp)
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp)
     if(TARGET laplace_formula)
@@ -841,7 +842,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp)
+    list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_after_fit_components.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp ${laplace_tests_fit_sources})

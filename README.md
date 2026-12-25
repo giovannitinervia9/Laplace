@@ -149,7 +149,8 @@ src/model/             the data, the description of a model by name, its validat
                        standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
                        the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
                        builds the engine's model and finds its penalized blocks; fit*.cpp run the engine and
-                       write the tables of the fit
+                       write the tables of the fit; after_fit/ has the covariances and
+                       the predictions
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
                        laplace_tests_model, laplace_tests_laws, laplace_tests_fit)
   data/reference/      mpmath reference values, as hex doubles

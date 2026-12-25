@@ -1,0 +1,64 @@
+// What is asked of a fitted model on rows of data, and the covariances that it returns. Plain host data on the standard
+// library and laplace/model/.
+#pragma once
+
+#include <vector>
+
+#include <laplace/model/description.hpp>
+#include <laplace/model/plain_lowering.hpp>
+#include <laplace/model/result_table.hpp>
+
+namespace laplace::model {
+
+/// \ingroup model_after_fit
+/// \brief The kind of a predicted_quantity.
+enum class predicted_quantity_kind {
+  parameters,  ///< the parameters of the law, on their natural scale
+  link_values  ///< the values of their equations, before the inverse of the link
+};
+
+/// \ingroup model_after_fit
+/// \brief Something to compute for every row.
+struct predicted_quantity {
+  predicted_quantity_kind kind = predicted_quantity_kind::parameters;  ///< what
+  bool operator==(const predicted_quantity&) const = default;
+};
+
+/// \ingroup model_after_fit
+/// \brief The parameters of the law: a column for each, with its name, `mu[2]` for the second component of a law with components.
+inline predicted_quantity predicted_parameters() { return {predicted_quantity_kind::parameters}; }
+
+/// \ingroup model_after_fit
+/// \brief The values of the equations: a column `link(<parameter>)` for each parameter of the law.
+inline predicted_quantity predicted_link_values() { return {predicted_quantity_kind::link_values}; }
+
+/// \ingroup model_after_fit
+/// \brief How a prediction reads the effects of the levels of the groupings.
+enum class effect_reading {
+  conditional,  ///< at their estimates
+  at_zero       ///< all at zero, the centre of their law
+};
+
+/// \ingroup model_after_fit
+/// \brief What fitted_model::predict() computes, and from what.
+struct prediction_request {
+  std::vector<predicted_quantity> quantities{};         ///< what to compute; empty: predicted_parameters()
+  effect_reading effects = effect_reading::conditional;  ///< how the effects of the levels are read
+  new_level_rule new_levels = new_level_rule::refuse;   ///< a level that the fit does not have; with `effects` at zero no level is refused
+  missing_rule missing = missing_rule::refuse;          ///< a row with a missing value; `drop_rows` gives a row of NaN in its place
+};
+
+/// \ingroup model_after_fit
+/// \brief What a covariance of the coefficients takes as known.
+enum class covariance_kind {
+  conditional  ///< the numbers on the criterion, held at their estimates
+};
+
+/// \ingroup model_after_fit
+/// \brief A covariance matrix with the names of its rows.
+struct named_covariance {
+  result_table names;          ///< a row for each row of the matrix
+  std::vector<double> values;  ///< the matrix, symmetric, row after row; NaN where a variance does not exist
+};
+
+}  // namespace laplace::model

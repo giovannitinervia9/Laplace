@@ -11,6 +11,7 @@
 
 #include <laplace/model/description.hpp>
 #include <laplace/model/model_plan.hpp>
+#include <laplace/model/prediction_request.hpp>
 #include <laplace/model/result_table.hpp>
 
 namespace laplace::model {
@@ -166,6 +167,35 @@ class fitted_model {
   const model_description& description() const;
   /// The plan that the fit followed.
   const model_plan& plan() const;
+  /// \brief The covariance of the integrated coefficients, as coefficient_table() shows them.
+  ///
+  /// `names` has the columns `equation`, `term` and `label`. The numbers on the criterion are taken as known. A
+  /// coefficient without a standard error in coefficient_table() has NaN.
+  /// \param kind What is taken as known.
+  /// \param terms The terms, as coefficient_table() names them, in any equation; empty: all.
+  /// \throw laplace::model::model_error If the fit has not converged, if the coefficients asked for are all held or on the
+  ///   criterion, or if a sum of coefficients is at a kink (code `not_applicable`); for an unknown term (`unknown_name`);
+  ///   for a matrix that does not fit in memory (`capacity_exceeded`).
+  named_covariance covariance(covariance_kind kind = covariance_kind::conditional, const std::vector<std::string>& terms = {}) const;
+  /// \brief The covariance of the numbers on the criterion: the hyperparameters on their free scale, then the coefficients.
+  ///
+  /// `names` has the columns `equation`, `term` and `name`. A hyperparameter that several blocks share has the names of the
+  /// first. An estimate at the end of its domain has NaN, and the others are computed without it.
+  /// \throw laplace::model::model_error If the fit has not converged, has nothing on the criterion, or has a second
+  ///   derivative of the criterion without an inverse (code `not_applicable`).
+  named_covariance criterion_covariance() const;
+  /// \brief The law of each row of the data of the fit, one row for each of them, in their order; NaN for a row that the
+  ///   fit did not use.
+  /// \param quantities What to give; empty: predicted_parameters().
+  result_table fitted_value_table(const std::vector<predicted_quantity>& quantities = {}) const;
+  /// \brief The law of each row of new data, one row for each of them, in their order.
+  ///
+  /// The new data need the explanatory variables, the groupings and the data of the law, not the response.
+  /// \param data The new data.
+  /// \param request What to compute.
+  /// \throw laplace::model::model_error What lower_new_rows() refuses: a column that is missing or of another kind, a
+  ///   missing value, a new level, a model with a recursion or with hidden states.
+  result_table predict(const data_table& data, const prediction_request& request = {}) const;
 
   /// \brief Made by fit().
   explicit fitted_model(std::shared_ptr<const fitted_model_data> data) : data_(std::move(data)) {}

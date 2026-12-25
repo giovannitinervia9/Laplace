@@ -357,7 +357,7 @@ TEST_CASE("lowering: the data of a law and a point of mass") {
   // the law reads the logarithm of the ratio of the mass to the rest
   CHECK(m.spec.param_value == std::vector<int>{2, 1});
   CHECK(m.spec.nodes.size() == 1);
-  CHECK(m.parameters[1] == lm::lowered_parameter{"mass_at_0", lm::logit_map(), {}});
+  CHECK(m.parameters[1] == lm::lowered_parameter{"mass_at_0", lm::logit_map(), {}, 0, 0, true});
 }
 
 TEST_CASE("lowering: the parts of a model that are not sums of linear terms are refused") {
