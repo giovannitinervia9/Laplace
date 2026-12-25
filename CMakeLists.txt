@@ -251,9 +251,11 @@ target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 # It launches no kernel and names no law; the constraint of a smooth calls the dense linear algebra. The penalties of its
 # blocks (include/laplace/model/penalty_lowering.hpp) are those of Laplace::block_laws.
 laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
-  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
+  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp
+  src/model/new_rows.cpp)
 add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
-  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp)
+  src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp src/model/lower_penalties.cpp
+  src/model/new_rows.cpp)
 add_library(Laplace::lowering ALIAS laplace_lowering)
 target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_block_laws laplace_dense)
 if(TARGET laplace_formula)  # without it a formula or a curve is refused by name

@@ -108,6 +108,39 @@ engine::design_entries product_rows(const engine::design_entries& a, const engin
   return d;
 }
 
+// the rows of all the functions, those of the last margin varying fastest
+engine::design_entries unconstrained_rows(const std::vector<any_basis>& bases, const std::vector<lowered_margin>& margins,
+                                          const std::vector<std::vector<double>>& x) {
+  engine::design_entries all;
+  for (std::size_t m = 0; m < bases.size(); ++m) {
+    engine::design_entries rows =
+        with_basis(bases[m], [&](const auto& b) { return engine::design_basis(0, b, x[m], 0); });
+    all = m == 0 ? std::move(rows) : product_rows(all, rows, margins[m].dimension);
+  }
+  return all;
+}
+
+// from the rows of all the functions to those of the coefficients of `s`
+void constrain_rows(const lowered_smooth& s, engine::design_entries& rows) {
+  if (s.dropped_column >= 0)
+    for (int& c : rows.coefficient)
+      if (c == s.dropped_column) c = -1;
+  if (s.transform.empty()) return;
+  const std::size_t width = static_cast<std::size_t>(rows.width), n = rows.value.size() / width;
+  const std::size_t K = s.transform.size() / static_cast<std::size_t>(s.columns);
+  engine::design_entries kept;
+  kept.width = s.columns;
+  for (std::size_t i = 0; i < n; ++i)
+    for (int c = 0; c < s.columns; ++c) {
+      double v = 0.0;
+      for (std::size_t e = i * width; e < (i + 1) * width; ++e)
+        v += rows.value[e] * s.transform[static_cast<std::size_t>(c) * K + static_cast<std::size_t>(rows.coefficient[e])];
+      kept.value.push_back(v);
+      kept.coefficient.push_back(c);
+    }
+  rows = std::move(kept);
+}
+
 // the first K - 1 rows and columns of a K by K matrix
 std::vector<double> without_last(const std::vector<double>& s, int K) {
   std::vector<double> kept;
@@ -125,12 +158,10 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   for (std::size_t m = 0; m < margins.size(); ++m) {
     const lowered_margin margin = completed(margins[m], x[m], margins.size() > 1);
     bases.push_back(basis_of(margin));
-    engine::design_entries rows =
-        with_basis(bases.back(), [&](const auto& b) { return engine::design_basis(0, b, x[m], 0); });
-    out.rows = m == 0 ? std::move(rows) : product_rows(out.rows, rows, margin.dimension);
     out.smooth.margins.push_back(margin);
     K *= margin.dimension;
   }
+  out.rows = unconstrained_rows(bases, out.smooth.margins, x);
 
   // the penalty of each direction: the integral of the square of its operator, over the other directions too
   for (std::size_t m = 0; m < bases.size(); ++m) {
@@ -159,15 +190,14 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   if (bases.size() == 1 && (only == smooth_basis::bspline || only == smooth_basis::cyclic)) {
     // the functions sum to one, so without one of them they span the same curves up to a constant
     out.smooth.dropped_column = K - 1;
-    for (int& c : out.rows.coefficient)
-      if (c == K - 1) c = -1;
+    constrain_rows(out.smooth, out.rows);
     for (std::vector<double>& s : out.smooth.penalty) s = without_last(s, K);
     return out;
   }
 
   // the curves whose values at the rows sum to zero
   using matrix = Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::HostSpace>;
-  const std::size_t n = x.front().size(), width = static_cast<std::size_t>(out.rows.width);
+  const std::size_t n = x.front().size();
   matrix mean("laplace::model::smooth_constraint", 1, K);
   for (std::size_t e = 0; e < out.rows.value.size(); ++e)
     mean(0, out.rows.coefficient[e]) += out.rows.value[e] / static_cast<double>(n);
@@ -175,16 +205,6 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   if (!transform.status().success) throw std::invalid_argument("the constraint of the curve could not be solved");
   const auto& T = transform.matrix();
   const int q = K - 1;
-  engine::design_entries rows;
-  rows.width = q;
-  for (std::size_t i = 0; i < n; ++i)
-    for (int c = 0; c < q; ++c) {
-      double v = 0.0;
-      for (std::size_t e = i * width; e < (i + 1) * width; ++e) v += out.rows.value[e] * T(out.rows.coefficient[e], c);
-      rows.value.push_back(v);
-      rows.coefficient.push_back(c);
-    }
-  out.rows = std::move(rows);
   for (std::vector<double>& s : out.smooth.penalty) {
     std::vector<double> reduced(static_cast<std::size_t>(q) * q);
     transform.congruence(s.data(), reduced.data());
@@ -192,7 +212,16 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   }
   for (int c = 0; c < q; ++c)
     for (int k = 0; k < K; ++k) out.smooth.transform.push_back(T(k, c));
+  constrain_rows(out.smooth, out.rows);
   return out;
+}
+
+engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x) {
+  std::vector<any_basis> bases;
+  for (const lowered_margin& m : smooth.margins) bases.push_back(basis_of(m));
+  engine::design_entries rows = unconstrained_rows(bases, smooth.margins, x);
+  constrain_rows(smooth, rows);
+  return rows;
 }
 
 }  // namespace laplace::model::detail_lowering

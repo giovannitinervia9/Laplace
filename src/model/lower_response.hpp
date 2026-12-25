@@ -4,6 +4,7 @@
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/plain_lowering.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
@@ -24,5 +25,9 @@ void add_box_cox_nodes(engine::row_model_spec& s);
 
 // From the first column of the response in `out.spec.y` to the interval and the window of each row.
 void lower_observed_intervals(const response_description& r, const column_reader& column, lowered_model& out);
+
+// The response of `rows` rows of which nothing was observed: the interval of the whole line, in a window that has only the
+// constant bounds of the law.
+void lower_unobserved_rows(std::size_t rows, lowered_model& out);
 
 }  // namespace laplace::model::detail_lowering

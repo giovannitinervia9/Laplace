@@ -28,7 +28,7 @@ mu | random(g) | g[a]
 mu | random(g) | g[b]
 \endcode
 
-The function is in the CMake target `Laplace::lowering`. It is host code that launches no kernel, but Kokkos must be initialized. A description is first checked by \ref model_validation "validate()", whose rows it takes; what is checked there is not checked again.
+Its functions are in the CMake target `Laplace::lowering`. They are host code that launches no kernel, but Kokkos must be initialized. A description is first checked by \ref model_validation "validate()", whose rows it takes; what is checked there is not checked again.
 
 ## Parameters
 
@@ -189,6 +189,26 @@ The levels of one recursion have starts of the same kind.
 ### Terms inside the step
 
 They are linear terms, at most 16 coefficients for all the levels. The value of a column in a row enters the state of the next row of the series. A factor takes the coding `treatment` or `sum`, because the constant is that of the equation.
+
+## New rows
+
+\ref laplace::model::lower_new_rows "lower_new_rows()" builds the engine's model of other data in the coordinates of a model already lowered. Lowering the new data by itself would choose the ends of the bases, the levels and the references again, and its coordinates would not be those of the fit.
+
+\code{.cpp}
+lm::data_table more;
+more.add_column("x", std::vector<double>{2.5, 6.0});
+more.add_factor("g", std::vector<int>{0, 1}, std::vector<std::string>{"b", "c"});
+const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_level_rule::at_zero);
+\endcode
+
+`columns` lists the columns that new data must have, each of the kind and width it had in the fit: those that the terms and the formulas read and the `size` of a law, but not the response, its limits or the weights. Any matrix may be given dense or sparse. `data.complete_rows()` on their names gives the rows that can be used, and a used row with a missing or infinite value is refused.
+
+- Levels are matched by label. Their order and their codes may be others, and levels that no row uses do not matter.
+- A level without coefficients in a `linear_term()` or in a smooth by a factor is refused, also when the factor of the fit had it without rows.
+- A level that a grouping does not have is refused. With `new_level_rule::at_zero`, its effects are zero in that row, and those of the other groupings stay.
+- Beyond the interval of the fit, or the `range` of a smooth of a value, B-splines and Legendre polynomials go on as straight lines, and periodic bases repeat.
+
+Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion is refused: the state of a row depends on the rows before it.
 
 ## What was chosen
 

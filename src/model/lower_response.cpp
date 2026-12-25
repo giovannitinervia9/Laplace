@@ -2,6 +2,8 @@
 // and a Box-Cox transform is a pair of nodes that read the exponent and a column with the response.
 #include "lower_response.hpp"
 
+#include <laplace/model/compiled_forms.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -15,24 +17,10 @@ namespace {
 using numbers = std::vector<double>;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
-// the numbers after `after` and up to `up_to`
-struct open_closed_interval {
-  double after = -infinity, up_to = infinity;
-};
-
-open_closed_interval bounds_of(const truncation_bounds& b) {
-  open_closed_interval w;
-  if (b.above) w.after = *b.above;
-  if (b.from) w.after = std::nextafter(*b.from, -infinity);
-  if (b.to) w.up_to = *b.to;
-  if (b.below) w.up_to = std::nextafter(*b.below, -infinity);
-  return w;
-}
-
 void add_window(numbers entry, numbers exit, numbers upper, lowered_model& out) {
   // The mass of a point is added to a truncated law, so the bounds of such a law are not those of the response.
   if (out.law.truncation && out.law.atoms.empty() && !out.law.components) {
-    const open_closed_interval w = bounds_of(*out.law.truncation);
+    const constant_window w = truncation_window(*out.law.truncation);
     for (double& e : entry) e = std::max(e, w.after);
     for (double& e : exit) e = std::min(e, w.up_to);
     out.law.truncation.reset();
@@ -120,6 +108,11 @@ void lower_observed_intervals(const response_description& r, const column_reader
   }
   add_window(r.entry_column.empty() ? numbers(n, -infinity) : column(r.entry_column),
              r.exit_column.empty() ? numbers(n, infinity) : column(r.exit_column), std::move(upper), out);
+}
+
+void lower_unobserved_rows(std::size_t rows, lowered_model& out) {
+  out.spec.y.assign(rows, -infinity);
+  add_window(numbers(rows, -infinity), numbers(rows, infinity), numbers(rows, infinity), out);
 }
 
 }  // namespace detail_lowering

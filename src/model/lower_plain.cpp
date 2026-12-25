@@ -3,18 +3,22 @@
 // One walk over the equations, in the order of the law's parameters, gives the coordinates without a grouping their
 // numbers and the rows of every term. The coordinates of the groupings follow, and their number depends on the whole
 // model, so their rows are kept aside and written at the end.
+//
+// lower_new_rows() is the same walk with a pointer to the model of the fit: what is chosen from the data comes from there.
 #include "engine_map.hpp"
 #include "lower_nonlinear.hpp"
 #include "lower_recursion.hpp"
 #include "lower_response.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
+#include "new_rows.hpp"
 
 #include <laplace/engine/row_model.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/plain_lowering.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -77,11 +81,14 @@ struct grouping_plan {
 
 class plain_lowering {
  public:
-  plain_lowering(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows)
-      : m_(m), data_(data), rows_(rows) {}
+  // `fitted`: the model whose choices are to be kept; none: they are made here
+  plain_lowering(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+                 const lowered_model* fitted = nullptr, new_level_rule new_levels = new_level_rule::refuse)
+      : m_(m), data_(data), rows_(rows), fitted_(fitted), new_levels_(new_levels) {}
 
   lowered_model run() {
     refuse_what_is_not_plain();
+    if (fitted_) detail_lowering::check_new_columns(*fitted_, data_, rows_);
     lower_response();
     lower_parameters();
     find_recursion();
@@ -105,6 +112,12 @@ class plain_lowering {
     lower_groupings(placed);
     if (recursion_) finish_recursion();
     find_parameters(read);
+    if (fitted_) {
+      if (out_.coordinates != fitted_->coordinates || out_.nonlinear_terms != fitted_->nonlinear_terms) another_model();
+      out_.smooths = fitted_->smooths, out_.factors = fitted_->factors, out_.columns = fitted_->columns;
+      out_.held = fitted_->held, out_.decisions = fitted_->decisions;
+      return std::move(out_);
+    }
     for (const auto& [t, r] : term_rows_) hold_coefficients(t);
     std::ranges::sort(out_.held, {}, &held_coordinate::coordinate);
     return std::move(out_);
@@ -129,7 +142,15 @@ class plain_lowering {
     out_.decisions.push_back({equation, term, std::move(text)});
   }
 
+  [[noreturn]] static void another_model() {
+    throw std::invalid_argument("lower_new_rows: `fitted` is not the lowering of `model`");
+  }
+
   void refuse_what_is_not_plain() const {
+    if (fitted_ && fitted_->recursion)
+      throw model_error(model_error_code::unsupported_combination, {},
+                        "new rows of a model with a recursion: their state depends on the rows before them, and it is not "
+                        "computed in this version");
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
@@ -139,7 +160,17 @@ class plain_lowering {
 
   // ---- the columns, at the rows kept
 
+  // records a column that new rows need as well
+  void needed(const std::string& name) {
+    if (std::ranges::find(out_.columns, name, &lowered_column::name) == out_.columns.end())
+      out_.columns.push_back({name, data_.kind(name), data_.width(name)});
+  }
   const numbers& column(const std::string& name) {
+    needed(name);
+    return column_of_response(name);
+  }
+  // the same for the response, its limits and the weights, which new rows do not need
+  const numbers& column_of_response(const std::string& name) {
     const auto [at, added] = columns_.try_emplace(name);
     if (added) {
       numbers all(static_cast<std::size_t>(data_.rows()));
@@ -148,7 +179,8 @@ class plain_lowering {
     }
     return at->second;
   }
-  std::vector<int> codes(const std::string& name) const {
+  std::vector<int> codes(const std::string& name) {
+    needed(name);
     std::vector<std::int32_t> all(static_cast<std::size_t>(data_.rows()));
     data_.read_codes(name, all);
     std::vector<int> kept;
@@ -162,7 +194,21 @@ class plain_lowering {
     std::vector<std::string> labels;
     std::vector<int> code;
   };
-  used_levels levels_with_rows(const std::string& name, const placed_term& t) {
+  // `known`: those of the fit; null: they are found
+  used_levels levels_with_rows(const std::string& name, const placed_term& t, const std::vector<std::string>* known) {
+    if (known) {
+      used_levels u{*known, places_among(*known, name)};
+      if (const auto at = std::ranges::find(u.code, -1); at != u.code.end()) {
+        const auto i = static_cast<std::size_t>(at - u.code.begin());
+        const std::string level = label_of(name, i);
+        throw model_error(model_error_code::unknown_label,
+                          {.parameter = t.equation, .term = identifier(t), .column = name, .level = level, .row = rows_[i] + 1},
+                          "equation of " + quoted(t.equation) + ", term " + quoted(identifier(t)) + ": the level " + quoted(level) +
+                              " of " + quoted(name) + " in row " + std::to_string(rows_[i] + 1) +
+                              " has no coefficients, because no row of the fit had it");
+      }
+      return u;
+    }
     used_levels u;
     u.code = codes(name);
     const std::vector<std::string>& all = data_.labels(name);
@@ -183,6 +229,23 @@ class plain_lowering {
     return u;
   }
 
+  // the place among `levels` of the level that `name` gives to each row, by label; -1: it is not there
+  std::vector<int> places_among(const std::vector<std::string>& levels, const std::string& name) {
+    std::map<std::string, int> place;
+    for (std::size_t l = 0; l < levels.size(); ++l) place.emplace(levels[l], static_cast<int>(l));
+    std::vector<int> of_code;
+    for (const std::string& label : data_.labels(name)) {
+      const auto at = place.find(label);
+      of_code.push_back(at == place.end() ? -1 : at->second);
+    }
+    std::vector<int> places = codes(name);
+    for (int& c : places) c = of_code[static_cast<std::size_t>(c)];
+    return places;
+  }
+  std::string label_of(const std::string& name, std::size_t i) {
+    return data_.labels(name)[static_cast<std::size_t>(codes(name)[i])];
+  }
+
   // ---- the response and the parameters of its law
 
   void lower_response() {
@@ -192,19 +255,34 @@ class plain_lowering {
     // the second column of a censored response is an end or an event
     const std::size_t dimension = r.kind == response_kind::columns ? r.columns.size() : 1;
     s.response_dimension = static_cast<int>(dimension);
+    if (fitted_ && fitted_->spec.y.size() < dimension) another_model();
     for (std::size_t i = 0; i < rows_.size(); ++i)
-      for (std::size_t k = 0; k < dimension; ++k) s.y.push_back(column(r.columns[k])[i]);
-    if (!m_.weights.empty()) s.weight = column(m_.weights);
+      for (std::size_t k = 0; k < dimension; ++k)
+        s.y.push_back(fitted_ ? fitted_->spec.y[k] : column_of_response(r.columns[k])[i]);
+    if (!m_.weights.empty() && !fitted_) s.weight = column_of_response(m_.weights);
     const distrib_catalogue_entry& entry = distrib_catalogue().entry(m_.distrib->name);
     if (entry.vector) return;  // a multinomial law of size 0 reads the trials of a row from its counts, checked by validate()
     for (const distrib_data_field& field : entry.data_fields) {
       s.distrib_data.push_back(static_cast<int>(s.data_column.size()));
       s.data_column.push_back(column(r.fields.at(field.name)));
+      if (fitted_ && field.name == "size") check_new_size(r.fields.at(field.name), s.data_column.back());
+    }
+    if (fitted_) {
+      if (fitted_->windowed) detail_lowering::lower_unobserved_rows(rows_.size(), out_);
+      return;
     }
     const bool exact = r.kind == response_kind::columns || r.kind == response_kind::box_cox;
     if (!exact || !r.entry_column.empty() || !r.exit_column.empty())
       detail_lowering::lower_observed_intervals(
-          r, [this](const std::string& name) -> const numbers& { return column(name); }, out_);
+          r, [this](const std::string& name) -> const numbers& { return column_of_response(name); }, out_);
+  }
+
+  void check_new_size(const std::string& name, const numbers& size) const {
+    for (std::size_t i = 0; i < size.size(); ++i)
+      if (size[i] < 0.0 || size[i] != std::floor(size[i]))
+        throw model_error(model_error_code::invalid_number, {.column = name, .row = rows_[i] + 1},
+                          "`size` must be an integer from 0 on, and column " + quoted(name) + " is " +
+                              detail_names::number_text(size[i]) + " in row " + std::to_string(rows_[i] + 1));
   }
 
   static const term_sum& constant() {
@@ -635,6 +713,7 @@ class plain_lowering {
   };
 
   void add_columns(const std::string& name, column_rows& out) {
+    needed(name);
     const int first = static_cast<int>(out.labels.size());
     const std::size_t n = rows_.size();
     if (data_.kind(name) == column_kind::numeric) {
@@ -675,7 +754,16 @@ class plain_lowering {
   }
 
   void add_factor(const std::string& name, factor_coding coding, const placed_term& t, column_rows& out) {
-    const used_levels u = levels_with_rows(name, t);
+    const std::vector<std::string>* known = nullptr;
+    if (fitted_) {
+      const auto at = std::ranges::find_if(fitted_->factors, [&](const lowered_factor& f) {
+        return f.equation == t.equation && f.term == identifier(t) && f.column == name;
+      });
+      if (at == fitted_->factors.end()) another_model();
+      known = &at->levels;
+    }
+    const used_levels u = levels_with_rows(name, t, known);
+    out_.factors.push_back({t.equation, identifier(t), name, u.labels, coding});
     const int first = static_cast<int>(out.labels.size()), L = static_cast<int>(u.labels.size());
     if (L < 2 && coding != factor_coding::full)
       refuse(model_error_code::not_identified, t.equation, identifier(t),
@@ -745,12 +833,20 @@ class plain_lowering {
     std::vector<numbers> x;
     for (const std::string& name : names) x.push_back(column(name));
     detail_lowering::smooth_rows r;
-    try {
-      r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t));
-    } catch (const model_error& e) {
-      refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
-    } catch (const std::invalid_argument& e) {
-      refuse(model_error_code::invalid_number, t.equation, identifier(t), e.what());
+    if (fitted_) {
+      const auto at = std::ranges::find_if(fitted_->smooths, [&](const lowered_smooth& s) {
+        return s.equation == t.equation && s.term == identifier(t);
+      });
+      if (at == fitted_->smooths.end() || at->margins.size() != x.size()) another_model();
+      r = {*at, detail_lowering::smooth_rows_at(*at, x)};
+    } else {
+      try {
+        r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t));
+      } catch (const model_error& e) {
+        refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
+      } catch (const std::invalid_argument& e) {
+        refuse(model_error_code::invalid_number, t.equation, identifier(t), e.what());
+      }
     }
     lowered_smooth& s = r.smooth;
     for (std::size_t m = 0; m < names.size(); ++m) s.margins[m].column = names[m];
@@ -762,7 +858,7 @@ class plain_lowering {
     };
     const std::size_t width = static_cast<std::size_t>(r.rows.width);
     if (!by.empty() && is_factor(by)) {
-      const used_levels u = levels_with_rows(by, t);
+      const used_levels u = levels_with_rows(by, t, fitted_ ? &s.levels : nullptr);
       s.levels = u.labels, s.curves = static_cast<int>(u.labels.size());
       for (const std::string& level : u.labels) add_labels(by + "[" + level + "], ");
       for (std::size_t e = 0; e < r.rows.coefficient.size(); ++e)
@@ -883,33 +979,46 @@ class plain_lowering {
     return out;
   }
 
-  // the level of `factor` in each row, given by `column` with labels of its own
-  std::vector<int> levels_by_label(const std::string& factor, const std::string& column) const {
-    std::vector<int> group = codes(column);
-    if (column == factor) return group;
-    const std::vector<std::string>&own = data_.labels(column), &levels = data_.labels(factor);
-    for (int& g : group) {
-      const auto at = std::ranges::find(levels, own[static_cast<std::size_t>(g)]);
-      if (at == levels.end())
-        throw model_error(model_error_code::unknown_label, {.column = column, .level = own[static_cast<std::size_t>(g)]},
-                          "the level " + quoted(own[static_cast<std::size_t>(g)]) + " of " + quoted(column) +
-                              " is not a level of " + quoted(factor));
-      g = static_cast<int>(at - levels.begin());
-    }
-    return group;
+  // the level of the grouping in each row, matched by label; -1: a new one, whose effects are zero
+  std::vector<int> levels_by_label(const lowered_grouping& g) {
+    std::vector<int> group = places_among(g.levels, g.column);
+    const auto at = std::ranges::find(group, -1);
+    if (at == group.end() || (fitted_ && new_levels_ == new_level_rule::at_zero)) return group;
+    const auto i = static_cast<std::size_t>(at - group.begin());
+    const std::string level = label_of(g.column, i);
+    const std::string text = "the level " + quoted(level) + " of " + quoted(g.column);
+    if (fitted_)
+      throw model_error(model_error_code::unknown_label, {.column = g.column, .level = level, .row = rows_[i] + 1},
+                        text + " in row " + std::to_string(rows_[i] + 1) + " is not a level of " + quoted(g.factor) + " in the fit",
+                        "Give `new_level_rule::at_zero` to take its effects at zero");
+    throw model_error(model_error_code::unknown_label, {.column = g.column, .level = level},
+                      text + " is not a level of " + quoted(g.factor));
+  }
+
+  // the levels of a factor with a grouping, those without rows included
+  const std::vector<std::string>& levels_of(const std::string& factor) const {
+    return fitted_ ? fitted_grouping(factor)->levels : data_.labels(factor);
+  }
+  std::vector<lowered_grouping>::const_iterator fitted_grouping(const std::string& factor) const {
+    const auto at = std::ranges::find(fitted_->groupings, factor, &lowered_grouping::factor);
+    if (at == fitted_->groupings.end()) another_model();
+    return at;
   }
 
   void lower_groupings(const std::vector<std::pair<int, const term_rows*>>& placed) {
     // the grouping with the most levels comes first, the one that the engine eliminates block by block
-    std::ranges::stable_sort(groupings_, std::ranges::greater{},
-                             [&](const grouping_plan& g) { return data_.labels(g.factor).size(); });
+    if (fitted_)
+      std::ranges::sort(groupings_, {}, [&](const grouping_plan& g) { return fitted_grouping(g.factor); });
+    else
+      std::ranges::stable_sort(groupings_, std::ranges::greater{},
+                               [&](const grouping_plan& g) { return data_.labels(g.factor).size(); });
     std::map<std::pair<std::string, std::string>, int> index;  // factor and column, engine's grouping
     int coordinate = out_.spec.n_global;
     for (grouping_plan& g : groupings_) {
       // its own column is the first if any row reads it; otherwise the first that names its levels
       if (const auto own = std::ranges::find(g.columns, g.factor); own != g.columns.end())
         std::rotate(g.columns.begin(), own, own + 1);
-      const std::vector<std::string>& levels = data_.labels(g.factor);
+      const std::vector<std::string>& levels = levels_of(g.factor);
       index[{g.factor, g.columns.front()}] = static_cast<int>(out_.groupings.size());
       out_.groupings.push_back({g.factor, g.columns.front(), levels, coordinate, g.width, -1});
       for (const std::string& level : levels)
@@ -936,10 +1045,13 @@ class plain_lowering {
     for (const auto& [term, factor] : grouped_terms_) out_.terms[term].grouping = index.at({factor, column_of(factor)});
 
     engine::row_model_spec& s = out_.spec;
+    std::vector<std::vector<int>> found;  // by grouping: the level of each row, -1 for a new one
     for (int k = 0; k < count; ++k) {
       const lowered_grouping& g = out_.groupings[static_cast<std::size_t>(k)];
       engine::row_grouping r;
-      r.group = levels_by_label(g.factor, g.column);
+      found.push_back(levels_by_label(g));
+      // every row has a level for the engine; one whose own is new reads no coordinate of it
+      for (const int level : found.back()) r.group.push_back(std::max(level, 0));
       r.n_groups = static_cast<int>(g.levels.size()), r.width = g.width, r.block = g.read_from;
       if (k == 0)
         s.group = std::move(r.group), s.n_groups = r.n_groups, s.group_width = r.width;
@@ -952,6 +1064,9 @@ class plain_lowering {
           if (index.at({l.factor, l.column}) != k) continue;
           s.design.push_back(k == 0 ? engine::design_group_effect(s, p, l.value, l.place)
                                     : engine::design_crossed_effect(s, k, p, l.value, l.place));
+          const std::vector<int>& level = found[static_cast<std::size_t>(k)];
+          for (std::size_t i = 0; i < level.size(); ++i)
+            if (level[i] < 0) s.design.back().coefficient[i] = -1;
         }
   }
 
@@ -1216,6 +1331,8 @@ class plain_lowering {
   const model_content& m_;
   const data_table& data_;
   const std::vector<std::int64_t>& rows_;
+  const lowered_model* fitted_;
+  new_level_rule new_levels_;
   lowered_model out_;
   std::vector<std::vector<placed_term>> equations_;  // one per linear predictor
   std::map<std::vector<placed_term>, int> values_;
@@ -1250,6 +1367,11 @@ class plain_lowering {
 lowered_model lower_plain_model(const model_description& model, const data_table& data,
                                 const std::vector<std::int64_t>& rows) {
   return plain_lowering(model.content(), data, rows).run();
+}
+
+lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
+                             const std::vector<std::int64_t>& rows, new_level_rule new_levels) {
+  return plain_lowering(model.content(), data, rows, &fitted, new_levels).run();
 }
 
 }  // namespace laplace::model

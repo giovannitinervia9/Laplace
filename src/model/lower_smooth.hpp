@@ -19,4 +19,7 @@ struct smooth_rows {
 smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const std::vector<std::vector<double>>& x,
                              bool without_constant);
 
+// The rows of the same curve at other values: the ends of the basis and the constraint are those of `smooth`.
+engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x);
+
 }  // namespace laplace::model::detail_lowering

@@ -108,6 +108,26 @@ struct lowered_smooth {
 };
 
 /// \ingroup model_lowering
+/// \brief A factor of a `linear_term()` and the levels that have coefficients.
+struct lowered_factor {
+  std::string equation;                             ///< as in lowered_coordinate
+  std::string term;                                 ///< as in lowered_coordinate
+  std::string column;                               ///< the factor
+  std::vector<std::string> levels;                  ///< the labels of the levels with rows, in their order
+  factor_coding coding = factor_coding::treatment;  ///< the coding, which says which of `levels` is the reference
+  bool operator==(const lowered_factor&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A column that new rows must have.
+struct lowered_column {
+  std::string name;                         ///< its name
+  column_kind kind = column_kind::numeric;  ///< its kind
+  std::int64_t width = 1;                   ///< the number of its columns, for a matrix
+  bool operator==(const lowered_column&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief A parameter of a formula or of a curve.
 struct lowered_nonlinear_parameter {
   std::string name;             ///< its name in the formula or in the curve
@@ -181,6 +201,8 @@ struct lowered_model {
   std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met
   std::vector<lowered_grouping> groupings;      ///< the groupings, in the engine's order
   std::vector<lowered_smooth> smooths;          ///< the smooths, in the order met
+  std::vector<lowered_factor> factors;          ///< the factors of linear terms, in the order met
+  std::vector<lowered_column> columns;          ///< the columns read, but for the response, its limits and the weights
   std::vector<lowered_nonlinear_term> nonlinear_terms;  ///< the formulas and the curves, in the order of their nodes
   /// the knots that `spec.smooths` points at, shared by the copies of the model: keep one as long as `spec`
   std::vector<std::shared_ptr<const basis::bspline_basis_owner>> value_bases;
@@ -204,6 +226,34 @@ struct lowered_model {
 ///   more parameters, predictors, nodes or groupings than the engine holds.
 lowered_model lower_plain_model(const model_description& model, const data_table& data,
                                 const std::vector<std::int64_t>& rows);
+
+/// \ingroup model_lowering
+/// \brief What lower_new_rows() does with a level of a grouping that the fit does not have.
+enum class new_level_rule {
+  refuse,  ///< An error that names the level.
+  at_zero  ///< Its effects are zero, the centre of their law.
+};
+
+/// \ingroup model_lowering
+/// \brief Builds the engine's model of new rows in the coordinates of a model already lowered.
+///
+/// Nothing is chosen again from the new rows: the bases and their constraints, the levels, the references and the order of
+/// the groupings are those of `fitted`, and levels are matched by label. Of the data only `fitted.columns` are read, so the
+/// new rows need no response. In its place every row has that of the first row of `fitted`, or the interval of the whole line
+/// if `fitted.windowed`; a window then has only the constant bounds of the law. The rows have no weights. Everything in the
+/// result other than `spec` equals `fitted`, except that `value_bases` are the result's own.
+/// \param model The description that `fitted` was built from.
+/// \param fitted What lower_plain_model() returned for the data of the fit. Of its `spec` only the response of the first
+///   row and `response_dimension` are read.
+/// \param data The new data.
+/// \param rows The rows of `data` to use, counted from zero, complete in `fitted.columns` (data_table::complete_rows()).
+/// \param new_levels What to do with a level of a grouping that is not in `fitted`.
+/// \throw laplace::model::model_error For a column that is missing, of another kind or width, or without a finite value in
+///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion (code
+///   `unsupported_combination`).
+/// \throw std::invalid_argument If `fitted` is not the lowering of `model`.
+lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
+                             const std::vector<std::int64_t>& rows, new_level_rule new_levels = new_level_rule::refuse);
 
 /// \ingroup model_lowering
 /// \brief Writes a response observed exactly in the form of a censored one, for a law that is compiled only in that form.
