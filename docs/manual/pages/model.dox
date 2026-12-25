@@ -46,7 +46,7 @@ A law is given by name, with \ref laplace::model::named_distrib "named_distrib()
 
 The properties are not a nesting, and the order in which they are called has no meaning, except that the points of mass are kept in the order given. Two contradictory statements are refused with \ref laplace::model::model_error "model_error": a second truncation, transformation or set of components, a truncation without a bound or with two bounds on the same side, and fewer than two components.
 
-A vector law is \ref laplace::model::mvgaussian_distrib "mvgaussian_distrib()", \ref laplace::model::mvstudent_distrib "mvstudent_distrib()", \ref laplace::model::multinomial_distrib "multinomial_distrib()", \ref laplace::model::dirichlet_distrib "dirichlet_distrib()", or \ref laplace::model::copula_distrib "copula_distrib()", which joins laws of any name through a correlation. The functions whose names end in `_structure` and `_correlation` describe the matrices.
+A vector law is \ref laplace::model::mvgaussian_distrib "mvgaussian_distrib()", \ref laplace::model::mvstudent_distrib "mvstudent_distrib()", \ref laplace::model::multinomial_distrib "multinomial_distrib()", \ref laplace::model::dirichlet_distrib "dirichlet_distrib()", or \ref laplace::model::copula_distrib "copula_distrib()", which joins continuous laws of one number through a correlation. A correlation alone gives the Gaussian copula, and \ref laplace::model::student_coupling "student_coupling(correlation)" in its place gives the Student t copula, whose degrees of freedom are the parameter `nu`. The functions whose names end in `_structure` and `_correlation` describe the matrices.
 
 ## Equations
 

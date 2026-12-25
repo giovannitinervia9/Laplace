@@ -61,7 +61,7 @@ bool enter_vector_laws() {
   distrib_catalogue().add(std::move(dirichlet));
 
   distrib_catalogue_entry copula = vector_entry("copula", -inf, inf);
-  copula.takes_margins = true;
+  copula.takes_margins = copula.has_start_value = true;  // each margin has the start of its own law
   distrib_catalogue().add(std::move(copula));
   return true;
 }

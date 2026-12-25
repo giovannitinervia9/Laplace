@@ -844,9 +844,12 @@ void model_check::check_block(const std::string& name, const coefficient_block& 
   for (const block_coordinate& c : b.coordinates)
     if (c.law) check_block_law(*c.law, inside(at, "coordinate " + quoted(c.name)));
   if (b.coupling) {
-    if (b.coupling->name != "gaussian")
+    if (b.coupling->name == "student")
+      refuse(model_error_code::unsupported_combination, at,
+             "the copula `student` joins the columns of a response; the coordinates of a block are joined by `gaussian`");
+    else if (b.coupling->name != "gaussian")
       refuse(model_error_code::unknown_name, at,
-             "there is no copula " + quoted(b.coupling->name) + "; the only one is `gaussian`");
+             "there is no copula " + quoted(b.coupling->name) + "; the coordinates of a block are joined by `gaussian`");
     if (names.size() < 2) refuse(model_error_code::length_mismatch, at, "a coupling joins at least two coordinates");
     if (!names.empty()) check_structure(b.coupling->correlation, names, at);
   }

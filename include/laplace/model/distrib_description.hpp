@@ -246,6 +246,13 @@ struct coupling_description {
 inline coupling_description gaussian_coupling(structure_description correlation) {
   return {"gaussian", std::move(correlation)};
 }
+/// \ingroup model_laws
+/// \brief The Student t copula with the given correlation. Its degrees of freedom are the parameter `nu` of the law.
+///
+/// It joins the margins of a response. The coefficients of a block take gaussian_coupling() only.
+inline coupling_description student_coupling(structure_description correlation) {
+  return {"student", std::move(correlation)};
+}
 
 // ---------------------------------------------------------------- properties of a law
 
@@ -453,7 +460,8 @@ inline distrib_description multinomial_distrib() { return named_distrib("multino
 /// \brief The Dirichlet.
 inline distrib_description dirichlet_distrib() { return named_distrib("dirichlet"); }
 /// \ingroup model_laws
-/// \brief A vector whose coordinates have the laws `margins`, joined by `coupling`.
+/// \brief A vector whose coordinates have the laws `margins`, joined by `coupling`: gaussian_coupling() or
+/// student_coupling().
 inline distrib_description copula_distrib(std::vector<distrib_description> margins, coupling_description coupling) {
   distrib_description d = named_distrib("copula");
   d.margins = std::move(margins);

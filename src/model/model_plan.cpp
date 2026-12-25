@@ -158,7 +158,7 @@ void plan_check::choose_form() {
       refuse(code::unsupported_combination, {},
              "the expected information is asked for, and " + quoted(law.law) + " in the form " + quoted(law.form) + " has none",
              "Leave the option out");
-    if (choice.form.form != described_form(*m_.distrib, windowed_))
+    if (!form_serves(choice.form.form, described_form(*m_.distrib, windowed_)))
       plan_.remarks.push_back("The law " + quoted(law.law) + " is fitted in the form " + quoted(law.form) + ": " + law.cost +
                               ".");
   });

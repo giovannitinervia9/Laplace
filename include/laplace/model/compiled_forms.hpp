@@ -26,7 +26,12 @@ namespace laplace::model {
 /// The members are in the order in which the properties are applied. A form without any of them is the law itself.
 /// \see form_text()
 struct distrib_form {
-  std::string structure{};          ///< vector laws with a matrix: the name of its structure, as structure_text() gives it
+  /// Vector laws with a matrix: the name of its structure, as structure_text() gives it. A copula: its name, with the
+  /// structure of its correlation, for example `student(unstructured_correlation)`.
+  std::string structure{};
+  /// A copula: the laws of its margins, each once. Those of a compiled form are all the laws that it can take, in the
+  /// order of its type.
+  std::vector<std::string> margins{};
   bool transformed = false;         ///< the variable is transformed by a map
   bool truncated = false;           ///< constant bounds, kept in the law
   std::vector<atom_kind> atoms{};   ///< the points of mass, in their order
@@ -42,6 +47,11 @@ std::string structure_text(const structure_description& structure);
 /// \ingroup model_compiled_forms
 /// \brief The name of a form: `plain`, or its properties joined by a comma, for example `truncated, inflated`.
 std::string form_text(const distrib_form& form);
+
+/// \ingroup model_compiled_forms
+/// \brief Whether a compiled form serves the form of a description: the two are equal, but a compiled copula may take
+/// laws of margins that the description does not have.
+bool form_serves(const distrib_form& compiled, const distrib_form& described);
 
 /// \ingroup model_compiled_forms
 /// \brief The form of a law with the properties stated on it.
@@ -112,7 +122,8 @@ struct compiled_form_request {
 /// \brief The compiled form that serves a described law, and what the model has to write for it.
 struct compiled_form_choice {
   distrib_compiled_form form;                ///< the form
-  std::vector<std::string> held_by_offset;   ///< parameters to feed by a predictor that has only an offset
+  /// Parameters to feed by a predictor that has only an offset; one held in margin k of a copula is `margin k: <name>`.
+  std::vector<std::string> held_by_offset;
   std::optional<constant_window> window;     ///< set when the bounds of the law go in the window: to intersect with those of the rows
   std::string cost;                          ///< what the choice costs against the form described; empty: nothing
 };

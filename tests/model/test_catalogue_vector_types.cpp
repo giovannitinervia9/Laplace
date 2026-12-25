@@ -37,6 +37,8 @@ concept has_mv_start = requires(const D d, const ld::distrib_mv_sample_summary& 
   d.start_value(s, theta);
 } || requires(const D d, const ld::distrib_mv_sample_summary& s, double* theta, double* x) {
   d.start_value(s, theta, x);
+} || requires(const D d, const double* y, double* x) {  // a copula: each margin from its own column
+  d.start_value(y, 1, x);
 };
 template <class D>
 concept has_mv_expected_info = requires { &D::template expected_info_dk<0>; };
@@ -133,6 +135,13 @@ TEST_CASE("vector law catalogue: every entry is that of its type") {
   check_law<ld::multinomial_distrib>("multinomial");
   check_law<ld::dirichlet_distrib>("dirichlet");
   check_law<ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<lp::ar1_pdmat>, ld::gaussian1_distrib>>("copula");
+  using student = ld::elliptical_copula_distrib<ld::mvstudent_t1_distrib<lp::ar1_pdmat>, ld::gaussian1_distrib>;
+  check_law<student>("copula");
+  // the described parameters are as many as those of the type, for three margins
+  const lm::distrib_description g = lm::named_distrib("gaussian1");
+  CHECK(static_cast<int>(lm::described_parameters(lm::copula_distrib({g, g, g}, lm::student_coupling(lm::ar1_correlation())),
+                                                  {"a", "b", "c"}).size()) ==
+        student(lp::ar1_pdmat(3), {0, 0, 0}).param_size(0));
 }
 
 TEST_CASE("vector law catalogue: correlations with one coordinate are the entry of the matrix") {

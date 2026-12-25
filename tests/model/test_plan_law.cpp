@@ -1,6 +1,8 @@
 // check(): the compiled form of the law, what it must be able to do, and what no form can do.
 #include "plan_common.hpp"
 
+#include <laplace/model/plain_lowering.hpp>
+
 #include <cmath>
 
 using namespace plan_test;
@@ -195,6 +197,42 @@ TEST_CASE("plan law: the request that the plan holds gives the same form again")
       CHECK(again.held_by_offset == p.held_by_offset);
       CHECK(again.cost == p.cost);
     }
+}
+
+TEST_CASE("plan law: a Student t copula counts its degrees of freedom") {
+  using namespace lm;
+  const auto law = copula_distrib({named_distrib("gaussian1"), named_distrib("gamma1")},
+                                  student_coupling(unstructured_correlation()));
+  auto held = law;
+  held.hold("nu", 5.0);
+  for (const bool hold : {false, true}) {
+    CAPTURE(hold);
+    const model_description m = with_law({"y", "y2"}, hold ? held : law);
+    const model_plan p = plan_of(m);
+    CHECK(p.law.form == "student(unstructured_correlation) of gaussian1, gamma1");
+    CHECK(p.law.held_by_offset == (hold ? labels{"nu"} : labels{}));
+    CHECK_FALSE(p.law.expected_information);
+    CHECK(count_of(p, "parameters of the law") == 6);
+    CHECK(count_of(p, "linear predictors") == 6);
+    CHECK(count_of(p, "nodes") == (hold ? 3 : 4));
+    CHECK(count_of(p, "numbers on the criterion") == (hold ? 3 : 4));  // sigma, phi, the correlation, nu
+    CHECK(p.starts.size() == (hold ? 5 : 6));
+    if (!hold) CHECK(p.starts.back() == planned_start{"nu", start_origin::margins});
+    // the plan counts what the lowering writes
+    const auto s = lower_plain_model(m, small_table(), small_table().complete_rows({"y", "y2"})).spec;
+    CHECK(s.n_predictors == count_of(p, "linear predictors"));
+    CHECK(static_cast<std::int64_t>(s.nodes.size()) == count_of(p, "nodes"));
+    CHECK(static_cast<std::int64_t>(s.param_value.size()) == count_of(p, "parameters of the law"));
+  }
+
+  // a form compiled for more margins serves the law as it is: there is nothing to remark
+  const catalogue_guard guard;
+  const auto wider = copula_distrib({named_distrib("gamma1"), named_distrib("gaussian1"), named_distrib("weibull")},
+                                    student_coupling(unstructured_correlation()));
+  enter_form(wider, false, everything(wider));
+  const model_plan p = check(with_law({"y", "y2"}, law), small_table());
+  CHECK(p.law.form == "student(unstructured_correlation) of gamma1, gaussian1, weibull");
+  CHECK_FALSE(remarked(p, "is fitted in the form"));
 }
 
 TEST_CASE("plan law: a missing value of a vector with a structure other than the unstructured one") {

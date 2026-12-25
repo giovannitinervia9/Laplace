@@ -104,7 +104,7 @@ auto table = lm::described_parameters(lm::mvgaussian_distrib(), {"cost", "stay"}
 | `mvstudent` | `<coordinate>.mu`, then those of the structure, then `nu` |
 | `multinomial` | `mu[<coordinate>]` for all coordinates but the last |
 | `dirichlet` | `mu[<coordinate>]` for all coordinates but the last, then `phi` |
-| `copula` | `<coordinate>.<parameter>` for each parameter of each margin, then those of the correlation |
+| `copula` | `<coordinate>.<parameter>` for each parameter of each margin, then those of the correlation, then `nu` for the Student t copula |
 
 The probabilities \f$\mu_j\f$ of the multinomial and the means \f$\mu_j\f$ of the Dirichlet are shares that sum to one, and have the link `alr` with the last coordinate as reference. The concentrations of the Dirichlet are \f$\phi \mu_j\f$.
 
@@ -127,6 +127,18 @@ A law without a structure has `scaled_structure(unstructured_correlation())`. A 
 A free coordinate runs over the real line, its link is the identity, and it is not an entry of the matrix; its meaning says which coordinates it belongs to. The free coordinates of a matrix are numbered by the rows of its lower triangle, whatever the order in which the pairs of a graph are given. In a factor structure the loading of coordinate \f$j\f$ on factor \f$j\f$ is positive and those of the coordinates before \f$j\f$ are zero and have no name.
 
 The parameters that repeat over the coordinates also have a `bare_name`: `mu`, `sd`, `correlation`, `covariance`, `loading` or `unique_sd`. A setting on the bare name holds for every copy that has none of its own, so `hold("mu", 0.0)` holds the whole vector of means. The parameters of the margins of a copula have none.
+
+A copula has two forms, told apart by the coupling of the description. With \ref laplace::model::student_coupling "student_coupling()" the last parameter is `nu`, the degrees of freedom of the copula, positive and with the link `log`. It is held or given an equation like any other. The degrees of freedom of a margin are another parameter, for example `cost.nu`:
+
+\code{.cpp}
+m.response({"cost", "stay"},
+           lm::copula_distrib({lm::named_distrib("student_t1"), lm::named_distrib("gamma1")},
+                              lm::student_coupling(lm::unstructured_correlation())));
+m.parameter("nu") = lm::intercept_term() + lm::linear_term("age");  // of the copula
+m.parameter("cost.nu") = lm::intercept_term();                      // of the margin
+\endcode
+
+When the data do not call for dependence in the tails, `nu` grows without bound and has no estimate; hold it with `hold("nu", 5.0)`, or take the Gaussian copula (see \ref distrib_elliptical_copula). The starting values of a copula are those of the laws of its margins, each on its own column, with correlations at zero and `nu` at 5. Neither copula has an expected information.
 
 For a vector law `described_parameters()` also refuses coordinates that are missing, repeated or not as many as the law needs, a structure of the levels of a grouping, a margin that is not a continuous law of one number, and a truncation, a transformation or a point of mass on the vector.
 

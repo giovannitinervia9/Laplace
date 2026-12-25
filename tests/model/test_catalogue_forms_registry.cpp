@@ -47,6 +47,12 @@ TEST_CASE("compiled forms: the name of a form and of its unit") {
   CHECK(text(lm::named_distrib("gamma1").transformed(lm::log_map())) == "transformed");
   CHECK(text(lm::mvgaussian_distrib()) == "scaled(unstructured_correlation)");
   CHECK(text(lm::mvgaussian_distrib(lm::factor_structure(2))) == "factor");
+  const auto gamma = lm::named_distrib("gamma1");
+  CHECK(text(lm::copula_distrib({gamma, lm::named_distrib("weibull"), gamma}, lm::ar1_correlation())) ==
+        "gaussian(ar1_correlation) of gamma1, weibull");
+  CHECK(text(lm::copula_distrib({gamma, lm::named_distrib("gamma1").truncated({.above = 1.0})},
+                                lm::student_coupling(lm::unstructured_correlation()))) ==
+        "student(unstructured_correlation) of gamma1, gamma1 (truncated)");
 
   const auto unit = [](const lm::distrib_form& form, const laplace::engine::law_capabilities& c) {
     return lm::law_unit_name("a", form, c);

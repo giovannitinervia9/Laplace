@@ -40,7 +40,8 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
 [[noreturn]] void refuse(const distrib_catalogue_entry& entry, const distrib_form& form,
                          const engine::law_capabilities& needed) {
   const std::string unit = law_unit_name(entry.name, form, needed);
-  const std::string remedy =
+  const std::string remedy = entry.takes_margins ? std::string("Compile it with enter_copula_form() "
+                                                               "(laplace/model/register_copula.hpp)") :
       (unit.empty() ? "Compile" : "Name the unit " + quoted(unit) + " in LAPLACE_LAW_UNITS and build again, or compile") +
       " it with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)";
   std::vector<std::string> own, same_form, any;  // the forms of this law; the laws that serve the request; those with a form
@@ -50,7 +51,7 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
     for (const distrib_compiled_form& f : distrib_catalogue().entry(name).forms) {
       add_once(any, name);
       if (name == entry.name) add_once(own, form_text(f.form));
-      if (f.form != form) continue;
+      if (!form_serves(f.form, form)) continue;
       if (name == entry.name) here = here | f.capabilities, form_exists = true;
       else if (law_capabilities_cover(f.capabilities, needed)) add_once(same_form, name);
     }
@@ -82,7 +83,7 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
 const distrib_compiled_form* compiled(const distrib_catalogue_entry& entry, const distrib_form& form,
                                       const engine::law_capabilities& needed) {
   for (const distrib_compiled_form& f : entry.forms)
-    if (f.form == form && law_capabilities_cover(f.capabilities, needed)) return &f;
+    if (form_serves(f.form, form) && law_capabilities_cover(f.capabilities, needed)) return &f;
   return nullptr;
 }
 
@@ -98,6 +99,7 @@ std::string form_text(const distrib_form& form) {
   std::string text;
   const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
   if (!form.structure.empty()) add(form.structure);
+  for (const std::string& margin : form.margins) text += (&margin == &form.margins.front() ? " of " : ", ") + margin;
   if (form.transformed) add("transformed");
   if (form.truncated) add("truncated");
   for (const atom_kind kind : form.atoms) add(kind == atom_kind::inflated ? "inflated" : "adjusted");
@@ -106,8 +108,21 @@ std::string form_text(const distrib_form& form) {
   return text.empty() ? "plain" : text;
 }
 
+bool form_serves(const distrib_form& compiled, const distrib_form& described) {
+  distrib_form same = compiled;
+  same.margins = described.margins;
+  return same == described && std::ranges::all_of(described.margins, [&](const std::string& margin) {
+           return std::ranges::find(compiled.margins, margin) != compiled.margins.end();
+         });
+}
+
 distrib_form described_form(const distrib_description& law, bool windowed) {
   distrib_form form;
+  if (law.coupling) form.structure = law.coupling->name + "(" + structure_text(law.coupling->correlation) + ")";
+  for (const distrib_description& margin : law.margins) {
+    const distrib_form own = described_form(margin);
+    add_once(form.margins, own == distrib_form{} ? margin.name : margin.name + " (" + form_text(own) + ")");
+  }
   if (distrib_catalogue().entry(law.name).takes_structure)
     form.structure = structure_text(law.structure.value_or(scaled_structure(unstructured_correlation())));
   form.transformed = law.transformation.has_value();
@@ -179,8 +194,12 @@ compiled_form_choice find_compiled_form(const distrib_description& law, const co
 
   for (const auto& [name, setting] : law.parameters)
     if (setting.state == hyper_state::hold) choice.held_by_offset.push_back(name);
+  for (std::size_t k = 0; k < law.margins.size(); ++k)
+    for (const auto& [name, setting] : law.margins[k].parameters)
+      if (setting.state == hyper_state::hold)
+        choice.held_by_offset.push_back("margin " + std::to_string(k + 1) + ": " + name);
   if (!choice.held_by_offset.empty()) {
-    if (entry.vector || law.components || law.transformation || found->form.truncated || special(needed))
+    if ((entry.vector && !entry.takes_margins) || law.components || law.transformation || found->form.truncated || special(needed))
       not_verified(quoted(entry.name) + ": the parameter " + quoted(choice.held_by_offset.front()) + " held in the form " +
                        quoted(form_text(found->form)) + " for " + asked_text(needed),
                    "Give the parameter an equation, or hold it in a model of plain rows");

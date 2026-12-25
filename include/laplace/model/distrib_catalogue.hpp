@@ -71,7 +71,8 @@ struct distrib_catalogue_entry {
   double support_lower = 0.0;                                ///< the smallest value, or the limit of the values
   double support_upper = 0.0;                                ///< the largest value, or the limit of the values
   std::string support_upper_field;     ///< the data field that is the largest value; empty: `support_upper` is
-  bool has_start_value = false;        ///< the law computes starting values of its parameters from a sample
+  /// The law computes starting values of its parameters from a sample; a copula, when the laws of its margins do.
+  bool has_start_value = false;
   bool has_expected_info = false;      ///< the law has its own expected information
   /// Continuous laws: the derivatives of the log-density in the value that are continuous; not set: all of them.
   std::optional<int> value_continuous_order;

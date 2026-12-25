@@ -797,6 +797,9 @@ foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:pois
   endif()
   list(APPEND laplace_tests_laws_sources model/test_catalogue_forms_${name}.cpp)
 endforeach()
+if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
+  list(APPEND laplace_tests_laws_sources model/test_catalogue_forms_copula.cpp)
+endif()
 laplace_kokkos_sources(${laplace_tests_laws_sources})
 string(REPLACE ";" "," LAPLACE_TEST_LAW_UNITS "${LAPLACE_LAW_UNIT_NAMES}")
 set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COMPILE_DEFINITIONS

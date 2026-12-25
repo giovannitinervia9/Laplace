@@ -61,7 +61,8 @@ TEST_CASE("law description: structures and vector laws") {
   CHECK(c == lm::copula_distrib(margins, lm::gaussian_coupling(lm::ar1_correlation())));
   CHECK(c.margins == margins);
   CHECK(laws_differ({c, lm::copula_distrib(margins, lm::unstructured_correlation()),
-                     lm::copula_distrib({margins[1], margins[0]}, lm::ar1_correlation())}));
+                     lm::copula_distrib({margins[1], margins[0]}, lm::ar1_correlation()),
+                     lm::copula_distrib(margins, lm::student_coupling(lm::ar1_correlation()))}));
 }
 
 TEST_CASE("law description: ready laws of coefficients") {

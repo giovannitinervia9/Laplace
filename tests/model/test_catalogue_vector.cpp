@@ -138,6 +138,25 @@ TEST_CASE("vector law: copula") {
                   {"a", "b"}) == "a.mu a.sigma b.sigma b.nu correlation");
 }
 
+TEST_CASE("vector law: Student t copula") {
+  // the degrees of freedom of the copula are the last parameter, and those of a margin have its name before them
+  const auto t = lm::named_distrib("student_t1");
+  const auto law = lm::copula_distrib({lm::named_distrib("gamma1"), t}, lm::student_coupling(lm::unstructured_correlation()));
+  CHECK(table_text(law, {"stay", "cost"}) ==
+        "stay.mu: 0 to inf, log; stay: mean\n"
+        "stay.phi: 0 to inf, log; stay: dispersion: the variance is phi mu^2\n"
+        "cost.mu: -inf to inf, identity; cost: location, the median\n"
+        "cost.sigma: 0 to inf, log; cost: scale, not the standard deviation\n"
+        "cost.nu: 0 to inf, log; cost: degrees of freedom\n"
+        "correlation: -1 to 1, atanh; correlation of stay and cost\n"
+        "nu: 0 to inf, log; degrees of freedom of the copula\n");
+  auto held = law;
+  CHECK(name_list(held.hold("nu", 5.0), {"stay", "cost"}) ==
+        "stay.mu stay.phi cost.mu cost.sigma cost.nu correlation");
+  CHECK(name_list(lm::copula_distrib({t, t, t}, lm::student_coupling(lm::unstructured_correlation())), {"a", "b", "c"}) ==
+        "a.mu a.sigma a.nu b.mu b.sigma b.nu c.mu c.sigma c.nu correlation[1] correlation[2] correlation[3] nu");
+}
+
 TEST_CASE("vector law: settings on one copy and on the bare name") {
   const names abc = {"a", "b", "c"};
   CHECK(name_list(lm::mvgaussian_distrib().hold("mu", 0.0), abc) ==
@@ -213,7 +232,7 @@ TEST_CASE("vector law: refusals of margins, properties and names") {
   auto uncoupled = lm::copula_distrib({g, g}, lm::ar1_correlation());
   uncoupled.coupling.reset();
   refused(code::missing_statement, "", "`copula`: the correlation is missing", uncoupled);
-  refused(code::unknown_name, "", "there is no copula `clayton`; the only one is `gaussian`",
+  refused(code::unknown_name, "", "there is no copula `clayton`; the copulas are `gaussian` and `student`",
           lm::copula_distrib({g, g}, lm::coupling_description{"clayton", lm::ar1_correlation()}));
   for (const auto& margin : {lm::named_distrib("poisson"), lm::mvgaussian_distrib(),
                              lm::named_distrib("gamma1").adjusted_at(0), lm::named_distrib("gamma1").mixture(2)})

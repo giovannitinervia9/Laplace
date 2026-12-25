@@ -131,6 +131,18 @@ TEST_CASE("validate law: vectors") {
   m.parameter("y.sigma") = lm::intercept_term();
   check_error(m, code::unknown_name,
               "`copula` has no parameter `y.sigma`; its parameters are `y.mu`, `y.phi`, `y2.mu`, `y2.phi`, `correlation`");
+  lm::model_description t = with_law(
+      {"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("gamma1")}, lm::student_coupling(free)));
+  t.parameter("nu") = lm::intercept_term() + lm::linear_term("x");
+  check_valid(t);
+  m = with_law({"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("gamma1")}, free));
+  m.parameter("nu") = lm::intercept_term();
+  check_error(m, code::unknown_name,
+              "`copula` has no parameter `nu`; its parameters are `y.mu`, `y2.mu`, `y.phi`, `y2.phi`, `correlation`");
+  check_error(with_law({"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("gamma1")},
+                                                   lm::student_coupling(free)).hold("nu", -1.0)),
+              code::invalid_number,
+              "response: `nu` of `copula` is given the value -1, and its values are numbers above 0");
   check_error(with_law(lm::interval_response("y", "y2"), lm::mvgaussian_distrib()), code::unsupported_combination,
               "response: `mvgaussian` is the law of a vector, whose values cannot be censored, limited to a window or "
               "transformed in this version");

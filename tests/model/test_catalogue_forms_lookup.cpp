@@ -40,7 +40,7 @@ TEST_CASE("compiled forms: the catalogue holds the forms of LAPLACE_LAW_UNITS") 
   std::vector<std::string> units;
   for (const std::string& name : lm::distrib_catalogue().names())
     for (const lm::distrib_compiled_form& f : lm::distrib_catalogue().entry(name).forms) {
-      if (name == "lookup_law") continue;  // entered by the case below
+      if (name == "lookup_law" || name == "copula") continue;  // entered by the case below and by test_catalogue_forms_copula.cpp
       units.push_back(lm::law_unit_name(name, f.form, f.capabilities));
       REQUIRE(f.operations != nullptr);
       CHECK(f.operations->capabilities(0) == f.capabilities);

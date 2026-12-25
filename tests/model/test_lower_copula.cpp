@@ -1,6 +1,7 @@
-// lower_plain_model() on responses joined by a Gaussian copula: the specifications that the engine's tests of the copula write
-// by hand (test_copula_fit.cpp and make_spec() of test_copula_criterion.cpp, local to those files and copied here), the
-// design's example with two explanatory variables, and what a correlation held or modelled alone becomes.
+// lower_plain_model() on responses joined by a copula: the specifications that the engine's tests of the copulas write by
+// hand (test_copula_fit.cpp, make_spec() of test_copula_criterion.cpp and simulate() of test_student_copula_fit.cpp, local to
+// those files and copied here), the design's example with two explanatory variables, and what a correlation or the degrees of
+// freedom become when they are held or modelled alone.
 #include <doctest/doctest.h>
 
 #include "description_models.hpp"
@@ -91,6 +92,34 @@ le::row_model_spec two_margins(const std::vector<int>& group, bool shared_effect
   return s;
 }
 
+// simulate() of test_student_copula_fit.cpp: Gaussian and gamma margins, one effect by group in both locations
+le::row_model_spec student_margins(const std::vector<int>& group) {
+  const numbers one(n, 1.0), age = some_values(4);
+  le::row_model_spec s;
+  s.n_predictors = 6;
+  s.response_dimension = 2;
+  s.y = side_by_side({some_values(1), some_values(2)});
+  s.n_global = 8;
+  s.design = {le::design_column(0, one, 0), le::design_column(0, age, 1), le::design_column(1, one, 2),
+              le::design_column(2, one, 3), le::design_column(2, age, 4), le::design_column(3, one, 5),
+              le::design_column(4, one, 6), le::design_column(5, one, 7)};
+  if (!group.empty()) {
+    s.n_groups = n_groups;
+    s.group_width = 1;
+    s.group = group;
+    s.design.push_back(le::design_group_effect(s, 0, one, 0));
+    s.design.push_back(le::design_group_effect(s, 2, one, 0));
+  }
+  s.nodes = {log_link(1), log_link(2), log_link(3), log_link(5)};
+  s.param_value = {0, 6, 7, 8, 4, 9};
+  return s;
+}
+
+lm::distrib_description student_law() {
+  return lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("gamma1")},
+                            lm::student_coupling(lm::unstructured_correlation()));
+}
+
 lm::distrib_description gamma_and_weibull() {
   return lm::copula_distrib({lm::named_distrib("gamma1"), lm::named_distrib("weibull")}, lm::unstructured_correlation());
 }
@@ -156,6 +185,67 @@ TEST_CASE("lowering: a correlation of a copula held or modelled alone") {
   CHECK(labels(lines.begin() + 9, lines.end()) ==
         labels{"correlation[1] | intercept | intercept", "correlation[2] | intercept | intercept",
                "correlation[2] | linear(severity) | severity", "correlation[3] | intercept | intercept"});
+}
+
+TEST_CASE("lowering: the engine's Student t copula") {
+  codes group;
+  labels names;
+  for (int i = 0; i < n; ++i) group.push_back(i % n_groups);
+  for (int g = 0; g < n_groups; ++g) names.push_back("g" + std::to_string(g));
+  lm::data_table t = hospital_data();
+  t.add_factor("hospital", group, names);
+  for (const bool effects : {false, true}) {
+    CAPTURE(effects);
+    lm::model_description d;
+    d.response({"cost", "stay"}, student_law());
+    lm::term_sum cost = lm::intercept_term() + lm::linear_term("age"), stay = cost;
+    if (effects) {
+      auto u = d.effects("u", {.by = "hospital", .size = 1});
+      cost = cost + u[1];
+      stay = stay + u[1];
+    }
+    d.parameter("cost.mu") = cost;
+    d.parameter("stay.mu") = stay;
+    const auto m = lowered(d, t);
+    check_same_spec(m.spec, student_margins(effects ? group : codes{}));
+    CHECK(m.parameters.back().name == "nu");
+    CHECK_NOTHROW(le::build_row_model(m.spec, 6, 10));
+  }
+}
+
+TEST_CASE("lowering: the degrees of freedom of a Student t copula modelled or held") {
+  lm::model_description d;
+  d.response({"cost", "stay"}, student_law());
+  d.parameter("nu") = lm::intercept_term() + lm::linear_term("severity");
+  const auto m = lowered(d, hospital_data());
+  const labels lines = coordinate_lines(m);
+  REQUIRE(lines.size() == 7);
+  CHECK(labels(lines.end() - 2, lines.end()) ==
+        labels{"nu | intercept | intercept", "nu | linear(severity) | severity"});
+  CHECK(m.parameters.back().link == lm::log_map());
+
+  // held: the law reads the number itself, without a link
+  lm::model_description e;
+  e.response({"cost", "stay"}, student_law().hold("nu", 5.0));
+  const auto held = lowered(e, hospital_data());
+  CHECK(held.spec.n_global == 5);
+  CHECK(held.spec.param_value.back() == 5);
+  CHECK(held.spec.offset.at(5) == numbers(n, 5.0));
+  CHECK(held.spec.nodes.size() == 3);
+  CHECK(held.parameters.back().held == 5.0);
+
+  // the degrees of freedom of a margin are another parameter
+  lm::model_description both;
+  both.response({"cost", "stay"},
+                lm::copula_distrib({lm::named_distrib("student_t1").hold("nu", 4.0), lm::named_distrib("gamma1")},
+                                   lm::student_coupling(lm::unstructured_correlation())));
+  both.parameter("nu") = lm::intercept_term() + lm::linear_term("severity");
+  const auto two = lowered(both, hospital_data());
+  REQUIRE(two.parameters.size() == 7);
+  CHECK(two.parameters[2].name == "cost.nu");
+  CHECK(two.parameters[2].held == 4.0);
+  CHECK_FALSE(two.parameters[6].held);
+  CHECK(coordinate_lines(two).back() == "nu | linear(severity) | severity");
 }
 
 TEST_CASE("lowering: a copula needs every component of a row") {

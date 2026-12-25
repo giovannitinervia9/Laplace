@@ -21,7 +21,7 @@ cauchy: continuous, values -inf to inf, start, expected information
 chisq: continuous, values 0 to inf, start, expected information
   mu: 0 to inf, log; degrees of freedom, the mean
   location: mu
-copula: continuous, values -inf to inf
+copula: continuous, values -inf to inf, start
   location: none
   vector; one per coordinate: none
   takes margins

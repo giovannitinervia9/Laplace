@@ -13,6 +13,7 @@ The name of a form, from \ref laplace::model::form_text "form_text()", is `plain
 | Name | Stated by | Type |
 |---|---|---|
 | the name of a structure | `structure` of a vector law | the law over that structure |
+| the name of a copula and its correlation, then the laws of its margins | `copula_distrib()` | \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib" |
 | `transformed` | `transformed()` | no compiled form in this version |
 | `truncated` | `truncated()` | \ref laplace::distrib::truncated_distrib "truncated_distrib" |
 | `inflated`, `adjusted` | `inflated_at()`, `adjusted_at()` | \ref laplace::distrib::atom_mixture_distrib "atom_mixture_distrib" |
@@ -45,7 +46,7 @@ laplace::engine::attach_law(model, *choice.form.operations);
 The form described is taken when it is compiled. Two replacements are made:
 
 - **Constant bounds.** A law whose only property is `truncated()` is served by its form `windowed` when `truncated` is not compiled. The member `window` of the choice then holds the ends to write in every row: the values allowed are greater than `after` and up to `up_to`. A bound that is included below, or excluded above, is moved to the nearest double below it. The plain law is served in the same way, with infinite ends. The laws for which a test has compared the two are `gaussian1` and `poisson`; the others are refused. The windowed form has no expected information.
-- **Held parameters.** The compiled forms keep all the parameters of the law. A parameter that `hold()` keeps at a value is listed in `held_by_offset`: the model feeds it with a linear predictor that has an offset and no coefficients. This is accepted for plain rows of a univariate law, also with points of mass or a window per row, and refused with a vector law, components, constant bounds compiled in the law, a smooth of a value, a response through a node or a recursion.
+- **Held parameters.** The compiled forms keep all the parameters of the law. A parameter that `hold()` keeps at a value is listed in `held_by_offset`: the model feeds it with a linear predictor that has an offset and no coefficients. This is accepted for a copula and for plain rows of a univariate law, also with points of mass or a window per row, and refused with another vector law, components, constant bounds compiled in the law, a smooth of a value, a response through a node or a recursion.
 
 The member `cost` says what a replacement costs, and is empty when there is none.
 
@@ -101,4 +102,24 @@ const bool entered = lm::enter_law<my_law, laplace::engine::distrib_list>("my_la
 \endcode
 
 The same form of a law with the same capabilities cannot be entered twice.
+
+## Compiling a copula
+
+A compiled copula holds a list of laws and takes the margins of a model among them, in any order and each as many times as needed. The lists that a program may want have no end, so `LAPLACE_LAW_UNITS` has no unit for a copula: a source file of the program names the type and calls \ref laplace::model::enter_copula_form "enter_copula_form()" of `<laplace/model/register_copula.hpp>` with the names of the laws, in the order of the type:
+
+\code{.cpp}
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/mvstudent_t1.hpp>
+#include <laplace/model/register_copula.hpp>
+#include <laplace/pdmat/unstructured.hpp>
+
+namespace ld = laplace::distrib;
+using copula = ld::elliptical_copula_distrib<ld::mvstudent_t1_distrib<laplace::pdmat::unstructured_corr_pdmat>,
+                                             ld::gaussian1_distrib, ld::gamma1_distrib>;
+const bool entered =
+    laplace::model::enter_copula_form<copula, laplace::engine::distrib_list>({"gaussian1", "gamma1"});
+\endcode
+
+With `mvgaussian1_distrib` in place of `mvstudent_t1_distrib` it is the Gaussian copula. The structures are those of `unstructured_correlation()`, `ar1_correlation()`, `compound_symmetry_correlation()` and `toeplitz_correlation()`. The form of this example is `student(unstructured_correlation) of gaussian1, gamma1`. A margin with constant bounds has no compiled form in this version. Compiling this source file with gcc takes about 40 seconds and 1.5 GB of memory, and gives an object of 2.1 MB; the Gaussian copula of the same margins takes slightly less.
 */

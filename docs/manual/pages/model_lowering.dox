@@ -38,7 +38,7 @@ A parameter without an equation has a constant. A parameter that the law holds a
 
 \ref laplace::model::link_value "link_value(link, eta)" of the header `<laplace/model/link_value.hpp>` gives the natural value of a parameter from the value of its equation, with the derivative. It takes every map of one number; `alr` takes several shares together and is refused.
 
-For a response joined by a Gaussian copula the parameters are those of each margin, named `<column>.<parameter>` in the order of the columns, and then `correlation`, or `correlation[1]`, `correlation[2]`, ... when the matrix has several free coordinates. `law` keeps the margins in the order of the columns. A parameter held in a margin is a predictor with an offset, as for the other laws, so it counts among those that the engine can hold. The components of a row stay next to each other in `spec.y`. One that is missing is kept as a NaN for the laws `mvgaussian` and `mvstudent`; the other laws of a vector need the whole row.
+For a response joined by a copula the parameters are those of each margin, named `<column>.<parameter>` in the order of the columns, and then `correlation`, or `correlation[1]`, `correlation[2]`, ... when the matrix has several free coordinates. The Student t copula has `nu` after them, read through the node of its link. `law` keeps the margins in the order of the columns. A parameter held in a margin is a predictor with an offset, as for the other laws, so it counts among those that the engine can hold. The components of a row stay next to each other in `spec.y`. One that is missing is kept as a NaN for the laws `mvgaussian` and `mvstudent`; the other laws of a vector need the whole row.
 
 ## The law and the form of the response
 

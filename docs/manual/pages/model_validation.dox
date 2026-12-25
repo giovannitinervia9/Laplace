@@ -85,7 +85,7 @@ With \ref laplace::model::missing_rule "missing_rule::refuse", the default, each
 
 ## Limits
 
-These parts of a model are refused together: a score-driven recursion with hidden states, latent classes, the law of a vector, a Box-Cox response, a smooth of a value or weights of the rows; hidden states with a Box-Cox response, a smooth of a value or weights of the rows; latent classes with a Box-Cox response, a smooth of a value or effects of another grouping; a Box-Cox response with a smooth of a value; break-points with a recursion, hidden states, latent classes, the law of a vector or a Box-Cox response; effects joined by a coupling with a penalty that has kinks. The law of a vector takes neither components nor censored values. The parameters of a penalty with kinks can be held or chosen among candidates, and not estimated.
+These parts of a model are refused together: a score-driven recursion with hidden states, latent classes, the law of a vector, a Box-Cox response, a smooth of a value or weights of the rows; hidden states with a Box-Cox response, a smooth of a value or weights of the rows; latent classes with a Box-Cox response, a smooth of a value or effects of another grouping; a Box-Cox response with a smooth of a value; break-points with a recursion, hidden states, latent classes, the law of a vector or a Box-Cox response; effects joined by a coupling with a penalty that has kinks. The coordinates of a block are joined by the Gaussian copula only; the Student t copula is for the columns of a response. The law of a vector takes neither components nor censored values. The parameters of a penalty with kinks can be held or chosen among candidates, and not estimated.
 
 | Count | Limit |
 |---|---|

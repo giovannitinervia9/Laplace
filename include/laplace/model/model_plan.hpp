@@ -101,7 +101,7 @@ enum class recursion_step_choice {
 enum class start_origin {
   user,       ///< fit_options::starts, or the start written beside the parameter of a formula
   law,        ///< the starting values that the law computes from the response
-  margins,    ///< a copula: each margin by itself
+  margins,    ///< a copula: each margin by itself, the correlations at 0, the degrees of freedom at 5
   curve,      ///< the search for the parameters of a formula or curve
   components  ///< a law with components: a partition of the response
 };

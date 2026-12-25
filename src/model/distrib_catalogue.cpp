@@ -92,9 +92,9 @@ void add_margins(std::vector<described_parameter>& table, const distrib_descript
                           std::to_string(coordinates.size()) + " coordinates");
   if (!law.coupling)
     throw model_error(model_error_code::missing_statement, {}, quoted(law.name) + ": the correlation is missing");
-  if (law.coupling->name != "gaussian")
+  if (law.coupling->name != "gaussian" && law.coupling->name != "student")
     throw model_error(model_error_code::unknown_name, {},
-                      "there is no copula " + quoted(law.coupling->name) + "; the only one is `gaussian`");
+                      "there is no copula " + quoted(law.coupling->name) + "; the copulas are `gaussian` and `student`");
   for (std::size_t k = 0; k < coordinates.size(); ++k) {
     const distrib_description& margin = law.margins[k];
     const distrib_catalogue_entry& entry = distrib_catalogue().entry(margin.name);
@@ -138,6 +138,9 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
   if (entry.takes_margins) {
     add_margins(table, law, coordinates);
     detail_structure::add_correlation(table, law.coupling->correlation, coordinates);
+    if (law.coupling->name == "student")
+      last.push_back({{"nu", 0.0, std::numeric_limits<double>::infinity(), false, log_map(),
+                       "degrees of freedom of the copula"}});
   }
   if (entry.takes_structure)
     detail_structure::add_structure(table, law.structure.value_or(scaled_structure(unstructured_correlation())),
