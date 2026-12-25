@@ -22854,3 +22854,31 @@ Largest relative errors on value, gradient and information, nested and crossed r
 **Models without terms.** The 520 cases that existed, run at one thread, print the same values with and without the change, apart from times and addresses. Two cases on random break-points are left out of this statement: their code changed between the two trees compared.
 
 **Open.** The outer passes with coefficient terms; the card.
+
+## Free correlation: derivatives of the log-Cholesky vector by rows (2026-12-25)
+
+**What.** The unit kernels of the Gaussian and Student t copulas by covariance and of `mvgaussian1`, `mvgaussian2`, `mvstudent_t1` and `mvstudent_t2` over D R D, with R an `unstructured_corr_pdmat`, need the derivatives to order 4 of the log-Cholesky vector lambda in the q = d(d-1)/2 parameters of R. The whole table has d(d+1)/2 entries for each sorted tuple of the q parameters. Row a of the Cholesky factor depends on its own a parameters only, so `include/laplace/pdmat/log_cholesky_rows.hpp` keeps one table for each row, and the chain rule by blocks takes each row as a block.
+
+**How.** lambda_ac = tanh(u_ac) prod_(l<c) sech(u_al) and lambda_aa = -sum_l log cosh(u_al): a derivative is the product of the derivatives of the factors, and one of lambda_aa of order K is -tanh^(K-1)(u_al) when all its indices are l, zero otherwise. Copulas by precision and the structures whose rows share parameters keep the whole table.
+
+**Memory per thread**, MB of the whole workspace at order 4 with two directions, components of two parameters, whole table / rows:
+
+| Law | d = 4 | d = 6 | d = 8 | d = 9 | d = 16 |
+|---|---|---|---|---|---|
+| Gaussian over D R D | 0.0794 / 0.0426 | 0.87 / 0.158 | 11.1 / 0.44 | 34.3 / 0.683 | 10300 / 7.01 |
+| Student t over D R D | 0.0842 / 0.0474 | 0.879 / 0.167 | 11.1 / 0.454 | 34.3 / 0.7 | 10300 / 7.06 |
+| Gaussian copula | 0.0744 / 0.0376 | 0.852 / 0.14 | 11.1 / 0.392 | 34.2 / 0.612 | 10300 / 6.45 |
+| Student t copula | 0.0972 / 0.0604 | 0.914 / 0.203 | 11.2 / 0.53 | 34.4 / 0.806 | 10300 / 7.63 |
+
+**Accuracy**, gcc, the same at 1, 2, 4 and 8 threads, in units of 2^-52 of the largest entry of the output (value, d1, d2, c3, C, n). Against mpmath from the definition, Gaussian copula of four Gaussian and four gamma components, one point: 2.0, 6.0, 2.9, 2.6, 4.5, 2.1. Against the whole table, 4, 6, 8 and 9 components, two units each, largest over the laws: D R D 2.3, 4.5, 7.1, 9.0, 8.1, 17.7; copulas 1.8, 5.3, 3.2, 7.3, 2.9, 17.1.
+
+**Chosen.** Below 4 components the kernels use the whole table, and their outputs are those they gave before, to the last digit (six laws, 2 and 3 components, 20 units, orders 0 to 4, one thread). The threshold comes from times on gcc, one thread. Time of the whole table over time of the rows, geometric mean over orders 2, 3 and 4 and over units with the same matrix and with a matrix each (at 8 and 9 components order 4 only with the same matrix):
+
+| Components | Gaussian over D R D | Gaussian copula | Student t copula |
+|---|---|---|---|
+| 5 | 2.1 | 1.3 | 1.1 |
+| 6 | 3.1 | 1.7 | 1.4 |
+| 8 | 6.9 | 3.5 | 2.5 |
+| 9 | 10 | 6.6 | 3.7 |
+
+The two ways alternated in one process, 7 repetitions each, the minimum kept. The machine was loaded by other programs (86 per cent before, 76 after): the spread, median over minimum, was 12 per cent in the median case and 29 at most. At 4 components the rows were ahead by a small margin, which decided the threshold together with the memory; at 2 and 3 the difference was within the noise. **Open.** The times at 2 to 5 components are to be repeated on a quiet machine. CUDA was not run.

@@ -10,7 +10,8 @@
 // alone.
 //
 // Block parameters (internal order): (mu_0, s_0), ..., (mu_{d-1}, s_{d-1}), rho[, nu], one block
-// for each component, one for R, one identity block for nu. With e = exp(t s_k), a derivative of
+// for each component, one for R (or one for each row of its Cholesky factor, lambda_table.hpp), one
+// identity block for nu. With e = exp(t s_k), a derivative of
 // x_k with b derivatives in s_k is t^b e with one derivative in mu_k, t^b x_k with none, 0 with
 // two or more.
 //
@@ -30,12 +31,16 @@ namespace detail_mv_unit {
 template <class D>
 struct scaled_elliptical_unit
     : detail_block_chain::block_chain_unit<mv_unit_kernel<typename elliptical_law_parts<D>::inner_law>,
-                                           structured_unit_max_dim + 2> {
+                                           structured_unit_max_dim + 1 +
+                                               lambda_blocks<decltype(elliptical_law_parts<D>::structure_type::
+                                                                          unit_structure)>::capacity(structured_unit_max_dim)> {
   using parts = elliptical_law_parts<D>;
   using correlation_type = decltype(parts::structure_type::unit_structure);
   using inner_law_type = typename parts::inner_law;
   using inner_kernel_type = mv_unit_kernel<inner_law_type>;
-  using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, structured_unit_max_dim + 2>;
+  using blocks_type = lambda_blocks<correlation_type>;
+  using chain_type = detail_block_chain::block_chain_unit<
+      inner_kernel_type, structured_unit_max_dim + 1 + blocks_type::capacity(structured_unit_max_dim)>;
   static constexpr int n_shape = parts::n_shape;
   static constexpr double scale_sign = parts::precision ? 1.0 : -1.0;
 
@@ -76,7 +81,7 @@ struct scaled_elliptical_unit
     const int n_scales = law.structure.n_scales();
     const int q = law.structure.unit_structure.n_params();
 
-    const pdmat::log_cholesky_map<correlation_type> map{law.structure.unit_structure};
+    const blocks_type map{law.structure.unit_structure};
     fill_lambda_table(map, par + d + n_scales, order, u.key, u.map_table, u.map_w, reuse);
     for (int i = 0; i < m; ++i) u.s[d + i] = u.map_table[i];
     if constexpr (n_shape > 0) u.s[d + m] = par[d + n_scales + q];
@@ -184,9 +189,9 @@ struct scaled_elliptical_unit
   LAPLACE_HD int carve(int order, int A, double* w, unit_type& u) const {
     using detail_block_chain::carve_slice;
     const int d = law.dim();
-    const pdmat::log_cholesky_map<correlation_type> map{law.structure.unit_structure};
+    const blocks_type map{law.structure.unit_structure};
     for (int k = 0; k < d; ++k) chain_type::add_block(u, 1, 2, order);
-    chain_type::add_block(u, map.rows(), map.cols(), order);
+    map.template add<chain_type>(u, order);
     for (int k = 0; k < n_shape; ++k) chain_type::add_block(u, 1, 1, order);
 
     int off = 0;
@@ -198,8 +203,8 @@ struct scaled_elliptical_unit
     u.map_w = carve_slice(w, off, map.scratch_size(order));
     u.inner_w = carve_slice(w, off, make_inner().scratch_size(order, A));
     for (int k = 0; k < d; ++k) u.G[k] = carve_slice(w, off, chain_type::table_size(1, 2, order));
-    if (w != nullptr) u.G[d] = u.map_table + map.offset(1);
-    if constexpr (n_shape > 0) u.G[d + 1] = u.identity;
+    if (w != nullptr) map.attach(u, d, u.map_table, order);
+    if constexpr (n_shape > 0) u.G[u.B - 1] = u.identity;
     chain_type::carve(u, order, A, w, off);
     if (order >= 1) u.g_b = carve_slice(w, off, u.P);
     if (order >= 2) u.M_b = carve_slice(w, off, u.P * u.P);

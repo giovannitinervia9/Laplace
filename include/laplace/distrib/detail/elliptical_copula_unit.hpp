@@ -10,11 +10,13 @@
 //     - block b = k < d: inner row r_b = k (n_b = 1), outer columns o_b .. o_b + p_b - 1;
 //       derivative tables G_k^(K) = -z_k^(K) (lexicographic sym_tensor order).
 //     - block b = d: inner rows r_d = d .. d + m - 1 (n_d = m), outer columns o_d .. o_d + q - 1;
-//       derivative tables G_d^(K) from log_cholesky_map<S>.
+//       derivative tables G_d^(K) from log_cholesky_map<S>. For a free correlation from
+//       pdmat::log_cholesky_rows_from<S> components on, d blocks in its place, one for each row of
+//       the Cholesky factor (lambda_table.hpp).
 //   Every inner parameter depends on the outer parameters of its own block only.
 //
 // Weighted tables W_b^(K) (K = 1..order):
-//   - for b = d: W_d^(K) = sum_{row} l1[d + row] G_d^(K)[row], l1 = inner gradient;
+//   - for b >= d: W_d^(K) = sum_{row} l1[d + row] G_d^(K)[row], l1 = inner gradient;
 //   - for b = k < d, with e = z_k - l1[k] and f = log f_k:
 //       W_k^(1)_a    = f_a + e z_a
 //       W_k^(2)_ab   = f_ab + e z_ab + z_a z_b
@@ -122,13 +124,16 @@ LAPLACE_HD void fill_margin_W4(int pk, double e, const double* g1, const double*
 template <class E, class... D>
 struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     : detail_block_chain::block_chain_unit<typename detail_copula::elliptical_part<E>::unit,
-                                           elliptical_copula_distrib<E, D...>::max_dim + 1> {
+                                           elliptical_copula_distrib<E, D...>::max_dim +
+                                               detail_mv_unit::lambda_blocks<typename detail_copula::elliptical_part<
+                                                   E>::structure_type>::capacity(elliptical_copula_distrib<E, D...>::max_dim)> {
   using distrib_type = elliptical_copula_distrib<E, D...>;
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
   using inner_law_type = typename detail_copula::elliptical_part<E>::inner_law;
   using inner_kernel_type = typename detail_copula::elliptical_part<E>::unit;
   static constexpr int max_dim = distrib_type::max_dim;
-  using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + 1>;
+  using blocks_type = detail_mv_unit::lambda_blocks<structure_type>;
+  using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + blocks_type::capacity(max_dim)>;
 
   /// Whether `prepare()` can keep the table of the matrix between units.
   static constexpr bool keeps_table = true;
@@ -186,7 +191,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
     const int d = u.d;
     const int m = u.m;
-    const pdmat::log_cholesky_map<structure_type> map{law.structure};
+    const blocks_type map{law.structure};
     detail_mv_unit::fill_lambda_table(map, par + u.o[d], order, u.key, u.G_d, u.map_w, reuse);
     for (int i = 0; i < m; ++i) u.s[d + i] = u.G_d[i];
 
@@ -273,7 +278,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
         });
       }
 
-      this->fill_W(u, d);
+      for (int b = d; b < u.B; ++b) this->fill_W(u, b);
     }
 
     if (order >= 2 && u.valid) {
@@ -319,11 +324,11 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     using detail_block_chain::carve_slice;
     const int d = law.dim();
     const int m = pdmat::packed_size(d);
-    const pdmat::log_cholesky_map<structure_type> map{law.structure};
+    const blocks_type map{law.structure};
     const inner_kernel_type inner{inner_law_type{detail_mv_unit::log_chol{d}}};
     const int q = law.structure.n_params();
     for (int k = 0; k < d; ++k) chain_type::add_block(u, 1, law.margin_param_count(k), order);
-    chain_type::add_block(u, m, q, order);
+    map.template add<chain_type>(u, order);
     u.d = d;
     u.m = m;
 
@@ -337,7 +342,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.map_w = carve_slice(w, off, map.scratch_size(order));
     u.inner_w = carve_slice(w, off, inner.scratch_size(order, A));
     for (int k = 0; k < d; ++k) u.G[k] = carve_slice(w, off, chain_type::table_size(1, u.p[k], order));
-    if (w != nullptr) u.G[d] = u.G_d + map.offset(1);
+    if (w != nullptr) map.attach(u, d, u.G_d, order);
     chain_type::carve(u, order, A, w, off);
     return off;
   }

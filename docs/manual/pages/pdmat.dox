@@ -116,6 +116,16 @@ L_K = L\,\Phi\!\left(L^{-1}\Bigl(M_K - \sum_{A} L_A L_{A^c}^\top\Bigr)L^{-\top}\
 \f]
 where \f$A\f$ runs over the proper non-empty subsets of the tuple with complement \f$A^c\f$, and \f$\Phi(\cdot)\f$ takes the lower triangle with half its diagonal. Diagonal entries are then converted in place to derivatives of \f$\log L_{ii}\f$ from highest order down to \f$0\f$. In `tests/pdmat/test_log_cholesky_map.cpp`, the two routes agree within \f$7.0 \times 10^{-14}\f$ of the largest entry of each order (\f$0\f$ to \f$4\f$, test bound \f$10^{-11}\f$), and central differences of step \f$10^{-5}\f$ agree within \f$10^{-6}\f$ relative.
 
+\anchor pdmat_log_cholesky_rows
+### Free correlation, by rows
+
+For \ref laplace::pdmat::unstructured_corr_pdmat "unstructured_corr_pdmat" row \f$a\f$ of the Cholesky factor depends on its own \f$a\f$ parameters \f$u_{a0}, \dots, u_{a,a-1}\f$ only (\f$a = 0, \dots, d - 1\f$):
+\f[
+\lambda_{ac} = \tanh(u_{ac}) \prod_{l < c} \operatorname{sech}(u_{al}) \quad (c < a), \qquad
+\lambda_{aa} = -\sum_{l < a} \log\cosh(u_{al}) .
+\f]
+A derivative that mixes parameters of two rows is therefore zero. `<laplace/pdmat/log_cholesky_rows.hpp>` computes one table for each row, with \f$a + 1\f$ entries for every sorted tuple of the \f$a\f$ parameters. A derivative of \f$\lambda_{ac}\f$ is the product of the derivatives of its factors, each taken as many times as its parameter is in the tuple. A derivative of order \f$K\f$ of \f$\lambda_{aa}\f$ is \f$-\tanh^{(K-1)}(u_{al})\f$ when all its indices are \f$l\f$, and zero otherwise. The \ref distrib_mv_unit "unit kernels" use these tables from \ref laplace::pdmat::log_cholesky_rows_from "log_cholesky_rows_from\<S\>" components on; with fewer components they use the whole table of `log_cholesky_map`.
+
 ## Start values from a matrix
 
 Every structure provides a host-only `params_from_matrix()` that takes a symmetric target matrix \f$\hat{M}\f$ (packed lower triangle by rows, the storage of `matrix()`) and writes unconstrained \f$\theta\f$ in the domain such that \f$M(\theta)\f$ approximates \f$\hat{M}\f$. Unit-diagonal structures read \f$\hat{M}\f$ as a covariance matrix and extract its correlations.

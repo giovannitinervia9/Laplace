@@ -1,5 +1,6 @@
 """Reference values for the Gaussian copula unit kernel (elliptical_copula_distrib):
-value, d1, d2, c3, C, and n for five copula cases (four covariance, one precision).
+value, d1, d2, c3, C, and n for six copula cases (five covariance, one precision), five
+points each, one point for the case of eight components.
 
 Usage (from the repository root):
     python -I tools/reference/distrib_elliptical_copula.py
@@ -353,7 +354,12 @@ CASES = [
     ("gamma_gamma_student_ar1", "cov", "ar1", ("gamma1", "gamma1", "student_t1")),
     ("gauss_gamma_mlog", "cov", "mlog", ("gaussian1", "gamma1", "gaussian1")),
     ("gamma_student_gauss_uinv", "prec", "uinv", ("gamma1", "student_t1", "gaussian1")),
+    ("eight_components_corr", "cov", "corr", ("gaussian1", "gamma1") * 4),
 ]
+
+
+def n_points(cidx):
+    return 1 if len(CASES[cidx][3]) == 8 else 5
 
 
 def struct_nparams(struct_name, d):
@@ -380,7 +386,7 @@ def build_points():
         d = len(margins)
         q = struct_nparams(struct_name, d)
         rng = random.Random(2026122300 + 100 * cidx)
-        for pt in range(5):
+        for pt in range(n_points(cidx)):
             par = []
             margin_thetas = []
             for m_law in margins:
@@ -565,7 +571,7 @@ def main():
     header = "# law,form,d,A,y,par,M,xi,value,d1,d2,c3,C,n"
     lines = [header]
     for cidx in range(len(CASES)):
-        for pt in range(5):
+        for pt in range(n_points(cidx)):
             lines.append(results[(cidx, pt)])
     with OUT.open("w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

@@ -13,7 +13,8 @@
 // at the matrix EME' and the directions Ex.
 //
 // Blocks: component k (inner parameter -z_k, outer (theta_k, nu_k)); the matrix (inner lambda =
-// log_cholesky_map(eta)); nu_d (inner nu, the identity). The tables W of component k are
+// log_cholesky_map(eta); one block for each row of the Cholesky factor where lambda_blocks splits it,
+// lambda_table.hpp); nu_d (inner nu, the identity). The tables W of component k are
 // l1[k] G_k plus the derivatives of log f_k - g(z_k, nu_k): with v_a = (z_a, delta_a), delta_a = 1
 // when a is nu_k and 0 otherwise, v_ab = (z_ab, 0), v_abc = (z_abc, 0) and g^(K)[...] the derivative
 // of order K of g in (z, nu) contracted with K vectors,
@@ -224,13 +225,17 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     : detail_block_chain::block_chain_unit<
           detail_mv_unit::elliptical_unit<detail_copula::elliptical_part<E>::precision,
                                           detail_student_copula::scaled_student_radial>,
-          elliptical_copula_distrib<E, D...>::max_dim + 2> {
+          elliptical_copula_distrib<E, D...>::max_dim + 1 +
+              detail_mv_unit::lambda_blocks<typename detail_copula::elliptical_part<E>::structure_type>::capacity(
+                  elliptical_copula_distrib<E, D...>::max_dim)> {
   using distrib_type = elliptical_copula_distrib<E, D...>;
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
   using inner_kernel_type = detail_mv_unit::elliptical_unit<detail_copula::elliptical_part<E>::precision,
                                                             detail_student_copula::scaled_student_radial>;
   static constexpr int max_dim = distrib_type::max_dim;
-  using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + 2>;
+  using blocks_type = detail_mv_unit::lambda_blocks<structure_type>;
+  using chain_type =
+      detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + 1 + blocks_type::capacity(max_dim)>;
   using score_point = detail_student_score::score_point;
 
   /// Whether `prepare()` can keep the table of the matrix between units.
@@ -295,7 +300,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     carve(order, A, w, u);
     const int d = u.d;
     const double nu = u.nu = par[param_size() - 1];
-    const pdmat::log_cholesky_map<structure_type> map{law.structure};
+    const blocks_type map{law.structure};
     detail_mv_unit::fill_lambda_table(map, par + (u.o[d] - d), order, u.key, u.G_d, u.map_w, reuse);
 
     double log_m = 0.0;  // of the common scale
@@ -328,10 +333,10 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
       u.s[k] = log_m == 0.0 ? -p.s * p.t : (p.log_m > 0.0 ? p.s * u.ratio[k] : -p.s * p.t * u.ratio[k]);
       if (order >= 1) fill_component(u, k, y[k], par + (u.o[k] - k), order);
     }
-    for (int i = 0; i < u.n[d]; ++i) u.s[d + i] = u.G_d[i];
+    for (int i = 0; i < pdmat::packed_size(d); ++i) u.s[d + i] = u.G_d[i];
     u.s[u.N - 1] = nu;
     u.s[u.N] = log_m;
-    for (int i = 0; i < order; ++i) u.G[d + 1][i] = i == 0 ? 1.0 : 0.0;
+    for (int i = 0; i < order; ++i) u.G[u.B - 1][i] = i == 0 ? 1.0 : 0.0;
 
     const inner_kernel_type inner(d);
     u.inner = inner.prepare(u.zeros, u.s, order, A, u.inner_w);
@@ -342,8 +347,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
         double* Wk = this->W_ptr(u, k, 1);
         for (int i = 0; i < n_tab; ++i) Wk[i] += u.l1[k] * u.G[k][i];
       }
-      this->fill_W(u, d);
-      this->fill_W(u, d + 1);
+      for (int b = d; b < u.B; ++b) this->fill_W(u, b);
     }
     if (order >= 2) inner.d2(u.inner, u.l2);
     return u;
@@ -427,7 +431,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
   // the parameter that entry p of block b of the longer vector copies
   LAPLACE_HD int position(const unit_type& u, int b, int p) const {
     if (b < u.d && p < u.p[b] - 1) return u.o[b] - b + p;
-    if (b == u.d) return u.o[b] - u.d + p;
+    if (b >= u.d && b < u.B - 1) return u.o[b] - u.d + p;
     return u.P - u.d - 1;  // nu
   }
 
@@ -486,9 +490,9 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     using detail_block_chain::carve_slice;
     const int d = law.dim();
     const int q = law.structure.n_params();
-    const pdmat::log_cholesky_map<structure_type> map{law.structure};
+    const blocks_type map{law.structure};
     for (int k = 0; k < d; ++k) chain_type::add_block(u, 1, law.margin_param_count(k) + 1, order);
-    chain_type::add_block(u, pdmat::packed_size(d), q, order);
+    map.template add<chain_type>(u, order);
     chain_type::add_block(u, 1, 1, order);
     u.d = d;
 
@@ -503,8 +507,8 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.map_w = carve_slice(w, off, map.scratch_size(order));
     u.inner_w = carve_slice(w, off, inner_kernel_type(d).scratch_size(order, A));
     for (int k = 0; k < d; ++k) u.G[k] = carve_slice(w, off, chain_type::table_size(1, u.p[k], order));
-    if (w != nullptr) u.G[d] = u.G_d + map.offset(1);
-    u.G[d + 1] = carve_slice(w, off, chain_type::table_size(1, 1, order));
+    if (w != nullptr) map.attach(u, d, u.G_d, order);
+    u.G[u.B - 1] = carve_slice(w, off, chain_type::table_size(1, 1, order));
     if (order >= 1) u.long_1 = carve_slice(w, off, u.P);
     if (order >= 2) u.long_2 = carve_slice(w, off, u.P * u.P);
     if (order >= 3) {
