@@ -383,6 +383,8 @@ inline std::vector<nonlinear_start> nonlinear_start_values<law_table>(const row_
 /**
  * \ingroup engine_law_table
  * \brief The marginal criterion of a model that carries its law, compiled in Laplace::engine.
+ *
+ * It can be evaluated at any outer vector, before a fit and after it, by code that does not name the law.
  * \see laplace_marginal_criterion, attach_law(), \ref engine_law_table
  */
 using law_criterion = laplace_marginal_criterion<law_table>;

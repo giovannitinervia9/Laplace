@@ -38,6 +38,43 @@ struct symmetric_entries {
 
 /**
  * \ingroup engine_inner_fit
+ * \brief One symmetric matrix over the \f$N\f$ model coordinates per outer coordinate, on one list of positions.
+ *
+ * The positions are those of the information of the log-likelihood, then the pairs that the penalties couple, each part
+ * without repetitions. A pair in both parts appears twice, and its two values add up.
+ * \see laplace_marginal_criterion::curvature_derivative(), \ref engine
+ */
+struct curvature_derivative_entries {
+  int n = 0;                  ///< the dimension \f$N\f$
+  int n_outer = 0;            ///< the number \f$A\f$ of outer coordinates
+  std::vector<int> row;       ///< row of each position, at least its column
+  std::vector<int> column;    ///< column of each position
+  std::vector<double> value;  ///< the entries, `row.size()` per outer coordinate, one outer coordinate after the other
+  /**
+   * \brief The numbers \f$y^\top \dot H_a y\f$, \f$\dot H_a\f$ the matrix of outer coordinate \f$a\f$.
+   *
+   * With \f$y = P w\f$ they are minus the derivatives of the variance \f$w^\top P w\f$ in the outer vector. \f$y\f$ must be
+   * laplace_marginal_criterion::inverse_curvature_times() with inner_curvature_directions::off_kinks, since the matrices
+   * follow a mode whose indices at their kink stay there; without kinked penalties the two directions are the same.
+   * \param y Vector of length \f$N\f$.
+   * \return One number per outer coordinate.
+   * \throws std::invalid_argument when `y` has another length.
+   */
+  std::vector<double> quadratic_forms(const std::vector<double>& y) const {
+    if (static_cast<int>(y.size()) != n)
+      throw std::invalid_argument("curvature_derivative_entries: a vector of N entries is needed");
+    std::vector<double> o(static_cast<std::size_t>(n_outer), 0.0);
+    const std::size_t entries = row.size();
+    for (std::size_t a = 0; a < o.size(); ++a)
+      for (std::size_t q = 0; q < entries; ++q)
+        o[a] += (row[q] == column[q] ? 1.0 : 2.0) * value[a * entries + q] * y[static_cast<std::size_t>(row[q])] *
+                y[static_cast<std::size_t>(column[q])];
+    return o;
+  }
+};
+
+/**
+ * \ingroup engine_inner_fit
  * \brief Pivots of the factor \f$L D L^\top\f$ of a curvature.
  *
  * A held coordinate has the row of the identity in the factorized matrix, hence a pivot equal to 1.

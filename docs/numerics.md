@@ -23184,3 +23184,30 @@ The loss of digits in the last row is that of the complete Student t copula at s
 **Limit.** For counts with an adjusted atom, the moments of the parent without its mass at the atom are obtained by subtraction. The variance loses digits when the parent has almost all its mass there and the atom itself has little; the zero-adjusted Poisson with mean 0.01 and 0.05 stays within 3.5.
 
 **Bounds of the tests**: twice the error measured, rounded up, and at least 2. CUDA was not run.
+
+## The derivative of the inner curvature along the criterion (2026-12-25)
+
+`laplace_marginal_criterion::curvature_derivative()` gives, for each coordinate of the outer vector u, the derivative of the inner curvature H at the mode, on the pattern of its entries. With y = P w and P the inverse of H, its quadratic forms in y are minus the derivatives of the variance w'P w.
+
+**Reference**: central differences of H and of w'P w over criteria refitted at u +- h and u +- h/2, extrapolated, with the same coordinates at their kink. Relative to the largest entry of the model, the larger of one and four threads:
+
+| Model | Entries | w'P w |
+|---|---|---|
+| Gaussian, effects of a group, a coefficient on the criterion; observed and expected determinant | 4.8e-13 | 2.0e-12 |
+| Student t law of the effects, scale and degrees of freedom | 1.4e-11 | 2.3e-12 |
+| Covariance of two effects, log-Cholesky | 4.1e-10 | 1.1e-9 |
+| Two crossed groupings, a hyperparameter that two penalties read | 2.8e-11 | 1.0e-11 |
+| Lasso, some coefficients at their kink | 4.3e-13 | 4.8e-12 |
+| Lasso on differences | 6.1e-13 | 2.3e-12 |
+| Curvature indefinite through a coordinate at its kink | 2.9e-11 | 3.8e-12 |
+| Latent class per group | 3.0e-12 | 6.8e-13 |
+| Vector response | 4.7e-12 | 3.4e-10 |
+| Vector response, lasso | 1.7e-12 | 2.3e-12 |
+| Score-driven recursion with effects of a group | 1.1e-10 | 5.1e-11 |
+| Score-driven recursion on the stationary chart | 2.2e-12 | 2.5e-13 |
+
+**Closed forms.** Linear regression with 20 rows and 5 coefficients: the entries are -2 X'X / sigma^2 within 3.6e-16, and the degrees of freedom of Satterthwaite are 15 within 3e-11. Constant of a balanced grouping with 8 groups of 5: 7 degrees of freedom within 3.3e-8, the distance at which the outer search stops.
+
+**Evaluations are unchanged.** A criterion that is asked for the entries after each evaluation gives the same value, gradient, Hessian and mode as one that is not asked, equal by `==` at one thread, on a smooth model, on a lasso and on a recursion.
+
+**The criterion after a fit.** Evaluated at five points up to 2 away from the minimum in each coordinate, after `fit_marginal()`, it agrees with a new criterion within 3.4e-14; the compiled law table and the list of laws give the same numbers when they evaluate the same points in the same order. The order matters to the last digits, because an inner fit starts from the last mode.

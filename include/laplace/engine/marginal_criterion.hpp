@@ -313,6 +313,11 @@ struct outer_hessian_record {
  * formula, for example) runs the warm start alone, from the `x0` given, with no protection against a local optimum of
  * the inner problem; n_recursion_starts() is then 0 and recursion_start_refusal() gives the reason.
  *
+ * After a fit the criterion can be evaluated at any \f$u\f$. The value does not depend on the points evaluated before,
+ * except through the start of the inner fit, which is the mode of the last evaluation that succeeded: where the inner
+ * objective has several minima, another path can reach another one. An evaluation replaces the point that the
+ * accessors read, and one of the Hessian replaces last_outer_hessian().
+ *
  * \tparam List distrib_list of the distribs the model may name.
  * \see fit_marginal(), marginal_criterion_counts, penalty_term, penalty_hyperparameter, \ref engine
  */
@@ -693,6 +698,108 @@ class laplace_marginal_criterion {
       d[a] = 0.0;
     }
     return J;
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The derivative of the curvature \f$H(\hat x(u), u)\f$ in each outer coordinate, the motion of the mode included.
+   *
+   * \f$\dot H_a = \partial_{u_a} S + T[v_a]\f$, with \f$\partial_{u_a} S\f$ the derivative of the penalties' curvature at a fixed
+   * \f$x\f$ (zero for a coordinate estimated on the criterion), \f$T\f$ the third derivative of the inner objective in \f$x\f$
+   * and \f$v_a = J e_a\f$ (mode_derivative_times()). \f$H\f$ is the sum of log_likelihood_information() and
+   * penalty_curvature(), with the observed information under marginal_determinant_information::expected too, because
+   * it is the matrix whose inverse is \f$P\f$.
+   *
+   * With a kinked penalty \f$v_a\f$ leaves the indices at their kink where they are. The product \f$y = P w\f$ given to
+   * curvature_derivative_entries::quadratic_forms() must then be that of inner_curvature_directions::off_kinks, also
+   * where \f$H\f$ is indefinite through an index at its kink and the other inverse is refused.
+   *
+   * Computed at each call and not kept: one solve per outer coordinate and one outer pass of order 4, which `counts()`
+   * includes. No other result of the criterion changes.
+   * \param largest The most numbers that the result may hold, n_outer() times the number of positions.
+   * \return The entries, held coordinates included. A coordinate without effect on \f$H\f$ has a matrix of zeros.
+   * \throws std::length_error above `largest`, before the pass.
+   * \throws std::invalid_argument when a penalty has less than three derivatives in the coordinates.
+   */
+  curvature_derivative_entries curvature_derivative(std::size_t largest = 10'000'000) {
+    require_point("curvature_derivative");
+    require_beta_order(3, "the derivative of the curvature");
+    const int A = n_outer();
+    const auto& pen = inner_.penalties();
+    // the pairs within a block of a penalty, as column * N + row
+    std::vector<long long> pairs;
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      const auto& e = pen.evaluator(t);
+      for (const auto& rep : pen.terms()[t].replicates)
+        for (int g = 0; g < e.n_blocks(); ++g)
+          for (int i = e.block_start(g); i < e.block_start(g + 1); ++i)
+            for (int j = e.block_start(g); j <= i; ++j)
+              pairs.push_back(static_cast<long long>(std::min(rep[i], rep[j])) * n_ + std::max(rep[i], rep[j]));
+    }
+    std::sort(pairs.begin(), pairs.end());
+    pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+    const std::size_t information = model_->information_row.size(), entries = information + pairs.size();
+    if (A > 0 && entries > largest / static_cast<std::size_t>(A))
+      throw std::length_error("laplace_marginal_criterion::curvature_derivative: " + std::to_string(A) + " matrices of " +
+                              std::to_string(entries) + " entries are " + std::to_string(entries * A) +
+                              " numbers, above the limit of " + std::to_string(largest));
+    curvature_derivative_entries o;
+    o.n = n_, o.n_outer = A;
+    o.row = model_->information_row, o.column = model_->information_column;
+    for (const long long p : pairs) o.row.push_back(static_cast<int>(p % n_)), o.column.push_back(static_cast<int>(p / n_));
+    o.value.assign(entries * static_cast<std::size_t>(A), 0.0);
+    if (A == 0) return o;
+
+    const vec J = mode_derivative_matrix();
+    dev_matrix Vd("laplace::engine::V", n_, A);
+    row_model_view::dview xd("laplace::engine::xhat", n_);
+    {
+      auto hv = Kokkos::create_mirror_view(Vd);
+      auto hx = Kokkos::create_mirror_view(xd);
+      for (int j = 0; j < n_; ++j) {
+        hx(j) = xhat_[j];
+        for (int a = 0; a < A; ++a) hv(j, a) = J[j + static_cast<std::size_t>(n_) * a];
+      }
+      Kokkos::deep_copy(Vd, hv);
+      Kokkos::deep_copy(xd, hx);
+    }
+    // T[v_a] does not read the inverse, which only the outputs left unused here do
+    // ponytail: the pass also computes T[v_a, v_b] for every pair; blocks of directions if that shows
+    const row_model_view::dview no_inverse("laplace::engine::no_inverse", information);
+    vec pass;
+    assemble_outer_row_model<List>(*model_, 4, xd, no_inverse, Vd, A, pass);
+    ++counts_.outer_passes[1];
+    const outer_pass_layout lo{n_, A, static_cast<int>(information)};
+    for (int a = 0; a < A; ++a)
+      std::copy_n(pass.begin() + lo.third_direction(a), information, o.value.begin() + static_cast<std::size_t>(a) * entries);
+
+    auto at = [&](int a, int r, int c) -> double& {
+      const long long p = static_cast<long long>(std::min(r, c)) * n_ + std::max(r, c);
+      return o.value[static_cast<std::size_t>(a) * entries + information +
+                     static_cast<std::size_t>(std::lower_bound(pairs.begin(), pairs.end(), p) - pairs.begin())];
+    };
+    vec b, buf;
+    for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
+      const auto& term = pen.terms()[t];
+      auto& e = pen.evaluator(t);
+      buf.resize(std::max({e.tensor_size(3), e.tensor_size(2), 1}));
+      for (const auto& rep : term.replicates) {
+        pen.gather([&](int j) { return xhat_[j]; }, t, rep, b);
+        if (e.derivative(3, 0, nullptr, b.data(), buf.data()))
+          for_each_penalty_split(e, 3, buf.data(), {2, 1}, [&](const int* c, double w) {
+            const double h = c[0] == c[1] ? w : 0.5 * w;  // w counts both orders of a pair
+            for (int a = 0; a < A; ++a) at(a, rep[c[0]], rep[c[1]]) += h * J[rep[c[2]] + static_cast<std::size_t>(n_) * a];
+          });
+        for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
+          const int a = term.theta_source[j];
+          if (a < 0 || !e.derivative(2, 1, &j, b.data(), buf.data())) continue;
+          const double d1 = hyper_[a].map.inverse_d1(u_last_[a]);
+          for_each_penalty_entry(e, 2, buf.data(), [&](const int* c, double v) {
+            if (c[0] >= c[1]) at(a, rep[c[0]], rep[c[1]]) += d1 * v;
+          });
+        }
+      }
+    }
+    return o;
   }
   /**
    * \ingroup engine_marginal_laplace

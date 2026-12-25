@@ -24,6 +24,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace laplace::engine::detail_smooths {
@@ -255,6 +256,7 @@ inline std::shared_ptr<smooth_storage> make_smooth_storage(int R, const std::vec
                                                            const std::vector<formula_node_spec>& formulas,
                                                            const std::vector<int>& smooth_nodes,
                                                            const std::vector<smooth_of_value_block>& blocks) {
+  if (R < 0) throw std::invalid_argument("make_smooth_storage: a negative number of predictors");
   auto st = std::make_shared<smooth_storage>();
   st->R = R;
   st->host.n = static_cast<int>(smooth_nodes.size());

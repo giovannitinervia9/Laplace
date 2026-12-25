@@ -180,6 +180,8 @@ with \f$A_Z\f$ the rows \f$a_j^\top\f$ for \f$j \in Z\f$: for kinks per coordina
 
 `degrees_of_freedom()` and \f$J\f$ always use \f$P_Z\f$, so a coordinate at its kink has \f$d_j = 0\f$ and does not move with \f$u\f$. That is the derivative of the mode as long as \f$Z\f$ stays the same around \f$u\f$; where an index is about to reach or to leave its kink the mode has one-sided derivatives only, and nothing signals it. `coordinates_at_kinks()` lists, for each index in \f$Z\f$, the coordinates it reads. `inner_decrement()` includes the slopes \f$\lambda_j \operatorname{sign}(\zeta_j)\, a_j\f$ of the indices off their kink, and does not tell whether those in \f$Z\f$ should stay there.
 
+`curvature_derivative()` differentiates \f$H_f\f$ along that same motion, and \f$-y^\top \dot H_a\, y\f$ is the derivative of \f$w^\top P_Z w\f$ when \f$y = P_Z w\f$: take \f$y\f$ from `inverse_curvature_times()` with `off_kinks`, also on route (ii).
+
 In `marginal_criterion_counts`, `polishing_steps_across_kink` counts the polishing steps skipped because they would carry an index across its kink, and `kink_integral_not_finite` the points refused because \f$\log L\f$ on the orthant route is not finite; the latter are also in `not_positive_definite`.
 
 ## Accuracy and tests

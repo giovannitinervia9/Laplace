@@ -165,6 +165,7 @@ Write \f$H = \mathcal I + S\f$, with \f$\mathcal I\f$ the observed information o
 | `mode_derivative_times(d)` | \f$J d\f$ | one solve |
 | `mode_derivative_transpose_times(w)` | \f$J^\top w\f$ | one solve |
 | `mode_derivative_matrix()` | \f$J\f$ | \f$n_u\f$ solves |
+| `curvature_derivative()` | \f$\dot H_a\f$, the derivative of \f$H\f$ in each \f$u_a\f$, as lists of entries | \f$n_u\f$ solves and one outer pass of order \f$4\f$ |
 | `inner_decrement()` | \f$\tfrac12 g^\top P g\f$, \f$g\f$ the gradient of \f$F\f$ at \f$\hat x\f$ | one solve |
 | `inner_value()`, `inner_iterations()` | \f$F(\hat x)\f$ with every penalty, and the iterations of the inner fits that the evaluation ran | the penalties |
 | `inner_curvature_pivots()`, `determinant_pivots()` | smallest and largest pivot, \f$\log\f$ determinant and size of the factor of \f$H\f$, and of the matrix whose determinant is in \f$V\f$ | none |
@@ -176,6 +177,13 @@ The sum of \f$d_j\f$ over the coordinates of a term is the effective degrees of 
 J e_a = -P\, \frac{\partial \nabla_x F}{\partial u_a}, \qquad J e_c = e_c - P H e_c,
 \f]
 the first for a hyperparameter, the second for a coordinate \f$c\f$ of \f$\psi\f$ (\f$e_c\f$ its unit vector, \f$H e_c\f$ the column of \f$H\f$ with its held rows). For a function \f$f(x)\f$ with gradient \f$w\f$, \f$J^\top w\f$ is the derivative in \f$u\f$ of \f$f(\hat x(u))\f$. With penalties that have kinks see \ref engine_kinked_after_fit "Reading the inverse at a kink".
+
+`curvature_derivative()` gives the total derivative of \f$H(\hat x(u), u)\f$, the motion of the mode included:
+\f[
+\dot H_a = \frac{\partial S}{\partial u_a} + T[J e_a], \qquad \frac{\partial}{\partial u_a}\, w^\top P w = -y^\top \dot H_a\, y, \quad y = P w,
+\f]
+with \f$T\f$ the third derivative of \f$F\f$ in \f$x\f$ and \f$\partial S / \partial u_a\f$ taken at a fixed \f$x\f$, zero for a coordinate of \f$\psi\f$. The second formula is the derivative of the variance of a linear function \f$w^\top x\f$; \ref laplace::engine::curvature_derivative_entries::quadratic_forms "quadratic_forms()" returns the numbers \f$y^\top \dot H_a\, y\f$. \f$H\f$ is made of the observed information under `marginal_determinant_information::expected` too. The result holds \f$n_u\f$ numbers for each position of \f$\mathcal I\f$ and of \f$S\f$, is computed at each call and is not kept; above a limit, \f$10^7\f$ numbers unless the argument says otherwise, the function throws `std::length_error` before the pass.
+
 
 `last_outer_hessian()` is the last \f$\nabla^2 V\f$ computed, with its \f$u\f$, its mode, the inner value and iterations, and its pivots. `fit_marginal()` copies it into `marginal_fit_report` when it belongs to the returned point (`outer_hessian_available`), without any evaluation more: `newton_optimizer` computes the Hessian at every point it accepts, so the record is there for each fit by Newton, also when its budget runs out, and after a line search that failed, when the criterion itself is left at the last trial point. `criterion_at_optimum` says whether the functions of the table answer at the returned point; when it is `false`, evaluate the criterion there first. An outer optimizer that uses no curvature leaves `outer_hessian_available` at `false`.
 
