@@ -28,6 +28,10 @@ TEST_CASE("new rows: linear terms") {
     d.parameter("sigma") = lm::intercept_term() + lm::linear_term("h");
     check_rows_of_fit(d);
   }
+  // the weights are of the rows of the fit: new rows need no column of them
+  lm::model_description weighted = gaussian(one + lm::linear_term("x"));
+  weighted.weights("weight");
+  check_rows_of_fit(weighted);
 }
 
 TEST_CASE("new rows: smooths") {
