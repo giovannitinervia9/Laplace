@@ -309,7 +309,9 @@ struct outer_hessian_record {
  * hyperparameters, then the coordinates \f$\psi\f$ estimated on the criterion) for the library's
  * optimizers; each new \f$u\f$ runs an inner fit from the previous inner minimum. On a model with
  * a recursion, every evaluation runs the warm start and the four starts of row_model_start_values(),
- * unless set_recursion_starts() turned them off.
+ * unless set_recursion_starts() turned them off. A model that row_model_start_values() refuses (a parameter fed by a
+ * formula, for example) runs the warm start alone, from the `x0` given, with no protection against a local optimum of
+ * the inner problem; n_recursion_starts() is then 0 and recursion_start_refusal() gives the reason.
  *
  * \tparam List distrib_list of the distribs the model may name.
  * \see fit_marginal(), marginal_criterion_counts, penalty_term, penalty_hyperparameter, \ref engine
@@ -389,7 +391,14 @@ class laplace_marginal_criterion {
     }
     if constexpr (distrib_list_compiles_recursion_v<List>) {
       // regime2 and regime have no start of their own (row_model_start_values refuses them): the given x0 only
-      if (m.rec.n_series > 0 && m.rec.step != 3 && m.rec.step != 4) cold_ = row_model_start_values<List>(m);
+      // nor has a model with a parameter fed by a formula, for example: with x0 given, that refusal is recorded
+      if (m.rec.n_series > 0 && m.rec.step != 3 && m.rec.step != 4) {
+        try {
+          cold_ = row_model_start_values<List>(m);
+        } catch (const row_model_start_refused& refused) {
+          start_refusal_ = refused.what();
+        }
+      }
     }
     for (auto& c : cold_) effect_starts(c);
   }
@@ -471,10 +480,16 @@ class laplace_marginal_criterion {
   bool recursion_starts() const { return starts_; }
   /**
    * \ingroup engine_marginal_laplace
-   * \brief Number of starts run beside the warm one: 4 on a model with a recursion, else 0.
+   * \brief Number of starts run beside the warm one: 4 on a model with a recursion that has a start from the data, else 0.
    * \return Number of cold starts.
    */
   int n_recursion_starts() const { return static_cast<int>(cold_.size()); }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Why a model with a recursion has no starts from its data (row_model_start_refused).
+   * \return The reason; empty when the starts exist, and on a model without a recursion.
+   */
+  const std::string& recursion_start_refusal() const { return start_refusal_; }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Inner value F of the warm fit at the last evaluation that ran the starts (+inf if that fit failed); NaN when the last evaluation did not run them.
@@ -996,6 +1011,7 @@ class laplace_marginal_criterion {
   optimizers::newton_optimizer<> newton_;
   std::vector<double> xhat_;
   std::vector<std::vector<double>> cold_;
+  std::string start_refusal_;  // why cold_ is empty on a model with a recursion
   bool switched_ = false;
   bool starts_ = true;  // run cold_ at every evaluation of the value (set_recursion_starts)
   double last_warm_inner_value_ = std::numeric_limits<double>::quiet_NaN();
@@ -4851,6 +4867,7 @@ struct marginal_fit_report {
   curvature_pivots inner_pivots;         ///< of the observed curvature of the inner objective at `optimizer.point`
   curvature_pivots determinant_pivots;   ///< of the matrix whose determinant the criterion reads there
   bool criterion_at_optimum = false;     ///< the criterion's accessors answer at `optimizer.point`; when `false`, evaluate the criterion there before reading them
+  std::string recursion_start_refusal;  ///< why a recursion had no starts to check: the fit ran from the given `x0` alone, with no protection against a local optimum; else empty
 };
 
 namespace detail_marginal_fit {
@@ -4859,6 +4876,7 @@ concept criterion_with_recursion_starts = requires(C& c, const C& cc) {
   c.set_recursion_starts(true);
   { cc.recursion_starts() } -> std::convertible_to<bool>;
   { cc.n_recursion_starts() } -> std::convertible_to<int>;
+  { cc.recursion_start_refusal() } -> std::convertible_to<std::string>;
   { cc.last_branch_switch() } -> std::convertible_to<bool>;
   { cc.last_warm_inner_value() } -> std::convertible_to<double>;
   { cc.last_start_inner_value() } -> std::convertible_to<double>;
@@ -4927,6 +4945,7 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
   marginal_fit_report r;
   long hessians = detail_marginal_fit::hessian_evaluations(criterion);
   if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
+    r.recursion_start_refusal = criterion.recursion_start_refusal();
     if (criterion.n_recursion_starts() > 0 && criterion.recursion_starts()) {
       criterion.set_recursion_starts(false);
       r.optimizer = optimizers::minimize(newton, criterion, u0);

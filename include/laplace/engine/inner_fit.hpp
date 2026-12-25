@@ -298,6 +298,17 @@ class penalty_set {
   }
 };
 
+/**
+ * \ingroup engine_inner_fit
+ * \brief Thrown by row_model_start_value() and row_model_start_values() when a valid model has no start from its data.
+ *
+ * A parameter fed by a formula, for example. A caller that has an `x0` of its own can go on without those starts; the
+ * errors of a wrong model are other exceptions.
+ */
+struct row_model_start_refused : std::invalid_argument {
+  using std::invalid_argument::invalid_argument;
+};
+
 namespace detail_inner_start {
 
 // The model an inner objective fits, for the overloads of fit_inner() without x0 (a friend of the objective).
@@ -317,7 +328,7 @@ template <class D>
 std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
   if constexpr (!distrib_declares_start<D>) {
     (void)m, (void)y, (void)data;
-    throw std::invalid_argument("row_model_start_value: the model's distrib declares no start; give x0");
+    throw row_model_start_refused("row_model_start_value: the model's distrib declares no start; give x0");
   } else {
   const D d = distrib::distrib_start_value(detail_rows::model_instance<D>(m), y, data);
   const auto a = distrib::distrib_param_values(d);
@@ -343,7 +354,7 @@ template <distrib::multivariate_distrib D>
 std::vector<double> distrib_start(const row_model& m, const std::vector<double>& y, const std::vector<double>& data) {
   if constexpr (!mv_declares_start_dense<D> && !mv_declares_start_theta<D> && !mv_declares_start_sample<D>) {
     (void)m, (void)y, (void)data;
-    throw std::invalid_argument("row_model_start_value: the model's distrib declares no start; give x0");
+    throw row_model_start_refused("row_model_start_value: the model's distrib declares no start; give x0");
   } else {
     const D law = detail_rows::model_instance<D>(m);
     const int n = static_cast<int>(y.size());
@@ -404,7 +415,7 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
 }
 
 [[noreturn]] inline void refuse(const std::string& what) {
-  throw std::invalid_argument("row_model_start_value: " + what + "; give x0");
+  throw row_model_start_refused("row_model_start_value: " + what + "; give x0");
 }
 
 inline void model_intercepts(const row_model& m, std::vector<int>& intercept, std::vector<double>& offset_mean) {

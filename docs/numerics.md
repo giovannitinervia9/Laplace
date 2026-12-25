@@ -22980,3 +22980,18 @@ Largest relative errors on value, gradient and information, nested and crossed r
 | 9 | 10 | 6.6 | 3.7 |
 
 The two ways alternated in one process, 7 repetitions each, the minimum kept. The machine was loaded by other programs (86 per cent before, 76 after): the spread, median over minimum, was 12 per cent in the median case and 29 at most. At 4 components the rows were ahead by a small margin, which decided the threshold together with the memory; at 2 and 3 the difference was within the noise. **Open.** The times at 2 to 5 components are to be repeated on a quiet machine. CUDA was not run.
+
+## A filtered level inside a formula of several inputs (2026-12-25)
+
+**What.** A parameter of the distrib can be a formula that reads the predictor of a filtered level together with other values. The derivatives were already composed through such a node; these are the first references of the case. What changes is the start: such a model has no start from its data, so `laplace_marginal_criterion` with a given `x0` runs the warm start alone, where it refused the model before, and the report of `fit_marginal()` gives the reason in `recursion_start_refusal`. The same holds for a recursion whose distrib declares no start.
+
+**Reference.** `tools/reference/engine_recursive_state_formula.py`: the log-likelihood written from the definition, with the score formed by SymPy through every node that reads the level, and differentiated by mpmath (40 digits against 60 within 1e-20).
+
+| model | value, gradient, information | outer passes, orders 3 and 4 |
+|---|---|---|
+| `gas`, Student t, $\mu = a + e^{g} \tanh a$, persistence $0.95 \tanh c$, score power 0 and 1 | 4.1e-15 | 6.0e-14 |
+| `gas_joint`, two levels, $\mu = a + \log(1 + e^{a - b}) / 2$, $\sigma = e^{b}$ | 4.3e-15 | 1.1e-14 |
+
+Largest relative errors, nested and crossed route, gcc. For the first model the gradient of the marginal criterion agrees with central differences of order $h^4$ ($h = 10^{-3}$) within 6.0e-9 and the Hessian within 7.1e-8, relative to one plus the largest entry.
+
+**Open.** Nothing protects such a fit against a local optimum of the inner problem: other values of `x0` have to be tried by the caller. The card.
