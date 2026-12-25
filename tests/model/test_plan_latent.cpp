@@ -41,6 +41,19 @@ TEST_CASE("plan counts: those of the engine's model, for mixtures and latent cla
   model_description m = means(poisson().latent_classes(2, {.by = "g"}));
   m.parameter("mu").per_component() = intercept_term() + m.value("u", random_term("g"));
   check_counts("classes with effects", m);
+
+  m = means(poisson().mixture(2));
+  const auto shared = m.value("shared", intercept_term() + linear_term("x"));
+  m.parameter("mu").component(1) = shared;
+  m.parameter("mu").component(2).link(identity_map()) = shared;
+  check_counts("one value for two components", m);
+
+  // four predictors, the limit of latent classes
+  m = means(poisson().latent_classes(3, {.by = "g"}));
+  const auto second = m.value("second", intercept_term() + linear_term("x"));
+  m.parameter("mu").component(2) = second;
+  m.parameter("mu").component(3).link(identity_map()) = second;
+  check_counts("one value for two classes", m);
 }
 
 TEST_CASE("plan counts: those of the engine's model, for hidden states") {
@@ -48,4 +61,21 @@ TEST_CASE("plan counts: those of the engine's model, for hidden states") {
   const hidden_states_options series{.order = "x", .series = "g"};
   check_counts("two states", means(poisson().hidden_states(2, series)));
   check_counts("three states", means(poisson().hidden_states(3, {.order = "x", .series = "g", .initial = free_initial()})));
+
+  const auto moves = [&](const term_sum& equation) {  // of the two moves, which read one value
+    model_description m = means(poisson().hidden_states(2, series));
+    const auto move = m.value("move", equation);
+    m.transition(1, 2) = move;
+    m.transition(2, 1) = move;
+    return m;
+  };
+  check_counts("one constant for two moves", moves(intercept_term()));
+  check_counts("one equation for two moves", moves(intercept_term() + linear_term("z")));
+
+  model_description m = moves(intercept_term());
+  const auto mean = m.value("mean", intercept_term() + linear_term("x"));
+  m.parameter("mu").component(1) = mean;
+  m.parameter("mu").component(2).link(identity_map()) = mean;
+  m.transition(1, 2) = intercept_term() + linear_term("z");
+  check_counts("an equation for one move and a constant for the other", m);
 }

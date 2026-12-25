@@ -213,7 +213,7 @@ plan_check::counted_value plan_check::count_row(std::size_t index) {
     count_predictor(v.key);
     if (!row.held) count_ordinary(row.name, 1);
   } else {
-    v = count_sum(*row.terms(), row.name, true);
+    v = count_sum(*row.terms(), row.name, component_count() == 0);
   }
   if (row.parameter && !row.held && !row.own_scale)
     count_link(v, row.said && row.said->link ? *row.said->link : row.parameter->default_link);
@@ -236,7 +236,7 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
     }
   }
   if (nodes.empty() && of_parameter && !parameter_values_.insert(v.key).second) {
-    linear.emplace(equation, nullptr);  // two parameters never share a predictor
+    linear.emplace(equation, nullptr);  // two parameters share a predictor only in a law with components
     v.key = linear;
   }
   if (!linear.empty()) {
@@ -367,13 +367,17 @@ void plan_check::count() {
     owner_ = "the states";
     for (int k = 1; k < component_count(); ++k) count_predictor({{"state[" + std::to_string(k) + "]", nullptr}});
     owner_ = "the transitions";
-    const std::int64_t states = component_count();
-    if (plan_.step == several_states) count_ordinary("the transitions", states * (states - 1));
-    else
-      for (const auto& move : {std::pair(1, 2), std::pair(2, 1)}) {
-        const auto at = m_.transitions.find(move);
-        count_sum(at == m_.transitions.end() ? constant() : at->second,
-                  "transition[" + std::to_string(move.first) + ", " + std::to_string(move.second) + "]");
+    const int states = component_count();
+    for (int from = 1; from <= states; ++from)
+      for (int to = 1; to <= states; ++to) {
+        if (to == from || (plan_.step == two_states && states > 2)) continue;  // the latter is refused by choose_step()
+        const auto at = m_.transitions.find({from, to});
+        const term_sum& equation = at == m_.transitions.end() ? constant() : at->second;
+        const std::string name = "transition[" + text(from) + ", " + text(to) + "]";
+        if (plan_.step == several_states)  // coordinates that the step reads; moves with one declared value share them
+          for (const placed& t : placed_terms(equation, name)) count_coefficients(t);
+        else  // the step reads the logarithm of staying over moving, the opposite of the transition
+          count_link(count_sum(equation, name), affine_map(0.0, -1.0));
       }
     if (m_.distrib->components->initial == chain_initial_law::free) count_ordinary("the first state", states - 1);
   }

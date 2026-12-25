@@ -79,7 +79,7 @@ If a hyperparameter is estimated or a coefficient is on the criterion, the fit m
 | `one_lag` | a coefficient has an equation beyond a constant; it takes one level, one lag of the score and one of the state, and uses two linear predictors |
 | `several_lags` | constant coefficients, one level moved by its own past at lags 1 to 4 without a gap |
 | `joint_levels` | several levels, other lags, or terms inside the step, which must be linear terms |
-| `two_states` | a chain of 2 states with an equation on a transition; it uses two more linear predictors |
+| `two_states` | a chain of 2 states with an equation on a transition; each different equation of the two transitions uses one more linear predictor and one node |
 | `several_states` | a chain with constant transitions |
 
 ## Limits
@@ -96,7 +96,7 @@ Beyond the limits of \ref model_validation "validate()":
 | hyperparameters and coefficients on the criterion with latent classes | 8 |
 | `joint_levels`: coefficients of the recursion; columns inside the steps; sum of the largest lags of the levels | 16; 16; 8 |
 
-The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights.
+The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights. Components that read the same declared value share its linear predictor, even when their links differ. Without components, two parameters of the law that read it use one each.
 
 With \f$L\f$ coefficients outside groupings and in one level of each grouping, each thread needs a dense block of \f$8\,(2L + L(L + 1)/2)\f$ bytes. All threads together may use `fit_options::memory_limit`, 4 GiB when it is not set.
 
