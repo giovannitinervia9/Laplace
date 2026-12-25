@@ -78,6 +78,7 @@ TEST_CASE("lowering: the names of the equations of a mixture, and what each coor
   CHECK(static_cast<int>(l.spec.reduction.kind) == static_cast<int>(le::row_reduction_kind::sum));
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA  // a sum with the value of a parameter is a formula
 TEST_CASE("lowering: a parameter held in a mixture is one predictor, and a component reads its own parameters") {
   lm::model_description m;
   m.response("y", law("student_t1").hold("nu", 5.0).mixture(2));
@@ -94,6 +95,7 @@ TEST_CASE("lowering: a parameter held in a mixture is one predictor, and a compo
   m.parameter("sigma").per_component() = lm::intercept_term() + m.parameter("mu").component(1).value();
   CHECK(lowered(m).coordinates[0].parameters == std::vector<int>{0, 1, 4});
 }
+#endif
 
 TEST_CASE("lowering: latent classes without effects of their grouping") {
   lm::model_description m;
@@ -139,10 +141,13 @@ TEST_CASE("lowering: what mixtures and latent classes do not hold is refused") {
                 "holds 8 in this version. Use fewer components, or a law with fewer parameters");
 
   lm::model_description m = classes("poisson", 2);
+  // a value alone is refused as the sum is, which needs the component for formulas
+  m.component_weight() = m.parameter("mu").component(1).value();
+  const std::string of_weight = "equation of `component_weight[1]`: the weight of a latent class is a sum of terms linear in their "
+                                "coefficients, without formulas, curves, smooths of a value and values of parameters";
+  check_refused(m, code::unsupported_combination, of_weight);
   m.component_weight() = lm::intercept_term() + m.parameter("mu").component(1).value();
-  check_refused(m, code::unsupported_combination,
-                "equation of `component_weight[1]`: the weight of a latent class is a sum of terms linear in their coefficients, "
-                "without formulas, curves, smooths of a value and values of parameters");
+  check_refused(m, code::unsupported_combination, of_weight);
 
   lm::model_description shared;
   shared.response("y", law("gaussian1").mixture(2));

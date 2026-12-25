@@ -10,6 +10,7 @@
 using namespace new_rows_test;
 
 TEST_CASE("new rows: smooths of a value") {
+#ifdef LAPLACE_TEST_HAS_FORMULA  // the sum of a constant and a curve is a formula
   const auto one = lm::intercept_term();
   for (const auto basis : {lm::smooth_basis::bspline, lm::smooth_basis::legendre}) {
     const lm::smooth_of_term_options options{.basis = basis, .dimension = 5, .range = lm::value_range{-4.0, 12.0}};
@@ -18,6 +19,7 @@ TEST_CASE("new rows: smooths of a value") {
     CHECK(lowered(d, fit_table()).held.size() == 1);
     check_rows_of_fit(d);
   }
+#endif
   // the knots belong to the new model, which may outlive the fit
   const auto d = gaussian(lm::smooth_of_term(lm::linear_term("x"), {.dimension = 5, .range = lm::value_range{0.0, 10.0}}));
   auto fit = std::make_optional(lowered(d, fit_table()));

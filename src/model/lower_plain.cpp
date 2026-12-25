@@ -381,14 +381,14 @@ class plain_lowering {
         if (!own_scale) lowered.link = identity_map();
       } else {
         const std::vector<placed_term> terms = terms_of(source.terms ? *source.terms : constant(), source.equation);
-        const std::pair before = std::exchange(reader, {source.equation, source.equation == p.name ? 0 : p.component});
-        value = value_of(terms, !components);  // only a recursion driven by scores needs a predictor for each parameter
-        reader = before;
         if (p.role == described_parameter_role::component_weight && components->kind == component_kind::latent_classes &&
-            value >= engine::row_predictor_capacity)
+            std::ranges::any_of(terms, [](const placed_term& t) { return is_node(*t.term); }))
           refuse(model_error_code::unsupported_combination, source.equation, {},
                  "the weight of a latent class is a sum of terms linear in their coefficients, without formulas, curves, "
                  "smooths of a value and values of parameters");
+        const std::pair before = std::exchange(reader, {source.equation, source.equation == p.name ? 0 : p.component});
+        value = value_of(terms, !components);  // only a recursion driven by scores needs a predictor for each parameter
+        reader = before;
         own_predictors_[index] = linear_part(terms, value);
       }
       // the engine reads the logarithm of the probability of staying over that of the move
