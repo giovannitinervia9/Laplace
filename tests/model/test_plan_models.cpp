@@ -38,7 +38,7 @@ TEST_CASE("plan: the models that are fitted, with what they use") {
       {"zero_inflated", "inflated", 3, 2, 3, 3, 0},
       {"copula", "", 9, 5, 9, 9, 0},
       {"smooth_of_predictor", "plain", 2, 3, 2, 2, 1},
-      {"box_cox_shared_effects", "plain", 3, 3, 3, 5, 3},
+      {"box_cox_shared_effects", "plain", 3, 3, 2, 5, 3},
       {"bradley_terry", "plain", 1, 1, 1, 1, 1},
       {"correlation_of_mean", "", 10, 6, 9, 7, 0}};
   for (const expected_plan& e : plans) {

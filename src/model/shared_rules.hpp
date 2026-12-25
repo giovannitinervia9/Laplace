@@ -1,0 +1,37 @@
+// What check() and the lowering decide alike, so that neither can accept or count what the other does not. It needs no
+// header of the engine or of Kokkos, which Laplace::model does without. Private to src/model.
+#pragma once
+
+#include <laplace/model/data_table.hpp>
+#include <laplace/model/description.hpp>
+
+#include <vector>
+
+namespace laplace::model::detail_shared {
+
+// A basis with everything that its description leaves open.
+struct chosen_basis {
+  smooth_basis basis = smooth_basis::bspline;
+  int dimension = 0, degree = 0;
+  smooth_penalty penalty{};
+};
+// 10 functions (11 for Fourier, whose number is odd; 5 per direction of a `surface`), pieces of degree 3, the penalty on
+// the second derivative; a statement that needs a higher degree or more functions gets them. Throws a model_error without a
+// place for a basis that cannot be built.
+chosen_basis choose_basis(const smooth_margin& said, bool surface);
+// The same for a smooth of a value of the model, of which the engine takes fewer.
+chosen_basis choose_value_basis(const smooth_of_term_options& said);
+
+// Every basis spans the constant. A smooth loses it when its equation has a constant or an earlier smooth without a
+// factor; one that a number multiplies spans that number instead. One curve per level of a factor always loses it.
+struct constant_use {
+  bool constant = false;                          // the equation has one in the end
+  std::vector<const model_term*> without_constant;  // the smooths that lose it
+  std::vector<const model_term*> without_effect;    // those by a factor that has no coefficients in the equation
+};
+constant_use find_constant(const std::vector<const model_term*>& equation, const data_table& data);
+
+// Refuses what the law of a Box-Cox response cannot have.
+void check_box_cox(const response_description& r, const distrib_description& law);
+
+}  // namespace laplace::model::detail_shared

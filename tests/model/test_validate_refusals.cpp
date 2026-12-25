@@ -130,6 +130,16 @@ TEST_CASE("validate refusals: transitions, roles and options of terms") {
   const auto smooth = [](lm::smooth_options options) { return gaussian(intercept_term() + lm::smooth_term("x", options)); };
   const std::string at = "parameter `mu`, term `smooth(x)`: ";
   check_error(smooth({.degree = -1}), code::invalid_number, at + "the degree of a spline must not be negative");
+  check_error(smooth({.basis = lm::smooth_basis::fourier, .dimension = 6, .period = 12.0}), code::invalid_number,
+              at + "a Fourier basis has the constant and pairs of a sine and a cosine, so its dimension is odd, not 6");
+  check_error(smooth({.dimension = 1}), code::invalid_number,
+              at + "a basis of one function has no curve. Give a dimension of at least 2");
+  check_error(smooth({.degree = 0}), code::invalid_number,
+              at + "pieces of degree 0 have no derivative to penalize. Give a degree of at least 1");
+  check_error(smooth({.dimension = 12, .degree = 11}), code::invalid_number,
+              at + "its pieces have degree 11, and the splines of the library have degree 10 at most");
+  check_error(smooth({.penalty = lm::harmonic_penalty(12.0, 3)}), code::invalid_number,
+              at + "its penalty is on an operator of order 7, and those of the library have order 6 at most");
   check_error(smooth({.penalty = lm::derivative_penalty(0)}), code::invalid_number,
               at + "the order of the derivative in the penalty must be at least 1");
   check_error(smooth({.penalty = lm::harmonic_penalty(1.0, 0)}), code::invalid_number,

@@ -14,9 +14,6 @@ namespace laplace::model::detail_lowering {
 // the values of a column in the rows used
 using column_reader = std::function<const std::vector<double>&(const std::string&)>;
 
-// Refuses what the law of a Box-Cox response cannot have.
-void check_box_cox(const response_description& r, const distrib_description& law);
-
 // The parameter that the transform adds after those of the law.
 described_parameter box_cox_exponent();
 

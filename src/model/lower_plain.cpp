@@ -13,6 +13,7 @@
 #include "lower_response.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 #include "new_rows.hpp"
 
 #include <laplace/engine/row_model.hpp>
@@ -165,7 +166,7 @@ class plain_lowering {
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
-    if (r.kind == response_kind::box_cox) detail_lowering::check_box_cox(r, *m_.distrib);
+    if (r.kind == response_kind::box_cox) detail_shared::check_box_cox(r, *m_.distrib);
   }
 
   // ---- the columns, at the rows kept
@@ -675,43 +676,21 @@ class plain_lowering {
 
   // ---- identifiability
 
-  // Every basis spans the constant. A smooth loses it when its equation has a constant or an earlier smooth without a
-  // factor; one that a number multiplies spans that number instead. One curve per level of a factor always loses it.
-  // Says whether the equation has a constant in the end.
+  // Which smooths of an equation lose the constant; whether the equation has one in the end.
   bool find_constraints(const std::vector<placed_term>& equation) {
-    std::set<std::string> spanned;  // numeric columns, and "" for the constant
-    std::set<std::string> with_effect;
+    std::vector<const model_term*> terms;
+    for (const placed_term& t : equation) terms.push_back(t.term);
+    const detail_shared::constant_use use = detail_shared::find_constant(terms, data_);
     for (const placed_term& t : equation) {
-      const auto held = [&](const auto& matches) {  // a held coefficient spans nothing
-        return !t.term->held_values.empty() ||
-               std::ranges::any_of(t.term->held_coefficients, [&](const auto& h) { return matches(h.first); });
-      };
-      if (std::holds_alternative<intercept_content>(t.term->content) && !held([](const std::string&) { return true; }))
-        spanned.insert("");
-      const auto* linear = std::get_if<linear_content>(&t.term->content);
-      if (!linear) continue;
-      for (const std::string& name : linear->columns) {
-        with_effect.insert(name);
-        if (data_.kind(name) == column_kind::numeric && !held([&](const std::string& label) { return label == name; }))
-          spanned.insert(name);
-        if (is_factor(name) && linear->options.coding == factor_coding::full &&
-            !held([&](const std::string& label) { return label.starts_with(name + "["); }))
-          spanned.insert("");
-      }
+      if (std::ranges::find(use.without_constant, t.term) != use.without_constant.end()) constrained_.insert(t);
+      if (std::ranges::find(use.without_effect, t.term) == use.without_effect.end()) continue;
+      const auto* s = std::get_if<smooth_content>(&t.term->content);
+      const std::string& by = s ? s->options.by : std::get<tensor_smooth_content>(t.term->content).options.by;
+      decide(t.equation, identifier(t),
+             "The curves of the levels of " + quoted(by) + " have no constant of their own, and the equation has no "
+             "effect of " + quoted(by) + ": add `linear_term(\"" + by + "\")` if the levels differ in their mean.");
     }
-    for (const placed_term& t : equation) {
-      const std::string* by = nullptr;
-      if (const auto* s = std::get_if<smooth_content>(&t.term->content)) by = &s->options.by;
-      if (const auto* s = std::get_if<tensor_smooth_content>(&t.term->content)) by = &s->options.by;
-      if (!by) continue;
-      const bool levels = !by->empty() && is_factor(*by);
-      if (levels || !spanned.insert(*by).second) constrained_.insert(t);
-      if (levels && !with_effect.contains(*by))
-        decide(t.equation, identifier(t),
-               "The curves of the levels of " + quoted(*by) + " have no constant of their own, and the equation has no "
-               "effect of " + quoted(*by) + ": add `linear_term(\"" + *by + "\")` if the levels differ in their mean.");
-    }
-    return spanned.contains("");
+    return use.constant;
   }
 
   // The same for the smooths of a value: the first of a sum keeps the constant if nothing else of the sum has one.

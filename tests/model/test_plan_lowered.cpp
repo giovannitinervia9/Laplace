@@ -1,42 +1,46 @@
 // The counts of check() against the engine's model that lower_plain_model() builds, for the models that both take.
-#include "plan_common.hpp"
+#include "plan_same_common.hpp"
 
-#include <laplace/engine/row_model.hpp>
-#include <laplace/model/plain_lowering.hpp>
-
-using namespace plan_test;
+using namespace plan_same_test;
 
 namespace {
 
 void check_counts(const lm::model_description& m, const lm::data_table& data = small_table()) {
   const lm::model_plan p = plan_of(m, data);
-  const laplace::engine::row_model_spec spec = lm::lower_plain_model(m, data, p.rows).spec;
-  CHECK(count_of(p, "linear predictors") == spec.n_predictors);
-  CHECK(count_of(p, "nodes") == static_cast<std::int64_t>(spec.nodes.size()));
-  // the ordinary coefficients are the global coordinates, those of a level the width of the first grouping
-  CHECK(count_of(p, "coefficients outside groupings") <= spec.n_global);
-  if (count_of(p, "groupings") == 0) CHECK(count_of(p, "coefficients outside groupings") == spec.n_global);
+  check_same_counts(p, lm::lower_plain_model(m, data, p.rows).spec);
 }
 
 }  // namespace
 
 TEST_CASE("plan counts: those of the engine's model, for the models of the descriptions") {
-  int compared = 0;
+  // refused by one of the two, and why: a new disagreement has no line here
+  const std::map<std::string, std::string> refused = {
+      {"lasso_candidates", "check: the choice among candidate values is not written"},
+      {"score_driven_scale", "check: `nu` held beside a recursion is not verified"},
+      {"joint_recursion", "check: `nu` held beside a recursion is not verified"},
+      {"random_walk_levels", "check: a law across the levels is not verified on the marginal criterion"},
+      {"joint_selection", "check: a radial kink is not on the marginal criterion"},
+      {"smooth_of_predictor", "lowering: without `range`, which lower_model_with_ranges() finds"},
+      {"hidden_states", "both"}, {"latent_classes", "both"}, {"break_points", "both"}, {"coupled_effects", "both"}};
   for (const auto& [name, make] : model_description_test::all_models()) {
+    CAPTURE(std::string(name));
     lm::model_description m = make();
     model_tables::add_response(name, m);
     const lm::data_table data = model_tables::table_of(name);
-    if (!refusals(m, data).empty()) continue;
+    const std::string by_check = accepted(m, data);
+    std::string by_lowering;
     try {
-      lm::lower_plain_model(m, data, lm::validate(m, data));
-    } catch (const lm::model_error&) {
-      continue;  // not lowered yet
+      lm::lower_penalties(m, data, lm::lower_plain_model(m, data, lm::validate(m, data)));
+    } catch (const lm::model_error& error) {
+      if (lacks_formulas(error)) continue;
+      by_lowering = error.what();
     }
-    CAPTURE(std::string(name));
-    check_counts(m, data);
-    ++compared;
+    const auto known = refused.find(std::string(name));
+    const std::string who = known == refused.end() ? "" : known->second;
+    CHECK(by_check.empty() == (who.empty() || who.starts_with("lowering")));
+    CHECK(by_lowering.empty() == (who.empty() || who.starts_with("check")));
+    if (who.empty() && by_check.empty() && by_lowering.empty()) check_counts(m, data);
   }
-  CHECK(compared >= 9);
 }
 
 TEST_CASE("plan counts: those of the engine's model, for held parameters, links, blocks and factors") {

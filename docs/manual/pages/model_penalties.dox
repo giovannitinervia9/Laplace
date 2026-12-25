@@ -68,7 +68,9 @@ The first two use the order of the levels and not the distances between their po
 
 A random walk of order \f$k\f$ does not depend on polynomials of degree below \f$k\f$ in the place of the level, and a precision whose rows sum to zero does not depend on the common value of the effects. When the rest of the model has the same constant, in a coefficient without a law or in the part of a smooth that its penalty leaves free, the data and the law cannot tell the two apart. The effect of the first level is then held at zero, which changes no difference between levels, and `held` lists its coordinate. A fit must keep it fixed, as the coordinates of `lowered_model::held`. When it has a polynomial of a higher degree the model is refused.
 
-This comparison reads the design rows alone. It does not see the constant that a recursion with a given or a free start adds inside its step, nor the coefficients of a free start, nor what a formula, a curve or a smooth of a value adds to a sum, and it holds nothing on their account.
+Two constants are not in the design rows and are counted too. One is that of a `smooth_of_term()` whose penalty leaves it free and which keeps it. The other is that of a recursion with a free start. With one lag of its own level, a constant coefficient \f$\xi\f$ of that lag and a constant \f$\omega\f$ inside the step, adding \f$c\f$ to every effect is made up for by the start minus \f$c\f$ and \f$\omega - c\,(1 - \xi)\f$. This holds when neither the start nor \f$\omega\f$ is held or has a law. With a given start, or with more lags, it does not, and nothing is held.
+
+The comparison does not see what a formula or a curve adds to a sum, and it holds nothing on its account.
 
 ## Hyperparameters
 

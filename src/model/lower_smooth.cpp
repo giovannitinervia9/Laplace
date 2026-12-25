@@ -1,5 +1,6 @@
 // The basis, the constraint and the penalty of a smooth (lower_smooth.hpp).
 #include "lower_smooth.hpp"
+#include "shared_rules.hpp"
 
 #include <laplace/basis/bspline.hpp>
 #include <laplace/basis/cyclic_bspline.hpp>
@@ -44,39 +45,10 @@ lb::differential_operator operator_of(const smooth_penalty& p) {
   return lb::harmonic_operator(p.period, p.harmonics);
 }
 
-// What the description leaves open: 10 functions (11 for Fourier, whose number is odd; 5 per direction of a surface),
-// pieces of degree 3, the penalty on the second derivative; a statement that needs a higher degree or more functions
-// gets them.
 lowered_margin completed(const smooth_margin& said, const std::vector<double>& x, bool surface) {
+  const detail_shared::chosen_basis chosen = detail_shared::choose_basis(said, surface);
   lowered_margin m;
-  m.basis = said.basis.value_or(smooth_basis::bspline);
-  if (said.dimension && *said.dimension < 2)
-    throw model_error(model_error_code::invalid_number, {}, "a basis of one function has no curve",
-                      "Give a dimension of at least 2");
-  const int order = said.penalty ? operator_of(*said.penalty).order() : 0;
-  const int usual = surface ? 5 : 10;
-  if (m.basis == smooth_basis::fourier) {
-    m.dimension = said.dimension.value_or(std::max(surface ? 5 : 11, 2 * ((order + 1) / 2) + 1));
-    if (m.dimension % 2 == 0)
-      throw model_error(model_error_code::invalid_number, {},
-                        "a Fourier basis has the constant and pairs of a sine and a cosine, so its dimension is odd, not " +
-                            std::to_string(m.dimension));
-  } else if (m.basis == smooth_basis::legendre) {
-    m.dimension = said.dimension.value_or(std::max(usual, order + 1));
-    m.degree = m.dimension - 1;
-  } else {
-    const int degree = std::max(3, order);
-    m.degree = said.degree.value_or(said.dimension ? std::min(degree, *said.dimension - 1) : degree);
-    m.dimension = said.dimension.value_or(std::max(usual, m.degree + 2));
-  }
-  if (said.penalty) {
-    m.penalty = *said.penalty;
-  } else {
-    if (m.basis != smooth_basis::fourier && m.degree < 1)
-      throw model_error(model_error_code::invalid_number, {},
-                        "pieces of degree 0 have no derivative to penalize", "Give a degree of at least 1");
-    m.penalty = derivative_penalty(m.basis == smooth_basis::fourier ? 2 : std::min(2, m.degree));
-  }
+  m.basis = chosen.basis, m.dimension = chosen.dimension, m.degree = chosen.degree, m.penalty = chosen.penalty;
   const auto [low, high] = std::ranges::minmax_element(x);
   m.lower = said.origin.value_or(*low);
   m.upper = said.period ? m.lower + *said.period : *high;  // validate() asks every periodic basis for its period

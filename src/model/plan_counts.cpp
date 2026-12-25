@@ -4,6 +4,7 @@
 #include "curve_names.hpp"
 #include "name_list.hpp"
 #include "plan_checks.hpp"
+#include "shared_rules.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -61,7 +62,7 @@ void plan_check::find_rows() {
       const auto own = d.components.find(p.component);
       row.said = own != d.components.end() ? &own->second : &d.equation;
       if (p.component > 0 && (d.per_component || own != d.components.end()))
-        row.name += "[" + std::to_string(p.component) + "]";
+        row.name += "[" + std::to_string(p.component) + "]", row.component = p.component;
     }
     if (std::ranges::find(rows_, row.name, &law_row::name) != rows_.end()) return;  // shared by the components
     row.owner = quoted(p.name);
@@ -71,6 +72,9 @@ void plan_check::find_rows() {
     row.own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
                     (vector_ && (!p.bare_name.empty() ? !p.location : p.name == "correlation"));
     const bool wrote = row.said && row.said->link;
+    if (row.own_scale && wrote && *row.said->link != p.default_link)
+      refuse(code::unsupported_combination, {"equation of " + quoted(row.name), row.name},
+             "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link", "Leave the link out");
     if (!row.held)
       plan_.links.push_back({row.name, wrote ? *row.said->link : p.default_link, !wrote, !row.terms()});
     rows_.push_back(std::move(row));
@@ -87,7 +91,13 @@ void plan_check::find_rows() {
   for (int k = 1; k < component_count(); ++k) {
     const auto own = w.components.find(k);
     rows_.push_back({.name = "weight[" + std::to_string(k) + "]", .owner = "the weights",
-                     .said = own != w.components.end() ? &own->second : &w.equation});
+                     .said = own != w.components.end() ? &own->second : &w.equation, .component = k});
+    if (classes_ && rows_.back().terms())
+      for (const placed& t : placed_terms(*rows_.back().terms(), {}))
+        if (is_node(*t.term))
+          refuse(code::unsupported_combination, {"equation of `component_weight[" + std::to_string(k) + "]`"},
+                 "the weight of a latent class is a sum of terms linear in their coefficients, without formulas, curves, "
+                 "smooths of a value and values of parameters");
   }
 }
 
@@ -104,6 +114,8 @@ void plan_check::choose_step() {
     return;
   }
   if (!recursion_) return;
+  if (component_count() > 0)
+    return refuse(code::unsupported_combination, {}, "a recursion driven by scores does not go with a mixture in this version");
   std::vector<std::pair<std::string, std::map<std::string, recursion_level>>> all;
   for (const law_row& row : rows_)
     if (row.terms())
@@ -122,7 +134,10 @@ void plan_check::choose_step() {
     return refuse(code::unsupported_combination, {},
                   "the model has " + text(static_cast<std::int64_t>(all.size())) + " score-driven recursions and the engine holds one",
                   "Declare one with `score_driven()` and give it a level in each parameter");
-  if (!all.empty()) check_step_of(all.front().first, all.front().second);
+  if (all.empty()) return;
+  const std::size_t before = found_.size();
+  check_step_of(all.front().first, all.front().second);
+  if (found_.size() == before) check_scores();
 }
 
 void plan_check::check_step_of(const std::string& recursion, const std::map<std::string, recursion_level>& levels) {
@@ -158,10 +173,15 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
     coefficients += moved_by, states += largest;
     for (const model_term* t : expanded(level.inside)) {
       simple = false;
-      columns += coefficients_of(*t);
+      columns += coefficients_of({t, {}});
       if (!is<linear_content>(*t))
         refuse(code::unsupported_combination, one,
                "terms inside the step: " + quoted(term_identifier(*t)) + " is not a linear term, the only kind that the step holds");
+      else if (const auto& c = std::get<linear_content>(t->content); c.options.coding == factor_coding::full &&
+               std::ranges::any_of(c.columns, [&](const auto& x) { return data_->kind(x) == column_kind::factor; }))
+        refuse(code::not_identified, one,
+               "terms inside the step: " + quoted(term_identifier(*t)) + " contains the constant, which is that of the equation",
+               "Give the factor the coding `treatment` or `sum`");
     }
     for (const auto& [name, equation] : level.coefficients)
       if (varying.empty() && !is_constant(equation)) varying = "level of " + quoted(parameter) + ", coefficient " + quoted(name);
@@ -186,6 +206,171 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
   beyond(states, joint_state_limit, "the sum of the largest lags of its levels is");
 }
 
+// A score is the derivative in a linear predictor, which must be there and be that of one parameter.
+void plan_check::check_scores() {
+  using key = std::set<std::pair<std::string, const model_term*>>;
+  std::map<std::string, std::pair<int, const law_row*>> predictor_of;  // by parameter; -1: no linear term
+  std::map<key, int> of_terms;
+  std::set<std::string> placed_levels;
+  std::map<std::string, const score_driven_content*> own;
+  int predictors = 0;
+  std::set<int> whole;  // the predictors that are a parameter by themselves
+  for (const law_row& row : rows_) {
+    key linear;
+    bool nodes = false;
+    if (row.terms())
+      for (const placed& t : placed_terms(*row.terms(), row.name)) {
+        if (is_node(*t.term)) nodes = true;
+        else linear.emplace(t.equation, t.term);
+        if (const auto* l = std::get_if<recursion_level_content>(&t.term->content); l && !placed_levels.insert(l->level).second)
+          refuse(code::contradictory_statement, {"recursion of " + quoted(l->level), l->level}, "its level is twice in the equation",
+                 "Keep one of them");
+        const auto* c = std::get_if<score_driven_content>(&t.term->content);
+        if (!c) continue;
+        own[row.name] = c;
+        if (!t.term->held_values.empty() || !t.term->held_coefficients.empty())
+          refuse(code::not_applicable, {"recursion of " + quoted(row.name), row.name},
+                 "its coefficients are held in their own equations",
+                 "Write `coefficient(\"kappa[1]\", intercept_term().hold(...))`");
+      }
+    int value = -1;
+    if (row.held || !row.terms()) {
+      value = predictors++;
+    } else if (!linear.empty()) {
+      const auto [at, added] = of_terms.try_emplace(linear, predictors);
+      value = added || (!nodes && !whole.insert(at->second).second) ? predictors++ : at->second;
+      if (!nodes) whole.insert(value);
+    }
+    predictor_of[row.name] = {value, &row};
+  }
+  const auto read = [&](const std::string& level, const std::string& source) {
+    const int value = predictor_of.at(source).first;
+    const check_place at{"recursion of " + quoted(level), level};
+    if (value < 0)
+      refuse(code::unsupported_combination, at,
+             "it needs the score of " + quoted(source) + ", whose equation has no term linear in its coefficients",
+             "Add `intercept_term()` to the equation of " + quoted(source));
+    for (const auto& [name, other] : predictor_of)
+      if (value >= 0 && name != source && other.first == value)
+        refuse(code::unsupported_combination, at,
+               "it needs the score of " + quoted(source) + ", whose linear terms are also those of " + quoted(name) +
+                   ", so the two scores are one");
+  };
+  for (const auto& [parameter, c] : own) {
+    read(parameter, parameter);
+    check_level(levels_of(*c, parameter).at(parameter), parameter, false, c->options.order, c->options.series);
+  }
+  for (const auto& [name, r] : m_.recursions)
+    for (auto [parameter, level] : r.levels) {
+      read(parameter, parameter);
+      for (const auto* drivers : {&level.score_of, &level.level_of})
+        for (const auto& [from, lags] : *drivers) read(parameter, from);
+      if (!level.start) level.start = r.start;
+      check_level(level, parameter, true, r.order, r.series);
+    }
+}
+
+// The equations of the coefficients of a level and of its start.
+void plan_check::check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
+                             const std::string& series) {
+  const std::string of = "recursion of " + quoted(parameter);
+  for (const auto& [name, equation] : level.coefficients)
+    for (const placed& t : placed_terms(equation, parameter + "." + name))
+      if (is_node(*t.term))
+        refuse(code::unsupported_combination, {of + ", coefficient " + quoted(name), parameter},
+               quoted(term_identifier(*t.term)) + " is not a term linear in its coefficients, the only kind that it takes");
+
+  // whether the coefficients of its own past states are on the scale that keeps the recursion stationary: see
+  // choose_scales() in lower_recursion.cpp
+  const auto moved_by = [&](const std::string& from) {
+    std::set<std::string> sources;
+    for (const auto& [name, r] : m_.recursions)
+      if (const auto at = r.levels.find(from); declared && at != r.levels.end())
+        for (const auto& [source, lags] : at->second.level_of)
+          if (source != from && !lags.empty()) sources.insert(source);
+    return sources;
+  };
+  std::set<std::string> reached = moved_by(parameter);
+  for (std::size_t size = 0; size != reached.size();) {
+    size = reached.size();
+    for (const std::string& from : std::set<std::string>(reached)) reached.merge(moved_by(from));
+  }
+  const auto said = level.level_of.find(parameter);
+  std::vector<int> lags = said == level.level_of.end() ? std::vector<int>{1} : said->second;
+  std::ranges::sort(lags);
+  const bool first = lags.empty() || lags.back() == static_cast<int>(lags.size());
+  if (plan_.step != recursion_step_choice::one_lag && !reached.contains(parameter) && (lags.size() < 2 || first))
+    for (const int lag : lags) {
+      const std::string name = "xi[" + text(lag) + "]";
+      const auto at = level.coefficients.find(name);
+      if (at == level.coefficients.end() || at->second.terms.empty()) continue;
+      const model_term& t = at->second.terms.front();
+      const check_place place{of + ", coefficient " + quoted(name), parameter};
+      if (is<value_content>(t))
+        refuse(code::unsupported_combination, place,
+               "it is read from a declared value, and it is estimated on a scale of its own, which keeps the recursion stationary",
+               "Write its equation here");
+      else if (lags.size() > 1 && (!t.held_values.empty() || !t.held_coefficients.empty()))
+        refuse(code::not_applicable, place,
+               "it cannot be held alone: the " + number_of(static_cast<std::int64_t>(lags.size()), "coefficient") +
+                   " of the past states are on one scale, which keeps the recursion stationary");
+    }
+
+  if (!level.start || level.start->kind != recursion_start_kind::free) return;
+  // the engine reads one coordinate where a series begins
+  const check_place start{of + ", start", parameter};
+  const std::vector<placed> terms = placed_terms(level.start->equation, parameter + ".start");
+  const model_term* t = terms.size() == 1 ? terms.front().term : nullptr;
+  bool one = false;
+  if (t && is<intercept_content>(*t)) one = true;
+  if (const auto* c = t ? std::get_if<random_content>(&t->content) : nullptr) one = c->columns.size() == 1 && is_one(c->columns);
+  if (const auto* c = t ? std::get_if<penalized_content>(&t->content) : nullptr) one = is_one(c->columns);
+  if (const auto* c = t ? std::get_if<block_coordinate_content>(&t->content) : nullptr)
+    one = !c->subtracted && is_one(c->multipliers);
+  if (const auto* c = t ? std::get_if<linear_content>(&t->content) : nullptr; c && c->columns.size() == 1) {
+    const std::string& column = c->columns.front();
+    if (data_->kind(column) != column_kind::factor) {
+      one = is_one(c->columns);
+    } else if (c->options.coding == factor_coding::full) {
+      one = true;
+      std::set<double> begins;
+      for (const std::size_t row : first_rows(order, series)) begins.insert(numbers(column)[row]);
+      const std::vector<std::string>& labels = data_->labels(column);
+      for (std::size_t k = 0; k < labels.size(); ++k)
+        if (!begins.contains(static_cast<double>(k)))
+          return refuse(code::not_identified, start,
+                        "no series begins in the level " + quoted(labels[k]) + " of " + quoted(column) + ", whose start has no data",
+                        "Give the starts a law with `random_term(\"" + column + "\")`");
+    }
+  }
+  if (!one)
+    refuse(code::unsupported_combination, start, "its equation is not one coefficient for each series",
+           "Write `intercept_term()` for one start, `random_term()` with a grouping for starts with a law, or `linear_term()` of "
+           "a factor with the coding `full` for free ones");
+}
+
+bool plan_check::is_one(const std::vector<std::string>& columns) {
+  return std::ranges::all_of(columns, [&](const std::string& name) {
+    if (name == "1") return true;
+    if (data_->kind(name) == column_kind::factor || data_->width(name) != 1) return false;
+    const std::vector<double>& v = numbers(name);
+    return std::ranges::all_of(kept_, [&](std::int64_t row) { return v[static_cast<std::size_t>(row)] == 1.0; });
+  });
+}
+
+std::vector<std::size_t> plan_check::first_rows(const std::string& order, const std::string& series) {
+  const std::vector<double>& time = numbers(order);
+  std::map<double, std::size_t> first;
+  for (const std::int64_t kept : kept_) {
+    const auto row = static_cast<std::size_t>(kept);
+    const auto [at, added] = first.try_emplace(series.empty() ? 0.0 : numbers(series)[row], row);
+    if (!added && time[row] < time[at->second]) at->second = row;
+  }
+  std::vector<std::size_t> rows;
+  for (const auto& [code, row] : first) rows.push_back(row);
+  return rows;
+}
+
 // ---------------------------------------------------------------- predictors and nodes
 
 void plan_check::count_predictor(const value_key& key) {
@@ -206,6 +391,7 @@ plan_check::counted_value plan_check::count_row(std::size_t index) {
   if (const auto at = counted_rows_.find(index); at != counted_rows_.end()) return at->second;
   const law_row& row = rows_[index];
   const std::string before = std::exchange(owner_, row.owner);
+  const auto reader = std::exchange(reader_, {row.name, row.component});
   counted_value v;
   if (row.held || !row.terms()) {
     v.key = {{row.name, nullptr}};
@@ -217,7 +403,7 @@ plan_check::counted_value plan_check::count_row(std::size_t index) {
   }
   if (row.parameter && !row.held && !row.own_scale)
     count_link(v, row.said && row.said->link ? *row.said->link : row.parameter->default_link);
-  owner_ = before;
+  owner_ = before, reader_ = reader;
   counted_rows_.emplace(index, v);
   return v;
 }
@@ -243,8 +429,22 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
     count_predictor(linear);
     v.predictors.insert(linear);
   }
+  std::vector<const model_term*> of_columns;
+  for (const auto& [name, t] : linear)
+    if (t) of_columns.push_back(t);
+  // in the order of the equation, on which it depends which smooth keeps the constant
+  const std::vector<placed> all = placed_terms(sum, equation);
+  std::ranges::sort(of_columns, {}, [&](const model_term* t) { return std::ranges::find(all, t, &placed::term) - all.begin(); });
+  const detail_shared::constant_use use = detail_shared::find_constant(of_columns, *data_);
+  for (const placed& t : all)
+    if (std::ranges::find(use.without_constant, t.term) != use.without_constant.end()) without_constant_.emplace(t.equation, t.term);
   for (const placed& t : nodes) v.predictors.merge(count_node(t).predictors);
-  if (nodes.size() + (linear.empty() ? 0 : 1) > 1 && !nodes.empty()) sums_.insert(v.key);
+  const std::size_t parts = nodes.size() + (linear.empty() ? 0 : 1);
+  if (parts > 1 && !nodes.empty()) sums_.insert(v.key);
+  if (parts > static_cast<std::size_t>(detail_validate::formula_input_limit))
+    refuse(code::capacity_exceeded, {"equation of " + quoted(equation), equation},
+           "the sum has " + text(static_cast<std::int64_t>(parts)) + " parts that are not linear in the coefficients, the linear "
+           "ones together counting as one, and the engine holds " + text(detail_validate::formula_input_limit));
   return v;
 }
 
@@ -258,6 +458,17 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
       return reads(row) && c->component > 0 && row.parameter->component == c->component;
     });
     if (at == rows_.end()) at = std::ranges::find_if(rows_, reads);
+    if (c->component == 0 && at->component > 0) {  // without a number, that of the component of the equation that reads it
+      if (reader_.second == 0 || (t.equation != reader_.first && !t.equation.starts_with(reader_.first + ".")))
+        refuse(code::unsupported_combination,
+               {"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)},
+               quoted(c->parameter) + " differs between the components, and an equation that they share reads it",
+               "Say which component is read, as in `component(1).value()`, or give each component an equation of its own");
+    }
+    if (at->own_scale && at->parameter->default_link.name == "alr")
+      refuse(code::unsupported_combination,
+             {"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)},
+             quoted(c->parameter) + " is a share, which depends on the equations of all the shares, and cannot be read in this version");
     counted_value v = count_row(static_cast<std::size_t>(at - rows_.begin()));
     if (at->own_scale) count_link(v, at->parameter->default_link);
     return v;
@@ -283,7 +494,10 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
       if (own && said->link && said->link->name != "log") count_link(part, *said->link);  // the curve holds its logarithms
     }
   } else {
-    read(std::get<smooth_of_content>(t.term->content).argument, "argument");
+    const smooth_of_content& s = std::get<smooth_of_content>(t.term->content);
+    attempt({"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)},
+            [&] { detail_shared::choose_value_basis(s.options); });
+    read(s.argument, "argument");
     count_coefficients(t);
   }
   nodes_.emplace(key, v);
@@ -299,10 +513,9 @@ std::int64_t plan_check::levels_used(const std::string& factor) {
   return static_cast<std::int64_t>(levels.size());
 }
 
-std::int64_t plan_check::coefficients_of(const model_term& t) {
-  const auto functions = [](const auto& s, int usual) {
-    return static_cast<std::int64_t>(s.dimension.value_or(s.basis == smooth_basis::fourier ? std::max(usual, 5) : usual));
-  };
+std::int64_t plan_check::coefficients_of(const placed& one) {
+  const model_term& t = *one.term;
+  const int constant = without_constant_.contains({one.equation, one.term});
   const auto curves = [&](const std::string& by) {
     return !by.empty() && data_->kind(by) == column_kind::factor ? levels_used(by) : 1;
   };
@@ -316,13 +529,18 @@ std::int64_t plan_check::coefficients_of(const model_term& t) {
     return count;
   }
   if (const auto* c = std::get_if<penalized_content>(&t.content)) return width_of(c->columns).value_or(0);
-  if (const auto* c = std::get_if<smooth_content>(&t.content)) return (functions(c->options, 10) - 1) * curves(c->options.by);
-  if (const auto* c = std::get_if<smooth_of_content>(&t.content)) return functions(c->options, 10) - 1;
+  if (const auto* c = std::get_if<smooth_content>(&t.content))
+    return (detail_shared::choose_basis({c->options.basis, c->options.dimension, c->options.degree, c->options.penalty}, false).dimension -
+            constant) * curves(c->options.by);
+  if (const auto* c = std::get_if<smooth_of_content>(&t.content)) {  // the engine holds the whole basis, the constant included
+    const auto& o = c->options;
+    return detail_shared::choose_basis({o.basis, o.dimension, o.degree, o.penalty}, false).dimension;
+  }
   if (const auto* c = std::get_if<tensor_smooth_content>(&t.content)) {
     std::int64_t count = 1;
     for (std::size_t k = 0; k < c->columns.size(); ++k)
-      count *= c->options.margins.empty() ? 5 : functions(c->options.margins[k], 5);
-    return (count - 1) * curves(c->options.by);
+      count *= detail_shared::choose_basis(c->options.margins.empty() ? smooth_margin{} : c->options.margins[k], true).dimension;
+    return (count - constant) * curves(c->options.by);
   }
   return 0;
 }
@@ -332,19 +550,24 @@ void plan_check::count_ordinary(const std::string& term, std::int64_t coefficien
   if (coefficients > largest_.first) largest_ = {coefficients, term};
 }
 
+void plan_check::count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients) {
+  in_level_[factor] += coefficients;
+  level_columns_[factor].insert(column);
+}
+
 void plan_check::count_coefficients(const placed& t) {
   if (!counted_terms_.emplace(t.equation, t.term).second) return;
   if (const auto* c = std::get_if<random_content>(&t.term->content)) {
-    in_level_[c->grouping] += static_cast<std::int64_t>(c->columns.size());
+    count_in_level(c->grouping, c->grouping, static_cast<std::int64_t>(c->columns.size()));
   } else if (const auto* u = std::get_if<block_coordinate_content>(&t.term->content)) {
     const coefficient_block& b = m_.blocks.at(u->block);
-    const std::string& by = u->index_column.empty() ? b.by : u->index_column;
-    if (!counted_blocks_.insert(u->block + "\n" + by).second) return;
-    const std::int64_t size = b.size + static_cast<std::int64_t>(b.coordinates.size());
-    if (by.empty()) count_ordinary(u->block, size * b.copies);
-    else in_level_[by] += size;
+    const std::int64_t size = counted_blocks_.insert(u->block).second ? b.size + static_cast<std::int64_t>(b.coordinates.size()) : 0;
+    if (b.by.empty()) count_ordinary(u->block, size * b.copies);
+    else count_in_level(b.by, u->index_column.empty() ? b.by : u->index_column, size);
+  } else if (is<smooth_content>(*t.term) || is<tensor_smooth_content>(*t.term)) {
+    smooths_.push_back(t);
   } else {
-    count_ordinary(term_identifier(*t.term), coefficients_of(*t.term));
+    count_ordinary(term_identifier(*t.term), coefficients_of(t));
   }
 }
 
@@ -368,6 +591,8 @@ void plan_check::count() {
     for (int k = 1; k < component_count(); ++k) count_predictor({{"state[" + std::to_string(k) + "]", nullptr}});
     owner_ = "the transitions";
     const int states = component_count();
+    const auto elsewhere = counted_terms_;  // what the equations that are not of a move read
+    std::set<std::string> refused;
     for (int from = 1; from <= states; ++from)
       for (int to = 1; to <= states; ++to) {
         if (to == from || (plan_.step == two_states && states > 2)) continue;  // the latter is refused by choose_step()
@@ -375,11 +600,24 @@ void plan_check::count() {
         const term_sum& equation = at == m_.transitions.end() ? constant() : at->second;
         const std::string name = "transition[" + text(from) + ", " + text(to) + "]";
         if (plan_.step == several_states)  // coordinates that the step reads; moves with one declared value share them
-          for (const placed& t : placed_terms(equation, name)) count_coefficients(t);
+          for (const placed& t : placed_terms(equation, name)) {
+            const std::string where = "equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term));
+            if (elsewhere.contains({t.equation, t.term}) && refused.insert(where).second)
+              refuse(code::unsupported_combination, {where, t.equation, term_identifier(*t.term)},
+                     "a constant is read by a move between states and by an equation that is not of a move",
+                     "Give each its own constant");
+            count_coefficients(t);
+          }
         else  // the step reads the logarithm of staying over moving, the opposite of the transition
           count_link(count_sum(equation, name), affine_map(0.0, -1.0));
       }
-    if (m_.distrib->components->initial == chain_initial_law::free) count_ordinary("the first state", states - 1);
+    if (const component_description& c = *m_.distrib->components; c.initial == chain_initial_law::free) {
+      count_ordinary("the first state", states - 1);
+      if (first_rows(c.order, c.series).size() < 2)
+        refuse(code::not_identified, {"equation of `initial_state[1]`"},
+               "there is one series, and one first state says nothing of its probability",
+               "Leave `initial` out, and the states have equal probabilities in the first row");
+    }
   }
   if (recursion_) {
     owner_ = "the coefficients of the recursion";
@@ -389,10 +627,18 @@ void plan_check::count() {
         count_sum(equation_of(said, "kappa[1]"), parameter + ".kappa[1]");
         count_link(count_sum(equation_of(said, "xi[1]"), parameter + ".xi[1]"), atanh_map());
       } else {
-        count_ordinary("the coefficients of the recursion", number);
+        // an equation is one constant, which another may read too
+        for (const auto& [name, equation] : said)
+          for (const placed& t : placed_terms(equation, parameter + "." + name)) count_coefficients(t);
+        count_ordinary("the coefficients of the recursion", number - static_cast<std::int64_t>(said.size()));
       }
       if (start && start->kind == recursion_start_kind::free)
-        for (const placed& t : placed_terms(start->equation, parameter + ".start")) count_coefficients(t);
+        for (const placed& t : placed_terms(start->equation, parameter + ".start")) {
+          const auto* c = std::get_if<linear_content>(&t.term->content);
+          if (c && data_->kind(c->columns.front()) != column_kind::factor) c = nullptr;
+          if (!c) count_coefficients(t);  // the free starts of the levels of a factor are in a grouping
+          else if (counted_terms_.emplace(t.equation, t.term).second) count_in_level(c->columns.front(), c->columns.front(), 1);
+        }
       if (inside)
         for (const placed& t : placed_terms(*inside, parameter + ".step")) count_coefficients(t);
     };
@@ -411,6 +657,10 @@ void plan_check::count() {
                      &level.inside);
       }
   }
+
+  for (const placed& t : smooths_) count_ordinary(term_identifier(*t.term), coefficients_of(t));
+  // the engine needs one coordinate for each class grouping, which is held when the model has no effects of it
+  if (classes_ && in_level_.empty()) count_in_level(m_.distrib->components->by, m_.distrib->components->by, 1);
 
   // ---- linear predictors
   std::string holder = "the engine holds ";
@@ -445,7 +695,7 @@ void plan_check::count() {
            "Write a formula that is read by another inside it, or give a parameter the link `identity_map()`");
 
   // ---- the parameters of the law, the weights of the components included
-  std::int64_t parameters = box_cox_ + std::max(component_count() - 1, 0);
+  std::int64_t parameters = std::max(component_count() - 1, 0);
   for (const described_parameter& p : table_)
     parameters += p.role == described_parameter_role::law || p.role == described_parameter_role::atom_mass;
   const bool structured = recursion_ || chain_ || classes_;
@@ -458,13 +708,20 @@ void plan_check::count() {
                (structured ? holder : "the engine holds ") + text(limit));
 
   // ---- groupings and coefficients
-  add_count("groupings", static_cast<std::int64_t>(groupings_.size()), detail_validate::grouping_limit);
+  std::int64_t groupings = 0;
+  for (const auto& [factor, columns] : level_columns_) groupings += static_cast<std::int64_t>(columns.size());
+  add_count("groupings", groupings, detail_validate::grouping_limit);
+  if (groupings > detail_validate::grouping_limit)
+    refuse(code::capacity_exceeded, {},
+           "the model needs " + text(groupings) + " groupings, one for each column that gives the level of a row, and the engine "
+           "holds " + text(detail_validate::grouping_limit));
   add_count("coefficients outside groupings", ordinary_, {});
 }
 
 void plan_check::check_memory() {
   std::int64_t block = ordinary_;
-  for (const auto& [grouping, coefficients] : in_level_) block += coefficients;
+  for (const auto& [factor, coefficients] : in_level_)  // each grouping reads all those of a level
+    block += coefficients * static_cast<std::int64_t>(level_columns_.at(factor).size());
   if (classes_ && block > class_coefficient_limit)
     refuse(code::capacity_exceeded, {},
            "latent classes hold " + text(class_coefficient_limit) + " coefficients in a block, and here there are " + text(block) +

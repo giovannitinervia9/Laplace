@@ -85,20 +85,16 @@ TEST_CASE("lowered penalties: refused laws across the levels") {
   t.add_column("y", numbers{1.0, 2.0, 0.5, 1.5});
   t.add_column("t", numbers{1.0, 1.0, 2.0, 2.0});
   t.add_factor("g", codes{0, 0, 2, 2}, labels{"a", "empty", "c"});
-  check_penalties_refused(
-      with_effects([](lm::block_handle& u) { u.across_levels(lm::random_walk_structure(1), {.order = "t"}); }),
-      code::missing_value,
-      "block `u`: the level `empty` of `g` has no value of `t`, so it has no place among the others. Take the level out of "
-      "the factor, or order the levels by the factor itself",
-      t);
+  validate_test::check_error(with_effects([](lm::block_handle& u) { u.across_levels(lm::random_walk_structure(1), {.order = "t"}); }), t,
+              code::missing_value,
+              "block `u`, structure across the levels: the level `empty` of `g` has no value of `t`, so it has no place among "
+              "the others. Take the level out of the factor, or order the levels by the factor itself");
 
   lm::data_table more = small_table();
   numbers q(16, 0.0);
   for (std::size_t i = 0; i < 4; ++i) q[5 * i] = 2.0;
   more.add_auxiliary_matrix("K4", lm::dense_matrix(q, 4, 4, lm::matrix_order::row_major), labels{"a", "b", "c", "d"});
-  check_penalties_refused(with_effects([](lm::block_handle& u) { u.across_levels(lm::known_precision("K4")); }),
-                          code::unknown_label,
-                          "block `u`: the matrix `K4` has the row `d`, which is not a level of `g`: leaving it out would "
-                          "take its effect as zero. Add the level to the factor; a level may have no rows",
-                          more);
+  validate_test::check_error(with_effects([](lm::block_handle& u) { u.across_levels(lm::known_precision("K4")); }), more, code::unknown_label,
+              "block `u`, structure across the levels: the matrix `K4` has the row `d`, which is not a level of `g`: leaving it "
+              "out would take its effect as zero. Add the level to the factor; a level may have no rows");
 }

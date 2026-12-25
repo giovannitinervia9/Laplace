@@ -139,6 +139,73 @@ TEST_CASE("lowered penalties: a random walk beside a recursion or in its start")
   }
 }
 
+TEST_CASE("lowered penalties: a random walk beside a recursion with a free start") {
+  // with y(t) = f(t) + u, f(t+1) = w + xi f(t) + kappa s(t) and s the score, u + c, f(1) - c and w - c (1 - xi) give the
+  // same numbers: the constant w and the start make up for a shift of all the levels, though neither is in the design
+  const auto held = [](const lm::score_driven_options& options, const lm::term_sum& constant = lm::intercept_term(),
+                       const lm::term_sum& xi = lm::intercept_term()) {
+    lm::model_description d;
+    auto u = d.effects("u", {.by = "g", .size = 1});
+    u.across_levels(lm::random_walk_structure(1), {.order = "of_g"});
+    d.response("y", lm::named_distrib("gaussian1"));
+    d.parameter("mu") = constant + lm::score_driven_term(options).coefficient("xi[1]", xi) + u[1];
+    return lm::lower_penalties(d, small_table(), lowered(d)).held.size();
+  };
+  const lm::term_sum one = lm::intercept_term();
+  const auto starting = [](const lm::term_sum& start) {
+    return lm::score_driven_options{.order = "day", .series = "g", .start = lm::free_start(start)};
+  };
+  CHECK(held(starting(one)) == 1);
+  CHECK(held(starting(lm::linear_term("g", {.coding = lm::factor_coding::full}))) == 1);
+  // what cannot move, or moves under a law
+  CHECK(held(starting(lm::intercept_term().hold(0.0))) == 0);
+  CHECK(held(starting(lm::random_term("g"))) == 0);
+  CHECK(held(starting(one), lm::intercept_term().hold(0.0)) == 0);
+  CHECK(held({.order = "day", .series = "g", .start = lm::given_start("z")}) == 0);
+  // w cannot follow a xi that changes with the row; the states before the first are zero, and with two lags they enter
+  CHECK(held(starting(one), one, one + lm::linear_term("z")) == 0);
+  lm::score_driven_options two = starting(one);
+  two.state_lags = 2;
+  CHECK(held(two) == 0);
+}
+
+TEST_CASE("lowered penalties: a random walk beside a level without its own past") {
+  // f(t+1) = w + kappa s(t): a held w cannot follow the shift
+  const auto held = [](const lm::term_sum& constant) {
+    lm::model_description d;
+    auto u = d.effects("u", {.by = "g", .size = 1});
+    u.across_levels(lm::random_walk_structure(1), {.order = "of_g"});
+    d.response("y", lm::named_distrib("gaussian1"));
+    auto f = d.score_driven("f", {.order = "day", .series = "g"});
+    f.level("mu").level_of("mu", {}).start(lm::free_start(lm::intercept_term()));
+    d.parameter("mu") = constant + f["mu"] + u[1];
+    return lm::lower_penalties(d, small_table(), lowered(d)).held.size();
+  };
+  CHECK(held(lm::intercept_term()) == 1);
+  CHECK(held(lm::intercept_term().hold(0.0)) == 0);
+}
+
+#ifdef LAPLACE_TEST_HAS_FORMULA  // the sum of the curve and of the effects is a formula
+TEST_CASE("lowered penalties: a random walk beside a smooth of a value that has the constant") {
+  const auto held = [](const lm::term_sum& rest, const lm::smooth_of_term_options& options) {
+    lm::model_description d;
+    auto u = d.effects("u", {.by = "g", .size = 1});
+    u.across_levels(lm::random_walk_structure(1), {.order = "of_g"});
+    d.response("y", lm::named_distrib("gaussian1"));
+    d.parameter("mu") = u[1] + lm::smooth_of_term(lm::linear_term("x"), options) + rest;
+    const lm::lowered_model low = lowered(d);
+    return lm::lower_penalties(d, small_table(), low).held.size() + low.held.size();
+  };
+  const lm::value_range range{0.0, 7.0};
+  const lm::term_sum nothing;
+  CHECK(held(nothing, {.range = range}) == 1);
+  CHECK(held(nothing, {.basis = lm::smooth_basis::legendre, .range = range}) == 1);
+  CHECK(held(lm::intercept_term(), {.range = range}) == 2);  // the constant of the curve, and the first level
+  // a penalty that the constant does not escape
+  CHECK(held(nothing, {.penalty = lm::oscillator_penalty(3.0, 1), .range = range}) == 0);
+}
+#endif
+
 TEST_CASE("lowered penalties: AR(1) over the levels") {
   const auto p = penalties_of(levels_model(lm::ar1_correlation(), "uneven").d, dated());
   CHECK(coordinate_names(p) == labels{"sd", "correlation"});

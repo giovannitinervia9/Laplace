@@ -100,6 +100,8 @@ Beyond the limits of \ref model_validation "validate()":
 
 The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights. Components that read the same declared value share its linear predictor, even when their links differ. Without components, two parameters of the law that read it use one each.
 
+The counts are those of the model that the engine builds (\ref model_lowering). Two of them hold more than the coefficients of the terms: a factor whose levels are read through two columns takes two groupings and enters the dense block twice, and latent classes without effects have one coordinate in each level, held at zero.
+
 With \f$L\f$ coefficients outside groupings and in one level of each grouping, each thread needs a dense block of \f$8\,(2L + L(L + 1)/2)\f$ bytes. All threads together may use `fit_options::memory_limit`, 4 GiB when it is not set.
 
 ## The rule for candidate values
@@ -124,5 +126,11 @@ Candidates need a rule in `fit_options::selection`, and a rule needs candidates.
 
 `remarks` holds what is not an error: a form that costs more than the plain one, a law whose log-density is not smooth in a parameter, a criterion over more than 10 numbers.
 
-The labels of single coefficients in `starts` are not checked, and the text of a formula is not compiled.
+Some reasons are found only when the model is built from the data (\ref model_lowering, \ref model_penalties), so a model with a plan can still be refused there:
+
+- the text of a formula, which is compiled then, and any formula in a library built without SymEngine;
+- the interval of a smooth of a value given without `range`, when its argument does not vary at the starting values;
+- a penalty on differences, or a random walk of order two or more, that leaves free a part which the columns of the other terms add up to.
+
+The labels of single coefficients in `starts` are not checked.
 */

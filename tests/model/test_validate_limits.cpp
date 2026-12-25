@@ -29,6 +29,8 @@ TEST_CASE("validate limits: the capacities are those of the engine") {
   CHECK(lv::term_lag_limit == laplace::engine::gas_pq_step_type::max_lags);
   CHECK(lv::recursion_lag_limit == laplace::engine::gas_joint_step_type::max_states);
   CHECK(lv::recursion_level_limit == laplace::engine::gas_joint_step_type::max_levels);
+  CHECK(lv::spline_degree_limit == laplace::basis::bspline_max_degree);
+  CHECK(lv::active_function_limit == laplace::engine::smooth_row_capacity);
   CHECK(lv::hidden_state_limit == laplace::engine::regime_step_type::max_states_K);
 }
 

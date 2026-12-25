@@ -47,18 +47,6 @@ void window_exact_response(lowered_model& model) {
 
 namespace detail_lowering {
 
-void check_box_cox(const response_description& r, const distrib_description& law) {
-  const auto refuse = [](const std::string& what) {
-    throw model_error(model_error_code::unsupported_combination, {},
-                      "a Box-Cox response with " + what + ": the law is that of the transform, whose scale moves with "
-                      "`exponent`",
-                      "Transform the column before the model, or leave the transform out");
-  };
-  if (!r.entry_column.empty() || !r.exit_column.empty()) refuse("a limit of the observed values by row");
-  if (law.truncation) refuse("a truncated law");
-  if (!law.atoms.empty()) refuse("a point of mass");
-}
-
 described_parameter box_cox_exponent() {
   described_parameter p;
   p.name = "exponent";

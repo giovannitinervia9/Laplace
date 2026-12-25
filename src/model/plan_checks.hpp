@@ -50,6 +50,7 @@ struct law_row {
   bool location = false;
   bool own_scale = false;  // the law takes the free coordinate itself, without a node
   bool held = false;
+  int component = 0;  // whose equation it is, when it is of one alone
   const term_sum* terms() const { return said && said->terms ? &*said->terms : nullptr; }
 };
 
@@ -102,8 +103,14 @@ class plan_check : public detail_validate::model_check {
   void add_count(const std::string& what, std::int64_t count, std::optional<std::int64_t> limit, std::string detail = {});
   void check_memory();
   std::int64_t levels_used(const std::string& factor);
-  // the coefficients of a term outside groupings; for a smooth the least number that its options allow
-  std::int64_t coefficients_of(const model_term& t);
+  // the coefficients of a term outside groupings; those of a smooth once count() has said whether it keeps the constant
+  std::int64_t coefficients_of(const placed& t);
+  void count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients);
+  std::vector<std::size_t> first_rows(const std::string& order, const std::string& series);  // of each series, in the table
+  bool is_one(const std::vector<std::string>& columns);  // whether their product is 1 in the rows kept
+  void check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
+                   const std::string& series);
+  void check_scores();
 
   // ---- plan_route.cpp
   void find_locations(const term_sum& sum);
@@ -116,7 +123,9 @@ class plan_check : public detail_validate::model_check {
                 const std::string& reason, std::int64_t count, std::vector<std::string> coefficients = {});
   void read_law_of(const placed& t);
   // `b`: the block of the description, whose hyperparameters may have equations
-  void read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b = nullptr);
+  // `groups`: one copy of the law for each group of columns
+  void read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b = nullptr,
+                bool groups = false);
   void read_equation(planned_hyperparameter& h, const term_sum& equation, const check_place& at);
   void read_block(const std::string& name, const coefficient_block& b);
   void choose_route();
@@ -153,9 +162,13 @@ class plan_check : public detail_validate::model_check {
   bool equations_ = false;                      // a hyperparameter has an equation
   std::int64_t ordinary_ = 0;                  // coefficients outside groupings
   std::pair<std::int64_t, std::string> largest_{0, {}};  // the term with most coefficients outside groupings
-  std::map<std::string, std::int64_t> in_level_;          // coefficients in one level of each grouping
+  std::map<std::string, std::int64_t> in_level_;          // coefficients in one level of each factor
+  std::map<std::string, std::set<std::string>> level_columns_;  // the columns that name its levels, a grouping for each
   std::set<std::pair<std::string, const model_term*>> counted_terms_;  // whose coefficients were counted
-  std::set<std::string> counted_blocks_;                               // the same, by block and column that names its levels
+  std::set<std::string> counted_blocks_;                               // the same, by block
+  std::vector<placed> smooths_;                                        // of columns, counted when all equations are read
+  std::set<std::pair<std::string, const model_term*>> without_constant_;
+  std::pair<std::string, int> reader_;                  // the equation being counted, and its component if it is of one alone
   std::int64_t on_criterion_ = 0;              // coefficients on the criterion
   std::int64_t estimated_ = 0;                 // hyperparameters that are estimated, the shared ones once
   struct kinked { std::string law; kink_kind kind; check_place at; };

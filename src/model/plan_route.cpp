@@ -102,7 +102,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     const auto n = static_cast<std::int64_t>(labels.size());
     if (n) add_role(t.equation, name, role, reason, n, std::move(labels));
   };
-  const std::int64_t count = is<random_content>(term) ? 1 : coefficients_of(term);
+  const std::int64_t count = is<random_content>(term) ? 1 : coefficients_of(t);
   const std::int64_t others = count - static_cast<std::int64_t>(term.held_coefficients.size() + term.coefficient_roles.size());
   single(held, {}, "held");
   single(inside, integrated, by_user);
@@ -187,12 +187,18 @@ void plan_check::assign_roles() {
 
 // ---------------------------------------------------------------- the laws of the coefficients
 
-void plan_check::read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b) {
+void plan_check::read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b,
+                          bool groups) {
   const std::string where = place.equation.empty() ? (m_.blocks.contains(place.term) ? "block " : "terms joined as ")
                                                    : "equation of " + quoted(place.equation) + ", term ";
   const check_place at{where + quoted(place.term), place.equation, place.term};
   attempt(at, [&] {
     const block_law_table table = describe_block_law(block);
+    if (groups && table.laws.front().form != block_law_form::elliptical)
+      refuse(code::not_applicable, at,
+             "its columns are in groups, and the law " + quoted(block.laws.front().name) +
+                 " gives independent coefficients, on which groups have no effect",
+             "Leave the groups out, or use a joint law such as `group_lasso`");
     for (const block_hyperparameter& h : table.hyperparameters) {
       planned_hyperparameter one = place;
       one.name = h.name;
@@ -234,25 +240,38 @@ void plan_check::read_law_of(const placed& t) {
     const auto& p = std::get<penalized_content>(t.term->content);
     if (!p.joined_name.empty()) {  // the coefficients of a column in all the terms are one copy of the law
       if (!joined_done_.insert(p.joined_name).second) return;
+      if (!p.options.weights.empty() || !p.options.groups.empty() || p.options.difference_order || p.law.name == "quadratic")
+        return refuse(code::unsupported_combination, {"terms joined as " + quoted(p.joined_name), {}, p.joined_name},
+                      "their law joins the coefficients of a column, and takes no weights, groups, differences or matrix");
       return read_law({.equation = {}, .term = p.joined_name},
                       {.laws = {p.law}, .coordinates = numbered(static_cast<std::size_t>(joined_.at(p.joined_name).second))});
     }
     const penalized_term_options& o = p.options;
+    const check_place at{"equation of " + quoted(place.equation) + ", term " + quoted(place.term), place.equation, place.term};
     if (!o.groups.empty()) {
+      if (o.difference_order || !o.weights.empty())
+        refuse(code::unsupported_combination, at, "groups cannot be together with weights or differences in this version");
       std::map<int, std::size_t> size_of;
       for (const int g : o.groups) ++size_of[g];
       std::set<std::size_t> sizes;
       for (const auto& [group, size] : size_of) sizes.insert(size);
+      if (sizes.size() > 1 && p.law.name != "group_lasso")
+        return refuse(code::unsupported_combination, at,
+                      "its groups have different numbers of columns, and the law " + quoted(p.law.name) +
+                          " has parameters that depend on that number",
+                      "Give the groups the same number of columns, or use the law `group_lasso`");
       for (const std::size_t size : sizes) {
         if (sizes.size() > 1) place.part = "groups of " + std::to_string(size);
-        read_law(place, {.laws = {p.law}, .coordinates = numbered(size)});
+        read_law(place, {.laws = {p.law}, .coordinates = numbered(size)}, nullptr, true);
       }
       return;
     }
     block_description block{.laws = {p.law}, .coordinates = {}, .difference_order = o.difference_order.value_or(0)};
     for (const double w : o.weights)
       if (w != 0.0) block.weights.push_back(w);
-    block.coordinates = numbered(o.weights.empty() ? static_cast<std::size_t>(coefficients_of(*t.term)) : block.weights.size());
+    if (!o.weights.empty() && block.weights.empty())
+      return refuse(code::contradictory_statement, at, "every weight of the penalty is zero", "Use `linear_term()` for these columns");
+    block.coordinates = numbered(o.weights.empty() ? static_cast<std::size_t>(coefficients_of(t)) : block.weights.size());
     read_law(place, block);
   }
 }

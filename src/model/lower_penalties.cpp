@@ -342,7 +342,7 @@ class penalty_lowering {
     std::vector<block_matrix> matrices;
     int flat = kind == "random_walk" ? across.structure.order : 0;
     if (kind == "known_precision") {
-      matrices = at.placed([&] { return std::vector{precision_of(across.structure.matrix, b.by, levels)}; });
+      matrices = at.placed([&] { return std::vector{precision_of(across.structure.matrix, levels)}; });
       flat = rows_sum_to_zero(matrices.front()) ? 1 : 0;
     }
 
@@ -389,12 +389,6 @@ class penalty_lowering {
     numbers position(levels.size(), std::nan(""));
     for (std::size_t i = 0; i < rows; ++i)
       if (level[i] >= 0 && !std::isnan(value[i])) position[static_cast<std::size_t>(level[i])] = value[i];
-    for (std::size_t g = 0; g < levels.size(); ++g)
-      if (std::isnan(position[g]))
-        at.refuse(code::missing_value, "the level " + quoted(levels[g]) + " of " + quoted(by) + " has no value of " +
-                                           quoted(column) + ", so it has no place among the others",
-                  "Take the level out of the factor, or order the levels by the factor itself",
-                  {.column = column, .level = levels[g]});
     const auto at_level = [&](int g) { return position[static_cast<std::size_t>(g)]; };
     std::ranges::stable_sort(order, {}, at_level);
     for (std::size_t k = 2; k < order.size(); ++k) {
@@ -416,16 +410,9 @@ class penalty_lowering {
     return m;
   }
 
-  // The precision with its rows in the order of the levels.
-  block_matrix precision_of(const std::string& name, const std::string& by, const names_list& levels) const {
+  // The precision with its rows in the order of the levels; validate() has compared the labels.
+  block_matrix precision_of(const std::string& name, const names_list& levels) const {
     const std::vector<std::int64_t> row = data_.match_auxiliary_labels(name, levels);
-    const names_list& labels = data_.auxiliary_labels(name);
-    for (const std::string& label : labels)
-      if (std::ranges::find(levels, label) == levels.end())
-        throw model_error(code::unknown_label, {.column = name, .level = label},
-                          "the matrix " + quoted(name) + " has the row " + quoted(label) + ", which is not a level of " +
-                              quoted(by) + ": leaving it out would take its effect as zero",
-                          "Add the level to the factor; a level may have no rows");
     const block_matrix all = square_matrix(name);
     block_matrix m{all.size, numbers(all.entries.size())};
     const auto n = static_cast<std::size_t>(all.size);
@@ -482,6 +469,97 @@ class penalty_lowering {
     return {span.basis().begin() + static_cast<std::ptrdiff_t>(penalized), span.basis().end()};
   }
 
+  // Ones in the linear predictors listed.
+  numbers constant_in(const std::set<int>& predictors) const {
+    const engine::row_model_spec& s = low_.spec;
+    const std::size_t n = s.y.size() / static_cast<std::size_t>(std::max(s.response_dimension, 1));
+    numbers eta(n * static_cast<std::size_t>(s.n_predictors), 0.0);
+    for (const int p : predictors) std::fill_n(eta.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(p) * n), n, 1.0);
+    return eta;
+  }
+
+  // Two parts of a model give a constant that is in no design: a recursion with a free start, and a smooth of a value.
+  void add_constants_outside_design(column_span& given, const std::vector<char>& without_law) const {
+    const engine::row_model_spec& s = low_.spec;
+    const auto free = [&](int c) { return c >= 0 && without_law[static_cast<std::size_t>(c)]; };
+    // the coordinates of a place in the block of a unit, one or one per level
+    const auto free_slot = [&](int slot) {
+      if (slot < s.n_global) return free(slot);
+      int first = s.n_global;
+      for (const lowered_grouping& g : low_.groupings) {
+        if (slot < first + g.width) {
+          for (int level = 0; level < static_cast<int>(g.levels.size()); ++level)
+            if (!free(g.first_coordinate + level * g.width + slot - first)) return false;
+          return true;
+        }
+        first += g.width;
+      }
+      return false;
+    };
+    const auto terms_of = [&](const std::string& equation) {
+      std::vector<const lowered_term*> all;
+      for (const lowered_term& t : low_.terms)
+        if (t.equation == equation) all.push_back(&t);
+      return all;
+    };
+
+    // The level f(t+1) = w + xi f(t) + (scores) falls by c in every row when its start falls by c and w by c (1 - xi), so
+    // that a constant of the predictor makes up for it. With an own lag above 1 the engine starts the older levels at zero,
+    // and with a xi that varies no constant w does it: the rows then tell the two apart.
+    if (low_.recursion && s.reduction.recursion.start == engine::row_recursion_start::free)
+      for (std::size_t k = 0; k < low_.recursion->levels.size(); ++k) {
+        const lowered_recursion_level& level = low_.recursion->levels[k];
+        const std::vector<int>& starts = s.reduction.recursion.start_slots;
+        bool moves = free(level.constant) && free_slot(starts.empty() ? s.reduction.recursion.start_slot : starts[k]);
+        for (const lowered_recursion_coefficient& c : low_.recursion->coefficients) {
+          if (!c.of_level || c.source != level.parameter) continue;
+          const auto target = std::ranges::find(low_.recursion->levels, c.parameter, &lowered_recursion_level::parameter);
+          moves = moves && c.lag == 1 && free(target->constant);
+          if (c.coordinate < 0) {
+            const auto of = terms_of(c.equation);
+            moves = moves && of.size() == 1 && of.front()->source &&
+                    std::holds_alternative<intercept_content>(of.front()->source->content);
+          }
+        }
+        const std::vector<int>& filtered = s.reduction.recursion.filtered_predictors;
+        if (moves) given.add(constant_in({filtered.empty() ? s.reduction.recursion.state_predictor : filtered[k]}));
+      }
+
+    // The curve of a value has a free constant, unless one of its coefficients is held or the penalty reaches it. A sum adds it to a predictor.
+    int smooth = 0;
+    for (std::size_t j = 0; j < s.nodes.size(); ++j) {
+      if (s.nodes[j].kind != engine::pointwise_node_kind::smooth_of_value) continue;
+      const engine::smooth_of_value_block& block = s.smooths[static_cast<std::size_t>(smooth++)];
+      const int value = s.n_predictors + static_cast<int>(j);
+      const auto own = std::ranges::find(low_.smooths, block.coefficient_first, &lowered_smooth::first);
+      if (std::ranges::any_of(low_.held, [&](const held_coordinate& h) {
+            return h.coordinate >= own->first && h.coordinate < own->first + own->columns;
+          }))
+        continue;
+      const block_matrix penalty{own->columns, own->penalty.front()};  // which may reach the constant, as with waves
+      if (block.basis == engine::smooth_basis_kind::legendre ? penalty.entries.front() != 0.0 : !rows_sum_to_zero(penalty))
+        continue;
+      std::set<int> predictors;
+      bool added = std::ranges::find(s.param_value, value) == s.param_value.end();
+      for (std::size_t r = 0; r < s.nodes.size(); ++r) {
+        const engine::pointwise_node& node = s.nodes[r];
+        if (node.kind != engine::pointwise_node_kind::formula) {
+          for (int i = 0; i < node.n_inputs(); ++i) added = added && node.input[i] != value;
+          continue;
+        }
+        const std::vector<int>& input = s.formulas[static_cast<std::size_t>(node.formula)].input;
+        if (std::ranges::find(input, value) == input.end()) continue;
+        const int reader = s.n_predictors + static_cast<int>(r);
+        const bool sum = std::ranges::find(low_.nonlinear_terms, reader, &lowered_nonlinear_term::value) ==
+                         low_.nonlinear_terms.end();
+        const auto linear = std::ranges::find_if(input, [&](int v) { return v < s.n_predictors; });
+        added = added && sum && linear != input.end();
+        if (added) predictors.insert(*linear);
+      }
+      if (added && !predictors.empty()) given.add(constant_in(predictors));
+    }
+  }
+
   // A law across the levels says nothing about some of their polynomials. Where the rest of the model gives a constant
   // that no law penalizes, the first level is held at zero, which changes no difference between levels; anything else that
   // two parts of the model give is refused.
@@ -493,13 +571,11 @@ class penalty_lowering {
     };
     if (flat_.empty() && std::ranges::none_of(out_.blocks, on_differences)) return;
     const std::size_t size = low_.coordinates.size();
-    std::vector<char> without_law(static_cast<std::size_t>(low_.spec.n_global), 1);
-    for (const held_coordinate& h : low_.held)
-      if (h.coordinate < low_.spec.n_global) without_law[static_cast<std::size_t>(h.coordinate)] = 0;
+    std::vector<char> without_law(size, 1);
+    for (const held_coordinate& h : low_.held) without_law[static_cast<std::size_t>(h.coordinate)] = 0;
     for (const penalized_block& b : out_.blocks)
       for (const std::vector<int>& r : b.replicates)
-        for (const int c : r)
-          if (c < low_.spec.n_global) without_law[static_cast<std::size_t>(c)] = 0;
+        for (const int c : r) without_law[static_cast<std::size_t>(c)] = 0;
 
     const auto column = [&](int c) {
       numbers x(size, 0.0);
@@ -522,6 +598,8 @@ class penalty_lowering {
           given.add(predictors(x));
         }
     }
+
+    add_constants_outside_design(given, without_law);
 
     // the predictors when the coefficients are a polynomial of this degree in their place
     const auto polynomial = [&](const std::vector<int>& coordinates, int degree) {
@@ -574,7 +652,8 @@ class penalty_lowering {
 
   // ---- hyperparameters
 
-  // The first row of each level. The levels without rows leave the block: an equation has no value there.
+  // The first row of each level. The levels without rows leave the block: an equation has no value there. validate() has
+  // refused those that rows read through another column.
   void find_level_rows(penalized_block& block, block_equations& e) {
     const block_place at = place_of(block);
     const names_list all = std::exchange(block.replicate_labels, {});
@@ -589,14 +668,6 @@ class penalty_lowering {
       if (const auto g = level[static_cast<std::size_t>(row)]; g >= 0 && first[static_cast<std::size_t>(g)] < 0)
         first[static_cast<std::size_t>(g)] = row;
 
-    std::set<std::string> elsewhere;  // the levels that rows read through another column
-    for (const lowered_grouping& g : low_.groupings) {
-      if (g.factor != e.by || g.column == e.by) continue;
-      const std::vector<std::int32_t> other = read(g.column);
-      for (const std::int64_t row : low_.rows)
-        if (const auto c = other[static_cast<std::size_t>(row)]; c >= 0)
-          elsewhere.insert(data_.labels(g.column)[static_cast<std::size_t>(c)]);
-    }
     names_list empty;
     std::vector<std::vector<int>> replicates = std::exchange(block.replicates, {});
     for (std::size_t g = 0; g < all.size(); ++g) {
@@ -606,10 +677,6 @@ class penalty_lowering {
         block.replicate_labels.push_back(all[g]);
         continue;
       }
-      if (elsewhere.contains(all[g]))
-        at.refuse(code::missing_value, "the level " + quoted(all[g]) + " of " + quoted(e.by) + " has effects in the model and "
-                                       "no row of its own, so the equations of its hyperparameters have no value there",
-                  {}, {.column = e.by, .level = all[g]});
       empty.push_back(all[g]);
       for (std::size_t j = 0; j < replicates[g].size(); ++j) {
         const block_law_entry& law = block.table.laws[block.table.laws.size() > 1 ? j : 0];

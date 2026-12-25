@@ -2,6 +2,7 @@
 // fitted together, and the counts against what the engine holds.
 #include "curve_names.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
@@ -412,7 +413,13 @@ void model_check::check(const linear_content& c, const model_term&, const check_
 
 void model_check::check(const offset_content& c, const model_term&, const check_place& at) { use_numeric(c.column, at); }
 
-void model_check::check_basis(const smooth_margin& s, const check_place& at) {
+void model_check::check_basis(const smooth_margin& s, const check_place& at, bool surface) {
+  const std::size_t before = found_.size();
+  check_basis_statements(s, at);
+  if (found_.size() == before) attempt(at, [&] { detail_shared::choose_basis(s, surface); });
+}
+
+void model_check::check_basis_statements(const smooth_margin& s, const check_place& at) {
   const auto bad = [&](const std::string& what) { refuse(model_error_code::invalid_number, at, what); };
   const bool pieces = !s.basis || *s.basis == smooth_basis::bspline || *s.basis == smooth_basis::cyclic;
   if (s.dimension && *s.dimension < 1) bad("the dimension of a basis must be at least 1");
@@ -480,7 +487,7 @@ void model_check::check(const tensor_smooth_content& c, const model_term&, const
            std::to_string(c.options.margins.size()) + " margins are given for " + std::to_string(c.columns.size()) +
                " columns");
   for (std::size_t k = 0; k < c.options.margins.size(); ++k)
-    check_basis(c.options.margins[k], inside(at, "margin " + std::to_string(k + 1)));
+    check_basis(c.options.margins[k], inside(at, "margin " + std::to_string(k + 1)), true);
   check_settings(c.options.hyper, at);
 }
 
@@ -690,6 +697,7 @@ void model_check::check(const block_coordinate_content& c, const model_term&, co
   }
   if (!use_factor(c.index_column, at)) return;
   groupings_.insert(c.index_column);
+  read_through_[b.by].insert(c.index_column);
   if (!data_ || !data_->has_column(b.by) || data_->kind(b.by) != column_kind::factor) return;
   const std::vector<std::string>& levels = data_->labels(b.by);
   for (const std::string& label : data_->labels(c.index_column))
@@ -874,7 +882,15 @@ void model_check::check_block(const std::string& name, const coefficient_block& 
           if (data_->auxiliary_labels(matrix).empty())
             throw model_error(model_error_code::missing_statement, {.column = matrix},
                               "the auxiliary matrix " + quoted(matrix) + " has no labels to match with the levels of " + quoted(b.by));
-          if (grouped) data_->match_auxiliary_labels(matrix, data_->labels(b.by));
+          if (!grouped) return;
+          const std::vector<std::string>& known = data_->labels(b.by);
+          data_->match_auxiliary_labels(matrix, known);
+          for (const std::string& label : data_->auxiliary_labels(matrix))
+            if (std::ranges::find(known, label) == known.end())
+              throw model_error(model_error_code::unknown_label, {.column = matrix, .level = label},
+                                "the matrix " + quoted(matrix) + " has the row " + quoted(label) + ", which is not a level of " +
+                                    quoted(b.by) + ": leaving it out would take its effect as zero",
+                                "Add the level to the factor; a level may have no rows");
         });
       }
     } else if (a.order.empty()) {
@@ -892,6 +908,17 @@ void model_check::check_block(const std::string& name, const coefficient_block& 
           if (found_.size() > before) return;
           std::map<double, double> level_at;  // position, level
           const std::vector<double>&position = numbers(order), &level = numbers(by);
+          std::set<double> with_position;
+          for (std::size_t i = 0; i < level.size(); ++i)
+            if (!std::isnan(position[i])) with_position.insert(level[i]);
+          const std::vector<std::string>& names = data_->labels(by);
+          for (std::size_t g = 0; g < names.size(); ++g)
+            if (!with_position.contains(static_cast<double>(g)))
+              return refuse(model_error_code::missing_value, levels,
+                            "the level " + quoted(names[g]) + " of " + quoted(by) + " has no value of " + quoted(order) +
+                                ", so it has no place among the others",
+                            "Take the level out of the factor, or order the levels by the factor itself",
+                            {.column = order, .level = names[g]});
           for (const std::int64_t row : kept_) {
             const auto i = static_cast<std::size_t>(row);
             const auto [other, added] = level_at.try_emplace(position[i], level[i]);
@@ -932,6 +959,25 @@ void model_check::check_block_hyper(const coefficient_block& b, const std::strin
   for (const std::string& column : columns_read(equation))
     if (data_->has_column(column) && column != b.by)
       on_rows_.push_back([this, column, by = b.by, one] { check_constant_within(column, by, one); });
+  if (data_->kind(b.by) != column_kind::factor) return;
+  on_rows_.push_back([this, by = b.by, one] {  // a level that rows read through another column alone has no value there
+    std::set<double> own;
+    for (const std::int64_t row : kept_) own.insert(numbers(by)[static_cast<std::size_t>(row)]);
+    const std::vector<std::string>& names = data_->labels(by);
+    for (const std::string& column : read_through_[by]) {
+      if (!data_->has_column(column) || data_->kind(column) != column_kind::factor) continue;
+      for (const std::int64_t row : kept_) {
+        const double code = numbers(column)[static_cast<std::size_t>(row)];
+        if (std::isnan(code)) continue;
+        const std::string& label = data_->labels(column)[static_cast<std::size_t>(code)];
+        const auto g = std::ranges::find(names, label) - names.begin();
+        if (own.contains(static_cast<double>(g))) continue;
+        return refuse(model_error_code::missing_value, one,
+                      "the level " + quoted(label) + " of " + quoted(by) + " has effects in the model and no row of its own, "
+                      "so its equation has no value there", {}, {.column = by, .level = label});
+      }
+    }
+  });
 }
 
 void model_check::check_recursion(const std::string& name, const score_driven_recursion& r) {

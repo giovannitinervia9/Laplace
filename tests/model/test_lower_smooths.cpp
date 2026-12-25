@@ -224,15 +224,3 @@ TEST_CASE("lowering: a smooth multiplied by a number, and what a smooth keeps") 
     for (int c = 0; c < 4; ++c) CHECK(rows[i * 4 + c] == all[i * 4 + c] * z[i]);
   CHECK(decided(m, "mu", "smooth(x, by = z)", "The smooth keeps `z`, which no other term of the equation has."));
 }
-
-TEST_CASE("lowering: bases that cannot be built") {
-  const std::string at = "equation of `mu`, term `smooth(x)`: ";
-  check_refused(with_smooth({.basis = smooth_basis::fourier, .dimension = 6, .period = 12.0}), code::invalid_number,
-                at + "a Fourier basis has the constant and pairs of a sine and a cosine, so its dimension is odd, not 6");
-  check_refused(with_smooth({.dimension = 1}), code::invalid_number,
-                at + "a basis of one function has no curve. Give a dimension of at least 2");
-  check_refused(with_smooth({.degree = 0}), code::invalid_number,
-                at + "pieces of degree 0 have no derivative to penalize. Give a degree of at least 1");
-  check_refused(with_smooth({.dimension = 12, .degree = 11}), code::invalid_number,
-                at + "bspline: degree must be in 0..10");
-}

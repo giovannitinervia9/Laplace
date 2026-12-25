@@ -55,9 +55,9 @@ TEST_CASE("hyperparameter equations: a level that rows read through another colu
   u.hyper("sd") = lm::intercept_term() + lm::linear_term("w");
   d.response("y", lm::named_distrib("gaussian1"));
   d.parameter("mu") = lm::intercept_term() + u[1] + u[1].at("partner");
-  check_penalties_refused(d, code::missing_value,
-                          "block `u`: the level `b` of `g` has effects in the model and no row of its own, so the equations of "
-                          "its hyperparameters have no value there", t);
+  validate_test::check_error(d, t, code::missing_value,
+              "block `u`, hyperparameter `sd`: the level `b` of `g` has effects in the model and no row of its own, so its "
+              "equation has no value there");
 }
 
 TEST_CASE("hyperparameter equations: 1000 levels with a value each") {

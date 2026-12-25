@@ -1,5 +1,6 @@
 // The nodes of a formula, of a named curve, of a sum and of a smooth of a value (lower_nonlinear.hpp).
 #include "lower_nonlinear.hpp"
+#include "shared_rules.hpp"
 
 #include "lower_smooth.hpp"
 #include "validate_checks.hpp"
@@ -73,10 +74,7 @@ int add_sum(engine::row_model_spec& s, const std::vector<int>& values) {
 }
 
 value_smooth make_value_smooth(const smooth_of_term_options& o, const std::optional<value_range>& range) {
-  const smooth_basis kind = o.basis.value_or(smooth_basis::bspline);
-  if (kind != smooth_basis::bspline && kind != smooth_basis::legendre)
-    throw model_error(model_error_code::unsupported_combination, {},
-                      "a smooth of a value of the model has a B-spline or a Legendre basis, not a periodic one, in this version");
+  const smooth_basis kind = detail_shared::choose_value_basis(o).basis;
   if (!range)
     throw model_error(model_error_code::missing_statement, {},
                       "the basis needs the interval of its argument, which is a value of the model and not a column",
@@ -94,12 +92,6 @@ value_smooth make_value_smooth(const smooth_of_term_options& o, const std::optio
         basis::bspline_basis_owner::uniform_clamped(m.lower, m.upper, m.dimension, m.degree));
     out.block.spline = out.knots->host();
   }
-  const int active = engine::smooth_of_value_node_type::row_width(out.block);
-  if (active > engine::smooth_row_capacity)
-    throw model_error(model_error_code::capacity_exceeded, {},
-                      "the basis has " + std::to_string(active) + " functions that are not zero at a point, and the engine holds " +
-                          std::to_string(engine::smooth_row_capacity),
-                      "Use a B-spline, or a smaller dimension");
   return out;
 }
 

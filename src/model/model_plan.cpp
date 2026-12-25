@@ -5,6 +5,7 @@
 
 #include "name_list.hpp"
 #include "plan_checks.hpp"
+#include "shared_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -169,6 +170,7 @@ void plan_check::choose_form() {
 // ---------------------------------------------------------------- what does not go together
 
 void plan_check::refuse_combinations() {
+  if (box_cox_) attempt({}, [&] { detail_shared::check_box_cox(*m_.response, *m_.distrib); });
   const auto not_verified = [&](bool together, const std::string& first, const std::string& second) {
     if (together)
       refuse(code::unsupported_combination, {}, first + " and " + second + " in one model: not verified in this version");

@@ -37,6 +37,9 @@ inline constexpr int hidden_state_limit = 4;
 inline constexpr int term_lag_limit = 4;
 inline constexpr int recursion_lag_limit = 8;
 inline constexpr int recursion_level_limit = 4;
+inline constexpr int spline_degree_limit = 10;
+inline constexpr int operator_order_limit = 6;  // of the penalty of a smooth
+inline constexpr int active_function_limit = 32;  // of the basis of a smooth of a value, at one point
 
 // Where the walk is, for the messages and for what depends on the place of a term.
 struct check_place {
@@ -125,7 +128,8 @@ class model_check {
   void check(const smooth_of_content& c, const model_term& t, const check_place& at);
   void check(const score_driven_content& c, const model_term& t, const check_place& at);
   void check(const break_point_content& c, const model_term& t, const check_place& at);
-  void check_basis(const smooth_margin& s, const check_place& at);
+  void check_basis(const smooth_margin& s, const check_place& at, bool surface = false);
+  void check_basis_statements(const smooth_margin& s, const check_place& at);
   void check_by(const std::string& by, const check_place& at);
   void check_nonlinear_parameters(const std::vector<nonlinear_parameter>& parameters, const check_place& at);
 
@@ -173,6 +177,7 @@ class model_check {
 
   std::vector<std::string> columns_;               // the columns read, in the order met, the response apart
   std::set<std::string> groupings_;                // the factors that take a grouping of the engine
+  std::map<std::string, std::set<std::string>> read_through_;  // by grouping: the columns of `at()` that name its levels
   std::set<std::string> values_read_, coordinates_placed_, levels_placed_;
   std::map<std::string, std::pair<const penalized_content*, int>> joined_;
   std::vector<std::pair<std::string, std::string>> orders_;  // order and series of the recursions and chains
