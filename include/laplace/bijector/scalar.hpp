@@ -1,4 +1,4 @@
-// Scalar bijectors (laplace::bijector): twelve maps without parameters and eight with them.
+// Scalar bijectors (laplace::bijector): sixteen maps without parameters and eight with them.
 //
 // A bijector is a bijection g: V -> U between open intervals, with inverse
 // h = g^-1. Forward goes from the constrained side to the unconstrained one,
@@ -69,6 +69,10 @@
 //           1 - h_cloglog(-u), so h^(K)(u) = (-1)^(K+1) h_cloglog^(K)(-u).
 //           Forward log-Jacobian psi(v).
 //   log, inverse, inverse_sq, sqrt: powers and logarithms of a = 1/v.
+//   *_log_odds (probit, cauchit, cloglog, loglog): R -> R, mapping log-odds v
+//           of a probability p = expit(v) to the linear predictor u with
+//           F(u) = p. Inverse h(u) = log F(u) - log(1 - F(u)); forward
+//           g(v) = u with h(u) = v (detail/scalar_log_odds.hpp).
 //
 // Outside the closed domain (or NaN) every function returns NaN. On a
 // bound the formulas give their limits (logit(0) = -inf). Nothing is clamped
@@ -87,6 +91,7 @@
 #include <laplace/bijector/detail/scalar_softplus.hpp>
 #include <laplace/bijector/detail/scalar_box_cox.hpp>
 #include <laplace/bijector/detail/scalar_yeo_johnson.hpp>
+#include <laplace/bijector/detail/scalar_log_odds.hpp>
 
 namespace laplace::bijector {
 
@@ -95,8 +100,9 @@ namespace laplace::bijector {
  * \ingroup bijector_scalar
  * \brief Enumeration of scalar bijector maps with and without parameters.
  *
- * Identifies twelve parameter-free maps (`identity`, `log`, `logit`, `probit`, `cauchit`,
- * `cloglog`, `loglog`, `inverse`, `inverse_sq`, `sqrt`, `atanh`, `asinh`) and eight
+ * Identifies sixteen parameter-free maps (`identity`, `log`, `logit`, `probit`, `cauchit`,
+ * `cloglog`, `loglog`, `inverse`, `inverse_sq`, `sqrt`, `atanh`, `asinh`,
+ * `probit_log_odds`, `cauchit_log_odds`, `cloglog_log_odds`, `loglog_log_odds`) and eight
  * parameterized maps (`affine`, `power`, `softplus`, `bounded`, `lower_bounded`,
  * `upper_bounded`, `box_cox`, `yeo_johnson`). See \ref bijector_scalar for definitions,
  * domains, images, and numerical details.
@@ -124,7 +130,12 @@ enum class scalar_bijector_map : int {
   lower_bounded,  // (lower, inf) -> R, log(v - lower)
   upper_bounded,  // (-inf, upper) -> R, -log(upper - v)
   box_cox,        // (0, inf) -> image depending on exponent, (v^exponent - 1)/exponent
-  yeo_johnson     // R -> image depending on exponent
+  yeo_johnson,      // R -> image depending on exponent
+  // maps without parameters from the log-odds of a probability to the scale of another link
+  probit_log_odds,   // R -> R, Phi^-1(expit(v))
+  cauchit_log_odds,  // R -> R, tan(pi (expit(v) - 1/2))
+  cloglog_log_odds,  // R -> R, log(-log(1 - expit(v)))
+  loglog_log_odds    // R -> R, -log(-log(expit(v)))
 };
 
 namespace detail_scalar {
@@ -565,6 +576,10 @@ LAPLACE_HD_FORCEINLINE double dom_lo(scalar_bijector_map k, double p1, double p2
     case scalar_bijector_map::upper_bounded: return upper_bounded_dom_lo(p1, p2);
     case scalar_bijector_map::box_cox: return box_cox_dom_lo(p1, p2);
     case scalar_bijector_map::yeo_johnson: return yeo_johnson_dom_lo(p1, p2);
+    case scalar_bijector_map::probit_log_odds: return -inf();
+    case scalar_bijector_map::cauchit_log_odds: return -inf();
+    case scalar_bijector_map::cloglog_log_odds: return -inf();
+    case scalar_bijector_map::loglog_log_odds: return -inf();
     default: return 0.0;
   }
 }
@@ -643,6 +658,10 @@ LAPLACE_BIJ_NOINLINE LAPLACE_HD double fwd(scalar_bijector_map k, double v, doub
     case scalar_bijector_map::upper_bounded: return upper_bounded_fwd<K>(v, p1, p2);
     case scalar_bijector_map::box_cox: return box_cox_fwd<K>(v, p1, p2);
     case scalar_bijector_map::yeo_johnson: return yeo_johnson_fwd<K>(v, p1, p2);
+    case scalar_bijector_map::probit_log_odds: return probit_log_odds_fwd<K>(v);
+    case scalar_bijector_map::cauchit_log_odds: return cauchit_log_odds_fwd<K>(v);
+    case scalar_bijector_map::cloglog_log_odds: return cloglog_log_odds_fwd<K>(v);
+    case scalar_bijector_map::loglog_log_odds: return loglog_log_odds_fwd<K>(v);
   }
   return nan();
 }
@@ -670,6 +689,10 @@ LAPLACE_BIJ_NOINLINE LAPLACE_HD double inv(scalar_bijector_map k, double u, doub
     case scalar_bijector_map::upper_bounded: return upper_bounded_inv<K>(u, p1, p2);
     case scalar_bijector_map::box_cox: return box_cox_inv<K>(u, p1, p2);
     case scalar_bijector_map::yeo_johnson: return yeo_johnson_inv<K>(u, p1, p2);
+    case scalar_bijector_map::probit_log_odds: return probit_log_odds_inv<K>(u);
+    case scalar_bijector_map::cauchit_log_odds: return cauchit_log_odds_inv<K>(u);
+    case scalar_bijector_map::cloglog_log_odds: return cloglog_log_odds_inv<K>(u);
+    case scalar_bijector_map::loglog_log_odds: return loglog_log_odds_inv<K>(u);
   }
   return nan();
 }
@@ -697,6 +720,10 @@ LAPLACE_BIJ_NOINLINE LAPLACE_HD double fwd_lj(scalar_bijector_map k, double v, d
     case scalar_bijector_map::upper_bounded: return upper_bounded_fwd_lj<K>(v, p1, p2);
     case scalar_bijector_map::box_cox: return box_cox_fwd_lj<K>(v, p1, p2);
     case scalar_bijector_map::yeo_johnson: return yeo_johnson_fwd_lj<K>(v, p1, p2);
+    case scalar_bijector_map::probit_log_odds: return probit_log_odds_fwd_lj<K>(v);
+    case scalar_bijector_map::cauchit_log_odds: return cauchit_log_odds_fwd_lj<K>(v);
+    case scalar_bijector_map::cloglog_log_odds: return cloglog_log_odds_fwd_lj<K>(v);
+    case scalar_bijector_map::loglog_log_odds: return loglog_log_odds_fwd_lj<K>(v);
   }
   return nan();
 }
@@ -724,6 +751,10 @@ LAPLACE_BIJ_NOINLINE LAPLACE_HD double inv_lj(scalar_bijector_map k, double u, d
     case scalar_bijector_map::upper_bounded: return upper_bounded_inv_lj<K>(u, p1, p2);
     case scalar_bijector_map::box_cox: return box_cox_inv_lj<K>(u, p1, p2);
     case scalar_bijector_map::yeo_johnson: return yeo_johnson_inv_lj<K>(u, p1, p2);
+    case scalar_bijector_map::probit_log_odds: return probit_log_odds_inv_lj<K>(u);
+    case scalar_bijector_map::cauchit_log_odds: return cauchit_log_odds_inv_lj<K>(u);
+    case scalar_bijector_map::cloglog_log_odds: return cloglog_log_odds_inv_lj<K>(u);
+    case scalar_bijector_map::loglog_log_odds: return loglog_log_odds_inv_lj<K>(u);
   }
   return nan();
 }

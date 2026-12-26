@@ -33,6 +33,7 @@ set(LAPLACE_TEST_SOURCES
   bijector/test_power_softplus.cpp
   bijector/test_box_cox.cpp
   bijector/test_yeo_johnson.cpp
+  bijector/test_log_odds_maps.cpp
   bijector/param_common.cpp
   bijector/test_coupled.cpp
   bijector/test_pacf_ar.cpp

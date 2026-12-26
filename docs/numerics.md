@@ -23419,3 +23419,34 @@ The Gaussian log-density also agrees with the density written out at the covaria
 **Chosen:** test bounds of twice the measured errors for the matrices and three times for the kernels, at least 4.
 
 **Open.** No fit through the engine was run with this structure, and the time was not measured. `start_value()` of the multivariate laws still raises the eigenvalues of the sample covariance to 1e-6 of the largest before it calls any structure. CUDA was not run.
+## Scalar bijectors from the log-odds of a probability to another link (2026-12-26)
+
+**What.** Four maps of `scalar_bijector`, `probit_log_odds`, `cauchit_log_odds`, `cloglog_log_odds` and `loglog_log_odds`: the inverse is h(u) = log F(u) - log(1 - F(u)), F the inverse of the link, and the forward map g(v) is the u with F(u) = 1/(1 + e^-v), with the log-Jacobians and all derivatives to order 6. Composing `<link>` with the inverse of `logit` loses everything where F or 1 - F rounds to 0 or 1; these maps never form the probability.
+
+**How.** `detail/scalar_log_odds.hpp`. The inverse is a difference of the two logarithms of the tails and of their derivatives; near 0, for probit and cauchit, the value is log1p(e) - log1p(-e) with e = 2 F(u) - 1 computed directly. For cloglog, H(u) = log((1 - e^-w)/w), w = e^u, is a Bernoulli series of 18 even terms for w <= 1 and a recursion in q = w/(e^w - 1) above; loglog is its reflection. The forward map starts from the smaller tail: `Phi_inv_logp` for probit, with one Newton step for |v| < 1, the tangent for cauchit, log(log1p(e^v)) for cloglog; the derivatives come from the log-Jacobian J by u' = e^J.
+
+**Accuracy**, gcc, against mpmath from the definition (`tools/reference/bijector_log_odds.py`, 25 points forward and 33 inverse, |v| up to several hundred), the same at 1 and 4 threads. Largest error in units of 2^-52, orders 0 to 4 / 5 and 6. The scale is |f| + |x f'| for a value, max(|f_k|, |f'|) for a derivative (f' capped at 1 for the inverse) and max(|J_k|, 1) for a log-Jacobian:
+
+| map | forward | inverse | forward log-Jacobian | inverse log-Jacobian |
+|---|---|---|---|---|
+| probit_log_odds | 2.26 / 1.99 | 0.703 / 0.953 | 2.01 / 2.13 | 0.759 / 1.09 |
+| cauchit_log_odds | 12.8 / 55.3 | 5.05 / 38.3 | 3.69 / 6.62 | 4.11 / 46 |
+| cloglog_log_odds | 1.12 / 0.983 | 0.92 / 3.53 | 0.768 / 0.84 | 1.49 / 5.92 |
+| loglog_log_odds | 1.05 / 0.862 | 1.02 / 5.33 | 0.844 / 0.945 | 1.13 / 5.45 |
+
+The cauchit is the least accurate from order 3 on: its derivatives are sums of terms of opposite sign that are larger than the result.
+
+**Speed**, gcc, one thread, 65536 points on (-6, 6), with other builds running on the machine, ns per call:
+
+| map | forward | order 1 | order 6 | inverse | order 1 | order 6 |
+|---|---|---|---|---|---|---|
+| probit_log_odds | 171.7 | 216.0 | 293.9 | 74.6 | 323.5 | 1538.9 |
+| cauchit_log_odds | 31.7 | 33.3 | 147.7 | 102.2 | 90.9 | 172.7 |
+| cloglog_log_odds | 55.2 | 54.6 | 120.3 | 82.6 | 88.5 | 102.9 |
+| loglog_log_odds | 53.8 | 57.5 | 126.0 | 85.3 | 44.3 | 105.7 |
+
+A call of order k computes the orders below it as well; the inverse of probit reads twelve separate functions of the normal block at order 6.
+
+**Chosen:** test bounds about 1.5 times the measured errors, separate for orders 0 to 4 and for 5 and 6.
+
+**Open.** CUDA was not run.

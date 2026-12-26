@@ -1,7 +1,7 @@
 /**
 \defgroup bijector_scalar Scalar bijectors
 
-The scalar bijector module (`#include <laplace/bijector/scalar.hpp>`) provides twenty monotone one-dimensional maps with inverses, log-Jacobians, derivatives and parameter partials to order 6, non-smooth points, and bound distances. Parameter-free maps use `scalar_bijector{scalar_bijector_map::NAME}`, parameterized maps use static factories on `scalar_bijector`, and every member carries `LAPLACE_HD` for host and CUDA execution. Over orders 0 to 6 on gcc and CUDA, parameter-free maps stay within 11 ulpC and parameterized maps within 50 ulpC.
+The scalar bijector module (`#include <laplace/bijector/scalar.hpp>`) provides twenty-four monotone one-dimensional maps with inverses, log-Jacobians, derivatives and parameter partials to order 6, non-smooth points, and bound distances. Parameter-free maps use `scalar_bijector{scalar_bijector_map::NAME}`, parameterized maps use static factories on `scalar_bijector`, and every member carries `LAPLACE_HD` for host and CUDA execution. Over orders 0 to 6 on gcc and CUDA, parameter-free maps other than the four `*_log_odds` maps stay within 11 ulpC, and parameterized maps within 50 ulpC. The accuracy of the `*_log_odds` maps is given in the section "Accuracy".
 
 ## Definitions
 
@@ -11,7 +11,7 @@ A bijector defines a strictly monotone forward map \f$g : V \to U\f$, inverse \f
 
 ### Parameter-free maps
 
-Here \f$\Phi\f$ is the standard normal cumulative distribution function and \f$\phi(z) = \frac{1}{\sqrt{2\pi}} e^{-z^2/2}\f$ its density. All twelve parameter-free maps are strictly increasing except `inverse` and `inverse_sq`, which are strictly decreasing.
+Here \f$\Phi\f$ is the standard normal cumulative distribution function, \f$\phi(z) = \frac{1}{\sqrt{2\pi}} e^{-z^2/2}\f$ its density, and \f$\mathrm{expit}(v) = 1 / (1 + e^{-v})\f$. All sixteen parameter-free maps are strictly increasing except `inverse` and `inverse_sq`, which are strictly decreasing.
 
 | Map | \f$g(v)\f$ | \f$h(u)\f$ | \f$V\f$ | \f$U\f$ |
 |---|---|---|---|---|
@@ -27,8 +27,12 @@ Here \f$\Phi\f$ is the standard normal cumulative distribution function and \f$\
 | `sqrt` | \f$\sqrt{v}\f$ | \f$u^2\f$ | \f$(0, \infty)\f$ | \f$(0, \infty)\f$ |
 | `atanh` | \f$\frac{1}{2}\log((1 + v)/(1 - v))\f$ | \f$\tanh u\f$ | \f$(-1, 1)\f$ | \f$(-\infty, \infty)\f$ |
 | `asinh` | \f$\mathrm{asinh}(v)\f$ | \f$\sinh u\f$ | \f$(-\infty, \infty)\f$ | \f$(-\infty, \infty)\f$ |
+| `probit_log_odds` | \f$\Phi^{-1}(\mathrm{expit}(v))\f$ | \f$\log\Phi(u) - \log\Phi(-u)\f$ | \f$(-\infty, \infty)\f$ | \f$(-\infty, \infty)\f$ |
+| `cauchit_log_odds` | \f$\tan(\pi(\mathrm{expit}(v) - 1/2))\f$ | \f$\log(\mathrm{atan2}(1, -u)) - \log(\mathrm{atan2}(1, u))\f$ | \f$(-\infty, \infty)\f$ | \f$(-\infty, \infty)\f$ |
+| `cloglog_log_odds` | \f$\log(\log(1 + e^v))\f$ | \f$\log(e^{e^u} - 1)\f$ | \f$(-\infty, \infty)\f$ | \f$(-\infty, \infty)\f$ |
+| `loglog_log_odds` | \f$-\log(\log(1 + e^{-v}))\f$ | \f$-\log(e^{e^{-u}} - 1)\f$ | \f$(-\infty, \infty)\f$ | \f$(-\infty, \infty)\f$ |
 
-The `atanh` map is also known as Fisher's \f$z\f$ transformation (1915).
+The `atanh` map is also known as Fisher's \f$z\f$ transformation (1915). A map `<link>_log_odds` takes the log-odds \f$v = \log(p/(1 - p))\f$ of a probability \f$p\f$ to \f$u\f$ with \f$F(u) = p\f$, where \f$F\f$ is the inverse of the map `<link>`, so \f$h(u) = \log F(u) - \log(1 - F(u))\f$. It is the composition of `<link>` with the inverse of `logit`, without forming \f$p\f$, so that nothing is lost where \f$p\f$ or \f$1 - p\f$ rounds to \f$0\f$ or \f$1\f$.
 
 ### Maps with parameters
 
@@ -75,7 +79,7 @@ The other maps, and inverted bijectors in either direction, take the difference 
 
 ## Domain and special values
 
-Inputs strictly outside the closed domain or NaN yield quiet NaN. Invalid parameters (non-finite values, scale \f$0\f$, exponent \f$0\f$ in `power`, sharpness \f$\le 0\f$, or \f$a \ge b\f$ in `bounded`) likewise make bounds and evaluations return quiet NaN. Domain boundaries yield mathematical limits such as \f$\mathrm{logit}(0) = -\infty\f$ and \f$\mathrm{logit}(1) = +\infty\f$. For `box_cox` and `yeo_johnson` that holds throughout, for the value, for the derivatives in the argument, for the log-Jacobian with its own argument derivatives and for the derivatives in \f$\lambda\f$, and for those two maps an infinite argument is itself such a boundary. The forward domain of `box_cox` is \f$(0, \infty)\f$, so \f$v = 0\f$ and \f$v = +\infty\f$ are both closed ends, and the forward domain of `yeo_johnson` is the whole line, so \f$v = \pm\infty\f$ are its two ends. The forward map therefore returns an end of its image at an infinite argument, and the inverse map returns an end of its range at an end of its domain. Where a derivative of order \f$n\f$ is governed by a power of the argument, it takes a finite limit at the value of \f$\lambda\f$ where that power's exponent vanishes, and an infinity on one side of that value with zero on the other. Values are never clamped; overflow and underflow follow IEEE double precision.
+Inputs strictly outside the closed domain or NaN yield quiet NaN. Invalid parameters (non-finite values, scale \f$0\f$, exponent \f$0\f$ in `power`, sharpness \f$\le 0\f$, or \f$a \ge b\f$ in `bounded`) likewise make bounds and evaluations return quiet NaN. Domain boundaries yield mathematical limits such as \f$\mathrm{logit}(0) = -\infty\f$ and \f$\mathrm{logit}(1) = +\infty\f$. For `box_cox` and `yeo_johnson` that holds throughout, for the value, for the derivatives in the argument, for the log-Jacobian with its own argument derivatives and for the derivatives in \f$\lambda\f$, and for those two maps an infinite argument is itself such a boundary. The forward domain of `box_cox` is \f$(0, \infty)\f$, so \f$v = 0\f$ and \f$v = +\infty\f$ are both closed ends, and the forward domain of `yeo_johnson` is the whole line, so \f$v = \pm\infty\f$ are its two ends. The forward map therefore returns an end of its image at an infinite argument, and the inverse map returns an end of its range at an end of its domain. Where a derivative of order \f$n\f$ is governed by a power of the argument, it takes a finite limit at the value of \f$\lambda\f$ where that power's exponent vanishes, and an infinity on one side of that value with zero on the other. For the four `*_log_odds` maps, an infinite argument gives the same infinity as the value in both directions. Values are never clamped; overflow and underflow follow IEEE double precision.
 
 ## Method
 
@@ -88,6 +92,8 @@ Every direction is evaluated directly rather than numerically inverted, with der
 `cauchit` (Koenker and Yoon, 2009) evaluates \f$\tan(\pi(v - 1/2))\f$ as \f$-1/\tan(\pi v)\f$ for \f$v < 1/4\f$ and as \f$1/\tan(\pi(1 - v))\f$ for \f$v > 3/4\f$, with forward derivatives \f$\pi^k T_k(z)\f$ (\f$T_1 = 1 + z^2\f$, \f$T_{k+1} = (1 + z^2) T_k'\f$). With \f$r = 1/\operatorname{hypot}(1, x)\f$, \f$s = x r\f$ and \f$r^2 = 1 - s^2\f$, and the expansion in \f$s^2\f$ when \f$s^2 < 1/2\f$ and in \f$r^2\f$ otherwise, `cauchit` inverse uses \f$W_{m+1} = -(m + 2)s W_m + (1 - s^2) W_m'\f$ (\f$W_0 = 1\f$), `asinh` forward uses \f$V_{m+1} = -(m + 1)s V_m + (1 - s^2) V_m'\f$ (\f$V_0 = 1\f$), and both use \f$X_{m+1} = -(m + 1)s X_m + (1 - s^2) X_m'\f$ (\f$X_0 = s\f$) for log-Jacobians.
 
 `cloglog` (McCullagh and Nelder, 1989) sets \f$t = \mathrm{log1p}(-v)\f$ and \f$c = 1/((1 - v) t)\f$, giving \f$g^{(k)}(v) = (-1)^k C_k(t) c^k\f$ (\f$C_1 = 1\f$, \f$C_{k+1} = t C_k' - k(1 + t) C_k\f$) and \f$E_k(t) = -C_k(t) + (-1)^k(k - 1)! t^k\f$ for the log-Jacobian. Its inverse uses \f$w = e^u\f$ (\f$0.0\f$ for higher derivatives when \f$w > 1000\f$) via \f$P_1(w) = 1\f$, \f$P_{k+1}(w) = (1 - w) P_k(w) + w P_k'(w)\f$, and \f$P_2(w) = -\mathrm{expm1}(u)\f$. `loglog` sets \f$t = \log v\f$ with \f$C_k\f$ and \f$E_k\f$, and inverse \f$h(u) = 1 - h_{\mathrm{cloglog}}(-u)\f$.
+
+For the four `*_log_odds` maps, the inverse map and its derivatives come from \f$\log F\f$ and \f$\log(1 - F)\f$ and their derivatives, using \ref laplace::math::own::log_Phi "math::log_Phi()" for `probit_log_odds` and \f$\theta = \mathrm{atan2}(1, x)\f$ for `cauchit_log_odds`. When \f$|u| < 1\f$ in those two maps, the value is \f$\mathrm{log1p}(e) - \mathrm{log1p}(-e)\f$ with \f$e = \operatorname{erf}(u/\sqrt{2})\f$ or \f$e = 2\arctan(u)/\pi\f$, so that the two logarithms do not cancel. For `cloglog_log_odds` with \f$w = e^u\f$, \f$H(u) = \log((1 - e^{-w})/w)\f$ uses an 18-term even series in the Bernoulli numbers for \f$w \le 1\f$ and the recursion \f$q' = q(1 - w - q)\f$ with \f$q = w/(e^w - 1)\f$ for \f$w > 1\f$. Its inverse log-Jacobian is \f$-H(u)\f$, and `loglog_log_odds` is its reflection, \f$h(u) = -h_{\mathrm{cloglog}}(-u)\f$. For the forward map, `probit_log_odds` starts from \f$\Phi^{-1}\f$ of the logarithm of the smaller tail and takes one Newton step on \f$h(u) = v\f$ when \f$|v| < 1\f$. In the same direction, `cauchit_log_odds` takes the tangent of the smaller tail, `cloglog_log_odds` takes the logarithm of \f$\mathrm{log1p}(e^v)\f$, and `loglog_log_odds` reflects `cloglog_log_odds`. Forward derivatives follow from \f$u' = \exp(J)\f$, where \f$J\f$ is the log-Jacobian, whose derivatives are a function of \f$u\f$ and of the logistic function.
 
 `power` splits \f$\lambda - k\f$ and \f$1/\lambda - k\f$ via Knuth's two-sum algorithm (1997) \f$s + e\f$, computing \f$x^s(1 + e\log x)\f$ and \f$1/\lambda - j = \mathrm{fma}(-j, \lambda, 1)/\lambda\f$. `softplus` (Dugas and others, 2001) uses a Bernoulli series (DLMF §24.2) of \f$-\log\operatorname{exprel}(-a v)\f$ for mixed forward log-Jacobian partials on \f$0 < a v < 3\f$ and \f$-\log(1 - e^{-a v})\f$ beyond. `box_cox` (Box and Cox, 1964) and `yeo_johnson` (Yeo, 2000) use \f$\operatorname{exprel}\f$ and \f$\operatorname{log1prel}\f$ (switching `box_cox` forward to \f$(v^\lambda - 1)/\lambda\f$ for \f$|\lambda\log v| \ge 1\f$), assembling inverse partials via partial Bell polynomials (Comtet, 1974).
 
@@ -102,11 +108,22 @@ Errors use the \ref accuracy_conditioned "conditioned scale" (\ref accuracy "How
 | `affine`, `power`, `bounded`, `lower_bounded`, `upper_bounded` | 7.09 / 5.88 | `bounded` inverse (gcc), `power` forward log-Jacobian (CUDA) |
 | `softplus`, `box_cox`, `yeo_johnson` | 18.4 / 18.4; 42.8 / 46.3; 27.8 / 30.5 | `softplus` order-6 forward log-Jacobian (\f$a v = 7.6\f$); `box_cox`, `yeo_johnson` order 4–6 inverses (\f$\lambda = 0\f$) |
 
-`identity` is exact (`0` ulpC); outside higher-order `box_cox`, `yeo_johnson`, and `softplus` peaks, remaining parameterized quantities stay within 8 ulpC on both builds, except the forward map of `box_cox` (7.97 ulpC on gcc, 9.71 on CUDA). See `docs/numerics.md`.
+`identity` is exact (`0` ulpC); outside higher-order `box_cox`, `yeo_johnson`, and `softplus` peaks, remaining parameterized quantities stay within 8 ulpC on both builds, except the forward map of `box_cox` (7.97 ulpC on gcc, 9.71 on CUDA).
+
+For the four `*_log_odds` maps, the error scale differs from the rest of the section. For the value of a map \f$f\f$, the scale is \f$|f| + |x f'(x)|\f$; for its derivative of order \f$k\f$, it is the larger of the derivative and the first derivative, with the first derivative capped at \f$1\f$ for the inverse map; for a log-Jacobian and its derivatives, it is the larger of the quantity and \f$1\f$. Reference values come from the definition via `tools/reference/bijector_log_odds.py` with mpmath on \f$25\f$ points for the forward direction and \f$33\f$ for the inverse direction over orders \f$0\f$ to \f$6\f$. The table gives the largest error in units of \f$2^{-52}\f$ on gcc, which is the same at \f$1\f$ and \f$4\f$ threads; CUDA was not measured.
+
+| Map | Forward, orders 0–4 / 5–6 | Inverse | Forward log-Jacobian | Inverse log-Jacobian |
+|---|---|---|---|---|
+| `probit_log_odds` | 2.26 / 1.99 | 0.703 / 0.953 | 2.01 / 2.13 | 0.759 / 1.09 |
+| `cauchit_log_odds` | 12.8 / 55.3 | 5.05 / 38.3 | 3.69 / 6.62 | 4.11 / 46 |
+| `cloglog_log_odds` | 1.12 / 0.983 | 0.92 / 3.53 | 0.768 / 0.84 | 1.49 / 5.92 |
+| `loglog_log_odds` | 1.05 / 0.862 | 1.02 / 5.33 | 0.844 / 0.945 | 1.13 / 5.45 |
+
+See `docs/numerics.md`.
 
 ## Speed
 
-Over \f$2^{16}\f$ interior points on one gcc thread, scalar evaluations and log-Jacobians take 3–70 ns, order-1 partials 5–78 ns, and order-6 partials 15–116 ns (193–268 ns for `yeo_johnson` and `box_cox`). With six OpenMP threads, timings fall to 0.9–14.3 ns for most maps and 37.8–45.8 ns for order-6 partials of `yeo_johnson` and `box_cox`. On CUDA (NVIDIA RTX 4070 SUPER), calls take 0.38–3.64 ns except `box_cox` and `yeo_johnson` partials (8.34–11.2 ns at order 1, 27.4–27.8 ns at order 6).
+For the maps other than `*_log_odds`, over \f$2^{16}\f$ interior points on one gcc thread, scalar evaluations and log-Jacobians take 3–70 ns, order-1 partials 5–78 ns, and order-6 partials 15–116 ns (193–268 ns for `yeo_johnson` and `box_cox`). With six OpenMP threads, timings fall to 0.9–14.3 ns for most maps and 37.8–45.8 ns for order-6 partials of `yeo_johnson` and `box_cox`. On CUDA (NVIDIA RTX 4070 SUPER), calls take 0.38–3.64 ns except `box_cox` and `yeo_johnson` partials (8.34–11.2 ns at order 1, 27.4–27.8 ns at order 6). For the four `*_log_odds` maps over \f$65536\f$ points on \f$(-6, 6)\f$ on one gcc thread with other work running, values and first derivatives in both directions take 32–324 ns and order-6 derivatives take 103–294 ns, except order 6 of the `probit_log_odds` inverse at 1.5 microseconds.
 
 ## Example
 
