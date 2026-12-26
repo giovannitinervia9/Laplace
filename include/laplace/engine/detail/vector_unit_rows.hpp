@@ -518,6 +518,21 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
 
 namespace detail_rows {
 
+template <class Kernel>
+concept unit_kernel_with_max_dim = requires { Kernel::max_dim; };
+// The kernel of a unit, refused by name when the law's dimension is above the kernel's largest one: the constructor of
+// the kernel also runs on the device, so it aborts instead of throwing.
+template <distrib::multivariate_distrib D>
+distrib::mv_unit_kernel<D> checked_unit_kernel(const D& law) {
+  if constexpr (unit_kernel_with_max_dim<distrib::mv_unit_kernel<D>>) {
+    constexpr int largest = distrib::mv_unit_kernel<D>::max_dim;
+    if (law.dim() > largest)
+      throw std::invalid_argument("row model: the response has dimension " + std::to_string(law.dim()) +
+                                  ", and this multivariate distrib admits at most " + std::to_string(largest));
+  }
+  return distrib::mv_unit_kernel<D>(law);
+}
+
 template <distrib::multivariate_distrib D>
 void check_distrib(const row_model& m) {
   if (m.distrib_instance.bytes.empty())
@@ -527,7 +542,7 @@ void check_distrib(const row_model& m) {
     throw std::invalid_argument(
         "row model: a recursion or a latent class with a multivariate distrib is not in this version");
   const D law = model_instance<D>(m);
-  const distrib::mv_unit_kernel<D> kernel(law);
+  const distrib::mv_unit_kernel<D> kernel = checked_unit_kernel(law);
   detail_vector::check_vector_model("row model", m.view, kernel.param_size(), law.dim(),
                                     detail_vector::unit_data_size(law));
   if (m.view.has_missing && !distrib::mv_unit_admits_missing<D>)

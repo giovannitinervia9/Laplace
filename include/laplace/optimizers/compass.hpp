@@ -30,6 +30,7 @@
 #include "laplace/optimizers/nelder_mead.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -243,7 +244,7 @@ struct compass_optimizer {
     };
     double fx = f(x), search_size = nan;
     const auto finish = [&](optimizer_status status) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x;
       report.value = fx;
       report.search_size = search_size;
@@ -308,8 +309,10 @@ struct compass_optimizer {
         delta *= contraction;
         search_size = step;
       }
-      if (trace) trace(optimizer_trace_point{it, x, fx, {}, nan, improved ? step : 0.0});
       report.iterations = it;
+      if (detail::stop_requested(objective) ||
+          (trace && trace(optimizer_trace_point{it, x, fx, {}, nan, improved ? step : 0.0}) == optimizer_request::stop))
+        return finish(optimizer_status::stopped_by_request);
       // A failed poll whose values still differ from f(x) by more than value_spread_tolerance (plus
       // the rounding of f, 64 eps |f|) is not at a minimum of f but on noise below the step: the
       // run is stalled, not converged.

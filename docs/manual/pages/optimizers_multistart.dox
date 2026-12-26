@@ -11,6 +11,8 @@ The wrapper takes its starting points either from caller-supplied vectors or fro
 
 Starts are executed one after the other and compared in execution order. A run whose objective value is not finite is never kept while a finite run exists; if every run produces a non-finite value, the first run is kept. A later run replaces the kept run when its objective value is lower by more than `distinct_tolerance`, whatever the statuses of the two runs. It also replaces the kept run when its objective value is within `distinct_tolerance` of the kept value, it succeeded (\ref laplace::optimizers::optimizer_succeeded "optimizer_succeeded()" returns `true`), and the kept run did not. So success only breaks a tie within the tolerance, and the kept run is the best under this rule, never merely the last.
 
+When a run ends with `stopped_by_request` (\ref optimizers "Stopping a run"), the remaining starts do not run. The rule above chooses among the runs made, `start_count` in the report counts these alone, and the status of `best` is `stopped_by_request` whichever run is kept; `runs` holds the status of each. Points of `starts` with different lengths throw `std::invalid_argument`.
+
 A run can stall short of convergence at a minimum with a kink while a run in a worse basin or on a boundary of the domain ends converged. On the `fit_distrib` bench, always preferring a converged run kept a boundary run on the `mcp` and `scad` laws in \f$9\f$ of \f$76\f$ multistarts, while comparing values first keeps the maximum of the likelihood in all \f$76\f$.
 
 ## Report and counts

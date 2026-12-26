@@ -21,6 +21,7 @@
 //   stands when the confirming step cannot move x.
 
 #include "laplace/optimizers/gradient_descent.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 
 #include <Kokkos_Core.hpp>
 
@@ -209,7 +210,7 @@ struct adam_optimizer {
     double f = objective.value_gradient(x, g);
     ++report.value_evaluations, ++report.gradient_evaluations;
     auto finish = [&](optimizer_status status) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x, report.value = f, report.gradient = g;
       report.elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       return report;
@@ -239,7 +240,8 @@ struct adam_optimizer {
       // ended "converged" at the start)
       report.decrement = std::isfinite(gg) ? 0.5 * std::max(gbg, gamma_max * gg)
                                            : std::numeric_limits<double>::infinity();
-      if (k > 0 && trace) trace({k, x, f, g, report.decrement, 1.0});
+      if (k > 0 && trace && trace({k, x, f, g, report.decrement, 1.0}) == optimizer_request::stop)
+        return finish(optimizer_status::stopped_by_request);
       stop_rule_input in;
       in.iteration = k, in.value = f, in.point = x, in.gradient = g, in.decrement = report.decrement;
       if (k > 0) in.has_previous = true, in.previous_value = f_previous, in.previous_point = x_previous;
@@ -265,6 +267,7 @@ struct adam_optimizer {
         if (!moved) return finish(pending != stop_verdict::none ? verdict_status(pending) : optimizer_status::stalled);
         f_new = objective.value_gradient(optimizer_point(x_trial), g_trial);
         ++report.value_evaluations, ++report.gradient_evaluations;
+        if (detail::stop_requested(objective)) return finish(optimizer_status::stopped_by_request);
         if (std::isfinite(f_new) && std::isfinite(detail::max_abs(g_trial))) break;
         if (refusals == max_refusals) return finish(optimizer_status::line_search_failed);
         t *= 0.5;

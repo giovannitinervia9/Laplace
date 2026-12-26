@@ -394,7 +394,7 @@ std::vector<double> distrib_start(const row_model& m, const std::vector<double>&
         }
       }
     const auto s = distrib::summarize_mv_sample(sample.data(), n, d);
-    const int P = distrib::mv_unit_kernel<D>(law).param_size();
+    const int P = detail_rows::checked_unit_kernel(law).param_size();
     const int T = law.theta_size();
     const int D_size = P - T;
     std::vector<double> out(static_cast<std::size_t>(P), 0.0);
@@ -1398,7 +1398,8 @@ void polish(Objective& objective, inner_fit_report& r) {
  * \tparam Objective Curvature objective type (typically row_model_objective).
  * \tparam Newton Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param objective Objective instance whose counts are reset and updated during the solve.
- * \param x0 Starting coordinate vector of length \f$N\f$ (left unchanged).
+ * \param x0 Starting coordinate vector of length \f$N\f$ (left unchanged); for the engine's objectives
+ *        another length throws `std::invalid_argument`.
  * \param newton Configured `newton_optimizer` options.
  * \return An inner_fit_report holding the optimizer termination report and kernel statistics.
  *
@@ -1406,6 +1407,13 @@ void polish(Objective& objective, inner_fit_report& r) {
  */
 template <class Objective, class Newton = optimizers::newton_optimizer<>>
 inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_point& x0, const Newton& newton = {}) {
+  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value ||
+                detail_inner_polish::is_row_model_composite_objective<Objective>::value) {
+    const int n = detail_inner_start::model_access::of(objective).n_coordinates();
+    if (static_cast<int>(x0.extent(0)) != n)
+      throw std::invalid_argument("fit_inner: x0 has length " + std::to_string(x0.extent(0)) + " and the model has " +
+                                  std::to_string(n) + " coordinates");
+  }
   objective.reset_counts();
   inner_fit_report r;
   r.optimizer = optimizers::minimize(newton, objective, x0);
@@ -1434,11 +1442,13 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
   inner_fit_report kept;
   bool have_success = false;
   int kept_idx = 0;
+  int n_run = 0;
   row_kernel_counts total;
   for (int s = 0; s < n_starts; ++s) {
     optimizers::optimizer_vector x0("laplace::engine::fit_inner::x0", xs[s].size());
     for (std::size_t j = 0; j < xs[s].size(); ++j) x0(j) = xs[s][j];
     inner_fit_report r = laplace::engine::fit_inner(objective, optimizers::optimizer_point(x0), newton);
+    const auto status = r.optimizer.status;
     if (s == 0) {
       total = r.kernels;
       kept = std::move(r);
@@ -1460,9 +1470,14 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
         kept_idx = s;
       }
     }
+    ++n_run;
+    if (status == optimizers::optimizer_status::stopped_by_request) {
+      kept.optimizer.status = status;
+      break;
+    }
   }
   kept.kernels = total;
-  kept.starts = n_starts;
+  kept.starts = n_run;
   kept.start_kept = kept_idx;
   return kept;
 }
@@ -1475,7 +1490,8 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
  *
  * On a model without a recursion, runs the single start of row_model_start_value(); on a recursive
  * model, runs all four starts of row_model_start_values() and keeps the succeeded optimum with the
- * lowest objective value. Held coordinates are held at their value in each start.
+ * lowest objective value. Held coordinates are held at their value in each start. After a stop request no
+ * further start runs, `starts` counts those that ran, and the status is `stopped_by_request`.
  *
  * \tparam List distrib_list of the objective.
  * \tparam Curvature Curvature matrix of the objective.

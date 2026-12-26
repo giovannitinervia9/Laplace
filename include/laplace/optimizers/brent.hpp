@@ -28,6 +28,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -195,7 +196,7 @@ struct brent_optimizer {
       return std::isfinite(v) ? v : std::numeric_limits<double>::infinity();
     };
     const auto finish = [&](optimizer_status status, double x, double fx, double half) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = optimizer_vector("x", 1);
       report.point(0) = x;
       report.value = fx;
@@ -231,7 +232,12 @@ struct brent_optimizer {
       const double tol1 = std::sqrt(std::numeric_limits<double>::epsilon()) * std::abs(x) + absolute_resolution;
       const double tol2 = 2.0 * tol1;
       point(0) = x;
-      if (it > 0 && trace) trace(optimizer_trace_point{it, point, fx, {}, nan, std::abs(x - previous(0))});
+      if (detail::stop_requested(objective) ||
+          (it > 0 && trace &&
+           trace(optimizer_trace_point{it, point, fx, {}, nan, std::abs(x - previous(0))}) == optimizer_request::stop)) {
+        report.iterations = it;
+        return finish(optimizer_status::stopped_by_request, x, fx, half);
+      }
       stop_rule_input in;
       in.iteration = it, in.value = fx, in.point = point, in.search_size = half;
       in.has_previous = it > 0, in.previous_value = f_previous, in.previous_point = previous;

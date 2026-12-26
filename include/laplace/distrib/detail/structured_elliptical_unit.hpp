@@ -94,6 +94,7 @@ struct structured_elliptical_unit
   using inner_law_type = typename parts::inner_law;
   using inner_kernel_type = mv_unit_kernel<inner_law_type>;
   using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, structured_unit_max_dim + 2>;
+  static constexpr int max_dim = structured_unit_max_dim;
   static constexpr int n_shape = parts::n_shape;
 
   static constexpr bool keeps_table = true;

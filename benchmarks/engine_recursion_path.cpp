@@ -68,6 +68,8 @@ const char* status_name(lo::optimizer_status status) {
       return "line_search_failed";
     case lo::optimizer_status::start_not_admissible:
       return "start_not_admissible";
+    case lo::optimizer_status::stopped_by_request:
+      return "stopped_by_request";
   }
   return "unknown";
 }

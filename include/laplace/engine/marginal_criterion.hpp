@@ -242,6 +242,7 @@ struct marginal_criterion_counts {
   long inner_failures = 0;           ///< inner fits that did not converge, stalled ones included: the criterion is +inf there
   long inner_stalls = 0;             ///< inner fits that ended `stalled` (also counted in `inner_failures`)
   optimizers::optimizer_status last_inner_failure = optimizers::optimizer_status::converged;  ///< why the last one failed
+  long inner_stops = 0;              ///< inner fits that a stop request ended (not counted in `inner_failures`)
   long not_positive_definite = 0;    ///< points where the observed H was not positive definite: +inf
   long expected_not_positive_definite = 0;  ///< under marginal_determinant_information::expected, points where the expected information \f$I_E\f$ was not positive definite or had an entry that is not finite: +inf
   long polishing_steps = 0;          ///< Newton steps taken with the factor of H after an inner fit
@@ -351,7 +352,8 @@ class laplace_marginal_criterion {
    * \param outer_coordinates Coordinates estimated on the criterion (\f$\psi\f$), held in the inner fit.
    * \param fixed Coordinates held at their value in `x0` and not estimated.
    * \param x0 Start of the first inner fit, length \f$N\f$.
-   * \param inner_newton Options of the inner Newton fits.
+   * \param inner_newton Options of the inner Newton fits. With kinked penalties the inner fits run
+   *        `proximal_newton_optimizer`, which takes the tolerance, the iteration budget and the `trace` from here.
    */
   laplace_marginal_criterion(const row_model& m, std::vector<penalty_term> penalties,
                              std::vector<penalty_hyperparameter> hyperparameters, std::vector<int> outer_coordinates,
@@ -395,6 +397,7 @@ class laplace_marginal_criterion {
       composite_.emplace(m, penalties_, natural_at_zero(hyper_), row_curvature::observed_else_expected, held_list_);
       prox_.stop_rule.tolerance = inner_newton.stop_rule.tolerance;
       prox_.max_iterations = std::max(prox_.max_iterations, inner_newton.max_iterations);
+      prox_.trace = inner_newton.trace;
       build_kinks();
     }
     if constexpr (distrib_list_compiles_recursion_v<List>) {
@@ -425,7 +428,8 @@ class laplace_marginal_criterion {
    * \param hyperparameters One per outer hyperparameter.
    * \param outer_coordinates Coordinates estimated on the criterion (\f$\psi\f$).
    * \param fixed Coordinates held at their value in the start and not estimated.
-   * \param inner_newton Options of the inner Newton fits.
+   * \param inner_newton Options of the inner Newton fits. With kinked penalties the inner fits run
+   *        `proximal_newton_optimizer`, which takes the tolerance, the iteration budget and the `trace` from here.
    */
   laplace_marginal_criterion(const row_model& m, std::vector<penalty_term> penalties,
                              std::vector<penalty_hyperparameter> hyperparameters, std::vector<int> outer_coordinates,
@@ -459,6 +463,22 @@ class laplace_marginal_criterion {
    * \return Const reference to `marginal_criterion_counts`.
    */
   const marginal_criterion_counts& counts() const { return counts_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether the `trace` of an inner fit asked to stop (`optimizers::optimizer_request::stop`).
+   *
+   * The evaluation during which the request arrives, and every later one, returns \f$+\infty\f$ and runs no
+   * further inner fit, until clear_stop_request(). The optimizers read this member
+   * (`optimizers::stoppable_objective`) and end with `stopped_by_request` at their last accepted point.
+   * fit_marginal() clears the request when it starts and before it returns.
+   * \return `true` from the request until clear_stop_request().
+   */
+  bool stop_requested() const { return stop_requested_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Clears a stop request, so that the criterion can be evaluated again.
+   */
+  void clear_stop_request() { stop_requested_ = false; }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Whether the last evaluation of the value kept a cold start's optimum.
@@ -1194,6 +1214,7 @@ class laplace_marginal_criterion {
   // what the accessors after a fit keep (their section above)
   outer_hessian_record record_;           // written by hessian()
   bool point_ready_ = false;              // fit_value() returned at u_last_
+  bool stop_requested_ = false;           // the trace of an inner fit asked to stop
   long point_iterations_ = 0;             // inner iterations of that call
   bool have_observed_selected_ = false;   // under expected: ldlt_ holds its selected inverse
   std::vector<vec> kink_projection_;      // Z_Z Sigma_ZZ^-1 by columns, one per index at its kink; empty until asked
@@ -1371,7 +1392,26 @@ class laplace_marginal_criterion {
     return v;
   }
 
+  // after a stop request: no value, and nothing kept that a later evaluation at the same u could answer from
+  void drop_stopped_point() {
+    V_ = std::numeric_limits<double>::infinity();
+    level_ = -1;
+    u_last_.clear();
+    point_ready_ = false;
+  }
+  // whether a stop request ended this inner fit; if so the request is recorded
+  bool take_stop(const inner_fit_report& r) {
+    if (r.optimizer.status != optimizers::optimizer_status::stopped_by_request) return false;
+    ++counts_.inner_stops;
+    stop_requested_ = true;
+    return true;
+  }
+
   void evaluate(const optimizers::optimizer_point& u, int level) {
+    if (stop_requested_) {
+      drop_stopped_point();
+      return;
+    }
     const int A = n_outer();
     bool same = level_ >= 0 && static_cast<int>(u_last_.size()) == A;
     for (int a = 0; same && a < A; ++a) same = u(a) == u_last_[a];
@@ -1388,6 +1428,10 @@ class laplace_marginal_criterion {
       point_ready_ = false, have_observed_selected_ = false, kink_projection_.clear();
       const long iterations = counts_.inner_iterations;
       fit_value(u);
+      if (stop_requested_) {
+        drop_stopped_point();
+        return;
+      }
       point_iterations_ = counts_.inner_iterations - iterations;
       point_ready_ = true;
     }
@@ -1436,6 +1480,7 @@ class laplace_marginal_criterion {
     inner_fit_report r = fit_inner(inner_, x0, newton_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
     add_inner_counts(r);
+    if (take_stop(r)) return;
     if (starts_ && !cold_.empty()) {
       const double inf = std::numeric_limits<double>::infinity();
       const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
@@ -1449,6 +1494,7 @@ class laplace_marginal_criterion {
         inner_fit_report rc = fit_inner(inner_, x0, newton_);
         counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
         add_inner_counts(rc);
+        if (take_stop(rc)) return;
         if (optimizers::optimizer_succeeded(rc.optimizer.status) && rc.optimizer.value < best_cold_val) {
           best_cold_val = rc.optimizer.value;
           best_cold = std::move(rc);
@@ -1759,6 +1805,10 @@ class laplace_marginal_criterion {
     auto t0 = clock::now();
     inner_fit_report r = fit_inner(*composite_, x0, prox_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+    if (take_stop(r)) {
+      add_inner_counts(r);
+      return;
+    }
     if (starts_ && !cold_.empty()) {
       const double warm_val = optimizers::optimizer_succeeded(r.optimizer.status) ? r.optimizer.value : inf;
       double best_cold_val = inf;
@@ -1770,6 +1820,11 @@ class laplace_marginal_criterion {
         t0 = clock::now();
         inner_fit_report rc = fit_inner(*composite_, x0, prox_);
         counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+        if (take_stop(rc)) {
+          add_inner_counts(r), add_inner_counts(rc);
+          if (have_cold) add_inner_counts(best_cold);
+          return;
+        }
         if (optimizers::optimizer_succeeded(rc.optimizer.status) && rc.optimizer.value < best_cold_val) {
           if (have_cold) add_inner_counts(best_cold);
           best_cold_val = rc.optimizer.value;
@@ -5020,7 +5075,9 @@ void take_hessian_record(marginal_fit_report& r, const C& c, long before) {
   r.inner_pivots = r.determinant_pivots = curvature_pivots{};
   if constexpr (criterion_with_hessian_record<C>) {
     const auto& h = c.last_outer_hessian();
-    if (c.counts().evaluations[2] == before || !same_point(h.outer_point, r.optimizer)) return;
+    // a run stopped before its first value has a point and no value: the record there is of an earlier run
+    if (c.counts().evaluations[2] == before || !std::isfinite(r.optimizer.value) || !same_point(h.outer_point, r.optimizer))
+      return;
     r.outer_hessian_available = true;
     r.outer_hessian = h.hessian, r.inner_point_at_optimum = h.inner_point;
     r.inner_value_at_optimum = h.inner_value, r.inner_iterations_at_optimum = h.inner_iterations;
@@ -5034,6 +5091,24 @@ bool criterion_is_at(const C& c, const optimizers::optimizer_report& o) {
 }
 template <class C>
 concept has_outer_count = requires(const C& c) { c.n_outer(); };
+template <class C>
+concept has_stop_request = requires(C& c) { c.clear_stop_request(); };
+template <class C>
+void clear_stop(C& c) {
+  if constexpr (has_stop_request<C>) {
+    c.clear_stop_request();
+  }
+}
+template <class C>
+void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
+  if constexpr (has_outer_count<C>) {
+    if (static_cast<int>(u0.extent(0)) != c.n_outer())
+      throw std::invalid_argument("fit_marginal: u0 has length " + std::to_string(u0.extent(0)) + " and the criterion has " +
+                                  std::to_string(c.n_outer()) + " outer coordinates");
+    if (c.n_outer() == 0)
+      throw std::invalid_argument("fit_marginal: the criterion has no outer coordinate to estimate; call its value()");
+  }
+}
 }  // namespace detail_marginal_fit
 
 /**
@@ -5046,21 +5121,26 @@ concept has_outer_count = requires(const C& c) { c.n_outer(); };
  * fit restarts once from that point, its inner fits warm from that optimum. The report carries the
  * check and the restart; the switch is turned on again before the return. A failed restart is returned
  * as it is.
+ *
+ * A stop asked by `newton.trace`, or by the trace of the inner fits, ends the run with
+ * `optimizer_status::stopped_by_request` at the last accepted outer point. No fit starts after it: the
+ * starts of a recursion are not checked, or their check is abandoned (`recursion_start_checked` is then
+ * `false`), and a restart stopped before its first value leaves the point of the first outer fit. The request
+ * is cleared before the return. A `u0` of a length other than `n_outer()` throws `std::invalid_argument`, and
+ * so does a criterion without outer coordinates, whose value() is all there is to compute.
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
  * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param criterion The criterion (its counts accumulate).
- * \param u0 Start of the outer vector; a criterion without outer coordinates throws `std::invalid_argument`, since its
- *        value() is all there is to compute.
+ * \param u0 Start of the outer vector.
  * \param newton Options of the outer Newton optimizer.
  * \return marginal_fit_report.
  * \see laplace_marginal_criterion, \ref engine
  */
 template <class Criterion, class Newton = optimizers::newton_optimizer<>>
 marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimizer_point& u0, const Newton& newton = {}) {
-  if constexpr (detail_marginal_fit::has_outer_count<Criterion>) {
-    if (criterion.n_outer() == 0)
-      throw std::invalid_argument("fit_marginal: the criterion has no outer coordinate to estimate; call its value()");
-  }
+  detail_marginal_fit::check_outer_start(criterion, u0);
+  detail_marginal_fit::clear_stop(criterion);
+  constexpr auto stopped = optimizers::optimizer_status::stopped_by_request;
   marginal_fit_report r;
   long hessians = detail_marginal_fit::hessian_evaluations(criterion);
   if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
@@ -5070,10 +5150,13 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
       r.optimizer = optimizers::minimize(newton, criterion, u0);
       r.inner_point = criterion.inner_point();
       detail_marginal_fit::take_hessian_record(r, criterion, hessians);
-      {  // also after a failed first fit, from its last point
+      if (r.optimizer.status != stopped) {  // also after a failed first fit, from its last point
         criterion.set_recursion_starts(true);
         (void)criterion.value(r.optimizer.point);
-        r.recursion_start_checked = true;
+        r.recursion_start_checked = !optimizers::detail::stop_requested(criterion);
+        if (!r.recursion_start_checked) r.optimizer.status = stopped;
+      }
+      if (r.recursion_start_checked) {
         r.inner_value_warm_at_check = criterion.last_warm_inner_value();
         r.inner_value_start_at_check = criterion.last_start_inner_value();
         if (criterion.last_branch_switch()) {
@@ -5082,12 +5165,18 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
           r.outer_iterations_before_restart = r.optimizer.iterations;
           criterion.set_recursion_starts(false);
           hessians = detail_marginal_fit::hessian_evaluations(criterion);
-          r.optimizer = optimizers::minimize(newton, criterion, r.optimizer.point);
-          r.inner_point = criterion.inner_point();
-          detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+          auto again = optimizers::minimize(newton, criterion, r.optimizer.point);
+          if (again.status == stopped && !std::isfinite(again.value)) {
+            r.optimizer.status = stopped;
+          } else {
+            r.optimizer = std::move(again);
+            r.inner_point = criterion.inner_point();
+            detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+          }
         }
       }
       criterion.set_recursion_starts(true);
+      detail_marginal_fit::clear_stop(criterion);
       r.counts = criterion.counts();
       return r;
     }
@@ -5097,6 +5186,7 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
   r.inner_point = criterion.inner_point();
   detail_marginal_fit::take_hessian_record(r, criterion, hessians);
   r.criterion_at_optimum = detail_marginal_fit::criterion_is_at(criterion, r.optimizer);
+  detail_marginal_fit::clear_stop(criterion);
   return r;
 }
 

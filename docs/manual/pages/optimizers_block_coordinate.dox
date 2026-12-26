@@ -27,6 +27,8 @@ Convergence is never inferred from the sub-runs' statuses alone. It is declared 
 
 A sweep at the configured tolerances that moves no coordinate without converging ends the run as `stalled`. Reaching `max_sweeps` (default \f$100\f$) sweeps ends with `iteration_budget`, and a non-finite initial value gives `start_not_admissible`. In `optimizer_report`, `iterations` counts sweeps, the evaluation counts sum the sub-runs' counts plus one initial value evaluation, `decrement` sums the blocks' decrements on the last sweep where available (quiet NaN when none provides one), `search_size` is the largest block search size on the last sweep where available (quiet NaN when none provides one), and `gradient` is empty. The optional `trace` callback runs once per sweep.
 
+When a sub-run ends with `stopped_by_request` (\ref optimizers "Stopping a run"), its result is accepted by the rule above, the blocks that follow do not run, and the run ends with the same status. `iterations` then counts the complete sweeps, and `decrement` and `search_size` are quiet NaN.
+
 ## Composite objectives
 
 When the objective satisfies \ref laplace::optimizers::composite_objective "composite_objective", such as \ref laplace::optimizers::penalized_objective "penalized_objective" on \ref optimizers_proximal "the proximal methods page", it must also supply each non-smooth block's range or compilation fails. Alternation then minimizes \f$f = s + r\f$, where \f$s\f$ is the smooth part and \f$r\f$ the block-separable non-smooth part.

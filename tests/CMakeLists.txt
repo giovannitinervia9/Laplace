@@ -314,6 +314,7 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_linear_map_fits.cpp
   optimizers/test_nonconvex_fits.cpp
   optimizers/test_first_order.cpp
+  optimizers/test_stop_request.cpp
   engine/test_row_kernels.cpp
   engine/test_discrete.cpp
   engine/test_penalty_design.cpp
@@ -647,6 +648,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_fit_report.cpp
   engine/test_fit_counters.cpp
   engine/test_recursion_fit_report.cpp
+  engine/test_stop_request_fit.cpp
+  engine/test_host_refusals.cpp
+  engine/test_recursion_stop_request.cpp
   engine/test_criterion_empty_outer.cpp
   engine/test_curvature_derivative.cpp
   engine/test_curvature_derivative_kinked.cpp

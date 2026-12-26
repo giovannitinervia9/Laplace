@@ -61,6 +61,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/sparse_curvature_solver.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
@@ -457,6 +458,7 @@ struct newton_optimizer {
     const int n = static_cast<int>(x0.extent(0));
     optimizer_report report;
     optimizer_vector x("x", n), g("g", n), d("d", n), x_trial("x_trial", n), x_previous("x_previous", n);
+    optimizer_vector g_previous("g_previous", stoppable_objective<O> ? n : 0);  // to go back after a stop request
     typename O::curvature_type H("H", n, n);
     typename curvature_solver_for<typename O::curvature_type>::type solver(n);
     // the eigen route and the negative curvature search need the dense matrix
@@ -472,7 +474,7 @@ struct newton_optimizer {
     ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
     double f_previous = f, last_step = 0.0;
     if (!std::isfinite(f)) {
-      report.status = optimizer_status::start_not_admissible;
+      report.status = detail::final_status(objective, optimizer_status::start_not_admissible);
       report.point = x, report.value = f, report.gradient = g;
       report.elapsed_seconds = detail::seconds_since(start);
       return report;
@@ -519,7 +521,11 @@ struct newton_optimizer {
         }
       }
       report.decrement = certified ? 0.5 * std::abs(certified_slope) : std::numeric_limits<double>::quiet_NaN();
-      if (k > 0 && trace) trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step});
+      if (k > 0 && trace &&
+          trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step}) == optimizer_request::stop) {
+        report.status = optimizer_status::stopped_by_request;
+        break;
+      }
 
       stop_rule_input in;
       in.iteration = k, in.value = f, in.point = x, in.gradient = g, in.decrement = report.decrement;
@@ -560,6 +566,10 @@ struct newton_optimizer {
       }
       report.value_evaluations += s.value_evaluations;
       report.gradient_evaluations += s.gradient_evaluations;
+      if (detail::stop_requested(objective)) {
+        report.status = optimizer_status::stopped_by_request;
+        break;
+      }
       if (!s.accepted()) {
         report.status = s.outcome == line_search_outcome::step_below_rounding ? optimizer_status::stalled
                                                                                : optimizer_status::line_search_failed;
@@ -572,8 +582,16 @@ struct newton_optimizer {
       Kokkos::deep_copy(x_previous, x);
       Kokkos::deep_copy(x, x_trial);
       f_previous = f;
+      if constexpr (stoppable_objective<O>) Kokkos::deep_copy(g_previous, g);
       f = objective.value_gradient_curvature(x, g, H);
       ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
+      if (detail::stop_requested(objective)) {  // nothing is known at the new point: back to the last one
+        Kokkos::deep_copy(x, x_previous);
+        Kokkos::deep_copy(g, g_previous);
+        f = f_previous;
+        report.status = optimizer_status::stopped_by_request;
+        break;
+      }
       report.iterations = k + 1;
       last_step = s.step;
     }

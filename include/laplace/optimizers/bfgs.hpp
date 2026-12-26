@@ -44,6 +44,7 @@
 #include "laplace/optimizers/line_search.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -140,7 +141,7 @@ optimizer_report quasi_newton_run(Model& model, const Rule& stop_rule, const Lin
   double f = objective.value_gradient(x, g);
   ++report.value_evaluations, ++report.gradient_evaluations;
   auto finish = [&](optimizer_status status) {
-    report.status = status;
+    report.status = final_status(objective, status);
     report.point = x, report.value = f, report.gradient = g;
     report.elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return report;
@@ -202,6 +203,7 @@ optimizer_report quasi_newton_run(Model& model, const Rule& stop_rule, const Lin
     }
     report.value_evaluations += r.value_evaluations;
     report.gradient_evaluations += r.gradient_evaluations;
+    if (stop_requested(objective)) return finish(optimizer_status::stopped_by_request);  // before x moves
     // a pass whose confirming search finds no acceptable step keeps its verdict
     if (!r.accepted() && pending != stop_verdict::none &&
         (r.outcome == line_search_outcome::step_below_rounding || r.outcome == line_search_outcome::below_resolution ||
@@ -251,7 +253,8 @@ optimizer_report quasi_newton_run(Model& model, const Rule& stop_rule, const Lin
     }
 
     next_direction();
-    if (trace) trace({k, x, f, g, report.decrement, r.step});
+    if (trace && trace({k, x, f, g, report.decrement, r.step}) == optimizer_request::stop)
+      return finish(optimizer_status::stopped_by_request);
     stop_rule_input in;
     in.iteration = k, in.value = f, in.point = x, in.gradient = g, in.decrement = report.decrement;
     in.has_previous = true, in.previous_value = f_previous, in.previous_point = x_previous;

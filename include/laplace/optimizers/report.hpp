@@ -8,8 +8,12 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <concepts>
+#include <cstddef>
 #include <functional>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 namespace laplace::optimizers {
 
@@ -32,6 +36,10 @@ namespace laplace::optimizers {
  * \ref optimizers_block_coordinate, \ref optimizers_derivative_free,
  * \ref optimizers_proximal, \ref optimizers_bundle, \ref optimizers_primal_dual).
  *
+ * `stopped_by_request` is returned when the `trace` callback answered
+ * `optimizer_request::stop` or a stop request reached the objective
+ * (stoppable_objective).
+ *
  * \see \ref optimizers, optimizer_succeeded(), optimizer_report
  */
 // Why the run stopped. Only the first two are successes.
@@ -51,8 +59,10 @@ enum class optimizer_status {
   ///< The budget of objective evaluations ran out.
   line_search_failed,       // no acceptable step along the direction
   ///< No acceptable step along the direction.
-  start_not_admissible      // the objective is not finite at the start
+  start_not_admissible,     // the objective is not finite at the start
   ///< The objective is not finite at the start (also the default before a run fills the report).
+  stopped_by_request        // the trace callback, or the objective, asked to stop
+  ///< The `trace` callback answered `optimizer_request::stop`, or a stop request reached the objective (stoppable_objective): the report holds the last accepted point (never a success).
 };
 
 /**
@@ -347,6 +357,34 @@ struct optimizer_trace_point {
 
 /**
  * \ingroup optimizers
+ * \brief Answer of an `optimizer_trace` callback: go on, or end the run.
+ *
+ * \see \ref optimizers, optimizer_trace
+ */
+enum class optimizer_request {
+  proceed,
+  ///< Go on with the run.
+  stop
+  ///< End the run at the current point with `optimizer_status::stopped_by_request`.
+};
+
+namespace detail {
+
+// what optimizer_trace accepts: the callback answers a request, or returns nothing
+template <class F>
+concept trace_callback =
+    std::invocable<F&, const optimizer_trace_point&> &&
+    (std::same_as<std::invoke_result_t<F&, const optimizer_trace_point&>, optimizer_request> ||
+     std::is_void_v<std::invoke_result_t<F&, const optimizer_trace_point&>>);
+
+// the callables that can hold nothing
+template <class F> struct nullable_callback : std::is_pointer<F> {};
+template <class R, class... A> struct nullable_callback<std::function<R(A...)>> : std::true_type {};
+
+}  // namespace detail
+
+/**
+ * \ingroup optimizers
  * \brief Optional callback invoked once per accepted iteration with an `optimizer_trace_point`.
  *
  * Exposed as the optional `trace` member of every optimizer. When set, it is
@@ -354,10 +392,72 @@ struct optimizer_trace_point {
  * `block_coordinate_optimizer`); an empty callback costs one test per
  * iteration.
  *
- * \see \ref optimizers, optimizer_trace_point
+ * The callback returns an `optimizer_request`, or nothing, which counts as
+ * `optimizer_request::proceed`; a callback with another return type does not
+ * compile. After `optimizer_request::stop` the run ends at the point just
+ * passed to the callback, with the status
+ * `optimizer_status::stopped_by_request`, also where the stopping rule would
+ * have held, and the callback is not called again. The callback runs on the
+ * host, on the thread that called `minimize()`, between evaluations of the
+ * objective; an exception that it throws leaves `minimize()`.
+ *
+ * ### Example
+ *
+ * Here `cancelled` is a variable of the caller:
+ *
+ * \code
+ * laplace::optimizers::newton_optimizer<> opt;
+ * opt.trace = [&](const laplace::optimizers::optimizer_trace_point&) {
+ *   return cancelled ? laplace::optimizers::optimizer_request::stop : laplace::optimizers::optimizer_request::proceed;
+ * };
+ * \endcode
+ *
+ * \see \ref optimizers, optimizer_trace_point, optimizer_request, stoppable_objective
  */
 // The trace: a callback that an optimizer calls once per accepted iteration
 // when it is set (an empty std::function costs one test per iteration).
-using optimizer_trace = std::function<void(const optimizer_trace_point&)>;
+//
+// Its answer: proceed, or stop, which ends the run at the point just passed with
+// the status stopped_by_request. A callback that returns nothing always
+// proceeds. Any other return type (a bool, say) is refused at compile time.
+class optimizer_trace {
+ public:
+  /// \brief No callback.
+  optimizer_trace() = default;
+  /// \brief No callback.
+  optimizer_trace(std::nullptr_t) {}
+  /**
+   * \brief Holds a callback; an empty `std::function` or a null function pointer gives no callback.
+   * \tparam F Callable with a `const optimizer_trace_point&` that returns `optimizer_request` or nothing.
+   * \param f The callback.
+   */
+  template <class F>
+    requires(!std::same_as<std::remove_cvref_t<F>, optimizer_trace>) && detail::trace_callback<std::decay_t<F>>
+  optimizer_trace(F&& f) {
+    using callback = std::decay_t<F>;
+    if constexpr (detail::nullable_callback<callback>::value) {
+      if (!f) return;
+    }
+    if constexpr (std::is_void_v<std::invoke_result_t<callback&, const optimizer_trace_point&>>) {
+      call_ = [g = callback(std::forward<F>(f))](const optimizer_trace_point& p) mutable {
+        std::invoke(g, p);
+        return optimizer_request::proceed;
+      };
+    } else {
+      call_ = std::forward<F>(f);
+    }
+  }
+  /// \brief Whether a callback is set.
+  explicit operator bool() const { return static_cast<bool>(call_); }
+  /**
+   * \brief Calls the callback, which must be set.
+   * \param p The accepted iteration.
+   * \return The answer of the callback, `optimizer_request::proceed` when it returns nothing.
+   */
+  optimizer_request operator()(const optimizer_trace_point& p) const { return call_(p); }
+
+ private:
+  std::function<optimizer_request(const optimizer_trace_point&)> call_;
+};
 
 }  // namespace laplace::optimizers

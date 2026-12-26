@@ -30,6 +30,7 @@
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/penalized_objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 #include "laplace/penalty/linear_map_penalty.hpp"
 
@@ -212,6 +213,19 @@ class linear_map_penalized_objective {
   double map_weak_convexity() const { return attached_.penalty.inner().weak_convexity(attached_.theta.data()); }
   /**
    * \ingroup optimizers_primal_dual
+   * \brief Returns whether a stop request has reached the smooth objective.
+   *
+   * Exists when `Smooth` satisfies `stoppable_objective`.
+   * \return `stop_requested()` of the smooth objective.
+   */
+  bool stop_requested() const
+    requires stoppable_objective<Smooth>
+  {
+    return smooth_.stop_requested();
+  }
+
+  /**
+   * \ingroup optimizers_primal_dual
    * \brief Returns the dimension \f$n\f$ of \f$x\f$.
    * \return \f$n\f$.
    */
@@ -375,7 +389,7 @@ struct primal_dual_optimizer {
     objective.map_apply(x, u);
     double f_x = s_x + objective.map_value(u);
     auto finish = [&](optimizer_status status, double measure) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x, report.value = f_x, report.gradient = g, report.decrement = measure;
       report.elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       return report;
@@ -413,6 +427,7 @@ struct primal_dual_optimizer {
       // primal step, L doubled until the descent lemma holds along it
       double s_new = 0.0;
       for (int backtracks = 0;; ++backtracks) {
+        if (detail::stop_requested(objective)) return finish(optimizer_status::stopped_by_request, last_measure);
         if (backtracks > max_backtracks) return finish(optimizer_status::line_search_failed, last_measure);
         for (int i = 0; i < n; ++i) x_new(i) = x(i) - tau * r(i);
         s_new = objective.value_gradient(x_new, g_new);
@@ -482,7 +497,8 @@ struct primal_dual_optimizer {
       f_x = s_new + g_u;
       last_measure = measure;
       report.iterations = ++k;
-      if (trace) trace(optimizer_trace_point{k, x, f_x, {}, measure, tau});
+      if (trace && trace(optimizer_trace_point{k, x, f_x, {}, measure, tau}) == optimizer_request::stop)
+        return finish(optimizer_status::stopped_by_request, measure);
 
       stop_rule_input in;
       in.iteration = k, in.value = f_x, in.point = x, in.primal_dual = measure;

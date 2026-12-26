@@ -372,6 +372,7 @@ std::string status_text(optimizers::optimizer_status status) {
     case evaluation_budget: return "evaluation_budget";
     case line_search_failed: return "line_search_failed";
     case start_not_admissible: return "start_not_admissible";
+    case stopped_by_request: return "stopped_by_request";
   }
   return "unknown";
 }

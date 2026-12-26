@@ -57,6 +57,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -196,13 +197,17 @@ struct proximal_gradient_optimizer {
     record_secant();
     double f_x = s_y + objective.nonsmooth_value(x);
     auto finish = [&](optimizer_status status, double measure, bool gradient_at_x) {
-      report.status = status;
       report.point = x, report.value = f_x, report.decrement = measure;
-      if (!gradient_at_x) {
+      if (!gradient_at_x && !detail::stop_requested(objective)) {
         objective.value_gradient(x, gy);
         ++report.value_evaluations, ++report.gradient_evaluations;
+        gradient_at_x = true;
       }
-      report.gradient = gy;
+      // after a stop request nothing can be evaluated: the gradient only where it is known at x
+      if (detail::stop_requested(objective))
+        for (int i = 0; i < n; ++i) gradient_at_x = gradient_at_x && std::isfinite(gy(i));
+      if (gradient_at_x) report.gradient = gy;
+      report.status = detail::final_status(objective, status);  // last: the evaluation above can be the one stopped
       report.elapsed_seconds = detail::proximal_seconds_since(start);
       return report;
     };
@@ -236,6 +241,7 @@ struct proximal_gradient_optimizer {
       double s_z = 0.0;
       int backtracks = 0;
       for (;; ++backtracks) {
+        if (detail::stop_requested(objective)) return finish(optimizer_status::stopped_by_request, last_measure, y_is_x);
         if (backtracks > max_backtracks) return finish(optimizer_status::line_search_failed, last_measure, false);
         for (int i = 0; i < n; ++i) v(i) = y(i) - t * gy(i);
         objective.nonsmooth_prox(v, t, z);
@@ -326,7 +332,9 @@ struct proximal_gradient_optimizer {
       record_secant();
       last_measure = measure;
       report.iterations = ++k;
-      if (trace) trace(optimizer_trace_point{k, x, f_x, {}, measure, t});
+      if (detail::stop_requested(objective)) return finish(optimizer_status::stopped_by_request, measure, false);
+      if (trace && trace(optimizer_trace_point{k, x, f_x, {}, measure, t}) == optimizer_request::stop)
+        return finish(optimizer_status::stopped_by_request, measure, y_is_x);
     }
   }
 };

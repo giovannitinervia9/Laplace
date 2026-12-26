@@ -47,6 +47,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -293,6 +294,20 @@ class block_objective_view {
    * \return Number of enclosed non-smooth blocks.
    */
   int local_nonsmooth_blocks() const { return static_cast<int>(local_blocks_.size()); }
+
+  /**
+   * \ingroup optimizers_block_coordinate
+   * \brief Returns whether a stop request has reached the full objective.
+   *
+   * Participates in overload resolution only when `O` satisfies `stoppable_objective`.
+   *
+   * \return `stop_requested()` of the full objective.
+   */
+  bool stop_requested() const
+    requires stoppable_objective<O>
+  {
+    return objective_.stop_requested();
+  }
 
   /**
    * \ingroup optimizers_block_coordinate
@@ -556,7 +571,7 @@ struct block_coordinate_optimizer {
     if constexpr (composite_objective<O>) f += objective.nonsmooth_value(optimizer_point(x));
     ++report.value_evaluations;
     const auto finish = [&](optimizer_status status) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x;
       report.value = f;
       report.elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -575,10 +590,15 @@ struct block_coordinate_optimizer {
           begin += block_sizes[B]),
          ...);
       }(std::index_sequence_for<SubOptimizer...>{});
+      if (state.stopped) {  // the blocks after the stopped one did not run: the sweep is not complete
+        report.decrement = report.search_size = std::numeric_limits<double>::quiet_NaN();
+        return finish(optimizer_status::stopped_by_request);
+      }
       report.iterations = sweep;
       report.decrement = state.measure_found ? state.measure : std::numeric_limits<double>::quiet_NaN();
       report.search_size = state.search_size_found ? state.search_size : std::numeric_limits<double>::quiet_NaN();
-      if (trace) trace(optimizer_trace_point{sweep, x, f, {}, report.decrement, 0.0});
+      if (trace && trace(optimizer_trace_point{sweep, x, f, {}, report.decrement, 0.0}) == optimizer_request::stop)
+        return finish(optimizer_status::stopped_by_request);
       if (state.all_final && state.all_stationary)
         return finish(state.any_at_resolution ? optimizer_status::converged_at_resolution : optimizer_status::converged);
       // no move at loosened tolerances only says the tolerances were loose: the next
@@ -593,12 +613,14 @@ struct block_coordinate_optimizer {
   struct sweep_state {
     bool all_final = true, all_stationary = true, any_moved = false, any_at_resolution = false;
     bool measure_found = false, search_size_found = false;
+    bool stopped = false;  // a sub-run ended with a stop request
     double measure = 0.0, search_size = 0.0;
   };
 
   template <class Sub, class O>
   void solve_block(const Sub& configured, O& objective, const optimizer_vector& x, double& f, int begin, int size,
                    int sweep, double previous_decrease, sweep_state& state, optimizer_report& report) const {
+    if (state.stopped) return;
     Sub sub = configured;
     if constexpr (detail::objective_unit_tolerance<Sub>) {
       const double final_tolerance = configured.stop_rule.tolerance;
@@ -648,6 +670,7 @@ struct block_coordinate_optimizer {
       f = value;
       state.any_moved = true;
     }
+    state.stopped = r.status == optimizer_status::stopped_by_request;
     state.all_stationary = state.all_stationary && stationary;
     state.any_at_resolution = state.any_at_resolution || r.status == optimizer_status::converged_at_resolution;
     if (!std::isnan(r.decrement)) state.measure += r.decrement, state.measure_found = true;

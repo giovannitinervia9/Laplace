@@ -1360,7 +1360,8 @@ std::vector<nonlinear_start> nonlinear_start_values(const row_model& m, const ro
  *
  * Keeps the succeeded run with the lowest objective value (or the first run's report if none
  * succeed), sums kernel counts across all starts, and sets `report.starts` and
- * `report.start_kept`.
+ * `report.start_kept`. After a stop request no further start runs, `report.starts` counts those that ran,
+ * and the status is `stopped_by_request`.
  *
  * \tparam Objective Curvature objective type.
  * \tparam Newton Optimizer type (defaults to `optimizers::newton_optimizer<>`).
@@ -1379,12 +1380,14 @@ inner_fit_report fit_inner_from_starts(Objective& objective, const std::vector<n
   inner_fit_report kept;
   bool have_success = false;
   int kept_idx = 0;
+  int n_run = 0;
   row_kernel_counts total;
   for (int s = 0; s < n_starts; ++s) {
     optimizers::optimizer_vector x0("laplace::engine::fit_inner_from_starts::x0", starts[static_cast<std::size_t>(s)].x.size());
     for (std::size_t j = 0; j < starts[static_cast<std::size_t>(s)].x.size(); ++j)
       x0(j) = starts[static_cast<std::size_t>(s)].x[j];
     inner_fit_report r = laplace::engine::fit_inner(objective, optimizers::optimizer_point(x0), newton);
+    const auto status = r.optimizer.status;
     if (s == 0) {
       total = r.kernels;
       kept = std::move(r);
@@ -1406,9 +1409,14 @@ inner_fit_report fit_inner_from_starts(Objective& objective, const std::vector<n
         kept_idx = s;
       }
     }
+    ++n_run;
+    if (status == optimizers::optimizer_status::stopped_by_request) {
+      kept.optimizer.status = status;
+      break;
+    }
   }
   kept.kernels = total;
-  kept.starts = n_starts;
+  kept.starts = n_run;
   kept.start_kept = kept_idx;
   return kept;
 }

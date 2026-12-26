@@ -41,6 +41,7 @@ struct scaled_elliptical_unit
   using blocks_type = lambda_blocks<correlation_type>;
   using chain_type = detail_block_chain::block_chain_unit<
       inner_kernel_type, structured_unit_max_dim + 1 + blocks_type::capacity(structured_unit_max_dim)>;
+  static constexpr int max_dim = structured_unit_max_dim;
   static constexpr int n_shape = parts::n_shape;
   static constexpr double scale_sign = parts::precision ? 1.0 : -1.0;
 

@@ -26,6 +26,7 @@
 // without pointers into its own buffers.
 
 #include "laplace/optimizers/objective.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/penalty/core.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -272,6 +273,18 @@ class penalized_objective : public detail::penalized_curvature_base<Smooth> {
       out = s.out[static_cast<std::size_t>(j)];
     });
     return out;
+  }
+
+  /**
+   * \brief Returns whether a stop request has reached the smooth objective.
+   *
+   * Exists when `Smooth` satisfies `stoppable_objective`.
+   * \return `stop_requested()` of the smooth objective.
+   */
+  bool stop_requested() const
+    requires stoppable_objective<Smooth>
+  {
+    return smooth_.stop_requested();
   }
 
   /**

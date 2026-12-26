@@ -26,6 +26,7 @@
 #include <laplace/optimizers/proximal_gradient.hpp>
 #include <laplace/optimizers/proximal_newton.hpp>
 #include <laplace/optimizers/report.hpp>
+#include <laplace/optimizers/stop_request.hpp>
 #include <laplace/optimizers/stop_rules.hpp>
 #include <laplace/optimizers/trust_region.hpp>
 

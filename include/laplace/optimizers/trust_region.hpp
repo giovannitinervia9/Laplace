@@ -31,6 +31,7 @@
 #include "laplace/optimizers/newton.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -425,6 +426,7 @@ struct trust_region_optimizer {
     const int n = static_cast<int>(x0.extent(0));
     optimizer_report report;
     optimizer_vector x("x", n), g("g", n), p("p", n), x_trial("x_trial", n), x_previous("x_previous", n);
+    optimizer_vector g_previous("g_previous", stoppable_objective<O> ? n : 0);  // to go back after a stop request
     dense_curvature_matrix H("H", n, n);
     detail::trust_region_subproblem subproblem(n);
     Kokkos::deep_copy(x, x0);
@@ -433,7 +435,7 @@ struct trust_region_optimizer {
     ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
     double f_previous = f, radius = initial_radius, last_step = 0.0;
     if (!std::isfinite(f)) {
-      report.status = optimizer_status::start_not_admissible;
+      report.status = detail::final_status(objective, optimizer_status::start_not_admissible);
       report.point = x, report.value = f, report.gradient = g;
       report.elapsed_seconds = detail::seconds_since(start);
       return report;
@@ -444,7 +446,11 @@ struct trust_region_optimizer {
       if (moved) {
         report.decrement = subproblem.set(H, g);
         report.final_factorization = subproblem.factorization();
-        if (k > 0 && trace) trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step});
+        if (k > 0 && trace &&
+            trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step}) == optimizer_request::stop) {
+          report.status = optimizer_status::stopped_by_request;
+          break;
+        }
         stop_rule_input in;
         in.iteration = k, in.value = f, in.point = x, in.gradient = g, in.decrement = report.decrement;
         in.has_previous = k > 0, in.previous_value = f_previous, in.previous_point = x_previous;
@@ -476,6 +482,10 @@ struct trust_region_optimizer {
       }
       const double f_trial = objective.value(optimizer_point(x_trial));
       ++report.value_evaluations;
+      if (detail::stop_requested(objective)) {
+        report.status = optimizer_status::stopped_by_request;
+        break;
+      }
       const double rho = std::isfinite(f_trial) ? (f - f_trial) / predicted : -std::numeric_limits<double>::infinity();
       const double step = std::sqrt(detail::dot(p, p));
       if (rho < 0.25)
@@ -486,8 +496,16 @@ struct trust_region_optimizer {
         Kokkos::deep_copy(x_previous, x);
         Kokkos::deep_copy(x, x_trial);
         f_previous = f;
+        if constexpr (stoppable_objective<O>) Kokkos::deep_copy(g_previous, g);
         f = objective.value_gradient_curvature(x, g, H);
         ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
+        if (detail::stop_requested(objective)) {  // nothing is known at the new point: back to the last one
+          Kokkos::deep_copy(x, x_previous);
+          Kokkos::deep_copy(g, g_previous);
+          f = f_previous;
+          report.status = optimizer_status::stopped_by_request;
+          break;
+        }
         last_step = step;
         moved = true;
       }

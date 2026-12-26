@@ -106,6 +106,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -476,7 +477,7 @@ struct bundle_optimizer {
     ++report.value_evaluations, ++report.gradient_evaluations;
     double measure = nan;
     const auto finish = [&](optimizer_status status) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x, report.value = f_x, report.gradient = g_x, report.decrement = measure;
       report.elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       return report;
@@ -576,6 +577,7 @@ struct bundle_optimizer {
       const double f_trial = objective.value_gradient(trial, g_trial);
       ++report.value_evaluations, ++report.gradient_evaluations;
       report.iterations = it + 1;
+      if (detail::stop_requested(objective)) return finish(optimizer_status::stopped_by_request);
       bool finite = std::isfinite(f_trial);
       for (int i = 0; i < n; ++i) finite = finite && std::isfinite(g_trial(i));
       if (!finite) {  // refused: nothing learned
@@ -611,7 +613,8 @@ struct bundle_optimizer {
         i_t = std::max(i_t + 1, 1);
         if (u_new != u) i_t = 1;
         add_cut(g_trial, 0.0);
-        if (trace) trace(optimizer_trace_point{report.iterations, x, f_x, g_x, measure, t});
+        if (trace && trace(optimizer_trace_point{report.iterations, x, f_x, g_x, measure, t}) == optimizer_request::stop)
+          return finish(optimizer_status::stopped_by_request);
       } else {
         // null step: the cut at the trial point, its error at the centre
         double gs = 0.0;

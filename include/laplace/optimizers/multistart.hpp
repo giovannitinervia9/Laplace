@@ -28,6 +28,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 
 #include <Kokkos_Core.hpp>
 
@@ -35,6 +36,8 @@
 #include <cmath>
 #include <cstdint>
 #include <numeric>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -94,6 +97,8 @@ struct multistart_report {
  * where \f$\pi_j\f$ is a random permutation of \f$0, \dots, m - 1\f$ (by Fisher-Yates shuffle) and \f$u_{ij}\f$ is uniform in \f$[0, 1)\f$, so every stratum of every coordinate is used once. Both \f$\pi_j\f$ and \f$u_{ij}\f$ come from a 64-bit linear congruential generator seeded with `seed` (taking the top 53 bits of the state for each uniform), producing identical starts across platforms and compilers. Because points lie in the free parametrization of the objective, no start can fall outside a constrained parameter's domain when the objective maps constraints away.
  *
  * Runs are compared in execution order to select the kept run. A run whose value is not finite is never kept while a finite one exists; if every run has a non-finite value, the first run is kept. A later run replaces the kept run when its value is lower by more than `distinct_tolerance`, whatever the statuses of the two runs. It also replaces the kept run when its value is within `distinct_tolerance` of the kept value, it succeeded (`optimizer_succeeded()` returns `true`), and the kept run did not. So success only breaks a tie within the tolerance; the kept run is the best under this rule, never merely the last.
+ *
+ * A run that ends with `optimizer_status::stopped_by_request` ends the whole run: the remaining starts are not executed, and `best.status` is `stopped_by_request` whichever run is kept. Points of `starts` with different lengths throw `std::invalid_argument`.
  *
  * `run()` returns the kept run's `optimizer_report` (preserving its `status`, `point`, `value`, `gradient`, `decrement`, and `final_factorization`), with `iterations`, `value_evaluations`, `gradient_evaluations`, `curvature_evaluations`, and `elapsed_seconds` replaced by their sums across all starts. `run_multistart()` returns a `multistart_report` containing that aggregated report as `best`, `start_count`, `converged_count`, `distinct_optimum_count`, `best_found_count`, and `runs`.
  *
@@ -188,12 +193,19 @@ struct multistart_optimizer {
     requires optimizer_for<Inner, O>
   multistart_report run_multistart(O& objective, const optimizer_point& x0) const {
     const std::vector<std::vector<double>> points = starts.empty() ? generated_starts(x0) : starts;
+    for (std::size_t s = 1; s < points.size(); ++s)
+      if (points[s].size() != points[0].size())
+        throw std::invalid_argument("multistart_optimizer: start " + std::to_string(s + 1) + " has " +
+                                    std::to_string(points[s].size()) + " coordinates and start 1 has " +
+                                    std::to_string(points[0].size()));
     multistart_report out;
     int kept = -1;
     long f_count = 0, g_count = 0, h_count = 0;
     int iterations = 0;
     double seconds = 0.0;
+    bool stopped = false;
     for (const auto& p : points) {
+      if (stopped) break;
       optimizer_vector start("start", p.size());
       for (std::size_t i = 0; i < p.size(); ++i) start(i) = p[i];
       optimizer_report r = minimize(optimizer, objective, optimizer_point(start));
@@ -201,6 +213,7 @@ struct multistart_optimizer {
       iterations += r.iterations, seconds += r.elapsed_seconds;
       out.runs.push_back(std::move(r));
       const optimizer_report& c = out.runs.back();
+      stopped = c.status == optimizer_status::stopped_by_request;
       if (!std::isfinite(c.value)) continue;
       const int index = static_cast<int>(out.runs.size()) - 1;
       if (kept < 0) {
@@ -214,7 +227,7 @@ struct multistart_optimizer {
       if (c.value < b.value - distinct_tolerance || (c.value <= b.value + distinct_tolerance && c_ok && !b_ok))
         kept = index;
     }
-    out.start_count = static_cast<int>(points.size());
+    out.start_count = static_cast<int>(out.runs.size());
     out.best = out.runs[kept < 0 ? 0 : kept];
     out.best.value_evaluations = f_count, out.best.gradient_evaluations = g_count;
     out.best.curvature_evaluations = h_count, out.best.iterations = iterations, out.best.elapsed_seconds = seconds;
@@ -229,6 +242,7 @@ struct multistart_optimizer {
       if (optimizer_succeeded(out.best.status) && std::abs(converged[i] - out.best.value) <= distinct_tolerance)
         ++out.best_found_count;
     }
+    if (stopped) out.best.status = optimizer_status::stopped_by_request;  // whichever run was kept
     return out;
   }
 

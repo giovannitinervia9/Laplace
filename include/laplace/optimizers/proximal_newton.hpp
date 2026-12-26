@@ -122,6 +122,7 @@
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/proximal_gradient.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/sparse_curvature_solver.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
@@ -420,7 +421,7 @@ struct proximal_newton_optimizer {
     // the largest secant ratio s's / s'y over the accepted steps, for the fallback measure
     double gamma_max = 0.0;
     auto finish = [&](optimizer_status status) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = x, report.value = f, report.gradient = g;
       report.elapsed_seconds = detail::proximal_seconds_since(start);
       return report;
@@ -721,7 +722,9 @@ struct proximal_newton_optimizer {
       double delta_pred = r_z - r_x;
       for (int i = 0; i < n; ++i) delta_pred += g(i) * (z(i) - x(i));
 
-      if (k > 0 && trace) trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step});
+      if (k > 0 && trace &&
+          trace(optimizer_trace_point{k, x, f, g, report.decrement, last_step}) == optimizer_request::stop)
+        return finish(optimizer_status::stopped_by_request);
       stop_rule_input in;
       in.iteration = k, in.value = f, in.point = x, in.decrement = report.decrement;
       in.has_previous = k > 0, in.previous_value = f_previous, in.previous_point = x_previous;
@@ -772,6 +775,12 @@ struct proximal_newton_optimizer {
       Kokkos::deep_copy(g_previous, g);
       s_x = objective.value_gradient_curvature(x, g, H);
       ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
+      if (detail::stop_requested(objective)) {  // nothing is known at the new point: back to the last one
+        Kokkos::deep_copy(x, x_previous);
+        Kokkos::deep_copy(g, g_previous);
+        f = f_previous;
+        return finish(optimizer_status::stopped_by_request);
+      }
       index_columns();
       r_x = objective.nonsmooth_value(x);
       f = s_x + r_x;

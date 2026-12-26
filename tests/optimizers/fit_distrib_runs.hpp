@@ -39,6 +39,7 @@ inline const char* status_name(lo::optimizer_status s) {
     case lo::optimizer_status::iteration_budget: return "iteration budget";
     case lo::optimizer_status::evaluation_budget: return "evaluation budget";
     case lo::optimizer_status::line_search_failed: return "line search failed";
+    case lo::optimizer_status::stopped_by_request: return "stopped by request";
     default: return "start not admissible";
   }
 }

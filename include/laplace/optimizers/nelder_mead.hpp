@@ -31,6 +31,7 @@
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
 #include "laplace/optimizers/report.hpp"
+#include "laplace/optimizers/stop_request.hpp"
 #include "laplace/optimizers/stop_rules.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -303,7 +304,7 @@ struct nelder_mead_optimizer {
       return d;
     };
     const auto finish = [&](optimizer_status status, double size) {
-      report.status = status;
+      report.status = detail::final_status(objective, status);
       report.point = optimizer_vector("x", n);
       for (int i = 0; i < n; ++i) report.point(i) = v[0][i];
       report.value = fv[0];
@@ -344,7 +345,12 @@ struct nelder_mead_optimizer {
         size = diameter();
       }
       for (int i = 0; i < n; ++i) best(i) = v[0][i];
-      if (it > 0 && trace) trace(optimizer_trace_point{it, best, fv[0], {}, nan, size});
+      if (detail::stop_requested(objective) ||
+          (it > 0 && trace &&
+           trace(optimizer_trace_point{it, best, fv[0], {}, nan, size}) == optimizer_request::stop)) {
+        report.iterations = it;
+        return finish(optimizer_status::stopped_by_request, size);
+      }
       stop_rule_input in;
       in.iteration = it, in.value = fv[0], in.point = best, in.search_size = size;
       in.has_previous = it > 0, in.previous_value = f_previous, in.previous_point = previous;
