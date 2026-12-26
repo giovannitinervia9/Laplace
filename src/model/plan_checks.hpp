@@ -85,6 +85,7 @@ class plan_check : public detail_validate::model_check {
   void find_parts();
   void choose_form();
   void refuse_combinations();
+  void remark_unequal_steps();
   std::vector<placed> placed_terms(const term_sum& sum, const std::string& equation) const;
   bool is_constant(const term_sum& sum) const;
   bool has_component(component_kind kind) const;

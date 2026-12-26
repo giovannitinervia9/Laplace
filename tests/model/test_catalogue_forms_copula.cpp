@@ -6,9 +6,17 @@
 #include <laplace/distrib/gamma1.hpp>
 #include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/mvstudent_t1.hpp>
+#include <laplace/model/data_table.hpp>
+#include <laplace/model/description.hpp>
+#include <laplace/model/model_plan.hpp>
+#include <laplace/model/plain_lowering.hpp>
 #include <laplace/model/register_copula.hpp>
+#include <laplace/model/validate.hpp>
 #include <laplace/pdmat/unstructured.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <initializer_list>
 
 namespace {
@@ -121,4 +129,46 @@ TEST_CASE("compiled forms: what a compiled copula does not serve") {
   other.margins[1] = lm::named_distrib("gamma1");
   CHECK(lm::find_compiled_form(other).form.form.margins == std::vector<std::string>{"gaussian1", "gamma1"});
   CHECK_THROWS_AS((lm::enter_copula_form<copula, le::distrib_list>({"gaussian1"})), lm::model_error);
+}
+
+TEST_CASE("compiled forms: a copula with missing components, from the description") {
+  small_model a = pair_model();
+  for (int i = 0; i < 200; ++i) {
+    if (i % 5 == 1) a.spec.y[static_cast<std::size_t>(2 * i)] = std::nan("");
+    if (i % 5 == 2) a.spec.y[static_cast<std::size_t>(2 * i + 1)] = std::nan("");
+  }
+  std::vector<double> first(201), second(201);
+  for (int i = 0; i < 200; ++i) {
+    first[static_cast<std::size_t>(i)] = a.spec.y[static_cast<std::size_t>(2 * i)];
+    second[static_cast<std::size_t>(i)] = a.spec.y[static_cast<std::size_t>(2 * i + 1)];
+  }
+  first[200] = std::nan("");
+  second[200] = std::nan("");
+  std::vector<double> x = a.spec.design[1].value;
+  x.push_back(0.0);
+  std::vector<int> g = a.spec.group;
+  g.push_back(0);
+  std::vector<std::string> labels;
+  for (int k = 0; k < 10; ++k) labels.push_back(std::to_string(k));
+  lm::data_table t;
+  t.add_column("first", std::move(first));
+  t.add_column("second", std::move(second));
+  t.add_column("x", std::move(x));
+  t.add_factor("g", std::move(g), std::move(labels));
+
+  lm::model_description m;
+  m.response({"first", "second"}, student());
+  m.parameter("first.mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g");
+  const std::vector<std::int64_t> rows = lm::validate(m, t, lm::missing_rule::keep_observed);
+  REQUIRE(rows.size() == 200);
+  for (int i = 0; i < 200; ++i) CHECK(rows[static_cast<std::size_t>(i)] == i);
+  const lm::lowered_model low = lm::lower_plain_model(m, t, rows);
+  small_model b = a;
+  b.spec = low.spec;
+  using list = le::distrib_list<copula>;
+  const auto none = [](auto&) {};
+  check_equal("missing components, criterion", criterion<list>(list_case(instance(), a), none),
+              criterion<le::law_table>(catalogue_case(student(), {}, b), none));
+  const std::vector<std::string> remarks = lm::check(m, t, {.missing = lm::missing_rule::keep_observed}).remarks;
+  CHECK(std::ranges::find(remarks, "1 row has no observed component and is dropped.") != remarks.end());
 }

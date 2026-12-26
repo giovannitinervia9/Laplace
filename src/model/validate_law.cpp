@@ -334,6 +334,11 @@ void model_check::check_law() {
   }
 }
 
+bool model_check::rows_may_have_gaps() const {
+  return entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent" ||
+                    (entry_->name == "copula" && missing_ == missing_rule::keep_observed));
+}
+
 void model_check::check_response() {
   const check_place at{"response"};
   if (!m_.response) {
@@ -356,11 +361,24 @@ void model_check::check_response() {
                 : (!data_ && one_of_counts) ? use_column(name, {column_kind::numeric, column_kind::factor}, at)
                                             : use_numeric(name, at)) &&
                complete;
-  // a row of these two laws is used when one of its values is there, so the columns are not among those of every row
-  if (entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent")) columns_.clear();
+  // a row of these laws is used when one of its values is there, so the columns are not among those of every row
+  if (rows_may_have_gaps()) columns_.clear();
   for (const std::string& name : {r.entry_column, r.exit_column})
     if (!name.empty()) complete = use_numeric(name, at) && complete;
   if (!entry_) return;
+
+  if (missing_ == missing_rule::keep_observed) {
+    const check_place option{"option `missing`"};
+    const std::string remedy = "Drop the rows with missing values instead";
+    if (!rows_may_have_gaps())
+      refuse(model_error_code::not_applicable, option,
+             "`keep_observed` keeps the rows with some components of a vector, and " + quoted(entry_->name) +
+                 (entry_->vector ? " needs every component" : " is the law of one number"),
+             remedy);
+    else if (given < 2)
+      refuse(model_error_code::not_applicable, option,
+             "`keep_observed` keeps the rows with some components of a vector, and the response has one column", remedy);
+  }
 
   const bool window = !r.entry_column.empty() || !r.exit_column.empty();
   const std::string law = quoted(entry_->name);

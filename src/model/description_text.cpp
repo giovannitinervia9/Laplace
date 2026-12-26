@@ -211,6 +211,7 @@ void write(json_writer& w, missing_rule v) {
   switch (v) {
     LAPLACE_ENUM_CASE(missing_rule, refuse);
     LAPLACE_ENUM_CASE(missing_rule, drop_rows);
+    LAPLACE_ENUM_CASE(missing_rule, keep_observed);
   }
 }
 void write(json_writer& w, device_kind v) {

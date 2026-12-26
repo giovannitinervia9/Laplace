@@ -653,7 +653,11 @@ enum class kink_correction_kind { none, cubic };
 enum class kink_integral_kind { orthant_sum, expectation_propagation };
 /// \ingroup model_whole
 /// \brief What is done with a row that has a missing value.
-enum class missing_rule { refuse, drop_rows };
+enum class missing_rule {
+  refuse,        ///< an error
+  drop_rows,     ///< every row with a missing value is dropped
+  keep_observed  ///< a vector response: a row with some components is kept, one with none is dropped; the rest as refuse
+};
 /// \ingroup model_whole
 /// \brief Where a fit runs.
 enum class device_kind { cpu, gpu };

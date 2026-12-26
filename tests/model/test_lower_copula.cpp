@@ -266,6 +266,10 @@ TEST_CASE("lowering: a copula needs every component of a row") {
   CHECK(text.find("`stay`") != std::string::npos);
   CHECK(text.find("row 4") != std::string::npos);
   CHECK(lowered(d, t, lm::missing_rule::drop_rows).spec.y.size() == 2 * (n - 1));
+  const auto kept = lowered(d, t, lm::missing_rule::keep_observed);
+  REQUIRE(kept.spec.y.size() == 2 * n);
+  CHECK(std::isnan(kept.spec.y[6]));
+  CHECK(kept.spec.y[7] == some_values(3)[3]);
 }
 
 TEST_CASE("lowering: a law of a vector beyond the parameters and the nodes of one response") {

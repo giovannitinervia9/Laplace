@@ -841,7 +841,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
-  model/test_matrix_names.cpp model/test_shares_reference.cpp model/test_shared_parts.cpp model/test_flat_block.cpp
+  model/test_matrix_names.cpp model/test_shares_reference.cpp model/test_shared_parts.cpp model/test_flat_block.cpp model/test_plan_steps.cpp
   model/test_penalties_effects.cpp model/test_penalties_terms.cpp model/test_penalties_levels.cpp
   model/test_penalties_refusals.cpp model/test_start_curves.cpp model/test_start_models.cpp model/test_start_copula.cpp
   model/test_penalties_equations.cpp model/test_penalties_equation_columns.cpp
@@ -887,7 +887,7 @@ set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COM
   "LAPLACE_TEST_LAW_UNITS=\"${LAPLACE_TEST_LAW_UNITS}\";$<$<STREQUAL:${LAPLACE_LAW_UNITS},default>:LAPLACE_TEST_DEFAULT_LAW_UNITS>")
 add_executable(laplace_tests_laws main.cpp ${laplace_tests_laws_sources})
 target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
-  Laplace::model Laplace::catalogue Laplace::compiled_laws laplace_doctest)
+  Laplace::model Laplace::lowering Laplace::catalogue Laplace::compiled_laws laplace_doctest)
 # the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here instead
 target_compile_definitions(laplace_tests_laws PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
   LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
@@ -905,6 +905,10 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
+  endif()
+  list(APPEND laplace_tests_fit_sources model/test_fit_shares.cpp)
+  if(NOT "multinomial-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
+    set_source_files_properties(model/test_fit_shares.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MULTINOMIAL)
   endif()
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp)

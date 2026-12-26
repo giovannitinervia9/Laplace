@@ -198,6 +198,7 @@ class model_check {
   std::vector<std::function<void()>> on_rows_;  // the checks that read the rows kept, run last
   std::vector<std::int64_t> kept_;              // the rows without a missing value, from zero
   std::map<std::string, std::vector<double>> numbers_;
+  bool rows_may_have_gaps() const;  // a row is used when one component of its response is there
 };
 
 // The sums inside a term: the equations of the parameters of a formula or curve, the argument of a smooth, and so on.

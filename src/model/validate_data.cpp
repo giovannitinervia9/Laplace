@@ -121,7 +121,7 @@ const std::vector<double>& model_check::numbers(const std::string& column) {
 void model_check::find_kept_rows() {
   if (data_->rows() == 0) return refuse(model_error_code::missing_value, {}, "the data have no rows");
   kept_ = data_->complete_rows(columns_);
-  if (missing_ == missing_rule::refuse)
+  if (missing_ != missing_rule::drop_rows)
     for (const std::string& name : columns_)
       if (const std::vector<std::string> one = {name}; data_->complete_rows(one).size() < static_cast<std::size_t>(data_->rows())) {
         try {
@@ -133,7 +133,7 @@ void model_check::find_kept_rows() {
       }
 
   // a row of these laws is used when one of its values is there
-  if (entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent") && m_.response) {
+  if (rows_may_have_gaps() && m_.response) {
     std::vector<const std::vector<double>*> values;
     for (const std::string& name : m_.response->columns) {
       if (!data_->has_column(name) || data_->kind(name) != column_kind::numeric) return;
@@ -149,14 +149,14 @@ void model_check::find_kept_rows() {
       refuse(model_error_code::missing_value, {"response"}, "every value is missing" + empty.text(),
              "Remove the rows without a response, or fit with `missing_rule::drop_rows`", {.row = empty.first + 1});
   }
-  if (kept_.empty() && missing_ == missing_rule::drop_rows)
+  if (kept_.empty() && missing_ != missing_rule::refuse)
     refuse(model_error_code::missing_value, {}, "no row is left after those with missing values are dropped");
 }
 
 // A recursion or a chain moves from a row to the next one of its series: a row dropped between two others would join two
 // rows that do not follow each other.
 void model_check::check_gaps() {
-  if (missing_ != missing_rule::drop_rows || kept_.size() == static_cast<std::size_t>(data_->rows())) return;
+  if (missing_ == missing_rule::refuse || kept_.size() == static_cast<std::size_t>(data_->rows())) return;
   std::vector<char> kept(static_cast<std::size_t>(data_->rows()), 0);
   for (const std::int64_t i : kept_) kept[static_cast<std::size_t>(i)] = 1;
   for (const auto& [order, series] : orders_) {
@@ -388,7 +388,15 @@ void model_check::check_vector_response() {
   bool inside = true;
   std::vector<const std::vector<double>*> y;
   for (std::size_t k = 0; k < r.columns.size(); ++k) {
-    const std::vector<double>& v = *y.emplace_back(&numbers(r.columns[k]));
+    const std::string& column = r.columns[k];
+    const std::vector<double>& v = *y.emplace_back(&numbers(column));
+    if (missing_ == missing_rule::keep_observed &&
+        std::ranges::all_of(kept_, [&](std::int64_t i) { return std::isnan(v[static_cast<std::size_t>(i)]); })) {
+      refuse(model_error_code::not_identified, at, "no row has a value of the column " + quoted(column),
+             "Leave the column out", {.column = column});
+      inside = false;
+      continue;
+    }
     faulty_rows outside;
     for (const std::int64_t i : kept_) {
       const double x = v[static_cast<std::size_t>(i)];
@@ -398,9 +406,9 @@ void model_check::check_vector_response() {
     inside = false;
     const std::string law = entry_->takes_margins && k < m_.distrib->margins.size() ? m_.distrib->margins[k].name : entry_->name;
     refuse(model_error_code::outside_support, at,
-           "column " + quoted(r.columns[k]) + " is " + number_text(v[static_cast<std::size_t>(outside.first)]) +
+           "column " + quoted(column) + " is " + number_text(v[static_cast<std::size_t>(outside.first)]) +
                outside.text() + ", and the values of " + quoted(law) + " are " + values_[k].text(),
-           {}, {.column = r.columns[k], .row = outside.first + 1});
+           {}, {.column = column, .row = outside.first + 1});
   }
   const bool counts = entry_->name == "multinomial";
   if (!inside || (!counts && entry_->name != "dirichlet")) return;

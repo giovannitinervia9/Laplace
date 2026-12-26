@@ -52,7 +52,7 @@ struct prediction_request {
   std::vector<predicted_quantity> quantities{};         ///< what to compute; empty: predicted_parameters()
   effect_reading effects = effect_reading::conditional;  ///< how the effects of the levels are read
   new_level_rule new_levels = new_level_rule::refuse;   ///< a level that the fit does not have; with `effects` at zero no level is refused
-  missing_rule missing = missing_rule::refuse;          ///< a row with a missing value; `drop_rows` gives a row of NaN in its place
+  missing_rule missing = missing_rule::refuse;          ///< a row with a missing value; `drop_rows` gives a row of NaN in its place, the other two refuse it
 };
 
 /// \ingroup model_after_fit

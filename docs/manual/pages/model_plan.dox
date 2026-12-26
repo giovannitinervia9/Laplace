@@ -151,6 +151,8 @@ Candidates need a rule in `fit_options::selection`, and a rule needs candidates.
 
 `remarks` holds what is not an error: a form that costs more than the plain one, a law whose log-density is not smooth in a parameter, a criterion over more than 10 numbers.
 
+When the times of a score-driven recursion or of hidden states are whole numbers and the steps between them inside a series are not all equal, a remark gives the number of such series and the first of them, with the two times. The two times are those of the first step that is longer than the shortest step of that series. The rows are taken as neighbours in their order, whatever the time between them. Rows left out of the table before the call leave such steps, and so do times that are unequal by nature, such as trading days, so the model is not refused.
+
 Some reasons are found only when the model is built from the data (\ref model_lowering, \ref model_penalties), so a model with a plan can still be refused there:
 
 - the text of a formula, which is compiled then, and any formula in a library built without SymEngine;

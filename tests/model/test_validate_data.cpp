@@ -188,6 +188,49 @@ TEST_CASE("validate data: a vector response with missing components") {
                      t, lm::missing_rule::drop_rows) == std::vector<std::int64_t>{0, 3, 5});
 }
 
+TEST_CASE("validate data: keep_observed") {
+  lm::data_table t = with_column("a", {1, missing, 3, 4, missing, 6});
+  t.add_column("b", numbers{1, 2, missing, 1, missing, 2});
+  const lm::distrib_description copula =
+      lm::copula_distrib({named_distrib("gaussian1"), named_distrib("gaussian1")}, lm::unstructured_correlation());
+  const std::vector<std::int64_t> some{0, 1, 2, 3, 5};
+  CHECK(lm::validate(with_law({"a", "b"}, lm::mvgaussian_distrib()), t, lm::missing_rule::keep_observed) == some);
+  CHECK(lm::validate(with_law({"a", "b"}, lm::mvstudent_distrib()), t, lm::missing_rule::keep_observed) == some);
+  const lm::model_description copula_model = with_law({"a", "b"}, copula);
+  CHECK(lm::validate(copula_model, t, lm::missing_rule::keep_observed) == some);
+  CHECK_THROWS_AS(lm::validate(copula_model, t), lm::model_validation_error);
+  CHECK(lm::validate(copula_model, t, lm::missing_rule::drop_rows) == std::vector<std::int64_t>{0, 3, 5});
+
+  t.add_column("w", numbers{1, 2, missing, 4, 5, 6});
+  for (const lm::distrib_description& law : {lm::mvgaussian_distrib(), lm::mvstudent_distrib(), copula}) {
+    lm::model_description m = with_law({"a", "b"}, law);
+    m.parameter("a.mu") = lm::intercept_term() + lm::linear_term("w");
+    check_error(m, t, code::missing_value,
+                "column `w` has a missing value at row 3 (1 row with missing values in this column). Remove the rows with "
+                "missing values, or fit with `missing_rule::drop_rows`",
+                lm::missing_rule::keep_observed);
+  }
+
+  check_error(with_law("y", named_distrib("gaussian1")), t, code::not_applicable,
+              "option `missing`: `keep_observed` keeps the rows with some components of a vector, and `gaussian1` is the "
+              "law of one number. Drop the rows with missing values instead",
+              lm::missing_rule::keep_observed);
+  t.add_column("p", numbers{0.2, 0.3, 0.4, 0.5, 0.6, 0.7});
+  t.add_column("q", numbers{0.8, 0.7, 0.6, 0.5, 0.4, 0.3});
+  check_error(with_law({"p", "q"}, lm::dirichlet_distrib()), t, code::not_applicable,
+              "option `missing`: `keep_observed` keeps the rows with some components of a vector, and `dirichlet` needs "
+              "every component. Drop the rows with missing values instead",
+              lm::missing_rule::keep_observed);
+  check_error(with_law("a", lm::mvgaussian_distrib()), t, code::not_applicable,
+              "option `missing`: `keep_observed` keeps the rows with some components of a vector, and the response has one "
+              "column. Drop the rows with missing values instead",
+              lm::missing_rule::keep_observed);
+
+  t.add_column("none", numbers(6, missing));
+  check_error(with_law({"none", "b"}, copula), t, code::not_identified,
+              "response: no row has a value of the column `none`. Leave the column out", lm::missing_rule::keep_observed);
+}
+
 TEST_CASE("validate data: columns of terms") {
   check_error(gaussian(lm::intercept_term() + lm::linear_term("w")), with_column("w", {1, 2, infinite, 4, 5, 6}),
               code::invalid_number, "column `w` is infinite at row 3");

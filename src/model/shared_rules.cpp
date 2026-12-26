@@ -245,10 +245,12 @@ class break_point_rules {
   void place_effect(const placed_term& t, const place& here) {
     effect e{t.equation, t.term, {}, {}};
     if (const auto* u = std::get_if<block_coordinate_content>(&t.term->content)) {
-      const std::string& by = m_.blocks.at(u->block).by;
+      const coefficient_block& block = m_.blocks.at(u->block);
+      const std::string& by = block.by;
       if (by.empty()) {
         if (refused_.insert({{}, nullptr, u->block, {}}).second)  // once for the block
-          refuse(t, "a model with a break-point term takes no block without a grouping in this version", "Give it one with `by`");
+          refuse(t, "a model with a break-point term takes no block without a grouping in this version",
+                 is_flat(block) ? "" : "Give it one with `by`");  // a flat block takes no grouping
         return;
       }
       e = {{}, nullptr, u->block, u->coordinate};

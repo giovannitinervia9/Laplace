@@ -70,7 +70,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   std::vector<std::string> names;
   for (const lowered_column& c : f.lowered.columns) names.push_back(c.name);
   std::vector<std::int64_t> rows = data.complete_rows(names);
-  if (request.missing == missing_rule::refuse) rows = data.complete_rows({});  // the lowering names the first gap
+  if (request.missing != missing_rule::drop_rows) rows = data.complete_rows({});  // the lowering names the first gap
   const std::size_t count = f.link_values.size();
   std::vector<numbers> read(count), link(count);
   if (rows.empty()) return quantity_table(f, request.quantities, data.rows(), rows, read, link);

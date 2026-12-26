@@ -199,7 +199,10 @@ TEST_CASE("plan and lowering of break-points: what the rest of the model has") {
   m = with_law("y", named_distrib("gaussian1"));
   auto unit = m.coefficients("free", {.size = 2});
   m.parameter("mu") = one() + unit[1] * column("x") + unit[2] * column("z") + breaks();
-  refuse("a block without a grouping", m, "takes no block without a grouping");
+  refuse("a block without a grouping", m, "takes no block without a grouping in this version. Give it one with `by`");
+  unit.law(flat_law());
+  refuse("a flat block", m, "takes no block without a grouping in this version");
+  CHECK(refusals(m, same_table()).front().ends_with("in this version"));  // no remedy: a flat block takes no grouping
   m = with_law("y", named_distrib("gaussian1"));
   auto other = m.effects("u", {.by = "first", .size = 1});
   m.parameter("mu") = one() + break_point_term("x").position(one() + other[1].at("second"));

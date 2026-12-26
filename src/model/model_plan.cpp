@@ -35,6 +35,11 @@ model_plan plan_check::make() {
     use_factor(options_.selection->by, {"option `selection`"});  // read like a column of the model: missing values count
   plan_.rows = run();  // throws what validate() throws
   kept_ = plan_.rows;  // run() gave it away, and numbers of rows are read again below
+  if (missing_ == missing_rule::keep_observed)
+    if (const std::int64_t dropped = data_->rows() - static_cast<std::int64_t>(plan_.rows.size()); dropped > 0)
+      plan_.remarks.push_back(std::to_string(dropped) +
+                              (dropped == 1 ? " row has no observed component and is dropped."
+                                            : " rows have no observed component and are dropped."));
   find_parts();
   find_rows();
   choose_step();
@@ -47,6 +52,7 @@ model_plan plan_check::make() {
   choose_options();
   choose_form();  // after the options, which say whether the cubic correction is wanted
   choose_starts();
+  remark_unequal_steps();
   if (!found_.empty()) throw model_validation_error(std::move(found_));
   return std::move(plan_);
 }
@@ -246,6 +252,39 @@ void plan_check::refuse_combinations() {
                       "row " + std::to_string(row + 1) + " has a missing value in " + quoted(column) + ", and " +
                           quoted(m_.distrib->name) + " takes one only with `unstructured_structure()`",
                       "Use that structure, or drop the incomplete rows from the table", {.column = column, .row = row + 1});
+}
+
+// A recursion or a chain takes the rows of a series as neighbours. Rows left out before the call cannot be seen, but they
+// leave unequal steps between whole times.
+void plan_check::remark_unequal_steps() {
+  for (const auto& [order, series] : orders_) {
+    const std::vector<double>& time = numbers(order);
+    std::map<double, std::vector<double>> times_of;  // by series
+    for (const std::int64_t row : plan_.rows)
+      times_of[series.empty() ? 0.0 : numbers(series)[static_cast<std::size_t>(row)]].push_back(
+          time[static_cast<std::size_t>(row)]);
+    int unequal = 0;
+    bool whole = true;
+    std::string first;
+    for (auto& [code, t] : times_of) {
+      whole = whole && std::ranges::all_of(t, [](double v) { return v == std::floor(v); });
+      std::ranges::sort(t);
+      std::vector<double> step;
+      for (std::size_t k = 1; k < t.size(); ++k) step.push_back(t[k] - t[k - 1]);
+      if (step.empty()) continue;
+      const double least = std::ranges::min(step);
+      const auto longer = std::ranges::find_if(step, [&](double v) { return v > least; });
+      if (longer == step.end() || ++unequal > 1) continue;
+      const auto k = static_cast<std::size_t>(longer - step.begin());
+      first = (series.empty() ? "" : quoted(data_->labels(series)[static_cast<std::size_t>(code)]) + " ") + "from " +
+              number_text(t[k]) + " to " + number_text(t[k + 1]);
+    }
+    if (!whole || unequal == 0) continue;
+    plan_.remarks.push_back((series.empty() ? "The steps of " + quoted(order) + " are unequal"
+                                            : std::to_string(unequal) + " series ordered by " + quoted(order) +
+                                                  (unequal == 1 ? " has" : " have") + " unequal steps") +
+                            ", first " + first + ": rows are taken as neighbours in their order, whatever the time between them.");
+  }
 }
 
 }  // namespace detail_plan
