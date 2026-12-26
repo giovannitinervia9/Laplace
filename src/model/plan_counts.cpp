@@ -90,7 +90,7 @@ void plan_check::find_rows() {
   const parameter_description& w = m_.component_weight;
   for (int k = 1; k < component_count(); ++k) {
     const auto own = w.components.find(k);
-    rows_.push_back({.name = "weight[" + std::to_string(k) + "]", .owner = "the weights",
+    rows_.push_back({.name = "component_weight[" + std::to_string(k) + "]", .owner = "the weights",
                      .said = own != w.components.end() ? &own->second : &w.equation, .component = k});
     if (classes_ && rows_.back().terms())
       for (const placed& t : placed_terms(*rows_.back().terms(), {}))

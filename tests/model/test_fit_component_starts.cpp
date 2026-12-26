@@ -151,6 +151,21 @@ TEST_CASE("fit: user starts keep the order of the components") {
   check_close("criterion with reversed user starts", rev.criterion().value, f.criterion().value, 1e-9);
 }
 
+TEST_CASE("fit: a start for the weight of a component") {
+  const auto check = [](const lm::distrib_description& law, const lm::data_table& t) {
+    const lm::model_description m = two_means(law);
+    const lm::fitted_model f = lm::fit(m, t);
+    const lm::fitted_model g =
+        lm::fit(m, t, {.starts = {start("mu[1]", 0.4), start("mu[2]", 1.9), start("component_weight[1]", -0.4)}});
+    CHECK(g.certificate().state == lm::certificate_state::converged);
+    check_close("criterion", g.criterion().value, f.criterion().value, 1e-9);
+    check_close("weight", coefficient(g, "component_weight[1]", "intercept"),
+                coefficient(f, "component_weight[1]", "intercept"), 1e-4);
+  };
+  check(lm::named_distrib("poisson").mixture(2), mixture_data());
+  check(lm::named_distrib("poisson").latent_classes(2, {.by = "g"}), latent_class_data());
+}
+
 TEST_CASE("fit: the components are numbered by their mean over all the rows, not by the start") {
   // the levels of the class that grows with x are seen where x is small, and start as the component of the low counts
   et::rng r(56);
