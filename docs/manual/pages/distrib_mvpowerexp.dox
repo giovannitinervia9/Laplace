@@ -212,6 +212,7 @@ void eval_mvpowerexp1(const Kokkos::View<const double**, Kokkos::LayoutRight>& y
 
 - \ref laplace::distrib::mvpowerexp1_distrib "mvpowerexp1_distrib\<S\>": the multivariate power exponential with location \f$\mu\f$, scale matrix \f$\Sigma = M(\theta)\f$ and shape \f$\beta\f$.
 - \ref laplace::distrib::mvpowerexp_state "mvpowerexp_state\<G\>": the precomputed state at fixed \f$(\theta, \beta)\f$, shared with the second parametrization.
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>": value, gradient, Hessian and contracted third and fourth derivatives of one observation, in all the parameters at once (\ref distrib_mv_unit "Unit derivatives").
 
 ## References
 
@@ -265,6 +266,7 @@ As in the first parametrization, `prox_y(st, v, x, t, out, w)` is defined only w
 ## Module types
 
 - \ref laplace::distrib::mvpowerexp2_distrib "mvpowerexp2_distrib\<S\>": the multivariate power exponential with location \f$\mu\f$, inverse scale matrix \f$Q = M(\theta)\f$ and shape \f$\beta\f$.
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>": value, gradient, Hessian and contracted third and fourth derivatives of one observation, in all the parameters at once (\ref distrib_mv_unit "Unit derivatives").
 
 ## References
 

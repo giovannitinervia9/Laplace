@@ -7,6 +7,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/detail/elliptical_unit.hpp>
 #include <laplace/distrib/detail/student_t_unit.hpp>
+#include <laplace/distrib/detail/power_exponential_unit.hpp>
 #include <laplace/math/elementary.hpp>
 
 namespace laplace::distrib::detail_mv_unit {
@@ -518,6 +519,22 @@ struct mv_unit_triples_rule<mvstudent_t2_distrib<detail_mv_unit::log_chol>>
   static constexpr bool available = true;
   LAPLACE_HD explicit mv_unit_triples_rule(const mvstudent_t2_distrib<detail_mv_unit::log_chol>& law)
       : detail_mv_unit::elliptical_triples<true, detail_mv_unit::student_radial>(law.dim()) {}
+};
+
+template <>
+struct mv_unit_triples_rule<mvpowerexp1_distrib<detail_mv_unit::log_chol>>
+    : detail_mv_unit::elliptical_triples<false, detail_mv_unit::power_exponential_radial> {
+  static constexpr bool available = true;
+  LAPLACE_HD explicit mv_unit_triples_rule(const mvpowerexp1_distrib<detail_mv_unit::log_chol>& law)
+      : detail_mv_unit::elliptical_triples<false, detail_mv_unit::power_exponential_radial>(law.dim()) {}
+};
+
+template <>
+struct mv_unit_triples_rule<mvpowerexp2_distrib<detail_mv_unit::log_chol>>
+    : detail_mv_unit::elliptical_triples<true, detail_mv_unit::power_exponential_radial> {
+  static constexpr bool available = true;
+  LAPLACE_HD explicit mv_unit_triples_rule(const mvpowerexp2_distrib<detail_mv_unit::log_chol>& law)
+      : detail_mv_unit::elliptical_triples<true, detail_mv_unit::power_exponential_radial>(law.dim()) {}
 };
 
 }  // namespace laplace::distrib

@@ -1,6 +1,6 @@
-// Speed of the unit kernels of the multivariate Gaussian and Student t over D R D (D diagonal, R a
-// correlation) and of the Student t over other matrix structures, in ns per unit on one thread of the host (best of 5
-// repetitions of at least 0.05 s):
+// Speed of the unit kernels of the multivariate Gaussian, Student t and power exponential over D R D (D diagonal, R a
+// correlation) and of the Student t and power exponential over other matrix structures, in ns per unit on one thread
+// of the host (best of 5 repetitions of at least 0.05 s):
 //   kernel  the kernel of the structure;
 //   map     pdmat::log_cholesky_map::fill() alone, on the structure the kernel maps;
 //   lc      the kernel of the same law over log-Cholesky coordinates;
@@ -11,6 +11,7 @@
 //   distrib_structured_unit [--all] [--kokkos-num-threads=1]
 #include <laplace/bijector/matrix_log.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/mvpowerexp1.hpp>
 #include <laplace/pdmat/ar1.hpp>
 #include <laplace/pdmat/diagonal.hpp>
 #include <laplace/pdmat/factor_analytic.hpp>
@@ -58,7 +59,7 @@ double best_ns(int n, F&& unit) {
 }
 
 template <class Kernel>
-double time_kernel(const Kernel& kern, int d, bool has_shape, int order) {
+double time_kernel(const Kernel& kern, int d, bool has_shape, int order, double shape_scale = 1.0) {
   constexpr int n = 16;
   const int A = order == 4 ? 2 : 0;
   const int P = kern.param_size();
@@ -68,7 +69,7 @@ double time_kernel(const Kernel& kern, int d, bool has_shape, int order) {
   for (double& v : y) v = nd(rng);
   for (int i = 0; i < n; ++i) {
     for (int k = 0; k < P; ++k) par[i * P + k] = (k < d ? 1.0 : 0.2) * nd(rng);
-    if (has_shape) par[i * P + P - 1] = 6.0;
+    if (has_shape) par[i * P + P - 1] = 6.0 * shape_scale;
   }
   for (int p = 0; p < P; ++p) {
     for (int q = p; q < P; ++q) M[p * P + q] = M[q * P + p] = nd(rng);
@@ -107,7 +108,8 @@ double time_map(const S& s, int order) {
 
 // mapped is the structure whose map the kernel fills: S itself, or R for D R D.
 template <template <class> class Law, class S, class T>
-void run(const char* law, const char* name, const S& s, const T& mapped, bool has_shape, bool all) {
+void run(const char* law, const char* name, const S& s, const T& mapped, bool has_shape, bool all,
+         double shape_scale = 1.0) {
   const int d = s.dim;
   const Law<S> l(s);
   const Law<log_chol> lc{log_chol(d)};
@@ -115,12 +117,12 @@ void run(const char* law, const char* name, const S& s, const T& mapped, bool ha
   const ld::mv_unit_kernel<Law<log_chol>> lc_kern(lc);
   const ld::mv_unit_block_kernel<Law<S>> block{l};
   for (int order : {2, 3, 4}) {
-    const double t = time_kernel(kern, d, has_shape, order);
+    const double t = time_kernel(kern, d, has_shape, order, shape_scale);
     const double m = time_map(mapped, order);
-    const double c = time_kernel(lc_kern, d, has_shape, order);
+    const double c = time_kernel(lc_kern, d, has_shape, order, shape_scale);
     std::printf("%-9s %-11s %2d %3d | %12.0f %12.0f %5.1f%% %11.0f ", law, name, d, order, t, m, 100.0 * m / t, c);
     if (order < 4 || d <= 4 || all) {
-      const double b = time_kernel(block, d, has_shape, order);
+      const double b = time_kernel(block, d, has_shape, order, shape_scale);
       std::printf("%13.0f %7.2f\n", b, b / t);
     } else {
       std::printf("%13s %7s\n", "-", "-");
@@ -145,9 +147,13 @@ int main(int argc, char** argv) {
       run<ld::mvgaussian1_distrib>("gaussian", "scaled_corr", scaled<corr>(r), r, false, all);
       run<ld::mvgaussian2_distrib>("precision", "scaled_corr", scaled<corr>(r), r, false, all);
       run<ld::mvstudent_t1_distrib>("student_t", "scaled_corr", scaled<corr>(r), r, true, all);
+      run<ld::mvpowerexp1_distrib>("powerexp", "scaled_corr", scaled<corr>(r), r, true, all, 0.25);
       run<ld::mvstudent_t1_distrib>("student_t", "diagonal", diag, diag, true, all);
+      run<ld::mvpowerexp1_distrib>("powerexp", "diagonal", diag, diag, true, all, 0.25);
       run<ld::mvstudent_t1_distrib>("student_t", "factor1", fa, fa, true, all);
+      run<ld::mvpowerexp1_distrib>("powerexp", "factor1", fa, fa, true, all, 0.25);
       if (d <= 4) run<ld::mvstudent_t1_distrib>("student_t", "matrix_log", matrix_log(d), matrix_log(d), true, all);
+      if (d <= 4) run<ld::mvpowerexp1_distrib>("powerexp", "matrix_log", matrix_log(d), matrix_log(d), true, all, 0.25);
     }
     if (sink == 12345.6789) std::printf("%g\n", sink);
   }

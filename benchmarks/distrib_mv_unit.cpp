@@ -1,7 +1,8 @@
 // Speed of unit-level derivatives (mv_unit_kernel and mv_unit_block_kernel) and
 // mv_unit_expected_info for mvgaussian1, mvgaussian2, mvstudent_t1,
-// mvstudent_t2, multinomial and dirichlet on the default execution space, in ns
-// per unit (best of 5 repetitions of at least 0.1 s).
+// mvstudent_t2, mvpowerexp1, mvpowerexp2, multinomial and dirichlet on the
+// default execution space, in ns per unit (best of 5 repetitions of at least
+// 0.1 s).
 //
 //   distrib_mv_unit [--kokkos-num-threads=n]
 #include <laplace/distrib/dirichlet.hpp>
@@ -9,6 +10,8 @@
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/distrib/mvpowerexp1.hpp>
+#include <laplace/distrib/mvpowerexp2.hpp>
 #include <laplace/distrib/mvstudent_t1.hpp>
 #include <laplace/distrib/mvstudent_t2.hpp>
 #include <laplace/pdmat/unstructured.hpp>
@@ -143,7 +146,7 @@ double time_info(const Distrib& law, const Mat& par, int P, double& sink) {
 }
 
 void fill_inputs(int d, int P, int n, bool has_shape, std::uint64_t seed, Mat& y, Mat& par, Mat& M, Mat& xi1,
-                 Mat& xi2) {
+                 Mat& xi2, double shape_scale = 1.0) {
   std::mt19937_64 rng(seed);
   std::normal_distribution<double> nd(0.0, 1.0);
   std::uniform_real_distribution<double> ud(3.0, 10.0);
@@ -169,7 +172,7 @@ void fill_inputs(int d, int P, int n, bool has_shape, std::uint64_t seed, Mat& y
     }
     double nu = 1.0;
     if (has_shape) {
-      nu = ud(rng);
+      nu = ud(rng) * shape_scale;
       hp(i, pos) = nu;
     }
 
@@ -201,7 +204,7 @@ void fill_inputs(int d, int P, int n, bool has_shape, std::uint64_t seed, Mat& y
 }
 
 template <class Distrib>
-void run_law(const char* name, bool has_shape, std::uint64_t seed_base, double& sink) {
+void run_law(const char* name, bool has_shape, std::uint64_t seed_base, double& sink, double shape_scale = 1.0) {
   for (int d : {2, 3, 4, 6}) {
     const Distrib law{log_chol(d)};
     const ld::mv_unit_kernel<Distrib> kern(law);
@@ -209,14 +212,15 @@ void run_law(const char* name, bool has_shape, std::uint64_t seed_base, double& 
     const int n = d <= 4 ? 2000 : 300;
 
     Mat y("y", n, d), par("par", n, P), M("M", n, P * P), xi1("xi1", n, P), xi2("xi2", n, 2 * P);
-    fill_inputs(d, P, n, has_shape, seed_base + std::uint64_t(d), y, par, M, xi1, xi2);
+    fill_inputs(d, P, n, has_shape, seed_base + std::uint64_t(d), y, par, M, xi1, xi2, shape_scale);
 
     const double o0 = time_order(kern, y, par, 0, sink);
     const double o1 = time_order(kern, y, par, 1, sink);
     const double o2 = time_order(kern, y, par, 2, sink);
     const double c1 = time_c34(kern, y, par, M, xi1, 1, sink);
     const double c2 = time_c34(kern, y, par, M, xi2, 2, sink);
-    const double inf = time_info(law, par, P, sink);
+    double inf = std::nan("");  // the power exponential declares no expected information
+    if constexpr (ld::mv_unit_has_expected_info<Distrib>) inf = time_info(law, par, P, sink);
     std::printf("%-13s %-6s %2d %3d %4d | %9.1f %9.1f %9.1f %10.1f %10.1f %9.1f\n", name, "kernel", d, P, n, o0, o1,
                 o2, c1, c2, inf);
     std::fflush(stdout);
@@ -225,7 +229,7 @@ void run_law(const char* name, bool has_shape, std::uint64_t seed_base, double& 
       const ld::mv_unit_block_kernel<Distrib> blk{law};
       const int nb = 20;
       Mat yb("yb", nb, d), parb("parb", nb, P), Mb("Mb", nb, P * P), xi1b("xi1b", nb, P), xi2b("xi2b", nb, 2 * P);
-      fill_inputs(d, P, nb, has_shape, seed_base + 100ULL + std::uint64_t(d), yb, parb, Mb, xi1b, xi2b);
+      fill_inputs(d, P, nb, has_shape, seed_base + 100ULL + std::uint64_t(d), yb, parb, Mb, xi1b, xi2b, shape_scale);
 
       const double bo0 = time_order(blk, yb, parb, 0, sink);
       const double bo1 = time_order(blk, yb, parb, 1, sink);
@@ -388,6 +392,8 @@ int main(int argc, char** argv) {
     run_law<ld::mvgaussian2_distrib<log_chol>>("mvgaussian2", false, 2000ULL, sink);
     run_law<ld::mvstudent_t1_distrib<log_chol>>("mvstudent_t1", true, 3000ULL, sink);
     run_law<ld::mvstudent_t2_distrib<log_chol>>("mvstudent_t2", true, 4000ULL, sink);
+    run_law<ld::mvpowerexp1_distrib<log_chol>>("mvpowerexp1", true, 7000ULL, sink, 0.25);
+    run_law<ld::mvpowerexp2_distrib<log_chol>>("mvpowerexp2", true, 8000ULL, sink, 0.25);
     run_simplex_law<ld::multinomial_distrib>("multinomial", false, 5000ULL, sink);
     run_simplex_law<ld::dirichlet_distrib>("dirichlet", true, 6000ULL, sink);
 

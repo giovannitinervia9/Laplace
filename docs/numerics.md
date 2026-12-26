@@ -23754,3 +23754,23 @@ Of the 56 fits 13 did not converge before and all converge now, in 4 iterations.
 **Tests.** `tests/pdmat/test_start_scales.cpp` and `tests/engine/test_vector_start_scales*.cpp`, ratios up to 1e6. The matrix comes back from its parameters, each entry divided by its two standard deviations, within 1.8e-15 for log-Cholesky, for standard deviations and correlation and for the diagonal matrix, and within 3.6e-14 for the matrix logarithm (ratios up to 1e3 only). At ratio 1 the starts are the sample mean and covariance within 9.8e-16, relative; the objective at the optimum, less the logarithms of the scales, is the one of ratio 1 within 1.9e-15, relative. An earlier test of `unstructured_pdmat` on a singular matrix with a variance of zero asked for the smallest eigenvalue of the covariance relative to the largest; it now asks the same, with the same bound, of the correlation matrix, where the floor acts.
 
 **Open.** `factor_analytic_pdmat` keeps floors of its own on the covariance, and its starts fail from smaller ratios. With one factor and 3 or 4 variables (Gaussian, the same data) the fit converges at ratio 1 and in none of the 12 fits at ratios 1e3, 1e4 and 1e6: 9 use the 200 iterations and 3 stop with an objective between -5e72 and -1e190, which no positive definite matrix gives. Against high precision, at those points the covariance matrix is right within 2e-16 relative and its inverse is wrong by factors of 1e69 and more: Woodbury's identity cancels when a unique variance is far below its squared loading (their ratio is 1e85 to 1e204 there). The true objective at those points is larger than at the point before, or at the start, so an exact evaluation would have refused the steps. From the start of the standardized responses with the scales put back, the same 14 fits converge in 4 or 5 iterations. `reduced_rank_psdmat` and `weighted_sum_psdmat` keep their floors too and were not measured. CUDA was not run.
+## The unit kernel of the multivariate power exponential (2026-12-26)
+
+`mv_unit_kernel` and `mv_unit_triples` have a specialization for `mvpowerexp1` and `mvpowerexp2`, over the matrix structures of the Student t. It is the elliptical kernel with another radial function, h(delta, b) = -log Z(d, b) - delta^b / 2, with delta the squared Mahalanobis distance, b the shape and Z the normalizing constant. All in double; the general kernel of these laws computes the orders from 3 on in double-double.
+
+**At y = mu** a derivative of h in delta is not finite for general b, while the derivative of the log-density has the limit 0 when 2b exceeds the number of its coordinates that are locations. The table of h cannot tell the two cases apart, so a unit with delta = 0 goes to the general kernel, entry by entry. For b < 1 the value is finite there, the gradient in mu is 0 for b > 1/2 and not finite for b <= 1/2, and the Hessian in mu is not finite. A fit with b starting at 0.8 and the location starting exactly on an observation converges: the first step moves the location. The triples of order K are NaN there unless 2b > K. The fourth derivative in mu at b = 2, d = 1 and unit scale is -12 at y = mu, and both kernels give it.
+
+**Reference**: mpmath at 200 digits, central differences of the definition (`tools/reference/mv_unit_powerexp_reference.py`; 32 units with b from 0.6 to 6, 14 units for the triples).
+
+Largest errors on gcc, in units of 2^-52 of the largest entry of the output, over the log-Cholesky structure:
+
+| Law | value | d1 | d2 | c3 | C | n | d4 | d5 |
+|---|---|---|---|---|---|---|---|---|
+| `mvpowerexp1` | 1.57 | 1.90 | 2.07 | 20.8 | 55.1 | 229 | 32.6 | 62.3 |
+| `mvpowerexp2` | 1.06 | 2.32 | 2.18 | 19.2 | 16.0 | 37.9 | 1.98 | 3.63 |
+
+Over the other structures: at most 3.4 up to order 2, 11.1 in c3, 8.4 in C, 34.8 in n. Against the general kernel at random points with b from 0.6 to 3 the largest difference is 1130, in n over a diagonal precision matrix; the Student t reaches 1070, over the matrix logarithm. The Gaussian and Student t kernels give the same bytes as before (8600 lines of output, one thread).
+
+**In the engine** the law declares no expected information, so a fit keeps the observed matrix where it has no factor. From a start 4 standard deviations away a fit of 200 units reaches in 7 iterations the optimum of a near start, within 4.6e-15. Gradient and Hessian of the marginal criterion with correlated effects of 8 groups agree with differences within 1.7e-10 and 6.7e-13 (relative to 1 plus the largest entry). Missing components are refused: the marginal law of some components is not a power exponential.
+
+**Bounds of the tests**: about three times the measured error. The time per unit was not measured. CUDA was not run.

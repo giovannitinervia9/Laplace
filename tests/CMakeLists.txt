@@ -268,6 +268,12 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_missing_gaussian.cpp
   distrib/test_mv_unit_missing_student_t.cpp
   distrib/test_mv_unit_censored.cpp
+  distrib/test_mv_unit_powerexp1.cpp
+  distrib/test_mv_unit_powerexp2.cpp
+  distrib/test_mv_unit_powerexp_origin.cpp
+  distrib/test_mv_unit_triples_powerexp.cpp
+  distrib/test_scaled_unit_powerexp.cpp
+  distrib/test_structured_unit_powerexp.cpp
   distrib/test_copula_unit_covariance.cpp
   distrib/test_copula_unit_precision.cpp
   distrib/test_copula_unit_missing.cpp
@@ -391,6 +397,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_criterion_reml.cpp
   engine/test_vector_criterion_gaussian.cpp
   engine/test_vector_criterion_student_t.cpp
+  engine/test_vector_criterion_powerexp.cpp
+  engine/test_vector_powerexp_refusals.cpp
   engine/test_vector_criterion_multinomial.cpp
   engine/test_vector_multinomial_trials.cpp
   engine/test_scaled_unit_criterion.cpp

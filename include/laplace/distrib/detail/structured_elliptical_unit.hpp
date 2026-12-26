@@ -1,15 +1,16 @@
-// mv_unit_kernel for the multivariate Student t, covariance and precision forms, over the
-// structures of mapped_student_structure below.
+// mv_unit_kernel for the multivariate Student t and power exponential, covariance and precision
+// forms, over the structures of mapped_shape_structure below.
 //
 // The log-density is the log-Cholesky kernel `inner` evaluated at the N inner parameters
-// (mu, lambda, nu), lambda = log_cholesky_map<S>(eta) with m = d (d + 1) / 2 entries.
+// (mu, lambda, shape), lambda = log_cholesky_map<S>(eta) with m = d (d + 1) / 2 entries.
 // Blocks of the chain rule (block_chain_unit.hpp), in the order of the outer parameters
-// (mu, eta, nu): one identity block for each mu_k, the block (m rows, q parameters) of the
-// map, one identity block for nu.
+// (mu, eta, shape): one identity block for each mu_k, the block (m rows, q parameters) of the
+// map, one identity block for the shape parameter.
 //
-// Only where it was measured faster than the block kernel over one evaluation of the marginal
-// criterion (docs/numerics.md). A structure with one or two parameters, or a Gaussian, has few
-// derivatives of its own, and the detour through lambda costs more than it saves.
+// Only where it was measured faster than the block kernel on the Student t over one evaluation
+// of the marginal criterion (docs/numerics.md). A structure with one or two parameters, or a
+// Gaussian, has few derivatives of its own, and the detour through lambda costs more than it
+// saves.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -65,9 +66,25 @@ struct elliptical_law_parts<mvstudent_t2_distrib<S>> {
   static constexpr int n_shape = 1;
 };
 
-/// Structures over which the Student t takes the kernel of this file.
+template <pdmat::pdmat_structure S>
+struct elliptical_law_parts<mvpowerexp1_distrib<S>> {
+  using structure_type = S;
+  using inner_law = mvpowerexp1_distrib<log_chol>;
+  static constexpr bool precision = false;
+  static constexpr int n_shape = 1;
+};
+
+template <pdmat::pdmat_structure S>
+struct elliptical_law_parts<mvpowerexp2_distrib<S>> {
+  using structure_type = S;
+  using inner_law = mvpowerexp2_distrib<log_chol>;
+  static constexpr bool precision = true;
+  static constexpr int n_shape = 1;
+};
+
+/// Structures over which a law with a shape parameter (Student t, power exponential) takes the kernel of this file.
 template <class S>
-concept mapped_student_structure =
+concept mapped_shape_structure =
     std::is_same_v<S, pdmat::unstructured_pdmat<bijector::matrix_log_bijector>> ||
     std::is_same_v<S, pdmat::factor_analytic_pdmat> || std::is_same_v<S, pdmat::diagonal_pdmat>;
 
@@ -186,16 +203,28 @@ struct structured_elliptical_unit
 
 }  // namespace detail_mv_unit
 
-template <detail_mv_unit::mapped_student_structure S>
+template <detail_mv_unit::mapped_shape_structure S>
 struct mv_unit_kernel<mvstudent_t1_distrib<S>> : detail_mv_unit::structured_elliptical_unit<mvstudent_t1_distrib<S>> {
   LAPLACE_HD explicit mv_unit_kernel(const mvstudent_t1_distrib<S>& law)
       : detail_mv_unit::structured_elliptical_unit<mvstudent_t1_distrib<S>>(law) {}
 };
 
-template <detail_mv_unit::mapped_student_structure S>
+template <detail_mv_unit::mapped_shape_structure S>
 struct mv_unit_kernel<mvstudent_t2_distrib<S>> : detail_mv_unit::structured_elliptical_unit<mvstudent_t2_distrib<S>> {
   LAPLACE_HD explicit mv_unit_kernel(const mvstudent_t2_distrib<S>& law)
       : detail_mv_unit::structured_elliptical_unit<mvstudent_t2_distrib<S>>(law) {}
+};
+
+template <detail_mv_unit::mapped_shape_structure S>
+struct mv_unit_kernel<mvpowerexp1_distrib<S>> : detail_mv_unit::structured_elliptical_unit<mvpowerexp1_distrib<S>> {
+  LAPLACE_HD explicit mv_unit_kernel(const mvpowerexp1_distrib<S>& law)
+      : detail_mv_unit::structured_elliptical_unit<mvpowerexp1_distrib<S>>(law) {}
+};
+
+template <detail_mv_unit::mapped_shape_structure S>
+struct mv_unit_kernel<mvpowerexp2_distrib<S>> : detail_mv_unit::structured_elliptical_unit<mvpowerexp2_distrib<S>> {
+  LAPLACE_HD explicit mv_unit_kernel(const mvpowerexp2_distrib<S>& law)
+      : detail_mv_unit::structured_elliptical_unit<mvpowerexp2_distrib<S>>(law) {}
 };
 
 }  // namespace laplace::distrib

@@ -1,6 +1,6 @@
-// mv_unit_kernel for the multivariate Gaussian and Student t, covariance and precision
-// forms, over unit_diagonal_scaled_pdmat<R>: the matrix is D R D when R has unit diagonal
-// and D^-1 R D^-1 when the inverse of R has unit diagonal, D = diag(exp(s_k)).
+// mv_unit_kernel for the multivariate Gaussian, Student t and power exponential, covariance
+// and precision forms, over unit_diagonal_scaled_pdmat<R>: the matrix is D R D when R has unit
+// diagonal and D^-1 R D^-1 when the inverse of R has unit diagonal, D = diag(exp(s_k)).
 //
 // With t = -1 for the covariance form and t = +1 for the precision form when R has unit
 // diagonal, and the opposite when the inverse of R has unit diagonal, and
@@ -249,6 +249,22 @@ template <class R>
 struct mv_unit_kernel<mvstudent_t2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>>
     : detail_mv_unit::scaled_elliptical_unit<mvstudent_t2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>> {
   using distrib_type = mvstudent_t2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>;
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& law)
+      : detail_mv_unit::scaled_elliptical_unit<distrib_type>(law) {}
+};
+
+template <class R>
+struct mv_unit_kernel<mvpowerexp1_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>>
+    : detail_mv_unit::scaled_elliptical_unit<mvpowerexp1_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>> {
+  using distrib_type = mvpowerexp1_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>;
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& law)
+      : detail_mv_unit::scaled_elliptical_unit<distrib_type>(law) {}
+};
+
+template <class R>
+struct mv_unit_kernel<mvpowerexp2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>>
+    : detail_mv_unit::scaled_elliptical_unit<mvpowerexp2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>> {
+  using distrib_type = mvpowerexp2_distrib<pdmat::unit_diagonal_scaled_pdmat<R>>;
   LAPLACE_HD explicit mv_unit_kernel(const distrib_type& law)
       : detail_mv_unit::scaled_elliptical_unit<distrib_type>(law) {}
 };

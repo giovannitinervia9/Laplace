@@ -574,6 +574,7 @@ LAPLACE_HD void mv_unit_expected_info(const D& law, const double* y, const doubl
 
 #include <laplace/distrib/detail/elliptical_unit.hpp>
 #include <laplace/distrib/detail/student_t_unit.hpp>
+#include <laplace/distrib/detail/power_exponential_unit.hpp>
 
 namespace laplace::distrib {
 
