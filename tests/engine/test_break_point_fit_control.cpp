@@ -4,10 +4,22 @@
 
 #include <algorithm>
 #include <set>
+#include <type_traits>
 
 using namespace break_point_slopes_test;
 
 namespace {
+namespace lo = laplace::optimizers;
+
+// a callback answers a request, or returns nothing, as the trace of an optimizer; a bool is refused when it is compiled
+using progress_callback = decltype(le::break_point_fit_options::progress);
+struct answers_request { lo::optimizer_request operator()(const le::break_point_progress&) const { return lo::optimizer_request::stop; } };
+struct answers_bool { bool operator()(const le::break_point_progress&) const { return false; } };
+struct answers_nothing { void operator()(const le::break_point_progress&) const {} };
+static_assert(std::is_constructible_v<progress_callback, answers_request>);
+static_assert(!std::is_constructible_v<progress_callback, answers_bool>);
+static_assert(std::is_constructible_v<progress_callback, answers_nothing>);
+
 le::break_point_fit_options without_intervals() {
   le::break_point_fit_options o;
   o.level_intervals = false;
@@ -27,7 +39,7 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
     CHECK(q.rounds > 0);
     CHECK(q.n_points > 0);
     stages.push_back(q.stage);
-    return true;
+    return lo::optimizer_request::proceed;
   };
   const fitted followed(p, histories, o);
   CHECK(followed.r.estimate == plain.r.estimate);
@@ -44,7 +56,7 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
     q.progress = [&](const le::break_point_progress& now) {
       if (now.stage == stage) after = 1;
       else if (after > 0) ++after;
-      return now.stage != stage;
+      return now.stage == stage ? lo::optimizer_request::stop : lo::optimizer_request::proceed;
     };
     fitted f(p, histories, q);
     CHECK(after == 1);  // nothing runs once the caller has said stop
@@ -58,6 +70,27 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
       CHECK(-f.c.value(search::view(f.r.estimate)) == doctest::Approx(plain.r.log_likelihood).epsilon(1e-9));
     }
   }
+}
+
+TEST_CASE("fit_break_points: a stop inside a round keeps the last accepted point" * doctest::skip(on_device)) {
+  const problem p = slopes(1002, 20, 1.0);
+  std::vector<double> told;
+  le::break_point_fit_options o;
+  o.progress = [&](const le::break_point_progress& q) {
+    CHECK(q.rounds == 1);  // still the first choice of the points
+    told.push_back(q.log_likelihood);
+    return told.size() == 3 ? lo::optimizer_request::stop : lo::optimizer_request::proceed;
+  };
+  fitted f(p, histories, o);
+  REQUIRE(told.size() == 3);  // not called again
+  CHECK(told[1] > told[0]);
+  CHECK(told[2] > told[1]);
+  CHECK(f.r.stopped);
+  CHECK_FALSE(f.r.converged);
+  CHECK(f.r.rounds == 1);
+  CHECK(f.r.estimate != p.start);
+  MESSAGE("MEASURE log-likelihood at the stop less the one told: " << f.r.log_likelihood - told[2]);
+  CHECK(f.r.log_likelihood == doctest::Approx(told[2]).epsilon(1e-9));
 }
 
 TEST_CASE("fit_break_points: entries held at a value" * doctest::skip(on_device)) {
@@ -103,10 +136,10 @@ TEST_CASE("fit_break_points: entries held at a value" * doctest::skip(on_device)
   // Other confidence levels, from the definition too: half the square of the normal quantile.
   for (const auto& [level, loss] : {std::pair{0.8, 0.8212}, {0.2, 0.03209}, {0.999, 5.4138}}) {
     CAPTURE(level);
-    q.confidence_level = level;
+    q.interval.level = level;
     const fitted other(p, histories, q);
     REQUIRE(other.r.levels.size() == 1);
-    CHECK(other.r.levels[0].confidence_level == level);
+    CHECK(other.r.levels[0].request.level == level);
     CHECK(says(other.r.message, level == 0.8 ? "80 per cent profile interval" : level == 0.2 ? "20 per cent" : "99.9 per cent"));
     REQUIRE(other.r.levels[0].upper.state == le::break_point_limit_state::found);
     at.held[2].value = other.r.levels[0].upper.value;
@@ -114,10 +147,10 @@ TEST_CASE("fit_break_points: entries held at a value" * doctest::skip(on_device)
     CHECK(std::abs(other.r.log_likelihood - there.r.log_likelihood - loss) < 0.005 * loss);
   }
   for (const double level : {1.0, 0.0, std::numeric_limits<double>::quiet_NaN()}) {
-    q.confidence_level = level;
+    q.interval.level = level;
     CHECK_THROWS_AS(fitted(p, histories, q), std::invalid_argument);
   }
-  q.confidence_level = 0.95;
+  q.interval.level = 0.95;
   q.held = {{6, 0.0}, {8, 5.0}};
   CHECK(fitted(p, histories, q).r.levels.empty());
 

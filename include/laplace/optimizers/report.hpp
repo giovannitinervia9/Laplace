@@ -370,18 +370,68 @@ enum class optimizer_request {
 
 namespace detail {
 
-// what optimizer_trace accepts: the callback answers a request, or returns nothing
-template <class F>
-concept trace_callback =
-    std::invocable<F&, const optimizer_trace_point&> &&
-    (std::same_as<std::invoke_result_t<F&, const optimizer_trace_point&>, optimizer_request> ||
-     std::is_void_v<std::invoke_result_t<F&, const optimizer_trace_point&>>);
+// what request_callback<State> accepts: the callback answers a request, or returns nothing
+template <class F, class State>
+concept request_callback_for =
+    std::invocable<F&, const State&> &&
+    (std::same_as<std::invoke_result_t<F&, const State&>, optimizer_request> ||
+     std::is_void_v<std::invoke_result_t<F&, const State&>>);
 
 // the callables that can hold nothing
 template <class F> struct nullable_callback : std::is_pointer<F> {};
 template <class R, class... A> struct nullable_callback<std::function<R(A...)>> : std::true_type {};
 
 }  // namespace detail
+
+/**
+ * \ingroup optimizers
+ * \brief A callback, or none, that is given a `State` and answers an `optimizer_request`.
+ *
+ * A callback that returns nothing always proceeds; one with another return type does not compile.
+ *
+ * \tparam State Type passed by const reference to the callback.
+ * \see \ref optimizers, optimizer_trace, optimizer_request, engine::break_point_fit_options::progress
+ */
+template <class State>
+class request_callback {
+ public:
+  /// \brief No callback.
+  request_callback() = default;
+  /// \brief No callback.
+  request_callback(std::nullptr_t) {}
+  /**
+   * \brief Holds a callback; an empty `std::function` or a null function pointer gives no callback.
+   * \tparam F Callable with a `const State&` that returns `optimizer_request` or nothing.
+   * \param f The callback.
+   */
+  template <class F>
+    requires(!std::same_as<std::remove_cvref_t<F>, request_callback>) && detail::request_callback_for<std::decay_t<F>, State>
+  request_callback(F&& f) {
+    using callback = std::decay_t<F>;
+    if constexpr (detail::nullable_callback<callback>::value) {
+      if (!f) return;
+    }
+    if constexpr (std::is_void_v<std::invoke_result_t<callback&, const State&>>) {
+      call_ = [g = callback(std::forward<F>(f))](const State& p) mutable {
+        std::invoke(g, p);
+        return optimizer_request::proceed;
+      };
+    } else {
+      call_ = std::forward<F>(f);
+    }
+  }
+  /// \brief Whether a callback is set.
+  explicit operator bool() const { return static_cast<bool>(call_); }
+  /**
+   * \brief Calls the callback, which must be set.
+   * \param p The state passed to the callback.
+   * \return The answer of the callback, `optimizer_request::proceed` when it returns nothing.
+   */
+  optimizer_request operator()(const State& p) const { return call_(p); }
+
+ private:
+  std::function<optimizer_request(const State&)> call_;
+};
 
 /**
  * \ingroup optimizers
@@ -414,50 +464,6 @@ template <class R, class... A> struct nullable_callback<std::function<R(A...)>> 
  *
  * \see \ref optimizers, optimizer_trace_point, optimizer_request, stoppable_objective
  */
-// The trace: a callback that an optimizer calls once per accepted iteration
-// when it is set (an empty std::function costs one test per iteration).
-//
-// Its answer: proceed, or stop, which ends the run at the point just passed with
-// the status stopped_by_request. A callback that returns nothing always
-// proceeds. Any other return type (a bool, say) is refused at compile time.
-class optimizer_trace {
- public:
-  /// \brief No callback.
-  optimizer_trace() = default;
-  /// \brief No callback.
-  optimizer_trace(std::nullptr_t) {}
-  /**
-   * \brief Holds a callback; an empty `std::function` or a null function pointer gives no callback.
-   * \tparam F Callable with a `const optimizer_trace_point&` that returns `optimizer_request` or nothing.
-   * \param f The callback.
-   */
-  template <class F>
-    requires(!std::same_as<std::remove_cvref_t<F>, optimizer_trace>) && detail::trace_callback<std::decay_t<F>>
-  optimizer_trace(F&& f) {
-    using callback = std::decay_t<F>;
-    if constexpr (detail::nullable_callback<callback>::value) {
-      if (!f) return;
-    }
-    if constexpr (std::is_void_v<std::invoke_result_t<callback&, const optimizer_trace_point&>>) {
-      call_ = [g = callback(std::forward<F>(f))](const optimizer_trace_point& p) mutable {
-        std::invoke(g, p);
-        return optimizer_request::proceed;
-      };
-    } else {
-      call_ = std::forward<F>(f);
-    }
-  }
-  /// \brief Whether a callback is set.
-  explicit operator bool() const { return static_cast<bool>(call_); }
-  /**
-   * \brief Calls the callback, which must be set.
-   * \param p The accepted iteration.
-   * \return The answer of the callback, `optimizer_request::proceed` when it returns nothing.
-   */
-  optimizer_request operator()(const optimizer_trace_point& p) const { return call_(p); }
-
- private:
-  std::function<optimizer_request(const optimizer_trace_point&)> call_;
-};
+using optimizer_trace = request_callback<optimizer_trace_point>;
 
 }  // namespace laplace::optimizers
