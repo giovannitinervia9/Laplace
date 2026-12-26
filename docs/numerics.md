@@ -23351,3 +23351,37 @@ At 1000 units and one thread, on a busier machine, the program lost: 0.43 agains
 The criterion of `gas_pq(1, 1)`, 8 series of 60 units, random effects on the predictor and on $\kappa$: value, gradient and Hessian against those of `gas` with a predictor on $\kappa$ 1.4e-14; gradient 1.1e-9 and Hessian 6.6e-9 against central differences of order $h^4$, on the dense and the selected inverse. gcc, 1 and 4 threads.
 
 **Open.** The card.
+
+## Censored and binary components in the Gaussian copula (2026-12-25)
+
+**What.** A component of `elliptical_copula_distrib` with a Gaussian copula can be known on one side only: a continuous one censored on the left or on the right, through `mv_censored_distrib` over the copula, or a binary one (`bernoulli`), whose value 0 or 1 is the response. With z_k = Phi^-1(F_k(c_k)) the normal score of the finite end, or Phi^-1(1 - p_k) for a binary component of mean p_k, the unit knows X_k <= z_k or X_k > z_k, and contributes the log-density of its observed components plus the log-probability of these events given them. At most three components of a unit may be known on one side only, censored and binary ones together. An interval with both ends finite and inside the support, a discrete law with more than two values and the Student t copula are refused.
+
+**How.** The kernel of the copula reads the scores as the residuals of a log-Cholesky Gaussian; its inner law becomes the censored Gaussian (`mv_censored_distrib`), with the residual of an observed component at 0 and that of a component known on one side in (-inf, 0) or (0, +inf). The derivatives of z_k in the parameters are those of the normal score at the finite end, and such a component has no term of its own density. No new probability routine. A copula with continuous laws and no censoring gives the same bytes as before on the six outputs (one Gaussian and one Student t copula, one thread).
+
+**Accuracy**, gcc, against mpmath with 260 digits from the definition (`tools/reference/distrib_copula_censored.py`), in units of 2^-52 of the largest entry of the output, the same at 1, 2, 4 and 8 threads:
+
+| Components; matrix | units | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| Gaussian, gamma; free correlation; censored | 5 | 1.6 | 6.7 | 30.5 | 121.8 | 112.5 | 330.6 |
+| Weibull, Student t, gamma; free correlation; censored | 5 | 1.3 | 5.9 | 12.1 | 31.2 | 33.4 | 53.4 |
+| Gaussian, gamma, Gaussian, gamma; free correlation; censored | 1 | 0.6 | 0.9 | 2.4 | 13.3 | 2.2 | 9.9 |
+| gamma, Student t, Gaussian; inverse of the matrix; censored | 4 | 1.9 | 3.0 | 8.4 | 48.4 | 9.4 | 52.5 |
+| Gaussian, Bernoulli, gamma; free correlation, Pr(1) down to 1e-8 | 5 | 1.3 | 1.9 | 4.8 | 12.9 | 14.3 | 24.5 |
+| Bernoulli, gamma, Bernoulli; free correlation | 3 | 0.6 | 2.4 | 5.4 | 4.4 | 6.7 | 27.1 |
+| the same, gamma censored | 3 | 1.7 | 2.8 | 8.6 | 27.4 | 52.5 | 229.3 |
+
+The 26 values also agree, within the rounding of the stored number, with a direct integral of the conditional density that uses neither the Taylor polynomial of the reference script nor its quadrature; the derivatives have no such second check. **Three censored components with the inverse of the matrix** have no reference value: the correlation matrix of that structure is positive definite, but it has a zero between components 0 and 2, and is then not a diagonal matrix plus l l', the form that the quadrature needs. One such unit is compared with the covariance form at the same matrix, largest difference 5.2 units (C), and all its derivatives, that of the matrix parameter included, with differences of the order below, largest relative difference 5.5e-10.
+
+**In the engine** (`tests/engine/test_copula_censored.cpp`, `test_copula_binary.cpp`), the largest over 1, 2, 4 and 8 threads:
+
+| check | difference |
+|---|---|
+| fit with two Gaussian components, censored and missing ones among 160 units, against the censored multivariate Gaussian: objective, relative | 3.9e-16 |
+| the same: means, standard deviations, correlation | 2.2e-16 |
+| two binary components, 120 units, against the frequencies of the 2 x 2 table: objective, relative; means | 3.7e-16; 1.7e-16 |
+| marginal criterion, censored Gaussian and binary components with a shared group effect: gradient against differences | 4.5e-11 |
+| its Hessian | 3.2e-12 |
+
+**Chosen:** test bounds of about twice the measured errors for the kernels, wider in the engine.
+
+**Open.** Counts and intervals with two finite ends are not in this version. The time per unit was not measured. CUDA was not run.

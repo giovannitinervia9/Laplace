@@ -1,6 +1,6 @@
 /**
 \defgroup distrib_elliptical_copula Gaussian and Student t copulas
-\brief Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins selected at runtime from a compiled list.
+\brief Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins, and binary ones for the Gaussian copula, selected at runtime from a compiled list.
 
 Defined in `<laplace/distrib/elliptical_copula.hpp>` as \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>", in namespace `laplace::distrib`, with specialized unit-derivative kernel \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>". It follows the interface of \ref distrib_multivariate "Multivariate". Every member and kernel function is marked `LAPLACE_HD` for execution on host CPUs and inside Kokkos kernels on the device. Against \f$260\f$-digit `mpmath` references on `gcc`, derivative outputs through order \f$4\f$ stay within \f$23.3\f$ units of \f$2^{-52}\f$ times the largest entry of each output on `unstructured_corr_pdmat`, `ar1_pdmat`, and `unit_diagonal_inverse_pdmat<ar1_pdmat>`, and reach \f$403\f$ units on `matrix_log_corr_pdmat`.
 
@@ -14,14 +14,14 @@ where \f$\Phi\f$ is the standard normal cumulative distribution function and \f$
 \f[
 \ell(y; \theta_0, \dots, \theta_{d-1}, \eta) = \log \mathcal{N}\bigl(z; 0, R(\eta)\bigr) + \sum_{k=0}^{d-1} \left[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\right],
 \f]
-where \f$\mathcal{N}(z; 0, R(\eta))\f$ denotes the density of the zero-mean \f$d\f$-variate normal distribution with covariance \f$R(\eta)\f$.
+where \f$\mathcal{N}(z; 0, R(\eta))\f$ denotes the density of the zero-mean \f$d\f$-variate normal distribution with covariance \f$R(\eta)\f$. In the Gaussian copula, components may also be binary or censored on one side (see "Components known on one side only" below).
 
 The template parameter `E` chooses the parameterization of the Gaussian coupling:
 
 - With `E = mvgaussian1_distrib<S>` (\ref distrib_mvgaussian1 "mvgaussian1"), the matrix structure `S` supplies the correlation matrix \f$R(\eta) = M(\eta)\f$ and must satisfy `S::unit_diagonal == true`.
 - With `E = mvgaussian2_distrib<S>` (\ref distrib_mvgaussian2 "mvgaussian2"), the matrix structure `S` supplies the precision matrix \f$Q(\eta) = R(\eta)^{-1} = M(\eta)\f$ and must satisfy `S::unit_diagonal_inverse == true` (such as `unit_diagonal_inverse_pdmat`).
 
-The template pack `D...` lists the compiled univariate continuous distributions. Every margin type in `D...` must be continuous, trivially copyable, and store its `n_params` parameters as its first `double` fields. The constructor `(structure, {codes})` (or `(structure, codes, d, protos...)`) binds component \f$k\f$ at run time to entry `margin[k]` of `D...`. It throws `std::invalid_argument` if the number of codes differs from `structure.dim`, if \f$d < 2\f$ or \f$d > 16\f$ (`max_dim`), or if any code lies outside \f$[0, \text{sizeof...}(D))\f$.
+The template pack `D...` lists the compiled univariate distributions. Every margin type in `D...` must be trivially copyable and store its `n_params` parameters as its first `double` fields. In the Student \f$t\f$ copula every margin must be continuous (enforced at compile time), while in the Gaussian copula a margin may be discrete with two values (such as \ref distrib_bernoulli "bernoulli_distrib"; the constructor throws `std::invalid_argument` for a discrete law whose support has more than two values). The constructor `(structure, {codes})` (or `(structure, codes, d, protos...)`) binds component \f$k\f$ at run time to entry `margin[k]` of `D...`. It throws `std::invalid_argument` if the number of codes differs from `structure.dim`, if \f$d < 2\f$ or \f$d > 16\f$ (`max_dim`), or if any code lies outside \f$[0, \text{sizeof...}(D))\f$.
 
 ## Parameters, state, and support
 
@@ -59,9 +59,23 @@ Both copulas admit \ref distrib_mv_unit "missing components", marked by a NaN of
 
 The kernel reads the missing components when it is constructed as `mv_unit_kernel<...>(law, true)`, which is what the fitting engine does when the response holds a NaN. Constructed with the law alone, and in the members of the distribution such as `logpdf()`, a NaN gives \f$-\infty\f$.
 
+## Components known on one side only
+
+A Gaussian copula can be wrapped as `mv_censored_distrib\<elliptical_copula_distrib\<E, D...\>\>` via the factory \ref laplace::distrib::mv_censored "mv_censored()" (\ref distrib_mv_censored "Censored multivariate laws"); wrapping a Student \f$t\f$ copula is a compile-time error. The record of a unit is that of \ref distrib_mv_censored "the censored multivariate laws page", with the ends on the scale of the response. One side of each interval must be open for the component's law: for instance, \f$(0, c)\f$ for a positive law is a value censored on the left at \f$c\f$. An interval with both ends finite and inside the support is refused by `check_records()` and gives quiet `NaN` in a kernel. An interval that contains the whole support is a missing component, while an interval containing no value of the law is refused by `check_records()` and gives log-density \f$-\infty\f$ with quiet `NaN` derivatives in a kernel.
+
+A binary component (such as \ref distrib_bernoulli "bernoulli_distrib") needs no wrapper, because its value \f$0\f$ or \f$1\f$ is the response. Inside `mv_censored_distrib`, its two ends are equal. For any component, `NaN` marks a missing value. At most three components of a unit may be known on one side only, censored and binary ones counted together, and the refusal message of `check_records()` states this limit. The number of observed and missing components is not limited by it.
+
+Let \f$o\f$ be the set of observed continuous components and \f$e\f$ the set of components known on one side only. For \f$k \in e\f$ with a continuous law and finite end \f$c_k\f$, define the threshold \f$z_k = \Phi^{-1}\bigl(F_k(c_k; \theta_k)\bigr)\f$. Letting \f$X \sim \mathcal{N}\bigl(0, R(\eta)\bigr)\f$ be the vector of normal scores, a component censored on the left at \f$c_k\f$ (\f$Y_k \le c_k\f$) gives the event \f$X_k \le z_k\f$, and one censored on the right at \f$c_k\f$ (\f$Y_k > c_k\f$) gives \f$X_k > z_k\f$. For a Bernoulli component with mean \f$p_k\f$, the threshold is \f$z_k = \Phi^{-1}(1 - p_k)\f$; \f$y_k = 0\f$ is the event \f$X_k \le z_k\f$ and \f$y_k = 1\f$ is \f$X_k > z_k\f$. With \f$z_o\f$ the normal scores of \f$o\f$ and \f$R_{oo}(\eta)\f$ the corresponding block of \f$R(\eta)\f$, the log-density of the unit is
+\f[
+\ell(y; \theta_0, \dots, \theta_{d-1}, \eta) = \log \mathcal{N}\bigl(z_o; 0, R_{oo}(\eta)\bigr) + \sum_{k \in o} \left[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\right] + \log \Pr(\text{the events of } e \mid X_o = z_o).
+\f]
+With a binary component this is the logarithm of a density in the continuous components times a probability in the binary ones, and marginally \f$\Pr(y_k = 1) = p_k\f$ whatever \f$R(\eta)\f$. The parameters \f$\theta_k\f$, \f$p_k\f$, and \f$\eta\f$ can each have a linear predictor, as in the uncensored copula.
+
+In the unit derivative kernel, the inner law is `mv_censored_distrib` of the log-Cholesky Gaussian, with location \f$\mu_k = -z_k\f$ and inner record \f$(0, 0)\f$ if component \f$k\f$ is observed, \f$(-\infty, 0)\f$ for \f$X_k \le z_k\f$, \f$(0, +\infty)\f$ for \f$X_k > z_k\f$, and \f$(\mathrm{NaN}, \mathrm{NaN})\f$ if missing. For a component in \f$e\f$, the derivative tables \f$G_k^{(K)} = -z_k^{(K)}\f$ are those of the normal score at the finite end (or at \f$z_k = \Phi^{-1}(1 - p_k)\f$), the weighted tables are \f$W_k^{(K)} = \ell_{1, k} G_k^{(K)}\f$, and the component has no marginal density term. Derivatives go up to order \f$4\f$, and there is no evaluator along triples of directions, so the cubic correction of a kinked penalty is refused. A copula whose margins are all continuous and that is not wrapped uses the uncensored continuous route with the same result to the last bit.
+
 ## Derivative blocks and simulation
 
-`logpdf_dk<K, A...>(state, y, par, idx, out, w)` supports \f$K = 0\f$ with dense order \f$A \in \{0, 1, 2\}\f$ (returning the scalar value, the gradient of length \f$P\f$, or the packed lower-triangular Hessian indexed by `packed_index(i, j)`), and returns `false` when \f$K \ge 1\f$ because there are no indexed parameters. `logpdf_dy_dk<J, K, A...>()` forwards to `logpdf_dk<0, A...>()` when \f$J = K = 0\f$, returns `false` when \f$K \ge 1\f$, and for `J = 1, K = 0, A = 0` computes the gradient in \f$y\f$:
+`logpdf_dk<K, A...>(state, y, par, idx, out, w)` supports \f$K = 0\f$ with dense order \f$A \in \{0, 1, 2\}\f$ (returning the scalar value, the gradient of length \f$P\f$, or the packed lower-triangular Hessian indexed by `packed_index(i, j)`), and returns `false` when \f$K \ge 1\f$ because there are no indexed parameters. `logpdf_dy_dk<J, K, A...>()` forwards to `logpdf_dk<0, A...>()` when \f$J = K = 0\f$, returns `false` when \f$K \ge 1\f$, and returns `false` for `J = 1, K = 0, A = 0` when a law in `D...` is discrete; otherwise for `J = 1, K = 0, A = 0` it computes the gradient in \f$y\f$:
 \f[
 \frac{\partial \ell}{\partial y_k} = \frac{\partial \log f_k(y_k; \theta_k)}{\partial y_k} + (z_k - \ell_{1, k}) \frac{\partial z_k}{\partial y_k}, \qquad \frac{\partial z_k}{\partial y_k} = \exp\!\left(\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\right),
 \f]
@@ -180,6 +194,20 @@ The first four cases have \f$5\f$ points each and \f$\nu\f$ between \f$1.5\f$ an
 
 In `tests/distrib/test_student_copula_law.cpp`, with `student_t1` components that share the degrees of freedom of the copula the law is the multivariate Student \f$t\f$, and all the outputs along the common directions agree with its kernel within \f$1.3 \times 10^{-12}\f$. The relative distance of the value and of every derivative in the other parameters from the Gaussian copula is at most \f$7.7 \times 10^{-3}\f$ at \f$\nu = 10^4\f$ and \f$7.7 \times 10^{-5}\f$ at \f$\nu = 10^6\f$, as an error of order \f$1 / \nu\f$ requires.
 
+### Components known on one side only
+
+Reference values in `tests/data/reference/distrib_copula_censored.csv` (\f$26\f$ units) are generated by `tools/reference/distrib_copula_censored.py` using `mpmath` at \f$260\f$ decimal digits, with the probability of the events and its derivatives computed through a Taylor polynomial of degree \f$5\f$ built at \f$90\f$ digits; the \f$26\f$ values also agree with a direct integral of the conditional density within the rounding of the stored number. Worst errors measured on `gcc` (the same at \f$1\f$, \f$2\f$, \f$4\f$, and \f$8\f$ threads), in units of \f$2^{-52}\f$ of the largest entry of each output:
+
+| Components; matrix | units | `value` | `d1` | `d2` | `c3` | `C` | `n` |
+|---|---|---|---|---|---|---|---|
+| Gaussian, gamma; free correlation; censored | 5 | 1.6 | 6.7 | 30.5 | 121.8 | 112.5 | 330.6 |
+| Weibull, Student \f$t\f$, gamma; free correlation; censored | 5 | 1.3 | 5.9 | 12.1 | 31.2 | 33.4 | 53.4 |
+| Gaussian, gamma, Gaussian, gamma; free correlation; censored | 1 | 0.6 | 0.9 | 2.4 | 13.3 | 2.2 | 9.9 |
+| gamma, Student \f$t\f$, Gaussian; inverse of the matrix; censored | 4 | 1.9 | 3.0 | 8.4 | 48.4 | 9.4 | 52.5 |
+| Gaussian, Bernoulli, gamma; free correlation (\f$\Pr(1)\f$ down to \f$10^{-8}\f$) | 5 | 1.3 | 1.9 | 4.8 | 12.9 | 14.3 | 24.5 |
+| Bernoulli, gamma, Bernoulli; free correlation | 3 | 0.6 | 2.4 | 5.4 | 4.4 | 6.7 | 27.1 |
+| the same, gamma censored | 3 | 1.7 | 2.8 | 8.6 | 27.4 | 52.5 | 229.3 |
+
 ## Example
 
 The following example constructs a two-dimensional copula with `gamma1_distrib` and `weibull_distrib` margins and `unstructured_corr_pdmat`, evaluates the log-density and its gradient on the host, and simulates `n_units` observations inside a Kokkos kernel:
@@ -231,9 +259,45 @@ void copula_density_and_rng(int n_units, std::uint64_t seed) {
 }
 \endcode
 
+The following example constructs a Gaussian copula with `gamma1_distrib` and `bernoulli_distrib` margins, evaluates it at a binary observation, and evaluates its `mv_censored` wrapper with a left-censored gamma component:
+
+\code{.cpp}
+#include <laplace/distrib/bernoulli.hpp>
+#include <laplace/distrib/elliptical_copula.hpp>
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/distrib/mv_censored.hpp>
+#include <laplace/pdmat/unstructured.hpp>
+
+#include <vector>
+
+void censored_binary_copula() {
+  namespace ld = laplace::distrib;
+  namespace lp = laplace::pdmat;
+
+  using Copula = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<lp::unstructured_corr_pdmat>,
+                                               ld::gamma1_distrib, ld::bernoulli_distrib>;
+  const Copula law(lp::unstructured_corr_pdmat(2), {0, 1});
+  const auto censored = ld::mv_censored(law);
+
+  const double par[4] = {2.0, 0.5, 0.3, 0.4};
+  const double y_bin[2] = {1.8, 1.0};
+  const double rec_cen[4] = {0.0, 1.0, 1.5, 1.0};
+
+  std::vector<double> w1(law.state_size());
+  const double v1 = law.logpdf(law.theta_state(nullptr, w1.data()), y_bin, par);
+
+  const ld::mv_unit_kernel<ld::mv_censored_distrib<Copula>> c_kern(censored);
+  std::vector<double> w2(c_kern.scratch_size(0, 0));
+  const auto u = c_kern.prepare(rec_cen, par, 0, 0, w2.data());
+  const double v2 = c_kern.value(u);
+  (void)v1;
+  (void)v2;
+}
+\endcode
+
 ## Module types
 
-- \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>" — Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins
+- \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib\<E, D...\>" — Gaussian or Student \f$t\f$ copula distribution with heterogeneous continuous univariate margins, and binary ones for the Gaussian copula
 - \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<elliptical_copula_distrib\<E, D...\>\>" — specialized unit-derivative kernels for the two copulas
 
 ## References

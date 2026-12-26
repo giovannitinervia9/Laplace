@@ -257,6 +257,8 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_copula_unit_covariance.cpp
   distrib/test_copula_unit_precision.cpp
   distrib/test_copula_unit_missing.cpp
+  distrib/test_copula_unit_censored.cpp
+  distrib/test_copula_unit_binary.cpp
   distrib/test_student_copula_unit_missing.cpp
   distrib/test_copula_law.cpp
   distrib/test_student_copula_unit_covariance.cpp
@@ -391,6 +393,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_student_copula_inst_outer4.cpp
   engine/test_student_copula_fit.cpp
   engine/test_copula_missing.cpp
+  engine/test_copula_censored.cpp
+  engine/test_copula_binary.cpp
   engine/test_vector_start.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp

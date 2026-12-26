@@ -31,6 +31,16 @@
 // Missing components (a NaN of y): `inner` is then the kernel of the observed components, at a
 // response that is 0 where y is observed and NaN elsewhere. It does not depend on the mu_k of a
 // missing component; G_k, W_k and the marginal term of that component are 0.
+//
+// Components known on one side only (censored or binary): a component known as an event
+// X_k <= z_k(c) or X_k > z_k(c) enters the inner mv_censored_distrib Gaussian kernel with location
+// mu_k = -z_k(c) and inner record (lower, upper):
+//   observed:      (0, 0)
+//   X_k <= z_k(c): (-inf, 0)
+//   X_k > z_k(c):  (0, +inf)
+//   missing:       (NaN, NaN).
+// Its tables are G_k^(K) = -z_k^(K)(c), K = 1..4, and W_k^(K) = l1[k] G_k^(K) (fill_W of
+// block_chain_unit); it has no marginal term log f_k + z_k^2 / 2 + log(2 pi) / 2.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -114,31 +124,33 @@ LAPLACE_HD void fill_margin_W4(int pk, double e, const double* g1, const double*
   }
 }
 
-}  // namespace detail_copula_unit
-
-/**
- * \ingroup distrib_elliptical_copula
- * \brief Specialized unit-derivative kernel for `elliptical_copula_distrib<E, D...>`.
- *
- * Composes the unstructured log-Cholesky Gaussian unit kernel with the marginal
- * normal-score transformations and `pdmat::log_cholesky_map<S>`.
- *
- * \tparam E Elliptical Gaussian coupling (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`).
- * \tparam D Univariate continuous margin distribution types.
- */
-template <class E, class... D>
-struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
-    : detail_block_chain::block_chain_unit<mv_unit_incomplete_kernel<typename detail_copula::elliptical_part<E>::inner_law>,
-                                           elliptical_copula_distrib<E, D...>::max_dim +
-                                               detail_mv_unit::lambda_blocks<typename detail_copula::elliptical_part<
-                                                   E>::structure_type>::capacity(elliptical_copula_distrib<E, D...>::max_dim)> {
-  using distrib_type = elliptical_copula_distrib<E, D...>;
-  using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
-  using inner_law_type = typename detail_copula::elliptical_part<E>::inner_law;
-  using inner_kernel_type = mv_unit_incomplete_kernel<inner_law_type>;
-  static constexpr int max_dim = distrib_type::max_dim;
+template <class Law>
+struct gaussian_unit_types {
+  using part = detail_copula::elliptical_part<typename Law::elliptical_type>;
+  using structure_type = typename Law::structure_type;
+  using inner_law_type = typename part::inner_law;
+  static constexpr bool ends = distrib_is_censored<Law>();      // the record holds 2 d numbers
+  static constexpr bool intervals = ends || Law::has_discrete;  // some component may be known on one side only
+  using inner_unit_law = std::conditional_t<intervals, mv_censored_distrib<inner_law_type>, inner_law_type>;
+  using inner_kernel_type = mv_unit_incomplete_kernel<inner_unit_law>;
   using blocks_type = detail_mv_unit::lambda_blocks<structure_type>;
-  using chain_type = detail_block_chain::block_chain_unit<inner_kernel_type, max_dim + blocks_type::capacity(max_dim)>;
+  using chain_type =
+      detail_block_chain::block_chain_unit<inner_kernel_type, Law::max_dim + blocks_type::capacity(Law::max_dim)>;
+};
+
+template <class Law>
+struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
+  using types = gaussian_unit_types<Law>;
+  using distrib_type = Law;
+  using structure_type = typename types::structure_type;
+  using inner_law_type = typename types::inner_law_type;
+  using inner_unit_law = typename types::inner_unit_law;
+  using inner_kernel_type = typename types::inner_kernel_type;
+  static constexpr bool ends = types::ends;
+  static constexpr bool intervals = types::intervals;
+  static constexpr int max_dim = distrib_type::max_dim;
+  using blocks_type = typename types::blocks_type;
+  using chain_type = typename types::chain_type;
 
   /// Whether `prepare()` can keep the table of the matrix between units.
   static constexpr bool keeps_table = true;
@@ -154,9 +166,11 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     const double* par = nullptr;
     int d = 0;
     int m = 0;
+    bool refused = false;  // a record that the law does not admit
 
     double* z = nullptr;
     double* fk = nullptr;
+    /// Response of the inner kernel: `d` numbers, or `2 d` ends.
     double* zeros = nullptr;
     double* s = nullptr;
     double* G_d = nullptr;
@@ -172,7 +186,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
    * \param may_miss Whether a response may hold a NaN: the unit is then the log-density of its observed components.
    * With `false` a NaN gives the value \f$-\infty\f$.
    */
-  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l, bool may_miss = false) : law(l), missing(may_miss) {}
+  LAPLACE_HD explicit gaussian_unit_kernel(const distrib_type& l, bool may_miss = false) : law(l), missing(may_miss) {}
 
   /// Total number of scalar parameters \f$P = \sum_k p_k + q\f$.
   LAPLACE_HD int param_size() const { return law.param_size(0); }
@@ -185,7 +199,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
   /**
    * \brief Prepare per-unit state in caller workspace `w`.
-   * \param y Observation vector of length `law.dim()`.
+   * \param y Observation vector of length `law.dim()`, or `2 * law.dim()` ends for a censored copula.
    * \param par Parameter vector \f$(\theta_0, \dots, \theta_{d-1}, \eta)\f$ of length `param_size()`.
    * \param order Highest derivative order to be evaluated (\f$0 \le \text{order} \le 4\f$).
    * \param A Number of directions \f$A \ge 0\f$.
@@ -207,59 +221,86 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     detail_mv_unit::fill_lambda_table(map, par + u.o[d], order, u.key, u.G_d, u.map_w, reuse);
     for (int i = 0; i < m; ++i) u.s[d + i] = u.G_d[i];
 
+    int one_sided = 0;
     for (int k = 0; k < d; ++k) {
-      u.zeros[k] = 0.0;
-      const double yk = y[k];
       const double* thk = par + u.o[k];
-      if (missing && yk != yk) {
-        u.zeros[k] = yk;
-        u.fk[k] = u.z[k] = u.s[k] = 0.0;
-        for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) u.G[k][i] = 0.0;
-        continue;
+      const double yk = y[k];
+      double upper = yk;
+      if constexpr (ends) {
+        upper = y[d + k];
       }
+      set_response(u, k, 0.0, 0.0);
+      u.fk[k] = u.z[k] = u.s[k] = 0.0;
       law.prototypes.visit(law.margin[k], [&](const auto& proto) {
         using Dk = std::remove_cvref_t<decltype(proto)>;
         const Dk dk = detail_copula::make_law(proto, thk);
-        const double fk = dk.logpdf(yk);
-        const double zk = distrib_normal_score(dk, yk);
-        const bool ok = (fk > -distrib_infinity) && (fk < distrib_infinity) && (zk > -distrib_infinity) &&
-                        (zk < distrib_infinity);
-        if (!ok) {
+        using detail_copula::component_event;
+        component_event event = component_event::observed;
+        double end = yk;
+        if (!ends && yk != yk) {
+          event = missing ? component_event::missing : component_event::impossible;
+        } else if constexpr (intervals) {
+          const auto r = detail_copula::read_component(dk, yk, upper);
+          event = r.event;
+          end = r.end;
+        }
+        if (event == component_event::observed) {
+          if constexpr (Dk::kind == distrib_kind::continuous) {
+            const double fk = dk.logpdf(yk);
+            const double zk = distrib_normal_score(dk, yk);
+            const bool ok = (fk > -distrib_infinity) && (fk < distrib_infinity) && (zk > -distrib_infinity) &&
+                            (zk < distrib_infinity);
+            if (!ok) {
+              u.valid = false;
+              u.fk[k] = -distrib_infinity;
+              return;
+            }
+            u.fk[k] = fk;
+            u.z[k] = zk;
+            u.s[k] = -zk;
+            fill_score(dk, yk, zk, order, u.G[k]);
+          }
+        } else if (event == component_event::left || event == component_event::right) {
+          const double zk = distrib_normal_score(dk, end);
+          if ((event == component_event::left && zk == distrib_infinity) ||
+              (event == component_event::right && zk == -distrib_infinity)) {
+            set_response(u, k, math::detail::quiet_nan(), math::detail::quiet_nan());
+            for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) u.G[k][i] = 0.0;
+          } else if (!(zk > -distrib_infinity && zk < distrib_infinity)) {
+            u.valid = false;
+            u.fk[k] = -distrib_infinity;
+          } else {
+            if (event == component_event::left) {
+              set_response(u, k, -distrib_infinity, 0.0);
+            } else {
+              set_response(u, k, 0.0, distrib_infinity);
+            }
+            u.z[k] = zk;
+            u.s[k] = -zk;
+            fill_score(dk, end, zk, order, u.G[k]);
+            ++one_sided;
+          }
+        } else if (event == component_event::missing) {
+          set_response(u, k, math::detail::quiet_nan(), math::detail::quiet_nan());
+          for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) u.G[k][i] = 0.0;
+        } else if (event == component_event::impossible) {
           u.valid = false;
           u.fk[k] = -distrib_infinity;
-          u.z[k] = 0.0;
-          u.s[k] = 0.0;
-          return;
-        }
-        u.fk[k] = fk;
-        u.z[k] = zk;
-        u.s[k] = -zk;
-        if (order >= 1) {
-          constexpr int Pk = Dk::n_params;
-          double* gk = u.G[k];
-          const sym_tensor<Pk, 1> z1 = distrib_normal_score_d1(dk, yk, zk);
-          for (int i = 0; i < sym_tensor_size(Pk, 1); ++i) gk[i] = -z1[i];
-          if (order >= 2) {
-            const sym_tensor<Pk, 2> z2 = distrib_normal_score_d2(dk, yk, zk, z1);
-            double* g2 = gk + detail_block_chain::block_order_offset(Pk, 2);
-            for (int i = 0; i < sym_tensor_size(Pk, 2); ++i) g2[i] = -z2[i];
-            if (order >= 3) {
-              const sym_tensor<Pk, 3> z3 = distrib_normal_score_d3(dk, yk, zk, z1, z2);
-              double* g3 = gk + detail_block_chain::block_order_offset(Pk, 3);
-              for (int i = 0; i < sym_tensor_size(Pk, 3); ++i) g3[i] = -z3[i];
-              if (order >= 4) {
-                const sym_tensor<Pk, 4> z4 = distrib_normal_score_d4(dk, yk, zk, z1, z2, z3);
-                double* g4 = gk + detail_block_chain::block_order_offset(Pk, 4);
-                for (int i = 0; i < sym_tensor_size(Pk, 4); ++i) g4[i] = -z4[i];
-              }
-            }
-          }
+        } else {
+          u.valid = false;
+          u.refused = true;
         }
       });
     }
+    if constexpr (intervals) {
+      if (one_sided > detail_mv_unit::max_censored) {
+        u.valid = false;
+        u.refused = true;
+      }
+    }
 
     const inner_kernel_type inner = inner_kernel(d);
-    u.inner = inner.prepare(u.zeros, u.s, order, A, u.inner_w);
+    if (u.valid || !intervals) u.inner = inner.prepare(u.zeros, u.s, order, A, u.inner_w);
 
     if (order >= 1 && u.valid) {
       inner.d1(u.inner, u.l1);
@@ -267,36 +308,42 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
       for (int k = 0; k < d; ++k) {
         const double yk = y[k];
         const double* thk = par + u.o[k];
-        if (missing && yk != yk) {
+        if (u.zeros[k] != u.zeros[k]) {
           double* Wk = this->W_ptr(u, k, 1);
           for (int i = 0; i < chain_type::table_size(1, u.p[k], order); ++i) Wk[i] = 0.0;
+          continue;
+        }
+        if (!observed(u, k)) {
+          this->fill_W(u, k);
           continue;
         }
         const double ek = u.z[k] - u.l1[k];
         law.prototypes.visit(law.margin[k], [&](const auto& proto) {
           using Dk = std::remove_cvref_t<decltype(proto)>;
-          constexpr int Pk = Dk::n_params;
-          const Dk dk = detail_copula::make_law(proto, thk);
-          const double* g1 = this->G_ptr(u, k, 1);
-          const sym_tensor<Pk, 1> f1 = detail_normal_score::eval_logpdf_dy_dk<0, 1>(dk, yk);
-          detail_copula_unit::fill_margin_W1(Pk, ek, g1, f1.v, this->W_ptr(u, k, 1));
-          if (order >= 2) {
-            const double* g2 = this->G_ptr(u, k, 2);
-            const sym_tensor<Pk, 2> f2 = detail_normal_score::eval_logpdf_dy_dk<0, 2>(dk, yk);
-            detail_copula_unit::fill_margin_W2(Pk, ek, g1, g2, f2.v, this->W_ptr(u, k, 2));
-          }
-          if (order >= 3) {
-            const double* g2 = this->G_ptr(u, k, 2);
-            const double* g3 = this->G_ptr(u, k, 3);
-            const sym_tensor<Pk, 3> f3 = detail_normal_score::eval_logpdf_dy_dk<0, 3>(dk, yk);
-            detail_copula_unit::fill_margin_W3(Pk, ek, g1, g2, g3, f3.v, this->W_ptr(u, k, 3));
-          }
-          if (order >= 4) {
-            const double* g2 = this->G_ptr(u, k, 2);
-            const double* g3 = this->G_ptr(u, k, 3);
-            const double* g4 = this->G_ptr(u, k, 4);
-            const sym_tensor<Pk, 4> f4 = detail_normal_score::eval_logpdf_dy_dk<0, 4>(dk, yk);
-            detail_copula_unit::fill_margin_W4(Pk, ek, g1, g2, g3, g4, f4.v, this->W_ptr(u, k, 4));
+          if constexpr (Dk::kind == distrib_kind::continuous) {
+            constexpr int Pk = Dk::n_params;
+            const Dk dk = detail_copula::make_law(proto, thk);
+            const double* g1 = this->G_ptr(u, k, 1);
+            const sym_tensor<Pk, 1> f1 = detail_normal_score::eval_logpdf_dy_dk<0, 1>(dk, yk);
+            detail_copula_unit::fill_margin_W1(Pk, ek, g1, f1.v, this->W_ptr(u, k, 1));
+            if (order >= 2) {
+              const double* g2 = this->G_ptr(u, k, 2);
+              const sym_tensor<Pk, 2> f2 = detail_normal_score::eval_logpdf_dy_dk<0, 2>(dk, yk);
+              detail_copula_unit::fill_margin_W2(Pk, ek, g1, g2, f2.v, this->W_ptr(u, k, 2));
+            }
+            if (order >= 3) {
+              const double* g2 = this->G_ptr(u, k, 2);
+              const double* g3 = this->G_ptr(u, k, 3);
+              const sym_tensor<Pk, 3> f3 = detail_normal_score::eval_logpdf_dy_dk<0, 3>(dk, yk);
+              detail_copula_unit::fill_margin_W3(Pk, ek, g1, g2, g3, f3.v, this->W_ptr(u, k, 3));
+            }
+            if (order >= 4) {
+              const double* g2 = this->G_ptr(u, k, 2);
+              const double* g3 = this->G_ptr(u, k, 3);
+              const double* g4 = this->G_ptr(u, k, 4);
+              const sym_tensor<Pk, 4> f4 = detail_normal_score::eval_logpdf_dy_dk<0, 4>(dk, yk);
+              detail_copula_unit::fill_margin_W4(Pk, ek, g1, g2, g3, g4, f4.v, this->W_ptr(u, k, 4));
+            }
           }
         });
       }
@@ -313,11 +360,11 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
   /// Evaluate the copula log-density \f$\ell(y; \mathrm{par})\f$.
   LAPLACE_HD double value(const unit_type& u) const {
-    if (!u.valid) return -distrib_infinity;
+    if (!u.valid) return u.refused ? math::detail::quiet_nan() : -distrib_infinity;
     const inner_kernel_type inner = inner_kernel(u.d);
     double s = inner.value(u.inner);
     for (int k = 0; k < u.d; ++k) {
-      if (missing && u.y[k] != u.y[k]) continue;
+      if (!observed(u, k)) continue;
       s += u.fk[k] + 0.5 * u.z[k] * u.z[k] + detail_normal_score::half_log_2pi;
     }
     return s;
@@ -345,7 +392,48 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
 
  private:
   LAPLACE_HD inner_kernel_type inner_kernel(int d) const {
-    return inner_kernel_type(inner_law_type{detail_mv_unit::log_chol{d}}, missing);
+    return inner_kernel_type(inner_unit_law(inner_law_type{detail_mv_unit::log_chol{d}}), missing);
+  }
+
+  LAPLACE_HD void set_response(unit_type& u, int k, double lower, double upper) const {
+    u.zeros[k] = lower;
+    if constexpr (intervals) {
+      u.zeros[u.d + k] = upper;
+    } else {
+      (void)upper;
+    }
+  }
+
+  LAPLACE_HD bool observed(const unit_type& u, int k) const {
+    if constexpr (intervals) {
+      return u.zeros[k] == 0.0 && u.zeros[u.d + k] == 0.0;
+    } else {
+      return u.zeros[k] == 0.0;
+    }
+  }
+
+  template <class Dk>
+  LAPLACE_HD static void fill_score(const Dk& dk, double c, double zk, int order, double* gk) {
+    if (order >= 1) {
+      constexpr int Pk = Dk::n_params;
+      const sym_tensor<Pk, 1> z1 = distrib_normal_score_d1(dk, c, zk);
+      for (int i = 0; i < sym_tensor_size(Pk, 1); ++i) gk[i] = -z1[i];
+      if (order >= 2) {
+        const sym_tensor<Pk, 2> z2 = distrib_normal_score_d2(dk, c, zk, z1);
+        double* g2 = gk + detail_block_chain::block_order_offset(Pk, 2);
+        for (int i = 0; i < sym_tensor_size(Pk, 2); ++i) g2[i] = -z2[i];
+        if (order >= 3) {
+          const sym_tensor<Pk, 3> z3 = distrib_normal_score_d3(dk, c, zk, z1, z2);
+          double* g3 = gk + detail_block_chain::block_order_offset(Pk, 3);
+          for (int i = 0; i < sym_tensor_size(Pk, 3); ++i) g3[i] = -z3[i];
+          if (order >= 4) {
+            const sym_tensor<Pk, 4> z4 = distrib_normal_score_d4(dk, c, zk, z1, z2, z3);
+            double* g4 = gk + detail_block_chain::block_order_offset(Pk, 4);
+            for (int i = 0; i < sym_tensor_size(Pk, 4); ++i) g4[i] = -z4[i];
+          }
+        }
+      }
+    }
   }
 
   LAPLACE_HD int carve(int order, int A, double* w, unit_type& u) const {
@@ -364,7 +452,7 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     u.key = carve_slice(w, off, detail_mv_unit::lambda_key_size(q));
     u.z = carve_slice(w, off, d);
     u.fk = carve_slice(w, off, d);
-    u.zeros = carve_slice(w, off, d);
+    u.zeros = carve_slice(w, off, intervals ? 2 * d : d);
     u.s = carve_slice(w, off, u.N);
     u.G_d = carve_slice(w, off, map.table_size(order));
     u.map_w = carve_slice(w, off, map.scratch_size(order));
@@ -374,6 +462,34 @@ struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
     chain_type::carve(u, order, A, w, off);
     return off;
   }
+};
+
+}  // namespace detail_copula_unit
+
+/**
+ * \ingroup distrib_elliptical_copula
+ * \brief Specialized unit-derivative kernel for `elliptical_copula_distrib<E, D...>`.
+ *
+ * Composes the unstructured log-Cholesky Gaussian unit kernel with the marginal
+ * normal-score transformations and `pdmat::log_cholesky_map<S>`.
+ *
+ * \tparam E Elliptical Gaussian coupling (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`).
+ * \tparam D Univariate margin distribution types.
+ */
+template <class E, class... D>
+struct mv_unit_kernel<elliptical_copula_distrib<E, D...>>
+    : detail_copula_unit::gaussian_unit_kernel<elliptical_copula_distrib<E, D...>> {
+  using distrib_type = elliptical_copula_distrib<E, D...>;
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l, bool may_miss = false)
+      : detail_copula_unit::gaussian_unit_kernel<distrib_type>(l, may_miss) {}
+};
+
+template <class E, class... D>
+struct mv_unit_kernel<mv_censored_distrib<elliptical_copula_distrib<E, D...>>>
+    : detail_copula_unit::gaussian_unit_kernel<mv_censored_distrib<elliptical_copula_distrib<E, D...>>> {
+  using distrib_type = mv_censored_distrib<elliptical_copula_distrib<E, D...>>;
+  LAPLACE_HD explicit mv_unit_kernel(const distrib_type& l, bool may_miss = false)
+      : detail_copula_unit::gaussian_unit_kernel<distrib_type>(l, may_miss) {}
 };
 
 // The kernel of a copula, Gaussian or Student t, reads its missing components itself.
@@ -386,6 +502,14 @@ struct mv_unit_incomplete_kernel<elliptical_copula_distrib<E, D...>> : mv_unit_k
   static constexpr bool admits = true;
   LAPLACE_HD mv_unit_incomplete_kernel(const elliptical_copula_distrib<E, D...>& law, bool may_miss)
       : mv_unit_kernel<elliptical_copula_distrib<E, D...>>(law, may_miss) {}
+};
+template <class E, class... D>
+struct mv_unit_incomplete_kernel<mv_censored_distrib<elliptical_copula_distrib<E, D...>>>
+    : mv_unit_kernel<mv_censored_distrib<elliptical_copula_distrib<E, D...>>> {
+  static constexpr bool admits = true;
+  LAPLACE_HD mv_unit_incomplete_kernel(const mv_censored_distrib<elliptical_copula_distrib<E, D...>>& law,
+                                       bool may_miss)
+      : mv_unit_kernel<mv_censored_distrib<elliptical_copula_distrib<E, D...>>>(law, may_miss) {}
 };
 
 }  // namespace laplace::distrib

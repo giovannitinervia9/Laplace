@@ -22,6 +22,77 @@
 
 namespace laplace::distrib {
 
+namespace detail_mv_unit {
+
+// How a law reads the two ends of one component of a unit, for mv_censored_distrib<D>. A specialization sets
+// `available = true` and gives `static int state(const D& law, int j, double lower, double upper)` (host) with the
+// codes of component_code.
+template <class D>
+struct censored_component {
+  static constexpr bool available = false;
+};
+
+struct component_code {
+  static constexpr int invalid = -1, observed = 0, censored = 1, missing = 2, two_ends = 3, impossible = 4;
+};
+
+template <class D>
+  requires(std::is_same_v<D, mvgaussian1_distrib<log_chol>> || std::is_same_v<D, mvgaussian2_distrib<log_chol>>)
+struct censored_component<D> {
+  static constexpr bool available = true;
+  static constexpr const char* counted = "censored components";  // what the limit of max_censored counts, for the messages
+  static int state(const D&, int, double lower, double upper) {
+    return censored_gaussian<false>::component_state(lower, upper);
+  }
+};
+
+template <class State>
+void check_unit_records(const char* name, bool ends, int d, int n, int size, const double* record, const int* unit,
+                        const char* counted, State&& state) {
+  auto refuse = [name](const std::string& what) { throw std::invalid_argument(std::string(name) + ": " + what); };
+  if (ends) {
+    if (size != 2 * d)
+      refuse("a unit needs " + std::to_string(d) + " lower ends, in the response, and as many upper ends, in the data "
+             "fields; its record has " + std::to_string(size) + " numbers");
+  } else {
+    if (size != d)
+      refuse("a unit needs " + std::to_string(d) + " numbers; its record has " + std::to_string(size));
+  }
+  std::vector<char> seen(static_cast<std::size_t>(d), 0);
+  for (int i = 0; i < n; ++i) {
+    const double* const lower = record + static_cast<std::size_t>(i) * size;
+    const double* const upper = ends ? lower + d : lower;
+    const std::string who = "unit " + std::to_string(unit != nullptr ? unit[i] : i);
+    int k = 0;
+    for (int j = 0; j < d; ++j) {
+      const int st = state(j, lower[j], upper[j]);
+      const std::string where = who + ", component " + std::to_string(j) + ": ";
+      if (st < 0) {
+        if (lower[j] != lower[j])
+          refuse(where + "the lower end is NaN and the upper end is finite; a left-censored value has the lower end "
+                 "-inf, a missing one no finite upper end");
+        if (upper[j] != upper[j]) refuse(where + "the upper end is NaN");
+        if (lower[j] > upper[j]) refuse(where + "the lower end is above the upper one");
+        refuse(where + "both ends are the same infinity");
+      }
+      if (st == component_code::two_ends)
+        refuse(where + "both ends are finite and inside the support of the component's law; one side must be open in this version");
+      if (st == component_code::impossible)
+        refuse(where + (ends ? "no value of the component's law lies in the interval"
+                             : "the value is not one of the component's law"));
+      if (st != component_code::missing) seen[j] = 1;
+      if (st == component_code::censored) ++k;
+    }
+    if (k > max_censored)
+      refuse(who + " has " + std::to_string(k) + " " + counted + "; at most " + std::to_string(max_censored) +
+             " are admitted");
+  }
+  for (int j = 0; n > 0 && j < d; ++j)
+    if (!seen[j]) refuse("component " + std::to_string(j) + " is missing in every unit");
+}
+
+}  // namespace detail_mv_unit
+
 /**
  * \ingroup distrib_mv_censored
  * \brief A multivariate Gaussian law for units with exact, left-, right- and interval-censored components.
@@ -31,15 +102,18 @@ namespace laplace::distrib {
  * a lower end \f$-\infty\f$ or an upper end \f$+\infty\f$ leaves that side open. A component is missing when both
  * sides are open, a NaN lower end counting as open if the upper one is not finite.
  *
+ * Over a copula the ends are on the scale of the response, and a component whose two ends are finite and inside the
+ * support of its law is refused.
+ *
  * The law of the parameters, the start and the matrix structure are those of `D`. It declares no expected information.
  *
- * \tparam D `mvgaussian1_distrib` or `mvgaussian2_distrib` over `unstructured_pdmat<log_cholesky_bijector>`.
+ * \tparam D `mvgaussian1_distrib` or `mvgaussian2_distrib` over `unstructured_pdmat<log_cholesky_bijector>`, or an
+ * `elliptical_copula_distrib` with a Gaussian copula.
  */
 template <class D>
 struct mv_censored_distrib : D {
-  static_assert(std::is_same_v<D, mvgaussian1_distrib<detail_mv_unit::log_chol>> ||
-                    std::is_same_v<D, mvgaussian2_distrib<detail_mv_unit::log_chol>>,
-                "mv_censored_distrib needs a multivariate Gaussian over a log-Cholesky matrix");
+  static_assert(detail_mv_unit::censored_component<D>::available,
+                "mv_censored_distrib needs a multivariate Gaussian over a log-Cholesky matrix or a Gaussian copula");
 
   /// The law of the uncensored response.
   using uncensored_type = D;
@@ -82,7 +156,9 @@ struct mv_censored_distrib : D {
    *
    * Throws `std::invalid_argument`, with the unit and the component, for a record without upper ends, a NaN lower end
    * with a finite upper one, a NaN upper end with a finite or infinite lower one, a lower end above the upper, equal
-   * infinite ends, a unit with more than `max_censored` censored components, or a component missing in every unit.
+   * infinite ends, both ends finite and inside the support of the component's law (over a copula), an interval
+   * containing no value of the component's law, a unit with more than `max_censored` censored components, or a
+   * component missing in every unit.
    *
    * \param n Number of units.
    * \param size Doubles of a record.
@@ -90,37 +166,11 @@ struct mv_censored_distrib : D {
    * \param unit Number of each record's unit, for the messages, or `nullptr` for the row itself.
    */
   void check_records(int n, int size, const double* record, const int* unit) const {
-    const int d = this->dim();
-    auto refuse = [](const std::string& what) { throw std::invalid_argument("mv_censored_distrib: " + what); };
-    if (size != 2 * d)
-      refuse("a unit needs " + std::to_string(d) + " lower ends, in the response, and as many upper ends, in the data "
-             "fields; its record has " + std::to_string(size) + " numbers");
-    std::vector<char> seen(static_cast<std::size_t>(d), 0);
-    for (int i = 0; i < n; ++i) {
-      const double* const lower = record + static_cast<std::size_t>(i) * size;
-      const double* const upper = lower + d;
-      const std::string who = "unit " + std::to_string(unit != nullptr ? unit[i] : i);
-      int k = 0;
-      for (int j = 0; j < d; ++j) {
-        const int state = detail_mv_unit::censored_gaussian<false>::component_state(lower[j], upper[j]);
-        const std::string where = who + ", component " + std::to_string(j) + ": ";
-        if (state < 0) {
-          if (lower[j] != lower[j])
-            refuse(where + "the lower end is NaN and the upper end is finite; a left-censored value has the lower end "
-                   "-inf, a missing one no finite upper end");
-          if (upper[j] != upper[j]) refuse(where + "the upper end is NaN");
-          if (lower[j] > upper[j]) refuse(where + "the lower end is above the upper one");
-          refuse(where + "both ends are the same infinity");
-        }
-        if (state != 2) seen[j] = 1;
-        if (state == 1) ++k;
-      }
-      if (k > max_censored)
-        refuse(who + " has " + std::to_string(k) + " censored components; at most " + std::to_string(max_censored) +
-               " are admitted");
-    }
-    for (int j = 0; n > 0 && j < d; ++j)
-      if (!seen[j]) refuse("component " + std::to_string(j) + " is missing in every unit");
+    detail_mv_unit::check_unit_records("mv_censored_distrib", true, this->dim(), n, size, record, unit,
+                                       detail_mv_unit::censored_component<D>::counted,
+                                       [this](int j, double lower, double upper) {
+                                         return detail_mv_unit::censored_component<D>::state(*this, j, lower, upper);
+                                       });
   }
 };
 
@@ -220,6 +270,7 @@ struct mv_unit_kernel<mv_censored_distrib<D>> : detail_mv_unit::censored_unit_ke
 };
 
 template <class D>
+  requires mv_unit_has_triples<D>
 struct mv_unit_triples_rule<mv_censored_distrib<D>> : detail_mv_unit::censored_gaussian<detail_mv_unit::is_precision_form<D>> {
   static constexpr bool available = true;
   LAPLACE_HD explicit mv_unit_triples_rule(const mv_censored_distrib<D>& law)

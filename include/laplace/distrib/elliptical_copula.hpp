@@ -1,5 +1,6 @@
 // elliptical_copula_distrib<E, D...>: Gaussian or Student t copula with heterogeneous
-// univariate continuous margins chosen at runtime from the compiled list D...
+// continuous univariate margins, and binary ones for the Gaussian copula, chosen at
+// runtime from the compiled list D...
 //
 // With normal scores z_k = Phi^-1(F_k(y_k; theta_k)), z = (z_1, ..., z_d),
 // and correlation matrix R (from E = mvgaussian1_distrib<S> with S::unit_diagonal,
@@ -28,6 +29,7 @@
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
+#include <laplace/distrib/mv_censored.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/distrib/mvgaussian2.hpp>
 #include <laplace/distrib/mvstudent_t1.hpp>
@@ -139,21 +141,66 @@ template <class D>
 concept margin_declares_start = requires(const D& d, const std::vector<double>& y) { d.start_value(y); } ||
                                 requires(const D& d, const distrib_sample_summary& s) { d.start_value(s); };
 
-template <class D>
+template <class D, bool Student>
 constexpr void check_margin() {
-  static_assert(D::kind == distrib_kind::continuous,
-                "elliptical_copula_distrib: every margin must be a continuous distribution");
+  static_assert(D::kind == distrib_kind::continuous || !Student,
+                "elliptical_copula_distrib: every margin of a Student t copula must be a continuous distribution");
   static_assert(std::is_trivially_copyable_v<D>,
                 "elliptical_copula_distrib: every margin must be trivially copyable");
   static_assert(sizeof(D) >= static_cast<std::size_t>(D::n_params) * sizeof(double),
                 "elliptical_copula_distrib: every margin must store its parameters as its first doubles");
 }
 
+// What a unit says of one component: a point of a continuous law, or the event a < Y <= b, of which `end` is the finite
+// side when the other is open for the law.
+enum class component_event : int { observed, left, right, two_ends, missing, impossible, invalid };
+
+struct component_reading {
+  component_event event;
+  double end;
+};
+
+// Reads the ends [lower, upper] of a component with law dk.
+template <class Dk>
+LAPLACE_HD component_reading read_component(const Dk& dk, double lower, double upper) {
+  constexpr bool discrete = Dk::kind == distrib_kind::discrete;
+  const int s = detail_mv_unit::censored_gaussian<false>::component_state(lower, upper);
+  if (s < 0) return {component_event::invalid, 0.0};
+  if (s == 2) return {component_event::missing, 0.0};
+  if (s == 0 && !discrete) return {component_event::observed, lower};
+  const double a = discrete ? Kokkos::ceil(lower) - 1.0 : lower;
+  const double b = discrete ? Kokkos::floor(upper) : upper;
+  const double first = dk.support_lower(), last = dk.support_upper();
+  if (a >= b || a >= last || (discrete ? b < first : b <= first)) return {component_event::impossible, 0.0};
+  const bool open_below = discrete ? a < first : a <= first;  // the law has nothing at or below a
+  const bool open_above = b >= last;
+  if (open_below && open_above) return {component_event::missing, 0.0};
+  if (open_below) return {component_event::left, b};
+  if (open_above) return {component_event::right, a};
+  return {component_event::two_ends, 0.0};
+}
+
+LAPLACE_HD int component_code_of(component_event e) {
+  using code = detail_mv_unit::component_code;
+  switch (e) {
+    case component_event::observed: return code::observed;
+    case component_event::left:
+    case component_event::right: return code::censored;
+    case component_event::two_ends: return code::two_ends;
+    case component_event::missing: return code::missing;
+    case component_event::impossible: return code::impossible;
+    default: return code::invalid;
+  }
+}
+
+inline constexpr const char* one_sided_text = "components known on one side only, censored or binary";
+
 }  // namespace detail_copula
 
 /**
  * \ingroup distrib_elliptical_copula
- * \brief Gaussian or Student t copula distribution with continuous univariate margins selected from `D...`.
+ * \brief Gaussian or Student t copula distribution with continuous univariate margins, and binary ones for the Gaussian
+ * copula, selected from `D...`.
  *
  * Models \f$Y = (Y_1, \dots, Y_d)\f$ whose normal scores \f$z_k = \Phi^{-1}(F_k(Y_k; \theta_k))\f$
  * follow a zero-mean multivariate Gaussian with correlation matrix \f$R(\eta)\f$ (covariance form
@@ -167,17 +214,20 @@ constexpr void check_margin() {
  *
  * \tparam E Elliptical coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, `mvstudent_t1_distrib<S>` or
  * `mvstudent_t2_distrib<S>`).
- * \tparam D Compiled list of univariate continuous margin distribution types.
+ * \tparam D Compiled list of continuous univariate margins, and binary ones for the Gaussian copula.
  */
 template <class E, class... D>
 struct elliptical_copula_distrib {
+  using elliptical_type = E;
   using structure_type = typename detail_copula::elliptical_part<E>::structure_type;
   static constexpr bool precision = detail_copula::elliptical_part<E>::precision;
   /// Whether the copula is the Student t one, with the degrees of freedom \f$\nu\f$ as last parameter.
   static constexpr bool student = detail_copula::student_part<E>;
+  /// Whether a law of `D...` is discrete.
+  static constexpr bool has_discrete = ((D::kind == distrib_kind::discrete) || ...);
 
   static_assert(sizeof...(D) >= 1, "elliptical_copula_distrib: at least one margin type is required");
-  static_assert((true && ... && (detail_copula::check_margin<D>(), true)));
+  static_assert((true && ... && (detail_copula::check_margin<D, student>(), true)));
   static_assert(precision || structure_type::unit_diagonal,
                 "elliptical_copula_distrib: covariance form requires S::unit_diagonal");
   static_assert(!precision || detail_copula::has_unit_diagonal_inverse<structure_type>,
@@ -230,6 +280,7 @@ struct elliptical_copula_distrib {
         throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
       }
       margin[k] = codes[k];
+      check_discrete(k);
     }
   }
 
@@ -250,8 +301,47 @@ struct elliptical_copula_distrib {
       if (c < 0 || c >= static_cast<int>(sizeof...(D))) {
         throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
       }
-      margin[k++] = c;
+      margin[k] = c;
+      check_discrete(k);
+      ++k;
     }
+  }
+
+  /**
+   * \brief State code of component \p j for ends `[lower, upper]` (host).
+   * \param j Component index in \f$[0, d)\f$.
+   * \param lower Lower end of the interval.
+   * \param upper Upper end of the interval.
+   * \return One of the codes of `detail_mv_unit::component_code`.
+   */
+  int component_state(int j, double lower, double upper) const {
+    int code = detail_mv_unit::component_code::invalid;
+    prototypes.visit_host(margin[j], [&](const auto& proto) {
+      code = detail_copula::component_code_of(detail_copula::read_component(proto, lower, upper).event);
+    });
+    return code;
+  }
+
+  /**
+   * \brief Refuse the records of a sample that the law does not admit (host).
+   *
+   * Throws `std::invalid_argument`, with the unit and the component, for a record whose size is not `dim()`, a value
+   * that is not one of the component's law, a unit with more than `max_censored` (three) discrete components observed,
+   * or a component missing in every unit.
+   *
+   * \param n Number of units.
+   * \param size Doubles of a record.
+   * \param record The records, \f$n \times \mathrm{size}\f$ by rows.
+   * \param unit Number of each record's unit, for the messages, or `nullptr` for the row itself.
+   */
+  void check_records(int n, int size, const double* record, const int* unit) const
+    requires(has_discrete)
+  {
+    detail_mv_unit::check_unit_records("elliptical_copula_distrib", false, dim(), n, size, record, unit,
+                                       detail_copula::one_sided_text,
+                                       [this](int j, double lower, double upper) {
+                                         return component_state(j, lower, upper);
+                                       });
   }
 
   /// Observation dimension \f$d\f$.
@@ -302,7 +392,12 @@ struct elliptical_copula_distrib {
     return state_type{w};
   }
 
-  /// Evaluate the copula log-density at observation `y` and parameters `par`.
+  /**
+   * \brief Evaluate the copula log-density at observation `y` and parameters `par`.
+   *
+   * With a discrete component it is the logarithm of the density of the continuous components times the probability of
+   * the discrete ones given them.
+   */
   LAPLACE_HD double logpdf(const state_type& st, const double* y, const double* par) const {
     const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
     const auto u = kern.prepare(y, par, 0, 0, st.w);
@@ -357,7 +452,7 @@ struct elliptical_copula_distrib {
   /**
    * \brief Evaluate derivatives of the log-density with respect to \f$y\f$ (`J = 0` or `J = 1, A = 0`).
    *
-   * Returns `false` for `K >= 1`. For `J = 1, K = 0, A = 0`, computes
+   * Returns `false` for `K >= 1`, and `false` also for `J = 1` when a law of `D...` is discrete. For `J = 1, K = 0, A = 0`, computes
    * \f$\partial_{y_k} \ell = \partial_{y_k} \log f_k + (z_k - (R^{-1} z)_k) \frac{\partial z_k}{\partial y_k}\f$
    * for the Gaussian copula; for the Student t one the factor of \f$\partial z_k / \partial y_k\f$ is the derivative in
    * \f$z_k\f$ of \f$\log t_d(z; R, \nu) - \log t_\nu(z_k)\f$.
@@ -379,35 +474,45 @@ struct elliptical_copula_distrib {
     } else {
       static_assert(J == 1 && ord == 0,
                     "elliptical_copula_distrib::logpdf_dy_dk supports J = 0 or (J = 1, A = 0)");
-      (void)idx;
-      (void)w;
-      const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
-      const auto u = kern.prepare(y, par, 1, 0, st.w);
-      const int d = structure.dim;
-      if (!u.valid) {
-        const double nan = math::detail::quiet_nan();
-        for (int k = 0; k < d; ++k) out[k] = nan;
+      if constexpr (has_discrete) {
+        (void)st;
+        (void)y;
+        (void)par;
+        (void)idx;
+        (void)out;
+        (void)w;
+        return false;
+      } else {
+        (void)idx;
+        (void)w;
+        const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
+        const auto u = kern.prepare(y, par, 1, 0, st.w);
+        const int d = structure.dim;
+        if (!u.valid) {
+          const double nan = math::detail::quiet_nan();
+          for (int k = 0; k < d; ++k) out[k] = nan;
+          return true;
+        }
+        int off = 0;
+        for (int k = 0; k < d; ++k) {
+          const double yk = y[k];
+          double slope;  // (d l / d z_k) dz_k / dy_k
+          if constexpr (student) {
+            slope = kern.score_slope(u, k);
+          } else {
+            const double zk = u.z[k];
+            const double dz_dy = math::exp(u.fk[k] + 0.5 * zk * zk + detail_normal_score::half_log_2pi);
+            slope = (zk - u.l1[k]) * dz_dy;
+          }
+          prototypes.visit(margin[k], [&](const auto& proto) {
+            using Dk = std::remove_cvref_t<decltype(proto)>;
+            const Dk dk = detail_copula::make_law(proto, par + off);
+            out[k] = detail_normal_score::eval_logpdf_dy_dk<1, 0>(dk, yk)[0] + slope;
+            off += Dk::n_params;
+          });
+        }
         return true;
       }
-      int off = 0;
-      for (int k = 0; k < d; ++k) {
-        const double yk = y[k];
-        double slope;  // (d l / d z_k) dz_k / dy_k
-        if constexpr (student) {
-          slope = kern.score_slope(u, k);
-        } else {
-          const double zk = u.z[k];
-          const double dz_dy = math::exp(u.fk[k] + 0.5 * zk * zk + detail_normal_score::half_log_2pi);
-          slope = (zk - u.l1[k]) * dz_dy;
-        }
-        prototypes.visit(margin[k], [&](const auto& proto) {
-          using Dk = std::remove_cvref_t<decltype(proto)>;
-          const Dk dk = detail_copula::make_law(proto, par + off);
-          out[k] = detail_normal_score::eval_logpdf_dy_dk<1, 0>(dk, yk)[0] + slope;
-          off += Dk::n_params;
-        });
-      }
-      return true;
     }
   }
 
@@ -522,7 +627,33 @@ struct elliptical_copula_distrib {
       });
     }
   }
+
+ private:
+  void check_discrete(int k) const {
+    prototypes.visit_host(margin[k], [k](const auto& proto) {
+      using Dk = std::remove_cvref_t<decltype(proto)>;
+      if constexpr (Dk::kind == distrib_kind::discrete) {
+        if (proto.support_upper() - proto.support_lower() != 1.0)
+          throw std::invalid_argument("elliptical_copula_distrib: component " + std::to_string(k) +
+                                      " has a discrete law with more than two values, which is not in this version");
+      }
+    });
+  }
 };
+
+namespace detail_mv_unit {
+
+template <class E, class... D>
+  requires(!detail_copula::student_part<E>)
+struct censored_component<elliptical_copula_distrib<E, D...>> {
+  static constexpr bool available = true;
+  static constexpr const char* counted = detail_copula::one_sided_text;
+  static int state(const elliptical_copula_distrib<E, D...>& law, int j, double lower, double upper) {
+    return law.component_state(j, lower, upper);
+  }
+};
+
+}  // namespace detail_mv_unit
 
 }  // namespace laplace::distrib
 

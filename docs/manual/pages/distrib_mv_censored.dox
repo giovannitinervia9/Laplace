@@ -1,8 +1,10 @@
 /**
-\defgroup distrib_mv_censored Censored multivariate Gaussian
-\brief Wrapper of a multivariate Gaussian for units with exact, left-, right-, and interval-censored components.
+\defgroup distrib_mv_censored Censored multivariate laws
+\brief Wrapper of a multivariate Gaussian or a Gaussian copula for units with exact, left-, right-, and interval-censored components.
 
-Defined in `<laplace/distrib/mv_censored.hpp>` in namespace `laplace::distrib`, this module provides \ref laplace::distrib::mv_censored_distrib "mv_censored_distrib\<D\>" and the factory \ref laplace::distrib::mv_censored "mv_censored()". `D` is \ref distrib_mvgaussian1 "mvgaussian1" (by covariance) or \ref distrib_mvgaussian2 "mvgaussian2" (by precision) over `unstructured_pdmat<log_cholesky_bijector>`. A unit has at most three censored components, besides any number of observed and missing ones. For one response see \ref distrib_censored "Censored distribution".
+Defined in `<laplace/distrib/mv_censored.hpp>` in namespace `laplace::distrib`, this module provides \ref laplace::distrib::mv_censored_distrib "mv_censored_distrib\<D\>" and the factory \ref laplace::distrib::mv_censored "mv_censored()". `D` is \ref distrib_mvgaussian1 "mvgaussian1" (by covariance) or \ref distrib_mvgaussian2 "mvgaussian2" (by precision) over `unstructured_pdmat<log_cholesky_bijector>`, or a Gaussian \ref distrib_elliptical_copula "elliptical_copula_distrib" (the Student \f$t\f$ copula is refused at compile time). A unit has at most three censored components (for a copula, censored and binary ones counted together), besides any number of observed and missing ones. For one response see \ref distrib_censored "Censored distribution".
+
+When `D` is a Gaussian copula, the ends of each component are on the scale of the response, and one side of each interval must be open for the component's law (an interval with both ends finite and inside the support is refused by `check_records()` and gives quiet `NaN` in a kernel). A binary component uses equal ends (`0` or `1`) and counts toward the limit of three one-sided components. There is no evaluator along triples of directions (`mv_unit_triples`), so the cubic correction of a kinked penalty is refused. See \ref distrib_elliptical_copula "Components known on one side only" on the copula page.
 
 ## The record of a unit
 
@@ -63,7 +65,7 @@ where \f$z_o\f$ is the standardized residual of the observed components. The der
 \f]
 and the same relation holds for the derivatives of higher order in \f$u\f$. Each order is one function, and no order passes through differences.
 
-The wrapper has the entry points of \ref distrib_mv_unit "the unit kernels": `mv_unit_kernel` to order \f$4\f$ and `mv_unit_triples` for the orders \f$4\f$ and \f$5\f$ along triples of directions. A unit whose components are all observed goes to the kernel of `D`, with the same result to the last bit. `is_censored` is `true`, and there is no expected information, since it would need the intervals that the unit would have had at every other response.
+The wrapper has the entry points of \ref distrib_mv_unit "the unit kernels": `mv_unit_kernel` to order \f$4\f$ and, for the Gaussian laws, `mv_unit_triples` for the orders \f$4\f$ and \f$5\f$ along triples of directions. A unit whose components are all observed goes to the kernel of `D`, with the same result to the last bit. `is_censored` is `true`, and there is no expected information, since it would need the intervals that the unit would have had at every other response.
 
 ## Accuracy
 

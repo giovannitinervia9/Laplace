@@ -1,6 +1,6 @@
-// Normal score transformation z(y; theta) = Phi^-1(F(y; theta)) of a continuous
-// distribution and its derivatives in the parameters theta and in the observation y
-// (laplace::distrib).
+// Normal score transformation z(y; theta) = Phi^-1(F(y; theta)) of a distribution
+// and its derivatives in the parameters theta and in the observation y
+// (laplace::distrib). Derivatives in y need a continuous distribution.
 //
 // Two routes produce derivatives of z:
 //
@@ -77,23 +77,22 @@ LAPLACE_HD sym_tensor<D::n_params, K> eval_logpdf_dy_dk(const D& d, double y) {
 
 /**
  * \ingroup distrib_normal_score
- * \brief Normal score \f$z = \Phi^{-1}(F(y; \theta))\f$ of a continuous distribution.
+ * \brief Normal score \f$z = \Phi^{-1}(F(y; \theta))\f$ of a univariate distribution.
  *
  * Evaluates \f$\Phi^{-1}(\exp(\log F(y)))\f$ when \f$\log F(y) \le -\log 2\f$ and
  * \f$-\Phi^{-1}(\exp(\log(1 - F(y))))\f$ otherwise, so the quantile is always computed
  * on the smaller tail.
  *
- * \tparam D Continuous distribution type.
+ * \tparam D Univariate distribution type.
  * \param d Distribution object.
  * \param y Evaluation point.
  * \return The normal score \f$z\f$, returning \f$-\infty\f$ at and below `d.support_lower()`
- *         and \f$+\infty\f$ at and above `d.support_upper()`.
+ *         (below `d.support_lower()` only for a discrete law) and \f$+\infty\f$ at and above `d.support_upper()`.
  */
 template <class D>
 LAPLACE_HD double distrib_normal_score(const D& d, double y) {
-  static_assert(D::kind == distrib_kind::continuous, "distrib_normal_score requires a continuous distribution");
   if (y != y) return y;
-  if (y <= d.support_lower()) return -distrib_infinity;
+  if (D::kind == distrib_kind::discrete ? y < d.support_lower() : y <= d.support_lower()) return -distrib_infinity;
   if (y >= d.support_upper()) return distrib_infinity;
   const double lc = distrib_log_cdf(d, y);
   if (lc <= detail_normal_score::log_half) {
@@ -113,7 +112,7 @@ LAPLACE_HD double distrib_normal_score(const D& d, double y) {
  * and \f$s = -1\f$ and \f$l = \log(1 - F)\f$ when \f$z > 0\f$. Outside the support of \p d the
  * derivatives are not defined.
  *
- * \tparam D Continuous distribution type.
+ * \tparam D Univariate distribution type.
  * \param d Distribution object.
  * \param y Evaluation point.
  * \param z Normal score \f$z = \Phi^{-1}(F(y; \theta))\f$.
@@ -121,7 +120,6 @@ LAPLACE_HD double distrib_normal_score(const D& d, double y) {
  */
 template <class D>
 LAPLACE_HD sym_tensor<D::n_params, 1> distrib_normal_score_d1(const D& d, double y, double z) {
-  static_assert(D::kind == distrib_kind::continuous, "distrib_normal_score_d1 requires a continuous distribution");
   constexpr int P = D::n_params;
   const bool lower = z <= 0.0;
   const double s = lower ? 1.0 : -1.0;
@@ -140,7 +138,7 @@ LAPLACE_HD sym_tensor<D::n_params, 1> distrib_normal_score_d1(const D& d, double
  * Differentiates \f$\log \Phi(s z) = l\f$ on the smaller tail using the first derivatives \p z1.
  * Outside the support of \p d the derivatives are not defined.
  *
- * \tparam D Continuous distribution type.
+ * \tparam D Univariate distribution type.
  * \param d Distribution object.
  * \param y Evaluation point.
  * \param z Normal score \f$z\f$.
@@ -150,7 +148,6 @@ LAPLACE_HD sym_tensor<D::n_params, 1> distrib_normal_score_d1(const D& d, double
 template <class D>
 LAPLACE_HD sym_tensor<D::n_params, 2> distrib_normal_score_d2(const D& d, double y, double z,
                                                               const sym_tensor<D::n_params, 1>& z1) {
-  static_assert(D::kind == distrib_kind::continuous, "distrib_normal_score_d2 requires a continuous distribution");
   constexpr int P = D::n_params;
   const bool lower = z <= 0.0;
   const double s = lower ? 1.0 : -1.0;
@@ -177,7 +174,7 @@ LAPLACE_HD sym_tensor<D::n_params, 2> distrib_normal_score_d2(const D& d, double
  * Differentiates \f$\log \Phi(s z) = l\f$ on the smaller tail using \p z1 and \p z2.
  * Outside the support of \p d the derivatives are not defined.
  *
- * \tparam D Continuous distribution type.
+ * \tparam D Univariate distribution type.
  * \param d Distribution object.
  * \param y Evaluation point.
  * \param z Normal score \f$z\f$.
@@ -189,7 +186,6 @@ template <class D>
 LAPLACE_HD sym_tensor<D::n_params, 3> distrib_normal_score_d3(const D& d, double y, double z,
                                                               const sym_tensor<D::n_params, 1>& z1,
                                                               const sym_tensor<D::n_params, 2>& z2) {
-  static_assert(D::kind == distrib_kind::continuous, "distrib_normal_score_d3 requires a continuous distribution");
   constexpr int P = D::n_params;
   const bool lower = z <= 0.0;
   const double s = lower ? 1.0 : -1.0;
@@ -228,7 +224,7 @@ LAPLACE_HD sym_tensor<D::n_params, 3> distrib_normal_score_d3(const D& d, double
  * Differentiates \f$\log \Phi(s z) = l\f$ on the smaller tail using \p z1, \p z2, and \p z3.
  * Outside the support of \p d the derivatives are not defined.
  *
- * \tparam D Continuous distribution type.
+ * \tparam D Univariate distribution type.
  * \param d Distribution object.
  * \param y Evaluation point.
  * \param z Normal score \f$z\f$.
@@ -242,7 +238,6 @@ LAPLACE_HD sym_tensor<D::n_params, 4> distrib_normal_score_d4(const D& d, double
                                                               const sym_tensor<D::n_params, 1>& z1,
                                                               const sym_tensor<D::n_params, 2>& z2,
                                                               const sym_tensor<D::n_params, 3>& z3) {
-  static_assert(D::kind == distrib_kind::continuous, "distrib_normal_score_d4 requires a continuous distribution");
   constexpr int P = D::n_params;
   const bool lower = z <= 0.0;
   const double s = lower ? 1.0 : -1.0;
