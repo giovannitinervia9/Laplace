@@ -159,3 +159,16 @@ TEST_CASE("fit accessors: a recursion") {
   CHECK(e.products <= bound_algebra);
   CHECK(ej <= bound_jacobian);
 }
+
+TEST_CASE("predicted start: a recursion starts its inner fits from the previous mode") {
+  const auto s = path_spec(10, 60, 0.6, 0.7, 1, nullptr, false);
+  const auto m = le::build_row_model(s, 2, 16);
+  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 0, 0, 1.0)};
+  criterion crit(m, pen, {{log_link()}}, {2}, {}, le::row_model_start_values<recursive_distribs>(m)[1], tight());
+  const auto r = le::fit_marginal(crit, vec({std::log(0.1), 0.0}));
+  CHECK(lo::optimizer_succeeded(r.optimizer.status));
+  CHECK(r.counts.start_value_passes == 0);
+  CHECK(r.counts.start_solves == 0);
+  CHECK(r.counts.predicted_starts == 0);
+  CHECK(r.counts.refused_trials == 0);
+}

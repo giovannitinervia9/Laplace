@@ -243,6 +243,10 @@ struct marginal_criterion_counts {
   long inner_stalls = 0;             ///< inner fits that ended `stalled` (also counted in `inner_failures`)
   optimizers::optimizer_status last_inner_failure = optimizers::optimizer_status::converged;  ///< why the last one failed
   long inner_stops = 0;              ///< inner fits that a stop request ended (not counted in `inner_failures`)
+  long start_solves = 0;             ///< solves with the factor of \f$H\f$ for the derivative of the mode, from which the next inner fits start
+  long start_value_passes = 0;       ///< evaluations of the inner objective that chose the start of an inner fit: two per evaluation
+  long predicted_starts = 0;         ///< inner fits that started from the predicted mode, the others from the kept one
+  long refused_trials = 0;           ///< points of a search refused without an inner fit (set_trial_refusal())
   long not_positive_definite = 0;    ///< points where the observed H was not positive definite: +inf
   long expected_not_positive_definite = 0;  ///< under marginal_determinant_information::expected, points where the expected information \f$I_E\f$ was not positive definite or had an entry that is not finite: +inf
   long polishing_steps = 0;          ///< Newton steps taken with the factor of H after an inner fit
@@ -308,14 +312,16 @@ struct outer_hessian_record {
  *
  * A `curvature_objective` (dense) over the outer vector \f$u\f$ (the free values of the outer
  * hyperparameters, then the coordinates \f$\psi\f$ estimated on the criterion) for the library's
- * optimizers; each new \f$u\f$ runs an inner fit from the previous inner minimum. On a model with
+ * optimizers; each new \f$u\f$ runs an inner fit, from the previous inner minimum before the first
+ * derivatives, afterwards from the better of the mode at the last point with derivatives and its
+ * first-order prediction at \f$u\f$ (with a recursion or a kinked penalty always from the previous minimum). On a model with
  * a recursion, every evaluation runs the warm start and the four starts of row_model_start_values(),
  * unless set_recursion_starts() turned them off. A model that row_model_start_values() refuses (a parameter fed by a
  * formula, for example) runs the warm start alone, from the `x0` given, with no protection against a local optimum of
  * the inner problem; n_recursion_starts() is then 0 and recursion_start_refusal() gives the reason.
  *
  * After a fit the criterion can be evaluated at any \f$u\f$. The value does not depend on the points evaluated before,
- * except through the start of the inner fit, which is the mode of the last evaluation that succeeded: where the inner
+ * except through the start of the inner fit, which comes from the mode of an evaluation before it: where the inner
  * objective has several minima, another path can reach another one. An evaluation replaces the point that the
  * accessors read, and one of the Hessian replaces last_outer_hessian().
  *
@@ -479,6 +485,20 @@ class laplace_marginal_criterion {
    * \brief Clears a stop request, so that the criterion can be evaluated again.
    */
   void clear_stop_request() { stop_requested_ = false; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether a point whose inner fit would start too far is refused.
+   *
+   * When on, a new \f$u\f$ where the better start has an inner objective more than 10 per observation unit above that of
+   * the kept mode returns \f$+\infty\f$ without an inner fit; such a point is not cached. Off by default, so value() is
+   * the criterion whatever was evaluated before. fit_marginal() turns it on during its searches. Turning it on forgets
+   * the kept mode, so that the first point of a search is never refused.
+   * \param on `true` to refuse trials that start too far.
+   */
+  void set_trial_refusal(bool on) {
+    refuse_trials_ = on;
+    if (on) kept_ = {};
+  }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Whether the last evaluation of the value kept a cold start's optimum.
@@ -1216,6 +1236,15 @@ class laplace_marginal_criterion {
   bool point_ready_ = false;              // fit_value() returned at u_last_
   bool stop_requested_ = false;           // the trace of an inner fit asked to stop
   long point_iterations_ = 0;             // inner iterations of that call
+  // the last point with derivatives, from which the next inner fits start: an optimizer asks for derivatives where it
+  // accepts a point, so a refused or failed trial does not replace it. Empty: the start is the previous mode.
+  struct kept_mode {
+    vec u, x, J;     // x is the mode at u, J its derivative in u, N x A by columns
+    double F = 0.0;  // the inner objective at x
+  };
+  kept_mode kept_;
+  bool refuse_trials_ = false;
+  bool trial_refused_ = false;  // the last evaluation was refused
   bool have_observed_selected_ = false;   // under expected: ldlt_ holds its selected inverse
   std::vector<vec> kink_projection_;      // Z_Z Sigma_ZZ^-1 by columns, one per index at its kink; empty until asked
 
@@ -1392,7 +1421,7 @@ class laplace_marginal_criterion {
     return v;
   }
 
-  // after a stop request: no value, and nothing kept that a later evaluation at the same u could answer from
+  // after a stop request or a refused trial: no value, and nothing kept that a later evaluation at the same u could answer from
   void drop_stopped_point() {
     V_ = std::numeric_limits<double>::infinity();
     level_ = -1;
@@ -1428,14 +1457,17 @@ class laplace_marginal_criterion {
       point_ready_ = false, have_observed_selected_ = false, kink_projection_.clear();
       const long iterations = counts_.inner_iterations;
       fit_value(u);
-      if (stop_requested_) {
+      if (stop_requested_ || trial_refused_) {
         drop_stopped_point();
         return;
       }
       point_iterations_ = counts_.inner_iterations - iterations;
       point_ready_ = true;
     }
-    if (level >= 1 && std::isfinite(V_)) derivatives(level);
+    if (level >= 1 && std::isfinite(V_)) {
+      derivatives(level);
+      if (level_ < 1) keep_mode();
+    }
     level_ = std::max(level_, level);
   }
 
@@ -1459,7 +1491,50 @@ class laplace_marginal_criterion {
     if (r.optimizer.decrement_from_prox_mapping) ++counts_.inner_decrement_from_prox_mapping;
   }
 
+  void keep_mode() {
+    // With kinks the route is another; with nothing integrated the start is exact. The inner problem of a recursion has
+    // several optima, and another start can follow another of them: with it a search of tests/engine/test_recursion_starts.cpp
+    // (weak kappa, seed 22) ends without converging.
+    if (!kinked_terms_.empty() || q_ == 0 || model_->rec.n_series > 0) return;
+    const auto t0 = clock::now();
+    kept_ = {u_last_, xhat_, mode_derivative_matrix(), inner_value()};
+    counts_.start_solves += n_outer();
+    counts_.seconds_algebra += std::chrono::duration<double>(clock::now() - t0).count();
+  }
+  // the start of the inner fit at u_last_: of the kept mode and the mode predicted from it, x + J (u - u_kept), both with
+  // psi at its new value, the one with the lower inner objective. False when a search refuses the point.
+  // The limit is 10 per observation unit: on the models tried 1, 10 and 100 end at the same criterion, and without a limit
+  // the search on a logistic curve with a smooth of its value does not end, in inner fits that start far away.
+  bool start_from_kept(const optimizers::optimizer_vector& x0) {
+    if (kept_.u.empty()) return true;
+    const auto t0 = clock::now();
+    const std::size_t N = static_cast<std::size_t>(n_);
+    optimizers::optimizer_vector predicted("predicted mode", n_);
+    for (int j = 0; j < n_; ++j) x0(j) = predicted(j) = kept_.x[j];
+    for (std::size_t a = 0; a < kept_.u.size(); ++a) {
+      const double step = u_last_[a] - kept_.u[a];
+      for (int j = 0; j < n_; ++j) predicted(j) += kept_.J[a * N + j] * step;
+    }
+    for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = predicted(psi_[k]) = u_last_[K() + k];
+    const auto objective_at = [&](const optimizers::optimizer_vector& x) {
+      const double f = inner_.value(x);
+      return std::isfinite(f) ? f : std::numeric_limits<double>::infinity();
+    };
+    const double kept_value = objective_at(x0), predicted_value = objective_at(predicted);
+    counts_.start_value_passes += 2;
+    const bool use_predicted = predicted_value < kept_value;
+    if (use_predicted) Kokkos::deep_copy(x0, predicted);
+    counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
+    if (refuse_trials_ && !(std::min(kept_value, predicted_value) - kept_.F <= 10.0 * model_->view.n)) {
+      ++counts_.refused_trials;
+      return false;
+    }
+    if (use_predicted) ++counts_.predicted_starts;
+    return true;
+  }
+
   void fit_value(const optimizers::optimizer_point& u) {
+    trial_refused_ = false;
     switched_ = false;
     last_warm_inner_value_ = last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
     const auto theta = natural_hyperparameters(u);
@@ -1476,6 +1551,11 @@ class laplace_marginal_criterion {
     optimizers::optimizer_vector x0("x0", n_);
     for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
     for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
+    if (!start_from_kept(x0)) {
+      trial_refused_ = true;
+      V_ = std::numeric_limits<double>::infinity();
+      return;
+    }
     auto t0 = clock::now();
     inner_fit_report r = fit_inner(inner_, x0, newton_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
@@ -5094,10 +5174,29 @@ concept has_outer_count = requires(const C& c) { c.n_outer(); };
 template <class C>
 concept has_stop_request = requires(C& c) { c.clear_stop_request(); };
 template <class C>
+concept has_trial_refusal = requires(C& c, bool on) { c.set_trial_refusal(on); };
+template <class C>
 void clear_stop(C& c) {
   if constexpr (has_stop_request<C>) {
     c.clear_stop_request();
   }
+}
+// a search of fit_marginal(), during which the criterion refuses the points whose inner fit would start too far
+template <class C>
+struct trial_refusal_scope {
+  C& c;
+  explicit trial_refusal_scope(C& criterion) : c(criterion) { set(true); }
+  ~trial_refusal_scope() { set(false); }
+  trial_refusal_scope(const trial_refusal_scope&) = delete;
+  trial_refusal_scope& operator=(const trial_refusal_scope&) = delete;
+  void set(bool on) {
+    if constexpr (has_trial_refusal<C>) { c.set_trial_refusal(on); }
+  }
+};
+template <class Newton, class C>
+optimizers::optimizer_report search(const Newton& newton, C& c, const optimizers::optimizer_point& u0) {
+  const trial_refusal_scope<C> scope(c);
+  return optimizers::minimize(newton, c, u0);
 }
 template <class C>
 void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
@@ -5127,7 +5226,9 @@ void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
  * starts of a recursion are not checked, or their check is abandoned (`recursion_start_checked` is then
  * `false`), and a restart stopped before its first value leaves the point of the first outer fit. The request
  * is cleared before the return. A `u0` of a length other than `n_outer()` throws `std::invalid_argument`, and
- * so does a criterion without outer coordinates, whose value() is all there is to compute.
+ * so does a criterion without outer coordinates, whose value() is all there is to compute. During its searches
+ * the criterion refuses the points whose inner fit would start too far (set_trial_refusal()); the refusal is off
+ * when the function returns or throws.
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
  * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param criterion The criterion (its counts accumulate).
@@ -5147,7 +5248,7 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
     r.recursion_start_refusal = criterion.recursion_start_refusal();
     if (criterion.n_recursion_starts() > 0 && criterion.recursion_starts()) {
       criterion.set_recursion_starts(false);
-      r.optimizer = optimizers::minimize(newton, criterion, u0);
+      r.optimizer = detail_marginal_fit::search(newton, criterion, u0);
       r.inner_point = criterion.inner_point();
       detail_marginal_fit::take_hessian_record(r, criterion, hessians);
       if (r.optimizer.status != stopped) {  // also after a failed first fit, from its last point
@@ -5165,7 +5266,7 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
           r.outer_iterations_before_restart = r.optimizer.iterations;
           criterion.set_recursion_starts(false);
           hessians = detail_marginal_fit::hessian_evaluations(criterion);
-          auto again = optimizers::minimize(newton, criterion, r.optimizer.point);
+          auto again = detail_marginal_fit::search(newton, criterion, r.optimizer.point);
           if (again.status == stopped && !std::isfinite(again.value)) {
             r.optimizer.status = stopped;
           } else {
@@ -5181,7 +5282,7 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
       return r;
     }
   }
-  r.optimizer = optimizers::minimize(newton, criterion, u0);
+  r.optimizer = detail_marginal_fit::search(newton, criterion, u0);
   r.counts = criterion.counts();
   r.inner_point = criterion.inner_point();
   detail_marginal_fit::take_hessian_record(r, criterion, hessians);

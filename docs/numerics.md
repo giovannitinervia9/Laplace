@@ -23260,3 +23260,38 @@ The machine was loaded by other programs: 85 per cent of its 24 cores before the
 **Chosen.** The contour with angle 0.8 and tolerance 1e-9. It has the smallest errors, and among the candidates that integrate or sum it has the smallest median time on every set. Equal weights go to the incomplete gamma function. The largest error is 11.4 ulp (three terms of 500 to 2000 degrees of freedom); the bound of the test is 30. The function is marked for the device.
 
 **Open.** The times on a quiet machine; the card.
+
+## The start of the inner fits of the marginal criterion (2026-12-25)
+
+The outer search evaluates the criterion at points u, and each evaluation minimizes the inner objective in the integrated coordinates. The start was the mode of the previous evaluation, with the coordinates on the criterion moved to their new values. In a model whose mean is a line or a curve and whose log standard deviation has a smooth of that mean, that start can have an inner objective of 1e10 or more, and the inner fit ends without converging after 200 steps.
+
+**What.** After the derivatives at an accepted point u0 the criterion keeps the mode x0 and its derivative J. At a new u it takes the better, by the inner objective, of x0 and x0 + J (u - u0). During the searches of `fit_marginal()` a point where the better start is more than 10 per observation unit above the objective at x0 is refused with no inner fit.
+
+**Models with a smooth of a moving value**, 2000 units, six samples each, one thread: a line, c exp(-b t) and a logistic curve with 4 parameters, all with a smooth of the mean in log sigma. The 18 fits together take 643 Newton steps instead of 8687, and no inner fit fails instead of 44; the seconds of the six fits go from 5.0 to 2.0, from 19.7 to 6.2 and from 34.4 to 12.4; the criterion agrees within 1e-6, the tolerance of the search.
+
+**The limit.** 1, 10 and 100 per unit end at the same criterion on these models. Without a limit the search on the logistic curve does not end in a reasonable time.
+
+**Other models**, six samples each, small data; Newton steps of the inner fits, all six together, and the smallest and the largest change of the criterion:
+
+| model | on the criterion | steps before | steps after | change of the criterion |
+|---|---|---|---|---|
+| Bernoulli, random intercepts | hyperparameters | 86 | 67 | 0 to 0 |
+| Bernoulli, random intercepts | and all fixed effects | 138 | 100 | -4.8e-07 to 1.0e-09 |
+| Gaussian, random intercepts | hyperparameters | 133 | 106 | 0 to 3.4e-08 |
+| Gaussian, random intercepts | and all fixed effects | 51 | 42 | 0 to 0 |
+| Gaussian, random intercepts | and all fixed effects, BFGS | 117 | 96 | 0 to 0 |
+| Gaussian, two crossed groupings | hyperparameters | 143 | 94 | -4.6e-07 to 2.0e-08 |
+| Gaussian, two crossed groupings | and all fixed effects | 188 | 115 | 0 to 0 |
+| latent class (2), random intercepts | hyperparameters | 298 | 283 | 0 to 0 |
+| latent class (2), random intercepts | and all fixed effects | 110 | 69 | -2.2 to 0 |
+| Student t, penalized spline on log nu | hyperparameters | 53 | 45 | 0 to 0 |
+| Student t, penalized spline on log nu | and all but the spline | 201 | 165 | -4.0e-08 to 0 |
+| bivariate Gaussian, two random intercepts | hyperparameters | 106 | 81 | 0 to 0 |
+| bivariate Gaussian, two random intercepts | and all fixed effects | 66 | 47 | -1.0e-09 to 2.0e-09 |
+| Gaussian, normal prior on the coefficients of log sigma | and the coefficients of the mean | 525 | 350 | -6.9e-07 to 0 |
+
+In the first latent class row two of the six samples have no fit with either start: their first inner fit fails. No fit ends higher than the tolerance of the search. One ends lower, by 2.2: a latent class model whose inner problem has two optima. The steps fall in every row; three single fits take more (21 to 30, 38 to 46 and 8 to 9). The times change little, because these inner fits are cheap.
+
+**Not on a recursion.** The inner problem of a score-driven recursion has several optima, and `fit_marginal()` compares its starts only at the end of a search. With the predicted start a search of `tests/engine/test_recursion_starts.cpp` (6 series of 40, kappa 0.02, seed 22) follows a wrong optimum further than with the previous mode, to a point where the curvature becomes singular: the restart from there ends without converging at 338.857, where the previous mode gives 341.098 and converges, with 1319 inner fits instead of 257. So a model with a recursion keeps the previous mode. The price: six fits with the fixed effects on the criterion took 1631 steps instead of 2839 with the predicted start, and 21.0 s instead of 27.6.
+
+**Open.** A kinked penalty keeps the previous mode too. A lasso of rate 20 on five explanatory variables in log sigma beside a smooth of the mean shows the same failures: 102 of 332 inner fits in 12 fits of 2000 units, one of which ends not converged. Nothing was run on CUDA.

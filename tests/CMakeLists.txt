@@ -649,6 +649,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_fit_counters.cpp
   engine/test_recursion_fit_report.cpp
   engine/test_stop_request_fit.cpp
+  engine/test_predicted_start.cpp
   engine/test_host_refusals.cpp
   engine/test_recursion_stop_request.cpp
   engine/test_criterion_empty_outer.cpp
@@ -859,7 +860,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp)
     if(TARGET laplace_formula)
-      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp)
+      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp model/test_fit_predicted_start.cpp)
     endif()
   endif()
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES

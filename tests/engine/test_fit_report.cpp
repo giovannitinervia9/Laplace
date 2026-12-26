@@ -62,7 +62,7 @@ TEST_CASE("fit report: the outer Hessian, the mode and the pivots at the optimum
     CHECK(std::abs(f - r.inner_value_at_optimum) <= 1e-13 * std::abs(f));
     CHECK(crit.inner_value() == r.inner_value_at_optimum);
     CHECK(crit.inner_iterations() == r.inner_iterations_at_optimum);
-    CHECK(r.inner_iterations_at_optimum >= 1);
+    // the predicted start can already be the mode, and then the last fit has no iteration
     CHECK(r.counts.inner_iterations > r.inner_iterations_at_optimum);
   }
   const std::vector<double> u(r.optimizer.point.data(), r.optimizer.point.data() + 2);
