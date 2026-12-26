@@ -339,7 +339,7 @@ inline std::size_t outer_stack_frame_bytes(int P, int order, bool observed, bool
 // order when it is missing.
 inline row_model_view outer_pass_view(const row_model& m, int order, bool observed) {
   row_model_view v = m.view;
-  const bool program = v.unit_formula >= 0 && detail_formula_node::wants_unit_program(true, false, order);
+  const bool program = v.unit_formula >= 0 && detail_formula_node::wants_unit_program(true, false, order, v.n, v.R);
   if (m.smooth_storage && !v.smooths && (observed ? !program : row_runtime_layer(v)))
     v.smooths = m.smooth_storage->device.data(), v.host_smooths = &m.smooth_storage->host;
   if (v.smooths) detail_smooths::prepare_smooth_list(m.smooth_storage.get(), order);
@@ -753,7 +753,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
   // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace before gi
   const bool rt = row_runtime_layer(M);
   const bool up = Info == marginal_determinant_information::observed && !Resp && M.unit_formula >= 0 &&
-                  detail_formula_node::wants_unit_program(Smooth, rt, Order) && !M.smooths;
+                  detail_formula_node::wants_unit_program(Smooth, rt, Order, M.n, M.R) && !M.smooths;
   if (Smooth && !M.smooths && !up && (rt || Info == marginal_determinant_information::observed))
     throw std::invalid_argument("assemble_outer_rows: this pass of a model with a smooth_of_value node reads the list of "
                                 "its entries: call assemble_outer_row_model()");

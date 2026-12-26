@@ -76,17 +76,34 @@ inline void unrank_sorted_tuple(int pos, int k, int n, int* out) {
 }
 
 // Controls when the observed outer passes use the compiled unit program:
-// 0 automatic, 1 never, 2 every order 3..5. Automatic (benchmarks/engine_formula_routes.cpp): orders 3 and 4 in a model
-// with a smooth of a value, whose order 5 is faster over the list of its entries (detail/smooth_set.hpp); orders 3..5
-// on the run-time form of the node layer; otherwise order 5 only, since the chain rule is as fast at order 3 and, on
-// some models, faster at order 4.
+// 0 automatic, 1 never, 2 every order 3..5. Automatic: in a model with a smooth of a value, orders 3 and 4, on the host
+// only when the two constants below allow it, otherwise the pass over the list of the entries of the smooth
+// (detail/smooth_set.hpp), which compiles nothing;
+// without such a smooth (benchmarks/engine_formula_routes.cpp), orders 3..5 on the run-time form of the node layer,
+// otherwise order 5 only, since the chain rule is as fast at order 3 and, on some models, faster at order 4.
 inline int unit_program_mode = 0;
 
-inline bool wants_unit_program(bool smooth, bool runtime, int order) {
+// With a smooth of a value, the host takes the program from this many units on, and only when the unit reads at most
+// this many linear predictors. Compiling takes longer the more instructions the program has, and these grow fast with
+// the predictors. Measured at order 4 with 8 threads (benchmarks/engine_unit_program_rows.cpp): the units that repay the
+// compilation in a fit of 8 passes are 11 to 16 for each instruction (3 to 6 with one thread), that is
+//   c exp(-b t), 3 predictors, 1477 instructions, compiled in 0.2 s: about 2e4 units;
+//   logistic curve with 4 parameters, 5 predictors, 12740 instructions, 2.7 s: about 1.5e5 units.
+// Whole fits at 1e5 units, chain rule and program: 7.13 and 5.11 s for the first, 22.2 and 23.0 s for the second.
+// So at 1e5 units the second loses at most a few per cent, and gains with more; with more predictors than it has, a fit
+// could lose many seconds, and the chain rule stays.
+inline constexpr int unit_program_smooth_rows = 100000;
+inline constexpr int unit_program_smooth_predictors = 5;
+
+inline bool wants_unit_program(bool smooth, bool runtime, int order, int units, int predictors) {
   if (order < 3 || order > 5) return false;
   if (unit_program_mode == 1) return false;
   if (unit_program_mode == 2) return true;
-  return smooth ? order < 5 : runtime || order == 5;
+  constexpr bool on_host = Kokkos::SpaceAccessibility<Kokkos::HostSpace, exec::memory_space>::accessible;
+  if (smooth)
+    return order < 5 &&
+           (!on_host || (units >= unit_program_smooth_rows && predictors <= unit_program_smooth_predictors));
+  return runtime || order == 5;
 }
 
 struct program_data {
@@ -527,7 +544,8 @@ void prepare_formula_programs(const Model& m, int order, bool observed, std::siz
   formula_storage& st = *m.formula_storage;
   const bool need_order5 = !st.has_order5 && (order == 5 || (order == 4 && m.rec.n_series > 0));
   const bool need_unit =
-      observed && st.unit.active && order >= 3 && order <= 5 && wants_unit_program(st.smooth_node >= 0, row_runtime_layer(m.view), order) &&
+      observed && st.unit.active && order >= 3 && order <= 5 &&
+      wants_unit_program(st.smooth_node >= 0, row_runtime_layer(m.view), order, m.view.n, m.view.R) &&
       st.specs[static_cast<std::size_t>(st.unit.formula_index)].program[static_cast<std::size_t>(order)].max_order !=
           order;
   if (!need_order5 && !need_unit) return;

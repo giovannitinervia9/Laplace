@@ -692,7 +692,8 @@ if(TARGET laplace_formula)
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
     engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp
-    engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_recursion_formula_node.cpp
+    engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_formula_program_rule.cpp
+    engine/test_recursion_formula_node.cpp
     engine/test_recursion_state_formula.cpp engine/test_recursion_state_formula_outer.cpp
     engine/test_recursion_state_formula_criterion.cpp
     engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp

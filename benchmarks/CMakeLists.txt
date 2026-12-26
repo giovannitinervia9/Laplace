@@ -276,7 +276,7 @@ add_executable(sparse_selected_inverse_second sparse_selected_inverse_second.cpp
 target_link_libraries(sparse_selected_inverse_second PRIVATE Laplace::sparse)
 if(TARGET laplace_formula)
   laplace_kokkos_sources(engine_inner_fit.cpp engine_reml_fit.cpp engine_outer_order5.cpp engine_kinked_cost.cpp
-                         engine_formula_fit.cpp engine_formula_routes.cpp)
+                         engine_formula_fit.cpp engine_formula_routes.cpp engine_unit_program_rows.cpp)
   # the engine's inner fit on the models of the prototypes
   add_executable(engine_inner_fit engine_inner_fit.cpp)
   target_link_libraries(engine_inner_fit PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::formula)
@@ -292,6 +292,9 @@ if(TARGET laplace_formula)
   target_link_libraries(engine_formula_fit PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::formula)
   add_executable(engine_formula_routes engine_formula_routes.cpp)
   target_link_libraries(engine_formula_routes PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::formula)
+  # the rows that repay the compilation of a unit's program: one outer pass by the program and by the chain rule
+  add_executable(engine_unit_program_rows engine_unit_program_rows.cpp)
+  target_link_libraries(engine_unit_program_rows PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::formula)
 endif()
 # whole fits with a vector response over a structured matrix
 laplace_kokkos_sources(engine_score_fit.cpp)

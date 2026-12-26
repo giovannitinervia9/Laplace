@@ -50,7 +50,7 @@ Most entries of the tensors over the bases are zero whatever the data. The chann
 | Two smooths, the second reading the first | 80, 165 | 260, 1001 | 747, 6188 |
 | Three smooths | 119, 364 | 414, 3060 | 1266, 26334 |
 
-In a model with one smooth the row kernels use no list. Its outer passes with the observed information run over the list, on the run-time form of the node layer and the `scratch` route, for any \f$E\f$ and \f$P\f$, except at orders \f$3\f$ and \f$4\f$ of a model with a compiled unit log-density program (see \ref engine_nodes_formula "Formula nodes"), which gives the tensors over all the bases. Its passes with the expected information run over the list on the run-time form and over all the bases on the compile-time form, which is the faster of the two there.
+In a model with one smooth the row kernels use no list. Its outer passes with the observed information run over the list, on the run-time form of the node layer and the `scratch` route, for any \f$E\f$ and \f$P\f$, except when the pass uses the compiled unit log-density program (see \ref engine_nodes_formula "Formula nodes" for when it does), which gives the tensors over all the bases. Its passes with the expected information run over the list on the run-time form and over all the bases on the compile-time form, which is the faster of the two there.
 
 The outer contractions of a model with several smooths use orders \f$3\f$ to \f$5\f$ with the observed information and orders \f$3\f$ and \f$4\f$ with the expected one, as for one smooth. A `formula` node takes part through the chain rule at every order.
 

@@ -21545,7 +21545,7 @@ The outer passes of the two routes agree within 1.3e-15 on these models and on m
 
 For example, the pass of order 4 takes 25.8 ms against 48.6 for the Gaussian model with a smooth of a formula, and 36.9 against 681 with 6 parameters and a smooth; the pass of order 5 takes 274 ms against 1030, and 607 against 5567.
 
-**What was chosen.** The program at orders 3 to 5 in a model with a smooth or on the run-time form; otherwise at order 5 only. The model where it loses at order 5 has a mean of three nested formulas, whose program has 15923 instructions; no exception was made for it. The value, the gradient and the information, orders 0 to 2, keep the chain rule: a program for them was not timed.
+**What was chosen.** The program at orders 3 to 5 in a model with a smooth or on the run-time form; otherwise at order 5 only. (For a model with a smooth on the host this changed on 2026-12-25: see "The program of a unit beside a smooth of a moving value".) The model where it loses at order 5 has a mean of three nested formulas, whose program has 15923 instructions; no exception was made for it. The value, the gradient and the information, orders 0 to 2, keep the chain rule: a program for them was not timed.
 
 **Compiling a unit's program**, once per model and order, at the first pass that reads it (the faster of two runs):
 
@@ -23295,3 +23295,38 @@ In the first latent class row two of the six samples have no fit with either sta
 **Not on a recursion.** The inner problem of a score-driven recursion has several optima, and `fit_marginal()` compares its starts only at the end of a search. With the predicted start a search of `tests/engine/test_recursion_starts.cpp` (6 series of 40, kappa 0.02, seed 22) follows a wrong optimum further than with the previous mode, to a point where the curvature becomes singular: the restart from there ends without converging at 338.857, where the previous mode gives 341.098 and converges, with 1319 inner fits instead of 257. So a model with a recursion keeps the previous mode. The price: six fits with the fixed effects on the criterion took 1631 steps instead of 2839 with the predicted start, and 21.0 s instead of 27.6.
 
 **Open.** A kinked penalty keeps the previous mode too. A lasso of rate 20 on five explanatory variables in log sigma beside a smooth of the mean shows the same failures: 102 of 332 inner fits in 12 fits of 2000 units, one of which ends not converged. Nothing was run on CUDA.
+
+## The program of a unit beside a smooth of a moving value: from how many units (2026-12-25)
+
+**What.** The outer passes of orders 3 and 4 with the observed information of a model with one smooth of a moving value have two routes that give the same numbers: the chain rule over the list of the entries of the smooth, and the compiled program of the unit's log-density. The section "Speed: which orders use the program" compared the program with a chain rule over all the bases, before the list existed; its table for the models with a smooth no longer holds.
+
+**Time of a pass**, the program over the chain rule (`benchmarks/engine_unit_program_rows.cpp`, gcc; 1 thread best of 3, at order 4 of the logistic curve with 100000 units a single run; 8 threads a single run; about 9 of the 24 cores were busy with other programs):
+
+| model | units | order 3, 1 thread | order 4, 1 thread | order 3, 8 threads | order 4, 8 threads |
+|---|---|---|---|---|---|
+| c exp(-b t), smooth of it in log sigma | 200 | 0.79 | 0.84 | 0.78 | 0.73 |
+| c exp(-b t), smooth of it in log sigma | 1000 | 0.93 | 0.83 | 0.33 | 0.63 |
+| c exp(-b t), smooth of it in log sigma | 10000 | 0.70 | 0.75 | 0.72 | 0.82 |
+| c exp(-b t), smooth of it in log sigma | 100000 | 0.80 | 0.67 | 0.76 | 0.61 |
+| c exp(-b t), smooth of it in log sigma | 1000000 | - | - | 0.77 | 0.59 |
+| logistic curve with 4 parameters, smooth of it in log sigma | 200 | 0.93 | 1.03 | 0.89 | 0.70 |
+| logistic curve with 4 parameters, smooth of it in log sigma | 1000 | 1.13 | 0.99 | 0.94 | 0.75 |
+| logistic curve with 4 parameters, smooth of it in log sigma | 10000 | 0.88 | 0.97 | 1.02 | 0.76 |
+| logistic curve with 4 parameters, smooth of it in log sigma | 100000 | 0.91 | 0.92 | 0.97 | 0.80 |
+| logistic curve with 4 parameters, smooth of it in log sigma | 1000000 | - | - | 0.89 | 0.79 |
+
+**Compiling the program**, once per model and order: at order 3 0.01 to 0.02 s for the exponential and 0.14 to 0.19 s for the logistic curve; at order 4 0.17 to 0.21 and 2.6 to 3.5 s.
+
+**Time of a whole fit** by the marginal criterion, 8 threads, one run each, the same machine; the inner fits start from the predicted mode. The two routes give the same criterion within 2e-13 of its value:
+
+| model | units | outer passes of order 4 | chain rule | program |
+|---|---|---|---|---|
+| exponential | 20000 | 16 | 1.75 s | 1.52 s |
+| exponential | 100000 | 13 | 7.13 s | 5.11 s |
+| logistic | 100000 | 13 | 22.2 s | 23.0 s |
+
+At 1000 units and one thread, on a busier machine, the program lost: 0.43 against 0.59 s for the exponential and 1.15 against 4.47 s for the logistic curve. At 1000000 units the fits were not run; the time of a pass says that 13 passes of order 4 of the logistic curve would save 29 s for 2.7 s of compilation.
+
+**What was chosen.** On the host, at orders 3 and 4, the program from 100000 units on (`unit_program_smooth_rows`) when the unit reads at most 5 linear predictors (`unit_program_smooth_predictors`), as the logistic model here; otherwise, and at order 5, the chain rule. The units that repay the compilation at order 4 in a fit of 8 passes, with 8 threads, are 11 to 16 for each instruction of the program (3 to 6 with one thread): about 20000 for the exponential (1477 instructions) and 150000 for the logistic curve (12740). At 100000 units the program saves 28 per cent of one fit and costs 3 per cent of the other; above, both gain. The instructions grow fast with the predictors, so a formula with more of them could lose many seconds. On a device the program at orders 3 and 4 with any number of units and predictors, as before. `unit_program_mode` still imposes either route. Models without a smooth of a moving value keep their rule.
+
+**Open.** The program is compiled again by every fit; a cache of the programs between fits is not written. Order 5 with the list and large numbers of units was not timed. Nothing was run on CUDA.
