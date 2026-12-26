@@ -65,17 +65,24 @@ A deviance is differentiated through \f$\psi_1(z) = z - \operatorname{log1p}(z)\
 \f$z = (b_1 - y)/y = -\Delta/y\f$ and the same composition serves for \f$|z| < 1/2\f$, where the
 deviance is of the size of \f$z^2\f$; above \f$1/2\f$ the two closed tensors of
 \f$\partial^\alpha b_1 - y\, \partial^\alpha \log b_1\f$ are used instead, because the composition's
-alternating sum has terms far larger than the result once the count is far from the mean. The
-rational functions of the parameters are built from closed formulas rather than from products:
+alternating sum has terms far larger than the result once the count is far from the mean. For
+\f$z < -1/2\f$, the value itself is written \f$y - b_1 + y(\log b_1 - \log y)\f$, with
+\f$\log b_1\f$ formed from its factors, because \f$1 + z = b_1/y\f$ read from \f$z\f$ has lost
+the digits of a small \f$b_1\f$. The rational functions of the parameters are built from closed
+formulas rather than from products:
 \f$\theta/(\theta+\mu)\f$ and \f$\mu/(\theta+\mu)\f$ have
 \f$\partial^{p+q} = (-1)^{p+q} (p+q-1)!\,(p\theta - q\mu)/(\theta+\mu)^{p+q+1}\f$ up to sign, one
 exact numerator, so their derivatives in either parameter alone are single terms.
 
+\anchor distrib_negbin_cdf_sides
 The cumulative function is the classical incomplete beta identity
 \f$F(k) = I_p(\theta, k + 1)\f$ with \f$k = \lfloor y \rfloor\f$ and \f$p = \theta/(\theta + \mu)\f$,
 taken from `laplace::math::ibeta`, `ibetac`, `log_ibeta` and `log_ibetac`
 (\ref incomplete_beta "incomplete_beta"), each side computed directly so that the small one is
-never a difference. The parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come from the
+never a difference. Where the failure probability \f$q = 1 - p = \mu/(\theta + \mu)\f$ is below
+\f$1/2\f$, the function is taken from its other side, \f$F(k) = 1 - I_q(k + 1, \theta)\f$, with
+\f$q\f$ formed directly, because \f$p\f$ rounded near \f$1\f$ has lost the digits of \f$q\f$. The
+parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come from the
 members `log_cdf_d1()` to `log_cdf_d6()` and `log_ccdf_d1()` to `log_ccdf_d6()`, which take the
 quadrature over the gamma mixing law when \f$k \ge \mu\f$ and the predicted walk exceeds \f$150\f$,
 and the generic sum otherwise (see \ref distrib_generic_poisson_mixture "Quadrature over the mixing law"
@@ -225,7 +232,8 @@ void eval_negbin2(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
 - `expected_info()`, `expected_info_dk<K>()` and `expected_info_d1()` to `expected_info_d4()`: the
   expected Fisher information and its parameter derivatives to order four.
 - `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`: the cumulative functions through the regularized
-  incomplete beta; `success_prob()` returns \f$\theta/(\theta + \mu)\f$.
+  incomplete beta; `success_prob()` returns \f$\theta/(\theta + \mu)\f$ and `failure_prob()`
+  returns \f$\mu/(\theta + \mu)\f$.
 - `log_cdf_d1()` to `log_cdf_d6()`, `log_ccdf_d1()` to `log_ccdf_d6()`: parameter derivatives of
   \f$\log F\f$ and \f$\log(1 - F)\f$, taking the quadrature over the gamma mixing law when
   \f$\lfloor y \rfloor \ge \mu\f$ and the predicted walk exceeds \f$150\f$, and the generic sum
@@ -293,6 +301,7 @@ u = \frac{y\theta}{\mu}, \qquad b_1 = \frac{y\theta + \mu}{1 + \theta} = y - \fr
 
 so that \f$(y + r)/r = 1 + u\f$ and the prefactor \f$\tfrac{1}{2}\log(r/(y+r))\f$ is
 \f$-\tfrac{1}{2}\operatorname{log1p}(u)\f$, while \f$b_1\f$ has closed partials of one term each.
+The value of \f$b_1\f$ is computed by the first form, whose terms have one sign.
 Because \f$b_2 = b_1/\theta\f$ and \f$w_2 = -\theta w_1\f$ exactly, the deviance at the shape is
 
 \f[
@@ -310,7 +319,9 @@ above \f$r = 10\f$, where both arguments are in the range of the asymptotic seri
 the shape is a regular variable and the composition is taken in it.
 
 The cumulative function is \f$F(k) = I_p(r, k + 1)\f$ with \f$p = 1/(1 + \theta)\f$ formed directly
-(\ref incomplete_beta "incomplete_beta"). The derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come
+(\ref incomplete_beta "incomplete_beta"). For \f$q = \theta/(1 + \theta) < 1/2\f$, it likewise
+switches sides using \f$q\f$ formed directly (see \ref distrib_negbin_cdf_sides "the quadratic parametrization").
+The derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ come
 from the members `log_cdf_d1()` to `log_cdf_d6()` and `log_ccdf_d1()` to `log_ccdf_d6()`, which
 take the quadrature over the gamma mixing law when \f$k \ge \mu\f$ and the predicted walk exceeds
 \f$240\f$, and the generic sum otherwise (see
@@ -441,8 +452,8 @@ void eval_negbin1(Kokkos::View<const double*> y, Kokkos::View<double*> out, doub
 - `expected_info()`, `expected_info_dk<K>()` and `expected_info_d1()` to `expected_info_d4()`: the
   expected Fisher information and its parameter derivatives to order four.
 - `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`: the cumulative functions through the regularized
-  incomplete beta; `shape()` returns \f$\mu/\theta\f$ and `success_prob()` returns
-  \f$1/(1 + \theta)\f$.
+  incomplete beta; `shape()` returns \f$\mu/\theta\f$, `success_prob()` returns
+  \f$1/(1 + \theta)\f$, and `failure_prob()` returns \f$\theta/(1 + \theta)\f$.
 - `log_cdf_d1()` to `log_cdf_d6()`, `log_ccdf_d1()` to `log_ccdf_d6()`: parameter derivatives of
   \f$\log F\f$ and \f$\log(1 - F)\f$, taking the quadrature over the gamma mixing law when
   \f$\lfloor y \rfloor \ge \mu\f$ and the predicted walk exceeds \f$240\f$, and the generic sum

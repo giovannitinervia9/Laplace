@@ -23421,6 +23421,7 @@ The Gaussian log-density also agrees with the density written out at the covaria
 **Chosen:** test bounds of twice the measured errors for the matrices and three times for the kernels, at least 4.
 
 **Open.** No fit through the engine was run with this structure, and the time was not measured. `start_value()` of the multivariate laws still raises the eigenvalues of the sample covariance to 1e-6 of the largest before it calls any structure. CUDA was not run.
+
 ## Scalar bijectors from the log-odds of a probability to another link (2026-12-26)
 
 **What.** Four maps of `scalar_bijector`, `probit_log_odds`, `cauchit_log_odds`, `cloglog_log_odds` and `loglog_log_odds`: the inverse is h(u) = log F(u) - log(1 - F(u)), F the inverse of the link, and the forward map g(v) is the u with F(u) = 1/(1 + e^-v), with the log-Jacobians and all derivatives to order 6. Composing `<link>` with the inverse of `logit` loses everything where F or 1 - F rounds to 0 or 1; these maps never form the probability.
@@ -23498,6 +23499,7 @@ The law itself, cumulative / adjacent / sequential: log-probabilities 0.869 / 0.
 **Chosen:** test bounds about 1.5 times the measured errors.
 
 **Open.** CUDA was not run.
+
 ## Counts and intervals in the Gaussian copula, and the probability of a narrow normal box (2026-12-26)
 
 **What.** A component of `elliptical_copula_distrib` with a Gaussian copula can be known to lie between two finite ends: a count (any discrete law of the library whose cdf has derivatives: `poisson`, `negbin2`, a zero-inflated count and the like), whose value is the response and needs no wrapper, or an interval (c1, c2] of a continuous law, through `mv_censored_distrib` over the copula. A count y is the event y - 1 < Y <= y. The unit contributes the log-density of its observed components plus the log-probability of all its events given them, one integral over the components known by an event. At most three components of a unit may be known by an event, counts, intervals, one-sided and binary ones together; the refusal gives their number and the limit. The Student t copula stays refused with such components.
@@ -23588,6 +23590,7 @@ The errors against differences are absolute errors divided by 1 + the size of th
 **The border of the domain.** The cumulative type with separate slopes has points where two predictors cross and the log-mass is -infinity. A start there is refused (`start_not_admissible`). Five starts inside the domain, one with a gap of 0.1, end at the same maximum within 1e-7. When the maximum itself lies on the border, an observed count of 0 in a middle category, the fit ends with a gap of 3.3e-16 and a status that is not a success. With a random intercept and a penalty on the separate slopes, the mode predicted by its derivative leaves the domain from a step of 2 in the logarithm of the penalty's standard deviation (smallest gap -0.25, and -1.97 at 4). The criterion there equals the one of a fresh evaluation within 1e-8, and `fit_marginal()` from three starts reaches the same value, 231.215, with no failed inner fit.
 
 **Chosen:** test bounds of 1e-14 where the error is at rounding, about 1.5 to 2.4 times the measured error elsewhere. **Open:** CUDA was not run.
+
 ## The probabilities of components and states at every unit (2026-12-26)
 
 **What.** `row_model_unit_law_values()` also returns the weights of the components of a finite mixture and their probabilities given the response of the unit; for a hidden Markov chain the predicted, filtered and smoothed probabilities of the states; for a recursion the filtered levels.
@@ -23613,6 +23616,7 @@ Sums of a row: within 9.2e-16 of 1. Components of a mixture of two Poisson laws:
 **Chosen.** Bounds of about 2 to 5 times the measured errors: 1e-14 for the tables of a chain, 1e-11 for the levels of the last row, 2e-15 for the sums.
 
 **Open.** Taking that filtered probability as it is would remove the loss, but the score is the input of the step: the change touches every pass of the chain and was not tried. The card.
+
 ## The mass a law keeps off its adjusted points (2026-12-26)
 
 `atom_mixture_distrib::log_renorm()` is log R, R the mass that the parent keeps off the adjusted points; its derivatives in the parent's parameters go to order 6. When the points hold almost all of the parent's mass, 1 minus their sum has few correct digits or none. R takes one of three forms:
@@ -23662,3 +23666,31 @@ Other programs kept the processor 59 to 73% busy. The nanoseconds of (b) are pai
 A component is taken as constant when its unit vector lies in the null space: the norm of e_i - P e_i, P the projector on the null space, is at most 16 d 2^-52, d the order of the matrix. The diagonal of the matrix cannot be used: the inverse on the range leaves values of about 1e-16 there instead of 0. Two components proportional to each other also have an infinite covariance for 1 < nu <= 2; they are not looked for, and their entry is NaN.
 
 **Tests**: every entry by `==` or as NaN, for nu = 0.5, 1, 1.5, 2 and 2.5, in the proper and the singular classes. CUDA was not run.
+
+## The values of the cumulative functions and of the log mass of negbin2, negbin1 and pig (2026-12-26)
+
+Five values that lost digits, each where a probability is close to 1 or a mean close to 0. The derivatives of log F and log(1 - F) are not changed.
+
+- **`negbin2` and `negbin1`, log mass.** The value of the deviance at the count was read from 1 + z = b1 / y, which has lost the digits of a small b1. For z < -1/2 it is now y - b1 + y (log b1 - log y), log b1 being the sum of the logs of its factors.
+- **`negbin1`, log mass.** b1 = y - (y - mu) / (1 + theta) lost a small b1 as well; now (y theta + mu) / (1 + theta), terms of one sign. b1 enters the derivatives too.
+- **`negbin2` and `negbin1`, log F and log(1 - F).** I_p(r, k + 1) with p rounded near 1 loses the digits of q = 1 - p: this happens near the Poisson, at every mean. For q < 1/2 the function comes from I_q(k + 1, r), with q formed directly.
+- **`pig`, log F and log(1 - F) at k >= mu.** The generic sum stops at 2^26 terms and gives no finite value in the heavy tail, at alpha / mu <= 1e-3. Where the predicted walk exceeds 150 terms the values now come from the quadrature over the mixing law that the derivatives use.
+- **`pig`, log(1 - F) below the mean.** It was formed from F, close to 1 for a small alpha. For F > 1/2 and a long walk it is now the quadrature's.
+
+**Reference**: mpmath from the definition at 1200 bits, checked at 1600 (`tools/reference/distrib_count_values.py`, 1965 values; means and dispersions down to 1e-10, `pig` down to alpha / mu = 1e-8).
+
+Largest errors on gcc, in units of 2^-52 max(|value|, 1), before / after:
+
+| Law | log p | log F | log(1 - F) |
+|---|---|---|---|
+| `negbin2` | 1.3e8 / 11.4 | 1.2e7 / 3.8 | 2.6e11, 5 values not finite / 4.6 |
+| `negbin1` | 1.1e7 / 7.6 | 2.0e9 / 6.3 | 2.3e9 / 7.7 |
+| `pig` | 126 / 126 | 480, 68 not finite / 127 | 2.0e7, 68 not finite / 144 |
+
+The values of `pig` that were not finite have alpha / mu <= 1e-3. The worst cumulative values of `negbin1` were at mean 50, count 50, theta 1e-10.
+
+**What is left.** The derivatives of log(1 - F) of `pig` below the mean still come from the sum for F, so they are formed from 1 - F; their error at a small alpha was not measured. The 126 units of the log mass of `pig` are at mean 100, alpha 100, count 101.
+
+**The beta-binomial is left as it is.** The derivative of its log mass in the dispersion loses digits at small means by cancellation. In 72 simulated samples of 1000 counts, the error of the score, at the generating parameters and against 128-bit arithmetic, is at most 1.0e-9 standard errors of the estimate, and that of the information 1.0e-8 relative.
+
+**Bounds of the tests** (`tests/distrib/test_count_values.cpp`): about twice the error measured. CUDA was not run.

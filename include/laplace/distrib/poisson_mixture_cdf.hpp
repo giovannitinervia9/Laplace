@@ -42,7 +42,8 @@
 // law is wider than the Poisson weight; for k < mu, F is formed as a difference and the route loses
 // digits. The laws that declare a mixing law take this route from their log_cdf_dK and log_ccdf_dK
 // members when the walk the generic sum would take on the upper tail exceeds a cut and k >= mu, and
-// log_cdf_dk_by_sum() otherwise (detail_poisson_mixture::log_side_dk_by_rule).
+// log_cdf_dk_by_sum() otherwise (detail_poisson_mixture::log_side_dk_by_rule). The values log F and
+// log(1 - F) come from the same quadrature through detail_poisson_mixture::log_side_by_rule.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -412,16 +413,14 @@ LAPLACE_HD bool mixture_moments(const mixing_pieces<K>& g, double k, double ta, 
   return true;
 }
 
-// d^K log(1 - F(k)) (upper) or d^K log F(k) at the count k >= 0, by the quadrature over the mixing law
+// The upper tail S(k) = omega S_reg of the count k >= 0: fills the pieces g and the moments W to order K and
+// returns log S_reg; NaN when a piece of the quadrature would take more than max_panels panels.
 template <int K, class D>
-LAPLACE_HD sym_tensor<2, K> mixture_log_side_dk(const D& d, double k, bool upper) {
+LAPLACE_HD double mixture_log_upper_tail(const D& d, double k, mixing_pieces<K>& g, double* W) {
   constexpr int M = pair_count(K);
-  constexpr int full = (1 << K) - 1;
-  sym_tensor<2, K> out;
   const double a1 = k + 1.0, lam0 = k + 1.0, mu = d.mu;
   double A[M], B[M];
   d.template poisson_mixing_shape_dk<K>(A, B);
-  mixing_pieces<K> g;
   if constexpr (D::poisson_mixing_law == distrib_poisson_mixing_law::gamma) gamma_pieces<K>(mu, A, B, lam0, g);
   else inverse_gaussian_pieces<K>(mu, A, B, lam0, g);
   // the window: P(k + 1, lambda_a) <= e^cut S, S >= P(k + 1, lambda_0) G(lambda_0) >= 0.4 G(lambda_0);
@@ -431,13 +430,26 @@ LAPLACE_HD sym_tensor<2, K> mixture_log_side_dk(const D& d, double k, bool upper
   const double lam_a = math::gamma_p_inv_logp(a1, cut + log_s_low);
   const double lam_b = math::gamma_q_inv_logq(a1, cut);
   const double lam_e = tail_end_power(lam_b, -cut, g.tail_power, g.rate);
-  double W[M];
   if (!mixture_moments<K>(g, k, math::log(lam_a), math::log(lam_b), math::log(lam_e), W)) {
+    return math::detail::quiet_nan();
+  }
+  // log S_reg = log g_reg(lambda_0) + log lambda_0 + log W[0]
+  return g.centre[0] + math::log(lam0) + math::log(W[0]);
+}
+
+// d^K log(1 - F(k)) (upper) or d^K log F(k) at the count k >= 0, by the quadrature over the mixing law
+template <int K, class D>
+LAPLACE_HD sym_tensor<2, K> mixture_log_side_dk(const D& d, double k, bool upper) {
+  constexpr int M = pair_count(K);
+  constexpr int full = (1 << K) - 1;
+  sym_tensor<2, K> out;
+  mixing_pieces<K> g;
+  double W[M];
+  const double log_sreg = mixture_log_upper_tail<K>(d, k, g, W);
+  if (log_sreg != log_sreg) {
     for (int j = 0; j <= K; ++j) out[j] = math::detail::quiet_nan();
     return out;
   }
-  // log S_reg = log g_reg(lambda_0) + log lambda_0 + log W[0]
-  const double log_sreg = g.centre[0] + math::log(lam0) + math::log(W[0]);
   const double log_s = g.log_omega[0] + log_sreg;
   const double log_f = Kokkos::log1p(-math::exp(log_s));
   for (int j = 0; j <= K; ++j) {
@@ -470,6 +482,17 @@ LAPLACE_HD sym_tensor<2, K> mixture_log_side_dk(const D& d, double k, bool upper
   return out;
 }
 
+// log(1 - F(k)) (upper) or log F(k) at the count k >= 0, by the same quadrature. The pieces have no order 0: those
+// of order 1 are used.
+template <class D>
+LAPLACE_HD double mixture_log_side(const D& d, double k, bool upper) {
+  mixing_pieces<1> g;
+  double W[pair_count(1)];
+  const double log_sreg = mixture_log_upper_tail<1>(d, k, g, W);
+  const double log_s = g.log_omega[0] + log_sreg;
+  return upper ? log_s : Kokkos::log1p(-math::exp(log_s));
+}
+
 // both sides at y, the ends of the support as log_cdf_dk_by_sum() treats them
 template <int K, class D>
 LAPLACE_HD sym_tensor<2, K> log_side_dk_by_mixture(const D& d, double y, bool upper) {
@@ -485,17 +508,33 @@ LAPLACE_HD sym_tensor<2, K> log_side_dk_by_mixture(const D& d, double y, bool up
   return mixture_log_side_dk<K>(d, Kokkos::floor(y), upper);
 }
 
+// Whether the walk that the generic sum would take on the upper tail is longer than the cut declared by the law.
+template <class D>
+LAPLACE_HD bool long_upper_walk(const D& d) {
+  double w0[1], r0[1];
+  d.template poisson_mixing_shape_dk<0>(w0, r0);
+  return predicted_walk(mixing_rate<D::poisson_mixing_law>(r0[0])) > D::poisson_mixing_walk_cut;
+}
+
 // The hand-over: the quadrature over the mixing law when k >= mu and the generic sum's predicted walk exceeds the cut declared by the law, the
 // generic sum otherwise. The laws' log_cdf_dK and log_ccdf_dK members call this.
 template <int K, class D>
 LAPLACE_HD sym_tensor<2, K> log_side_dk_by_rule(const D& d, double y, bool upper) {
   const double k = Kokkos::floor(y);
-  double w0[1], r0[1];
-  d.template poisson_mixing_shape_dk<0>(w0, r0);
-  const bool take_m = k >= d.mu && k < d.support_upper() &&
-                      predicted_walk(mixing_rate<D::poisson_mixing_law>(r0[0])) > D::poisson_mixing_walk_cut;
-  if (take_m) return mixture_log_side_dk<K>(d, k, upper);
+  if (k >= d.mu && k < d.support_upper() && long_upper_walk(d)) return mixture_log_side_dk<K>(d, k, upper);
   return detail_generic::log_cdf_side_dk_by_sum<K>(d, y, upper);
+}
+
+// The hand-over for the values: the rule of log_side_dk_by_rule, and below the mean, where the sum is taken on the
+// lower side, the quadrature for an upper tail smaller than 1/2, which 1 - F would leave with few digits.
+template <class D>
+LAPLACE_HD double log_side_by_rule(const D& d, double y, bool upper) {
+  const double k = Kokkos::floor(y);
+  if (!(k >= 0.0 && k < d.support_upper()) || !long_upper_walk(d)) return detail_generic::log_cdf_side_by_sum(d, y, upper);
+  if (k >= d.mu) return mixture_log_side(d, k, upper);
+  const double lf = detail_generic::log_cdf_side_by_sum(d, y, false);
+  if (!upper) return lf;
+  return lf > -0.6931471805599453 ? mixture_log_side(d, k, true) : Kokkos::log1p(-math::exp(lf));
 }
 
 }  // namespace detail_poisson_mixture

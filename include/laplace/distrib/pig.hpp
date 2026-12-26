@@ -89,10 +89,10 @@
 // them the member therefore sums the first y_info_cut + 1 counts itself and adds the rest in closed
 // form, by info_alpha_tail below; the derivatives of I_alpha_alpha still come from the generic sum.
 // Both routes agree to 1.6e-11 of the value or better where the generic one converges. The cumulative
-// function has no closed form: it comes from the generic summation route (generic_cdf.hpp), while the
-// derivatives of log F and log(1 - F) come from the members log_cdf_dK and log_ccdf_dK, which take the
+// function has no closed form: both the values and the derivatives of log F and log(1 - F) take the
 // quadrature over the mixing law of poisson_mixture_cdf.hpp when k >= mu and the predicted walk exceeds
-// poisson_mixing_walk_cut, and the generic sum otherwise.
+// poisson_mixing_walk_cut, and the generic sum (generic_cdf.hpp) otherwise; log(1 - F) itself also below the mean
+// when F > 1/2, where 1 - F has lost digits.
 // start_value inverts the moments: mu = mean, and from Var = mu + mu^2 / (s - mu),
 // alpha = sqrt(d (d + 2 mu)) with d = s - mu = mu^2 / (Var - mu), the denominator floored at
 // mu / 100 so that an underdispersed sample starts near the Poisson limit.
@@ -817,6 +817,41 @@ struct pig_distrib {
       f *= -(i + 1.0);
       p /= mu;
     }
+  }
+  /**
+   * \ingroup distrib_pig
+   * \brief Evaluates the cumulative distribution function \f$F(y)\f$, the exponential of log_cdf().
+   * \param y Observation point \f$y\f$.
+   * \return Probability \f$F(y)\f$, 0 below the support.
+   */
+  LAPLACE_HD double cdf(double y) const { return math::exp(log_cdf(y)); }
+  /**
+   * \ingroup distrib_pig
+   * \brief Evaluates the complementary cumulative distribution function \f$1 - F(y)\f$, the
+   * exponential of log_ccdf().
+   * \param y Observation point \f$y\f$.
+   * \return \f$1 - F(y)\f$, 1 below the support.
+   */
+  LAPLACE_HD double ccdf(double y) const { return math::exp(log_ccdf(y)); }
+  /**
+   * \ingroup distrib_pig
+   * \brief Evaluates \f$\log F(y)\f$: by the quadrature over the mixing law where the generic sum's
+   * walk is long and \f$y \ge \mu\f$, by the generic sum otherwise.
+   * \param y Observation point \f$y\f$.
+   * \return Log-probability \f$\log F(y)\f$, \f$-\infty\f$ below the support.
+   */
+  LAPLACE_HD double log_cdf(double y) const {
+    return detail_poisson_mixture::log_side_by_rule(*this, y, false);
+  }
+  /**
+   * \ingroup distrib_pig
+   * \brief Evaluates \f$\log(1 - F(y))\f$: by the quadrature over the mixing law where the generic
+   * sum's walk is long and \f$y \ge \mu\f$ or \f$F(y) > 1/2\f$, by the generic sum otherwise.
+   * \param y Observation point \f$y\f$.
+   * \return Log-probability \f$\log(1 - F(y))\f$, 0 below the support.
+   */
+  LAPLACE_HD double log_ccdf(double y) const {
+    return detail_poisson_mixture::log_side_by_rule(*this, y, true);
   }
   /// \ingroup distrib_pig
   /// \brief Derivatives of order 1 of \f$\log F(y)\f$: by log_cdf_dk_by_poisson_mixture() where the

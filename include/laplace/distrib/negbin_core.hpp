@@ -63,6 +63,7 @@
 #include <laplace/math/chain_pair.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/faa_di_bruno.hpp>
+#include <laplace/math/incomplete_beta.hpp>
 #include <laplace/math/special.hpp>
 #include <laplace/math/stirling.hpp>
 
@@ -532,7 +533,10 @@ LAPLACE_HD void negbin2_partials(double mu, double th, double y, double* G) {
     pair_axpy<K>(1.0, c, b);                          // log b1
     pair_axpy<K>(-1.0, T, G);
     pair_axpy<K>(y, b, G);
-    G[pair_index(0, 0)] += T[pair_index(0, 0)] - y * b[pair_index(0, 0)] - y * psi1(zval);
+    // the value: below z = -1/2 the closed form y - b1 + y (log b1 - log y), whose first and third terms are in G
+    // already, since 1 + z = b1 / y loses the digits of a small b1; psi1 elsewhere
+    if (zval < -0.5) G[pair_index(0, 0)] += y - y * math::log(y);
+    else G[pair_index(0, 0)] += T[pair_index(0, 0)] - y * b[pair_index(0, 0)] - y * psi1(zval);
   }
   // - bd0(theta, b2) = - theta psi1(z2), z2 = (b2 - theta) / theta = (y - mu) / (theta + mu):
   // a product of theta and a composition, with no 1/theta and no large factor
@@ -617,7 +621,7 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
       if (1 + q <= K) B1[pair_index(1, q)] = s;
       p *= (1.0 + th);
     }
-    B1[pair_index(0, 0)] += y;
+    B1[pair_index(0, 0)] = M1 / (1.0 + th);  // terms of one sign: the difference from y loses a small b1
   }
   pair_affine<K>(y - mu, -1.0, 0.0, a);
   pair_recip_affine<K>(M1, 1.0, y, b);
@@ -638,7 +642,10 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
     pair_axpy<K>(-1.0, c, b);  // log b1
     pair_axpy<K>(-1.0, B1, G);
     pair_axpy<K>(y, b, G);
-    G[pair_index(0, 0)] += B1[pair_index(0, 0)] - y * b[pair_index(0, 0)] - y * psi1(zval);
+    // the value: below z = -1/2 the closed form y - b1 + y (log b1 - log y), whose first and third terms are in G
+    // already, since 1 + z = b1 / y loses the digits of a small b1; psi1 elsewhere
+    if (zval < -0.5) G[pair_index(0, 0)] += y - y * math::log(y);
+    else G[pair_index(0, 0)] += B1[pair_index(0, 0)] - y * b[pair_index(0, 0)] - y * psi1(zval);
   }
   // - bd0(r, b2) = b1 w1 psi(-theta w1), psi(v) = D(1 + v) / v: b2 = b1 / theta and
   // w2 = -theta w1 exactly, so the factor 1/theta cancels and what is left is a product
@@ -649,6 +656,14 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
   pair_mul<K>(B1, W1, c);
   pair_mul<K>(c, a, b);
   pair_axpy<K>(1.0, b, G);
+}
+
+// F(k) = I_p(r, k + 1) and its complement. p is the success probability and q = 1 - p, given apart: where q < 1/2 the
+// function is taken from its other side, 1 - I_q(k + 1, r), since p rounded near 1 has lost the digits of q.
+LAPLACE_HD math::own::beta_inc_result cdf_sides(double r, double k, double p, double q) {
+  if (!(q < 0.5)) return math::own::beta_inc(r, k + 1.0, p);
+  const auto t = math::own::beta_inc(k + 1.0, r, q);
+  return {t.ic, t.i, t.log_ic, t.log_i, t.log_ic_lo, t.log_i_lo};
 }
 
 }  // namespace detail_negbin

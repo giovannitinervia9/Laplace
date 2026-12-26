@@ -193,6 +193,8 @@ struct negbin2_distrib {
 
   /// The success probability \f$p = \theta/(\theta + \mu)\f$ of the incomplete beta identity.
   LAPLACE_HD double success_prob() const { return theta / (theta + mu); }
+  /// The failure probability \f$q = \mu/(\theta + \mu)\f$ of the incomplete beta identity.
+  LAPLACE_HD double failure_prob() const { return mu / (theta + mu); }
 
   /**
    * \ingroup distrib_negbin2
@@ -202,7 +204,7 @@ struct negbin2_distrib {
    */
   LAPLACE_HD double cdf(double y) const {
     const double k = Kokkos::floor(y);
-    return k < 0.0 ? 0.0 : math::ibeta(theta, k + 1.0, success_prob());
+    return k < 0.0 ? 0.0 : detail_negbin::cdf_sides(theta, k, success_prob(), failure_prob()).i;
   }
   /**
    * \ingroup distrib_negbin2
@@ -212,7 +214,7 @@ struct negbin2_distrib {
    */
   LAPLACE_HD double ccdf(double y) const {
     const double k = Kokkos::floor(y);
-    return k < 0.0 ? 1.0 : math::ibetac(theta, k + 1.0, success_prob());
+    return k < 0.0 ? 1.0 : detail_negbin::cdf_sides(theta, k, success_prob(), failure_prob()).ic;
   }
   /**
    * \ingroup distrib_negbin2
@@ -222,7 +224,7 @@ struct negbin2_distrib {
    */
   LAPLACE_HD double log_cdf(double y) const {
     const double k = Kokkos::floor(y);
-    return k < 0.0 ? -distrib_infinity : math::log_ibeta(theta, k + 1.0, success_prob());
+    return k < 0.0 ? -distrib_infinity : detail_negbin::cdf_sides(theta, k, success_prob(), failure_prob()).log_i;
   }
   /**
    * \ingroup distrib_negbin2
@@ -232,7 +234,7 @@ struct negbin2_distrib {
    */
   LAPLACE_HD double log_ccdf(double y) const {
     const double k = Kokkos::floor(y);
-    return k < 0.0 ? 0.0 : math::log_ibetac(theta, k + 1.0, success_prob());
+    return k < 0.0 ? 0.0 : detail_negbin::cdf_sides(theta, k, success_prob(), failure_prob()).log_ic;
   }
 
   /// \ingroup distrib_negbin2
