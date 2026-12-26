@@ -202,6 +202,10 @@ outcome unit_values(const law_case& c) {
     std::vector<entry> e = {{"parameters", v.parameters}, {"log-density", v.log_density}, {"weight", v.weight}};
     if (v.n_components > 0) e.push_back({"components", v.component_log_density});
     if (v.n_groups > 0) e.push_back({"groups", v.group_log_density}), e.push_back({"classes", v.class_probability});
+    if (v.n_levels > 0) e.push_back({"levels", v.recursion_level});
+    if (v.n_components > 0) e.push_back({"weights", v.component_weight});
+    if (!v.component_probability.empty()) e.push_back({"probabilities", v.component_probability});
+    if (!v.state_probability.empty()) e.push_back({"states", v.state_probability});
     if (!v.transformed_response.empty()) e.push_back({"response", v.transformed_response});
     return e;
   });

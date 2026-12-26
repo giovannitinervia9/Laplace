@@ -116,6 +116,16 @@ le::unit_law_values check_units(const std::string& name, const le::row_model& m,
   check_error(name, "components", error_of(v.component_log_density, components), bound);
   if (s.response_value >= 0) check_error(name, "response", error_of(v.transformed_response, response), bound);
   else CHECK(v.transformed_response.empty());
+  // the levels of a recursion are the states given, and the tables of other kinds of model are empty
+  std::vector<double> level;
+  for (std::size_t i = 0; i < n; ++i)
+    for (const auto& z : states) level.push_back(z.value[i]);
+  CHECK(v.n_levels == static_cast<int>(states.size()));
+  check_error(name, "levels", error_of(v.recursion_level, level), bound);
+  const std::size_t nK = n * static_cast<std::size_t>(v.n_components);
+  CHECK(v.component_weight.size() == nK);
+  CHECK(v.component_probability.size() == (v.n_groups > 0 ? 0 : nK));
+  CHECK(v.state_probability.size() == (states.empty() ? 0 : nK));
   check_error(name, "sum against the value pass", error_of({minus_sum(v)}, {value_pass<List>(m, x)}), 1e-13);
   return v;
 }

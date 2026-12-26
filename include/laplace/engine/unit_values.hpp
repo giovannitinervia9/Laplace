@@ -7,7 +7,7 @@
 // linear predictors (with the filtered state added in a recursion, whose path pass runs first), walks the nodes for
 // their values alone (detail_rows::walk_node_values(), the walk of the value pass) and builds the law of the unit
 // (distrib::distrib_at_unit(), or distrib::mv_unit_incomplete_kernel for a vector response). A latent class per group
-// adds a second kernel over the groups.
+// adds a second kernel over the groups, a hidden Markov chain one over the series, backward in time.
 //
 // Every kind of model takes the same kernel, so a list needs to be of a particular kind for a recursion alone, whose
 // path pass is compiled only for a recursive_distrib_list.
@@ -40,6 +40,7 @@ struct unit_law_values {
   int n_params = 0;      ///< \f$P\f$, the parameters of the law
   int n_components = 0;  ///< \f$K\f$, the components of a finite_mixture_distrib; 0 for another law
   int n_groups = 0;      ///< \f$G\f$, the groups of a latent class; 0 without one
+  int n_levels = 0;      ///< \f$M\f$, the levels of a recursion; 0 without one
 
   /// \f$n \times P\f$: the natural parameters of each unit's law, in the order of the law's parameters. In a recursion
   /// they are the filtered ones, given the past of the series.
@@ -58,8 +59,24 @@ struct unit_law_values {
   /// contribution of each group to the log-likelihood; 0 for a group without units.
   std::vector<double> group_log_density;
   /// \f$G \times K\f$, with a latent class: the probability of each class given the group's responses; NaN for a group
-  /// without units.
+  /// without units and for one whose responses have probability 0 in every class.
   std::vector<double> class_probability;
+  /// \f$n \times M\f$, in a recursion: what each filtered level adds to its linear predictor at the unit, given the past
+  /// of the series. In a hidden Markov chain of \f$K\f$ states the \f$M = K - 1\f$ levels are the logarithms of the
+  /// predicted probabilities of the states over that of the last one.
+  std::vector<double> recursion_level;
+  /// \f$n \times K\f$, for a finite_mixture_distrib: the weight \f$\pi_{ik}\f$ of each component. In a hidden Markov
+  /// chain, the probability of each state given the responses of the series before the unit.
+  std::vector<double> component_weight;
+  /// \f$n \times K\f$, for a finite_mixture_distrib without a latent class per group: the probability of each component
+  /// given the unit's response, \f$\pi_{ik} e^{\ell_{ik}} / \sum_j \pi_{ij} e^{\ell_{ij}}\f$. In a hidden Markov chain, the
+  /// probability of each state given the responses of the series up to the unit. NaN, not 0, for a unit whose log-density
+  /// is \f$-\infty\f$ in every component: the condition has probability 0.
+  std::vector<double> component_probability;
+  /// \f$n \times K\f$, in a hidden Markov chain: the probability of each state given all the responses of the series. NaN
+  /// in the whole of a series that has a unit whose log-density is \f$-\infty\f$ in every component. Like every number
+  /// here it takes the coordinates as known: at estimates, it does not contain their uncertainty.
+  std::vector<double> state_probability;
 };
 
 namespace detail_unit_values {
@@ -71,6 +88,8 @@ using table = row_model_view::d2view;
 // the results on the device, by sorted unit (and by group)
 struct device_tables {
   table parameters, component;
+  table level, weight, posterior;  // of the recursion, of a mixture
+  table transition;                // n x K^2, a chain: the matrix that takes the unit's state to the next one, by rows
   row_model_view::dview log_density, response;
 };
 
@@ -136,6 +155,57 @@ LAPLACE_HD void component_log_densities(const D& d, double y, double c, double* 
   }
 }
 
+// p_k = e^{A_k} / sum_j e^{A_j}, NaN when every A_k is -infinity; returns the log of the sum
+LAPLACE_HD double posterior_probabilities(int K, const double* A, double* p) {
+  int c;
+  const double F = math::log_sum_exp_value(K, A, c, p);
+  if (F == -Kokkos::Experimental::infinity_v<double>)
+    for (int k = 0; k < K; ++k) p[k] = Kokkos::Experimental::quiet_NaN_v<double>;
+  return F;
+}
+
+// The transition matrix G (K x K, by rows) that the step of a hidden Markov chain uses at sorted unit i, with values v
+// and local coordinates xl (regime2_prepare(), regimek_prepare(); a coefficient of regime is step_coefficient()).
+LAPLACE_HD void transition_matrix(const detail_recursion::recursion_view& rv, int K, int i, const double* v,
+                                  const double* xl, double* G) {
+  if (rv.step == 3) {
+    const double g0 = v[rv.step_value[0]], g1 = v[rv.step_value[1]];
+    G[0] = 1.0 / (1.0 + Kokkos::exp(-g0)), G[1] = 1.0 / (1.0 + Kokkos::exp(g0));
+    G[2] = 1.0 / (1.0 + Kokkos::exp(g1)), G[3] = 1.0 / (1.0 + Kokkos::exp(-g1));
+    return;
+  }
+  for (int j = 0, e = 0; j < K; ++j) {
+    double a[math::log_sum_exp_max_terms];
+    for (int k = 0; k < K; ++k) {
+      a[k] = 0.0;
+      if (k == j) continue;
+      for (int c = 0; c < detail_recursion::coefficient_row_size(rv, e); ++c) {
+        const auto r = detail_recursion::coefficient_row(rv, i, e, c);
+        a[k] -= r.value * xl[r.slot];
+      }
+      ++e;
+    }
+    detail_regime::regimek_softmax(a, K, G + j * K);
+  }
+}
+
+// The weights and the probabilities of the components of sorted unit i, whose log-densities are in o.component
+template <class D>
+LAPLACE_HD void component_probabilities(const detail_recursion::recursion_view& rv, const D& d, int i, const double* v,
+                                        const double* xl, const device_tables& o) {
+  if constexpr (detail_latent::latent_mixture_distrib<D>) {
+    constexpr int K = D::n_components;
+    double A[K], p[K];
+    d.log_weights(A);
+    for (int k = 0; k < K; ++k) o.weight(i, k) = Kokkos::exp(A[k]), A[k] += o.component(i, k);
+    (void)posterior_probabilities(K, A, p);
+    for (int k = 0; k < K; ++k) o.posterior(i, k) = p[k];
+    if (rv.n_series > 0 && (rv.step == 3 || rv.step == 4)) transition_matrix(rv, K, i, v, xl, &o.transition(i, 0));
+  } else {
+    (void)rv, (void)d, (void)i, (void)v, (void)xl, (void)o;
+  }
+}
+
 template <class D>
 void evaluate_units(const row_model& m, const D& instance, const xview& x, const device_tables& o) {
   static_assert(D::n_params <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
@@ -157,6 +227,9 @@ void evaluate_units(const row_model& m, const D& instance, const xview& x, const
           if (M.has_response) o.response(i) = y;
           o.log_density(i) = detail_rows::log_density(d, y) + c;
           component_log_densities(d, y, c, o.component.data() + static_cast<std::size_t>(i) * o.component.extent(1));
+          component_probabilities(rv, d, i, v, xl, o);
+          if (rv.n_series > 0)
+            for (int k = 0; k < rv.n_levels; ++k) o.level(i, k) = rv.store(i, rv.level_offset[k]);
         }
       });
 }
@@ -203,9 +276,38 @@ void evaluate_groups(const row_model& m, const D& instance, const device_tables&
           const double wi = M.has_weight ? M.weight(i) : 1.0;
           for (int k = 0; k < K; ++k) A[k] += wi * o.component(i, k);
         }
-        int c;
-        F(g) = math::log_sum_exp_value(K, A, c, p);
+        F(g) = posterior_probabilities(K, A, p);
         for (int k = 0; k < K; ++k) prob(g, k) = p[k];
+      });
+}
+
+// The probabilities of the states of a hidden Markov chain given the whole of each series, backward from its last unit,
+// where they are the filtered ones p. With G the transition matrix of unit t,
+//   gamma_t(j) = sum_k gamma_{t+1}(k) p_t(j) G_jk / sum_i p_t(i) G_ik.
+// The sum below the line has the products above it, so the gamma_t(j) add up to one within rounding. A state k that the
+// chain cannot reach has gamma_{t+1}(k) = 0 and is left out. A series with a NaN in p is NaN throughout.
+inline void smooth_states(const row_model& m, int K, const device_tables& o, const table& gamma) {
+  const detail_recursion::recursion_view rv = m.rec;
+  Kokkos::parallel_for(
+      "laplace::engine::smoothed_states", Kokkos::RangePolicy<row_model_view::exec>(0, rv.n_series),
+      KOKKOS_LAMBDA(const int s) {
+        const int first = rv.series_begin(s), end = rv.series_begin(s + 1);
+        double next[4];
+        bool defined = true;
+        for (int q = first; q < end; ++q) defined = defined && o.posterior(rv.units(q), 0) == o.posterior(rv.units(q), 0);
+        for (int q = end - 1; q >= first; --q) {
+          const int i = rv.units(q);
+          double g[4] = {0.0, 0.0, 0.0, 0.0};
+          for (int j = 0; j < K && (q == end - 1 || !defined); ++j)
+            g[j] = defined ? o.posterior(i, j) : Kokkos::Experimental::quiet_NaN_v<double>;
+          for (int k = 0; k < K && q < end - 1 && defined; ++k) {
+            if (next[k] == 0.0) continue;
+            double total = 0.0;
+            for (int j = 0; j < K; ++j) total += o.posterior(i, j) * o.transition(i, j * K + k);
+            for (int j = 0; j < K; ++j) g[j] += next[k] * (o.posterior(i, j) * o.transition(i, j * K + k) / total);
+          }
+          for (int j = 0; j < K; ++j) gamma(i, j) = next[j] = g[j];
+        }
       });
 }
 
@@ -262,6 +364,11 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
   o.parameters = table("unit_parameters", n, m.view.P);
   o.log_density = row_model_view::dview("unit_log_density", n);
   o.component = table("unit_component", n, K);
+  o.weight = table("unit_component_weight", n, K);
+  o.posterior = table("unit_component_probability", n, K);
+  const bool chain = K > 0 && m.rec.n_series > 0 && (m.rec.step == 3 || m.rec.step == 4);
+  if (chain) o.transition = table("unit_transition", n, K * K);
+  if (m.rec.n_series > 0) o.level = table("unit_level", n, m.rec.n_levels);
   if (m.view.has_response) o.response = row_model_view::dview("unit_response", n);
   evaluate_units(m, instance, x, o);
 
@@ -272,6 +379,14 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
   r.weight = m.view.has_weight ? in_data_order(m, m.view.weight) : std::vector<double>(static_cast<std::size_t>(n), 1.0);
   r.component_log_density = in_data_order(m, o.component);
   if (m.view.has_response) r.transformed_response = in_data_order(m, o.response);
+  if (m.rec.n_series > 0) r.n_levels = m.rec.n_levels, r.recursion_level = in_data_order(m, o.level);
+  r.component_weight = in_data_order(m, o.weight);
+  if (m.latent.n_classes == 0) r.component_probability = in_data_order(m, o.posterior);
+  if (chain) {
+    const table gamma("unit_state_probability", n, K);
+    smooth_states(m, K, o, gamma);
+    r.state_probability = in_data_order(m, gamma);
+  }
   if constexpr (K > 0) {
     if (m.latent.n_classes > 0) {
       r.n_groups = m.latent.n_groups;

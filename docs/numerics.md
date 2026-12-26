@@ -23588,3 +23588,28 @@ The errors against differences are absolute errors divided by 1 + the size of th
 **The border of the domain.** The cumulative type with separate slopes has points where two predictors cross and the log-mass is -infinity. A start there is refused (`start_not_admissible`). Five starts inside the domain, one with a gap of 0.1, end at the same maximum within 1e-7. When the maximum itself lies on the border, an observed count of 0 in a middle category, the fit ends with a gap of 3.3e-16 and a status that is not a success. With a random intercept and a penalty on the separate slopes, the mode predicted by its derivative leaves the domain from a step of 2 in the logarithm of the penalty's standard deviation (smallest gap -0.25, and -1.97 at 4). The criterion there equals the one of a fresh evaluation within 1e-8, and `fit_marginal()` from three starts reaches the same value, 231.215, with no failed inner fit.
 
 **Chosen:** test bounds of 1e-14 where the error is at rounding, about 1.5 to 2.4 times the measured error elsewhere. **Open:** CUDA was not run.
+## The probabilities of components and states at every unit (2026-12-26)
+
+**What.** `row_model_unit_law_values()` also returns the weights of the components of a finite mixture and their probabilities given the response of the unit; for a hidden Markov chain the predicted, filtered and smoothed probabilities of the states; for a recursion the filtered levels.
+
+**How.** With $\pi_{ik}$ the weight and $\ell_{ik}$ the log-density of component $k$ at unit $i$, the probability is $e^{\log \pi_{ik} + \ell_{ik}}$ over the sum of these terms, taken from `log_sum_exp_value()`. In a chain the weights are the predicted probabilities, so the same formula gives the filtered ones $p_t$. The smoothed ones go backward over each series, $\gamma_{tj} = \sum_k \gamma_{t+1,k} \, p_{tj} \Gamma_{t,jk} / \sum_i p_{ti} \Gamma_{t,ik}$, with $\Gamma_t$ the transition matrix that the step uses at unit $t$. The sum below the line is formed again from the products above it, so the $\gamma_{tj}$ add up to 1 within rounding.
+
+**A condition of probability 0 gives NaN, not 0**, for the components of a unit, for the states of the whole series of such a unit and for the classes of a group (`class_probability` was 0 before). A 0 for every class is not a law, and it reads as a certain answer.
+
+**References.** Sums on the host over all the sequences of states, from the log-densities of the components: two series of 8 and 5 Poisson counts, given out of order. gcc, 1, 2 and 4 threads. The largest $|a - b| / (1 + |b|)$:
+
+| model | predicted | filtered | smoothed | levels |
+|---|---|---|---|---|
+| 2 states | 1.7e-16 | 7.9e-17 | 3.2e-16 | 6.8e-16 |
+| 2 states, transitions that change with the unit | 1.5e-16 | 2.5e-16 | 9.1e-17 | 1.5e-15 |
+| 3 states | 2.7e-16 | 2.3e-16 | 4.9e-16 | 2.0e-15 |
+| 3 states, transitions that change with the unit, nested and crossed | 3.5e-16 | 1.3e-16 | 5.1e-16 | 1.8e-15 |
+| 3 states, left with probability about 1e-6 | 3.8e-15 | 3.7e-15 | 5.9e-16 | 2.8e-12 |
+
+Sums of a row: within 9.2e-16 of 1. Components of a mixture of two Poisson laws: 2.4e-16, and 6.1e-14 with both densities below the range of a double.
+
+**What it says.** The new kernels stay within rounding. The levels of the last row do not: `regimek_prepare()` forms the filtered probability of the last state as $\pi_S - \sum_k s_k$, a difference whose absolute error is one rounding of 1, and the logarithm of a predicted probability near 1e-6 shows it. The same recursion written in Python for 2000 simulated series of 8 units loses up to 1.7e-10 with the difference and 6.0e-15 with the filtered probability taken as it is, against 40 digits.
+
+**Chosen.** Bounds of about 2 to 5 times the measured errors: 1e-14 for the tables of a chain, 1e-11 for the levels of the last row, 2e-15 for the sums.
+
+**Open.** Taking that filtered probability as it is would remove the loss, but the score is the input of the step: the change touches every pass of the chain and was not tried. The card.

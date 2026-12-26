@@ -29,10 +29,10 @@ const double sigma_3 = v.parameters[3 * v.n_params + 1];  // the standard deviat
 | censored or truncated law | log-density of an exact response, log-probability of the interval of a censored one | |
 | vector response | joint log-density of the observed components; \f$0\f$ if every component is missing | |
 | response through a node, \ref engine_nodes_response | \f$\log f(z_i; \theta_i) + c_i\f$, with \f$z_i\f$ the transformed response and \f$c_i\f$ the contribution value of the model, the log Jacobian of the transformation | `transformed_response`: \f$z_i\f$ |
-| finite mixture of \f$K\f$ components | log-density of the mixture | `component_log_density`: the table \f$n \times K\f$ of \f$\ell_{ik} = \log f(y_i; \theta_{ik})\f$ |
-| recursion, \ref engine_nodes_recursion | log-density given the past of the series, at the filtered state | |
-| hidden Markov chain | the same: the weights of the mixture are the predicted probabilities of the states | `component_log_density`, one column per state |
-| latent class per group, \ref engine_latent_class | log-density of the mixture for the unit alone | `component_log_density`, `group_log_density`, `class_probability` |
+| finite mixture of \f$K\f$ components | log-density of the mixture | `component_log_density`: the table \f$n \times K\f$ of \f$\ell_{ik} = \log f(y_i; \theta_{ik})\f$; `component_weight`, `component_probability` |
+| recursion, \ref engine_nodes_recursion | log-density given the past of the series, at the filtered state | `recursion_level`: one column per filtered level, what the level adds to its predictor |
+| hidden Markov chain | the same: the weights of the mixture are the predicted probabilities of the states | the same tables, one column per state, `recursion_level` and `state_probability` |
+| latent class per group, \ref engine_latent_class | log-density of the mixture for the unit alone | `component_log_density`, `component_weight`, `group_log_density`, `class_probability` |
 
 With a latent class the units of a group \f$g\f$ are dependent, so the log-likelihood is a sum over the groups and not over the units. With \f$\pi_k\f$ the probability of class \f$k\f$ in the group,
 
@@ -42,6 +42,36 @@ p_{gk} = \pi_k \, e^{-F_g} \prod_{i \in g} f(y_i; \theta_{ik})^{w_i}.
 \f]
 
 `group_log_density` holds the \f$F_g\f$, and the value of the row pass is \f$-\sum_g F_g\f$; `class_probability` holds the \f$p_{gk}\f$, the probability of each class given the responses of the group. A group without units has \f$F_g = 0\f$ and probabilities NaN.
+
+### Probabilities of components and states
+
+In a finite mixture `component_weight` holds the weights \f$\pi_{ik}\f$ of the components at unit \f$i\f$, and `component_probability` the probability of each component given the response of the unit,
+
+\f[
+p_{ik} = \frac{\pi_{ik}\, e^{\ell_{ik}}}{\sum_{j=0}^{K-1} \pi_{ij}\, e^{\ell_{ij}}},
+\f]
+
+computed from the logarithms, so that densities below the range of a double do no harm. With a latent class per group `component_probability` is empty: the class belongs to the group, and its probabilities are `class_probability`.
+
+In a hidden Markov chain let \f$S_t\f$ be the state at unit \f$t\f$ of a series of \f$T\f$ units. Three tables give its law under three conditions.
+
+| Table | Probability |
+|---|---|
+| `component_weight` | predicted, \f$P(S_t = k \mid y_1, \dots, y_{t-1})\f$ |
+| `component_probability` | filtered, \f$P(S_t = k \mid y_1, \dots, y_t)\f$ |
+| `state_probability` | smoothed, \f$\gamma_{tk} = P(S_t = k \mid y_1, \dots, y_T)\f$ |
+
+The smoothed probabilities are computed backward from \f$\gamma_T = p_T\f$. With \f$\Gamma_{t,jk}\f$ the probability of passing from state \f$j\f$ at unit \f$t\f$ to state \f$k\f$ at the next unit,
+
+\f[
+\gamma_{tj} = \sum_{k=0}^{K-1} \gamma_{t+1,k}\, \frac{p_{tj}\, \Gamma_{t,jk}}{\sum_{i=0}^{K-1} p_{ti}\, \Gamma_{t,ik}}.
+\f]
+
+`recursion_level` holds the logarithms of the predicted probabilities of the first \f$K - 1\f$ states over that of the last one.
+
+A condition of probability 0 gives NaN and not 0. This is the case of `component_probability` at a unit whose log-density is \f$-\infty\f$ in every component, of `class_probability` in a group whose responses have probability 0 in every class, and of `state_probability` in the whole series of such a unit.
+
+The probabilities are those of the model at the coordinates \f$x\f$. When \f$x\f$ is an estimate they do not contain its uncertainty, the smoothed ones included.
 
 ### Lists, charts and refusals
 
@@ -80,4 +110,16 @@ The tests write the predictors, the parameters and the log-density of each unit 
 | hidden Markov chain, 3 states | 1.1e-15 | 2.4e-16 | 0 |
 
 The last column compares the value of the row pass with the sum of the values returned. The runs are at 1, 2 and 4 threads, compiled with gcc. The largest error of the log-densities of the components is 1.5e-15, of the \f$F_g\f$ 4.1e-16 and of the \f$p_{gk}\f$ 5.1e-16.
+
+The probabilities of components and states are compared with sums written on the host from the log-densities of the components: for a chain, the sum over all the sequences of states of each of two series, of 8 and 5 units given out of order. The errors have the same definition.
+
+| Model | predicted | filtered | smoothed | levels |
+|---|---|---|---|---|
+| 2 states | 1.7e-16 | 7.9e-17 | 3.2e-16 | 6.8e-16 |
+| 2 states, transitions that change with the unit | 1.5e-16 | 2.5e-16 | 9.1e-17 | 1.5e-15 |
+| 3 states | 2.7e-16 | 2.3e-16 | 4.9e-16 | 2.0e-15 |
+| 3 states, transitions that change with the unit | 3.5e-16 | 1.3e-16 | 5.1e-16 | 1.8e-15 |
+| 3 states, left with probability about 1e-6 | 3.8e-15 | 3.7e-15 | 5.9e-16 | 2.8e-12 |
+
+The probabilities of a unit add up to 1 within 9.2e-16. The levels of the last row lose digits in the step of the chain, which forms the filtered probability of the last state as a difference; when that probability is near 1e-6 its relative error is larger, and so is the error of the logarithms. In a mixture of two Poisson laws the probabilities of the components have an error of 2.4e-16, and of 6.1e-14 where the density of both components is below the range of a double.
 */

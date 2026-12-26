@@ -40,6 +40,16 @@ TEST_CASE("engine unit values: a latent class per group") {
     check_error("latent class", "class probabilities", error_of(v.class_probability, p), 1e-12);
     if (close) CHECK(std::any_of(p.begin(), p.end(), [](double q) { return q > 0.1 && q < 0.9; }));
 
+    // a response that no class can give: the probabilities of its group are not numbers
+    auto outside = s;
+    outside.y[5] = 2.5;
+    const auto w = le::row_model_unit_law_values<latent_class_test::latent_list<p2_mixture>>(
+        le::build_row_model(outside, 3), x);
+    for (int g = 0; g < G; ++g) {
+      CHECK((w.group_log_density[g] == -ld::distrib_infinity) == (g == s.group[5]));
+      for (int k = 0; k < 2; ++k) CHECK(std::isnan(w.class_probability[2 * g + k]) == (g == s.group[5]));
+    }
+
     // the kernel needs no list of its kind
     CHECK(le::row_model_unit_law_values<le::distrib_list<p2_mixture>>(m, x).log_density == v.log_density);
   }

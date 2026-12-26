@@ -703,8 +703,11 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_wide.cpp
   engine/test_vector_wide_criterion.cpp
   engine/test_unit_values_latent.cpp
+  engine/test_unit_components.cpp
   engine/test_unit_values_recursion.cpp
   engine/test_unit_values_regime.cpp
+  engine/test_unit_states_two.cpp
+  engine/test_unit_states_three.cpp
   engine/test_law_capabilities_values.cpp
   engine/test_law_capabilities_recursion.cpp
   engine/test_law_capabilities_smooth.cpp
@@ -727,7 +730,7 @@ if(TARGET laplace_formula)
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})
