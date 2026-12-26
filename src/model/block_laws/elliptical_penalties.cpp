@@ -1,5 +1,6 @@
 // The penalties of the elliptical laws over the matrix structures. The unit is compiled once per law and group of
-// structures: LAPLACE_BLOCK_LAW is 0 to 3 and LAPLACE_BLOCK_GROUP a structure_group (see CMakeLists.txt).
+// structures: LAPLACE_BLOCK_LAW is 0 to 3 and LAPLACE_BLOCK_GROUP a structure_group, of which 4 is for the
+// laws 1 and 3 only (see CMakeLists.txt).
 #include "penalty_units.hpp"
 #include "structure_types.hpp"
 

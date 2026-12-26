@@ -39,8 +39,9 @@ inline lm::block_law_table table_of(const std::string& law, const std::string& s
   return describe(described, d);
 }
 
-// Every structure of laplace/pdmat/ at `d` coordinates, d at least 3; Law is the law over a structure.
-template <template <class> class Law>
+// Every structure of laplace/pdmat/ at `d` coordinates, d at least 3; Law is the law over a structure. Scales over an
+// inverse are for the laws whose matrix is a precision.
+template <template <class> class Law, bool Precision = false>
 void check_structures(const std::string& law, const std::string& smooth, int d) {
   const auto one = [&]<class S>(const char* what, const lm::structure_description& s, const S& matrix) {
     check_against_type(law + " " + what, table_of(law, smooth, s, d), lpen::distrib_penalty<Law<S>>(Law<S>(matrix)));
@@ -56,6 +57,13 @@ void check_structures(const std::string& law, const std::string& smooth, int d) 
     one((what + ", scaled").c_str(), lm::scaled_structure(s), lpd::unit_diagonal_scaled_pdmat<R>(r));
     one((what + ", common scale").c_str(), lm::common_scale_structure(s), lpd::unit_diagonal_scaled_pdmat<R>(r, true));
     one((what + ", inverse").c_str(), lm::correlation_inverse_structure(s), lpd::unit_diagonal_inverse_pdmat<R>(r));
+    if constexpr (Precision) {
+      using inverse = lpd::unit_diagonal_inverse_pdmat<R>;
+      const auto over = lm::correlation_inverse_structure(s);
+      one((what + ", inverse, scaled").c_str(), lm::scaled_structure(over), lpd::unit_diagonal_scaled_pdmat<inverse>(inverse(r)));
+      one((what + ", inverse, common scale").c_str(), lm::common_scale_structure(over),
+          lpd::unit_diagonal_scaled_pdmat<inverse>(inverse(r), true));
+    }
   };
   correlation("ar1", lm::ar1_correlation(), lpd::ar1_pdmat(d));
   correlation("compound symmetry", lm::compound_symmetry_correlation(), lpd::compound_symmetry_pdmat(d));

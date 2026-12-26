@@ -104,6 +104,13 @@ TEST_CASE("block refusals: the structure") {
           "`ar1_correlation` has no parameter with one coordinate: the variance is fixed. Give the structure a scale "
           "with scaled_structure()",
           over("mvgaussian", lm::ar1_correlation()), 1);
+  for (const std::string law : {"mvgaussian", "mvpowerexp"})
+    for (const auto& s : {lm::scaled_structure(lm::correlation_inverse_structure(lm::ar1_correlation())),
+                          lm::common_scale_structure(lm::correlation_inverse_structure(lm::ar1_correlation()))})
+      refused(code::not_applicable,
+              "`" + law + "`: the scales over `correlation_inverse` are standard deviations only in a law whose matrix is a "
+                          "precision. Use `" + law + "2`",
+              over(law, s));
   refused(code::missing_statement, "`common_scale`: one correlation is needed", over("mvgaussian", {.name = "common_scale"}));
   refused(code::unknown_name,
           "there is no structure `diagonale`; the structures are `diagonal`, `scaled`, `factor`, `unstructured` and the "

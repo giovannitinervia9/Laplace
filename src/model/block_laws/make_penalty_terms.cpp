@@ -21,6 +21,9 @@ penalty_pointer elliptical_law(const structure_description& s, const shared_numb
     case structure_group::general: return elliptical_penalty<Law, 0>(s, n);
     case structure_group::correlation: return elliptical_penalty<Law, 1>(s, n);
     case structure_group::scaled: return elliptical_penalty<Law, 2>(s, n);
+    case structure_group::scaled_inverse:
+      if constexpr (Law == 1 || Law == 3) return elliptical_penalty<Law, 4>(s, n);
+      else throw std::logic_error("block laws: scales over an inverse are compiled for the precision laws only");
     default: return elliptical_penalty<Law, 3>(s, n);
   }
 }

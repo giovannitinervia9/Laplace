@@ -273,7 +273,8 @@ endif()
 
 # The laws of blocks of coefficients as compiled penalties (include/laplace/model/block_penalties.hpp). The units launch
 # no kernel, but read the headers of the laws and of the engine, so a CUDA build compiles them with nvcc. The penalties
-# over a matrix structure are one source compiled per law (0 to 3) and per group of structures (0 to 3).
+# over a matrix structure are one source compiled per law (0 to 3) and per group of structures (0 to 3, and 4
+# for the two laws whose matrix is a precision).
 set(laplace_block_law_sources src/model/block_laws/make_penalty_terms.cpp src/model/block_laws/block_values.cpp
   src/model/block_laws/gaussian_penalties.cpp src/model/block_laws/kinked_penalties.cpp
   src/model/block_laws/smooth_penalties.cpp src/model/block_laws/skewed_penalties.cpp
@@ -283,7 +284,11 @@ add_library(laplace_block_laws STATIC ${laplace_block_law_sources})
 add_library(Laplace::block_laws ALIAS laplace_block_laws)
 target_link_libraries(laplace_block_laws PUBLIC laplace laplace_model laplace_dense)
 foreach(law RANGE 0 3)
-  foreach(group RANGE 0 3)
+  set(groups 0 1 2 3)
+  if(law EQUAL 1 OR law EQUAL 3)
+    list(APPEND groups 4)
+  endif()
+  foreach(group IN LISTS groups)
     add_library(laplace_block_law_${law}_${group} OBJECT src/model/block_laws/elliptical_penalties.cpp)
     target_link_libraries(laplace_block_law_${law}_${group} PRIVATE laplace laplace_model)
     target_compile_definitions(laplace_block_law_${law}_${group} PRIVATE LAPLACE_BLOCK_LAW=${law}

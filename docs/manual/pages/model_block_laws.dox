@@ -61,6 +61,8 @@ For the laws of independent coefficients, `scad` and `mcp` the law can be that o
 | `scaled_structure(R)` | `sd[c]`, then those of the correlation R |
 | `common_scale_structure(R)` | `sd`, then those of R |
 | `correlation_inverse_structure(R)` | those of R |
+| `scaled_structure(correlation_inverse_structure(R))`, only on `mvgaussian2` and `mvpowerexp2` | `sd[c]`, then those of R |
+| `common_scale_structure(correlation_inverse_structure(R))`, only on `mvgaussian2` and `mvpowerexp2` | `sd`, then those of R |
 | `unstructured_structure()`, `matrix_log_structure()` | `covariance[k]`, free coordinates |
 | `factor_structure(m)` | `loading[c,f]`, `unique_sd[c]` |
 | `ar1_correlation()`, `compound_symmetry_correlation()` | `correlation` |
@@ -69,7 +71,7 @@ For the laws of independent coefficients, `scad` and `mcp` the law can be that o
 
 Without a structure a joint law has `scaled_structure(unstructured_correlation())`. A correlation by itself fixes the variances at 1. `graph_correlation(edges)` is zero for every pair that is not in `edges`; in `mvgaussian2` and `mvpowerexp2` the zeros are in the precision. With two coordinates every correlation has the one parameter `correlation`, which is the correlation. With one coordinate a scaled structure has its standard deviation only.
 
-In `mvgaussian2` and `mvpowerexp2` the matrix is a precision, and the same parameters are other quantities: `sd` becomes `root_precision`, `correlation` `precision_correlation`, `covariance` `precision`, `loading` `precision_loading` and `unique_sd` `unique_root_precision`.
+In `mvgaussian2` and `mvpowerexp2` the matrix is a precision, and the same parameters are other quantities: `sd` becomes `root_precision`, `correlation` `precision_correlation`, `covariance` `precision`, `loading` `precision_loading` and `unique_sd` `unique_root_precision`. The scales over `correlation_inverse_structure(R)` keep the name `sd`: they are the standard deviations of the coordinates if the law is Gaussian, the matrix keeps the zeros of R, and the parameters of R are `precision_correlation`.
 
 ## Settings
 

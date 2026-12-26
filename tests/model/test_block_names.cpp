@@ -77,6 +77,15 @@ TEST_CASE("block names: the structures") {
         list{"correlation[1]", "correlation[2]"});
   CHECK(names(over("mvgaussian2", lm::scaled_structure(lm::compound_symmetry_correlation()))) ==
         list{"root_precision[a]", "root_precision[b]", "root_precision[c]", "precision_correlation"});
+  // the scales over an inverse are standard deviations in a law whose matrix is a precision
+  const auto inverse = lm::correlation_inverse_structure(lm::compound_symmetry_correlation());
+  CHECK(names(over("mvgaussian2", lm::scaled_structure(inverse))) ==
+        list{"sd[a]", "sd[b]", "sd[c]", "precision_correlation"});
+  CHECK(names(over("mvgaussian2", lm::common_scale_structure(inverse))) == list{"sd", "precision_correlation"});
+  CHECK(names(over("mvgaussian2", lm::scaled_structure(lm::correlation_inverse_structure(
+                                      lm::graph_correlation({{1, 2}, {2, 3}}))))) ==
+        list{"sd[a]", "sd[b]", "sd[c]", "precision_correlation[1]", "precision_correlation[2]"});
+  CHECK(names(over("mvgaussian2", lm::scaled_structure(inverse)), {"a"}) == list{"sd[a]"});
   CHECK(names(over("mvgaussian2", lm::factor_structure(1)), {"a", "b"}) ==
         list{"precision_loading[a,1]", "precision_loading[b,1]", "unique_root_precision[a]", "unique_root_precision[b]"});
   CHECK(names(over("mvgaussian2", lm::unstructured_structure()), {"a"}) == list{"precision[1]"});

@@ -27,8 +27,18 @@ std::vector<lm::structure_description> structures(int d) {
   return all;
 }
 
+// the scales over an inverse, for the laws whose matrix is a precision
+std::vector<lm::structure_description> scaled_inverses(int d) {
+  std::vector<lm::structure_description> all;
+  for (const auto& r : correlations(d))
+    for (const auto& s : {lm::scaled_structure(lm::correlation_inverse_structure(r)),
+                          lm::common_scale_structure(lm::correlation_inverse_structure(r))})
+      all.push_back(s);
+  return all;
+}
+
 std::string text(const lm::structure_description& s) {
-  return s.correlation.empty() ? s.name : s.name + "(" + s.correlation.front().name + ")";
+  return s.correlation.empty() ? s.name : s.name + "(" + text(s.correlation.front()) + ")";
 }
 
 double largest(const lm::block_covariance& a, const lm::block_covariance& b) {
@@ -79,20 +89,50 @@ TEST_CASE("block values: a natural value comes back from the free scale and from
 TEST_CASE("block values: standard deviations and correlations of every structure, and back") {
   double worst = 0.0;
   for (const int d : {2, 3, 4})
-    for (const char* law : {"mvgaussian", "mvgaussian2"})
-      for (const auto& s : structures(d)) {
+    for (const std::string law : {"mvgaussian", "mvgaussian2"}) {
+      auto all = structures(d);
+      if (law == "mvgaussian2")
+        for (const auto& s : scaled_inverses(d)) all.push_back(s);
+      for (const auto& s : all) {
         const auto t = describe(over(law, s), d);
         const auto free = some_free(t.hyperparameters.size());
         const auto c = lm::covariance_of_block(t, free);
         std::vector<double> back(free.size(), 0.0);
         lm::set_block_covariance(t, c, back);
         const double error = largest(lm::covariance_of_block(t, back), c);
-        if (!(error <= 1e-14)) print_error(std::string(law) + " " + text(s) + " " + std::to_string(d), error);
+        if (!(error <= 1e-14)) print_error(law + " " + text(s) + " " + std::to_string(d), error);
         INFO(law, " ", text(s), " ", d, " ", error);
         CHECK(error <= 1e-14);  // 1.6e-15 measured
         worst = std::fmax(worst, error);
       }
+    }
   print_error("covariance -> free -> covariance", worst);
+}
+
+TEST_CASE("block values: the scales over an inverse are the standard deviations") {
+  const std::vector<double> sd = {500.0, 0.005, 2.0};
+  double worst = 0.0;
+  for (const auto& r : correlations(3)) {
+    CAPTURE(r.name);
+    const auto t = describe(over("mvgaussian2", lm::scaled_structure(lm::correlation_inverse_structure(r))), 3);
+    auto free = some_free(t.hyperparameters.size());
+    for (std::size_t k = 0; k < 3; ++k) free[k] = lm::hyperparameter_free_value(t.hyperparameters[k], sd[k]);
+    const auto c = lm::covariance_of_block(t, free);
+    std::vector<double> back(free.size(), 0.0);
+    lm::set_block_covariance(t, c, back);
+    const auto again = lm::covariance_of_block(t, back);
+    for (std::size_t k = 0; k < 3; ++k) {
+      worst = std::fmax(worst, std::fmax(std::fabs(c.sd[k] / sd[k] - 1.0), std::fabs(again.sd[k] / sd[k] - 1.0)));
+      CHECK(c.sd[k] == doctest::Approx(sd[k]).epsilon(1e-12));
+      CHECK(again.sd[k] == doctest::Approx(sd[k]).epsilon(1e-12));
+    }
+  }
+  print_error("scales over an inverse, standard deviations", worst);
+  const auto one = describe(
+      over("mvgaussian2", lm::scaled_structure(lm::correlation_inverse_structure(lm::ar1_correlation()))), 1);
+  REQUIRE(one.hyperparameters.size() == 1);
+  const auto c = lm::covariance_of_block(one, {lm::hyperparameter_free_value(one.hyperparameters[0], 1.7)});
+  CHECK(c.sd[0] == doctest::Approx(1.7).epsilon(1e-13));
 }
 
 TEST_CASE("block values: the hyperparameters mean what they are called") {
@@ -230,6 +270,10 @@ TEST_CASE("block values: the starts take a standard deviation per coordinate") {
       check(law, lm::scaled_structure(r), sd);
       check(law, lm::common_scale_structure(r), {common, common, common});
       check(law, r, {1.0, 1.0, 1.0});
+      if (std::string(law) == "mvgaussian2") {
+        check(law, lm::scaled_structure(lm::correlation_inverse_structure(r)), sd);
+        check(law, lm::common_scale_structure(lm::correlation_inverse_structure(r)), {common, common, common});
+      }
     }
     check(law, lm::scaled_identity_structure(), {common, common, common});
   }

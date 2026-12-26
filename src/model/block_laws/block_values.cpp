@@ -113,7 +113,7 @@ void read_matrix(const block_law_entry& e, int d, std::vector<double> packed, st
 void start_matrix(const block_law_entry& e, const std::vector<double>& sd, double common, std::vector<double>& free) {
   const int d = static_cast<int>(sd.size());
   const std::string& name = e.structure.name;
-  const double sign = is_precision(e) ? -1.0 : 1.0;
+  const double sign = is_precision(e) && !scales_an_inverse(e.structure) ? -1.0 : 1.0;
   const auto scale = [&](int i) { return sign * std::log(sd[static_cast<std::size_t>(i)]); };
   if (name == "factor") {
     // each factor gives its first coordinate half the standard deviation: with loadings of zero the criterion would

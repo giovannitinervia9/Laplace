@@ -38,12 +38,22 @@ inline structure_description common_scale_structure(structure_description correl
 /// inverse of the given correlation.
 ///
 /// With \f$C\f$ the correlation and \f$D\f$ the diagonal matrix of the square roots of the diagonal of \f$C^{-1}\f$, the
-/// matrix is \f$D C D\f$. It has the parameters of \f$C\f$ and no scale.
+/// matrix is \f$D C D\f$. It has the parameters of \f$C\f$ and no scale. In the laws whose matrix is a precision it can be
+/// given to scaled_structure() and common_scale_structure(), whose scales are then the standard deviations of the
+/// coordinates.
 inline structure_description correlation_inverse_structure(structure_description correlation) {
   structure_description s{.name = "correlation_inverse"};
   s.correlation.push_back(std::move(correlation));
   return s;
 }
+
+namespace detail_block {
+// Whether the scales of a structure are over a matrix whose inverse has unit diagonal.
+inline bool scales_an_inverse(const structure_description& s) {
+  return (s.name == "scaled" || s.name == "common_scale") && s.correlation.size() == 1 &&
+         s.correlation.front().name == "correlation_inverse";
+}
+}  // namespace detail_block
 
 // ---------------------------------------------------------------- the description and its table
 

@@ -143,9 +143,20 @@ std::vector<described_parameter> matrix_parameters(structure_description& s, con
     else
       table.push_back(detail_structure::structure_parameter(
           "sd", "", 0.0, log_map(), "scale common to the coordinates, the standard deviation if the law is Gaussian"));
-    add_block_correlation(table, correlation, coordinates);
-    if (size == 1) s = diagonal_structure();
-    else s.correlation.front() = std::move(correlation);
+    if (correlation.name == "correlation_inverse") {
+      structure_description inner = only_correlation(correlation);
+      const std::size_t first = table.size();
+      add_block_correlation(table, inner, coordinates);
+      for (std::size_t k = first; k < table.size(); ++k)
+        table[k].meaning += ", in the correlation that the structure starts from";
+      // with one coordinate there is only the scale: any correlation without parameters does
+      correlation.correlation.front() = size == 1 ? unstructured_correlation() : std::move(inner);
+      s.correlation.front() = std::move(correlation);
+    } else {
+      add_block_correlation(table, correlation, coordinates);
+      if (size == 1) s = diagonal_structure();
+      else s.correlation.front() = std::move(correlation);
+    }
   } else if (s.name == "correlation_inverse") {
     structure_description correlation = only_correlation(s);
     add_block_correlation(table, correlation, coordinates);
@@ -169,8 +180,9 @@ std::vector<described_parameter> matrix_parameters(structure_description& s, con
   return table;
 }
 
-// In a law whose matrix is a precision the same numbers are other quantities, and have other names.
-void name_as_precision(std::vector<described_parameter>& table) {
+// In a law whose matrix is a precision the same numbers are other quantities, and have other names; but the scales over a
+// matrix whose inverse has unit diagonal are the standard deviations of the coordinates, and keep theirs.
+void name_as_precision(std::vector<described_parameter>& table, bool inverse_scales) {
   static const std::map<std::string, std::pair<std::string, std::string>> names = {
       {"sd", {"root_precision", "square root of the diagonal of the precision matrix"}},
       {"correlation", {"precision_correlation", ""}},
@@ -179,6 +191,7 @@ void name_as_precision(std::vector<described_parameter>& table) {
       {"unique_sd", {"unique_root_precision", "square root of the precision that the factors leave"}}};
   for (described_parameter& p : table) {
     const std::string old = p.name.substr(0, p.name.find('['));
+    if (inverse_scales && old == "sd") continue;
     const auto& [name, meaning] = names.at(old);
     const std::string label = p.name.substr(old.size());
     p.name = name + label;
@@ -334,8 +347,14 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
         table.push_back(one_scale("sd", "scale: the precision is the matrix over sd^2", affine_map(0.0, -2.0)));
       }
     } else {
+      const bool inverse_scales = detail_block::scales_an_inverse(r.entry.structure);
+      if (inverse_scales && !known.type.ends_with('2'))
+        throw model_error(code::not_applicable, {},
+                          quoted(law.name) + ": the scales over `correlation_inverse` are standard deviations only in a law "
+                                             "whose matrix is a precision",
+                          "Use " + quoted(law.name + "2"));
       std::vector<described_parameter> matrix = matrix_parameters(r.entry.structure, coordinates);
-      if (known.type.ends_with('2')) name_as_precision(matrix);
+      if (known.type.ends_with('2')) name_as_precision(matrix, inverse_scales);
       for (described_parameter& p : matrix) {
         block_hyperparameter h;
         static_cast<described_parameter&>(h) = std::move(p);

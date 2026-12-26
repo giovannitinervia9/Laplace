@@ -23,9 +23,10 @@
 namespace laplace::model::detail_block {
 
 // The groups in which the structures are compiled.
-enum class structure_group : int { general = 0, correlation = 1, scaled = 2, inverse = 3 };
+enum class structure_group : int { general = 0, correlation = 1, scaled = 2, inverse = 3, scaled_inverse = 4 };
 
 inline structure_group group_of(const structure_description& s) {
+  if (scales_an_inverse(s)) return structure_group::scaled_inverse;
   if (s.name == "scaled" || s.name == "common_scale") return structure_group::scaled;
   if (s.name == "correlation_inverse") return structure_group::inverse;
   return s.name.ends_with("_correlation") ? structure_group::correlation : structure_group::general;
@@ -66,6 +67,11 @@ auto with_structure_of(const structure_description& s, int d, F&& f) {
     return with_correlation(s.correlation.at(0), d, [&]<class R>(const R& r) {
       return f(pdmat::unit_diagonal_scaled_pdmat<R>(r, s.name == "common_scale"));
     });
+  } else if constexpr (G == structure_group::scaled_inverse) {
+    return with_correlation(s.correlation.at(0).correlation.at(0), d, [&]<class R>(const R& r) {
+      using inverse = pdmat::unit_diagonal_inverse_pdmat<R>;
+      return f(pdmat::unit_diagonal_scaled_pdmat<inverse>(inverse(r), s.name == "common_scale"));
+    });
   } else {
     return with_correlation(s.correlation.at(0), d,
                             [&]<class R>(const R& r) { return f(pdmat::unit_diagonal_inverse_pdmat<R>(r)); });
@@ -78,6 +84,7 @@ auto with_structure(const structure_description& s, int d, F&& f) {
     case structure_group::general: return with_structure_of<structure_group::general>(s, d, f);
     case structure_group::correlation: return with_structure_of<structure_group::correlation>(s, d, f);
     case structure_group::scaled: return with_structure_of<structure_group::scaled>(s, d, f);
+    case structure_group::scaled_inverse: return with_structure_of<structure_group::scaled_inverse>(s, d, f);
     default: return with_structure_of<structure_group::inverse>(s, d, f);
   }
 }
