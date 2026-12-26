@@ -119,3 +119,30 @@ TEST_CASE("components: hidden states have the probabilities of the state given t
     for (std::size_t k = 0; k < n; ++k) coordinates[j * n + k] *= -1.0, coordinates[k * n + j] *= -1.0;
   check_close("curvature times the covariance, less 1", distance_from_inverse(curvature_of(f, all), coordinates, n), 0.0, 1e-10);
 }
+
+TEST_CASE("components: the table of a term exists with hidden states, which refuse new rows") {
+  numbers time, z;
+  for (int i = 0; i < 16; ++i) time.push_back(i), z.push_back(std::sin(1.7 * i));
+  lm::data_table t;
+  t.add_column("y", counts);
+  t.add_column("time", time);
+  t.add_column("z", z);
+  lm::model_description m;
+  m.response("y", lm::named_distrib("poisson").hidden_states(2, {.order = "time"}));
+  m.parameter("mu").per_component() = lm::intercept_term() + lm::linear_term("z");
+  const lm::fitted_model f = lm::fit(m, t, from({}));
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  CHECK(error_of([&] { (void)f.predict(t); }).code() == code::unsupported_combination);
+  lm::data_table grid;
+  grid.add_column("z", numbers{-1.0, 0.0, 2.0});
+  for (const char* equation : {"mu[1]", "mu[2]"}) {
+    const auto& shown = f.coefficient_table();
+    const std::size_t row = row_of(shown, {{"equation", equation}, {"label", "z"}});
+    const lm::result_table one = f.term_table(equation, shown.text("term")[row], grid);
+    for (std::size_t i = 0; i < 3; ++i) {
+      const double at = numbers{-1.0, 0.0, 2.0}[i];
+      check_close("the line", one.numbers("estimate")[i], at * shown.numbers("estimate")[row], 1e-14);
+      check_close("its standard error", one.numbers("standard_error")[i], std::fabs(at) * shown.numbers("standard_error")[row], 1e-14);
+    }
+  }
+}

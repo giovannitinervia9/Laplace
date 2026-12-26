@@ -166,6 +166,23 @@ TEST_CASE("covariance: a coefficient at its kink has none, and an estimate at th
   check_close("the other variance", w.values[3], std::pow(coefficient(b, "sigma", "intercept", "standard_error"), 2), 1e-13);
 }
 
+TEST_CASE("covariance: a coefficient that the data do not determine has none") {
+  linear_data d(40);
+  et::rng r(3);
+  numbers x3;
+  for (const double x : d.x1) x3.push_back(x + 1e-7 * r.norm());
+  d.table.add_column("x3", x3);
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1").hold("sigma", 1.0));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term({"x1", "x2", "x3"});
+  const lm::fitted_model f = lm::fit(m, d.table);
+  REQUIRE(f.certificate().state == lm::certificate_state::unknown);
+  const lm::named_covariance c = f.covariance();
+  REQUIRE(c.names.text("label") == labels{"intercept", "x1", "x2", "x3"});
+  for (std::size_t a = 0; a < 4; ++a)
+    for (std::size_t b = 0; b < 4; ++b) CHECK(std::isnan(c.values[a * 4 + b]) == (a % 2 == 1 || b % 2 == 1));
+}
+
 TEST_CASE("covariance: what is refused") {
   const linear_data d(40);
   const lm::model_description m = model_description_test::linear_regression();

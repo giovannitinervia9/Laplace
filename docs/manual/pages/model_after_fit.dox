@@ -86,12 +86,34 @@ With a link that is not linear, the parameter at effects equal to zero is not th
 
 With latent classes each row is read alone: the weights may differ between new rows of one level, which a fit does not allow.
 
+## The curve of a term
+
+`term_table()` gives what one term adds to the value of its equation, on a grid of the columns that the term reads. The grid is a data table, so a smooth along one column, a surface, a curve for each level of a factor and a factor in a linear term are asked for in the same way.
+
+\code{.cpp}
+lm::data_table grid;
+grid.add_column("times", std::vector<double>{0.0, 0.5, 1.0});
+const lm::result_table curve = f.term_table("mu", "smooth(times)", grid);  // columns estimate, standard_error
+\endcode
+
+Let \f$b\f$ be the row of the term's functions at a point of the grid, \f$m\f$ the mean of these rows over the rows of the fit, and \f$\hat\beta\f$ the coefficients of the term. The estimate is
+
+\f[
+(b - m)^\top \hat\beta
+\f]
+
+for a smooth without a factor and without a multiplier in an equation whose constant is estimated, because `coefficient_table()` shows that constant with the means added. For every other term it is \f$b^\top \hat\beta\f$. In both cases the constant shown and the terms of an equation that is a sum of such terms add up to its value. A curve that multiplies a number contains the number: put 1 in its column for the curve alone.
+
+The standard error is the square root of \f$w^\top P w\f$, with \f$w\f$ the row above and \f$P\f$ the matrix of `covariance()`. If one of the coefficients of the row is on the criterion, \f$s^\top W s\f$ is added inside the root, with \f$W\f$ the matrix of `criterion_covariance()` and \f$s\f$ the derivative of \f$w^\top \hat x\f$ in the numbers on the criterion. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
+
+A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows.
+
 ## Refusals
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse |
-| `unknown_name` | a term, or a column that the new data do not have |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns |
+| `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
 | `capacity_exceeded` | a covariance that does not fit in memory |

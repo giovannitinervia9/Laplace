@@ -201,6 +201,19 @@ class fitted_model {
   /// \throw laplace::model::model_error What lower_new_rows() refuses: a column that is missing or of another kind, a
   ///   missing value, a new level, a model with a recursion or with hidden states.
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
+  /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.
+  ///
+  /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link. A smooth
+  /// without a factor and without a multiplier has mean zero over the rows of the fit when coefficient_table() shows a
+  /// constant beside it, so that the curves and that constant add up. The standard error follows the rule of
+  /// coefficient_table(), and is NaN where a coefficient of the row has none.
+  /// \param equation The equation, as coefficient_table() names it.
+  /// \param term The term, as coefficient_table() names it: a linear term, a penalized one or a smooth.
+  /// \param grid The columns that the term reads; `argument` for a smooth of a value of the model. Other columns are not read.
+  /// \throw laplace::model::model_error For an unknown equation or term (code `unknown_name`); for a term of another kind
+  ///   or with a matrix (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
+  ///   value or infinite, or with a level that has no coefficients (`unknown_label`).
+  result_table term_table(const std::string& equation, const std::string& term, const data_table& grid) const;
 
   /// \brief Made by fit().
   explicit fitted_model(std::shared_ptr<const fitted_model_data> data) : data_(std::move(data)) {}

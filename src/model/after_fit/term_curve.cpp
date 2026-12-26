@@ -1,0 +1,254 @@
+// What one term adds to the value of its equation, on a grid of its explanatory variables.
+#include "coefficient_curvature.hpp"
+
+#include "../fit_setup.hpp"
+#include "../lower_smooth.hpp"
+#include "../name_list.hpp"
+#include "../new_rows.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string>
+#include <utility>
+
+namespace laplace::model {
+
+namespace {
+
+using detail_fit::nan;
+using detail_fit::numbers;
+using detail_names::quoted;
+using texts = std::vector<std::string>;
+using weights = std::map<int, double>;  // of a row: a coordinate, and what multiplies it
+
+// the grid column of the value that a smooth of a value is a function of
+const char* const argument_column = "argument";
+
+const lowered_term& find_term(const lowered_model& low, const std::string& equation, const std::string& term) {
+  std::set<std::string> equations, terms;
+  const lowered_term* found = nullptr;
+  bool nonlinear = false;
+  const auto meet = [&](const std::string& e, const std::string& t) {
+    equations.insert(e);
+    if (e == equation) terms.insert(t);
+    return e == equation && t == term;
+  };
+  for (const lowered_term& t : low.terms)
+    if (meet(t.equation, t.term) && !found) found = &t;
+  for (const lowered_nonlinear_term& t : low.nonlinear_terms) nonlinear |= meet(t.equation, t.term);
+  const auto unknown = [&](const char* what, const std::string& name, const std::set<std::string>& known) {
+    throw model_error(model_error_code::unknown_name, {.parameter = equation, .term = term},
+                      std::string("there is no ") + what + " " + quoted(name) + " with coefficients; the " + what + "s are " +
+                          detail_names::listed_names({known.begin(), known.end()}, name));
+  };
+  if (terms.empty()) unknown("equation", equation, equations);
+  if (!found && !nonlinear) unknown("term", term, terms);
+  if (found && found->grouping < 0 && found->source) {
+    const term_content& c = found->source->content;
+    if (std::holds_alternative<linear_content>(c) || std::holds_alternative<penalized_content>(c) ||
+        std::holds_alternative<smooth_content>(c) || std::holds_alternative<tensor_smooth_content>(c) ||
+        std::holds_alternative<smooth_of_content>(c))
+      return *found;
+  }
+  throw model_error(model_error_code::not_applicable, {.parameter = equation, .term = term},
+                    "the term " + quoted(term) + " of " + quoted(equation) +
+                        (nonlinear ? " has equations of its own and no coefficients"
+                                   : " is not a sum over functions of explanatory variables"),
+                    nonlinear ? "`predict()` has the values of the parameter, and the terms of its equations have tables of their own"
+                              : "`coefficient_table()` has its coefficients");
+}
+
+struct term_rows_builder {
+  const lowered_model& low;
+  const lowered_term& term;
+  const data_table& grid;
+  std::vector<std::int64_t> all{};
+
+  std::size_t count() const { return static_cast<std::size_t>(grid.rows()); }
+
+  // the columns are those of the fit, and every row has a value
+  void check(const texts& names) {
+    all.resize(count());
+    std::iota(all.begin(), all.end(), std::int64_t{0});
+    lowered_model read;
+    for (const lowered_column& c : low.columns)
+      if (std::ranges::find(names, c.name) != names.end()) read.columns.push_back(c);
+    if (names == texts{argument_column}) read.columns = {{argument_column}};
+    for (const lowered_column& c : read.columns)
+      if (c.kind != column_kind::numeric && c.kind != column_kind::factor)
+        throw model_error(model_error_code::not_applicable, {.parameter = term.equation, .term = term.term, .column = c.name},
+                          "the column " + quoted(c.name) + " of the term " + quoted(term.term) + " is a matrix, along which there is no curve",
+                          "`coefficient_table()` has its coefficients");
+    detail_lowering::check_new_columns(read, grid, all);
+  }
+
+  numbers column(const std::string& name) const {
+    numbers v(count());
+    grid.read_column(name, v);
+    return v;
+  }
+
+  // the place of the level of each row among those that have coefficients
+  std::vector<int> places(const std::string& name, const texts& levels) const {
+    std::vector<std::int32_t> code(count());
+    grid.read_codes(name, code);
+    const texts& labels = grid.labels(name);
+    std::vector<int> out;
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      const std::string& level = labels[static_cast<std::size_t>(code[i])];
+      const auto at = std::ranges::find(levels, level);
+      if (at == levels.end())
+        throw model_error(model_error_code::unknown_label,
+                          {.parameter = term.equation, .term = term.term, .column = name, .level = level,
+                           .row = static_cast<std::int64_t>(i) + 1},
+                          "the level " + quoted(level) + " of " + quoted(name) + " in row " + std::to_string(i + 1) +
+                              " has no coefficients, because no row of the fit had it");
+      out.push_back(static_cast<int>(at - levels.begin()));
+    }
+    return out;
+  }
+
+  std::vector<weights> columns(const texts& names) {
+    check(names);
+    std::vector<weights> out(count());
+    int first = term.first;
+    for (const std::string& name : names) {
+      if (grid.kind(name) == column_kind::numeric) {
+        const numbers v = column(name);
+        for (std::size_t i = 0; i < v.size(); ++i) out[i][first] = v[i];
+        ++first;
+        continue;
+      }
+      const lowered_factor& f = *std::ranges::find_if(low.factors, [&](const lowered_factor& one) {
+        return one.equation == term.equation && one.term == term.term && one.column == name;
+      });
+      const int levels = static_cast<int>(f.levels.size());
+      const bool treatment = f.coding == factor_coding::treatment, sum = f.coding == factor_coding::sum;
+      const std::vector<int> place = places(name, f.levels);
+      for (std::size_t i = 0; i < place.size(); ++i) {
+        const int l = place[i] - treatment;  // the first level is the reference of a treatment coding, the last of a sum
+        if (sum && l == levels - 1)
+          for (int k = 0; k < l; ++k) out[i][first + k] = -1.0;
+        else if (l >= 0)
+          out[i][first + l] = 1.0;
+      }
+      first += levels - (treatment || sum);
+    }
+    return out;
+  }
+
+  std::vector<weights> smooth(const lowered_smooth& s) {
+    texts names;
+    for (const lowered_margin& m : s.margins) names.push_back(m.column.empty() ? argument_column : m.column);
+    const std::size_t margins = names.size();
+    if (!s.by.empty()) names.push_back(s.by);
+    check(names);
+    std::vector<numbers> x;
+    for (std::size_t m = 0; m < margins; ++m) x.push_back(column(names[m]));
+    const engine::design_entries d = detail_lowering::smooth_rows_at(s, x);
+    std::vector<int> curve(count(), 0);
+    numbers by(count(), 1.0);
+    if (!s.levels.empty()) curve = places(s.by, s.levels);
+    else if (!s.by.empty()) by = column(s.by);
+    std::vector<weights> out(count());
+    const auto width = static_cast<std::size_t>(d.width);
+    for (std::size_t e = 0; e < d.value.size(); ++e)
+      if (const std::size_t i = e / width; d.coefficient[e] >= 0)
+        out[i][s.first + curve[i] * s.columns + d.coefficient[e]] += by[i] * d.value[e];
+    return out;
+  }
+
+  std::vector<weights> rows() {
+    const term_content& c = term.source->content;
+    if (const auto* linear = std::get_if<linear_content>(&c)) return columns(linear->columns);
+    if (const auto* penalized = std::get_if<penalized_content>(&c)) return columns(penalized->columns);
+    return smooth(*std::ranges::find_if(
+        low.smooths, [&](const lowered_smooth& s) { return s.equation == term.equation && s.term == term.term; }));
+  }
+};
+
+// The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
+// added where one of the coefficients is among them.
+numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows) {
+  numbers out(rows.size(), nan);
+  if (f.certificate.state == certificate_state::not_converged) return out;
+  std::set<int> read;
+  for (const weights& w : rows)
+    for (const auto& [j, v] : w)
+      if (v != 0.0 && f.roles[static_cast<std::size_t>(j)]) read.insert(j);
+  const numbers& error = f.coefficients.numbers("standard_error");
+
+  std::map<int, numbers> covariance;  // a column of P for each integrated coefficient that the rows read
+  const auto integrated = [&](int j) { return f.roles[static_cast<std::size_t>(j)] == coordinate_role::integrated; };
+  try {
+    std::optional<detail_fit::coefficient_curvature> curvature;
+    for (const int j : read) {
+      if (!integrated(j) || std::isnan(error[static_cast<std::size_t>(j)])) continue;
+      if (!curvature) curvature.emplace(f);
+      numbers one(f.x.size(), 0.0);
+      one[static_cast<std::size_t>(j)] = 1.0;
+      const numbers p = curvature->inverse_times(std::move(one));
+      for (const int k : read) covariance[j].push_back(p[static_cast<std::size_t>(k)]);
+    }
+  } catch (const model_error&) {
+    return out;  // no factor, or a sum of coefficients at its kink
+  }
+
+  const std::size_t outer = f.u.size();
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    double v = 0.0;
+    bool exists = true, on_criterion = false;
+    for (const auto& [j, a] : rows[i]) {
+      if (a == 0.0 || !f.roles[static_cast<std::size_t>(j)]) continue;
+      exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
+      if (!exists) break;
+      if (!integrated(j)) {
+        on_criterion = true;
+        continue;
+      }
+      for (std::size_t k = 0; const int other : read) {
+        const auto b = rows[i].find(other);
+        if (b != rows[i].end()) v += a * b->second * covariance[j][k];
+        ++k;
+      }
+    }
+    if (!exists || (on_criterion && f.mode_derivative.empty())) continue;
+    if (on_criterion) {
+      numbers slope(outer, 0.0);
+      for (std::size_t a = 0; a < outer; ++a)
+        for (const auto& [j, w] : rows[i]) slope[a] += w * f.mode_derivative[a * f.x.size() + static_cast<std::size_t>(j)];
+      for (std::size_t a = 0; a < outer; ++a)
+        for (std::size_t b = 0; b < outer; ++b) v += slope[a] * f.criterion_covariance[b * outer + a] * slope[b];
+    }
+    out[i] = std::sqrt(v);
+  }
+  return out;
+}
+
+}  // namespace
+
+result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid) const {
+  const fitted_model_data& f = *data_;
+  const lowered_term& t = find_term(f.lowered, equation, term);
+  std::vector<weights> rows = term_rows_builder{f.lowered, t, grid}.rows();
+  // the curve beside the constant that coefficient_table() shows
+  for (const centred_intercept& c : f.centred)
+    for (const auto& [j, mean] : c.means)
+      if (j >= t.first && j < t.first + t.count)
+        for (weights& w : rows) w[j] -= mean;
+  numbers estimate;
+  for (const weights& w : rows) {
+    double v = 0.0;
+    for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
+    estimate.push_back(v);
+  }
+  numbers error = standard_errors(f, rows);
+  return result_table({{"estimate", std::move(estimate)}, {"standard_error", std::move(error)}});
+}
+
+}  // namespace laplace::model
