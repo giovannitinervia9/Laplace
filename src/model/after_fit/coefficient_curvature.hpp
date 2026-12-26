@@ -5,6 +5,7 @@
 
 #include <laplace/sparse/sparse_ldlt.hpp>
 
+#include <map>
 #include <vector>
 
 namespace laplace::model::detail_fit {
@@ -22,5 +23,9 @@ class coefficient_curvature {
   std::vector<char> left_out_;
   sparse::sparse_ldlt factor_;
 };
+
+// The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
+// added where one of the coefficients is among them.
+std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows);
 
 }  // namespace laplace::model::detail_fit

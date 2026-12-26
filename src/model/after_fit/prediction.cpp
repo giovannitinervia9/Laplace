@@ -1,4 +1,5 @@
 // The parameters of the law on the rows of a fit and on new ones.
+#include "correlations.hpp"
 #include "row_laws.hpp"
 
 #include <algorithm>
@@ -14,11 +15,12 @@ namespace {
 
 using detail_fit::numbers;
 
-// `read` and `link` by parameter of `fitted`, on `rows` of a table of `count` rows; the other rows are NaN
-result_table quantity_table(const lowered_model& fitted, std::vector<predicted_quantity> quantities,
+// `read` and `link` by parameter of `f.lowered`, on `rows` of a table of `count` rows; the other rows are NaN
+result_table quantity_table(const fitted_model_data& f, std::vector<predicted_quantity> quantities,
                             std::int64_t count, const std::vector<std::int64_t>& rows, const std::vector<numbers>& read,
                             const std::vector<numbers>& link) {
   if (quantities.empty()) quantities = {predicted_parameters()};
+  const lowered_model& fitted = f.lowered;
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(fitted);
   std::vector<result_column> columns;
   const auto add = [&](std::string name, const numbers& v) {
@@ -27,6 +29,18 @@ result_table quantity_table(const lowered_model& fitted, std::vector<predicted_q
     columns.push_back({std::move(name), std::move(all)});
   };
   for (const predicted_quantity& q : quantities) {
+    if (q.kind == predicted_quantity_kind::correlations) {
+      const model_content& content = f.description.content();
+      const std::optional<block_law_table> matrix =
+          detail_fit::response_matrix(*content.distrib, content.response->columns);
+      if (!matrix)
+        throw model_error(model_error_code::not_applicable, {}, "the law of the response has no correlations");
+      const auto pairs = detail_fit::correlation_pairs(*matrix);
+      const std::vector<numbers> values = detail_fit::correlations_of_rows(fitted, *matrix, read);
+      for (std::size_t p = 0; p < pairs.size(); ++p)
+        add("correlation(" + pairs[p].first + ", " + pairs[p].second + ")", values[p]);
+      continue;
+    }
     const bool natural = q.kind == predicted_quantity_kind::parameters;
     const std::vector<numbers> values = natural ? detail_fit::natural_values(parameters, read) : read;
     for (std::size_t p = 0; p < values.size(); ++p) {
@@ -48,7 +62,7 @@ result_table fitted_model::fitted_value_table(const std::vector<predicted_quanti
     const bool there = std::ranges::find(f.rows.columns(), name, &result_column::name) != f.rows.columns().end();
     read.push_back(there ? f.rows.numbers(name) : f.link_values[p]);
   }
-  return quantity_table(f.lowered, quantities, f.data_rows, f.plan.rows, read, f.link_values);
+  return quantity_table(f, quantities, f.data_rows, f.plan.rows, read, f.link_values);
 }
 
 result_table fitted_model::predict(const data_table& data, const prediction_request& request) const {
@@ -59,7 +73,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   if (request.missing == missing_rule::refuse) rows = data.complete_rows({});  // the lowering names the first gap
   const std::size_t count = f.link_values.size();
   std::vector<numbers> read(count), link(count);
-  if (rows.empty()) return quantity_table(f.lowered, request.quantities, data.rows(), rows, read, link);
+  if (rows.empty()) return quantity_table(f, request.quantities, data.rows(), rows, read, link);
 
   const bool no_effects = request.effects == effect_reading::at_zero;
   numbers x = f.x;
@@ -84,7 +98,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   } catch (const std::logic_error& e) {
     detail_fit::throw_engine_refusal(e.what(), &f.lowered, rows);
   }
-  return quantity_table(f.lowered, request.quantities, data.rows(), rows, read, link);
+  return quantity_table(f, request.quantities, data.rows(), rows, read, link);
 }
 
 }  // namespace laplace::model

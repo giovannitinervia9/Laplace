@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <stdexcept>
 #include <string>
 
 namespace laplace::model {
@@ -316,6 +317,42 @@ block_covariance covariance_of_block(const block_law_table& t, const std::vector
     for (int j = 0; j < d; ++j)
       c.correlation.push_back(i == j ? 1.0 : at(std::max(i, j), std::min(i, j)) / std::sqrt(at(i, i) * at(j, j)));
   return c;
+}
+
+std::vector<double> correlation_d1_of_block(const block_law_table& t, const std::vector<double>& free, int k) {
+  const block_law_entry& e = elliptical_entry(t);
+  check_free(t, free);
+  if (k < 0 || static_cast<std::size_t>(k) >= free.size())
+    throw std::out_of_range("correlation_d1_of_block: there is no free coordinate " + std::to_string(k));
+  const int d = static_cast<int>(t.coordinates.size());
+  std::vector<double> out(static_cast<std::size_t>(d * d), 0.0);
+  if ((e.structure.name == "scaled" && k < d) || (e.structure.name == "common_scale" && k < 1)) return out;
+  with_structure(e.structure, d, [&](const auto& s) {
+    if (k >= s.n_params()) return;
+    std::vector<double> d1(static_cast<std::size_t>(pdmat::packed_size(d)));
+    std::vector<double> w(static_cast<std::size_t>(s.scratch_size()) + 1);
+    const int index[1] = {k};
+    const bool nonzero = is_precision(e) ? s.inverse_d1(free.data(), index, d1.data(), w.data())
+                                         : s.matrix_d1(free.data(), index, d1.data(), w.data());
+    if (!nonzero) return;
+    std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)));
+    if (is_precision(e)) s.inverse(free.data(), packed.data(), w.data());
+    else s.matrix(free.data(), packed.data(), w.data());
+    const auto at = [](const std::vector<double>& m, int i, int j) {
+      return m[static_cast<std::size_t>(pdmat::packed_index(i, j))];
+    };
+    for (int i = 1; i < d; ++i) {
+      const double mii = at(packed, i, i), dii = at(d1, i, i);
+      for (int j = 0; j < i; ++j) {
+        const double mjj = at(packed, j, j), djj = at(d1, j, j);
+        const double denom = std::sqrt(mii * mjj);
+        const double r = at(packed, i, j) / denom;
+        const double dr = at(d1, i, j) / denom - 0.5 * r * (dii / mii + djj / mjj);
+        out[static_cast<std::size_t>(i * d + j)] = out[static_cast<std::size_t>(j * d + i)] = dr;
+      }
+    }
+  });
+  return out;
 }
 
 void set_block_covariance(const block_law_table& t, const block_covariance& c, std::vector<double>& free) {

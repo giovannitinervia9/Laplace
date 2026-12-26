@@ -43,6 +43,27 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 
 The two matrices are not blocks of one covariance: the first is conditional on the numbers of the second.
 
+## The effects of the levels
+
+`effect_table()` lists the effects of the levels of the groupings, with one row for each level and column, and has no rows when the model has no groupings. Its columns are `grouping`, `level`, `equation`, `term`, `column`, `estimate`, `standard_error` and `state`. Here `column` is `1` for the constant, the name of the explanatory variable, or the name of a coordinate of a declared block. Rows of a declared block have an empty `equation`. Levels without rows are included, and the numbers are those of `coefficient_table()`.
+
+## Correlations by the names of the pair
+
+`correlation_table()` gives the correlations estimated as constants, one row per pair of names. Its columns are `equation`, `term`, `part`, `first`, `second`, `estimate`, `standard_error` and `state`. For coefficients, the first three say which law, as in `hyper_table()`, and for the response they are empty. The standard error uses the delta method. With \f$\rho\f$ a correlation, \f$g\f$ its gradient in the free numbers of the matrix and \f$W\f$ their covariance matrix, it is \f$\sqrt{g^\top W g}\f$.
+
+The state is that of the whole matrix. It is `held` when all numbers that the correlations read are held, `boundary` with no standard error when one is at the end of its domain, and `estimated` otherwise.
+
+The table leaves out a law across the levels of a grouping, and the correlation of a response when one of its numbers has an equation that is not a constant, which `predicted_correlations()` gives by row. For a Student t law the correlations are those of the scale matrix, and for a copula those of the scores.
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("site", {"1", "x"});
+const lm::fitted_model fit = lm::fit(m, data);
+const lm::result_table effects = fit.effect_table();
+const lm::result_table correlations = fit.correlation_table();
+\endcode
+
 ## The law of each row
 
 `fitted_value_table()` gives the law of the rows of the fit, and `predict()` that of the rows of other data. Both tables have one row for each row of the data, in the same order. A row that the fit dropped for a missing value is NaN, and so is one of the new data under `missing_rule::drop_rows`; the default refuses it by column and row.
@@ -58,7 +79,7 @@ A share and a probability of a point of mass are probabilities here, while `row_
 \pi_k = \frac{e^{\eta_k}}{1 + \sum_j e^{\eta_j}} ,
 \f]
 
-and the last one, which is not a parameter, is what is left. The entries of a correlation matrix stay on the free scale of the matrix, where one entry alone has no natural value.
+and the last one, which is not a parameter, is what is left. The parameters of a graph correlation, and with three columns or more those of an unrestricted or Toeplitz correlation, stay on the free scale, where one alone has no natural value. `predicted_correlations()` gives the correlations, a column `correlation(<first>, <second>)` for each pair of columns, with no standard errors. A law without a correlation matrix is refused with the code `not_applicable`.
 
 A law with components has a column for each of them, `mu[1]` and `mu[2]`, also when they share an equation and the numbers are the same.
 
@@ -112,7 +133,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |

@@ -110,6 +110,16 @@ struct block_covariance {
 block_covariance covariance_of_block(const block_law_table& table, const std::vector<double>& free);
 
 /// \ingroup model_block_laws
+/// \brief The derivative in the free coordinate k, counted from zero, of the correlations that covariance_of_block()
+/// gives: the matrix by rows, with a zero diagonal.
+/// \param table The law of the block, of the form block_law_form::elliptical.
+/// \param free One free coordinate per hyperparameter.
+/// \param k The free coordinate, counted from zero.
+/// \throw laplace::model::model_error If the law has another form or the number of coordinates is wrong.
+/// \throw std::out_of_range If there is no coordinate `k`.
+std::vector<double> correlation_d1_of_block(const block_law_table& table, const std::vector<double>& free, int k);
+
+/// \ingroup model_block_laws
 /// \brief The free coordinates that give a covariance, or the closest to it that the structure can give.
 ///
 /// The parameters of the matrix are read by the `params_from_matrix()` of its structure, whose correlations stay within

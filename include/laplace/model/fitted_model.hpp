@@ -138,6 +138,13 @@ class fitted_model {
   /// `state` (`estimated`, `held`, `at_kink` or `boundary`) and `held_because`, a sentence for a held coefficient. The
   /// coefficients of a block have an empty `equation`.
   const result_table& coefficient_table() const;
+  /// \brief The effects of the levels of the groupings, one row for each level and column.
+  ///
+  /// Columns: `grouping`, the factor; `level`; `equation` and `term`, as in coefficient_table(); `column`, what the effect
+  /// multiplies: `1` for the constant, the name of an explanatory variable, or that of a coordinate of a block, as in the names
+  /// of the hyperparameters; `estimate`, `standard_error` and `state`, as in coefficient_table(). Levels without rows are
+  /// included. The table has no rows for a model without groupings.
+  result_table effect_table() const;
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///
   /// Columns: `equation`, `term`, `part`, `name`, `estimate`, `standard_error`, `free_estimate`, `free_standard_error`,
@@ -149,6 +156,19 @@ class fitted_model {
   /// an equation for each component has a row for each, such as `mu[2]`. The weights of the components, the moves between
   /// hidden states and the law of the first state are probabilities, the last weight and staying included.
   const result_table& constant_parameter_table() const;
+  /// \brief The correlations that the model estimates as constants, one row for each pair of names.
+  ///
+  /// Columns: `equation`, `term` and `part`, as in hyper_table(), of the coefficients that have the correlation, all three empty for
+  /// the response; `first` and `second`, the names of the two, the columns of the response or the coordinates of the law of the
+  /// coefficients; `estimate`; `standard_error`, by the delta method; `state` (`estimated`, `held` or `boundary`).
+  ///
+  /// The pairs follow the rows of the lower triangle of the matrix. The state is that of the matrix: `held` when all the
+  /// numbers that its correlations read are held, `boundary` when one of them is at the end of its domain, and then no
+  /// correlation of the matrix has a standard error. A matrix without correlations has no rows, nor has a law across the levels of a
+  /// grouping, or the correlation of a response when one of its numbers has an equation that is not a constant:
+  /// predicted_correlations() gives that one for each row. For a Student t law they are the correlations of its scale matrix,
+  /// and for a copula those of the scores.
+  result_table correlation_table() const;
   /// \brief The law of the response at the estimates, one row for each row of the data that the fit used, in their order.
   ///
   /// Columns: `row`, the row of the data counted from one; one column for each parameter of the law, by its name; and
@@ -192,6 +212,8 @@ class fitted_model {
   /// \brief The law of each row of the data of the fit, one row for each of them, in their order; NaN for a row that the
   ///   fit did not use.
   /// \param quantities What to give; empty: predicted_parameters().
+  /// \throw laplace::model::model_error If predicted_correlations() is asked for and the law of the response has no
+  ///   correlations (code `not_applicable`).
   result_table fitted_value_table(const std::vector<predicted_quantity>& quantities = {}) const;
   /// \brief The law of each row of new data, one row for each of them, in their order.
   ///
@@ -199,7 +221,8 @@ class fitted_model {
   /// \param data The new data.
   /// \param request What to compute.
   /// \throw laplace::model::model_error What lower_new_rows() refuses: a column that is missing or of another kind, a
-  ///   missing value, a new level, a model with a recursion or with hidden states.
+  ///   missing value, a new level, a model with a recursion or with hidden states; or if predicted_correlations() is
+  ///   asked for and the law of the response has no correlations (code `not_applicable`).
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
   /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.
   ///

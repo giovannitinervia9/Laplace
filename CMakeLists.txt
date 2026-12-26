@@ -312,7 +312,7 @@ target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::mode
 set(laplace_fit_sources src/model/fit.cpp src/model/fit_setup.cpp src/model/component_starts.cpp
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp
   src/model/after_fit/row_laws.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
-  src/model/after_fit/term_curve.cpp)
+  src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp)
 laplace_kokkos_sources(${laplace_fit_sources})
 add_library(laplace_fit STATIC ${laplace_fit_sources})
 add_library(Laplace::fit ALIAS laplace_fit)

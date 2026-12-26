@@ -813,7 +813,8 @@ laplace_kokkos_sources(model/test_catalogue_types.cpp model/test_catalogue_links
   model/test_penalties_equation_levels.cpp model/test_penalties_equation_refusals.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
-  model/test_block_values.cpp model/test_block_refusals.cpp model/test_block_data_grid.cpp)
+  model/test_block_values.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
+  model/test_block_data_grid.cpp)
 add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
@@ -844,7 +845,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_penalties_refusals.cpp model/test_start_curves.cpp model/test_start_models.cpp model/test_start_copula.cpp
   model/test_penalties_equations.cpp model/test_penalties_equation_columns.cpp
   model/test_penalties_equation_levels.cpp model/test_penalties_equation_refusals.cpp
-  model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp model/test_block_data_grid.cpp
+  model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp
+  model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp)
 target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::lowering
@@ -898,7 +900,10 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
     model/test_two_coordinate_correlations.cpp
-    model/test_after_fit_term_curve.cpp)
+    model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp)
+  if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
+  endif()
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp)
     if(TARGET laplace_formula)

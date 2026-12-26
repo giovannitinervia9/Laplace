@@ -172,6 +172,10 @@ struct term_rows_builder {
   }
 };
 
+}  // namespace
+
+namespace detail_fit {
+
 // The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
 // added where one of the coefficients is among them.
 numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows) {
@@ -230,7 +234,7 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
   return out;
 }
 
-}  // namespace
+}  // namespace detail_fit
 
 result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid) const {
   const fitted_model_data& f = *data_;
@@ -247,7 +251,7 @@ result_table fitted_model::term_table(const std::string& equation, const std::st
     for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
     estimate.push_back(v);
   }
-  numbers error = standard_errors(f, rows);
+  numbers error = detail_fit::standard_errors(f, rows);
   return result_table({{"estimate", std::move(estimate)}, {"standard_error", std::move(error)}});
 }
 
