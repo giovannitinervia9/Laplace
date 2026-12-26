@@ -564,6 +564,10 @@ void plan_check::count_coefficients(const placed& t) {
     const std::int64_t size = counted_blocks_.insert(u->block).second ? b.size + static_cast<std::int64_t>(b.coordinates.size()) : 0;
     if (b.by.empty()) count_ordinary(u->block, size * b.copies);
     else count_in_level(b.by, u->index_column.empty() ? b.by : u->index_column, size);
+  } else if (const auto* c = std::get_if<break_point_content>(&t.term->content)) {
+    break_points_.push_back(t);
+    for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c))
+      for (const placed& one : placed_terms(*part.equation, t.equation + "." + part.name)) count_coefficients(one);
   } else if (is<smooth_content>(*t.term) || is<tensor_smooth_content>(*t.term)) {
     smooths_.push_back(t);
   } else {
@@ -671,6 +675,7 @@ void plan_check::count() {
     holder = "a chain of " + text(component_count()) + " states holds ";
     limit = component_count() > 2 ? long_chain_predictor_limit : structured_predictor_limit;
   }
+  if (with_break_point_) holder = "one with a break-point term holds ", limit = detail_shared::break_point_predictor_limit;
   std::string detail;
   for (const auto& [owner, n] : spent_) detail += (detail.empty() ? "" : ", ") + text(n) + " for " + owner;
   const auto predictors = static_cast<std::int64_t>(predictors_.size());
@@ -712,12 +717,43 @@ void plan_check::count() {
   // ---- groupings and coefficients
   std::int64_t groupings = 0;
   for (const auto& [factor, columns] : level_columns_) groupings += static_cast<std::int64_t>(columns.size());
-  add_count("groupings", groupings, detail_validate::grouping_limit);
+  add_count("groupings", groupings, with_break_point_ ? 1 : detail_validate::grouping_limit);
   if (groupings > detail_validate::grouping_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(groupings) + " groupings, one for each column that gives the level of a row, and the engine "
            "holds " + text(detail_validate::grouping_limit));
   add_count("coefficients outside groupings", ordinary_, {});
+  if (with_break_point_) count_starts();
+}
+
+// Every choice of as many places as a term has break-points is a start; a position whose equation has no constant is not
+// moved. A start that the user gives for the constant of a position is the only one.
+void plan_check::count_starts() {
+  std::int64_t starts = 1;
+  bool given = false;
+  for (const placed& t : break_points_) {
+    const auto& c = std::get<break_point_content>(t.term->content);
+    bool moved = true;
+    for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(c)) {
+      if (!part.is_position) continue;
+      const std::vector<const model_term*> terms = expanded(*part.equation);
+      moved = moved && std::ranges::any_of(terms, [](const model_term* one) { return is<intercept_content>(*one); });
+      given = given || std::ranges::any_of(options_.starts, [&](const start_value& s) {
+                return s.parameter == t.equation + "." + part.name && s.term == "intercept";
+              });
+    }
+    if (!moved) continue;
+    const std::int64_t K = c.options.count, places = std::max<std::int64_t>(break_point_places, K + 1);
+    std::int64_t choices = 1;
+    for (std::int64_t k = 1; k <= K; ++k) choices = choices * (places - K + k) / k;
+    starts = std::min<std::int64_t>(starts * choices, 1000000);
+  }
+  if (given) starts = 1;
+  add_count("starts", starts, break_point_start_limit);
+  if (starts > break_point_start_limit)
+    refuse(code::capacity_exceeded, {},
+           "the break-points are searched from " + text(starts) + " starts, and the limit is " + text(break_point_start_limit),
+           "Give a start for the constant of each position");
 }
 
 void plan_check::check_memory() {

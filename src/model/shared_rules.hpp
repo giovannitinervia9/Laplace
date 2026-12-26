@@ -5,6 +5,9 @@
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 
+#include <cstdint>
+#include <functional>
+#include <string>
 #include <vector>
 
 namespace laplace::model::detail_shared {
@@ -33,5 +36,29 @@ constant_use find_constant(const std::vector<const model_term*>& equation, const
 
 // Refuses what the law of a Box-Cox response cannot have.
 void check_box_cox(const response_description& r, const distrib_description& law);
+
+// A term where it stands, with the equation that has its coefficients: that of a named value for the terms of one.
+struct placed_term {
+  const model_term* term;
+  std::string equation;
+};
+// The terms of a sum, the named values replaced by their own.
+std::vector<placed_term> placed_terms(const model_content& m, const term_sum& sum, const std::string& equation);
+
+// What the engine holds with a break-point term (laplace/engine/break_point_subjects.hpp).
+inline constexpr int break_point_predictor_limit = 4;
+
+// The changes and the position of each break-point of a term, in the order in which the engine counts the effects.
+struct break_point_part {
+  std::string name;          // "change[1]", "jump[1]" beside a slope, "position[1]"
+  const term_sum* equation;  // that of this break-point, or the one given to all of them; a constant when there is none
+  bool is_position = false;
+  bool for_every = false;    // the equation was given to all of them, and there is more than one
+};
+std::vector<break_point_part> break_point_parts(const break_point_content& c);
+
+// Reports what a model with a break-point term cannot have in this version; nothing for a model without one.
+void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+                        const std::function<void(const model_error&)>& report);
 
 }  // namespace laplace::model::detail_shared

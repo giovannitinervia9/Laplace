@@ -21,7 +21,7 @@ TEST_CASE("plan counts: those of the engine's model, for the models of the descr
       {"random_walk_levels", "check: a law across the levels is not verified on the marginal criterion"},
       {"joint_selection", "check: a radial kink is not on the marginal criterion"},
       {"smooth_of_predictor", "lowering: without `range`, which lower_model_with_ranges() finds"},
-      {"hidden_states", "both"}, {"latent_classes", "both"}, {"break_points", "both"}, {"coupled_effects", "both"}};
+      {"hidden_states", "both"}, {"latent_classes", "both"}, {"break_points", "check: no unit fits a break-point term"}, {"coupled_effects", "both"}};
   for (const auto& [name, make] : model_description_test::all_models()) {
     CAPTURE(std::string(name));
     lm::model_description m = make();

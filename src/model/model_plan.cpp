@@ -13,10 +13,18 @@
 namespace laplace::model {
 
 model_plan check(const model_description& model, const data_table& data, const fit_options& options) {
-  return detail_plan::plan_check(model.content(), data, options).make();
+  model_plan plan = detail_plan::plan_without_units(model, data, options);
+  if (plan.route == fit_route::break_points)  // the catalogue of the units that fit it is not written
+    throw model_validation_error({model_error(model_error_code::not_compiled, {},
+                                              "no compiled unit fits a break-point term with the law `" + plan.law.law + "` in this version")});
+  return plan;
 }
 
 namespace detail_plan {
+
+model_plan plan_without_units(const model_description& model, const data_table& data, const fit_options& options) {
+  return plan_check(model.content(), data, options).make();
+}
 
 using detail_names::number_text;
 using detail_names::quoted;
@@ -48,13 +56,7 @@ bool plan_check::has_component(component_kind kind) const {
 }
 
 std::vector<plan_check::placed> plan_check::placed_terms(const term_sum& sum, const std::string& equation) const {
-  std::vector<placed> list;
-  for (const model_term& t : sum.terms)
-    if (const auto* v = std::get_if<value_content>(&t.content))
-      std::ranges::move(placed_terms(m_.values.at(v->value), v->value), std::back_inserter(list));
-    else
-      list.push_back({&t, equation});
-  return list;
+  return detail_shared::placed_terms(m_, sum, equation);
 }
 
 bool plan_check::is_constant(const term_sum& sum) const {
@@ -72,12 +74,10 @@ std::map<std::string, recursion_level> plan_check::levels_of(const score_driven_
 }
 
 void plan_check::find_parts() {
-  bool break_point = false;
   const std::function<void(const term_sum&)> walk = [&](const term_sum& sum) {
     for (const model_term& t : sum.terms) {
       formulas_ += std::holds_alternative<formula_content>(t.content) || std::holds_alternative<curve_content>(t.content);
       value_smooths_ += std::holds_alternative<smooth_of_content>(t.content);
-      break_point = break_point || std::holds_alternative<break_point_content>(t.content);
       for_each_inner_sum(t, walk);
     }
   };
@@ -100,9 +100,6 @@ void plan_check::find_parts() {
       if (level.start) walk(level.start->equation);
     }
   }
-  if (break_point)
-    refuse(code::unsupported_combination, {}, "a break-point term cannot be fitted in this version");
-
   recursion_ = with_recursion_;
   chain_ = has_component(component_kind::hidden_states);
   classes_ = has_component(component_kind::latent_classes);
@@ -171,6 +168,9 @@ void plan_check::choose_form() {
 
 void plan_check::refuse_combinations() {
   if (box_cox_) attempt({}, [&] { detail_shared::check_box_cox(*m_.response, *m_.distrib); });
+  detail_shared::check_break_points(m_, *data_, kept_, [&](const model_error& e) {
+    refuse(e.code(), {}, e.sentence(), e.remedy(), e.place());
+  });
   const auto not_verified = [&](bool together, const std::string& first, const std::string& second) {
     if (together)
       refuse(code::unsupported_combination, {}, first + " and " + second + " in one model: not verified in this version");
@@ -185,6 +185,7 @@ void plan_check::refuse_combinations() {
   not_verified(classes_ && !kinks_.empty(), kinks, classes);
   not_verified(equations_ && (recursion_ || chain_ || classes_ || vector_), "an equation of a hyperparameter",
                recursion_ ? "a score-driven recursion" : chain_ ? chain : classes_ ? classes : "the law of a vector");
+  not_verified(equations_ && with_break_point_, "an equation of a hyperparameter", "a break-point term");
   not_verified(recursion_ && windowed_, "a censored response, or one with limits by row,", "a score-driven recursion");
 
   // two groupings are crossed unless each level of one lies in one level of the other
@@ -224,6 +225,9 @@ void plan_check::refuse_combinations() {
       refuse(code::unsupported_combination, at,
              "effects that depend on each other across the levels are not verified on the marginal criterion in this version",
              "Hold every hyperparameter and use `method = penalized_likelihood`");
+    if (b.across_levels && with_break_point_)
+      refuse(code::unsupported_combination, at, "its law ties the subjects, and with a break-point term they are independent in this version",
+             "Give it a law without `across_levels()`");
   }
 
   if (!vector_) return;

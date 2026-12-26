@@ -1,10 +1,16 @@
 // The rules of shared_rules.hpp.
+#include "name_list.hpp"
 #include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <list>
+#include <map>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <variant>
 
 namespace laplace::model::detail_shared {
@@ -106,6 +112,203 @@ void check_box_cox(const response_description& r, const distrib_description& law
   if (!r.entry_column.empty() || !r.exit_column.empty()) refuse("a limit of the observed values by row");
   if (law.truncation) refuse("a truncated law");
   if (!law.atoms.empty()) refuse("a point of mass");
+}
+
+std::vector<placed_term> placed_terms(const model_content& m, const term_sum& sum, const std::string& equation) {
+  std::vector<placed_term> list;
+  for (const model_term& t : sum.terms)
+    if (const auto* v = std::get_if<value_content>(&t.content))
+      std::ranges::move(placed_terms(m, m.values.at(v->value), v->value), std::back_inserter(list));
+    else
+      list.push_back({&t, equation});
+  return list;
+}
+
+// ---------------------------------------------------------------- break-points
+
+std::vector<break_point_part> break_point_parts(const break_point_content& c) {
+  static const term_sum constant{intercept_term()};
+  std::vector<break_point_part> parts;
+  const auto add = [&](const std::map<int, term_sum>& said, const char* name, int k, bool is_position) {
+    auto at = said.find(k);
+    const bool for_every = at == said.end() && c.options.count > 1 && said.contains(0);
+    if (at == said.end()) at = said.find(0);
+    parts.push_back({name + ("[" + std::to_string(k) + "]"), at == said.end() ? &constant : &at->second, is_position, for_every});
+  };
+  for (int k = 1; k <= c.options.count; ++k) {
+    add(c.changes, "change", k, false);
+    if (c.options.kind == break_point_change::slope_and_jump) add(c.jumps, "jump", k, false);
+    add(c.positions, "position", k, true);
+  }
+  return parts;
+}
+
+namespace {
+
+using detail_names::quoted;
+
+class break_point_rules {
+ public:
+  break_point_rules(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+                    const std::function<void(const model_error&)>& report)
+      : m_(m), data_(data), rows_(rows), report_(report) {}
+
+  void run() {
+    bool any = false;
+    const std::function<void(const term_sum&)> find = [&](const term_sum& sum) {
+      for (const placed_term& t : placed_terms(m_, sum, {})) {
+        any = any || std::holds_alternative<break_point_content>(t.term->content);
+        detail_validate::for_each_inner_sum(*t.term, find);
+      }
+    };
+    for (const auto& [name, p] : m_.parameters)
+      if (p.equation.terms) find(*p.equation.terms);
+    if (!any) return;
+    if (m_.distrib->components) return refuse_model("a break-point term and a law with components in one model: not verified in this version");
+    for (const auto& [name, p] : m_.parameters)
+      if (p.equation.terms) walk(*p.equation.terms, name);
+    check_grouping();
+  }
+
+ private:
+  // an effect that each level of a grouping has: the equation of its term, the term, the block and the coordinate
+  using effect = std::tuple<std::string, const model_term*, std::string, std::string>;
+  struct place {
+    int sum;  // where it enters, by number
+    const break_point_part* part;  // of a break-point term; null: the rows read it
+  };
+
+  void refuse_model(const std::string& what) const {
+    report_(model_error(model_error_code::unsupported_combination, {}, what));
+  }
+  void refuse(const placed_term& t, const std::string& what, std::string remedy = {}) const {
+    const std::string term = term_identifier(*t.term);
+    report_(model_error(model_error_code::unsupported_combination, {.parameter = t.equation, .term = term},
+                        "equation of " + quoted(t.equation) + ", term " + quoted(term) + ": " + what, std::move(remedy)));
+  }
+
+  // the terms of a linear predictor, and of those that its nodes read
+  void walk(const term_sum& sum, const std::string& equation) {
+    const place here{++sums_, nullptr};
+    for (const placed_term& t : placed_terms(m_, sum, equation)) {
+      const term_content& c = t.term->content;
+      check_held(t);
+      if (std::holds_alternative<smooth_content>(c) || std::holds_alternative<tensor_smooth_content>(c) ||
+          std::holds_alternative<penalized_content>(c) || std::holds_alternative<smooth_of_content>(c))
+        refuse(t, "a model with a break-point term takes no smooth and no penalized term in this version");
+      else if (std::holds_alternative<break_point_content>(c))
+        check_term(t);
+      else if (std::holds_alternative<random_content>(c) || std::holds_alternative<block_coordinate_content>(c))
+        place_effect(t, here);
+      else if (std::holds_alternative<formula_content>(c) || std::holds_alternative<curve_content>(c))
+        detail_validate::for_each_inner_sum(*t.term, [&](const term_sum& inner) { walk(inner, t.equation); });
+    }
+  }
+
+  void check_held(const placed_term& t) const {
+    if (!t.term->held_values.empty() || !t.term->held_coefficients.empty())
+      refuse(t, "a model with a break-point term has no coefficients held at a value in this version",
+             "Estimate them, or write the known part as a column with `offset_term()`");
+  }
+
+  void check_term(const placed_term& t) {
+    if (!terms_.emplace(t.equation, t.term).second)
+      return refuse(t, "a break-point term enters one linear predictor, and two equations read this one",
+                    "Write a term in each equation");
+    const auto& parts = parts_.emplace_back(break_point_parts(std::get<break_point_content>(t.term->content)));
+    for (const break_point_part& part : parts) {
+      const place here{++sums_, &part};
+      const std::string of = "the equation of " + quoted(part.name) + " ";
+      int effects = 0;
+      for (const placed_term& one : placed_terms(m_, *part.equation, t.equation + "." + part.name)) {
+        const model_term& inner = *one.term;
+        check_held(one);
+        if (std::holds_alternative<intercept_content>(inner.content) || std::holds_alternative<linear_content>(inner.content)) continue;
+        const auto* random = std::get_if<random_content>(&inner.content);
+        const auto* u = std::get_if<block_coordinate_content>(&inner.content);
+        if (!random && !u) {
+          refuse(t, of + "takes a constant, linear terms and one effect of the subject, and " + quoted(term_identifier(inner)) +
+                        " is none of these");
+        } else if ((random && random->columns != std::vector<std::string>{"1"}) || (u && (!u->multipliers.empty() || u->subtracted))) {
+          refuse(t, of + "takes the effect of the subject as it is, and " + quoted(term_identifier(inner)) + " multiplies it");
+        } else {
+          place_effect(one, here);
+          if (++effects == 2) refuse(t, of + "has two effects of the subject, and the engine holds one", "Keep one of them");
+        }
+      }
+      if (part.is_position && effects == 0)
+        refuse(t, of + "has no effect of a grouping, and a break-point at the same place in every subject is not in this version",
+               "Add `random_term()` with the grouping of the subjects to it");
+    }
+  }
+
+  void place_effect(const placed_term& t, const place& here) {
+    effect e{t.equation, t.term, {}, {}};
+    if (const auto* u = std::get_if<block_coordinate_content>(&t.term->content)) {
+      const std::string& by = m_.blocks.at(u->block).by;
+      if (by.empty()) {
+        if (refused_.insert({{}, nullptr, u->block, {}}).second)  // once for the block
+          refuse(t, "a model with a break-point term takes no block without a grouping in this version", "Give it one with `by`");
+        return;
+      }
+      e = {{}, nullptr, u->block, u->coordinate};
+      groupings_.emplace(by, u->index_column.empty() ? by : u->index_column);
+    } else {
+      const std::string& by = std::get<random_content>(t.term->content).grouping;
+      groupings_.emplace(by, by);
+    }
+    const auto [at, added] = effects_.try_emplace(e, here);
+    if (added || (at->second.sum == here.sum && !here.part) || !refused_.insert(e).second) return;
+    const bool every = here.part && here.part->for_every && at->second.part && at->second.part->for_every;
+    refuse(t, std::string("it is one effect of a level and it enters ") +
+                  (here.part && at->second.part ? "two effects of break-points" : here.part || at->second.part ? "the rows and a break-point" : "two linear predictors") +
+                  ", and with a break-point term each effect has one place",
+           every ? "The equation is that of every break-point: write one for each, as in `position(1, ...)` and `position(2, ...)`, "
+                   "with a coordinate of its own"
+                 : "Declare the block with one more effect");
+  }
+
+  void check_grouping() const {
+    if (groupings_.empty()) return;  // a position without an effect is refused
+    const auto& [factor, column] = *groupings_.begin();
+    if (groupings_.size() > 1 || factor != column) {
+      std::set<std::string> names;
+      for (const auto& [by, read] : groupings_) names.insert(quoted(by)), names.insert(quoted(read));
+      std::string list;
+      for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
+      return refuse_model("a model with a break-point term has one grouping, that of the subjects, and here the effects are by " + list);
+    }
+    std::vector<std::int32_t> codes(static_cast<std::size_t>(data_.rows()));
+    data_.read_codes(factor, codes);
+    const std::vector<std::string>& labels = data_.labels(factor);
+    std::vector<bool> used(labels.size(), false);
+    for (const std::int64_t row : rows_) used[static_cast<std::size_t>(codes[static_cast<std::size_t>(row)])] = true;
+    if (const auto at = std::ranges::find(used, false); at != used.end()) {
+      const std::string& level = labels[static_cast<std::size_t>(at - used.begin())];
+      report_(model_error(model_error_code::unsupported_combination, {.column = factor, .level = level},
+                          "the level " + quoted(level) + " of " + quoted(factor) + " has no row among those used, and with a break-point term every "
+                          "subject needs one in this version",
+                          "Take the level out of the factor"));
+    }
+  }
+
+  const model_content& m_;
+  const data_table& data_;
+  const std::vector<std::int64_t>& rows_;
+  const std::function<void(const model_error&)>& report_;
+  int sums_ = 0;
+  std::set<std::pair<std::string, const model_term*>> terms_;
+  std::list<std::vector<break_point_part>> parts_;  // that `place` points at
+  std::map<effect, place> effects_;
+  std::set<effect> refused_;
+  std::set<std::pair<std::string, std::string>> groupings_;  // the factor and the column that names its levels
+};
+
+}  // namespace
+
+void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+                        const std::function<void(const model_error&)>& report) {
+  break_point_rules(m, data, rows, report).run();
 }
 
 }  // namespace laplace::model::detail_shared

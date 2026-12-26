@@ -23,6 +23,7 @@ bool is(const model_term& t) {
 
 const char* const has_law = "its coefficients have a law";
 const char* const by_user = "chosen by the user";
+const char* const of_likelihood = "a break-point term: maximum likelihood in the coefficients that the subjects share";
 const char* const of_step = "a coefficient of a recursion";
 
 distrib_description with_settings(distrib_description law, const hyper_settings& settings) {
@@ -83,6 +84,10 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     return;
   }
   if (const auto* c = std::get_if<score_driven_content>(&term.content)) return assign_step(levels_of(*c, t.equation));
+  if (const auto* c = std::get_if<break_point_content>(&term.content)) {
+    for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c)) inner(*part.equation, part.name);
+    return;
+  }
   if (const auto* s = std::get_if<smooth_of_content>(&term.content)) inner(s->argument, "argument");
 
   const bool penalized = is<smooth_content>(term) || is<tensor_smooth_content>(term) || is<random_content>(term) ||
@@ -93,6 +98,14 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
                      std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == on_criterion; })))
     refuse(code::contradictory_statement, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
            "its coefficients are put on the criterion, and the options ask for the penalized likelihood, which has none");
+
+  if (with_break_point_ && !penalized &&
+      (term.assigned_role == integrated ||
+       std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == integrated; })))
+    refuse(code::not_applicable, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
+           "with a break-point term the effects of the subjects are integrated and every other coefficient is estimated by maximum "
+           "likelihood",
+           "Leave the role out");
 
   // single coefficients first, those with one role together
   std::vector<std::string> held, inside, outside;
@@ -111,6 +124,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
   if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);
   if (penalized) return add_role(t.equation, name, integrated, has_law, others);
+  if (with_break_point_) return add_role(t.equation, name, on_criterion, of_likelihood, others);
   if (likelihood) return add_role(t.equation, name, integrated, "the penalized likelihood has no criterion", others);
   if (location) return add_role(t.equation, name, integrated, "it feeds a location", others);
   add_role(t.equation, name, on_criterion, why, others);
@@ -355,6 +369,14 @@ void plan_check::read_equation(planned_hyperparameter& h, const term_sum& equati
 void plan_check::choose_route() {
   const std::string criterion = number_of(estimated_, "estimated hyperparameter") + " and " +
                                 number_of(on_criterion_, "coefficient") + " on the criterion";
+  if (with_break_point_) {
+    plan_.route = fit_route::break_points;
+    plan_.route_reason = "a break-point term" + (groupings_.empty() ? "" : " with effects of " + quoted(*groupings_.begin()));
+    if (options_.method)
+      refuse(code::not_applicable, {"option `method`"}, "a model with a break-point term is fitted by maximum likelihood", "Leave it out");
+    add_count("numbers on the criterion", estimated_ + on_criterion_, {});
+    return remark_break_points();
+  }
   const bool something = estimated_ + on_criterion_ > 0;
   if (!options_.method) {
     plan_.route = something ? fit_route::marginal_criterion : fit_route::penalized_likelihood;
@@ -387,7 +409,59 @@ void plan_check::choose_route() {
                             " numbers, which takes many evaluations.");
 }
 
+void plan_check::remark_break_points() {
+  plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
+                          "comparable with the marginal criterion of a model without break-points.");
+  int count = 0;
+  for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
+  // what the engine's exact route does not take, or takes more slowly than the points
+  if (entry_->name != "gaussian1" || weights_ || count > 1)
+    plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
+                            "faster route is for one break-point and the law `gaussian1` without weights.");
+  // the slope before the first break-point is that of a linear term of the same equation
+  const std::function<void(const term_sum&, const std::string&)> walk = [&](const term_sum& sum, const std::string& equation) {
+    const std::vector<placed> terms = placed_terms(sum, equation);
+    for (const placed& t : terms) {
+      if (is<formula_content>(*t.term) || is<curve_content>(*t.term))
+        for_each_inner_sum(*t.term, [&](const term_sum& inner) { walk(inner, t.equation); });
+      const auto* c = std::get_if<break_point_content>(&t.term->content);
+      if (!c || c->options.kind == break_point_change::jump) continue;
+      if (std::ranges::none_of(terms, [&](const placed& other) {
+            const auto* l = std::get_if<linear_content>(&other.term->content);
+            return l && std::ranges::find(l->columns, c->column) != l->columns.end();
+          }))
+        plan_.remarks.push_back("The equation of " + quoted(t.equation) + " has a change of slope in " + quoted(c->column) +
+                                " and no `linear_term(\"" + c->column + "\")`: the slope before the first break-point is then zero on average.");
+    }
+  };
+  for (const law_row& row : rows_)
+    if (row.terms()) walk(*row.terms(), row.name);
+  if (groupings_.empty()) return;
+  std::set<std::string> columns;
+  for (const placed& t : break_points_) columns.insert(std::get<break_point_content>(t.term->content).column);
+  for (const std::string& column : columns) {
+    const std::vector<double>&z = numbers(column), &subject = numbers(*groupings_.begin());
+    std::set<double> subjects;
+    std::set<std::pair<double, double>> values;
+    for (const std::int64_t row : kept_) {
+      const auto i = static_cast<std::size_t>(row);
+      subjects.insert(subject[i]), values.emplace(subject[i], z[i]);
+    }
+    if (values.size() < 3 * subjects.size())
+      plan_.remarks.push_back("The subjects have fewer than 3 different values of " + quoted(column) +
+                              " on average, which say little of where a change happens.");
+  }
+}
+
 void plan_check::check_kinks() {
+  if (plan_.route == fit_route::break_points) {
+    for (const kinked& k : kinks_)
+      refuse(code::unsupported_combination, k.at,
+             "the law " + quoted(k.law) + " has a kink, and the effects of the subjects have a smooth law with a break-point term in "
+             "this version",
+             "Use a smooth law, such as `mvgaussian_distrib()`");
+    return;
+  }
   if (plan_.route == fit_route::penalized_likelihood) return;
   for (const kinked& k : kinks_) {
     if (const std::string why = off_criterion(k.kind); !why.empty())
@@ -420,8 +494,24 @@ void plan_check::check_numbers() {
   wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
 }
 
+void plan_check::refuse_break_point_options() {
+  const fit_options& o = options_;
+  const auto refused = [&](bool set, const std::string& name, const std::string& why) {
+    if (set) refuse(code::not_applicable, {"option " + quoted(name)}, why, "Leave it out");
+  };
+  const std::string likelihood = "with a break-point term the fit maximizes a likelihood without the Laplace approximation";
+  refused(o.determinant_information.has_value(), "determinant_information", likelihood);
+  refused(o.inner_curvature.has_value(), "inner_curvature", likelihood);
+  refused(o.kink_correction.has_value(), "kink_correction", likelihood);
+  refused(o.kink_integral.has_value(), "kink_integral", likelihood);
+  refused(o.kink_orthant_limit.has_value(), "kink_orthant_limit", likelihood);
+  refused(o.inner_tolerance.has_value(), "inner_tolerance", likelihood);
+  refused(o.selection.has_value(), "selection", "with a break-point term no choice among candidate values is made in this version");
+}
+
 void plan_check::choose_options() {
   check_numbers();
+  if (plan_.route == fit_route::break_points) refuse_break_point_options();
   const fit_options& o = options_;
   planned_options& p = plan_.options;
   const bool marginal = plan_.route == fit_route::marginal_criterion;
@@ -432,7 +522,8 @@ void plan_check::choose_options() {
     refuse(code::unsupported_combination, {"option " + quoted(option)}, "it is not available with " + with, "Leave it out");
   };
 
-  if (o.determinant_information) {
+  const bool approximated = plan_.route != fit_route::break_points;  // otherwise these options are refused above
+  if (approximated && o.determinant_information) {
     p.determinant_information = *o.determinant_information;
     std::string with = part_without_expected();
     if (with.empty() && vector_) with = "the law of a vector";
@@ -441,7 +532,7 @@ void plan_check::choose_options() {
     else if (p.determinant_information == information_kind::expected && !with.empty())
       not_available("determinant_information = expected", with);
   }
-  if (o.inner_curvature) {
+  if (approximated && o.inner_curvature) {
     p.inner_curvature = *o.inner_curvature;
     if (marginal && p.inner_curvature != curvature_kind::observed_else_expected)
       refuse(code::unsupported_combination, {"option `inner_curvature`"},
@@ -454,7 +545,7 @@ void plan_check::choose_options() {
   for (const auto& [set, name] : {std::pair(o.kink_correction.has_value(), "kink_correction"),
                                   std::pair(o.kink_integral.has_value(), "kink_integral"),
                                   std::pair(o.kink_orthant_limit.has_value(), "kink_orthant_limit")})
-    if (set && !(kinks && marginal))
+    if (approximated && set && !(kinks && marginal))
       no_effect(name, kinks ? "the penalized likelihood has no integral of a penalty" : "no penalty of the model has kinks");
   p.kink_orthant_limit = o.kink_orthant_limit.value_or(p.kink_orthant_limit);
   if (kinks && marginal) {
@@ -476,7 +567,7 @@ void plan_check::choose_options() {
 
   if (o.restarts && !recursion_ && component_count() == 0)
     no_effect("restarts", "the model has no recursion and no components, and starts from one point");
-  check_selection();
+  if (approximated || !o.selection) check_selection();
   if (o.device == device_kind::gpu)
     refuse(code::unsupported_combination, {"option `device`"}, "this library runs on the processor", "Leave it out");
 
@@ -490,10 +581,16 @@ void plan_check::choose_options() {
   };
   candidates(*m_.distrib);
   for (const distrib_description& margin : m_.distrib->margins) candidates(margin);
-  for (const law_row& row : rows_)
-    if (row.parameter && !row.held && row.parameter->role == described_parameter_role::law && row.parameter->continuous_order)
+  for (const law_row& row : rows_) {
+    if (!row.parameter || row.held || row.parameter->role != described_parameter_role::law || !row.parameter->continuous_order) continue;
+    if (with_break_point_ && *row.parameter->continuous_order < 2)
+      refuse(code::unsupported_combination, {"response"},
+             "the log-density of " + quoted(entry_->name) + " has no two continuous derivatives in " + quoted(row.name) +
+                 ", which a model with a break-point term needs");
+    else
       plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
                               ", and the steps of the fit and the Laplace approximation assume that it is.");
+  }
 }
 
 // ---------------------------------------------------------------- starts
@@ -547,6 +644,11 @@ void plan_check::choose_starts() {
     // the parameters of the formulas and curves of an equation, each with its own start
     const std::function<void(const term_sum&, const std::string&)> walk = [&](const term_sum& sum, const std::string& where) {
       for (const placed& t : placed_terms(sum, where)) {
+        if (const auto* c = std::get_if<break_point_content>(&t.term->content))
+          for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c)) {
+            const std::string equation = t.equation + "." + part.name;
+            plan_.starts.push_back({equation, by_hand(equation) ? start_origin::user : start_origin::break_point});
+          }
         const auto parameters = [&](const std::vector<nonlinear_parameter>& said, const std::vector<std::string>& names) {
           nonlinear = true;
           for (const std::string& name : names) {

@@ -18,7 +18,10 @@ namespace laplace::model {
 /// \brief What a fit maximizes.
 enum class fit_route {
   penalized_likelihood,  ///< the penalized log-likelihood, over every coefficient that is not held
-  marginal_criterion     ///< the Laplace marginal criterion, over the hyperparameters and some of the coefficients
+  marginal_criterion,    ///< the Laplace marginal criterion, over the hyperparameters and some of the coefficients
+  /// The likelihood of a model with break-points, over the hyperparameters and every coefficient shared by the subjects.
+  /// The effects of the subjects are integrated by points or by merged histories.
+  break_points
 };
 
 /// \ingroup model_plans
@@ -106,7 +109,8 @@ enum class start_origin {
   law,        ///< the starting values that the law computes from the response
   margins,    ///< a copula: each margin by itself, the correlations at 0, the degrees of freedom at 5
   curve,      ///< the search for the parameters of a formula or curve
-  components  ///< a law with components: a partition of the response
+  components, ///< a law with components: a partition of the response
+  break_point ///< a break-point term: the changes at 0, the positions at several places along its column
 };
 
 /// \ingroup model_plans

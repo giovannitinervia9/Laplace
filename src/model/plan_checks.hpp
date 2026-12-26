@@ -9,6 +9,7 @@
 #include <laplace/model/block_laws.hpp>
 #include <laplace/model/model_plan.hpp>
 
+#include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <cstdint>
@@ -34,6 +35,8 @@ inline constexpr int structured_parameter_limit = 8;  // the parameters of the l
 inline constexpr int vector_value_limit = 12;         // predictors under one parameter of a vector law
 inline constexpr int class_coefficient_limit = 32;    // latent classes: coefficients in a block
 inline constexpr int class_criterion_limit = 8;       // latent classes: hyperparameters and coefficients on the criterion
+inline constexpr int break_point_start_limit = 100;   // starts of a break-point fit
+inline constexpr int break_point_places = 5;          // where each break-point may start; more for 5 of them or more
 inline constexpr int joint_coefficient_limit = 16;    // several levels: coefficients of the step, and columns inside it
 inline constexpr int joint_state_limit = 8;           // several levels: the sum of their largest lags
 inline constexpr std::uint64_t default_memory = std::uint64_t{4} << 30;
@@ -73,7 +76,7 @@ class plan_check : public detail_validate::model_check {
 
  private:
   // a term of a sum, with the equation that has its coefficients; a named value has its own, one for all its readers
-  struct placed { const model_term* term; std::string equation; };
+  using placed = detail_shared::placed_term;
   // The terms that make a value, which is one value for all that read it. A null term is a constant that no equation wrote.
   using value_key = std::set<std::pair<std::string, const model_term*>>;
   struct counted_value { value_key key; std::set<value_key> predictors; };  // and the linear predictors it depends on
@@ -111,6 +114,7 @@ class plan_check : public detail_validate::model_check {
   void check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
                    const std::string& series);
   void check_scores();
+  void count_starts();  // of a model with a break-point term
 
   // ---- plan_route.cpp
   void find_locations(const term_sum& sum);
@@ -130,6 +134,8 @@ class plan_check : public detail_validate::model_check {
   void read_block(const std::string& name, const coefficient_block& b);
   void choose_route();
   void check_kinks();
+  void remark_break_points();
+  void refuse_break_point_options();
   void check_numbers();
   void choose_options();
   void choose_starts();
@@ -157,6 +163,7 @@ class plan_check : public detail_validate::model_check {
 
   std::set<std::string> feeds_location_;       // the named values that reach a location
   std::set<std::pair<std::string, const model_term*>> assigned_;  // the terms that have their role
+  std::vector<placed> break_points_;           // the break-point terms, in the order met
   std::set<std::string> joined_done_;
   std::set<std::string> values_in_predictors_;  // the named values that the equations of the model read
   bool equations_ = false;                      // a hyperparameter has an equation
@@ -174,5 +181,8 @@ class plan_check : public detail_validate::model_check {
   struct kinked { std::string law; kink_kind kind; check_place at; };
   std::vector<kinked> kinks_;
 };
+
+// check() without the refusal of a model that no compiled unit fits, for the tests of the plan of such a model
+model_plan plan_without_units(const model_description& model, const data_table& data, const fit_options& options);
 
 }  // namespace laplace::model::detail_plan

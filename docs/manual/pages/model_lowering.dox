@@ -259,6 +259,26 @@ The engine reads the opposite logarithm, \f$\log(\Gamma_{jj} / \Gamma_{jk})\f$. 
 
 With the uniform start the states have equal probabilities in the first row of each series. A free start needs at least two series.
 
+## Break-points
+
+A term `break_point_term()` is not in `spec`: it becomes a \ref laplace::model::lowered_break_point "lowered_break_point" in `break_points`, with what a \ref laplace::engine::break_point_term "break_point_term" of the engine needs (\ref engine_break_point_subjects). In this example each subject has its own level, its own change of slope and its own position:
+
+\code{.cpp}
+auto u = m.effects("u", {.by = "id", .size = 3});
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("t") + u[1] +
+                    lm::break_point_term("t").position(lm::intercept_term() + u[2]).change(lm::intercept_term() + u[3]);
+\endcode
+
+The effects of a term are, for each break-point in turn, the change and then the position; the kind `slope_and_jump` has the change of slope, the jump and the position. In `group_effect` each has the place, among the coordinates of a subject, of the effect of that subject, or -1. Here the change has the place 2 and the position the place 1.
+
+The equations have the names `mu.change[1]`, `mu.jump[1]` and `mu.position[1]` in `coordinates`. The coefficients that the subjects share in them come after those of the rows. No row of the design reads them: each has an entry in `constants`, with the value of its column for each subject, taken from the first row of the subject. A constant has no values, which stands for 1.
+
+An equation given to every break-point, as in `position(...)`, is written once for each: every break-point has its own coefficients and, with `random_term()`, its own effects. A declared value that the equation reads keeps one set of coefficients for all of them. An equation that the description does not have is a constant.
+
+The linear predictor of the term is that of its equation, or of the terms of the equation that are linear in their coefficients. An equation with nothing else gets a predictor without coordinates.
+
+What these equations and the rest of the model may contain is in \ref model_plans, which refuses the same models with the same codes.
+
 ## New rows
 
 \ref laplace::model::lower_new_rows "lower_new_rows()" builds the engine's model of other data in the coordinates of a model already lowered. Lowering the new data by itself would choose the ends of the bases, the levels and the references again, and its coordinates would not be those of the fit.
@@ -278,7 +298,7 @@ const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_
 - With latent classes the columns include their grouping, and the engine takes new rows only if the values of each weight are the same in all the rows of a level. With `new_level_rule::at_zero`, the rows of new levels count as rows of the first one.
 - Beyond the interval of the fit, or the `range` of a smooth of a value, B-splines and Legendre polynomials go on as straight lines, and periodic bases repeat.
 
-Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it.
+Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it. So is one with a break-point term, which needs the position of each subject.
 
 ## What was chosen
 
@@ -286,7 +306,7 @@ Every new row has the response of the first row of the fit in place of its own, 
 
 ## What is refused
 
-A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: break-points, a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
+A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
 
 A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 

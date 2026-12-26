@@ -185,6 +185,35 @@ struct lowered_recursion {
 };
 
 /// \ingroup model_lowering
+/// \brief A coefficient shared by the subjects in the equation of a change or of a position: it adds itself times `value` to
+///        the effect of each subject.
+struct lowered_break_point_constant {
+  int effect = 0;             ///< the change or position, as in lowered_break_point::group_effect
+  int coordinate = 0;         ///< the coordinate of the coefficient, which no row of the design reads
+  std::vector<double> value;  ///< one number for each subject; empty: 1 for all, the level of the effect
+  bool operator==(const lowered_break_point_constant&) const = default;
+};
+
+/// \ingroup model_lowering
+/// \brief A break-point term.
+///
+/// Its effects are, for each break-point in turn, the change of slope or of level (both, the slope first, for the kind
+/// `slope_and_jump`) and then the position. The coordinates of their equations have the equations `mu.change[1]`,
+/// `mu.jump[1]` and `mu.position[1]` in lowered_coordinate.
+struct lowered_break_point {
+  std::string equation;           ///< as in lowered_coordinate
+  std::string term;               ///< as in lowered_coordinate
+  std::string column;             ///< the column along which the changes happen
+  int predictor = 0;              ///< the linear predictor that the term enters
+  break_point_change kind = break_point_change::slope;  ///< what changes
+  int count = 1;                  ///< the number of break-points
+  std::vector<double> z;          ///< the value of `column` in each row
+  std::vector<int> group_effect;  ///< for each effect, the place among the coordinates of a subject that it adds; -1: none
+  std::vector<lowered_break_point_constant> constants;  ///< the coefficients shared by the subjects, by effect
+  bool operator==(const lowered_break_point&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief The engine's model of a description, and what its coordinates are.
 ///
 /// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere, from
@@ -205,6 +234,7 @@ struct lowered_model {
   /// the knots that `spec.smooths` points at, shared by the copies of the model: keep one as long as `spec`
   std::vector<std::shared_ptr<const basis::bspline_basis_owner>> value_bases;
   std::optional<lowered_recursion> recursion;   ///< the recursion driven by scores, if the model has one
+  std::vector<lowered_break_point> break_points;  ///< the break-point terms, which `spec` does not have
   std::vector<held_coordinate> held;            ///< the coordinates to keep fixed in the fit, in increasing order
   std::vector<lowering_decision> decisions;     ///< what was chosen
 };
@@ -212,7 +242,7 @@ struct lowered_model {
 /// \ingroup model_lowering
 /// \brief Builds the engine's model of a description whose parameters are sums of terms linear in their coefficients, of
 ///   formulas, of named curves, of smooths of a value and of values of other parameters, with at most one recursion
-///   driven by scores. The law of one number may have components: a mixture, latent classes or hidden states.
+///   driven by scores, or with break-point terms. The law of one number may have components: a mixture, latent classes or hidden states.
 ///
 /// The same arguments give the same result. It launches no kernel, but Kokkos must be initialized: the knots of a
 /// B-spline are stored in Views.
@@ -247,8 +277,8 @@ enum class new_level_rule {
 /// \param rows The rows of `data` to use, counted from zero, complete in `fitted.columns` (data_table::complete_rows()).
 /// \param new_levels What to do with a level of a grouping that is not in `fitted`.
 /// \throw laplace::model::model_error For a column that is missing, of another kind or width, or without a finite value in
-///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion or with hidden
-///   states (code `unsupported_combination`).
+///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion, with hidden
+///   states or with a break-point term (code `unsupported_combination`).
 /// \throw std::invalid_argument If `fitted` is not the lowering of `model`.
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
                              const std::vector<std::int64_t>& rows, new_level_rule new_levels = new_level_rule::refuse);

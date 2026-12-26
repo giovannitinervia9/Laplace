@@ -107,6 +107,7 @@ class plain_lowering {
     std::vector<std::pair<int, const term_rows*>> read = placed;
     if (recursion_) number_recursion(placed, read);
     if (chain_) number_chain(placed);
+    number_break_points(read);
     lower_value_smooths();
     out_.spec.n_global = static_cast<int>(out_.coordinates.size());
     for (const auto& [p, r] : placed) {
@@ -119,6 +120,7 @@ class plain_lowering {
     if (m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes) set_classes();
     lower_groupings(placed);
     if (recursion_) finish_recursion();
+    finish_break_points();
     find_parameters(read);
     if (fitted_) {
       if (out_.coordinates != fitted_->coordinates || out_.nonlinear_terms != fitted_->nonlinear_terms) another_model();
@@ -162,10 +164,14 @@ class plain_lowering {
       throw model_error(model_error_code::unsupported_combination, {},
                         std::string("new rows of a model with ") + (hidden ? "hidden states" : "a recursion") +
                             ": their state depends on the rows before them, and it is not computed in this version");
+    if (fitted_ && !fitted_->break_points.empty())
+      throw model_error(model_error_code::unsupported_combination, {},
+                        "new rows of a model with a break-point term: the position of each subject is not computed in this version");
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
     if (r.kind == response_kind::box_cox) detail_shared::check_box_cox(r, *m_.distrib);
+    detail_shared::check_break_points(m_, data_, rows_, [](const model_error& e) { throw e; });
   }
 
   // ---- the columns, at the rows kept
@@ -755,6 +761,8 @@ class plain_lowering {
   // a recursion adds its state to the predictor by itself
   term_rows make_rows(const score_driven_content&, const placed_term&) { return {}; }
   term_rows make_rows(const recursion_level_content&, const placed_term&) { return {}; }
+  // nor has the design rows of a break-point term: see number_break_points()
+  term_rows make_rows(const break_point_content&, const placed_term&) { return {}; }
 
   term_rows make_rows(const intercept_content&, const placed_term& t) {
     return numbered({{engine::design_column(0, numbers(rows_.size(), 1.0), 0)}, {"intercept"}}, t);
@@ -1335,6 +1343,55 @@ class plain_lowering {
     detail_lowering::write_recursion(*recursion_, series_, column(recursion_->order), std::move(given), out_.spec);
   }
 
+  // ---- break-points
+
+  // Gives coordinates to the equations of the changes and of the positions. No row of the design reads them; `read` gains
+  // them with the predictor that the term enters.
+  void number_break_points(std::vector<std::pair<int, const term_rows*>>& read) {
+    for (std::size_t p = 0; p < equations_.size(); ++p)
+      for (const placed_term& t : equations_[p]) {
+        const auto* c = std::get_if<break_point_content>(&t.term->content);
+        if (!c) continue;
+        lowered_break_point b{t.equation, identifier(t), c->column, static_cast<int>(p), c->options.kind, c->options.count,
+                              column(c->column), {}, {}};
+        for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c)) {
+          for (const placed_term& one : terms_of(*part.equation, inner_equation(t, part.name))) {
+            const term_rows& rows = rows_of(one);
+            read.emplace_back(static_cast<int>(p), &rows);
+            break_point_reads_.push_back({out_.break_points.size(), static_cast<int>(b.group_effect.size()), &rows});
+          }
+          b.group_effect.push_back(-1);
+        }
+        out_.break_points.push_back(std::move(b));
+      }
+    if (!out_.break_points.empty() && out_.spec.n_predictors > detail_shared::break_point_predictor_limit)
+      throw model_error(model_error_code::capacity_exceeded, {},
+                        "the model needs " + std::to_string(out_.spec.n_predictors) + " linear predictors and one with a break-point term holds " +
+                            std::to_string(detail_shared::break_point_predictor_limit));
+  }
+
+  // The place of the effect of a subject, and the value that multiplies each shared coefficient in each subject: that of
+  // its first row, the columns being constant within a subject.
+  void finish_break_points() {
+    if (out_.break_points.empty()) return;
+    const std::vector<int>& subject = out_.spec.group;
+    std::vector<std::size_t> first(static_cast<std::size_t>(out_.spec.n_groups), rows_.size());
+    for (std::size_t i = subject.size(); i-- > 0;) first[static_cast<std::size_t>(subject[i])] = i;
+    for (const break_point_read& r : break_point_reads_) {
+      lowered_break_point& b = out_.break_points[r.term];
+      if (!r.rows->levels.empty()) b.group_effect[static_cast<std::size_t>(r.effect)] = r.rows->levels.front().place;
+      for (int k = r.rows->first; k < r.rows->first + r.rows->count; ++k) {
+        numbers value(first.size(), 0.0);
+        for (const engine::design_entries& d : r.rows->design)
+          for (std::size_t g = 0; g < first.size(); ++g)
+            for (std::size_t e = first[g] * static_cast<std::size_t>(d.width), end = e + static_cast<std::size_t>(d.width); e < end; ++e)
+              if (d.coefficient[e] == k) value[g] += d.value[e];
+        if (std::ranges::all_of(value, [](double v) { return v == 1.0; })) value.clear();
+        b.constants.push_back({r.effect, k, std::move(value)});
+      }
+    }
+  }
+
   // ---- latent classes and hidden states
 
   // The engine draws the class of each level of its first grouping, whose levels have no coordinates when no term has
@@ -1485,6 +1542,8 @@ class plain_lowering {
   std::vector<std::pair<std::size_t, int>> chain_reads_;  // a parameter of the chain and its coordinate
   std::vector<int> series_;
   std::vector<std::size_t> first_rows_;  // by series
+  struct break_point_read { std::size_t term; int effect; const term_rows* rows; };  // by index in out_.break_points
+  std::vector<break_point_read> break_point_reads_;  // the terms of the equations of the break-points
 };
 
 }  // namespace

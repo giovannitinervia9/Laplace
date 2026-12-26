@@ -792,6 +792,25 @@ void model_check::check(const break_point_content& c, const model_term&, const c
         refuse(model_error_code::missing_statement, one, "its equation has no terms", "Write `intercept_term()` for a constant");
       check_sum(equation, one);
     }
+  // the equations are those of a subject, not of a row
+  std::string subject;
+  for (const auto* part : {&c.positions, &c.changes, &c.jumps})
+    for (const auto& [k, equation] : *part)
+      for (const model_term* t : expanded(equation)) {
+        if (const auto* r = std::get_if<random_content>(&t->content); r && subject.empty()) subject = r->grouping;
+        if (const auto* u = std::get_if<block_coordinate_content>(&t->content); u && subject.empty())
+          if (const auto b = m_.blocks.find(u->block); b != m_.blocks.end()) subject = b->second.by;
+      }
+  if (data_ && data_->has_column(subject))
+    for (const auto& [part, name] : {std::pair(&c.positions, "position"), std::pair(&c.changes, "change"), std::pair(&c.jumps, "jump")})
+      for (const auto& [k, equation] : *part)
+        for (const model_term* t : expanded(equation))
+          if (const auto* l = std::get_if<linear_content>(&t->content))
+            for (const std::string& column : l->columns)
+              if (data_->has_column(column))
+                on_rows_.push_back([=, this, one = inside(at, k ? name + (" " + std::to_string(k)) : std::string(name))] {
+                  check_constant_within(column, subject, one);
+                });
   if (!c.jumps.empty() && c.options.kind != break_point_change::slope_and_jump)
     refuse(model_error_code::not_applicable, at, "jumps beside the changes are for the kind `slope_and_jump`");
 }
