@@ -1,0 +1,4 @@
+{
+  global: laplace_*;
+  local: *;
+};

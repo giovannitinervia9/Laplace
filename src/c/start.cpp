@@ -1,0 +1,159 @@
+// The versions of the library, and its start: Kokkos is started once in a process and never stopped.
+#include "call_guard.hpp"
+
+#include <laplace/model/description.hpp>
+
+#include <Kokkos_Core.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+namespace {
+
+using laplace::c_interface::call_error;
+using laplace::c_interface::refuse_argument;
+
+constexpr int max_threads = 1024;
+
+std::mutex start_lock;
+int asked = 0;                // the number given at the start
+std::atomic<int> running{0};  // 0: not started
+
+// Kokkos ends the process when one of its variables is malformed, so they are read here first, by its own rules.
+void check_environment() {
+  const auto refuse = [](const char* name, const char* value, const std::string& rule) {
+    refuse_argument("laplace_start",
+                    std::string("the environment variable ") + name + " is `" + value + "`, and must be " + rule);
+  };
+  const auto integer = [&](const char* name, long least, long most, const std::string& rule) {
+    const char* v = std::getenv(name);
+    if (!v) return;
+    char* end = nullptr;
+    errno = 0;
+    const long n = std::strtol(v, &end, 10);
+    if (end == v || errno == ERANGE || n < least || n > most) refuse(name, v, rule);
+  };
+  integer("KOKKOS_NUM_THREADS", 1, max_threads, "a number from 1 to " + std::to_string(max_threads));
+  integer("KOKKOS_DEVICE_ID", 0, 1 << 20, "the number of a device, from zero");
+  for (const char* name : {"KOKKOS_DISABLE_WARNINGS", "KOKKOS_PRINT_CONFIGURATION", "KOKKOS_TUNE_INTERNALS"}) {
+    const char* v = std::getenv(name);
+    if (!v) continue;
+    std::string s = v;
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(c >= 'A' && c <= 'Z' ? c + 32 : c); });
+    if (s != "yes" && s != "true" && s != "1" && s != "no" && s != "false" && s != "0") refuse(name, v, "yes or no");
+  }
+  if (const char* v = std::getenv("KOKKOS_MAP_DEVICE_ID_BY"); v && std::string(v) != "mpi_rank" && std::string(v) != "random")
+    refuse("KOKKOS_MAP_DEVICE_ID_BY", v, "mpi_rank or random");
+}
+
+// The threads of OpenMP run code of this library, so it must not be unloaded. On Linux a link option says it.
+void stay_in_memory() {
+#ifdef _WIN32
+  HMODULE self = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                          reinterpret_cast<LPCWSTR>(&stay_in_memory), &self))
+    throw std::runtime_error("Windows did not keep the library in memory");
+#endif
+}
+
+// Kokkos is not finalized, and the destructors of its static instances, which run when the process ends, would then use
+// what is destroyed already. A copy that is never freed keeps each instance alive, so they do not run.
+void keep_instances() {
+#ifdef KOKKOS_ENABLE_SERIAL
+  new Kokkos::Serial();
+#endif
+#ifdef KOKKOS_ENABLE_OPENMP
+  new Kokkos::OpenMP();
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+  new Kokkos::Cuda();
+#endif
+}
+
+void start(int threads) {
+  if (threads < 0 || threads > max_threads)
+    refuse_argument("laplace_start", "`threads` is " + std::to_string(threads) + ", and must be from 0 to " +
+                                         std::to_string(max_threads));
+  const std::lock_guard<std::mutex> hold(start_lock);
+  if (const int now = running) {
+    if (threads == 0 || threads == asked || threads == now) return;
+    throw call_error(LAPLACE_OTHER_START, "laplace_start: the library runs with " + std::to_string(now) +
+                                              " threads, and " + std::to_string(threads) +
+                                              " were asked. The number is fixed at the first start: restart the process "
+                                              "to change it");
+  }
+#ifdef _OPENMP
+  if (omp_in_parallel())
+    throw call_error(LAPLACE_OTHER_START, "laplace_start: called from inside a parallel region of OpenMP. Call it before");
+#endif
+  check_environment();
+  stay_in_memory();
+  Kokkos::InitializationSettings settings;
+  settings.set_disable_warnings(true).set_print_configuration(false);
+  if (threads > 0) settings.set_num_threads(threads);
+#ifdef _OPENMP
+  const int host_threads = omp_get_max_threads();  // Kokkos changes it for the calling thread
+#endif
+  Kokkos::initialize(settings);
+  keep_instances();
+#ifdef _OPENMP
+  omp_set_num_threads(host_threads);
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+  // the generic derivative routes need more than the 1024 bytes of the default (tests/main.cpp)
+  if (const cudaError_t e = cudaDeviceSetLimit(cudaLimitStackSize, 8192); e != cudaSuccess)
+    throw std::runtime_error(std::string("the stack of the device was not set: ") + cudaGetErrorString(e));
+#endif
+  asked = threads;
+  running = Kokkos::num_threads();
+}
+
+}  // namespace
+
+#ifdef _WIN32
+// The entry point of the library (a link option of cmake/shared_library.cmake). When the process ends, Windows has already
+// stopped the other threads, wherever they were, and a destructor that waits for a lock of one of them would wait forever:
+// then nothing is run.
+extern "C" BOOL WINAPI DllMainCRTStartup(HINSTANCE, DWORD, LPVOID);  // that of gcc
+extern "C" BOOL WINAPI _DllMainCRTStartup(HINSTANCE, DWORD, LPVOID);  // that of MSVC
+extern "C" BOOL WINAPI laplace_library_entry(HINSTANCE self, DWORD reason, LPVOID process_ends) {
+  if (reason == DLL_PROCESS_DETACH && process_ends) return TRUE;
+#ifdef __GNUC__
+  return DllMainCRTStartup(self, reason, process_ends);
+#else
+  return _DllMainCRTStartup(self, reason, process_ends);
+#endif
+}
+#endif
+
+int laplace_interface_version(void) { return LAPLACE_INTERFACE_VERSION; }
+const char* laplace_library_version(void) { return LAPLACE_LIBRARY_VERSION; }
+int laplace_description_format(void) { return laplace::model::description_format; }
+int laplace_device(void) {
+#ifdef KOKKOS_ENABLE_CUDA
+  return LAPLACE_GPU;
+#else
+  return LAPLACE_CPU;
+#endif
+}
+
+int laplace_start(int threads) {
+  return laplace::c_interface::guarded([&] { start(threads); });
+}
+
+int laplace_threads(void) { return running; }

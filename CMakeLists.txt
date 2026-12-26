@@ -5,6 +5,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# the shared library of the C interface takes its code from the static ones
+if(LAPLACE_BUILD_SHARED)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # Kokkos 5: Serial and OpenMP with gcc, CUDA with MSVC + nvcc.
 find_package(Kokkos 5 REQUIRED)
 
@@ -306,6 +311,13 @@ laplace_kokkos_sources(${laplace_fit_sources})
 add_library(laplace_fit STATIC ${laplace_fit_sources})
 add_library(Laplace::fit ALIAS laplace_fit)
 target_link_libraries(laplace_fit PUBLIC laplace_lowering laplace_engine laplace_dense)
+
+# The C interface as a shared library: laplace_cpu or laplace_gpu
+option(LAPLACE_BUILD_SHARED "Build the shared library of the C interface" OFF)
+if(LAPLACE_BUILD_SHARED)
+  enable_language(C)  # of its tests
+  include(cmake/shared_library.cmake)
+endif()
 
 option(LAPLACE_BUILD_BENCHMARKS "Build the measurement tools" ${PROJECT_IS_TOP_LEVEL})
 if(LAPLACE_BUILD_BENCHMARKS)

@@ -13,7 +13,8 @@ namespace laplace::model {
 
 /**
  * \ingroup model_data_table
- * \brief What was refused. The numbers are stable: a number is never given to another error.
+ * \brief What was refused. The numbers are stable: a number is never given to another error. Those from 200 to 299 belong
+ * to the C interface (laplace/c/laplace.h), which returns the others as they are.
  */
 enum class model_error_code : int {
   empty_name = 1,                 ///< A column or an auxiliary matrix was given the empty name.
@@ -43,7 +44,8 @@ enum class model_error_code : int {
   not_identified = 111,           ///< Coefficients that no data can tell apart.
   not_compiled = 112,             ///< The program does not hold the kernels of the law in the form asked.
   internal_error = 113,           ///< The engine refused a model that the checks had accepted; the text is the engine's.
-  invalid_formula = 114           ///< The text of a formula cannot be read or differentiated.
+  invalid_formula = 114,          ///< The text of a formula cannot be read or differentiated.
+  invalid_text = 118              ///< The text of a description, or of the options of a fit, is not of the known form.
 };
 
 /**

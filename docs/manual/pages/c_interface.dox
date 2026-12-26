@@ -1,0 +1,86 @@
+/**
+\addtogroup c_interface
+
+The header `<laplace/c/laplace.h>` is written for C99 and C++, includes only `<stdint.h>`, and declares the functions of a shared library. A language that can call C can load the library and use them. This version holds the versions, the errors, the start, the data and the catalogue of laws. The library is built with the CMake option `LAPLACE_BUILD_SHARED`:
+
+\code{.sh}
+cmake -S . -B build -DLAPLACE_BUILD_SHARED=ON
+cmake --build build --target laplace_c
+\endcode
+
+| Kokkos | Target | On Windows | On Linux |
+|---|---|---|---|
+| without CUDA | `Laplace::cpu_library` | `laplace_cpu.dll` | `liblaplace_cpu.so` |
+| with CUDA | `Laplace::gpu_library` | `laplace_gpu.dll` | `liblaplace_gpu.so` |
+
+The two libraries have the same functions, and each computes on its own device only. The laws that a library holds are chosen with `LAPLACE_LAW_UNITS`, as in \ref model_compiled_forms "Compiled forms of a law". On Linux the static libraries that enter it, those of Kokkos and SymEngine among them, must be compiled as position-independent code. The library has been built and tested with GCC on Windows.
+
+## A first program
+
+\code{.c}
+#include <laplace/c/laplace.h>
+#include <stdio.h>
+
+int main(void) {
+  const double y[3] = {1.2, 0.7, 2.9};
+  const laplace_array values = {y, LAPLACE_FLOAT64, 3, sizeof(double)};
+  laplace_data* data = NULL;
+
+  if (laplace_interface_version() != LAPLACE_INTERFACE_VERSION) return 1;
+  if (laplace_start(4) || laplace_data_create(&data) || laplace_data_add_column(data, "y", &values))
+    printf("%s\n", laplace_last_error());
+  laplace_data_free(data);
+  return 0;
+}
+\endcode
+
+## Codes and errors
+
+Most functions return a code: 0 after a success, otherwise a \ref laplace_error_code. No C++ exception leaves the library. The codes up to 199 are those of \ref laplace::model::model_error_code "model_error_code", with the same numbers, and those from 200 belong to the C interface. An exception that no check foresaw gives `LAPLACE_INTERNAL_ERROR` and its text.
+
+The errors are kept for each thread. laplace_last_error() gives their text, and laplace_error_at() the parts of one of them: the sentence, the remedy, and the parameter, term, column, level or row where it is. There may be several, since the checks of a model find all its errors at once. The next function that returns a code replaces them; laplace_error_at() does not.
+
+## Start
+
+laplace_start() starts Kokkos with a number of threads. This happens once in a process: the same number, or 0, may be given again, and another number is refused with `LAPLACE_OTHER_START`. The versions, the data, the tables and the catalogue need no start.
+
+The start refuses what would otherwise make Kokkos end the process: an environment variable with a value that Kokkos does not read, such as `KOKKOS_NUM_THREADS=many`, and a call from inside a parallel region of OpenMP. A number of threads given to laplace_start() prevails over the variable. The number of threads that the calling program has set for its own OpenMP loops is left as it was.
+
+Kokkos is never stopped, and the library stays in memory until the process ends. No destructor of the library runs at that moment on Windows, where the other threads have been stopped already.
+
+## Data
+
+A \ref laplace_data holds the addresses of the arrays of the caller, as a \ref laplace::model::data_table "data_table" does, with the same checks. The arrays must stay in place and unchanged until laplace_data_free(). Names and labels are copied.
+
+An array is described by its address, the type of its numbers, their count and the bytes from one to the next, so a column of a table stored by rows, or an array read backwards, needs no copy. A missing number is a NaN.
+
+The codes of a factor may start from any integer. When they start from 0 they are read in place, and a negative code is missing. Otherwise they are copied, with 4 bytes for each row, and every code below the first is missing. Some cases:
+
+| Array | How it is given |
+|---|---|
+| a factor of R | `LAPLACE_INT32`, `first_code` 1; the missing code of R is the smallest integer |
+| an integer vector of R with missing values | converted to `double` by the caller: here its missing value would be read as a number |
+| a matrix of R with n rows | `row_stride` 8, `column_stride` 8 n |
+| a `dgCMatrix` of R | `LAPLACE_COMPRESSED_COLUMNS`, with the slots `p`, `i` and `x` |
+| a NumPy array of `float64`, `float32`, `int32` or `int64` | its address and its strides; other types are converted by the caller |
+| the codes of a pandas `Categorical` | converted to `int32` when they are shorter; `first_code` 0, missing -1 |
+
+## Tables
+
+Results come as \ref laplace_tables "laplace_tables": tables with a name, whose columns hold numbers or texts. The addresses that laplace_table_describe() and laplace_table_column() give are valid until laplace_tables_free().
+
+laplace_catalogue() gives the \ref model_catalogue "catalogue of laws" in four tables:
+
+| Table | Columns |
+|---|---|
+| `laws` | `name`; `values`, `continuous` or `discrete`; `support_lower`, `support_upper`, and `support_upper_field`, the data field that is the largest value; `vector`, `takes_structure`, `takes_margins`; `has_start_value`, `has_expected_info`; `value_continuous_order` |
+| `parameters` | `law`, `name`; the open domain `lower`, `upper`, and `circular`; `default_link`; `location`; `extent`, which is `one`, `per_coordinate` or `per_label`; `continuous_order`; `meaning` |
+| `data_fields` | `law`, `name`, `meaning` |
+| `forms` | `law`, `form`, `serves`, `unit`, `cpu`, `gpu`: what is compiled, the use that each form serves, its unit in `LAPLACE_LAW_UNITS`, empty when there is none, and the devices on which it runs |
+
+Yes and no are the numbers 1 and 0. The two columns with `continuous_order` in their names are the numbers of continuous derivatives, and NaN when all are continuous. The columns have the meanings of the members of \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry", \ref laplace::model::distrib_parameter "distrib_parameter" and \ref laplace::model::distrib_compiled_form "distrib_compiled_form".
+
+## Threads of the calling program
+
+Every function may be called from any thread. Different handles can be used at the same time in different threads, and tables can be read by several threads at once. Data that one thread is changing must not be used by another.
+*/

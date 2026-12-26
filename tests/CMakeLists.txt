@@ -870,3 +870,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
   add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
 endif()
+
+if(LAPLACE_BUILD_SHARED)
+  add_subdirectory(c)
+endif()

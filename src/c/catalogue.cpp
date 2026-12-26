@@ -1,0 +1,108 @@
+// The catalogue of laws as tables.
+#include "call_guard.hpp"
+#include "tables.hpp"
+
+#include <laplace/model/compiled_forms.hpp>
+#include <laplace/model/distrib_catalogue.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <initializer_list>
+#include <limits>
+#include <optional>
+#include <utility>
+
+namespace {
+
+namespace lm = laplace::model;
+using laplace::c_interface::named_table;
+using laplace::c_interface::table_column;
+
+// A table that is written row by row.
+struct writer {
+  named_table table;
+  std::size_t at = 0;
+  writer(std::string name, std::initializer_list<const char*> columns) : table{std::move(name), {}} {
+    for (const char* c : columns) table.columns.push_back({.name = c});
+  }
+  table_column& next() {
+    table_column& c = table.columns[at];
+    at = (at + 1) % table.columns.size();
+    return c;
+  }
+  writer& operator<<(const std::string& v) {
+    table_column& c = next();
+    c.is_text = true;
+    c.texts.push_back(v);
+    return *this;
+  }
+  writer& operator<<(double v) {
+    next().numbers.push_back(v);
+    return *this;
+  }
+};
+
+double number(const std::optional<int>& v) { return v ? double(*v) : std::numeric_limits<double>::quiet_NaN(); }
+
+// `log`, or `lower_bounded(2)`
+std::string map_text(const lm::map_description& map) {
+  std::string s = map.name;
+  for (std::size_t i = 0; i < map.numbers.size(); ++i) {
+    char digits[32];
+    const auto end = std::to_chars(digits, digits + sizeof digits, map.numbers[i]).ptr;
+    s += (i ? ", " : "(") + std::string(digits, end);
+  }
+  return map.numbers.empty() ? s : s + ")";
+}
+
+std::string extent_text(lm::parameter_extent extent) {
+  switch (extent) {
+    case lm::parameter_extent::one: return "one";
+    case lm::parameter_extent::per_coordinate: return "per_coordinate";
+    case lm::parameter_extent::per_label: return "per_label";
+  }
+  return {};
+}
+
+std::vector<named_table> catalogue_tables() {
+  writer laws("laws", {"name", "values", "support_lower", "support_upper", "support_upper_field", "vector",
+                       "takes_structure", "takes_margins", "has_start_value", "has_expected_info",
+                       "value_continuous_order"});
+  writer parameters("parameters", {"law", "name", "lower", "upper", "circular", "default_link", "location", "extent",
+                                   "continuous_order", "meaning"});
+  writer fields("data_fields", {"law", "name", "meaning"});
+  writer forms("forms", {"law", "form", "serves", "unit", "cpu", "gpu"});
+  for (const std::string& name : lm::distrib_catalogue().names()) {
+    const lm::distrib_catalogue_entry& e = lm::distrib_catalogue().entry(name);
+    laws << name << std::string(e.kind == lm::distrib_value_kind::continuous ? "continuous" : "discrete") << e.support_lower
+         << e.support_upper << e.support_upper_field << e.vector << e.takes_structure << e.takes_margins
+         << e.has_start_value << e.has_expected_info << number(e.value_continuous_order);
+    for (const lm::distrib_parameter& p : e.parameters)
+      parameters << name << p.name << p.lower << p.upper << p.circular << map_text(p.default_link) << p.location
+                 << extent_text(p.extent) << number(p.continuous_order) << p.meaning;
+    for (const lm::distrib_data_field& d : e.data_fields) fields << name << d.name << d.meaning;
+    for (const lm::distrib_compiled_form& form : e.forms) {
+      const auto runs_on = [&](lm::compute_device device) {
+        return std::find(form.devices.begin(), form.devices.end(), device) != form.devices.end();
+      };
+      forms << name << lm::form_text(form.form) << laplace::engine::law_capabilities_text(form.capabilities)
+            << lm::law_unit_name(name, form.form, form.capabilities) << runs_on(lm::compute_device::cpu)
+            << runs_on(lm::compute_device::gpu);
+    }
+  }
+  // a column without rows has not been told that it holds texts
+  for (named_table* t : {&fields.table, &forms.table})
+    for (table_column& c : t->columns)
+      if (t->rows() == 0) c.is_text = c.name != "cpu" && c.name != "gpu";
+  return {std::move(laws.table), std::move(parameters.table), std::move(fields.table), std::move(forms.table)};
+}
+
+}  // namespace
+
+int laplace_catalogue(laplace_tables** out) {
+  if (out) *out = nullptr;
+  return laplace::c_interface::guarded([&] {
+    laplace::c_interface::required(out, "laplace_catalogue", "out") =
+        laplace::c_interface::finish_tables(catalogue_tables());
+  });
+}

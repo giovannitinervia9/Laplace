@@ -87,7 +87,8 @@ multiply-adds into FMA, so that device results match host results bit for bit
 more often.
 
 Tests and benchmarks are built only when Laplace is the top-level project
-(options `LAPLACE_BUILD_TESTS` and `LAPLACE_BUILD_BENCHMARKS`).
+(options `LAPLACE_BUILD_TESTS` and `LAPLACE_BUILD_BENCHMARKS`). The option
+`LAPLACE_BUILD_SHARED` adds the shared library of the C interface and its tests.
 
 The reference manual is built with `doxygen docs/manual/Doxyfile` into
 `build-docs/html`; `python -I tools/docs/check_manual.py` checks it for markup
@@ -143,6 +144,7 @@ include/laplace/       the library headers
   formula/             formulas given as text: compiler interface, primitives, evaluation
   model/               the data, the description of a model by name, its validation and plan, the catalogue of laws,
                        the engine's model of a description, and its fit
+  c/                   the C interface of the shared library
 src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
 src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
 src/model/             the data, the description of a model by name, its validation and plan, the catalogue of laws (compiled,
@@ -151,8 +153,10 @@ src/model/             the data, the description of a model by name, its validat
                        builds the engine's model and finds its penalized blocks; fit*.cpp run the engine and
                        write the tables of the fit; after_fit/ has the covariances and
                        the predictions
+src/c/                 the C interface
 tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
                        laplace_tests_model, laplace_tests_laws, laplace_tests_fit)
+  c/                   C programs that use the shared library
   data/reference/      mpmath reference values, as hex doubles
 benchmarks/            accuracy and speed measurements (CPU and GPU)
 tools/reference/       Python scripts that write tests/data/reference
