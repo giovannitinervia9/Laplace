@@ -247,6 +247,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_structured_unit_student.cpp
   distrib/test_scaled_unit_gaussian.cpp
   distrib/test_scaled_unit_student.cpp
+  distrib/test_scaled_inverse_unit.cpp
   distrib/test_unit_table_reuse.cpp
   distrib/test_mv_unit_triples_gaussian.cpp
   distrib/test_mv_unit_triples_student_t.cpp
@@ -287,6 +288,9 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_unit_diagonal_inverse.cpp
   pdmat/test_unit_diagonal_inverse_graph.cpp
   pdmat/test_unit_diagonal_inverse_unstructured.cpp
+  pdmat/test_unit_diagonal_inverse_scaled.cpp
+  pdmat/test_unit_diagonal_inverse_scaled_graph.cpp
+  pdmat/test_unit_diagonal_inverse_scaled_unstructured.cpp
   pdmat/test_graph.cpp
   pdmat/test_matrix_log_corr.cpp
   pdmat/test_log_cholesky_map.cpp

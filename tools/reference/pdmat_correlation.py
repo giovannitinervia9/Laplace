@@ -1,7 +1,9 @@
-"""Reference values for the three correlation matrix structures:
+"""Reference values for the correlation matrix structures:
   - unit_diagonal_inverse_pdmat over ar1_pdmat, unstructured_corr_pdmat, and graph_pdmat
   - graph_pdmat (chain and cycle)
   - matrix_log_corr_pdmat and matrix_log_corr_bijector (p = 3 and p = 4)
+  - unit_diagonal_scaled_pdmat over unit_diagonal_inverse_pdmat
+    (inv_scaled_ar1, inv_scaled_ar1_common, inv_scaled_graph, inv_scaled_corr)
 
 Computed with mpmath at 110 decimal digits directly from the mathematical
 definitions (not from the C++ recursions).
@@ -112,6 +114,17 @@ def unit_diag_inverse_from_corr(C):
         for j in range(p):
             M[i, j] = d[i] * C[i, j] * d[j]
     return M
+
+
+def scaled_inverse_matrix(C, s):
+    """The inverse of S R S, with S = diag(e^s_i) and R the inverse of C scaled to unit diagonal."""
+    p = C.rows
+    Cinv = mp.inverse(C)
+    cov = mp.matrix(p, p)
+    for i in range(p):
+        for j in range(p):
+            cov[i, j] = mp.exp(s[i] + s[j]) * Cinv[i, j] / mp.sqrt(Cinv[i, i] * Cinv[j, j])
+    return mp.inverse(cov)
 
 
 def dd_exp_mp(x, y):
@@ -239,6 +252,10 @@ CASES = [
         (0.7, -0.6, 0.8, -0.5, 0.65, -0.75),
         (2.0, -1.5, 2.5, -1.2, 1.8, -2.2),
     ]),
+    ("inv_scaled_ar1", 4, [(0.2, -0.3, 0.5, -0.1, 0.4), (-7.1, 0.4, 6.9, -2.3, -1.2)]),
+    ("inv_scaled_ar1_common", 4, [(0.7, 0.4), (-6.3, -1.2)]),
+    ("inv_scaled_graph", 4, [(0.2, -0.3, 0.5, -0.1, 0.5, -0.7, 0.4), (6.8, -7.2, 0.3, 2.1, 2.0, 1.5, -2.5)]),
+    ("inv_scaled_corr", 3, [(0.2, -0.3, 0.5, 0.2, -0.4, 0.5), (-7.0, 0.6, 7.1, 1.5, -1.0, 0.8)]),
 ]
 
 
@@ -249,6 +266,14 @@ def eval_base(case_name, p, theta):
         M = unit_diag_inverse_from_corr(partial_corr_matrix(p, theta))
     elif case_name == "inv_graph":
         M = unit_diag_inverse_from_corr(graph_corr_matrix(p, CHAIN4_EDGES, theta))
+    elif case_name == "inv_scaled_ar1":
+        M = scaled_inverse_matrix(ar1_corr(p, theta[p:]), theta[:p])
+    elif case_name == "inv_scaled_ar1_common":
+        M = scaled_inverse_matrix(ar1_corr(p, theta[1:]), [theta[0]] * p)
+    elif case_name == "inv_scaled_graph":
+        M = scaled_inverse_matrix(graph_corr_matrix(p, CHAIN4_EDGES, theta[p:]), theta[:p])
+    elif case_name == "inv_scaled_corr":
+        M = scaled_inverse_matrix(partial_corr_matrix(p, theta[p:]), theta[:p])
     elif case_name == "chain":
         M = graph_corr_matrix(p, CHAIN4_EDGES, theta)
     elif case_name == "cycle":
@@ -381,7 +406,7 @@ def main():
             jobs.append((cidx, case_name, p, pt_idx, tf))
 
     results = {}
-    with mp_proc.Pool(processes=4) as pool:
+    with mp_proc.Pool(processes=2) as pool:
         for case_idx, case_name, pt_idx, rows, elapsed in pool.imap_unordered(run_point, jobs):
             results[(case_idx, pt_idx)] = rows
             print("%s point %d: %d rows in %.1f s" % (case_name, pt_idx, len(rows), elapsed))

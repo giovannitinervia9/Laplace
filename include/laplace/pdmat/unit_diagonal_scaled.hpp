@@ -1,22 +1,26 @@
-// unit_diagonal_scaled_pdmat<R>: M = D R D with D = diag(e^(s_0), ..., e^(s_(p-1))),
-// s_i = log sigma_i, and R a structure with unit diagonal
-// (note/pdmat_structures.md section 6, "The scaling composition"; interface in
-// core.hpp). theta = (s, r): the p scales (one with common_scale, D = e^s I),
-// then the q_R parameters r of R.
+// unit_diagonal_scaled_pdmat<R>: diagonal scaling of a structure R whose
+// diagonal is unit (R::unit_diagonal, g = +1, M = D R D) or whose inverse has
+// unit diagonal (has_unit_diagonal_inverse<R>, g = -1, M = D^-1 R D^-1), with
+// D = diag(e^(s_0), ..., e^(s_(p-1))) (interface in core.hpp). theta = (s, r):
+// the p scales (one with common_scale, D = e^s I), then the q_R parameters r
+// of R.
 //
-//   M_ij = e^(s_i + s_j) R_ij, M^-1_ij = e^(-s_i - s_j) R^-1_ij, L = D L_R,
-//   log det M = 2 sum_i s_i + log det R,
+//   M_ij = e^(g(s_i + s_j)) R_ij, M^-1_ij = e^(-g(s_i + s_j)) R^-1_ij,
+//   L_ij = e^(g s_i) L_R,ij,
+//   log det M = 2 g sum_i s_i + log det R,
 //   log-Jacobian = p log 2 + (p + 1) sum_i s_i + log-Jacobian of R
 //   (reference coordinates: the lower triangle of M with its diagonal; R's
-//   are its strict lower triangle), only when R has a density and the scales
-//   are not common (else NaN).
+//   are its strict lower triangle), only when R has unit diagonal and a
+//   density and the scales are not common (else NaN).
 // Derivatives: a sorted tuple is a run A of scale indices followed by the
 // indices B of R. With c_ij(A) = prod_(k in A) (delta_ik + delta_jk),
-//   d M_ij = c_ij(A) e^(s_i + s_j) d^B R_ij,
-//   d M^-1_ij = (-1)^|A| c_ij(A) e^(-s_i - s_j) d^B R^-1_ij,
-//   d L_ij = prod_(k in A) delta_ik e^(s_i) d^B L_R,ij;
-// with common_scale c = 2^|A| for M and M^-1 and 1 for L. R writes d^B into
-// the output buffer, which is rescaled in place: no scratch beyond R's.
+//   d M_ij = g^|A| c_ij(A) e^(g(s_i + s_j)) d^B R_ij,
+//   d M^-1_ij = (-g)^|A| c_ij(A) e^(-g(s_i + s_j)) d^B R^-1_ij,
+//   d L_ij = g^|A| prod_(k in A) delta_ik e^(g s_i) d^B L_R,ij;
+// with common_scale the scale factor is (2g)^|A| for M, (-2g)^|A| for M^-1
+// and g^|A| for L; for log det the first derivative along a scale is 2 g, or
+// 2 g p with common_scale. R writes d^B into the output buffer, which is
+// rescaled in place: no scratch beyond R's.
 #pragma once
 
 #include <laplace/pdmat/core.hpp>
@@ -76,46 +80,57 @@ LAPLACE_HD double scaled_part_runtime(const R& r, scaled_part q, int b, const do
 
 /**
  * \ingroup pdmat
- * \brief Structured positive definite matrix formed by diagonal scaling of a unit-diagonal structure: \f$M = D R D\f$.
+ * \brief Structured positive definite matrix formed by diagonal scaling of a structure \f$R\f$ with unit diagonal or unit-diagonal inverse.
  *
- * Scales an underlying structure \f$R\f$ having unit diagonal by a diagonal scale matrix
- * \f$D = \operatorname{diag}(e^{s_0}, \dots, e^{s_{p-1}})\f$, with log-scales \f$s_i = \log\sigma_i\f$.
- * The template argument \c R must satisfy \ref pdmat_structure and have compile-time descriptor \c unit_diagonal set to \c true;
- * the compiler rejects any other structure.
- * Without a unit diagonal the scales would not be identifiable: \f$DRD = (cD)(R/c^2)(cD)\f$ for every \f$c > 0\f$.
+ * Scales an underlying structure \f$R\f$ by a diagonal scale matrix
+ * \f$D = \operatorname{diag}(e^{s_0}, \dots, e^{s_{p-1}})\f$:
+ * \f$M = D R D\f$ (\f$g = +1\f$) when \c R::unit_diagonal is \c true, and
+ * \f$M = D^{-1} R D^{-1}\f$ (\f$g = -1\f$) when \ref has_unit_diagonal_inverse holds for \f$R\f$,
+ * so that \f$M_{ij} = e^{g(s_i + s_j)} R_{ij}\f$.
+ * The template argument \c R must satisfy \ref pdmat_structure and either `R::unit_diagonal` or
+ * `has_unit_diagonal_inverse<R>`; the compiler rejects any other structure.
+ * Without a unit diagonal on \f$R\f$ or \f$R^{-1}\f$ the scales would not be identifiable:
+ * \f$DRD = (cD)(R/c^2)(cD)\f$ for every \f$c > 0\f$.
+ *
+ * With a structure `R` whose inverse has unit diagonal, \f$(M^{-1})_{ii} = e^{2 s_i}\f$: in a law that reads \f$M\f$ as a
+ * precision, \f$s_i\f$ is the logarithm of the marginal standard deviation of variable \f$i\f$; in a law that reads \f$M\f$ as
+ * a covariance, \f$e^{-s_i}\f$ is the standard deviation of variable \f$i\f$ given all the others (for the Student t the same
+ * holds of the scales). The zeros of \f$R\f$ stay zeros of \f$M\f$.
  *
  * The parameter vector is \f$\theta = (s_0, \dots, s_{p-1}, r)\f$, where \f$r\f$ comprises the \f$q_R\f$ parameters
  * of \f$R\f$. When \c common_scale is \c true, a single scale \f$s\f$ is shared across all rows (\f$D = e^s I\f$),
  * giving \f$q = 1 + q_R\f$ parameters; otherwise \f$q = p + q_R\f$.
  *
- * Products \f$e^{s_i + s_j}\f$ are evaluated as \f$e^{s_i} e^{s_j}\f$ (\f$e^{2s_i}\f$ on the diagonal) to avoid
+ * Products \f$e^{g(s_i + s_j)}\f$ are evaluated as \f$e^{g s_i} e^{g s_j}\f$ (\f$e^{2 g s_i}\f$ on the diagonal) to avoid
  * magnifying the rounding error of \f$s_i + s_j\f$ by \f$|s|\f$.
  *
  * The underlying structure \f$R\f$ writes its quantity directly into the caller's output buffer, which this
  * composition rescales in place; caller scratch required is therefore exactly `scratch_size()` of \f$R\f$.
  *
- * \tparam R An underlying structure satisfying \ref pdmat_structure with \c unit_diagonal == \c true.
+ * \tparam R An underlying structure satisfying \ref pdmat_structure with \c unit_diagonal == \c true or \ref has_unit_diagonal_inverse.
  *
  * \see pdmat, pdmat_orders, pdmat_structure
  */
 template <pdmat_structure R>
-  requires(R::unit_diagonal)
+  requires(R::unit_diagonal || has_unit_diagonal_inverse<R>)
 struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> {
-  /// \brief Underlying structure with unit diagonal \f$R\f$.
+  /// \brief Underlying structure \f$R\f$ with unit diagonal or unit-diagonal inverse.
   R unit_structure{};
   /// \brief Matrix dimension \f$p\f$, identical to that of \f$R\f$.
   int dim = 1;
   /// \brief Whether one scale \f$s\f$ is shared across all rows (\f$D = e^{s} I\f$) instead of one scale per row.
   bool common_scale = false;
 
-  /// \brief Compile-time descriptor: \c false, diagonal entries are \f$e^{2s_i}\f$.
+  /// \brief Compile-time descriptor: \c false, diagonal entries are \f$e^{2s_i}\f$ when \f$R\f$ has unit diagonal and \f$e^{-2s_i} R_{ii}\f$ when \f$R^{-1}\f$ has unit diagonal.
   static constexpr bool unit_diagonal = false;
   /// \brief Compile-time descriptor: indicates whether \f$R\f$ provides an exact closed-form inverse (\c R::closed_inverse).
   static constexpr bool closed_inverse = R::closed_inverse;
   /// \brief Compile-time descriptor: indicates whether \f$R\f$ provides an exact closed-form Cholesky factor (\c R::closed_factor).
   static constexpr bool closed_factor = R::closed_factor;
-  /// \brief Compile-time descriptor: indicates whether \f$R\f$ provides a density and log-Jacobian (\c R::has_density; returns NaN with \c common_scale).
-  static constexpr bool has_density = R::has_density;
+  /// \brief Compile-time descriptor: indicates whether \f$R\f$ has unit diagonal and provides a density and log-Jacobian (\c R::has_density && \c R::unit_diagonal; returns NaN with \c common_scale).
+  static constexpr bool has_density = R::has_density && R::unit_diagonal;
+  /// \brief Sign \f$g\f$ of the log-scales in \f$M_{ij} = e^{g(s_i + s_j)} R_{ij}\f$: \f$+1\f$ when \f$R\f$ has unit diagonal, \f$-1\f$ when \f$R^{-1}\f$ has unit diagonal.
+  static constexpr double scale_sign = R::unit_diagonal ? 1.0 : -1.0;
 
   /**
    * \ingroup pdmat
@@ -158,10 +173,13 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed matrix \f$\hat{M}\f$.
    *
-   * Host-only function. Sets \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$ from the floored
-   * diagonal (or their mean when \c common_scale is \c true), then calls
+   * Host-only function. When \f$R\f$ has unit diagonal, sets \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$
+   * from the floored diagonal (or their mean when \c common_scale is \c true), then calls
    * `unit_structure.params_from_matrix()`, which reads \f$\hat{M}\f$ as a covariance and
-   * uses its correlations.
+   * uses its correlations. When \f$R^{-1}\f$ has unit diagonal, forms the correlation matrix \f$P\f$
+   * of \f$\hat{M}\f$, without the floor on its positive diagonal entries, and floors
+   * the eigenvalues of \f$P\f$. It then sets \f$s_i = \frac{1}{2}\log (P^{-1})_{ii} - \frac{1}{2}\log \hat{M}_{ii}\f$
+   * (or their mean when \c common_scale is \c true) and passes \f$P\f$ to `unit_structure.params_from_matrix()`.
    *
    * \param m_hat Target symmetric \f$p \times p\f$ matrix in packed lower-triangular storage.
    * \param theta Output array of \c n_params() doubles inside the domain.
@@ -170,23 +188,52 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    *
    * \see matrix(), pdmat
    */
-  // host: s_i = log M_ii / 2 from the floored diagonal (their mean with
+  // host, R with unit diagonal: s_i = log M_ii / 2 from the floored diagonal (their mean with
   // common_scale), then R's own params_from_matrix, which reads m_hat as a
   // correlation matrix
   void params_from_matrix(const double* m_hat, double* theta) const {
-    const auto d = detail_pdmat::floored_diagonal(dim, m_hat);
-    double mean = 0.0;
-    for (int i = 0; i < dim; ++i) mean += 0.5 * std::log(d[i]) / dim;
-    for (int i = 0; i < n_scales(); ++i) theta[i] = common_scale ? mean : 0.5 * std::log(d[i]);
-    unit_structure.params_from_matrix(m_hat, theta + n_scales());
+    if constexpr (R::unit_diagonal) {
+      const auto d = detail_pdmat::floored_diagonal(dim, m_hat);
+      double mean = 0.0;
+      for (int i = 0; i < dim; ++i) mean += 0.5 * std::log(d[i]) / dim;
+      for (int i = 0; i < n_scales(); ++i) theta[i] = common_scale ? mean : 0.5 * std::log(d[i]);
+      unit_structure.params_from_matrix(m_hat, theta + n_scales());
+    } else {
+      // The diagonal is taken as it is: standard deviations in a ratio of 1e6 give entries in a ratio of 1e12, which the
+      // floor of the branch above would raise. Only an entry that is not positive takes the floored value.
+      const auto floored = detail_pdmat::floored_diagonal(dim, m_hat);
+      std::vector<double> root(dim);
+      for (int i = 0; i < dim; ++i) {
+        const double d = m_hat[packed_index(i, i)];
+        root[i] = std::sqrt(d > 0.0 ? d : floored[i]);
+      }
+      std::vector<double> r(packed_size(dim));  // the correlation matrix of m_hat
+      for (int i = 0; i < dim; ++i)
+        for (int j = 0; j <= i; ++j)
+          r[packed_index(i, j)] = i == j ? 1.0 : m_hat[packed_index(i, j)] / root[i] / root[j];
+      detail_pdmat::floor_eigenvalues(dim, r.data());
+      std::vector<double> lam, V;
+      detail_pdmat::eigen_decreasing(dim, r.data(), lam, V);
+      double mean = 0.0;
+      for (int i = 0; i < dim; ++i) {
+        double v = 0.0;
+        for (int k = 0; k < dim; ++k) v += V[i * dim + k] * V[i * dim + k] / lam[k];  // the diagonal of the inverse of r
+        const double s = 0.5 * std::log(v) - std::log(root[i]);
+        mean += s / dim;
+        if (!common_scale) theta[i] = s;
+      }
+      if (common_scale) theta[0] = mean;
+      unit_structure.params_from_matrix(r.data(), theta + n_scales());
+    }
   }
 
   /**
    * \ingroup pdmat
    * \brief Evaluates the packed scaled positive definite matrix \f$M(\theta)\f$.
    *
-   * Computes \f$M_{ij} = e^{s_i + s_j} R_{ij}\f$ (with \f$s_i = s\f$ when \c common_scale is \c true).
-   * Evaluates \f$e^{s_i + s_j}\f$ as \f$e^{s_i} e^{s_j}\f$ (\f$e^{2s_i}\f$ on the diagonal) to avoid
+   * Computes \f$M_{ij} = e^{g(s_i + s_j)} R_{ij}\f$ with \f$g = \mathrm{scale\_sign}\f$
+   * (and \f$s_i = s\f$ when \c common_scale is \c true).
+   * Evaluates \f$e^{g(s_i + s_j)}\f$ as \f$e^{g s_i} e^{g s_j}\f$ (\f$e^{2 g s_i}\f$ on the diagonal) to avoid
    * magnifying the rounding error of \f$s_i + s_j\f$ by \f$|s|\f$.
    *
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
@@ -207,9 +254,9 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    *
    * Computes:
    * \f[
-   * \log \det M(\theta) = 2 \sum_{i=0}^{p-1} s_i + \log \det R
+   * \log \det M(\theta) = 2 g \sum_{i=0}^{p-1} s_i + \log \det R
    * \f]
-   * where \f$\sum_{i=0}^{p-1} s_i = p s\f$ when \c common_scale is \c true.
+   * where \f$g = \mathrm{scale\_sign}\f$ and \f$\sum_{i=0}^{p-1} s_i = p s\f$ when \c common_scale is \c true.
    *
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
    * \param w Caller scratch buffer of at least \c scratch_size() doubles.
@@ -220,13 +267,14 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \see matrix(), log_det_dk()
    */
   LAPLACE_HD double log_det(const double* theta, double* w) const {
-    return 2.0 * scale_sum(theta) + unit_structure.log_det(theta + n_scales(), w);
+    return 2.0 * scale_sign * scale_sum(theta) + unit_structure.log_det(theta + n_scales(), w);
   }
   /**
    * \ingroup pdmat
    * \brief Evaluates the packed inverse matrix \f$M^{-1}(\theta)\f$.
    *
-   * Computes \f$M^{-1}_{ij} = e^{-s_i - s_j} R^{-1}_{ij}\f$ (with \f$s_i = s\f$ when \c common_scale is \c true).
+   * Computes \f$M^{-1}_{ij} = e^{-g(s_i + s_j)} R^{-1}_{ij}\f$ with \f$g = \mathrm{scale\_sign}\f$
+   * (and \f$s_i = s\f$ when \c common_scale is \c true).
    *
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
    * \param m Output buffer of at least \f$p(p + 1)/2\f$ doubles for packed lower triangle.
@@ -244,7 +292,8 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \ingroup pdmat
    * \brief Evaluates the packed lower Cholesky factor \f$L(\theta)\f$.
    *
-   * Computes \f$L = D L_R\f$, with entries \f$L_{ij} = e^{s_i} (L_R)_{ij}\f$ (with \f$s_i = s\f$ when \c common_scale is \c true),
+   * Computes \f$L_{ij} = e^{g s_i} (L_R)_{ij}\f$ with \f$g = \mathrm{scale\_sign}\f$
+   * (and \f$s_i = s\f$ when \c common_scale is \c true),
    * satisfying \f$M = L L^\top\f$.
    *
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
@@ -271,7 +320,7 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \f[
    * \log\lvert\det J\rvert = p \log 2 + (p + 1) \sum_{i=0}^{p-1} s_i + \log\lvert J_R\rvert
    * \f]
-   * Available only when \f$R\f$ has compile-time descriptor `has_density` set to \c true.
+   * Exists only when \f$R\f$ has unit diagonal and compile-time descriptor `has_density` set to \c true.
    * When \c common_scale is \c true, there are fewer parameters than entries in \f$M\f$ and no density exists, returning NaN.
    *
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
@@ -296,10 +345,10 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * A sorted tuple of parameter indices splits into a run \f$A\f$ of scale indices followed by indices \f$B\f$ of \f$R\f$.
    * Computes:
    * \f[
-   * \partial M_{ij} = c_{ij}(A)\,e^{s_i + s_j}\,\partial^B R_{ij}
+   * \partial M_{ij} = g^{|A|} c_{ij}(A)\,e^{g(s_i + s_j)}\,\partial^B R_{ij}
    * \f]
-   * where \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ with Kronecker delta \f$\delta\f$
-   * (or \f$2^{|A|}\f$ when \c common_scale is \c true).
+   * where \f$g = \mathrm{scale\_sign}\f$ and \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ with Kronecker delta \f$\delta\f$
+   * (or \f$(2g)^{|A|}\f$ when \c common_scale is \c true).
    * If the tuple contains more than two distinct scale indices, or if \f$R\f$'s derivative along \f$B\f$
    * is structurally zero, returns \c false leaving buffer \p m untouched.
    *
@@ -325,10 +374,10 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * A sorted tuple of parameter indices splits into a run \f$A\f$ of scale indices followed by indices \f$B\f$ of \f$R\f$.
    * Computes:
    * \f[
-   * \partial M^{-1}_{ij} = (-1)^{|A|} c_{ij}(A)\,e^{-s_i - s_j}\,\partial^B R^{-1}_{ij}
+   * \partial M^{-1}_{ij} = (-g)^{|A|} c_{ij}(A)\,e^{-g(s_i + s_j)}\,\partial^B R^{-1}_{ij}
    * \f]
-   * where \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ with Kronecker delta \f$\delta\f$
-   * (or \f$(-2)^{|A|}\f$ including sign when \c common_scale is \c true).
+   * where \f$g = \mathrm{scale\_sign}\f$ and \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ with Kronecker delta \f$\delta\f$
+   * (or \f$(-2g)^{|A|}\f$ when \c common_scale is \c true).
    * If the tuple contains more than two distinct scale indices, or if \f$R\f$'s derivative along \f$B\f$
    * is structurally zero, returns \c false leaving buffer \p m untouched.
    *
@@ -354,9 +403,9 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * A sorted tuple of parameter indices splits into a run \f$A\f$ of scale indices followed by indices \f$B\f$ of \f$R\f$.
    * Computes:
    * \f[
-   * \partial L_{ij} = \left(\prod_{k \in A} \delta_{ik}\right) e^{s_i}\,\partial^B (L_R)_{ij}
+   * \partial L_{ij} = g^{|A|} \left(\prod_{k \in A} \delta_{ik}\right) e^{g s_i}\,\partial^B (L_R)_{ij}
    * \f]
-   * with Kronecker delta \f$\delta\f$ (the scale coefficient is 1 when \c common_scale is \c true).
+   * with \f$g = \mathrm{scale\_sign}\f$ and Kronecker delta \f$\delta\f$ (the scale coefficient is \f$g^{|A|}\f$ when \c common_scale is \c true).
    * If the tuple contains more than one distinct scale index, or if \f$R\f$'s derivative along \f$B\f$
    * is structurally zero, returns \c false leaving buffer \p l untouched.
    *
@@ -382,7 +431,7 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \brief Partial derivative of \f$\log\det M(\theta)\f$ of order \f$K\f$.
    *
    * A sorted tuple of parameter indices splits into a run \f$A\f$ of scale indices followed by indices \f$B\f$ of \f$R\f$.
-   * Evaluates to 2 (or \f$2p\f$ when \c common_scale is \c true) along a single scale index (\f$K=1\f$, \f$|A|=1\f$),
+   * Evaluates to \f$2g\f$ (or \f$2gp\f$ when \c common_scale is \c true, with \f$g = \mathrm{scale\_sign}\f$) along a single scale index (\f$K=1\f$, \f$|A|=1\f$),
    * to \f$R\f$'s derivative along \f$B\f$ when \f$|A|=0\f$, and to \f$0.0\f$ otherwise.
    *
    * \tparam K Derivative order (\f$1 \le K \le 6\f$).
@@ -397,7 +446,7 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    */
   template <int K>
   LAPLACE_HD double log_det_dk(const double* theta, const int (&idx)[K], double* w) const {
-    return scalar_part<K>(detail_pdmat::scaled_part::log_det, common_scale ? 2.0 * dim : 2.0, theta, idx, w);
+    return scalar_part<K>(detail_pdmat::scaled_part::log_det, scale_sign * (common_scale ? 2.0 * dim : 2.0), theta, idx, w);
   }
   /**
    * \ingroup pdmat
@@ -406,7 +455,7 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * A sorted tuple of parameter indices splits into a run \f$A\f$ of scale indices followed by indices \f$B\f$ of \f$R\f$.
    * Evaluates to \f$p + 1\f$ along a single scale index (\f$K=1\f$, \f$|A|=1\f$),
    * to \f$R\f$'s derivative along \f$B\f$ when \f$|A|=0\f$, and to \f$0.0\f$ otherwise.
-   * Returns NaN when \c common_scale is \c true.
+   * Exists only when \f$R\f$ has unit diagonal; returns NaN when \c common_scale is \c true.
    *
    * \tparam K Derivative order (\f$1 \le K \le 6\f$).
    * \param theta Array of parameters: scale parameters followed by the parameters of \f$R\f$.
@@ -471,13 +520,13 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
     return true;
   }
 
-  // m_ij *= c_ij(A) e^(s_i + s_j) (kind 0), (-1)^a c_ij(A) e^(-s_i - s_j)
-  // (kind 1), prod_(k in A) delta_ik e^(s_i) (kind 2); A = idx[0..a-1]
+  // m_ij *= g^a c_ij(A) e^(g(s_i + s_j)) (kind 0), (-g)^a c_ij(A) e^(-g(s_i + s_j))
+  // (kind 1), g^a prod_(k in A) delta_ik e^(g s_i) (kind 2); A = idx[0..a-1]
   LAPLACE_HD void rescale(const double* theta, double* m, int kind, const int* A, int a) const {
     namespace dp = detail_pdmat;
-    const double sg = kind == 1 ? -1.0 : 1.0;
+    const double sg = kind == 1 ? -scale_sign : scale_sign;
     double cc = 1.0;  // the coefficient with common_scale
-    if (common_scale && kind != 2) cc = dp::ipow(2.0 * sg, a);
+    if (common_scale) cc = kind != 2 ? dp::ipow(2.0 * sg, a) : dp::ipow(sg, a);
     const bool odd = a % 2 == 1;
     for (int i = 0; i < dim; ++i) {
       const double si = scale_of(theta, i), ei = dp::m::exp(sg * si);
@@ -488,7 +537,7 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
           for (int k = 0; k < a; ++k) in = in && (A[k] == i || (kind != 2 && A[k] == j));
           if (!in) c = 0.0;
           else if (kind != 2 && i == j) c = dp::ipow(2.0 * sg, a);
-          else c = kind == 1 && odd ? -1.0 : 1.0;
+          else c = sg < 0.0 && odd ? -1.0 : 1.0;
         }
         double e;
         if (kind == 2) e = ei;

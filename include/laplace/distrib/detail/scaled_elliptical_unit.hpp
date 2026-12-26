@@ -1,7 +1,9 @@
 // mv_unit_kernel for the multivariate Gaussian and Student t, covariance and precision
-// forms, over unit_diagonal_scaled_pdmat<R>: the matrix is D R D, D = diag(exp(s_k)).
+// forms, over unit_diagonal_scaled_pdmat<R>: the matrix is D R D when R has unit diagonal
+// and D^-1 R D^-1 when the inverse of R has unit diagonal, D = diag(exp(s_k)).
 //
-// With t = -1 for the covariance form and t = +1 for the precision form, and
+// With t = -1 for the covariance form and t = +1 for the precision form when R has unit
+// diagonal, and the opposite when the inverse of R has unit diagonal, and
 //   x_k = (mu_k - y_k) exp(t s_k),
 // the log-density is
 //   log f(y; mu, D R D[, nu]) = log f(0; x, R[, nu]) + t sum_k s_k,
@@ -43,7 +45,7 @@ struct scaled_elliptical_unit
       inner_kernel_type, structured_unit_max_dim + 1 + blocks_type::capacity(structured_unit_max_dim)>;
   static constexpr int max_dim = structured_unit_max_dim;
   static constexpr int n_shape = parts::n_shape;
-  static constexpr double scale_sign = parts::precision ? 1.0 : -1.0;
+  static constexpr double scale_sign = (parts::precision ? 1.0 : -1.0) * parts::structure_type::scale_sign;
 
   static constexpr bool keeps_table = true;
 

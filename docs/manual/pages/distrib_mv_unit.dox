@@ -83,7 +83,7 @@ For the structure \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal
 x_k = (\mu_k - y_k)\, e^{\tau s_k}, \qquad
 \ell(y; \mu, D R D) = \ell(0; x, R) + \tau \sum_{k=1}^{d} s_k .
 \f]
-The map \f$\lambda\f$ then carries the parameters \f$\rho\f$ of \f$R\f$ alone, and the number of its derivatives of order 4 falls: with \f$d = 4\f$ and a free correlation matrix, from 715 for each coordinate to 126.
+When the inverse of \f$R\f$ has unit diagonal, the matrix is \f$D^{-1} R D^{-1}\f$ and \f$\tau\f$ has the opposite sign, \f$+1\f$ for the covariance form and \f$-1\f$ for the precision form. The map \f$\lambda\f$ then carries the parameters \f$\rho\f$ of \f$R\f$ alone, and the number of its derivatives of order 4 falls: with \f$d = 4\f$ and a free correlation matrix, from 715 for each coordinate to 126.
 
 In both cases every inner parameter depends on one block of outer parameters only: \f$\mu_k\f$ on itself, \f$x_k\f$ on \f$(\mu_k, s_k)\f$, \f$\lambda\f$ on \f$\eta\f$ or \f$\rho\f$. The chain rule is written by blocks, and the contractions `c3`, `C` and `n` need the inner kernel's contractions along the images of \f$M\f$ and \f$\xi\f$, never a full derivative tensor of the inner law. When one scale is common to all rows, the derivatives along \f$s_1, \dots, s_d\f$ are summed.
 

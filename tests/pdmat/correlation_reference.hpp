@@ -121,8 +121,27 @@ KOKKOS_INLINE_FUNCTION void eval_struct(const S& s, int q, int K, const int* tup
     for (int k = 0; k < n; ++k) out[k] = 0.0;
 }
 
+// Unscale packed entry k of a structure M_ij = e^(-s_i - s_j) R_ij before
+// measuring norms and errors: without it the small entries of a matrix with
+// very different scales would not be checked.
+inline double entry_unscale(int q, int p, int n_scales, const std::vector<double>& theta, std::size_t k) {
+  if (n_scales <= 0 || q == 3) return 1.0;
+  int i = 0;
+  int kk = int(k);
+  while (i + 1 < p && kk >= i + 1) {
+    kk -= i + 1;
+    ++i;
+  }
+  const int j = kk;
+  const double si = theta[n_scales == 1 ? 0 : i];
+  const double sj = theta[n_scales == 1 ? 0 : j];
+  if (q == 0) return std::exp(si) * std::exp(sj);
+  if (q == 1) return std::exp(-si) * std::exp(-sj);
+  return std::exp(si);
+}
+
 template <class S>
-void check_case(const char* name, const S& s, const double (&bound)[4][7]) {
+void check_case(const char* name, const S& s, const double (&bound)[4][7], int n_scales = 0) {
   const std::string path = std::string(LAPLACE_REFERENCE_DIR) + "/pdmat_correlation.csv";
   const auto all_rows = read_correlation_csv(path);
   const auto thetas = case_thetas(all_rows, name);
@@ -185,8 +204,12 @@ void check_case(const char* name, const S& s, const double (&bound)[4][7]) {
   for (const CorrRow* rp : eval_rows) {
     if (rp->order != 0) continue;
     const int q = quantity_id(rp->quantity);
+    const auto& tv = thetas.at(rp->point);
     double mx = 0.0;
-    for (double v : rp->values) mx = std::fmax(mx, std::fabs(v));
+    for (std::size_t k = 0; k < rp->values.size(); ++k) {
+      const double u = entry_unscale(q, s.dim, n_scales, tv, k);
+      mx = std::fmax(mx, std::fabs(rp->values[k] * u));
+    }
     q0_max[{rp->point, q}] = mx;
   }
 
@@ -200,13 +223,18 @@ void check_case(const char* name, const S& s, const double (&bound)[4][7]) {
     const int q = quantity_id(r.quantity);
     const int K = r.order;
     ++count[q][K];
+    const auto& tv = thetas.at(r.point);
     double d_max = 0.0;
-    for (double v : r.values) d_max = std::fmax(d_max, std::fabs(v));
+    for (std::size_t k = 0; k < r.values.size(); ++k) {
+      const double u = entry_unscale(q, s.dim, n_scales, tv, k);
+      d_max = std::fmax(d_max, std::fabs(r.values[k] * u));
+    }
     double scale = std::fmax(q0_max[{r.point, q}], d_max);
     if (scale == 0.0) scale = 1.0;
     double err = 0.0;
     for (std::size_t k = 0; k < r.values.size(); ++k) {
-      const double e = std::fabs(hy(i, int(k)) - r.values[k]);
+      const double u = entry_unscale(q, s.dim, n_scales, tv, k);
+      const double e = std::fabs(hy(i, int(k)) * u - r.values[k] * u);
       err = std::fmax(err, std::isfinite(e) ? e : INFINITY);
     }
     const double ulp = err / (scale * eps);

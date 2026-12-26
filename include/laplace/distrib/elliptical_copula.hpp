@@ -90,11 +90,6 @@ struct elliptical_part<mvstudent_t2_distrib<S>> {
 template <class E>
 concept student_part = requires { requires elliptical_part<E>::student; };
 
-template <class S>
-concept has_unit_diagonal_inverse = requires {
-  { S::unit_diagonal_inverse } -> std::convertible_to<bool>;
-} && static_cast<bool>(S::unit_diagonal_inverse);
-
 // Recursive storage of the compiled univariate margin prototypes, dispatched by runtime code.
 template <class... D>
 struct margin_prototypes {
@@ -230,7 +225,7 @@ struct elliptical_copula_distrib {
   static_assert((true && ... && (detail_copula::check_margin<D, student>(), true)));
   static_assert(precision || structure_type::unit_diagonal,
                 "elliptical_copula_distrib: covariance form requires S::unit_diagonal");
-  static_assert(!precision || detail_copula::has_unit_diagonal_inverse<structure_type>,
+  static_assert(!precision || pdmat::has_unit_diagonal_inverse<structure_type>,
                 "elliptical_copula_distrib: precision form requires S::unit_diagonal_inverse == true");
 
   /// Maximum supported copula dimension.

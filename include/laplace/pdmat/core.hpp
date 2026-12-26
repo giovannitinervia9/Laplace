@@ -293,6 +293,15 @@ concept pdmat_structure = requires(const S s, const double* t, double* m, double
 };
 
 /**
+ * \ingroup pdmat
+ * \brief Whether the inverse of the structure `S` has ones on its diagonal, by its member `unit_diagonal_inverse`.
+ */
+template <class S>
+concept has_unit_diagonal_inverse = requires {
+  { S::unit_diagonal_inverse } -> std::convertible_to<bool>;
+} && static_cast<bool>(S::unit_diagonal_inverse);
+
+/**
  * \ingroup psdmat
  * \brief CRTP base providing named derivative functions of orders 1 to 6.
  *

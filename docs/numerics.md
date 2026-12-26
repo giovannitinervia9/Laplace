@@ -23385,3 +23385,37 @@ The 26 values also agree, within the rounding of the stored number, with a direc
 **Chosen:** test bounds of about twice the measured errors for the kernels, wider in the engine.
 
 **Open.** Counts and intervals with two finite ends are not in this version. The time per unit was not measured. CUDA was not run.
+
+## Scales on a structure whose inverse has unit diagonal (2026-12-26)
+
+**What.** `unit_diagonal_scaled_pdmat<R>` takes, besides an R with unit diagonal, an R whose inverse has unit diagonal (`unit_diagonal_inverse_pdmat<C>`). With D = diag(e^(s_i)) the matrix is D R D in the first case and D^-1 R D^-1 in the second: then (M^-1)_ii = e^(2 s_i), and M keeps the zeros of C. In a law that reads M as a precision, s_i is the logarithm of the marginal standard deviation of variable i; in one that reads M as a covariance, e^(-s_i) is the standard deviation of variable i given all the others.
+
+**How.** One type with a compile-time sign g, +1 or -1, in place of a second type: every scale s becomes g s, and a derivative of order a in the scales takes a factor g^a. The factors that change are +-1 and powers of 2, which are exact. `params_from_matrix()` of the second case inverts the matrix scaled to unit diagonal, and does not raise the small diagonal entries: standard deviations in a ratio of 1e6 give entries in a ratio of 1e12, below the floor of 1e-6 that the first case applies.
+
+**The first case is unchanged.** Orders 0 to 6 of all quantities, for AR(1), compound symmetry, Toeplitz and free correlation (p = 3, one or p scales), and orders 0 to 4 of the unit kernels of the Gaussian and the Student t in both forms: the same bytes with the old headers and with the new ones, one thread.
+
+**Accuracy**, gcc, against mpmath with 110 digits (`tools/reference/pdmat_correlation.py`): the covariance S R S is built from its definition and inverted, and differentiated by central differences. All 872 values, 356 of them derivatives mixed in the scales and in the parameters of C, agree with a second computation, another formula and another difference stencil, within the rounding of the stored number. In each case with p scales one of the two points has standard deviations in a ratio above 1e6; the entries are compared with the scales taken out, so that the small ones count. Units of 2^-52 of the largest entry of the derivative or of the order 0, the worst over orders 0 to 6, in parentheses the order:
+
+| C | M | M^-1 | L | log det M |
+|---|---|---|---|---|
+| AR(1), p = 4 | 8.3 (6) | 64.2 (6) | 17.6 (6) | 3.9 (5) |
+| AR(1), p = 4, one scale | 8.3 (6) | 64.3 (6) | 17.6 (6) | 3.6 (4) |
+| chain of 4 variables | 75.3 (5) | 6.2 (5) | 21.4 (6) | 12.3 (6) |
+| free correlation, p = 3 | 18.9 (6) | 123.8 (6) | 259.8 (6) | 39.4 (4) |
+
+At order 0 the errors are at most 1.6 for the matrices and 7.0 for the log-determinant. The entries of M without an edge are exactly 0 at orders 0, 1, 2 and 6. `params_from_matrix()` gives the parameters back within 1e-9, also with standard deviations in a ratio above 1e6.
+
+**Unit kernels** (AR(1), 2 and 4 components) against the kernel that reads each derivative of the density, largest difference in units of 2^-52 of the largest entry of the output:
+
+| law | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|
+| Gaussian, precision form | 1.0 | 3.8 | 3.9 | 8.2 | 5.4 | 16.4 |
+| the same, one scale | 1.9 | 4.8 | 3.7 | 5.0 | 4.2 | 7.3 |
+| Gaussian, covariance form | 2.0 | 4.4 | 2.6 | 11.3 | 5.5 | 46.0 |
+| Student t, precision form | 2.0 | 3.6 | 3.7 | 5.8 | 6.5 | 22.5 |
+
+The Gaussian log-density also agrees with the density written out at the covariance S R S (relative 1e-13).
+
+**Chosen:** test bounds of twice the measured errors for the matrices and three times for the kernels, at least 4.
+
+**Open.** No fit through the engine was run with this structure, and the time was not measured. `start_value()` of the multivariate laws still raises the eigenvalues of the sample covariance to 1e-6 of the largest before it calls any structure. CUDA was not run.

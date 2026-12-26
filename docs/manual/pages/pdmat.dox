@@ -19,7 +19,7 @@ Twelve structures implement diagonal, scaled identity, correlation, scaled, inve
 | `toeplitz_pdmat` | \f$p - 1\f$ | `true` | `true` | `true` | `false` | \f$64(p^2+3p-2)\f$ (\f$0\f$ at \f$p=1\f$) | 163 ulpN |
 | `unstructured_pdmat\<B\>` | `B::n_params()` | `B::unit_diagonal` | `B::closed_inverse` | `B::closed_factor` | `B::has_density` | \f$64p^2+64\frac{p(p+1)}{2}+p^2+q+S_B\f$ | 28.2 ulpN |
 | `unstructured_corr_pdmat` | \f$p(p-1)/2\f$ | `true` | `true` | `true` | `true` | \f$64p^2+64\frac{p(p+1)}{2}+p^2+q+S_B\f$ | 59.7 ulpN |
-| `unit_diagonal_scaled_pdmat\<R\>` | \f$n_{\text{scales}} + q_R\f$ | `false` | `R::closed_inverse` | `R::closed_factor` | `R::has_density` | `unit_structure.scratch_size()` | 83.4 ulpN |
+| `unit_diagonal_scaled_pdmat\<R\>` | \f$n_{\text{scales}} + q_R\f$ | `false` | `R::closed_inverse` | `R::closed_factor` | `R::has_density` when `R` has unit diagonal, `false` otherwise | `unit_structure.scratch_size()` | 83.4 ulpN |
 | `unit_diagonal_inverse_pdmat\<C\>` | `C::n_params()` | `false` | `C::closed_inverse` | `C::closed_factor` | `false` | \f$65\frac{p(p+1)}{2}+128p+128+S_C\f$ | 1790 (\f$2^{-52}\f$ scale) |
 | `factor_analytic_pdmat` | \f$pd-\frac{d(d-1)}{2}+p\f$ | `false` | `true` | `false` | `false` | \f$2pd+p+130d^2+2d+65n^2+n\f$, \f$n = p + d\f$ | \f$2.3 \times 10^4\f$ ulpN |
 | `graph_pdmat` | number of edges | `true` | `false` | `true` | `false` | \f$65p^2+192\frac{p(p+1)}{2}+128\f$ | 159 (\f$2^{-52}\f$ scale) |
@@ -75,13 +75,21 @@ avoiding cancellation for small \f$c_k\f$. The inverse forms \f$M^{-1} = A^\top 
 
 ### Scaled unit diagonal structure
 
-The template \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>" scales a structure `R` with `R::unit_diagonal == true` as \f$M = D R D\f$, \f$D = \operatorname{diag}(e^{s_0}, \dots, e^{s_{p-1}})\f$. Vector \f$\theta\f$ holds log-scales \f$s\f$ (one \f$s\f$ if `common_scale`) then `R`'s parameters. Products \f$e^{s_i}e^{s_j}\f$ rescale `R`'s buffer in place with zero extra scratch. Splitting a tuple into scale indices \f$A\f$ and `R` indices \f$B\f$, let \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ (\f$2^{|A|}\f$ under `common_scale`):
+The template \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>" scales a structure `R` whose diagonal is unit (`R::unit_diagonal == true`, sign \f$g = +1\f$ in `scale_sign`, \f$M = D R D\f$) or whose inverse has unit diagonal (\ref laplace::pdmat::has_unit_diagonal_inverse "has_unit_diagonal_inverse\<R\>", \f$g = -1\f$, \f$M = D^{-1} R D^{-1}\f$), with \f$D = \operatorname{diag}(e^{s_0}, \dots, e^{s_{p-1}})\f$ and \f$M_{ij} = e^{g(s_i + s_j)} R_{ij}\f$. Vector \f$\theta\f$ holds log-scales \f$s\f$ (one \f$s\f$ if `common_scale`) then `R`'s parameters. Products \f$e^{g s_i}e^{g s_j}\f$ rescale `R`'s buffer in place with zero extra scratch. Splitting a tuple into scale indices \f$A\f$ and `R` indices \f$B\f$, let \f$c_{ij}(A) = \prod_{k \in A} (\delta_{ik} + \delta_{jk})\f$ (\f$2^{|A|}\f$ under `common_scale`):
 \f[
-\partial^K M_{ij} = c_{ij}(A)\,e^{s_i+s_j}\,\partial^B R_{ij}, \quad
-\partial^K M^{-1}_{ij} = (-1)^{|A|}c_{ij}(A)\,e^{-s_i-s_j}\,\partial^B R^{-1}_{ij}, \quad
-\partial^K L_{ij} = \left(\prod_{k \in A}\delta_{ik}\right)e^{s_i}\,\partial^B (L_R)_{ij},
+\partial^K M_{ij} = g^{|A|} c_{ij}(A)\,e^{g(s_i+s_j)}\,\partial^B R_{ij}, \quad
+\partial^K M^{-1}_{ij} = (-g)^{|A|}c_{ij}(A)\,e^{-g(s_i+s_j)}\,\partial^B R^{-1}_{ij}, \quad
+\partial^K L_{ij} = g^{|A|}\left(\prod_{k \in A}\delta_{ik}\right)e^{g s_i}\,\partial^B (L_R)_{ij},
 \f]
-with unit scale product for \f$L\f$ under `common_scale` (zero if \f$A\f$ has over two distinct indices for \f$M\f$ and \f$M^{-1}\f$, or over one for \f$L\f$). First scale derivatives are `2` (`2p` under `common_scale`) for \f$\log\det M\f$ and `p + 1` for \f$\log\lvert\det J\rvert\f$ (`NaN` under `common_scale`); higher or mixed scale derivatives vanish.
+with unit scale product for \f$L\f$ under `common_scale` (zero if \f$A\f$ has over two distinct indices for \f$M\f$ and \f$M^{-1}\f$, or over one for \f$L\f$). First scale derivatives are \f$2g\f$ (\f$2gp\f$ under `common_scale`) for \f$\log\det M\f$ and \f$p + 1\f$ for \f$\log\lvert\det J\rvert\f$ (`NaN` under `common_scale`; the log-Jacobian exists only when `R` has unit diagonal); higher or mixed scale derivatives vanish.
+
+When \f$R^{-1}\f$ has unit diagonal, \f$(M^{-1})_{ii} = e^{2 s_i}\f$, and the zeros of \f$R\f$ stay zeros of \f$M\f$. In a law that reads \f$M\f$ as a precision, \f$s_i\f$ is the logarithm of the marginal standard deviation of variable \f$i\f$, and in a law that reads \f$M\f$ as a covariance, \f$e^{-s_i}\f$ is the standard deviation of variable \f$i\f$ given all the others. For example, taking \f$R\f$ to be \ref laplace::pdmat::unit_diagonal_inverse_pdmat "unit_diagonal_inverse_pdmat" of \f$C\f$ below with standard deviations \f$2, 1, 0.5\f$ gives
+\f[
+C = \begin{pmatrix} 1 & 0.5 & 0 \\ 0.5 & 1 & 0.5 \\ 0 & 0.5 & 1 \end{pmatrix}, \qquad
+M = \begin{pmatrix} 0.375 & 0.433 & 0 \\ 0.433 & 2 & 1.732 \\ 0 & 1.732 & 6 \end{pmatrix}, \qquad
+M^{-1} = \begin{pmatrix} 4 & -1.155 & 0.333 \\ -1.155 & 1 & -0.289 \\ 0.333 & -0.289 & 0.25 \end{pmatrix}:
+\f]
+the precision has the zero of \f$C\f$, and the covariance has the variances \f$4\f$, \f$1\f$, and \f$0.25\f$ on its diagonal. Off the diagonal, the partial correlation of variables \f$i\f$ and \f$j\f$ given the others is \f$-C_{ij}\f$.
 
 ### Inverse unit diagonal structure
 
@@ -138,7 +146,7 @@ Every structure provides a host-only `params_from_matrix()` that takes a symmetr
 | `compound_symmetry_pdmat` | \f$\rho\f$ from mean off-diagonal correlation, \f$(\rho - a)/(1 - a) = \operatorname{expit}(\theta_0)\f$, \f$a = -1/(p - 1)\f$ |
 | `toeplitz_pdmat` | Mean correlation \f$m_k\f$ on diagonal \f$k\f$, then Durbin-Levinson partial autocorrelations (Durbin, 1960) |
 | `unstructured_pdmat\<B\>` | Forward map of `B` (on correlation matrix of \f$\hat{M}\f$ for `partial_corr_bijector`) |
-| `unit_diagonal_scaled_pdmat\<R\>` | \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$ (or their mean under `common_scale`), then `R` on \f$\hat{M}\f$ |
+| `unit_diagonal_scaled_pdmat\<R\>` | When `R` has unit diagonal, \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$ (or their mean under `common_scale`), then `R` on \f$\hat{M}\f$; otherwise \f$s_i = \frac{1}{2}\bigl(\log (P^{-1})_{ii} - \log \hat{M}_{ii}\bigr)\f$ (or their mean) with \f$P\f$ the correlation matrix of \f$\hat{M}\f$, then `R` on \f$P\f$ |
 | `unit_diagonal_inverse_pdmat\<C\>` | `C`'s start rule applied to the correlation matrix of \f$\hat{M}\f$ |
 | `factor_analytic_pdmat` | \f$100\f$ (`start_fa_iterations`) principal axis factoring steps from probabilistic PCA fit, then trapezoidal Cholesky |
 | `graph_pdmat` | \f$\theta_{(ij)} = A_{ij} / A_{ii}\f$ on each edge, with \f$A\f$ the Cholesky factor of the floored correlation matrix of \f$\hat{M}\f$ (exact when \f$\hat{M}\f$ has the zeros of the graph) |
@@ -146,7 +154,7 @@ Every structure provides a host-only `params_from_matrix()` that takes a symmetr
 
 For `factor_analytic_pdmat`, initialization sets \f$\psi_i\f$ to the mean of the trailing \f$p - d\f$ eigenvalues of \f$\hat{M}\f$, each step takes \f$\Lambda\f$ from the \f$d\f$ leading eigenpairs of \f$\hat{M} - \Psi\f$ and updates \f$\Psi = \operatorname{diag}(\hat{M} - \Lambda\Lambda^\top)\f$, and the final loadings are converted to canonical lower-trapezoidal form via the first \f$d\f$ columns of the Cholesky factor of \f$\Lambda\Lambda^\top\f$.
 
-To keep \f$\theta\f$ finite even on boundary or indefinite targets, sample correlations are clamped to \f$[-0.99, 0.99]\f$ (`expit` coordinate of compound symmetry to \f$[0.005, 0.995]\f$), and eigenvalues, diagonal entries, and trapezoidal Cholesky pivots are floored at \f$10^{-6}\f$ times the largest entry (defaulting to unit scale when none is positive). The target is modified only when a guard acts, and the returned \f$\theta\f$ is always inside the domain.
+To keep \f$\theta\f$ finite even on boundary or indefinite targets, sample correlations are clamped to \f$[-0.99, 0.99]\f$ (`expit` coordinate of compound symmetry to \f$[0.005, 0.995]\f$), and eigenvalues, diagonal entries, and trapezoidal Cholesky pivots are floored at \f$10^{-6}\f$ times the largest entry (defaulting to unit scale when none is positive). In `unit_diagonal_scaled_pdmat\<R\>` when \f$R^{-1}\f$ has unit diagonal, a positive diagonal entry is not floored, because standard deviations in a ratio of \f$10^6\f$ give diagonal entries in a ratio of \f$10^{12}\f$. The target is modified only when a guard acts, and the returned \f$\theta\f$ is always inside the domain.
 
 On exact model matrices `matrix(theta)`, round-trip parameter recovery errors \f$\max_i \lvert \hat{\theta}_i - \theta_i \rvert\f$ (gcc 14.2, OpenMP) are:
 
@@ -157,7 +165,7 @@ On exact model matrices `matrix(theta)`, round-trip parameter recovery errors \f
 | `unstructured_pdmat` (`matrix_log_bijector`, \f$p = 3\f$) | \f$5.6 \times 10^{-16}\f$ |
 | `ar1_pdmat` (\f$p = 5, \theta = -1.9\f$) | \f$8.9 \times 10^{-16}\f$ |
 
-The tests bound these errors between \f$10^{-15}\f$ and \f$10^{-13}\f$. For `scaled_identity_pdmat` (\f$p = 4\f$), `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-15}\f$ in `tests/penalty/test_power_prox.cpp`. In `tests/pdmat/test_unit_diagonal_inverse.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`, `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-9}\f$ on exact model matrices, and `graph_pdmat` matches `unstructured_corr_pdmat` on the complete graph of 3 vertices within \f$10^{-13}\f$.
+The tests bound these errors between \f$10^{-15}\f$ and \f$10^{-13}\f$. For `scaled_identity_pdmat` (\f$p = 4\f$), `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-15}\f$ in `tests/penalty/test_power_prox.cpp`. In `tests/pdmat/test_unit_diagonal_inverse.cpp`, `tests/pdmat/test_unit_diagonal_inverse_scaled*.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`, `params_from_matrix()` recovers \f$\theta\f$ within \f$10^{-9}\f$ on exact model matrices, and `graph_pdmat` matches `unstructured_corr_pdmat` on the complete graph of 3 vertices within \f$10^{-13}\f$.
 
 For `factor_analytic_pdmat` (\f$p = 8, d = 2\f$), relative matrix error \f$\max \lvert M(\hat{\theta}) - \hat{M} \rvert / \max \lvert \hat{M} \rvert\f$ is \f$1.1 \times 10^{-3}\f$ on its own model matrix (test bound \f$0.05\f$) and \f$0.17\f$ on a generic SPD matrix. These errors are expected: the result is a starting value for the optimizer, which refines it, and not a fit of the factor model to \f$\hat{M}\f$. A rank-one target with a zero diagonal entry and a target whose correlations all equal 1 give finite parameters inside the guards.
 
@@ -214,6 +222,10 @@ comparing exact zeros (or unstructured values below \f$10^{-25}\f$) against diff
 | `unit_diagonal_inverse_pdmat\<C\>` | \f$M^{-1}\f$ | 1790 | not run | 3800 |
 | `unit_diagonal_inverse_pdmat\<C\>` | \f$L\f$ | 358 | not run | 760 |
 | `unit_diagonal_inverse_pdmat\<C\>` | \f$\log\det M\f$ | 883 | not run | 1900 |
+| `unit_diagonal_scaled_pdmat\<R\>` over `unit_diagonal_inverse_pdmat\<C\>` (same `C`; `ar1_pdmat` also with `common_scale`) | \f$M\f$ | 75.3 | not run | 160 |
+| `unit_diagonal_scaled_pdmat\<R\>` over `unit_diagonal_inverse_pdmat\<C\>` | \f$M^{-1}\f$ | 124 | not run | 250 |
+| `unit_diagonal_scaled_pdmat\<R\>` over `unit_diagonal_inverse_pdmat\<C\>` | \f$L\f$ | 260 | not run | 520 |
+| `unit_diagonal_scaled_pdmat\<R\>` over `unit_diagonal_inverse_pdmat\<C\>` | \f$\log\det M\f$ | 39.4 | not run | 79 |
 | `graph_pdmat` (chain \f$p=4\f$, cycle \f$p=5\f$) | \f$M\f$ | 7.5 | not run | 16 |
 | `graph_pdmat` | \f$M^{-1}\f$ | 159 | not run | 340 |
 | `graph_pdmat` | \f$L\f$ | 7.5 | not run | 16 |
@@ -222,7 +234,7 @@ comparing exact zeros (or unstructured values below \f$10^{-25}\f$) against diff
 | `matrix_log_corr_pdmat` | \f$M^{-1}\f$ | 16.6 | not run | 35 |
 | `matrix_log_corr_pdmat` | \f$\log\det M\f$ | 52.3 | not run | 110 |
 
-The last three structures (`unit_diagonal_inverse_pdmat\<C\>`, `graph_pdmat`, and `matrix_log_corr_pdmat`) report errors in units of \f$2^{-52}\f$ of the largest entry of the derivative or of the matrix (or order-0 quantity) itself, whichever is larger; this unit differs from `ulpN` in the earlier rows. Their references in `tests/data/reference/pdmat_correlation.csv` were generated by `tools/reference/pdmat_correlation.py` with mpmath at 110 digits from the definitions and central differences with step \f$10^{-12}\f$, and the tests live in `tests/pdmat/test_unit_diagonal_inverse*.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`. Each entry gives the worst error over the test points and orders 0 to 6, together with the test's bound at the order where that worst error occurs.
+Three structures (`unit_diagonal_inverse_pdmat\<C\>`, `graph_pdmat`, and `matrix_log_corr_pdmat`) and the scaled `unit_diagonal_inverse_pdmat\<C\>` report errors in units of \f$2^{-52}\f$ of the largest entry of the derivative or of the matrix (or order-0 quantity) itself, whichever is larger; this unit differs from `ulpN` in the earlier rows. Their references in `tests/data/reference/pdmat_correlation.csv` were generated by `tools/reference/pdmat_correlation.py` with mpmath at 110 digits from the definitions and central differences with step \f$10^{-12}\f$, and the tests live in `tests/pdmat/test_unit_diagonal_inverse*.cpp`, `tests/pdmat/test_graph.cpp`, and `tests/pdmat/test_matrix_log_corr.cpp`. Each entry gives the worst error over the test points and orders 0 to 6, together with the test's bound at the order where that worst error occurs. For the scaled `unit_diagonal_inverse_pdmat\<C\>` (`tests/pdmat/test_unit_diagonal_inverse_scaled*.cpp`) the entries are compared with the scales taken out, so that the small entries count where the standard deviations are in a ratio above \f$10^6\f$.
 
 Log-determinant derivatives for `log_cholesky_bijector` and `matrix_log_bijector` are exact (`0 ulp`). Partial correlation (\f$K = 6\f$) and Toeplitz \f$\log\det M\f$ (\f$K = 4, 6\f$) peaks occur near zeros of \f$\tanh^{(3)}\f$ and \f$\tanh^{(5)}\f$; Toeplitz \f$M\f$ (`163 ulpN`) occurs on mixed \f$p = 4\f$ tuples (`3418` ulp of \f$\max|M_{ij}|\f$). For scaled `unstructured_corr_pdmat`, raw `16250` ulpN (gcc) and `27504` ulpN (CUDA) come from exact-zero cancellation residues in \f$R^{-1}\f$ scaled by up to \f$e^6\f$ (nonzero entries stay within 299 ulp of themselves), so `tests/pdmat/test_unit_diagonal_scaled.cpp` bounds unscaled \f$D^{-1}MD^{-1}\f$, \f$DM^{-1}D = R^{-1}\f$, and \f$D^{-1}L\f$. The `factor_analytic_pdmat` peak of \f$M^{-1}\f$ is at the `(3, 1)` spread point, near a \f$t_2\f$ inflection where 1 ulp in \f$\theta\f$ moves the exact value by \f$1.6 \times 10^4\f$ ulpN (mpmath, 2023). See `docs/numerics.md` for reference grids, per-order errors, and timings.
 
@@ -270,7 +282,7 @@ void eval_pdmat(const Kokkos::View<double*>& theta) {
 - \ref laplace::pdmat::toeplitz_pdmat "toeplitz_pdmat": Toeplitz correlation structure.
 - \ref laplace::pdmat::unstructured_pdmat "unstructured_pdmat\<B\>": Unstructured matrix structure parameterized by a coupled bijector.
 - \ref laplace::pdmat::unstructured_corr_pdmat "unstructured_corr_pdmat": Unstructured correlation structure parameterized by partial correlations.
-- \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>": Structure with unit diagonal scaled by a diagonal matrix.
+- \ref laplace::pdmat::unit_diagonal_scaled_pdmat "unit_diagonal_scaled_pdmat\<R\>": Structure whose diagonal, or whose inverse's diagonal, is scaled.
 - \ref laplace::pdmat::unit_diagonal_inverse_pdmat "unit_diagonal_inverse_pdmat\<C\>": Structure whose inverse has unit diagonal.
 - \ref laplace::pdmat::factor_analytic_pdmat "factor_analytic_pdmat": Factor-analytic matrix structure.
 - \ref laplace::pdmat::graph_pdmat "graph_pdmat": Correlation matrix structure with zeros off an undirected graph.
@@ -281,6 +293,7 @@ void eval_pdmat(const Kokkos::View<double*>& theta) {
 - \ref laplace::pdmat::factor_analytic_max_factors "factor_analytic_max_factors()": Largest factor count \f$d\f$ satisfying Ledermann's bound for \f$p\f$.
 - \ref laplace::pdmat::pdmat_orders "pdmat_orders": CRTP base providing named derivative member functions.
 - \ref laplace::pdmat::pdmat_structure "pdmat_structure": Concept defining structured positive definite matrix requirements.
+- \ref laplace::pdmat::has_unit_diagonal_inverse "has_unit_diagonal_inverse": Concept checking whether a structure's inverse has unit diagonal.
 - \ref laplace::pdmat::packed_index "packed_index()": Row-major lower-triangular packed storage index.
 - \ref laplace::pdmat::packed_size "packed_size()": Total entries in row-major lower-triangular packed storage.
 
