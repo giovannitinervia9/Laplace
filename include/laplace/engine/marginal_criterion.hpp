@@ -396,6 +396,18 @@ class laplace_marginal_criterion {
           "laplace_marginal_criterion: a penalty with a criterion term together with a penalty with kinks is not in this version");
     for (int a = 0; a < K(); ++a)
       if (!seen[a]) throw std::invalid_argument("laplace_marginal_criterion: an outer hyperparameter that no penalty reads");
+    max_outer_step_.assign(static_cast<std::size_t>(K()), 5.0);
+    for (const penalty_term& t : penalties_)
+      for (int a : t.design_coefficients) {  // the model layer lists held coefficients too, from K on
+        if (a < 0) throw std::invalid_argument("laplace_marginal_criterion: a negative outer index in design_coefficients");
+        if (a < K()) max_outer_step_[static_cast<std::size_t>(a)] = std::numeric_limits<double>::infinity();
+      }
+    for (std::size_t a = 0; a < hyper_.size(); ++a) {
+      if (!hyper_[a].max_outer_step) continue;
+      if (!(*hyper_[a].max_outer_step > 0.0))
+        throw std::invalid_argument("laplace_marginal_criterion: the max_outer_step of a hyperparameter must be positive");
+      max_outer_step_[a] = *hyper_[a].max_outer_step;
+    }
     // the order-four pass on the scratch route must fit the device; the vector pass checks its own buffer
     if (!detail_rows::model_distrib_is_vector<List>(m))
       detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
@@ -451,6 +463,17 @@ class laplace_marginal_criterion {
    * \return Number of outer coordinates.
    */
   int n_outer() const { return K() + static_cast<int>(psi_.size()); }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief The largest change of an outer coordinate in one step of the outer Newton optimizer, which reads it
+   *        (\ref laplace::optimizers::component_step_objective "component_step_objective").
+   * \param a Outer coordinate, 0 to n_outer() - 1.
+   * \return For a hyperparameter `penalty_hyperparameter::max_outer_step` where given, else 5, or infinity when it is a
+   *         coefficient of an explanatory variable (`penalty_term::design_coefficients`); infinity for a coordinate of the model.
+   */
+  double max_component_step(int a) const {
+    return a < K() ? max_outer_step_[static_cast<std::size_t>(a)] : std::numeric_limits<double>::infinity();
+  }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Number \f$K\f$ of outer hyperparameters.
@@ -1158,6 +1181,7 @@ class laplace_marginal_criterion {
   const row_model* model_;
   int n_;
   std::vector<penalty_hyperparameter> hyper_;
+  std::vector<double> max_outer_step_;  // per hyperparameter, resolved: max_component_step()
   std::vector<int> psi_;
   inner_objective inner_;
   optimizers::newton_optimizer<> newton_;

@@ -15,6 +15,8 @@ V(u) = F(\hat x; u) + \frac{1}{2} \log|H| - \frac{q}{2} \log 2\pi,
 \f]
 which is minus the logarithm of the Laplace approximation of the marginal likelihood, with no constant left out (an intrinsic penalty is flat along its null space, so those directions are integrated against Lebesgue measure).
 
+In a model with several components (a finite mixture, latent classes or a hidden Markov chain), \f$V\f$ has no minimum when the free coefficients of one component are integrated with no penalty on them, that is under a flat prior. As the weight \f$\pi\f$ of that component goes to \f$0\f$, the likelihood keeps a finite limit, while the curvature of the \f$d\f$ coefficients that only this component reads goes to \f$0\f$ like \f$\pi\f$: \f$\frac{1}{2} \log|H|\f$, and \f$V\f$ with it, falls like \f$\frac{d}{2} \log \pi\f$, without end. The useful solutions are then local minima, and the lowest value found from several starts can belong to an empty component. Put such coefficients on the criterion, as part of \f$\psi\f$, or estimate them by maximum likelihood.
+
 With coordinate charts (\ref engine_model_spec "Coordinate charts"), the criterion integrates over \f$y\f$ with Lebesgue measure and no Jacobian term:
 \f[
 V(u) = F(\hat y; u) + \frac{1}{2} \log|H_y| - \frac{q}{2} \log 2\pi,
@@ -86,6 +88,8 @@ Let \f$u_0\f$ be the last point where derivatives of \f$V\f$ were computed, \f$\
 An optimizer asks for derivatives at the points it accepts, so a refused trial does not move \f$u_0\f$. Before the first derivatives, with a kinked penalty, or when no coordinate is integrated, the start is the previous mode. The same holds on a model with a recursion, whose inner problem has several optima: another start can lead the search along another of them.
 
 Moving \f$\psi\f$ alone can leave the integrated coordinates far from their new mode, as in a curve whose coefficients are on the criterion with a smooth of its value. During the searches of `fit_marginal()`, a point is refused with \f$V = +\infty\f$ and no inner fit when the better start has an inner objective more than 10 per observation unit above that at \f$\hat x_0\f$; the line search then shortens the step. Outside a search nothing is refused (\ref laplace::engine::laplace_marginal_criterion::set_trial_refusal "set_trial_refusal()"), and `value()` does not depend on it. In `marginal_criterion_counts`, `start_solves`, `start_value_passes`, `predicted_starts`, and `refused_trials` count these solves, evaluations, predicted starts, and refused trials.
+
+A Newton step on a criterion that is almost flat in a hyperparameter can be far longer than the region where its quadratic model holds. The member `max_outer_step` of \ref laplace::engine::penalty_hyperparameter "penalty_hyperparameter" bounds the change of that hyperparameter in one step, in the units of its free scale; the default \f$5\f$ is a factor of \f$148\f$ for a standard deviation or a rate on the logarithmic scale. The whole step is scaled, so that its direction is kept. A coefficient of an explanatory variable on a hyperparameter (\ref laplace::engine::make_design_penalty_terms "make_design_penalty_terms()") has the units of the variable, so it has no bound unless one is given; a coordinate \f$\psi\f$ has none. Only the Newton optimizer reads the bounds (\ref laplace::engine::laplace_marginal_criterion::max_component_step "max_component_step()").
 
 ### Penalties with a criterion term
 

@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -577,10 +578,18 @@ class penalty_evaluator_of final : public penalty_evaluator {
  * (the logarithm) for a scale or a rate, the identity for a parameter of a `pdmat` structure, which
  * is already free.
  *
+ * `max_outer_step` bounds the change of \f$u\f$ in one step of the outer Newton optimizer (fit_marginal()), in the units of
+ * the free scale: on the logarithmic scale of a standard deviation or of a rate, 5 is a factor of 148. The whole step is
+ * scaled, so that its direction is kept. A bound that is given must be positive; infinity means none. Without one the
+ * marginal criterion takes 5, and no bound for a coordinate that a term lists in `penalty_term::design_coefficients`: a
+ * coefficient has the units of its explanatory variable, so that no length has a meaning for it. The `max_step` of the
+ * optimizer still bounds every coordinate.
+ *
  * \see penalty_term, \ref engine
  */
 struct penalty_hyperparameter {
   bijector::scalar_bijector map{};  ///< natural value to free coordinate
+  std::optional<double> max_outer_step{};  ///< largest change of the free coordinate in one outer Newton step; empty: see above
 };
 
 /**
@@ -594,6 +603,8 @@ struct penalty_term {
   std::vector<std::vector<int>> replicates;          ///< each a list of `penalty->dim()` model coordinates
   std::vector<int> theta_source;                     ///< per hyperparameter: its outer coordinate, or \f$-1\f$ when fixed
   std::vector<double> theta_value;                   ///< per hyperparameter: its natural value where fixed
+  /// The outer coordinates that are coefficients of explanatory variables on a hyperparameter (make_design_penalty_terms()).
+  std::vector<int> design_coefficients{};
 };
 
 /**

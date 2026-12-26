@@ -8,6 +8,7 @@
 #include <laplace/pdmat/unit_diagonal_scaled.hpp>
 #include <laplace/penalty/distrib_penalty.hpp>
 
+
 using namespace equation_test;
 
 TEST_CASE("hyperparameter equations: a standard deviation and the correlation of two effects") {
@@ -25,6 +26,10 @@ TEST_CASE("hyperparameter equations: a standard deviation and the correlation of
                                       "correlation: of_g"});
   CHECK(p.coordinates[1] == lm::penalty_coordinate{"sd[1]: of_g", 0, 0, true});
   CHECK(p.coordinates[2] == lm::penalty_coordinate{"sd[2]", 0, 1, false});
+  // the outer search bounds the steps of a hyperparameter, not those of the coefficients of an equation
+  const auto outer = lm::lowered_outer_hyperparameters(p);
+  REQUIRE(outer.size() == 5);
+  for (const auto& h : outer) CHECK_FALSE(h.max_outer_step.has_value());
   REQUIRE(p.blocks.size() == 1);
   CHECK(p.blocks[0].sources[0] ==
         lm::hyperparameter_source{-1, {}, {{0, 1.0, {1, 1, 1}}, {1, 1.0, {7, 8, 9}}}});
@@ -37,6 +42,7 @@ TEST_CASE("hyperparameter equations: a standard deviation and the correlation of
       {{{}, {0, 1}, rows, 0.0}, {{}, {2}, ones, 0.0}, {{}, {3, 4}, rows, 0.0}});
   const std::vector<le::penalty_term> terms = lm::make_lowered_penalty_terms(p, 0);
   CHECK(terms.size() == 3);
+  for (const le::penalty_term& t : terms) CHECK(t.design_coefficients == std::vector<int>{0, 1, 3, 4});
   double worst = 0.0;
   for (int point = 0; point < 3; ++point) {
     const numbers x = point_of(8, point);

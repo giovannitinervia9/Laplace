@@ -247,6 +247,10 @@ class design_evaluator final : public penalty_evaluator {
  * linear scale to the natural hyperparameter. One outer coordinate may be read by several
  * hyperparameters of the same penalty or by other terms.
  *
+ * Each term lists in `design_coefficients` the outer coordinates of the hyperparameters that have more than one column, or
+ * one column that is not 1 in every row. The outer search does not bound their steps by default
+ * (`penalty_hyperparameter::max_outer_step`). One column of ones is the hyperparameter itself, and is not listed.
+ *
  * Replicates with identical design rows across all hyperparameters are grouped in order of first
  * appearance into one `penalty_term`. Each distinct row costs one evaluator at its own \f$\theta\f$
  * and evaluates only the outer coefficients with non-zero weight in that row.
@@ -328,6 +332,13 @@ inline std::vector<penalty_term> make_design_penalty_terms(const penalty_evaluat
   std::vector<bijector::scalar_bijector> maps(static_cast<std::size_t>(h));
   for (int j = 0; j < h; ++j) maps[static_cast<std::size_t>(j)] = design[static_cast<std::size_t>(j)].map;
 
+  std::vector<int> coefficients;
+  for (const auto& d : design)
+    if (d.outer.size() > 1 || std::any_of(d.rows.begin(), d.rows.end(), [](double w) { return w != 1.0; }))
+      coefficients.insert(coefficients.end(), d.outer.begin(), d.outer.end());
+  std::sort(coefficients.begin(), coefficients.end());
+  coefficients.erase(std::unique(coefficients.begin(), coefficients.end()), coefficients.end());
+
   std::vector<penalty_term> terms;
   terms.reserve(groups.size());
   for (auto& grp : groups) {
@@ -365,7 +376,8 @@ inline std::vector<penalty_term> make_design_penalty_terms(const penalty_evaluat
     auto eval = std::make_shared<detail_penalty_design::design_evaluator>(
         p.clone(), maps, std::move(entries), std::move(values), n_coeff);
     std::vector<double> theta_value(static_cast<std::size_t>(n_coeff), 0.0);
-    terms.push_back(penalty_term{std::move(eval), std::move(grp.reps), std::move(theta_source), std::move(theta_value)});
+    terms.push_back(penalty_term{std::move(eval), std::move(grp.reps), std::move(theta_source), std::move(theta_value),
+                                 coefficients});
   }
   return terms;
 }

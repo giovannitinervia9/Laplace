@@ -111,6 +111,8 @@ struct other_numbers {
     for (std::size_t i = 0; i < v.extent(0); ++i) u[full(i)] = v(i);
     return host_copy(u);
   }
+  // the bounds of the step in the search of the fit
+  double max_component_step(int i) const { return criterion.max_component_step(static_cast<int>(full(static_cast<std::size_t>(i)))); }
   double value(const optimizers::optimizer_point& v) { return criterion.value(at(v)); }
   double value_gradient(const optimizers::optimizer_point& v, const optimizers::optimizer_vector& g) {
     const optimizers::optimizer_vector all("laplace::model::profile_gradient", u.size());
@@ -129,6 +131,7 @@ struct other_numbers {
     return f;
   }
 };
+static_assert(optimizers::component_step_objective<other_numbers>);
 
 struct profile_place {
   numbers u;

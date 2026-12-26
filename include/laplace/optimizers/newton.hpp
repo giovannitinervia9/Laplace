@@ -76,6 +76,24 @@
 
 namespace laplace::optimizers {
 
+/**
+ * \ingroup optimizers
+ * \brief Concept for an objective that bounds the change of its own coordinates in one step.
+ *
+ * The objective has a member `double max_component_step(int i) const`: a positive length, infinity for a coordinate
+ * without a bound. newton_optimizer scales the whole direction so that no coordinate moves by more than its length, after
+ * its own `max_step`; the other optimizers do not read it.
+ *
+ * An objective without the member costs nothing.
+ *
+ * \tparam O Objective type.
+ * \see \ref optimizers, newton_optimizer
+ */
+template <class O>
+concept component_step_objective = requires(const O& objective, int i) {
+  { objective.max_component_step(i) } -> std::same_as<double>;
+};
+
 namespace detail {
 
 // What the second-order methods give a stop rule: everything.
@@ -85,6 +103,18 @@ inline optimizer_status status_from_verdict(stop_verdict v) {
   return v == stop_verdict::converged                 ? optimizer_status::converged
          : v == stop_verdict::converged_at_resolution ? optimizer_status::converged_at_resolution
                                                       : optimizer_status::stopped_on_change;
+}
+
+// d <- d * min(1, min_i L_i / |d_i|), L_i the bound of the objective on component i; never lengthens d.
+template <component_step_objective O>
+void cap_components(const O& objective, const optimizer_vector& d) {
+  double scale = 1.0;
+  for (std::size_t i = 0; i < d.extent(0); ++i) {
+    const double limit = objective.max_component_step(static_cast<int>(i)), size = std::abs(d(i));
+    if (std::isfinite(size) && size > limit) scale = std::min(scale, limit / size);
+  }
+  if (scale < 1.0)
+    for (std::size_t i = 0; i < d.extent(0); ++i) d(i) *= scale;
 }
 
 // d <- d * limit / max|d_i| when max|d_i| > limit; never lengthens d.
@@ -235,7 +265,8 @@ concept factorized_curvature_objective = curvature_objective<O> && requires(O& o
  *
  * Every direction is then scaled down so that \f$\max_i |d_i|\f$ is at most
  * `max_step`, a maximum step length in the sense of Dennis and Schnabel (1996).
- * A direction is never lengthened.
+ * A direction is never lengthened. An objective that is a component_step_objective bounds single coordinates as well: the
+ * whole direction is scaled, so that it stays a direction of descent.
  *
  * ### Line search and step
  *
@@ -552,6 +583,9 @@ struct newton_optimizer {
         detail::cap_largest_component(d, 1.0);
       }
       detail::cap_largest_component(d, max_step);
+      if constexpr (component_step_objective<O>) {
+        detail::cap_components(objective, d);
+      }
 
       line_search_result s = line_search.search(objective, x, f, g, d, 1.0, x_trial);
       if constexpr (dense) {

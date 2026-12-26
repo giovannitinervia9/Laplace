@@ -23694,3 +23694,31 @@ The values of `pig` that were not finite have alpha / mu <= 1e-3. The worst cumu
 **The beta-binomial is left as it is.** The derivative of its log mass in the dispersion loses digits at small means by cancellation. In 72 simulated samples of 1000 counts, the error of the score, at the generating parameters and against 128-bit arithmetic, is at most 1.0e-9 standard errors of the estimate, and that of the information 1.0e-8 relative.
 
 **Bounds of the tests** (`tests/distrib/test_count_values.cpp`): about twice the error measured. CUDA was not run.
+
+## The largest step of a hyperparameter in the outer search (2026-12-26)
+
+The Newton optimizer of `fit_marginal()` solves a quadratic model of the criterion. Where the criterion is almost flat in the logarithm of a scale or of a rate, the solution can lie tens of units away, where the model says nothing.
+
+**What.** `penalty_hyperparameter::max_outer_step` bounds the change of one free coordinate in one Newton step; the whole step is scaled, so its direction is kept. The default is 5, a factor of 148 on a logarithmic scale. A coefficient of an explanatory variable has the units of that variable, so it has no bound unless the caller gives one: `make_design_penalty_terms()` lists the coordinates that are coefficients, and the criterion reads the list. A coordinate of the linear predictors on the criterion has none. BFGS and the other optimizers do not read the bounds.
+
+**Measured.** 28 models, 6 samples each, one thread, with no bound and with the default. 162 of these fits are outside the case of the next paragraph: 159 converge without the bound and 160 with it, and no fit stops converging. In the converged fits the criterion moves by at most 9.3e-07, the tolerance of the search. The six BFGS fits do not change, and of the 18 fits of a recursion one changes, by 2.0e-07. The models whose number of steps changes, sums over six samples:
+
+| model | converged | Newton steps of the inner fits | outer steps |
+|---|---|---|---|
+| lasso on log sigma beside a smooth of an exponential mean | 6, 6 | 3658, 909 | 62, 58 |
+| lasso on log sigma beside a smooth of a straight mean | 5, 6 | 2128, 1958 | 43, 46 |
+| smooth of an exponential mean on log sigma | 6, 6 | 304, 236 | 85, 92 |
+| smooth of a straight mean on log sigma | 6, 6 | 172, 163 | 53, 59 |
+| smooth of a logistic mean on log sigma | 6, 6 | 167, 159 | 46, 45 |
+| random intercepts | 6, 6 | 106, 88 | 27, 29 |
+| two crossed groupings | 6, 6 | 94, 82 | 34, 27 |
+| Student t, smooth on log nu, fixed effects on the criterion | 6, 6 | 165, 126 | 61, 47 |
+| bivariate Gaussian, fixed effects on the criterion | 6, 6 | 47, 56 | 38, 42 |
+| recursion, fixed effects on the criterion | 6, 6 | 2839, 2814 | 52, 53 |
+| Bernoulli, fixed effects on the criterion | 6, 6 | 100, 101 | 39, 39 |
+
+The fit that converges only with the bound stopped after one outer step at -21.9; it now ends at -148.6. The times were taken with other builds running and are not reported.
+
+**Why a coefficient has no bound.** The logarithm of a standard deviation reads a variable whose values are within 0.001, so its coefficient is near 1000. Without a bound the six samples converge; with 5 given for that coefficient four of six use the whole budget of 200 steps, the farthest 58 above the optimum. `tests/engine/test_hyperparameter_step.cpp` holds one of them.
+
+**Open.** The bound does not make a flat criterion less flat: a search can still walk along it in steps of 5. CUDA was not run.
