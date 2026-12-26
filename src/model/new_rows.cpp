@@ -51,6 +51,16 @@ void check_new_columns(const lowered_model& fitted, const data_table& data, cons
       throw model_error(model_error_code::length_mismatch, {.column = c.name},
                         "matrix " + quoted(c.name) + " has " + std::to_string(data.width(c.name)) +
                             " columns, and in the data of the fit it had " + std::to_string(c.width));
+    if (!c.column_names.empty() && (kind == column_kind::dense_matrix || kind == column_kind::sparse_matrix)) {
+      const std::vector<std::string>& names = data.matrix_column_names(c.name);
+      if (!names.empty())
+        for (std::size_t j = 0; j < c.column_names.size(); ++j)
+          if (names[j] != c.column_names[j])
+            throw model_error(model_error_code::unknown_label, {.column = c.name},
+                              "column " + std::to_string(j + 1) + " of matrix " + quoted(c.name) + " is " +
+                                  quoted(names[j]) + ", and in the data of the fit it was " +
+                                  quoted(c.column_names[j]));
+    }
     const std::vector<std::int64_t> complete = data.complete_rows({c.name});
     const auto finite = finite_rows(data, c.name);
     for (const std::int64_t row : rows) {

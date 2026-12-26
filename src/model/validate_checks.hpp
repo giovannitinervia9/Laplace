@@ -134,6 +134,7 @@ class model_check {
   void check_basis(const smooth_margin& s, const check_place& at, bool surface = false);
   void check_basis_statements(const smooth_margin& s, const check_place& at);
   void check_by(const std::string& by, const check_place& at);
+  void check_labels_differ(const std::vector<std::string>& columns, const check_place& at);
   void check_nonlinear_parameters(const std::vector<nonlinear_parameter>& parameters, const check_place& at);
 
   // the terms of a sum, with the named values replaced by their terms
@@ -144,6 +145,10 @@ class model_check {
   // ---- validate_identify.cpp
   // refuses the terms of a sum that contain the same function without a penalty, and the same term twice
   void check_shared_functions(const std::vector<const model_term*>& terms, const check_place& at);
+  // records the unpenalized coefficients of a sum, when the model has a flat block
+  void record_free_coefficients(const std::vector<const model_term*>& terms, const check_place& at);
+  // refuses any coefficient of a flat block that is a linear combination of the other unpenalized coefficients
+  void check_flat_blocks();
   // on the rows kept: enough values of the column for the powers of it that the penalty leaves free; `with_effect` says
   // that the factor of the curves has coefficients of its own in the equation
   void check_free_powers(const smooth_content& c, bool with_effect, const check_place& at);
@@ -173,6 +178,8 @@ class model_check {
   std::vector<model_error> found_;
 
   const distrib_catalogue_entry* entry_ = nullptr;  // the law of the response; null when it is not known
+  std::vector<std::string> coordinates_;            // of a vector response
+  bool choices_ = false;                            // the response is a factor, whose labels are the coordinates
   std::vector<described_parameter> table_;          // its parameters, the held ones included
   std::vector<described_parameter> free_;           // its parameters without the held ones
   std::vector<value_interval> values_;              // the values of the response, one per margin of a copula
@@ -185,6 +192,8 @@ class model_check {
   std::map<std::string, std::pair<const penalized_content*, int>> joined_;
   std::vector<std::pair<std::string, std::string>> orders_;  // order and series of the recursions and chains
   bool with_smooth_of_ = false, with_break_point_ = false, with_recursion_ = false, with_kinks_ = false;
+  // the coefficients without a penalty, each by its (equation, function) with the multiple; only when a block is flat
+  std::map<std::string, std::map<std::pair<std::string, std::map<std::string, int>>, double>> free_coefficients_;
 
   std::vector<std::function<void()>> on_rows_;  // the checks that read the rows kept, run last
   std::vector<std::int64_t> kept_;              // the rows without a missing value, from zero

@@ -104,11 +104,11 @@ auto table = lm::described_parameters(lm::mvgaussian_distrib(), {"cost", "stay"}
 |---|---|
 | `mvgaussian` | `<coordinate>.mu`, then those of the structure |
 | `mvstudent` | `<coordinate>.mu`, then those of the structure, then `nu` |
-| `multinomial` | `mu[<coordinate>]` for all coordinates but the last |
-| `dirichlet` | `mu[<coordinate>]` for all coordinates but the last, then `phi` |
+| `multinomial` | `mu[<coordinate>]` for all coordinates but the reference |
+| `dirichlet` | `mu[<coordinate>]` for all coordinates but the reference, then `phi` |
 | `copula` | `<coordinate>.<parameter>` for each parameter of each margin, then those of the correlation, then `nu` for the Student t copula |
 
-The probabilities \f$\mu_j\f$ of the multinomial and the means \f$\mu_j\f$ of the Dirichlet are shares that sum to one, and have the link `alr` with the last coordinate as reference. The concentrations of the Dirichlet are \f$\phi \mu_j\f$.
+The probabilities \f$\mu_j\f$ of the multinomial and the means \f$\mu_j\f$ of the Dirichlet are shares that sum to one, and have the link `alr`. The link compares each with the reference, which is the last coordinate unless `multinomial_distrib({.reference = "train"})` or `dirichlet_distrib({.reference = "train"})` names another; the other coordinates keep their order. The concentrations of the Dirichlet are \f$\phi \mu_j\f$.
 
 The structure gives the parameters of the matrix. Let \f$d\f$ be the number of coordinates:
 

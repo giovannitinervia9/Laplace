@@ -130,6 +130,9 @@ void model_check::check_law_settings(const distrib_description& law, const std::
 
 // The law of coefficients. Its name is not looked up: the ready penalty laws are not laws of the catalogue.
 void model_check::check_block_law(const distrib_description& law, const check_place& at) {
+  if (law.name == "flat")
+    return refuse(model_error_code::not_applicable, at, "`flat` is the law of a whole block without a grouping",
+                  "Columns without a penalty go in a linear term");
   check_settings(law.parameters, at);
   for (const distrib_description& margin : law.margins) check_settings(margin.parameters, at);
   for (const char* kinked : {"lasso", "elastic_net", "scad", "mcp", "group_lasso"}) {
@@ -289,7 +292,9 @@ void model_check::check_law() {
   const distrib_description& law = *m_.distrib;
   if (!attempt(at, [&] { entry_ = &distrib_catalogue().entry(law.name); }) || !m_.response) return;
   const std::vector<std::string>& columns = m_.response->columns;
-  const std::vector<std::string> coordinates = entry_->vector ? columns : std::vector<std::string>{};
+  const bool one_of_counts = entry_->vector && entry_->kind == distrib_value_kind::discrete && columns.size() == 1;
+  choices_ = one_of_counts && data_ && data_->has_column(columns[0]) && data_->kind(columns[0]) == column_kind::factor;
+  coordinates_ = choices_ ? data_->labels(columns[0]) : entry_->vector ? columns : std::vector<std::string>{};
 
   if (law.components) check_components(*law.components);
   if (entry_->vector) {
@@ -297,10 +302,10 @@ void model_check::check_law() {
       refuse(model_error_code::unsupported_combination, at,
              quoted(law.name) + " is the law of a vector, which has no components in this version");
     const int limit = entry_->takes_margins ? copula_limit : vector_response_limit;
-    if (static_cast<int>(columns.size()) > limit)
+    if (static_cast<int>(coordinates_.size()) > limit)
       refuse(model_error_code::capacity_exceeded, at,
-             "the response has " + std::to_string(columns.size()) + " columns, and " + quoted(law.name) +
-                 " takes at most " + std::to_string(limit));
+             "the response has " + std::to_string(coordinates_.size()) + (choices_ ? " categories" : " columns") +
+                 ", and " + quoted(law.name) + " takes at most " + std::to_string(limit));
     const auto graph = [](const structure_description& s) {
       return s.name == "graph_correlation" ||
              (!s.correlation.empty() && s.correlation.front().name == "graph_correlation");
@@ -310,16 +315,17 @@ void model_check::check_law() {
              "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
                  std::to_string(columns.size()));
   }
+  if (one_of_counts && !data_) return;
 
   const distrib_description bare = without_settings(law);
-  if (!attempt(at, [&] { table_ = described_parameters(bare, coordinates); })) return;
+  if (!attempt(at, [&] { table_ = described_parameters(bare, coordinates_); })) return;
   free_ = table_;
-  if (!attempt(at, [&] { free_ = described_parameters(law, coordinates); })) return;
-  check_law_settings(law, coordinates, at);
+  if (!attempt(at, [&] { free_ = described_parameters(law, coordinates_); })) return;
+  check_law_settings(law, coordinates_, at);
 
   if (entry_->vector) {
     const bool counts = entry_->kind == distrib_value_kind::discrete;
-    values_.assign(columns.size(), {entry_->support_lower, entry_->support_upper, counts, counts, counts});
+    values_.assign(coordinates_.size(), {entry_->support_lower, entry_->support_upper, counts, counts, counts});
     for (std::size_t k = 0; entry_->takes_margins && k < law.margins.size(); ++k)
       check_law_properties(law.margins[k], {at.where + ", margin of " + quoted(columns[k])}, values_[k]);
   } else {
@@ -344,7 +350,12 @@ void model_check::check_response() {
     refuse(model_error_code::length_mismatch, at,
            "it needs " + std::string(two ? "two columns" : "one column") + ", and " + std::to_string(given) +
                " are given");
-  for (const std::string& name : r.columns) complete = use_numeric(name, at) && complete;
+  const bool one_of_counts = entry_ && entry_->vector && entry_->kind == distrib_value_kind::discrete && given == 1;
+  for (const std::string& name : r.columns)
+    complete = (choices_                    ? use_factor(name, at)
+                : (!data_ && one_of_counts) ? use_column(name, {column_kind::numeric, column_kind::factor}, at)
+                                            : use_numeric(name, at)) &&
+               complete;
   // a row of these two laws is used when one of its values is there, so the columns are not among those of every row
   if (entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent")) columns_.clear();
   for (const std::string& name : {r.entry_column, r.exit_column})
@@ -374,9 +385,17 @@ void model_check::check_response() {
   for (const distrib_data_field& field : entry_->data_fields) {
     const auto column = r.fields.find(field.name);
     if (column != r.fields.end()) {
+      if (field.name == "size" && choices_) {
+        refuse(model_error_code::contradictory_statement, at,
+               "the response is a factor, one choice for each row, so its `size` is 1 and takes no column",
+               "Leave `size` out");
+        complete = false;
+        continue;
+      }
       complete = use_numeric(column->second, at) && complete;
       continue;
     }
+    if (field.name == "size" && (choices_ || (!data_ && one_of_counts))) continue;
     refuse(model_error_code::missing_statement, at, law + " needs " + quoted(field.name) + ", the " + field.meaning,
            "Give its column with `field(\"" + field.name + "\", ...)`");
     complete = false;

@@ -155,6 +155,7 @@ struct coefficient_block {
   std::optional<coupling_description> coupling{};            ///< what joins the laws of the named coordinates
   std::optional<across_levels_description> across_levels{};  ///< not set: the levels are independent
   std::map<std::string, block_hyper> hyper{};                ///< what is said of its hyperparameters, by name
+  std::map<std::string, double> held_coefficients{};         ///< with flat_law(): the held values, by the label of the coefficient
   std::optional<coordinate_role> assigned_role{};            ///< the role of its coordinates, when chosen by the user
   bool operator==(const coefficient_block&) const = default;
 };
@@ -345,6 +346,8 @@ class block_handle {
   block_handle& joined_by(coupling_description coupling);
   /// \brief Makes the levels of the grouping depend on each other.
   block_handle& across_levels(structure_description structure, across_levels_options options = {});
+  /// \brief Holds one coefficient of a block with flat_law(), by its label: the name of its coordinate, after "copy[j], " when the block has copies.
+  block_handle& hold(std::string coefficient, double value);
   /// \brief Chooses the role of the coordinates.
   block_handle& role(coordinate_role role);
   /// \brief A hyperparameter of the block, by the name that its law gives it.
@@ -607,6 +610,10 @@ inline block_handle& block_handle::joined_by(coupling_description coupling) {
 }
 inline block_handle& block_handle::across_levels(structure_description structure, across_levels_options options) {
   block().across_levels = across_levels_description{std::move(structure), std::move(options.order)};
+  return *this;
+}
+inline block_handle& block_handle::hold(std::string coefficient, double value) {
+  block().held_coefficients.insert_or_assign(std::move(coefficient), value);
   return *this;
 }
 inline block_handle& block_handle::role(coordinate_role role) {

@@ -5,10 +5,12 @@
 // powers of columns and of waves, so two terms are compared by the names of these functions, without reading the data.
 // The constant is not compared: check_sum() refuses a second one, and the lowering takes it out of the smooths.
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 #include <tuple>
 
@@ -89,6 +91,37 @@ bool same_smooth(const model_term& a, const model_term& b) {
   return smooth && bare(a) == bare(b);
 }
 
+// The free functions of a smooth or tensor smooth, with whether each came from multiplying its constant by `by`.
+std::vector<std::pair<free_function, bool>> smooth_free_functions(const model_term& t, const data_table* data) {
+  std::vector<free_function> f{{}};
+  std::string by;
+  if (const auto* s = std::get_if<smooth_content>(&t.content)) {
+    f = free_functions(margin_of(s->options), s->column);
+    by = s->options.by;
+  } else if (const auto* surface = std::get_if<tensor_smooth_content>(&t.content)) {
+    std::vector<smooth_margin> margins = surface->options.margins;
+    margins.resize(surface->columns.size());
+    for (std::size_t m = 0; m < margins.size(); ++m) {
+      std::vector<free_function> wider;
+      for (const free_function& left : f)
+        for (const free_function& right : free_functions(margins[m], surface->columns[m]))
+          wider.push_back(product(left, right));
+      f = std::move(wider);
+    }
+    by = surface->options.by;
+  } else {
+    return {};
+  }
+  // The curves of the levels of a factor contain the one that is the same in all of them. Without data the column may
+  // be a factor or a number.
+  if (!by.empty() && (!data || !data->has_column(by))) return {};
+  const bool number = !by.empty() && data->kind(by) == column_kind::numeric;
+  std::vector<std::pair<free_function, bool>> out;
+  for (const free_function& one : f)
+    out.emplace_back(number ? product(one, {{quoted(by), 1}}) : one, number && one.empty());
+  return out;
+}
+
 }  // namespace
 
 void model_check::check_shared_functions(const std::vector<const model_term*>& given, const check_place& at) {
@@ -153,33 +186,8 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
       continue;
     }
     if (holds_any(t) || repeated.contains(&t)) continue;
-    std::vector<free_function> f{{}};
-    std::string by;
-    if (const auto* s = std::get_if<smooth_content>(&t.content)) {
-      f = free_functions(margin_of(s->options), s->column);
-      by = s->options.by;
-    } else if (const auto* surface = std::get_if<tensor_smooth_content>(&t.content)) {
-      std::vector<smooth_margin> margins = surface->options.margins;
-      margins.resize(surface->columns.size());
-      for (std::size_t m = 0; m < margins.size(); ++m) {
-        std::vector<free_function> wider;
-        for (const free_function& left : f)
-          for (const free_function& right : free_functions(margins[m], surface->columns[m]))
-            wider.push_back(product(left, right));
-        f = std::move(wider);
-      }
-      by = surface->options.by;
-    } else {
-      continue;
-    }
-    // The curves of the levels of a factor contain the one that is the same in all of them. Without data the column may
-    // be a factor or a number.
-    if (!by.empty() && (!data_ || !data_->has_column(by))) continue;
-    const bool number = !by.empty() && data_->kind(by) == column_kind::numeric;
-    for (const free_function& one : f) {
-      const free_function whole = number ? product(one, {{quoted(by), 1}}) : one;
-      if (!whole.empty()) carriers[whole].push_back({i, number && one.empty()});
-    }
+    for (const auto& [whole, set_apart] : smooth_free_functions(t, data_))
+      if (!whole.empty()) carriers[whole].push_back({i, set_apart});
   }
 
   // one refusal for each set of terms, with all the functions that they share
@@ -205,6 +213,104 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
                " the smooths" + (linear.empty() ? " among the others" : "") +
                " `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a curve "
                "without a penalty");
+  }
+}
+
+void model_check::record_free_coefficients(const std::vector<const model_term*>& terms, const check_place& at) {
+  if (std::ranges::none_of(m_.blocks, [](const auto& b) { return detail_shared::is_flat(b.second); })) return;
+  const bool has_constant = std::ranges::any_of(terms, [&](const model_term* t) {
+    if (std::holds_alternative<intercept_content>(t->content)) return true;
+    const auto* linear = std::get_if<linear_content>(&t->content);
+    if (!linear || linear->options.coding != factor_coding::full) return false;
+    return std::ranges::any_of(linear->columns, [&](const std::string& column) {
+      return !data_ || (data_->has_column(column) && data_->kind(column) == column_kind::factor);
+    });
+  });
+
+  for (const model_term* t : terms) {
+    const std::string key = std::to_string(reinterpret_cast<std::uintptr_t>(t));
+    if (std::holds_alternative<intercept_content>(t->content)) {
+      if (!holds_any(*t)) free_coefficients_[key][{at.where, {}}] += 1.0;
+    } else if (const auto* linear = std::get_if<linear_content>(&t->content)) {
+      if (!t->held_values.empty()) continue;
+      for (const std::string& column : linear->columns) {
+        if (t->held_coefficients.contains(column)) continue;
+        if (!data_ || (data_->has_column(column) && data_->kind(column) == column_kind::numeric))
+          free_coefficients_[key + "|" + column][{at.where, {{quoted(column), 1}}}] += 1.0;
+        else if (linear->options.coding == factor_coding::full && data_->has_column(column) &&
+                 data_->kind(column) == column_kind::factor)
+          free_coefficients_[key + "|" + column][{at.where, {}}] += 1.0;
+      }
+    } else if (std::holds_alternative<smooth_content>(t->content) ||
+               std::holds_alternative<tensor_smooth_content>(t->content)) {
+      if (holds_any(*t)) continue;
+      for (const auto& one : smooth_free_functions(*t, data_)) {
+        if (one.first.empty() && has_constant) continue;
+        free_coefficients_[key + "|" + text(one.first)][{at.where, one.first}] += 1.0;
+      }
+    } else if (const auto* c = std::get_if<block_coordinate_content>(&t->content)) {
+      const auto found = m_.blocks.find(c->block);
+      if (found == m_.blocks.end() || !detail_shared::is_flat(found->second)) continue;
+      const coefficient_block& b = found->second;
+      const int copy = c->copy == 0 ? 1 : c->copy;
+      const std::string label = (b.copies > 1 ? "copy[" + std::to_string(copy) + "], " : "") + c->coordinate;
+      if (b.held_coefficients.contains(label)) continue;
+      free_function f;
+      for (const std::string& m : c->multipliers) f[quoted(m)] += 1;
+      free_coefficients_["block " + c->block + "|" + label][{at.where, std::move(f)}] += c->subtracted ? -1.0 : 1.0;
+    }
+  }
+}
+
+void model_check::check_flat_blocks() {
+  if (free_coefficients_.empty()) return;
+  using entry_key = std::pair<std::string, free_function>;
+  using coeff_vector = std::map<entry_key, double>;
+  struct basis_vector {
+    entry_key pivot;
+    double pivot_value = 0.0;
+    coeff_vector entries;
+  };
+  std::vector<basis_vector> kept;
+  const auto reduce_and_keep = [&](coeff_vector v) {
+    for (auto it = v.begin(); it != v.end();)
+      it = std::fabs(it->second) < 1e-9 ? v.erase(it) : std::next(it);
+    for (const basis_vector& b : kept) {
+      const auto at = v.find(b.pivot);
+      if (at == v.end()) continue;
+      const double factor = at->second / b.pivot_value;
+      for (const auto& [k, val] : b.entries) {
+        double& entry = v[k];
+        entry -= factor * val;
+        if (std::fabs(entry) < 1e-9) v.erase(k);
+      }
+    }
+    if (v.empty()) return false;
+    auto best = v.begin();
+    for (auto it = v.begin(); it != v.end(); ++it)
+      if (std::fabs(it->second) > std::fabs(best->second)) best = it;
+    kept.push_back({best->first, best->second, std::move(v)});
+    return true;
+  };
+
+  for (const auto& [key, vec] : free_coefficients_)
+    if (!key.starts_with("block ")) reduce_and_keep(vec);
+  for (const auto& [key, vec] : free_coefficients_) {
+    if (!key.starts_with("block ")) continue;
+    if (reduce_and_keep(vec)) continue;
+    const std::size_t sep = key.find('|');
+    const std::string block = key.substr(6, sep - 6);
+    const std::string label = key.substr(sep + 1);
+    std::vector<std::string> functions;
+    for (const auto& item : vec) {
+      const std::string name = item.first.second.empty() ? "the constant" : text(item.first.second);
+      if (std::ranges::find(functions, name) == functions.end()) functions.push_back(name);
+    }
+    const std::string list = joined(functions);
+    refuse(model_error_code::not_identified, {"block " + quoted(block)},
+           "its coefficient " + quoted(label) +
+               " has no penalty, and the data cannot tell it from the other coefficients of " + list,
+           "Take " + list + " out of the other terms");
   }
 }
 

@@ -217,10 +217,13 @@ void plan_check::refuse_combinations() {
     if (row.terms()) walk(*row.terms(), row.name);
   for (const auto& [name, b] : m_.blocks) {
     const check_place at{"block " + quoted(name)};
-    if (equations[name].size() > 1)
+    const bool flat = detail_shared::is_flat(b);
+    if (!flat && equations[name].size() > 1)
       refuse(code::unsupported_combination, at,
              "it has no grouping and is in the equations of " + std::to_string(equations[name].size()) +
                  " parameters: not verified in this version");
+    if (flat && with_recursion_)
+      refuse(code::unsupported_combination, at, "a flat law beside a score-driven recursion: not verified in this version");
     if (b.across_levels && plan_.route == fit_route::marginal_criterion)
       refuse(code::unsupported_combination, at,
              "effects that depend on each other across the levels are not verified on the marginal criterion in this version",

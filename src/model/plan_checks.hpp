@@ -122,6 +122,7 @@ class plan_check : public detail_validate::model_check {
   // the terms of a sum, whose coefficients are integrated when it feeds a location; `why` is said of those that are not
   void assign_sum(const term_sum& sum, const std::string& equation, bool location, const std::string& why);
   void assign_term(const placed& t, bool location, const std::string& why);
+  void assign_flat_block(const std::string& name, const coefficient_block& b);
   void assign_step(const std::map<std::string, recursion_level>& levels);
   void add_role(const std::string& equation, const std::string& term, std::optional<coordinate_role> role,
                 const std::string& reason, std::int64_t count, std::vector<std::string> coefficients = {});
@@ -162,6 +163,7 @@ class plan_check : public detail_validate::model_check {
   std::set<std::pair<value_key, std::string>> links_;
 
   std::set<std::string> feeds_location_;       // the named values that reach a location
+  std::set<std::string> blocks_in_locations_;  // "block[coordinate]", of those that reach a location
   std::set<std::pair<std::string, const model_term*>> assigned_;  // the terms that have their role
   std::vector<placed> break_points_;           // the break-point terms, in the order met
   std::set<std::string> joined_done_;

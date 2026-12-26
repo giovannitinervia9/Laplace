@@ -281,7 +281,7 @@ void model_check::check_equation(const parameter_equation& e, const described_pa
   if (e.link) {
     if (target && target->default_link.name == "alr")
       refuse(model_error_code::not_applicable, at,
-             "it is a share of a whole: its scale is the logarithm of its ratio to the last share, and it takes no link");
+             "it is a share of a whole: its scale is the logarithm of its ratio to the reference, and it takes no link");
     else
       check_map(*e.link, at);
   }
@@ -306,6 +306,7 @@ void model_check::check_sum(const term_sum& sum, const check_place& at) {
   std::set<std::string> with_coefficient, repeated;
   const std::vector<const model_term*> terms = expanded(sum);
   check_shared_functions(terms, at);
+  record_free_coefficients(terms, at);
   for (const model_term* t : terms) {
     if (is<intercept_content>(*t)) constants.push_back(term_identifier(*t));
     const auto* linear = std::get_if<linear_content>(&t->content);
@@ -390,6 +391,46 @@ void model_check::check_term_statements(const model_term& t, const check_place& 
                std::to_string(held) + " held values are given");
 }
 
+void model_check::check_labels_differ(const std::vector<std::string>& columns, const check_place& at) {
+  if (!data_) return;
+  bool named_matrix = false;
+  for (const std::string& name : columns) {
+    if (!data_->has_column(name)) return;
+    const column_kind kind = data_->kind(name);
+    if ((kind == column_kind::dense_matrix || kind == column_kind::sparse_matrix) &&
+        !data_->matrix_column_names(name).empty())
+      named_matrix = true;
+  }
+  if (!named_matrix) return;
+  std::set<std::string> seen_columns, seen_labels;
+  const auto add = [&](const std::string& label) {
+    if (seen_labels.insert(label).second) return true;
+    refuse(model_error_code::duplicate_name, at, "two of its coefficients have the label " + quoted(label),
+           "Give one of the columns another name");
+    return false;
+  };
+  for (const std::string& name : columns) {
+    if (!seen_columns.insert(name).second) continue;
+    const column_kind kind = data_->kind(name);
+    if (kind == column_kind::numeric) {
+      if (!add(name)) return;
+    } else if (kind == column_kind::factor) {
+      for (const std::string& level : data_->labels(name))
+        if (!add(name + "[" + level + "]")) return;
+    } else {
+      const std::vector<std::string>& names = data_->matrix_column_names(name);
+      if (!names.empty()) {
+        for (const std::string& label : names)
+          if (!add(label)) return;
+      } else {
+        const std::int64_t width = data_->width(name);
+        for (std::int64_t j = 1; j <= width; ++j)
+          if (!add(name + "[" + std::to_string(j) + "]")) return;
+      }
+    }
+  }
+}
+
 void model_check::check(const linear_content& c, const model_term&, const check_place& at) {
   if (c.columns.empty()) refuse(model_error_code::missing_statement, at, "no column is given");
   for (const std::string& name : c.columns) {
@@ -401,6 +442,7 @@ void model_check::check(const linear_content& c, const model_term&, const check_
       refuse(model_error_code::not_identified, at, "the factor " + quoted(name) + " has fewer than two levels", {},
              {.column = name});
   }
+  check_labels_differ(c.columns, at);
 }
 
 void model_check::check(const offset_content& c, const model_term&, const check_place& at) { use_numeric(c.column, at); }
@@ -514,6 +556,7 @@ void model_check::check(const penalized_content& c, const model_term&, const che
     else
       use_column(name, {column_kind::numeric, column_kind::dense_matrix, column_kind::sparse_matrix}, at);
   }
+  check_labels_differ(c.columns, at);
   check_block_law(c.law, at);
 
   const penalized_term_options& o = c.options;
@@ -833,17 +876,19 @@ void model_check::check_definitions() {
   }
   for (const auto& [name, block] : m_.blocks) declare(name, "block"), check_block(name, block);
   for (const auto& [name, r] : m_.recursions) declare(name, "recursion"), check_recursion(name, r);
+  check_flat_blocks();
 }
 
 void model_check::check_block(const std::string& name, const coefficient_block& b) {
   const check_place at{"block " + quoted(name)};
   const bool grouped = !b.by.empty() && use_factor(b.by, at);
+  const bool flat = detail_shared::is_flat(b);
   const std::vector<std::string> names = coordinate_names(b);
   if (names.empty())
     refuse(model_error_code::missing_statement, at, "it has no coordinates", "Give its size, or add coordinates by name");
   if (std::ranges::find(names, "") != names.end())
     refuse(model_error_code::empty_name, at, "a coordinate has the empty name");
-  if (b.assigned_role == on_criterion)
+  if (!flat && b.assigned_role == on_criterion)
     refuse(model_error_code::not_applicable, at,
            "its coefficients have a law and are always integrated: they cannot be on the criterion");
 
@@ -858,9 +903,27 @@ void model_check::check_block(const std::string& name, const coefficient_block& 
                "its coordinate " + quoted(coordinate) + " has no law, and " +
                    (b.coupling ? "a coupling joins laws of the coordinates" : "other coordinates have one"));
     }
-  if (b.law) {
+  if (flat) {
+    if (!b.by.empty())
+      refuse(model_error_code::not_applicable, at,
+             "its law is flat, and the effects of the levels of a grouping need a law",
+             "Give it another law, or put the factor in a linear term");
+    if (!b.hyper.empty() || !b.law->parameters.empty() || b.law->structure)
+      refuse(model_error_code::not_applicable, at, "its law is flat and has no hyperparameters");
+  } else if (b.law) {
     check_block_law(*b.law, at);
     if (b.law->structure && !names.empty()) check_structure(*b.law->structure, names, at);
+  }
+  if (!b.held_coefficients.empty() && !flat) {
+    refuse(model_error_code::not_applicable, at, "its coefficients have a law and take no held value");
+  } else if (flat && !b.held_coefficients.empty()) {
+    const std::vector<std::string> labels = detail_shared::coefficient_labels(b);
+    for (const auto& [label, value] : b.held_coefficients) {
+      if (std::ranges::find(labels, label) == labels.end())
+        refuse(model_error_code::unknown_name, at,
+               "it has no coefficient " + quoted(label) + "; its coefficients are " + listed_names(labels, label));
+      if (!std::isfinite(value)) refuse(model_error_code::invalid_number, at, "a held value is not a finite number");
+    }
   }
   for (const block_coordinate& c : b.coordinates)
     if (c.law) check_block_law(*c.law, inside(at, "coordinate " + quoted(c.name)));
@@ -943,7 +1006,8 @@ void model_check::check_block(const std::string& name, const coefficient_block& 
         });
     }
   }
-  for (const auto& [parameter, said] : b.hyper) check_block_hyper(b, parameter, said, at);
+  if (!flat)
+    for (const auto& [parameter, said] : b.hyper) check_block_hyper(b, parameter, said, at);
 }
 
 void model_check::check_block_hyper(const coefficient_block& b, const std::string& name, const block_hyper& said,

@@ -118,15 +118,21 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
                       quoted(law.name) + " is the law of a vector: a transformation, a truncation and a point of mass "
                                          "are properties of the law of one number");
   check_coordinates(entry, coordinates);
+  if (!law.reference.empty() && std::ranges::find(coordinates, law.reference) == coordinates.end())
+    throw model_error(model_error_code::unknown_name, {},
+                      quoted(law.name) + " has no coordinate " + quoted(law.reference) + "; its coordinates are " +
+                          listed_names(coordinates, law.reference));
 
+  const std::string& reference = law.reference.empty() ? coordinates.back() : law.reference;
   std::vector<described_parameter> table, last;
   for (const distrib_parameter& p : entry.parameters) {
     if (p.extent == parameter_extent::one) {
       last.push_back({p});
       continue;
     }
-    const bool labels = p.extent == parameter_extent::per_label;  // the last share follows from the others
-    for (std::size_t k = 0; k + (labels ? 1 : 0) < coordinates.size(); ++k) {
+    const bool labels = p.extent == parameter_extent::per_label;  // the share of the reference follows from the others
+    for (std::size_t k = 0; k < coordinates.size(); ++k) {
+      if (labels && coordinates[k] == reference) continue;
       described_parameter copy{p};
       copy.name = labels ? detail_structure::copy_name(p.name, coordinates[k]) : coordinates[k] + "." + p.name;
       copy.bare_name = p.name;
@@ -221,6 +227,10 @@ distrib_registry& distrib_catalogue() {
 std::vector<described_parameter> described_parameters(const distrib_description& law,
                                                       const std::vector<std::string>& coordinates) {
   const distrib_catalogue_entry& entry = distrib_catalogue().entry(law.name);
+  if (!law.reference.empty() &&
+      std::ranges::none_of(entry.parameters, [](const distrib_parameter& p) { return p.extent == parameter_extent::per_label; }))
+    throw model_error(model_error_code::not_applicable, {},
+                      quoted(law.name) + " has no shares, so it takes no reference");
   std::vector<described_parameter> one;  // the parameters of one component
   if (entry.vector) {
     one = vector_parameters(entry, law, coordinates);

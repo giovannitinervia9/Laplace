@@ -129,6 +129,13 @@ class plain_lowering {
       return std::move(out_);
     }
     for (const auto& [t, r] : term_rows_) hold_coefficients(t);
+    for (std::size_t c = 0; c < out_.coordinates.size(); ++c) {
+      const lowered_coordinate& coord = out_.coordinates[c];
+      if (!coord.equation.empty()) continue;
+      if (const auto b = m_.blocks.find(coord.term); b != m_.blocks.end())
+        if (const auto h = b->second.held_coefficients.find(coord.label); h != b->second.held_coefficients.end())
+          out_.held.push_back({static_cast<int>(c), h->second});
+    }
     for (held_coordinate& h : out_.held)
       if (out_.coordinates[static_cast<std::size_t>(h.coordinate)].negated) h.value = 0.0 - h.value;
     std::ranges::sort(out_.held, {}, &held_coordinate::coordinate);
@@ -178,8 +185,11 @@ class plain_lowering {
 
   // records a column that new rows need as well
   void needed(const std::string& name) {
-    if (std::ranges::find(out_.columns, name, &lowered_column::name) == out_.columns.end())
-      out_.columns.push_back({name, data_.kind(name), data_.width(name)});
+    if (std::ranges::find(out_.columns, name, &lowered_column::name) == out_.columns.end()) {
+      const column_kind kind = data_.kind(name);
+      const bool matrix = kind == column_kind::dense_matrix || kind == column_kind::sparse_matrix;
+      out_.columns.push_back({name, kind, data_.width(name), matrix ? data_.matrix_column_names(name) : std::vector<std::string>{}});
+    }
   }
   const numbers& column(const std::string& name) {
     needed(name);
@@ -197,6 +207,9 @@ class plain_lowering {
   }
   std::vector<int> codes(const std::string& name) {
     needed(name);
+    return codes_of_response(name);
+  }
+  std::vector<int> codes_of_response(const std::string& name) const {
     std::vector<std::int32_t> all(static_cast<std::size_t>(data_.rows()));
     data_.read_codes(name, all);
     std::vector<int> kept;
@@ -268,15 +281,25 @@ class plain_lowering {
     const response_description& r = *m_.response;
     engine::row_model_spec& s = out_.spec;
     out_.law = *m_.distrib;
+    const distrib_catalogue_entry& entry = distrib_catalogue().entry(m_.distrib->name);
+    const bool choices = entry.vector && !fitted_ && r.columns.size() == 1 && is_factor(r.columns[0]);
+    if (entry.vector)
+      out_.response_coordinates = fitted_ ? fitted_->response_coordinates : choices ? data_.labels(r.columns[0]) : r.columns;
     // the second column of a censored response is an end or an event
-    const std::size_t dimension = r.kind == response_kind::columns ? r.columns.size() : 1;
+    const std::size_t dimension = entry.vector ? out_.response_coordinates.size() : 1;
     s.response_dimension = static_cast<int>(dimension);
     if (fitted_ && fitted_->spec.y.size() < dimension) another_model();
+    std::vector<std::size_t> order(dimension);  // the reference of the shares is the last for the engine
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    if (!m_.distrib->reference.empty())
+      std::ranges::stable_partition(order, [&](std::size_t k) { return out_.response_coordinates[k] != m_.distrib->reference; });
+    const std::vector<int> choice = choices ? codes_of_response(r.columns[0]) : std::vector<int>{};
     for (std::size_t i = 0; i < rows_.size(); ++i)
       for (std::size_t k = 0; k < dimension; ++k)
-        s.y.push_back(fitted_ ? fitted_->spec.y[k] : column_of_response(r.columns[k])[i]);
+        s.y.push_back(fitted_   ? fitted_->spec.y[k]
+                      : choices ? (choice[i] == static_cast<int>(order[k]) ? 1.0 : 0.0)
+                                : column_of_response(r.columns[order[k]])[i]);
     if (!m_.weights.empty() && !fitted_) s.weight = column_of_response(m_.weights);
-    const distrib_catalogue_entry& entry = distrib_catalogue().entry(m_.distrib->name);
     if (entry.vector) return;  // a multinomial law of size 0 reads the trials of a row from its counts, checked by validate()
     for (const distrib_data_field& field : entry.data_fields) {
       s.distrib_data.push_back(static_cast<int>(s.data_column.size()));
@@ -317,8 +340,7 @@ class plain_lowering {
         settings.insert_or_assign(m_.response->columns.at(k) + "." + name, setting);
       free.margins[k].parameters.clear();
     }
-    std::vector<described_parameter> table =
-        described_parameters(free, vector ? m_.response->columns : std::vector<std::string>{});
+    std::vector<described_parameter> table = described_parameters(free, out_.response_coordinates);
     const bool box_cox = m_.response->kind == response_kind::box_cox;
     if (box_cox) table.push_back(detail_lowering::box_cox_exponent());
     engine::row_model_spec& s = out_.spec;
@@ -790,7 +812,16 @@ class plain_lowering {
       return;
     }
     const auto width = static_cast<std::size_t>(data_.width(name));
-    for (std::size_t j = 1; j <= width; ++j) out.labels.push_back(name + "[" + std::to_string(j) + "]");
+    const std::vector<std::string>* names = &data_.matrix_column_names(name);
+    if (fitted_) {
+      const auto at = std::ranges::find(fitted_->columns, name, &lowered_column::name);
+      if (at == fitted_->columns.end()) another_model();
+      names = &at->column_names;
+    }
+    if (!names->empty())
+      out.labels.insert(out.labels.end(), names->begin(), names->end());
+    else
+      for (std::size_t j = 1; j <= width; ++j) out.labels.push_back(name + "[" + std::to_string(j) + "]");
     engine::design_entries d;
     if (data_.kind(name) == column_kind::dense_matrix) {
       numbers all(static_cast<std::size_t>(data_.rows()) * width);
@@ -1024,9 +1055,8 @@ class plain_lowering {
     const auto [first, added] = block_first_.try_emplace(c.block, 0);
     if (added && b.by.empty()) {  // the whole block, where it is first read
       first->second = static_cast<int>(out_.coordinates.size());
-      for (int copy = 1; copy <= b.copies; ++copy)
-        for (const std::string& name : names)
-          out_.coordinates.push_back({"", c.block, (b.copies > 1 ? "copy[" + std::to_string(copy) + "], " : "") + name});
+      for (const std::string& label : detail_shared::coefficient_labels(b))
+        out_.coordinates.push_back({"", c.block, label});
       out_.terms.push_back({"", c.block, first->second, b.copies * size});
     } else if (added) {
       for (std::string& name : names) name = ", " + name;

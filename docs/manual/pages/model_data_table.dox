@@ -17,7 +17,7 @@ Each kind of column has a function that adds it and a function that reads it int
 
 The first column fixes the number of rows, and every later column must have the same number. A name can be used by one column only.
 
-A factor consists of integer codes and labels, where code \f$c\f$, counted from zero, stands for the label at position \f$c\f$. A dense matrix is stored by rows, by columns or with two arbitrary strides. A sparse matrix is given by compressed rows or compressed columns, with indices counted from zero. Its entries need not be sorted, and entries at the same position add up. `read_matrix()` returns either kind of matrix by rows or by columns, whatever its storage, and `read_sparse_rows()` returns the stored entries by rows.
+A factor consists of integer codes and labels, where code \f$c\f$, counted from zero, stands for the label at position \f$c\f$. A dense matrix is stored by rows, by columns or with two arbitrary strides. A sparse matrix is given by compressed rows or compressed columns, with indices counted from zero. Its entries need not be sorted, and entries at the same position add up. `read_matrix()` returns either kind of matrix by rows or by columns, whatever its storage, and `read_sparse_rows()` returns the stored entries by rows. `add_matrix()` and `add_sparse_matrix()` take, as their last argument, a name for each column. The names are optional; they must be as many as the columns, none empty and none given twice. `matrix_column_names()` returns them, and is empty for a matrix without names. A model calls the coefficients of the matrix by them.
 
 ## Memory
 

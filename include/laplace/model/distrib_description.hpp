@@ -378,6 +378,7 @@ struct distrib_description {
   std::optional<truncation_bounds> truncation;     // constant bounds
   std::vector<atom_description> atoms;             // points of mass, in the order given
   std::optional<component_description> components; // several components of this law
+  std::string reference;                           // of a law of shares: the coordinate that the others are compared to; empty: the last
 
   /// \brief Holds a parameter at a value, on the natural scale.
   distrib_description& hold(std::string parameter, double value) {
@@ -483,11 +484,24 @@ inline distrib_description mvstudent_distrib(structure_description structure) {
   return d;
 }
 /// \ingroup model_laws
+/// \brief Options of multinomial_distrib() and dirichlet_distrib().
+struct shares_options {
+  std::string reference{};  ///< the coordinate whose share the others are compared to; empty: the last
+};
+/// \ingroup model_laws
 /// \brief The multinomial.
-inline distrib_description multinomial_distrib() { return named_distrib("multinomial"); }
+inline distrib_description multinomial_distrib(shares_options options = {}) {
+  distrib_description d = named_distrib("multinomial");
+  d.reference = std::move(options.reference);
+  return d;
+}
 /// \ingroup model_laws
 /// \brief The Dirichlet.
-inline distrib_description dirichlet_distrib() { return named_distrib("dirichlet"); }
+inline distrib_description dirichlet_distrib(shares_options options = {}) {
+  distrib_description d = named_distrib("dirichlet");
+  d.reference = std::move(options.reference);
+  return d;
+}
 /// \ingroup model_laws
 /// \brief A vector whose coordinates have the laws `margins`, joined by `coupling`: gaussian_coupling() or
 /// student_coupling().
@@ -552,6 +566,9 @@ inline distrib_description ready_law(const char* name,
 inline distrib_description ridge_law(ridge_law_options options = {}) {
   return detail_description::ready_law("ridge", {{"sigma", options.sigma}});
 }
+/// \ingroup model_laws
+/// \brief A constant density: coefficients without a penalty and without hyperparameters, for a block without a grouping.
+inline distrib_description flat_law() { return named_distrib("flat"); }
 /// \ingroup model_laws
 /// \brief Independent coefficients with density proportional to \f$e^{-\lambda |b|}\f$ (`laplace2`); parameter
 ///        `lambda`.

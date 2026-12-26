@@ -346,9 +346,8 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
 
   // which parameters are locations; those held and the exponent of a transform are not in the table, and are none
   const model_content& m = model.content();
-  const bool vector = distrib_catalogue().entry(m.distrib->name).vector;
   std::set<std::string> locations;
-  for (const described_parameter& p : described_parameters(*m.distrib, vector ? m.response->columns : std::vector<std::string>{}))
+  for (const described_parameter& p : described_parameters(*m.distrib, low.response_coordinates))
     if (p.location) locations.insert(p.name);
   std::set<std::string> dynamics;  // the equations of the coefficients of a recursion
   if (low.recursion)
@@ -367,6 +366,11 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
       }
       if (t.assigned_role) {
         roles[c] = t.assigned_role;
+        continue;
+      }
+    } else if (term[c] && !term[c]->source) {
+      if (const auto& role = m.blocks.at(at.term).assigned_role) {
+        roles[c] = role;
         continue;
       }
     }

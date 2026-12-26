@@ -387,6 +387,7 @@ void write(json_writer& w, const distrib_description& v) {
   w.begin('{');
   member(w, "name", v.name);
   optional_member(w, "matrix", v.matrix);
+  optional_member(w, "reference", v.reference);
   optional_member(w, "parameters", v.parameters);
   optional_member(w, "structure", v.structure);
   optional_member(w, "margins", v.margins);
@@ -622,6 +623,7 @@ void write(json_writer& w, const coefficient_block& v) {
   optional_member(w, "coupling", v.coupling);
   optional_member(w, "across_levels", v.across_levels);
   optional_member(w, "hyper", v.hyper);
+  optional_member(w, "coefficient_holds", v.held_coefficients);
   optional_member(w, "role", v.assigned_role);
   w.end('}');
 }

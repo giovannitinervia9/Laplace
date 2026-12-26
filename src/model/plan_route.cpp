@@ -4,6 +4,7 @@
 #include "hyper_equation.hpp"
 #include "name_list.hpp"
 #include "plan_checks.hpp"
+#include "shared_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,6 +53,8 @@ void plan_check::find_locations(const term_sum& sum) {
   for (const model_term& t : sum.terms) {
     if (const auto* v = std::get_if<value_content>(&t.content); v && feeds_location_.insert(v->value).second)
       find_locations(m_.values.at(v->value));
+    if (const auto* c = std::get_if<block_coordinate_content>(&t.content))
+      blocks_in_locations_.insert(c->block + "[" + c->coordinate + "]");
     for_each_inner_sum(t, [&](const term_sum& inner) { find_locations(inner); });
   }
 }
@@ -160,6 +163,36 @@ void plan_check::assign_step(const std::map<std::string, recursion_level>& level
   }
 }
 
+void plan_check::assign_flat_block(const std::string& name, const coefficient_block& b) {
+  const bool likelihood = options_.method == fit_method::penalized_likelihood;
+  if (likelihood && b.assigned_role == on_criterion)
+    refuse(code::contradictory_statement, {"block " + quoted(name), {}, name},
+           "its coefficients are put on the criterion, and the options ask for the penalized likelihood, which has none");
+  std::vector<std::string> coordinates;
+  for (int k = 1; k <= b.size; ++k) coordinates.push_back(std::to_string(k));
+  for (const block_coordinate& c : b.coordinates) coordinates.push_back(c.name);
+  const std::vector<std::string> labels = detail_shared::coefficient_labels(b);
+  const std::size_t size = coordinates.size();
+  for (std::size_t i = 0; i < labels.size(); ++i) {
+    const std::string& label = labels[i];
+    if (b.held_coefficients.contains(label)) {
+      add_role({}, name, {}, "held", 1, {label});
+      continue;
+    }
+    if (b.assigned_role) {
+      add_role({}, name, b.assigned_role, by_user, 1, {label});
+      continue;
+    }
+    if (likelihood) {
+      add_role({}, name, integrated, "the penalized likelihood has no criterion", 1, {label});
+      continue;
+    }
+    const bool location = blocks_in_locations_.contains(name + "[" + coordinates[i % size] + "]");
+    add_role({}, name, location ? integrated : on_criterion,
+             location ? "it feeds a location" : "it feeds no location", 1, {label});
+  }
+}
+
 void plan_check::assign_roles() {
   for (const law_row& row : rows_)
     if (row.location && row.terms()) find_locations(*row.terms());
@@ -191,6 +224,10 @@ void plan_check::assign_roles() {
   for (const auto& [equation, term] : assigned_)
     if (m_.values.contains(equation)) values_in_predictors_.insert(equation);
   for (const auto& [name, b] : m_.blocks) {
+    if (detail_shared::is_flat(b)) {
+      assign_flat_block(name, b);
+      continue;
+    }
     add_role({}, name, integrated, has_law, 1);
     read_block(name, b);
   }

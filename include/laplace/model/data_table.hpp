@@ -195,7 +195,7 @@ struct table_entry {
   column_kind kind = column_kind::numeric;
   numeric_array values;                              // the numbers of a column, the codes of a factor
   std::variant<dense_matrix, sparse_matrix> matrix;  // of the two matrix kinds
-  std::vector<std::string> labels;                   // of a factor or of an auxiliary matrix
+  std::vector<std::string> labels;                   // of a factor or of an auxiliary matrix; the names of the columns of a matrix
 };
 
 // The entries of one name space, in the order they were added.
@@ -226,15 +226,18 @@ class data_table {
   /// Adds a factor: integer codes from zero, with one label per level. A negative code is a missing value.
   void add_factor(std::string name, numeric_array codes, std::vector<std::string> labels);
 
-  /// Adds a dense matrix with one row per row of the table.
-  void add_matrix(std::string name, dense_matrix matrix);
+  /// Adds a dense matrix with one row per row of the table. Column names are optional, one per column; a model then
+  /// calls the coefficients by them.
+  void add_matrix(std::string name, dense_matrix matrix, std::vector<std::string> column_names = {});
 
-  /// Adds a dense matrix whose entries are contiguous rows or columns of an array.
+  /// Adds a dense matrix whose entries are contiguous rows or columns of an array. Column names are optional, one per
+  /// column; a model then calls the coefficients by them.
   void add_matrix(std::string name, const numeric_array& values, std::int64_t rows, std::int64_t columns,
-                  matrix_order order);
+                  matrix_order order, std::vector<std::string> column_names = {});
 
-  /// Adds a sparse matrix with one row per row of the table.
-  void add_sparse_matrix(std::string name, sparse_matrix matrix);
+  /// Adds a sparse matrix with one row per row of the table. Column names are optional, one per column; a model then
+  /// calls the coefficients by them.
+  void add_sparse_matrix(std::string name, sparse_matrix matrix, std::vector<std::string> column_names = {});
 
   /// Adds a dense matrix that is not made of rows of the table. With labels, one per row, it must be square.
   void add_auxiliary_matrix(std::string name, dense_matrix matrix, std::vector<std::string> labels = {});
@@ -259,6 +262,8 @@ class data_table {
   std::int64_t width(std::string_view name) const;
   /// The labels of a factor; code c has the label c, from zero.
   const std::vector<std::string>& labels(std::string_view name) const;
+  /// The names of the columns of a dense or sparse matrix; empty when it was given without names.
+  const std::vector<std::string>& matrix_column_names(std::string_view name) const;
 
   /// Copies a numeric column into `out`, which holds rows() numbers.
   /// \throws model_error Also for a 64-bit integer that a double cannot hold exactly.

@@ -5,6 +5,7 @@
 #include "hyper_equation.hpp"
 #include "lower_hyper_equation.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -276,6 +277,7 @@ class penalty_lowering {
   // ---- blocks
 
   void lower_block(const lowered_term& t, const coefficient_block& b) {
+    if (detail_shared::is_flat(b)) return;  // no penalty
     const block_place at{block_owner_kind::block, {}, t.term};
     names_list names;
     for (int k = 1; k <= b.size; ++k) names.push_back(std::to_string(k));

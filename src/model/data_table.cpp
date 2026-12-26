@@ -245,6 +245,22 @@ void check_labels(const std::string& subject, const std::string& name, const std
       refuse(model_error_code::duplicate_label, name, subject + " has the label " + quoted(label) + " twice", 0, label);
 }
 
+void check_column_names(const std::string& name, std::int64_t columns, const std::vector<std::string>& names) {
+  if (names.empty()) return;
+  const std::string subject = "matrix " + quoted(name);
+  if (std::ssize(names) != columns)
+    refuse(model_error_code::length_mismatch, name,
+           subject + " has " + counted(columns, "column") + " and " + counted(std::ssize(names), "column name"));
+  for (std::size_t k = 0; k < names.size(); ++k)
+    if (names[k].empty())
+      refuse(model_error_code::empty_name, name,
+             subject + ": the name of its column " + std::to_string(k + 1) + " is empty");
+  std::unordered_set<std::string_view> seen;
+  for (const std::string& column : names)
+    if (!seen.insert(column).second)
+      refuse(model_error_code::duplicate_name, name, subject + " has two columns named " + quoted(column));
+}
+
 void insert_entry(table_entries& list, table_entry entry) {
   list.entries.push_back(std::move(entry));
   list.index.emplace(list.entries.back().name, list.entries.size() - 1);
@@ -434,36 +450,40 @@ void data_table::add_factor(std::string name, numeric_array codes, std::vector<s
   add_entry(std::move(entry), n);
 }
 
-void data_table::add_matrix(std::string name, dense_matrix matrix) {
+void data_table::add_matrix(std::string name, dense_matrix matrix, std::vector<std::string> column_names) {
   check_name(columns_, name);
   check_matrix("column " + quoted(name), name, matrix);
+  check_column_names(name, matrix.columns, column_names);
   const std::int64_t n = matrix.rows;
   table_entry entry;
   entry.name = std::move(name);
   entry.kind = column_kind::dense_matrix;
   entry.matrix = std::move(matrix);
+  entry.labels = std::move(column_names);
   add_entry(std::move(entry), n);
 }
 
 void data_table::add_matrix(std::string name, const numeric_array& values, std::int64_t rows, std::int64_t columns,
-                            matrix_order order) {
+                            matrix_order order, std::vector<std::string> column_names) {
   check_name(columns_, name);
   const std::string subject = "column " + quoted(name);
   check_shape(subject, name, rows, columns);
   check_array(subject, name, values);
   if (!fits_shape(rows, columns, values.length))
     refuse(model_error_code::invalid_shape, name, subject + wrong_count_text(rows, columns, values.length));
-  add_matrix(std::move(name), dense_matrix(values, rows, columns, order));
+  add_matrix(std::move(name), dense_matrix(values, rows, columns, order), std::move(column_names));
 }
 
-void data_table::add_sparse_matrix(std::string name, sparse_matrix matrix) {
+void data_table::add_sparse_matrix(std::string name, sparse_matrix matrix, std::vector<std::string> column_names) {
   check_name(columns_, name);
   check_matrix("column " + quoted(name), name, matrix);
+  check_column_names(name, matrix.columns, column_names);
   const std::int64_t n = matrix.rows;
   table_entry entry;
   entry.name = std::move(name);
   entry.kind = column_kind::sparse_matrix;
   entry.matrix = std::move(matrix);
+  entry.labels = std::move(column_names);
   add_entry(std::move(entry), n);
 }
 
@@ -502,6 +522,12 @@ std::int64_t data_table::width(std::string_view name) const {
 const std::vector<std::string>& data_table::labels(std::string_view name) const {
   const table_entry& e = column(name);
   check_kind(e, false, e.kind == column_kind::factor, "a factor");
+  return e.labels;
+}
+
+const std::vector<std::string>& data_table::matrix_column_names(std::string_view name) const {
+  const table_entry& e = column(name);
+  check_kind(e, false, is_matrix(e), "a dense or sparse matrix");
   return e.labels;
 }
 

@@ -374,6 +374,17 @@ void model_check::check_scalar_response() {
 void model_check::check_vector_response() {
   const response_description& r = *m_.response;
   const check_place at{"response"};
+  const auto check_categories = [&](const auto& chosen) {  // chosen(row, k): the row has choices of the category k
+    for (std::size_t k = 0; k < coordinates_.size(); ++k)
+      if (std::ranges::none_of(kept_, [&](std::int64_t i) { return chosen(static_cast<std::size_t>(i), k); }))
+        return refuse(model_error_code::not_identified, at, "no row has the category " + quoted(coordinates_[k]),
+                      "Leave it out: its probability would be estimated at zero",
+                      {.column = r.columns[choices_ ? 0 : k], .level = choices_ ? coordinates_[k] : ""});
+  };
+  if (choices_) {
+    const std::vector<double>& code = numbers(r.columns[0]);
+    return check_categories([&](std::size_t i, std::size_t k) { return code[i] == static_cast<double>(k); });
+  }
   bool inside = true;
   std::vector<const std::vector<double>*> y;
   for (std::size_t k = 0; k < r.columns.size(); ++k) {
@@ -408,6 +419,8 @@ void model_check::check_vector_response() {
            "the " + std::string(counts ? "counts" : "shares") + " sum to " + number_text(sum(wrong.first)) + wrong.text() +
                ", not to " + (counts ? "`size`, " + number_text((*size)[static_cast<std::size_t>(wrong.first)]) : "1"),
            {}, {.row = wrong.first + 1});
+  else if (counts)
+    check_categories([&](std::size_t i, std::size_t k) { return (*y[k])[i] > 0.0; });
 }
 
 void model_check::check_weights_column() {

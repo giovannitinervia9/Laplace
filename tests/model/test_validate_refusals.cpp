@@ -112,7 +112,7 @@ TEST_CASE("validate refusals: dimensions of a vector response") {
   check_valid(m, counts);
   m.parameter("mu").link(lm::log_map()) = intercept_term();
   check_error(m, counts, code::not_applicable,
-              "parameter `mu`: it is a share of a whole: its scale is the logarithm of its ratio to the last share, and it "
+              "parameter `mu`: it is a share of a whole: its scale is the logarithm of its ratio to the reference, and it "
               "takes no link");
 }
 

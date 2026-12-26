@@ -122,8 +122,7 @@ struct table_writer {
     const lowered_model& low = s.lowered;
     const bool vector = distrib_catalogue().entry(model.content().distrib->name).vector;
     std::set<std::string> locations;
-    for (const described_parameter& p : described_parameters(
-             *model.content().distrib, vector ? model.content().response->columns : texts{}))
+    for (const described_parameter& p : described_parameters(*model.content().distrib, low.response_coordinates))
       if (p.location) locations.insert(p.name);
     texts name, states;
     numbers value, errors;

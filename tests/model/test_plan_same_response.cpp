@@ -76,8 +76,9 @@ TEST_CASE("plan and lowering: laws of a vector and copulas") {
                     "equation of `sd[y]`: the law takes it on the scale of `log`, and no other link. Leave the link out");
 
   data_table t = same_table();
-  t.add_column("none", numbers{0, 0, 0, 0, 0, 0});
-  m = with_law(column_response({"count", "none", "others"}).field("size", "size"), multinomial_distrib());
+  t.add_column("none", numbers{1, 0, 0, 0, 0, 0});
+  t.add_column("trials", numbers{6, 5, 5, 5, 5, 5});
+  m = with_law(column_response({"count", "none", "others"}).field("size", "trials"), multinomial_distrib());
   check_same("shares", m, t);
   m.parameter("mu[none]") = intercept_term() + m.parameter("mu[count]").value();
   check_both_refuse("a share that reads another", m, code::unsupported_combination,

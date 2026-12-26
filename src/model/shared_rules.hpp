@@ -12,6 +12,20 @@
 
 namespace laplace::model::detail_shared {
 
+// Whether a block of coefficients has the constant density, without a penalty or hyperparameters.
+inline bool is_flat(const coefficient_block& b) { return b.law && b.law->name == "flat"; }
+
+// The labels of the coefficients of a block without a grouping, copy after copy.
+inline std::vector<std::string> coefficient_labels(const coefficient_block& b) {
+  std::vector<std::string> labels;
+  for (int copy = 1; copy <= b.copies; ++copy) {
+    const std::string prefix = b.copies > 1 ? "copy[" + std::to_string(copy) + "], " : "";
+    for (int k = 1; k <= b.size; ++k) labels.push_back(prefix + std::to_string(k));
+    for (const block_coordinate& c : b.coordinates) labels.push_back(prefix + c.name);
+  }
+  return labels;
+}
+
 // A basis with everything that its description leaves open.
 struct chosen_basis {
   smooth_basis basis = smooth_basis::bspline;

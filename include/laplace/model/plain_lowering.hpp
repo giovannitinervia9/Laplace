@@ -130,6 +130,7 @@ struct lowered_column {
   std::string name;                         ///< its name
   column_kind kind = column_kind::numeric;  ///< its kind
   std::int64_t width = 1;                   ///< the number of its columns, for a matrix
+  std::vector<std::string> column_names{};  ///< the names of its columns, for a matrix that has them
   bool operator==(const lowered_column&) const = default;
 };
 
@@ -218,11 +219,13 @@ struct lowered_break_point {
 ///
 /// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere, from
 /// `law` and `windowed`. A multinomial law is made with `size = 0`: `validate()` has compared the counts of each row with `size`.
+/// The shares of a law are in `spec.y` in the order of the user, but for the reference, which is the last.
 struct lowered_model {
   engine::row_model_spec spec;                  ///< the model of the engine
   std::vector<std::int64_t> rows;               ///< the rows of the table that its rows are, from zero
   distrib_description law;                      ///< the law to compile: as described, without the constant bounds if the rows have them
   bool windowed = false;                        ///< the last three data of the law are `entry`, `exit` and `upper`, for each row
+  std::vector<std::string> response_coordinates;  ///< the names of the coordinates of a vector response, in the order of the user; empty for one number
   std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order, then `exponent` if any
   std::vector<lowered_coordinate> coordinates;  ///< one per coordinate, in the engine's order
   std::vector<lowered_term> terms;              ///< the terms and blocks that have coordinates, in the order met

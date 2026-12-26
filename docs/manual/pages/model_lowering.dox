@@ -40,6 +40,8 @@ A parameter without an equation has a constant. A parameter that the law holds a
 
 For a response joined by a copula the parameters are those of each margin, named `<column>.<parameter>` in the order of the columns, and then `correlation`, or `correlation[1]`, `correlation[2]`, ... when the matrix has several free coordinates. The Student t copula has `nu` after them, read through the node of its link. `law` keeps the margins in the order of the columns. A parameter held in a margin is a predictor with an offset, as for the other laws, so it counts among those that the engine can hold. The components of a row stay next to each other in `spec.y`. One that is missing is kept as a NaN for the laws `mvgaussian` and `mvstudent`; the other laws of a vector need the whole row.
 
+For a law of shares `spec.y` has the values in the order of the user except for the reference, which comes last; `response_coordinates` keeps the names in the order of the user. A factor as the response of a multinomial gives each row a 1 for its label and 0 for the others.
+
 ## The law and the form of the response
 
 `law` is the law that remains to be compiled. It is the law of the description, with its points of mass, its transformation, its constant bounds and the settings of its parameters. None of these changes the data.
@@ -126,7 +128,7 @@ When the search finds nothing for a formula or a curve, the error has the code `
 |---|---|
 | intercept | `intercept` |
 | a numeric column `x` | `x` |
-| a matrix `X` | `X[1]`, `X[2]`, ... |
+| a matrix `X` | `X[1]`, `X[2]`, ..., or the names of its columns when it has them |
 | a factor `g` | `g[b]`, with the label of the level |
 | a smooth | `basis[1]`, `basis[2]`, ... |
 | a smooth by a factor `g` | `g[a], basis[1]`, ... |
@@ -290,7 +292,7 @@ more.add_factor("g", std::vector<int>{0, 1}, std::vector<std::string>{"b", "c"})
 const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_level_rule::at_zero);
 \endcode
 
-`columns` lists the columns that new data must have, each of the kind and width it had in the fit: those that the terms and the formulas read and the `size` of a law, but not the response, its limits or the weights. Any matrix may be given dense or sparse. `data.complete_rows()` on their names gives the rows that can be used, and a used row with a missing or infinite value is refused.
+`columns` lists the columns that new data must have, each of the kind and width it had in the fit: those that the terms and the formulas read and the `size` of a law, but not the response, its limits or the weights. Any matrix may be given dense or sparse. When the matrix of the fit and that of the new data both have column names, they must be the same and in the same order; when one of them has none, only their number is compared. `data.complete_rows()` on their names gives the rows that can be used, and a used row with a missing or infinite value is refused.
 
 - Levels are matched by label. Their order and their codes may be others, and levels that no row uses do not matter.
 - A level without coefficients in a `linear_term()` or in a smooth by a factor is refused, also when the factor of the fit had it without rows.

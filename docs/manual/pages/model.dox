@@ -88,6 +88,7 @@ The law of a penalized term is a law like any other. The ready ones below are sh
 | \ref laplace::model::mcp_law "mcp_law()" | `mcp` | `lambda`, the slope of the penalty at zero; `gamma`, which sets how far from zero the penalty becomes constant |
 | \ref laplace::model::group_lasso_law "group_lasso_law()" | `mvpowerexp1` with \f$\Sigma = \sigma^2 I\f$ and \f$\beta = 1/2\f$ | `sigma`: the penalty of a group \f$b\f$ is \f$\lVert b \rVert / (2\sigma)\f$, so a larger value penalizes less |
 | \ref laplace::model::quadratic_law "quadratic_law()" | a Gaussian law whose precision is proportional to a matrix of the data | none in the call, which takes the name of the matrix |
+| \ref laplace::model::flat_law "flat_law()" | a constant density, for a block without a grouping | none |
 
 ## Values, blocks and recursions
 
@@ -120,6 +121,18 @@ m.parameter("mu") = a[1].at("first") - a[1].at("second");
 \endcode
 
 The levels of a grouping are independent unless `across_levels(structure, {.order})` joins them.
+
+`flat_law()` gives a block without a grouping a constant density, so its coefficients have no penalty and no hyperparameter. One coefficient can then multiply a column in one equation and another column in another:
+
+\code{.cpp}
+lm::model_description m;
+auto beta = m.coefficients("beta", {.size = 1});
+beta.law(lm::flat_law());
+m.parameter("mu") = lm::intercept_term() + lm::column("x") * beta[1];
+m.parameter("sigma") = lm::intercept_term() + lm::column("z") * beta[1];
+\endcode
+
+`beta.hold("1", value)` holds the coefficient at a value. The names of the coefficients are those of the coordinates, here `1`.
 
 A **recursion** has levels in one or several parameters, moved by scores:
 
