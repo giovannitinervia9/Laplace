@@ -392,6 +392,11 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_kinked_gaussian.cpp
   engine/test_vector_kinked_other.cpp
   engine/test_vector_kinked_refusals.cpp
+  engine/test_ordinal_inst.cpp
+  engine/test_ordinal_inner.cpp
+  engine/test_ordinal_criterion.cpp
+  engine/test_ordinal_start.cpp
+  engine/test_ordinal_kinked.cpp
   engine/test_copula_inst.cpp
   engine/test_copula_inst_outer3.cpp
   engine/test_copula_inst_outer4.cpp

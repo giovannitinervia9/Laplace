@@ -23497,7 +23497,7 @@ The law itself, cumulative / adjacent / sequential: log-probabilities 0.869 / 0.
 
 **Chosen:** test bounds about 1.5 times the measured errors.
 
-**Open.** No fit has used the law yet. CUDA was not run.
+**Open.** CUDA was not run.
 ## Counts and intervals in the Gaussian copula, and the probability of a narrow normal box (2026-12-26)
 
 **What.** A component of `elliptical_copula_distrib` with a Gaussian copula can be known to lie between two finite ends: a count (any discrete law of the library whose cdf has derivatives: `poisson`, `negbin2`, a zero-inflated count and the like), whose value is the response and needs no wrapper, or an interval (c1, c2] of a continuous law, through `mv_censored_distrib` over the copula. A count y is the event y - 1 < Y <= y. The unit contributes the log-density of its observed components plus the log-probability of all its events given them, one integral over the components known by an event. At most three components of a unit may be known by an event, counts, intervals, one-sided and binary ones together; the refusal gives their number and the limit. The Student t copula stays refused with such components.
@@ -23564,3 +23564,27 @@ Each cell gives the mean time in ms of 200 units with the existing routines alon
 **Chosen:** the narrow box with three components wherever it applies, at every order, since the value and the Hessian are asked far more often than the outer pass, and with one or two components when the narrowest interval is below 0.1 standard deviations; the existing routines otherwise. Test bounds of about twice the measured errors.
 
 **Open.** Two counts of 0, or two one-sided components, beside a third are left to the existing routines, whose time grows with strong correlations: 0.9 ms (median) at order 4 for the boxes above, up to 19 ms at correlation 0.95 and more. CUDA was not run.
+
+## The ordinal law in the engine (2026-12-26)
+
+**What.** Fits of `ordinal_distrib` by the engine, which needed no change: the inner fit, the marginal criterion with its gradient and Hessian, the search on the hyperparameters, and a kinked penalty under the `cubic` correction. Tests: `test_ordinal_inner`, `test_ordinal_criterion`, `test_ordinal_start`, `test_ordinal_kinked` (gcc, 1 and 4 threads).
+
+**References.** `tools/reference/engine_ordinal_oracle.R` fits one table of 8 values of an explanatory variable by 4 categories in 22 ways, with a common slope and with a slope per predictor: the cumulative and sequential types with the five links and the adjacent type with the logit. The cumulative fits come from `clm` of the R package ordinal. With the cauchit link its log-likelihood differs by 1.4e-3 from the one computed with `pcauchy()` at the same coefficients, so there the estimates are found by Newton's method on the definition. The other fits use `glm`, restarted from its own estimates because its stopping rule left 1e-7 in the gradient. Solved again with mpmath at 40 digits from the definition, the 22 rows are right within 5.4e-16.
+
+**Measured**, the larger of the runs at 1 and 4 threads:
+
+| quantity | error |
+|---|---|
+| 22 fits, estimates, relative to 1 + their size | 5.8e-16 |
+| 22 fits, log-likelihood, relative | 1.8e-16 |
+| adjacent logit against the same model written as a multinomial, estimates | 4.1e-17 |
+| random intercept, 4 combinations of type and link: gradient, against differences | 2.5e-10 |
+| the same, Hessian | 1.7e-12 |
+| random intercept and a smooth (cumulative logit): gradient, Hessian | 2.9e-11, 3.3e-13 |
+| lasso on separate slopes, `cubic`: gradient, Hessian | 8.6e-9, 4.9e-9 |
+
+The errors against differences are absolute errors divided by 1 + the size of the derivative, those of the lasso as printed by its test.
+
+**The border of the domain.** The cumulative type with separate slopes has points where two predictors cross and the log-mass is -infinity. A start there is refused (`start_not_admissible`). Five starts inside the domain, one with a gap of 0.1, end at the same maximum within 1e-7. When the maximum itself lies on the border, an observed count of 0 in a middle category, the fit ends with a gap of 3.3e-16 and a status that is not a success. With a random intercept and a penalty on the separate slopes, the mode predicted by its derivative leaves the domain from a step of 2 in the logarithm of the penalty's standard deviation (smallest gap -0.25, and -1.97 at 4). The criterion there equals the one of a fresh evaluation within 1e-8, and `fit_marginal()` from three starts reaches the same value, 231.215, with no failed inner fit.
+
+**Chosen:** test bounds of 1e-14 where the error is at rounding, about 1.5 to 2.4 times the measured error elsewhere. **Open:** CUDA was not run.
