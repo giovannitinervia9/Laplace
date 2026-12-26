@@ -33,10 +33,17 @@
 // matrix under low() in Phi_S, G the symmetric matrix of dpsi/dV, g = dpsi/dm:
 //   covariance  s = 1,   phi = F_cc' g,    C = 2 F_cc' G F_cc,
 //   precision   s = -1,  phi = F_cc^-1 g,  C = -2 F_cc^-1 G F_cc^-T.
+//
+// With Scaled = true, d parameters e_0, ..., e_{d-1} follow the matrix ones;
+// for an interval component i, E_i = exp(-e_i) scales its conditional mean and
+// covariance to m'_i = m_i E_i and V'_ij = V_ij E_i E_j (E_i = 1 otherwise),
+// so psi(m', V') is read on the narrow-box rule when it applies, and the chain
+// rule composes the raw derivatives (m_A, V_A) with those of E_i and E_i E_j.
 #pragma once
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/detail/observed_unit.hpp>
+#include <laplace/math/mvn_narrow_rect.hpp>
 #include <laplace/math/mvnormal.hpp>
 
 namespace laplace::distrib::detail_mv_unit {
@@ -56,6 +63,11 @@ LAPLACE_HD double censored_tail_threshold(int k, const double* V) {
   return strong ? -30.0 : -50.0;
 }
 
+/// Width of an interval, in conditional standard deviations, below which one or two components take the narrow-box rule: the
+/// derivatives of bulk() lose digits with the product of the widths (3e-11 with two intervals of 0.01). Three components
+/// take the rule wherever it applies, at every order: the value and the Hessian, asked most often, cost a fifth.
+inline constexpr double narrow_box_width = 0.1;
+
 struct rect_log_table {
   int k = 1;  // coordinates of the rectangle
   int n = 0;  // highest order
@@ -64,18 +76,49 @@ struct rect_log_table {
   // the sorted tuples of coordinates of length 0..n, by length and then lexicographic
   LAPLACE_HD int size() const { return math::detail_mvnormal::tuples_upto(coords(), n); }
 
-  LAPLACE_HD int scratch_size() const {
+  LAPLACE_HD int scratch_size(bool narrow = false) const {
     namespace mn = math::detail_mvnormal;
-    if (n == 0) return math::mvn_rect_scratch(k);
+    if (n == 0) {
+      int s = math::mvn_rect_scratch(k);
+      if (narrow) {
+        const int nr = math::mvn_narrow_rect_scratch(k, 0);
+        if (nr > s) s = nr;
+      }
+      return s;
+    }
     const int N = 2 * n;
     const int bulk = mn::tuples_upto(k, N) + size() + math::mvn_rect_derivs_scratch(k, N);
     const int tail = heat_size(n + 1) + math::mvn_rect_log_derivs_scratch(k, N);
-    return bulk > tail ? bulk : tail;
+    int s = bulk > tail ? bulk : tail;
+    if (narrow) {
+      const int nr = heat_size(n + 1) + math::mvn_narrow_rect_scratch(k, N);
+      if (nr > s) s = nr;
+    }
+    return s;
   }
 
   // log F of (lo, hi], limits relative to the mean, V packed; out[size()], out[0] = log F.
   // With F = 0 the derivatives are NaN.
-  LAPLACE_HD double fill(const double* lo, const double* hi, const double* V, double* out, double* w) const {
+  LAPLACE_HD double fill(const double* lo, const double* hi, const double* V, double* out, double* w,
+                         bool narrow = false) const {
+    if (narrow) {
+      const double width = math::mvn_narrow_rect_width(k, lo, hi, V);
+      if (width > 0.0 && (k == 3 || width < narrow_box_width)) {
+        if (n == 0) {
+          double dummy[1];
+          out[0] = math::log_mvn_narrow_rect_log_derivs(k, 0, lo, hi, V, dummy, w);
+          return out[0];
+        }
+        out[0] = math::log_mvn_narrow_rect_log_derivs(k, 2 * n, lo, hi, V, w, w + heat_size(n + 1));
+        if (!(out[0] > -HUGE_VAL)) {
+          const int nt = size();
+          for (int q = 1; q < nt; ++q) out[q] = math::detail::quiet_nan();
+          return out[0];
+        }
+        heat(out, w);
+        return out[0];
+      }
+    }
     out[0] = math::log_mvn_rect(k, lo, hi, V, w);
     if (n == 0) return out[0];
     if (!(out[0] > -HUGE_VAL)) {
@@ -159,10 +202,14 @@ struct rect_log_table {
   }
 
   LAPLACE_HD void tail(const double* lo, const double* hi, const double* V, double* out, double* w) const {
+    math::log_mvn_rect_log_derivs(k, 2 * n, lo, hi, V, w, w + heat_size(n + 1));
+    heat(out, w);
+  }
+
+  LAPLACE_HD void heat(double* out, double* w) const {
     namespace mn = math::detail_mvnormal;
     const int m = coords(), np = k * (k + 1) / 2;
     double* const G = w;
-    math::log_mvn_rect_log_derivs(k, 2 * n, lo, hi, V, G, G + heat_size(n + 1));
     int R[5], t[10], u[12], R1[5], R2[5], t1[12], t2[12];
     for (int a = 1; a <= 2 * n; a += 2)  // d/dm = -d/dshift
       for (int q = mn::tuples_upto(k, a - 1); q < mn::tuples_upto(k, a); ++q) G[q] = -G[q];
@@ -223,7 +270,7 @@ LAPLACE_HD int colex_rank(int r, const int* t) {
 // is NaN or -inf and the upper one is NaN or +inf, censored otherwise. A record that is not valid (a NaN lower end with
 // a finite upper one, a NaN upper end with a finite lower one, a lower end above the upper, equal infinite ends, more
 // than max_censored censored components) gives NaN.
-template <bool Precision>
+template <bool Precision, bool Scaled = false>
 struct censored_gaussian {
   using base_type = observed_elliptical<Precision, gaussian_radial>;
   base_type base;
@@ -242,11 +289,16 @@ struct censored_gaussian {
     double* W = nullptr;    // n x d: weights of the entries of B_S in T^1 . u_S
     double* wmu = nullptr;  // n: weights of mu_S
     double* q0 = nullptr;   // k: F_oc' (y_o - mu_o) (precision)
+    int* is_interval = nullptr;  // d: 1 if component has two finite ends (Scaled)
+    double* m0r = nullptr;       // k: raw conditional mean (Scaled)
+    double* V0r = nullptr;       // k (k + 1) / 2: raw conditional covariance (Scaled)
+    double* E0 = nullptr;        // k: exp(-e_i) for censored components (Scaled)
+    double* gr = nullptr;        // m: raw gradient dpsi/du (Scaled)
   };
 
   LAPLACE_HD explicit censored_gaussian(int dim) : base(dim), d(dim) {}
 
-  LAPLACE_HD int param_size() const { return base.param_size(); }
+  LAPLACE_HD int param_size() const { return base.param_size() + (Scaled ? d : 0); }
   LAPLACE_HD int dir_size() const { return 0; }
 
   LAPLACE_HD int k_max() const { return d < max_censored ? d : max_censored; }
@@ -255,21 +307,24 @@ struct censored_gaussian {
     namespace mn = math::detail_mvnormal;
     const rect_log_table t{k_max(), order};
     const int m = t.coords(), k = k_max();
+    const int extra = Scaled ? (d + 1) / 2 + 2 * k + k * (k + 1) / 2 + m : 0;
     return base.unit_size(order) + (d + 1) / 2 + t.size() + (m * mn::tuples_upto(m, order - 1) + 1) / 2 + 2 * k + k * k +
-           d * d + d + 3 * k + k * (k + 1) / 2 + t.size() + t.scratch_size();
+           d * d + d + 3 * k + k * (k + 1) / 2 + t.size() + extra + t.scratch_size(Scaled);
   }
 
   // the vectors of the observed part, then: u; K_c' phi and Phi_c.' phi (d each); and
   //   covariance  F_c. Phi_S (k d)
   //   precision   P (k k), h = (F_oc' r)_S, q = F_oc' r_S, Phi_cc phi, Phi_cc' q0, P phi (k each), Phi_oc phi (d)
-  // and the derivatives of T^r, r = 1 .. order - 1
+  // and the derivatives of T^r, r = 1 .. order - 1 (and raw u_S of 9 numbers when Scaled)
   LAPLACE_HD int vec_size() const { return vec_size(5); }
-  LAPLACE_HD int vec_size(int order) const {
-    return off_t() + (order > 1 ? math::detail_mvnormal::tuples_upto(rect_log_table{k_max(), 0}.coords(), order - 1) - 1 : 0);
-  }
+  LAPLACE_HD int vec_size(int order) const { return off_raw(order) + (Scaled ? 9 : 0); }
 
   LAPLACE_HD bool active(const unit_type& u, int p) const {
-    if (!u.valid || (Precision && u.k > 0)) return true;  // the derivatives of a record that is not valid are NaN
+    if (!u.valid) return true;  // the derivatives of a record that is not valid are NaN
+    if constexpr (Scaled) {
+      if (p >= base.param_size()) return u.is_interval[p - base.param_size()] != 0;
+    }
+    if (Precision && u.k > 0) return true;
     return base.active(u, p);
   }
 
@@ -291,11 +346,15 @@ struct censored_gaussian {
       return q;
     };
     int* const state = reinterpret_cast<int*>(take((d + 1) / 2));
+    int* is_int = nullptr;
+    if constexpr (Scaled) is_int = reinterpret_cast<int*>(take((d + 1) / 2));
     const double* const upper = y + d;
+    const double inf = math::detail::pos_inf();
     int k = 0;
     bool valid = true;
     for (int i = 0; i < d; ++i) {
       state[i] = component_state(y[i], upper[i]);
+      if constexpr (Scaled) is_int[i] = (state[i] == 1 && y[i] > -inf && upper[i] < inf) ? 1 : 0;
       if (state[i] < 0) valid = false;
       if (state[i] == 1) ++k;
     }
@@ -306,6 +365,7 @@ struct censored_gaussian {
     unit_type u{};
     static_cast<typename base_type::unit_type&>(u) = base.prepare(y, par, g, order, w, state);
     u.valid = valid;
+    if constexpr (Scaled) u.is_interval = is_int;
     if (!valid || k == 0) return u;
 
     const int n = u.n, m0 = u.m0, m1 = u.m1;
@@ -322,6 +382,12 @@ struct censored_gaussian {
     u.C = take(k * k);
     u.W = take(d * d);
     u.wmu = take(d);
+    if constexpr (Scaled) {
+      u.m0r = take(k);
+      u.V0r = take(k * (k + 1) / 2);
+      u.E0 = take(k);
+      u.gr = take(m);
+    }
     double* const lo = take(k);
     double* const hi = take(k);
     double* const mean = take(k);
@@ -351,11 +417,28 @@ struct censored_gaussian {
     for (int i = 0; i < k; ++i) {
       if constexpr (Precision)
         for (int l = i; l < k; ++l) mean[i] -= u.Fi[(c0 + l) * n + c0 + i] * u.q0[l];
-      lo[i] = y[u.perm[c0 + i]] - mean[i];
-      hi[i] = upper[u.perm[c0 + i]] - mean[i];
+      if constexpr (!Scaled) {
+        lo[i] = y[u.perm[c0 + i]] - mean[i];
+        hi[i] = upper[u.perm[c0 + i]] - mean[i];
+      }
+    }
+    if constexpr (Scaled) {
+      const int pb = base.param_size();
+      for (int i = 0; i < k; ++i) {
+        const int comp = u.perm[c0 + i];
+        u.m0r[i] = mean[i];
+        u.E0[i] = u.is_interval[comp] ? math::exp(-par[pb + comp]) : 1.0;
+        lo[i] = y[comp] - mean[i] * u.E0[i];
+        hi[i] = upper[comp] - mean[i] * u.E0[i];
+        for (int j = 0; j <= i; ++j) {
+          const int ij = i * (i + 1) / 2 + j;
+          u.V0r[ij] = V[ij];
+          V[ij] *= u.E0[i] * u.E0[j];
+        }
+      }
     }
 
-    u.psi = table.fill(lo, hi, V, lex, p);
+    u.psi = table.fill(lo, hi, V, lex, p, Scaled);
     if (order == 0) return u;
     int t[5], v[6];
     u.T[0] = u.psi;
@@ -382,7 +465,18 @@ struct censored_gaussian {
     }
 
     // phi and C
-    const double* const gu = u.T + 1;
+    const double* gu = u.T + 1;
+    if constexpr (Scaled) {
+      const double* const T1 = u.T + 1;
+      for (int i = 0; i < k; ++i) {
+        u.gr[i] = T1[i] * u.E0[i];
+        for (int j = 0; j <= i; ++j) {
+          const int ij = i * (i + 1) / 2 + j;
+          u.gr[k + ij] = T1[k + ij] * u.E0[i] * u.E0[j];
+        }
+      }
+      gu = u.gr;
+    }
     auto G = [&](int i, int j) {
       return i == j ? gu[k + i * (i + 1) / 2 + i] : 0.5 * gu[k + (i > j ? i * (i + 1) / 2 + j : j * (j + 1) / 2 + i)];
     };
@@ -514,6 +608,23 @@ struct censored_gaussian {
         chain += dot(u.m, vA + off_t(), vC + off_u());
       }
     }
+    if constexpr (Scaled) {
+      const double* const T1 = u.T + 1;
+      for (int A = (S - 1) & S;; A = (A - 1) & S) {
+        const int B = S ^ A;
+        const double* const rA = A == 0 ? nullptr : v[A] + off_raw(u.order);
+        for (int i = 0; i < k; ++i) {
+          const double r = rA ? rA[i] : u.m0r[i];
+          s += T1[i] * r * scale_term(u, x, B, i, i, 0);
+          for (int j = 0; j <= i; ++j) {
+            const int ij = i * (i + 1) / 2 + j;
+            const double rv = rA ? rA[k + ij] : u.V0r[ij];
+            s += T1[k + ij] * rv * scale_term(u, x, B, k + ij, i, j);
+          }
+        }
+        if (A == 0) break;
+      }
+    }
     return l + s + chain;
   }
 
@@ -529,6 +640,34 @@ struct censored_gaussian {
   LAPLACE_HD int off_pp() const { return off_h0() + 3; }
   LAPLACE_HD int off_of() const { return off_pp() + 3; }
   LAPLACE_HD int off_t() const { return Precision ? off_of() + d : off_p() + 3 * d; }
+  LAPLACE_HD int off_raw(int order) const {
+    return off_t() +
+           (order > 1 ? math::detail_mvnormal::tuples_upto(rect_log_table{k_max(), 0}.coords(), order - 1) - 1 : 0);
+  }
+
+  LAPLACE_HD double scale_term(const unit_type& u, const double* const* x, int B, int c, int i, int j) const {
+    const int pb = base.param_size();
+    const int ci = u.perm[u.c0 + i];
+    const bool ai = u.is_interval[ci] != 0;
+    if (c < u.k) {
+      double s = u.E0[i];
+      for (int mask = B; mask > 0; mask &= mask - 1) {
+        const int q = base_type::first_bit(mask);
+        s *= ai ? -x[q][pb + ci] : 0.0;
+      }
+      return s;
+    }
+    const int cj = u.perm[u.c0 + j];
+    const bool aj = u.is_interval[cj] != 0;
+    double s = u.E0[i] * u.E0[j];
+    for (int mask = B; mask > 0; mask &= mask - 1) {
+      const int q = base_type::first_bit(mask);
+      const double xi = ai ? x[q][pb + ci] : 0.0;
+      const double xj = aj ? x[q][pb + cj] : 0.0;
+      s *= -(xi + xj);
+    }
+    return s;
+  }
 
   LAPLACE_HD void node(const unit_type& u, int S, const double* const* x, const double* const* v, double* vec) const {
     if (!u.valid) return;
@@ -638,6 +777,28 @@ struct censored_gaussian {
           for (int l = 0; l < k; ++l) du[i] -= J[0][l * k + i] * hC[l];
           for (int j = 0; j <= i; ++j)
             for (int l = 0; l < k; ++l) du[k + i * (i + 1) / 2 + j] += J[0][l * k + i] * J[1][l * k + j];
+        }
+        if (A == 0) break;
+      }
+    }
+
+    if constexpr (Scaled) {
+      double* const raw = vec + off_raw(u.order);
+      for (int q = 0; q < m; ++q) {
+        raw[q] = du[q];
+        du[q] = 0.0;
+      }
+      for (int A = S;; A = (A - 1) & S) {
+        const int B = S ^ A;
+        const double* const rA = A == S ? raw : A == 0 ? nullptr : v[A] + off_raw(u.order);
+        for (int i = 0; i < k; ++i) {
+          const double r = rA ? rA[i] : u.m0r[i];
+          du[i] += r * scale_term(u, x, B, i, i, 0);
+          for (int j = 0; j <= i; ++j) {
+            const int ij = i * (i + 1) / 2 + j;
+            const double rv = rA ? rA[k + ij] : u.V0r[ij];
+            du[k + ij] += rv * scale_term(u, x, B, k + ij, i, j);
+          }
         }
         if (A == 0) break;
       }

@@ -180,9 +180,8 @@ TEST_CASE("copula unit censored: ends at the border of the support") {
       {y0, nan_, y0, nan_},      // 4: gamma (NaN, NaN)
       {y0, -inf, y0, 0.0},       // 5: gamma (-inf, 0)
       {y0, -inf, y0, -1.0},      // 6: gamma (-inf, -1)
-      {y0, 1.0, y0, 2.0},        // 7: gamma (1, 2)
-      {y0, 2.0, y0, 1.0},        // 8: gamma (2, 1)
-      {nan_, nan_, nan_, nan_},  // 9: both components missing
+      {y0, 2.0, y0, 1.0},        // 7: gamma (2, 1)
+      {nan_, nan_, nan_, nan_},  // 8: both components missing
   };
   std::vector<mv_unit_test::Case> cs;
   cs.reserve(records.size());
@@ -213,12 +212,10 @@ TEST_CASE("copula unit censored: ends at the border of the support") {
     CHECK(std::isnan(out.d1[i][0]));
   }
   CHECK(std::isnan(out.value[7]));
-  CHECK(std::isnan(out.d1[7][0]));
-  CHECK(std::isnan(out.value[8]));
 
-  CHECK(out.value[9] == 0.0);
-  for (double t : out.d1[9]) CHECK(t == 0.0);
-  for (double t : out.d2[9]) CHECK(t == 0.0);
+  CHECK(out.value[8] == 0.0);
+  for (double t : out.d1[8]) CHECK(t == 0.0);
+  for (double t : out.d2[8]) CHECK(t == 0.0);
 }
 
 TEST_CASE("copula unit censored: records checked on the host") {
@@ -239,11 +236,10 @@ TEST_CASE("copula unit censored: records checked on the host") {
     return s;
   };
   CHECK(message(law2, with({0.5, 0.0, 0.5, 1.5}), 4) == "");
-  CHECK(message(law2, with({0.0, 1.0, 1.0, 1.0}), 4).find("both ends are finite") != std::string::npos);
   CHECK(message(law2, with({0.5, -inf, 0.5, -1.0}), 4).find("no value of the component's law") != std::string::npos);
   CHECK(message(law4, {-inf, -inf, -inf, -inf, 1.0, 1.0, 1.0, 1.0}, 8)
-            .find("has 4 components known on one side only, censored or binary; at most 3 are admitted") !=
-        std::string::npos);
+            .find("has 4 components known by an interval or on one side (counts, intervals, one-sided and binary ones "
+                  "together); at most 3 are admitted") != std::string::npos);
   CHECK(message(law2, {0.5, -inf, 0.5, inf, 0.3, nan_, 0.3, nan_}, 4).find("is missing in every unit") !=
         std::string::npos);
   CHECK(message(law2, with({nan_, 1.0, 1.0, 1.0}), 4).find("the lower end is NaN") != std::string::npos);

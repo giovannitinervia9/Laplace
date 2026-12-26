@@ -33,7 +33,7 @@ struct censored_component {
 };
 
 struct component_code {
-  static constexpr int invalid = -1, observed = 0, censored = 1, missing = 2, two_ends = 3, impossible = 4;
+  static constexpr int invalid = -1, observed = 0, censored = 1, missing = 2, impossible = 4;
 };
 
 template <class D>
@@ -75,8 +75,6 @@ void check_unit_records(const char* name, bool ends, int d, int n, int size, con
         if (lower[j] > upper[j]) refuse(where + "the lower end is above the upper one");
         refuse(where + "both ends are the same infinity");
       }
-      if (st == component_code::two_ends)
-        refuse(where + "both ends are finite and inside the support of the component's law; one side must be open in this version");
       if (st == component_code::impossible)
         refuse(where + (ends ? "no value of the component's law lies in the interval"
                              : "the value is not one of the component's law"));
@@ -102,8 +100,7 @@ void check_unit_records(const char* name, bool ends, int d, int n, int size, con
  * a lower end \f$-\infty\f$ or an upper end \f$+\infty\f$ leaves that side open. A component is missing when both
  * sides are open, a NaN lower end counting as open if the upper one is not finite.
  *
- * Over a copula the ends are on the scale of the response, and a component whose two ends are finite and inside the
- * support of its law is refused.
+ * Over a copula the ends are on the scale of the response.
  *
  * The law of the parameters, the start and the matrix structure are those of `D`. It declares no expected information.
  *
@@ -156,9 +153,8 @@ struct mv_censored_distrib : D {
    *
    * Throws `std::invalid_argument`, with the unit and the component, for a record without upper ends, a NaN lower end
    * with a finite upper one, a NaN upper end with a finite or infinite lower one, a lower end above the upper, equal
-   * infinite ends, both ends finite and inside the support of the component's law (over a copula), an interval
-   * containing no value of the component's law, a unit with more than `max_censored` censored components, or a
-   * component missing in every unit.
+   * infinite ends, an interval containing no value of the component's law, a unit with more than `max_censored`
+   * censored components, or a component missing in every unit.
    *
    * \param n Number of units.
    * \param size Doubles of a record.

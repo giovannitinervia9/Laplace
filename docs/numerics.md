@@ -22678,6 +22678,8 @@ On the limits of one side, the rows next to the crossing are no worse than the o
 
 **Tests.** Tests, gcc, on 5f507ff plus this change, 0 failed: the cases of the normal rectangle, the Gaussian-Laplace integral and the multivariate Gaussian and Student t laws, slow ones included, 69/69 (134060 assertions), and the kinked cases of the engine 27/27 (1386). The kinked criterion cases of the engine (`test_kinked_criterion`, `test_kinked_ep`, `test_vector_kinked_*`, 26 cases) print the same values at one thread as before the change. The new units are `tests/math/test_mvnormal_near_singular.cpp`, with bounds at three times the errors measured, and `tests/engine/test_kinked_collinear.cpp`.
 
+**On boxes 2.9 conditional standard deviations wide (2026-12-26).** On the boxes of `tools/reference/mvn_narrow_rect.py` whose intervals have that width (one to three coordinates, at most one open side), `log_mvn_rect_log_derivs()` has largest relative errors 5.1e-15, 2.2e-14, 1.7e-14, 4.0e-12, 6.2e-12, 4.6e-11, 3.8e-10, 2.6e-9 and 1.4e-8 at orders 0 to 8. The largest are at correlation 0.6; at 0, 0.4, 0.95 and 0.99 its derivatives of order 8 are within 5.8e-12 of those of `log_mvn_narrow_rect_log_derivs()`.
+
 ## Censored components of a multivariate Gaussian response (`distrib/mv_censored.hpp`, 2026-12-24)
 
 **What.** `mv_censored_distrib<D>`, D a multivariate Gaussian by covariance or by precision over a log-Cholesky factor. A unit gives a lower and an upper end per component: equal ends are an exact value, an infinite one a censored value on one side, NaN below with no finite end above a missing component. The log-likelihood of a unit is the density of its exact components plus psi, the logarithm of the probability of the rectangle of the censored ones given the exact ones, with conditional mean m and covariance V. At most three censored components per unit; more are refused when the model is built.
@@ -23496,3 +23498,69 @@ The law itself, cumulative / adjacent / sequential: log-probabilities 0.869 / 0.
 **Chosen:** test bounds about 1.5 times the measured errors.
 
 **Open.** No fit has used the law yet. CUDA was not run.
+## Counts and intervals in the Gaussian copula, and the probability of a narrow normal box (2026-12-26)
+
+**What.** A component of `elliptical_copula_distrib` with a Gaussian copula can be known to lie between two finite ends: a count (any discrete law of the library whose cdf has derivatives: `poisson`, `negbin2`, a zero-inflated count and the like), whose value is the response and needs no wrapper, or an interval (c1, c2] of a continuous law, through `mv_censored_distrib` over the copula. A count y is the event y - 1 < Y <= y. The unit contributes the log-density of its observed components plus the log-probability of all its events given them, one integral over the components known by an event. At most three components of a unit may be known by an event, counts, intervals, one-sided and binary ones together; the refusal gives their number and the limit. The Student t copula stays refused with such components.
+
+**How.** With z_a and z_b the normal scores of the two ends and X the Gaussian vector of the copula, X_k = z_a + delta_k T_k with delta_k = z_b - z_a turns the event into 0 < T_k <= 1, whose ends do not depend on the parameters. With m and V the conditional mean and covariance of these components and e_k = log delta_k (0 for a component known on one side), the probability is that of a fixed box for the mean m_i exp(-e_i) and the covariance V_ij exp(-e_i - e_j). The censored log-Cholesky Gaussian of the kernel takes the e_k as further parameters, and only units with such a component use this version of it. Nothing is a difference of probabilities; delta is a difference of two scores.
+
+**The probability.** New `log_mvn_narrow_rect_log_derivs()` (`math/mvn_narrow_rect.hpp`): the log-probability of a box in at most three coordinates and its derivatives in the shift, by a product rule of 16 Gauss-Legendre points on the coordinates with two finite limits and the moments of a truncated normal for at most one open coordinate. It applies when every interval is at most 3 standard deviations wide, each measured given the other coordinates. Against mpmath (`tools/reference/mvn_narrow_rect.py`, 172 boxes), largest relative error by order of the derivative, at 1, 2 and 4 threads:
+
+| k, open sides | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1, none | 1.4e-16 | 1.7e-16 | 1.7e-16 | 1.6e-11 | 4.3e-15 | 2.0e-11 | 4.6e-15 | 2.2e-11 | 7.4e-14 |
+| 2, none | 8.0e-15 | 3.9e-15 | 2.7e-15 | 2.3e-12 | 1.8e-13 | 5.8e-12 | 8.7e-12 | 2.3e-11 | 2.4e-10 |
+| 2, one | 2.7e-16 | 1.4e-14 | 1.2e-14 | 1.9e-12 | 1.7e-11 | 9.1e-11 | 2.7e-10 | 8.6e-10 | 2.5e-10 |
+| 3, none | 2.2e-15 | 8.5e-15 | 4.9e-15 | 3.8e-12 | 8.1e-14 | 1.5e-11 | 7.4e-13 | 3.4e-11 | 2.0e-12 |
+| 3, one | 1.7e-14 | 2.3e-14 | 2.4e-14 | 8.3e-13 | 5.0e-13 | 5.9e-13 | 1.1e-12 | 2.1e-12 | 6.4e-12 |
+
+**When it is used.** The table that a unit reads (derivatives to order 4 in the mean and the covariance, that is to order 8 in the shift) was computed by the routines that already existed (`log_mvn_rect()` with `log_mvn_rect_derivs()`) and by the new one, against mpmath, on 240 boxes (2 and 3 coordinates, 0 to 2 open sides, correlations 0.5, 0.95 and 0.99, widths 0.01 to 8). The existing routines lose digits only with the product of the widths, and are the better ones from 3 standard deviations on:
+
+| intervals | existing routines | narrow box |
+|---|---|---|
+| three, 0.01 wide | 1e-9 | 3e-15 |
+| three, 0.1 wide | 2e-12 | 3e-15 |
+| two, 0.01 wide | 3e-11 | 2e-15 |
+| any, 3 to 8 wide | 6e-14 | 1e-12 at 3 |
+| one, beside two open sides | 8e-13 | does not apply |
+
+Time of the table with three closed intervals, median in ms, one thread, on a machine with other work running: to order 0, 2 and 4 the existing routines take 0.6, 1.9 and 2.1, the narrow box 0.1, 0.35 and 3.2. A rule of 32 points up to 8 standard deviations was tried and dropped: never more accurate than the existing routines, and slower.
+
+**Accuracy of the unit**, gcc, against mpmath with 260 digits from the definition (`tools/reference/distrib_copula_interval.py`), in units of 2^-52 of the largest entry of the output, the same at 1, 2 and 4 threads:
+
+| Components; matrix | units | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| Gaussian, Poisson; free correlation | 5 | 2.5 | 6.0 | 16.4 | 30.3 | 14.9 | 25.9 |
+| Poisson, gamma, negative binomial; free correlation | 4 | 5.1 | 26.6 | 14.9 | 75.0 | 50.0 | 161.7 |
+| three Poisson; free correlation | 3 | 5.0 | 8.5 | 18.4 | 14.1 | 18.2 | 69.0 |
+| Weibull, Student t, gamma; free correlation; intervals | 4 | 5.9 | 43.7 | 127.9 | 551.1 | 336.1 | 1324.2 |
+| gamma, Student t, Gaussian; inverse of the matrix; intervals | 2 | 0.9 | 2.4 | 4.6 | 4.3 | 5.6 | 6.2 |
+
+The probabilities of a table of two Poisson counts add to 1 within 1e-12 and give the Poisson margins; a count beside a missing component gives its own log-mass within 1e-13; a zero-inflated count beside a Gaussian component gives back the Gaussian density when summed over the count, within 1e-12; an interval of Gaussian components gives the value of the censored multivariate Gaussian. In the engine a fit of two Poisson components to 200 units ends with a largest gradient entry of 1.0e-12, and gradient and Hessian agree with differences.
+
+**A count of large mean.** The width delta of its interval is about 1/sqrt(mean), and it is the difference of two scores of size 1 or more, so its relative error grows as 2^-52 sqrt(mean). One count alone against its own log-mass, at the mean and at 1 and 3 standard deviations from it: the value is within 2e-13 at means up to 1e6, 9e-11 at 1e10 and 9.4e-9 at 1e14; the first two derivatives, relative to 1/sqrt(mean) and 1/mean, within 7e-13, 1.3e-10 and 2.3e-9. The two scores were distinct at every mean tried, up to 1e14 (delta near 1e-7). They would coincide only for delta near 1e-16, a mean near 1e31; the event is then empty in double precision, and the unit gives minus infinity with NaN derivatives.
+
+**Time of a whole unit** with three equicorrelated Poisson counts, simulated units, one thread, on a machine with other work running (the two columns can be compared with each other, not with other tables):
+
+| mean | correlation | value | to the Hessian | outer pass, order 4 | Hessian, 95% of the units below |
+|---|---|---|---|---|---|
+| 1 | 0.3 | 0.30 / 0.10 | 0.94 / 0.38 | 1.47 / 2.87 | 1.76 / 0.64 |
+| 1 | 0.95 | 1.06 / 0.91 | 3.27 / 2.77 | 3.73 / 3.89 | 19.43 / 17.89 |
+| 1 | 0.99 | 1.64 / 1.57 | 4.82 / 4.71 | 5.40 / 5.44 | 28.96 / 28.90 |
+| 5 | 0.3 | 0.37 / 0.11 | 1.18 / 0.41 | 1.74 / 4.14 | 1.29 / 0.51 |
+| 5 | 0.95 | 0.91 / 0.17 | 2.91 / 0.59 | 3.76 / 4.42 | 4.80 / 0.51 |
+| 5 | 0.99 | 2.16 / 2.18 | 6.58 / 6.74 | 7.66 / 7.52 | 22.87 / 24.36 |
+| 20 | 0.3 | 0.38 / 0.10 | 1.20 / 0.41 | 1.73 / 3.98 | 1.27 / 0.51 |
+| 20 | 0.95 | 0.64 / 0.11 | 1.96 / 0.42 | 2.56 / 4.29 | 2.08 / 0.47 |
+| 20 | 0.99 | 0.95 / 0.12 | 2.89 / 0.47 | 3.48 / 4.52 | 2.34 / 0.58 |
+| 100 | 0.3 | 0.53 / 0.10 | 1.65 / 0.41 | 2.22 / 4.89 | 3.15 / 0.52 |
+| 100 | 0.95 | 0.65 / 0.12 | 2.04 / 0.49 | 2.65 / 4.66 | 2.36 / 0.57 |
+| 100 | 0.99 | 0.66 / 0.12 | 2.01 / 0.44 | 2.60 / 4.17 | 2.15 / 0.57 |
+
+Each cell gives the mean time in ms of 200 units with the existing routines alone / with the narrow box where the rule takes it. The narrow box makes the value and the Hessian 2.5 to 4 times faster at correlation 0.3, and 4 to 6 times at 0.95 and 0.99 when the counts are large enough for it to apply; the outer pass is 1.2 to 2.4 times slower where it does. At correlation 0.3 it therefore pays from 2 to 3 Hessians for each outer pass, at 0.95 with a mean of 20 or 100 from about 1. Where the intervals are wide given the other components (correlation 0.99, means up to 5) the two columns coincide and some units take tens of ms: up to 41 ms for the Hessian (mean 0.5, correlation 0.95). Two counts take at most 0.05 ms on average for the Hessian and 0.22 for the outer pass, the same in the two columns within the noise.
+
+**What did not change.** On the paths that existed before, the six outputs have the same bytes with the old and the new headers, one thread: Gaussian and Student t copulas with continuous laws, with and without missing components, censored and binary components (all the units of `distrib_copula_censored.csv`), and the censored multivariate Gaussian in both forms (all the units of `mv_unit_censored.csv`).
+
+**Chosen:** the narrow box with three components wherever it applies, at every order, since the value and the Hessian are asked far more often than the outer pass, and with one or two components when the narrowest interval is below 0.1 standard deviations; the existing routines otherwise. Test bounds of about twice the measured errors.
+
+**Open.** Two counts of 0, or two one-sided components, beside a third are left to the existing routines, whose time grows with strong correlations: 0.9 ms (median) at order 4 for the boxes above, up to 19 ms at correlation 0.95 and more. CUDA was not run.

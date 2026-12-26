@@ -1,5 +1,5 @@
 // elliptical_copula_distrib<E, D...>: Gaussian or Student t copula with heterogeneous
-// continuous univariate margins, and binary ones for the Gaussian copula, chosen at
+// continuous univariate margins, and discrete ones for the Gaussian copula, chosen at
 // runtime from the compiled list D...
 //
 // With normal scores z_k = Phi^-1(F_k(y_k; theta_k)), z = (z_1, ..., z_d),
@@ -147,12 +147,13 @@ constexpr void check_margin() {
 }
 
 // What a unit says of one component: a point of a continuous law, or the event a < Y <= b, of which `end` is the finite
-// side when the other is open for the law.
+// side when the other is open for the law, or `end = a` and `upper_end = b` when both ends are inside the support.
 enum class component_event : int { observed, left, right, two_ends, missing, impossible, invalid };
 
 struct component_reading {
   component_event event;
   double end;
+  double upper_end = 0.0;
 };
 
 // Reads the ends [lower, upper] of a component with law dk.
@@ -172,7 +173,7 @@ LAPLACE_HD component_reading read_component(const Dk& dk, double lower, double u
   if (open_below && open_above) return {component_event::missing, 0.0};
   if (open_below) return {component_event::left, b};
   if (open_above) return {component_event::right, a};
-  return {component_event::two_ends, 0.0};
+  return {component_event::two_ends, a, b};
 }
 
 LAPLACE_HD int component_code_of(component_event e) {
@@ -180,28 +181,30 @@ LAPLACE_HD int component_code_of(component_event e) {
   switch (e) {
     case component_event::observed: return code::observed;
     case component_event::left:
-    case component_event::right: return code::censored;
-    case component_event::two_ends: return code::two_ends;
+    case component_event::right:
+    case component_event::two_ends: return code::censored;
     case component_event::missing: return code::missing;
     case component_event::impossible: return code::impossible;
     default: return code::invalid;
   }
 }
 
-inline constexpr const char* one_sided_text = "components known on one side only, censored or binary";
+inline constexpr const char* known_by_event_text =
+    "components known by an interval or on one side (counts, intervals, one-sided and binary ones together)";
 
 }  // namespace detail_copula
 
 /**
  * \ingroup distrib_elliptical_copula
- * \brief Gaussian or Student t copula distribution with continuous univariate margins, and binary ones for the Gaussian
- * copula, selected from `D...`.
+ * \brief Gaussian or Student t copula distribution with continuous univariate margins, and discrete ones for the
+ * Gaussian copula, selected from `D...`.
  *
  * Models \f$Y = (Y_1, \dots, Y_d)\f$ whose normal scores \f$z_k = \Phi^{-1}(F_k(Y_k; \theta_k))\f$
  * follow a zero-mean multivariate Gaussian with correlation matrix \f$R(\eta)\f$ (covariance form
  * `mvgaussian1_distrib<S>` with `S::unit_diagonal`) or precision \f$Q(\eta) = R(\eta)^{-1}\f$
  * (precision form `mvgaussian2_distrib<S>` with `S::unit_diagonal_inverse`). All \f$P = \sum_k p_k + q\f$
- * parameters are stored in one dense vector \f$(\theta_1, \dots, \theta_d, \eta)\f$.
+ * parameters are stored in one dense vector \f$(\theta_1, \dots, \theta_d, \eta)\f$. At most three components of a
+ * unit may be known by an interval or on one side (counts, intervals, one-sided and binary ones together).
  *
  * With `mvstudent_t1_distrib<S>` or `mvstudent_t2_distrib<S>` the scores are
  * \f$z_k = T_\nu^{-1}(F_k(Y_k; \theta_k))\f$ and follow a multivariate Student t with \f$\nu\f$ degrees of
@@ -209,7 +212,7 @@ inline constexpr const char* one_sided_text = "components known on one side only
  *
  * \tparam E Elliptical coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, `mvstudent_t1_distrib<S>` or
  * `mvstudent_t2_distrib<S>`).
- * \tparam D Compiled list of continuous univariate margins, and binary ones for the Gaussian copula.
+ * \tparam D Compiled list of continuous univariate margins, and discrete ones for the Gaussian copula.
  */
 template <class E, class... D>
 struct elliptical_copula_distrib {
@@ -275,7 +278,6 @@ struct elliptical_copula_distrib {
         throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
       }
       margin[k] = codes[k];
-      check_discrete(k);
     }
   }
 
@@ -297,7 +299,6 @@ struct elliptical_copula_distrib {
         throw std::invalid_argument("elliptical_copula_distrib: margin code out of range");
       }
       margin[k] = c;
-      check_discrete(k);
       ++k;
     }
   }
@@ -333,7 +334,7 @@ struct elliptical_copula_distrib {
     requires(has_discrete)
   {
     detail_mv_unit::check_unit_records("elliptical_copula_distrib", false, dim(), n, size, record, unit,
-                                       detail_copula::one_sided_text,
+                                       detail_copula::known_by_event_text,
                                        [this](int j, double lower, double upper) {
                                          return component_state(j, lower, upper);
                                        });
@@ -622,18 +623,6 @@ struct elliptical_copula_distrib {
       });
     }
   }
-
- private:
-  void check_discrete(int k) const {
-    prototypes.visit_host(margin[k], [k](const auto& proto) {
-      using Dk = std::remove_cvref_t<decltype(proto)>;
-      if constexpr (Dk::kind == distrib_kind::discrete) {
-        if (proto.support_upper() - proto.support_lower() != 1.0)
-          throw std::invalid_argument("elliptical_copula_distrib: component " + std::to_string(k) +
-                                      " has a discrete law with more than two values, which is not in this version");
-      }
-    });
-  }
 };
 
 namespace detail_mv_unit {
@@ -642,7 +631,7 @@ template <class E, class... D>
   requires(!detail_copula::student_part<E>)
 struct censored_component<elliptical_copula_distrib<E, D...>> {
   static constexpr bool available = true;
-  static constexpr const char* counted = detail_copula::one_sided_text;
+  static constexpr const char* counted = detail_copula::known_by_event_text;
   static int state(const elliptical_copula_distrib<E, D...>& law, int j, double lower, double upper) {
     return law.component_state(j, lower, upper);
   }

@@ -122,6 +122,24 @@ where \f$A\f$ is the probability without coordinate \f$j\f$ and \f$G\f$ the prob
 
 Whenever the ranges are cut, over two and three coordinates, the value of \f$\log P\f$ from the nodes of the cumulants is compared with that of `log_mvn_rect()`. Where they differ by more than the larger of \f$10^{-9}\f$ and \f$4 \times 10^{-14} |\log P| / s^2\f$, with \f$s\f$ the smallest conditional standard deviation of the later coordinates, the cumulants and the derivatives are NaN, and \f$\log P\f$ is returned. The second term is the rounding error of the two values far in the tail. The same happens when no tilt was found for a piece that carries mass, so the cumulants never come from an equation left unsolved. In a scan of 8885 random rectangles over three coordinates with unequal correlations, limits as far as 100 standard deviations and at least one conditional standard deviation as small as \f$10^{-3}\f$, 29 were refused, all with \f$\log P < -143\f$.
 
+## Narrow boxes
+
+Defined in `<laplace/math/mvn_narrow_rect.hpp>`, \ref laplace::math::log_mvn_narrow_rect_log_derivs "log_mvn_narrow_rect_log_derivs()" computes \f$\log F\f$ and the derivatives of \f$\log F\f$ at shift \f$0\f$, of orders \f$1\f$ to \f$N\f$ (\f$N\f$ at most \f$12\f$), in the same order as `log_mvn_rect_log_derivs()`, for a box in \f$k \le 3\f$ coordinates, with \f$F(\delta) = \Pr(a + \delta < X \le b + \delta)\f$ as defined above. `log_mvn_rect_derivs()` divides differences of densities by the probability, so its relative error grows with the inverse of the product of the widths.
+
+`log_mvn_narrow_rect_log_derivs()` applies when the covariance \f$\Sigma\f$ is positive definite, no coordinate is free, at most one coordinate has one infinite limit and at least one has two finite limits, and every interval with two finite limits satisfies \f$(b_i - a_i) \sqrt{Q_{ii}} \le 3\f$ (`mvn_narrow_max_width`), where \f$Q = \Sigma^{-1}\f$ and \f$\sqrt{1 / Q_{ii}}\f$ is the standard deviation of \f$X_i\f$ given the other coordinates. \ref laplace::math::mvn_narrow_rect_width "mvn_narrow_rect_width()" returns the smallest of these widths, or \f$0\f$ when a condition fails; then `log_mvn_narrow_rect_log_derivs()` returns quiet `NaN`.
+
+The method uses a product rule of \f$16\f$ Gauss-Legendre points on each coordinate with two finite limits. The open coordinate, given the others, is a normal variable truncated on one side, whose moments are exact. At each node, \f$Q(x - \text{mean})\f$ is formed before the central moments are summed, so that a large \f$Q\f$ costs no digits. The derivatives follow from the cumulants with the formulas of the section before.
+
+Measured on \f$172\f$ boxes (`tools/reference/mvn_narrow_rect.py`), the largest relative error over the derivatives of each order is:
+
+| \f$k\f$, open sides | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1, none | \f$1.4 \times 10^{-16}\f$ | \f$1.7 \times 10^{-16}\f$ | \f$1.7 \times 10^{-16}\f$ | \f$1.6 \times 10^{-11}\f$ | \f$4.3 \times 10^{-15}\f$ | \f$2.0 \times 10^{-11}\f$ | \f$4.6 \times 10^{-15}\f$ | \f$2.2 \times 10^{-11}\f$ | \f$7.4 \times 10^{-14}\f$ |
+| 2, none | \f$8.0 \times 10^{-15}\f$ | \f$3.9 \times 10^{-15}\f$ | \f$2.7 \times 10^{-15}\f$ | \f$2.3 \times 10^{-12}\f$ | \f$1.8 \times 10^{-13}\f$ | \f$5.8 \times 10^{-12}\f$ | \f$8.7 \times 10^{-12}\f$ | \f$2.3 \times 10^{-11}\f$ | \f$2.4 \times 10^{-10}\f$ |
+| 2, one | \f$2.7 \times 10^{-16}\f$ | \f$1.4 \times 10^{-14}\f$ | \f$1.2 \times 10^{-14}\f$ | \f$1.9 \times 10^{-12}\f$ | \f$1.7 \times 10^{-11}\f$ | \f$9.1 \times 10^{-11}\f$ | \f$2.7 \times 10^{-10}\f$ | \f$8.6 \times 10^{-10}\f$ | \f$2.5 \times 10^{-10}\f$ |
+| 3, none | \f$2.2 \times 10^{-15}\f$ | \f$8.5 \times 10^{-15}\f$ | \f$4.9 \times 10^{-15}\f$ | \f$3.8 \times 10^{-12}\f$ | \f$8.1 \times 10^{-14}\f$ | \f$1.5 \times 10^{-11}\f$ | \f$7.4 \times 10^{-13}\f$ | \f$3.4 \times 10^{-11}\f$ | \f$2.0 \times 10^{-12}\f$ |
+| 3, one | \f$1.7 \times 10^{-14}\f$ | \f$2.3 \times 10^{-14}\f$ | \f$2.4 \times 10^{-14}\f$ | \f$8.3 \times 10^{-13}\f$ | \f$5.0 \times 10^{-13}\f$ | \f$5.9 \times 10^{-13}\f$ | \f$1.1 \times 10^{-12}\f$ | \f$2.1 \times 10^{-12}\f$ | \f$6.4 \times 10^{-12}\f$ |
+
 ## Accuracy
 
 See \ref accuracy "How accuracy is measured" for the error measures and for the reference generation. The bivariate references are one-dimensional integrals computed with mpmath at 40 and 50 digits, kept when the two agree to \f$10^{-30}\f$ relative. The one-factor references are one-dimensional integrals over the factor, and the trivariate references use Plackett's identity (Plackett, 1954) with the precision doubled until two runs agree to \f$10^{-30}\f$. The truncated moments are computed at 60 digits. The tests in `tests/math/test_mvnormal.cpp` bound the error of \f$\log P\f$ in five bins of its value: the absolute error for \f$\log P > -2.3\f$, \f$> -23\f$, \f$> -230\f$ and \f$> -2300\f$, and the error relative to \f$|\log P|\f$ below \f$-2300\f$.
@@ -252,8 +270,11 @@ Functions in this module are called as `laplace::math::NAME`.
 - \ref laplace::math::mvn_trunc_moment_scratch "mvn_trunc_moment_scratch()" — Workspace of `mvn_trunc_mean()` and `mvn_trunc_cov()`
 - \ref laplace::math::log_mvn_rect_log_derivs "log_mvn_rect_log_derivs()" — Derivatives of the log rectangle probability in the shift, through the cumulants
 - \ref laplace::math::mvn_rect_log_derivs_scratch "mvn_rect_log_derivs_scratch()" — Workspace of `log_mvn_rect_log_derivs()`
+- \ref laplace::math::log_mvn_narrow_rect_log_derivs "log_mvn_narrow_rect_log_derivs()" — Log rectangle probability and its derivatives in the shift for a narrow box
+- \ref laplace::math::mvn_narrow_rect_width "mvn_narrow_rect_width()" — Smallest interval width of a narrow box in conditional standard deviations
+- \ref laplace::math::mvn_narrow_rect_scratch "mvn_narrow_rect_scratch()" — Workspace of `log_mvn_narrow_rect_log_derivs()`
 
-The constants of the module are `bvn_genz_threshold` (\f$10^{-3}\f$), `mvn_max_dim` (19), `mvn_deriv_max_dim` (12), `mvn_default_lattice` (16381), `mvn_ts_half_nodes` (48), `mvn_tensor_max_dim` (4), `mvn_tensor_half_nodes_1` (96), `mvn_tensor_half_nodes_2` (48), `mvn_tilt` (`true`), `mvn_trunc_max_order` (12), `mvn_trunc_tensor_max_dim` (4), `mvn_trunc_tensor_half_nodes` (32), `mvn_trunc_tensor_half_nodes_3` (16), `mvn_trunc_tensor_half_nodes_high_order` (64), `mvn_trunc_tensor_half_nodes_high_order_1` (48) and `mvn_trunc_default_lattice` (65521).
+The constants of the module are `bvn_genz_threshold` (\f$10^{-3}\f$), `mvn_max_dim` (19), `mvn_deriv_max_dim` (12), `mvn_default_lattice` (16381), `mvn_ts_half_nodes` (48), `mvn_tensor_max_dim` (4), `mvn_tensor_half_nodes_1` (96), `mvn_tensor_half_nodes_2` (48), `mvn_tilt` (`true`), `mvn_trunc_max_order` (12), `mvn_trunc_tensor_max_dim` (4), `mvn_trunc_tensor_half_nodes` (32), `mvn_trunc_tensor_half_nodes_3` (16), `mvn_trunc_tensor_half_nodes_high_order` (64), `mvn_trunc_tensor_half_nodes_high_order_1` (48), `mvn_trunc_default_lattice` (65521), `mvn_narrow_max_dim` (3) and `mvn_narrow_max_width` (3).
 
 ## References
 

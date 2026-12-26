@@ -5,7 +5,6 @@
 #include <laplace/distrib/gamma1.hpp>
 #include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/mv_censored.hpp>
-#include <laplace/distrib/poisson.hpp>
 #include <laplace/pdmat/unstructured.hpp>
 
 #include <cmath>
@@ -85,7 +84,7 @@ TEST_CASE("copula unit binary: invalid values and NaN without may_miss give -inf
   CHECK(law.logpdf(st, y_nan, par) == -inf);
 }
 
-TEST_CASE("copula unit binary: host checks, discrete refusal and logpdf_dy_dk") {
+TEST_CASE("copula unit binary: host checks and logpdf_dy_dk") {
   const bin_only law3(corr(3), {0, 0, 0});
   const bin_only law4(corr(4), {0, 0, 0, 0});
   auto message = [](const bin_only& law, const std::vector<double>& r, int size) {
@@ -98,19 +97,9 @@ TEST_CASE("copula unit binary: host checks, discrete refusal and logpdf_dy_dk") 
   };
   CHECK(message(law3, {0.0, 1.0, 0.0, 0.5, 1.0, 0.0}, 3).find("not one of the component's law") != std::string::npos);
   CHECK(message(law4, {0.0, 1.0, 0.0, 1.0}, 4)
-            .find("has 4 components known on one side only, censored or binary; at most 3 are admitted") !=
-        std::string::npos);
+            .find("has 4 components known by an interval or on one side (counts, intervals, one-sided and binary ones "
+                  "together); at most 3 are admitted") != std::string::npos);
   CHECK(message(law3, {0.0, 1.0, 0.0, nan_, 1.0, 0.0}, 3) == "");
-
-  using po_cop = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::poisson_distrib, ld::gaussian1_distrib>;
-  std::string msg;
-  try {
-    const po_cop bad(corr(2), {0, 1});
-    (void)bad;
-  } catch (const std::invalid_argument& e) {
-    msg = e.what();
-  }
-  CHECK(msg.find("more than two values") != std::string::npos);
 
   const double par[6] = {0.3, 0.55, 0.8, 0.4, -0.3, 0.6};
   const double y[3] = {0.0, 1.0, 1.0};

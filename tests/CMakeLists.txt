@@ -46,6 +46,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_weighted_chi_square.cpp
   math/test_mvnormal.cpp
   math/test_mvnormal_near_singular.cpp
+  math/test_mvn_narrow_rect.cpp
   math/test_gaussian_laplace.cpp
   math/test_gaussian_laplace_cumulants.cpp
   math/test_gaussian_laplace_basin.cpp
@@ -265,6 +266,8 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_copula_unit_missing.cpp
   distrib/test_copula_unit_censored.cpp
   distrib/test_copula_unit_binary.cpp
+  distrib/test_copula_unit_interval.cpp
+  distrib/test_copula_unit_count.cpp
   distrib/test_student_copula_unit_missing.cpp
   distrib/test_copula_law.cpp
   distrib/test_student_copula_unit_covariance.cpp
@@ -404,6 +407,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_copula_missing.cpp
   engine/test_copula_censored.cpp
   engine/test_copula_binary.cpp
+  engine/test_copula_count.cpp
   engine/test_vector_start.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
