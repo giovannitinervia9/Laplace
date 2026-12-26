@@ -118,15 +118,15 @@ The structure gives the parameters of the matrix. Let \f$d\f$ be the number of c
 | `diagonal_structure()` | `sd[<coordinate>]` |
 | `unstructured_structure()` | `covariance[1]`, ..., \f$d(d + 1)/2\f$ free coordinates |
 | `factor_structure(m)` | `loading[<coordinate>,<factor>]`, then `unique_sd[<coordinate>]` |
-| any correlation of two coordinates, `ar1_correlation()` | `correlation`, with the link `atanh_map()` |
-| `compound_symmetry_correlation()`, \f$d > 2\f$ | `correlation`, between \f$-1/(d - 1)\f$ and 1, with the link `bounded_map()` |
+| `ar1_correlation()`; `unstructured_correlation()` and `toeplitz_correlation()`, \f$d = 2\f$ | `correlation`, with the link `atanh_map()` |
+| `compound_symmetry_correlation()` | `correlation`, between \f$-1/(d - 1)\f$ and 1, with the link `bounded_map()` |
 | `toeplitz_correlation()`, \f$d > 2\f$ | `correlation[1]`, ..., \f$d - 1\f$ free coordinates |
 | `unstructured_correlation()`, \f$d > 2\f$ | `correlation[1]`, ..., \f$d(d - 1)/2\f$ free coordinates |
-| `graph_correlation(pairs)`, \f$d > 2\f$ | `correlation[1]`, ..., one free coordinate per pair |
+| `graph_correlation(pairs)` | `correlation[1]`, ..., one free coordinate per pair |
 
 A law without a structure has `scaled_structure(unstructured_correlation())`. A correlation given as the structure itself is the whole matrix, with ones on its diagonal. For `mvstudent`, `sd` is a scale and not the standard deviation.
 
-A free coordinate runs over the real line, its link is the identity, and it is not an entry of the matrix; its meaning says which coordinates it belongs to. The free coordinates of a matrix are numbered by the rows of its lower triangle, whatever the order in which the pairs of a graph are given. In a factor structure the loading of coordinate \f$j\f$ on factor \f$j\f$ is positive and those of the coordinates before \f$j\f$ are zero and have no name.
+A free coordinate runs over the real line, its link is the identity, and it is not an entry of the matrix; its meaning says which coordinates it belongs to. This holds for a graph of two coordinates too: a value held or given as a start for its `correlation[1]` is on that free scale and is not a correlation. With every other correlation structure of two coordinates the value held for `correlation` is the correlation itself. The free coordinates of a matrix are numbered by the rows of its lower triangle, whatever the order in which the pairs of a graph are given. In a factor structure the loading of coordinate \f$j\f$ on factor \f$j\f$ is positive and those of the coordinates before \f$j\f$ are zero and have no name.
 
 The parameters that repeat over the coordinates also have a `bare_name`: `mu`, `sd`, `correlation`, `covariance`, `loading` or `unique_sd`. A setting on the bare name holds for every copy that has none of its own, so `hold("mu", 0.0)` holds the whole vector of means. The parameters of the margins of a copula have none.
 

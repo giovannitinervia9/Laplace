@@ -63,10 +63,14 @@ TEST_CASE("vector law: Gaussian and Student t with standard deviations and a cor
 }
 
 TEST_CASE("vector law: correlations") {
-  // of two coordinates: one number, whatever the structure
-  for (const auto& s : {lm::unstructured_correlation(), lm::ar1_correlation(), lm::compound_symmetry_correlation(),
-                        lm::toeplitz_correlation(), lm::graph_correlation({{2, 1}})})
+  // of two coordinates: one number, on the scale of the structure
+  for (const auto& s : {lm::unstructured_correlation(), lm::ar1_correlation(), lm::toeplitz_correlation()})
     CHECK(table_text(lm::mvgaussian_distrib(s), {"a", "b"}) == means_ab + correlation_ab);
+  CHECK(table_text(lm::mvgaussian_distrib(lm::compound_symmetry_correlation()), {"a", "b"}) ==
+        means_ab + "correlation: -1 to 1, bounded(-1, 1); correlation of a and b\n");
+  CHECK(table_text(lm::mvgaussian_distrib(lm::graph_correlation({{2, 1}})), {"a", "b"}) ==
+        means_ab +
+            "correlation[1]: -inf to inf, identity; free coordinate for b and a, not their correlation | correlation\n");
   CHECK(table_text(lm::mvgaussian_distrib(lm::graph_correlation({})), {"a", "b"}) == means_ab);
 
   // of several

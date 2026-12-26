@@ -80,11 +80,11 @@ inline void add_correlation(std::vector<described_parameter>& table, const struc
   const std::size_t size = coordinates.size();
   const auto pairs = s.name == "graph_correlation" ? graph_pairs(s, size) : decltype(graph_pairs(s, size)){};
   if (size < 2) return;
-  if (size == 2) {  // every correlation of two coordinates is one number; a graph may leave it at zero
-    if (s.name != "graph_correlation" || !pairs.empty())
-      add_single_correlation(table, -1.0, atanh_map(), "correlation of " + coordinates[0] + " and " + coordinates[1]);
-    return;
-  }
+  // of two coordinates it is one number, on the scale of the matrix in laplace/pdmat/; that of a graph is not its atanh
+  if (size == 2 && s.name != "graph_correlation")
+    return add_single_correlation(table, -1.0,
+                                  s.name == "compound_symmetry_correlation" ? bounded_map(-1.0, 1.0) : atanh_map(),
+                                  "correlation of " + coordinates[0] + " and " + coordinates[1]);
   if (s.name == "ar1_correlation")
     return add_single_correlation(table, -1.0, atanh_map(), "correlation of two consecutive coordinates");
   if (s.name == "compound_symmetry_correlation") {

@@ -109,9 +109,15 @@ void add_block_correlation(std::vector<described_parameter>& table, structure_de
                       "a graph correlation has at most " + std::to_string(detail_validate::graph_limit) +
                           " coordinates, and here there are " + std::to_string(coordinates.size()));
   // the parameters of the logarithm are named like those of the unrestricted correlation
-  const bool logarithm = s.name == "matrix_log_correlation";
-  detail_structure::add_correlation(table, logarithm ? unstructured_correlation() : s, coordinates);
-  s = lowered_correlation(s, coordinates.size());
+  std::vector<described_parameter> list;
+  detail_structure::add_correlation(list, s.name == "matrix_log_correlation" ? unstructured_correlation() : s, coordinates);
+  const structure_description lowered = lowered_correlation(s, coordinates.size());
+  if (lowered.name != s.name) {  // the parameters are those of the structure that is compiled
+    list.clear();
+    detail_structure::add_correlation(list, lowered, coordinates);
+  }
+  table.insert(table.end(), list.begin(), list.end());
+  s = lowered;
 }
 
 const structure_description& only_correlation(const structure_description& s) {
