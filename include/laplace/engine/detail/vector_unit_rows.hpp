@@ -38,10 +38,13 @@ namespace laplace::engine {
 
 namespace detail_vector {
 
+template <class D>
+concept has_unit_data_size = requires(const D& law) { law.unit_data_size(); };
+
 // Data fields of a unit's record after its d responses.
 template <class D>
 LAPLACE_HD int unit_data_size(const D& law) {
-  if constexpr (requires { law.unit_data_size(); }) return law.unit_data_size();
+  if constexpr (has_unit_data_size<D>) return law.unit_data_size();
   else return 0;
 }
 

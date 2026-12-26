@@ -52,6 +52,7 @@ TEST_CASE("engine unit values: bivariate Gaussian, complete and with missing com
 
 TEST_CASE("engine unit values: bivariate Gaussian with the second component censored") {
   using cens_t = ld::mv_censored_distrib<mvg1_t>;
+  static_assert(le::detail_vector::has_unit_data_size<cens_t> && !le::detail_vector::has_unit_data_size<mvg1_t>);
   auto c = vector_unit_test::make_model_mvgaussian1();
   auto& s = c.spec;
   std::vector<double> &lower = s.data_column[0], u1 = s.y, u2 = lower;
