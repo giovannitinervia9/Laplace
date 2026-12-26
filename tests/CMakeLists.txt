@@ -244,6 +244,10 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_student_t2.cpp
   distrib/test_mv_unit_multinomial.cpp
   distrib/test_multinomial_trials.cpp
+  distrib/test_ordinal_cell.cpp
+  distrib/test_ordinal_law.cpp
+  distrib/test_mv_unit_ordinal.cpp
+  distrib/test_mv_unit_ordinal_triples.cpp
   distrib/test_mv_unit_dirichlet.cpp
   distrib/test_structured_unit_student.cpp
   distrib/test_scaled_unit_gaussian.cpp

@@ -47,9 +47,10 @@ The \ref laplace::distrib::distrib_mv_param_kind "distrib_mv_param_kind" `kind` 
 | \ref distrib_mvstudent_t2 "mvstudent_t2" | \f$\mu\f$ (`vector`), \f$Q\f$ (`matrix`), \f$\nu\f$ (`scalar`, \f$(0, \infty)\f$) | \f$\mu\f$ | structure \f$\theta\f$, then \f$\nu\f$ |
 | \ref distrib_dirichlet "dirichlet" | \f$\mu\f$ (`simplex_vector`), \f$\phi\f$ (`scalar`, \f$(0, \infty)\f$) | \f$\mu\f$ | \f$\phi\f$ |
 | \ref distrib_multinomial "multinomial" | \f$\mu\f$ (`simplex_vector`) | \f$\mu\f$ | none |
+| \ref distrib_ordinal "ordinal" | `eta` (`vector`) | the \f$K - 1\f$ predictors | none |
 | \ref distrib_elliptical_copula "elliptical_copula" | `parameters` (`vector`) | \f$(\theta_0, \dots, \theta_{d-1}, \eta)\f$, then \f$\nu\f$ for the Student t copula | none |
 
-With one dense parameter, as in all seven distributions, `x` holds the coordinates of \f$\mu\f$ (additive log-ratio coordinates for `simplex_vector`) for the first six and \f$(\theta_0, \dots, \theta_{d-1}, \eta)\f$ (then \f$\nu\f$ for the Student t one) for the copula, while \f$\theta\f$ holds the structure's parameters (plus \f$\nu\f$ for the Student t), \f$\phi\f$ for the Dirichlet, and is empty for the multinomial and the copula.
+With one dense parameter, as in all eight distributions, `x` holds the coordinates of \f$\mu\f$ (additive log-ratio coordinates for `simplex_vector`) for the first six, the \f$K - 1\f$ predictors as they are for the ordinal law, and \f$(\theta_0, \dots, \theta_{d-1}, \eta)\f$ (then \f$\nu\f$ for the Student t one) for the copula, while \f$\theta\f$ holds the structure's parameters (plus \f$\nu\f$ for the Student t), \f$\phi\f$ for the Dirichlet, and is empty for the multinomial, the ordinal law, and the copula.
 
 ## State and scratch
 

@@ -27,13 +27,10 @@
 
 #include <laplace/bijector/alr.hpp>
 #include <laplace/core/config.hpp>
-#include <laplace/distrib/binomial.hpp>
+#include <laplace/distrib/detail/multinomial_common.hpp>
 #include <laplace/distrib/detail/simplex_common.hpp>
-#include <laplace/distrib/generic_quantile.hpp>
-#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/math/elementary.hpp>
-#include <laplace/math/stirling.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -207,21 +204,11 @@ struct multinomial_distrib {
    */
   LAPLACE_HD double logpmf(const state_type&, const double* y, const double* x) const {
     if (!in_support(y)) return -distrib_infinity;
-    constexpr double two_pi = 6.28318530717958647693;
     const double n = trials(y);
     if (n == 0.0) return 0.0;  // no trials: the only point of the support has probability one
-    double v = 0.5 * math::log(two_pi * n) + math::stirling_error(n), zero_mass = 0.0;
-    for (int j = 0; j < categories; ++j) {
-      const double lm = detail_simplex::log_probability(x, categories, j);
-      const double np = n * math::exp(lm);
-      if (y[j] == 0.0) {
-        zero_mass += np;
-        continue;
-      }
-      const double e = y[j] - np;
-      v -= 0.5 * math::log(two_pi * y[j]) + math::stirling_error(y[j]) + np * detail_binomial::deviance_unit(e / np);
-    }
-    return v - zero_mass;
+    const int d = categories;
+    return detail_simplex::multinomial_log_mass(
+        y, d, n, [x, d](int j) { return detail_simplex::log_probability(x, d, j); });
   }
 
   /**
@@ -348,7 +335,7 @@ struct multinomial_distrib {
    * \ingroup distrib_multinomial
    * \brief Draw one count vector \f$y\f$ from the multinomial law.
    *
-   * The counts of the categories \f$j = 1, \dots, d - 1\f$ are drawn in turn as conditional binomials, \f$Y_j \sim \operatorname{Bin}\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$, by inversion of the binomial distribution with distrib_quantile(). The uniform of category \f$j\f$ is the \f$j\f$-th draw of `counter_uniform_source{seed, unit}`. The last category takes the remaining trials, and a category takes zero once no trials are left. The probabilities are held in a buffer of 64 doubles, so \f$d \le 64\f$. A law with `size = 0` does not know \f$N\f$: every count is then NaN, and the overload that takes the number of trials is the one to call.
+   * The counts of the categories \f$j = 1, \dots, d - 1\f$ are drawn in turn as conditional binomials, \f$Y_j \sim \operatorname{Bin}\bigl(N - \sum_{i < j} Y_i,\, \mu_j / \sum_{i \ge j} \mu_i\bigr)\f$, by inversion of the binomial distribution with distrib_quantile(). The uniform of category \f$j\f$ is the \f$j\f$-th draw of `counter_uniform_source{seed, unit}`. The last category takes the remaining trials, and a category takes zero once no trials are left. The probabilities are formed in `y`, which the counts then replace. A law with `size = 0` does not know \f$N\f$: every count is then NaN, and the overload that takes the number of trials is the one to call.
    *
    * \param st Empty state from `theta_state()`.
    * \param x Dense additive log-ratio coordinates \f$\eta\f$ of length `categories - 1`.
@@ -378,23 +365,8 @@ struct multinomial_distrib {
    */
   LAPLACE_HD void rng(const state_type&, const double* x, std::uint64_t seed, std::uint64_t unit, double n,
                       double* y) const {
-    double mu[64];  // ponytail: d <= 64 on the device; a scratch argument if larger d appear
-    probabilities(x, mu);
-    counter_uniform_source src{seed, unit};
-    double left = n;
-    for (int j = 0; j + 1 < categories; ++j) {
-      const double u = open_unit_uniform(src);
-      double r = 0.0;
-      for (int i = j; i < categories; ++i) r += mu[i];  // the remaining mass as a sum
-      if (left > 0.0) {
-        const double p = mu[j] / r;
-        y[j] = p >= 1.0 ? left : distrib_quantile(binomial_distrib{p, left}, u);
-      } else {
-        y[j] = 0.0;
-      }
-      left -= y[j];
-    }
-    y[categories - 1] = left;
+    probabilities(x, y);
+    detail_simplex::draw_multinomial_counts(y, categories, n, seed, unit);
   }
 
   /**

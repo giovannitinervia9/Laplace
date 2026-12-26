@@ -1,0 +1,97 @@
+/**
+\defgroup distrib_ordinal Ordinal (cumulative, adjacent and sequential comparisons)
+\brief Discrete distribution of counts over \f$K \ge 2\f$ ordered categories under cumulative, adjacent, or sequential comparisons, with unit derivative kernels to order 5.
+
+Defined in `<laplace/distrib/ordinal.hpp>` as \ref laplace::distrib::ordinal_distrib "ordinal_distrib", in namespace `laplace::distrib`; including that header also provides its unit derivative kernels. It follows the interface of \ref distrib_multivariate "Multivariate". Every member except `start_value()` is marked `LAPLACE_HD` so it runs on host CPUs and inside Kokkos kernels on the device. Against `mpmath` references on `gcc`, unit outputs through order \f$4\f$ stay within \f$20\f$ units of \f$2^{-52}\f$ of the largest entry, and order-\f$5\f$ triple contractions stay within \f$70.5\f$ units except for two units with a cubic link of a parameter, at \f$179\f$ and \f$478\f$.
+
+## Classic form and parametrization
+
+In the classic ordinal regression models (McCullagh, 1980; Agresti, 2010), \f$N\f$ independent trials fall into \f$K \ge 2\f$ ordered categories with positive probabilities \f$\pi_1, \dots, \pi_K\f$ summing to \f$1\f$. The counts \f$y = (y_1, \dots, y_K)\f$ with \f$y_j \in \{0, 1, \dots, N\}\f$ and \f$\sum_{j=1}^K y_j = N\f$ have classic multinomial mass \f$p_{\mathrm{classic}}(y; N, \pi) = \frac{N!}{\prod_{j=1}^K y_j!} \prod_{j=1}^K \pi_j^{y_j}\f$. Substituting \f$\pi_j = p_j(\eta)\f$ in terms of \f$K - 1\f$ linear predictors \f$\eta = (\eta_1, \dots, \eta_{K-1}) \in \mathbb{R}^{K-1}\f$ gives the implemented mass and log-mass:
+\f[
+p(y; \eta) = \frac{N!}{\prod_{j=1}^K y_j!} \prod_{j=1}^K p_j(\eta)^{y_j},
+\qquad
+\ell(\eta; y) = \log N! - \sum_{j=1}^K \log y_j! + \sum_{j=1}^K y_j \log p_j(\eta).
+\f]
+Let \f$F\f$ be the inverse of the scalar `link` (`logit`, `probit`, `cauchit`, `cloglog`, or `loglog`, see \ref bijector_scalar "Scalar bijectors") and \f$S = 1 - F\f$. With `reverse` set to `false`, \f$G = F\f$ and \f$H = S\f$; with `reverse` set to `true`, \f$G = S\f$ and \f$H = F\f$. The \ref laplace::distrib::ordinal_comparison "ordinal_comparison" setting selects one of three comparisons:
+
+- `cumulative`: \f$G(\eta_k) = P(Y \le k)\f$ for \f$k = 1, \dots, K - 1\f$, giving \f$p_1 = G(\eta_1)\f$, \f$p_k = G(\eta_k) - G(\eta_{k-1})\f$ for \f$k = 2, \dots, K - 1\f$, and \f$p_K = H(\eta_{K-1})\f$.
+- `adjacent`: \f$G(\eta_k) = P(Y = k \mid Y \in \{k, k + 1\})\f$ for \f$k = 1, \dots, K - 1\f$, giving \f$p_k\f$ proportional to \f$\exp\!\bigl(\sum_{j=k}^{K-1} s \operatorname{logit} F(\eta_j)\bigr)\f$ (with an empty sum at \f$k = K\f$), where \f$s = -1\f$ when `reverse` is `true` and \f$s = 1\f$ otherwise.
+- `sequential`: \f$G(\eta_k) = P(Y = k \mid Y \ge k)\f$ for \f$k = 1, \dots, K - 1\f$, giving \f$p_k = G(\eta_k) \prod_{j < k} H(\eta_j)\f$ for \f$k = 1, \dots, K - 1\f$ and \f$p_K = \prod_{j=1}^{K-1} H(\eta_j)\f$.
+
+When \f$K = 2\f$, all three comparisons reduce to \ref distrib_binomial "the binomial distribution" with probability \f$G(\eta_1)\f$. The `adjacent` comparison with `logit` is \ref distrib_multinomial "the multinomial distribution" in other coordinates. Setting `reverse` to `true` with a link equals setting `reverse` to `false` with the mirrored link (`cloglog` and `loglog` exchanged, and the other three unchanged) evaluated at \f$-\eta\f$.
+
+## Parameters, domain, and support
+
+Construct `ordinal_distrib(categories, comparison, link, reverse = false, size = 0.0)`. Field `categories` holds \f$K \ge 2\f$, returned by `dim()` and `y_coord_size()`, and `size` holds \f$N \ge 1\f$, or \f$0\f$ when \f$N\f$ varies across units as the sum of counts. The struct sets `normalization = distrib_normalization::proper`, `kind = distrib_kind::discrete`, `n_params = 1`, `theta_size() = 0`, and `state_size() = 0`. Parameter `eta` has kind `distrib_mv_param_kind::vector` on \f$(-\infty, \infty)\f$ with `param_size(0)` equal to \f$K - 1\f$, `param_offset(0) = 0`, and `regularity = infinitely_smooth`. `theta_state()` returns an empty \ref laplace::distrib::ordinal_state "ordinal_state".
+
+Member `in_support(y)` checks that every \f$y_j\f$ is a non-negative integer and, when `size` is nonzero, that \f$\sum_{j=1}^K y_j = N\f$ (or has a finite sum when `size = 0`). Member `trials(y)` returns `size` if nonzero and \f$\sum_{j=1}^K y_j\f$ otherwise. As on \ref distrib_multinomial_trials "the multinomial trials section", with `size = 0` a unit with \f$N = 0\f$ has log-mass \f$0\f$ and zero derivatives, while `expected_info_dk()`, `mean()`, `covariance()`, and `rng(st, x, seed, unit, y)` return quiet `NaN`; \ref laplace::distrib::mv_unit_expected_info "mv_unit_expected_info(law, y, par, I, w)" computes the information of a unit from `y`, and `rng(st, x, seed, unit, n, y)` draws `n` trials.
+
+Every predictor \f$\eta_k\f$ must be finite, and `link` must be one of `logit`, `probit`, `cauchit`, `cloglog`, or `loglog`; any other link has no domain. For `cumulative`, the predictors must also be strictly increasing (\f$\eta_1 < \dots < \eta_{K-1}\f$), or strictly decreasing (\f$\eta_1 > \dots > \eta_{K-1}\f$) when `reverse` is `true`; equal predictors lie outside the domain. Outside the domain (regardless of which categories were observed) or outside the support, `logpmf()` returns \f$-\infty\f$, and every derivative of every order in `logpmf_dk()` and the unit kernels is exactly \f$0\f$, never `NaN`.
+
+## Log-mass, derivatives, and cumulative probabilities
+
+Member `logpmf(st, y, x)` returns \f$0\f$ for \f$N = 0\f$, the log-probability \f$\log p_j(\eta)\f$ of the observed category for \f$N = 1\f$, and the saddle-point form of \ref distrib_multinomial "the multinomial page" for \f$N > 1\f$. `logpmf_dk<0, A...>(st, y, x, idx, out, w)` evaluates dense derivative blocks up to order \f$A \le 2\f$ (higher orders do not compile, and calls with nonzero \f$\theta\f$-order return `false`). Higher orders are provided by the specialized evaluators of \ref distrib_mv_unit "Unit derivatives": `mv_unit_kernel<ordinal_distrib>` computes contractions of orders \f$3\f$ and \f$4\f$, and `mv_unit_triples<ordinal_distrib>` computes orders \f$4\f$ and \f$5\f$ along triples of directions, also through nonlinear parameter links.
+
+To prevent cancellation in `cumulative` comparisons, the log-probability \f$h(c, w) = \log(F(c) - F(c - w))\f$ of an inner category is evaluated directly from the larger predictor \f$c\f$ and the positive gap \f$w > 0\f$, never by subtracting two rounded probabilities:
+
+- `logit`: \f$\log F(c) + \log S(c - w) + \log(1 - e^{-w})\f$.
+- `cloglog`: \f$-e^{c-w} + \log\bigl(1 - \exp(-e^{c + M(w)})\bigr)\f$ with \f$M(w) = \log(1 - e^{-w})\f$, and `loglog` by the same formula reflected.
+- `cauchit`: \f$\log\bigl(\operatorname{atan2}(w, 1 + c(c - w)) / \pi\bigr)\f$.
+- `probit`: the standard normal density at the endpoint nearer to \f$0\f$ times an integral over the gap using a 32-node Gauss-Legendre rule, or \f$1\f$ minus the two tails when the interval contains \f$0\f$ and \f$w \ge 1\f$.
+
+Partials of \f$h\f$ in \f$(c, w)\f$ are evaluated to order \f$5\f$. Because each category touches at most two predictors, the cost of all derivatives in `cumulative` and `sequential` grows linearly with \f$K\f$ apart from the size of the outputs; in `adjacent`, every category depends on every predictor.
+
+## Expected information, probabilities, draws, moments, and starting values
+
+`expected_info_dk<0, 0>(st, slot_a, slot_b, ab, x, idx, out, w)` evaluates the packed lower triangle of the expected Fisher information over \f$\eta\f$ in closed form (order \f$0\f$ only; nonzero \f$\theta\f$-order or slots other than `(0, 0)` return `false`). Member `probabilities(x, p)` writes \f$p_1, \dots, p_K\f$, and `cumulative_probabilities(x, k, lower, upper)` writes both \f$P(Y \le k)\f$ and \f$P(Y > k)\f$ for \f$k \in \{1, \dots, K - 1\}\f$, each from its own formula or as a sum so that neither is computed as one minus the other.
+
+Member `rng(st, x, seed, unit, y)` (and the overload taking `n` before `y`) draws counts by conditional binomials as on \ref distrib_multinomial "the multinomial page", writing `NaN` counts outside the domain. Member `mean(theta, x, out)` writes \f$N p\f$, and `covariance(theta, x, out, w)` writes packed \f$N(\operatorname{diag} p - p p^\top)\f$ using \f$K\f$ doubles in `w`. On the host, `start_value(summary, theta, x)` computes the predictors \f$\eta\f$ at which the pooled proportions are reproduced exactly, maximizing the likelihood without explanatory variables; when any category has zero count, \f$1/2\f$ is added to every category count.
+
+## Accuracy
+
+See \ref accuracy "How accuracy is measured". References (`tools/reference/distrib_ordinal_cell.py`, `tools/reference/mv_unit_ordinal_reference.py`) were computed from the definition with `mpmath` (The mpmath development team, 2023). Over \f$90\f$ units covering the three comparisons, the five links, both values of `reverse`, \f$K \in \{3, 4\}\f$, \f$N \in \{1, 7, 20\}\f$, and probabilities down to \f$10^{-6}\f$, largest errors on `gcc` (identical at \f$1\f$ and \f$4\f$ threads; CUDA was not measured) in units of \f$2^{-52}\f$ of the largest entry of each output (`ulp1N`) are:
+
+| Comparison | Value | Gradient | Hessian | Third, matrix contraction | Third, direction | Fourth | Fourth, triples | Fifth, triples |
+|---|---|---|---|---|---|---|---|---|
+| `cumulative` | \f$1.78\f$ | \f$5.2\f$ | \f$4.52\f$ | \f$3.87\f$ | \f$5.87\f$ | \f$6.8\f$ | \f$10.4\f$ | \f$21.4\f$ |
+| `adjacent` | \f$1.16\f$ | \f$17.4\f$ | \f$6.05\f$ | \f$14.7\f$ | \f$17.3\f$ | \f$11.4\f$ | \f$15.8\f$ | \f$70.5\f$ |
+| `sequential` | \f$1.14\f$ | \f$2.19\f$ | \f$2.61\f$ | \f$7.08\f$ | \f$12.3\f$ | \f$9.88\f$ | \f$20\f$ | \f$478\f$ |
+
+The error of \f$478\f$, and one of \f$179\f$, occur on units with a cubic link of a parameter, where the terms of the sum are \f$202\f$ and \f$99\f$ times its result. On the same units, log-probabilities stay within \f$1.1\f$, probabilities within \f$2.5\f$, cumulative probabilities within \f$3.81\f$, and expected information within \f$6.18\f$. Partials of \f$h\f$ stay within \f$12.4\f$ through order \f$5\f$ on the scale of the largest partial of the order, and \f$31.2\f$ for the value itself (`probit`). Test bounds in `tests/distrib/test_ordinal_cell.cpp`, `tests/distrib/test_ordinal_law.cpp`, `tests/distrib/test_mv_unit_ordinal.cpp`, and `tests/distrib/test_mv_unit_ordinal_triples.cpp` are about \f$1.5\f$ times these measured maxima.
+
+## Example
+
+Evaluating `logpmf()` of a cumulative logit law inside a Kokkos kernel:
+
+\code{.cpp}
+#include <Kokkos_Core.hpp>
+#include <laplace/distrib/ordinal.hpp>
+
+void eval_ordinal(const Kokkos::View<const double**, Kokkos::LayoutRight>& y,
+                  const Kokkos::View<const double**, Kokkos::LayoutRight>& x,
+                  Kokkos::View<double*>& log_lik) {
+  constexpr int K = 4;
+  const int n = static_cast<int>(y.extent(0));
+  const laplace::distrib::ordinal_distrib dist(
+      K, laplace::distrib::ordinal_comparison::cumulative,
+      laplace::bijector::scalar_bijector_map::logit);
+  Kokkos::parallel_for(
+      "ordinal_eval", n, KOKKOS_LAMBDA(int i) {
+        const auto st = dist.theta_state(nullptr, nullptr);
+        log_lik(i) = dist.logpmf(st, &y(i, 0), &x(i, 0));
+      });
+}
+\endcode
+
+## Module types
+
+- \ref laplace::distrib::ordinal_distrib "ordinal_distrib" — ordinal categorical distribution of \f$N\f$ trials over \f$K\f$ ordered categories
+- \ref laplace::distrib::ordinal_state "ordinal_state" — empty state type returned by `theta_state()`
+- \ref laplace::distrib::ordinal_comparison "ordinal_comparison" — comparison type (`cumulative`, `adjacent`, or `sequential`)
+
+## References
+
+- P. McCullagh (1980), Regression Models for Ordinal Data, Journal of the Royal Statistical Society Series B, 42(2), 109–142. https://doi.org/10.1111/j.2517-6161.1980.tb01109.x
+- A. Agresti (2010), Analysis of Ordinal Categorical Data, 2nd edition, Wiley. https://doi.org/10.1002/9780470594001
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

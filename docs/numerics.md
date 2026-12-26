@@ -23450,3 +23450,49 @@ A call of order k computes the orders below it as well; the inverse of probit re
 **Chosen:** test bounds about 1.5 times the measured errors, separate for orders 0 to 4 and for 5 and 6.
 
 **Open.** CUDA was not run.
+
+## The ordinal law: cumulative, adjacent and sequential comparisons (2026-12-26)
+
+**What.** `ordinal_distrib`: K ordered categories, K - 1 predictors eta_k, links logit, probit, cauchit, cloglog, loglog, F the inverse of the link, G = F or 1 - F (`reverse`). Cumulative: G(eta_k) = P(Y <= k); adjacent: P(Y = k | Y in {k, k+1}); sequential: P(Y = k | Y >= k). Unit kernels to order 4 contracted along directions, orders 4 and 5 over triples of directions, expected information in closed form. Outside the domain (predictors that are not finite or, for the cumulative type, gaps that are not positive) the log-mass is -infinity and all derivatives are 0.
+
+**How.** Cumulative: the probability of an inner category is h(c, w) = log(F(c) - F(c - w)) as a function of the larger predictor and the gap, with a form of its own for each link, so that a narrow category or one in a tail keeps its digits (`detail/ordinal_cell.hpp`). Logit: log F(c) + log S(c - w) + log(1 - e^-w). cloglog and loglog: one double exponential of c + log(1 - e^-w). Cauchit: atan2(w, 1 + c(c - w)). Probit: the density at the end nearer to 0 times a Gauss-Legendre integral of 32 nodes over the gap, or 1 minus the two tails when 0 is inside and w >= 1. Cumulative and sequential types are sums of terms in one or two predictors. Adjacent: cumulants of the running sums of logit F(eta_k), by a recursion over the subsets of the directions, centred on the probabilities.
+
+**Accuracy**, gcc, the same at 1 and 4 threads, against mpmath from the definition (`tools/reference/distrib_ordinal_cell.py`, `mv_unit_ordinal_reference.py`), in units of 2^-52 of the largest entry of the output, 90 units (K = 3 and 4, N = 1, 7, 20, probabilities down to 1e-6):
+
+| comparison | value | d1 | d2 | c3 | C | n | d4, triples | d5, triples |
+|---|---|---|---|---|---|---|---|---|
+| cumulative | 1.78 | 5.2 | 4.52 | 3.87 | 5.87 | 6.8 | 10.4 | 21.4 |
+| adjacent | 1.16 | 17.4 | 6.05 | 14.7 | 17.3 | 11.4 | 15.8 | 70.5 |
+| sequential | 1.14 | 2.19 | 2.61 | 7.08 | 12.3 | 9.88 | 20 | 478 |
+
+The 478 and a 179 of the same column belong to units with a cubic link of a parameter: the summed terms are 202 and 99 times the result, so the error is about two units of the terms. The partials of h, orders 0 to 5, on the scale of the largest partial of the order with the gap as unit of w:
+
+| link | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| logit | 0.76 | 0.883 | 1.69 | 2.21 | 3.44 | 3.57 |
+| probit | 31.2 | 2.75 | 3.79 | 7.4 | 10.2 | 12.4 |
+| cauchit | 9.28 | 1.83 | 3.28 | 5.47 | 7.68 | 10.2 |
+| cloglog | 1.08 | 1.23 | 2.62 | 2.82 | 3.98 | 5.44 |
+| loglog | 3.21 | 1.04 | 1.76 | 2.82 | 3.98 | 7.38 |
+
+The law itself, cumulative / adjacent / sequential: log-probabilities 0.869 / 0.882 / 1.1, probabilities 1.59 / 2.5 / 1.55, cumulative probabilities 3.81 / 3.13 / 3.81, information 6.18 / 3.81 / 2.36. With K = 2 the three types agree with `binomial_distrib` within 1e-12, and the sequential one with the sum of its conditional binomials within 1e-11, for every link and both directions.
+
+**A defect found on the way.** The first derivative of log F of the cloglog, q = w/(e^w - 1), was formed as 1 + (q - 1) and lost the digits of q in the upper tail: 9309 units on the information of a sequential unit with probabilities 1e-6, 2.36 now.
+
+**The multinomial.** Its log-mass and its draw moved to `detail/multinomial_common.hpp`, shared with this law. The output of its three test units and a hexadecimal dump of 1500 units, 2 to 64 categories and up to 1e5 trials, are the same bytes before and after, at one thread. The draw no longer holds the probabilities in a buffer of 64.
+
+**Speed**, rough: from a local program that is not in the repository, on a machine with other builds running; one gcc thread, one trial, ns per unit for the value, orders to 2, orders to 4 with one direction:
+
+| law | K = 3 | K = 5 |
+|---|---|---|
+| cumulative logit | 78, 180, 423 | 90, 223, 710 |
+| cumulative probit | 103, 283, 584 | 137, 355, 889 |
+| adjacent logit | 71, 231, 1419 | 76, 656, 4825 |
+| adjacent probit | 446, 991, 2266 | 916, 2242, 6811 |
+| sequential logit | 80, 170, 297 | 110, 252, 508 |
+| sequential probit | 111, 354, 542 | 186, 608, 962 |
+| multinomial | 594, 3514, 3559 | 942, 6542, 6733 |
+
+**Chosen:** test bounds about 1.5 times the measured errors.
+
+**Open.** No fit has used the law yet. CUDA was not run.

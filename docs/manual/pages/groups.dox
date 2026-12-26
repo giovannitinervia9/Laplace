@@ -318,6 +318,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib_multivariate */
 /** \addtogroup distrib_multinomial
 \ingroup distrib_multivariate */
+/** \addtogroup distrib_ordinal
+\ingroup distrib_multivariate */
 /** \addtogroup distrib_elliptical_copula
 \ingroup distrib_multivariate */
 

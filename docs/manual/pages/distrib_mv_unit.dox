@@ -122,7 +122,7 @@ d_5[ab] = \sum_{t=0}^{T-1} c_t\, D^5 \ell[U_t, V_t, W_t, \xi_a, \xi_b] \quad (0 
 \f]
 Here \f$D^k \ell[u_1, \dots, u_k]\f$ is the derivative of order \f$k\f$ of \f$\ell\f$ along the \f$k\f$ directions. Each parameter may be a function \f$\theta_j = g_j(\eta_j)\f$ of one coordinate \f$\eta_j\f$, and the derivatives are then those in \f$\eta\f$: `prepare()` takes the table of the derivatives of orders \f$1\f$ to \f$5\f$ of the \f$g_j\f$, or `nullptr` when every \f$g_j\f$ is the identity.
 
-The concept \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" tells whether a law has this evaluator. The laws that have it are \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over `unstructured_pdmat<log_cholesky_bijector>`, \ref distrib_multinomial "multinomial_distrib", and \ref distrib_dirichlet "dirichlet_distrib".
+The concept \ref laplace::distrib::mv_unit_has_triples "mv_unit_has_triples" tells whether a law has this evaluator. The laws that have it are \ref distrib_mvgaussian1 "mvgaussian1", \ref distrib_mvgaussian2 "mvgaussian2", \ref distrib_mvstudent_t1 "mvstudent_t1", and \ref distrib_mvstudent_t2 "mvstudent_t2" over `unstructured_pdmat<log_cholesky_bijector>`, \ref distrib_multinomial "multinomial_distrib", \ref distrib_dirichlet "dirichlet_distrib", and \ref distrib_ordinal "ordinal_distrib".
 
 The formulas are those of the two directional routes above, taken over the subsets of the five directions. In the elliptical laws each entry of \f$\mu\f$ and \f$L\f$, each \f$\log L_{jj}\f$, and \f$\nu\f$ depends on one coordinate of \f$\eta\f$. The derivative of such an entry along a set \f$S\f$ of directions is therefore its derivative of order \f$|S|\f$ in that coordinate times the product of the directions' entries there, and the functions \f$g_j\f$ enter with no further chain rule. The value \f$\ell\f$ then follows from the \ref faa_di_bruno "Faà di Bruno" sum over the partitions of the five directions.
 
@@ -264,7 +264,7 @@ Over the matrix structures, microseconds per unit on one thread, gcc, the best o
 
 ## Module types and functions
 
-- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for the Gaussian and Student t laws over the matrix structures listed above, `multinomial_distrib`, `dirichlet_distrib`, `elliptical_copula_distrib<E, D...>` (with continuous or binary margins), and `mv_censored_distrib<elliptical_copula_distrib<E, D...>>`
+- \ref laplace::distrib::mv_unit_kernel "mv_unit_kernel\<D\>" — unit-derivative kernel defaulting to `mv_unit_block_kernel\<D\>` and specialized for the Gaussian and Student t laws over the matrix structures listed above, `multinomial_distrib`, `dirichlet_distrib`, `ordinal_distrib`, `elliptical_copula_distrib<E, D...>` (with continuous or binary margins), and `mv_censored_distrib<elliptical_copula_distrib<E, D...>>`
 - \ref laplace::distrib::mv_unit_block_kernel "mv_unit_block_kernel\<D\>" — general unit-derivative kernel reading distinct derivative entries from `logpdf_dk` or `logpmf_dk`
 - \ref laplace::distrib::mv_unit_has_expected_info "mv_unit_has_expected_info" — concept of a multivariate distribution exposing expected Fisher information blocks
 - \ref laplace::distrib::mv_unit_expected_info_scratch_size "mv_unit_expected_info_scratch_size()" — workspace size in doubles required by `mv_unit_expected_info()`
