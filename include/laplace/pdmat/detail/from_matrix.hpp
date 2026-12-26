@@ -1,10 +1,9 @@
 // Host helpers of params_from_matrix, the map from a target symmetric matrix
-// M_hat (packed lower triangle by rows) to parameters theta of a structure
-// (note/distrib_multivariate.md section 6, note/pdmat_structures.md section
-// 11). The result always lies inside the domain: correlations are clamped to
-// [-start_rho_max, start_rho_max] and eigenvalues floored at
-// start_eigen_floor times the largest, so that a start value is never at the
-// boundary.
+// M_hat (packed lower triangle by rows) to parameters theta of a structure.
+// The result always lies inside the domain: correlations are clamped to
+// [-start_rho_max, start_rho_max] and the eigenvalues of the correlation
+// matrix are floored at start_eigen_floor times the largest, so that a start
+// value is never at the boundary.
 #pragma once
 
 #include <laplace/bijector/matrix_log.hpp>
@@ -23,19 +22,20 @@ constexpr double start_eigen_floor = 1e-6;
 
 inline double clamp_rho(double r) { return std::clamp(r, -start_rho_max, start_rho_max); }
 
-// the diagonal of m, each entry at least start_eigen_floor times the largest
-// (all ones when none is positive)
-inline std::vector<double> floored_diagonal(int p, const double* m) {
+// the diagonal of m for a start: an entry that is positive and finite as it is, since variables in different units have
+// variances far apart; any other raised to start_eigen_floor times the largest (all ones when none is positive)
+inline std::vector<double> start_variances(int p, const double* m) {
   std::vector<double> d(p);
   double top = 0.0;
   for (int i = 0; i < p; ++i) top = std::max(top, d[i] = m[packed_index(i, i)]);
-  for (int i = 0; i < p; ++i) d[i] = top > 0.0 ? std::max(d[i], start_eigen_floor * top) : 1.0;
+  for (int i = 0; i < p; ++i)
+    if (!(d[i] > 0.0 && std::isfinite(d[i]))) d[i] = top > 0.0 ? std::max(d[i], start_eigen_floor * top) : 1.0;
   return d;
 }
 
-// the correlation matrix of m (packed), from its floored diagonal
+// the correlation matrix of m (packed), from start_variances()
 inline std::vector<double> correlation_of(int p, const double* m) {
-  const auto d = floored_diagonal(p, m);
+  const auto d = start_variances(p, m);
   std::vector<double> r(packed_size(p));
   for (int i = 0; i < p; ++i)
     for (int j = 0; j <= i; ++j) r[packed_index(i, j)] = i == j ? 1.0 : m[packed_index(i, j)] / std::sqrt(d[i] * d[j]);
@@ -75,6 +75,35 @@ inline bool floor_eigenvalues(int p, double* m) {
       m[packed_index(i, j)] = s;
     }
   return true;
+}
+
+// The floor of a start: m = D r D with D = diag(sd), sd from start_variances(), and the eigenvalues of the correlation
+// matrix r raised by floor_eigenvalues(). `changed` says whether D r D is no longer m.
+struct floored_correlation {
+  std::vector<double> sd, r;
+  bool changed = false;
+};
+
+inline floored_correlation floor_correlation(int p, const double* m) {
+  floored_correlation c{start_variances(p, m), std::vector<double>(packed_size(p)), false};
+  for (int i = 0; i < p; ++i) {
+    if (c.sd[i] != m[packed_index(i, i)]) c.changed = true;
+    c.sd[i] = std::sqrt(c.sd[i]);
+  }
+  for (int i = 0; i < p; ++i)
+    for (int j = 0; j <= i; ++j) c.r[packed_index(i, j)] = i == j ? 1.0 : m[packed_index(i, j)] / c.sd[i] / c.sd[j];
+  if (floor_eigenvalues(p, c.r.data())) c.changed = true;
+  return c;
+}
+
+// m after floor_correlation(), the entries of m themselves when nothing was raised
+inline std::vector<double> floored_matrix(int p, const double* m) {
+  const floored_correlation c = floor_correlation(p, m);
+  std::vector<double> v(m, m + packed_size(p));
+  if (c.changed)
+    for (int i = 0; i < p; ++i)
+      for (int j = 0; j <= i; ++j) v[packed_index(i, j)] = c.sd[i] * c.r[packed_index(i, j)] * c.sd[j];
+  return v;
 }
 
 // The loadings of the convention of detail/loadings.hpp (lower trapezoidal,

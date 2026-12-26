@@ -180,9 +180,20 @@ TEST_CASE("params_from_matrix: degenerate targets stay inside the domain") {
     lp::detail_pdmat::eigen_decreasing(p, back.data(), lam, V);
     return lam[p - 1] / lam[0];
   };
+  // the same on the correlation matrix of M(theta_hat), where the floor of the unstructured matrix acts
+  auto corr_spread = [&](const auto& s) {
+    std::vector<double> lam, V;
+    const auto back = matrix_of(s, params_of(s, m));
+    auto r = back;
+    for (int i = 0; i < p; ++i)
+      for (int j = 0; j <= i; ++j)
+        r[lp::packed_index(i, j)] /= std::sqrt(back[lp::packed_index(i, i)] * back[lp::packed_index(j, j)]);
+    lp::detail_pdmat::eigen_decreasing(p, r.data(), lam, V);
+    return lam[p - 1] / lam[0];
+  };
   const double floor = lp::detail_pdmat::start_eigen_floor;
-  CHECK(spread(lp::unstructured_pdmat<bj::log_cholesky_bijector>(p)) >= 0.5 * floor);
-  CHECK(spread(lp::unstructured_pdmat<bj::matrix_log_bijector>(p)) >= 0.5 * floor);
+  CHECK(corr_spread(lp::unstructured_pdmat<bj::log_cholesky_bijector>(p)) >= 0.5 * floor);
+  CHECK(corr_spread(lp::unstructured_pdmat<bj::matrix_log_bijector>(p)) >= 0.5 * floor);
   CHECK(spread(lp::unstructured_corr_pdmat(p)) >= 0.1 * floor);
   CHECK(spread(lp::unit_diagonal_scaled_pdmat<lp::unstructured_corr_pdmat>(lp::unstructured_corr_pdmat(p))) >= 1e-3 * floor);
   CHECK(finite(params_of(lp::factor_analytic_pdmat(p, 2), m)));

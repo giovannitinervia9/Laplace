@@ -173,13 +173,14 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed matrix \f$\hat{M}\f$.
    *
-   * Host-only function. When \f$R\f$ has unit diagonal, sets \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$
-   * from the floored diagonal (or their mean when \c common_scale is \c true), then calls
-   * `unit_structure.params_from_matrix()`, which reads \f$\hat{M}\f$ as a covariance and
-   * uses its correlations. When \f$R^{-1}\f$ has unit diagonal, forms the correlation matrix \f$P\f$
-   * of \f$\hat{M}\f$, without the floor on its positive diagonal entries, and floors
-   * the eigenvalues of \f$P\f$. It then sets \f$s_i = \frac{1}{2}\log (P^{-1})_{ii} - \frac{1}{2}\log \hat{M}_{ii}\f$
-   * (or their mean when \c common_scale is \c true) and passes \f$P\f$ to `unit_structure.params_from_matrix()`.
+   * Host-only function. Only a diagonal entry of \f$\hat{M}\f$ that is not positive is replaced,
+   * by \f$10^{-6}\f$ times the largest one (all ones if none is positive). When \f$R\f$ has unit
+   * diagonal, sets \f$s_i = \frac{1}{2}\log \hat{M}_{ii}\f$ (or their mean when \c common_scale
+   * is \c true), then calls `unit_structure.params_from_matrix()`, which reads \f$\hat{M}\f$ as
+   * a covariance and uses its correlations. When \f$R^{-1}\f$ has unit diagonal, forms the
+   * correlation matrix \f$P\f$ of \f$\hat{M}\f$ and floors the eigenvalues of \f$P\f$, then sets
+   * \f$s_i = \frac{1}{2}\log (P^{-1})_{ii} - \frac{1}{2}\log \hat{M}_{ii}\f$ (or their mean when
+   * \c common_scale is \c true) and passes \f$P\f$ to `unit_structure.params_from_matrix()`.
    *
    * \param m_hat Target symmetric \f$p \times p\f$ matrix in packed lower-triangular storage.
    * \param theta Output array of \c n_params() doubles inside the domain.
@@ -188,42 +189,30 @@ struct unit_diagonal_scaled_pdmat : pdmat_orders<unit_diagonal_scaled_pdmat<R>> 
    *
    * \see matrix(), pdmat
    */
-  // host, R with unit diagonal: s_i = log M_ii / 2 from the floored diagonal (their mean with
-  // common_scale), then R's own params_from_matrix, which reads m_hat as a
-  // correlation matrix
+  // host, R with unit diagonal: s_i = log M_ii / 2 (any non-positive diagonal
+  // entry replaced by 1e-6 times the largest; their mean with common_scale),
+  // then R's own params_from_matrix, which reads m_hat as a correlation matrix
   void params_from_matrix(const double* m_hat, double* theta) const {
     if constexpr (R::unit_diagonal) {
-      const auto d = detail_pdmat::floored_diagonal(dim, m_hat);
+      const auto d = detail_pdmat::start_variances(dim, m_hat);
       double mean = 0.0;
       for (int i = 0; i < dim; ++i) mean += 0.5 * std::log(d[i]) / dim;
       for (int i = 0; i < n_scales(); ++i) theta[i] = common_scale ? mean : 0.5 * std::log(d[i]);
       unit_structure.params_from_matrix(m_hat, theta + n_scales());
     } else {
-      // The diagonal is taken as it is: standard deviations in a ratio of 1e6 give entries in a ratio of 1e12, which the
-      // floor of the branch above would raise. Only an entry that is not positive takes the floored value.
-      const auto floored = detail_pdmat::floored_diagonal(dim, m_hat);
-      std::vector<double> root(dim);
-      for (int i = 0; i < dim; ++i) {
-        const double d = m_hat[packed_index(i, i)];
-        root[i] = std::sqrt(d > 0.0 ? d : floored[i]);
-      }
-      std::vector<double> r(packed_size(dim));  // the correlation matrix of m_hat
-      for (int i = 0; i < dim; ++i)
-        for (int j = 0; j <= i; ++j)
-          r[packed_index(i, j)] = i == j ? 1.0 : m_hat[packed_index(i, j)] / root[i] / root[j];
-      detail_pdmat::floor_eigenvalues(dim, r.data());
+      const auto c = detail_pdmat::floor_correlation(dim, m_hat);
       std::vector<double> lam, V;
-      detail_pdmat::eigen_decreasing(dim, r.data(), lam, V);
+      detail_pdmat::eigen_decreasing(dim, c.r.data(), lam, V);
       double mean = 0.0;
       for (int i = 0; i < dim; ++i) {
         double v = 0.0;
         for (int k = 0; k < dim; ++k) v += V[i * dim + k] * V[i * dim + k] / lam[k];  // the diagonal of the inverse of r
-        const double s = 0.5 * std::log(v) - std::log(root[i]);
+        const double s = 0.5 * std::log(v) - std::log(c.sd[i]);
         mean += s / dim;
         if (!common_scale) theta[i] = s;
       }
       if (common_scale) theta[0] = mean;
-      unit_structure.params_from_matrix(r.data(), theta + n_scales());
+      unit_structure.params_from_matrix(c.r.data(), theta + n_scales());
     }
   }
 

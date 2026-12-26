@@ -34,8 +34,11 @@
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/pdmat/detail/from_matrix.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace laplace::distrib::detail_mvgaussian {
@@ -374,24 +377,32 @@ LAPLACE_HD void rng(const S& s, const St& st, const double* mu, std::uint64_t se
   for (int k = 0; k < d; ++k) y[k] += mu[k];
 }
 
-// (host) theta from the sample covariance (divisor n), its eigenvalues
-// floored at pdmat's start floor, inverted for the precision form, through the
-// structure's params_from_matrix
+// (host) theta from the sample covariance (divisor n) through the structure's params_from_matrix: the eigenvalues of
+// the correlation matrix floored at pdmat's start floor, the standard deviations put back, the matrix inverted for the
+// precision form. A component whose variance is no more than the rounding of its mean is constant: variance 0.
 template <bool Prec, class S>
 void start_value(const S& s, const distrib_mv_sample_summary& sm, double* theta) {
   namespace dp = pdmat::detail_pdmat;
   const int d = s.dim;
   std::vector<double> m = sm.covariance;
-  dp::floor_eigenvalues(d, m.data());
+  for (int i = 0; i < d; ++i) {
+    const double mu = i < static_cast<int>(sm.mean.size()) ? sm.mean[i] : 0.0;
+    const double rounding = 2.0 * sm.count * std::numeric_limits<double>::epsilon() * std::fabs(mu);
+    if (!(m[packed_index(i, i)] <= rounding * rounding)) continue;
+    for (int j = 0; j < d; ++j) m[packed_index(std::max(i, j), std::min(i, j))] = 0.0;
+  }
   if constexpr (Prec) {
+    const dp::floored_correlation c = dp::floor_correlation(d, m.data());
     std::vector<double> lam, V;
-    dp::eigen_decreasing(d, m.data(), lam, V);
+    dp::eigen_decreasing(d, c.r.data(), lam, V);
     for (int i = 0; i < d; ++i)
       for (int j = 0; j <= i; ++j) {
         double t = 0.0;
         for (int k = 0; k < d; ++k) t += V[i * d + k] * V[j * d + k] / lam[k];
-        m[packed_index(i, j)] = t;
+        m[packed_index(i, j)] = t / c.sd[i] / c.sd[j];
       }
+  } else {
+    m = dp::floored_matrix(d, m.data());
   }
   s.params_from_matrix(m.data(), theta);
 }

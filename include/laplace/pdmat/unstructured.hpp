@@ -109,10 +109,12 @@ struct unstructured_pdmat : pdmat_orders<unstructured_pdmat<B>> {
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed matrix \f$\hat{M}\f$.
    *
-   * Host-only function. For \c partial_corr_bijector, scales \f$\hat{M}\f$ to a correlation
-   * matrix from its floored diagonal; then floors any eigenvalues below \f$10^{-6}\f$ times
-   * the largest (re-normalizing to unit diagonal for \c partial_corr_bijector when modified),
-   * and applies \c B::forward(). Exact up to rounding when no guard acts.
+   * Host-only function. Replaces any diagonal entry of \f$\hat{M}\f$ that is not positive by
+   * \f$10^{-6}\f$ times the largest (all ones if none is positive), forms the correlation
+   * matrix, floors any eigenvalues of the correlation matrix below \f$10^{-6}\f$ times its
+   * largest, and either re-normalizes to unit diagonal (\c partial_corr_bijector) or puts
+   * the standard deviations back (\c log_cholesky_bijector, \c matrix_log_bijector) before
+   * applying \c B::forward(). Exact up to rounding when no guard acts.
    *
    * \param m_hat Target symmetric \f$p \times p\f$ matrix in packed lower-triangular storage.
    * \param theta Output array of \c n_params() doubles inside the domain.
@@ -122,11 +124,17 @@ struct unstructured_pdmat : pdmat_orders<unstructured_pdmat<B>> {
    * \see matrix(), pdmat
    */
   // host: exact through the bijector's forward map, after flooring the
-  // eigenvalues (and, for partial_corr, scaling to unit diagonal)
+  // eigenvalues of the correlation matrix (and putting the standard deviations
+  // back, or re-normalizing to unit diagonal for partial_corr)
   void params_from_matrix(const double* m_hat, double* theta) const {
     namespace dp = detail_pdmat;
-    std::vector<double> v = is_partial_corr ? dp::correlation_of(dim, m_hat) : std::vector<double>(m_hat, m_hat + packed_size(dim));
-    if (dp::floor_eigenvalues(dim, v.data()) && is_partial_corr) v = dp::correlation_of(dim, v.data());
+    std::vector<double> v;
+    if constexpr (is_partial_corr) {
+      v = dp::correlation_of(dim, m_hat);
+      if (dp::floor_eigenvalues(dim, v.data())) v = dp::correlation_of(dim, v.data());
+    } else {
+      v = dp::floored_matrix(dim, m_hat);
+    }
     std::vector<double> w(b.scratch_size());
     b.forward(v.data(), theta, w.data());
   }

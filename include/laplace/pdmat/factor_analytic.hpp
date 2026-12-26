@@ -158,7 +158,7 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
   void params_from_matrix(const double* m_hat, double* theta) const {
     namespace dp = detail_pdmat;
     const int p = dim, d = n_factors;
-    const auto dg = dp::floored_diagonal(p, m_hat);
+    const auto dg = dp::start_variances(p, m_hat);
     const double top = *std::max_element(dg.begin(), dg.end()), low = dp::start_eigen_floor * top;
     std::vector<double> lam, V, A(p * d), e(m_hat, m_hat + packed_size(p)), psi(p);
     dp::eigen_decreasing(p, m_hat, lam, V);

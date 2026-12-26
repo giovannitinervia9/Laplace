@@ -109,8 +109,8 @@ void read_matrix(const block_law_entry& e, int d, std::vector<double> packed, st
 }
 
 // Writes into `free` the parameters of the diagonal matrix with the standard deviations `sd`, or `common` where the
-// structure has one scale. The scales are written and not read from a matrix, because params_from_matrix() raises a
-// variance below 1e-6 of the largest, which the units of an intercept and of a slope can ask for.
+// structure has one scale. The scales are written and not read from a matrix, so that they are exactly those asked for,
+// however far apart the units of an intercept and of a slope put them.
 void start_matrix(const block_law_entry& e, const std::vector<double>& sd, double common, std::vector<double>& free) {
   const int d = static_cast<int>(sd.size());
   const std::string& name = e.structure.name;

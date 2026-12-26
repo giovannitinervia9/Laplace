@@ -310,6 +310,7 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_matrix_log_corr.cpp
   pdmat/test_log_cholesky_map.cpp
   pdmat/test_params_from_matrix.cpp
+  pdmat/test_start_scales.cpp
   basis/test_bspline.cpp
   basis/test_cyclic_bspline.cpp
   basis/test_fourier.cpp
@@ -422,6 +423,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_copula_binary.cpp
   engine/test_copula_count.cpp
   engine/test_vector_start.cpp
+  engine/test_vector_start_scales.cpp
+  engine/test_vector_start_scales_corr.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp

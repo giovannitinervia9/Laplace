@@ -65,9 +65,9 @@ struct diagonal_pdmat : pdmat_orders<diagonal_pdmat> {
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed matrix \f$\hat{M}\f$.
    *
-   * Host-only function. Sets \f$\theta_i = \frac{1}{2}\log \hat{M}_{ii}\f$ after flooring
-   * diagonal entries at \f$10^{-6}\f$ times the largest diagonal entry (all ones if none
-   * is positive). Exact up to rounding on matrices of the structure when no guard acts.
+   * Host-only function. Sets \f$\theta_i = \frac{1}{2}\log \hat{M}_{ii}\f$, replacing only a
+   * diagonal entry that is not positive by \f$10^{-6}\f$ times the largest one (all ones if
+   * none is positive). Exact up to rounding on matrices of the structure when no guard acts.
    *
    * \param m_hat Target symmetric \f$p \times p\f$ matrix in packed lower-triangular storage.
    * \param theta Output array of \c n_params() doubles inside the domain.
@@ -76,9 +76,10 @@ struct diagonal_pdmat : pdmat_orders<diagonal_pdmat> {
    *
    * \see matrix(), pdmat
    */
-  // host: theta_i = log M_ii / 2, the diagonal floored (exact on matrix(theta))
+  // host: theta_i = log M_ii / 2, replacing only a non-positive diagonal entry
+  // by 1e-6 times the largest (exact on matrix(theta))
   void params_from_matrix(const double* m_hat, double* theta) const {
-    const auto d = detail_pdmat::floored_diagonal(dim, m_hat);
+    const auto d = detail_pdmat::start_variances(dim, m_hat);
     for (int i = 0; i < dim; ++i) theta[i] = 0.5 * std::log(d[i]);
   }
 

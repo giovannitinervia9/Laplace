@@ -1,0 +1,117 @@
+// Shared sample generator, model builder, and scale-invariance check for the
+// engine vector-response start-value scale tests.
+#pragma once
+
+#include "vector_fit_common.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace start_scales_test {
+
+namespace le = laplace::engine;
+namespace lo = laplace::optimizers;
+namespace lb = laplace::bijector;
+
+inline bool print_errors() {
+  const char* e = std::getenv("LAPLACE_PRINT_ERRORS");
+  return e && e[0] == '1';
+}
+
+struct sample {
+  std::vector<double> y;
+  std::vector<double> x;
+};
+
+inline sample make_sample(int d, double ratio, bool small_first, bool heavy, int n = 200) {
+  std::mt19937_64 gen(20261226);
+  std::normal_distribution<double> normal;
+  std::chi_squared_distribution<double> chi2(6.0);
+  sample out;
+  out.x.reserve(static_cast<std::size_t>(n));
+  out.y.reserve(static_cast<std::size_t>(n) * static_cast<std::size_t>(d));
+  for (int i = 0; i < n; ++i) {
+    out.x.push_back(normal(gen));
+    const double w = heavy ? std::sqrt(6.0 / chi2(gen)) : 1.0, common = normal(gen);
+    for (int a = 0; a < d; ++a) {
+      const double e = (0.7 * common + 0.7 * normal(gen)) * w;
+      const double unit = std::pow(ratio, static_cast<double>(small_first ? a : d - 1 - a) / (d - 1));
+      out.y.push_back(unit * (0.4 + (0.5 - 0.3 * a) * out.x.back() + e));
+    }
+  }
+  return out;
+}
+
+// Every parameter has its intercept; the means read x too.
+template <class Law, bool Heavy>
+inline le::row_model make_model(const Law& law, const std::vector<double>& y, const std::vector<double>& x) {
+  const std::vector<double> one(x.size(), 1.0);
+  const int d = law.dim();
+  const int P = d + d * (d + 1) / 2 + (Heavy ? 1 : 0);
+  le::row_model_spec s;
+  s.n_predictors = P;
+  s.distrib = 0;
+  s.response_dimension = d;
+  s.y = y;
+  s.n_global = P + d;
+  for (int k = 0; k < P; ++k) {
+    s.design.push_back(le::design_column(k, one, k));
+    if (k < d) s.design.push_back(le::design_column(k, x, P + k));
+    s.param_value.push_back(k);
+  }
+  if constexpr (Heavy) {
+    s.nodes = {vector_fit_test::make_link_node(P - 1, lb::scalar_bijector_map::log)};
+    s.param_value.back() = P;
+  }
+  s.distrib_instance = le::make_row_distrib_instance(law);
+  return le::build_row_model(s, P, 8);
+}
+
+template <class Law, bool Heavy, class Make>
+void check_scales(const char* name, Make make, int most_iterations) {
+  using list = le::distrib_list<Law>;
+  constexpr int n = 200;
+  int max_it = 0;
+  double worst = 0.0;  // largest relative distance of the shifted objective from the one at ratio 1
+  for (const int d : {2, 3}) {
+    const Law law = make(d);
+    double base_value = 0.0;
+    for (const double ratio : {1.0, 1e3, 3e3, 1e4, 1e6}) {
+      for (const bool small_first : {true, false}) {
+        if (ratio == 1.0 && !small_first) continue;
+        INFO(std::string(name), " d=", d, " ratio=", ratio, " ",
+             std::string(small_first ? "small first" : "large first"));
+        const sample data = make_sample(d, ratio, small_first, Heavy, n);
+        const le::row_model m = make_model<Law, Heavy>(law, data.y, data.x);
+        const std::vector<double> start = le::row_model_start_value<list>(m);
+        const lo::optimizer_vector x0 = vector_fit_test::vec(start);
+        le::row_model_objective<list> o(m, {});
+        const auto r = lo::newton_optimizer<>{}.run(o, x0);
+        CHECK(lo::optimizer_succeeded(r.status));
+        CHECK(r.iterations <= most_iterations);
+        max_it = std::max(max_it, r.iterations);
+        double log_scale = 0.0;
+        for (int a = 0; a < d; ++a) {
+          const double unit = std::pow(ratio, static_cast<double>(small_first ? a : d - 1 - a) / (d - 1));
+          log_scale += std::log(unit);
+        }
+        const double shifted = r.value - n * log_scale;
+        if (ratio == 1.0) base_value = shifted;
+        else {
+          const double e = std::fabs(shifted - base_value) / std::fabs(base_value);
+          CHECK(e <= 1e-12);
+          worst = std::fmax(worst, e);
+        }
+      }
+    }
+  }
+  if (print_errors()) std::printf("vector start scales %-32s max iterations %d, objective %.2e\n", name, max_it, worst);
+}
+
+}  // namespace start_scales_test

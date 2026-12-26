@@ -75,7 +75,7 @@ No product of the form \f$V(\partial_a W)V(\partial_b W)\f$ is formed. On this r
 
 `mean(mu, out)` copies \f$\mu\f$ into `out`, and `covariance(theta, out, w)` writes the packed \f$\Sigma\f$ from `structure.matrix()`, with `structure.scratch_size()` doubles in `w`.
 
-On the host, `start_value(summary, theta)` reads a \ref laplace::distrib::distrib_mv_sample_summary "distrib_mv_sample_summary", floors the eigenvalues of the sample covariance at \f$10^{-6}\f$ times the largest one, and maps the result to \f$\theta\f$ with `structure.params_from_matrix()` (see \ref pdmat "Positive definite structures").
+On the host, `start_value(summary, theta)` reads a \ref laplace::distrib::distrib_mv_sample_summary "distrib_mv_sample_summary", floors the eigenvalues of the sample correlation matrix at \f$10^{-6}\f$ times the largest one, puts the standard deviations back, and maps the result to \f$\theta\f$ with `structure.params_from_matrix()` (see \ref pdmat "Positive definite structures"). A component that is constant in the sample takes \f$10^{-6}\f$ times the largest variance.
 
 \anchor mvgaussian1_cdf
 ## Distribution function

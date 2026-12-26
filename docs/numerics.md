@@ -23722,3 +23722,35 @@ The fit that converges only with the bound stopped after one outer step at -21.9
 **Why a coefficient has no bound.** The logarithm of a standard deviation reads a variable whose values are within 0.001, so its coefficient is near 1000. Without a bound the six samples converge; with 5 given for that coefficient four of six use the whole budget of 200 steps, the farthest 58 above the optimum. `tests/engine/test_hyperparameter_step.cpp` holds one of them.
 
 **Open.** The bound does not make a flat criterion less flat: a search can still walk along it in steps of 5. CUDA was not run.
+## The floor of the starting values of a covariance matrix (2026-12-26)
+
+**What.** `params_from_matrix()` of the matrix structures and `start_value()` of the multivariate laws raised the eigenvalues of the sample covariance to 1e-6 of the largest one. The rule compares variances measured in the units of the variables: when the standard deviations are in a ratio of 1e3 or more, the smallest variance is below the floor although nothing is singular, and the variable of small scale starts with a standard deviation that is too large, by a factor of about 1e3 at a ratio of 1e6. Now the floor acts on the correlation matrix, and the standard deviations are put back after it.
+
+**How.** `floor_correlation()` (`include/laplace/pdmat/detail/from_matrix.hpp`) writes m = D r D with D = diag(sd). A variance that is positive and finite is taken as it is; one that is zero, negative or not finite becomes 1e-6 of the largest, as before. The eigenvalues of r are raised to 1e-6 of the largest of r. When nothing is raised the entries of m are used themselves, so that no rounding enters. It is used by `unstructured_pdmat`, by both cases of `unit_diagonal_scaled_pdmat` and by the starts of the multivariate laws; a law that reads the matrix as a precision inverts r and divides by the standard deviations. `start_value()` counts as zero a variance no larger than (2 n eps |mean|)^2, with n the number of units and eps = 2^-52: it is what rounding leaves of a constant component.
+
+**Measured.** Newton from the start of the library, at most 200 iterations; 200 units, one explanatory variable in each mean, dimensions 2 and 3, standard deviations in geometric progression with the given ratio between the extremes, the smallest first or last (at ratio 1 there is one order). Each cell gives the fits that do not converge and the largest number of iterations of those that converge.
+
+| law and coordinates of the matrix | ratio | fits | before | now |
+|---|---|---|---|---|
+| Gaussian, covariance, log-Cholesky | 1 | 2 | 0, 4 | 0, 4 |
+| | 1e3 | 4 | 0, 4 | 0, 4 |
+| | 1e4 | 4 | 2, 51 | 0, 4 |
+| | 1e6 | 4 | 2, 20 | 0, 4 |
+| Gaussian, precision, log-Cholesky | 1 | 2 | 0, 4 | 0, 4 |
+| | 1e3 | 4 | 0, 4 | 0, 4 |
+| | 1e4 | 4 | 1, 7 | 0, 4 |
+| | 1e6 | 4 | 2, 14 | 0, 4 |
+| Gaussian, standard deviations and correlation | 1 | 2 | 0, 4 | 0, 4 |
+| | 1e3 | 4 | 0, 5 | 0, 4 |
+| | 1e4 | 4 | 2, 128 | 0, 4 |
+| | 1e6 | 4 | 0, 161 | 0, 4 |
+| Student t, covariance, log-Cholesky | 1 | 2 | 0, 4 | 0, 4 |
+| | 1e3 | 4 | 0, 5 | 0, 4 |
+| | 1e4 | 4 | 2, 7 | 0, 4 |
+| | 1e6 | 4 | 2, 35 | 0, 4 |
+
+Of the 56 fits 13 did not converge before and all converge now, in 4 iterations.
+
+**Tests.** `tests/pdmat/test_start_scales.cpp` and `tests/engine/test_vector_start_scales*.cpp`, ratios up to 1e6. The matrix comes back from its parameters, each entry divided by its two standard deviations, within 1.8e-15 for log-Cholesky, for standard deviations and correlation and for the diagonal matrix, and within 3.6e-14 for the matrix logarithm (ratios up to 1e3 only). At ratio 1 the starts are the sample mean and covariance within 9.8e-16, relative; the objective at the optimum, less the logarithms of the scales, is the one of ratio 1 within 1.9e-15, relative. An earlier test of `unstructured_pdmat` on a singular matrix with a variance of zero asked for the smallest eigenvalue of the covariance relative to the largest; it now asks the same, with the same bound, of the correlation matrix, where the floor acts.
+
+**Open.** `factor_analytic_pdmat` keeps floors of its own on the covariance, and its starts fail from smaller ratios. With one factor and 3 or 4 variables (Gaussian, the same data) the fit converges at ratio 1 and in none of the 12 fits at ratios 1e3, 1e4 and 1e6: 9 use the 200 iterations and 3 stop with an objective between -5e72 and -1e190, which no positive definite matrix gives. Against high precision, at those points the covariance matrix is right within 2e-16 relative and its inverse is wrong by factors of 1e69 and more: Woodbury's identity cancels when a unique variance is far below its squared loading (their ratio is 1e85 to 1e204 there). The true objective at those points is larger than at the point before, or at the start, so an exact evaluation would have refused the steps. From the start of the standardized responses with the scales put back, the same 14 fits converge in 4 or 5 iterations. `reduced_rank_psdmat` and `weighted_sum_psdmat` keep their floors too and were not measured. CUDA was not run.

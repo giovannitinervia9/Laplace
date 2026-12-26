@@ -79,8 +79,8 @@ struct compound_symmetry_pdmat : pdmat_orders<compound_symmetry_pdmat> {
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed covariance matrix \f$\hat{M}\f$.
    *
-   * Host-only function. Forms the correlation matrix of \f$\hat{M}\f$ after flooring
-   * diagonal entries at \f$10^{-6}\f$ times the largest, averages the off-diagonal
+   * Host-only function. Forms the correlation matrix of \f$\hat{M}\f$ (replacing only a
+   * diagonal entry that is not positive by \f$10^{-6}\f$ times the largest one), averages the off-diagonal
    * correlations to obtain \f$\rho\f$, clamps \f$u = (\rho - a)/(1 - a)\f$ with
    * \f$a = -1/(p - 1)\f$ to \f$[0.005, 0.995]\f$, and sets \f$\theta_0 = \log(u/(1 - u))\f$
    * (or \f$0.0\f$ for \f$p = 1\f$).

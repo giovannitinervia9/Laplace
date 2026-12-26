@@ -319,8 +319,8 @@ struct toeplitz_pdmat : pdmat_orders<toeplitz_pdmat> {
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed covariance matrix \f$\hat{M}\f$.
    *
-   * Host-only function. Forms the correlation matrix of \f$\hat{M}\f$ after flooring
-   * diagonal entries at \f$10^{-6}\f$ times the largest, averages each subdiagonal \f$k\f$
+   * Host-only function. Forms the correlation matrix of \f$\hat{M}\f$ (replacing only a
+   * diagonal entry that is not positive by \f$10^{-6}\f$ times the largest one), averages each subdiagonal \f$k\f$
    * to obtain \f$m_k\f$, recovers partial autocorrelations \f$\varphi_k\f$ via the
    * Durbin-Levinson recursion (Durbin, 1960), clamps each to \f$[-0.99, 0.99]\f$, and
    * sets \f$\theta_{k-1} = \operatorname{atanh}\varphi_k\f$.
