@@ -33,12 +33,10 @@ TEST_CASE("fit: the progress function sees both searches and changes no number")
   CHECK(std::ranges::is_sorted(seen, {}, &lm::fit_progress::elapsed_seconds));
 }
 
-TEST_CASE("fit: an exception of the progress function reaches the caller unchanged, and a stop is refused by name") {
+TEST_CASE("fit: an exception of the progress function reaches the caller unchanged") {
   const linear_data d(40);
   const auto m = model_description_test::linear_regression();
   CHECK_THROWS_WITH_AS(
       lm::fit(m, d.table, {}, [](const lm::fit_progress&) -> lm::fit_request { throw std::invalid_argument("mine"); }), "mine",
       std::invalid_argument);
-  CHECK(error_of([&] { lm::fit(m, d.table, {}, [](const lm::fit_progress&) { return lm::fit_request::stop; }); }).code() ==
-        code::unsupported_combination);
 }

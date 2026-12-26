@@ -33,7 +33,7 @@ struct fit_progress {
 /// \brief The answer of a callback.
 enum class fit_request {
   proceed,  ///< go on
-  stop      ///< end the fit
+  stop      ///< end the fit at the last point that a search accepted
 };
 
 /// \ingroup model_fits
@@ -45,16 +45,16 @@ using fit_progress_callback = std::function<fit_request(const fit_progress&)>;
 /// \brief Fits a model.
 ///
 /// It follows check(): the route, the roles and the options are those of the plan. A fit that does not converge is
-/// returned with a certificate that says so. Kokkos must be initialized.
+/// returned with a certificate that says so, and so is one that `progress` stops: fit_certificate::stopped_by_request is
+/// then `true`, the state is `not_converged`, and the estimates are the last accepted point. Kokkos must be initialized.
 /// \param model The model.
 /// \param data Its data, which the result does not keep.
 /// \param options The options.
 /// \param progress Called after each step; empty: nothing is called.
 /// \return The fitted model.
 /// \throw laplace::model::model_error For what check() refuses, for a start that names nothing, for a number of threads
-///   other than that of the program (code `not_applicable`), when Kokkos is not initialized (`missing_statement`), when
-///   `progress` asks to stop (`unsupported_combination`: not in this version), and for a model that the engine refuses
-///   although check() accepted it (`internal_error`).
+///   other than that of the program (code `not_applicable`), when Kokkos is not initialized (`missing_statement`), and
+///   for a model that the engine refuses although check() accepted it (`internal_error`).
 fitted_model fit(const model_description& model, const data_table& data, const fit_options& options = {},
                  const fit_progress_callback& progress = {});
 

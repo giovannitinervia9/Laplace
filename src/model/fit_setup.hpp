@@ -72,6 +72,7 @@ struct fit_outcome {
   std::optional<optimizers::optimizer_report> criterion_search;
   search_summary coefficient_search;
   bool coefficient_search_ended_well = true;
+  bool stopped = false;  // the progress function asked for it
   numbers x, u;
   double value = nan;        // of what was minimized
   double conditional = nan;  // the log-likelihood at x

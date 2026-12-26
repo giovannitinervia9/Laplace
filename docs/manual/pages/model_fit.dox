@@ -93,7 +93,7 @@ A standard error is NaN when it does not exist: for a held value, a coefficient 
 |---|---|
 | `converged` | the searches converged, and the curvature in the coefficients and that of the criterion are positive definite |
 | `boundary` | as `converged`, but the criterion no longer changes along some coordinates, listed in `boundary` |
-| `not_converged` | a search ended before a minimum |
+| `not_converged` | a search ended before a minimum, or the progress function asked to stop |
 | `unknown` | the searches ended well, but one of the matrices has no factor, or the data and the penalties leave some coefficients free |
 
 `reason` is a sentence, and `events` counts what happened on the way and the tables do not show: steps with a modified curvature, integrals that were approximated, points where the criterion had no value.
@@ -132,7 +132,9 @@ An interval of this kind does not depend on the scale of \f$t\f$, and it is not 
 
 ## Progress
 
-The fourth argument of `fit()` is called on the calling thread after each step of a search, with the search, the number of the step, the value and the decrement. An exception that it throws ends the fit and reaches the caller. The answer `stop` is refused in this version. With a penalty that has kinks and a marginal criterion, only the steps of the search over the criterion are reported.
+The fourth argument of `fit()` is called on the calling thread after each step of a search, with the search, the number of the step, the value and the decrement. An exception that it throws ends the fit and reaches the caller. The function answers `fit_request::proceed` to go on, or `fit_request::stop`. With a penalty that has kinks and a marginal criterion, only the steps of the search over the criterion are reported.
+
+The answer `stop` ends the fit at the last point that the search accepted; the function is not called again and no other start is tried. The certificate has `stopped_by_request` equal to `true`, the state `not_converged` and a reason that says so. The estimates, `row_table()` and `predict()` are at that point; there are no standard errors, and the two covariances are refused. A stop before the criterion has a value returns the starting values, and the value of the criterion is then infinite. Components are not renumbered by their mean after a stop. `start_from()` gives the estimates as the starts of another fit, which goes on from there.
 
 ## Refusals
 

@@ -128,6 +128,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     if (!o.criterion_hessian.empty()) c.criterion_curvature = w.curvature;
   }
   c.starts_tried = o.starts_tried;
+  c.stopped_by_request = o.stopped;
   c.events = s.events;
   std::ranges::move(events_of(o), std::back_inserter(c.events));
   if (marginal && s.starts.size() == 1 && o.starts_tried == 2)
@@ -167,9 +168,10 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   };
   const bool search_ended_well =
       marginal ? optimizers::optimizer_succeeded(o.criterion_search->status) : o.coefficient_search_ended_well;
-  if (!search_ended_well) {
-    say(not_converged, marginal ? ending_text(*c.criterion_search, "the criterion")
-                                : ending_text(c.coefficient_search, "the coefficients"));
+  if (o.stopped || !search_ended_well) {
+    say(not_converged, (o.stopped ? "The progress function asked to stop the fit. " : "") +
+                           (marginal ? ending_text(*c.criterion_search, "the criterion")
+                                     : ending_text(c.coefficient_search, "the coefficients")));
   } else if (!std::isfinite(o.value) || !std::isfinite(c.coefficient_search.value)) {
     say(unknown, "The function minimized has no finite value when it is computed again at the estimate");
   } else if (std::isnan(c.coefficient_search.decrement) || (marginal && std::isnan(c.criterion_search->decrement))) {

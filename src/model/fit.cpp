@@ -24,6 +24,7 @@ using optimizers::optimizer_point;
 using optimizers::optimizer_vector;
 
 // Calls the user's function after each step of a search, and keeps the exception that it throws apart from the engine's.
+// Once it has asked to stop it is not called again, and every search answers its first step with the same request.
 class progress_caller {
  public:
   explicit progress_caller(const fit_progress_callback& f) : call_(f), began_(std::chrono::steady_clock::now()) {}
@@ -31,25 +32,27 @@ class progress_caller {
   optimizers::optimizer_trace trace(fit_phase phase) {
     if (!call_) return {};
     return [this, phase](const optimizers::optimizer_trace_point& p) {
+      if (stopped_) return optimizers::optimizer_request::stop;
       if (phase == fit_phase::coefficient_search && p.iteration == 1) ++searches_;
       try {
-        if (call_({.phase = phase, .iteration = p.iteration, .coefficient_searches = searches_, .value = p.value,
-                   .decrement = p.decrement, .elapsed_seconds = seconds()}) == fit_request::stop)
-          throw model_error(code::unsupported_combination, {}, "a fit cannot be stopped in this version",
-                            "Set a budget with the option `iteration_budget`, or throw an exception to abandon the fit");
+        stopped_ = call_({.phase = phase, .iteration = p.iteration, .coefficient_searches = searches_, .value = p.value,
+                          .decrement = p.decrement, .elapsed_seconds = seconds()}) == fit_request::stop;
       } catch (...) {
         thrown_ = std::current_exception();
         throw;
       }
+      return stopped_ ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
     };
   }
   double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count(); }
   const std::exception_ptr& thrown() const { return thrown_; }
+  bool stopped() const { return stopped_; }
 
  private:
   const fit_progress_callback& call_;
   std::chrono::steady_clock::time_point began_;
   std::exception_ptr thrown_;
+  bool stopped_ = false;
   long searches_ = 0;
 };
 
@@ -158,21 +161,32 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     return u;
   };
   numbers u0 = outer_start(s.hyper_start, s.starts.front());
+  numbers x0 = s.starts.front();
+  double lowest = std::numeric_limits<double>::infinity();
   if (s.starts.size() > 1) {
-    double lowest = std::numeric_limits<double>::infinity();
+    o.starts_tried = 0;
     for (const numbers& x : s.starts) {
       const numbers u = outer_start(s.hyper_start, x);
       const double v = c.value(host_copy(u));
-      if (v < lowest) lowest = v, u0 = u;
+      ++o.starts_tried;
+      if (v < lowest) lowest = v, u0 = u, x0 = c.inner_point();
+      if (progress.stopped()) break;
     }
-    o.starts_tried = static_cast<int>(s.starts.size());
   }
-  engine::marginal_fit_report r = engine::fit_marginal(c, host_copy(u0), outer);
+  engine::marginal_fit_report r;
+  if (progress.stopped()) {  // while the starts were compared: the best of them so far, and no search from it
+    r.optimizer.status = optimizers::optimizer_status::stopped_by_request;
+    r.optimizer.point = host_copy(u0);
+    r.optimizer.value = lowest;
+    r.inner_point_at_optimum = x0;
+  } else {
+    r = engine::fit_marginal(c, host_copy(u0), outer);
+  }
   if (r.optimizer.status == optimizers::optimizer_status::start_not_admissible && !s.second_hyper_start.empty()) {
     r = engine::fit_marginal(c, host_copy(outer_start(s.second_hyper_start, s.starts.front())), outer);
     ++o.starts_tried;
   }
-  if (!r.criterion_at_optimum) (void)c.value(r.optimizer.point);
+  if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
 
   o.criterion_search = r.optimizer;
   o.value = r.optimizer.value;
@@ -206,7 +220,9 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     if (o.x.size() * o.u.size() <= 10'000'000) o.mode_derivative = c.mode_derivative_matrix();
   } else {
     o.coefficient_search_ended_well = false;
-    o.coefficient_search.status = status_text(c.counts().last_inner_failure);
+    o.coefficient_search.status = status_text(progress.stopped() ? optimizers::optimizer_status::stopped_by_request
+                                                                 : c.counts().last_inner_failure);
+    if (progress.stopped()) o.coefficient_search.value = r.inner_value_at_optimum;
   }
   o.criterion_gradient = to_numbers(r.optimizer.gradient);
   if (r.outer_hessian_available) o.criterion_hessian = r.outer_hessian;
@@ -249,15 +265,17 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
     if (options.iteration_budget) newton.max_iterations = *options.iteration_budget;
     newton.trace = progress.trace(fit_phase::coefficient_search);
     std::optional<engine::inner_fit_report> best;
+    o.starts_tried = 0;
     for (const numbers& x : s.starts) {
+      ++o.starts_tried;
       engine::inner_fit_report r = engine::fit_inner(objective, optimizer_point(host_copy(x)), newton);
       const auto rank = [](const engine::inner_fit_report& f) {
         return std::pair(!optimizers::optimizer_succeeded(f.optimizer.status),
                          std::isfinite(f.optimizer.value) ? f.optimizer.value : std::numeric_limits<double>::infinity());
       };
       if (!best || rank(r) < rank(*best)) best = std::move(r);
+      if (progress.stopped()) break;
     }
-    o.starts_tried = static_cast<int>(s.starts.size());
     o.x = to_numbers(best->optimizer.point);
     o.value = best->optimizer.value;
     o.conditional = log_likelihood_at(s.model, o.x);
@@ -300,7 +318,7 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
 
 template <class Search>
 fit_outcome search_components(fit_setup& s, const model_description& model, const fit_options& options,
-                              Search&& search) {
+                              const progress_caller& progress, Search&& search) {
   const auto ended_well = [](const fit_outcome& o) {
     return (!o.criterion_search || optimizers::optimizer_succeeded(o.criterion_search->status)) &&
            o.coefficient_search_ended_well;
@@ -315,6 +333,7 @@ fit_outcome search_components(fit_setup& s, const model_description& model, cons
     fit_outcome r = search(s);
     tried += r.starts_tried;
     if (!best || rank(r) < rank(*best)) best = std::move(r);
+    if (progress.stopped()) break;
   }
   fit_outcome o = std::move(*best);
   o.starts_tried = tried;
@@ -322,7 +341,7 @@ fit_outcome search_components(fit_setup& s, const model_description& model, cons
   const bool user_ordered = std::ranges::any_of(options.starts, [](const start_value& v) {
     return v.parameter.find('[') != std::string::npos;
   });
-  if (!user_ordered && !o.x.empty()) {
+  if (!user_ordered && !o.x.empty() && !progress.stopped()) {  // another order takes one more search
     const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(s.model, o.x);
     const std::vector<int> order =
         components_by_location(model, s.lowered, v.parameters, static_cast<std::size_t>(v.n_params));
@@ -409,7 +428,12 @@ fitted_model fit(const model_description& model, const data_table& data, const f
       return marginal ? maximize_marginal(at, d->plan, options, d->criterion.options, progress)
                       : maximize_likelihood(at, d->plan, options, progress);
     };
-    fit_outcome o = s->lowered.law.components ? search_components(*s, model, options, search) : search(*s);
+    fit_outcome o = s->lowered.law.components ? search_components(*s, model, options, progress, search) : search(*s);
+    o.stopped = progress.stopped();
+    if (o.stopped) {  // also when the point kept is of a search that had ended before
+      if (o.criterion_search) o.criterion_search->status = optimizers::optimizer_status::stopped_by_request;
+      else o.coefficient_search.status = status_text(optimizers::optimizer_status::stopped_by_request);
+    }
     d->criterion.kind = marginal ? criterion_kind::laplace_marginal : criterion_kind::penalized_likelihood;
     d->criterion.value = o.value;
     d->conditional_log_likelihood = o.conditional;

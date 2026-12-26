@@ -279,3 +279,28 @@ TEST_CASE("fit: reorder_components permutes weights, moves and component paramet
     CHECK_FALSE(lm::detail_fit::reorder_components(low_asym, pen_asym, x_asym, order).has_value());
   }
 }
+
+TEST_CASE("fit: a stop in the second start keeps the first and starts no other search") {
+  const lm::data_table t = mixture_data();
+  const lm::model_description m = two_means(lm::named_distrib("poisson").mixture(2));
+  const lm::fitted_model one = lm::fit(m, t, {.method = lm::fit_method::penalized_likelihood});
+  int searches = 0;
+  bool stopped = false;
+  int calls_after = 0;
+  const lm::fitted_model f = lm::fit(
+      m, t, {.method = lm::fit_method::penalized_likelihood, .restarts = 3}, [&](const lm::fit_progress& p) {
+        if (stopped) ++calls_after;
+        if (p.phase == lm::fit_phase::coefficient_search && p.iteration == 1) ++searches;
+        if (searches < 2) return lm::fit_request::proceed;
+        stopped = true;
+        return lm::fit_request::stop;
+      });
+  CAPTURE(f.certificate().reason);
+  REQUIRE(stopped);
+  CHECK(calls_after == 0);
+  CHECK(f.certificate().stopped_by_request);
+  CHECK(f.certificate().state == lm::certificate_state::not_converged);
+  CHECK(f.certificate().starts_tried == 2);
+  CHECK(f.certificate().coefficient_search.status == "stopped_by_request");
+  check_close("criterion of the first start", f.criterion().value, one.criterion().value, 1e-9);
+}
