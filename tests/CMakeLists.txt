@@ -647,6 +647,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_fit_report.cpp
   engine/test_fit_counters.cpp
   engine/test_recursion_fit_report.cpp
+  engine/test_criterion_empty_outer.cpp
   engine/test_curvature_derivative.cpp
   engine/test_curvature_derivative_kinked.cpp
   engine/test_curvature_derivative_latent.cpp

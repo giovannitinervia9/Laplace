@@ -318,6 +318,9 @@ struct outer_hessian_record {
  * objective has several minima, another path can reach another one. An evaluation replaces the point that the
  * accessors read, and one of the Hessian replaces last_outer_hessian().
  *
+ * \f$u\f$ may be empty, when every hyperparameter is held and no coordinate is estimated on the criterion: value()
+ * then gives \f$V\f$ and inner_point() the mode, and the calls for the derivatives return the value and write nothing.
+ *
  * \tparam List distrib_list of the distribs the model may name.
  * \see fit_marginal(), marginal_criterion_counts, penalty_term, penalty_hyperparameter, \ref engine
  */
@@ -385,7 +388,6 @@ class laplace_marginal_criterion {
           "laplace_marginal_criterion: a penalty with a criterion term together with a penalty with kinks is not in this version");
     for (int a = 0; a < K(); ++a)
       if (!seen[a]) throw std::invalid_argument("laplace_marginal_criterion: an outer hyperparameter that no penalty reads");
-    if (n_outer() < 1) throw std::invalid_argument("laplace_marginal_criterion: an empty outer vector");
     // the order-four pass on the scratch route must fit the device; the vector pass checks its own buffer
     if (!detail_rows::model_distrib_is_vector<List>(m))
       detail_outer::check_outer_scratch("laplace_marginal_criterion", m, n_outer());
@@ -1066,6 +1068,7 @@ class laplace_marginal_criterion {
    * \return Marginal criterion value \f$V(u)\f$, or \f$+\infty\f$.
    */
   double value_gradient(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g) {
+    if (n_outer() == 0) return value(u);
     require_beta_order(cubic_on() ? 4 : 3, cubic_on() ? "the gradient of the cubic correction" : "the gradient");
     ++counts_.evaluations[1];
     evaluate(u, 1);
@@ -1094,6 +1097,7 @@ class laplace_marginal_criterion {
    */
   double value_gradient_curvature(const optimizers::optimizer_point& u, const optimizers::optimizer_vector& g,
                                   curvature_type& H) {
+    if (n_outer() == 0) return value(u);
     require_beta_order(4, "the Hessian");
     ++counts_.evaluations[2];
     evaluate(u, 2);
@@ -5028,6 +5032,8 @@ bool criterion_is_at(const C& c, const optimizers::optimizer_report& o) {
   if constexpr (criterion_with_hessian_record<C>) return c.has_point() && same_point(c.last_outer_point(), o);
   else return false;
 }
+template <class C>
+concept has_outer_count = requires(const C& c) { c.n_outer(); };
 }  // namespace detail_marginal_fit
 
 /**
@@ -5043,13 +5049,18 @@ bool criterion_is_at(const C& c, const optimizers::optimizer_report& o) {
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
  * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
  * \param criterion The criterion (its counts accumulate).
- * \param u0 Start of the outer vector.
+ * \param u0 Start of the outer vector; a criterion without outer coordinates throws `std::invalid_argument`, since its
+ *        value() is all there is to compute.
  * \param newton Options of the outer Newton optimizer.
  * \return marginal_fit_report.
  * \see laplace_marginal_criterion, \ref engine
  */
 template <class Criterion, class Newton = optimizers::newton_optimizer<>>
 marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimizer_point& u0, const Newton& newton = {}) {
+  if constexpr (detail_marginal_fit::has_outer_count<Criterion>) {
+    if (criterion.n_outer() == 0)
+      throw std::invalid_argument("fit_marginal: the criterion has no outer coordinate to estimate; call its value()");
+  }
   marginal_fit_report r;
   long hessians = detail_marginal_fit::hessian_evaluations(criterion);
   if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
