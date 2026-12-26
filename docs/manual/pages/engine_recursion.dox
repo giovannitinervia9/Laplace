@@ -92,7 +92,7 @@ and the transition matrix of a `regime` chain from unit \f$t\f$ to unit \f$t + 1
 
 The derivatives of the step with respect to its coefficients do not change; only the row of \f$K_t\f$ (see "Four-pass derivative assembly" below) that belongs to a coefficient does, from a \f$1\f$ in one slot to \f$1\f$ in the slot \f$s(e)\f$ and \f$a_{t,c}\f$ in the slots \f$s(e,c)\f$. The starts of the inner fit set the coordinates \f$x_{s(e)}\f$ as without terms and leave the coordinates of the terms at \f$0\f$.
 
-In this version the outer passes, and with them the marginal criterion, refuse a recursion with coefficient terms.
+The outer passes read the same rows of \f$K_t\f$, so the standard deviation of a random effect on a coefficient is a hyperparameter of the marginal criterion like any other.
 
 ### The scaled score
 
@@ -358,6 +358,11 @@ For the criterion of `gas_joint` against mpmath, `tests/engine/test_recursion_jo
 | the same files: an explanatory variable equal to zero on every coefficient vs the model without terms | On gcc: value, gradient, observed and, for `gas_pq` and `gas_joint`, expected information equal (`==`) | exact |
 | `test_recursion_coef_gaspq.cpp`: `gas_pq(1, 1)` with coefficient terms vs `gas` with linear predictors on \f$\kappa\f$ and \f$\xi\f$ (\f$6 \times 40\f$, both orders of the units) | On gcc: \f$8.2 \times 10^{-15}\f$ (nested), \f$1.7 \times 10^{-14}\f$ (crossed) | \f$5 \times 10^{-14}\f$ rel. |
 | `test_recursion_coef_regime.cpp`: `regime` with two states and coefficient terms vs `regime2` with a linear predictor on its transitions | On gcc: \f$7.2 \times 10^{-16}\f$ | \f$5 \times 10^{-15}\f$ rel. |
+| `test_recursion_coef_outer_gaspq.cpp`, `test_recursion_coef_outer_joint.cpp`: \f$\tau\f$, \f$T[v_a]\f$, \f$T[v_a, v_b]\f$, \f$q_{ab}\f$ with coefficient terms vs mpmath (nested and crossed) | On gcc: `gas_pq(2, 1)` \f$1.1 \times 10^{-14}\f$ (\f$d \in \{0, 1\}\f$), `gas_joint` with two levels \f$2.0 \times 10^{-14}\f$ | \f$10^{-13}\f$ rel. |
+| `test_recursion_coef_outer_gaspq.cpp`, `test_recursion_coef_outer_regime.cpp`: the outer passes of `gas_pq(1, 1)` vs `gas` with linear predictors, and of `regime` with two states vs `regime2` | On gcc: \f$4.4 \times 10^{-16}\f$; \f$3.9 \times 10^{-16}\f$ | \f$10^{-13}\f$; \f$10^{-14}\f$ rel. |
+| the outer files: an explanatory variable equal to zero on every coefficient of `gas_pq` and `gas_joint` vs the model without terms | On gcc: equal (`==`) | exact |
+| `test_recursion_coef_outer_regime.cpp`: `regime` with three states and coefficient terms, outer passes vs central differences | On gcc: \f$T[v_a]\f$ \f$1.4 \times 10^{-9}\f$, \f$q_{ab}\f$ \f$3.8 \times 10^{-10}\f$ | \f$10^{-8}\f$, \f$5 \times 10^{-8}\f$ rel. |
+| `test_recursion_coef_criterion.cpp`: \f$V\f$, \f$V'\f$, \f$V''\f$ with a random effect on \f$\kappa\f$ of `gas_pq(1, 1)` vs `gas` with a linear predictor on \f$\kappa\f$; \f$V'\f$, \f$V''\f$ vs central differences of order \f$h^4\f$ (two inverse routes) | On gcc: \f$1.4 \times 10^{-14}\f$; \f$1.1 \times 10^{-9}\f$, \f$6.6 \times 10^{-9}\f$ | \f$10^{-12}\f$; \f$10^{-8}\f$, \f$5 \times 10^{-8}\f$ rel. |
 | `test_recursion_coef_refusals.cpp`: the refusals of coefficient terms, the built terms, and the starts | The coordinates of the terms start at \f$0\f$ | exact |
 | `test_recursion_state_formula.cpp`, `test_recursion_state_formula_outer.cpp`: a filtered level in a formula of several inputs (`gas` with \f$d \in \{0, 1\}\f$, `gas_joint` with two levels) vs mpmath, nested and crossed | On gcc: \f$F\f$, \f$g\f$, \f$H\f$ \f$4.3 \times 10^{-15}\f$; outer passes \f$6.0 \times 10^{-14}\f$ | \f$2 \times 10^{-14}\f$, \f$2 \times 10^{-13}\f$ rel. |
 | `test_recursion_state_formula_criterion.cpp`: \f$V'\f$, \f$V''\f$ of the `gas` model above vs central differences of order \f$h^4\f$, from the given `x0` alone | On gcc: \f$6.0 \times 10^{-9}\f$, \f$7.1 \times 10^{-8}\f$, relative to \f$1 + \mathrm{scale}\f$ | \f$10^{-6}\f$ |

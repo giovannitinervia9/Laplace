@@ -22951,7 +22951,7 @@ Largest relative errors on value, gradient and information, nested and crossed r
 
 **Models without terms.** The 520 cases that existed, run at one thread, print the same values with and without the change, apart from times and addresses. Two cases on random break-points are left out of this statement: their code changed between the two trees compared.
 
-**Open.** The outer passes with coefficient terms; the card.
+**Open.** The card.
 
 ## Free correlation: derivatives of the log-Cholesky vector by rows (2026-12-25)
 
@@ -23330,3 +23330,24 @@ At 1000 units and one thread, on a busier machine, the program lost: 0.43 agains
 **What was chosen.** On the host, at orders 3 and 4, the program from 100000 units on (`unit_program_smooth_rows`) when the unit reads at most 5 linear predictors (`unit_program_smooth_predictors`), as the logistic model here; otherwise, and at order 5, the chain rule. The units that repay the compilation at order 4 in a fit of 8 passes, with 8 threads, are 11 to 16 for each instruction of the program (3 to 6 with one thread): about 20000 for the exponential (1477 instructions) and 150000 for the logistic curve (12740). At 100000 units the program saves 28 per cent of one fit and costs 3 per cent of the other; above, both gain. The instructions grow fast with the predictors, so a formula with more of them could lose many seconds. On a device the program at orders 3 and 4 with any number of units and predictors, as before. `unit_program_mode` still imposes either route. Models without a smooth of a moving value keep their rule.
 
 **Open.** The program is compiled again by every fit; a cache of the programs between fits is not written. Order 5 with the list and large numbers of units was not timed. Nothing was run on CUDA.
+
+## The outer passes and the criterion with varying coefficients of a recursion (2026-12-25)
+
+**What.** The outer passes of orders 3 and 4 of `gas_pq`, `gas_joint` and `regime` read the terms of the coefficients (`coefficient_terms`), so the marginal criterion, with its gradient and Hessian, accepts them: the variance of a random effect on a coefficient of the step can be estimated.
+
+**How.** The derivatives of the step and of the log-density in the leaves do not change. Each place that read the one slot of a coefficient reads its row $a_{t,c}$, as the inner passes do.
+
+**References.** `tools/reference/engine_recursive_coef_outer.py` (mpmath, 40 digits against 60 within 1e-20) for `gas_pq` and `gas_joint`; central differences of the order-2 objects for three states; models that existed for the rest.
+
+| check of tau, T[v], T[v, w] and q | largest error, relative to max(1, value) |
+|---|---|
+| `gas_pq(2, 1)`, Student t, score power 0 and 1, against mpmath | 1.1e-14 |
+| `gas_joint`, two levels, against mpmath | 2.0e-14 |
+| `regime`, three Poisson states, against differences | 1.5e-9 |
+| `gas_pq(1, 1)` against `gas` with predictors on $\kappa$ and $\xi$, nested and a panel whose series cross a grouping | 4.4e-16 |
+| two states against `regime2` with a predictor on the transitions | 3.9e-16 |
+| a covariate equal to 0 against the model without terms | 0 |
+
+The criterion of `gas_pq(1, 1)`, 8 series of 60 units, random effects on the predictor and on $\kappa$: value, gradient and Hessian against those of `gas` with a predictor on $\kappa$ 1.4e-14; gradient 1.1e-9 and Hessian 6.6e-9 against central differences of order $h^4$, on the dense and the selected inverse. gcc, 1 and 4 threads.
+
+**Open.** The card.

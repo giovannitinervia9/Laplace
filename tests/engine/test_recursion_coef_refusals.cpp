@@ -1,7 +1,4 @@
-// The coefficient terms a recursion refuses, their columns in the built model, the starts, and the refusal of the
-// outer passes and of the marginal criterion.
-#include <laplace/engine/marginal_criterion.hpp>
-
+// The coefficient terms a recursion refuses, their columns in the built model, and the starts.
 #include "recursion_coef_models.hpp"
 
 #include <functional>
@@ -73,17 +70,4 @@ TEST_CASE("engine: coefficient terms in the built model and its starts") {
     CHECK(starts[k][6] == le::row_recursion_start_values[k][1]);
     for (std::size_t j : {5, 7, 8, 10, 12}) CHECK(starts[k][j] == 0.0);
   }
-}
-
-TEST_CASE("engine: the outer passes and the criterion refuse coefficient terms") {
-  const le::row_model_spec s = pq_coef_spec(0.0, false);
-  const le::row_model m = le::build_row_model(s, 2, 16);
-  const model_reference ref = read_model(reference_file, "pq_d0");
-  const std::vector<double> W(static_cast<std::size_t>(m.n_coordinates()) * m.n_coordinates(), 0.0);
-  CHECK_THROWS_WITH_AS(outer4_test::run_outer_tau<recursive_distribs>(m, ref.x0, W),
-                       doctest::Contains("coefficient_terms"), std::invalid_argument);
-  const std::vector<le::penalty_term> pen = {group_gaussian_prior(s, 1, 0, 1.0)};
-  const std::vector<le::penalty_hyperparameter> hyper = {{log_link()}};
-  CHECK_THROWS_WITH_AS((le::laplace_marginal_criterion<recursive_distribs>(m, pen, hyper, {}, {}, ref.x0)),
-                       doctest::Contains("coefficient_terms"), std::invalid_argument);
 }

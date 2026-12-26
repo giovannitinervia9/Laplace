@@ -614,8 +614,11 @@ row_accumulator_route vector_outer_state_rows_pass(const vector_outer_slot_map& 
           }
         }
         for (int t = 0; t < n_theta; ++t) {
-          const int p = rv.unit_slot(i, rv.term_slot[t]);
-          if (p >= 0) Z[kk * m + p] += rv.store(i, rc.P + kk * NQ + E + S + t);
+          for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+            const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+            const int p = rv.unit_slot(i, r.slot);
+            if (p >= 0) Z[kk * m + p] += rv.store(i, rc.P + kk * NQ + E + S + t) * r.value;
+          }
         }
         for (int lk = 0; lk < rv.n_levels; ++lk) {
           if (kk == rv.level_offset[lk] && rv.level_slot_of[lk] >= 0) {
@@ -748,7 +751,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
 
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       const joint_step_layout g = joint_layout(rv);
       vector_step_d1(rv, g, w, f1);
@@ -825,7 +828,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
 
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = slot_coordinate(M, x, rv.term_slot[t], bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
       for (int j = 0; j < S; ++j) z[j] = rv.store(i, rc.z + j);
       vector_step_inputs<E, 1>(rv, z, u[0], x_theta, w);
       gas_pq_step_type::d1(rv.score_lags, rv.state_lags, w, f1);
@@ -867,8 +870,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
     for (int t = 0; t < n_theta; ++t) {
       for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
-      const int l = map.base.slot(i, rv.term_slot[t]);
-      if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+      for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+        const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+        const int l = map.base.slot(i, r.slot);
+        if (l >= 0) Kt[(E + S + t) * L + l] += r.value;
+      }
     }
 
     for (int r = 0; r < L; ++r)
@@ -1185,8 +1191,11 @@ row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map,
                 if (l >= 0) zetaab[(ab * S + kk) * L + l] += d2P[kk * NQ + M.entry_predictor(e)] * M.design_value(i, e);
               }
               for (int t = 0; t < n_theta; ++t) {
-                const int l = map.base.slot(i, rv.term_slot[t]);
-                if (l >= 0) zetaab[(ab * S + kk) * L + l] += d2P[kk * NQ + E + S + t];
+                for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+                  const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+                  const int l = map.base.slot(i, r.slot);
+                  if (l >= 0) zetaab[(ab * S + kk) * L + l] += d2P[kk * NQ + E + S + t] * r.value;
+                }
               }
             }
           }
@@ -1212,8 +1221,11 @@ row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map,
                     os(i, cols.dp + (ad * S + kk) * NQ + M.entry_predictor(e)) * M.design_value(i, e);
             }
             for (int t = 0; t < n_theta; ++t) {
-              const int l = map.base.slot(i, rv.term_slot[t]);
-              if (l >= 0) zeta[(ad * S + kk) * L + l] += os(i, cols.dp + (ad * S + kk) * NQ + E + S + t);
+              for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+                const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+                const int l = map.base.slot(i, r.slot);
+                if (l >= 0) zeta[(ad * S + kk) * L + l] += os(i, cols.dp + (ad * S + kk) * NQ + E + S + t) * r.value;
+              }
             }
           }
         }
@@ -1238,8 +1250,11 @@ row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map,
         for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
       for (int t = 0; t < n_theta; ++t) {
         for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
-        const int l = map.base.slot(i, rv.term_slot[t]);
-        if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+        for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+          const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+          const int l = map.base.slot(i, r.slot);
+          if (l >= 0) Kt[(E + S + t) * L + l] += r.value;
+        }
       }
 
       for (int kk = 0; kk < S; ++kk) {
@@ -1356,8 +1371,11 @@ row_accumulator_route vector_outer_final_pass(const vector_outer_slot_map& map,
       for (int l = 0; l < L; ++l) Kt[(E + j) * L + l] = map.z(i, j, l);
     for (int t = 0; t < n_theta; ++t) {
       for (int l = 0; l < L; ++l) Kt[(E + S + t) * L + l] = 0.0;
-      const int l = map.base.slot(i, rv.term_slot[t]);
-      if (l >= 0) Kt[(E + S + t) * L + l] = 1.0;
+      for (int c = 0; c < coefficient_row_size(rv, t); ++c) {
+        const coefficient_row_entry r = coefficient_row(rv, i, t, c);
+        const int l = map.base.slot(i, r.slot);
+        if (l >= 0) Kt[(E + S + t) * L + l] += r.value;
+      }
     }
 
     for (int r = 0; r < L; ++r)

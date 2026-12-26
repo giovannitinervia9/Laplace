@@ -4,6 +4,7 @@
 
 #include "recursion_reference_checks.hpp"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -199,6 +200,56 @@ double worst_difference(const le::row_model& a, const le::row_model& b, const st
     for (std::size_t i = 0; i < Ha.size(); ++i) worst = std::max(worst, relative_to_one(Ha[i], Hb[i]));
   }
   return worst;
+}
+
+// max |a - b| / max |b|
+inline double worst_relative(const std::vector<double>& a, const std::vector<double>& b) {
+  REQUIRE(a.size() == b.size());
+  double worst = 0.0, scale = 0.0;
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    worst = std::max(worst, std::fabs(a[k] - b[k]));
+    scale = std::max(scale, std::fabs(b[k]));
+  }
+  REQUIRE(scale > 0.0);
+  return worst / scale;
+}
+
+// The outer passes of order 4 with a covariate equal to zero: tau, T[v_a], T[v_a, v_b] and q_ab of the model without
+// terms bit for bit on its coordinates, whatever W and the directions hold on the added ones.
+template <class List>
+void check_zero_covariate_outer(const std::string& label, const le::row_model_spec& s, int P,
+                                const std::vector<double>& x) {
+  const le::row_model_spec s0 = with_constant_covariate(s, 0.0);
+  const int extra = s0.n_global - s.n_global;
+  const le::row_model a = le::build_row_model(s, P, 16), b = le::build_row_model(s0, P, 16);
+  const int N = a.n_coordinates(), Nb = b.n_coordinates();
+  auto to_b = [&](int i) { return i < s.n_global ? i : i + extra; };
+  auto widen = [&](const std::vector<double>& v) { return with_extra_coordinates(v, s.n_global, extra, 0.3); };
+  std::vector<double> w1, w2, v1, v2;
+  outer4_test::make_w_vectors(N, w1, w2);
+  outer4_test::make_v_vectors(N, v1, v2);
+  const auto oa = outer4_test::run_outer_order4<List>(a, x, outer4_test::dense_outer_w(w1, w2), {v1, v2});
+  const auto ob = outer4_test::run_outer_order4<List>(b, widen(x), outer4_test::dense_outer_w(widen(w1), widen(w2)),
+                                                      {widen(v1), widen(v2)});
+  const le::outer_pass_layout la{N, 2, a.view.information_size}, lb{Nb, 2, b.view.information_size};
+  auto ordered = [](int r, int c) { return std::pair<int, int>(std::min(r, c), std::max(r, c)); };
+  std::map<std::pair<int, int>, int> at;
+  for (std::size_t q = 0; q < b.information_row.size(); ++q)
+    at[ordered(b.information_row[q], b.information_column[q])] = static_cast<int>(q);
+  int differ = 0;
+  auto same = [&](int ia, int ib) { differ += oa[static_cast<std::size_t>(ia)] != ob[static_cast<std::size_t>(ib)]; };
+  for (int c = 0; c < N; ++c) same(la.tau() + c, lb.tau() + to_b(c));
+  for (int d = 0; d < 2; ++d)
+    for (std::size_t q = 0; q < a.information_row.size(); ++q) {
+      const int r = to_b(a.information_row[q]), c = to_b(a.information_column[q]);
+      same(la.third_direction(d) + static_cast<int>(q), lb.third_direction(d) + at.at(ordered(r, c)));
+    }
+  for (int ab = 0; ab < 3; ++ab) {
+    for (int c = 0; c < N; ++c) same(la.third_pair(ab) + c, lb.third_pair(ab) + to_b(c));
+    same(la.fourth_pair(ab), lb.fourth_pair(ab));
+  }
+  INFO(label);
+  CHECK(differ == 0);
 }
 
 }  // namespace recursion_coef_test
