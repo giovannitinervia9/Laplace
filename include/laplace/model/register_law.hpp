@@ -60,6 +60,10 @@ template <class D>
 inline constexpr bool is_transformed = false;
 template <class D>
 inline constexpr bool is_transformed<distrib::transformed_distrib<D>> = true;
+template <class T>
+inline constexpr bool is_atom_mixture = false;
+template <class D, distrib::atom_mode... M>
+inline constexpr bool is_atom_mixture<distrib::atom_mixture_distrib<D, M...>> = true;
 
 // How a type is read as a form of a law: the wrapped law, what wraps it, and its instance from a description.
 // The order of the wrappers is that of distrib_form, checked by `rank`.
@@ -78,8 +82,9 @@ struct form_of {
   }
 };
 
+// nvcc also reads atom_mixture_distrib<D, M...> as E<D>, with no point: asked first, the class is not built
 template <class S, template <class> class E>
-  requires distrib::multivariate_distrib<E<S>>
+  requires(!is_atom_mixture<E<S>> && distrib::multivariate_distrib<E<S>>)
 struct form_of<E<S>> {
   static constexpr int rank = 0;
   using law = E<S>;
