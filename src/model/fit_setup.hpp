@@ -119,4 +119,8 @@ std::string hyperparameter_label(const penalized_block& b, std::size_t k);
 [[noreturn]] void throw_engine_refusal(const std::string& text, const lowered_model* lowered,
                                        const std::vector<std::int64_t>& rows);
 
+// Shared by fit() and what evaluates its criterion again.
+void set_criterion_options(engine::law_criterion& c, const planned_options& options);
+double conditional_log_likelihood(const engine::row_model& model, const numbers& x);
+
 }  // namespace laplace::model::detail_fit

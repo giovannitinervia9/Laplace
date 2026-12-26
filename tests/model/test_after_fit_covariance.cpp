@@ -187,6 +187,7 @@ TEST_CASE("covariance: what is refused") {
   const linear_data d(40);
   const lm::model_description m = model_description_test::linear_regression();
   const lm::fitted_model f = lm::fit(m, d.table);
+  CHECK(error_of([&] { (void)f.covariance(lm::covariance_kind::with_criterion_uncertainty); }).code() == code::not_applicable);
   const auto unknown = error_of([&] { (void)f.covariance(lm::covariance_kind::conditional, {"x9"}); });
   CHECK(unknown.code() == code::unknown_name);
   CHECK(unknown.place().term == "x9");

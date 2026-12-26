@@ -237,6 +237,23 @@ class fitted_model {
   ///   or with a matrix (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
   ///   value or infinite, or with a level that has no coefficients (`unknown_label`).
   result_table term_table(const std::string& equation, const std::string& term, const data_table& grid) const;
+  /// \brief The effective degrees of freedom: a row for each term, and a last row `total`.
+  ///
+  /// Columns: `equation`, `term`, `coefficients`, those not held; `degrees_of_freedom`, with the numbers on the criterion
+  /// taken as known; and `corrected_degrees_of_freedom`, which also counts that they were estimated. NaN where the fit
+  /// did not reach an estimate, or lacks the second derivative that a number needs.
+  result_table degrees_of_freedom_table() const;
+  /// \brief The information criteria, one row each.
+  ///
+  /// Columns: `criterion`, `log_likelihood`, `degrees_of_freedom` and `value`. `conditional_aic` and `conditional_bic`
+  /// read the likelihood given the coefficients and count `degrees_of_freedom` of degrees_of_freedom_table(), and
+  /// `conditional_aic_corrected` its other total. `marginal_aic` and `marginal_bic`, present when the fit has a marginal
+  /// criterion, read the marginal likelihood and count the numbers on the criterion and the integrated coefficients without
+  /// a law: they compare only fits in which the latter are the same.
+  /// \param observations The number whose logarithm the two BIC take for each degree of freedom, such as the number of
+  ///   groups; empty: the number of rows used, or the sum of their weights.
+  /// \throw laplace::model::model_error If `observations` is not a positive number (code `invalid_number`).
+  result_table information_criterion_table(std::optional<double> observations = {}) const;
 
   /// \brief Made by fit().
   explicit fitted_model(std::shared_ptr<const fitted_model_data> data) : data_(std::move(data)) {}

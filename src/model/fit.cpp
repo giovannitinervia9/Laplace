@@ -9,6 +9,7 @@
 #include <exception>
 #include <memory>
 #include <new>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -138,16 +139,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   engine::law_criterion c(s.model, terms, hyper, s.on_criterion, s.fixed,
                           s.starts.front(), inner);
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
-  if (plan.options.determinant_information == information_kind::expected)
-    c.set_determinant_information(engine::marginal_determinant_information::expected);
-  c.set_kink_orthant_limit(plan.options.kink_orthant_limit);
-  if (plan.options.kink_integral)
-    c.set_kink_integral(*plan.options.kink_integral == kink_integral_kind::orthant_sum
-                            ? engine::marginal_kink_integral::orthant_sum
-                            : engine::marginal_kink_integral::expectation_propagation);
-  if (plan.options.kink_correction)
-    c.set_kink_correction(*plan.options.kink_correction == kink_correction_kind::none ? engine::marginal_kink_correction::none
-                                                                                     : engine::marginal_kink_correction::cubic);
+  set_criterion_options(c, plan.options);
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
@@ -377,6 +369,21 @@ std::string status_text(optimizers::optimizer_status status) {
   return "unknown";
 }
 
+void set_criterion_options(engine::law_criterion& c, const planned_options& options) {
+  if (options.determinant_information == information_kind::expected)
+    c.set_determinant_information(engine::marginal_determinant_information::expected);
+  c.set_kink_orthant_limit(options.kink_orthant_limit);
+  if (options.kink_integral)
+    c.set_kink_integral(*options.kink_integral == kink_integral_kind::orthant_sum
+                            ? engine::marginal_kink_integral::orthant_sum
+                            : engine::marginal_kink_integral::expectation_propagation);
+  if (options.kink_correction)
+    c.set_kink_correction(*options.kink_correction == kink_correction_kind::none ? engine::marginal_kink_correction::none
+                                                                                 : engine::marginal_kink_correction::cubic);
+}
+
+double conditional_log_likelihood(const engine::row_model& model, const numbers& x) { return log_likelihood_at(model, x); }
+
 }  // namespace detail_fit
 
 fitted_model fit(const model_description& model, const data_table& data, const fit_options& options,
@@ -422,6 +429,8 @@ fitted_model fit(const model_description& model, const data_table& data, const f
   }
   d->response_dimension = s->lowered.spec.response_dimension;
   d->data_rows = data.rows();
+  const numbers& weight = s->lowered.spec.weight;
+  d->observation_count = weight.empty() ? static_cast<double>(d->plan.rows.size()) : std::accumulate(weight.begin(), weight.end(), 0.0);
   d->form_request = s->form_request;
   d->roles = std::move(s->roles), d->on_criterion = std::move(s->on_criterion), d->centred = std::move(s->centred);
   d->smooth_products = std::move(s->smooth_products);

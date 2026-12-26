@@ -78,9 +78,12 @@ std::vector<double> coefficient_curvature::inverse_times(std::vector<double> w) 
 
 }  // namespace detail_fit
 
-named_covariance fitted_model::covariance(covariance_kind, const std::vector<std::string>& terms) const {
+named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms) const {
   const fitted_model_data& f = *data_;
   check_converged(f);
+  if (kind != covariance_kind::conditional)
+    refuse("a covariance with the uncertainty of the numbers on the criterion is not computed in this version",
+           "Ask for `covariance_kind::conditional`");
   const texts& term = f.coefficients.text("term");
   for (const std::string& t : terms)
     if (std::ranges::find(term, t) == term.end()) {

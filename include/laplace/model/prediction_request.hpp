@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include <laplace/engine/interval_request.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/plain_lowering.hpp>
 #include <laplace/model/result_table.hpp>
@@ -56,9 +57,7 @@ struct prediction_request {
 
 /// \ingroup model_after_fit
 /// \brief What a covariance of the coefficients takes as known.
-enum class covariance_kind {
-  conditional  ///< the numbers on the criterion, held at their estimates
-};
+using engine::covariance_kind;
 
 /// \ingroup model_after_fit
 /// \brief A covariance matrix with the names of its rows.

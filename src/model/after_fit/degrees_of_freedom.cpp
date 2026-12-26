@@ -1,0 +1,136 @@
+// The effective degrees of freedom of a fit, by term, and its information criteria.
+//
+// With I the information of the log-likelihood in the coefficients, P the inverse of the curvature given the numbers u on
+// the criterion, J the derivative of the coefficients in u and W the covariance of u, coefficient j counts (P I)_jj when it
+// is integrated and (J W J' I)_jj when it is on the criterion. The corrected count is (P I + J W J' I)_jj for both.
+// The marginal criteria count the numbers in u and the integrated coefficients that have no law.
+#include "coefficient_curvature.hpp"
+
+#include "../fit_setup.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <utility>
+
+namespace laplace::model {
+
+namespace {
+
+using detail_fit::nan;
+using numbers = std::vector<double>;
+
+struct coefficient_counts {
+  numbers given_u, corrected;
+};
+
+// (J W J' I)_jj for every j
+numbers counts_of_criterion(const fitted_model_data& d) {
+  const std::size_t n = d.x.size(), count = d.u.size();
+  if (count == 0) return numbers(n, 0.0);
+  if (d.criterion_covariance.size() != count * count || d.mode_derivative.size() != n * count) return numbers(n, nan);
+  numbers jw(n * count, 0.0), ij(n * count, 0.0), out(n, 0.0);  // J W and I J, by columns
+  for (std::size_t a = 0; a < count; ++a)
+    for (std::size_t b = 0; b < count; ++b)
+      for (std::size_t j = 0; j < n; ++j) jw[a * n + j] += d.mode_derivative[b * n + j] * d.criterion_covariance[a * count + b];
+  for (std::size_t q = 0; q < d.information.value.size(); ++q) {
+    const auto r = static_cast<std::size_t>(d.information.row[q]), c = static_cast<std::size_t>(d.information.column[q]);
+    for (std::size_t a = 0; a < count; ++a) {
+      ij[a * n + r] += d.information.value[q] * d.mode_derivative[a * n + c];
+      if (r != c) ij[a * n + c] += d.information.value[q] * d.mode_derivative[a * n + r];
+    }
+  }
+  for (std::size_t a = 0; a < count; ++a)
+    for (std::size_t j = 0; j < n; ++j) out[j] += jw[a * n + j] * ij[a * n + j];
+  return out;
+}
+
+coefficient_counts counts_of(const fitted_model_data& d) {
+  const std::size_t n = d.x.size();
+  coefficient_counts out{numbers(n, nan), numbers(n, nan)};
+  if (d.certificate.state == certificate_state::not_converged) return out;
+  try {
+    out.given_u = out.corrected = detail_fit::coefficient_curvature(d).degrees_of_freedom(d.information);
+  } catch (const model_error&) {
+    return out;  // no factor, or a sum of coefficients at its kink
+  }
+  const numbers of_u = counts_of_criterion(d);
+  for (std::size_t j = 0; j < n; ++j) {
+    if (!d.roles[j]) continue;
+    out.corrected[j] += of_u[j];
+    if (d.roles[j] == on_criterion) out.given_u[j] = of_u[j];
+  }
+  return out;
+}
+
+// the numbers on the criterion, and the integrated coefficients in no penalized block
+double marginal_count(const fitted_model_data& d) {
+  if (d.certificate.state == certificate_state::not_converged) return nan;
+  std::vector<char> counted(d.x.size(), 0);
+  for (std::size_t j = 0; j < counted.size(); ++j) counted[j] = d.roles[j] == integrated;
+  for (const penalized_block& b : d.penalties.blocks)
+    for (const std::vector<int>& copy : b.replicates)
+      for (const int j : copy) counted[static_cast<std::size_t>(j)] = 0;
+  return static_cast<double>(d.u.size()) + static_cast<double>(std::ranges::count(counted, 1));
+}
+
+double total(const numbers& v) { return std::accumulate(v.begin(), v.end(), 0.0); }
+
+}  // namespace
+
+std::vector<double> detail_fit::coefficient_curvature::degrees_of_freedom(const engine::symmetric_entries& information) {
+  if (!factor_.compute_selected_inverse()) return numbers(left_out_.size(), nan);
+  return engine::degrees_of_freedom_by_coordinate(information, [&](int i, int j) {
+    return left_out_[static_cast<std::size_t>(i)] || left_out_[static_cast<std::size_t>(j)] ? 0.0
+                                                                                           : factor_.selected_inverse_entry(i, j);
+  });
+}
+
+result_table fitted_model::degrees_of_freedom_table() const {
+  const fitted_model_data& d = *data_;
+  const coefficient_counts k = counts_of(d);
+  std::map<std::pair<std::string, std::string>, std::size_t> place;
+  std::vector<std::string> equation, term;
+  numbers coefficients, given_u, corrected;
+  const auto add_row = [&](const std::string& e, const std::string& t) {
+    equation.push_back(e), term.push_back(t);
+    coefficients.push_back(0.0), given_u.push_back(0.0), corrected.push_back(0.0);
+  };
+  for (std::size_t j = 0; j < d.x.size(); ++j) {
+    const lowered_coordinate& c = d.lowered.coordinates[j];
+    const auto [at, is_new] = place.try_emplace({c.equation, c.term}, equation.size());
+    if (is_new) add_row(c.equation, c.term);
+    coefficients[at->second] += d.roles[j] ? 1.0 : 0.0;
+    given_u[at->second] += k.given_u[j], corrected[at->second] += k.corrected[j];
+  }
+  const double all = total(coefficients);
+  add_row("", "total");
+  coefficients.back() = all, given_u.back() = total(k.given_u), corrected.back() = total(k.corrected);
+  return result_table({{"equation", equation}, {"term", term}, {"coefficients", coefficients},
+                       {"degrees_of_freedom", given_u}, {"corrected_degrees_of_freedom", corrected}});
+}
+
+result_table fitted_model::information_criterion_table(std::optional<double> observations) const {
+  const fitted_model_data& d = *data_;
+  const double m = observations.value_or(d.observation_count);
+  if (!(m > 0.0 && std::isfinite(m)))
+    throw model_error(model_error_code::invalid_number, {}, "the number of observations is positive");
+  const coefficient_counts k = counts_of(d);
+  std::vector<std::string> name;
+  numbers likelihood, count, value;
+  const auto add = [&](const char* criterion, double l, double degrees, double price) {
+    name.push_back(criterion), likelihood.push_back(l), count.push_back(degrees), value.push_back(price * degrees - 2.0 * l);
+  };
+  const double l = d.conditional_log_likelihood, bic = std::log(m);
+  add("conditional_aic", l, total(k.given_u), 2.0);
+  add("conditional_aic_corrected", l, total(k.corrected), 2.0);
+  add("conditional_bic", l, total(k.given_u), bic);
+  if (d.criterion.kind == criterion_kind::laplace_marginal) {
+    add("marginal_aic", -d.criterion.value, marginal_count(d), 2.0);
+    add("marginal_bic", -d.criterion.value, marginal_count(d), bic);
+  }
+  return result_table({{"criterion", name}, {"log_likelihood", likelihood}, {"degrees_of_freedom", count}, {"value", value}});
+}
+
+}  // namespace laplace::model

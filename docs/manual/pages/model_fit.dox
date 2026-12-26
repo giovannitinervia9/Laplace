@@ -106,6 +106,30 @@ A coefficient \f$j\f$ is not determined when \f$P_{jj} (\mathcal I + H_S)_{jj} >
 
 A penalty whose kinks are radial or have an infinite slope has no second derivative to check. The state is then that of the search, and there are no standard errors.
 
+## Degrees of freedom and information criteria
+
+Let \f$\mathcal I\f$ be the information of the log-likelihood in the coefficients, \f$P\f$ the inverse of the curvature in the coefficients when the numbers \f$u\f$ on the criterion are fixed, zero for coefficients that are held or at a kink, \f$J\f$ the derivative of the coefficients in \f$u\f$ and \f$W\f$ the inverse of the second derivative of the criterion, zero for a number at a boundary. Coefficient \f$j\f$ counts \f$(P \mathcal I)_{jj}\f$ degrees of freedom when it is integrated and \f$(J W J^\top \mathcal I)_{jj}\f$ when it is on the criterion. Its corrected count is \f$((P + J W J^\top) \mathcal I)_{jj}\f$, which also counts that \f$u\f$ was estimated. `degrees_of_freedom_table()` gives their sums by term, and \f$\tau\f$ and \f$\tau^c\f$ are the two totals.
+
+`information_criterion_table()` has these rows, where \f$\ell(\hat x)\f$ is the log-likelihood at the estimated coefficients, \f$V(\hat u)\f$ the minimum of the criterion, \f$A\f$ the number of elements of \f$u\f$ plus the number of integrated coefficients without a law, and \f$m\f$ the number of observations:
+
+| Criterion | Value |
+|---|---|
+| `conditional_aic` | \f$-2 \ell(\hat x) + 2 \tau\f$ |
+| `conditional_aic_corrected` | \f$-2 \ell(\hat x) + 2 \tau^c\f$ |
+| `conditional_bic` | \f$-2 \ell(\hat x) + \tau \log m\f$ |
+| `marginal_aic` | \f$2 V(\hat u) + 2 A\f$ |
+| `marginal_bic` | \f$2 V(\hat u) + A \log m\f$ |
+
+\f$m\f$ is the number of rows used, or the sum of their weights, unless `information_criterion_table()` is given another number, such as the number of groups. `conditional_aic` takes \f$u\f$ as known and favours the model with more random effects; `conditional_aic_corrected` counts that \f$u\f$ was estimated.
+
+A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty leaves free does not. The marginal criterion integrates the coefficients without a penalty too, so `marginal_aic` and `marginal_bic` compare only fits in which these are the same.
+
+## Profiles
+
+`profile()` moves one number \f$t\f$ of the criterion and minimizes the criterion over the others. With \f$V_p(t)\f$ this minimum, the interval of level \f$1 - \alpha\f$ holds the \f$t\f$ with \f$2 (V_p(t) - V(\hat u)) \le \chi^2_{1, 1 - \alpha}\f$. Its ends are found by Newton's method on the signed root \f$\pm \{2 (V_p(t) - V(\hat u))\}^{1/2}\f$, whose derivative needs only that of \f$V\f$ in \f$t\f$ at the minimum. The other places are spread evenly in the signed root. When the criterion becomes flat before it reaches the bound, as for a standard deviation that the data allow to be zero, the interval goes to the end of the domain.
+
+An interval of this kind does not depend on the scale of \f$t\f$, and it is not symmetric around the estimate. Each place needs a search over the other numbers. `profile()` takes the data again, because a fit does not keep them, and refuses data whose coefficients or log-likelihood are not those of the fit. A coefficient that was integrated has no profile: it needs the role `on_criterion`.
+
 ## Progress
 
 The fourth argument of `fit()` is called on the calling thread after each step of a search, with the search, the number of the step, the value and the decrement. An exception that it throws ends the fit and reaches the caller. The answer `stop` is refused in this version. With a penalty that has kinks and a marginal criterion, only the steps of the search over the criterion are reported.

@@ -900,7 +900,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
     model/test_two_coordinate_correlations.cpp
-    model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp)
+    model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
+    model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
   endif()
@@ -913,7 +914,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
-      model/test_fit_component_shares.cpp model/test_after_fit_components.cpp)
+      model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
+      model/test_inference_components.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp ${laplace_tests_fit_sources})

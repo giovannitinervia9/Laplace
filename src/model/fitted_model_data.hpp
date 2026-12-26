@@ -40,6 +40,7 @@ struct fitted_model_data {
   compiled_form_request form_request;
   int response_dimension = 1;
   std::int64_t data_rows = 0;                         // of the user's table; those used are plan.rows
+  double observation_count = 0.0;                     // the rows used, or the sum of their weights
   std::vector<double> x;                              // the coordinates
   std::vector<double> u;                              // the numbers on the criterion: hyperparameters, then coordinates
   std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held

@@ -18,6 +18,8 @@ class coefficient_curvature {
   explicit coefficient_curvature(const fitted_model_data& fit);
   // P w
   std::vector<double> inverse_times(std::vector<double> w) const;
+  // the diagonal of P times `information`
+  std::vector<double> degrees_of_freedom(const engine::symmetric_entries& information);
 
  private:
   std::vector<char> left_out_;
