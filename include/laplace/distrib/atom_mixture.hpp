@@ -44,6 +44,7 @@
 #include <laplace/distrib/atom_mixture_info.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_cdf.hpp>
+#include <laplace/distrib/generic_expectation.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/generic_start.hpp>
@@ -271,6 +272,23 @@ struct y_free_values {
   flat_tensors<Q, N> rt;
 };
 
+// log of the mass of a count law d beyond last, summed upward from last + 1. The sum ends at the end of the
+// support, or where the terms still to come, taken as a geometric series of the last ratio, are below 2^-60
+// of it; NaN when neither happens within max_terms terms.
+template <class D>
+LAPLACE_HD double log_mass_beyond(const D& d, double last, int max_terms) {
+  const double l0 = d.logpmf(last + 1.0);
+  double s = 1.0, prev = 1.0;
+  for (int n = 2; n <= max_terms; ++n) {
+    if (last + n > d.support_upper()) return l0 + math::log(s);
+    const double t = math::exp(d.logpmf(last + n) - l0), r = t / prev;
+    s += t;
+    if (r < 1.0 && t * r <= 0x1p-60 * s * (1.0 - r)) return l0 + math::log(s);
+    prev = t;
+  }
+  return math::detail::quiet_nan();
+}
+
 }  // namespace detail_atom_mixture
 
 /**
@@ -470,17 +488,18 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
 
   /**
    * \brief Evaluates \f$\log R\f$, the mass the parent keeps once the adjusted atoms are taken from it.
+   *
+   * While the adjusted points hold at most half of the parent's mass, R is one minus their mass. Above that, the
+   * complement of the largest mass comes from expm1 of its logarithm. Where the adjusted points are the lowest of
+   * the support and hold almost everything, R is the sum of the masses beyond them. Any other set of adjusted
+   * points that holds almost all the mass keeps the subtraction, which loses digits.
    * \return Zero whenever the parent puts no mass on an adjusted point, which is every continuous parent.
    */
   LAPLACE_HD double log_renorm() const {
     if constexpr (unit_renormalization) {
       return 0.0;
     } else {
-      double s = 0.0;
-      constexpr bool md[] = {(M == atom_mode::inflated)...};
-      for (int i = 0; i < n_atom_points; ++i)
-        if (!md[i]) s += math::exp(parent_log_value(point[i]));
-      return Kokkos::log1p(-s);
+      return parent_kept_mass().log_value;
     }
   }
 
@@ -1227,14 +1246,73 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     constexpr bool md[] = {(M == atom_mode::inflated)...};
     const bool inflated_at = at >= 0 && md[at];
     if (all || K == 0) log_cells(f.lpi);
-    if (all || K == 0 || inflated_at) f.lr = log_renorm();
+    if constexpr (unit_renormalization) {
+      if (all || K == 0 || inflated_at) f.lr = 0.0;
+    } else if (all || K == 0 || at < 0 || inflated_at) {
+      const kept_mass kept = parent_kept_mass();
+      if (all || K == 0 || inflated_at) f.lr = kept.log_value;
+      if (all || (K >= 1 && !(at >= 0 && !inflated_at))) fill_log_renorm<N>(f.rt, kept);
+    }
     if (all || (K >= 1 && !inflated_at)) {
       double w[1];
       cell_map().inverse(atom_alr, f.pi, w);
     }
-    if constexpr (!unit_renormalization) {
-      if (all || (K >= 1 && (at < 0 || inflated_at))) fill_log_renorm<N>(f.rt);
+  }
+
+  // R, the mass the parent keeps off the adjusted points. While they hold at most half of the mass it is 1
+  // minus their sum. Above that, 1 - p for the point of largest mass p comes from expm1 of its log mass,
+  // and the other masses are subtracted from it. Where less than 1/16 of 1 - p is left, and the points are
+  // the lowest of the support and reach the parent's centre, the masses beyond them are summed instead
+  // (by_tail). Other sets of points keep the subtraction and lose digits there.
+  struct kept_mass {
+    double value, log_value, last;
+    bool by_tail;
+    double mass[6];  // of the adjusted points, in their order
+  };
+  LAPLACE_HD kept_mass parent_kept_mass() const {
+    constexpr bool md[] = {(M == atom_mode::inflated)...};
+    kept_mass k{};
+    double s = 0.0, top = 0.0, lp_top = -distrib_infinity, others = 0.0, last = -distrib_infinity;
+    int n = 0;
+    for (int i = 0; i < n_atom_points; ++i) {
+      if (md[i]) continue;
+      const double lp = parent_log_value(point[i]), p = math::exp(lp);
+      s += p;
+      others += lp > lp_top ? top : p;
+      if (lp > lp_top) {
+        lp_top = lp;
+        top = p;
+      }
+      last = Kokkos::fmax(last, point[i]);
+      k.mass[n++] = p;
     }
+    k.last = last;
+    k.value = 1.0 - s;
+    if (!(s > 0.5)) {
+      k.log_value = Kokkos::log1p(-s);
+      return k;
+    }
+    const double off_top = -Kokkos::expm1(lp_top), left = off_top - others;
+    if constexpr (D::kind == distrib_kind::discrete && detail_generic::discrete_atom_points<D>() == 0) {
+      if (left < 0.0625 * off_top && last - parent.support_lower() + 1.0 == n && last >= parent.center()) {
+        const double lt = detail_atom_mixture::log_mass_beyond(parent, last, 4096);
+        if (lt == lt) {
+          k.log_value = lt;
+          k.by_tail = true;
+          return k;
+        }
+      }
+    }
+    k.value = left;
+    k.log_value = math::log(left);
+    return k;
+  }
+
+  template <int K, int T>
+  LAPLACE_HD void fill_log_renorm_by_tail(detail_atom_mixture::flat_tensors<D::n_params, K>& out, double last) const {
+    const auto t = log_ccdf_dk_by_sum<T>(parent, last);
+    for (int c = 0; c < sym_tensor_size(D::n_params, T); ++c) out.set(T, c, t[c]);
+    if constexpr (T < K) fill_log_renorm_by_tail<K, T + 1>(out, last);
   }
 
   // The derivatives of log R to every order one to K, where R is the mass the
@@ -1243,25 +1321,21 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   // sum of p_k times the parent's own ratios at that point, and the Bell
   // relation turns those into the derivatives of the logarithm.
   template <int K>
-  LAPLACE_HD void fill_log_renorm(detail_atom_mixture::flat_tensors<D::n_params, K>& out) const {
+  LAPLACE_HD void fill_log_renorm(detail_atom_mixture::flat_tensors<D::n_params, K>& out, const kept_mass& kept) const {
     constexpr int Q = D::n_params;
     constexpr bool md[] = {(M == atom_mode::inflated)...};
+    if constexpr (D::kind == distrib_kind::discrete) {
+      if (kept.by_tail) return fill_log_renorm_by_tail<K, 1>(out, kept.last);
+    }
     detail_atom_mixture::flat_tensors<Q, K> pv[6];
-    double mass[6];
     int nadj = 0;
-    int which[6];
     for (int i = 0; i < n_atom_points; ++i)
       if (!md[i]) {
         pv[nadj].fill_value(parent, point[i]);
-        mass[nadj] = math::exp(parent_log_value(point[i]));
-        which[nadj] = i;
         ++nadj;
       }
-    double rsum = 0.0;
-    for (int i = 0; i < nadj; ++i) rsum += mass[i];
-    const double R = 1.0 - rsum;
-    fill_log_renorm_order<K, 1>(out, pv, mass, nadj, R);
-    (void)which;
+    const double R = kept.value;
+    fill_log_renorm_order<K, 1>(out, pv, kept.mass, nadj, R);
   }
 
   template <int K, int T>

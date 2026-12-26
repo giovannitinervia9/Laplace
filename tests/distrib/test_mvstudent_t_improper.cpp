@@ -8,7 +8,7 @@
 //  - one matrix: the theta-theta information equals nu rho/(2 (nu + rho + 2)) at
 //    small nu, for the improper t2 and the degenerate t1;
 //  - constrained draws (zero null component, covariance nu/(nu - 2) Q^+), the
-//    constrained mean and covariance (NaN outside their existence), and the
+//    constrained mean and covariance (infinite variances for nu = 2), and the
 //    constrained mean of the improper mvgaussian2.
 // Set LAPLACE_PRINT_ERRORS=1 to print the table.
 #include <doctest/doctest.h>
@@ -321,14 +321,15 @@ void constrained_case() {
   for (int k = 0; k < np; ++k) CHECK(cov[k] == doctest::Approx(nu / (nu - 2.0) * qp[k]).epsilon(1e-14));
   gg.constrained_mean(mu.data(), gm.data());
   for (int k = 0; k < d; ++k) CHECK(gm[k] == mu[k]);
-  // existence: mean for nu > 1, covariance for nu > 2
+  // existence: mean for nu > 1; for nu = 2 the variances are infinite and the covariances do not exist
   const std::vector<double> th1 = {0.3, -0.2, 1.0}, th2 = {0.3, -0.2, 2.0};
   g.constrained_mean(th1.data(), mu.data(), y.data());
   CHECK(std::isnan(y[0]));
   g.constrained_mean(th2.data(), mu.data(), y.data());
   CHECK(y[3] == mu[3]);
   g.constrained_covariance(g.constrained_state(th2.data(), w.data()), cov.data());
-  CHECK(std::isnan(cov[0]));
+  CHECK(cov[0] == ld::distrib_infinity);
+  CHECK(std::isnan(cov[1]));
 }
 
 }  // namespace mvstudent_t_improper_test

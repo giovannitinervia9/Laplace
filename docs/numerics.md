@@ -23613,3 +23613,52 @@ Sums of a row: within 9.2e-16 of 1. Components of a mixture of two Poisson laws:
 **Chosen.** Bounds of about 2 to 5 times the measured errors: 1e-14 for the tables of a chain, 1e-11 for the levels of the last row, 2e-15 for the sums.
 
 **Open.** Taking that filtered probability as it is would remove the loss, but the score is the input of the step: the change touches every pass of the chain and was not tried. The card.
+## The mass a law keeps off its adjusted points (2026-12-26)
+
+`atom_mixture_distrib::log_renorm()` is log R, R the mass that the parent keeps off the adjusted points; its derivatives in the parent's parameters go to order 6. When the points hold almost all of the parent's mass, 1 minus their sum has few correct digits or none. R takes one of three forms:
+
+- (a) the points hold at most half of the mass: 1 minus their sum;
+- (b) more than half: 1 - p from expm1 of log p, p the largest of the masses, minus the other masses;
+- (c) as (b), and less than 1/16 of 1 - p is left, for the lowest points of the support when the largest of them is not below the parent's centre: the sum of the masses beyond them, and its derivatives. The sum of the value stops at 4096 terms; past them the value and the derivatives both use (b).
+
+**Reference**: mpmath from the definition (`tools/reference/distrib_atom_renorm.py`, Poisson; `tools/reference/distrib_atom_tail.py`, negative binomial, beta-binomial and Poisson-inverse Gaussian), one point {0} or two points {0, 1}, means from 1e-10 to 1000, orders 0 to 6.
+
+**How the errors are given.** In units of 2^-52 of the largest derivative of the same order at the point, each derivative multiplied by the powers of the parameters that match its indices. They are not relative errors of each number. A derivative that is small beside the others of its order comes out of a sum of larger terms that cancel, and it can have a much larger relative error, or no correct digit. The Poisson-inverse Gaussian of mean 1e-6 and alpha 1e4 with one point: the third derivative, twice in the mean and once in alpha, has relative error 3.5e-10; the fourth, three times in the mean, 1.2e-3; the fifth, four times in the mean, no correct digit. The loss is in the last step, which makes the derivatives of the logarithm from those of R: redone in double precision from correctly rounded inputs it has errors of the same size.
+
+Largest errors, value / derivatives of orders 1 to 6 (gcc):
+
+| Law | (a) | (b) | (c) | 1 minus the sum, everywhere |
+|---|---|---|---|---|
+| Poisson | 0.28 / 1.7 | 0.34 / 16 | 0.80 / 1.8 | infinite or NaN |
+| `negbin2` | 0.69 / 2.5 | 1.0 / 19 | 1.6e7 / 11 | infinite or NaN |
+| `pig` | 0.47 / 6.0 | 1.4 / 21 | 0.40 / 4.1 | infinite or NaN |
+| `betabinom` | 0.48 / 6.9 | 0.59 / 6.3e9 | 0.19 / 9.0 | 3.1e7 / 6.9e9 |
+
+**What is left comes from the laws.** `negbin2::logpmf` loses digits at a mean of 1e-10. The derivative of the beta-binomial's log mass at 0 in the dispersion loses them at small means, by cancellation. At mean 0.001, dispersion 1000 and 1e5 trials its derivative in the mean is a plain sum of 1e5 terms, with relative error 4.5e-14; the derivatives of log R in the mean carry it (202 units at order 1, 1200 at order 6).
+
+**Terms of the sums in (c)**: the derivatives visit at most 27 counts over the references.
+
+**Limit.** Other sets of adjusted points that hold almost all of the mass, such as {0, 2}, use (b) and lose digits. At the lowest count left, the derivative of order k of the log mass and that of log R both have a term of size (k - 1)!/mean^k, and the two cancel in the derivative of the mixture: an absolute error of about 2^-53/mean^k remains, which does not matter with a log link.
+
+**Cost**, the terms that do not depend on the response, orders to 2 and to 4, one thread, new over before:
+
+| Case | Ratio |
+|---|---|
+| one point, `negbin2`, `betabinom` | 0.59 to 1.09 |
+| one point, `pig` | 0.86 to 1.08; 1.16 at mean 0.5, alpha 1e-4, order 2 |
+| one point, `poisson`, mean 5: form (a) | 0.91 and 1.04 |
+| one point, `poisson`, means 0.5 and below: form (b) | 1.19 to 1.28, 33 to 54 ns more |
+| two points, forms (a) and (b) | 0.57 to 0.97 |
+| two points, form (c) | 4.6 to 65, at most 0.52 ms |
+
+Other programs kept the processor 59 to 73% busy. The nanoseconds of (b) are paid only where one point holds more than half of the mass, where the digits were lost. These times were taken before a logarithm that (b) computed and did not use was removed.
+
+**Bounds of the tests**: twice the error measured. The values of (a) are compared by `==` with their formula. CUDA was not run.
+
+## Covariance of the multivariate Student t with at most two degrees of freedom (2026-12-26)
+
+`covariance()` and `constrained_covariance()` of `mvstudent_t1_distrib` and `mvstudent_t2_distrib`: above two degrees of freedom they give nu / (nu - 2) times the scale matrix. For 1 < nu <= 2 the variances are +infinity and the covariances NaN; for nu <= 1 everything is NaN. With a singular scale, a component that the law keeps constant has covariance 0 wherever the covariance exists.
+
+A component is taken as constant when its unit vector lies in the null space: the norm of e_i - P e_i, P the projector on the null space, is at most 16 d 2^-52, d the order of the matrix. The diagonal of the matrix cannot be used: the inverse on the range leaves values of about 1e-16 there instead of 0. Two components proportional to each other also have an infinite covariance for 1 < nu <= 2; they are not looked for, and their entry is NaN.
+
+**Tests**: every entry by `==` or as NaN, for nu = 0.5, 1, 1.5, 2 and 2.5, in the proper and the singular classes. CUDA was not run.

@@ -317,17 +317,18 @@ struct mvstudent_t1_distrib<S> {
     for (int k = 0; k < structure.dim; ++k) out[k] = ok ? mu[k] : Kokkos::Experimental::quiet_NaN_v<double>;
   }
   /**
-   * \brief Write the covariance matrix \f$\frac{\nu}{\nu - 2}\Sigma(\theta)\f$ in packed lower-triangular order when \f$\nu > 2\f$, or quiet NaN otherwise.
+   * \brief Write the covariance matrix \f$\frac{\nu}{\nu - 2}\Sigma(\theta)\f$ in packed lower-triangular order when \f$\nu > 2\f$.
+   *
+   * For \f$1 < \nu \le 2\f$ the variances are \f$+\infty\f$ and the covariances quiet NaN, since
+   * they do not exist; for \f$\nu \le 1\f$ every entry is quiet NaN.
    *
    * \param theta Parameter vector of length `theta_size()` with \f$\nu\f$ at index `structure.n_params()`.
    * \param out Output packed lower-triangular buffer of length `pdmat::packed_size(dim())`.
    * \param w Caller scratch buffer of at least `structure.scratch_size()` doubles.
    */
   LAPLACE_HD void covariance(const double* theta, double* out, double* w) const {
-    const double nu = theta[structure.n_params()];
     structure.matrix(theta, out, w);
-    const double f = nu > 2.0 ? nu / (nu - 2.0) : Kokkos::Experimental::quiet_NaN_v<double>;
-    for (int k = 0; k < pdmat::packed_size(structure.dim); ++k) out[k] *= f;
+    detail_mvstudent_t::scale_to_covariance(theta[structure.n_params()], structure.dim, out, nullptr);
   }
 };
 
@@ -672,16 +673,22 @@ struct mvstudent_t1_distrib<S> {
   }
   /**
    * \ingroup distrib_mvstudent_t1
-   * \brief Write the covariance matrix \f$\frac{\nu}{\nu - 2}\Sigma(\theta)\f$ in packed lower-triangular order when \f$\nu > 2\f$, or quiet NaN otherwise.
+   * \brief Write the covariance matrix \f$\frac{\nu}{\nu - 2}\Sigma(\theta)\f$ in packed lower-triangular order when \f$\nu > 2\f$.
+   *
+   * For \f$1 < \nu \le 2\f$ the variances are \f$+\infty\f$ and the covariances quiet NaN, since
+   * they do not exist; for \f$\nu \le 1\f$ every entry is quiet NaN. A component that the law
+   * keeps constant has covariance 0 with itself and with every component that has a mean
+   * (\f$\nu > 1\f$), and 0 with another constant one for every \f$\nu\f$. Components that are
+   * proportional to each other are not detected: their entry is quiet NaN for \f$\nu \le 2\f$.
+   *
    * \param theta Parameter vector of length `theta_size()` with \f$\nu\f$ at index `structure.n_params()`.
    * \param out Output packed lower-triangular buffer of length `pdmat::packed_size(dim())`.
    * \param w Caller scratch buffer of at least `structure.scratch_size()` doubles.
    */
   void covariance(const double* theta, double* out, double* w) const {
-    const double nu = theta[structure.n_params()];
     structure.matrix(theta, out, w);
-    const double f = nu > 2.0 ? nu / (nu - 2.0) : std::numeric_limits<double>::quiet_NaN();
-    for (int k = 0; k < pdmat::packed_size(structure.dim); ++k) out[k] *= f;
+    detail_mvstudent_t::scale_to_covariance(theta[structure.n_params()], structure.dim, out,
+                                            detail_mvstudent_t::constant_components(structure).data());
   }
   ///@}
 };

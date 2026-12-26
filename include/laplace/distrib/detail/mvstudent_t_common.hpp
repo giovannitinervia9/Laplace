@@ -613,5 +613,49 @@ LAPLACE_HD void rng_whitened(const S& s, const mvstudent_t_state<St>& st, std::u
   for (int k = 0; k < d; ++k) x[k] /= sw;
 }
 
+// The covariance from the scale matrix in out (packed lower triangle of order d), in place. For nu > 2 it is
+// nu/(nu - 2) times the scale. For 1 < nu <= 2 a variance is +infinity and a covariance does not exist (NaN); for
+// nu <= 1 neither exists. A constant component has covariance 0 with every component that has a mean.
+// constant[i] != 0 marks the constant components; nullptr says that there are none. Two components proportional to
+// each other have an infinite covariance for 1 < nu <= 2: they are not looked for, and their entry is NaN.
+LAPLACE_HD void scale_to_covariance(double nu, int d, double* out, const char* constant) {
+  if (nu > 2.0) {
+    const double f = nu / (nu - 2.0);
+    for (int k = 0; k < pdmat::packed_size(d); ++k) out[k] *= f;
+    return;
+  }
+  for (int i = 0; i < d; ++i)
+    for (int j = 0; j <= i; ++j) {
+      double& v = out[packed_index(i, j)];
+      if (v != v) continue;
+      const bool ci = constant != nullptr && constant[i] != 0, cj = constant != nullptr && constant[j] != 0;
+      if ((ci && cj) || (nu > 1.0 && i != j && (ci || cj))) v = 0.0;
+      else if (nu > 1.0 && i == j) v = distrib_infinity;
+      else v = Kokkos::Experimental::quiet_NaN_v<double>;
+    }
+}
+
+// The constant components of a singular structure with a constant null space: component i is one when its unit
+// vector lies in the null space, that is when e_i - P e_i is 0 within rounding, P the projector on it. The diagonal
+// of the matrix does not say it: an inverse on the range leaves about 1e-16 there instead of 0.
+template <class S>
+std::vector<char> constant_components(const S& s) {
+  const int d = s.dim;
+  std::vector<char> c(d);
+  std::vector<double> e(d, 0.0), p(d);
+  for (int i = 0; i < d; ++i) {
+    e[i] = 1.0;
+    mg::null_projection(s, e.data(), p.data());
+    e[i] = 0.0;
+    double r = 0.0;
+    for (int k = 0; k < d; ++k) {
+      const double t = (k == i ? 1.0 : 0.0) - p[k];
+      r += t * t;
+    }
+    c[i] = std::sqrt(r) <= 16.0 * d * 0x1p-52;
+  }
+  return c;
+}
+
 }  // namespace detail_mvstudent_t
 }  // namespace laplace::distrib

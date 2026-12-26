@@ -174,6 +174,11 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_vonmises_scale.cpp
   distrib/test_vonmises.cpp
   distrib/test_atom_mixture.cpp
+  distrib/test_atom_kept_mass.cpp
+  distrib/test_atom_renorm.cpp
+  distrib/test_atom_tail_betabinom.cpp
+  distrib/test_atom_tail_negbin2.cpp
+  distrib/test_atom_tail_pig.cpp
   distrib/test_finite_mixture_gaussian.cpp
   distrib/test_finite_mixture_gamma.cpp
   distrib/test_finite_mixture_poisson.cpp
@@ -239,6 +244,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mvstudent_t_s4.cpp
   distrib/test_mvstudent_t_s5.cpp
   distrib/test_mvstudent_t_improper.cpp
+  distrib/test_mvstudent_t_covariance.cpp
   distrib/test_mv_unit_gaussian1.cpp
   distrib/test_mv_unit_gaussian2.cpp
   distrib/test_mv_unit_student_t1.cpp
