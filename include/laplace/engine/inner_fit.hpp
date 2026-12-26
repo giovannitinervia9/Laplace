@@ -68,7 +68,8 @@ namespace laplace::engine {
  * \f$\sum_i w_i J_i^\top I(\theta_i) J_i\f$ plus penalties; `observed_else_expected` tries the
  * observed Hessian and replaces it with the expected information when factorization is not
  * `positive_definite`.
- * A censored distrib has no expected information (distrib::distrib_is_censored()): `expected` is refused for it, and
+ * A censored distrib (distrib::distrib_is_censored()) and a multivariate one that declares none
+ * (distrib::mv_unit_has_expected_info) have no expected information: `expected` is refused for them, and
  * `observed_else_expected` keeps the observed Hessian where that one has no factor.
  *
  * \see row_model_objective, \ref engine
@@ -90,7 +91,7 @@ struct row_kernel_counts {
   double seconds = 0.0;
   long expected_fallbacks = 0;  ///< observed_else_expected: times the observed information had no factor and the expected one was assembled
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
-  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group or a censored vector response, which have no expected information, and the observed one was kept
+  long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group, or whose distrib has no expected information (row_curvature), and the observed one was kept
   long complete_data_fallbacks = 0;  ///< of the expected_unavailable ones in a model with a latent class per group, times the complete-data information had a positive definite factor and replaced the observed one
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
@@ -699,9 +700,8 @@ class row_model_objective {
       : model_(&m), n_(m.n_coordinates()), pen_(std::move(penalties), std::move(hyperparameters), n_),
         curvature_(curvature), held_(n_, 0), xd_("laplace::engine::row_model_objective::x", n_), check_(n_) {
     check_row_model_distrib<List>(m);
-    if (curvature == row_curvature::expected && detail_rows::model_distrib_is_censored<List>(m))
-      throw std::invalid_argument("row_model_objective: a censored distrib has no expected information; use the observed "
-                                  "one, or observed_else_expected, which keeps the observed one where it has no factor");
+    if (curvature == row_curvature::expected)
+      detail_rows::check_expected_information<List>(m, "row_model_objective");
     for (const auto& t : pen_.terms())
       if (t.penalty->beta_regularity() < 2)
         throw std::invalid_argument("row_model_objective: a penalty of beta_regularity " +
@@ -774,7 +774,7 @@ class row_model_objective {
    *
    * When `row_curvature::observed_else_expected` is active and the observed matrix fails
    * `positive_definite` factorization, re-assembles `expected_information` and increments
-   * `counts().expected_fallbacks` (in a model whose response comes through a node or is a censored vector, which has no expected information,
+   * `counts().expected_fallbacks` (in a model whose response comes through a node or whose distrib has no expected information,
    * `H` keeps the observed matrix and `counts().expected_unavailable` is incremented; in a model with a latent class per
    * group the complete-data information is assembled in its place and written when it has a positive definite
    * factor, which increments `counts().complete_data_fallbacks`); when an entry of the expected
@@ -796,12 +796,9 @@ class row_model_objective {
       if (check_.factorize(H) == optimizers::curvature_factorization::positive_definite) {
         check_current_ = true;
       } else if (model_->view.has_response || (model_->rec.n_series > 0 && (model_->rec.step == 3 || model_->rec.step == 4)) ||
-                 model_->latent.n_classes > 0 ||
-                 (detail_rows::model_distrib_is_vector<List>(*model_) &&
-                  detail_rows::model_distrib_is_censored<List>(*model_))) {
-        // a response through a node, a regime2 or regime chain, a latent class per group and a censored vector response
-        // have no expected
-        // information in this version: H keeps
+                 model_->latent.n_classes > 0 || !detail_rows::model_distrib_has_expected_information<List>(*model_)) {
+        // a response through a node, a regime2 or regime chain, a latent class per group, a censored distrib and a
+        // multivariate one that declares none have no expected information in this version: H keeps
         // the observed one, which the optimizer's own rule for a matrix without a factor then handles; a latent class
         // per group takes its complete-data information instead when that one has a factor (a component whose own
         // curvature is indefinite can leave it without one)

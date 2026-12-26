@@ -56,7 +56,7 @@ TEST_CASE("engine law table: a model without a law is refused at every entry") {
   const le::row_model& m = c.model;
   const std::vector<std::pair<const char*, std::function<void()>>> entries = {
       {"check", [&] { le::check_row_model_distrib<le::law_table>(m); }},
-      {"censored", [&] { (void)le::detail_rows::model_distrib_is_censored<le::law_table>(m); }},
+      {"expected information", [&] { (void)le::detail_rows::model_distrib_has_expected_information<le::law_table>(m); }},
       {"vector response", [&] { (void)le::detail_rows::model_distrib_is_vector<le::law_table>(m); }},
       {"rows", [&] {
          le::row_assembly a;

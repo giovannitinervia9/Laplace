@@ -33,7 +33,7 @@ class start_operations final : public le::law_operations {
   const std::type_info& law_type(int) const override { return typeid(Law); }
   le::law_capabilities capabilities(int) const override { return le::detail_law::capabilities_in<list, Law>(); }
   void check(const le::row_model& m) const override { le::check_row_model_distrib<list>(m); }
-  bool censored(const le::row_model&) const override { return false; }
+  bool has_expected_information(const le::row_model&) const override { return true; }
   bool vector_response(const le::row_model&) const override { return laplace::distrib::multivariate_distrib<Law>; }
   std::vector<double> natural_start(const le::row_model& m) const override {
     return le::detail_inner_start::natural_start<list>(m);

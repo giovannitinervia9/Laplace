@@ -36,6 +36,7 @@
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
+#include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 #include <laplace/engine/row_model.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
@@ -995,15 +996,32 @@ void check_response_compiled(const row_model& m, bool compiled, const char* wher
                                 "response's scale: the node would not move the ends of the interval or of the window");
 }
 
-// whether the distrib of the list that model m names is censored, so that it has no expected information
+// whether distrib D has an expected information: a multivariate one when it declares it, a univariate one unless it is
+// censored (the generic routes compute it for a distrib that declares none)
+template <class D>
+constexpr bool distrib_has_expected_information() {
+  if constexpr (distrib::multivariate_distrib<D>) return distrib::mv_unit_has_expected_info<D>;
+  else return !distrib::distrib_is_censored<D>();
+}
+
+// the same for the distrib of the list that model m names; an index outside the list is refused elsewhere
 template <class List>
-bool model_distrib_is_censored(const row_model& m) {
-  bool censored = false;
+bool model_distrib_has_expected_information(const row_model& m) {
+  bool has = true;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((censored = censored || (k++ == m.distrib && distrib::distrib_is_censored<Ds>())), ...);
+    ((has = has && (k++ != m.distrib || distrib_has_expected_information<Ds>())), ...);
   }(List{});
-  return censored;
+  return has;
+}
+
+// refuses the expected information that `who` was asked for where the distrib of model m has none
+template <class List>
+void check_expected_information(const row_model& m, const std::string& who) {
+  if (!model_distrib_has_expected_information<List>(m))
+    throw std::invalid_argument(who + ": the distrib of the model (number " + std::to_string(m.distrib) +
+                                " of its list) has no expected information: it is censored, or it is a multivariate "
+                                "distrib that declares none; use the observed information");
 }
 
 // whether the distrib of the list that model m names is a multivariate distrib

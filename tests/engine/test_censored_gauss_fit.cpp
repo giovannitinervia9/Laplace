@@ -16,7 +16,7 @@ TEST_CASE("engine censored fit: gaussian1 with windows, glms started without x0"
 
 TEST_CASE("engine censored fit: gaussian1 with windows, check_observation_rows accepts the simulated sample") { rows_case(GAUSS); }
 
-// Where the observed information has no factor, observed_else_expected asks for the expected one, which a
+// Where the observed information has no factor, observed_else_expected takes the expected one, which a
 // censored distrib does not have: the matrix stays the observed one, the event is counted, and the fit from
 // that point still reaches the point of the fit from near the truth.
 TEST_CASE("engine censored fit: the observed information is kept where it has no factor") {
@@ -29,10 +29,9 @@ TEST_CASE("engine censored fit: the observed information is kept where it has no
   const auto r = le::fit_inner(o, vec(far), tight()).optimizer;
   const auto counts = o.counts();  // each fit starts its counts again
   const auto rt = le::fit_inner(o, vec(near_truth(k)), tight()).optimizer;
-  MESSAGE("expected information asked for ", counts.expected_fallbacks, " times, not finite ", counts.expected_not_finite,
-          " times; iterations ", r.iterations);
-  CHECK(counts.expected_not_finite > 0);
-  CHECK(counts.expected_not_finite == counts.expected_fallbacks);
+  MESSAGE("expected information not available ", counts.expected_unavailable, " times; iterations ", r.iterations);
+  CHECK(counts.expected_unavailable > 0);
+  CHECK(counts.expected_fallbacks == 0);
   REQUIRE(lo::optimizer_succeeded(r.status));
   REQUIRE(lo::optimizer_succeeded(rt.status));
   for (int j = 0; j < N; ++j) CHECK(std::abs(r.point(j) - rt.point(j)) <= 1e-9 * (1.0 + std::abs(rt.point(j))));

@@ -10,7 +10,7 @@ The marginal criterion and the inner objectives need the law of a model, a distr
 | `n_laws()`, `law_type()` | how many laws the object holds, and the type of each |
 | `capabilities()` | the parts of a model whose kernels are compiled for a law |
 | `check()` | whether the law compiles what the model needs, then \ref laplace::engine::check_row_model_distrib "check_row_model_distrib()" |
-| `censored()` | whether the law is censored, and so has no expected information |
+| `has_expected_information()` | whether the law has an expected information: a censored law and a multivariate one that declares none do not |
 | `vector_response()` | whether the response of a unit is a vector |
 | `assemble_rows()` | \ref laplace::engine::assemble_row_model "assemble_row_model()" |
 | `assemble_outer_rows()` | \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()", orders \f$3\f$ to \f$5\f$ |

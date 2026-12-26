@@ -413,6 +413,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_copula_gaussian.cpp
   engine/test_copula_criterion.cpp
   engine/test_copula_fit.cpp
+  engine/test_vector_no_expected.cpp
   engine/test_copula_start.cpp
   engine/test_student_copula_inst.cpp
   engine/test_student_copula_inst_outer3.cpp

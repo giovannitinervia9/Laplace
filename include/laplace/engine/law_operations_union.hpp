@@ -59,7 +59,9 @@ class law_operations_union final : public law_operations {
 
   void check(const row_model& m) const override { member(m, "row model").check(m); }
 
-  bool censored(const row_model& m) const override { return members_.front()->censored(m); }
+  bool has_expected_information(const row_model& m) const override {
+    return members_.front()->has_expected_information(m);
+  }
 
   bool vector_response(const row_model& m) const override { return members_.front()->vector_response(m); }
 

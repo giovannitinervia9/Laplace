@@ -86,8 +86,9 @@ class law_operations {
   ///        its law (check_row_model_distrib()).
   virtual void check(const row_model& m) const = 0;
 
-  /// \brief Whether the law of `m` is censored, so that it has no expected information.
-  virtual bool censored(const row_model& m) const = 0;
+  /// \brief Whether the law of `m` has an expected information: a censored law and a multivariate one that declares none
+  ///        do not.
+  virtual bool has_expected_information(const row_model& m) const = 0;
 
   /// \brief Whether the response of a unit of `m` is a vector.
   virtual bool vector_response(const row_model& m) const = 0;
@@ -186,7 +187,9 @@ class law_operations_of final : public law_operations {
     check_row_model_distrib<List>(m);
   }
 
-  bool censored(const row_model& m) const override { return detail_rows::model_distrib_is_censored<List>(m); }
+  bool has_expected_information(const row_model& m) const override {
+    return detail_rows::model_distrib_has_expected_information<List>(m);
+  }
 
   bool vector_response(const row_model& m) const override { return detail_rows::model_distrib_is_vector<List>(m); }
 
@@ -296,8 +299,8 @@ inline void check_row_model_distrib<law_table>(const row_model& m) {
 namespace detail_rows {
 
 template <>
-inline bool model_distrib_is_censored<law_table>(const row_model& m) {
-  return detail_law::model_law(m, "row model").censored(m);
+inline bool model_distrib_has_expected_information<law_table>(const row_model& m) {
+  return detail_law::model_law(m, "row model").has_expected_information(m);
 }
 
 template <>
