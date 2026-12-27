@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -18,6 +19,10 @@ namespace laplace::model::detail_shared {
 
 // Whether a block of coefficients has the constant density, without a penalty or hyperparameters.
 inline bool is_flat(const coefficient_block& b) { return b.law && b.law->name == "flat"; }
+
+// The number of observations of an information criterion, asked of the table or of the rule that chooses among candidates.
+inline bool is_observation_count(double m) { return m > 0.0 && m <= std::numeric_limits<double>::max(); }
+inline constexpr const char* observation_count_text = "the number of observations is positive";
 
 // The matrix of the data that a law reads as a precision over the coordinates of one copy; empty when it reads none.
 inline std::string known_precision_matrix(const distrib_description& law) {

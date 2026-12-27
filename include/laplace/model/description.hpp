@@ -682,17 +682,22 @@ struct selection_rule {
   std::string criterion{};                                 ///< information criterion: its name
   std::string by{};                                        ///< cross-validation: the factor whose levels stay together
   bool one_standard_error = false;                         ///< cross-validation: the strongest value close to the best
+  /// information criterion: the number of observations, as in fitted_model::information_criterion_table(); not set: its default
+  std::optional<double> observations{};
   bool operator==(const selection_rule&) const = default;
 };
 /// \ingroup model_whole
 /// \brief Chooses the value that predicts best the parts of the data left out one at a time.
 inline selection_rule cross_validation(cross_validation_options options = {}) {
-  return {selection_kind::cross_validation, options.folds, {}, std::move(options.by), options.one_standard_error};
+  return {selection_kind::cross_validation, options.folds, {}, std::move(options.by), options.one_standard_error, {}};
 }
 /// \ingroup model_whole
 /// \brief Chooses the value with the smallest information criterion: `conditional_aic` or `conditional_bic`.
-inline selection_rule information_criterion(std::string name) {
-  return {selection_kind::information_criterion, 0, std::move(name)};
+/// \param name The criterion, a row of fitted_model::information_criterion_table().
+/// \param observations The number of observations that the same function takes: `conditional_bic` reads its logarithm, and
+///   `conditional_aic` does not read it. Empty: the number of rows used, or the sum of their weights.
+inline selection_rule information_criterion(std::string name, std::optional<double> observations = {}) {
+  return {selection_kind::information_criterion, 0, std::move(name), {}, false, observations};
 }
 /// \ingroup model_whole
 /// \brief Chooses the value with the best marginal criterion, the one by which hyperparameters are estimated.

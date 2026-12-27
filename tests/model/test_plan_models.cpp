@@ -33,6 +33,7 @@ TEST_CASE("plan: the models that are fitted, with what they use") {
       {"additive", "plain", 2, 2, 2, 3, 2},
       {"crossed_effects", "plain", 2, 1, 2, 3, 2},
       {"lasso_held", "plain", 2, 1, 2, 1, 1},
+      {"lasso_candidates", "plain", 2, 1, 2, 1, 1},
       {"nonlinear_curve", "plain", 4, 3, 2, 2, 1},
       {"interval_censored", "windowed", 2, 2, 2, 2, 0},
       {"zero_inflated", "inflated", 3, 2, 3, 3, 0},
@@ -67,9 +68,6 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
     CAPTURE(name);
     CHECK(refusals(model_of(name), model_tables::table_of(name)) == expected);
   };
-  check_model("lasso_candidates", {"108: option `selection`: the default rule, the information criterion "
-                                   "`conditional_bic`, is not "
-                                   "in this version. Choose by the marginal criterion or by cross-validation"});
   check_model("hidden_states", {"107: the model needs 5 linear predictors and a chain of 2 states holds 4: 2 for `mu`, 2 for "
                                 "`sigma`, 1 for the states. Share a parameter between the components, or use fewer of them"});
   check_model("latent_classes", {"107: the model needs 5 linear predictors and latent classes hold 4: 3 for `mu`, 2 for the "

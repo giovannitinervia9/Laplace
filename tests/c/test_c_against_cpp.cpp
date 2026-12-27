@@ -52,7 +52,7 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
   t = ask(fit, "{\"format\": 1, \"ask\": \"selection\"}", nullptr);
   same_table(t, "candidates", expected.selection_table());
   same_table(t, "coefficients", expected.selection_coefficient_table());
-  CHECK(rows_of(t, "summary") == (expected.selection() ? 9 : 0));
+  CHECK(rows_of(t, "summary") == (expected.selection() ? 10 : 0));
   if (expected.selection()) CHECK(number_named(t, "summary", "chosen_row") == expected.selection()->chosen_row + 1);
   laplace_tables_free(t);
   t = ask(fit, "{\"format\": 1, \"ask\": \"certificate\"}", nullptr);
@@ -84,6 +84,9 @@ int main() {
     for (int i = 1; i <= LEVELS; ++i) labels.push_back((i < 10 ? "g0" : "g") + std::to_string(i));
     table.add_factor("g", codes, labels);
     for (const char* text : {REGRESSION, GROUPS, COUNTS, SMOOTH, CANDIDATES}) compare(text, data, table);
+    compare(CANDIDATES, data, table,
+            "{\"format\": 1, \"selection\": {\"kind\": \"information_criterion\", \"criterion\": \"conditional_bic\", "
+            "\"observations\": 12}}");
 
     // a jump at a position of its own for each group
     std::vector<double> jump(ROWS), t(ROWS);

@@ -431,7 +431,8 @@ TEST_CASE("description reader: fit options round trip and empty text") {
 
   for (const lm::selection_rule& r :
        {lm::cross_validation({.folds = 5, .by = "hospital", .one_standard_error = true}),
-        lm::information_criterion("conditional_bic"), lm::marginal_criterion_rule()}) {
+        lm::information_criterion("conditional_bic"), lm::information_criterion("conditional_bic", 12.5),
+        lm::marginal_criterion_rule()}) {
     lm::fit_options one;
     one.selection = r;
     check_round_trip(one);

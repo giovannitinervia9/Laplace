@@ -115,15 +115,15 @@ TEST_CASE("plan_tables: every member of a filled model_plan") {
                 "needs_third_cumulant", "recursion_step", "candidate_count", "fit_count",
                 "determinant_information", "inner_curvature", "kink_correction", "kink_integral",
                 "kink_orthant_limit", "restarts", "selection_kind", "selection_folds", "selection_criterion",
-                "selection_by", "selection_one_standard_error"});
+                "selection_by", "selection_one_standard_error", "selection_observations"});
     CHECK(summary.text("text") ==
           texts{"penalized_likelihood", "no hyperparameters to estimate", "student_t1", "student_t1(windowed)",
                 "quadrature", "nu, phi", "", "", "", "", "", "", "", "", "", "", "joint_levels", "", "", "expected",
-                "observed", "cubic", "", "", "", "cross_validation", "", "", "id", ""});
+                "observed", "cubic", "", "", "", "cross_validation", "", "", "id", "", ""});
     check_numbers(summary.numbers("number"),
                   numbers{missing, missing, missing, missing, missing, missing, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0,
                           2.0, 3.0, 0.0, 1.0, missing, 7.0, 36.0, missing, missing, missing, missing, 5.0, 10.0,
-                          missing, 4.0, missing, missing, 1.0});
+                          missing, 4.0, missing, missing, 1.0, missing});
   }
 
   {
@@ -373,15 +373,16 @@ TEST_CASE("certificate_tables: default fit_certificate") {
 TEST_CASE("selection_tables: the rule and the row chosen, and nothing without candidates") {
   const lm::result_table candidates({{"lambda", numbers{4.0, 2.0}}, {"chosen", numbers{0.0, 1.0}}});
   const lm::result_table coefficients({{"candidate", numbers{1.0, 2.0}}, {"label", texts{"x", "x"}}});
-  const lm::selection_summary chosen{lm::information_criterion("conditional_bic"), 1, true, 3, 18446744073709551615u};
+  const lm::selection_summary chosen{lm::information_criterion("conditional_bic", 12.0), 1, true, 3, 18446744073709551615u};
   const std::vector<lt::named_result_table> tables = lt::selection_tables(chosen, candidates, coefficients);
   CHECK(table_names(tables) == texts{"summary", "candidates", "coefficients"});
   const lm::result_table& summary = tables[0].table;
   CHECK(summary.text("name") ==
-        texts{"kind", "folds", "criterion", "by", "one_standard_error", "chosen_row", "at_end_of_grid", "fits", "seed"});
+        texts{"kind", "folds", "criterion", "by", "one_standard_error", "observations", "chosen_row", "at_end_of_grid", "fits",
+              "seed"});
   CHECK(summary.text("text") ==
-        texts{"information_criterion", "", "conditional_bic", "", "", "", "", "", "18446744073709551615"});
-  check_numbers(summary.numbers("number"), numbers{missing, 0.0, missing, missing, 0.0, 2.0, 1.0, 3.0, missing});
+        texts{"information_criterion", "", "conditional_bic", "", "", "", "", "", "", "18446744073709551615"});
+  check_numbers(summary.numbers("number"), numbers{missing, 0.0, missing, missing, 0.0, 12.0, 2.0, 1.0, 3.0, missing});
   check_numbers(tables[1].table.numbers("lambda"), numbers{4.0, 2.0});
   CHECK(tables[2].table.text("label") == texts{"x", "x"});
 

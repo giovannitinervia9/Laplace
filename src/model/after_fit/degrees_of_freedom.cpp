@@ -7,6 +7,7 @@
 #include "coefficient_curvature.hpp"
 
 #include "../fit_setup.hpp"
+#include "../shared_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -113,10 +114,13 @@ result_table fitted_model::degrees_of_freedom_table() const {
 }
 
 result_table fitted_model::information_criterion_table(std::optional<double> observations) const {
-  const fitted_model_data& d = *data_;
+  return detail_fit::information_criteria(*data_, observations);
+}
+
+result_table detail_fit::information_criteria(const fitted_model_data& d, std::optional<double> observations) {
   const double m = observations.value_or(d.observation_count);
-  if (!(m > 0.0 && std::isfinite(m)))
-    throw model_error(model_error_code::invalid_number, {}, "the number of observations is positive");
+  if (!detail_shared::is_observation_count(m))
+    throw model_error(model_error_code::invalid_number, {}, detail_shared::observation_count_text);
   std::vector<std::string> name;
   numbers likelihood, count, value;
   const auto add = [&](const char* criterion, double l, double degrees, double price) {

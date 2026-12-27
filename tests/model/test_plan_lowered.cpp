@@ -15,7 +15,6 @@ void check_counts(const lm::model_description& m, const lm::data_table& data = s
 TEST_CASE("plan counts: those of the engine's model, for the models of the descriptions") {
   // refused by one of the two, and why: a new disagreement has no line here
   const std::map<std::string, std::string> refused = {
-      {"lasso_candidates", "check: the default rule, an information criterion, is not in this version"},
       {"score_driven_scale", "check: `nu` held beside a recursion is not verified"},
       {"joint_recursion", "check: `nu` held beside a recursion is not verified"},
       {"random_walk_levels", "check: a law across the levels is not verified on the marginal criterion"},

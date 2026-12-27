@@ -86,6 +86,9 @@ The candidates are visited from the strongest penalty to the weakest, and each f
 |---|---|
 | `marginal_criterion_rule()` | the marginal criterion, which has the normalizing constant of the law of the coefficients, so that its values at different strengths are comparable |
 | `cross_validation()` | \f$\sum_{k=1}^{K} s_k\f$, where \f$K\f$ is the number of parts of the data and \f$s_k\f$ is minus twice the log-density of the rows of part \f$k\f$, each multiplied by its weight, at the fit without them |
+| `information_criterion()` | `conditional_aic` or `conditional_bic` of `information_criterion_table()`, at the fit with that value |
+
+`information_criterion("conditional_bic", 30)` puts 30 in place of the number of observations \f$m\f$, as `information_criterion_table(30)` does; `conditional_aic` does not read \f$m\f$. `selection()` keeps the number given, and `rule_value` in `selection_table()` is the criterion of each candidate.
 
 `marginal_criterion_rule()` also judges a model where no hyperparameter is estimated and no coefficient is on the criterion, such as a Poisson lasso with candidate values of `lambda`. The criterion then has a value at each candidate, nothing is searched over it, and `criterion_covariance()` is refused.
 
@@ -95,7 +98,7 @@ A cross-validation puts the rows, or the levels of the factor `by`, in an order 
 \Bigl( \frac{K}{K-1} \sum_{k=1}^{K} (s_k - \bar s)^2 \Bigr)^{1/2},
 \f]
 
-and `one_standard_error` takes the strongest candidate whose sum is within one standard error of the smallest one. Of two candidates with the same value the stronger is chosen. A candidate whose fit does not converge, on all the rows or without one part, is never chosen.
+and `one_standard_error` takes the strongest candidate whose sum is within one standard error of the smallest one. Of two candidates with the same value the stronger is chosen. A candidate whose fit does not converge, on all the rows or without one part, is never chosen, nor is one whose degrees of freedom are not computed, for an information criterion.
 
 `selection_table()` has a row for each candidate, `selection_coefficient_table()` the coefficients along the path, and `selection()` the row chosen and the number of fits. After the choice the model is fitted once more from the estimates of that candidate, and the certificate is that of this last search. When the value chosen for a strength is its first or last candidate, `at_end_of_grid` is true and the certificate has the event `strongest_candidate` or `weakest_candidate`. The standard errors are those of a fit with the value held: they do not count the choice.
 
@@ -246,7 +249,7 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
 | `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
 | `unsupported_combination` | the option `restarts` is given and the law has no components |
-| `unsupported_combination` | the fits at two candidates used a different integral or a different correction for the kinks, and their marginal criteria are not comparable |
+| `unsupported_combination` | the fits at two candidates used a different integral or a different correction for the kinks, and their marginal criteria are not comparable; with an information criterion, a penalty on differences of coefficients has one at its kink at a candidate, where the degrees of freedom are not computed |
 | `not_applicable` | no candidate has a fit that converged; a grid from the data cannot be computed; `one_standard_error` for a hyperparameter that is not a strength |
 | `not_identified` | in a cross-validation, every row that a coefficient without a law reads is in one part |
 | `unsupported_combination` | a hyperparameter has an equation |

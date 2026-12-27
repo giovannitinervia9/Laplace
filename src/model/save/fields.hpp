@@ -118,9 +118,9 @@ void fields(A& a, fit_certificate& v) {
 
 template <class A>
 void fields(A& a, selection_rule& v) {
-  auto& [kind, folds, criterion, by, one_standard_error] = v;
+  auto& [kind, folds, criterion, by, one_standard_error, observations] = v;
   a("kind", kind), a("folds", folds), a("criterion", criterion), a("by", by);
-  a("one_standard_error", one_standard_error);
+  a("one_standard_error", one_standard_error), a("observations", observations);
 }
 
 template <class A>

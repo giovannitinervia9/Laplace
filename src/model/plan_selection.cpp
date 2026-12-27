@@ -62,7 +62,6 @@ void plan_check::check_selection() {
   plan_.options.selection = rule;
   if (!options_.selection)
     plan_.remarks.push_back("The options name no rule for the candidate values, and the default is " + rule_text(rule) + ".");
-  const std::size_t before = found_.size();
   const bool marginal = plan_.route == fit_route::marginal_criterion;
   if (rule.kind == selection_kind::marginal_criterion) {
     // on the marginal route check_kinks() has refused these laws
@@ -90,6 +89,8 @@ void plan_check::check_selection() {
       refuse(code::unknown_name, at,
              "there is no information criterion " + quoted(rule.criterion) + "; the criteria are " +
                  listed_names(names, rule.criterion));
+    if (rule.observations && !detail_shared::is_observation_count(*rule.observations))
+      refuse(code::invalid_number, at, detail_shared::observation_count_text);
     for (const kinked& k : kinks_)
       if (k.kind == kink_kind::radial || k.kind == kink_kind::cusp)
         refuse(code::unsupported_combination, at,
@@ -118,12 +119,6 @@ void plan_check::check_selection() {
                  std::to_string(chosen.size()) + " hyperparameters among candidates none is the strongest",
              "Leave it out, or give candidates to one hyperparameter");
   }
-  if (rule.kind == selection_kind::information_criterion && found_.size() == before)
-    refuse(code::unsupported_combination, at,
-           (options_.selection ? "the choice by an information criterion"
-                               : "the default rule, " + rule_text(rule) + ",") +
-               " is not in this version",
-           "Choose by the marginal criterion or by cross-validation");
 
   plan_.candidate_count = 1;
   for (const planned_hyperparameter* h : chosen)

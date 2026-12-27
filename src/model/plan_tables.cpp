@@ -129,12 +129,13 @@ struct summary_builder {
 
 // The rule that chooses among candidate values, `prefix` before the names of its rows.
 void add_rule(summary_builder& out, const std::string& prefix, const selection_rule& rule) {
-  const auto& [kind, folds, criterion, by, one_standard_error] = rule;
+  const auto& [kind, folds, criterion, by, one_standard_error, observations] = rule;
   out.add_text(prefix + "kind", enum_name(kind));
   out.add_number(prefix + "folds", static_cast<double>(folds));
   out.add_text(prefix + "criterion", criterion);
   out.add_text(prefix + "by", by);
   out.add_number(prefix + "one_standard_error", flag(one_standard_error));
+  out.add_number(prefix + "observations", observations.value_or(nan));
 }
 
 void add_options(summary_builder& out, const planned_options& options) {

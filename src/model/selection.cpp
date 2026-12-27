@@ -134,7 +134,7 @@ class candidate_search {
     if (!blocks_of(axes_, true).empty()) find_gradients();
     walk_paths();
     if (folds) cross_validate(part);
-    else score_by_criterion();
+    else if (rule_.kind == selection_kind::marginal_criterion) score_by_criterion();
     choose();
     write_tables();
     return std::move(out_);
@@ -227,11 +227,13 @@ class candidate_search {
         row.values = place_candidate(r, doublings);
         o = search(row.used, s_);
       }
-      const fit_certificate c = make_certificate(s_, o, invert_criterion_hessian(o));
+      const criterion_covariance w = invert_criterion_hessian(o);
+      const fit_certificate c = make_certificate(s_, o, w);
       row.state = c.state, row.reason = c.reason, row.usable = ended_well(c, o);
       row.log_likelihood = o.conditional, row.value = o.value;
-      row.x = std::move(o.x), row.u = std::move(o.u);
+      row.x = o.x, row.u = o.u;
       if (row.usable) start_from_point(s_, row.x, row.u);
+      if (row.usable && rule_.kind == selection_kind::information_criterion) score_by_information(row, o, c, w);
       rows_.push_back(std::move(row));
     }
   }
@@ -241,6 +243,28 @@ class candidate_search {
     for (std::size_t a = 0; a < axes_.size(); ++a)
       text += (a ? ", " : "") + axes_[a].name + " = " + number_text(row.values[a]);
     return text;
+  }
+
+  // The row of the table of the information criteria that the rule names. Without degrees of freedom a candidate is not
+  // chosen. Where a law is on differences of coefficients, one of them at its kink is the reason, the strongest candidates
+  // have it, and the choice among the others would lean towards weak penalties: it is refused.
+  void score_by_information(candidate_fit& row, fit_outcome& o, const fit_certificate& c, const criterion_covariance& w) {
+    fitted_model_data d;
+    d.certificate = c;
+    d.criterion.kind = criterion_kind::penalized_likelihood;  // the rows given the coefficients alone
+    d.conditional_log_likelihood = o.conditional;
+    keep_estimates(d, s_, o, w, plan_.rows.size());
+    const result_table t = information_criteria(d, rule_.observations);
+    const auto& names = t.text("criterion");
+    row.score = t.numbers("value")[static_cast<std::size_t>(std::ranges::find(names, rule_.criterion) - names.begin())];
+    if (std::isfinite(row.score)) return;
+    if (std::ranges::any_of(s_.penalties.blocks, [](const penalized_block& b) { return b.table.difference_order > 0; }))
+      throw model_error(code::unsupported_combination, {},
+                        "option `selection`: the degrees of freedom at the candidate " + name_of(row) +
+                            " are not computed in this version: a penalty on differences of coefficients has one at its kink",
+                        "Choose by cross-validation");
+    row.usable = false;
+    row.reason = "Its degrees of freedom are not computed. " + c.reason;
   }
 
   void score_by_criterion() {

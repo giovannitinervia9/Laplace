@@ -230,7 +230,7 @@ TEST_CASE("save: lasso with held rate and at least one coefficient at the kink")
   check_saved(fit, &new_rows);
 }
 
-TEST_CASE("save: a standard deviation chosen among candidates, by the criterion and by cross-validation") {
+TEST_CASE("save: a standard deviation chosen among candidates, by each rule") {
   engine_test::rng r(31);
   std::vector<double> y;
   std::vector<int> g;
@@ -245,7 +245,8 @@ TEST_CASE("save: a standard deviation chosen among candidates, by the criterion 
   m.response("y", lm::named_distrib("gaussian1"));
   m.parameter("mu") = lm::intercept_term() +
                       lm::random_term("g", {"1"}, {.hyper = {{"sd", lm::candidate_values({0.25, 0.5, 1.0})}}});
-  for (const lm::selection_rule& rule : {lm::marginal_criterion_rule(), lm::cross_validation({.folds = 3})}) {
+  for (const lm::selection_rule& rule : {lm::marginal_criterion_rule(), lm::cross_validation({.folds = 3}),
+                                        lm::information_criterion("conditional_bic", 6.0)}) {
     const lm::fitted_model fit = lm::fit(m, data, {.selection = rule, .seed = 18446744073709551615u});
     REQUIRE(fit.selection().has_value());
     CHECK(fit.selection_table().row_count() == 3);

@@ -563,8 +563,8 @@ std::int64_t mark_of(std::initializer_list<const numbers*> values) {
 }
 }  // namespace
 
-void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
-                    std::int64_t data_rows) {
+void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, const criterion_covariance& w,
+                    std::size_t rows) {
   d.closed.assign(o.x.size(), 0);
   for (const closed_component& c : o.closed)
     for (const int j : c.coordinates) d.closed[static_cast<std::size_t>(j)] = 1;
@@ -575,15 +575,20 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   if (o.mode_derivative.size() <= 10'000'000) d.mode_derivative = std::move(o.mode_derivative);
   d.information = std::move(o.information), d.penalty_curvature = std::move(o.penalty_curvature);
   d.criterion_covariance = w.entries;
-
-  d.response_dimension = s.lowered.spec.response_dimension;
-  d.data_rows = data_rows;
+  d.roles = s.roles;
   const numbers& weight = s.lowered.spec.weight;
   d.observation_count =
-      weight.empty() ? static_cast<double>(d.plan.rows.size()) : std::accumulate(weight.begin(), weight.end(), 0.0);
-  d.response_mark = mark_of({&s.lowered.spec.y, &weight});
+      weight.empty() ? static_cast<double>(rows) : std::accumulate(weight.begin(), weight.end(), 0.0);
+}
+
+void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
+                    std::int64_t data_rows) {
+  keep_estimates(d, s, o, w, d.plan.rows.size());
+  d.response_dimension = s.lowered.spec.response_dimension;
+  d.data_rows = data_rows;
+  d.response_mark = mark_of({&s.lowered.spec.y, &s.lowered.spec.weight});
   d.form_request = s.form_request;
-  d.roles = std::move(s.roles), d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
+  d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
   d.smooth_products = std::move(s.smooth_products);
   d.lowered = std::move(s.lowered);
   // of the rows, what lower_new_rows() reads: the response of the first one

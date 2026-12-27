@@ -131,6 +131,14 @@ void describe_boundary(const fit_setup& s, fit_outcome& o);
 
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d);
 
+// Moves into the result the numbers of a search that information_criteria() and the other functions after a fit read; `rows`
+// is the number of rows used.
+void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, const criterion_covariance& w, std::size_t rows);
+
+// fitted_model::information_criterion_table(), and what the choice among candidate values reads. Beside the numbers of
+// keep_estimates() it needs the certificate, the kind and the value of the criterion and the log-likelihood.
+result_table information_criteria(const fitted_model_data& d, std::optional<double> observations);
+
 // Moves into the result what the functions after a fit read. Call it once, after write_tables().
 void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
                     std::int64_t data_rows);

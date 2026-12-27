@@ -31,21 +31,18 @@ void judged(const lm::model_description& m, const lm::fit_options& o, std::int64
   CHECK(p.candidate_count == candidates);
   CHECK(p.fit_count == fits);
 }
-// nothing is wrong with the rule, which is not in this version
-void only_missing(const lm::model_description& m, const lm::fit_options& o) {
-  refused(m, code::unsupported_combination,
-          "the choice by an information criterion is not in this version. "
-          "Choose by the marginal criterion or by cross-validation", o);
-}
 
 }  // namespace
 
 TEST_CASE("plan selection: the rule when the options name none") {
-  const std::string bic = "the default rule, the information criterion `conditional_bic`, is not in this version. "
-                          "Choose by the marginal criterion or by cross-validation";
   const auto method = [](std::optional<lm::fit_method> m) { lm::fit_options o; o.method = m; return o; };
-  refused(lasso(), code::unsupported_combination, bic, {});
-  refused(with(lm::scad_law({.lambda = two, .a = lm::hold_value(3.7)})), code::unsupported_combination, bic, method(likelihood));
+  const lm::model_description scad = with(lm::scad_law({.lambda = two, .a = lm::hold_value(3.7)}));
+  for (const lm::model_plan& p : {plan_of(lasso(), small_table(), {}), plan_of(scad, small_table(), method(likelihood))}) {
+    CHECK(p.options.selection == lm::information_criterion("conditional_bic"));
+    CHECK(p.fit_count == 3);
+    CHECK(std::ranges::find(p.remarks, "The options name no rule for the candidate values, and the default is "
+                                       "the information criterion `conditional_bic`.") != p.remarks.end());
+  }
   // a held law with a kink beside the candidates of a smooth one, whose rule is the marginal criterion
   const lm::model_description smooth =
       gaussian(lm::intercept_term() + lm::penalized_term("X", lm::lasso_law({.lambda = lm::hold_value(1.0)})) +
@@ -72,8 +69,8 @@ TEST_CASE("plan selection: a rule needs candidates") {
 
 TEST_CASE("plan selection: the rules that can judge a lasso") {
   judged(lasso(), by_rule(lm::marginal_criterion_rule()), 2, 3);
-  only_missing(lasso(), by_rule(lm::information_criterion("conditional_aic")));
-  only_missing(lasso(), by_rule(lm::information_criterion("conditional_bic"), likelihood));
+  judged(lasso(), by_rule(lm::information_criterion("conditional_aic")), 2, 3);
+  judged(lasso(), by_rule(lm::information_criterion("conditional_bic", 3.0), likelihood), 2, 3);
   judged(lasso(), by_rule(lm::cross_validation({.folds = 6})), 2, 15);
   judged(lasso(), by_rule(lm::cross_validation({.folds = 3, .by = "g", .one_standard_error = true})), 2, 9);
   judged(with(lm::lasso_law({.lambda = lm::candidate_values(lm::grid_from_data())})), by_rule(lm::marginal_criterion_rule()), 50, 52);
@@ -160,8 +157,11 @@ TEST_CASE("plan selection: information criteria") {
   uncounted(lm::group_lasso_law({.sigma = two}), "group_lasso", "its kink is radial");
   uncounted(lm::named_distrib("powerexp").hyper("sigma", two).hold("p", 3.0), "powerexp",
             "the slope of its kink may be infinite");
-  only_missing(with(lm::scad_law({.lambda = two, .a = lm::hold_value(3.7)})),
-         by_rule(information_criterion("conditional_aic"), likelihood));
+  judged(with(lm::scad_law({.lambda = two, .a = lm::hold_value(3.7)})),
+         by_rule(information_criterion("conditional_aic"), likelihood), 2, 3);
+  for (const double m : {0.0, -5.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+    for (const char* name : {"conditional_aic", "conditional_bic"})
+      refused(lasso(), code::invalid_number, "the number of observations is positive", by_rule(information_criterion(name, m)));
 }
 
 TEST_CASE("plan selection: the parts of a cross-validation") {

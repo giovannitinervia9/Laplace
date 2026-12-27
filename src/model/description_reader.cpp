@@ -675,6 +675,7 @@ void read(const json_node& at, selection_rule& out) {
   take(object, "criterion", out.criterion);
   take(object, "by", out.by);
   take(object, "one_standard_error", out.one_standard_error);
+  take(object, "observations", out.observations);
   object.finish();
 }
 

@@ -651,6 +651,7 @@ void write(json_writer& w, const selection_rule& v) {
   optional_member(w, "criterion", v.criterion);
   optional_member(w, "by", v.by);
   if (v.one_standard_error) member(w, "one_standard_error", true);
+  optional_member(w, "observations", v.observations);
   w.end('}');
 }
 void write(json_writer& w, const start_value& v) {
