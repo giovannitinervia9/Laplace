@@ -2,6 +2,8 @@
 // probabilities of the states of a hidden chain given the rows before.
 #include "after_fit_common.hpp"
 
+#include <laplace/model/fit_comparison.hpp>
+
 using namespace after_fit_test;
 
 namespace {
@@ -144,5 +146,59 @@ TEST_CASE("components: the table of a term exists with hidden states, which refu
       check_close("the line", one.numbers("estimate")[i], at * shown.numbers("estimate")[row], 1e-14);
       check_close("its standard error", one.numbers("standard_error")[i], std::fabs(at) * shown.numbers("standard_error")[row], 1e-14);
     }
+  }
+}
+
+// The library fits these laws by maximum likelihood when nothing has to be integrated, and by the marginal criterion with
+// effects: the likelihood ratio test compares the two.
+TEST_CASE("components: the test of a variance, for a mixture, latent classes and hidden states") {
+  constexpr int groups = 40, per_group = 8;
+  et::rng r(91);
+  numbers y, time;
+  std::vector<int> g;
+  labels names;
+  for (int k = 0; k < groups; ++k) {
+    names.push_back("g" + std::to_string(k));
+    const double effect = 0.4 * r.norm();
+    const bool low = r.unif() < 0.5;
+    for (int i = 0; i < per_group; ++i) {
+      double count = 0.0, p = r.unif();
+      for (const double limit = std::exp(low ? -1.2 : -std::exp(2.1 + effect)); p > limit; p *= r.unif()) count += 1.0;
+      g.push_back(k), y.push_back(count), time.push_back(k * per_group + i);
+    }
+  }
+  lm::data_table t;
+  t.add_column("y", y), t.add_column("time", time), t.add_factor("g", g, names);
+  const auto on = [] { return lm::intercept_term().role(lm::on_criterion); };
+  const std::pair<std::string, lm::distrib_description> laws[] = {
+      {"mixture", lm::named_distrib("poisson").mixture(2)},
+      {"latent classes", lm::named_distrib("poisson").latent_classes(2, {.by = "g"})},
+      {"hidden states", lm::named_distrib("poisson").hidden_states(2, {.order = "time"})}};
+  for (const auto& [name, law] : laws) {
+    CAPTURE(name);
+    // a chain holds 4 numbers on the criterion, and here one of them is the variance: a mean of the chain is held
+    const auto first = [&] { return name == "hidden states" ? lm::intercept_term().hold(-1.6) : on(); };
+    lm::model_description free = two_means(law);
+    if (name == "hidden states") free.parameter("mu").component(1) = first();
+    const lm::fitted_model plain = lm::fit(free, t, {.inner_tolerance = 1e-12});
+    CHECK(plain.criterion().kind == lm::criterion_kind::penalized_likelihood);
+    lm::model_description m;
+    m.response("y", law);
+    m.parameter("mu").component(1) = first(), m.parameter("mu").component(2) = on();
+    const lm::fitted_model same = lm::fit(m, t, {.inner_tolerance = 1e-12, .starts = lm::start_from(plain)});
+    REQUIRE(same.criterion().kind == lm::criterion_kind::laplace_marginal);
+    check_close(name + ": the two criteria", plain.criterion().value, same.criterion().value, 1e-11);
+    m.parameter("mu").component(2) = on() + lm::random_term("g");
+    const lm::fitted_model level = lm::fit(m, t, {.starts = lm::start_from(plain)});
+    CAPTURE(level.certificate().reason);
+    CHECK(level.criterion().kind == lm::criterion_kind::laplace_marginal);
+    const lm::result_table test = lm::likelihood_ratio_test(plain, level);
+    if (std::getenv("LAPLACE_PRINT_ERRORS") != nullptr)
+      std::printf("%s: statistic %.6g, p-value %.3g\n", name.c_str(), test.numbers("statistic")[0], test.numbers("p_value")[0]);
+    check_close(name + ": statistic", test.numbers("statistic")[0],
+                2.0 * (level.log_likelihood().value - plain.log_likelihood().value), 1e-12);
+    CHECK(test.numbers("statistic")[0] > 0.0);
+    CHECK(test.text("estimation")[0] == "ml");
+    CHECK(test.text("reference")[0] == "0.5 chi-squared(0) + 0.5 chi-squared(1)");
   }
 }

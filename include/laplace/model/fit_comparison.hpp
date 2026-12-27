@@ -24,7 +24,9 @@ struct named_fitted_model {
 /// `marginal_bic`, the values of fitted_model::information_criterion_table(); and `no_marginal_because`. A fit without a
 /// criterion has NaN in its column. The two marginal criteria are those of the first fit and of the ones that can be
 /// compared with it. The others have NaN, with the reason in `no_marginal_because`: another kind of criterion, other options
-/// of the criterion, or other coefficients that are integrated without a law.
+/// of the criterion, or other coefficients that are integrated without a law. A fit by penalized likelihood without a
+/// penalty counts as one by the marginal criterion that integrates nothing: its marginal criteria read its likelihood and
+/// count its coefficients.
 /// \param fits The fits.
 /// \param observations As in fitted_model::information_criterion_table(), for every fit.
 /// \throw laplace::model::model_error Without fits (code `missing_statement`); for fits that do not have the same rows,
@@ -49,13 +51,13 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 ///
 /// The laws hold when every coefficient of the smaller model is estimated in the same way in the larger one. By `reml` the two
 /// must therefore integrate the same coefficients without a law, and the test is of variances, or of coefficients that have the
-/// role `on_criterion`. Models with other coefficients are compared by `ml`, with that role for every coefficient without a law,
-/// or by the penalized likelihood when neither has a penalty.
+/// role `on_criterion`. Models with other coefficients are compared by `ml`, with that role for every coefficient without a law.
+/// A model fitted by the penalized likelihood without a penalty is fitted by `ml`, and is compared with either kind of `ml` fit.
 /// \param smaller The fit of the model that is tested.
 /// \param larger The fit of the model that contains it, to the same rows.
 /// \throw laplace::model::model_error With code `not_applicable`: if a fit has not converged, the rows, the response, its law,
-///   the links or the criteria differ, the larger model does not contain the smaller one, or its criterion is worse than
-///   that of the smaller one; and for break-points of each subject.
+///   the links or the criteria differ, a penalized likelihood has a penalty, the larger model does not contain the smaller
+///   one, or its criterion is worse than that of the smaller one; and for break-points of each subject.
 result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_model& larger);
 
 }  // namespace laplace::model

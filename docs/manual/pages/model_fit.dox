@@ -181,7 +181,7 @@ A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty 
 
 ## Comparison of fits
 
-`information_criterion_comparison()` puts the criteria of several fits in one table, a row for each fit. All of them must have the same rows, responses and weights of the rows. A fit whose marginal criterion cannot be compared with that of the first one has NaN for `marginal_aic` and `marginal_bic`, and the column `no_marginal_because` says why.
+`information_criterion_comparison()` puts the criteria of several fits in one table, a row for each fit. All of them must have the same rows, responses and weights of the rows. A fit whose marginal criterion cannot be compared with that of the first one has NaN for `marginal_aic` and `marginal_bic`, and the column `no_marginal_because` says why. A fit by `penalized_likelihood` of a model without penalties has nothing to integrate, so its likelihood is also its marginal likelihood: here it has `marginal_aic` and `marginal_bic`, with \f$A\f$ the number of its coefficients.
 
 `likelihood_ratio_test(smaller, larger)` tests a model against one that contains it. The statistic is \f$\Lambda = 2 (V_0 - V_1)\f$, with \f$V_0\f$ the minimum of the criterion of the smaller model and \f$V_1\f$ that of the larger one. Let the larger model have \f$q\f$ more estimated coefficients. When the smaller model is true, the law of \f$\Lambda\f$ for many rows, and for many levels of a grouping, is:
 
@@ -198,7 +198,9 @@ The coefficients of the linear terms are compared by the names of their columns,
 Both laws need every coefficient of the smaller model to be estimated in the same way in the larger one. The column `estimation` says how the two were fitted:
 
 - `reml`, the default of a model with laws of effects: the criterion integrates the coefficients without a law, so the two models must have the same ones. The test is then of a variance, or of a coefficient with the role `on_criterion`.
-- `ml`: every coefficient without a law has the role `on_criterion`, or neither model has a law of effects and both are fitted by `penalized_likelihood`. The two models can then have different coefficients.
+- `ml`: nothing without a law is integrated. This holds for a model whose coefficients without a law all have the role `on_criterion`, and for a model without penalties fitted by `penalized_likelihood`, which gives the same likelihood. The two models can be fitted in different ways and can have different coefficients.
+
+For example, a regression fitted by `penalized_likelihood` can be tested against the same regression with a random intercept when the latter has the role `on_criterion` for its coefficients. If the latter integrates them, the test is refused.
 
 ## Profiles
 

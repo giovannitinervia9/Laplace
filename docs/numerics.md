@@ -24616,7 +24616,9 @@ A row that reads a coefficient on the criterion has J W J' under the conditional
 
 **The same rows.** A fit keeps no response. It keeps a number of 64 bits made from the bytes of the responses and of the weights of the rows used (FNV-1a), which two fits compare. A response that differs in one bit is another response.
 
-**Tests.** The statistic against its closed form, for a coefficient of a regression and for one variance in a balanced layout: within 1e-10. The share of p-values below 0.05 when the smaller model is true, 400 samples of 30 groups of 5 rows, standard error 0.011:
+**A fit with nothing to integrate.** The penalized likelihood of a model without penalties is the marginal criterion with every coefficient on it, constants included. Such a fit is compared with those by maximum likelihood on the marginal criterion, whatever options their determinant has, and refused beside a restricted likelihood. In the table of the criteria it counts its coefficients.
+
+**Tests.** The statistic against its closed form, for a coefficient of a regression and for one variance in a balanced layout, by the restricted likelihood and by maximum likelihood with a smaller model that has nothing to integrate: within 1e-10. The share of p-values below 0.05 when the smaller model is true, 400 samples of 30 groups of 5 rows, standard error 0.011:
 
 | The larger model adds | reml | ml |
 |---|---|---|

@@ -62,8 +62,8 @@ static void same_numbers(laplace_column a, const double* b, int64_t rows) {
 int main(void) {
   test_data values;
   laplace_data* d;
-  laplace_fitted *groups, *regression, *counts;
-  const laplace_fitted *one[1], *two[2], *other_way[2], *hole[2];
+  laplace_fitted *groups, *regression, *counts, *regression_of_counts, *counts_by_ml;
+  const laplace_fitted *one[1], *two[2], *other_way[2], *hole[2], *of_counts[2];
   laplace_tables *t, *u;
   size_t k;
   int64_t i, j, n;
@@ -161,6 +161,27 @@ int main(void) {
   }
   laplace_tables_free(t);
   laplace_tables_free(u);
+
+  /* the same test for counts, whose regression has nothing to integrate */
+  regression_of_counts = fit_of(RESPONSE("count", "poisson") MU(LINEAR("\"x\"")), d);
+  counts_by_ml = fit_of(RESPONSE("count", "poisson") "\"parameters\": {\"mu\": {\"terms\": [{\"kind\": \"intercept\", \"role\": "
+                        "\"on_criterion\"}, {\"kind\": \"linear\", \"columns\": [\"x\"], \"role\": \"on_criterion\"}, " BY_GROUP "]}}}", d);
+  of_counts[0] = regression_of_counts, of_counts[1] = counts_by_ml;
+  t = ask(regression_of_counts, ASK("likelihood"), NULL);
+  CHECK(strcmp(text_named(t, "criterion", "kind"), "penalized_likelihood") == 0);
+  laplace_tables_free(t);
+  t = NULL;
+  CHECK_CODE(laplace_query(of_counts, 2, ASK("likelihood_ratio_test"), NULL, NULL, NULL, &t), LAPLACE_OK);
+  CHECK(rows_of(t, "likelihood_ratio_test") == 1);
+  if (rows_of(t, "likelihood_ratio_test") == 1) {
+    CHECK(strcmp(column_of(t, "likelihood_ratio_test", "estimation").texts[0], "ml") == 0);
+    CHECK(strcmp(column_of(t, "likelihood_ratio_test", "reference").texts[0], "0.5 chi-squared(0) + 0.5 chi-squared(1)") == 0);
+  }
+  laplace_tables_free(t);
+  of_counts[1] = counts;
+  refused(of_counts, 2, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "only one of the two integrates");
+  laplace_fitted_free(regression_of_counts);
+  laplace_fitted_free(counts_by_ml);
 
   /* the description of a fit is a description */
   t = ask(groups, ASK("description"), NULL);

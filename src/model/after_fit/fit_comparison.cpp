@@ -48,6 +48,11 @@ struct free_coefficient {
 };
 using coefficient_map = std::map<std::vector<std::string>, free_coefficient>;
 
+// A penalized likelihood without penalties is the marginal criterion that integrates nothing: the same number.
+bool has_no_integral(const fitted_model_data& d) {
+  return d.criterion.kind == criterion_kind::penalized_likelihood && d.penalties.blocks.empty();
+}
+
 struct effects_term {
   const lowered_term* term = nullptr;
   const random_content* content = nullptr;
@@ -98,7 +103,7 @@ model_parts parts_of(const fitted_model_data& d) {
     texts key = linear != coding.end() ? texts{c.equation, "", linear->second, c.label} : texts{c.equation, c.term, "", c.label};
     out.coefficients[std::move(key)] = {
         quoted(c.label) + (c.equation.empty() ? " of " + quoted(c.term) : " in the equation of " + quoted(c.equation)),
-        d.roles[j], d.x[j]};
+        d.roles[j] && has_no_integral(d) ? on_criterion : d.roles[j], d.x[j]};
   }
   return out;
 }
@@ -125,7 +130,9 @@ texts different_integrated(const coefficient_map& a, const coefficient_map& b) {
 
 // why the values of the two criteria cannot be compared; empty: they can
 std::string different_criteria(const fitted_model_data& a, const fitted_model_data& b) {
-  if (a.criterion.kind != b.criterion.kind) return "the fits do not minimize the same kind of criterion";
+  const auto kind = [](const fitted_model_data& d) { return has_no_integral(d) ? criterion_kind::laplace_marginal : d.criterion.kind; };
+  if (kind(a) != kind(b)) return "the fits do not minimize the same kind of criterion";
+  if (has_no_integral(a) || has_no_integral(b)) return {};  // the options are of the integral
   const planned_options &p = a.criterion.options, &q = b.criterion.options;
   if (p.determinant_information != q.determinant_information || p.kink_correction != q.kink_correction ||
       p.kink_integral != q.kink_integral)
@@ -242,18 +249,27 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
   std::vector<numbers> values(criteria.size());
   const fitted_model_data& first = fits[0].fit.data();
   const model_parts of_first = parts_of(first);
+  const fitted_model_data* with_options = &first;  // the first fit with an integral, among those that can be compared
   for (const auto& [name, fit] : fits) {
     const fitted_model_data& d = fit.data();
     need_same_rows(first, d, "the fits " + quoted(fits[0].name) + " and " + quoted(name));
-    std::string reason = different_criteria(first, d);
-    if (reason.empty() && d.criterion.kind != criterion_kind::penalized_likelihood)
+    const bool plain = has_no_integral(d);
+    std::string reason = different_criteria(*with_options, d);
+    if (reason.empty() && (plain || d.criterion.kind != criterion_kind::penalized_likelihood))
       if (const texts other = different_integrated(of_first.coefficients, parts_of(d).coefficients); !other.empty())
         reason = "only one of the two fits integrates " + listed(other);
+    if (reason.empty() && has_no_integral(*with_options)) with_options = &d;
     const result_table t = fit.information_criterion_table(observations);
+    // of a fit without an integral, whose own table has no marginal rows
+    const double count = !plain || d.certificate.state == certificate_state::not_converged
+                             ? nan
+                             : static_cast<double>(std::ranges::count_if(d.roles, [](const auto& r) { return r.has_value(); }));
+    const double price[] = {2.0, std::log(observations.value_or(d.observation_count))};
     for (std::size_t c = 0; c < criteria.size(); ++c) {
       const auto at = std::ranges::find(t.text("criterion"), criteria[c]) - t.text("criterion").begin();
       const bool known = at < std::ssize(t.text("criterion")) && (c < 3 || reason.empty());
-      values[c].push_back(known ? t.numbers("value")[static_cast<std::size_t>(at)] : nan);
+      values[c].push_back(known ? t.numbers("value")[static_cast<std::size_t>(at)]
+                          : plain && c >= 3 && reason.empty() ? 2.0 * d.criterion.value + price[c - 3] * count : nan);
     }
     names.push_back(name), reasons.push_back(std::move(reason));
   }
@@ -279,9 +295,10 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   if (a.blocks != b.blocks || a.values != b.values || a.recursions != b.recursions)
     throw not_comparable("the two models have different declared values, blocks of coefficients or recursions",
                          "Write the effects as terms of the equations, as with random_term");
+  for (const fitted_model_data* d : {&s, &l})
+    if (d->criterion.kind == criterion_kind::penalized_likelihood && !has_no_integral(*d))
+      throw not_comparable("a penalized likelihood has no likelihood ratio test", "Fit both models with the marginal criterion");
   if (const std::string reason = different_criteria(s, l); !reason.empty()) throw not_comparable(reason, "Use the same options in both");
-  if (s.criterion.kind == criterion_kind::penalized_likelihood && !(s.penalties.blocks.empty() && l.penalties.blocks.empty()))
-    throw not_comparable("a penalized likelihood has no likelihood ratio test", "Fit both models with the marginal criterion");
 
   const model_parts of_s = parts_of(s), of_l = parts_of(l);
   std::string unknown;
@@ -306,11 +323,10 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     if (std::holds_alternative<offset_content>(t.content)) throw not_comparable("the models differ by the offset " + text);
     unknown = "the law of the statistic is not known for " + text;
   }
-  if (s.criterion.kind == criterion_kind::laplace_marginal)
-    if (const texts other = different_integrated(of_s.coefficients, of_l.coefficients); !other.empty())
-      throw not_comparable("the fits are by restricted likelihood, which compares only models with the same integrated coefficients without a law, "
-                           "and only one of the two integrates " + listed(other),
-                           "Compare them by maximum likelihood: give every coefficient without a law the role `on_criterion` in both models");
+  if (const texts other = different_integrated(of_s.coefficients, of_l.coefficients); !other.empty())
+    throw not_comparable("the fits are by restricted likelihood, which compares only models with the same integrated coefficients without a law, "
+                         "and only one of the two integrates " + listed(other),
+                         "Compare them by maximum likelihood: give every coefficient without a law the role `on_criterion` in both models");
 
   int added = 0;
   for (const auto& [key, c] : of_l.coefficients) {
