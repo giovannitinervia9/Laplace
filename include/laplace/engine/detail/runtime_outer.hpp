@@ -244,6 +244,10 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
       const int p = LV.base(e);
       for (int dd = 0; dd < nA; ++dd) xi[dd][p] += v * vl[dd][s];
     }
+    // T[v_a, v_b] and T[v_a] are spread on the entries that stay (outer_block_body.inc lists them after gi), or on all
+    const bool part = LV.kc == 0 && M.outer_left_out.extent(0) > 0;
+    const int* const stay = part ? gi + M.n_local() + 1 : nullptr;
+    const int n_stay = part ? gi[M.n_local()] : LV.n();
     double* const L4c = cur;
     cur += NP2 * NP2;
     double* const N4 = cur;
@@ -313,7 +317,8 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
         }
         qq[ab] += qv;
         if constexpr (observed) {
-          for (int e = 0; e < LV.n(); ++e) {
+          for (int k = 0; k < n_stay; ++k) {
+            const int e = part ? stay[k] : k;
             const int s = LV.slot(e);
             if (s >= 0) rh[ab][s] += LV.value(e) * z[LV.base(e)];
           }
@@ -326,12 +331,14 @@ LAPLACE_HD_NOINLINE void rt_outer_contract(
           for (int t = 0; t < R; ++t) v += L3c[packed_pair(p, q, R) * R + t] * xi[dd][t];
           C[p * R + q] = C[q * R + p] = v;
         }
-      for (int e1 = 0; e1 < LV.n(); ++e1) {
+      for (int k1 = 0; k1 < n_stay; ++k1) {
+        const int e1 = part ? stay[k1] : k1;
         const int s1 = LV.slot(e1);
         if (s1 < 0) continue;
         const double v1 = LV.value(e1);
         const int p1 = LV.base(e1);
-        for (int e2 = 0; e2 <= e1; ++e2) {
+        for (int k2 = 0; k2 <= k1; ++k2) {
+          const int e2 = part ? stay[k2] : k2;
           const int s2 = LV.slot(e2);
           if (s2 < 0) continue;
           double c = v1 * LV.value(e2) * C[p1 * R + LV.base(e2)];

@@ -494,6 +494,9 @@ struct row_model_view {
   /// The route the last outer pass took (assemble_outer_rows decides it at the launch, from the kernel's frame on a
   /// device); stack until a pass runs.
   mutable row_accumulator_route outer_route_taken = row_accumulator_route::stack;
+  /// The coordinates whose entries of T[v_a] and T[v_a, v_b] the running outer pass may leave at zero (not 0: may be
+  /// left out), length N; empty: none. Set by assemble_outer_row_model() for the length of its call.
+  mutable Kokkos::View<const int*, mem> outer_left_out;
 
   /**
    * \ingroup engine_model_spec

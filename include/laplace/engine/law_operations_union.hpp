@@ -72,9 +72,10 @@ class law_operations_union final : public law_operations {
   void assemble_outer_rows(const row_model& m, int order, const vector_view& x, const outer_information_view& Hi,
                            const outer_matrix_view& V, int n_directions, std::vector<double>& out,
                            marginal_determinant_information info, int n_cumulant_vectors,
-                           const vector_view& third_cumulant) const override {
+                           const vector_view& third_cumulant,
+                           const Kokkos::View<const int*, row_model_view::mem>& left_out) const override {
     member(m, "assemble_outer_row_model")
-        .assemble_outer_rows(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors, third_cumulant);
+        .assemble_outer_rows(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors, third_cumulant, left_out);
   }
 
   std::vector<double> natural_start(const row_model& m) const override {

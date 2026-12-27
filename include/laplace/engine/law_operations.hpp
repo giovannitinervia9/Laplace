@@ -100,7 +100,8 @@ class law_operations {
   virtual void assemble_outer_rows(const row_model& m, int order, const vector_view& x, const outer_information_view& Hi,
                                    const outer_matrix_view& V, int n_directions, std::vector<double>& out,
                                    marginal_determinant_information info, int n_cumulant_vectors,
-                                   const vector_view& third_cumulant) const = 0;
+                                   const vector_view& third_cumulant,
+                                   const Kokkos::View<const int*, row_model_view::mem>& left_out) const = 0;
 
   /// \brief The start of the coordinates from the data, before any coordinate chart (row_model_start_value()).
   virtual std::vector<double> natural_start(const row_model& m) const = 0;
@@ -201,10 +202,11 @@ class law_operations_of final : public law_operations {
   void assemble_outer_rows(const row_model& m, int order, const vector_view& x, const outer_information_view& Hi,
                            const outer_matrix_view& V, int n_directions, std::vector<double>& out,
                            marginal_determinant_information info, int n_cumulant_vectors,
-                           const vector_view& third_cumulant) const override {
+                           const vector_view& third_cumulant,
+                           const Kokkos::View<const int*, row_model_view::mem>& left_out) const override {
     check_compiled(m, "assemble_outer_row_model");
     detail_outer::assemble_outer_row_model_x<List, 5>(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors,
-                                                      third_cumulant);
+                                                      third_cumulant, left_out);
   }
 
   std::vector<double> natural_start(const row_model& m) const override {
@@ -323,9 +325,10 @@ inline void assemble_outer_row_model_x<law_table, 5>(const row_model& m, int ord
                                                      const outer_information_view& Hi, const outer_matrix_view& V,
                                                      int n_directions, std::vector<double>& out,
                                                      marginal_determinant_information info, int n_cumulant_vectors,
-                                                     const law_operations::vector_view& third_cumulant) {
+                                                     const law_operations::vector_view& third_cumulant,
+                                                     const Kokkos::View<const int*, row_model_view::mem>& left_out) {
   detail_law::model_law(m, "assemble_outer_row_model")
-      .assemble_outer_rows(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors, third_cumulant);
+      .assemble_outer_rows(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors, third_cumulant, left_out);
 }
 
 // a law compiles order 5; a caller that asks for order 4 at most is refused it, as on a list
@@ -334,10 +337,11 @@ inline void assemble_outer_row_model_x<law_table, 4>(const row_model& m, int ord
                                                      const outer_information_view& Hi, const outer_matrix_view& V,
                                                      int n_directions, std::vector<double>& out,
                                                      marginal_determinant_information info, int n_cumulant_vectors,
-                                                     const law_operations::vector_view& third_cumulant) {
+                                                     const law_operations::vector_view& third_cumulant,
+                                                     const Kokkos::View<const int*, row_model_view::mem>& left_out) {
   if (order == 5) throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
   assemble_outer_row_model_x<law_table, 5>(m, order, x, Hi, V, n_directions, out, info, n_cumulant_vectors,
-                                           third_cumulant);
+                                           third_cumulant, left_out);
 }
 
 }  // namespace detail_outer

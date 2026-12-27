@@ -49,7 +49,8 @@ class start_operations final : public le::law_operations {
   void assemble_rows(const le::row_model&, const vector_view&, le::row_quantity, le::row_assembly&) const override { absent(); }
   void assemble_outer_rows(const le::row_model&, int, const vector_view&, const le::outer_information_view&,
                            const le::outer_matrix_view&, int, std::vector<double>&, le::marginal_determinant_information, int,
-                           const vector_view&) const override {
+                           const vector_view&,
+                           const Kokkos::View<const int*, le::row_model_view::mem>&) const override {
     absent();
   }
   void check_cumulants(const le::row_model&, const char*) const override { absent(); }

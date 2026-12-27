@@ -192,7 +192,8 @@ inline double worst_relative(const std::vector<double>& a, const std::vector<dou
       const laplace::engine::row_model&, int, const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&, \
       const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,           \
       std::vector<double>&, laplace::engine::marginal_determinant_information, int,                             \
-      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&);
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                                  \
+      const Kokkos::View<const int*, laplace::engine::row_model_view::mem>&);
 #define LAPLACE_TEST_LATENT_ALL(EXT, D)                                                                          \
   LAPLACE_TEST_LATENT_PASSES(EXT, D)                                                                             \
   LAPLACE_TEST_LATENT_OUTER(EXT, D)                                                                              \

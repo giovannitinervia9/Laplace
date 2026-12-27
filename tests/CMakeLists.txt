@@ -785,6 +785,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_curvature_derivative.cpp
   engine/test_held_pattern.cpp
   engine/test_held_criterion.cpp
+  engine/test_outer_left_out.cpp
   engine/test_curvature_derivative_kinked.cpp
   engine/test_curvature_derivative_latent.cpp
   engine/test_curvature_derivative_vector.cpp

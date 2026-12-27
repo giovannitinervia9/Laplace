@@ -63,6 +63,10 @@
           if constexpr (Order >= 4) {
             // xi_a,p
             LAPLACE_ENGINE_OUTER_XI
+            // T[v_a, v_b] and T[v_a] are spread on the entries that stay (outer_block_body.inc lists them after gi), or on all
+            const bool part = xi_buf != nullptr && M.outer_left_out.extent(0) > 0;
+            const int* const stay = part ? gi + M.n_local() + 1 : nullptr;
+            const int n_stay = part ? gi[M.n_local()] : LAPLACE_OUTER_N;
             for (int dd = 0; dd < nA; ++dd)
               for (int p = 0; p < R; ++p) xi[dd][p] = 0.0;
             for (int e = 0; e < LAPLACE_OUTER_N; ++e) {
@@ -122,7 +126,8 @@
                 }
                 qq[ab] += qv;
                 if (Info == marginal_determinant_information::observed)  // a plain if: nvcc rejects a brace-less if constexpr in the lambda
-                  for (int e = 0; e < LAPLACE_OUTER_N; ++e) {
+                  for (int k = 0; k < n_stay; ++k) {
+                    const int e = part ? stay[k] : k;
                     const int s = LAPLACE_OUTER_SLOT(e);
                     if (s >= 0) rh[ab][s] += LAPLACE_OUTER_VALUE(e) * z[LAPLACE_OUTER_BASE(e)];
                   }
@@ -135,12 +140,14 @@
                   for (int t = 0; t < R; ++t) v += L3c[packed_pair(p, q, R) * R + t] * xi[dd][t];
                   C[p][q] = C[q][p] = v;
                 }
-              for (int e1 = 0; e1 < LAPLACE_OUTER_N; ++e1) {
+              for (int k1 = 0; k1 < n_stay; ++k1) {
+                const int e1 = part ? stay[k1] : k1;
                 const int s1 = LAPLACE_OUTER_SLOT(e1);
                 if (s1 < 0) continue;
                 const double v1 = LAPLACE_OUTER_VALUE(e1);
                 const int p1 = LAPLACE_OUTER_BASE(e1);
-                for (int e2 = 0; e2 <= e1; ++e2) {
+                for (int k2 = 0; k2 <= k1; ++k2) {
+                  const int e2 = part ? stay[k2] : k2;
                   const int s2 = LAPLACE_OUTER_SLOT(e2);
                   if (s2 < 0) continue;
                   double c = v1 * LAPLACE_OUTER_VALUE(e2) * C[p1][LAPLACE_OUTER_BASE(e2)];

@@ -380,6 +380,13 @@ class laplace_marginal_criterion {
     for (int c : fixed) held_[c] = 1;
     q_ = 0;
     for (int j = 0; j < n_; ++j) q_ += held_[j] ? 0 : 1;
+    if (q_ < n_) {
+      Kokkos::View<int*, row_model_view::mem> lo("laplace::engine::left_out", n_);
+      auto h = Kokkos::create_mirror_view(lo);
+      for (int j = 0; j < n_; ++j) h(j) = held_[j];
+      Kokkos::deep_copy(lo, h);
+      left_out_ = lo;
+    }
     const auto& pen = inner_.penalties();
     std::vector<int> seen(K(), 0);
     for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
@@ -1187,6 +1194,7 @@ class laplace_marginal_criterion {
   marginal_criterion_counts counts_;
   std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
   std::vector<int> held_list_;
+  Kokkos::View<const int*, row_model_view::mem> left_out_;  // held_ on the device; empty without a held coordinate
   std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
   bool criterion_terms_ = false;
   int kink_limit_ = 3;
@@ -4369,14 +4377,18 @@ class laplace_marginal_criterion {
       for (int j = 0; j < N; ++j) h(j) = xhat_[j];
       Kokkos::deep_copy(xd, h);
     }
+    // the Hessian reads T[v_a] and T[v_a, v_b] on the free coordinates; the terms of a kinked penalty read them all
+    const Kokkos::View<const int*, row_model_view::mem> left_out =
+        level == 2 && kinked_terms_.empty() ? left_out_ : Kokkos::View<const int*, row_model_view::mem>{};
     std::vector<double> pass;
-    assemble_outer_row_model<List>(*model_, level == 2 ? 4 : 3, xd, Hinfo_, Vd, nd, pass, info_);
+    assemble_outer_row_model<List>(*model_, level == 2 ? 4 : 3, xd, Hinfo_, Vd, nd, pass, info_, 0, {}, left_out);
     ++counts_.outer_passes[level == 2 ? 1 : 0];
     if (expected() && level == 2) {
       // T[v_a, v_b] of x^_ab is the observed one: an observed order-four pass, of which only those vectors are read
       // ponytail: the observed pass also computes tau, T[v_a] and q, unused here; a pass of T[v_a, v_b] alone if it shows
       std::vector<double> po;
-      assemble_outer_row_model<List>(*model_, 4, xd, Hinfo_, Vd, A, po);
+      assemble_outer_row_model<List>(*model_, 4, xd, Hinfo_, Vd, A, po, marginal_determinant_information::observed, 0, {},
+                                     left_out);
       ++counts_.outer_passes[1];
       const outer_pass_layout lp{N, A, model_->view.information_size};
       std::copy(po.begin() + lp.third_pair(0), po.begin() + lp.fourth_pair(0), pass.begin() + lp.third_pair(0));

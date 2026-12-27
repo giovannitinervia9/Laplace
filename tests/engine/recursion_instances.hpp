@@ -42,7 +42,8 @@ inline constexpr int laplace::engine::recursion_max_predictors<laplace::distrib:
       const laplace::engine::row_model&, int, const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&, \
       const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,           \
       std::vector<double>&, laplace::engine::marginal_determinant_information, int,                             \
-      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&);
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                                  \
+      const Kokkos::View<const int*, laplace::engine::row_model_view::mem>&);
 
 // The inner passes and the paths of distrib D (value, gradient, observed and expected information).
 #define LAPLACE_TEST_RECURSION_INNER(EXT, D)                                                                      \

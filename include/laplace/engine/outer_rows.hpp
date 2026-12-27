@@ -813,7 +813,10 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
     const int RX = detail_outer::outer_bases(M, Order);
     const std::size_t nws = detail_outer::outer_runtime_ws_bytes(
                               M, Order, Info == marginal_determinant_information::observed) / sizeof(double);
-    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0) + nws * sizeof(double) + nuw * sizeof(double);
+    // with coordinates left out: after gi, the number of the unit's design entries that stay and their positions
+    const std::size_t left_bytes =
+        M.outer_left_out.extent(0) > 0 ? sizeof(double) * static_cast<std::size_t>((M.width + 2) / 2) : 0;
+    const std::size_t bytes = detail_outer::outer_block_scratch_bytes(Lh, nA, RX, Order, nJ > 0) + nws * sizeof(double) + nuw * sizeof(double) + left_bytes;
     // the team size from the block's sums alone: the unit workspace lives in the global buffer, not in level-1 scratch
     const int ts = row_scratch_team_size(bytes - nuw * sizeof(double));
     if (ts == 0) throw std::invalid_argument("assemble_outer_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
@@ -840,7 +843,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
           const int LL = L * (L + 1) / 2, nAA = nA * (nA + 1) / 2;
           // the buffer: xl, tau, hd, rh, qq, vl, xi, h5, k5, ph as doubles, the run-time layer's workspace ws (nws
           // doubles, none for the compile-time forms), the compile-time layer's unit workspace uw (nuw doubles, none on
-          // the run-time form), then gi as ints (outer_block_scratch_bytes)
+          // the run-time form), then gi as ints (outer_block_scratch_bytes); with coordinates left out, the unit's list of entries after gi
           const int slot = by_token ? token.acquire() : b;
           double* const xl = buf.data() + static_cast<std::size_t>(slot) * stride;
           double* const tau = xl + L;
@@ -966,6 +969,17 @@ inline void third_pairs_from_directions(const row_model& m, const outer_matrix_v
   }
 }
 
+// Gives the running pass the coordinates it may leave out (row_model_view::outer_left_out), and takes them back at the end
+struct outer_left_out_scope {
+  const row_model_view& view;
+  outer_left_out_scope(const row_model_view& v, const Kokkos::View<const int*, row_model_view::mem>& left_out) : view(v) {
+    view.outer_left_out = left_out;
+  }
+  ~outer_left_out_scope() { view.outer_left_out = {}; }
+  outer_left_out_scope(const outer_left_out_scope&) = delete;
+  outer_left_out_scope& operator=(const outer_left_out_scope&) = delete;
+};
+
 template <class List, int MaxOrder = 4>
 void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::View<const double*, row_model_view::mem>& x,
                                 const outer_information_view& Hi,
@@ -973,7 +987,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
                                 int n_directions, std::vector<double>& out,
                                 marginal_determinant_information info = marginal_determinant_information::observed,
                                 int n_cumulant_vectors = 0,
-                                const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+                                const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {},
+                                const Kokkos::View<const int*, row_model_view::mem>& left_out = {}) {
   static_assert(MaxOrder == 4 || MaxOrder == 5, "MaxOrder is 4 or 5");
   if (order == 5 && MaxOrder < 5)
     throw std::invalid_argument("assemble_outer_row_model: order 5 is compiled only with MaxOrder = 5");
@@ -1094,6 +1109,9 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
   const outer_pass_layout lo{m.n_coordinates(), nA, m.view.information_size};
   const int total = lo.size(order) + (nJ > 0 ? lo.n : 0);
   row_model_view::dview acc("laplace::engine::outer_pass", total);
+  if (left_out.extent(0) > 0 && static_cast<int>(left_out.extent(0)) != m.n_coordinates())
+    throw std::invalid_argument("assemble_outer_row_model: the coordinates to leave out must be given as N numbers");
+  const outer_left_out_scope scope(m.view, m.view.smooth_node < 0 ? left_out : Kokkos::View<const int*, row_model_view::mem>{});
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
@@ -1153,6 +1171,10 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
  *        marginal_determinant_information::observed.
  * \param n_cumulant_vectors \f$J\f$ (order 5; assemble_outer_rows()).
  * \param third_cumulant Device \f$J^3\f$ numbers (order 5; assemble_outer_rows()).
+ * \param left_out Device vector of \f$N\f$ numbers, not 0 for a coordinate whose entries of \f$T[v_a]\f$ and
+ *        \f$T[v_a, v_b]\f$ the caller does not read; empty: every entry is read. The pass may leave those entries at
+ *        zero, which saves most of its time when many coordinates are left out, or compute them; \f$\tau\f$ and
+ *        \f$q_{ab}\f$ are always complete.
  *
  * \see assemble_outer_rows(), outer_pass_layout, \ref engine
  */
@@ -1163,10 +1185,11 @@ void assemble_outer_row_model(const row_model& m, int order, const Kokkos::View<
                               int n_directions, std::vector<double>& out,
                               marginal_determinant_information info = marginal_determinant_information::observed,
                               int n_cumulant_vectors = 0,
-                              const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {}) {
+                              const Kokkos::View<const double*, row_model_view::mem>& third_cumulant = {},
+                              const Kokkos::View<const int*, row_model_view::mem>& left_out = {}) {
   if (m.chart_instances.empty()) {
     detail_outer::assemble_outer_row_model_x<List, MaxOrder>(m, order, x, Hi, V, n_directions, out, info,
-                                                             n_cumulant_vectors, third_cumulant);
+                                                             n_cumulant_vectors, third_cumulant, left_out);
     return;
   }
   static_assert(MaxOrder == 4 || MaxOrder == 5, "MaxOrder is 4 or 5");

@@ -24515,3 +24515,27 @@ At shape 1 the curvature is that of the Gaussian law to the last bit, at a group
 **Chosen.** The closed form for every Gaussian model with one or two break-points, by default too: with two the default was the weighted points, whose fits of 40 subjects took a median of 379 s with 5 threads. Three break-points or more go by weighted points, and are refused by the route `merged_histories`. The restricted likelihood stays refused with two break-points until its derivatives have no differences.
 
 **Open.** The recursion of `break_point_histories.hpp` is no longer used by the engine, only by the tests; the route, the option `n_normals` and the members named after it keep their names for now.
+
+## The outer pass without the entries that no caller reads (2026-12-26)
+
+An outer pass of order 4 writes, for A directions v_a and a unit that reads L coordinates, the matrices T[v_a] (A L^2 / 2 numbers) and the vectors T[v_a, v_b] (A^2 L / 2 numbers). With p coefficients on the marginal criterion both are about p^3 / 2 numbers a unit. The Hessian of the criterion reads them on the free coordinates only: on the others the inverse of the inner curvature is zero.
+
+**What.** `assemble_outer_row_model()` takes a list of the coordinates whose entries are not read, and the marginal criterion gives it the held ones when no penalty has kinks. The two spreads run over the design entries of the unit that stay, and so do the sums of the block. The list is a permission: the scratch route of models without a `smooth_of_value` node, recursion, latent class, vector response or coordinate chart uses it, and the other passes compute everything. tau and q_ab are always complete.
+
+**Numbers.** The entries that stay are the same sums in the same order: equal to the last bit at one thread. `curvature_derivative()` gives no list, because its result has the held coordinates.
+
+**Measured.** The model of the preceding section, one Hessian of the criterion, seconds, gcc: the best of three runs on a quiet machine of 24 cores, before and after this change:
+
+| rows | p | 1 thread, before | after | 8 threads, before | after |
+|---|---|---|---|---|---|
+| 200 | 5 | 0.00041 | 0.00032 | 0.00080 | 0.00072 |
+| 200 | 20 | 0.00360 | 0.00130 | 0.00177 | 0.00137 |
+| 200 | 100 | 0.226 | 0.0255 | 0.0656 | 0.0186 |
+| 2000 | 5 | 0.00339 | 0.00228 | 0.00151 | 0.00126 |
+| 2000 | 20 | 0.0333 | 0.0105 | 0.00726 | 0.00356 |
+| 2000 | 100 | 2.212 | 0.174 | 0.398 | 0.0556 |
+| 20000 | 5 | 0.0318 | 0.0220 | 0.00787 | 0.00650 |
+| 20000 | 20 | 0.326 | 0.102 | 0.0620 | 0.0271 |
+| 20000 | 100 | not run | not run | 4.090 | 0.434 |
+
+**Tests.** `tests/engine/test_outer_left_out.cpp`: the pass with and without the list, on the stack and the scratch route, on the compile-time and the run-time form of the node layer, with the observed and the expected information; `==` at one thread. CUDA was not run.

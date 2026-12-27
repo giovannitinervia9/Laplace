@@ -5,6 +5,8 @@
 // scratch route's xi buffer (null on the stack route, where xi lives in tw); b is the block. Not a header: included only inside those two lambdas.
 // LAPLACE_ENGINE_OUTER_RT is 1 on the scratch route, where the lambda also declares rt (whether the node layer's
 // run-time form runs) and ws (its workspace); there each backward step goes to detail_runtime when rt is set.
+// At order 4 and above on the scratch route, `part` is set when row_model_view::outer_left_out is non-empty, so the
+// block skips the entries of hd and rh on left-out coordinates and lists each unit's remaining design entries after gi.
 #if LAPLACE_ENGINE_OUTER_RT
 #define LAPLACE_ENGINE_OUTER_RT_CALL                                                                               \
   if (rt)                                                                                                         \
@@ -58,14 +60,35 @@
                                                             LAPLACE_ENGINE_OUTER_XI_BUF, bw, sw, tw);             \
   }
 #endif
+#if LAPLACE_ENGINE_OUTER_RT
+        // the coordinates left out (row_model_view::outer_left_out): the scratch route alone skips their entries
+        const bool part = Order >= 4 && M.outer_left_out.extent(0) > 0;
+#else
+        constexpr bool part = false;
+#endif
+        (void)part;
         if constexpr (Order >= 4) {
           for (int d = 0; d < nA; ++d) {
-            for (int q = 0; q < L * (L + 1) / 2; ++q) hd[d][q] = 0.0;
+            if (part) {
+              for (int r = 0; r < L; ++r)
+                if (M.outer_left_out(gi[r]) == 0)
+                  for (int c = 0; c <= r; ++c)
+                    if (M.outer_left_out(gi[c]) == 0) hd[d][detail_rows::lower_index(r, c)] = 0.0;
+            } else {
+              for (int q = 0; q < L * (L + 1) / 2; ++q) hd[d][q] = 0.0;
+            }
             for (int s = 0; s < L; ++s) vl[d][s] = V(gi[s], d);
           }
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) {
             qq[p] = 0.0;
-            for (int s = 0; s < L; ++s) rh[p][s] = 0.0;
+            if (!part) {
+              for (int s = 0; s < L; ++s) rh[p][s] = 0.0;
+            }
+          }
+          if (part) {
+            for (int s = 0; s < L; ++s)
+              if (M.outer_left_out(gi[s]) == 0)
+                for (int p = 0; p < nA * (nA + 1) / 2; ++p) rh[p][s] = 0.0;
           }
           for (int s = 0; nJ > 0 && s < L; ++s) ph[s] = 0.0;
         }
@@ -80,6 +103,16 @@
           // the body only calls the distrib
           const double* rec = &M.unit_record(i, 0);  // the response, then the data fields
           const double wi = M.has_weight ? M.weight(i) : 1.0;
+#if LAPLACE_ENGINE_OUTER_RT
+          if (part) {
+            int kept = 0;
+            for (int e = 0; e < M.width; ++e) {
+              const int s = M.design_slot(i, e);
+              if (s >= 0 && M.outer_left_out(gi[s]) == 0) gi[L + 1 + kept++] = e;
+            }
+            gi[L] = kept;
+          }
+#endif
           double th[S::P + 1];  // theta, then with a response node (Resp) the response y and the contribution c
           double v_up[row_value_capacity];
           unsigned char* const vb = reinterpret_cast<unsigned char*>(uw);  // the walk's values (outer_unit_ws_doubles)
@@ -158,14 +191,24 @@
         for (int s = 0; s < L; ++s) a(out.tau() + gi[s]) += tau[s];
         if constexpr (Order >= 4) {
           for (int dd = 0; dd < nA; ++dd)
-            for (int r = 0; r < L; ++r)
+            for (int r = 0; r < L; ++r) {
+              if (part && M.outer_left_out(gi[r]) != 0) continue;
               for (int c = 0; c <= r; ++c) {
+                if (part && M.outer_left_out(gi[c]) != 0) continue;
                 const int pos = M.information_position(b, r, c);
                 if (pos >= 0) a(out.third_direction(dd) + pos) += hd[dd][detail_rows::lower_index(r, c)];
               }
+            }
           for (int p = 0; p < nA * (nA + 1) / 2; ++p) {
-            for (int s = 0; s < L; ++s) a(out.third_pair(p) + gi[s]) += rh[p][s];
+            if (!part) {
+              for (int s = 0; s < L; ++s) a(out.third_pair(p) + gi[s]) += rh[p][s];
+            }
             a(out.fourth_pair(p)) += qq[p];
+          }
+          if (part) {
+            for (int s = 0; s < L; ++s)
+              if (M.outer_left_out(gi[s]) == 0)
+                for (int p = 0; p < nA * (nA + 1) / 2; ++p) a(out.third_pair(p) + gi[s]) += rh[p][s];
           }
           for (int s = 0; nJ > 0 && s < L; ++s) a(out.fourth_third_moment(Order) + gi[s]) += ph[s];
         }
