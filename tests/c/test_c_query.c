@@ -226,6 +226,7 @@ int main(void) {
   refused(one, 1, ASK("component_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");
   refused(one, 1, ASK("state_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");
   refused(one, 1, ASK_WITH("state_probabilities", "\"given\": \"later_rows\""), NULL, LAPLACE_INVALID_TEXT, "rows_so_far");
+  refused(one, 1, ASK("transition_probabilities"), d, LAPLACE_NOT_APPLICABLE, "no hidden states");
   refused(two, 2, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "takes 1");
   refused(two, 1, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "takes 2 fitted models");
   refused(other_way, 2, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "the larger one does not have");

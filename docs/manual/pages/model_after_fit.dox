@@ -171,6 +171,25 @@ Along each series in its order, every sequence of states is weighted by the prob
 
 The estimates are taken as known, so the numbers do not contain the uncertainty of the estimates. The columns follow the numbering that the fit shows (\ref model_fits "Fits and their tables"): column \f$k\f$ is the component of `mu[k]`. A level without rows has NaN in all \f$K\f$ columns. So has a row whose response has probability 0 in every component, and under `whole_series` every row of a series that contains such a row has NaN as well.
 
+\anchor model_after_fit_transitions
+## The moves between hidden states
+
+`transition_probability_table()` gives the probabilities of the moves between hidden states for each row of a table of data, which can be the data of the fit or new rows. With \f$K\f$ states it has the columns `transition[a, b]`, for each state \f$a\f$ and then each state \f$b\f$: the probability of state \f$b\f$ in the next row of the series when this row has state \f$a\f$. Staying, \f$b = a\f$, is included, so the \f$K\f$ columns of one \f$a\f$ sum to one. As many columns `standard_error(transition[a, b])` follow in the same order.
+
+\code{.cpp}
+const lm::result_table moves = f.transition_probability_table(new_rows);
+\endcode
+
+With two states a move can have an equation. Let \f$v\f$ be its value at a row, the sum of its terms at the explanatory variables of that row, and \f$\operatorname{se}(v)\f$ the standard error of \f$v\f$. The probability \f$p\f$ of the move, and its standard error by the delta method, are
+
+\f[
+p = \frac{1}{1 + e^{-v}} , \qquad \operatorname{se}(p) = p \, (1 - p) \operatorname{se}(v) .
+\f]
+
+The probability of staying is \f$1 - p\f$, with the same standard error. A constant move has in every row the numbers of `constant_parameter_table()`. The data need only the columns that the equations of the moves read: not the response, the order or the series.
+
+A model without hidden states is refused with the code `not_applicable`. So is an equation of a move with an offset, an effect of a grouping, a formula, a curve, or a named value beside other terms. An equation that is one named value alone, which the two moves can share, is computed as the equation of that value.
+
 ## New rows
 
 New data need the columns of the explanatory variables, the groupings and the data of the law, such as the number of trials. They need no response. Nothing is chosen again from them: the bases, the references and the levels are those of the fit (\ref model_lowering), so a row equal to one of the fit gets the same numbers. Beyond the interval of the fit, B-splines and Legendre polynomials go on as straight lines and periodic bases repeat.

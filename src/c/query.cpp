@@ -225,6 +225,12 @@ tables prediction(json_object& request, const question_context& c) {
   return one_table("prediction", c.fit().predict(*c.new_data, r));
 }
 
+tables transition_probabilities(json_object& request, const question_context& c) {
+  const auto kind = covariance_kind_of(request);
+  request.finish();
+  return one_table("transition_probabilities", c.fit().transition_probability_table(*c.new_data, kind));
+}
+
 tables term_curve(json_object& request, const question_context& c) {
   const std::string equation = read_text(request.at("equation"));
   std::vector<std::string> terms;
@@ -349,6 +355,7 @@ constexpr question questions[] = {
     {"fitted_values", false, false, true, fitted_values},
     {"prediction", false, true, true, prediction},
     {"term_curve", false, true, true, term_curve},
+    {"transition_probabilities", false, true, true, transition_probabilities},
     {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
     {"information_criteria", true, false, true, information_criteria},
     {"information_criterion_comparison", true, false, true, information_criterion_comparison},

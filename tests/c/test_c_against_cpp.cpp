@@ -79,6 +79,9 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
                                         std::pair{"rows_so_far", lm::state_information::rows_so_far},
                                         std::pair{"earlier_rows", lm::state_information::earlier_rows}})
         same_states(std::string(", \"given\": \"") + name + "\"", expected.state_probability_table(given));
+      t = ask(fit, "{\"format\": 1, \"ask\": \"transition_probabilities\", \"covariance\": \"conditional\"}", data);
+      same_table(t, "transition_probabilities", expected.transition_probability_table(table, lm::covariance_kind::conditional));
+      laplace_tables_free(t);
     }
   }
   laplace_fitted_free(fit);

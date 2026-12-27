@@ -286,6 +286,19 @@ class fitted_model {
   /// \param given The responses of the series that are taken as known.
   /// \throw laplace::model::model_error If the law of the response has no hidden states (code `not_applicable`).
   result_table state_probability_table(state_information given = state_information::whole_series) const;
+  /// \brief The probabilities of the moves between the hidden states, a row for each row of `data`.
+  ///
+  /// Columns, with K states: `transition[a, b]` for each a and then each b from 1 to K, the probability of state b in the
+  /// next row of the series for state a in this one, staying (b equal to a) included, so that the K columns of one a sum to
+  /// one; then `standard_error(transition[a, b])` in the same order. A move with an equation reads the explanatory variables
+  /// of this row, and its standard error is by the delta method. A constant move has the same numbers in every row, those of
+  /// constant_parameter_table().
+  /// \param data The columns that the equations of the moves read; a constant move reads none.
+  /// \param kind What the standard errors take as known; when it is empty, the kind of coefficient_table().
+  /// \throw laplace::model::model_error If the law of the response has no hidden states, or if the equation of a move has an
+  ///   offset, an effect of a grouping, a formula, a curve or a named value beside other terms (code `not_applicable`); what
+  ///   term_sum_table() throws for the columns.
+  result_table transition_probability_table(const data_table& data, std::optional<covariance_kind> kind = {}) const;
   /// What the fit reached.
   const fit_certificate& certificate() const;
   /// The marginal log-likelihood when the fit has a marginal criterion or break-points, the conditional one otherwise.
