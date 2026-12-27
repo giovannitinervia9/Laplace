@@ -255,6 +255,11 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
       one.name = h.name;
       one.state = h.setting.state;
       one.shared_name = h.setting.shared_name;
+      if (one.state == hyper_state::candidates) {
+        const hyper_setting& c = h.setting;
+        one.candidates = c.data_grid ? c.data_grid->count : c.grid ? c.grid->count : static_cast<std::int64_t>(c.values.size());
+        data_grid_ = data_grid_ || c.data_grid;
+      }
       if (const term_sum* equation = b ? detail_hyper::equation_of(*b, block, h) : nullptr) read_equation(one, *equation, at);
       plan_.hyperparameters.push_back(std::move(one));
     }
@@ -419,7 +424,7 @@ void plan_check::read_equation(planned_hyperparameter& h, const term_sum& equati
 // As a component empties, the integral over its coefficients grows without end, and the criterion falls: with nothing else
 // that needs it, a law with components is fitted by maximum likelihood.
 void plan_check::choose_likelihood() {
-  if (component_count() == 0 || options_.method || estimated_ > 0 || on_criterion_ == 0) return;
+  if (component_count() == 0 || options_.method || estimated_ > 0 || on_criterion_ == 0 || compares_by_criterion()) return;
   const auto chosen = [](const planned_term& t) { return t.role == on_criterion && t.reason == by_user; };
   if (std::ranges::any_of(plan_.terms, chosen)) return;
   // a hyperparameter with an equation is estimated through its coefficients
@@ -445,7 +450,8 @@ void plan_check::choose_route() {
     add_count("numbers on the criterion", estimated_ + on_criterion_, {});
     return remark_break_points();
   }
-  const bool something = estimated_ + on_criterion_ > 0;
+  const bool compared = compares_by_criterion();
+  const bool something = estimated_ + on_criterion_ > 0 || compared;
   if (!options_.method) {
     plan_.route = something ? fit_route::marginal_criterion : fit_route::penalized_likelihood;
     plan_.route_reason = something               ? criterion

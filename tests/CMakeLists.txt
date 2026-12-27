@@ -953,6 +953,10 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if(NOT "multinomial-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
     set_source_files_properties(model/test_fit_shares.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MULTINOMIAL)
   endif()
+  if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
+      model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp)
+  endif()
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
     if(TARGET laplace_formula)
@@ -966,7 +970,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
-      model/test_inference_components.cpp)
+      model/test_inference_components.cpp model/test_selection_components.cpp)
     if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()

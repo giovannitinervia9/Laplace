@@ -183,6 +183,7 @@ orthogonal_10,lasso,0x1.999999999999ap-1,nonzero,0,0x1.2000000000000p+3
 orthogonal_10,lasso,0x1.999999999999ap-1,log_likelihood,0,-0x1.0a2abbba16abbp+6
 orthogonal_10,lasso,0x1.999999999999ap-1,log_sigma,0,0x1.f7cd5bceb5633p-7
 orthogonal_10,lasso,0x1.999999999999ap-1,criterion,0,0x1.6394c83ae08f3p+6
+orthogonal_known,lasso,0x1.4000000000000p+5,criterion,0,0x1.7ec2769bd7a0cp+6
 orthogonal_known,lasso,0x1.4000000000000p+5,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.4000000000000p+5,coefficient,0,0x1.51487d6631f6dp-3
 orthogonal_known,lasso,0x1.4000000000000p+5,coefficient,1,0x0.0p+0
@@ -196,6 +197,7 @@ orthogonal_known,lasso,0x1.4000000000000p+5,coefficient,8,0x0.0p+0
 orthogonal_known,lasso,0x1.4000000000000p+5,coefficient,9,0x0.0p+0
 orthogonal_known,lasso,0x1.4000000000000p+5,nonzero,0,0x1.0000000000000p+0
 orthogonal_known,lasso,0x1.4000000000000p+5,log_likelihood,0,-0x1.687feb64fd6f2p+6
+orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,criterion,0,0x1.68038b5558a0fp+6
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,coefficient,0,0x1.03afd115de47dp-1
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,coefficient,1,0x1.c1f7a1842f807p-6
@@ -209,6 +211,7 @@ orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,coefficient,8,0x0.0p+0
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,coefficient,9,0x0.0p+0
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,nonzero,0,0x1.0000000000000p+1
 orthogonal_known,lasso,0x1.6dfd9a49c0343p+4,log_likelihood,0,-0x1.3ad747b10dafep+6
+orthogonal_known,lasso,0x1.a29750f3b3dfap+3,criterion,0,0x1.50a9d945c0b03p+6
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,coefficient,0,0x1.67f8bdc3e24aap-1
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,coefficient,1,0x1.c962a6e895fb4p-3
@@ -222,6 +225,7 @@ orthogonal_known,lasso,0x1.a29750f3b3dfap+3,coefficient,8,0x0.0p+0
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,coefficient,9,0x0.0p+0
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,nonzero,0,0x1.0000000000000p+1
 orthogonal_known,lasso,0x1.a29750f3b3dfap+3,log_likelihood,0,-0x1.1eabb7df54fd5p+6
+orthogonal_known,lasso,0x1.dec054fe78581p+2,criterion,0,0x1.42d9d82ac4f37p+6
 orthogonal_known,lasso,0x1.dec054fe78581p+2,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.dec054fe78581p+2,coefficient,0,0x1.a15211c0318e5p-1
 orthogonal_known,lasso,0x1.dec054fe78581p+2,coefficient,1,0x1.5763fb6ce9851p-2
@@ -235,6 +239,7 @@ orthogonal_known,lasso,0x1.dec054fe78581p+2,coefficient,8,0x0.0p+0
 orthogonal_known,lasso,0x1.dec054fe78581p+2,coefficient,9,0x0.0p+0
 orthogonal_known,lasso,0x1.dec054fe78581p+2,nonzero,0,0x1.8000000000000p+1
 orthogonal_known,lasso,0x1.dec054fe78581p+2,log_likelihood,0,-0x1.14638a4fb27dcp+6
+orthogonal_known,lasso,0x1.11c76584f9cbep+2,criterion,0,0x1.402ad38c59288p+6
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,coefficient,0,0x1.c21dbd2fcaec7p-1
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,coefficient,1,0x1.98fb524c1c414p-2
@@ -248,6 +253,7 @@ orthogonal_known,lasso,0x1.11c76584f9cbep+2,coefficient,8,0x1.427c5378ad1fbp-5
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,coefficient,9,0x1.20f719f052a7dp-7
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,nonzero,0,0x1.c000000000000p+2
 orthogonal_known,lasso,0x1.11c76584f9cbep+2,log_likelihood,0,-0x1.0ec2441cc8ac5p+6
+orthogonal_known,lasso,0x1.392068a565a4bp+1,criterion,0,0x1.46807a7083c19p+6
 orthogonal_known,lasso,0x1.392068a565a4bp+1,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.392068a565a4bp+1,coefficient,0,0x1.d4dee3c732709p-1
 orthogonal_known,lasso,0x1.392068a565a4bp+1,coefficient,1,0x1.be7d9f7aeb497p-2
@@ -261,6 +267,7 @@ orthogonal_known,lasso,0x1.392068a565a4bp+1,coefficient,8,0x1.37475e7792b09p-4
 orthogonal_known,lasso,0x1.392068a565a4bp+1,coefficient,9,0x1.74502ff28ceb5p-5
 orthogonal_known,lasso,0x1.392068a565a4bp+1,nonzero,0,0x1.0000000000000p+3
 orthogonal_known,lasso,0x1.392068a565a4bp+1,log_likelihood,0,-0x1.0b4bd1e2d92f8p+6
+orthogonal_known,lasso,0x1.66211f28c1556p+0,criterion,0,0x1.5313252f0becbp+6
 orthogonal_known,lasso,0x1.66211f28c1556p+0,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.66211f28c1556p+0,coefficient,0,0x1.df987a4370471p-1
 orthogonal_known,lasso,0x1.66211f28c1556p+0,coefficient,1,0x1.d3f0cc7366f69p-2
@@ -274,6 +281,7 @@ orthogonal_known,lasso,0x1.66211f28c1556p+0,coefficient,8,0x1.8d14125981650p-4
 orthogonal_known,lasso,0x1.66211f28c1556p+0,coefficient,9,0x1.0ff4cbdb352a2p-4
 orthogonal_known,lasso,0x1.66211f28c1556p+0,nonzero,0,0x1.0000000000000p+3
 orthogonal_known,lasso,0x1.66211f28c1556p+0,log_likelihood,0,-0x1.0a01e63c45f6ap+6
+orthogonal_known,lasso,0x1.999999999999ap-1,criterion,0,0x1.639e88b343124p+6
 orthogonal_known,lasso,0x1.999999999999ap-1,intercept,0,0x1.cdfb4bbfef064p-1
 orthogonal_known,lasso,0x1.999999999999ap-1,coefficient,0,0x1.e5ba9209ad425p-1
 orthogonal_known,lasso,0x1.999999999999ap-1,coefficient,1,0x1.e034fbffe0ed0p-2

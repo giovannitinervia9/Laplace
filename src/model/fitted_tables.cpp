@@ -105,7 +105,7 @@ struct table_writer {
           value.push_back(b.sources[k].value.value_or(nan));
           free.push_back(hyperparameter_free_value(h, value.back()));
           natural_error.push_back(nan), free_error.push_back(nan);
-          states.push_back("held");
+          states.push_back(h.setting.state == hyper_state::candidates ? "chosen" : "held");
           continue;
         }
         free.push_back(o.u[static_cast<std::size_t>(a)]);
@@ -378,6 +378,9 @@ const result_table& fitted_model::constant_parameter_table() const { return data
 const result_table& fitted_model::row_table() const { return data_->rows; }
 const result_table& fitted_model::subject_break_points() const { return data_->subject_break_points; }
 const result_table& fitted_model::break_point_table() const { return data_->break_points; }
+const result_table& fitted_model::selection_table() const { return data_->candidates; }
+const result_table& fitted_model::selection_coefficient_table() const { return data_->candidate_coefficients; }
+const std::optional<selection_summary>& fitted_model::selection() const { return data_->selection; }
 const fit_certificate& fitted_model::certificate() const { return data_->certificate; }
 double fitted_model::conditional_log_likelihood() const { return data_->conditional_log_likelihood; }
 const fitted_criterion& fitted_model::criterion() const { return data_->criterion; }
@@ -396,7 +399,7 @@ std::vector<start_value> start_from(const fitted_model& fit) {
   std::vector<start_value> out;
   const auto add = [&](const result_table& t, const char* label, const std::vector<std::string>* part) {
     for (std::size_t i = 0; i < t.row_count(); ++i) {
-      if (t.text("state")[i] == "held") continue;
+      if (t.text("state")[i] == "held" || t.text("state")[i] == "chosen") continue;
       const std::string prefix = part && !(*part)[i].empty() ? (*part)[i] + ", " : "";
       out.push_back({t.text("equation")[i], t.text("term")[i], prefix + t.text(label)[i], t.numbers("estimate")[i]});
     }

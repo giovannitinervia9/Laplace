@@ -78,6 +78,7 @@ struct planned_hyperparameter {
   /// The terms of its equation, whose coefficients are among model_plan::terms with the equation "block.name", such as
   /// `u.sd[1]`, or with the name of the value that has them. Empty: it has no equation.
   std::vector<std::string> terms{};
+  std::int64_t candidates = 0;  ///< how many candidate values it has; 0: it has none
   bool operator==(const planned_hyperparameter&) const = default;
 };
 
@@ -131,6 +132,8 @@ struct planned_options {
   std::optional<kink_integral_kind> kink_integral;      ///< not set: no penalty with kinks, or chosen from their number
   int kink_orthant_limit = 3;                           ///< the most kinks for which the sum over orthants is used
   int restarts = 1;                                     ///< the automatic starts of a law with components, each searched to its end
+  /// The rule that chooses among candidate values, the default one when the options name none; not set: no candidates.
+  std::optional<selection_rule> selection;
   bool operator==(const planned_options&) const = default;
 };
 
@@ -147,6 +150,8 @@ struct model_plan {
   std::vector<planned_count> counts;                         ///< what the model uses of the capacities
   std::vector<planned_start> starts;                         ///< where the starting values come from
   planned_options options;                                   ///< the options that change a number
+  std::int64_t candidate_count = 0;                          ///< the combinations of candidate values; 0: there are none
+  std::int64_t fit_count = 1;                                ///< the fits that fit() makes
   std::vector<std::string> remarks;                          ///< what the user should know and did not ask for
   std::vector<std::int64_t> rows;                            ///< the rows used, from zero, as validate() returns them
   bool operator==(const model_plan&) const = default;

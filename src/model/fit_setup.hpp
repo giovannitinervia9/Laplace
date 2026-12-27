@@ -40,6 +40,9 @@ struct fit_setup {
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
                       const fit_options& options);
 
+// The derivatives of the log-likelihood in the coordinates.
+numbers log_likelihood_gradient(const engine::row_model& m, const numbers& x);
+
 // The role of every coordinate; none: held.
 std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& lowered,
                                                              const lowered_penalties& penalties, bool likelihood);

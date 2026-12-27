@@ -2,6 +2,7 @@
 #include "fit_setup.hpp"
 
 #include "name_list.hpp"
+#include "selection.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -28,7 +29,10 @@ using optimizers::optimizer_vector;
 // Once it has asked to stop it is not called again, and every search answers its first step with the same request.
 class progress_caller {
  public:
-  explicit progress_caller(const fit_progress_callback& f) : call_(f), began_(std::chrono::steady_clock::now()) {}
+  // `fits`: how many the choice among candidate values takes, as far as the plan knows; 0: there is no choice
+  progress_caller(const fit_progress_callback& f, std::int64_t fits)
+      : call_(f), began_(std::chrono::steady_clock::now()), fits_(fits) {}
+  void next_fit() { fits_ = std::max(fits_, ++fit_); }
 
   optimizers::optimizer_trace trace(fit_phase phase) {
     if (!call_) return {};
@@ -37,7 +41,8 @@ class progress_caller {
       if (phase == fit_phase::coefficient_search && p.iteration == 1) ++searches_;
       try {
         stopped_ = call_({.phase = phase, .iteration = p.iteration, .coefficient_searches = searches_, .value = p.value,
-                          .decrement = p.decrement, .elapsed_seconds = seconds()}) == fit_request::stop;
+                          .decrement = p.decrement, .elapsed_seconds = seconds(),
+                          .selection_fit = fit_, .selection_fits = fits_}) == fit_request::stop;
       } catch (...) {
         thrown_ = std::current_exception();
         throw;
@@ -55,6 +60,7 @@ class progress_caller {
   std::exception_ptr thrown_;
   bool stopped_ = false;
   long searches_ = 0;
+  std::int64_t fits_ = 0, fit_ = 0;
 };
 
 optimizer_vector host_copy(const numbers& v) {
@@ -64,14 +70,17 @@ optimizer_vector host_copy(const numbers& v) {
 }
 numbers to_numbers(const optimizer_point& v) { return {v.data(), v.data() + v.extent(0)}; }
 
-double log_likelihood_at(const engine::row_model& m, const numbers& x) {
+engine::row_assembly assemble_at(const engine::row_model& m, const numbers& x, engine::row_quantity what) {
   Kokkos::View<double*, engine::row_model_view::mem> at("laplace::model::fit_end", x.size());
   auto host = Kokkos::create_mirror_view(at);
   std::ranges::copy(x, host.data());
   Kokkos::deep_copy(at, host);
   engine::row_assembly a;
-  engine::assemble_row_model<engine::law_table>(m, at, engine::row_quantity::value, a);
-  return -a.value;
+  engine::assemble_row_model<engine::law_table>(m, at, what, a);
+  return a;
+}
+double log_likelihood_at(const engine::row_model& m, const numbers& x) {
+  return -assemble_at(m, x, engine::row_quantity::value).value;
 }
 
 search_summary summary_of(const optimizers::optimizer_report& r, double tolerance) {
@@ -269,6 +278,12 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     r.optimizer.point = host_copy(u0);
     r.optimizer.value = lowest;
     r.inner_point_at_optimum = x0;
+  } else if (u0.empty()) {  // candidate values alone are on the criterion: it has a value and nothing to search
+    r.optimizer.point = r.optimizer.gradient = host_copy(u0);
+    r.optimizer.value = c.value(r.optimizer.point);
+    r.optimizer.decrement = 0.0;
+    r.optimizer.status = optimizers::optimizer_status::converged;
+    r.criterion_at_optimum = true;
   } else {
     r = engine::fit_marginal(c, host_copy(u0), outer);
   }
@@ -479,6 +494,12 @@ fit_outcome search_components(fit_setup& s, const fit_options& options, const pr
 
 }  // namespace
 
+numbers log_likelihood_gradient(const engine::row_model& m, const numbers& x) {
+  numbers g = assemble_at(m, x, engine::row_quantity::gradient).gradient;
+  for (double& v : g) v = -v;
+  return g;
+}
+
 std::string status_text(optimizers::optimizer_status status) {
   using enum optimizers::optimizer_status;
   switch (status) {
@@ -545,10 +566,10 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
 fitted_model fit(const model_description& model, const data_table& data, const fit_options& options,
                  const fit_progress_callback& callback) {
   using namespace detail_fit;
-  progress_caller progress(callback);
   auto d = std::make_shared<fitted_model_data>();
   d->description = model;
   d->plan = check(model, data, options);
+  progress_caller progress(callback, d->plan.options.selection ? d->plan.fit_count : 0);
   if (!Kokkos::is_initialized())
     throw model_error(code::missing_statement, {}, "the library is not started", "Call `Kokkos::initialize()` first");
   if (const int running = Kokkos::DefaultHostExecutionSpace().concurrency(); options.threads && *options.threads != running)
@@ -566,11 +587,37 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     s = prepare_fit(model, data, d->plan, options);
     d->criterion.options = d->plan.options;
     const bool marginal = d->plan.route == fit_route::marginal_criterion;
-    const auto search = [&](const fit_setup& at) {
-      return marginal ? maximize_marginal(at, d->plan, options, d->criterion.options, progress)
+    const search_runner one = [&](const fit_setup& at, planned_options& used) {
+      return marginal ? maximize_marginal(at, d->plan, options, used, progress)
                       : maximize_likelihood(at, d->plan, options, progress);
     };
-    fit_outcome o = s->lowered.law.components ? search_components(*s, options, progress, search) : search(*s);
+    const auto all_starts = [&](fit_setup& at, planned_options& used) {
+      return at.lowered.law.components
+                 ? search_components(at, options, progress, [&](const fit_setup& from) { return one(from, used); })
+                 : one(at, used);
+    };
+    fit_outcome o;
+    if (d->plan.options.selection) {
+      const search_runner search = [&](const fit_setup& at, planned_options& used) {
+        progress.next_fit();
+        fit_outcome r;
+        if (at.lowered.law.components) {
+          fit_setup own = at;  // ponytail: a copy of the lowered model at every fit; keep the starts apart from it if it costs
+          r = all_starts(own, used);
+        } else {
+          r = one(at, used);
+        }
+        r.stopped = progress.stopped();
+        return r;
+      };
+      selection_outcome chosen = choose_candidate(*s, data, d->plan, options, search);
+      o = std::move(chosen.fit);
+      d->criterion.options = chosen.used;
+      d->selection = std::move(chosen.summary);
+      d->candidates = std::move(chosen.candidates), d->candidate_coefficients = std::move(chosen.coefficients);
+    } else {
+      o = all_starts(*s, d->criterion.options);
+    }
     o.stopped = progress.stopped();
     if (o.stopped) {  // also when the point kept is of a search that had ended before
       if (o.criterion_search) o.criterion_search->status = optimizers::optimizer_status::stopped_by_request;

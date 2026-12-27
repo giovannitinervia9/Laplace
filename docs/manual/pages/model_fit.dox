@@ -68,6 +68,37 @@ m.parameter("mu").per_component() = lm::intercept_term();
 const lm::fitted_model f = lm::fit(m, data, {.restarts = 20});
 \endcode
 
+## Candidate values
+
+A hyperparameter with \ref laplace::model::candidate_values "candidate values" is chosen by the rule `fit_options::selection`. The model is lowered once and fitted at every candidate, and the result is the fit at the value chosen, with all the rows.
+
+\code{.cpp}
+m.parameter("mu") = lm::intercept_term() +
+    lm::penalized_term("X", lm::lasso_law({.lambda = lm::candidate_values(lm::grid_from_data())}));
+const lm::fitted_model f = lm::fit(m, data, {.selection = lm::marginal_criterion_rule()});
+\endcode
+
+The candidates are visited from the strongest penalty to the weakest, and each fit starts from the estimates of the last one that converged. With several hyperparameters every combination is fitted, and a strength, such as the rate `lambda` or the scale `sigma` of a law, varies fastest: each value of the others starts a new path. The penalties of SCAD and MCP can have several minima, and the fit reported is the one that this path reaches.
+
+| Rule | What is smallest at the value chosen |
+|---|---|
+| `marginal_criterion_rule()` | the marginal criterion, which has the normalizing constant of the law of the coefficients, so that its values at different strengths are comparable |
+| `cross_validation()` | \f$\sum_{k=1}^{K} s_k\f$, where \f$K\f$ is the number of parts of the data and \f$s_k\f$ is minus twice the log-density of the rows of part \f$k\f$, each multiplied by its weight, at the fit without them |
+
+`marginal_criterion_rule()` also judges a model where no hyperparameter is estimated and no coefficient is on the criterion, such as a Poisson lasso with candidate values of `lambda`. The criterion then has a value at each candidate, nothing is searched over it, and `criterion_covariance()` is refused.
+
+A cross-validation puts the rows, or the levels of the factor `by`, in an order that depends only on `fit_options::seed` (1 when it is not set) and deals them out to the parts one at a time. The rows of the part left out have weight zero, so the knots of the smooths and the levels of the factors are those of all the rows, and the effects of a level that is left out are at the centre of their law. The value of the hyperparameter is the same in the fits with fewer rows. With \f$\bar s\f$ the mean of the \f$s_k\f$, the standard error of the sum is
+
+\f[
+\Bigl( \frac{K}{K-1} \sum_{k=1}^{K} (s_k - \bar s)^2 \Bigr)^{1/2},
+\f]
+
+and `one_standard_error` takes the strongest candidate whose sum is within one standard error of the smallest one. Of two candidates with the same value the stronger is chosen. A candidate whose fit does not converge, on all the rows or without one part, is never chosen.
+
+`selection_table()` has a row for each candidate, `selection_coefficient_table()` the coefficients along the path, and `selection()` the row chosen and the number of fits. After the choice the model is fitted once more from the estimates of that candidate, and the certificate is that of this last search. When the value chosen for a strength is its first or last candidate, `at_end_of_grid` is true and the certificate has the event `strongest_candidate` or `weakest_candidate`. The standard errors are those of a fit with the value held: they do not count the choice.
+
+For a \ref model_block_laws "grid from the data" the model is first fitted with the coefficients of the block at zero. With a marginal criterion the other numbers on the criterion are not the same once the block is in it; if a coefficient is not zero at the first candidate, the whole grid is doubled in strength, at most five times.
+
 ## The tables
 
 `coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law and the shares of the points of mass, because their natural values depend on several coefficients together. With components, it has the weights `component_weight[1]` to `component_weight[K]`, the moves `transition[a, b]` for all \f$a\f$ and \f$b\f$, staying included, and, when it is free, the law of the first state `initial_state[1]` to `initial_state[K]`, as probabilities, wherever all the equations of one set are constants alone; a set is the weights, the moves from one state, or the first state. With \f$p\f$ the probabilities of a set, \f$C\f$ the covariance of its log-ratios and \f$\delta_{ab}\f$ equal to 1 for \f$a = b\f$ and 0 otherwise, the variance of \f$p_a\f$ is
@@ -149,6 +180,8 @@ An interval of this kind does not depend on the scale of \f$t\f$, and it is not 
 
 The fourth argument of `fit()` is called on the calling thread after each step of a search, with the search, the number of the step, the value and the decrement. An exception that it throws ends the fit and reaches the caller. The function answers `fit_request::proceed` to go on, or `fit_request::stop`. With a penalty that has kinks and a marginal criterion, only the steps of the search over the criterion are reported.
 
+With candidate values the answer `stop` is an error of code `not_applicable` until the rule has chosen, because the candidates that were not fitted could be better; in the last fit, at the value chosen, it acts as below. That fit starts from the estimates of the candidate, and when these already satisfy its stopping rule it takes no step, the function is not called and the fit is complete.
+
 The answer `stop` ends the fit at the last point that the search accepted; the function is not called again and no other start is tried. The certificate has `stopped_by_request` equal to `true`, the state `not_converged` and a reason that says so. The estimates, `row_table()` and `predict()` are at that point; there are no standard errors, and the two covariances are refused. A stop before the criterion has a value returns the starting values, and the value of the criterion is then infinite. Components are not renumbered by their mean after a stop. `start_from()` gives the estimates as the starts of another fit, which goes on from there.
 
 ## Refusals
@@ -162,6 +195,9 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
 | `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
 | `unsupported_combination` | the option `restarts` is given and the law has no components |
+| `unsupported_combination` | the fits at two candidates used a different integral or a different correction for the kinks, and their marginal criteria are not comparable |
+| `not_applicable` | no candidate has a fit that converged; a grid from the data cannot be computed; `one_standard_error` for a hyperparameter that is not a strength |
+| `not_identified` | in a cross-validation, every row that a coefficient without a law reads is in one part |
 | `unsupported_combination` | a hyperparameter has an equation |
 | `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
 

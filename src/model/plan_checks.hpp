@@ -145,6 +145,9 @@ class plan_check : public detail_validate::model_check {
   std::string part_without_expected() const;
 
   // ---- plan_selection.cpp
+  std::vector<const planned_hyperparameter*> with_candidates() const;  // the shared ones once
+  bool compares_by_criterion() const;  // whether the marginal criterion chooses among candidate values
+  selection_rule default_rule(const std::vector<const planned_hyperparameter*>& chosen) const;
   void check_selection();
 
   const fit_options& options_;
@@ -171,6 +174,7 @@ class plan_check : public detail_validate::model_check {
   std::set<std::string> joined_done_;
   std::set<std::string> values_in_predictors_;  // the named values that the equations of the model read
   bool equations_ = false;                      // a hyperparameter has an equation
+  bool data_grid_ = false;                      // candidate values are asked of the data
   std::int64_t ordinary_ = 0;                  // coefficients outside groupings
   std::pair<std::int64_t, std::string> largest_{0, {}};  // the term with most coefficients outside groupings
   std::map<std::string, std::int64_t> in_level_;          // coefficients in one level of each factor

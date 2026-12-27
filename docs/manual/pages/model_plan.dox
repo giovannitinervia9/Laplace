@@ -134,11 +134,19 @@ With \f$L\f$ coefficients outside groupings and in one level of each grouping, e
 
 ## The rule for candidate values
 
-Candidates need a rule in `fit_options::selection`, and a rule needs candidates. These rules are refused:
+The rule is `fit_options::selection`. When it is not set, check() takes a default, writes it in `planned_options::selection` and adds a remark that names it:
+
+| Hyperparameters with candidates | Default |
+|---|---|
+| of a law with kinks, such as `lambda` of a lasso, an elastic net, SCAD or MCP | `information_criterion("conditional_bic")`: the penalty is \f$\log n\f$ for each degree of freedom, with \f$n\f$ the number of observations |
+| only of laws without kinks | `marginal_criterion_rule()`, the criterion by which hyperparameters are estimated |
+| any, in a model with a law whose degrees of freedom are not computed (`group_lasso`, `mvpowerexp`, `mvpowerexp2`, `powerexp`) | `cross_validation()` with 10 parts, or as many as the rows when they are fewer, and the smallest score |
+
+A default is refused where the same rule named by the user would be. The choice by an information criterion is not in this version, so candidates for a law with kinks need the option for now. A rule without candidates is refused too, and so are these:
 
 | Rule | Refused with |
 |---|---|
-| `marginal_criterion_rule()` | a law that is not on the marginal criterion (`scad`, `mcp`, `group_lasso`, `mvpowerexp`, `mvpowerexp2`, `powerexp`); the method `penalized_likelihood`; a model with nothing else on the criterion |
+| `marginal_criterion_rule()` | a law that is not on the marginal criterion (`scad`, `mcp`, `group_lasso`, `mvpowerexp`, `mvpowerexp2`, `powerexp`); the method `penalized_likelihood` |
 | `information_criterion()` | a name other than `conditional_aic` and `conditional_bic`; a law whose kink is radial or may have an infinite slope, for which the degrees of freedom are not computed |
 | `cross_validation()` | a score-driven recursion, hidden states, latent classes or a Box-Cox response; fewer than 2 parts, or more than there are rows, or levels of `by` |
 
@@ -150,7 +158,7 @@ Candidates need a rule in `fit_options::selection`, and a rule needs candidates.
 
 ## What is refused
 
-- **Not in this version**: the choice among candidate values, even with a rule that passes the checks above; effects joined by a coupling; more than one score-driven recursion.
+- **Not in this version**: the choice among candidate values by an information criterion, even one that passes the checks above; effects joined by a coupling; more than one score-driven recursion.
 - **Penalties with kinks on the marginal criterion**: `group_lasso`, `mvpowerexp1` and `mvpowerexp2`, whose kink is radial; `scad` and `mcp`, which have no normalizing constant; `powerexp`, whose kink may have an infinite slope. The penalized likelihood takes them with every hyperparameter held.
 - **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of several parameters unless its law is `flat_law()`; a block with that law and a score-driven recursion; an equation of a hyperparameter with a score-driven recursion, hidden states, latent classes or the law of a vector.
 - **Options** that have no effect on the model, that contradict it, or that the engine does not take for it, such as the expected information with a recursion.

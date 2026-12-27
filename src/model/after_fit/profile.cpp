@@ -110,6 +110,7 @@ std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const 
         .setup = prepare_fit(d.description, data, d.plan, {.starts = start_from(fit)}), .criterion = nullptr});
     if (out->setup.lowered.coordinates != d.lowered.coordinates || out->setup.on_criterion != d.on_criterion)
       throw other_data();
+    out->setup.penalties = d.penalties;  // with the values chosen among candidates
     const double again = conditional_log_likelihood(out->setup.model, d.x);
     if (!(std::abs(again - d.conditional_log_likelihood) <= 1e-8 * (1.0 + std::abs(again)))) throw other_data();
     if (d.criterion.kind == criterion_kind::laplace_marginal) {

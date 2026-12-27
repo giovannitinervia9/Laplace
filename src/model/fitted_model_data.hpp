@@ -29,6 +29,8 @@ struct fitted_model_data {
   result_table coefficients, hyperparameters, constants, rows;
   result_table subject_break_points, break_points;
   std::vector<lowering_decision> decisions;  // of the model, then of its penalties
+  std::optional<selection_summary> selection;        // not set: no candidates
+  result_table candidates, candidate_coefficients;  // empty without candidates
   fit_certificate certificate;
   fitted_criterion criterion;
   double conditional_log_likelihood = 0.0;

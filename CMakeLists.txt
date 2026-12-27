@@ -312,7 +312,7 @@ target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::mode
 # as Laplace::compiled_laws.
 set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/model/fit_setup.cpp
   src/model/component_starts.cpp src/model/component_ends.cpp
-  src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp
+  src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/selection.cpp
   src/model/after_fit/row_laws.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp
   src/model/after_fit/degrees_of_freedom.cpp src/model/after_fit/profile.cpp

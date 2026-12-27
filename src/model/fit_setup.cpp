@@ -2,6 +2,7 @@
 #include "fit_setup.hpp"
 
 #include "name_list.hpp"
+#include "selection.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/start_values.hpp>
@@ -465,6 +466,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
                           "the hyperparameter " + quoted(hyperparameter_label(b, k)) + " of " + quoted(b.term) +
                               " has an equation, which fit() does not take in this version",
                           "Give it one value for all the levels");
+  place_first_candidates(s.penalties);
   s.model = build(s.lowered);
 
   s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
@@ -475,7 +477,8 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     if (!s.roles[c]) s.fixed.push_back(static_cast<int>(c));
     if (s.roles[c] == on_criterion) s.on_criterion.push_back(static_cast<int>(c));
   }
-  const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty();
+  const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty() ||
+                         (plan.options.selection && plan.options.selection->kind == selection_kind::marginal_criterion);
   if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s);

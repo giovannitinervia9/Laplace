@@ -2,6 +2,7 @@
 // criterion. The header reads the standard library and laplace/model/ only.
 #pragma once
 
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -52,7 +53,8 @@ struct curvature_summary {
 enum class certificate_event_kind {
   fallback,          ///< a step or a number came from the second choice of a method
   inexact_integral,  ///< an integral was approximated beyond the Laplace approximation
-  failed_evaluation  ///< the criterion had no value at a point that the search tried
+  failed_evaluation,  ///< the criterion had no value at a point that the search tried
+  end_of_candidates   ///< the value chosen for a strength is the first or the last of its candidates
 };
 
 /// \ingroup model_fits
@@ -145,6 +147,16 @@ struct fitted_criterion {
   planned_options options;                                  ///< the options; what the library chose is written in them
 };
 
+/// \ingroup model_fits
+/// \brief How a value was chosen among candidates.
+struct selection_summary {
+  selection_rule rule;          ///< the rule
+  int chosen_row = -1;          ///< the row of fitted_model::selection_table() that was chosen, from zero
+  bool at_end_of_grid = false;  ///< a strength has the strongest or the weakest candidate: a better one may lie beyond it
+  int fits = 0;                 ///< the fits made
+  std::uint64_t seed = 0;       ///< of the parts of the data in a cross-validation
+};
+
 struct fitted_model_data;
 
 /// \ingroup model_fits
@@ -170,7 +182,8 @@ class fitted_model {
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///
   /// Columns: `equation`, `term`, `part`, `name`, `estimate`, `standard_error`, `free_estimate`, `free_standard_error`,
-  /// `state` (`estimated`, `held` or `boundary`) and `shared_name`.
+  /// `state` (`estimated`, `held`, `chosen` among candidates or `boundary`) and `shared_name`. The standard errors do not
+  /// count that a value was chosen.
   const result_table& hyper_table() const;
   /// \brief The parameters of the law that are one number, on their natural scale.
   ///
@@ -214,6 +227,21 @@ class fitted_model {
   /// end is infinite), `searches_ran_out`, `failed` and `not_computed`. The interval is that of fit_options::break_points.
   /// No rows without a break-point term.
   const result_table& break_point_table() const;
+  /// \brief The candidate values, one row for each combination, without rows when there are none.
+  ///
+  /// The strongest penalty comes first; with several hyperparameters a strength varies fastest. Columns: one for each
+  /// hyperparameter with candidates, called by its shared name or by its equation, term and name separated by commas;
+  /// `chosen`, 1 in one row; `state`, that of the certificate of the fit to all the rows; `log_likelihood`, the
+  /// conditional one; `nonzero`, how many of the coefficients that read a candidate are not zero; `marginal_criterion`, its
+  /// value, or NaN when the fit has none; `kink_integral` and `kink_correction`, what the criterion used for a penalty with kinks;
+  /// `rule_value`, what the rule minimizes, NaN in a row that it cannot use; `rule_standard_error`, in a cross-validation.
+  const result_table& selection_table() const;
+  /// \brief The coefficients that read a candidate value, at each candidate.
+  ///
+  /// Columns: `candidate`, the row of selection_table() counted from one, `equation`, `term`, `label` and `estimate`.
+  const result_table& selection_coefficient_table() const;
+  /// How the value was chosen; not set without candidates.
+  const std::optional<selection_summary>& selection() const;
   /// What the fit reached.
   const fit_certificate& certificate() const;
   /// The marginal log-likelihood when the fit has a marginal criterion or break-points, the conditional one otherwise.

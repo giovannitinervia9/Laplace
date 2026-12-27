@@ -750,7 +750,7 @@ struct fit_options {
   std::vector<start_value> starts;                          ///< starting values given by the user
   std::optional<int> restarts;                              ///< the number of automatic starts
   std::optional<break_point_fit_settings> break_points;     ///< for a model with a break-point term
-  std::optional<selection_rule> selection;                  ///< the rule for candidate values
+  std::optional<selection_rule> selection;                  ///< the rule for candidate values; not set: the default of check()
   std::optional<missing_rule> missing;                      ///< what is done with missing values
   std::optional<std::uint64_t> memory_limit;                ///< the most memory, in bytes
   std::optional<std::uint64_t> seed;                        ///< the seed of the random numbers

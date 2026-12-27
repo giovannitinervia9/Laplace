@@ -234,7 +234,10 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     say(converged, "The search over the coefficients converged. A penalty has kinks at which the curvature does not exist, "
                    "so there are no standard errors");
   } else {
-    say(converged, marginal ? "The criterion has a minimum at the estimate" : "The penalized likelihood has a maximum at the estimate");
+    say(converged, marginal && o.u.empty() ? "The search over the coefficients converged, and the criterion has nothing else "
+                                             "to search"
+                   : marginal ? "The criterion has a minimum at the estimate"
+                              : "The penalized likelihood has a maximum at the estimate");
   }
   if (!o.closed.empty()) {
     c.reason.pop_back();  // the full stop

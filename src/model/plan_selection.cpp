@@ -10,24 +10,58 @@ using detail_names::listed_names;
 using detail_names::quoted;
 using code = model_error_code;
 
-void plan_check::check_selection() {
-  const check_place at{"option `selection`"};
-  std::vector<const planned_hyperparameter*> chosen;  // the shared ones once
+namespace {
+
+std::string rule_text(const selection_rule& r) {
+  return r.kind == selection_kind::marginal_criterion ? "`marginal_criterion_rule()`"
+         : r.kind == selection_kind::cross_validation ? "`cross_validation()` in " + std::to_string(r.folds) + " parts"
+                                                      : "`information_criterion(\"" + r.criterion + "\")`";
+}
+
+}  // namespace
+
+// The rule when the options name none: BIC for a law with kinks, the marginal criterion for the others, and cross-validation
+// where the model has a law whose degrees of freedom are not computed.
+selection_rule plan_check::default_rule(const std::vector<const planned_hyperparameter*>& chosen) const {
+  bool kinks = false;
+  for (const kinked& k : kinks_) {
+    if (k.kind == kink_kind::radial || k.kind == kink_kind::cusp)
+      return cross_validation({.folds = static_cast<int>(std::min<std::size_t>(10, plan_.rows.size()))});
+    kinks = kinks || std::ranges::any_of(chosen, [&](const planned_hyperparameter* h) {
+      return h->equation == k.at.parameter && h->term == k.at.term;
+    });
+  }
+  return kinks ? information_criterion("conditional_bic") : marginal_criterion_rule();
+}
+
+std::vector<const planned_hyperparameter*> plan_check::with_candidates() const {
+  std::vector<const planned_hyperparameter*> chosen;
   for (const planned_hyperparameter& h : plan_.hyperparameters)
     if (h.state == hyper_state::candidates &&
         std::ranges::none_of(chosen, [&](const auto* c) { return !h.shared_name.empty() && c->shared_name == h.shared_name; }))
       chosen.push_back(&h);
-  if (!options_.selection) {
-    if (!chosen.empty())
-      refuse(code::missing_statement, at,
-             quoted(chosen.front()->name) + " of " + quoted(chosen.front()->term) +
-                 " has candidate values, and no rule chooses among them",
-             "Set it to `marginal_criterion_rule()`, `cross_validation()` or `information_criterion()`");
+  return chosen;
+}
+
+bool plan_check::compares_by_criterion() const {
+  const std::vector<const planned_hyperparameter*> chosen = with_candidates();
+  return !chosen.empty() && options_.selection.value_or(default_rule(chosen)).kind == selection_kind::marginal_criterion;
+}
+
+void plan_check::check_selection() {
+  const check_place at{"option `selection`"};
+  const std::vector<const planned_hyperparameter*> chosen = with_candidates();
+  if (chosen.empty()) {
+    if (options_.selection) refuse(code::not_applicable, at, "no hyperparameter has candidate values", "Leave it out");
     return;
   }
-  if (chosen.empty()) return refuse(code::not_applicable, at, "no hyperparameter has candidate values", "Leave it out");
-
-  const selection_rule& rule = *options_.selection;
+  if (plan_.route == fit_route::break_points)
+    return refuse(code::unsupported_combination, {}, "a hyperparameter has candidate values, and with a break-point term no "
+                  "choice among them is made in this version", "Give it one value, or let the fit estimate it");
+  const selection_rule rule = options_.selection.value_or(default_rule(chosen));
+  plan_.options.selection = rule;
+  if (!options_.selection)
+    plan_.remarks.push_back("The options name no rule for the candidate values, and the default is " + rule_text(rule) + ".");
   const std::size_t before = found_.size();
   const bool marginal = plan_.route == fit_route::marginal_criterion;
   if (rule.kind == selection_kind::marginal_criterion) {
@@ -43,10 +77,7 @@ void plan_check::check_selection() {
       }
     if (off) return;
     if (!marginal)
-      refuse(code::unsupported_combination, at,
-             options_.method ? "the options ask for the penalized likelihood, which has no marginal criterion"
-                             : "nothing else is on the marginal criterion, which is not computed for the candidates alone in "
-                               "this version",
+      refuse(code::unsupported_combination, at, "the options ask for the penalized likelihood, which has no marginal criterion",
              "Use `cross_validation()` or `information_criterion()`");
   } else if (rule.kind == selection_kind::information_criterion) {
     static const std::vector<std::string> names = {"conditional_aic", "conditional_bic"};
@@ -87,9 +118,30 @@ void plan_check::check_selection() {
                  std::to_string(chosen.size()) + " hyperparameters among candidates none is the strongest",
              "Leave it out, or give candidates to one hyperparameter");
   }
-  if (found_.size() == before)
-    refuse(code::unsupported_combination, at, "the choice among candidate values is not in this version",
-           "Hold every hyperparameter at one value");
+  if (rule.kind == selection_kind::information_criterion && found_.size() == before)
+    refuse(code::unsupported_combination, at,
+           (options_.selection ? "the choice by an information criterion"
+                               : "the default rule, " + rule_text(rule) + ",") +
+               " is not in this version",
+           "Use `marginal_criterion_rule()` or `cross_validation()`");
+
+  plan_.candidate_count = 1;
+  for (const planned_hyperparameter* h : chosen)
+    if ((plan_.candidate_count *= h->candidates) > 1'000'000)
+      return refuse(code::capacity_exceeded, at,
+                    "every combination of the candidates of " + std::to_string(chosen.size()) +
+                        " hyperparameters is fitted, and there are more than a million",
+                    "Give fewer candidates, or the same name to hyperparameters that can be one, with `shared()`");
+  // at every candidate, without each part of the data, at the value chosen, and without the block of a grid from the data
+  const bool parts = rule.kind == selection_kind::cross_validation;
+  plan_.fit_count = plan_.candidate_count * (parts ? 1 + rule.folds : 1) + 1 + data_grid_;
+  if (plan_.fit_count > 1000)
+    plan_.remarks.push_back("The choice among " + std::to_string(plan_.candidate_count) + " candidates takes " +
+                            std::to_string(plan_.fit_count) + " fits.");
+  if (parts && rule.by.empty() && !in_level_.empty())
+    plan_.remarks.push_back("The model has effects by group, and the parts of the cross-validation divide the rows of a group: "
+                            "weak penalties look better than they are for a new group. The option `by` keeps a "
+                            "group together.");
 }
 
 }  // namespace laplace::model::detail_plan
