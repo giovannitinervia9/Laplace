@@ -469,6 +469,9 @@ parent here, in tree order; the module pages define their groups without
 /** \defgroup engine_law_table Operations of a law
 \ingroup engine
 \brief The law of a model behind an interface of the host, with the criterion compiled once for every law. */
+/** \defgroup engine_unit_law Law of a unit
+\ingroup engine
+\brief For every unit, the distribution function, a quantile, the mean and the variance, and a draw. */
 /** \defgroup model Model description
 \brief The objects through which a user states a model and its data by name. */
 /** \addtogroup model_data_table

@@ -24379,3 +24379,34 @@ The scores and their derivatives to order 4 equal those of X within 1.3e-16. At 
 **What was chosen.** The expected information stays the parent's, over all the values of X: it is that of Y only when nothing is lost. The expectations and the moments are not divided by M either. Truncating the parent to D before the transformation gives the law with total mass 1.
 
 **Open.** `fixed_distrib` and `finite_mixture_distrib` over a law that loses mass do not forward the scores of X, so as components of a copula their score jumps at the median. The time per call was not measured. CUDA was not run.
+
+## The law of every unit after a fit: distribution function, quantile, moments and draws (2026-12-27)
+
+**What.** `unit_law_operations` (`laplace/engine/unit_law_operations.hpp`) gives for every unit the two tails of its law at y and just below y as logarithms, a quantile, the mean and the variance, and a draw; `distrib_mean_and_variance()` (`laplace/distrib/generic_moments.hpp`) gives the two moments of a law of one number.
+
+**How.** The tails and the quantiles are those of the generic routes, with the law truncated to its window when a unit has one. The moments are the law's own when it declares them, and otherwise two calls of `moment_by_integral()`, the second about the mean of the first. The quadrature does not return a number for an infinite moment, and says nothing about its sign, so the tails of a continuous law are read first: the slope of the log-density in log |y| is taken from 1e40 to 1e80 and from 1e80 to 1e120. When the two agree within 1e-9 the density falls like |y|^-(a + 1), and the moments of order a and above are infinite. In a mixture with 2 and 2.05 degrees of freedom the two slopes differ, because both powers count at those distances; a mixture therefore takes the smallest index among its components of positive weight.
+
+**References.** `tools/reference/engine_unit_law.py` (mpmath, from the definitions): 109 rows of 14 laws, with windows, atoms, mixtures and moments that are infinite or do not exist.
+
+**Measured** (gcc, the same at 1 and 4 threads). Errors of the log-probabilities over max(1, |value|); of the mean over max(|mean|, standard deviation) and of the variance over itself; of F at the quantile over the smaller of F and 1 - F, counted only for the continuous part of a law:
+
+| law | log-probability | mean and variance | quantile |
+|---|---|---|---|
+| gaussian1 | 3.1e-15 | 5.8e-15 | 2.6e-15 |
+| gamma1 | 1.9e-15 | 3.6e-16 | 1.1e-15 |
+| gamma1 with an atom at 0 | 6.7e-16 | 1.5e-16 | 2.1e-12 |
+| poisson | 9.8e-16 | 2.2e-16 | 0 |
+| poisson inflated at 0 | 1.1e-15 | 5.6e-16 | 0 |
+| negbin2 | 2.4e-16 | 2.7e-16 | 0 |
+| binomial | 3.6e-16 | 4.4e-16 | 0 |
+| betabinom | 4.4e-16 | 2.2e-16 | 0 |
+| cauchy | 5.1e-16 | 0 | 2.1e-16 |
+| student_t1 | 5.4e-16 | 4.3e-16 | 3.3e-16 |
+| skewt | 3.3e-16 | 3.3e-16 | 0 |
+| pseudohuber | 2.6e-16 | 1.1e-16 | 1.8e-15 |
+| mixture of two gaussian1 | 1.8e-16 | 4.3e-16 | 3.1e-16 |
+| mixture of two student_t1 | 1.0e-15 | 6.7e-16 | 5.1e-16 |
+
+**What was chosen.** An infinite moment is infinite, with its sign. When both tails are infinite the mean does not exist, and mean and variance are NaN. A law that may lose mass (`transformed_distrib`) has NaN for both.
+
+**Open.** The variance of a Student t with 2.05 degrees of freedom truncated on one side is finite, but its quadrature does not converge and the result is NaN. The time per call was not measured. CUDA was not run.

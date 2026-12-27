@@ -1,0 +1,59 @@
+/**
+\addtogroup engine_unit_law
+
+After a fit every unit has a law, with parameters of its own. This page describes the functions that ask that law for its distribution function, a quantile, its mean and variance, and a draw. They read the parameters as numbers and need no row model, so they also serve parameters read from a file.
+
+The class \ref laplace::engine::unit_law_operations "unit_law_operations" is the interface, and `unit_law_operations_on<D>()` gives the object for the laws of type `D`. Naming it with a type compiles four Kokkos kernels for that type.
+
+```cpp
+#include <laplace/distrib/gamma1.hpp>
+#include <laplace/engine/unit_law_operations.hpp>
+
+namespace le = laplace::engine;
+
+const auto& gamma = le::unit_law_operations_on<laplace::distrib::gamma1_distrib>();
+le::unit_law_rows units;
+units.n_units = 2;
+units.parameters = {2.0, 0.3, 5.0, 0.3};  // the mean and the dispersion of each unit
+const auto p = gamma.unit_log_probabilities({}, units, {1.7, 4.0});
+const auto m = gamma.unit_means_and_variances({}, units);
+const auto y = gamma.unit_draws({}, units, 1, 0);
+```
+
+### The four quantities
+
+Let \f$F\f$ be the distribution function of the law of a unit, and \f$F(y^-)\f$ the probability of a value below \f$y\f$.
+
+| Function | What it gives for each unit |
+|---|---|
+| `unit_log_probabilities()` | \f$\log F(y^-)\f$, \f$\log F(y)\f$, \f$\log(1 - F(y^-))\f$, \f$\log(1 - F(y))\f$ |
+| `unit_quantiles()` | the quantile at a probability |
+| `unit_means_and_variances()` | the mean and the variance, of each component when the response is a vector |
+| `unit_draws()` | a draw |
+
+\f$F(y^-)\f$ differs from \f$F(y)\f$ where the law has a probability at \f$y\f$ itself. For a law of counts it is \f$F\f$ at the integer below \f$y\f$. For a continuous law with a point of mass at \f$y\f$ it is \f$F\f$ at the largest double below \f$y\f$, so nothing is subtracted and a small probability keeps its digits.
+
+A \ref laplace::distrib::transformed_distrib "transformed law" can lose the values of its parent that the map does not carry. The total mass \f$M\f$ is then below 1, and \f$1 - F\f$ in the table stands for \f$M - F\f$. A quantile at a probability above \f$M\f$ is NaN, and so is a draw of a lost value.
+
+A law without its own distribution function or quantile uses the routes of \ref distrib_generic "the generic routes". The mean and the variance come from \ref laplace::distrib::distrib_mean_and_variance "distrib_mean_and_variance()". An infinite moment is given as infinite, and one that does not exist is NaN: a Student t law has an infinite variance for \f$1 < \nu \le 2\f$ and no moments for \f$\nu \le 1\f$. With a window that leaves one heavy tail open, the mean can be infinite too, and so is the variance then. The quadrature can give up on a finite variance when the tail is close to an infinite one, and that variance is NaN.
+
+Unit \f$i\f$ draws with the index `first_index` \f$+\, i\f$ of \ref laplace::distrib::counter_uniform_source "counter_uniform_source". The draws are therefore the same for any number of threads, and the same when the units are divided among several calls.
+
+A multinomial law with `size = 0` reads the number of trials from the counts of each unit, and here there are no counts. The number of trials of every unit then goes in `unit_law_rows::data`: a whole number, and \f$0\f$ gives counts equal to \f$0\f$. A number that is negative, infinite or not whole is refused with the unit named.
+
+### Windows
+
+\ref laplace::engine::unit_law_rows "unit_law_rows" may hold a window \f$(a, b]\f$ for each unit. The quantities are then those of the law given that the response lies in the window. With both ends infinite the law is used as it is. The law of a model with a censored response is `censored_distrib<unit_truncated_distrib<D>>`; here the type is `D`, and the caller decides which window to give.
+
+### What is refused
+
+A refusal is a `std::invalid_argument` whose message names the function and the reason. `abilities()` says beforehand what a law gives.
+
+- A censored law, or a law with a window per unit, does not compile: the message says to name the law that it wraps.
+- A law of several numbers has no distribution function, no quantile and no window. An \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib" gives draws only.
+- The law of an angle has no mean, no variance and no window.
+- A transformed law has no mean and no variance, because the transformation can make them infinite and nothing declares it.
+- A law with constant bounds admits no window: give the law without them, and the intersection of the two windows.
+
+A unit whose numbers contain a NaN, or whose window holds no probability of its law, gives NaN and does not stop the others.
+*/

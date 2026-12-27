@@ -399,6 +399,16 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_complete.cpp
   engine/test_latent_class_no_effects.cpp
   engine/test_unit_record.cpp
+  engine/test_unit_law_continuous.cpp
+  engine/test_unit_law_heavy_tails.cpp
+  engine/test_unit_law_no_cdf.cpp
+  engine/test_unit_law_counts.cpp
+  engine/test_unit_law_binomials.cpp
+  engine/test_unit_law_atoms.cpp
+  engine/test_unit_law_mixture.cpp
+  engine/test_unit_law_vector.cpp
+  engine/test_unit_law_copula.cpp
+  engine/test_unit_law_refusals.cpp
   engine/test_censored_weibull_fit.cpp
   engine/test_censored_weibull_criterion.cpp
   engine/test_censored_gauss_fit.cpp
