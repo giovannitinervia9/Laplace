@@ -16,9 +16,9 @@
 
 namespace laplace::model {
 
-// The constant of an equation with smooths that have no factor and no multiplier, or the coefficient of a number with smooths
-// that multiply it: the coefficient shown is the coordinate plus the sum of these numbers times the coefficients of the
-// smooths, so that each curve has mean zero over the rows.
+// The constant beside smooths that have no factor and no multiplier, in its equation or in a value that it reads, or the
+// coefficient of a number with smooths that multiply it: the coefficient shown is the coordinate plus the sum of these
+// numbers times the coefficients of the smooths, so that each curve has mean zero over the rows.
 struct centred_intercept {
   int coordinate = 0;
   std::vector<std::pair<int, double>> means;  // a coefficient of a smooth, and the mean of its function

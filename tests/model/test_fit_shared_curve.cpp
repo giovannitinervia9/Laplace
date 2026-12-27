@@ -1,5 +1,6 @@
 // fit() with a smooth in a value that two equations read, one of them without a constant, against the same model written
-// with the basis as columns and with the column mirrored.
+// with the basis as columns, and with the column mirrored; and the constants and the curve that the tables of proportional
+// odds show.
 #include "shared_constant_common.hpp"
 
 using namespace shared_constant_test;
@@ -8,8 +9,15 @@ namespace {
 
 constexpr double bound_value = 1e-11;
 constexpr double bound_estimate = 1e-6;
+constexpr double bound_exact = 1e-14;
 
 const lm::fit_options tight{.inner_tolerance = 1e-12, .outer_tolerance = 1e-9};
+
+double mean_of(const numbers& v) {
+  double s = 0.0;
+  for (const double one : v) s += one / static_cast<double>(v.size());
+  return s;
+}
 
 // mu = v, log sigma = 1 + v
 lm::model_description of_scale(const lm::term_sum& smooth) {
@@ -43,4 +51,31 @@ TEST_CASE("fit: mu is a smooth, and log sigma a constant plus the same smooth") 
   for (const char* column : {"mu", "sigma"})
     for (std::size_t i = 0; i < d.x.size(); i += 20)
       check_close(std::string("scale, mirrored: ") + column, f.row_table().numbers(column)[i], turned.row_table().numbers(column)[i], bound_estimate);
+}
+
+TEST_CASE("fit tables: the thresholds of proportional odds beside a smooth") {
+  et::rng r(17);
+  numbers x;
+  std::vector<int> category;
+  for (int i = 0; i < 300; ++i) {
+    x.push_back(r.unif());
+    const double u = r.unif(), eta = 1.2 * std::sin(5.0 * x.back()) + std::log(u / (1.0 - u));
+    category.push_back((eta > -1.0) + (eta > 0.3) + (eta > 1.4));
+  }
+  lm::data_table t;
+  t.add_column("x", x);
+  t.add_factor("pain", category, {"none", "mild", "moderate", "severe"});
+  lm::model_description m;
+  m.response("pain", lm::ordinal_distrib({.type = lm::ordinal_comparison::cumulative, .link = lm::logit_map()}));
+  const auto common = m.value("common", curve("x"));
+  m.parameter("mu") = lm::intercept_term() + common;
+  const lm::fitted_model f = lm::fit(m, t, tight);
+  const numbers estimate = f.term_table("common", "smooth(x)", t).numbers("estimate");
+  check_close("proportional odds: mean of the curve", mean_of(estimate), 0.0, bound_exact);
+  for (int k = 1; k <= 3; ++k) {
+    const std::string name = "mu[" + std::to_string(k) + "]";
+    const double a = coefficient(f, name, "intercept");
+    for (std::size_t i = 0; i < x.size(); i += 30)
+      check_close("proportional odds: " + name, a + estimate[i], f.row_table().numbers(name)[i], bound_exact);
+  }
 }

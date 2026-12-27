@@ -185,6 +185,25 @@ struct term_rows_builder {
   }
 };
 
+// whether the means of the smooth are added to this coefficient
+bool has_means_of(const centred_intercept& c, const lowered_term& smooth) {
+  return std::ranges::any_of(c.means, [&](const auto& m) { return m.first >= smooth.first && m.first < smooth.first + smooth.count; });
+}
+
+// Whether a term is in the equation of the smooth, or, for a smooth of a named value, in an equation of a parameter that
+// both feed. It says yes too for two values that enter one formula apart.
+bool stands_beside(const fitted_model_data& f, const lowered_term& other, const lowered_term& smooth) {
+  if (other.equation == smooth.equation) return true;
+  const auto& values = f.description.content().values;
+  const int first = other.coordinates.empty() ? other.first : other.coordinates.front();
+  if (!values.contains(smooth.equation) || other.grouping >= 0 || first >= std::ssize(f.lowered.coordinates)) return false;
+  const std::vector<int>& read = f.lowered.coordinates[static_cast<std::size_t>(smooth.first)].parameters;
+  return std::ranges::any_of(f.lowered.coordinates[static_cast<std::size_t>(first)].parameters, [&](int p) {
+    return std::ranges::find(read, p) != read.end() &&
+           (values.contains(other.equation) || f.lowered.parameters[static_cast<std::size_t>(p)].name == other.equation);
+  });
+}
+
 // Why the standard error of a smooth, with the numbers on the criterion taken as known, would have no meaning; empty: it has
 // one. With the constant known, it depends on which function of the basis was left out for it. The terms of `added`, which the
 // sum has too, take nothing away.
@@ -197,7 +216,7 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
     return column == s->by || std::ranges::any_of(s->margins, [&](const lowered_margin& m) { return m.column == column; });
   };
   for (const lowered_term& other : f.lowered.terms) {
-    if (other.equation != term.equation || other.grouping >= 0 || !other.source) continue;
+    if (!stands_beside(f, other, term) || other.grouping >= 0 || !other.source) continue;
     if (std::ranges::find(added, other.term) != added.end()) continue;
     const auto* linear = std::get_if<linear_content>(&other.source->content);
     const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
@@ -342,14 +361,17 @@ term_values coefficient_term_values(const fitted_model_data& f, const lowered_te
   term_values out{{}, builder.rows(), {}};
   // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
   // coefficient has what the curve gives up
-  for (const centred_intercept& c : f.centred)
-    for (std::size_t i = 0; i < out.rows.size(); ++i) {
-      const auto at = out.rows[i].find(c.coordinate);
-      const double number = at == out.rows[i].end() ? 0.0 : at->second;
-      for (const auto& [j, mean] : c.means)
+  const auto beside = std::ranges::find_if(f.centred, [&](const centred_intercept& c) { return has_means_of(c, t); });
+  for (std::size_t i = 0; i < out.rows.size(); ++i) {
+    if (beside != f.centred.end())  // every constant beside the curve has the same means
+      for (const auto& [j, mean] : beside->means)
         if (j >= t.first && j < t.first + t.count) out.rows[i][j] -= mean * builder.multiplier[i];
-        else if (number != 0.0) out.rows[i][j] += mean * number;
-    }
+    for (const centred_intercept& c : f.centred)
+      if (const auto at = out.rows[i].find(c.coordinate); at != out.rows[i].end()) {
+        const double number = at->second;
+        for (const auto& [j, mean] : c.means) out.rows[i][j] += mean * number;
+      }
+  }
   for (const weights& w : out.rows) {
     double v = 0.0;
     for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];

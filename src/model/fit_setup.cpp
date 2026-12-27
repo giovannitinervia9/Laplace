@@ -52,6 +52,27 @@ bool is_intercept(const lowered_term* t) {
 
 // ---------------------------------------------------------------- the coefficients beside a smooth
 
+// Whether the predictors that contain a smooth of a named value have one constant each, among `own`, and these constants are
+// in no other predictor: the mean of the curve can then enter them. Returns those constants, or none.
+std::set<int> constants_of_readers(const lowered_model& low, const std::vector<const lowered_term*>& term, const lowered_smooth& m,
+                                   const std::set<int>& own) {
+  if (m.dropped_column < 0 && m.transform.empty()) return {};  // it kept its own constant
+  std::map<const lowered_term*, std::set<int>> predictors;
+  for (const engine::design_entries& d : low.spec.design)
+    if (const auto at = std::ranges::find_if(d.coefficient, [](int k) { return k >= 0; }); at != d.coefficient.end())
+      predictors[term[static_cast<std::size_t>(*at)]].insert(d.predictor);
+  const std::set<int>& read = predictors[term[static_cast<std::size_t>(m.first)]];
+  std::set<int> out, with_constant;
+  for (const int c : own) {
+    const std::set<int>& in = predictors[term[static_cast<std::size_t>(c)]];
+    if (std::ranges::none_of(in, [&](int p) { return read.contains(p); })) continue;
+    for (const int p : in)
+      if (!with_constant.insert(p).second) return {};
+    out.insert(c);
+  }
+  return with_constant == read ? out : std::set<int>{};
+}
+
 std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data_table& data,
                                                   const std::vector<std::int64_t>& used) {
   const lowered_model& low = s.lowered;
@@ -67,6 +88,11 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
     }
     return at->second;
   };
+  std::set<int> own;
+  for (std::size_t c = 0; c < term.size(); ++c)
+    if (is_intercept(term[c]) && s.roles[c] && term[c]->source->shared_coefficients.empty()) own.insert(static_cast<int>(c));
+  std::vector<std::set<int>> of_readers;  // by smooth
+  for (const lowered_smooth& m : low.smooths) of_readers.push_back(constants_of_readers(low, term, m, own));
   std::vector<centred_intercept> out;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
     if (!term[c] || !term[c]->source || !s.roles[c]) continue;
@@ -78,8 +104,10 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
     // a coefficient of several equations is no value of one of them
     if (term[c]->source->shared_coefficients.contains(label)) continue;
     centred_intercept one{static_cast<int>(c), {}};
-    for (const lowered_smooth& m : low.smooths) {
-      if (m.equation != low.coordinates[c].equation || m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
+    for (std::size_t k = 0; k < low.smooths.size(); ++k) {
+      const lowered_smooth& m = low.smooths[k];
+      if (m.equation != low.coordinates[c].equation && !of_readers[k].contains(one.coordinate)) continue;
+      if (m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
       if (m.margins.front().column.empty()) continue;  // a smooth of a value moves with the coefficients
       std::vector<numbers> x;
       for (const lowered_margin& margin : m.margins) x.push_back(column(margin.column));
