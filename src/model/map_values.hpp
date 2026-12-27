@@ -4,6 +4,8 @@
 
 #include <laplace/model/distrib_description.hpp>
 
+#include "name_list.hpp"
+
 #include <cmath>
 #include <limits>
 #include <map>
@@ -34,6 +36,21 @@ inline std::string map_fault(const map_description& m) {
   if (m.name == "softplus" && !(m.numbers[0] > 0.0)) return "the sharpness must be positive";
   if (m.name == "bounded" && !(m.numbers[0] < m.numbers[1])) return "the lower end must be below the upper one";
   return {};
+}
+
+// Refuses a map that is not in the table, or whose numbers do not define one.
+inline void check_map(const map_description& m) {
+  const auto known = map_table().find(m.name);
+  if (known == map_table().end()) {
+    std::vector<std::string> all;
+    for (const auto& [name, count] : map_table()) all.push_back(name);
+    throw model_error(model_error_code::unknown_name, {},
+                      "there is no map " + detail_names::quoted(m.name) + "; the maps are " + detail_names::listed_names(all, m.name));
+  }
+  const std::string fault = static_cast<int>(m.numbers.size()) != known->second
+                                ? "it takes " + std::to_string(known->second) + " numbers, not " + std::to_string(m.numbers.size())
+                                : map_fault(m);
+  if (!fault.empty()) throw model_error(model_error_code::invalid_number, {}, "the map " + detail_names::quoted(m.name) + ": " + fault);
 }
 
 // the open interval where the map is defined

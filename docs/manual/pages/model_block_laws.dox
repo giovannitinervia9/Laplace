@@ -97,8 +97,10 @@ A grid from the data is refused for the other hyperparameters and laws, for a la
 Each hyperparameter is one number on three scales:
 
 - the **natural** value \f$v\f$, in which settings are written;
-- the **free** coordinate \f$u = g(v)\f$, on the whole real line, \f$g\f$ the `default_link` of the hyperparameter;
+- the **free** coordinate \f$u = g(v)\f$, on the whole real line, \f$g\f$ the `default_link` of the hyperparameter, or the link that the description gives it with \ref laplace::model::distrib_description::link "link()";
 - the number that the engine keeps, which is \f$v\f$ for a parameter of a law, \f$u\f$ for a parameter of a matrix or a weight \f$\lambda_k\f$, and \f$-2u\f$ for the `sd` of a known precision. `outer_map` is the map from this number to \f$u\f$, and engine_hyperparameter() gives it as the engine takes it.
+
+A parameter of a law of one number, one of SCAD or of MCP, and the standard deviation of a random walk can be given a link. It must be defined on the values of the parameter and go from minus infinity to infinity, because the search moves \f$u\f$ over the whole real line: a scale takes `log_map()` and `softplus_map(a)`, not `sqrt_map()`. The parameters of a matrix, the scale of `group_lasso` and the weights of `quadratic` take none. The engine bounds the change of \f$u\f$ in one step of its search as a length on a logarithmic scale, so a link other than `log` and `lower_bounded` has no bound.
 
 hyperparameter_natural_derivative() is \f$dv/du\f$, which takes a standard error of \f$u\f$ to one of \f$v\f$.
 

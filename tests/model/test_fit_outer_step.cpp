@@ -6,6 +6,7 @@
 
 using namespace fit_test;
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("fit: a lasso beside a smooth of a moving value ends at its optimum") {
   et::rng r(4);
   const int n = 2000;
@@ -35,3 +36,4 @@ TEST_CASE("fit: a lasso beside a smooth of a moving value ends at its optimum") 
   CHECK(f.certificate().state == lm::certificate_state::converged);
   CHECK(std::abs(f.criterion().value - -148.57535052755) <= 2e-6);
 }
+#endif

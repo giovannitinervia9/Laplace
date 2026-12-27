@@ -66,9 +66,10 @@ lowered_margin completed(const smooth_margin& said, const std::vector<double>& x
   lowered_margin m;
   m.basis = chosen.basis, m.dimension = chosen.dimension, m.degree = chosen.degree, m.penalty = chosen.penalty;
   const auto [low, high] = std::ranges::minmax_element(x);
-  m.lower = said.origin.value_or(said.range ? said.range->from : *low);
+  const value_range range = said.range.value_or(value_range{});
+  m.lower = said.origin.value_or(range.from.value_or(*low));
   // validate() asks every periodic basis for its period
-  m.upper = said.period ? m.lower + *said.period : said.range ? said.range->to : *high;
+  m.upper = said.period ? m.lower + *said.period : range.to.value_or(*high);
   return m;
 }
 

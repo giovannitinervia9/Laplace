@@ -85,7 +85,7 @@ Formulas, curves and sums with a node need the component for formulas (\ref form
 
 ### Smooths of a value
 
-The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same defaults as a smooth of a column. Its interval is the option `range`. `lower_plain_model()` needs it, because the argument moves with the coefficients; \ref laplace::model::lower_model_with_ranges "lower_model_with_ranges()" finds one when it is not given (below). Where the argument is outside the interval, the curve goes on as a straight line.
+The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same defaults as a smooth of a column. Its interval is the option `range`. `lower_plain_model()` needs both ends, because the argument moves with the coefficients; \ref laplace::model::lower_model_with_ranges "lower_model_with_ranges()" finds one when it is not given (below). Where the argument is outside the interval, the curve goes on as a straight line.
 
 The coordinates of these smooths follow all the others that belong to no grouping. When the sum has a constant, or an earlier smooth that kept it, one coefficient is held at zero and listed in `held`: the last one of a B-spline, the first one of a Legendre basis. The matrices in `smooths` are those of the whole basis, and the margin has no column.
 
@@ -120,7 +120,7 @@ A mixture, latent classes and hidden states have no starting values from the dat
 
 When the search finds nothing for a formula or a curve, the error has the code `missing_statement` and names the parameters whose `start` is needed. This is always so for a formula that the law reads only inside a smooth of a value.
 
-`lower_model_with_ranges()` gives a smooth of a value without `range` the interval of its argument at the first starting value, with a quarter of its length added at each end. `decisions` says so with the numbers. An argument that has the same value in every row at the start gives no interval, and the smooth is refused until `range` is given: this is the case of a linear predictor with a constant, whose slopes start at zero.
+`lower_model_with_ranges()` gives a smooth of a value without `range` the interval of its argument at the first starting value, with a quarter of its length added at each end. When `range` has one end, that end is kept and the other is found in this way; a smooth whose argument is all on the other side of the end given is refused. `decisions` says so with the numbers. An argument that has the same value in every row at the start gives no interval, and the smooth is refused until `range` is given: this is the case of a linear predictor with a constant, whose slopes start at zero.
 
 ## Coordinates and labels
 

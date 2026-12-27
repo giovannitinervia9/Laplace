@@ -15,7 +15,8 @@ namespace laplace::model::detail_lowering {
 using argument_ranges = std::map<std::pair<std::string, std::string>, value_range>;
 
 // As lower_plain_model(), with the intervals of `ranges` for the smooths of a value that the description leaves without one.
-// A smooth without an interval in either place is refused, or has that from 0 to 1 and is entered in `assumed`, if given.
+// A smooth without an interval in either place is refused, or has any interval with the end that its option gives, and that
+// option is entered in `assumed`, if given.
 lowered_model lower_with_ranges(const model_description& model, const data_table& data, const std::vector<std::int64_t>& rows,
                                 const argument_ranges& ranges, argument_ranges* assumed);
 

@@ -109,6 +109,12 @@ void model_check::check_two_settings(const hyper_settings& of_law, const std::st
 // The settings of the parameters of the law of a response: each held or candidate value is in the domain.
 void model_check::check_law_settings(const distrib_description& law, const std::vector<std::string>& coordinates,
                                      const check_place& at) {
+  if (!law.links.empty()) {
+    const std::string& name = law.links.begin()->first;
+    refuse(model_error_code::not_applicable, at,
+           quoted(name) + " of " + quoted(law.name) + ": the link of a parameter of a response is given in its equation",
+           "Give the link to the equation of " + quoted(name), {.parameter = name});
+  }
   check_settings(law.parameters, at);
   const std::vector<described_parameter> rows = described_parameters(without_settings(law), coordinates);
   for (const auto& [name, setting] : law.parameters)
@@ -135,6 +141,7 @@ void model_check::check_block_law(const distrib_description& law, const check_pl
     return refuse(model_error_code::not_applicable, at, "`flat` is the law of a whole block without a grouping",
                   "Columns without a penalty go in a linear term");
   check_settings(law.parameters, at);
+  for (const auto& [name, link] : law.links) check_map(link, at);
   for (const distrib_description& margin : law.margins) check_settings(margin.parameters, at);
   for (const char* kinked : {"lasso", "elastic_net", "scad", "mcp", "group_lasso"}) {
     if (law.name != kinked) continue;

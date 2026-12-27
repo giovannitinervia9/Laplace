@@ -2,6 +2,7 @@
 // links and settings of its hyperparameters.
 #include <laplace/model/block_laws.hpp>
 
+#include "../map_values.hpp"
 #include "../structure_parameters.hpp"
 #include "../validate_checks.hpp"
 
@@ -241,6 +242,12 @@ std::vector<double> location_of(const distrib_description& law, bool elliptical,
   return location;
 }
 
+[[noreturn]] void refuse_name(const distrib_description& law, const std::string& name, const std::vector<std::string>& names) {
+  throw model_error(code::unknown_name, {.parameter = name},
+                    quoted(law.name) + " has no parameter " + quoted(name) +
+                        (names.empty() ? " here: it has none" : "; its parameters are " + listed_names(names, name)));
+}
+
 void check_setting_names(const distrib_description& law, bool takes_location, bool elliptical,
                          const hyper_table& table, const std::vector<std::string>& coordinates) {
   std::vector<std::string> names;
@@ -255,10 +262,48 @@ void check_setting_names(const distrib_description& law, bool takes_location, bo
     add(h.name);
   }
   for (const auto& [name, setting] : law.parameters)
-    if (std::ranges::find(names, name) == names.end())
-      throw model_error(code::unknown_name, {.parameter = name},
-                        quoted(law.name) + " has no parameter " + quoted(name) +
-                            (names.empty() ? " here: it has none" : "; its parameters are " + listed_names(names, name)));
+    if (std::ranges::find(names, name) == names.end()) refuse_name(law, name, names);
+}
+
+// Gives the parameters the links of the description. The engine takes any map for a parameter of a law of one number; the
+// search moves the free coordinate over the whole real line.
+void apply_links(const distrib_description& law, bool takes_location, block_law_form form, hyper_table& table) {
+  for (const auto& [name, link] : law.links) {
+    if (std::ranges::any_of(table, [&](const block_hyperparameter& h) { return h.name == name || h.bare_name == name; })) continue;
+    if (takes_location && (name == "mu" || name.ends_with(".mu")))
+      throw model_error(code::not_applicable, {.parameter = name},
+                        quoted(name) + " of " + quoted(law.name) +
+                            " is the location of a block of coefficients, which can only be held, and takes no link");
+    std::vector<std::string> names;
+    for (const block_hyperparameter& h : table) names.push_back(h.name);
+    refuse_name(law, name, names);
+  }
+  for (block_hyperparameter& h : table) {
+    auto at = law.links.find(h.name);
+    if (at == law.links.end() && !h.bare_name.empty()) at = law.links.find(h.bare_name);
+    if (at == law.links.end()) continue;
+    const map_description& link = at->second;
+    const std::string of = quoted(h.name) + " of " + quoted(law.name);
+    if (form != block_law_form::independent && form != block_law_form::nonconvex)
+      throw model_error(code::unsupported_combination, {.parameter = h.name},
+                        of + ": the law takes it on the scale of " + quoted(h.default_link.name) + ", and no other link",
+                        "Leave the link out");
+    detail_maps::check_map(link);
+    const auto [lower, upper] = detail_maps::map_domain(link);
+    if (lower != h.lower || upper != h.upper)
+      throw model_error(code::not_applicable, {.parameter = h.name},
+                        "the link " + quoted(link.name) + " of " + of + " is defined on " +
+                            detail_validate::value_interval{lower, upper}.text() + ", and the values of " + quoted(h.name) +
+                            " are " + detail_validate::value_interval{h.lower, h.upper}.text(),
+                        "Choose a link with the domain of the parameter, or leave it out");
+    if (detail_maps::map_value(link, lower) != -infinity || detail_maps::map_value(link, upper) != infinity)
+      throw model_error(code::not_applicable, {.parameter = h.name},
+                        "the link " + quoted(link.name) + " of " + of +
+                            " does not go from minus infinity to infinity, and the search needs that",
+                        "Use " + quoted(h.default_link.name) + ", or leave the link out");
+    h.default_link = h.outer_map = link;
+    h.link_given = true;
+  }
 }
 
 // ---------------------------------------------------------------- one law
@@ -356,6 +401,7 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
   const bool vector = known.form == elliptical;
   const bool centred = known.takes_location && r.matrices == 0;
   check_setting_names(law, centred, vector && r.entry.form == elliptical, table, coordinates);
+  apply_links(law, centred, r.entry.form, table);
   apply_settings(law, known.kinks, table);
   if (centred && r.difference_order >= 0 && static_cast<std::size_t>(r.difference_order) < coordinates.size())
     r.entry.location = location_of(law, r.entry.form == elliptical,

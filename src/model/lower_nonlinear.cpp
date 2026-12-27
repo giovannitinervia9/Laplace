@@ -81,7 +81,7 @@ value_smooth make_value_smooth(const smooth_of_term_options& o, const std::optio
                       "Give `range`");
   value_smooth out;
   // over the two ends of the range the basis of a column has that range
-  const std::vector<double> ends = {range->from, range->to};
+  const std::vector<double> ends = {range->from.value(), range->to.value()};
   out.smooth = make_smooth_rows({{o.basis, o.dimension, o.degree, o.penalty}}, {ends}, false).smooth;
   const lowered_margin& m = out.smooth.margins.front();
   if (kind == smooth_basis::legendre) {

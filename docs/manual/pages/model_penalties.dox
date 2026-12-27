@@ -82,7 +82,7 @@ The comparison does not see what a formula or a curve adds to a sum, and it hold
 
 ## Equations of hyperparameters
 
-A hyperparameter of a block with a grouping can have an equation, whose explanatory variables are constant within each level. The equation is on the scale of the default link of the hyperparameter: for `sd` with an explanatory variable \f$w\f$, the standard deviation of the effects of level \f$g\f$ is \f$\exp(\alpha_0 + \alpha_1 w_g)\f$, where \f$\alpha_0\f$ and \f$\alpha_1\f$ are the coefficients of the equation.
+A hyperparameter of a block with a grouping can have an equation, whose explanatory variables are constant within each level. The equation is on the scale of the link that the law gives to the hyperparameter, or else of its default link: for `sd` with an explanatory variable \f$w\f$, the standard deviation of the effects of level \f$g\f$ is \f$\exp(\alpha_0 + \alpha_1 w_g)\f$, where \f$\alpha_0\f$ and \f$\alpha_1\f$ are the coefficients of the equation.
 
 \code{.cpp}
 data.add_column("w", std::vector<double>{0.0, 0.0, 1.0, 1.0});

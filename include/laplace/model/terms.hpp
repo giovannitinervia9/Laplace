@@ -111,10 +111,10 @@ inline smooth_penalty harmonic_penalty(double period, int harmonics = 1) {
 }
 
 /// \ingroup model_terms
-/// \brief An interval of values.
+/// \brief An interval of values. An end that is not given comes from the data; at least one is given.
 struct value_range {
-  double from = 0.0;  ///< the lower end
-  double to = 0.0;    ///< the upper end
+  std::optional<double> from{};  ///< the lower end
+  std::optional<double> to{};    ///< the upper end
   bool operator==(const value_range&) const = default;
 };
 /// \ingroup model_terms
@@ -126,7 +126,7 @@ struct smooth_options {
   std::optional<smooth_penalty> penalty{};  ///< the penalty
   std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
   std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
-  /// The interval of the basis, which holds the data; not set: from their smallest to their largest value.
+  /// The interval of the basis, which holds the data; an end that is not set is their smallest or largest value.
   std::optional<value_range> range{};
   std::string by{};                         ///< a factor: one curve per level; a number: a coefficient that varies
   /// By a factor: one smoothing parameter for the curves of all the levels, not one per level.
@@ -143,7 +143,7 @@ struct smooth_margin {
   std::optional<smooth_penalty> penalty{};  ///< the penalty
   std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
   std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
-  /// The interval of the basis, which holds the data; not set: from their smallest to their largest value.
+  /// The interval of the basis, which holds the data; an end that is not set is their smallest or largest value.
   std::optional<value_range> range{};
   bool operator==(const smooth_margin&) const = default;
 };

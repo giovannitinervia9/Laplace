@@ -99,7 +99,7 @@ With `by`, `smooth_of_term()` is the curve times a numeric column.
 
 A basis that is periodic, `cyclic` or `fourier`, needs its `period`, which has no default: months from 1 to 12 have period 12, while their range is 11. A period starts at `origin`, or at the smallest value of the data when `origin` is not set. Each of the `margins` of a surface has the same two options. For a smooth of a value, the period is the length of `range`.
 
-A basis that is not periodic takes `range` as its interval, by default from the smallest to the largest value of the rows. Each margin of a surface has its own `range`. `difference_penalty(m)`, for \f$m\f$ from 1 to 3, penalizes the squared differences of order \f$m\f$ between neighbouring coefficients of a `bspline` or `cyclic` basis. It takes the place of the integral of a squared derivative, and the curve is then a P-spline.
+A basis that is not periodic takes `range` as its interval, by default from the smallest to the largest value of the rows. A range with one end, such as `{.from = 0.0}`, takes the other from the rows. Each margin of a surface has its own `range`. `difference_penalty(m)`, for \f$m\f$ from 1 to 3, penalizes the squared differences of order \f$m\f$ between neighbouring coefficients of a `bspline` or `cyclic` basis. It takes the place of the integral of a squared derivative, and the curve is then a P-spline.
 
 By default, a surface has one smoothing parameter per margin, and a smooth by a factor has one per level. Setting `common_to_margins` gives one parameter to the whole surface, and `common_to_levels` gives one parameter to all levels of the factor.
 

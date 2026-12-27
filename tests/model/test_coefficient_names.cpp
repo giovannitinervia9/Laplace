@@ -27,6 +27,7 @@ texts column_names(const lm::result_table& table) {
   return out;
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 lm::model_description smooth_of_with_range(std::optional<lm::value_range> range) {
   lm::model_description model = model_description_test::smooth_of_predictor();
   for (lm::model_term& term : model.content().parameters.at("sigma").equation.terms->terms) {
@@ -34,6 +35,7 @@ lm::model_description smooth_of_with_range(std::optional<lm::value_range> range)
   }
   return model;
 }
+#endif
 
 }  // namespace
 
@@ -57,6 +59,7 @@ TEST_CASE("coefficient_names: crossed_effects") {
         texts{"intercept", "intercept", "plate[a]", "plate[b]", "plate[c]", "plate[d]", "sample[A]", "sample[B]"});
 }
 
+#ifdef LAPLACE_TEST_HAS_FORMULA
 TEST_CASE("coefficient_names: smooth_of_predictor without range") {
   const lm::data_table data = model_tables::table_of("smooth_of_predictor");
   const lm::model_description without_range = smooth_of_with_range(std::nullopt);
@@ -75,3 +78,4 @@ TEST_CASE("coefficient_names: smooth_of_predictor without range") {
   CHECK(model_description_test::refusal([&] { lm::lower_plain_model(without_range, data, eight_rows); }) ==
         lm::model_error_code::missing_statement);
 }
+#endif

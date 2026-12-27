@@ -283,6 +283,7 @@ void read(const json_node& at, distrib_description& out) {
   require(object, "name", out.name);
   take(object, "matrix", out.matrix);
   take(object, "parameters", out.parameters);
+  take(object, "links", out.links);
   take(object, "structure", out.structure);
   take(object, "reference", out.reference);
   take(object, "margins", out.margins);
@@ -332,8 +333,9 @@ void read(const json_node& at, value_range& out) {
   const auto elements = read_elements(at);
   if (elements.size() != 2)
     refuse(at, "expected an array of 2 numbers, found " + std::to_string(elements.size()));
-  read(elements[0], out.from);
-  read(elements[1], out.to);
+  // null: an end that is not given
+  if (!elements[0].value->is_null()) read(elements[0], out.from.emplace());
+  if (!elements[1].value->is_null()) read(elements[1], out.to.emplace());
 }
 
 void read(const json_node& at, nonlinear_parameter& out) {

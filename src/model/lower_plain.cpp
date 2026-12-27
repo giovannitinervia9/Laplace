@@ -557,7 +557,7 @@ class plain_lowering {
 
   // the interval of the argument of a smooth of a value; none: nobody gives it
   std::optional<value_range> range_of(const placed_term& t, const smooth_of_term_options& options) {
-    if (options.range) return options.range;
+    if (options.range && options.range->from && options.range->to) return options.range;
     if (fitted_) {
       const auto at = std::ranges::find_if(
           fitted_->smooths, [&](const lowered_smooth& s) { return s.equation == t.equation && s.term == identifier(t); });
@@ -568,7 +568,11 @@ class plain_lowering {
     if (ranges_)
       if (const auto at = ranges_->find(key); at != ranges_->end()) return at->second;
     if (!assumed_) return std::nullopt;
-    return assumed_->try_emplace(key, value_range{0.0, 1.0}).first->second;
+    const value_range said = assumed_->try_emplace(key, options.range.value_or(value_range{})).first->second;
+    // any interval with the end that is given: the caller lowers the model again once it knows the other
+    if (said.from) return value_range{*said.from, *said.from + 1.0};
+    if (said.to) return value_range{*said.to - 1.0, *said.to};
+    return value_range{0.0, 1.0};
   }
 
   int node_of(const placed_term& t) {

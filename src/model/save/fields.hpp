@@ -338,6 +338,7 @@ template <class A>
 void fields(A& a, described_parameter& v) {
   fields(a, static_cast<distrib_parameter&>(v));
   a("role", v.role), a("component", v.component), a("to", v.to), a("bare_name", v.bare_name);
+  a("of_matrix", v.of_matrix), a("on_link_scale", v.on_link_scale);
 }
 
 // ---------------------------------------------------------------- block_laws.hpp, block_penalties.hpp
@@ -346,6 +347,7 @@ template <class A>
 void fields(A& a, block_hyperparameter& v) {
   fields(a, static_cast<described_parameter&>(v));
   a("setting", v.setting), a("outer_map", v.outer_map), a("start", v.start), a("law", v.law);
+  a("link_given", v.link_given);
 }
 
 template <class A>

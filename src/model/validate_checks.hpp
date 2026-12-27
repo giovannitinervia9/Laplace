@@ -192,6 +192,7 @@ class model_check {
   void check_order_values(const std::string& order, const std::string& series, const check_place& at);
   void check_constant_within(const std::string& column, const std::string& grouping, const check_place& at);
   void check_varies(const std::string& column, const check_place& at, const std::string& why);
+  void check_ends(const value_range& range, const std::string& what, const check_place& at);
   void check_in_range(const std::string& column, const value_range& range, const check_place& at);
   // the numbers of a column by rows: the entries of a matrix, the codes of a factor
   const std::vector<double>& numbers(const std::string& column);

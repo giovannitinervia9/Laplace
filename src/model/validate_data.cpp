@@ -510,12 +510,15 @@ void model_check::check_in_range(const std::string& column, const value_range& r
   faulty_rows outside;
   for (const std::int64_t i : kept_) {
     const double x = v[static_cast<std::size_t>(i)];
-    if (x < range.from || x > range.to) outside.add(i);
+    if ((range.from && x < *range.from) || (range.to && x > *range.to)) outside.add(i);
   }
   if (outside.count > 0)
     refuse(model_error_code::invalid_number, at,
            "column " + quoted(column) + " is " + number_text(v[static_cast<std::size_t>(outside.first)]) + outside.text() +
-               ", outside the `range` of the basis, from " + number_text(range.from) + " to " + number_text(range.to),
+               ", outside the `range` of the basis, " +
+               (!range.to     ? "which starts at " + number_text(*range.from)
+                : !range.from ? "which ends at " + number_text(*range.to)
+                              : "from " + number_text(*range.from) + " to " + number_text(*range.to)),
            "Give a `range` that holds the data", {.column = column, .row = outside.first + 1});
 }
 

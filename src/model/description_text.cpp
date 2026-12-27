@@ -280,6 +280,7 @@ void write(json_writer& w, const distrib_description& v) {
   optional_member(w, "reference", v.reference);
   optional_member(w, "ordinal", v.ordinal);
   optional_member(w, "parameters", v.parameters);
+  optional_member(w, "links", v.links);
   optional_member(w, "structure", v.structure);
   optional_member(w, "margins", v.margins);
   optional_member(w, "coupling", v.coupling);
@@ -321,7 +322,15 @@ void write(json_writer& w, const smooth_margin& v) {
   period_members(w, v);
   w.end('}');
 }
-void write(json_writer& w, const value_range& v) { write(w, std::vector<double>{v.from, v.to}); }
+void write(json_writer& w, const value_range& v) {
+  w.begin('[');
+  for (const std::optional<double>& end : {v.from, v.to}) {
+    w.next();
+    if (end) write(w, *end);
+    else w.raw("null");
+  }
+  w.end(']');
+}
 void write(json_writer& w, const nonlinear_parameter& v) {
   w.begin('{');
   member(w, "name", v.name);

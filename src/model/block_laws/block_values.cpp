@@ -18,6 +18,7 @@
 #include "../name_list.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -28,7 +29,6 @@ namespace laplace::model {
 namespace {
 
 using namespace detail_block;
-using detail_names::listed_names;
 using detail_names::number_text;
 using code = model_error_code;
 using bijector::scalar_bijector;
@@ -150,19 +150,7 @@ scalar_bijector scalar_bijector_of(const map_description& m) {
       {"probit", map::probit},     {"cauchit", map::cauchit}, {"cloglog", map::cloglog}, {"loglog", map::loglog},
       {"inverse", map::inverse},   {"inverse_sq", map::inverse_sq}, {"sqrt", map::sqrt}, {"atanh", map::atanh},
       {"asinh", map::asinh}};
-  const auto known = detail_maps::map_table().find(m.name);
-  if (known == detail_maps::map_table().end()) {
-    std::vector<std::string> all;
-    for (const auto& [name, count] : detail_maps::map_table()) all.push_back(name);
-    throw model_error(code::unknown_name, {},
-                      "there is no map " + detail_names::quoted(m.name) + "; the maps are " + listed_names(all, m.name));
-  }
-  std::string fault;
-  if (static_cast<int>(m.numbers.size()) != known->second)
-    fault = "it takes " + std::to_string(known->second) + " numbers, not " + std::to_string(m.numbers.size());
-  else
-    fault = detail_maps::map_fault(m);
-  if (!fault.empty()) throw model_error(code::invalid_number, {}, "the map " + detail_names::quoted(m.name) + ": " + fault);
+  detail_maps::check_map(m);
   if (const auto at = names.find(m.name); at != names.end()) return scalar_bijector{at->second};
   const double a = m.numbers.front();
   if (m.name == "affine") return scalar_bijector::affine(a, m.numbers[1]);
@@ -176,7 +164,11 @@ scalar_bijector scalar_bijector_of(const map_description& m) {
 }
 
 engine::penalty_hyperparameter engine_hyperparameter(const block_hyperparameter& h) {
-  return {scalar_bijector_of(h.outer_map)};
+  engine::penalty_hyperparameter out{scalar_bijector_of(h.outer_map)};
+  // the bound of the engine on one outer step is a length on a logarithmic scale, and another link has other units
+  if (h.link_given && h.outer_map.name != "log" && h.outer_map.name != "lower_bounded")
+    out.max_outer_step = std::numeric_limits<double>::infinity();
+  return out;
 }
 
 double hyperparameter_free_value(const block_hyperparameter& h, double natural) {

@@ -420,6 +420,7 @@ struct distrib_description {
   std::optional<truncation_bounds> truncation;     // constant bounds
   std::vector<atom_description> atoms;             // points of mass, in the order given
   std::optional<component_description> components; // several components of this law
+  std::map<std::string, map_description> links;    // law of coefficients: the links of the parameters named here
   std::string reference;                           // of a law of shares: the coordinate that the others are compared to; empty: the last
   std::optional<ordinal_options> ordinal;          // the ordinal law; not set: its defaults
 
@@ -430,6 +431,14 @@ struct distrib_description {
   /// \brief Gives a parameter a setting, in place of the one it had.
   distrib_description& hyper(std::string parameter, hyper_setting setting) {
     parameters.insert_or_assign(std::move(parameter), std::move(setting));
+    return *this;
+  }
+  /// \brief Gives a parameter of a law of coefficients its link, in place of the default one.
+  ///
+  /// The parameter is estimated, and its equation is written, on the scale of the link. The parameters of a response take
+  /// their link in their equation instead: parameter_handle::link().
+  distrib_description& link(std::string parameter, map_description map) {
+    links.insert_or_assign(std::move(parameter), std::move(map));
     return *this;
   }
   /// \brief Restricts the law to constant bounds.

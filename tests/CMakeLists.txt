@@ -900,7 +900,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
-  model/test_lower_smooth_options.cpp
+  model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
   model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
   model/test_lower_recursion_nodes.cpp
@@ -919,7 +919,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
   model/test_block_values.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
-  model/test_block_data_grid.cpp)
+  model/test_block_data_grid.cpp model/test_block_links.cpp)
 add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
@@ -935,7 +935,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_validate_smooth_options.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
   model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
-  model/test_lower_smooths.cpp model/test_lower_smooth_options.cpp model/test_lower_groupings.cpp
+  model/test_lower_smooths.cpp model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
+  model/test_lower_groupings.cpp
   model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_link_value.cpp
   model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
@@ -959,7 +960,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_penalties_equations.cpp model/test_penalties_equation_columns.cpp
   model/test_penalties_equation_levels.cpp model/test_penalties_equation_refusals.cpp
   model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp
-  model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp
+  model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp model/test_block_links.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp)
 target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::lowering

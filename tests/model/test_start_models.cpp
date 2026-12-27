@@ -216,6 +216,25 @@ TEST_CASE("starts: the interval of a smooth of a value") {
     const auto again = lm::lower_new_rows(model({}, basis), low, data, rows);
     check_same_spec(again.spec, [&] { auto s = low.spec; s.y.assign(60, s.y[0]); return s; }());
   }
+  {  // one end is given: the other is that of the model without a range
+    const auto free = lm::lower_model_with_ranges(model({}), data, rows, build).smooths.at(0).margins.at(0);
+    const auto from = lm::lower_model_with_ranges(model(lm::value_range{.from = free.lower - 1.0}), data, rows, build);
+    CHECK(from.smooths.at(0).margins.at(0).lower == free.lower - 1.0);
+    CHECK(from.smooths.at(0).margins.at(0).upper == doctest::Approx(free.upper).epsilon(1e-12));
+    CHECK(from.decisions.back().text.starts_with("The option `range` gives no upper end: at the starting values the argument goes from "));
+    CHECK(from.decisions.back().text.ends_with(", and a quarter of this length is added at that end."));
+    const auto to = lm::lower_model_with_ranges(model(lm::value_range{.to = free.upper + 1.0}), data, rows, build);
+    CHECK(to.smooths.at(0).margins.at(0).lower == doctest::Approx(free.lower).epsilon(1e-12));
+    CHECK(to.smooths.at(0).margins.at(0).upper == free.upper + 1.0);
+    CHECK(to.decisions.back().text.starts_with("The option `range` gives no lower end: "));
+    try {
+      lm::lower_model_with_ranges(model(lm::value_range{.to = free.lower - 1.0}), data, rows, build);
+      FAIL_CHECK("no error");
+    } catch (const lm::model_error& e) {
+      CHECK(static_cast<int>(e.code()) == static_cast<int>(code::missing_statement));
+      CHECK(std::string(e.what()).ends_with(", all on the other side of the end that `range` gives. Give `range`"));
+    }
+  }
   // nothing to look for: the builder is not called
   const auto given = model(lm::value_range{0.0, 8.0});
   check_same_spec(lm::lower_model_with_ranges(given, data, rows, nullptr).spec, lm::lower_plain_model(given, data, rows).spec);

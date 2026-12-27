@@ -446,10 +446,17 @@ lowered_model lower_model_with_ranges(const model_description& model, const data
         refuse(s.equation, s.term, "at the starting values it is not finite in every row");
       if (!(length > 1e-8 * std::max(std::abs(lower), std::abs(upper))))
         refuse(s.equation, s.term, "at the starting values it is the same in every row");
-      at->second = {lower - 0.25 * length, upper + 0.25 * length};
+      const value_range said = at->second;
+      const double from = said.from.value_or(lower - 0.25 * length), to = said.to.value_or(upper + 0.25 * length);
+      if (!(from < to))
+        refuse(s.equation, s.term, "at the starting values it goes from " + number_text(lower) + " to " + number_text(upper) +
+                                       ", all on the other side of the end that `range` gives");
+      at->second = {from, to};
+      const std::string missing = said.from ? "gives no upper end" : said.to ? "gives no lower end" : "is not given";
       decisions.push_back({s.equation, s.term,
-                           "The option `range` is not given: at the starting values the argument goes from " + number_text(lower) +
-                               " to " + number_text(upper) + ", and a quarter of this length is added at each end."});
+                           "The option `range` " + missing + ": at the starting values the argument goes from " +
+                               number_text(lower) + " to " + number_text(upper) + ", and a quarter of this length is added at " +
+                               (said.from || said.to ? "that end." : "each end.")});
     }
   } catch (const std::invalid_argument& e) {
     refuse(first, second, "no starting values give it (" + reason_of(e.what()) + ")");

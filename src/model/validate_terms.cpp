@@ -668,11 +668,8 @@ void model_check::check_basis_statements(const smooth_margin& s, const check_pla
   if (s.range) {
     if (periodic)
       refuse(model_error_code::not_applicable, at, "a periodic basis takes no `range`", "Give its `period` and `origin`");
-    else if (!std::isfinite(s.range->from) || !std::isfinite(s.range->to))
-      bad("the ends of `range` must be finite");
-    else if (!(s.range->from < s.range->to))
-      refuse(model_error_code::bounds_out_of_order, at,
-             "the `range` of the basis goes from " + number_text(s.range->from) + " to " + number_text(s.range->to));
+    else
+      check_ends(*s.range, "the `range` of the basis", at);
   }
   if (!s.penalty) return;
   const smooth_penalty& p = *s.penalty;
@@ -707,11 +704,26 @@ void model_check::check_by(const std::string& by, bool common_to_levels, const c
            "`common_to_levels` is about the curves of the levels of a factor, and `by` is not one");
 }
 
+// Whether an interval has an end, and ends that are finite and in order.
+static bool holds_values(const value_range& r) {
+  return (r.from || r.to) && std::isfinite(r.from.value_or(0.0)) && std::isfinite(r.to.value_or(0.0)) &&
+         !(r.from && r.to && !(*r.from < *r.to));
+}
+
+void model_check::check_ends(const value_range& r, const std::string& what, const check_place& at) {
+  if (holds_values(r)) return;
+  if (!r.from && !r.to)
+    refuse(model_error_code::missing_statement, at, "`range` has no end", "Give one end or both, or leave `range` out");
+  else if (!std::isfinite(r.from.value_or(0.0)) || !std::isfinite(r.to.value_or(0.0)))
+    refuse(model_error_code::invalid_number, at, "the ends of `range` must be finite");
+  else
+    refuse(model_error_code::bounds_out_of_order, at, what + " goes from " + number_text(*r.from) + " to " + number_text(*r.to));
+}
+
 void model_check::check(const smooth_content& c, const model_term&, const check_place& at) {
   if (use_numeric(c.column, at) && data_) {
     on_rows_.push_back([this, column = c.column, at] { check_varies(column, at, "it has no curve"); });
-    if (c.options.range && std::isfinite(c.options.range->from) && std::isfinite(c.options.range->to) &&
-        c.options.range->from < c.options.range->to)
+    if (c.options.range && holds_values(*c.options.range))
       on_rows_.push_back([this, column = c.column, range = *c.options.range, at] { check_in_range(column, range, at); });
   }
   check_by(c.options.by, c.options.common_to_levels, at);
@@ -733,7 +745,7 @@ void model_check::check(const tensor_smooth_content& c, const model_term&, const
       on_rows_.push_back([this, name, at] { check_varies(name, at, "it has no curve"); });
       if (c.options.margins.size() == c.columns.size())
         if (const auto& range = c.options.margins[k].range;
-            range && std::isfinite(range->from) && std::isfinite(range->to) && range->from < range->to) {
+            range && holds_values(*range)) {
           const check_place margin_at = inside(at, "margin " + std::to_string(k + 1));
           on_rows_.push_back([this, name, range = *range, margin_at] { check_in_range(name, range, margin_at); });
         }
@@ -1035,16 +1047,13 @@ void model_check::check(const smooth_of_content& c, const model_term&, const che
   if (c.argument.terms.empty()) refuse(model_error_code::missing_statement, at, "the curve has no argument");
   // the period of a smooth of a value is the length of its interval
   const bool periodic = c.options.basis == smooth_basis::cyclic || c.options.basis == smooth_basis::fourier;
-  if (periodic && !c.options.range)
+  if (periodic && !(c.options.range && c.options.range->from && c.options.range->to))
     refuse(model_error_code::missing_statement, at, "a periodic basis needs its period, which is the length of `range`",
            "Give `range`");
   check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty,
                periodic ? std::optional(1.0) : std::nullopt},
               at);
-  if (c.options.range && !(c.options.range->from < c.options.range->to))
-    refuse(model_error_code::bounds_out_of_order, at,
-           "the interval of the argument goes from " + number_text(c.options.range->from) + " to " +
-               number_text(c.options.range->to));
+  if (c.options.range) check_ends(*c.options.range, "the interval of the argument", at);
   if (const std::string& by = c.options.by; !by.empty()) {
     if (data_ && data_->has_column(by) && data_->kind(by) == column_kind::factor)
       refuse(model_error_code::unsupported_combination, at,

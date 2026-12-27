@@ -58,7 +58,8 @@ enum class block_start_rule {
 /// \ingroup model_block_laws
 /// \brief One hyperparameter of the law of a block.
 ///
-/// Its free coordinate is always `default_link` of its natural value. The engine keeps a third number, from which
+/// Its free coordinate is always `default_link` of its natural value: a link given in the description
+/// (distrib_description::link()) takes the place of the default one there and in `outer_map`. The engine keeps a third number, from which
 /// `outer_map` leads to the free coordinate: the natural value itself for a parameter of a law, the free coordinate for
 /// a parameter of a matrix.
 struct block_hyperparameter : described_parameter {
@@ -66,6 +67,7 @@ struct block_hyperparameter : described_parameter {
   map_description outer_map;  ///< from the number that the engine keeps to the free coordinate
   block_start_rule start = block_start_rule::standard_deviation;  ///< from what it starts
   int law = 0;  ///< the law it belongs to, counted from zero; not zero only with one law per coordinate
+  bool link_given = false;  ///< whether the description gives the link
   bool operator==(const block_hyperparameter&) const = default;
 };
 

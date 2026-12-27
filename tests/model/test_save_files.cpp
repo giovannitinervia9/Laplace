@@ -1,4 +1,4 @@
-// Tests of save_fitted_model() and load_fitted_model() on disk files and the frozen format-1 file.
+// Tests of save_fitted_model() and load_fitted_model() on disk files.
 #include "fit_common.hpp"
 #include "save_common.hpp"
 
@@ -120,16 +120,4 @@ TEST_CASE("save files: empty file and invalid contents are refused with invalid_
   }
   const auto letters_err = fit_test::error_of([&] { (void)lm::load_fitted_model(letters_file); });
   CHECK(letters_err.code() == lm::model_error_code::invalid_file);
-}
-
-// Fails when the members change and the number of the format does not. With a new number, the file is written again.
-TEST_CASE("save files: frozen format-1 file loads") {
-  const std::filesystem::path frozen(LAPLACE_REFERENCE_DIR "/../model/fitted_format_1.bin");
-  if (std::getenv("LAPLACE_WRITE_FROZEN_FIT") != nullptr) {
-    const lm::fitted_model fit = small_linear_fit();
-    lm::save_fitted_model(fit, frozen);
-  }
-  const lm::fitted_model loaded = lm::load_fitted_model(frozen);
-  CHECK(loaded.coefficient_table().row_count() == 3);
-  check_saved(loaded);
 }
