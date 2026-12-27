@@ -52,8 +52,13 @@ TEST_CASE("lowered penalties: a smooth of a value, against the improper Gaussian
     CHECK(coordinate_names(p) == labels{"lambda"});
     const lm::lowered_smooth& s = low.smooths[0];
     CHECK(p.blocks[0].replicates == std::vector<std::vector<int>>{{2, 3, 4, 5, 6, 7}});
-    check_same_penalty("a smooth of a value", terms_at(p, {2.5}), low.coordinates.size(),
-                       {et::smooth_prior(s.first, s.columns, s.penalty.at(0), -1, std::log(2.5))});
+    const auto by_hand = [&](const numbers& x) {
+      return sum_of({et::smooth_prior(s.first, s.columns, s.penalty.at(0), -1, std::log(2.5))}, x);
+    };
+    // The largest entry of the Legendre matrix is some hundred times the smallest number of the gradient, and the two sides
+    // round apart: from the factor of the matrix here, from the matrix there. Measured 4.4e-14, and 1.9e-15 for the splines.
+    check_same_penalty("a smooth of a value", terms_at(p, {2.5}), low.coordinates.size(), by_hand,
+                       basis == lm::smooth_basis::legendre ? 2e-13 : 1e-14);
   }
 }
 

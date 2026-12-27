@@ -365,8 +365,8 @@ void fields(A& a, block_law_table& v) {
 
 template <class A>
 void fields(A& a, block_matrix& v) {
-  auto& [size, entries] = v;
-  a("size", size), a("entries", entries);
+  auto& [size, entries, factor] = v;
+  a("size", size), a("entries", entries), a("factor", factor);
 }
 
 // ---------------------------------------------------------------- penalty_lowering.hpp

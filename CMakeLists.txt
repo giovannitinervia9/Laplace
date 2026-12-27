@@ -292,7 +292,8 @@ endif()
 set(laplace_block_law_sources src/model/block_laws/make_penalty_terms.cpp src/model/block_laws/block_values.cpp
   src/model/block_laws/gaussian_penalties.cpp src/model/block_laws/kinked_penalties.cpp
   src/model/block_laws/smooth_penalties.cpp src/model/block_laws/skewed_penalties.cpp
-  src/model/block_laws/nonconvex_penalties.cpp src/model/block_laws/quadratic_penalty.cpp)
+  src/model/block_laws/nonconvex_penalties.cpp src/model/block_laws/quadratic_penalty.cpp
+  src/model/block_laws/matrix_factor.cpp)
 laplace_kokkos_sources(${laplace_block_law_sources} src/model/block_laws/elliptical_penalties.cpp)
 add_library(laplace_block_laws STATIC ${laplace_block_law_sources})
 add_library(Laplace::block_laws ALIAS laplace_block_laws)

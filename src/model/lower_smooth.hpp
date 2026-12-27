@@ -29,4 +29,8 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
 // The rows of the same curve at other values: the ends of the basis and the constraint are those of `smooth`.
 engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x);
 
+// For each matrix S of `smooth.penalty`, a factor R by rows of `smooth.columns` numbers, R'R = S. It is made from the basis and the
+// constraint, not from S, so that R b is zero up to rounding where the curve of b has no penalty.
+std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& smooth);
+
 }  // namespace laplace::model::detail_lowering

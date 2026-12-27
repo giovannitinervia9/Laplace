@@ -23110,7 +23110,24 @@ What is left is below $40 \varepsilon e^u$ from $u = 10$, with $\varepsilon = 2.
 
 Before, the search followed the rounding: it ended at $u$ up to 28.6 with a criterion up to 6.5 below the one found now, a decrease that does not exist. For the curves the criterion is the same within 1e-10 and the weight is the same to the digits compared (4).
 
-**Open.** One straight line in 150 still ends as `not_converged`: the search reached $u = 34.9$, where $\varepsilon e^u$ is 0.3. A surface that is flat in one direction only is not repaired: its matrices together penalize that direction. CUDA was not run.
+**Open.** One straight line in 150 still ends as `not_converged`: the search reached $u = 34.9$, where $\varepsilon e^u$ is 0.3. CUDA was not run. The projection could not repair a surface that is flat in one direction only, because its matrices together penalize that direction; the factors of the next entry take its place.
+
+## The quadratic penalties from factors of their matrices (2026-12-27)
+
+**What.** The penalty of a block with matrices $S_j$ and weights $\lambda_j$ is now $\sum_j \tfrac{\lambda_j}{2} |R_j b|^2$, with gradient $\sum_j \lambda_j R_j^\top (R_j b)$, where $b$ holds the coefficients and $R_j^\top R_j = S_j$. Where a matrix leaves $b$ free, $R_j b$ is of the size of a rounding $\varepsilon$, its square of the size of $\varepsilon^2$, and a heavy weight does not bring it back. The normalizing constant, with its log-determinant, and the derivatives of order 2 and more in $b$ are computed as before.
+
+**The factors.** Differences of coefficients: the matrix of the differences, of whole numbers. Integral of a squared derivative, or of the curve itself, of a piecewise polynomial basis: the derivative of the functions at the nodes of Gauss's rule in each piece, times the root of the weight; with degree - order + 1 nodes the rule is exact. A surface: the Kronecker product of the factors of its margins. The constraint $T$ of a smooth is applied to the factor, $R T$. More rows than columns become the triangle of a QR. The penalties of waves, a Fourier basis and a matrix of the data take the eigenvectors of $D^{-1} S D^{-1}$, with $D$ the roots of the diagonal of $S$; without that scaling the error is of the size of the largest entry and the small entries lose their digits. A row is dropped where its eigenvalue is at most $4 p \varepsilon$, or its squared length at most $4 p \varepsilon$ times the largest entry, with $p$ the size of the matrix.
+
+**Accuracy of the eigenvector factors**, $p = 9$, gcc: the largest $|R^\top R - S|_{ij} / \sqrt{S_{ii} S_{jj}}$ in units of $2^{-52}$.
+
+| matrix | plain | rows and columns scaled, squares of the scales from 1e-6 to 1e6 |
+|---|---|---|
+| differences of order 2, rank 7 | 7.5 | 8.2 |
+| full rank | 12.4 | 14.2 |
+
+**Effect.** A surface on 5 x 5 coefficients that is a line in one direction, at the weight $e^{28}$: the error of the value is 4.4e-16, and 4.8e-5 with the projection.
+
+**What is left.** The error of the log-determinant is the same as before. CUDA was not run.
 
 ## Limits of a held fit against their definition (2026-12-25)
 
@@ -23648,14 +23665,14 @@ Largest errors, value / derivatives of orders 1 to 6 (gcc):
 
 | Case | Ratio |
 |---|---|
-| one point, `negbin2`, `betabinom` | 0.59 to 1.09 |
-| one point, `pig` | 0.86 to 1.08; 1.16 at mean 0.5, alpha 1e-4, order 2 |
-| one point, `poisson`, mean 5: form (a) | 0.91 and 1.04 |
-| one point, `poisson`, means 0.5 and below: form (b) | 1.19 to 1.28, 33 to 54 ns more |
+| one point, `negbin2`, `betabinom` | 0.60 to 1.05 |
+| one point, `pig` | 0.87 to 1.05 |
+| one point, `poisson`, mean 5: form (a) | 0.92 and 0.93 |
+| one point, `poisson`, means 0.5 and below: form (b) | 0.94 to 1.10, at most 10 ns more |
 | two points, forms (a) and (b) | 0.57 to 0.97 |
 | two points, form (c) | 4.6 to 65, at most 0.52 ms |
 
-Other programs kept the processor 59 to 73% busy. The nanoseconds of (b) are paid only where one point holds more than half of the mass, where the digits were lost. These times were taken before a logarithm that (b) computed and did not use was removed.
+One point: best of three rounds, other programs at 5 to 7% of the processor. Two points: other programs at 59 to 73%, and before a logarithm that (b) computed and did not use was removed.
 
 **Bounds of the tests**: twice the error measured. The values of (a) are compared by `==` with their formula. CUDA was not run.
 

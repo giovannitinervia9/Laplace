@@ -116,7 +116,7 @@ A law of one number starts from the values that its `start_value()` gives to a G
 
 ## What a term owns
 
-The terms of make_block_penalty_terms() own the held location, the weights and the matrices that their penalties read, and so do the copies made by `clone()`. Neither the arguments nor the terms have to outlive a copy.
+The terms of make_block_penalty_terms() own the held location, the weights and the matrices that their penalties read, and so do the copies made by `clone()`. A \ref laplace::model::block_matrix "block_matrix" may come with a factor \f$R\f$, \f$R^\top R = S\f$, from which the value and the gradient of the penalty are computed as \f$\lambda |R \beta|^2 / 2\f$; without one the factor is made from the eigenvectors of the matrix, and a factor that does not agree with its matrix is refused. A direction that the matrix leaves free then stays free at any weight. Neither the arguments nor the terms have to outlive a copy.
 
 ## Standard deviations and correlations
 

@@ -4,6 +4,8 @@
 
 #include "hyper_equation.hpp"
 #include "lower_hyper_equation.hpp"
+#include "lower_smooth.hpp"
+#include "matrix_factor.hpp"
 #include "name_list.hpp"
 #include "shared_rules.hpp"
 
@@ -172,7 +174,8 @@ class penalty_lowering {
       return one.equation == t.equation && one.term == t.term;
     });
     std::vector<block_matrix> matrices;  // symmetric, so by rows and by columns are the same
-    for (const numbers& matrix : s->penalty) matrices.push_back({s->columns, matrix});
+    const std::vector<numbers> factors = detail_lowering::smooth_penalty_factors(*s);
+    for (std::size_t k = 0; k < s->penalty.size(); ++k) matrices.push_back({s->columns, s->penalty[k], factors[k]});
     names_list names, variables;
     for (int k = 1; k <= s->columns; ++k) names.push_back("basis[" + std::to_string(k) + "]");
     if (matrices.size() > 1)
@@ -229,9 +232,12 @@ class penalty_lowering {
     for (const std::string& label : left_out)
       decide(at, "The coefficient of " + quoted(label) + " has weight 0 and no penalty.");
     std::vector<block_matrix> matrices;
-    if (c.law.name == "quadratic")
+    if (c.law.name == "quadratic") {
       matrices = at.placed([&] { return std::vector{square_matrix(c.law.matrix)}; });
-    else matrices = known_precision(at, c.law, b.coordinates);
+      add_factor(at, c.law.matrix, matrices.front());
+    } else {
+      matrices = known_precision(at, c.law, b.coordinates);
+    }
     add(at, b, {coordinates}, {}, std::move(matrices));
   }
 
@@ -363,6 +369,7 @@ class penalty_lowering {
     if (kind == "known_precision") {
       matrices = at.placed([&] { return std::vector{precision_of(across.structure.matrix, levels)}; });
       flat = rows_sum_to_zero(matrices.front()) ? 1 : 0;
+      add_factor(at, across.structure.matrix, matrices.front());
     }
 
     const std::vector<std::vector<int>> own = of_levels(t);
@@ -441,15 +448,27 @@ class penalty_lowering {
     return m;
   }
 
+  // The factor of a matrix of the data. A direction with almost no penalty may have been meant to be free, so the plan says it.
+  void add_factor(const block_place& at, const std::string& name, block_matrix& m) {
+    eigen_factor f = at.placed([&] { return factor_by_eigenvectors(m); });
+    m.factor = std::move(f.rows);
+    if (f.nearly_free > 0)
+      decide(at, "The matrix " + quoted(name) + " leaves " + std::to_string(f.nearly_free) + (f.nearly_free == 1 ? " direction" : " directions") +
+                 " almost without a penalty, at most 1e-10 of its largest entry but above the rounding. The penalty keeps " +
+                 (f.nearly_free == 1 ? "it" : "them") + ": where no penalty is meant, the matrix must be zero up to rounding.");
+  }
+
   // The precision that the law of a penalized term reads, if any, with its rows in the order of the coordinates: by label,
   // or as they are when the matrix has no labels.
   std::vector<block_matrix> known_precision(const block_place& at, const distrib_description& law,
-                                            const names_list& coordinates) const {
+                                            const names_list& coordinates) {
     const std::string matrix = detail_shared::known_precision_matrix(law);
     if (matrix.empty()) return {};
-    return at.placed([&] {
+    std::vector<block_matrix> read = at.placed([&] {
       return std::vector{data_.auxiliary_labels(matrix).empty() ? square_matrix(matrix) : precision_of(matrix, coordinates)};
     });
+    add_factor(at, matrix, read.front());
+    return read;
   }
 
   static bool rows_sum_to_zero(const block_matrix& m) {

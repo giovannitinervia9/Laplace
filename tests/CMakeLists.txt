@@ -918,6 +918,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_penalties_equation_levels.cpp model/test_penalties_equation_refusals.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
+  model/test_matrix_factor.cpp model/test_smooth_factors.cpp
   model/test_block_values.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
   model/test_block_data_grid.cpp model/test_block_links.cpp)
 add_executable(laplace_tests_model main.cpp
@@ -962,7 +963,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp
   model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp model/test_block_links.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
-  model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp)
+  model/test_block_mvpowerexp2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
+  model/test_matrix_factor.cpp model/test_smooth_factors.cpp)
 target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::lowering
   Laplace::catalogue laplace_doctest)
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
@@ -1011,7 +1013,8 @@ add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)
 if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
   set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
     model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
-    model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp model/test_fit_component_own_start.cpp
+    model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp model/test_fit_flat_surface.cpp
+    model/test_fit_component_own_start.cpp
     model/test_fit_factor_boundary.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
     model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp

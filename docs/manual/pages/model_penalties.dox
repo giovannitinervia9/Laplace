@@ -52,6 +52,8 @@ The coefficient of a `smooth_of_term()` that `lowered_model::held` fixes, becaus
 
 Each curve of a smooth by a factor has a smoothing parameter of its own. The option `common_to_levels` gives one parameter to all of them, and a setting given with `shared()` makes it common to the curves.
 
+Each matrix of a smooth comes with a factor made from its basis. A matrix of the data gets its factor from its eigenvectors, and when a direction has a penalty that is above the rounding but at most \f$10^{-10}\f$ of the largest entry, `decisions` says so: the direction may have been meant to be free.
+
 A penalized term with the law `mvgaussian_distrib(known_precision(K))` has the precision \f$K / \mathrm{sd}^2\f$, which is the law `quadratic` with \f$\lambda = 1 / \mathrm{sd}^2\f$ and the same constant. The rows of \f$K\f$ are matched by label to the coefficients of the term, or are in their order when the matrix has no labels. With `groups` they are the columns of a group, in order, and the matrix has no labels. With terms that are joined they are the equations, by label. The coordinates of a level of a grouping take no known precision.
 
 The weight of a penalized coefficient multiplies the coefficient: the law is that of \f$w_j \beta_j\f$. A lasso then has the penalty \f$\lambda w_j |\beta_j|\f$, and a ridge a penalty with the factor \f$w_j^2\f$. A coefficient whose weight is zero has no penalty and is left out of the block. The groups of a group lasso can have different sizes: there is then one block per size, and all have the same `sigma`, without a factor for the size.

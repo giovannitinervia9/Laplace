@@ -135,7 +135,9 @@ void check_penalties(const lowered_penalties& p, std::size_t n) {
       for (const equation_column& e : s.equation) need(coordinate(e.coordinate), what);
     }
     for (const block_matrix& m : b.matrices)
-      need(m.size >= 0 && m.entries.size() == static_cast<std::size_t>(m.size) * static_cast<std::size_t>(m.size), what);
+      need(m.size >= 0 && m.entries.size() == static_cast<std::size_t>(m.size) * static_cast<std::size_t>(m.size) &&
+               (m.factor.empty() || (m.size > 0 && m.factor.size() % static_cast<std::size_t>(m.size) == 0)),
+           what);
     if (t.laws.size() == 1 && t.laws.front().form == block_law_form::elliptical) {
       // the function that lowers a law says which structures there are, and lowers one that is lowered to itself
       const block_law_entry& law = t.laws.front();

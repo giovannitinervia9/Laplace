@@ -1,5 +1,6 @@
 // The basis, the constraint and the penalty of a smooth (lower_smooth.hpp).
 #include "lower_smooth.hpp"
+#include "matrix_factor.hpp"
 #include "shared_rules.hpp"
 
 #include <laplace/basis/bspline.hpp>
@@ -11,6 +12,7 @@
 #include <laplace/basis/transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -45,19 +47,23 @@ lb::differential_operator operator_of(const smooth_penalty& p) {
   return lb::harmonic_operator(p.period, p.harmonics);
 }
 
-// D'D, where D takes the differences of this order between K coefficients; the periodic ones go around
-std::vector<double> difference_gram(int K, int order, bool periodic) {
+// D by rows, where D takes the differences of this order between K coefficients; the periodic ones go around
+std::vector<double> difference_rows(int K, int order, bool periodic) {
   std::vector<double> weight{1.0};  // of a difference, up to its sign: 1, -1; 1, -2, 1; 1, -3, 3, -1
   for (int o = 0; o < order; ++o) {
     weight.push_back(0.0);
     for (std::size_t j = weight.size() - 1; j > 0; --j) weight[j] -= weight[j - 1];
   }
+  const int rows = periodic ? K : K - order;
+  std::vector<double> d(static_cast<std::size_t>(rows) * K, 0.0);
+  for (int r = 0; r < rows; ++r)
+    for (int a = 0; a <= order; ++a) d[static_cast<std::size_t>(r) * K + static_cast<std::size_t>((r + a) % K)] += weight[static_cast<std::size_t>(a)];
+  return d;
+}
+
+std::vector<double> identity_matrix(int K) {
   std::vector<double> s(static_cast<std::size_t>(K) * K, 0.0);
-  for (int r = 0; r < (periodic ? K : K - order); ++r)
-    for (int a = 0; a <= order; ++a)
-      for (int b = 0; b <= order; ++b)
-        s[static_cast<std::size_t>((r + a) % K) + static_cast<std::size_t>((r + b) % K) * K] +=
-            weight[static_cast<std::size_t>(a)] * weight[static_cast<std::size_t>(b)];
+  for (int i = 0; i < K; ++i) s[static_cast<std::size_t>(i) * (K + 1)] = 1.0;
   return s;
 }
 
@@ -131,6 +137,69 @@ void constrain_rows(const lowered_smooth& s, engine::design_entries& rows) {
   rows = std::move(kept);
 }
 
+// The matrix of a margin in the penalty of its own direction, or in that of another one: the integral of the square of its
+// operator, or of the curve itself. A margin penalized by the differences of its coefficients has D'D, or the identity.
+std::vector<double> margin_matrix(const any_basis& basis, const lowered_margin& m, bool own) {
+  const int K = m.dimension;
+  if (m.penalty.kind == smooth_penalty_kind::difference) {
+    if (!own) return identity_matrix(K);
+    const std::vector<double> d = difference_rows(K, m.penalty.order, m.basis == smooth_basis::cyclic);
+    std::vector<double> s(static_cast<std::size_t>(K) * K, 0.0);
+    for (std::size_t r = 0; r < d.size(); r += static_cast<std::size_t>(K))
+      for (std::size_t i = 0; i < static_cast<std::size_t>(K); ++i)
+        for (std::size_t j = 0; j < static_cast<std::size_t>(K); ++j) s[i + j * static_cast<std::size_t>(K)] += d[r + i] * d[r + j];
+    return s;
+  }
+  std::vector<double> s(static_cast<std::size_t>(K) * K);
+  with_basis(basis, [&](const auto& b) {
+    if (own)
+      lb::operator_penalty_matrix(b, operator_of(m.penalty), s.data());
+    else
+      b.cross_gram(0, 0, s.data());
+  });
+  return s;
+}
+
+// The derivative of this order of the functions of a piecewise polynomial basis at the nodes of Gauss's rule in each of its
+// pieces, times the root of the weight: with degree - order + 1 nodes the sum of the squares is the integral.
+std::vector<double> derivative_rows(const any_basis& basis, const lowered_margin& m, int order) {
+  const int K = m.dimension, count = m.degree - order + 1;
+  const int pieces = m.basis == smooth_basis::legendre ? 1 : m.basis == smooth_basis::cyclic ? K : K - m.degree;
+  const double half = 0.5 * (m.upper - m.lower) / pieces;
+  std::vector<double> node, weight, r;
+  if (count > 0) lb::legendre_basis::gauss_legendre_nodes(count, node, weight);
+  with_basis(basis, [&](const auto& b) {
+    std::vector<double> one(static_cast<std::size_t>(b.row_width()));
+    for (int p = 0; p < pieces; ++p)
+      for (std::size_t q = 0; q < node.size(); ++q) {
+        const double at = m.lower + half * (2 * p + 1 + node[q]);
+        double* const out = one.data();
+        const int first = order == 0   ? b.row(at, out)
+                          : order == 1 ? b.row_d1(at, out)
+                          : order == 2 ? b.row_d2(at, out)
+                          : order == 3 ? b.row_d3(at, out)
+                          : order == 4 ? b.row_d4(at, out)
+                          : order == 5 ? b.row_d5(at, out)
+                                       : b.row_d6(at, out);
+        r.resize(r.size() + static_cast<std::size_t>(K), 0.0);
+        double* const row = r.data() + r.size() - K;
+        for (int j = 0; j < b.row_width(); ++j) row[(first + j) % K] += std::sqrt(weight[q] * half) * one[static_cast<std::size_t>(j)];
+      }
+  });
+  return r;
+}
+
+// A factor of margin_matrix(), by rows, at most as many as the functions. Waves are no polynomials, and Gauss's rule is not exact
+// for them: their factor comes from the eigenvectors.
+std::vector<double> margin_factor(const any_basis& basis, const lowered_margin& m, bool own) {
+  const int K = m.dimension;
+  if (m.penalty.kind == smooth_penalty_kind::difference)
+    return own ? at_most_square(difference_rows(K, m.penalty.order, m.basis == smooth_basis::cyclic), K) : identity_matrix(K);
+  const int order = !own ? 0 : m.penalty.kind == smooth_penalty_kind::derivative ? m.penalty.order : 7;
+  if (m.basis == smooth_basis::fourier || order > 6) return factor_by_eigenvectors({K, margin_matrix(basis, m, own)}).rows;
+  return at_most_square(derivative_rows(basis, m, order), K);
+}
+
 // the first K - 1 rows and columns of a K by K matrix
 std::vector<double> without_last(const std::vector<double>& s, int K) {
   std::vector<double> kept;
@@ -186,32 +255,13 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   }
   out.rows = unconstrained_rows(bases, out.smooth.margins, x);
 
-  // the penalty of each direction: the integral of the square of its operator, over the other directions too, or the
-  // squared differences of its coefficients. A direction penalized by differences enters the penalties of the others
-  // with the identity
+  // the penalty of each direction: its own matrix, times those of the others
   for (std::size_t m = 0; m < bases.size(); ++m) {
     std::vector<std::vector<double>> factor(bases.size());
     std::vector<lb::kronecker_factor> factors;
     for (std::size_t k = 0; k < bases.size(); ++k) {
-      const lowered_margin& margin = out.smooth.margins[k];
-      const int size = margin.dimension;
-      if (margin.penalty.kind == smooth_penalty_kind::difference) {
-        if (k == m) {
-          factor[k] = difference_gram(size, margin.penalty.order, margin.basis == smooth_basis::cyclic);
-        } else {
-          factor[k].assign(static_cast<std::size_t>(size) * size, 0.0);
-          for (int i = 0; i < size; ++i) factor[k][static_cast<std::size_t>(i) * (size + 1)] = 1.0;
-        }
-      } else {
-        factor[k].resize(static_cast<std::size_t>(size) * size);
-        with_basis(bases[k], [&](const auto& b) {
-          if (k == m)
-            lb::operator_penalty_matrix(b, operator_of(margin.penalty), factor[k].data());
-          else
-            b.cross_gram(0, 0, factor[k].data());
-        });
-      }
-      factors.push_back({factor[k].data(), size, size});
+      factor[k] = margin_matrix(bases[k], out.smooth.margins[k], k == m);
+      factors.push_back({factor[k].data(), out.smooth.margins[k].dimension, out.smooth.margins[k].dimension});
     }
     std::vector<double> s(static_cast<std::size_t>(K) * K);
     lb::kronecker_product(factors, s.data());
@@ -269,6 +319,44 @@ engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::v
   engine::design_entries rows = unconstrained_rows(bases, smooth.margins, x);
   constrain_rows(smooth, rows);
   return rows;
+}
+
+std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& smooth) {
+  std::vector<any_basis> bases;
+  for (const lowered_margin& m : smooth.margins) bases.push_back(basis_of(m));
+  const auto q = static_cast<std::size_t>(smooth.columns);
+  std::vector<std::vector<double>> out;
+  for (std::size_t own = 0; own < bases.size(); ++own) {
+    std::vector<double> r{1.0};  // of all the functions, those of the last margin varying fastest
+    std::size_t K = 1;
+    for (std::size_t k = 0; k < bases.size(); ++k) {
+      const std::vector<double> next = margin_factor(bases[k], smooth.margins[k], k == own);
+      const auto size = static_cast<std::size_t>(smooth.margins[k].dimension);
+      std::vector<double> product;
+      product.reserve(r.size() * next.size());
+      for (std::size_t a = 0; a < r.size(); a += K)
+        for (std::size_t b = 0; b < next.size(); b += size)
+          for (std::size_t i = 0; i < K; ++i)
+            for (std::size_t j = 0; j < size; ++j) product.push_back(r[a + i] * next[b + j]);
+      r = std::move(product), K *= size;
+    }
+    std::vector<double> kept;  // of the coefficients of `smooth`
+    for (std::size_t a = 0; a < r.size(); a += K)
+      if (!smooth.transform.empty()) {
+        for (std::size_t c = 0; c < q; ++c) {
+          double v = 0.0;
+          for (std::size_t i = 0; i < K; ++i) v += r[a + i] * smooth.transform[c * K + i];
+          kept.push_back(v);
+        }
+      } else {
+        for (std::size_t i = 0; i < K; ++i)
+          if (static_cast<int>(i) != smooth.dropped_column) kept.push_back(r[a + i]);
+      }
+    // one smoothing parameter for all the directions: the factor of a sum is the factors one under the other
+    if (out.empty() || smooth.penalty.size() > 1) out.push_back(std::move(kept));
+    else out.front().insert(out.front().end(), kept.begin(), kept.end());
+  }
+  return out;
 }
 
 }  // namespace laplace::model::detail_lowering

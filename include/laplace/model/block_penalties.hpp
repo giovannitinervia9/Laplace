@@ -40,6 +40,8 @@ double hyperparameter_engine_value(const block_hyperparameter& h, double natural
 struct block_matrix {
   int size = 0;                 ///< the number of rows
   std::vector<double> entries;  ///< `size * size` numbers, by rows
+  /// A factor \f$R\f$ with \f$R^\top R\f$ equal to the matrix, by rows of `size` numbers. Empty: it comes from the eigenvectors.
+  std::vector<double> factor{};
 };
 
 /// \ingroup model_block_laws
