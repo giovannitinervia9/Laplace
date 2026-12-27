@@ -24410,3 +24410,24 @@ The scores and their derivatives to order 4 equal those of X within 1.3e-16. At 
 **What was chosen.** An infinite moment is infinite, with its sign. When both tails are infinite the mean does not exist, and mean and variance are NaN. A law that may lose mass (`transformed_distrib`) has NaN for both.
 
 **Open.** The variance of a Student t with 2.05 degrees of freedom truncated on one side is finite, but its quadrature does not converge and the result is NaN. The time per call was not measured. CUDA was not run.
+
+## The curvature of a fit with a group penalty (2026-12-27)
+
+**What.** `factorized_inner_curvature` takes penalties with a radial kink: the power exponential laws over a group of coefficients, with a shape b of at least 1/2 (b = 1/2 is the group lasso, tau |x|). A group at its kink is held; on the others the second derivative of the penalty, P = (tau / |x|) (I - x x' / |x|^2) for the group lasso, enters the curvature. `penalty_evaluator::curvature_off_radial_kink()` gives it; `derivative()` still refuses it, because the regularity that a penalty declares is that of its kink. A group is at its kink where P is not finite, which includes a norm whose square is zero in double.
+
+**Near the kink.** P grows as tau / |x| and is zero along x, so the count of a group tends to 1. With P / I (I the information) at 1e12 and above, the information along x is lost to rounding in the factor. For b < 1, P on a group is scaled down where its largest diagonal entry is above 1e8 times the largest of I on the group. The count then moves by about 1e-8 for each coefficient, and rounding leaves about 1e-7.
+
+**Measured** (`tests/engine/test_radial_curvature.cpp`, gcc, 1 thread), largest error of the count:
+
+| case | error |
+|---|---|
+| orthonormal group of 4, norm 2 and 1e-3 | 1.3e-15, 2.3e-12 |
+| the same, norm 1e-8 and 1e-12 | 1.4e-7, 1.5e-7 |
+| the same, norm 1e-40, where the law forms the two terms of P through logarithms | 1.1e-6 |
+| nine reference fits, at the coefficients of the reference | 8.9e-16 |
+| the same, at the fitted coefficients, themselves within 3.4e-8 | 9.4e-8 |
+| groups of one coefficient against the lasso, relative | 7.9e-14 |
+
+At shape 1 the curvature is that of the Gaussian law to the last bit, at a group at zero too.
+
+**References.** Closed forms with orthonormal columns; nine fits, Gaussian and Poisson, with mpmath at 60 digits, whose count also equals the divergence of the fitted means by central differences (`tools/reference/model_group_degrees.py`); the lasso, for groups of one coefficient. CUDA was not run.

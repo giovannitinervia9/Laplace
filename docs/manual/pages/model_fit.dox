@@ -150,7 +150,9 @@ The penalty \f$\tfrac{\lambda}{2} b^\top S b\f$ is computed on \f$b - N N^\top b
 
 A coefficient \f$j\f$ is not determined when \f$P_{jj} (\mathcal I + H_S)_{jj} > 10^{12}\f$, a number that does not depend on the units of the columns. A coefficient that is integrated and grows without a limit, as with separated groups in a Bernoulli model, is not detected: it shows as a very large standard error.
 
-A penalty whose kinks are radial or have an infinite slope has no second derivative to check. The state is then that of the search, and there are no standard errors.
+Under a penalty on the norm of a group of coefficients, such as `group_lasso`, a group is either at zero as a whole, and all its coefficients are at the kink, or away from it, where the penalty has a second derivative. The matrices of the checks and of the standard errors then read the groups that are not at zero, as they read the coefficients that are not at zero under a lasso.
+
+A penalty whose kinks may have an infinite slope, `powerexp`, or `mvpowerexp` and `mvpowerexp2` with a shape `beta` below 1/2, has no second derivative to check. The state is then that of the search, and there are no standard errors.
 
 ## Degrees of freedom and information criteria
 

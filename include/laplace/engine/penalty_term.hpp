@@ -233,6 +233,21 @@ class penalty_evaluator {
   virtual bool kink_remainder_derivative(int J, int K, const int* idx, const double* beta, double* out) = 0;
   /**
    * \ingroup engine_inner_objective
+   * \brief The second derivative in \f$\beta\f$ of a penalty with a radial kink, in the block layout of derivative().
+   *
+   * derivative() refuses it, because beta_regularity() is that of the kink. Away from the kink it is finite. At the kink
+   * it is the limit where the penalty has one there, and has entries that are not finite otherwise.
+   * \param beta `dim()` coefficients.
+   * \param out `tensor_size(2)` doubles.
+   * \return `false`, `out` untouched, when the derivative is zero by structure.
+   * \throws std::invalid_argument when `kinks()` is not `radial`.
+   */
+  virtual bool curvature_off_radial_kink(const double* beta, double* out) {
+    (void)beta, (void)out;
+    throw std::invalid_argument("penalty_evaluator: curvature_off_radial_kink() is for a penalty with a radial kink");
+  }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Number of blocks in the penalty's derivative layout.
    * \return Block count.
    */
@@ -471,6 +486,10 @@ class penalty_evaluator_of final : public penalty_evaluator {
       }
       return r;
     }
+  }
+  bool curvature_off_radial_kink(const double* beta, double* out) override {
+    if constexpr (P::kinks == penalty::penalty_kink_geometry::radial) return call<2, 0>(nullptr, beta, out);
+    else return penalty_evaluator::curvature_off_radial_kink(beta, out);
   }
   void prox(const double* v, double t, double* out) override {
     if constexpr (detail_penalty_term::has_prox_beta<P>)

@@ -421,8 +421,10 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
   for (const engine::penalty_term& t : terms) {
     if (t.penalty->kinks() == penalty::penalty_kink_geometry::none) continue;
     kinked = true;
-    if (t.penalty->kinks() == penalty::penalty_kink_geometry::radial ||
-        t.penalty->kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
+    // a radial kink is that of a power exponential law, whose shape comes last: from 1/2 on its slope is finite
+    if (t.penalty->kinks() == penalty::penalty_kink_geometry::radial
+            ? t.theta_value.back() < 0.5
+            : t.penalty->kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
       o.curvature_has_factor_by_design = false;
   }
   if (kinked) {

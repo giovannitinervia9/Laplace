@@ -740,6 +740,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_interval_request.cpp
   engine/test_fit_accessors.cpp
   engine/test_fit_accessors_kinked.cpp
+  engine/test_radial_curvature.cpp
   engine/test_fit_report.cpp
   engine/test_fit_counters.cpp
   engine/test_recursion_fit_report.cpp
@@ -976,7 +977,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
-    model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
+    model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp
+    model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp

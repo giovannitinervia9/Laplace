@@ -336,13 +336,16 @@ class factorized_inner_curvature {
   /**
    * \brief As the first constructor, for a fit with kinked penalties: the coordinates at their kink count as held.
    *
-   * \f$S\f$ then holds the second derivatives of the smooth penalties and of the smooth remainders of the kinked ones.
-   * The kinks must be of finite slope, and an index at its kink must read one coordinate.
+   * \f$S\f$ then holds the second derivatives of the smooth penalties, of the smooth remainders of the kinked ones, and of
+   * the group penalties (radial kinks) on the replicates that are not at zero. A replicate at its kink is held. Near the
+   * kink the second derivative of a group penalty is limited to \f$10^8\f$ times the largest diagonal entry of
+   * \f$\mathcal I\f$ on the group. The kinks must be of finite slope, or radial with a shape of at least 1/2, and an index
+   * at its kink must read one coordinate.
    * \param objective The composite objective; its cached assembly becomes the one at `x`.
    * \param x Host vector of length \f$N\f$, the minimum of a fit.
    * \param held Coordinates held in the fit.
-   * \throws std::invalid_argument also for a kink that is radial or of infinite slope, and for an index at its kink through
-   *         a map that reads more than one coordinate.
+   * \throws std::invalid_argument also for a kink of infinite slope, for a product of penalties with radial kinks, and for an
+   *         index at its kink through a map that reads more than one coordinate.
    */
   factorized_inner_curvature(row_model_composite_objective<List, optimizers::sparse_curvature_matrix>& objective,
                              const optimizers::optimizer_point& x, const std::vector<int>& held = {})
@@ -350,11 +353,24 @@ class factorized_inner_curvature {
     hold(held);
     const auto& kinked = objective.kinked();
     std::vector<detail_inner_curvature::kink_functional> kinks;
+    std::vector<penalty_term> remainders;
+    std::vector<int> radial;
     for (int t = 0; t < static_cast<int>(kinked.terms().size()); ++t) {
       const auto& e = kinked.evaluator(t);
-      if (e.kinks() == penalty::penalty_kink_geometry::radial || e.kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
-        throw std::invalid_argument("factorized_inner_curvature: a penalty whose kinks are radial or of infinite slope");
-      detail_inner_curvature::append_kink_functionals(e, kinked.terms()[static_cast<std::size_t>(t)].replicates, kinks);
+      const auto& term = kinked.terms()[static_cast<std::size_t>(t)];
+      if (e.kinks() == penalty::penalty_kink_geometry::radial) {
+        // a product of laws has one kink per component and does not say which: only one law over the whole replicate
+        if (e.structure() != penalty::penalty_structure::coupled)
+          throw std::invalid_argument("factorized_inner_curvature: a product of penalties with radial kinks; give one term to each");
+        if (!std::isfinite(e.weak_convexity()))
+          throw std::invalid_argument("factorized_inner_curvature: a radial kink of infinite slope (a shape below 1/2)");
+        radial.push_back(t);
+        continue;
+      }
+      if (e.kink_slope_kind() != penalty::penalty_kink_slope_kind::finite)
+        throw std::invalid_argument("factorized_inner_curvature: a penalty whose kinks are of infinite slope");
+      detail_inner_curvature::append_kink_functionals(e, term.replicates, kinks);
+      remainders.push_back(term);
     }
     assemble(objective, objective.smooth(), x);
     for (const auto& k : kinks) {
@@ -365,10 +381,11 @@ class factorized_inner_curvature {
         throw std::invalid_argument("factorized_inner_curvature: an index at its kink through a map that reads more than one coordinate");
       held_[static_cast<std::size_t>(k.col[0])] = 1;
     }
-    std::vector<penalty_term> remainders = kinked.terms();
     for (auto& t : remainders) t.penalty = std::make_shared<detail_inner_curvature::kink_remainder_evaluator>(t.penalty->clone());
-    const auto kinked_part = laplace::engine::penalty_curvature(penalty_set(std::move(remainders), kinked.hyperparameters(), n_), x, n_);
-    penalty_ = detail_inner_curvature::sum(penalty_, kinked_part);
+    if (!remainders.empty())
+      penalty_ = detail_inner_curvature::sum(
+          penalty_, laplace::engine::penalty_curvature(penalty_set(std::move(remainders), kinked.hyperparameters(), n_), x, n_));
+    if (!radial.empty()) add_radial_curvature(kinked, radial, x);
     factorize();
   }
 
@@ -440,6 +457,47 @@ class factorized_inner_curvature {
           std::abs(diagonal[static_cast<std::size_t>(c)] - 1.0) > 1e-12)
         throw std::invalid_argument("factorized_inner_curvature: the objective holds coordinate " + std::to_string(c) +
                                     ", which `held` leaves out");
+  }
+  // The second derivatives of the penalties with a radial kink. A replicate where one is not finite is at its kink, and its
+  // coordinates are held. Near a kink the derivative grows as 1 / |b| and leaves the direction of b free: its ratio to the
+  // information is limited, or that direction is lost to rounding.
+  void add_radial_curvature(const penalty_set& kinked, const std::vector<int>& terms, const optimizers::optimizer_point& x) {
+    constexpr double largest_ratio = 1e8;  // moves the count of a group by about 1e-8 for each coordinate; rounding leaves about 1e-7
+    std::vector<double> diagonal(static_cast<std::size_t>(n_), 0.0), b, d;
+    for (std::size_t q = 0; q < information_.value.size(); ++q)
+      if (information_.row[q] == information_.column[q])
+        diagonal[static_cast<std::size_t>(information_.row[q])] += information_.value[q];
+    std::vector<std::pair<long long, double>> all;
+    for (const int t : terms) {
+      auto& e = kinked.evaluator(t);
+      d.resize(static_cast<std::size_t>(e.tensor_size(2)));
+      const auto finite = [&](const std::vector<double>& at) {
+        if (!e.curvature_off_radial_kink(at.data(), d.data())) std::fill(d.begin(), d.end(), 0.0);
+        return std::all_of(d.begin(), d.end(), [](double v) { return std::isfinite(v); });
+      };
+      const bool smooth = finite(std::vector<double>(static_cast<std::size_t>(e.dim()), 0.0));  // a shape of 1 or more
+      for (const auto& r : kinked.terms()[static_cast<std::size_t>(t)].replicates) {
+        kinked.gather(x, t, r, b);
+        if (!finite(b)) {
+          for (const int j : r) held_[static_cast<std::size_t>(j)] = 1;
+          continue;
+        }
+        double scale = 1.0;
+        if (!smooth) {
+          double information = 0.0, curvature = 0.0;
+          for (const int j : r) information = std::max(information, diagonal[static_cast<std::size_t>(j)]);
+          for_each_penalty_entry(e, 2, d.data(), [&](const int* c, double v) {
+            if (c[0] == c[1]) curvature = std::max(curvature, v);
+          });
+          if (information > 0.0 && curvature > largest_ratio * information) scale = largest_ratio * information / curvature;
+        }
+        for_each_penalty_entry(e, 2, d.data(), [&](const int* c, double v) {
+          const int i = r[static_cast<std::size_t>(c[0])], j = r[static_cast<std::size_t>(c[1])];
+          if (i >= j) all.push_back({static_cast<long long>(j) * n_ + i, scale * v});
+        });
+      }
+    }
+    penalty_ = detail_inner_curvature::sum(penalty_, detail_inner_curvature::merged(std::move(all), n_));
   }
   void factorize() {
     symmetric_entries diagonal;  // every column starts with its diagonal entry
