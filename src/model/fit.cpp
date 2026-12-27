@@ -224,6 +224,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
                                                                  : c.counts().last_inner_failure);
     if (progress.stopped()) o.coefficient_search.value = r.inner_value_at_optimum;
   }
+  o.closed = closed_components(s, o.x);
   o.criterion_gradient = to_numbers(r.optimizer.gradient);
   if (r.outer_hessian_available) o.criterion_hessian = r.outer_hessian;
 
@@ -284,13 +285,20 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
     o.counts.inner_kernels = best->kernels;
     o.at_kink.assign(o.x.size(), 0);
     o.variance.assign(o.x.size(), nan);
+    o.closed = closed_components(s, o.x);
+    // the curvature of the other coefficients: along those of a closed component the likelihood is flat, or has no end
+    std::vector<int> held = s.fixed;
+    for (const closed_component& c : o.closed) held.insert(held.end(), c.coordinates.begin(), c.coordinates.end());
+    std::ranges::sort(held);
+    held.erase(std::ranges::unique(held).begin(), held.end());
     try {
-      engine::factorized_inner_curvature<engine::law_table> k(objective, best->optimizer.point, s.fixed);
+      engine::factorized_inner_curvature<engine::law_table> k(objective, best->optimizer.point, held);
       o.coefficient_pivots = k.pivots();
       o.information = k.log_likelihood_information();
       o.penalty_curvature = k.penalty_curvature();
       for (std::size_t j = 0; j < o.x.size(); ++j)
-        if (s.roles[j] && k.is_held(static_cast<int>(j))) o.at_kink[j] = 1, o.kinks.push_back({static_cast<int>(j)});
+        if (!std::ranges::binary_search(held, static_cast<int>(j)) && k.is_held(static_cast<int>(j)))
+          o.at_kink[j] = 1, o.kinks.push_back({static_cast<int>(j)});
       read_inverse(
           s, o, [&](int j) { return k.inverse_curvature_entry(j, j); },
           [&](const numbers& w) { return k.inverse_curvature_times(w); }, [](const numbers&) { return numbers{}; });
@@ -317,14 +325,17 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
 }
 
 template <class Search>
-fit_outcome search_components(fit_setup& s, const model_description& model, const fit_options& options,
-                              const progress_caller& progress, Search&& search) {
+fit_outcome search_components(fit_setup& s, const fit_options& options, const progress_caller& progress, Search&& search) {
   const auto ended_well = [](const fit_outcome& o) {
     return (!o.criterion_search || optimizers::optimizer_succeeded(o.criterion_search->status)) &&
            o.coefficient_search_ended_well;
   };
+  // An end where a component has closed comes after the others, whatever its value: the criterion falls without end as a
+  // component closes. The likelihood does so only on one value; a move at zero is often its true maximum.
   const auto rank = [&](const fit_outcome& o) {
-    return std::pair(!ended_well(o), std::isfinite(o.value) ? o.value : std::numeric_limits<double>::infinity());
+    const bool closed = o.criterion_search ? !o.closed.empty() : std::ranges::any_of(o.closed, &closed_component::unbounded);
+    return std::pair(!ended_well(o) ? 2 : closed ? 1 : 0,
+                     std::isfinite(o.value) ? o.value : std::numeric_limits<double>::infinity());
   };
   std::optional<fit_outcome> best;
   int tried = 0;
@@ -344,7 +355,7 @@ fit_outcome search_components(fit_setup& s, const model_description& model, cons
   if (!user_ordered && !o.x.empty() && !progress.stopped()) {  // another order takes one more search
     const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(s.model, o.x);
     const std::vector<int> order =
-        components_by_location(model, s.lowered, v.parameters, static_cast<std::size_t>(v.n_params));
+        components_by_location(s.lowered, v.parameters, static_cast<std::size_t>(v.n_params));
     bool sorted = true;
     for (std::size_t k = 0; k < order.size(); ++k)
       if (order[k] != static_cast<int>(k + 1)) sorted = false;
@@ -428,7 +439,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
       return marginal ? maximize_marginal(at, d->plan, options, d->criterion.options, progress)
                       : maximize_likelihood(at, d->plan, options, progress);
     };
-    fit_outcome o = s->lowered.law.components ? search_components(*s, model, options, progress, search) : search(*s);
+    fit_outcome o = s->lowered.law.components ? search_components(*s, options, progress, search) : search(*s);
     o.stopped = progress.stopped();
     if (o.stopped) {  // also when the point kept is of a search that had ended before
       if (o.criterion_search) o.criterion_search->status = optimizers::optimizer_status::stopped_by_request;
@@ -441,6 +452,9 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     d->certificate = make_certificate(*s, o, w);
     write_tables(*s, o, w, *d);
 
+    d->closed.assign(o.x.size(), 0);
+    for (const closed_component& c : o.closed)
+      for (const int j : c.coordinates) d->closed[static_cast<std::size_t>(j)] = 1;
     d->x = std::move(o.x), d->u = std::move(o.u);
     d->at_kink = std::move(o.at_kink);
     d->criterion_hessian = std::move(o.criterion_hessian);

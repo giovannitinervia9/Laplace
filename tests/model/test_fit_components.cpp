@@ -1,4 +1,4 @@
-// fit() on laws with components, from starts that the user gives: against the engine run by hand on the rows of the lowering.
+// fit() on laws with components, on the marginal criterion and from starts that the user gives: against the engine run by hand on the rows of the lowering.
 #include "../../src/model/fitted_model_data.hpp"
 #include "fit_common.hpp"
 
@@ -46,7 +46,8 @@ lm::fitted_model compare(const lm::model_description& m, const lm::data_table& t
   for (const lm::held_coordinate& h : low.held) held.push_back(h.coordinate);
   const hand_fit h(with_compiled_law(low.spec, low.law), {}, {}, outer, held, x);
 
-  const lm::fitted_model f = lm::fit(m, t, {.starts = {start("mu[1]", a), start("mu[2]", b)}});
+  const lm::fitted_model f =
+      lm::fit(m, t, {.method = lm::fit_method::marginal_laplace, .starts = {start("mu[1]", a), start("mu[2]", b)}});
   CAPTURE(f.certificate().reason);
   CHECK(f.certificate().state == lm::certificate_state::converged);
   check_close("criterion", f.criterion().value, h.report.optimizer.value, 1e-12);
@@ -133,7 +134,7 @@ TEST_CASE("fit: two hidden states, whose moves have the sign of the description"
   CHECK(std::fabs(coefficient(f, "transition[2, 1]", "intercept") - std::log(0.3 / 0.7)) < 0.7);
 
   // a start of a move has the sign of the description too
-  const lm::fitted_model again = lm::fit(m, t, {.starts = lm::start_from(f)});
+  const lm::fitted_model again = lm::fit(m, t, {.method = lm::fit_method::marginal_laplace, .starts = lm::start_from(f)});
   CHECK(again.certificate().criterion_search->iterations <= 1);
   check_close("criterion from its own estimates", again.criterion().value, f.criterion().value, 1e-9);
 }

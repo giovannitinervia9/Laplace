@@ -35,6 +35,7 @@ inline constexpr int structured_parameter_limit = 8;  // the parameters of the l
 inline constexpr int vector_value_limit = 12;         // predictors under one parameter of a vector law
 inline constexpr int class_coefficient_limit = 32;    // latent classes: coefficients in a block
 inline constexpr int class_criterion_limit = 8;       // latent classes: hyperparameters and coefficients on the criterion
+inline constexpr int long_chain_criterion_limit = 4;  // a chain with constant moves, of 2 states too: the same, on the criterion
 inline constexpr int break_point_start_limit = 100;   // starts of a break-point fit
 inline constexpr int break_point_places = 5;          // where each break-point may start; more for 5 of them or more
 inline constexpr int joint_coefficient_limit = 16;    // several levels: coefficients of the step, and columns inside it
@@ -134,6 +135,7 @@ class plan_check : public detail_validate::model_check {
                 bool groups = false);
   void read_equation(planned_hyperparameter& h, const term_sum& equation, const check_place& at);
   void read_block(const std::string& name, const coefficient_block& b);
+  void choose_likelihood();
   void choose_route();
   void check_kinks();
   void remark_break_points();

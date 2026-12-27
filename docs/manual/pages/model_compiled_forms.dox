@@ -41,7 +41,7 @@ auto model = laplace::engine::build_row_model(spec, n_params);
 laplace::engine::attach_law(model, *choice.form.operations);
 \endcode
 
-`write_instance` writes in the specification the constants of the law, such as its bounds and its points of mass, and returns the number of its parameters. Its second argument is the dimension of the response.
+`write_instance` writes in the specification the constants of the law, such as its bounds and its points of mass, and returns the number of its parameters. Its second argument is the dimension of the response. A form with components has a second function, `component_start`, which gives the starting values of one component from a sample.
 
 The form described is taken when it is compiled. Two replacements are made:
 

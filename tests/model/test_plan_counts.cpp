@@ -168,6 +168,7 @@ TEST_CASE("plan counts: the limits are those of the engine") {
   CHECK(plan::joint_state_limit == laplace::engine::gas_joint_step_type::max_states);
   CHECK(plan::class_coefficient_limit == laplace::engine::row_stack_local_capacity);
   CHECK(plan::class_criterion_limit == laplace::engine::detail_latent::latent_direction_capacity);
+  CHECK(plan::long_chain_criterion_limit == laplace::engine::row_outer_stack_direction_capacity);
   CHECK(plan::vector_value_limit == laplace::engine::detail_vector::vector_unit_direction_capacity);
 }
 

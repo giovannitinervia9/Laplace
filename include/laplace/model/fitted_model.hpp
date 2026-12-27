@@ -65,9 +65,13 @@ struct certificate_event {
 };
 
 /// \ingroup model_fits
-/// \brief A number on the criterion whose estimate is at the end of its domain.
+/// \brief A number whose estimate is at the end of its domain: one on the criterion, or, with components, one that says that
+/// a component has closed.
+///
+/// With components, `name` is `expected_units` for a component without rows, `probability` for a constant move that never
+/// happens, and `spread` for a component on one value of the response; see \ref model_fits.
 struct boundary_coordinate {
-  std::string owner;                                        ///< the equation and the term, or the block
+  std::string owner;                                        ///< the equation and the term, or the block, or the component
   std::string name;                                         ///< the hyperparameter, or the label of the coefficient
   double value = std::numeric_limits<double>::quiet_NaN();  ///< where the search stopped, on the natural scale
   int direction = 0;                                        ///< 1 or -1: where the criterion no longer changes, on the free scale

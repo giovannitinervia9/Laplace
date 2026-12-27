@@ -69,7 +69,10 @@ TEST_CASE("plan options: options without effect") {
 }
 
 TEST_CASE("plan options: the expected information") {
-  const auto expected = with([](auto& o) { o.determinant_information = lm::information_kind::expected; });
+  const auto expected = with([](auto& o) {
+    o.method = lm::fit_method::marginal_laplace;
+    o.determinant_information = lm::information_kind::expected;
+  });
   const auto refused = [&](const lm::model_description& m, const std::string& part) {
     check_refusal(m, code::unsupported_combination,
                   "option `determinant_information = expected`: it is not available with " + part + ". Leave it out", expected);

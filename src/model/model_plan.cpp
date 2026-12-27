@@ -45,6 +45,7 @@ model_plan plan_check::make() {
   choose_step();
   count();
   assign_roles();
+  choose_likelihood();
   choose_route();
   check_kinks();
   refuse_combinations();

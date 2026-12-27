@@ -130,6 +130,7 @@ struct planned_options {
   std::optional<kink_correction_kind> kink_correction;  ///< not set: no penalty with kinks, or chosen with the integral
   std::optional<kink_integral_kind> kink_integral;      ///< not set: no penalty with kinks, or chosen from their number
   int kink_orthant_limit = 3;                           ///< the most kinks for which the sum over orthants is used
+  int restarts = 1;                                     ///< the automatic starts of a law with components, each searched to its end
   bool operator==(const planned_options&) const = default;
 };
 

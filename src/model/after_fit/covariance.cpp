@@ -49,7 +49,8 @@ coefficient_curvature::coefficient_curvature(const fitted_model_data& f) : left_
   if (static_cast<std::ptrdiff_t>(f.certificate.coefficients_at_kink.size()) != std::ranges::count(f.at_kink, 1))
     refuse("a sum of coefficients is at the kink of its penalty: their covariance is not computed in this version");
   const int n = static_cast<int>(f.x.size());
-  for (std::size_t j = 0; j < left_out_.size(); ++j) left_out_[j] = f.roles[j] != coordinate_role::integrated || f.at_kink[j];
+  for (std::size_t j = 0; j < left_out_.size(); ++j)
+    left_out_[j] = f.roles[j] != coordinate_role::integrated || f.at_kink[j] || f.closed[j];
   engine::symmetric_entries diagonal{.n = n, .row = {}, .column = {}, .value = {}};  // every column starts with its own
   for (int j = 0; j < n; ++j) diagonal.row.push_back(j), diagonal.column.push_back(j), diagonal.value.push_back(0.0);
   using engine::detail_inner_curvature::sum;

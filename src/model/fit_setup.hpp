@@ -45,10 +45,11 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
                                                              const lowered_penalties& penalties, bool likelihood);
 
 // Starts of a law with components, from the response alone: `options.restarts` of them, one without it. The first one gives
-// every component an equal share of the rows, by the size of the response. Throws a model_error with `missing_statement`
-// when the first start does not exist; a later one that does not is left out.
-std::vector<numbers> component_start_values(const model_description& model, const data_table& data,
-                                            const lowered_model& low, const fit_options& options);
+// every component an equal share of the rows, by the size of the response or, when no component has a location of its own, by
+// its distance from the median, and `form`, the compiled form of the law, gives the start of a component from its share. Throws a model_error with `missing_statement` when the first start does not exist;
+// a later one that does not is left out.
+std::vector<numbers> component_start_values(const data_table& data, const lowered_model& low,
+                                            const distrib_compiled_form& form, const fit_options& options);
 
 // The coordinates of the same model after the component order[k - 1] has become the component k (counted from one). None where
 // the components have different coefficients, or one held or with a law: their numbers then mean something.
@@ -57,8 +58,7 @@ std::optional<numbers> reorder_components(const lowered_model& low, const lowere
 
 // The order of the components by increasing mean over the rows of the first location parameter of the law; `parameters` are
 // the natural parameters of the rows, row by row, `n_params` for each.
-std::vector<int> components_by_location(const model_description& model, const lowered_model& low, const numbers& parameters,
-                                        std::size_t n_params);
+std::vector<int> components_by_location(const lowered_model& low, const numbers& parameters, std::size_t n_params);
 
 // The probabilities whose log-ratios against the last one are given, the last one included, and their standard errors from the
 // covariance of the log-ratios, by columns: with p the probabilities, Var(p_a) = sum_bc p_a (d_ab - p_b) p_a (d_ac - p_c) C_bc.
@@ -66,6 +66,21 @@ struct probability_estimates {
   numbers value, error;
 };
 probability_estimates probabilities_of_ratios(const numbers& ratios, const numbers& covariance);
+
+// A component of the law that has closed at the end of a search.
+struct closed_component {
+  enum class how { empty, move_at_zero, one_value };
+  how closed = how::empty;
+  int component = 0;             // counted from one; for a move, the state left
+  int to = 0;                    // for a move, the state reached
+  double value = 0.0;            // the expected units, the probability of the move, or the spread
+  bool unbounded = false;        // the likelihood grows without end there
+  std::vector<int> coordinates;  // those that no longer mean anything
+};
+
+// The components without expected units, the constant moves that are not expected to happen once, and the components that
+// have closed on one value of the response, or on rows that they fit exactly. None for a law without components.
+std::vector<closed_component> closed_components(const fit_setup& s, const numbers& x);
 
 // What the engine leaves at the end of a fit.
 struct fit_outcome {
@@ -85,6 +100,7 @@ struct fit_outcome {
   std::vector<int> boundary_index;            // in u
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
+  std::vector<closed_component> closed;       // of a law with components
   numbers centred_variance;                   // of each centred constant, the hyperparameters fixed
   std::vector<numbers> centred_slope;         // its derivative in u
   std::map<int, numbers> ratio_columns;       // columns of the inverse curvature for integrated ratio coordinates

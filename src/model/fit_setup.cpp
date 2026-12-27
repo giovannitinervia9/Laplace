@@ -214,7 +214,9 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
   const lowered_model& low = s.lowered;
   if (low.law.components && low.nonlinear_terms.empty()) {
     try {
-      s.starts = component_start_values(model, data, low, options);
+      fit_options planned = options;
+      planned.restarts = plan.options.restarts;
+      s.starts = component_start_values(data, low, find_compiled_form(low.law, s.form_request).form, planned);
     } catch (const model_error& e) {
       if (e.code() != code::missing_statement || options.starts.empty()) throw;
       s.starts = {numbers(low.coordinates.size(), 0.0)};

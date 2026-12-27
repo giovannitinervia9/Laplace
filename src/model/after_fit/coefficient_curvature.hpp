@@ -11,7 +11,7 @@
 namespace laplace::model::detail_fit {
 
 // P, the inverse of the information plus the curvature of the penalties on the integrated coefficients that are not at a
-// kink, and zero on the others.
+// kink nor of a component that has closed, and zero on the others.
 class coefficient_curvature {
  public:
   // Throws a model_error (`not_applicable`) if the matrix has no factor, or if a sum of coefficients is at its kink.

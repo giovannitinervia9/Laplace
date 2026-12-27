@@ -53,16 +53,18 @@ where \f$\mathrm{sd}_0\f$ is the starting standard deviation of a coefficient, w
 
 `fit_options::starts` replaces any of these values. A start is named as in the tables: the equation, the term, and the label of the coefficient or the name of the hyperparameter. The name of a hyperparameter of a part, such as one curve of a smooth by a factor, is preceded by the part and a comma. `start_from()` returns the estimates of a fit as the starts of another.
 
-A mixture, latent classes or hidden states with \f$K\f$ components start from the response. The rows are sorted by the response and cut into \f$K\f$ equal shares; with latent classes, whole levels are sorted by the median of their responses. In each share, the law without components computes its own start for a model of constants, giving the constants of component \f$k\f$ on their links less the mean of the offset. A coefficient that several components share starts from the mean of their values. The other coefficients, including the log-ratios of weights and moves, start at zero: equal weights and all moves of a state equally likely. The law without components must be among the compiled ones, and a formula or a curve in a law with components needs `starts`.
+A mixture, latent classes or hidden states with \f$K\f$ components start from the response. The rows are sorted by the response and cut into \f$K\f$ equal shares; with latent classes, whole levels are sorted by the median of their responses. When no component has a constant of its own in its location, as in a mixture of two spreads around one mean, they are sorted by the distance from the median instead. In each share, the law of one component computes its own starting values from the responses, giving the constants of component \f$k\f$ on their links less the mean of the offset. A coefficient that several components share starts from the mean of their values. The other coefficients, including the log-ratios of weights and moves, start at zero: equal weights and all moves of a state equally likely. The compiled form with components computes them, so the law without components need not be compiled. A formula or a curve in a law with components needs `starts`.
 
-The likelihood of a model with components can have several maxima, and one search finds the one near its start. `fit_options::restarts` gives the number of starts, 1 when not given. For start \f$s = 2, 3, \dots\f$, the shares are proportional to \f$\exp(0.7 z_k)\f$, which are also its weights, and the log-ratios of moves are \f$2 z\f$. Here \f$z\f$ are independent standard normal numbers from `fit_options::seed` plus \f$s - 1\f$, where `seed` is 100 when not given, drawn by the same generator on every platform. A start that cannot be computed is left out. Each start is searched to its end, the fit with the lowest criterion is kept, and `fit_certificate::starts_tried` counts the searches.
+The likelihood of a model with components can have several maxima, and one search finds the one near its start. `fit_options::restarts` gives the number of starts; when it is not given, the number is `planned_options::restarts` (\ref model_plans "the plan"). For start \f$s = 2, 3, \dots\f$, the shares are proportional to \f$\exp(0.7 z_k)\f$, which are also its weights, and the log-ratios of moves are \f$2 z\f$. Here \f$z\f$ are independent standard normal numbers from `fit_options::seed` plus \f$s - 1\f$, where `seed` is 100 when not given, drawn by the same generator on every platform. A start that cannot be computed is left out. Each start is searched to its end, the fit with the lowest criterion is kept, and `fit_certificate::starts_tried` counts the searches. An end where a component has closed, as the certificate defines it, is kept only if every other search failed or closed too. On the marginal criterion all three forms of closing count, on the likelihood only the closing on one value.
 
-`starts` replaces any of these numbers in every start. Two components that start equal are refused: the derivatives do not tell them apart, and the search would keep them equal. Shares by the size of the response cannot separate components that differ only in a slope or in their spread.
+`starts` replaces any of these numbers in every start. Two components that start equal are refused: the derivatives do not tell them apart, and the search would keep them equal. These shares cannot separate components that differ only in a slope.
+
+The steps of a search take the observed information of the log-likelihood, and the expected one where that is not positive definite. For a mixture of a continuous law the expected information needs an integral for each row, so a likelihood fit of such a mixture takes the observed one alone. `fit_options::inner_curvature` replaces this choice, and `planned_options::inner_curvature` shows it.
 
 \code{.cpp}
 m.response("count", lm::named_distrib("poisson").mixture(2));
 m.parameter("mu").per_component() = lm::intercept_term();
-const lm::fitted_model f = lm::fit(m, data, {.restarts = 5});
+const lm::fitted_model f = lm::fit(m, data, {.restarts = 20});
 \endcode
 
 ## The tables
@@ -77,7 +79,7 @@ with the sums over the log-ratios of the set; the standard errors are NaN when s
 
 `row_table()` has a row for each row of the data that the fit used: its number in the data, the parameters of the law at the estimates and the log-density of the response. With weights equal to one and no latent classes, the log-densities sum to `conditional_log_likelihood()`.
 
-With components, the coefficients have the equations that \ref model_lowering "the lowering" names, such as `mu[2]`, `component_weight[1]` and `transition[1, 2]`. The numbers of the last two are logarithms of ratios of probabilities, as the description has them. The components are numbered by increasing mean, over the rows, of the first location parameter of the law. They keep the order of the starts when `starts` gives a number in the equation of a component, a weight or a move. They also keep it when the components cannot be exchanged: when they have different equations, or when one of them has a coefficient held or with a law. `row_table()` has the parameters of every component, without the weights, the moves and the probabilities of the states. Its `log_density` is that of the mixture, and with hidden states it is given the past of the series.
+With components, the coefficients have the equations that \ref model_lowering "the lowering" names, such as `mu[2]`, `component_weight[1]` and `transition[1, 2]`. The numbers of the last two are logarithms of ratios of probabilities, as the description has them. The components are numbered by increasing mean, over the rows, of the location parameter of the law. They keep the order of the starts when `starts` gives a number in the equation of a component, a weight or a move. They also keep it when the components cannot be exchanged: when they have different equations, or when one of them has a coefficient held or with a law. `row_table()` has the parameters of every component, without the weights, the moves and the probabilities of the states. Its `log_density` is that of the mixture, and with hidden states it is given the past of the series.
 
 The standard error of an integrated coefficient is the square root of a diagonal entry of \f$P = (\mathcal I + H_S)^{-1}\f$, with \f$H_S\f$ the second derivative of the penalties. It holds the numbers on the criterion at their estimates. The standard error of a number on the criterion comes from the inverse \f$W\f$ of the second derivative of the criterion, and is carried to the natural scale by the derivative of the map.
 
@@ -92,13 +94,23 @@ A standard error is NaN when it does not exist: for a held value, a coefficient 
 | State | Meaning |
 |---|---|
 | `converged` | the searches converged, and the curvature in the coefficients and that of the criterion are positive definite |
-| `boundary` | as `converged`, but the criterion no longer changes along some coordinates, listed in `boundary` |
+| `boundary` | as `converged`, but the criterion no longer changes along some coordinates or a component has closed; both are listed in `boundary` |
 | `not_converged` | a search ended before a minimum, or the progress function asked to stop |
 | `unknown` | the searches ended well, but one of the matrices has no factor, or the data and the penalties leave some coefficients free |
 
 `reason` is a sentence, and `events` counts what happened on the way and the tables do not show: steps with a modified curvature, integrals that were approximated, points where the criterion had no value.
 
 A standard deviation that goes to zero, or a smooth that becomes a straight line, has its free coordinate going to infinity, and the criterion becomes flat. Let \f$g\f$ and \f$h\f$ be the first and second derivatives of the criterion \f$V\f$ in the coordinate \f$u_a\f$ and \f$\tau\f$ the tolerance of the search. The coordinate is at a boundary if \f$h < 200 \tau\f$ and \f$V\f$ at \f$u_a - 2 \operatorname{sign}(g)\f$ is at most \f$V(u) + 10 \tau\f$. The second derivative of the criterion is then checked without that coordinate.
+
+With components, a component can close. The table `boundary` of the certificate then has a line:
+
+| `name` | `owner` | When |
+|---|---|---|
+| `expected_units` | `component 2`, `class 2` or `state 2` | fewer than 0.05 units are expected in the component: the sum over the rows of the probabilities of the component given the data; with latent classes, over the groups |
+| `probability` | `transition[1, 2]` | with constant transitions: the probability of the move times the units expected in the state that it leaves is below 0.05 |
+| `spread` | as the first | continuous laws without points of mass, censoring or bounds by row: the spread of the component is below \f$10^{-6}\f$ standard deviations of the response, or below 0.05 standard deviations when all the rows that belong to it with a probability above \f$1/2\f$ have one value |
+
+The spread is \f$\exp(-A)\f$, with \f$A\f$ the mean over the rows of the log-density of the component, weighted by the probabilities of the component. For a Gaussian law it is \f$\sigma \sqrt{2 \pi e}\f$. It has the unit of the response, so the unit does not change the answer. The first two give the state `boundary` when the searches ended well. The third gives `not_converged`: the likelihood grows without end there and has no maximum. On the likelihood route the standard errors of the other coefficients hold those of a closed component fixed. Those of the closed component are NaN with the state `boundary` in `coefficient_table()`. `reason` names the component. A maximum with a small standard deviation on a few rows with different values is a maximum like the others, and is not marked.
 
 The penalty \f$\tfrac{\lambda}{2} b^\top S b\f$ is computed on \f$b - N N^\top b\f$, where the columns of \f$N\f$ are an orthonormal basis of the coefficients that no matrix of the block penalizes: the weight \f$\lambda\f$ of a straight line would otherwise multiply the rounding of \f$S b\f$. What is left of the rounding still grows with \f$\lambda\f$, so a search that takes a very long step in \f$\log \lambda\f$ can end as `not_converged`. A surface that is flat in one direction only keeps the rounding of that direction.
 

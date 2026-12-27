@@ -848,7 +848,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_validate_identify.cpp
   model/test_plan_models.cpp model/test_plan_law.cpp model/test_plan_counts.cpp
-  model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_options.cpp
+  model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
   model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp
@@ -912,7 +912,7 @@ add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)
 if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
   set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
     model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
-    model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp
+    model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp model/test_fit_component_own_start.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
@@ -933,11 +933,18 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
-      model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
+      model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
       model/test_inference_components.cpp)
+    if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
+      set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
+    endif()
   endif()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp)
+  endif()
+  if("poisson-mixture3" IN_LIST LAPLACE_LAW_UNIT_NAMES
+      AND "poisson-regime3" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp ${laplace_tests_fit_sources})

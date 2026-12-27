@@ -90,7 +90,9 @@ void check_auto_against_user(const lm::model_description& m, const lm::data_tabl
   const lm::fitted_model g = lm::fit(m, t, {.starts = {start("mu[1]", a), start("mu[2]", b)}});
   CAPTURE(f.certificate().reason);
   CHECK(f.certificate().state == lm::certificate_state::converged);
-  CHECK(f.certificate().starts_tried == 1);
+  CHECK(f.plan().options.restarts == 5);
+  CHECK(f.certificate().starts_tried <= 5);
+  CHECK(g.certificate().starts_tried == 1);
   check_close("criterion", f.criterion().value, g.criterion().value, 1e-9);
   check_close("mu[1]", constant(f, "mu[1]"), constant(g, "mu[1]"), 1e-5);
   check_close("mu[2]", constant(f, "mu[2]"), constant(g, "mu[2]"), 1e-5);
@@ -110,7 +112,7 @@ TEST_CASE("fit: automatic starts on mixture, latent classes and hidden states") 
 TEST_CASE("fit: restarts on a mixture are reproducible and no worse than one start") {
   const lm::data_table t = mixture_data();
   const lm::model_description m = two_means(lm::named_distrib("poisson").mixture(2));
-  const lm::fitted_model one = lm::fit(m, t);
+  const lm::fitted_model one = lm::fit(m, t, {.restarts = 1});
   const lm::fitted_model r1 = lm::fit(m, t, {.restarts = 3});
   const lm::fitted_model r2 = lm::fit(m, t, {.restarts = 3});
   CHECK(r1.certificate().state == lm::certificate_state::converged);
@@ -187,7 +189,7 @@ TEST_CASE("fit: the components are numbered by their mean over all the rows, not
   lm::model_description m;
   m.response("count", lm::named_distrib("poisson").latent_classes(2, {.by = "g"}));
   m.parameter("mu").per_component() = lm::intercept_term() + lm::linear_term("x");
-  const lm::fitted_model f = lm::fit(m, t);
+  const lm::fitted_model f = lm::fit(m, t, {.restarts = 1});
   const lm::fitted_model low_first = lm::fit(m, t, {.starts = {start("mu[1]", 0.0), start("mu[2]", 1.4)}});
   CHECK(f.certificate().state == lm::certificate_state::converged);
   CHECK(f.certificate().starts_tried == 1);

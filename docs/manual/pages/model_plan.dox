@@ -70,6 +70,8 @@ A coefficient is integrated by the Laplace approximation or is on the marginal c
 
 A coefficient of a block with \ref laplace::model::flat_law "flat_law()" is integrated when it feeds a location in one of its equations, and on the criterion otherwise, unless `role()` says it.
 
+With a mixture, latent classes or hidden states, when no hyperparameter is estimated, `fit_options::method` is not given and the user has put no coefficient on the criterion, every coefficient is integrated and the fit maximizes the likelihood. The marginal criterion of such a model has no minimum: the integral over the coefficients of a component grows without end as the component loses its rows. A standard deviation is then estimated by maximum likelihood. For a Gaussian component it is \f$\sqrt{\mathrm{RSS}/n}\f$, with \f$\mathrm{RSS}\f$ the sum over the rows of the squared residuals times the probabilities of the component, and \f$n\f$ the sum of these probabilities; there is no correction for the coefficients of the mean, which in a Gaussian law without components the marginal criterion makes by dividing by \f$n\f$ minus their number. `remarks` says it. Roles given by the user, or `method = marginal_laplace`, keep the criterion, and `remarks` then says that it has no minimum. The values of what the two routes minimize are not comparable.
+
 The coefficients of the equation of a hyperparameter are on the criterion in its place, and count there instead of it. `planned_hyperparameter::terms` names their terms, which are in `terms` under the name of the block and of the hyperparameter, such as `u.sd[1]`.
 
 The constant, the starting value and the terms inside the step of a recursion have the role of the parameter whose level they move.
@@ -121,6 +123,7 @@ Beyond the limits of \ref model_validation "validate()":
 | linear predictors under one parameter of the law of a vector | 12 |
 | coefficients of latent classes: those outside groupings and those of one level | 32 |
 | hyperparameters and coefficients on the criterion with latent classes | 8 |
+| hyperparameters and coefficients on the criterion with hidden states whose transitions are constant | 4 |
 | `joint_levels`: coefficients of the recursion; columns inside the steps; sum of the largest lags of the levels | 16; 16; 8 |
 
 The terms of an equation that are linear in their coefficients share one linear predictor. Each formula, curve or smooth of a value is a node, and one more adds them to each other or to the predictor. A chain of \f$K\f$ states uses \f$K - 1\f$ linear predictors for the states, and \f$K\f$ components use \f$K - 1\f$ for their weights. Components that read the same declared value share its linear predictor, even when their links differ. Without components, two parameters of the law that read it use one each.
@@ -140,6 +143,10 @@ Candidates need a rule in `fit_options::selection`, and a rule needs candidates.
 | `cross_validation()` | a score-driven recursion, hidden states, latent classes or a Box-Cox response; fewer than 2 parts, or more than there are rows, or levels of `by` |
 
 `marginal_aic` and `marginal_bic` are refused as names: they count the same parameters for every candidate, so they order the candidates as the marginal criterion does. The column `by` of a cross-validation is a factor, and its missing values are treated like those of the columns of the model. `one_standard_error` takes the strongest of several values, and with candidates for two hyperparameters none is the strongest: it is refused.
+
+## Options
+
+`planned_options::restarts` is the number of automatic starts when `fit_options::restarts` is not set. It is 5 for a law with components on the likelihood, 10 for three or four hidden states on the likelihood, and 1 in every other case: on the marginal criterion, when a start of the user names the equation of a component, a weight or a transition, and for a law without components.
 
 ## What is refused
 

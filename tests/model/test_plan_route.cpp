@@ -230,8 +230,9 @@ TEST_CASE("plan route: latent classes hold 8 numbers on the criterion") {
     m.parameter("theta") = sum;
     return m;
   };
-  CHECK(count_of(plan_of(of(6)), "numbers on the criterion") == 8);
+  CHECK(count_of(plan_of(of(6), small_table(), marginal), "numbers on the criterion") == 8);
   check_refusal(of(7), code::capacity_exceeded,
                 "latent classes hold 8 numbers on the criterion, and here 0 estimated hyperparameters and 9 coefficients "
-                "on the criterion");
+                "on the criterion",
+                marginal);
 }

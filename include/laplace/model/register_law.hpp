@@ -157,6 +157,21 @@ struct form_of<distrib::censored_distrib<distrib::unit_truncated_distrib<D>>> {
   }
 };
 
+// The law of one component of a form, with the window that the form has around the components; void without components.
+template <class T>
+struct one_component {
+  using type = void;
+};
+template <class D, int K>
+struct one_component<distrib::finite_mixture_distrib<D, K>> {
+  using type = D;
+};
+template <class D>
+  requires(!std::is_void_v<typename one_component<D>::type>)
+struct one_component<distrib::censored_distrib<distrib::unit_truncated_distrib<D>>> {
+  using type = distrib::censored_distrib<distrib::unit_truncated_distrib<typename one_component<D>::type>>;
+};
+
 // the parameters by which add_form() compares a law with its entry
 template <class D>
 std::vector<std::string> parameter_names() {
@@ -218,6 +233,15 @@ bool enter_law_form(const std::string& name) {
     spec.response_dimension = dimension;
     return detail_register::write_law(read::instance(law, dimension), spec);
   };
+  using component = typename detail_register::one_component<T>::type;
+  if constexpr (!std::is_void_v<component>) {
+    if constexpr (engine::detail_inner_start::distrib_declares_start<typename read::law>)
+      f.component_start = [](const distrib_description& law, const std::vector<double>& y, const std::vector<double>& data) {
+        const auto theta = distrib::distrib_param_values(
+            distrib::distrib_start_value(detail_register::form_of<component>::instance(law, 1), y, data));
+        return std::vector<double>(theta.begin(), theta.end());
+      };
+  }
   distrib_catalogue().add_form(name, std::move(f));
   return true;
 }

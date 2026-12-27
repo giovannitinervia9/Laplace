@@ -32,7 +32,7 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 | Coefficient | Its row and column |
 |---|---|
 | integrated | the covariances |
-| at the kink of its penalty, or not determined by the data | NaN; the others are computed with the coefficient at its kink held there |
+| at the kink of its penalty, of a component that has closed, or not determined by the data | NaN; the others are computed with the coefficient at its kink, or of the closed component, held there |
 | held, or on the criterion | none |
 
 `terms` restricts the matrix to some terms, by the names of the column `term`; a name takes the term in every equation that has it. The matrix has 8 bytes per entry, so a model with many levels needs this argument. A penalty on sums of coefficients with one of the sums at its kink is refused.

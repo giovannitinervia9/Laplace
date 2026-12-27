@@ -80,7 +80,12 @@ struct distrib_compiled_form {
   /// Writes in `spec` the instance of the law that a description gives, with its constant bounds and points of mass, for
   /// a response of the given dimension, and returns the number of parameters of the instance.
   std::function<int(const distrib_description&, int, engine::row_model_spec&)> write_instance;
-  /// \brief Whether two are the same, `write_instance` left out.
+  /// A form with components: the starting values of one component, from the responses of some rows and their data fields,
+  /// row by row. They are the parameters of the law without components, in its order and on the scale that it reads. Empty
+  /// for a form without components and for a law that computes no start.
+  std::function<std::vector<double>(const distrib_description&, const std::vector<double>&, const std::vector<double>&)>
+      component_start{};
+  /// \brief Whether two are the same, the functions left out.
   bool operator==(const distrib_compiled_form& o) const {
     return form == o.form && capabilities == o.capabilities && operations == o.operations && devices == o.devices &&
            law_parameters == o.law_parameters;

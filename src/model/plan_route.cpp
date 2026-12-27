@@ -403,6 +403,24 @@ void plan_check::read_equation(planned_hyperparameter& h, const term_sum& equati
 
 // ---------------------------------------------------------------- what is maximized
 
+// As a component empties, the integral over its coefficients grows without end, and the criterion falls: with nothing else
+// that needs it, a law with components is fitted by maximum likelihood.
+void plan_check::choose_likelihood() {
+  if (component_count() == 0 || options_.method || estimated_ > 0 || on_criterion_ == 0) return;
+  const auto chosen = [](const planned_term& t) { return t.role == on_criterion && t.reason == by_user; };
+  if (std::ranges::any_of(plan_.terms, chosen)) return;
+  // a hyperparameter with an equation is estimated through its coefficients
+  const auto estimated = [](const planned_hyperparameter& h) { return h.state == hyper_state::estimate; };
+  if (std::ranges::any_of(plan_.hyperparameters, estimated)) return;
+  for (planned_term& t : plan_.terms)
+    if (t.role == on_criterion) t.role = integrated, t.reason = "a law with components is fitted by maximum likelihood";
+  on_criterion_ = 0;
+  plan_.remarks.push_back(
+      "The law has components and no hyperparameter is estimated: every coefficient is fitted by maximum likelihood. A "
+      "standard deviation is then the root of the mean of the squared residuals, without the correction for the coefficients "
+      "of the mean that the marginal criterion gives.");
+}
+
 void plan_check::choose_route() {
   const std::string criterion = number_of(estimated_, "estimated hyperparameter") + " and " +
                                 number_of(on_criterion_, "coefficient") + " on the criterion";
@@ -417,7 +435,9 @@ void plan_check::choose_route() {
   const bool something = estimated_ + on_criterion_ > 0;
   if (!options_.method) {
     plan_.route = something ? fit_route::marginal_criterion : fit_route::penalized_likelihood;
-    plan_.route_reason = something ? criterion : "no hyperparameter is estimated and no coefficient is on the criterion";
+    plan_.route_reason = something               ? criterion
+                         : component_count() > 0 ? "the law has components and no hyperparameter is estimated"
+                                                 : "no hyperparameter is estimated and no coefficient is on the criterion";
   } else {
     plan_.route = options_.method == fit_method::penalized_likelihood ? fit_route::penalized_likelihood
                                                                      : fit_route::marginal_criterion;
@@ -441,6 +461,17 @@ void plan_check::choose_route() {
   if (classes_ && estimated_ + on_criterion_ > class_criterion_limit)
     refuse(code::capacity_exceeded, {},
            "latent classes hold " + std::to_string(class_criterion_limit) + " numbers on the criterion, and here " + criterion);
+  // the pass of a chain with constant moves; every limit of the criterion on such a chain is here
+  if (plan_.step == recursion_step_choice::several_states && estimated_ + on_criterion_ > long_chain_criterion_limit)
+    refuse(code::capacity_exceeded, {},
+           "a chain of hidden states with constant transitions holds " + std::to_string(long_chain_criterion_limit) +
+               " numbers on the criterion in this version, and here " + criterion,
+           estimated_ == 0 ? "Leave `method` and the roles out: the model is then fitted by maximum likelihood"
+                           : "Hold the hyperparameters, and the model is fitted by maximum likelihood; or use fewer hidden "
+                             "states; or give the coefficients the role `integrated`, and starts by hand");
+  if (component_count() > 0)
+    plan_.remarks.push_back("The marginal criterion of a law with components has no minimum: it falls without end as a component "
+                            "empties, and the fit looks for a minimum with every component in use.");
   if (estimated_ + on_criterion_ > 10)
     plan_.remarks.push_back("The criterion is maximized over " + std::to_string(estimated_ + on_criterion_) +
                             " numbers, which takes many evaluations.");
@@ -576,6 +607,8 @@ void plan_check::choose_options() {
              "the marginal criterion fixes it at `observed_else_expected`", "Leave it out");
     else if (p.inner_curvature == curvature_kind::expected && !part_without_expected().empty())
       not_available("inner_curvature = expected", part_without_expected());
+  } else if (approximated && !marginal && has_component(component_kind::mixture) && entry_->kind == distrib_value_kind::continuous) {
+    p.inner_curvature = curvature_kind::observed;  // the expected information of these mixtures is an integral for each row
   }
 
   const bool kinks = !kinks_.empty();
@@ -675,6 +708,7 @@ void plan_check::choose_starts() {
     return std::ranges::any_of(options_.starts, [&](const start_value& s) { return s.parameter == equation; });
   };
   std::string without;
+  bool curves = false;  // in an equation: the model then starts from the law, at one point
   for (const law_row& row : rows_) {
     if (row.held) continue;
     bool nonlinear = false;
@@ -707,6 +741,7 @@ void plan_check::choose_starts() {
       }
     };
     if (row.terms()) walk(*row.terms(), row.name);
+    curves = curves || nonlinear;
     if (nonlinear) continue;
     const start_origin origin = by_hand(row.name)         ? start_origin::user
                                 : component_count() > 0   ? start_origin::components
@@ -719,6 +754,17 @@ void plan_check::choose_starts() {
     refuse(code::missing_statement, {},
            quoted(entry_->name) + " computes no starting values, and none is given for " + without,
            "Give a start for the constant of each parameter");
+
+  if (component_count() == 0 || curves) return;
+  const bool component_given =
+      std::ranges::any_of(options_.starts, [](const start_value& s) { return s.parameter.find('[') != std::string::npos; });
+  const bool likelihood = plan_.route == fit_route::penalized_likelihood;
+  plan_.options.restarts = options_.restarts.value_or(!likelihood || component_given       ? 1
+                                                      : chain_ && component_count() >= 3 ? 10
+                                                                                          : 5);
+  if (plan_.options.restarts > 1)
+    plan_.remarks.push_back("The search runs from " + std::to_string(plan_.options.restarts) +
+                            " automatic starts, and the best end is kept.");
 }
 
 }  // namespace laplace::model::detail_plan

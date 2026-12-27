@@ -73,6 +73,33 @@ std::string listed(const std::vector<std::string>& names) {
   return text;
 }
 
+// What has closed, for the table and for the sentence.
+boundary_coordinate table_entry(const closed_component& c, component_kind kind) {
+  using enum closed_component::how;
+  const std::string k = std::to_string(c.component);
+  if (c.closed == move_at_zero)
+    return {.owner = "transition[" + k + ", " + std::to_string(c.to) + "]", .name = "probability", .value = c.value, .direction = -1};
+  const char* const word = kind == component_kind::hidden_states    ? "state "
+                           : kind == component_kind::latent_classes ? "class "
+                                                                    : "component ";
+  return {.owner = word + k, .name = c.closed == empty ? "expected_units" : "spread", .value = c.value, .direction = -1};
+}
+
+std::string closed_text(const std::vector<closed_component>& closed, component_kind kind) {
+  using enum closed_component::how;
+  std::string text;
+  for (const closed_component& c : closed) {
+    const std::string owner = table_entry(c, kind).owner;
+    text += ". ";
+    if (c.closed == empty) text += "The " + owner + " is empty: " + number_text(c.value) + " units are expected in it";
+    else if (c.closed == move_at_zero) text += "The move " + owner + " never happens: its probability is " + number_text(c.value);
+    else
+      text += "The " + owner + " has closed on one value of the response, or on rows that it fits exactly: the likelihood grows "
+              "without end there, and has no maximum";
+  }
+  return text;
+}
+
 std::string ending_text(const search_summary& s, const char* over) {
   return "The search over " + std::string(over) + " ended with the status " + quoted(s.status) + " after " +
          std::to_string(s.iterations) + (s.iterations == 1 ? " step" : " steps") +
@@ -154,6 +181,8 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     }
   }
   c.boundary = o.boundary;
+  const component_kind kind = s.lowered.law.components ? s.lowered.law.components->kind : component_kind::mixture;
+  for (const closed_component& e : o.closed) c.boundary.push_back(table_entry(e, kind));
   for (const std::vector<int>& k : o.kinks) {
     std::string text;
     for (const int j : k)
@@ -196,6 +225,12 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                    "so there are no standard errors");
   } else {
     say(converged, marginal ? "The criterion has a minimum at the estimate" : "The penalized likelihood has a maximum at the estimate");
+  }
+  if (!o.closed.empty()) {
+    c.reason.pop_back();  // the full stop
+    c.reason += closed_text(o.closed, kind) + ".";
+    if (std::ranges::any_of(o.closed, &closed_component::unbounded)) c.state = not_converged;
+    else if (c.state == converged) c.state = boundary;
   }
   return c;
 }

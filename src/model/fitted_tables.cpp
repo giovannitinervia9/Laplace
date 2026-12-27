@@ -55,6 +55,8 @@ struct table_writer {
       error[j] = error_of_u(a);
       if (boundary.contains(static_cast<int>(a))) state[j] = "boundary";
     }
+    for (const closed_component& c : o.closed)
+      for (const int j : c.coordinates) error[static_cast<std::size_t>(j)] = nan, state[static_cast<std::size_t>(j)] = "boundary";
     for (std::size_t k = 0; k < s.centred.size(); ++k) {
       const centred_intercept& c = s.centred[k];
       const auto j = static_cast<std::size_t>(c.coordinate);

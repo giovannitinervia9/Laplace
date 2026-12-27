@@ -6,7 +6,6 @@
 
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
-#include <laplace/model/link_value.hpp>
 #include <laplace/model/plain_lowering.hpp>
 
 #include <algorithm>
@@ -35,20 +34,40 @@ using coordinate_key = std::tuple<std::string, std::string, std::string>;  // eq
 
 struct start_unit {
   double size = 0.0;
-  std::vector<std::int64_t> rows;
+  std::vector<std::size_t> rows;  // by place in the model
 };
 
-// The constant coordinate of parameter p: an intercept coordinate that feeds p, choosing the one with fewest parameters.
+// The constant that feeds parameter p, if any; validate() refuses a second one.
 std::optional<std::size_t> constant_of(const lowered_model& low, int p) {
-  std::optional<std::size_t> best;
   for (const lowered_term& t : low.terms) {
     if (t.grouping >= 0 || !t.source || !std::holds_alternative<intercept_content>(t.source->content)) continue;
     const auto j = static_cast<std::size_t>(t.first);
-    const auto& params = low.coordinates[j].parameters;
-    if (std::ranges::find(params, p) == params.end()) continue;
-    if (!best || params.size() < low.coordinates[*best].parameters.size()) best = j;
+    if (std::ranges::find(low.coordinates[j].parameters, p) != low.coordinates[j].parameters.end()) return j;
   }
-  return best;
+  return std::nullopt;
+}
+
+// The parameter that orders the components: the location, or the first one of a law without it.
+std::string ordering_parameter(const lowered_model& low) {
+  const std::vector<described_parameter> described = described_parameters(low.law, {});
+  const auto loc = std::ranges::find(described, true, &described_parameter::location);
+  return (loc != described.end() ? *loc : described.front()).name;
+}
+
+// Whether a component has a location of its own.
+bool own_locations(const lowered_model& low) {
+  const std::string name = ordering_parameter(low);
+  for (std::size_t p = 0; p < low.parameters.size(); ++p) {
+    if (low.parameters[p].name != name || low.parameters[p].component <= 0) continue;
+    const auto j = constant_of(low, static_cast<int>(p));
+    if (j && low.coordinates[*j].parameters.size() == 1) return true;
+  }
+  return false;
+}
+
+double median_of_sorted(const numbers& v) {
+  const std::size_t m = v.size();
+  return m % 2 == 1 ? v[m / 2] : 0.5 * (v[m / 2 - 1] + v[m / 2]);
 }
 
 // The mean over the rows of the offset of the linear predictor that feeds parameter p; 0 when there is none.
@@ -89,8 +108,8 @@ std::optional<std::string> permuted_equation(const std::string& e, const std::ve
 
 }  // namespace
 
-std::vector<numbers> component_start_values(const model_description& model, const data_table& data,
-                                            const lowered_model& low, const fit_options& options) {
+std::vector<numbers> component_start_values(const data_table& data, const lowered_model& low,
+                                            const distrib_compiled_form& form, const fit_options& options) {
   const int K = low.law.components->count;
   const bool latent = low.law.components->kind == component_kind::latent_classes;
   const auto d = static_cast<std::size_t>(low.spec.response_dimension);
@@ -100,24 +119,22 @@ std::vector<numbers> component_start_values(const model_description& model, cons
   std::vector<start_unit> units;
   if (!latent) {
     units.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) units.push_back({low.spec.y[i * d], {low.rows[i]}});
+    for (std::size_t i = 0; i < n; ++i) units.push_back({low.spec.y[i * d], {i}});
   } else {
     std::vector<std::int32_t> codes(static_cast<std::size_t>(data.rows()));
     data.read_codes(low.law.components->by, codes);
-    std::map<std::int32_t, std::pair<numbers, std::vector<std::int64_t>>> by_level;
+    std::map<std::int32_t, std::pair<numbers, std::vector<std::size_t>>> by_level;
     for (std::size_t i = 0; i < n; ++i) {
       const std::int64_t row = low.rows[i];
       auto& entry = by_level[codes[static_cast<std::size_t>(row)]];
       entry.first.push_back(low.spec.y[i * d]);
-      entry.second.push_back(row);
+      entry.second.push_back(i);
     }
     units.reserve(by_level.size());
     for (auto& [level, entry] : by_level) {
       numbers& vals = entry.first;
       std::ranges::sort(vals);
-      const std::size_t m = vals.size();
-      const double med = m % 2 == 1 ? vals[m / 2] : 0.5 * (vals[m / 2 - 1] + vals[m / 2]);
-      units.push_back({med, std::move(entry.second)});
+      units.push_back({median_of_sorted(vals), std::move(entry.second)});
     }
   }
   std::ranges::stable_sort(units, {}, &start_unit::size);
@@ -127,13 +144,17 @@ std::vector<numbers> component_start_values(const model_description& model, cons
     throw model_error(code::missing_statement, {},
                       "the data have " + std::to_string(N) + (latent ? " levels" : " rows") + ", too few to start " +
                           std::to_string(K) + " components");
+  if (!own_locations(low)) {
+    // Components with one location differ in what is around it: by distance from the median.
+    numbers sizes;
+    for (const start_unit& u : units) sizes.push_back(u.size);
+    const double center = median_of_sorted(sizes);
+    for (start_unit& u : units) u.size = std::abs(u.size - center);
+    std::ranges::stable_sort(units, {}, &start_unit::size);
+  }
 
   const int count = options.restarts.value_or(1);
   const std::uint64_t seed = options.seed.value_or(100);
-  distrib_description base_law = *model.content().distrib;
-  base_law.components.reset();
-  model_description base_model;
-  base_model.response(*model.content().response, base_law);
 
   std::vector<numbers> out;
   for (int t = 0; t < count; ++t) {
@@ -168,41 +189,22 @@ std::vector<numbers> component_start_values(const model_description& model, cons
     }
 
     // 4. The start of each slice.
-    std::vector<std::map<std::string, double>> slice_values(static_cast<std::size_t>(K));
+    std::vector<numbers> slice_values(static_cast<std::size_t>(K));  // the parameters of each component, in the order of the law
     std::string why;
-    bool ok = true;
+    bool ok = static_cast<bool>(form.component_start);
+    if (!ok) why = "the law computes no starting values";
     for (int k = 1; k <= K && ok; ++k) {
-      std::vector<std::int64_t> rows;
+      std::vector<std::size_t> rows;
       for (std::size_t u = b[static_cast<std::size_t>(k - 1)]; u < b[static_cast<std::size_t>(k)]; ++u)
         rows.insert(rows.end(), units[u].rows.begin(), units[u].rows.end());
       std::ranges::sort(rows);
+      numbers y, fields;
+      for (const std::size_t i : rows) {
+        y.push_back(low.spec.y[i * d]);
+        for (const int c : low.spec.distrib_data) fields.push_back(low.spec.data_column[static_cast<std::size_t>(c)][i]);
+      }
       try {
-        lowered_model part = lower_plain_model(base_model, data, rows);
-        const compiled_form_choice form =
-            find_compiled_form(part.law, {.capabilities = {.rows = true}, .windowed = part.windowed});
-        if (form.form.form.windowed && !part.windowed) window_exact_response(part);
-        const int n_params = form.form.write_instance(part.law, part.spec.response_dimension, part.spec);
-        engine::row_model m = engine::build_row_model(part.spec, n_params);
-        engine::attach_law(m, *form.form.operations);
-        const numbers x = engine::row_model_start_value<engine::law_table>(m);
-        for (std::size_t p = 0; p < part.parameters.size(); ++p) {
-          if (part.parameters[p].held) continue;
-          const auto at = std::ranges::find_if(part.coordinates, [&](const lowered_coordinate& c) {
-            return std::ranges::find(c.parameters, static_cast<int>(p)) != c.parameters.end();
-          });
-          if (at == part.coordinates.end()) continue;
-          const auto j = static_cast<std::size_t>(at - part.coordinates.begin());
-          const double v = link_value(part.parameters[p].link, x[j]).value;
-          if (!std::isfinite(v)) {
-            why = "the start of component " + std::to_string(k) + " is not finite";
-            ok = false;
-            break;
-          }
-          slice_values[static_cast<std::size_t>(k - 1)][part.parameters[p].name] = v;
-        }
-      } catch (const model_error& e) {
-        why = e.sentence();
-        ok = false;
+        slice_values[static_cast<std::size_t>(k - 1)] = form.component_start(low.law, y, fields);
       } catch (const std::invalid_argument& e) {
         why = e.what();
         ok = false;
@@ -212,28 +214,28 @@ std::vector<numbers> component_start_values(const model_description& model, cons
     // 5. Into the coordinates of `low`.
     numbers x(low.coordinates.size(), 0.0);
     if (ok) {
-      numbers sum(low.coordinates.size(), 0.0);
+      // A constant that several components share takes the mean of their starts.
       std::vector<int> hits(low.coordinates.size(), 0);
       for (std::size_t p = 0; p < low.parameters.size(); ++p) {
         const lowered_parameter& param = low.parameters[p];
         if (param.held || param.component <= 0) continue;
         if (param.name == "component_weight" || param.name == "transition" || param.name == "initial_state") continue;
-        const auto j = constant_of(low, static_cast<int>(p));
-        if (!j) continue;
+        const auto constant = constant_of(low, static_cast<int>(p));
+        if (!constant) continue;
         const auto& vals = slice_values[static_cast<std::size_t>(param.component - 1)];
-        const auto found = vals.find(param.name);
-        if (found == vals.end()) continue;
-        const double mapped = detail_lowering::engine_map(param.link).forward(found->second) - offset_mean_of(low, p);
+        const double value = vals.at(p % vals.size());  // the parameters of the components follow one another
+        const double mapped =
+            (param.free_scale ? value : detail_lowering::engine_map(param.link).forward(value)) - offset_mean_of(low, p);
         if (!std::isfinite(mapped)) {
           why = "the start of component " + std::to_string(param.component) + " is not finite";
           ok = false;
           break;
         }
-        sum[*j] += mapped;
-        ++hits[*j];
+        x[*constant] += mapped;
+        ++hits[*constant];
       }
       for (std::size_t j = 0; j < x.size(); ++j)
-        if (hits[j] > 0) x[j] = sum[j] / static_cast<double>(hits[j]);
+        if (hits[j] > 0) x[j] /= static_cast<double>(hits[j]);
     }
 
     if (!ok) {
@@ -337,11 +339,8 @@ std::optional<numbers> reorder_components(const lowered_model& low, const lowere
   return out;
 }
 
-std::vector<int> components_by_location(const model_description& model, const lowered_model& low, const numbers& parameters,
-                                        std::size_t n_params) {
-  const std::vector<described_parameter> described = described_parameters(*model.content().distrib, {});
-  const auto loc = std::ranges::find(described, true, &described_parameter::location);
-  const std::string& name = (loc != described.end() ? *loc : described.front()).name;
+std::vector<int> components_by_location(const lowered_model& low, const numbers& parameters, std::size_t n_params) {
+  const std::string name = ordering_parameter(low);
   const int K = low.law.components->count;
   const std::size_t n_rows = n_params == 0 ? 0 : parameters.size() / n_params;
 

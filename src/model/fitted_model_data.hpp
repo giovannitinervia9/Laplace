@@ -46,6 +46,7 @@ struct fitted_model_data {
   std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
   std::vector<int> on_criterion;                      // the coordinates in `u`
   std::vector<char> at_kink;                          // by coordinate
+  std::vector<char> closed;                           // by coordinate: those of a component that has closed
   std::vector<double> criterion_hessian;              // in `u`, by columns; empty when it was not computed
   std::vector<double> mode_derivative;                // of `x` in `u`, by columns; empty when absent or above 10^7 numbers
   engine::symmetric_entries information;              // of the log-likelihood
