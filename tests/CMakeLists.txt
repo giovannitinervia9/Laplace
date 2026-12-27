@@ -903,7 +903,10 @@ endforeach()
 
 # laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked for the
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
-laplace_kokkos_sources(model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
+laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/test_flat_block.cpp model/test_matrix_names.cpp
+  model/test_shared_parts.cpp model/test_shares_reference.cpp model/test_shares_common_value.cpp
+  model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp
+  model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
   model/test_lower_smooth_options.cpp
