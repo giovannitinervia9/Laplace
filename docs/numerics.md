@@ -23849,6 +23849,7 @@ For a Gaussian law with known standard deviation the fall is that of a new fit a
 With a change of slope of 0.5 at 6, z uniform on (0, 10) and standard deviation 1, the shares are 0.80 and 0.81. The test repeats this with 500 samples, where the shares go from 0.034 to 0.074, and asks that they stay between 0.02 and 0.09. Two places with the same rows give a singular J; the normal draws go on, and the test covers it.
 
 **Open.** The time of a scan was not measured. CUDA was not run; the scan is on the host only.
+
 ## A kinked criterion whose mode rounding does not resolve (2026-12-26)
 
 **What.** With a kinked penalty the value contains F minus half a quadratic form in the gradient, two terms that grow together with the weight of a smooth penalty. A point is refused, with the value +infinity and the count `kink_mode_not_resolved`, when the decrement at the mode exceeds 10 max(t, eps |F|), where t is the tolerance of the inner fit, F the inner objective at the mode and eps = 2^-52.
@@ -24136,3 +24137,45 @@ Some single values, scaled the same way:
 - log F there can be had without the cancellation: with F = p(0) Q(mu), Q the sum of p(i) / p(0), a polynomial in mu with positive coefficients, the six derivatives in mu at y = 1 and 2 are within 6.4 units in double precision. The other tail does not help: 7.4e7 units at order 6 even from derivatives of log(1 - F) rounded once.
 - At means of 1e-100 and 1e-300, mixed derivatives of `betabinom` and some derivatives of `pig` at y = 0 are not finite where the exact ones are, at orders where the derivative in the mean alone overflows.
 - Subnormal means, and log F and log(1 - F) of `negbin1` at a mean of 1e300.
+## Search for the places of break-points common to all the rows (2026-12-26)
+
+`include/laplace/engine/common_break_points.hpp`. `find_common_break_points()` estimates the places of changes of slope, of jumps, or of both, shared by all the rows, together with the coefficients and, on request, the hyperparameters by the marginal criterion. F is the penalized objective.
+
+**A slope.** The derivative of the predictor in the place is a working column whose coefficient g is a displacement of the place. The place moves by g, halved until F falls, and g is 0 at the end. At a value of z the two one-sided derivatives of F differ; with G0 on the right and G1 on the left, the place is a minimum with a kink when G1 <= 0 <= G0, and the share a = G0 / (G0 - G1) of the column at that value makes g = 0. When the two have the same sign the search goes on.
+
+**A jump.** F is constant between two values of z next to each other, so the intervals are compared without a working column.
+
+**Other places.** After the places settle, one break-point, then two, are taken out and put where the scan of `break_point_scan.hpp` ranks best. Every proposal is fitted, those with F at most 2 above the present one are kept, and the best three are settled. The scan only ranks. Its fall is a quadratic approximation, far too small for a large change; a filter on it, tried first, discarded the right place in a test of 24 rows, by 0.28.
+
+**Reference**: mpmath at 40 digits, the minimum in every cell between two values of z (`tools/reference/engine_common_break_points.py`, 9 cases of 24 rows). Largest absolute errors on gcc, the larger of 1 and 4 threads:
+
+| cases | place | share | objective | changes | log standard deviations |
+|---|---|---|---|---|---|
+| 8 without the marginal criterion | 2.9e-12 | 6.6e-15 | 2.2e-14 | 4.5e-11 | 4.2e-9 |
+| 1 with a random intercept, marginal criterion | 2.2e-8 | | 1.6e-9 | | 2.9e-7 (errors), 8.5e-8 (intercepts) |
+
+In the last row the objective is the criterion.
+
+**Samples that end at the lowest place found**, by the search or from 6 further random starts, within 0.05 in 2F; 200 samples a case, z uniform on (0, 10). The first ten cases have a random intercept of 15 groups and the marginal criterion. The excess is that of 2F over the lowest.
+
+| Law, kind, number of places | At the lowest | Largest excess |
+|---|---|---|
+| Gaussian, slope, 1, 100 rows | 200 | 0 |
+| the same, change times 0.4 | 200 | 0 |
+| Poisson, slope, 1, 100 rows | 196 | 0.24 |
+| Gaussian, slope, 2, 100 rows | 200 | 0.04 |
+| Poisson, slope, 2, 100 rows | 196 | 1.7 |
+| Gaussian, slope, 3, 200 rows | 189 | 4.4 |
+| Gaussian, jump, 1, 100 rows | 200 | 0 |
+| Poisson, jump, 1, 100 rows | 200 | 0 |
+| Gaussian, jump, 2, 100 rows | 200 | 0 |
+| Poisson, jump, 2, 100 rows | 200 | 0.03 |
+| Gaussian, slope, 1, with a smooth | 200 | 0.02 |
+| Gaussian, slope, 1, with a lasso | 199 | 0.07 |
+| Gaussian, slope, 1, in the log standard deviation | 181 | 97 |
+
+In the last case F has no minimum. The mean, a line in another variable, can pass through the two rows with the smallest z; with a place just after the third, their standard deviation goes to 0 and F to minus infinity. Of the 19 samples, 8 have a random start that goes down this way, with changes from -11 to -441 in the logarithm; the other 11 have an ordinary lower place, with an excess of at most 3.1.
+
+A fit fails in 5 samples of the Poisson law with two slopes and in 1 of the Gaussian law with two jumps, and the status says so. In 1 of the 5 the likelihood has no maximum: every count beyond the last place is 0, and the change there goes to minus infinity. In 2 the changes reach -410 and -886 between two places near each other, which points to the same cause; the counts there were not read. In the other 2 the last fit of the criterion that failed stalled; the cause was not looked for. In the sample with jumps the criterion used up its iterations while the effects of the groups went to 0. Two of the 5 have no finite objective and count as not at the lowest place.
+
+**Open.** The time of a search was not measured. The search does not guarantee the lowest place. CUDA was not run; the search is on the host only.

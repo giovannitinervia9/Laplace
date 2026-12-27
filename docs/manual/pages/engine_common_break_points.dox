@@ -1,0 +1,92 @@
+/**
+\addtogroup engine_common_break_points
+
+The header `<laplace/engine/common_break_points.hpp>` searches for break-point places shared by all units of a model, together with the model's coordinates and optional marginal hyperparameters. All functions belong to `laplace::engine` and run on the host. \ref laplace::engine::find_common_break_points "find_common_break_points()" takes a \ref laplace::engine::common_break_point_problem "common_break_point_problem" and \ref laplace::engine::common_break_point_options "common_break_point_options" and returns \ref laplace::engine::common_break_points "common_break_points".
+
+### The model
+
+Each \ref laplace::engine::common_break_point_term "common_break_point_term" adds to one linear predictor, for unit \f$j\f$ with explanatory variable \f$z_j\f$ and finite increasing places \f$\psi_1 < \dots < \psi_K\f$ shared by all units, the sum
+\f[
+\sum_{k=1}^K \bigl\{ \delta_{kj} (z_j - \psi_k)_+ + \gamma_{kj} \mathbf{1}(z_j > \psi_k) \bigr\},
+\f]
+where \f$(u)_+ = \max(u, 0)\f$, \f$\mathbf{1}(\cdot)\f$ is the indicator function, and a unit with \f$z_j = \psi_k\f$ lies on the left. Under \ref laplace::engine::break_point_kind "break_point_kind", `slope` has \f$\delta_{kj}\f$ only, `jump` has \f$\gamma_{kj}\f$ only, and `slope_and_jump` has both. Both \f$\delta_{kj}\f$ and \f$\gamma_{kj}\f$ are linear in the model's coefficients, so each \ref laplace::engine::common_break_point_change "common_break_point_change" may have an equation of its own. Each term has \f$1 \le K \le 5\f$ break-points, and several terms are possible.
+
+### Problem specification
+
+In \ref laplace::engine::common_break_point_problem "common_break_point_problem", `spec` is a \ref laplace::engine::row_model_spec "row_model_spec" whose design entries for every change carry the values of its equation, or \f$1\f$ for a constant change. For a `slope` change, one extra design entry of width \f$1\f$ with one coordinate across all rows holds the working column, whose values the search overwrites. \ref laplace::engine::with_break_point_columns "with_break_point_columns()" multiplies each change's entries by the hinge or the indicator and fills any working column, and `build` builds the model from that specification at every fit. Places given in a term's `start` are starting values only and are not held; when `trial` is `false`, the search moves from them alone.
+
+### Working column of a slope
+
+For a slope break-point \f$k\f$, the working column carries the derivative of the linear predictor in \f$\psi_k\f$,
+\f[
+w_{kj} = -\delta_{kj} \bigl\{ \mathbf{1}(z_j > \psi_k) + a_k \mathbf{1}(z_j = \psi_k) \bigr\},
+\f]
+with share \f$a_k \in [0, 1]\f$ and working coordinate \f$g_k\f$, which is a displacement of \f$\psi_k\f$ in the units of \f$z\f$ (Muggeo, 2003). The search fits the model with \f$g_k\f$ free and moves \f$\psi_k\f$ by \f$g_k\f$, corrected by the ratio of the old and new slope coefficients when the change has one coefficient. It halves the step until the penalized objective \f$F\f$ falls and repeats until \f$g_k\f$ is within `place_tolerance` times the range of \f$z\f$ of \f$0\f$.
+
+At a value of \f$z\f$, \f$F\f$ has two one-sided derivatives in \f$\psi_k\f$: \f$G_0\f$ on the right, with share \f$0\f$, and \f$G_1\f$ on the left, with share \f$1\f$. When \f$G_1 \le 0 \le G_0\f$, the place is a minimum with a kink: \f$\psi_k\f$ stays there and the share is \f$a_k = G_0 / (G_0 - G_1)\f$, which makes \f$g_k = 0\f$. Otherwise the search goes on to the side where \f$F\f$ falls.
+
+### Jumps
+
+With constant changes under `jump`, \f$F\f$ is constant for \f$\psi_k \in [z_{(m)}, z_{(m+1)})\f$ between neighbouring different sorted values \f$z_{(m)} < z_{(m+1)}\f$ of \f$z\f$. The position is that interval, given in `lower` and `upper` with `place` at its middle, and intervals are compared without a working column. The same applies to `slope_and_jump`.
+
+### Trial of other places
+
+Because \f$F\f$ has several local minima in the places, once the places settle, the search takes out one break-point at a time and puts it at the places that the score scan (\ref engine_break_point_scan "break-point scan") ranks best. When `same_equation` is `true`, it then tries two break-points at a time. Each candidate is fitted, the best three are settled, and the state changes when \f$F\f$ falls. The scan ranks and the fit decides, because the fall that the scan gives is a quadratic approximation, far too small for a large change.
+
+Above `limit` places, the scan first takes evenly spread candidates and then all those around the best three; `places_tried` and `places_possible` say how many of how many. When the model has no scan (no free place for a grouping, a recursion, or a latent class) or when a change has a coefficient held away from \f$0\f$, `trial_by_scan` is `false` and places are fitted one by one, \f$20\f$ at a time. This search does not guarantee the lowest point.
+
+### Marginal criterion
+
+When `marginal` is `true`, rounds alternate the search at given hyperparameters with estimating the hyperparameters and `on_criterion` coordinates by \ref laplace::engine::fit_marginal "fit_marginal()" (\ref engine_marginal_laplace "marginal criterion") with the working columns in the model, until both stop moving. When the coefficients of a slope are on the criterion, its place is settled on the criterion itself. A `trace` callback receives \ref laplace::engine::common_break_point_progress "common_break_point_progress" after every fit.
+
+### End of the search
+
+\ref laplace::engine::break_point_places_are_admissible "break_point_places_are_admissible()" defines admissible places: they must be finite, strictly increasing, and leave at least `least_values` (default \f$3\f$) different values of \f$z\f$ before the first place, between two places, and after the last, with \f$z_j = \psi_k\f$ counted on the left.
+
+The status in \ref laplace::engine::common_break_point_status "common_break_point_status" is `converged` when places and rounds settle and every slope place is located; `not_settled` when the search ends before settling; `at_limit` when a place is as close to another place or to an end of \f$z\f$ as the search admits; `not_located` when for a slope the information of \f$g_k\f$ left after the other coordinates is less than \f$10^{-3}\f$ of its own; `fit_failed` when a fit fails or returns a non-finite value; and `stopped` when a callback asks to stop.
+
+The result has no covariance matrix: `spec` holds the model at the final places and shares, which an ordinary fit takes from `x`. The variance of \f$g_k\f$ there is that of the place, except for a place at a limit or not located, or for a jump or `slope_and_jump`.
+
+### Accuracy
+
+See \ref accuracy "How accuracy is measured" for general conventions. References for \f$9\f$ cases on \f$n = 24\f$ units were computed with mpmath at \f$40\f$ digits (`tools/reference/engine_common_break_points.py`, The mpmath development team, 2023). Largest absolute errors on gcc:
+
+| Case group | Quantity | Max absolute error (gcc) |
+|---|---|---|
+| Without marginal criterion (\f$8\f$ cases) | `place` | \f$2.9 \times 10^{-12}\f$ |
+| Without marginal criterion (\f$8\f$ cases) | `share` | \f$6.6 \times 10^{-15}\f$ |
+| Without marginal criterion (\f$8\f$ cases) | `objective` | \f$2.2 \times 10^{-14}\f$ |
+| Without marginal criterion (\f$8\f$ cases) | Coefficients of the changes | \f$4.5 \times 10^{-11}\f$ |
+| Without marginal criterion (\f$8\f$ cases) | Logarithm of the standard deviation | \f$4.2 \times 10^{-9}\f$ |
+| Random intercept, marginal criterion (\f$1\f$ case) | `place` | \f$2.2 \times 10^{-8}\f$ |
+| Random intercept, marginal criterion (\f$1\f$ case) | Log standard deviation of the errors | \f$2.9 \times 10^{-7}\f$ |
+| Random intercept, marginal criterion (\f$1\f$ case) | Log standard deviation of the intercepts | \f$8.5 \times 10^{-8}\f$ |
+| Random intercept, marginal criterion (\f$1\f$ case) | `criterion` | \f$1.6 \times 10^{-9}\f$ |
+
+### How often the search ends at the lowest place
+
+The benchmark `benchmarks/engine_common_break_points.cpp` counts, in \f$200\f$ simulated samples a case, how often the search ends at the lowest \f$F\f$ found by it or from \f$6\f$ further random starts, within \f$0.05\f$ in \f$2F\f$. The first ten cases have a random intercept of \f$15\f$ groups and use the marginal criterion; the comparison is then of \f$F\f$ at the estimated hyperparameters. The excess is that of \f$2F\f$ over the lowest.
+
+| Law, kind, number of places | At the lowest | Largest excess |
+|---|---|---|
+| Gaussian, slope, 1, 100 rows | 200 | 0 |
+| the same, change times 0.4 | 200 | 0 |
+| Poisson, slope, 1, 100 rows | 196 | 0.24 |
+| Gaussian, slope, 2, 100 rows | 200 | 0.04 |
+| Poisson, slope, 2, 100 rows | 196 | 1.7 |
+| Gaussian, slope, 3, 200 rows | 189 | 4.4 |
+| Gaussian, jump, 1, 100 rows | 200 | 0 |
+| Poisson, jump, 1, 100 rows | 200 | 0 |
+| Gaussian, jump, 2, 100 rows | 200 | 0 |
+| Poisson, jump, 2, 100 rows | 200 | 0.03 |
+| Gaussian, slope, 1, with a smooth | 200 | 0.02 |
+| Gaussian, slope, 1, with a lasso | 199 | 0.07 |
+| Gaussian, slope, 1, in the log standard deviation | 181 | 97 |
+
+In the last case \f$F\f$ has no minimum: the mean can pass through the two rows with the smallest \f$z\f$ while their standard deviation goes to \f$0\f$. In \f$8\f$ of the \f$19\f$ samples a random start goes down that way; in the other \f$11\f$ it finds an ordinary lower place, with an excess of at most \f$3.1\f$.
+
+## References
+
+- Muggeo, V. M. R. (2003), Estimating regression models with unknown break-points, Statistics in Medicine 22, 3055-3071.
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

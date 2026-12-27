@@ -1,6 +1,6 @@
 # Measurement tools (accuracy and speed); not part of the test suite.
 
-laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp math_matrix_power.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_poisson_mixture_cdf.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_node_layer.cpp engine_box_cox.cpp math_gaussian_laplace_cumulants.cpp math_gaussian_laplace_ep.cpp distrib_generic_info_mean.cpp distrib_atom_window_grid.cpp engine_penalty_split.cpp engine_recursion.cpp engine_recursion_starts.cpp engine_recursion_path.cpp engine_recursion_outer.cpp engine_regime.cpp)
+laplace_kokkos_sources(math_elementary.cpp math_special.cpp math_incomplete.cpp math_ibeta.cpp math_inverse.cpp math_normal.cpp math_gamma_deriv.cpp math_gamma_mixed.cpp math_gamma_ratio.cpp math_beta_deriv.cpp math_student.cpp math_owen.cpp math_bessel.cpp math_bessel_k.cpp math_faa.cpp math_quad.cpp math_dd.cpp math_rel.cpp math_stirling.cpp bijector_scalar.cpp distrib_generic.cpp pdmat_pilot.cpp bijector_coupled.cpp math_matrix_power.cpp pdmat_unstructured.cpp pdmat_toeplitz.cpp pdmat_factor_analytic.cpp pdmat_reduced_rank.cpp basis_bspline.cpp basis_cyclic_bspline.cpp basis_tensor.cpp distrib_negbin.cpp distrib_ibeta_cdf_generic.cpp distrib_poisson_mixture_cdf.cpp distrib_betabinom.cpp distrib_pig.cpp distrib_weibull.cpp distrib_beta.cpp distrib_vonmises_scale.cpp distrib_vonmises.cpp engine_reml_fit_discrete.cpp engine_scale.cpp engine_node_layer.cpp engine_box_cox.cpp math_gaussian_laplace_cumulants.cpp math_gaussian_laplace_ep.cpp distrib_generic_info_mean.cpp distrib_atom_window_grid.cpp engine_penalty_split.cpp engine_recursion.cpp engine_recursion_starts.cpp engine_recursion_path.cpp engine_recursion_outer.cpp engine_regime.cpp engine_common_break_points.cpp)
 
 add_executable(math_elementary math_elementary.cpp)
 target_link_libraries(math_elementary PRIVATE Laplace::laplace)
@@ -271,6 +271,10 @@ add_executable(engine_regime engine_regime.cpp)
 target_link_libraries(engine_regime PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
 add_executable(engine_box_cox engine_box_cox.cpp)
 target_link_libraries(engine_box_cox PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
+# the search of the break-points common to all the units: how often it ends at the lowest place, and its time
+add_executable(engine_common_break_points engine_common_break_points.cpp)
+target_link_libraries(engine_common_break_points PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
+target_compile_definitions(engine_common_break_points PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
 # the cost of the marginal criterion with multivariate Student priors on blocks of three and five
 add_executable(engine_penalty_split engine_penalty_split.cpp)
 target_link_libraries(engine_penalty_split PRIVATE Laplace::laplace Laplace::dense Laplace::sparse)
