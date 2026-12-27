@@ -136,7 +136,8 @@ class coefficient_restricted_fit {
       : j_(j), progress_(progress), tolerance_(d.certificate.coefficient_search.tolerance) {
     if (std::ranges::any_of(d.centred, [&](const centred_intercept& c) { return c.coordinate == static_cast<int>(j); }))
       throw model_error(code::not_applicable, {},
-                        "a centred constant is a sum of coordinates, and has no single-coordinate restricted fit");
+                        "a coefficient shown with the means of the smooths beside it is a sum of coordinates, and has no single-coordinate "
+                        "restricted fit");
     if (d.at_kink[j])
       throw model_error(code::not_applicable, {}, "a coefficient at the kink of its penalty has no restricted fit");
     if (d.closed[j])

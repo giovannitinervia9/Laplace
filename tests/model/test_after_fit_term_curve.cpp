@@ -53,7 +53,7 @@ TEST_CASE("term_table: the terms and the constant add up, with the errors of the
                       lm::tensor_smooth_term({"u", "v"}, {.margins = {{.dimension = 5}, {.dimension = 5}}});
   const lm::fitted_model f = lm::fit(m, d.table);
   REQUIRE(f.certificate().state != lm::certificate_state::not_converged);
-  REQUIRE(f.data().centred.size() == 1);
+  REQUIRE(f.data().centred.size() == 2);  // the constant and the coefficient of z
   constexpr std::size_t n = 12;
   lm::data_table grid;
   d.add_grid(grid, n);
@@ -75,14 +75,15 @@ TEST_CASE("term_table: the terms and the constant add up, with the errors of the
       for (std::size_t q = 0; q < e.value.size(); ++q)
         if (e.coefficient[q] >= t.first && e.coefficient[q] < t.first + t.count)
           w[q / static_cast<std::size_t>(e.width)][static_cast<std::size_t>(e.coefficient[q])] += e.value[q];
-    for (const auto& [j, mean] : f.data().centred[0].means)
-      if (j >= t.first && j < t.first + t.count)
-        for (numbers& row : w) row[static_cast<std::size_t>(j)] -= mean;
+    for (std::size_t c = 0; c < 2; ++c)
+      for (const auto& [j, mean] : f.data().centred[c].means)
+        if (j >= t.first && j < t.first + t.count)
+          for (std::size_t i = 0; i < n; ++i) w[i][static_cast<std::size_t>(j)] -= mean * (c == 0 ? 1.0 : d.z[i]);
     for (std::size_t i = 0; i < n; ++i) {
       double estimate = 0.0, variance = 0.0;
       for (std::size_t a = 0; a < size; ++a) {
         if (w[i][a] == 0.0) continue;
-        estimate += w[i][a] * f.data().x[a];
+        estimate += w[i][a] * f.coefficient_table().numbers("estimate")[a];
         for (std::size_t b = 0; b < size; ++b)
           if (w[i][b] != 0.0) variance += w[i][a] * w[i][b] * c.values[a * size + b];
       }
@@ -119,6 +120,55 @@ TEST_CASE("term_table: a smooth alone is centred, and coefficients on the criter
   for (std::size_t i = 0; i < 150; i += 30) {
     check_close("line", line.numbers("estimate")[i], x[i] * coefficient(f, "sigma", "x"), 1e-14);
     check_close("its standard error", line.numbers("standard_error")[i], x[i] * coefficient(f, "sigma", "x", "standard_error"), 1e-14);
+  }
+}
+
+// With the variable mirrored the splines change places, so the function that is left out is another one.
+TEST_CASE("term_table: a curve that multiplies a number is centred beside the coefficient of the number") {
+  et::rng r(41);
+  constexpr std::size_t n = 200;
+  numbers y, x, mirrored, z;
+  for (std::size_t i = 0; i < n; ++i) {
+    x.push_back(r.unif()), mirrored.push_back(1.0 - x.back()), z.push_back(1.0 + r.norm());
+    y.push_back(1.0 + (0.5 + std::sin(5.0 * x.back())) * z.back() + 0.3 * r.norm());
+  }
+  lm::data_table t, alone, twice;
+  t.add_column("y", y);
+  t.add_column("z", z);
+  alone.add_column("z", numbers(n, 1.0));
+  twice.add_column("z", numbers(n, 2.0));
+  for (lm::data_table* one : {&t, &alone, &twice}) one->add_column("x", x), one->add_column("back", mirrored);
+  const lm::smooth_options spline{.dimension = 8, .by = "z"};
+  const lm::smooth_options periodic{.basis = lm::smooth_basis::cyclic, .dimension = 8, .period = 1.0, .origin = 0.0, .by = "z"};
+  for (const lm::smooth_options& o : {spline, periodic}) {
+    const auto fitted = [&](const char* variable) {
+      lm::model_description m;
+      m.response("y", lm::named_distrib("gaussian1"));
+      m.parameter("mu") = lm::intercept_term() + lm::linear_term("z") + lm::smooth_term(variable, o);
+      return lm::fit(m, t, {.inner_tolerance = 1e-12, .outer_tolerance = 1e-12});
+    };
+    const lm::fitted_model f = fitted("x"), g = fitted("back");
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+    REQUIRE(g.certificate().state == lm::certificate_state::converged);
+    for (const char* column : {"estimate", "standard_error"})
+      check_close(std::string("coefficient of the number, ") + column, coefficient(g, "mu", "z", column),
+                  coefficient(f, "mu", "z", column), 1e-9);
+    const lm::result_table line = f.term_table("mu", term_with(f, "mu", "z"), twice);
+    for (const char* column : {"estimate", "standard_error"})
+      check_close(std::string("term of the number, ") + column, line.numbers(column)[0], 2.0 * coefficient(f, "mu", "z", column), 1e-12);
+    const std::string term = term_with(f, "mu", "basis[1]");
+    const lm::result_table a = f.term_table("mu", term, alone), b = g.term_table("mu", term_with(g, "mu", "basis[1]"), alone),
+                           two = f.term_table("mu", term, twice);
+    double mean = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+      mean += a.numbers("estimate")[i] / static_cast<double>(n);
+      CHECK(a.numbers("standard_error")[i] > 0.01);  // no point has the error 0 of the function left out
+      check_close("mirrored: curve", b.numbers("estimate")[i], a.numbers("estimate")[i], 1e-9);
+      check_close("mirrored: standard error", b.numbers("standard_error")[i], a.numbers("standard_error")[i], 1e-9);
+      check_close("twice the number", two.numbers("estimate")[i], 2.0 * a.numbers("estimate")[i], 1e-14);
+      check_close("twice the number: standard error", two.numbers("standard_error")[i], 2.0 * a.numbers("standard_error")[i], 1e-13);
+    }
+    check_close("mean of the curve", mean, 0.0, 1e-13);
   }
 }
 

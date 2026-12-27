@@ -1,6 +1,7 @@
 // What fit() prepares: the model of the engine, the role of every coordinate and the starting values.
 #include "fit_setup.hpp"
 
+#include "lower_smooth.hpp"
 #include "name_list.hpp"
 #include "selection.hpp"
 #include "ordinal_response.hpp"
@@ -49,26 +50,43 @@ bool is_intercept(const lowered_term* t) {
   return t && t->source && std::holds_alternative<intercept_content>(t->source->content);
 }
 
-// ---------------------------------------------------------------- the constants beside a smooth
+// ---------------------------------------------------------------- the coefficients beside a smooth
 
-std::vector<centred_intercept> centred_intercepts(const fit_setup& s) {
+std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data_table& data,
+                                                  const std::vector<std::int64_t>& used) {
   const lowered_model& low = s.lowered;
   const std::vector<const lowered_term*> term = terms_of(low);
-  const auto n = static_cast<double>(low.spec.y.size() / static_cast<std::size_t>(low.spec.response_dimension));
+  const auto n = static_cast<double>(used.size());
+  std::map<std::string, numbers> columns;
+  const auto column = [&](const std::string& name) -> const numbers& {
+    const auto [at, added] = columns.try_emplace(name);
+    if (added) {
+      numbers all(static_cast<std::size_t>(data.rows()));
+      data.read_column(name, all);
+      for (const std::int64_t i : used) at->second.push_back(all[static_cast<std::size_t>(i)]);
+    }
+    return at->second;
+  };
   std::vector<centred_intercept> out;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
-    // a constant of several equations is no value of one of them
-    if (!is_intercept(term[c]) || !s.roles[c] || !term[c]->source->shared_coefficients.empty()) continue;
+    if (!term[c] || !term[c]->source || !s.roles[c]) continue;
+    const std::string& label = low.coordinates[c].label;
+    // the coefficient of a number takes the means of the curves that multiply it
+    const auto* linear = std::get_if<linear_content>(&term[c]->source->content);
+    const bool number = linear && std::ranges::find(linear->columns, label) != linear->columns.end();
+    if (!is_intercept(term[c]) && !number) continue;
+    // a coefficient of several equations is no value of one of them
+    if (term[c]->source->shared_coefficients.contains(label)) continue;
     centred_intercept one{static_cast<int>(c), {}};
     for (const lowered_smooth& m : low.smooths) {
-      if (m.equation != low.coordinates[c].equation || !m.by.empty()) continue;
-      const auto rows = std::ranges::find_if(low.spec.design, [&](const engine::design_entries& d) {
-        return std::ranges::any_of(d.coefficient, [&](int k) { return k >= m.first && k < m.first + m.columns; });
-      });
-      if (rows == low.spec.design.end()) continue;
+      if (m.equation != low.coordinates[c].equation || m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
+      if (m.margins.front().column.empty()) continue;  // a smooth of a value moves with the coefficients
+      std::vector<numbers> x;
+      for (const lowered_margin& margin : m.margins) x.push_back(column(margin.column));
+      const engine::design_entries rows = detail_lowering::smooth_rows_at(m, x);  // without the multiplier
       numbers mean(static_cast<std::size_t>(m.columns), 0.0);
-      for (std::size_t e = 0; e < rows->value.size(); ++e)
-        if (rows->coefficient[e] >= 0) mean[static_cast<std::size_t>(rows->coefficient[e] - m.first)] += rows->value[e] / n;
+      for (std::size_t e = 0; e < rows.value.size(); ++e)
+        if (rows.coefficient[e] >= 0) mean[static_cast<std::size_t>(rows.coefficient[e])] += rows.value[e] / n;
       for (int j = 0; j < m.columns; ++j) one.means.emplace_back(m.first + j, mean[static_cast<std::size_t>(j)]);
     }
     if (!one.means.empty()) out.push_back(std::move(one));
@@ -489,7 +507,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
                          (plan.options.selection && plan.options.selection->kind == selection_kind::marginal_criterion);
   if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
-  s.centred = centred_intercepts(s);
+  s.centred = centred_intercepts(s, data, plan.rows);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
   find_starts(s, model, data, plan, options, build);
   return s;

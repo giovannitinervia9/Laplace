@@ -71,6 +71,7 @@ struct term_rows_builder {
   const lowered_term& term;
   const data_table& grid;
   std::vector<std::int64_t> all{};
+  numbers multiplier = numbers(count(), 1.0);  // of a curve, by row
 
   std::size_t count() const { return static_cast<std::size_t>(grid.rows()); }
 
@@ -159,14 +160,13 @@ struct term_rows_builder {
     for (std::size_t m = 0; m < margins; ++m) x.push_back(column(names[m]));
     const engine::design_entries d = detail_lowering::smooth_rows_at(s, x);
     std::vector<int> curve(count(), 0);
-    numbers by(count(), 1.0);
     if (!s.levels.empty()) curve = places(s.by, s.levels);
-    else if (!s.by.empty()) by = column(s.by);
+    else if (!s.by.empty()) multiplier = column(s.by);
     std::vector<weights> out(count());
     const auto width = static_cast<std::size_t>(d.width);
     for (std::size_t e = 0; e < d.value.size(); ++e)
       if (const std::size_t i = e / width; d.coefficient[e] >= 0)
-        out[i][s.first + curve[i] * s.columns + d.coefficient[e]] += by[i] * d.value[e];
+        out[i][s.first + curve[i] * s.columns + d.coefficient[e]] += multiplier[i] * d.value[e];
     return out;
   }
 
@@ -336,12 +336,18 @@ result_table fitted_model::term_table(const std::string& equation, const std::st
   for (const lowered_break_point& b : f.lowered.break_points)
     if (b.equation == equation && b.term == term) return break_point_curve(f, b, grid);
   const lowered_term& t = find_term(f.lowered, equation, term);
-  std::vector<weights> rows = term_rows_builder{f.lowered, t, grid}.rows();
-  // the curve beside the constant that coefficient_table() shows
+  term_rows_builder builder{f.lowered, t, grid};
+  std::vector<weights> rows = builder.rows();
+  // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
+  // coefficient has what the curve gives up
   for (const centred_intercept& c : f.centred)
-    for (const auto& [j, mean] : c.means)
-      if (j >= t.first && j < t.first + t.count)
-        for (weights& w : rows) w[j] -= mean;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto at = rows[i].find(c.coordinate);
+      const double number = at == rows[i].end() ? 0.0 : at->second;
+      for (const auto& [j, mean] : c.means)
+        if (j >= t.first && j < t.first + t.count) rows[i][j] -= mean * builder.multiplier[i];
+        else if (number != 0.0) rows[i][j] += mean * number;
+    }
   numbers estimate;
   for (const weights& w : rows) {
     double v = 0.0;

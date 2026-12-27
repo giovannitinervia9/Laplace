@@ -302,7 +302,8 @@ class fitted_model {
   /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link, and
   /// `no_error_because`, a text. A smooth
   /// without a factor and without a multiplier has mean zero over the rows of the fit when coefficient_table() shows a
-  /// constant beside it, so that the curves and that constant add up. The standard error follows the rule of
+  /// constant beside it, so that the curves and that constant add up. A curve that multiplies a number has mean zero over
+  /// them, before the multiplication, when the coefficient of that number is shown beside it. The standard error follows the rule of
   /// coefficient_table(), and is NaN where a coefficient of the row has none. It is NaN on every row of a smooth, and
   /// `no_error_because` says why, when the criterion holds a coefficient that shares a part with the curve: the constant
   /// for which a function of the basis was left out, or a linear term in a variable of the smooth. With that coefficient
