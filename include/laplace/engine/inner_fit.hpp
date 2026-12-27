@@ -1309,7 +1309,8 @@ inline void check_formula_values(const row_model& m, const optimizers::optimizer
   if (found >= 0) {
     const int i = static_cast<int>(found / m.view.n_nodes);
     const int k = static_cast<int>(found % m.view.n_nodes);
-    const int r = m.order[static_cast<std::size_t>(i)];
+    int r = m.order[static_cast<std::size_t>(i)];
+    if (r >= m.n_data_units()) r = m.copied_unit[static_cast<std::size_t>(r - m.n_data_units())];
     throw std::invalid_argument("fit_inner: the log-likelihood is not finite at the start: node " +
                                 std::to_string(k) + " (formula) gives a value that is not finite at row " +
                                 std::to_string(r));

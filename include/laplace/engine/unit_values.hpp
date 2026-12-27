@@ -328,7 +328,7 @@ std::vector<double> host_rows(const View& v) {  // the rows of a view one after 
   return std::vector<double>(h.data(), h.data() + h.size());
 }
 
-// a table by sorted unit, in the order of the data
+// a table by sorted unit, in the order of the data, without the units added before the series
 template <class View>
 std::vector<double> in_data_order(const row_model& m, const View& v) {
   const std::vector<double> h = host_rows(v);
@@ -337,6 +337,7 @@ std::vector<double> in_data_order(const row_model& m, const View& v) {
   for (std::size_t p = 0; p < n; ++p)
     std::copy_n(h.begin() + static_cast<std::ptrdiff_t>(p * c), c,
                 out.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(m.order[p]) * c));
+  out.resize(static_cast<std::size_t>(m.n_data_units()) * c);
   return out;
 }
 
@@ -376,10 +377,10 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
   evaluate_units(m, instance, x, o);
 
   unit_law_values r;
-  r.n_units = n, r.n_params = m.view.P, r.n_components = K;
+  r.n_units = m.n_data_units(), r.n_params = m.view.P, r.n_components = K;
   r.parameters = in_data_order(m, o.parameters);
   r.log_density = in_data_order(m, o.log_density);
-  r.weight = m.view.has_weight ? in_data_order(m, m.view.weight) : std::vector<double>(static_cast<std::size_t>(n), 1.0);
+  r.weight = m.view.has_weight ? in_data_order(m, m.view.weight) : std::vector<double>(static_cast<std::size_t>(r.n_units), 1.0);
   r.component_log_density = in_data_order(m, o.component);
   if (m.view.has_response) r.transformed_response = in_data_order(m, o.response);
   if (m.rec.n_series > 0) r.n_levels = m.rec.n_levels, r.recursion_level = in_data_order(m, o.level);

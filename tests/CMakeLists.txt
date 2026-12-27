@@ -404,6 +404,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_regime_k_outer.cpp
   engine/test_regime_k_criterion.cpp
   engine/test_regime_k_directions.cpp
+  engine/test_regime_stationary_map.cpp
+  engine/test_regime_stationary_law.cpp
+  engine/test_regime_stationary_outer.cpp
   engine/test_regime_k_free_coefficients.cpp
   engine/test_regime_extreme_two.cpp
   engine/test_regime_extreme_three.cpp

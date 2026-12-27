@@ -734,7 +734,12 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       if constexpr (regime_outer_v<D, Joint>) {
         if (rv.step == 4) {
           (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
-          (void)regime_log_terms<E, P, Order4 ? 4 : 3>(d, rec[0], pin, u, du, hu, u3, u4);
+          if (is_added_unit(rv, i)) {
+            clear_unit_value(out);
+            start_log_terms<E, regime_mixture_states<D>(), Order4 ? 4 : 3>(u, du, hu, u3, u4);
+          } else {
+            (void)regime_log_terms<E, P, Order4 ? 4 : 3>(d, rec[0], pin, u, du, hu, u3, u4);
+          }
           chain = true;
         }
       }

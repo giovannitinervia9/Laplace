@@ -716,7 +716,21 @@ struct regimek_parts {
   double G[4][4];       // transition matrix, rows softmax of (0 at the diagonal, -gamma_jm)
   double q[4];          // q_k = sum_j p_j G_jk
   double dlog[4][6];    // log^(j)(q_k) = (-1)^(j-1) (j-1)! q_k^-j, j = 1 .. 5
+  bool start = false;   // the start map of regimek_is_start(): p, q and dlog are not set, the fields below are
+  int n_trees = 0;      // K^(K-2)
+  int tree[4][16];      // the trees of moves directed to state k, each the set of its K - 1 moves e as bits 1 << e
+  double tree_p[4][16]; // their probabilities under weights exp(-sum of gamma over the tree)
+  double z[4];          // log pi_k up to a constant common to the states
 };
+
+// The inputs a_0 .. a_{K-1} of the unit put before a series whose first state has the stationary law of the moves: the
+// step of that unit is the start map z(gamma), z_k = log(pi_k / pi_S) with pi = pi G, and reads no log term. A log
+// term is at most 0 at every other unit, so +infinity marks it.
+LAPLACE_HD void regimek_mark_start(int K, double* a) {
+  a[0] = Kokkos::Experimental::infinity_v<double>;
+  for (int k = 1; k < K; ++k) a[k] = 0.0;
+}
+LAPLACE_HD bool regimek_is_start(const double* a) { return a[0] == Kokkos::Experimental::infinity_v<double>; }
 
 // softmax of a[0 .. n-1], shifted by the largest entry
 LAPLACE_HD void regimek_softmax(const double* a, int n, double* out) {
@@ -746,15 +760,64 @@ LAPLACE_HD int regimek_input_state(int i, int held) { return i < held ? i : i + 
 
 LAPLACE_HD int regimek_n_inputs(int K) { return (K - 1) + K * (K - 1); }
 
+// The parts of the start map. By the Markov chain tree theorem pi_k is proportional to the sum over the trees of moves
+// directed to state k (every other state has one move, and following them leads to k) of the product of their
+// probabilities, and G_jm = exp(-gamma_jm) / D_j with D_j = 1 + sum_m exp(-gamma_jm). Each tree has one move of every
+// state but k, so pi_k is proportional to D_k sum_T exp(-sum of gamma over T): sums of positive terms, with no
+// linear system to solve. r.G is set by the caller.
+LAPLACE_HD void regimek_prepare_start(const double* gamma, regimek_parts& r) {
+  const int K = r.K, S = r.S;
+  const int maps = K == 2 ? 1 : (K == 3 ? 8 : 81);  // S^K choices of a move for every state, state 0 the last digit
+  for (int k = 0; k < K; ++k) {
+    int nt = 0;
+    double a[16];
+    for (int c = 0; c < maps; ++c) {
+      int to[4], set = 0, rest = c;
+      double sum = 0.0;
+      bool used = true;
+      for (int j = 0; j < K; ++j) {
+        const int e = rest % S;
+        rest /= S;
+        to[j] = e < j ? e : e + 1;
+        if (j == k) used = used && e == 0;  // the move of state k is not read: one choice of it is enough
+        else set |= 1 << (j * S + e), sum -= gamma[j * S + e];
+      }
+      for (int j = 0; j < K && used; ++j) {
+        int at = j;
+        for (int step = 0; step < K && at != k; ++step) at = to[at];
+        used = at == k;
+      }
+      if (!used) continue;
+      r.tree[k][nt] = set, a[nt] = sum;
+      ++nt;
+    }
+    r.n_trees = nt;
+    double top = a[0], total = 0.0;
+    for (int t = 1; t < nt; ++t) top = a[t] > top ? a[t] : top;
+    for (int t = 0; t < nt; ++t) total += (r.tree_p[k][t] = Kokkos::exp(a[t] - top));
+    for (int t = 0; t < nt; ++t) r.tree_p[k][t] /= total;
+    double first = 0.0, row = 0.0;  // log D_k, shifted by its largest term
+    for (int e = 0; e < S; ++e) first = -gamma[k * S + e] > first ? -gamma[k * S + e] : first;
+    row = Kokkos::exp(-first);
+    for (int e = 0; e < S; ++e) row += Kokkos::exp(-gamma[k * S + e] - first);
+    r.z[k] = top + Kokkos::log(total) + first + Kokkos::log(row);
+  }
+}
+
 LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
   regimek_parts r;
   r.K = K, r.S = K - 1, r.held = regimek_held(K, w);
   const int S = r.S;
-  regimek_softmax(w, K, r.p);
+  r.start = regimek_is_start(w);
+  if (!r.start) regimek_softmax(w, K, r.p);
   double a[4];
   for (int j = 0; j < K; ++j) {
     for (int m = 0; m < K; ++m) a[m] = m == j ? 0.0 : -w[K + j * S + (m < j ? m : m - 1)];
     regimek_softmax(a, K, r.G[j]);
+  }
+  if (r.start) {
+    regimek_prepare_start(w + K, r);
+    return r;
   }
   for (int k = 0; k < K; ++k) {
     double v = 0.0;
@@ -770,6 +833,57 @@ LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
   return r;
 }
 
+// The joint cumulant of m indicator variables from the probabilities P[T] that all those of the subset T are 1:
+// kappa(T) = P[T] - sum over the proper subsets A of T that hold its least position of kappa(A) P[T \ A]
+LAPLACE_HD double regimek_cumulant(const double* P, int m) {
+  double kappa[32];
+  for (int T = 1; T < (1 << m); ++T) {
+    const int low = T & -T, rest = T ^ low;
+    double v = P[T];
+    for (int B = rest; B > 0; B = (B - 1) & rest) v -= kappa[T ^ B] * P[B];
+    kappa[T] = v;
+  }
+  return kappa[(1 << m) - 1];
+}
+
+// One component of the derivative of order m (1 to 5) of the start map z_k - z_S over the sorted inputs idx: 0 with a log
+// term among them; otherwise (-1)^m times the joint cumulant of the moves idx in the finite law of the trees of k
+// and, when they all leave k, in the row k of G, minus the same for S
+LAPLACE_HD double regimek_start_entry(const regimek_parts& r, int k_out, const int* idx, int m) {
+  const int S = r.S;
+  if (idx[0] < S) return 0.0;  // sorted: the log terms come first
+  double total = 0.0;
+  for (int side = 0; side < 2; ++side) {
+    const int k = side == 0 ? k_out : S;
+    double P[32];
+    for (int T = 1; T < (1 << m); ++T) {
+      int set = 0;
+      for (int i = 0; i < m; ++i)
+        if (T & (1 << i)) set |= 1 << (idx[i] - S);
+      double v = 0.0;
+      for (int t = 0; t < r.n_trees; ++t)
+        if ((r.tree[k][t] & set) == set) v += r.tree_p[k][t];
+      P[T] = v;
+    }
+    double c = regimek_cumulant(P, m);
+    bool leave = true;
+    for (int i = 0; i < m; ++i) leave = leave && (idx[i] - S) / S == k;
+    if (leave) {
+      for (int T = 1; T < (1 << m); ++T) {
+        int e = -1;
+        bool one = true;  // a unit makes one move: two different ones have probability 0
+        for (int i = 0; i < m; ++i)
+          if (T & (1 << i)) one = one && (e < 0 || idx[i] == e), e = idx[i];
+        const int col = (e - S) % S;
+        P[T] = one ? r.G[k][col < k ? col : col + 1] : 0.0;
+      }
+      c += regimek_cumulant(P, m);
+    }
+    total += side == 0 ? c : -c;
+  }
+  return m % 2 == 1 ? -total : total;
+}
+
 // One component of the derivative of order m (1 to 5) of Phi_k = log q_k - log q_S over the sorted inputs
 // idx[0 .. m-1] (i < S for the log term of regimek_input_state(i, held), S + e for gamma_e). The partials of q over every
 // subset T of the m positions come from the softmax partials of p (a positions) and of the rows of G (gamma
@@ -778,6 +892,7 @@ LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
 // then d_T log q = sum_j log^(j)(q) B_j(T), B_1 = dq, B_j(T) = sum over B holding the least position of T of
 // dq(B) B_{j-1}(T \ B).
 LAPLACE_HD double regimek_entry(const regimek_parts& r, int k_out, const int* idx, int m) {
+  if (r.start) return regimek_start_entry(r, k_out, idx, m);
   constexpr int MM = 32;
   const int S = r.S, K = r.K;
   const int full = (1 << m) - 1;
@@ -923,6 +1038,17 @@ LAPLACE_HD void regimek_fill(int K, const double* w, int m, double* f) {
  * output \f$k\f$, as the sorted \f$m\f$-tuples of those \f$n\f$ inputs in lexicographic order
  * (`regime_step_type::n_tuples(K, m)` of them) at `f[k * n_tuples(K, m) + t]`; every order is nonzero.
  *
+ * With \f$a_0 = +\infty\f$ (`detail_regime::regimek_mark_start()`) the step is instead the map from \f$\gamma\f$ to the
+ * log-ratios of the stationary law of the chain, which begins a series under `row_recursion_start::stationary_law`. By
+ * the Markov chain tree theorem (Leighton and Rivest, 1986), \f$\pi_k \propto \sum_T \prod_{(j, m) \in T}
+ * \Gamma_{jm}\f$ over the \f$K^{K-2}\f$ spanning trees \f$T\f$ whose edges lead to \f$k\f$, so with
+ * \f$D_k = 1 + \sum_{m \ne k} e^{-\gamma_{km}}\f$
+ * \f[
+ * \Phi_k = \log D_k - \log D_S + \log \sum_{T \to k} e^{-\sum_{T} \gamma} - \log \sum_{T \to S} e^{-\sum_T \gamma}.
+ * \f]
+ * Every sum has positive terms only. The derivatives of order \f$m\f$ are \f$(-1)^m\f$ times joint cumulants of the
+ * indicators of the edges, under the laws that the terms of each sum define; those in \f$a\f$ are 0.
+ *
  * \see recursion_step_kind, regime2_step_type, distrib::finite_mixture_distrib, \ref engine_nodes_recursion
  */
 struct regime_step_type {
@@ -956,7 +1082,8 @@ struct regime_step_type {
    */
   LAPLACE_HD static void value(int K, const double* w, double* phi) {
     const detail_regime::regimek_parts r = detail_regime::regimek_prepare(K, w, 0);
-    for (int k = 0; k < K - 1; ++k) phi[k] = Kokkos::log(r.q[k]) - Kokkos::log(r.q[K - 1]);
+    for (int k = 0; k < K - 1; ++k)
+      phi[k] = r.start ? r.z[k] - r.z[K - 1] : Kokkos::log(r.q[k]) - Kokkos::log(r.q[K - 1]);
   }
   /// First partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, `f[k * n + j]`.
   LAPLACE_HD static void d1(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 1, f); }

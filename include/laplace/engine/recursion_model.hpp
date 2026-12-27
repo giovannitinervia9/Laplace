@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <stdexcept>
@@ -34,12 +35,15 @@ enum class row_reduction_kind : int { sum = 0, recursion = 1, weighted_sum = 2, 
  * \ingroup engine_nodes_recursion
  * \brief The start of a recursion's state at the first unit of every series.
  *
- * `stationary`: the fixed point of the step at zero input, \f$z_1 = 0\f$ with the step's level held at zero.
+ * `stationary`: the fixed point of the step at zero input, \f$z_1 = 0\f$ with the step's level held at zero; for a
+ * hidden Markov chain this is the uniform law on the states, not the stationary law of the chain.
  * `free`: reads `row_recursion::start_slot` in the block of the series' first unit.
  * `given`: reads `row_recursion::start_given`.
+ * `stationary_law`: the stationary law of the chain, \f$\pi = \pi \Gamma\f$, a function of the transition coordinates, for
+ * `regime` (`step` = 4) with transition probabilities that are constant within a series; refused for the other steps.
  * \see row_recursion, \ref engine_nodes_recursion
  */
-enum class row_recursion_start : int { stationary = 0, free = 1, given = 2 };
+enum class row_recursion_start : int { stationary = 0, free = 1, given = 2, stationary_law = 3 };
 
 /**
  * \ingroup engine_nodes_recursion
@@ -197,6 +201,11 @@ struct recursion_view {
   int step_value[2] = {0, 0};
   int start = 0;          // row_recursion_start as an int
   int start_slot = -1;    // free start: local slot of z_1
+  // the units added before the series of a chain that starts from its stationary law (with_start_units()): 1 at their
+  // sorted positions, 0 elsewhere; empty (n_added = 0) without them. Their log-density is taken as 0 and their step is
+  // the start map of regimek_is_start()
+  int n_added = 0;
+  Kokkos::View<int*, mem> added;
   int level_slot = -1;    // the level's local slot, or -1
   int score_lags = 1, state_lags = 1, n_states = 1;  // gas_pq: p, q, S = max(p, q); 1, 1, 1 with gas
   int n_step_slots = 0;                               // gas_pq: p + q
@@ -225,6 +234,9 @@ struct recursion_view {
   Kokkos::View<std::size_t*, mem> pair_begin;
   Kokkos::View<int**, Kokkos::LayoutRight, mem> unit_slot;
 };
+
+// whether the unit at sorted position i was added before its series (with_start_units())
+LAPLACE_HD bool is_added_unit(const recursion_view& rv, int i) { return rv.n_added > 0 && rv.added(i) != 0; }
 
 // Entry c of the row of coefficient e at sorted position i: theta_{e,i} = sum_c value_c x[slot_c]. Entry 0 is the
 // coefficient's own slot with value 1; the others are its explanatory-variable terms.
@@ -310,12 +322,80 @@ LAPLACE_HD constexpr int recursion_vector_series_doubles(int m, int L, int E, in
   throw std::invalid_argument("build_row_model: recursion: " + why);
 }
 
+// The specification s with one more unit before each series, for the start from the stationary law of a hidden Markov
+// chain: a copy of the first unit of the series, placed after the units of the data, whose step gives the law of the
+// first state (recursion_view::added). copied receives the unit that each added one copies. The start becomes
+// `stationary`: the state of an added unit is 0 and is not read.
+template <class Spec>
+Spec with_start_units(const Spec& s, std::vector<int>& copied) {
+  const row_recursion& c = s.reduction.recursion;
+  if (c.step == 3)
+    refuse_recursion("regime2: the start from the stationary law is for regime (recursion_step_kind::regime), which with "
+                     "two states and constant transition probabilities is the same chain");
+  if (c.step != 4) refuse_recursion("the start from the stationary law is that of a hidden Markov chain (regime)");
+  if (!c.coefficient_terms.empty())
+    refuse_recursion("the transition probabilities read explanatory variables or random effects through "
+                     "coefficient_terms, so the chain has no single stationary law: use the start `stationary` (equal "
+                     "probabilities), `free` or `given`");
+  if (!c.start_slots.empty()) refuse_recursion("start_slots is read only by the free start");
+  if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
+  if (s.response_dimension != 1) refuse_recursion("a hidden Markov chain needs one response per unit");
+  const std::size_t n = s.y.size();
+  if (c.series.size() != n || c.order.size() != n) refuse_recursion("series and order need one entry per unit");
+  std::map<int, int> first;  // series -> its first unit
+  for (std::size_t i = 0; i < n; ++i) {
+    if (c.series[i] < 0) refuse_recursion("a series index below 0");
+    if (!std::isfinite(c.order[i])) refuse_recursion("with the start from the stationary law the order must be finite");
+    const auto at = first.emplace(c.series[i], static_cast<int>(i)).first;
+    if (c.order[i] < c.order[static_cast<std::size_t>(at->second)]) at->second = static_cast<int>(i);
+  }
+  for (int slot : c.step_slot)
+    if (slot >= s.n_global) {  // a coordinate of a grouping: the same one along the series
+      const auto constant = [&](const std::vector<int>& group) {
+        for (std::size_t i = 0; i < n && group.size() == n; ++i)
+          if (group[i] != group[static_cast<std::size_t>(first.at(c.series[i]))]) return false;
+        return true;
+      };
+      bool same = constant(s.group);
+      for (const auto& g : s.crossed) same = same && constant(g.group);
+      if (!same)
+        refuse_recursion("a transition coordinate belongs to a grouping and the groups change within a series, so the "
+                         "chain has no single stationary law: use the start `stationary` (equal probabilities), `free` "
+                         "or `given`");
+    }
+  Spec t = s;
+  copied.clear();
+  for (const auto& [series, unit] : first) copied.push_back(unit);
+  // columns of `width` numbers per unit, n units; one of another size is left as it is for the checks of the model
+  const auto extend = [&](auto& v, std::size_t width) {
+    if (width == 0 || v.size() != n * width) return;
+    v.reserve(v.size() + copied.size() * width);
+    for (int i : copied)
+      for (std::size_t k = 0; k < width; ++k) v.push_back(v[static_cast<std::size_t>(i) * width + k]);
+  };
+  extend(t.y, 1), extend(t.weight, 1), extend(t.group, 1);
+  for (auto& v : t.offset) extend(v, 1);
+  for (auto& g : t.crossed) extend(g.group, 1);
+  for (auto& v : t.data_column) extend(v, 1);
+  for (auto& d : t.design) {
+    extend(d.value, static_cast<std::size_t>(d.width));
+    extend(d.coefficient, static_cast<std::size_t>(d.width));
+  }
+  row_recursion& r = t.reduction.recursion;
+  extend(r.series, 1), extend(r.order, 1);
+  extend(r.coefficient_covariates, static_cast<std::size_t>(std::max(r.n_coefficient_covariates, 0)));
+  for (std::size_t k = 0; k < copied.size(); ++k) r.order[n + k] = -std::numeric_limits<double>::infinity();
+  r.start = row_recursion_start::stationary;
+  return t;
+}
+
 // The checks and the device data of a recursion, called by build_row_model once the units are sorted and blocked.
-// gr: the groupings (each with a group per unit); order: the unit at each sorted position; bb, be: the blocks.
+// gr: the groupings (each with a group per unit); order: the unit at each sorted position; bb, be: the blocks;
+// n_added: how many of the last units with_start_units() added.
 template <class Spec, class Grouping>
 recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& gr, const std::vector<int>& order,
                                     const std::vector<int>& bb, const std::vector<int>& be, int n_values, int L,
-                                    recursion_series& host) {
+                                    recursion_series& host, int n_added) {
   recursion_view rv;
   const row_reduction& red = s.reduction;
   if (red.kind == row_reduction_kind::sum) return rv;
@@ -711,6 +791,12 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.series_begin = to_dev(sb, "laplace::engine::series_begin");
   rv.units = to_dev(units, "laplace::engine::series_units");
   rv.block_of = to_dev(blk, "laplace::engine::block_of");
+  if (n_added > 0) {
+    std::vector<int> added(static_cast<std::size_t>(n), 0);
+    for (int k = n - n_added; k < n; ++k) added[static_cast<std::size_t>(pos[k])] = 1;
+    rv.n_added = n_added;
+    rv.added = to_dev(added, "laplace::engine::added_units");
+  }
   rv.stride = recursion_store_columns(R, rv.n_states, rv.n_step_slots, L, rv.n_levels).total;
   rv.store = Kokkos::View<double**, Kokkos::LayoutRight, mem>("laplace::engine::recursion_store", n, rv.stride);
   rv.crossed = crossed;

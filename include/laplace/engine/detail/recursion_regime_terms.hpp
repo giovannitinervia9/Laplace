@@ -119,6 +119,38 @@ LAPLACE_HD double regime_log_terms(const D& d, double y, const predictor_value<E
   return top - prior;
 }
 
+// The same for a unit added before its series (is_added_unit()): the marks of the start map in a and derivatives 0; the
+// log-density of such a unit is taken as 0. The arrays of the orders above Order may be null.
+template <int E, int K, int Order>
+LAPLACE_HD void start_log_terms(double* a, double* dg, double* hg, double* g3, double* g4) {
+  detail_regime::regimek_mark_start(K, a);
+  constexpr int S = K - 1;
+  if constexpr (Order >= 1)
+    for (int q = 0; q < S * E; ++q) dg[q] = 0.0;
+  if constexpr (Order >= 2)
+    for (int q = 0; q < S * (E * (E + 1) / 2); ++q) hg[q] = 0.0;
+  if constexpr (Order >= 3)
+    for (int q = 0; q < S * (E * (E + 1) * (E + 2) / 6); ++q) g3[q] = 0.0;
+  if constexpr (Order >= 4)
+    for (int q = 0; q < S * (E * (E + 1) * (E + 2) * (E + 3) / 24); ++q) g4[q] = 0.0;
+  (void)dg, (void)hg, (void)g3, (void)g4;
+}
+
+// sets the unit's log-density and its derivatives in the predictors, to the order that `o` stores, to 0
+template <int E, int WK>
+LAPLACE_HD void clear_unit_value(predictor_value<E, WK>& o) {
+  using V = predictor_value<E, WK>;
+  o.v = 0.0;
+  for (int q = 0; q < E; ++q) o.d1[q] = 0.0;
+  for (int q = 0; q < V::n_pairs; ++q) o.d2[q] = 0.0;
+  if constexpr (WK >= 3)
+    for (int q = 0; q < V::n_triples; ++q) o.d3[q] = 0.0;
+  if constexpr (WK >= 4)
+    for (int q = 0; q < V::n_quads; ++q) o.d4[q] = 0.0;
+  if constexpr (WK >= 5)
+    for (int q = 0; q < V::n_quints; ++q) o.d5[q] = 0.0;
+}
+
 // The second input of the scalar step that the unit's response gives, and its derivatives in the E predictors to order
 // Order (0 to 4; the arrays of higher orders may be null). For regime2 it is g = log f_0 - log f_1, +infinity when only
 // f_1 is 0 or both are, -infinity when only f_0 is 0 (then the derivatives of the zero density are left out). z is the

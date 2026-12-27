@@ -111,3 +111,18 @@ TEST_CASE("engine regime free coefficients: 2 states criterion gradient and Hess
   check_free_coefficients<regime_test::regime_distribs>("regime K = 2 free coefficients", s,
                                                         regime_test::poisson_mixture::n_params, 6, x0);
 }
+
+TEST_CASE("engine regime free coefficients: the stationary law at the first unit, 3 and 2 states") {
+  le::row_model_spec s = regime_k_spec(3, read_data("engine_regime_k3_inner_data.csv"));
+  s.reduction.recursion.start = le::row_recursion_start::stationary_law;
+  const inner_reference r = read_inner_reference("engine_regime_k3_inner.csv", s.n_global + s.n_groups * s.group_width);
+  check_free_coefficients<regime3_distribs>("stationary law, K = 3", s, poisson_mixture3::n_params, 12, r.x);
+
+  // 2 states, the second transition coordinate a random effect of the series
+  le::row_model_spec t = regime2_vector_spec();
+  t.reduction.recursion.start = le::row_recursion_start::stationary_law;
+  t.reduction.recursion.step_slot = {4, t.n_global};
+  check_free_coefficients<regime_test::regime_distribs>("stationary law, K = 2, a random effect in the transitions", t,
+                                                        regime_test::poisson_mixture::n_params, 5,
+                                                        {0.1, 0.25, 1.4, 0.35, 1.5, 0.1, -0.2, 0.05});
+}

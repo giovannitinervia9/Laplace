@@ -626,7 +626,10 @@ class law_operations;  // law_operations.hpp
  */
 struct row_model {
   row_model_view view;
-  std::vector<int> order;  ///< unit of the original data at each sorted position
+  std::vector<int> order;  ///< unit of the original data at each sorted position; from n_data_units() on, an added unit
+  /// The units of the data that the units added before the series copy (row_recursion_start::stationary_law): added unit
+  /// \f$k\f$ is unit `n_data_units() + k` of `order`. Empty without them.
+  std::vector<int> copied_unit;
   int distrib = 0;
   row_distrib_instance distrib_instance;  ///< the distrib held by the model, or empty for D{} (aggregate distribs only)
   std::vector<int> information_row;     ///< the coordinate of the row of each position of the information
@@ -649,6 +652,13 @@ struct row_model {
   /// The operations of the model's law, read by the functions on law_table and set by attach_law(); null without one. The
   /// model does not own the object, which has static storage, so a copy of the model keeps a valid pointer. Host only.
   const law_operations* law = nullptr;
+  /**
+   * \ingroup engine_model_spec
+   * \brief Number of units of the data: `view.n` without the units that the engine adds before the series.
+   * \return Unit count \f$n\f$.
+   * \see row_recursion_start::stationary_law
+   */
+  int n_data_units() const { return view.n - static_cast<int>(copied_unit.size()); }
   /**
    * \ingroup engine_model_spec
    * \brief Total number of model coordinates (`view.n_coordinates()`).
@@ -995,28 +1005,10 @@ inline void build_chart_instances(const row_model_spec& s, row_model& m) {
 
 }  // namespace detail_chart
 
-/**
- * \ingroup engine_model_spec
- * \brief Validates a model specification, sorts and blocks units by group, and copies data to the device.
- *
- * Checks predictor, node and parameter capacities, topological node ordering, array lengths, and group
- * coordinate bounds, throwing `std::invalid_argument` if any check fails; a model whose blocks have more than
- * row_stack_local_capacity local slots is also refused when the buffers of its information kernel on the
- * scratch route do not fit the device (row_model_spec::scratch_memory_limit), with the bytes in the message. Units are stably
- * sorted by their tuple of groups (one per grouping), partitioned into contiguous blocks of one tuple
- * of at most `rows_per_block` units, mapped to local coordinate slots, and mirrored to
- * `Kokkos::DefaultExecutionSpace::memory_space`. The layout of the information and the coordinates of
- * each of its positions (`row_model::information_row`, `information_column`) are set here. Runs on the host.
- *
- * \param s Host model specification.
- * \param P Number of parameters of the distribution (`D::n_params`, \f$1 \le P \le 6\f$).
- * \param rows_per_block Maximum number of units per block (must be positive; default 16).
- * \return Built row_model ready for assemble_row_model() and row_model_objective.
- *
- * \see row_model_spec, row_model, row_model_view, \ref engine
- */
-inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_block = 16) {
-  using detail_row_model::refuse;
+namespace detail_row_model {
+
+// build_row_model() on the units of s, the last copied.size() of which with_start_units() added
+inline row_model build_units(const row_model_spec& s, int P, int rows_per_block, const std::vector<int>& copied) {
   using V = row_model_view;
   const int resp_dim = s.response_dimension;
   if (resp_dim < 1) refuse("response_dimension must be at least 1");
@@ -1180,6 +1172,7 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
 
   row_model m;
   m.order = order;
+  m.copied_unit = copied;
   m.distrib = s.distrib;
   m.distrib_instance = s.distrib_instance;
   V& v = m.view;
@@ -1307,7 +1300,8 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   // the clique of each series' slot set among the pairs.
   detail_recursion::recursion_series rs;
   if (s.reduction.kind == row_reduction_kind::log_sum_exp) m.latent = detail_latent::build_latent_view(s, order, bb, P, R);
-  else m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs);
+  else m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs,
+                                                      static_cast<int>(copied.size()));
   if (any_reader || s.force_position_table || m.rec.crossed) {
     const int L = v.n_local();
     auto pt = Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace>("position_table", nb, std::max(L * (L + 1) / 2, 1));
@@ -1488,6 +1482,36 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   detail_recursion::check_coefficient_slots(s, m);
   detail_chart::build_chart_instances(s, m);
   return m;
+}
+
+}  // namespace detail_row_model
+
+/**
+ * \ingroup engine_model_spec
+ * \brief Validates a model specification, sorts and blocks units by group, and copies data to the device.
+ *
+ * Checks predictor, node and parameter capacities, topological node ordering, array lengths, and group
+ * coordinate bounds, throwing `std::invalid_argument` if any check fails; a model whose blocks have more than
+ * row_stack_local_capacity local slots is also refused when the buffers of its information kernel on the
+ * scratch route do not fit the device (row_model_spec::scratch_memory_limit), with the bytes in the message. Units are stably
+ * sorted by their tuple of groups (one per grouping), partitioned into contiguous blocks of one tuple
+ * of at most `rows_per_block` units, mapped to local coordinate slots, and mirrored to
+ * `Kokkos::DefaultExecutionSpace::memory_space`. The layout of the information and the coordinates of
+ * each of its positions (`row_model::information_row`, `information_column`) are set here. Runs on the host.
+ *
+ * \param s Host model specification.
+ * \param P Number of parameters of the distribution (`D::n_params`, \f$1 \le P \le 6\f$).
+ * \param rows_per_block Maximum number of units per block (must be positive; default 16).
+ * \return Built row_model ready for assemble_row_model() and row_model_objective.
+ *
+ * \see row_model_spec, row_model, row_model_view, \ref engine
+ */
+inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_block = 16) {
+  std::vector<int> copied;
+  if (s.reduction.kind != row_reduction_kind::recursion || s.reduction.recursion.start != row_recursion_start::stationary_law)
+    return detail_row_model::build_units(s, P, rows_per_block, copied);
+  const row_model_spec extended = detail_recursion::with_start_units(s, copied);
+  return detail_row_model::build_units(extended, P, rows_per_block, copied);
 }
 
 }  // namespace laplace::engine

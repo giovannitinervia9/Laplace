@@ -24096,6 +24096,31 @@ CUDA was not run.
 
 With two states the total hardly changes; what falls is the time of the slowest file. A unit with 4 states was not timed. CUDA was not run.
 
+## The first state of a hidden Markov chain from its stationary law (2026-12-27)
+
+**What.** `row_recursion_start::stationary_law`, for the step `regime` with 2 to 4 states. The first state of every series has the law pi that solves pi = pi Gamma, Gamma being the transition matrix, so it informs the transition coordinates. The default start gives every state the probability 1 / K whatever Gamma is.
+
+**How.** By the Markov chain tree theorem (Leighton and Rivest, 1986) pi_k is proportional to a sum, over the K^(K - 2) spanning trees directed towards k, of products of transition probabilities. Every term is positive, so nothing cancels when the moves are rare, while the linear system is then nearly singular. The logarithms are those of sums of exponentials of linear functions of the coordinates, and their derivatives are joint cumulants. The model adds one unit before each series, whose log-density is 0 and whose step is this map, so the passes carry the derivatives of the first state as those of any other. The added units are in no output by unit and in no count of the units of the data (`n_data_units()`).
+
+**The map against mpmath** (`tools/reference/engine_regime_stationary_law.py`: the linear system solved and differentiated at 90 digits). 2, 3 and 4 states, 12 points, probabilities of leaving a state from 0.3 to 1e-6; the error of the value relative to max(1, |value|), those of the derivatives absolute:
+
+| Order | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| largest error | 6.1e-15 | 9.2e-16 | 3.3e-16 | 1.7e-16 | 1.8e-16 | 2.5e-16 |
+
+**The passes.** Poisson chains, three series of which one has a single unit, against mpmath (the forward recursion at 60 digits, which agrees with 40 within 5e-40; relative to the largest entry of each object):
+
+| States | value | gradient | Hessian |
+|---|---|---|---|
+| 3 | 0 | 4.6e-16 | 6.4e-16 |
+| 4 | 0 | 1.8e-16 | 8.1e-16 |
+
+The outer passes of orders 3 and 4 agree with differences of those of order 2 within 2.3e-9 (3 states) and 4.8e-10 (4). The marginal criterion with coefficients on it agrees with its differences within 5.4e-8 (gradient) and 1.9e-7 (Hessian) with 3 states and 13 directions, and within 3.7e-10 and 4.6e-10 with 2 states and a random effect in the transition coordinates. With two states and equal transition probabilities, where pi is uniform, every number equals that of the default start.
+
+**Refused.** Transition probabilities with `coefficient_terms`, that is with explanatory variables, because no single stationary law exists; a transition coordinate of a grouping that changes within a series; `regime2`, which `regime` with two states replaces; score-driven recursions.
+
+**Open.** The added units lengthen each series by one step; the time was not measured. CUDA was not run.
+
 ## A search that stalls where the criterion is flat (2026-12-27)
 
 **What.** When a smooth is a straight line, or a standard deviation is zero, the marginal criterion V flattens in the free coordinate u: its slope falls like exp(-u) and its rounding grows like exp(u). A search that lands far out stalls, and the fit was `not_converged`, without the table of the boundary and without standard errors. The rounding is measured as the largest change of V when u moves by 1e-8 and 3e-8 on both sides. Three searches that stalled, on 150 rows with two smooths without effect (log lambda of the farther smooth; V at the stall, and where it is flat and its rounding small):

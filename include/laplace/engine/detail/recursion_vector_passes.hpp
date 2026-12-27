@@ -181,18 +181,20 @@ LAPLACE_HD bool joint_scores(const recursion_view& rv, const D& d, const Val* co
 }
 
 // The step's inputs that the unit's response gives, and their derivatives in the predictors: the K log terms of a chain
-// (regime_log_terms(), K numbers in u and the derivatives of S differences), or the driving scores (joint_scores())
+// (regime_log_terms(), or start_log_terms() at a unit added before its series; K numbers in u and the derivatives of S
+// differences), or the driving scores (joint_scores())
 template <int E, int P, int Order, class D, class Val>
-LAPLACE_HD bool response_inputs(const recursion_view& rv, const D& d, double y, const Val* const* pin, const Val& out,
+LAPLACE_HD bool response_inputs(const recursion_view& rv, int i, const D& d, double y, const Val* const* pin, const Val& out,
                                 double* u, double* du, double* hu, double* sw) {
   if (chain_only_v<D> || rv.step == 4) {
     if constexpr (regime_mixture_states<D>() > 0) {
-      (void)regime_log_terms<E, P, Order>(d, y, pin, u, du, hu, nullptr, nullptr);
+      if (is_added_unit(rv, i)) start_log_terms<E, regime_mixture_states<D>(), Order>(u, du, hu, nullptr, nullptr);
+      else (void)regime_log_terms<E, P, Order>(d, y, pin, u, du, hu, nullptr, nullptr);
       return true;
     }
   }
   if constexpr (!chain_only_v<D>) {
-    (void)y;
+    (void)y, (void)i;
     return joint_scores<E, P, Order>(rv, d, pin, out, u, du, hu, sw);
   } else {
     (void)out, (void)sw;
@@ -577,11 +579,12 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           bool ok = true;
           if (chain_only_v<D> || rv.step == 4) {
             if constexpr (regime_mixture_states<D>() > 0) {
-              fs -= regime_log_terms<E, P, 0>(d, rec[0], pin, u, nullptr, nullptr, nullptr, nullptr);
+              if (is_added_unit(rv, i)) detail_regime::regimek_mark_start(S + 1, u);
+              else fs -= regime_log_terms<E, P, 0>(d, rec[0], pin, u, nullptr, nullptr, nullptr, nullptr);
             }
           } else if constexpr (!chain_only_v<D>) {
             fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
-            ok = response_inputs<E, P, 0>(rv, d, rec[0], pin, out, u, nullptr, nullptr, sw);
+            ok = response_inputs<E, P, 0>(rv, i, d, rec[0], pin, out, u, nullptr, nullptr, sw);
           }
           if (!ok) {
             fs += Kokkos::Experimental::infinity_v<double>;
@@ -630,12 +633,13 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
         if (chain_only_v<D> || rv.step == 4) {
           (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
+          if (is_added_unit(rv, i)) clear_unit_value(out);
         } else if constexpr (!chain_only_v<D>) {
           (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
         }
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-        (void)response_inputs<E, P, 1>(rv, d, rec[0], pin, out, u, du, nullptr, sw);
+        (void)response_inputs<E, P, 1>(rv, i, d, rec[0], pin, out, u, du, nullptr, sw);
         const int bi = rv.block_of(i);
         for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
         joint_step_inputs<E>(rv, z, u, x_theta, w);
@@ -757,6 +761,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
   } else {
     l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
   }
+  if (is_added_unit(rv, i)) l = 0.0, clear_unit_value(out);
   for (int a = 0; a < NQ; ++a) {
     const int ca = joint_leaf_predictor(a, E, rv);
     g[a] = ca >= 0 ? -out.d1[ca] : 0.0;
@@ -777,7 +782,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       const leaf_value<E, K>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
       double u[UC], du[UC * E], hu[UC * E * (E + 1) / 2], sw[scaled_score_ws_doubles(E, P)];
-      (void)response_inputs<E, P, 2>(rv, d, rec[0], pin, out, u, du, hu, sw);
+      (void)response_inputs<E, P, 2>(rv, i, d, rec[0], pin, out, u, du, hu, sw);
       double x_theta[TC], w[INC], f1[SC * INC], Hk[NQPC];
       const int bi = rv.block_of(i);
       for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
@@ -1143,6 +1148,7 @@ std::vector<double> recursive_vector_path(const row_model& m, const D& instance,
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   std::vector<double> z(m.order.size());
   for (std::size_t p = 0; p < m.order.size(); ++p) z[m.order[p]] = h(p, 0);
+  z.resize(static_cast<std::size_t>(m.n_data_units()));  // without the units added before the series
   return z;
 }
 
@@ -1156,6 +1162,7 @@ std::vector<std::vector<double>> recursive_vector_level_paths(const row_model& m
   for (int k = 0; k < K; ++k) {
     const int col = m.rec.level_offset[k];
     for (std::size_t p = 0; p < m.order.size(); ++p) zs[static_cast<std::size_t>(k)][m.order[p]] = h(p, col);
+    zs[static_cast<std::size_t>(k)].resize(static_cast<std::size_t>(m.n_data_units()));
   }
   return zs;
 }
