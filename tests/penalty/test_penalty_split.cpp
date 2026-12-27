@@ -11,7 +11,6 @@
 #include <laplace/pdmat/scaled_identity.hpp>
 #include <laplace/penalty/distrib_penalty.hpp>
 
-#include "mvstudent_penalty_traits.hpp"
 
 #include <Kokkos_Core.hpp>
 

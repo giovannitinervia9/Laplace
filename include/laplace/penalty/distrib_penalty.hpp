@@ -15,7 +15,8 @@
 //
 // The descriptors of the penalty are those of M, written in
 // distrib_penalty_traits<M>, specialized for the laws that have a penalty
-// reading (mvgaussian1_distrib<S> and mvgaussian2_distrib<S> here, the
+// reading (mvgaussian1_distrib<S>, mvgaussian2_distrib<S>, mvstudent_t1_distrib<S>
+// and mvstudent_t2_distrib<S> here, the
 // univariate laws and their products in independent_product_penalty.hpp);
 // another M does not compile. The prox descriptor is not among them: it follows from M's optional prox_y,
 // which prox_beta() forwards at mu_0 (section 5c).
@@ -24,9 +25,15 @@
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/distrib/mvstudent_t1.hpp>
+#include <laplace/distrib/mvstudent_t2.hpp>
+#include <laplace/math/detail/matrix_taylor.hpp>
 #include <laplace/penalty/core.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <type_traits>
+#include <vector>
 
 // The members forward to M, which may be host only (the improper mvgaussian2 over
 // weighted_sum_psdmat): nvcc would warn (#20014) for such an instantiation although
@@ -127,6 +134,73 @@ struct distrib_penalty_traits<distrib::mvgaussian1_distrib<S>> {
   /// Weak-convexity constant: 0, the penalty is convex.
   LAPLACE_HD static double weak_convexity(const double*) { return 0.0; }
 };
+
+namespace detail_penalty {
+// The descriptors of the penalty of a multivariate Student t law M. With r = beta - mu_0, P the matrix of the
+// quadratic form, delta = r' P r and rho the rank of P, the penalty is ((nu + rho) / 2) log(1 + delta / nu) plus a
+// constant. Its curvature along a direction v is least when P^(1/2) v and P^(1/2) r are parallel and delta = 3 nu,
+// where it is -(nu + rho) / (8 nu) v' P v.
+template <class M>
+struct mvstudent_penalty_traits {
+  /// Regularity in \f$\beta\f$: \f$C^\infty\f$.
+  static constexpr int beta_regularity = distrib::infinitely_smooth;
+  /// Kinks: none.
+  static constexpr penalty_kink_geometry kinks = penalty_kink_geometry::none;
+  /// Kink slope: none (smooth).
+  static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::none;
+  /// Structure: coupled, through the matrix and through the quadratic form common to the coordinates.
+  static constexpr penalty_structure structure = penalty_structure::coupled;
+  /// Regularity in \f$\theta\f$: \f$C^\infty\f$.
+  static constexpr int theta_regularity = distrib::infinitely_smooth;
+  /// The penalty is not quadratic.
+  static constexpr bool q_linear_in_theta = false;
+  /// Scale mixture: normal with a variance factor, common to the coordinates, of inverse gamma law.
+  static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::inverse_gamma_variance;
+  /// Weak-convexity constant: \f$(\nu + \rho) / (8 \nu)\f$ times the largest eigenvalue of the matrix of the
+  /// quadratic form, \f$\rho\f$ its rank. It allocates: on a device it is \f$+\infty\f$, which bounds it.
+  LAPLACE_PENALTY_FORWARD_HD static double weak_convexity([[maybe_unused]] const M& m,
+                                                          [[maybe_unused]] const double* theta) {
+    KOKKOS_IF_ON_HOST((
+        const int d = m.dim(); const std::size_t dd = static_cast<std::size_t>(d) * static_cast<std::size_t>(d);
+        std::vector<double> w(static_cast<std::size_t>(m.state_size() + m.scratch_size())), A(dd), V(dd), values(d);
+        const auto st = m.theta_state(theta, w.data());
+        for (int i = 0; i < d; ++i)
+          for (int j = 0; j < d; ++j)
+            A[static_cast<std::size_t>(i * d + j)] = st.gauss.quadratic[pdmat::packed_index(i > j ? i : j, i > j ? j : i)];
+        math::detail_matrix_taylor::jacobi(d, A.data(), V.data(), values.data());
+        return (st.nu + st.rho) / (8.0 * st.nu) * *std::max_element(values.begin(), values.end());))
+    KOKKOS_IF_ON_DEVICE((return distrib::distrib_infinity;))
+  }
+};
+}  // namespace detail_penalty
+
+/**
+ * \ingroup penalty_distrib_penalty
+ * \brief Descriptors of the penalty of `distrib::mvstudent_t1_distrib<S>`, the Student t prior over a scale matrix.
+ *
+ * The penalty \f$\tfrac{\nu + d}{2}\log(1 + \beta^\top \Sigma(\theta)^{-1}\beta/\nu) + \tfrac12\log\det\Sigma(\theta) - c_d(\nu)\f$,
+ * with \f$c_d(\nu)\f$ the constant of the density, is \f$C^\infty\f$ in \f$\beta\f$, in \f$\theta\f$ and in the
+ * degrees of freedom \f$\nu\f$, its last hyperparameter. It is not convex: the weak-convexity constant is
+ * \f$(\nu + d) \lambda_{\max}(\Sigma^{-1}) / (8 \nu)\f$.
+ *
+ * \tparam S Matrix structure.
+ */
+template <class S>
+struct distrib_penalty_traits<distrib::mvstudent_t1_distrib<S>>
+    : detail_penalty::mvstudent_penalty_traits<distrib::mvstudent_t1_distrib<S>> {};
+
+/**
+ * \ingroup penalty_distrib_penalty
+ * \brief Descriptors of the penalty of `distrib::mvstudent_t2_distrib<S>`, the Student t prior over an inverse scale matrix \f$Q\f$.
+ *
+ * Those of `distrib::mvstudent_t1_distrib<S>` with \f$Q(\theta)\f$ in the place of \f$\Sigma(\theta)^{-1}\f$. Over
+ * a singular \f$Q\f$ the law is improper, the penalty intrinsic, and the rank of \f$Q\f$ takes the place of \f$d\f$.
+ *
+ * \tparam S Matrix structure.
+ */
+template <class S>
+struct distrib_penalty_traits<distrib::mvstudent_t2_distrib<S>>
+    : detail_penalty::mvstudent_penalty_traits<distrib::mvstudent_t2_distrib<S>> {};
 
 /**
  * \ingroup penalty_distrib_penalty

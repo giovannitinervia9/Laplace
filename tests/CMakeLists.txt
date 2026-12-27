@@ -239,6 +239,7 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_kink_slope.cpp
   penalty/test_penalty_order5.cpp
   penalty/test_penalty_split.cpp
+  penalty/test_mvstudent_penalty.cpp
   penalty/test_normal_score_penalty.cpp
   distrib/test_mvstudent_t.cpp
   distrib/test_mvstudent_t_s0.cpp
@@ -747,6 +748,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_law_table_latent.cpp
   engine/test_law_table_gas.cpp
   engine/test_law_table_regime.cpp
+  engine/test_mvstudent_effects.cpp
   engine/test_unit_values_plain.cpp
   engine/test_unit_values_nodes.cpp
   engine/test_unit_values_vector.cpp

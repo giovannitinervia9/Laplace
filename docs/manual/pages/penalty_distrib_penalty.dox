@@ -16,6 +16,20 @@ The normalization class comes from `M::normalization`: `distrib_normalization::p
 
 The `prox` descriptor is `penalty_prox_kind::closed_form` when `M` has a `prox_y` member and `penalty_prox_kind::none` otherwise, and `prox_beta()` forwards `M::prox_y` at \f$\mu_0\f$ (see \ref penalty_prox "Proximal operators"). The remaining descriptors and `weak_convexity(theta)` come from \ref laplace::penalty::distrib_penalty_traits "distrib_penalty_traits\<M\>". Its primary template is undefined so unsupported distributions do not compile; `weak_convexity(theta)` calls `traits::weak_convexity(distribution, theta)` when the traits take the distribution and `traits::weak_convexity(theta)` otherwise. It is specialized for \ref laplace::distrib::mvgaussian1_distrib "distrib::mvgaussian1_distrib\<S\>" (see \ref distrib_mvgaussian1 "mvgaussian1") and \ref laplace::distrib::mvgaussian2_distrib "distrib::mvgaussian2_distrib\<S\>" (see \ref distrib_mvgaussian2 "mvgaussian2"), describing convex, \f$C^\infty\f$ penalties in both \f$\beta\f$ and \f$\theta\f$, and for \ref laplace::distrib::univariate_as_multivariate "distrib::univariate_as_multivariate\<D\>" and \ref laplace::distrib::independent_product_distrib "distrib::independent_product_distrib\<M...\>" (see \ref distrib_independent_product "Independent product"). For both multivariate Gaussian specializations, `kinks` is `penalty_kink_geometry::none`, `kink_slope_kind` is `penalty_kink_slope_kind::none`, `structure` is `penalty_structure::coupled`, `scale_mixture` is `penalty_scale_mixture::none`, and `weak_convexity(theta)` returns `0.0`. For `mvgaussian2_distrib<S>`, `q_linear_in_theta` is `true` when `S` is \ref laplace::pdmat::weighted_sum_psdmat "pdmat::weighted_sum_psdmat" and `false` otherwise, while for `mvgaussian1_distrib<S>` it is always `false`.
 
+### Penalties of the multivariate Student laws
+
+The traits are also specialized for \ref laplace::distrib::mvstudent_t1_distrib "distrib::mvstudent_t1_distrib\<S\>" (scale matrix \f$\Sigma\f$, see \ref distrib_mvstudent_t1 "mvstudent_t1") and \ref laplace::distrib::mvstudent_t2_distrib "distrib::mvstudent_t2_distrib\<S\>" (inverse scale matrix \f$Q\f$, see \ref distrib_mvstudent_t2 "mvstudent_t2"). Let \f$P\f$ be the matrix of the quadratic form, \f$\Sigma(\theta)^{-1}\f$ or \f$Q(\theta)\f$, let \f$\rho\f$ be its rank, equal to \f$d\f$ when it is not singular, and \f$r = \beta - \mu_0\f$. The penalty is
+\f[
+\mathrm{pen}(\beta; \theta, \nu) = \frac{\nu + \rho}{2} \log\Bigl(1 + \frac{r^\top P r}{\nu}\Bigr) - \frac12 \log\lvert P\rvert_+ - c_\rho(\nu),
+\f]
+where \f$\lvert P\rvert_+\f$ is the product of the nonzero eigenvalues and \f$c_\rho(\nu)\f$ the constant of the density. The degrees of freedom \f$\nu\f$ are the last hyperparameter. The derivatives of `value_dbeta_dk<J, K>()` exist for \f$J + K \le 6\f$, those with respect to \f$\nu\f$ included.
+
+The penalty is smooth and coupled, has no proximal operator, and is not convex. With \f$\delta = r^\top P r\f$, its second derivative is
+\f[
+\frac{\nu + \rho}{\nu + \delta} \Bigl(P - \frac{2}{\nu + \delta} P r r^\top P\Bigr).
+\f]
+Along a direction \f$v\f$ it is least when \f$v\f$ is parallel to \f$r\f$ and \f$\delta = 3\nu\f$, where it equals \f$-(\nu + \rho)\, v^\top P v / (8\nu)\f$. `weak_convexity(theta)` is therefore \f$(\nu + \rho)\, \lambda_{\max}(P) / (8\nu)\f$, with \f$\lambda_{\max}\f$ the largest eigenvalue. It allocates its workspace, so on a device it returns \f$+\infty\f$. `scale_mixture` is `penalty_scale_mixture::inverse_gamma_variance`: given a factor \f$\tau\f$ of inverse gamma law, common to the coordinates, \f$\beta\f$ is normal with covariance \f$\tau \Sigma\f$.
+
 A `static_assert` checks that `kink_slope_kind` is `penalty_kink_slope_kind::none` if and only if `kinks` is `penalty_kink_geometry::none`. When `kink_slope_kind` is `penalty_kink_slope_kind::finite` (see \ref penalty_framework "Framework"), `distrib_penalty<M>` provides `kink_slope(theta, j)`. For \f$0 \le j <\f$ `dim()`, it calls `traits::kink_slope(distribution, theta, j)` and adds \f$\mu_{0j}\f$ to `location` when `mu0` is non-null and `rate` is nonzero; for `j` out of range it returns `{0.0, 0.0}`.
 
 ## Workspace and execution
@@ -33,6 +47,16 @@ See \ref accuracy "How accuracy is measured" for test conventions. Automated tes
 | Kernel and host match | Proper case (\f$d = 3\f$) | Finite-difference errors agree within \f$10^{-9}\f$ |
 | Integral of \f$\exp(-\mathrm{pen})\f$ | Proper (\f$d = 2\f$, with `mu0`) and intrinsic range space (rank \f$2\f$ in \f$\mathbb{R}^3\f$) | Trapezoid rule (step \f$0.03\f$ on \f$[-9, 9]^2\f$) within \f$10^{-9}\f$ of \f$1\f$ |
 | Null-space flatness | Intrinsic rank \f$2\f$ in \f$\mathbb{R}^3\f$ | Shift by \f$2.5\f$ times all-ones vector changes `value()` by less than \f$10^{-12}\f$ |
+
+The Student t penalties are tested in `tests/penalty/test_mvstudent_penalty.cpp` over a log-Cholesky matrix with \f$d = 3\f$, in both forms, and over a singular \f$Q\f$ of rank \f$2\f$, and in `tests/engine/test_mvstudent_effects.cpp` as the law of bivariate random effects.
+
+| Check | Scope | Criterion or tolerance |
+|---|---|---|
+| Value | \f$d = 2\f$, scale matrix, against the closed form | Within \f$10^{-14}\f$ |
+| Derivatives | \f$J \le 5\f$, \f$K \le 2\f$, \f$J + K \le 6\f$, contracted along directions | Errors at most \f$10^{-9}\f$ against central differences (\f$h = 10^{-5}\f$) |
+| Weak-convexity constant | Second derivative at \f$\delta = 3\nu\f$, along the eigenvector of \f$\lambda_{\max}(P)\f$ | Relative error at most \f$10^{-14}\f$ |
+| Limit for large \f$\nu\f$ | \f$\nu = 10^4, 10^6, 10^8\f$, against the Gaussian penalty | \f$\nu\f$ times the largest difference at most \f$10\f$ with \f$\Sigma\f$ and \f$100\f$ with \f$Q\f$ |
+| Marginal criterion | Bivariate effects of 24 groups, both forms | Gradient and Hessian within \f$10^{-8}\f$ of central differences |
 
 ## Example
 

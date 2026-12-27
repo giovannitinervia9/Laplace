@@ -15,7 +15,6 @@
 
 #define LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../tests/engine/engine_models.hpp"
-#include "../tests/penalty/mvstudent_penalty_traits.hpp"
 
 #include <Kokkos_Core.hpp>
 

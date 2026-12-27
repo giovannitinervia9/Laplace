@@ -24308,3 +24308,21 @@ The second derivatives show that the small standard deviation is enough. Standar
 **Tried and left out.** For the second derivatives the points of the effects that move with their constant part are held. Holding only those of the positions, and letting those of the changes move, was expected to remove an error that grows as the standard deviation of the change goes to zero. On 120 cases (two samples, the standard deviation of the change or of the position from 0.01 to 1, 1024 and 8192 points) the value and the gradient are the same to the last bit and the standard errors above are not closer: with a standard deviation of the change of 0.01, 8192 points, first sample, the largest error is 2.2% as published and 3.6% with the variant.
 
 **Open.** The restricted likelihood by points above a threshold for the standard deviation of every position: the threshold needs V and its gradient measured by standard deviation. Until then effects that are not jointly Gaussian have only the maximum likelihood; so do models with two or more break-points. CUDA was not run.
+## Penalties of the multivariate Student t laws (2026-12-27)
+
+**What.** `distrib_penalty` takes `mvstudent_t1_distrib<S>` (scale matrix) and `mvstudent_t2_distrib<S>` (inverse scale matrix, also singular), with the degrees of freedom nu as the last hyperparameter. The derivatives are those of the law, to total order 6; the penalty adds the descriptors.
+
+**Not convex.** With P the matrix of the quadratic form, rho its rank and delta = r'Pr, the second derivative is least along v parallel to r at delta = 3 nu, where it is -(nu + rho) v'Pv / (8 nu). So `weak_convexity(theta)` is (nu + rho) lambda_max(P) / (8 nu), lambda_max by Jacobi rotations. The function allocates, and on a device returns +infinity, which is still a bound.
+
+**Measured** (`tests/penalty/test_mvstudent_penalty.cpp`, `tests/engine/test_mvstudent_effects.cpp`, gcc, 4 threads), largest errors:
+
+| check | scale matrix | inverse scale matrix | singular matrix |
+|---|---|---|---|
+| orders to 5 in beta and 2 in the hyperparameters, against central differences | 1.6e-10 | 2.0e-10 | 3.8e-11 |
+| second derivative at delta = 3 nu against the constant, relative | 7.2e-16 | 2.3e-16 | 1.3e-15 |
+| nu times the difference from the Gaussian penalty, nu = 1e4 to 1e8 | 3.97 | 37.6 | |
+| marginal criterion with bivariate effects: gradient, Hessian against differences | 2.0e-9, 1.1e-9 | 3.1e-9, 8.4e-10 | |
+
+With nu = 1e7 the criterion and its gradient differ from those of Gaussian effects by 2.5e-6, a difference of order 1 / nu.
+
+**Bounds of the tests**: 2.5 to 9 times the measured error. The time was not measured. CUDA was not run.
