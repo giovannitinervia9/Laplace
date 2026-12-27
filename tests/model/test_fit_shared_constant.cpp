@@ -132,3 +132,28 @@ TEST_CASE("fit: the correlation of two responses reads the predictor of a mean b
   check_line(f, p);
   check_close("a", coefficient(f, "correlation", "intercept"), p[5], bound_shared);
 }
+
+// A curve has a straight line without a penalty, so the line of the mean only moves it: the model is that of a scale
+// without the predictor of the mean, with the same fitted values and the same criterion. This asks that the constant of
+// the scale is integrated as m0 is: on the criterion, a and a + m0 are held fixed in two different integrals.
+TEST_CASE("fit: the scale reads the predictor of the mean beside a smooth of the same column") {
+  const shared_data d(0.5);
+  const auto fitted = [&](bool with_predictor) {
+    lm::model_description m;
+    const auto eta = m.value("eta", line());
+    m.response("y", lm::named_distrib("gaussian1"));
+    m.parameter("mu") = eta;
+    const lm::term_sum scale = lm::intercept_term().role(lm::integrated) + lm::smooth_term("x", {.dimension = 6});
+    m.parameter("sigma") = with_predictor ? scale + eta : scale;
+    return lm::fit(m, d.table, {.inner_tolerance = 1e-12});
+  };
+  const lm::fitted_model with = fitted(true), without = fitted(false);
+  REQUIRE(with.certificate().state == without.certificate().state);
+  check_close("criterion", with.criterion().value, without.criterion().value, bound_shared);
+  for (const char* parameter : {"mu", "sigma"}) {
+    const numbers &a = with.row_table().numbers(parameter), &b = without.row_table().numbers(parameter);
+    double worst = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) worst = std::fmax(worst, relative(a[i], b[i]));
+    check_close(parameter, worst, 0.0, bound_shared);
+  }
+}

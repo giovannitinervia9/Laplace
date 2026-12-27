@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace lm = laplace::model;
 using lm::derivative_penalty;
@@ -47,18 +48,17 @@ lm::data_table cube() {
   return t;
 }
 
-// The smallest pivot of R'R plus the penalties, scaled to a unit diagonal, where R are the rows of the mean and a held
-// coefficient is fixed by a penalty of its own.
+// The smallest pivot of R'R plus the penalties, scaled to a unit diagonal, where R are the rows of the mean and those of
+// the scale, one under the other, and a held coefficient is fixed by a penalty of its own.
 double smallest_pivot(const lm::model_description& d, const lm::data_table& t) {
   std::vector<std::int64_t> rows(n);
   for (int i = 0; i < n; ++i) rows[i] = i;
   const lm::lowered_model m = lm::lower_plain_model(d, t, rows);
-  int size = 0;
-  while (size < static_cast<int>(m.coordinates.size()) && m.coordinates[size].equation == "mu") ++size;
-  std::vector<numbers> r(n, numbers(size)), a(size, numbers(size));
+  const int size = static_cast<int>(m.coordinates.size());
+  std::vector<numbers> r(2 * n, numbers(size)), a(size, numbers(size));
   for (const auto& e : m.spec.design)
-    for (std::size_t k = 0; e.predictor == 0 && k < e.value.size(); ++k)
-      if (e.coefficient[k] >= 0) r[k / e.width].at(e.coefficient[k]) += e.value[k];
+    for (std::size_t k = 0; k < e.value.size(); ++k)
+      if (e.coefficient[k] >= 0) r.at(e.predictor * n + k / e.width).at(e.coefficient[k]) += e.value[k];
   for (const numbers& row : r)
     for (int j = 0; j < size; ++j)
       for (int k = 0; k < size; ++k) a[j][k] += row[j] * row[k];
@@ -91,17 +91,21 @@ double smallest_pivot(const lm::model_description& d, const lm::data_table& t) {
   return smallest;
 }
 
+struct compared_model {
+  lm::model_description model;
+  bool refused;
+};
 struct one_equation {
   lm::term_sum mean;
   bool refused;
 };
 
-void compare_with_matrix(const std::vector<one_equation>& equations) {
+void compare_with_matrix(const std::vector<compared_model>& models) {
   const lm::data_table t = cube();
   double free = 0.0, fixed = 1.0;
-  for (std::size_t k = 0; k < equations.size(); ++k) {
+  for (std::size_t k = 0; k < models.size(); ++k) {
     CAPTURE(k);
-    const lm::model_description d = gaussian(intercept_term() + equations[k].mean);
+    const auto& [d, expected] = models[k];
     bool refused = false;
     try {
       lm::validate(d, t);
@@ -109,14 +113,29 @@ void compare_with_matrix(const std::vector<one_equation>& equations) {
       refused = true;
       for (const lm::model_error& one : e.errors()) CHECK(static_cast<int>(one.code()) == static_cast<int>(code::not_identified));
     }
-    CHECK(refused == equations[k].refused);
+    CHECK(refused == expected);
     const double pivot = smallest_pivot(d, t);
     CAPTURE(pivot);
-    CHECK((pivot < 1e-11) == equations[k].refused);
-    (equations[k].refused ? free : fixed) =
-        equations[k].refused ? std::max(free, pivot) : std::min(fixed, pivot);
+    CHECK((pivot < 1e-11) == expected);
+    (expected ? free : fixed) = expected ? std::max(free, pivot) : std::min(fixed, pivot);
   }
   MESSAGE("largest pivot of a refused model " << free << ", smallest of an accepted one " << fixed);
+}
+void compare_with_matrix(const std::vector<one_equation>& equations) {
+  std::vector<compared_model> models;
+  for (const one_equation& e : equations) models.push_back({gaussian(intercept_term() + e.mean), e.refused});
+  compare_with_matrix(models);
+}
+
+// the mean and the scale, each a function of the value eta
+using reader = std::function<lm::term_sum(const lm::term_sum&)>;
+lm::model_description reading(const lm::term_sum& value, const reader& mean, const reader& scale) {
+  lm::model_description m;
+  const lm::term_sum eta = m.value("eta", value);
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = mean(eta);
+  m.parameter("sigma") = scale(eta);
+  return m;
 }
 
 const lm::smooth_options five{.dimension = 5}, five_by_g{.dimension = 5, .by = "g"}, five_by_z{.dimension = 5, .by = "z"};
@@ -194,6 +213,49 @@ TEST_CASE("identify: periodic bases, waves and few values against the matrix of 
   });
 }
 
+TEST_CASE("identify: a value that two equations read, against the matrix of the fit") {
+  const lm::term_sum one = intercept_term(), x = linear_term("x"), z = linear_term("z"), s = smooth_term("x", five);
+  const reader itself = [](const lm::term_sum& eta) { return eta; }, constant = [&](const lm::term_sum&) { return one; };
+  const auto beside = [](const lm::term_sum& terms) -> reader {
+    return [terms](const lm::term_sum& eta) { return terms + eta; };
+  };
+  compare_with_matrix(std::vector<compared_model>{
+      {reading(one + x, itself, beside(one + s)), false},
+      {reading(x, constant, beside(one + s)), true},
+      {reading(one + s, itself, beside(x)), false},
+      {reading(s, beside(one + x), beside(one + x)), true},
+      {reading(s, beside(one), beside(one + x)), false},
+      // the same curve in the equation and in the value
+      {reading(one + s, itself, beside(s)), false},
+      {reading(s, constant, beside(one + s)), true},
+      // some functions of a surface, and a line that all the levels share
+      {reading(surface("x", "z"), beside(one), beside(one + x + z)), false},
+      {reading(surface("x", "z"), constant, beside(one + x + z)), true},
+      {reading(surface("x", "z"), beside(one + x), beside(one + x + z)), true},
+      {reading(smooth_term("x", five_by_g), beside(one + linear_term("g")), beside(one + x + linear_term("g"))), false},
+      {reading(smooth_term("x", five_by_g), constant, beside(one + x + linear_term("g"))), true},
+  });
+}
+
+TEST_CASE("identify: what is said of a term that comes from a value") {
+  const std::string apart = ", and the other equations do not tell the coefficients apart. ";
+  const lm::term_sum one = intercept_term();
+  const reader constant = [&](const lm::term_sum&) { return one; };
+  const auto beside = [&](const lm::model_term& t) -> reader { return [=](const lm::term_sum& eta) { return one + t + eta; }; };
+  check_error(reading(linear_term("x"), constant, beside(smooth_term("x"))), code::not_identified,
+              "parameter `sigma`: `x` enters more than once without a penalty, in `smooth(x)`, `linear(x)` of `eta`" + apart +
+                  "Take `x` out of `linear(x)` of `eta`, or give the smooths `derivative_penalty(1)`, in each margin of a "
+                  "surface: it leaves only the constant of a curve without a penalty");
+  check_error(reading(smooth_term("x"), constant, beside(smooth_term("x"))), code::not_identified,
+              "parameter `sigma`: `smooth(x)` and `smooth(x)` of `eta` are the same smooth: the data cannot divide the curve "
+              "between them. Keep one of them");
+  const lm::term_sum levels = random_term("g");
+  check_error(reading(levels, constant, beside(random_term("g"))), code::not_identified,
+              "parameter `sigma`: `random(g)` and `random(g)` of `eta` both give each level of `g` an effect that multiplies "
+              "`1`, with the same law: the data cannot divide the variance between them. Keep `1` in one of them");
+  check_valid(reading(levels, [&](const lm::term_sum& eta) { return one + eta; }, beside(random_term("g"))));
+}
+
 TEST_CASE("identify: what is said") {
   const std::string at = "parameter `mu`: ";
   const std::string remedy =
@@ -262,5 +324,8 @@ TEST_CASE("identify: what is accepted, and what is found without data and throug
   m.parameter("sigma") = intercept_term() + linear_term("x");
   CHECK(text(m) == "");
   m.parameter("sigma") = intercept_term() + linear_term("x") + eta;
-  CHECK(text(m) == "parameter `sigma`: `x` enters more than once without a penalty, in `linear(x)`, `smooth(x)`");
+  CHECK(text(m) == "");  // the mean has the smooth without the column
+  m.parameter("mu") = intercept_term();
+  CHECK(text(m) == "parameter `sigma`: `x` enters more than once without a penalty, in `linear(x)`, `smooth(x)` of `eta`, "
+                   "and the other equations do not tell the coefficients apart");
 }

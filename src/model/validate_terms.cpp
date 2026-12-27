@@ -305,7 +305,7 @@ void model_check::check_sum(const term_sum& sum, const check_place& at, bool of_
   std::vector<const model_term*> constants;
   std::map<std::string, std::vector<const model_term*>> with_coefficient;
   const std::vector<const model_term*> terms = expanded(sum);
-  check_shared_functions(terms, at);
+  check_shared_functions(terms, sum, at, of_rows);
   record_free_coefficients(terms, at);
   for (const model_term* t : terms) {
     if (is<intercept_content>(*t)) constants.push_back(t);
@@ -352,7 +352,7 @@ bool model_check::is_free_number(const model_term& t) const {
 
 // `who` are the terms of an equation that contain a function: a column, or the constant if `column` is empty. Two terms
 // of the equation itself are refused. A term of a named value stands in every equation that reads the value, and these
-// together may tell it from the others: check_repeated_functions() decides when it has them all.
+// together may tell it from the others, which is decided when they are all known.
 void model_check::check_repeated(const std::string& column, const std::vector<const model_term*>& who, const term_sum& sum,
                                  const check_place& at, bool of_rows) {
   std::string names;
@@ -364,23 +364,24 @@ void model_check::check_repeated(const std::string& column, const std::vector<co
       auto& equations = equations_of_[column][t];
       if (of_rows) equations[&sum] = 1.0;
     }
-    names += (names.empty() ? "" : ", ") + quoted(term_identifier(*t));
-    const auto contains = [&](const term_sum& s) {
-      return std::ranges::any_of(s.terms, [&](const model_term& one) { return &one == t; });
-    };
-    if (contains(sum)) {
+    names += (names.empty() ? "" : ", ") + name_in(sum, t);
+    if (stands_in(sum, t)) {
       ++own;
       continue;
     }
-    const auto value = std::ranges::find_if(m_.values, [&](const auto& v) { return contains(v.second); });
-    names += " of " + quoted(value->first);
     if (std::find(who.begin(), who.begin() + static_cast<std::ptrdiff_t>(i), t) != who.begin() + static_cast<std::ptrdiff_t>(i))
-      return refuse(model_error_code::not_identified, at, "it reads the value " + quoted(value->first) + " twice",
+      return refuse(model_error_code::not_identified, at, "it reads the value " + quoted(value_of(t)) + " twice",
                     "Read it once; a multiple of it is a formula");
   }
   if (who.size() < 2) return;
   if (own < 2) {
-    repeated_.push_back({column, who, names, at});
+    when_all_are_known_.push_back([=, this] {
+      if (any_undetermined(equations_of_[column], who))
+        refuse(model_error_code::not_identified, at,
+               (column.empty() ? "the constant" : "the column " + quoted(column)) + " enters more than once, in " + names +
+                   not_told_apart,
+               "Keep one of them", {.column = column});
+    });
   } else if (column.empty()) {
     refuse(model_error_code::not_identified, at, "the constant enters more than once, in " + names,
            "Keep one of them; a factor beside a constant takes the coding `treatment` or `sum`");
@@ -390,11 +391,13 @@ void model_check::check_repeated(const std::string& column, const std::vector<co
   }
 }
 
-// The coefficients of one function in all the equations: the data see their sum in each equation, so one of them is
-// determined if and only if the rank of the equations that contain it falls without it.
-void model_check::check_repeated_functions() {
-  using equations = std::map<const term_sum*, double>;
-  const auto rank = [](std::vector<equations> v) {
+// Where each coefficient of one function stands in the equations: the data see their sum in each equation, so one of them
+// is determined if and only if the rank of the equations that contain it falls without it.
+bool model_check::any_undetermined(const equations_by_term& all, const std::vector<const model_term*>& who) {
+  const auto rank_without = [&](const model_term* left_out) {
+    std::vector<std::map<const term_sum*, double>> v;
+    for (const auto& [t, one] : all)
+      if (t != left_out) v.push_back(one);
     int found = 0;
     for (std::size_t i = 0; i < v.size(); ++i) {
       std::erase_if(v[i], [](const auto& one) { return std::fabs(one.second) < 1e-9; });
@@ -410,21 +413,22 @@ void model_check::check_repeated_functions() {
     }
     return found;
   };
-  for (const repeated_function& r : repeated_) {
-    const auto& all = equations_of_[r.column];
-    const auto rank_without = [&](const model_term* left_out) {
-      std::vector<equations> v;
-      for (const auto& [t, one] : all)
-        if (t != left_out) v.push_back(one);
-      return rank(std::move(v));
-    };
-    const int whole = rank_without(nullptr);
-    if (std::ranges::none_of(r.terms, [&](const model_term* t) { return all.contains(t) && rank_without(t) == whole; })) continue;
-    refuse(model_error_code::not_identified, r.at,
-           (r.column.empty() ? "the constant" : "the column " + quoted(r.column)) + " enters more than once, in " + r.names +
-               ", and the other equations do not tell the coefficients apart",
-           "Keep one of them", {.column = r.column});
-  }
+  const int whole = rank_without(nullptr);
+  return std::ranges::any_of(who, [&](const model_term* t) { return all.contains(t) && rank_without(t) == whole; });
+}
+
+bool model_check::stands_in(const term_sum& sum, const model_term* t) {
+  return std::ranges::any_of(sum.terms, [&](const model_term& one) { return &one == t; });
+}
+
+std::string model_check::name_in(const term_sum& sum, const model_term* t) const {
+  const std::string name = quoted(term_identifier(*t));
+  if (stands_in(sum, t)) return name;
+  return name + " of " + quoted(value_of(t));
+}
+
+const std::string& model_check::value_of(const model_term* t) const {
+  return std::ranges::find_if(m_.values, [&](const auto& v) { return stands_in(v.second, t); })->first;
 }
 
 // ---------------------------------------------------------------- terms
@@ -975,7 +979,7 @@ void model_check::check_definitions() {
   for (const auto& [name, block] : m_.blocks) declare(name, "block"), check_block(name, block);
   for (const auto& [name, r] : m_.recursions) declare(name, "recursion"), check_recursion(name, r);
   check_flat_blocks();
-  check_repeated_functions();
+  for (const std::function<void()>& check : when_all_are_known_) check();
 }
 
 void model_check::check_block(const std::string& name, const coefficient_block& b) {

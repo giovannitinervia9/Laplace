@@ -36,6 +36,12 @@ std::string text(const free_function& f) {
   return t;
 }
 
+// the name under which check_repeated() counts a column, and a text in backticks for the other functions
+std::string key(const free_function& f) {
+  const std::string t = text(f);
+  return f.size() == 1 && f.begin()->second == 1 && t.front() == '`' ? t.substr(1, t.size() - 2) : t;
+}
+
 std::string joined(const std::vector<std::string>& parts) {
   std::string t;
   for (const std::string& p : parts) t += (t.empty() ? "" : ", ") + p;
@@ -124,7 +130,10 @@ std::vector<std::pair<free_function, bool>> smooth_free_functions(const model_te
 
 }  // namespace
 
-void model_check::check_shared_functions(const std::vector<const model_term*>& given, const check_place& at) {
+// Two terms of the equation itself are refused at once; one that comes from a named value only if all the equations that
+// read the value do not tell it from the other (any_undetermined()).
+void model_check::check_shared_functions(const std::vector<const model_term*>& given, const term_sum& sum,
+                                         const check_place& at, bool of_rows) {
   std::vector<const model_term*> terms;  // each once: a value read twice has one set of coefficients
   for (const model_term* t : given)
     if (std::ranges::find(terms, t) == terms.end()) terms.push_back(t);
@@ -144,8 +153,29 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
     on_rows_.push_back([=, this] { check_free_powers(*s, with_effect, one); });
   }
 
-  const auto both = [](const model_term* a, const model_term* b) {
-    return quoted(term_identifier(*a)) + " and " + quoted(term_identifier(*b));
+  for (const model_term* t : terms) {
+    const auto record = [&](equations_by_term& all) {
+      auto& equations = all[t];
+      if (of_rows) equations[&sum] = 1.0;
+    };
+    if (holds_any(*t)) continue;
+    if (std::holds_alternative<random_content>(t->content) || !smooth_free_functions(*t, data_).empty()) record(whole_terms_);
+    for (const auto& [whole, set_apart] : smooth_free_functions(*t, data_))
+      if (!whole.empty() && !set_apart) record(equations_of_[key(whole)]);
+  }
+  const auto own = [&](const auto& which) {
+    return std::ranges::count_if(which, [&](const model_term* t) { return stands_in(sum, t); }) > 1;
+  };
+  const auto both = [&](const model_term* a, const model_term* b) { return name_in(sum, a) + " and " + name_in(sum, b); };
+  // `alike`: the terms, of any equation, among which the data must divide the same effect
+  const auto refuse_pair = [&](const model_term* a, const model_term* b, std::function<bool(const model_term&)> alike,
+                               const std::string& sentence, const std::string& remedy) {
+    if (own(std::vector{a, b})) return refuse(model_error_code::not_identified, at, sentence, remedy);
+    when_all_are_known_.push_back([=, this] {
+      equations_by_term all = whole_terms_;
+      std::erase_if(all, [&](const auto& one) { return !alike(*one.first); });
+      if (any_undetermined(all, {a, b})) refuse(model_error_code::not_identified, at, sentence, remedy);
+    });
   };
   std::set<const model_term*> repeated;
   for (std::size_t j = 0; j < terms.size(); ++j)
@@ -153,9 +183,9 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
       if (repeated.contains(terms[i]) || repeated.contains(terms[j])) continue;
       if (same_smooth(*terms[i], *terms[j])) {
         repeated.insert(terms[j]);
-        refuse(model_error_code::not_identified, at,
-               both(terms[i], terms[j]) + " are the same smooth: the data cannot divide the curve between them",
-               "Keep one of them");
+        refuse_pair(terms[i], terms[j], [first = terms[i]](const model_term& t) { return same_smooth(*first, t); },
+                    both(terms[i], terms[j]) + " are the same smooth: the data cannot divide the curve between them",
+                    "Keep one of them");
         continue;
       }
       const auto* a = std::get_if<random_content>(&terms[i]->content);
@@ -163,7 +193,12 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
       if (!a || !b || a->grouping != b->grouping || a->options.law != b->options.law) continue;
       for (const std::string& column : a->columns)
         if (std::ranges::find(b->columns, column) != b->columns.end())
-          refuse(model_error_code::not_identified, at,
+          refuse_pair(terms[i], terms[j],
+                 [a, column](const model_term& t) {
+                   const auto* r = std::get_if<random_content>(&t.content);
+                   return r && r->grouping == a->grouping && r->options.law == a->options.law &&
+                          std::ranges::find(r->columns, column) != r->columns.end();
+                 },
                  both(terms[i], terms[j]) + " both give each level of " + quoted(a->grouping) +
                      " an effect that multiplies " + quoted(column) + ", with the same law: the data cannot divide "
                      "the variance between them",
@@ -191,28 +226,43 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
   }
 
   // one refusal for each set of terms, with all the functions that they share
-  std::map<std::vector<std::size_t>, std::vector<std::string>> shared;
+  std::map<std::vector<std::size_t>, std::vector<free_function>> shared;
   for (const auto& [f, who] : carriers) {
     if (who.size() < 2 || std::ranges::all_of(who, &carrier::set_apart)) continue;
     std::vector<std::size_t> which;
     for (const carrier& c : who)
       if (which.empty() || which.back() != c.term) which.push_back(c.term);
-    if (which.size() > 1) shared[which].push_back(text(f));
+    if (which.size() > 1) shared[which].push_back(f);
   }
   for (const auto& [which, functions] : shared) {
+    std::vector<const model_term*> who;
     std::vector<std::string> names, linear;
     for (const std::size_t i : which) {
-      names.push_back(quoted(term_identifier(*terms[i])));
+      who.push_back(terms[i]);
+      names.push_back(name_in(sum, terms[i]));
       if (std::holds_alternative<linear_content>(terms[i]->content)) linear.push_back(names.back());
     }
-    const bool one = functions.size() == 1;
-    refuse(model_error_code::not_identified, at,
-           joined(functions) + (one ? " enters" : " enter") + " more than once without a penalty, in " + joined(names),
-           (linear.empty() ? "Leave " + std::string(one ? "it" : "them") + " to one term, and give"
-                           : "Take " + joined(functions) + " out of " + joined(linear) + ", or give") +
-               " the smooths" + (linear.empty() ? " among the others" : "") +
-               " `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a curve "
-               "without a penalty");
+    const auto refuse_these = [=, this](const std::vector<free_function>& these, const std::string& why) {
+      std::vector<std::string> texts;
+      for (const free_function& f : these) texts.push_back(text(f));
+      const bool one = texts.size() == 1;
+      refuse(model_error_code::not_identified, at,
+             joined(texts) + (one ? " enters" : " enter") + " more than once without a penalty, in " + joined(names) + why,
+             (linear.empty() ? "Leave " + std::string(one ? "it" : "them") + " to one term, and give"
+                             : "Take " + joined(texts) + " out of " + joined(linear) + ", or give") +
+                 " the smooths" + (linear.empty() ? " among the others" : "") +
+                 " `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a curve "
+                 "without a penalty");
+    };
+    if (own(who)) {
+      refuse_these(functions, "");
+      continue;
+    }
+    when_all_are_known_.push_back([=, this] {
+      std::vector<free_function> left = functions;
+      std::erase_if(left, [&](const free_function& f) { return !any_undetermined(equations_of_[key(f)], who); });
+      if (!left.empty()) refuse_these(left, not_told_apart);
+    });
   }
 }
 

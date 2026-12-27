@@ -104,7 +104,13 @@ class model_check {
   void check_sum(const term_sum& sum, const check_place& at, bool of_rows = true);
   void check_repeated(const std::string& column, const std::vector<const model_term*>& who, const term_sum& sum,
                       const check_place& at, bool of_rows);
-  void check_repeated_functions();
+  // by term, the equations where it stands, with the multiple
+  using equations_by_term = std::map<const model_term*, std::map<const term_sum*, double>>;
+  static bool any_undetermined(const equations_by_term& all, const std::vector<const model_term*>& who);
+  static constexpr const char* not_told_apart = ", and the other equations do not tell the coefficients apart";
+  static bool stands_in(const term_sum& sum, const model_term* t);
+  std::string name_in(const term_sum& sum, const model_term* t) const;  // the term, and the value it is of
+  const std::string& value_of(const model_term* t) const;
   bool is_free_number(const model_term& t) const;
   void check_term(const model_term& term, const check_place& at);
   void check_term_statements(const model_term& term, const check_place& at);
@@ -149,7 +155,8 @@ class model_check {
 
   // ---- validate_identify.cpp
   // refuses the terms of a sum that contain the same function without a penalty, and the same term twice
-  void check_shared_functions(const std::vector<const model_term*>& terms, const check_place& at);
+  void check_shared_functions(const std::vector<const model_term*>& terms, const term_sum& sum, const check_place& at,
+                              bool of_rows);
   // records the unpenalized coefficients of a sum, when the model has a flat block
   void record_free_coefficients(const std::vector<const model_term*>& terms, const check_place& at);
   // refuses any coefficient of a flat block that is a linear combination of the other unpenalized coefficients
@@ -201,14 +208,9 @@ class model_check {
   std::map<std::string, std::map<std::pair<std::string, std::map<std::string, int>>, double>> free_coefficients_;
 
   // by function (a column; empty: the constant) and term with a free coefficient of it, the equations where it stands
-  std::map<std::string, std::map<const model_term*, std::map<const term_sum*, double>>> equations_of_;
-  struct repeated_function {
-    std::string column;
-    std::vector<const model_term*> terms;
-    std::string names;
-    check_place at;
-  };
-  std::vector<repeated_function> repeated_;  // in one equation, partly through named values
+  std::map<std::string, equations_by_term> equations_of_;
+  equations_by_term whole_terms_;  // the same for whole terms: smooths, surfaces and random effects
+  std::vector<std::function<void()>> when_all_are_known_;  // the checks that read these two
 
   std::vector<std::function<void()>> on_rows_;  // the checks that read the rows kept, run last
   std::vector<std::int64_t> kept_;              // the rows without a missing value, from zero
