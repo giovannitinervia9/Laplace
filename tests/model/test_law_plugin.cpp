@@ -8,6 +8,8 @@
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/model_plan.hpp>
 
+#include "../../src/model/law_plugin_entry.hpp"
+
 #include <fstream>
 
 namespace {
@@ -114,20 +116,28 @@ TEST_CASE("law plugin: what is refused") {
   }
   const fs::path text = plugin("test_text");
   std::ofstream(text) << "this is not a library\n";
+  check_left_alone(code::library_not_loaded,
+                   shown(text) + " is not a library of compiled laws. Make the library with the CMake target laplace_law_plugin",
+                   [&] { lm::load_law_plugin(text); });
+  const fs::path text_record = plugin("test_text_record");
+  std::ofstream(text_record, std::ios::binary)
+      << (std::string("laplace-law-") + "library/1\n") << lm::detail_plugin::build_text() << "end\n";
   try {
-    lm::load_law_plugin(text);
-    FAIL("a text file was loaded");
+    lm::load_law_plugin(text_record);
+    FAIL("a text file with a record was loaded");
   } catch (const lm::model_error& error) {
     CHECK(error.code() == code::library_not_loaded);
 #if defined(_WIN32)
-    CHECK(error.sentence() == shown(text) + " cannot be loaded: it is not a library for this program (Windows error 193)");
+    CHECK(error.sentence() ==
+          shown(text_record) + " cannot be loaded: it is not a library for this program (Windows error 193)");
 #else
-    CHECK(error.sentence().starts_with(shown(text) + " cannot be loaded: "));
+    CHECK(error.sentence().starts_with(shown(text_record) + " cannot be loaded: "));
 #endif
   }
   // a library that is refused is given back: its file can be written again
   std::error_code failure;
   CHECK(fs::remove(text, failure));
+  CHECK(fs::remove(text_record, failure));
   const fs::path copy = plugin("test_copy");
   fs::copy_file(plugin("test_same_law"), copy, fs::copy_options::overwrite_existing);
   CHECK_THROWS_AS(lm::load_law_plugin(copy), lm::model_error);

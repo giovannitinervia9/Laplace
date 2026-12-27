@@ -278,23 +278,32 @@ bool enter_law(const std::string& name, const T& law = detail_register::inner_la
 #define LAPLACE_REGISTER_JOIN_(a, b) a##b
 #define LAPLACE_REGISTER_JOIN(a, b) LAPLACE_REGISTER_JOIN_(a, b)
 
+// The line by which read_law_library() finds a form in the file of a library; `text` is a string literal.
+#define LAPLACE_LAW_FORM_RECORD(text)                                                                \
+  namespace {                                                                                        \
+  [[gnu::used]] constexpr char LAPLACE_REGISTER_JOIN(laplace_law_form_, __COUNTER__)[] =             \
+      "laplace-law-form/1 " text "\n";                                                               \
+  }
+
+// `enter` is enter_law or enter_law_form. The units of cmake/law_units.cmake use it with their own name as `text`.
+#define LAPLACE_REGISTER_LAW_AS(text, enter, name, ...)                                              \
+  LAPLACE_LAW_FORM_RECORD(text)                                                                      \
+  namespace {                                                                                        \
+  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_entered_, __COUNTER__) =             \
+      ::laplace::model::enter<__VA_ARGS__>(name);                                                    \
+  }
+
 /// \ingroup model_compiled_forms
 /// \brief Enters a law when the program or the shared library that contains the unit is loaded.
 ///
-/// `LAPLACE_REGISTER_LAW(name, type, kinds...)`, outside every namespace: the name of the law, its type, and the kinds
-/// of list to compile it for. The type may contain commas.
+/// `LAPLACE_REGISTER_LAW(name, type, kinds...)`, outside every namespace: the name of the law (a string literal), its
+/// type, and the kinds of list to compile it for. The type may contain commas.
 /// \see laplace::model::enter_law()
 #define LAPLACE_REGISTER_LAW(name, ...)                                                              \
-  namespace {                                                                                        \
-  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_entered_, __COUNTER__) =             \
-      ::laplace::model::enter_law<__VA_ARGS__>(name);                                                \
-  }
+  LAPLACE_REGISTER_LAW_AS(name ": " #__VA_ARGS__, enter_law, name, __VA_ARGS__)
 
 /// \ingroup model_compiled_forms
 /// \brief Enters a form of a law of the catalogue; the arguments are those of #LAPLACE_REGISTER_LAW.
 /// \see laplace::model::enter_law_form()
 #define LAPLACE_REGISTER_LAW_FORM(name, ...)                                                         \
-  namespace {                                                                                        \
-  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_entered_, __COUNTER__) =             \
-      ::laplace::model::enter_law_form<__VA_ARGS__>(name);                                           \
-  }
+  LAPLACE_REGISTER_LAW_AS(name ": " #__VA_ARGS__, enter_law_form, name, __VA_ARGS__)

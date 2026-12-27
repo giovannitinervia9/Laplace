@@ -1,5 +1,6 @@
 // What a library of compiled laws exports, and the text by which it is recognized: read by both sides
-// (law_plugin.cpp in the program, law_plugin_entry.cpp in the library). Four functions with C names, looked up one by one:
+// (law_plugin.cpp in the program, law_plugin_entry.cpp in the library). The library also holds the build text as a
+// record that read_law_library() finds without loading it. Four functions with C names, looked up one by one:
 //
 //   laplace_law_plugin_build   the build text below; called first, and nothing else is when it differs
 //   laplace_law_plugin_laws    the catalogue of the library, with what its units entered when it was loaded
@@ -11,7 +12,10 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <array>
+#include <cstddef>
 #include <string>
+#include <type_traits>
 
 #if defined(_WIN32)
 #define LAPLACE_LAW_PLUGIN_EXPORT extern "C" __declspec(dllexport)
@@ -26,10 +30,51 @@ using laws_function = const void* (*)();                         // a const dist
 using start_function = bool (*)(void*, int, int, std::string*);  // a distrib_registry*, threads, device, the error
 using stop_function = void (*)();
 
+constexpr std::string number(int v) {
+  if (v == 0) return "0";
+  std::string digits;
+  for (; v > 0; v /= 10) digits.push_back(static_cast<char>('0' + v % 10));
+  for (std::size_t i = 0, j = digits.size() - 1; i < j; ++i, --j) {
+    const char c = digits[i];
+    digits[i] = digits[j];
+    digits[j] = c;
+  }
+  return digits;
+}
+
+template <class Space>
+constexpr const char* backend_name() {
+#ifdef KOKKOS_ENABLE_SERIAL
+  if constexpr (std::is_same_v<Space, Kokkos::Serial>) return "Serial";
+#endif
+#ifdef KOKKOS_ENABLE_OPENMP
+  if constexpr (std::is_same_v<Space, Kokkos::OpenMP>) return "OpenMP";
+#endif
+#ifdef KOKKOS_ENABLE_THREADS
+  if constexpr (std::is_same_v<Space, Kokkos::Threads>) return "Threads";
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+  if constexpr (std::is_same_v<Space, Kokkos::Cuda>) return "Cuda";
+#endif
+#ifdef KOKKOS_ENABLE_HIP
+  if constexpr (std::is_same_v<Space, Kokkos::HIP>) return "HIP";
+#endif
+#ifdef KOKKOS_ENABLE_SYCL
+  if constexpr (std::is_same_v<Space, Kokkos::SYCL>) return "SYCL";
+#endif
+  return "other";
+}
+
+template <std::size_t N>
+constexpr std::array<char, N> characters(const std::string& text) {
+  std::array<char, N> out{};
+  for (std::size_t i = 0; i < N; ++i) out[i] = text[i];
+  return out;
+}
+
 // All that must be equal for the two sides to exchange C++ objects: one `<name>: <value>` per line.
-inline std::string build_text() {
+constexpr std::string build_text() {
   const auto line = [](const std::string& name, const std::string& value) { return name + ": " + value + "\n"; };
-  const auto number = [](long long v) { return std::to_string(v); };
   std::string text = line("Laplace", LAPLACE_VERSION_TEXT) + line("headers", LAPLACE_HEADERS_HASH);
 #if defined(__clang__)
   text += line("compiler", "clang " + number(__clang_major__));
@@ -51,8 +96,8 @@ inline std::string build_text() {
 #endif
   text += line("Kokkos", number(KOKKOS_VERSION / 10000) + "." + number(KOKKOS_VERSION / 100 % 100) + "." +
                              number(KOKKOS_VERSION % 100));
-  text += line("backend", std::string(Kokkos::DefaultExecutionSpace::name()) + ", host " +
-                              Kokkos::DefaultHostExecutionSpace::name());
+  text += line("backend", std::string(backend_name<Kokkos::DefaultExecutionSpace>()) + ", host " +
+                              backend_name<Kokkos::DefaultHostExecutionSpace>());
   std::string options = "none";
   const auto option = [&](const char* name) { options = options == "none" ? name : options + ", " + name; };
 #if defined(KOKKOS_ENABLE_DEBUG)
@@ -72,3 +117,14 @@ inline std::string build_text() {
 }
 
 }  // namespace laplace::model::detail_plugin
+
+// Places the build record in the bytes of the library. The literal must stay inside this macro: the program that
+// contains the reader includes this header and must not hold the text itself.
+#define LAPLACE_LAW_LIBRARY_RECORD(text)                                                                        \
+  namespace {                                                                                                   \
+  constexpr std::string laplace_law_record_text() {                                                             \
+    return std::string("laplace-law-library/1\n") + (text) + "end\n";                                           \
+  }                                                                                                             \
+  [[gnu::used]] constexpr auto laplace_law_record =                                                             \
+      ::laplace::model::detail_plugin::characters<laplace_law_record_text().size()>(laplace_law_record_text()); \
+  }

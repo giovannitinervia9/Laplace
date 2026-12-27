@@ -6,6 +6,8 @@
 
 #include <exception>
 
+LAPLACE_LAW_LIBRARY_RECORD(laplace::model::detail_plugin::build_text())
+
 LAPLACE_LAW_PLUGIN_EXPORT const char* laplace_law_plugin_build() {
   static const std::string text = laplace::model::detail_plugin::build_text();
   return text.c_str();

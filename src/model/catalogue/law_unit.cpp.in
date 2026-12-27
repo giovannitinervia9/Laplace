@@ -4,4 +4,4 @@
 
 #include <laplace/distrib/@LAW_HEADER@.hpp>
 @LAW_DECLARATIONS@
-LAPLACE_REGISTER_LAW_FORM("@LAW_NAME@", @LAW_TYPE@, @LAW_LISTS@)
+LAPLACE_REGISTER_LAW_AS("@unit@", enter_law_form, "@LAW_NAME@", @LAW_TYPE@, @LAW_LISTS@)

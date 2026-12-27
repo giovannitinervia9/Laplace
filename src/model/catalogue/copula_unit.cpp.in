@@ -2,6 +2,7 @@
 #include <laplace/model/register_copula.hpp>
 
 @LAW_INCLUDES@
+LAPLACE_LAW_FORM_RECORD("@unit@")
 namespace {
 [[maybe_unused]] const bool entered = laplace::model::enter_copula_form<@LAW_TYPE@, laplace::engine::distrib_list>({@LAW_NAMES@});
 }

@@ -47,8 +47,8 @@ TEST_CASE("law plugin: fit() with a law of the library gives the numbers of the 
     CHECK(error <= bound);
   };
   close("criterion", f.criterion().value, hand.entries[1].numbers[0], 1e-12);
-  close("standard deviation", f.hyper_table().numbers("estimate")[0], std::exp(hand.entries[0].numbers[0]), 1e-6);
+  close("standard deviation", f.hyper_table().numbers("estimate")[0], std::exp(hand.entries[0].numbers[0]), 1e-12);
   const std::vector<double>&estimate = f.coefficient_table().numbers("estimate"), &inner = hand.entries[2].numbers;
   REQUIRE(estimate.size() == inner.size());
-  for (std::size_t j = 0; j < inner.size(); ++j) close("coefficient", estimate[j], inner[j], 1e-6);
+  for (std::size_t j = 0; j < inner.size(); ++j) close("coefficient", estimate[j], inner[j], 1e-12);
 }

@@ -1118,12 +1118,19 @@ add_library(laplace_test_exponential_unit OBJECT ${laplace_test_exponential})
 target_link_libraries(laplace_test_exponential_unit PRIVATE Laplace::laplace Laplace::model)
 laplace_add_law_plugin(test_laws ${laplace_test_copula} $<TARGET_OBJECTS:laplace_test_exponential_unit>)
 laplace_add_law_plugin(test_same_law $<TARGET_OBJECTS:laplace_test_exponential_unit>)
+if(CMAKE_STRIP)
+  add_custom_command(TARGET test_same_law POST_BUILD
+    COMMAND ${CMAKE_STRIP} -s -o ${LAPLACE_TEST_PLUGIN_DIR}/test_stripped${CMAKE_SHARED_MODULE_SUFFIX}
+      $<TARGET_FILE:test_same_law>)
+endif()
 laplace_add_law_plugin(test_no_law)
 laplace_add_law_plugin(test_unknown_law model/law_plugins/unknown_law.cpp)
-set(laplace_tests_law_plugin_sources model/test_law_plugin.cpp model/test_law_plugin_fit.cpp model/law_plugin_list_fit.cpp)
+set(laplace_tests_law_plugin_sources model/test_law_plugin.cpp model/test_read_law_library.cpp
+  model/test_law_plugin_fit.cpp model/law_plugin_list_fit.cpp)
 laplace_kokkos_sources(model/law_plugins/other_build.cpp ${laplace_tests_law_plugin_sources})
 add_library(test_other_build MODULE model/law_plugins/other_build.cpp)
 target_include_directories(test_other_build PRIVATE ${PROJECT_BINARY_DIR})
+target_compile_definitions(test_other_build PRIVATE LAPLACE_TEST_PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}")
 target_link_libraries(test_other_build PRIVATE Laplace::laplace)
 add_dependencies(test_other_build laplace_headers_hash)
 add_library(test_no_plugin MODULE model/law_plugins/no_plugin.cpp)
@@ -1131,12 +1138,17 @@ set(laplace_test_plugins test_laws test_same_law test_no_law test_unknown_law te
 set_target_properties(${laplace_test_plugins} PROPERTIES PREFIX ""
   LIBRARY_OUTPUT_DIRECTORY ${LAPLACE_TEST_PLUGIN_DIR})
 add_executable(laplace_tests_law_plugin main.cpp ${laplace_tests_law_plugin_sources})
+target_include_directories(laplace_tests_law_plugin PRIVATE ${PROJECT_BINARY_DIR})
 target_link_libraries(laplace_tests_law_plugin PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
   Laplace::model Laplace::fit Laplace::law_plugins Laplace::catalogue laplace_doctest)
-add_dependencies(laplace_tests_law_plugin ${laplace_test_plugins})
+add_dependencies(laplace_tests_law_plugin ${laplace_test_plugins} laplace_headers_hash)
 target_compile_definitions(laplace_tests_law_plugin PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
   LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
-  LAPLACE_TEST_PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}" LAPLACE_TEST_PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
+  LAPLACE_TEST_PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}" LAPLACE_TEST_PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}"
+  LAPLACE_TEST_PROGRAM="$<TARGET_FILE:laplace_tests_law_plugin>")
+if(CMAKE_STRIP)
+  target_compile_definitions(laplace_tests_law_plugin PRIVATE LAPLACE_TEST_HAS_STRIPPED)
+endif()
 add_test(NAME laplace_tests_law_plugin COMMAND laplace_tests_law_plugin)
 
 # A process whose Kokkos nobody finalizes ends after it used a law of a library, and with its own code. The host library

@@ -17,6 +17,36 @@ struct loaded_law_plugin {
 };
 
 /// \ingroup model_law_plugins
+/// \brief One build property of a library of compiled laws, beside that of this program.
+struct law_library_property {
+  std::string name;        ///< for example `compiler`
+  std::string in_library;  ///< its value in the library; empty: the library does not say it
+  std::string in_program;  ///< its value in this program; empty: this program does not have it
+};
+
+/// \ingroup model_law_plugins
+/// \brief What a library of compiled laws holds, read from its file without loading it.
+struct law_library_description {
+  std::filesystem::path file;               ///< the file, as an absolute path
+  std::vector<law_library_property> build;  ///< how it was built, in the order in which the library says it
+  /// Its compiled forms in alphabetical order: the name of a unit, or what a macro of register_law.hpp was given.
+  std::vector<std::string> forms;
+  bool matches_this_program = false;        ///< all of `build` is equal, so load_law_plugin() does not refuse it for its build
+};
+
+/// \ingroup model_law_plugins
+/// \brief Reads the build description and compiled forms of a library of compiled laws from its file.
+///
+/// Reads the bytes of the file and runs nothing of it. Kokkos need not be running. A library built for another program
+/// is an answer and not an error. A form entered by a call of `enter_law()`, `enter_law_form()` or `enter_copula_form()`
+/// is not listed.
+/// \param file The path of the library. A relative one starts from the current directory; no other directory is searched.
+/// \return What the file says of its build and forms.
+/// \throw laplace::model::model_error With code `library_not_loaded` when there is no such file, when it cannot be read
+/// or is larger than 1 GiB, and when it holds no description of a library of compiled laws.
+law_library_description read_law_library(const std::filesystem::path& file);
+
+/// \ingroup model_law_plugins
 /// \brief Loads a library of compiled laws and enters its forms in distrib_catalogue().
 ///
 /// The library is one that the CMake function `laplace_add_law_plugin()` or the target `laplace_law_plugin` made, with the
@@ -29,7 +59,8 @@ struct loaded_law_plugin {
 /// \return What was entered.
 /// \throw laplace::model::model_error With code `library_not_loaded` when Kokkos is not running, when there is no such file,
 /// and when the file is not a library of compiled laws or enters nothing; with `incompatible_library` when it was built
-/// otherwise than this program; as distrib_registry::add_form() when the program has already one of its forms.
+/// otherwise than this program (such a library is refused before it is loaded, so that none of its code runs); as
+/// distrib_registry::add_form() when the program has already one of its forms.
 loaded_law_plugin load_law_plugin(const std::filesystem::path& file);
 
 }  // namespace laplace::model
