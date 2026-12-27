@@ -24626,3 +24626,19 @@ A row that reads a coefficient on the criterion has J W J' under the conditional
 The variance was estimated at zero, with p-value 1, in 200 (reml) and 215 (ml) of the 400 samples; the mixture gives 200.
 
 **Open.** The two laws are limits for many rows or levels. No correction for few levels is made.
+
+## Means of a prediction over the law of the effects (2026-12-27)
+
+**What.** `effects = averaged_over_law` in `src/model/after_fit/prediction.cpp` and `effect_spread.cpp`: each quantity of a row is its mean over the effects b, normal with mean 0 and covariance S at the estimates.
+
+**One number.** With Z the design of the row in the effects, the linear predictors of the row have covariance V = Z S Z'. A quantity that reads at most one predictor with effects depends on s z, with z standard normal and s the square root of the diagonal entry of V. All such quantities share one rule in z.
+
+**Rule.** The trapezoidal rule on (-r, r), r = 9 + min(s, 30), with a step of at most 1 / (2 max(1, s)) and at most 4001 points, the weights divided by their sum; s is the largest standard deviation among the rows. For a function of s z that is analytic within a distance a of the real line the error falls as exp(-2 pi a / (s h)), h the step; a = pi for the inverse logit. The range is widened by s because exp(s z) times the normal density has its centre at z = s.
+
+**Several predictors.** A quantity that reads more than one predictor with effects is the mean of 4000 draws from a fixed seed, and the column `<name>.simulation_error` gives its standard error. The table therefore does not change between calls.
+
+**Standard errors.** With the law of the effects taken as known, the gradient of the mean is the mean of the gradient, by the same rule. A mean over draws has none.
+
+**Tests.** The mean of a Poisson law with a line of random effects against its closed form, within 5.5e-16, its standard error within 2.3e-16; a Bernoulli probability against Simpson's rule on 4000 intervals, within 2.3e-15; a mean and a scale with joint effects within 2.3e-16. For a curve with two random parameters the mean over draws is within four simulation errors of the closed form, and these are below 2 per cent of it.
+
+**Open.** Effects with a Gaussian law, the same for every level. The errors do not carry the uncertainty of S.

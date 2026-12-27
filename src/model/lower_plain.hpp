@@ -20,4 +20,9 @@ using argument_ranges = std::map<std::pair<std::string, std::string>, value_rang
 lowered_model lower_with_ranges(const model_description& model, const data_table& data, const std::vector<std::int64_t>& rows,
                                 const argument_ranges& ranges, argument_ranges* assumed);
 
+// lower_new_rows() for rows of which only the law of the effects is read: a level that the fit does not have reads the
+// coordinates of the first one, which have the same law.
+lowered_model lower_rows_at_any_level(const model_description& model, const lowered_model& fitted, const data_table& data,
+                                      const std::vector<std::int64_t>& rows);
+
 }  // namespace laplace::model::detail_lowering

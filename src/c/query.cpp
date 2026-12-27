@@ -200,7 +200,8 @@ tables prediction(json_object& request, const question_context& c) {
   r.quantities = quantities_of(request);
   if (const auto at = request.find("effects"))
     r.effects = read_choice<lm::effect_reading>(
-        *at, {{"conditional", lm::effect_reading::conditional}, {"at_zero", lm::effect_reading::at_zero}});
+        *at, {{"conditional", lm::effect_reading::conditional}, {"at_zero", lm::effect_reading::at_zero},
+              {"averaged_over_law", lm::effect_reading::averaged_over_law}});
   if (const auto at = request.find("new_levels"))
     r.new_levels = read_choice<lm::new_level_rule>(
         *at, {{"refuse", lm::new_level_rule::refuse}, {"at_zero", lm::new_level_rule::at_zero}});

@@ -92,6 +92,12 @@ class plain_lowering {
                  const detail_lowering::argument_ranges* ranges = nullptr, detail_lowering::argument_ranges* assumed = nullptr)
       : m_(m), data_(data), rows_(rows), fitted_(fitted), new_levels_(new_levels), ranges_(ranges), assumed_(assumed) {}
 
+  // new rows of which only the law of the effects is read, the same for every level: a new level has the effects of the first
+  plain_lowering& at_any_level() {
+    any_level_ = true;
+    return *this;
+  }
+
   lowered_model run() {
     refuse_what_is_not_plain();
     if (fitted_) detail_lowering::check_new_columns(*fitted_, data_, rows_);
@@ -1154,6 +1160,7 @@ class plain_lowering {
   // the level of the grouping in each row, matched by label; -1: a new one, whose effects are zero
   std::vector<int> levels_by_label(const lowered_grouping& g) {
     std::vector<int> group = places_among(g.levels, g.column);
+    if (any_level_) std::ranges::replace(group, -1, 0);
     const auto at = std::ranges::find(group, -1);
     if (at == group.end() || (fitted_ && new_levels_ == new_level_rule::at_zero)) return group;
     const auto i = static_cast<std::size_t>(at - group.begin());
@@ -1647,6 +1654,7 @@ class plain_lowering {
   const std::vector<std::int64_t>& rows_;
   const lowered_model* fitted_;
   new_level_rule new_levels_;
+  bool any_level_ = false;
   const detail_lowering::argument_ranges* ranges_;
   detail_lowering::argument_ranges* assumed_;
   lowered_model out_;
@@ -1697,6 +1705,11 @@ lowered_model detail_lowering::lower_with_ranges(const model_description& model,
                                                  const std::vector<std::int64_t>& rows, const argument_ranges& ranges,
                                                  argument_ranges* assumed) {
   return plain_lowering(model.content(), data, rows, nullptr, new_level_rule::refuse, &ranges, assumed).run();
+}
+
+lowered_model detail_lowering::lower_rows_at_any_level(const model_description& model, const lowered_model& fitted,
+                                                       const data_table& data, const std::vector<std::int64_t>& rows) {
+  return plain_lowering(model.content(), data, rows, &fitted).at_any_level().run();
 }
 
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
