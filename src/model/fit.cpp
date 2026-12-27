@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <numeric>
@@ -126,6 +127,70 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
   }
 }
 
+// Below this many tolerances the second derivative of the criterion is that of a flat direction.
+constexpr double flat_curvature_multiple = 200.0;
+
+// The rounding of the criterion at u: its largest change under moves of the coordinates too small to change it,
+// infinite when it has no value there.
+double criterion_rounding(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved) {
+  double rounding = 0.0;
+  for (const double h : {1e-8, -1e-8, 3e-8, -3e-8}) {
+    numbers near = u;
+    for (const std::size_t a : moved) near[a] += h;
+    const double change = std::abs(c.value(host_copy(near)) - value);
+    rounding = std::isnan(change) ? std::numeric_limits<double>::infinity() : std::max(rounding, change);
+  }
+  return rounding;
+}
+
+// Where the criterion flattens towards a boundary its slope falls and its rounding grows, and a search that lands far out
+// stalls: the derivatives there are rounding, and even the value may be. The flat coordinates go back towards the start, the
+// farthest one first, until the rounding is small, and the search goes on from there with steps that do not jump over the
+// points where it can end. With several flat coordinates one can go too far while another is on its way, so this is done up
+// to five times. The search ends by its own rule or the stall stays. False: `r` is as it was.
+bool move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
+                            engine::marginal_fit_report& r) {
+  using enum optimizers::optimizer_status;
+  outer.max_step = 1.0;
+  const double tolerance = outer.stop_rule.tolerance;
+  const double stalled_value = r.optimizer.value;
+  double rounding = 0.0;  // where the first search stalled
+  engine::marginal_fit_report last = r;
+  for (int round = 0; round < 5; ++round) {
+    if ((last.optimizer.status != stalled && last.optimizer.status != line_search_failed) || !last.outer_hessian_available) return false;
+    numbers u = to_numbers(last.optimizer.point);
+    std::vector<std::size_t> away, flat;
+    for (std::size_t a = 0; a < u.size(); ++a)
+      if (start[a] != u[a]) away.push_back(a);
+    r.criterion_at_optimum = false;  // the evaluations below move the criterion
+    const double here = criterion_rounding(c, u, last.optimizer.value, away);
+    if (round == 0) rounding = here;
+    const double flat_curvature = std::max(flat_curvature_multiple * tolerance, 10.0 * here);  // the curvature has the rounding of V
+    std::ranges::copy_if(away, std::back_inserter(flat), [&](std::size_t a) { return !(last.outer_hessian[a * (u.size() + 1)] >= flat_curvature); });
+    if (flat.empty()) return false;
+    const auto distance = [&](std::size_t a) { return std::abs(u[a] - start[a]); };
+    for (;;) {
+      const std::size_t a = *std::ranges::max_element(flat, {}, distance);
+      if (distance(a) == 0.0) break;
+      u[a] += std::clamp(start[a] - u[a], -2.0, 2.0);
+      if (criterion_rounding(c, u, c.value(host_copy(u)), flat) <= 0.01 * tolerance) break;
+    }
+    engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(u), outer);
+    again.optimizer.iterations += last.optimizer.iterations;
+    again.optimizer.value_evaluations += last.optimizer.value_evaluations;
+    again.optimizer.gradient_evaluations += last.optimizer.gradient_evaluations;
+    again.optimizer.curvature_evaluations += last.optimizer.curvature_evaluations;
+    last = std::move(again);
+    if (last.optimizer.status == stopped_by_request ||
+        (optimizers::optimizer_succeeded(last.optimizer.status) &&
+         last.optimizer.value <= stalled_value + 10.0 * std::max(tolerance, rounding))) {
+      r = std::move(last);
+      return true;
+    }
+  }
+  return false;
+}
+
 fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options,
                               planned_options& used, progress_caller& progress) {
   fit_outcome o;
@@ -183,9 +248,11 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     r = engine::fit_marginal(c, host_copy(u0), outer);
   }
   if (r.optimizer.status == optimizers::optimizer_status::start_not_admissible && !s.second_hyper_start.empty()) {
-    r = engine::fit_marginal(c, host_copy(outer_start(s.second_hyper_start, s.starts.front())), outer);
+    u0 = outer_start(s.second_hyper_start, s.starts.front());
+    r = engine::fit_marginal(c, host_copy(u0), outer);
     ++o.starts_tried;
   }
+  o.search_moved_back = move_back_from_plateau(c, outer, u0, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
 
   o.criterion_search = r.optimizer;
@@ -241,12 +308,17 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     const double tolerance = o.outer_tolerance;
     for (std::size_t a = 0; a < o.u.size(); ++a) {
       const double g = o.criterion_gradient[a];
-      if (!(o.criterion_hessian[a * (o.u.size() + 1)] < 200.0 * tolerance) || g == 0.0) continue;
+      if (!(o.criterion_hessian[a * (o.u.size() + 1)] < flat_curvature_multiple * tolerance) || g == 0.0) continue;
       const int direction = g > 0.0 ? -1 : 1;
       numbers further = o.u;
       further[a] += 2.0 * direction;
-      if (!(c.value(host_copy(further)) <= o.value + 10.0 * tolerance)) continue;
-      o.boundary.push_back({.direction = direction});
+      const double v = c.value(host_copy(further));
+      const auto no_larger = [&](double error) { return v <= o.value + 10.0 * error; };
+      if (!no_larger(tolerance) && !no_larger(criterion_rounding(c, further, v, {a})) &&
+          !no_larger(criterion_rounding(c, o.u, o.value, {a})))
+        continue;
+      // far out the sign of the slope is rounding, so the direction reported is the way the search went
+      o.boundary.push_back({.direction = o.u[a] == u0[a] ? direction : o.u[a] > u0[a] ? 1 : -1});
       o.boundary_index.push_back(static_cast<int>(a));
     }
   }

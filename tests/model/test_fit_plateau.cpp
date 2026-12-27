@@ -1,0 +1,144 @@
+// A smooth whose curve is a straight line leaves the marginal criterion flat in log lambda. A search that lands far out
+// stalls there, and fit() ends it from a point nearer to its start: the end does not depend on where the search began.
+#include "fit_common.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+using namespace fit_test;
+
+namespace {
+
+lm::data_table straight_curve_sample(int seed) {
+  et::rng r(seed);
+  numbers y, x, z;
+  std::vector<int> id;
+  labels names;
+  for (int g = 0; g < 10 + 5 * (seed % 3); ++g) {
+    names.push_back(std::to_string(g + 1));
+    const double b0 = 0.6 * r.norm();
+    const double b1 = 0.3 * r.norm();
+    for (int i = 0; i < 10; ++i) {
+      id.push_back(g);
+      x.push_back(r.norm());
+      z.push_back(r.unif());
+      y.push_back(1.0 + b0 + (0.5 + b1) * x.back() + 0.8 * z.back() + 0.5 * r.norm());
+    }
+  }
+  lm::data_table t;
+  t.add_column("y", std::move(y));
+  t.add_column("x", std::move(x));
+  t.add_column("z", std::move(z));
+  t.add_factor("id", std::move(id), std::move(names));
+  return t;
+}
+
+lm::model_description random_slope_model() {
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term().role(lm::on_criterion) + lm::linear_term("x").role(lm::on_criterion) +
+                      lm::smooth_term("z") + lm::random_term("id", {"1", "x"});
+  return m;
+}
+
+// 150 rows, z in the unit given, w without effect
+lm::data_table two_column_sample(int seed, double unit, bool z_matters) {
+  et::rng r(seed);
+  numbers y, z, w;
+  for (int i = 0; i < 150; ++i) {
+    const double a = r.unif();
+    w.push_back(r.unif());
+    z.push_back(a * unit);
+    y.push_back((z_matters ? std::sin(6.0 * a) : 0.0) + r.norm());
+  }
+  lm::data_table t;
+  t.add_column("y", std::move(y));
+  t.add_column("z", std::move(z));
+  t.add_column("w", std::move(w));
+  return t;
+}
+
+lm::model_description two_smooth_model() {
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term().role(lm::on_criterion) + lm::smooth_term("z") + lm::smooth_term("w");
+  return m;
+}
+
+long moved_back(const lm::fitted_model& f) {
+  return std::ranges::count(f.certificate().events, "search_moved_back", &lm::certificate_event::name);
+}
+
+}  // namespace
+
+TEST_CASE("fit: a flat smooth ends at the same boundary from every start") {
+  const lm::start_value slope{"mu", "linear(x)", "x", 0.4}, sd{"mu", "random(id: 1, x)", "sd[x]", 0.3},
+      lambda{"mu", "smooth(z)", "lambda", 2.0};
+  const std::vector<std::vector<lm::start_value>> ways = {{}, {slope}, {sd}, {lambda}, {slope, sd, lambda}};
+  long moved = 0;
+  for (const int seed : {24, 42, 90, 150}) {
+    CAPTURE(seed);
+    const lm::data_table t = straight_curve_sample(seed);
+    double value = 0.0;
+    numbers errors;
+    for (std::size_t way = 0; way < ways.size(); ++way) {
+      CAPTURE(way);
+      const auto f = lm::fit(random_slope_model(), t, {.starts = ways[way]});
+      const auto& c = f.certificate();
+      REQUIRE(c.state == lm::certificate_state::boundary);
+      REQUIRE(c.boundary.size() == 1);
+      const numbers e = f.coefficient_table().numbers("standard_error");
+      if (way == 0) value = f.criterion().value, errors = e;
+      CHECK(c.boundary[0].name == "lambda");
+      CHECK(c.boundary[0].direction == 1);  // also where the sign of the slope is rounding
+      // tolerance 1e-6: an end is up to 2 of them above the plateau, and one after a stall up to 10 above the stall
+      CHECK(std::abs(f.criterion().value - value) < 2e-5);
+      REQUIRE(e.size() == errors.size());
+      double worst = 0.0;  // of the difference over what is allowed; a value that is not finite counts as infinite
+      for (std::size_t j = 0; j < e.size(); ++j) {
+        const double d = std::abs(e[j] - errors[j]) / (2e-3 * errors[j] + 1e-4);
+        worst = std::isfinite(d) ? std::max(worst, d) : HUGE_VAL;
+      }
+      CHECK(worst < 1.0);
+      moved += moved_back(f);
+    }
+  }
+  CHECK(moved > 0);  // the samples are chosen so that one of these searches at least stalls
+}
+
+// In these samples the first search ends where the value of the criterion itself is rounding (8 and 41), or one smooth goes
+// too far while the other is on its way (57).
+TEST_CASE("fit: two smooths without effect end at the boundary") {
+  long moved = 0;
+  for (const int seed : {8, 41, 57}) {
+    CAPTURE(seed);
+    const auto f = lm::fit(two_smooth_model(), two_column_sample(seed, 1.0, false));
+    const auto& c = f.certificate();
+    REQUIRE(c.state == lm::certificate_state::boundary);
+    REQUIRE(c.boundary.size() == 2);
+    CHECK((c.boundary[0].direction == 1 && c.boundary[1].direction == 1));
+    CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isfinite(e); }));
+    moved += moved_back(f);
+  }
+  CHECK(moved > 0);
+}
+
+// With z in thousandths the lambda of its smooth is above that of the smooth without effect, and has an estimate.
+TEST_CASE("fit: a large lambda that has an estimate is not a boundary") {
+  const auto f = lm::fit(two_smooth_model(), two_column_sample(1, 1000.0, true));
+  const auto& c = f.certificate();
+  REQUIRE(c.state == lm::certificate_state::boundary);
+  REQUIRE(c.boundary.size() == 1);
+  CHECK(c.boundary[0].owner.find("smooth(w)") != std::string::npos);
+}
+
+// The tolerance is below what rounding lets the criterion show: no point of the plateau ends the search.
+TEST_CASE("fit: a search that no nearer point can end stays not converged") {
+  const auto f = lm::fit(random_slope_model(), straight_curve_sample(24), {.outer_tolerance = 1e-12});
+  CHECK(f.certificate().state == lm::certificate_state::not_converged);
+  CHECK(f.certificate().boundary.empty());
+  CHECK(moved_back(f) == 0);
+  CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isnan(e); }));
+}

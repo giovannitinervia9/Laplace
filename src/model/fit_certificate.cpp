@@ -184,6 +184,10 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   if (marginal && s.starts.size() == 1 && o.starts_tried == 2)
     c.events.push_back({certificate_event_kind::fallback, "second_start", 1,
                         "The criterion had no value at the first start, and the search began from a second one."});
+  if (o.search_moved_back)
+    c.events.push_back({certificate_event_kind::fallback, "search_moved_back", 1,
+                        "The search went so far along a direction where the criterion is flat that rounding hid its slope, and "
+                        "it ended from a point nearer to its start."});
 
   describe_boundary(s, o);
   c.boundary = o.boundary;

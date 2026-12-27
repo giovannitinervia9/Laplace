@@ -24018,3 +24018,40 @@ The loss of 4.8e-11 with a column of the transition matrix of ratio 1e6, reporte
 The outer pass of order 4 takes 1.6 to 2.2 times less with 2 states, 3.5 to 5.7 with 3 and 5.6 to 7.7 with 4. The passes no longer need the derivatives of the mixture's log-density one order above their own, which the derivatives of the score required, and the step has fewer inputs. The time of `regime2` was not measured.
 
 CUDA was not run.
+**Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
+
+## A search that stalls where the criterion is flat (2026-12-27)
+
+**What.** When a smooth is a straight line, or a standard deviation is zero, the marginal criterion V flattens in the free coordinate u: its slope falls like exp(-u) and its rounding grows like exp(u). A search that lands far out stalls, and the fit was `not_converged`, without the table of the boundary and without standard errors. The rounding is measured as the largest change of V when u moves by 1e-8 and 3e-8 on both sides. Three searches that stalled, on 150 rows with two smooths without effect (log lambda of the farther smooth; V at the stall, and where it is flat and its rounding small):
+
+| log lambda | V at the stall | rounding there | V of the flat part |
+|---|---|---|---|
+| 15.0 | 204.1110810 | 1.7e-7 | 204.1110853 |
+| 26.8 | 210.179 | 1.4e-2 | 210.2291 |
+| 28.8 | 210.52 | 1.5 | 212.38 |
+
+In the last two the value itself is false, by less than four times its measured rounding.
+
+**Chosen.** The flat coordinates go back towards the start until the rounding is at most a hundredth of the tolerance, the farthest first, and the search goes on with steps of at most 1, up to five times. Each part was needed: moving every coordinate back by the same 2, 4, 8 or 16 units with the ordinary steps of up to 5 left 4 of the 7 stalled tables below, because a coordinate that was already right went back too and the search jumped out again; one round alone left 6 of the 400 samples without effects, in which one smooth goes too far while the other is on its way. Calling the stalled point itself a boundary was not chosen, because its value and derivatives are rounding.
+
+**Coordinates, not eigenvectors.** At the ends of the 400 fits without effects every eigenvector of the second derivatives of V with a value below 2e-4 is a coordinate: in 631 such vectors no second entry exceeds 0.0035. For a tensor smooth without effect, in a Poisson model with a factor, it is 0.07. The coordinates are therefore looked at one by one.
+
+**The direction** of a boundary was the sign of the slope, which is rounding beyond u = 14; it is now the direction in which the search went. A flat coordinate is also recognized when V two units further on is larger by rounding only.
+
+**Measured.** gaussian1 with two smooths, 150 rows, no starts given, one thread. The first set was made in R, the others here. In the last one z is in thousandths, so that its lambda is large.
+
+| Set | fits | not converged before | after | fits that ended well before and changed |
+|---|---|---|---|---|
+| no effects, made in R | 40 | 7 | 0 | 0 |
+| no effects | 400 | 48 | 0 | 0 |
+| z has an effect | 400 | 7 | 0 | 0 |
+| z has a slight effect | 400 | 18 | 0 | 1, from `converged` to `boundary`, at log lambda 19 |
+| z has an effect, in thousandths | 400 | 6 | 0 | 0 |
+
+"Changed" compares the state, V in 13 digits, the sum of the standard errors in 9 and the number of steps. In 86 fits the search moved back. Fitted again from lambda = 0.01, 30 and 3000, none of them has a V more than 3.1e-6 above the lowest found; 16 of the other 1554 do by more than 1e-4, because they have more than one minimum. Of the 4920 fits from those starts 5 do not converge. In the last set the smooths with an effect keep an estimate up to log lambda = 17.4, with second derivatives of about 0.5, beside boundaries from log lambda = 10.
+
+600 samples with a straight smooth and correlated random effects of 10 to 20 groups, from five ways of starting (3000 fits): 88 not converged before and 2 now, one that stalls and one that spends its 200 iterations; 96 of 2195 boundaries of lambda had the wrong direction and none now. One other fit goes from `converged` to `boundary`. With an outer tolerance of 1e-12, below what rounding lets V show on the flat part, such fits stay `not_converged`.
+
+**Cost.** Evaluations of V without and with its second derivatives, over the 40 tables: 813 and 635 before, 1219 and 682 now; each of the 7 repaired fits takes from 13 to 157 more values and from 1 to 20 more second derivatives. Time of 400 fits: 4.7 s before and 6.1 s now without effects, where 48 fits stalled; 2.8 and 2.9 s with one effect. A fit that does not stall has no evaluation more, unless V rises at a flat coordinate.
+
+**Limits.** Where the boundary is a correlation of -1 or 1, two searches that end at different points of the flat part can differ in a standard error by a few parts in a thousand; this was so before. CUDA was not run.

@@ -109,6 +109,7 @@ struct fit_outcome {
   engine::symmetric_entries information, penalty_curvature;
   numbers mode_derivative;
   int starts_tried = 1;
+  bool search_moved_back = false;             // from a stall on a plateau of the criterion
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
 };
 
