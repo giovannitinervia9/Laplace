@@ -842,7 +842,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
   model/test_description_models.cpp model/test_description_laws.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
-  model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_catalogue_types.cpp
+  model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_break_point_laws.cpp
+  model/test_catalogue_types.cpp
   model/test_catalogue_links.cpp model/test_catalogue_described.cpp
   model/test_catalogue_vector.cpp model/test_catalogue_vector_types.cpp
   model/test_validate_models.cpp model/test_validate_law.cpp model/test_validate_terms.cpp
@@ -948,6 +949,15 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()
   endif()
+  if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
+      model/test_fit_break_point_twin.cpp)
+  endif()
+  foreach(law IN ITEMS gaussian1 poisson gamma1 student_t1 negbin2 binomial bernoulli)
+    if("${law}-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      list(APPEND laplace_tests_fit_sources model/test_fit_break_point_${law}.cpp)
+    endif()
+  endforeach()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp)
   endif()

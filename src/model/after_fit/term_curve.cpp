@@ -238,6 +238,7 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
 
 result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid) const {
   const fitted_model_data& f = *data_;
+  refuse_break_points(f, "the table of a term");
   const lowered_term& t = find_term(f.lowered, equation, term);
   std::vector<weights> rows = term_rows_builder{f.lowered, t, grid}.rows();
   // the curve beside the constant that coefficient_table() shows

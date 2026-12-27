@@ -141,6 +141,27 @@ criterion_covariance invert_criterion_hessian(const fit_outcome& o) {
   return w;
 }
 
+void describe_boundary(const fit_setup& s, fit_outcome& o) {
+  const std::size_t hypers = s.penalties.coordinates.size();
+  for (std::size_t k = 0; k < o.boundary.size(); ++k) {
+    boundary_coordinate& b = o.boundary[k];
+    const auto a = static_cast<std::size_t>(o.boundary_index[k]);
+    if (a < hypers) {
+      const penalty_coordinate& h = s.penalties.coordinates[a];
+      const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
+      b.owner = owner_text(block.equation, block.term);
+      b.name = hyperparameter_label(block, static_cast<std::size_t>(h.hyperparameter));
+      b.value = hyperparameter_natural_value(block.table.hyperparameters[static_cast<std::size_t>(h.hyperparameter)], o.u[a]);
+    } else {
+      const lowered_coordinate& at = s.lowered.coordinates[static_cast<std::size_t>(s.on_criterion[a - hypers])];
+      b.owner = owner_text(at.equation, at.term);
+      b.name = at.label;
+      b.value = at.negated ? -o.u[a] : o.u[a];
+      if (at.negated) b.direction = -b.direction;
+    }
+  }
+}
+
 fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const criterion_covariance& w) {
   fit_certificate c;
   const bool marginal = o.criterion_search.has_value();
@@ -164,24 +185,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     c.events.push_back({certificate_event_kind::fallback, "second_start", 1,
                         "The criterion had no value at the first start, and the search began from a second one."});
 
-  const std::size_t hypers = s.penalties.coordinates.size();
-  for (std::size_t k = 0; k < o.boundary.size(); ++k) {
-    boundary_coordinate& b = o.boundary[k];
-    const auto a = static_cast<std::size_t>(o.boundary_index[k]);
-    if (a < hypers) {
-      const penalty_coordinate& h = s.penalties.coordinates[a];
-      const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
-      b.owner = owner_text(block.equation, block.term);
-      b.name = hyperparameter_label(block, static_cast<std::size_t>(h.hyperparameter));
-      b.value = hyperparameter_natural_value(block.table.hyperparameters[static_cast<std::size_t>(h.hyperparameter)], o.u[a]);
-    } else {
-      const lowered_coordinate& at = s.lowered.coordinates[static_cast<std::size_t>(s.on_criterion[a - hypers])];
-      b.owner = owner_text(at.equation, at.term);
-      b.name = at.label;
-      b.value = at.negated ? -o.u[a] : o.u[a];
-      if (at.negated) b.direction = -b.direction;
-    }
-  }
+  describe_boundary(s, o);
   c.boundary = o.boundary;
   const component_kind kind = s.lowered.law.components ? s.lowered.law.components->kind : component_kind::mixture;
   for (const closed_component& e : o.closed) c.boundary.push_back(table_entry(e, kind));

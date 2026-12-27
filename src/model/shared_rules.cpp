@@ -206,9 +206,10 @@ class break_point_rules {
   }
 
   void check_held(const placed_term& t) const {
-    if (!t.term->held_values.empty() || !t.term->held_coefficients.empty())
-      refuse(t, "a model with a break-point term has no coefficients held at a value in this version",
-             "Estimate them, or write the known part as a column with `offset_term()`");
+    if ((std::holds_alternative<random_content>(t.term->content) ||
+         std::holds_alternative<block_coordinate_content>(t.term->content)) &&
+        (!t.term->held_values.empty() || !t.term->held_coefficients.empty()))
+      refuse(t, "the effects of the subjects cannot be held at a value with a break-point term", "Leave the term out");
   }
 
   void check_term(const placed_term& t) {
@@ -279,18 +280,6 @@ class break_point_rules {
       std::string list;
       for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
       return refuse_model("a model with a break-point term has one grouping, that of the subjects, and here the effects are by " + list);
-    }
-    std::vector<std::int32_t> codes(static_cast<std::size_t>(data_.rows()));
-    data_.read_codes(factor, codes);
-    const std::vector<std::string>& labels = data_.labels(factor);
-    std::vector<bool> used(labels.size(), false);
-    for (const std::int64_t row : rows_) used[static_cast<std::size_t>(codes[static_cast<std::size_t>(row)])] = true;
-    if (const auto at = std::ranges::find(used, false); at != used.end()) {
-      const std::string& level = labels[static_cast<std::size_t>(at - used.begin())];
-      report_(model_error(model_error_code::unsupported_combination, {.column = factor, .level = level},
-                          "the level " + quoted(level) + " of " + quoted(factor) + " has no row among those used, and with a break-point term every "
-                          "subject needs one in this version",
-                          "Take the level out of the factor"));
     }
   }
 

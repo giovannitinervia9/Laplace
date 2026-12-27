@@ -1,0 +1,105 @@
+/**
+\defgroup model_break_points Fitting a model with break-points
+\brief From a described model with a break-point term to the estimates, the break-points of each subject and the intervals of their averages.
+
+\ref laplace::model::fit "fit(model, data, options)" of `<laplace/model/fit.hpp>` fits a described model with a \ref laplace::model::break_point_term "break_point_term()" and returns a \ref laplace::model::fitted_model "fitted_model". The numerical integration over the effects of each subject, the search across starting places and the profile intervals are explained on \ref engine_break_point_subjects "the engine's page"; this page describes what the model interface maximizes, its options, its tables and its refusals. In the example `lm` stands for `laplace::model`, and `data` is a data table with the columns `y` and `t` and the factor `id` of the subjects, several rows for each.
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+auto u = m.effects("u", {.by = "id", .size = 3});
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("t") + u[1] +
+                    lm::break_point_term("t").position(lm::intercept_term() + u[2]).change(lm::intercept_term() + u[3]);
+
+const lm::fitted_model f = lm::fit(m, data);
+std::printf("%s\n", f.certificate().reason.c_str());
+const lm::result_table& bp = f.break_point_table();
+for (std::size_t i = 0; i < bp.row_count(); ++i)
+  std::printf("%s | %.4f | [%.4f, %.4f]\n", bp.text("term")[i].c_str(), bp.numbers("position")[i],
+              bp.numbers("lower")[i], bp.numbers("upper")[i]);
+\endcode
+
+The CMake target is `Laplace::fit`. The program also links `Laplace::catalogue` and the break-point units of the laws that it fits (\ref model_compiled_forms "compiled forms"). Kokkos must be initialized before the call.
+
+## What is maximized
+
+A fit with a break-point term maximizes the marginal likelihood with the effects of the subjects integrated numerically, over the hyperparameters and all shared coefficients, including those that feed a location. `criterion()` returns minus its logarithm, with kind `marginal_likelihood` (\ref laplace::model::criterion_kind "criterion_kind"), and `log_likelihood()` returns its logarithm with kind `marginal_numerical` (\ref laplace::model::likelihood_kind "likelihood_kind"). This value is not comparable with the Laplace marginal criterion of a model without break-points.
+
+Subjects without rows in the data used by the fit are left out of the grouping and have no effects (\ref model_lowering "lowering"). `lowering_decisions()` names them, and they do not enter the average positions.
+
+## Starting values
+
+Shared coefficients start from the values found for the law in the response, with the changes starting at zero. Each break-point position starts from every increasing choice of \f$5\f$ evenly spaced places along the column's range (option `places` of `break_point_fit_settings`, or \f$K + 1\f$ places when a term has \f$K \ge 5\f$ break-points). `fit_options::starts` replaces any starting value; when it gives one for the constant of a position, that is the only start tried.
+
+For the hyperparameters, the starting standard deviation of a change is computed from the information of the log-likelihood with each break-point placed at the middle of the column's range. The starting standard deviation of a position is an eighth of the range of the column.
+
+## Options
+
+The field `break_points` of \ref laplace::model::fit_options "fit_options" holds a \ref laplace::model::break_point_fit_settings "break_point_fit_settings" value.
+
+| Member | Default | Meaning |
+|---|---|---|
+| `points` | `4096` | points per subject at the end of the search (at least `16`) |
+| `max_points` | `16384` | largest number of points per subject (at least `points`) |
+| `tolerance` | `0.1` | largest accepted numerical error of an estimate, in standard errors |
+| `places` | `5` | places along the column for starting the positions (`1` to `100`) |
+| `intervals` | `true` | whether intervals are computed for the average positions |
+| `interval` | `lrt_statistic{}`, `0.95`, `30` | statistic, confidence level and round budget per restricted fit |
+
+To check the numerical error, the engine estimates again at the end of the search with other points of the same number, or with twice the normals for merged histories when a term has two or more break-points. While any estimate moves by more than `tolerance` standard errors, the number of points is doubled up to `max_points`. With one break-point, merged histories have nothing to check.
+
+## The tables
+
+`subject_break_points()` has one row for each break-point and subject with rows in the fit. Its columns `position`, `change` and `jump` give the means given the subject's response, taking the hyperparameters and shared coefficients as known. They are followed by `position_standard_deviation`, `change_standard_deviation`, `jump_standard_deviation` and `effective_share`. All values are whole, with the shared part included; `jump` and its deviation are NaN except for `slope_and_jump`.
+
+`break_point_table()` has one row for each break-point, with columns `equation`, `term`, `break_point`, `position`, `standard_error`, `lower`, `upper`, `lower_state`, `upper_state` and `note`. Here `position` is the mean over the subjects of the shared part of the position. When the position's equation includes explanatory variables, this average is not the constant of the equation. That constant is the position where those variables are zero and keeps its own row in `coefficient_table()`; `note` records this distinction. The five states of `lower_state` and `upper_state` are `found`, `open` (when the log-likelihood stays within the threshold up to the end of the column's range, making the end infinite), `searches_ran_out`, `failed` and `not_computed`.
+
+`row_table()` and `fitted_value_table()` evaluate the parameters of the law and `log_density` at the estimates of the shared coefficients and the mean effects of each subject given its response. Because a break-point enters nonlinearly, the parameter at the mean effects of a subject is not the mean of the parameter over the law of the effects given the response.
+
+`effect_table()` lists the subject-specific deviations of each subject with rows in the fit, giving the mean given the response minus the shared part as `estimate` and the standard deviation as `standard_error`. Shared coefficients and hyperparameters appear in `coefficient_table()`, `hyper_table()`, `constant_parameter_table()` and `criterion_covariance()`.
+
+## Intervals of the average positions
+
+The field `interval` of `break_point_fit_settings` is an \ref laplace::engine::interval_request "interval_request", taking \ref laplace::engine::wald_statistic "wald_statistic", \ref laplace::engine::lrt_statistic "lrt_statistic", \ref laplace::engine::score_statistic "score_statistic" or \ref laplace::engine::gradient_statistic "gradient_statistic" (\ref engine_intervals "statistics of an interval"). The default here is `lrt_statistic`. The search, the second start for widely spread positions and the handling of a higher maximum found during an interval search are described on \ref engine_break_point_subjects "the engine's page".
+
+Intervals by likelihood ratio take most of the time where the integral is computed by points. A Poisson model with one random jump, 40 subjects and 400 rows took 156 seconds on 4 threads with 4096 points, 116 of them for the interval, and 70 seconds with 1024 points, 34 of them for the interval. With `intervals = false` no restricted fit is computed. With `wald_statistic` the limits come from the standard error, but the restricted fits are still computed, as a check for a higher maximum.
+
+The numerical error that the fit reports is that of the estimates. The standard errors come from second derivatives, which need more points: in the same model they were within 1.4 per cent of the exact ones with 4096 points, and one of them was 12 per cent off with 1024.
+
+## The certificate
+
+The table of states of \ref model_fits holds for `certificate()`. A break-point fit ends as `not_converged` in any of these cases:
+
+- the progress callback asks to stop before the checks finish;
+- the log-likelihood is zero or not a number for some subject;
+- the search does not settle within the allowed rounds;
+- the second derivatives at the estimate are not those of a maximum;
+- the numerical error remains above `tolerance` after doubling;
+- the interval search finds a higher maximum a second time.
+
+It ends as `boundary` when the likelihood levels off along some hyperparameters (listed in `boundary` with `direction` zero and no standard error). It ends as `unknown` when the data do not determine all hyperparameters and shared coefficients.
+
+The member `break_points` of \ref laplace::model::fit_certificate "fit_certificate" holds a \ref laplace::model::break_point_integration "break_point_integration" summary. It records whether `merged_histories` ran, `no_histories` why weighted points were used instead, `points`, `numerical_error`, `log_likelihood_error` and `few_points` listing subjects with too few effective points.
+
+## Number of break-points
+
+`information_criterion_table()` returns `marginal_aic` and `marginal_bic` alone, using the count of estimated hyperparameters and shared coefficients as its degrees of freedom.
+
+The usual asymptotic argument for these criteria does not hold when comparing models that differ in the number of break-points: when a change is equal to zero its position is not identified, so twice the difference of the log-likelihoods does not have a chi-squared law. Moreover, the log-likelihood computed by weighted points has a numerical standard error `log_likelihood_error`, and a difference between two criteria of the size of twice this error says nothing.
+
+## Compiled units
+
+A model with break-points requires a compiled unit of kind `breakpoint` for the law of the response (\ref model_compiled_forms "compiled forms"). The default build (`LAPLACE_LAW_UNITS=default`) compiles `gaussian1` and `poisson`. The broad build (`LAPLACE_LAW_UNITS=broad`) adds `gamma1`, `student_t1`, `negbin2`, `binomial` and `bernoulli`. Other univariate laws are compiled with `<law>-breakpoint` in `LAPLACE_LAW_UNITS` or with `LAPLACE_REGISTER_BREAK_POINT_LAW`.
+
+## Refusals
+
+What \ref model_plans refuses is refused with the same codes. In addition:
+
+| Code | When |
+|---|---|
+| `not_compiled` | the program has no compiled unit of kind `breakpoint` for the law of the response |
+| `not_applicable` | `covariance()`, `degrees_of_freedom_table()`, `term_table()`, `predict()` or `profile()` on a break-point fit; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
+| `invalid_number` | a member of `break_point_fit_settings` outside its range |
+| `capacity_exceeded` | the points of the subjects require more memory than `fit_options::memory_limit` allows |
+
+*/

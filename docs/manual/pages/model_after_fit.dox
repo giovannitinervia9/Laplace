@@ -133,7 +133,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix; `covariance()`, `term_table()` and `predict()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |

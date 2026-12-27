@@ -123,19 +123,57 @@ std::vector<numbers> starts_of_law(const fit_setup& s, const row_model_builder& 
 }
 
 // The diagonal of the information of the log-likelihood at x: the expected one where the law has it.
-numbers information_diagonal(const fit_setup& s, bool expected, const numbers& x) {
+numbers information_diagonal(const engine::row_model& m, bool expected, const numbers& x) {
   host_vector at("laplace::model::fit_start", x.size());
   auto host = Kokkos::create_mirror_view(at);
   std::ranges::copy(x, host.data());
   Kokkos::deep_copy(at, host);
   engine::row_assembly a;
   engine::assemble_row_model<engine::law_table>(
-      s.model, at, expected ? engine::row_quantity::expected_information : engine::row_quantity::observed_information, a);
+      m, at, expected ? engine::row_quantity::expected_information : engine::row_quantity::observed_information, a);
   numbers d(x.size(), 0.0);
   for (std::size_t q = 0; q < a.information.size(); ++q)
-    if (s.model.information_row[q] >= 0 && s.model.information_row[q] == s.model.information_column[q])
-      d[static_cast<std::size_t>(s.model.information_row[q])] += a.information[q];
+    if (m.information_row[q] >= 0 && m.information_row[q] == m.information_column[q])
+      d[static_cast<std::size_t>(m.information_row[q])] += a.information[q];
   return d;
+}
+
+// The same with break-points, which the rows of the design do not have: each change is seen as if its break-point were at
+// the middle of the range of z, and each position as if a subject said of it what a law with an eighth of that range would.
+numbers break_point_information(const fit_setup& s, const row_model_builder& build, bool expected, std::size_t rows) {
+  lowered_model copy = s.lowered;
+  engine::row_model_spec& spec = copy.spec;
+  for (const lowered_break_point& b : copy.break_points) {
+    if (b.z.empty()) continue;
+    const auto [lo, hi] = std::ranges::minmax_element(b.z);
+    const double mid = 0.5 * (*lo + *hi);
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    for (int e = 0; e < static_cast<int>(b.group_effect.size()); ++e) {
+      const int column = b.group_effect[static_cast<std::size_t>(e)];
+      if (column < 0 || (e + 1) % block == 0) continue;
+      const int place = e % block;
+      const bool jump = b.kind == break_point_change::jump || (b.kind == break_point_change::slope_and_jump && place == 1);
+      numbers v(b.z.size());
+      for (std::size_t i = 0; i < b.z.size(); ++i) v[i] = jump ? (b.z[i] > mid ? 1.0 : 0.0) : std::max(b.z[i] - mid, 0.0);
+      spec.design.push_back(engine::design_group_effect(spec, b.predictor, std::move(v), column));
+    }
+  }
+  numbers info = information_diagonal(build(copy), expected, s.starts.front());
+  for (const lowered_break_point& b : copy.break_points) {
+    if (b.z.empty()) continue;
+    const auto [lo, hi] = std::ranges::minmax_element(b.z);
+    const double range = *hi - *lo;
+    if (range == 0.0) continue;
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    const double value = 64.0 * static_cast<double>(rows) / (range * range) / static_cast<double>(spec.n_groups);
+    for (int e = 0; e < static_cast<int>(b.group_effect.size()); ++e) {
+      const int column = b.group_effect[static_cast<std::size_t>(e)];
+      if (column < 0 || (e + 1) % block != 0) continue;
+      for (int g = 0; g < spec.n_groups; ++g)
+        info[static_cast<std::size_t>(spec.n_global + g * spec.group_width + column)] = value;
+    }
+  }
+  return info;
 }
 
 // The free starts of the hyperparameters of a block, from the information of its coefficients: a standard deviation is
@@ -279,6 +317,18 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
       if (given.contains(m.coordinate))
         for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
   }
+  if (!low.break_points.empty()) {
+    for (const lowered_break_point& b : low.break_points) {
+      if (b.z.empty()) continue;
+      const auto [lo, hi] = std::ranges::minmax_element(b.z);
+      const double mid = 0.5 * (*lo + *hi);
+      const int block = static_cast<int>(b.group_effect.size()) / b.count;
+      for (const lowered_break_point_constant& k : b.constants) {
+        if (!k.value.empty() || (k.effect + 1) % block != 0 || keep.contains(k.coordinate)) continue;
+        for (numbers& x : s.starts) x[static_cast<std::size_t>(k.coordinate)] = mid;
+      }
+    }
+  }
 
   if (low.law.components) {
     refuse_equal_components(low, s.starts.front());
@@ -290,7 +340,9 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
 
   if (s.penalties.blocks.empty()) return;
   const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;
-  const numbers information = information_diagonal(s, expected, s.starts.front());
+  const numbers information = low.break_points.empty()
+                                  ? information_diagonal(s.model, expected, s.starts.front())
+                                  : break_point_information(s, build, expected, plan.rows.size());
   const auto rows = static_cast<double>(plan.rows.size());
   bool fell_back = false;
   const std::size_t size = s.penalties.coordinates.size();
@@ -416,12 +468,15 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   s.model = build(s.lowered);
 
   s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
+  if (plan.route == fit_route::break_points)
+    for (int c = 0; c < s.lowered.spec.n_global; ++c)
+      if (s.roles[static_cast<std::size_t>(c)]) s.roles[static_cast<std::size_t>(c)] = on_criterion;
   for (std::size_t c = 0; c < s.roles.size(); ++c) {
     if (!s.roles[c]) s.fixed.push_back(static_cast<int>(c));
     if (s.roles[c] == on_criterion) s.on_criterion.push_back(static_cast<int>(c));
   }
   const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty();
-  if (something != (plan.route == fit_route::marginal_criterion))
+  if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));

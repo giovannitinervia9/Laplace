@@ -81,6 +81,8 @@ std::vector<double> coefficient_curvature::inverse_times(std::vector<double> w) 
 
 named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms) const {
   const fitted_model_data& f = *data_;
+  refuse_break_points(f, "the covariance of the integrated coefficients",
+                      "`criterion_covariance()` has that of the shared coefficients and of the hyperparameters");
   check_converged(f);
   if (kind != covariance_kind::conditional)
     refuse("a covariance with the uncertainty of the numbers on the criterion is not computed in this version",

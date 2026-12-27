@@ -483,9 +483,16 @@ void plan_check::remark_break_points() {
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
   // what the engine's exact route does not take, or takes more slowly than the points
-  if (entry_->name != "gaussian1" || weights_ || count > 1)
+  if (entry_->name != "gaussian1" || weights_ || count > 1) {
     plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
                             "faster route is for one break-point and the law `gaussian1` without weights.");
+    const int points = options_.break_points.value_or(break_point_fit_settings{}).points;
+    if (points < break_point_fit_settings{}.points)
+      plan_.remarks.push_back("The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +
+                              std::to_string(break_point_fit_settings{}.points) +
+                              " of the default. The estimates hold well before the standard errors do: in a Poisson model of 40 "
+                              "subjects a standard error was 12 per cent off with 1024 points, and none more than 1.4 per cent with 4096.");
+  }
   // the slope before the first break-point is that of a linear term of the same equation
   const std::function<void(const term_sum&, const std::string&)> walk = [&](const term_sum& sum, const std::string& equation) {
     const std::vector<placed> terms = placed_terms(sum, equation);
@@ -560,6 +567,16 @@ void plan_check::check_numbers() {
                                     std::pair(o.threads, "threads")})
     wrong(value && *value < 1, name, "it must be at least 1");
   wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
+  if (o.break_points) {
+    const break_point_fit_settings& b = *o.break_points;
+    wrong(b.points < 16, "break_points", "`points` must be at least 16");
+    wrong(b.max_points < b.points, "break_points", "`max_points` must be at least `points`");
+    wrong(!(b.tolerance > 0.0 && std::isfinite(b.tolerance)), "break_points", "`tolerance` must be a number above 0");
+    wrong(b.places < 1 || b.places > 100, "break_points", "`places` goes from 1 to 100");
+    wrong(!(b.interval.level > 0.0 && b.interval.level < 1.0), "break_points",
+          "the level of the interval is between 0 and 1");
+    wrong(b.interval.iteration_budget < 1, "break_points", "the budget of the interval must be at least 1");
+  }
 }
 
 void plan_check::refuse_break_point_options() {
@@ -574,7 +591,19 @@ void plan_check::refuse_break_point_options() {
   refused(o.kink_integral.has_value(), "kink_integral", likelihood);
   refused(o.kink_orthant_limit.has_value(), "kink_orthant_limit", likelihood);
   refused(o.inner_tolerance.has_value(), "inner_tolerance", likelihood);
+  refused(o.outer_tolerance.has_value(), "outer_tolerance",
+          "the search of a fit with break-points fixes its own tolerance; `break_points.tolerance` is that of the estimates, "
+          "in standard errors");
+  refused(o.seed.has_value(), "seed",
+          "a fit with break-points fixes the seeds of its points, so that it gives the same numbers each time");
   refused(o.selection.has_value(), "selection", "with a break-point term no choice among candidate values is made in this version");
+  if (o.break_points)
+    if (const auto* w = std::get_if<engine::wald_statistic>(&o.break_points->interval.statistic))
+      refused(w->covariance == engine::covariance_kind::with_criterion_uncertainty ||
+                  w->reference == engine::wald_reference::satterthwaite,
+              "break_points",
+              "the likelihood of a model with break-points has every number in it: its Wald interval has no other uncertainty "
+              "to add and no degrees of freedom");
 }
 
 void plan_check::choose_options() {
@@ -635,6 +664,7 @@ void plan_check::choose_options() {
     }
   }
 
+  if (approximated && o.break_points) no_effect("break_points", "the model has no break-point term");
   if (o.restarts && !recursion_ && component_count() == 0)
     no_effect("restarts", "the model has no recursion and no components, and starts from one point");
   if (approximated || !o.selection) check_selection();

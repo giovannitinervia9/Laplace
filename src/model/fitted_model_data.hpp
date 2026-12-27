@@ -27,6 +27,7 @@ struct fitted_model_data {
   model_description description;
   model_plan plan;
   result_table coefficients, hyperparameters, constants, rows;
+  result_table subject_break_points, break_points;
   std::vector<lowering_decision> decisions;  // of the model, then of its penalties
   fit_certificate certificate;
   fitted_criterion criterion;
@@ -58,5 +59,8 @@ struct fitted_model_data {
   std::vector<double> criterion_covariance;      // the inverse of `criterion_hessian`, zero at a boundary; empty without a factor
   std::vector<std::vector<double>> link_values;  // on the rows used, by parameter; empty: the column of `rows`
 };
+
+// Refuses what a fit with break-points does not have.
+void refuse_break_points(const fitted_model_data& f, const std::string& what, const std::string& remedy = {});
 
 }  // namespace laplace::model

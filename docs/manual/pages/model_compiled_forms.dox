@@ -76,8 +76,9 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `inflated`, `adjusted` | one point of mass; `inflated` for discrete laws only |
 | `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6 |
 | `unstructured`, `scaled` | `mvgaussian` or `mvstudent` with a covariance matrix, or with standard deviations and correlations |
+| `breakpoint` | the law for a model with random break-points (the `plain` unit is needed too) |
 
-`default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, and the common laws in the other kinds; the list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.7 to 4 CPU minutes and 1.4 to 2.1 GB of memory.
+`default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`; `breakpoint` for `gaussian1` and `poisson`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, `breakpoint` for `gaussian1`, `gamma1`, `student_t1`, `poisson`, `negbin2`, `binomial` and `bernoulli`, and the common laws in the other kinds; the list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 
 ## Compiling another form or another law
 
@@ -102,6 +103,8 @@ const bool entered = lm::enter_law<my_law, laplace::engine::distrib_list>("my_la
 \endcode
 
 The same form of a law with the same capabilities cannot be entered twice.
+
+`LAPLACE_REGISTER_BREAK_POINT_LAW(name, type)` of `<laplace/model/register_break_point.hpp>` compiles and enters the break-point solver of a univariate law; \ref laplace::model::enter_break_point_law "enter_break_point_law()" does the same as a function call.
 
 ## Compiling a copula
 

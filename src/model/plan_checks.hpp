@@ -37,7 +37,6 @@ inline constexpr int class_coefficient_limit = 32;    // latent classes: coeffic
 inline constexpr int class_criterion_limit = 8;       // latent classes: hyperparameters and coefficients on the criterion
 inline constexpr int long_chain_criterion_limit = 4;  // a chain with constant moves, of 2 states too: the same, on the criterion
 inline constexpr int break_point_start_limit = 100;   // starts of a break-point fit
-inline constexpr int break_point_places = 5;          // where each break-point may start; more for 5 of them or more
 inline constexpr int joint_coefficient_limit = 16;    // several levels: coefficients of the step, and columns inside it
 inline constexpr int joint_state_limit = 8;           // several levels: the sum of their largest lags
 inline constexpr std::uint64_t default_memory = std::uint64_t{4} << 30;

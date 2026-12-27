@@ -3,6 +3,7 @@
 #include "refusal_common.hpp"
 
 #include <laplace/engine/law_operations.hpp>
+#include <laplace/model/break_point_laws.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 
 #include <doctest/doctest.h>
@@ -50,6 +51,10 @@ TEST_CASE("compiled forms: the catalogue holds the forms of LAPLACE_LAW_UNITS") 
       CHECK(f.devices.front() == lm::compute_device::cpu);
 #endif
     }
+  for (const std::string& name : lm::break_point_laws()) {
+    CHECK(lm::find_break_point_solver(name) != nullptr);
+    units.push_back(name + "-breakpoint");
+  }
   std::ranges::sort(units);
   CHECK(units == expected_units());
 }

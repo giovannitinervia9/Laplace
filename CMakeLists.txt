@@ -226,7 +226,8 @@ endif()
 
 # The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
 # by nvcc.
-add_library(laplace_model STATIC src/model/compiled_forms.cpp src/model/data_table.cpp src/model/description_text.cpp
+add_library(laplace_model STATIC src/model/compiled_forms.cpp src/model/break_point_laws.cpp src/model/data_table.cpp
+  src/model/description_text.cpp
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
   src/model/validate_identify.cpp
   src/model/validate_data.cpp src/model/model_plan.cpp src/model/plan_counts.cpp src/model/plan_route.cpp
@@ -309,8 +310,8 @@ target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::mode
 # From a description and its data to a fitted model (include/laplace/model/fit.hpp). It runs the engine on the table of
 # operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such
 # as Laplace::compiled_laws.
-set(laplace_fit_sources src/model/fit.cpp src/model/fit_setup.cpp src/model/component_starts.cpp
-  src/model/component_ends.cpp
+set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/model/fit_setup.cpp
+  src/model/component_starts.cpp src/model/component_ends.cpp
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp
   src/model/after_fit/row_laws.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp

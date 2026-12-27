@@ -67,6 +67,7 @@ result_table fitted_model::fitted_value_table(const std::vector<predicted_quanti
 
 result_table fitted_model::predict(const data_table& data, const prediction_request& request) const {
   const fitted_model_data& f = *data_;
+  refuse_break_points(f, "the prediction of new rows");
   std::vector<std::string> names;
   for (const lowered_column& c : f.lowered.columns) names.push_back(c.name);
   std::vector<std::int64_t> rows = data.complete_rows(names);

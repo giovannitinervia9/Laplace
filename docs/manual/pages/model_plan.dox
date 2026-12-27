@@ -92,7 +92,7 @@ If a hyperparameter is estimated or a coefficient is on the criterion, the fit m
 
 A model with a break-point term has the route `break_points`: maximum likelihood over the hyperparameters and all the coefficients that the subjects share, in \ref engine_break_point_subjects "the engine's fit of break-points". The effects of the subjects are integrated without the Laplace approximation. The log-likelihood is not comparable with the marginal criterion of a model without break-points, and `remarks` says so. All the shared coefficients are on the criterion, those that feed a location too. The starts have the changes at zero and the positions at every choice of 5 places along the column, or of \f$K + 1\f$ places for \f$K \ge 5\f$ break-points in a term. A start given for the constant of a position is the only one.
 
-No compiled unit fits such a model in this version: when nothing else is wrong, `check()` refuses it with the code `not_compiled`. The other refusals are:
+When the program has no unit of kind `breakpoint` for the law (\ref model_compiled_forms "compiled forms"), `check()` refuses the model with the code `not_compiled` and names the missing unit. The other refusals are:
 
 | Part | What it takes |
 |---|---|
@@ -100,15 +100,15 @@ No compiled unit fits such a model in this version: when nothing else is wrong, 
 | the equation of a change or of a jump | a constant, linear terms, and at most one effect of the subject |
 | an effect of the subject | one place: the rows of one linear predictor, or one change, or one position; `random_term()` without columns, or a coordinate of a block without multipliers and without a minus, in the last two |
 | a break-point term | one linear predictor |
-| the groupings | one, the subject, read through its own column, with rows in every level |
+| the groupings | one, the subject, read through its own column |
 | the law of the effects | without a kink, without `across_levels()` and without equations of its hyperparameters |
-| the other terms | constants, linear terms, offsets, effects of the subject, formulas, curves and values of parameters; no smooth, no penalized term, no block without a grouping, no coefficient held at a value |
+| the other terms | constants, linear terms, offsets, effects of the subject, formulas, curves and values of parameters; no smooth, no penalized term, no block without a grouping, no effect of the subjects held at a value |
 | the law of the response | two continuous derivatives in its parameters, and no components |
 | the options | not `method`, `determinant_information`, `inner_curvature`, `inner_tolerance`, `selection`, nor those of penalties with kinks |
 
 An effect of a declared block in an equation given to every break-point would have several places. Give each break-point its own equation, `position(1, ...)` and `position(2, ...)`, each with its own coordinate.
 
-Three remarks are not refusals. One says that the fit can take minutes, which holds unless the model has one break-point, the law `gaussian1` and no weights. One is a change of slope along a column that has no `linear_term()` in the same equation, where the slope before the first break-point is zero on average. The last is a column with fewer than 3 different values for each subject on average.
+Four remarks are not refusals. One says that the fit can take minutes, which holds unless the model has one break-point, the law `gaussian1` and no weights. Where it holds, another says that fewer `points` than the default serve the estimates better than the standard errors. One is a change of slope along a column that has no `linear_term()` in the same equation, where the slope before the first break-point is zero on average. The last is a column with fewer than 3 different values for each subject on average.
 
 ## Limits
 

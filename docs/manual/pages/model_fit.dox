@@ -37,6 +37,7 @@ The CMake target is `Laplace::fit`. The program also links `Laplace::catalogue` 
 |---|---|
 | `marginal_criterion` | minimizes the \ref engine_marginal_laplace "Laplace marginal criterion" over the hyperparameters and the coefficients on the criterion; the other coefficients are those that minimize the penalized log-likelihood for these values |
 | `penalized_likelihood` | minimizes minus the log-likelihood plus the penalties over all the coefficients that are not held |
+| `break_points` | maximizes the likelihood with the effects of the subjects integrated numerically, over the hyperparameters and all shared coefficients (\ref model_break_points "Fitting a model with break-points") |
 
 With a marginal criterion, `log_likelihood()` is the marginal one and `conditional_log_likelihood()` is that of the response given the coefficients at their estimates. `criterion()` has the value that was minimized with every option that changes it, those chosen by the library included.
 

@@ -1,0 +1,564 @@
+// fit() of a model with break-points: from the lowered model to the solver of its law, and what is read from it.
+#include "fit_setup.hpp"
+
+#include "name_list.hpp"
+
+#include <laplace/model/register_break_point.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <exception>
+#include <iterator>
+#include <numeric>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace laplace::model {
+
+namespace detail_fit {
+
+namespace {
+
+using detail_names::number_text;
+using detail_names::quoted;
+using texts = std::vector<std::string>;
+
+std::string listed(const texts& names) {
+  std::string text;
+  for (std::size_t i = 0; i < std::min<std::size_t>(names.size(), 5); ++i) text += (i ? "; " : "") + names[i];
+  if (names.size() > 5) text += " and " + std::to_string(names.size() - 5) + " more";
+  return text;
+}
+
+std::size_t outer_entry(const fit_setup& s, std::size_t a) {
+  const std::size_t H = s.penalties.coordinates.size();
+  return a < H ? a : H + static_cast<std::size_t>(s.on_criterion[a - H]);
+}
+
+std::vector<engine::break_point_term> engine_break_points(const lowered_model& low) {
+  std::vector<engine::break_point_term> out;
+  out.reserve(low.break_points.size());
+  for (const lowered_break_point& b : low.break_points) {
+    engine::break_point_term t;
+    t.predictor = b.predictor;
+    t.kind = b.kind == break_point_change::slope  ? engine::break_point_kind::slope
+             : b.kind == break_point_change::jump ? engine::break_point_kind::jump
+                                                  : engine::break_point_kind::slope_and_jump;
+    t.n_break_points = b.count;
+    t.z = b.z;
+    t.group_effect = b.group_effect;
+    for (const lowered_break_point_constant& c : b.constants) t.constants.push_back({c.effect, c.coordinate, c.value});
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+numbers effects_of_subject(const break_point_solution& r, std::size_t g, int term, std::size_t n_effects, bool deviations) {
+  numbers out(n_effects, nan);
+  if (r.moments.empty()) return out;
+  const engine::break_point_effect_moments& m = r.moments[g];
+  for (std::size_t p = 0; p < r.effects.size(); ++p) {
+    if (r.effects[p].term != term) continue;
+    const auto e = static_cast<std::size_t>(r.effects[p].effect);
+    out[e] = deviations ? std::sqrt(m.covariance[p * (p + 1) / 2 + p]) : m.mean[p];
+  }
+  return out;
+}
+
+void place_estimates(const fit_setup& s, const break_point_solution& r, fit_outcome& o) {
+  const std::size_t H = s.penalties.coordinates.size();
+  const auto C = static_cast<std::size_t>(s.lowered.spec.n_global);
+  const auto W = static_cast<std::size_t>(s.lowered.spec.group_width);
+  const auto G = static_cast<std::size_t>(s.lowered.spec.n_groups);
+
+  o.u.resize(H + s.on_criterion.size());
+  for (std::size_t a = 0; a < o.u.size(); ++a) o.u[a] = r.fit.estimate[outer_entry(s, a)];
+
+  o.x.assign(C + G * W, nan);
+  o.variance.assign(C + G * W, nan);
+  for (std::size_t c = 0; c < C; ++c) o.x[c] = r.fit.estimate[H + c];
+  if (!r.moments.empty()) {
+    for (std::size_t g = 0; g < G; ++g) {
+      const engine::break_point_effect_moments& m = r.moments[g];
+      for (std::size_t p = 0; p < r.effects.size(); ++p) {
+        const int column = r.effects[p].column;
+        if (column < 0) continue;
+        const std::size_t j = C + g * W + static_cast<std::size_t>(column);
+        o.x[j] = m.mean[p] - m.constant[p];
+        o.variance[j] = m.covariance[p * (p + 1) / 2 + p];
+      }
+    }
+  }
+
+  o.at_kink.assign(C + G * W, 0);
+  o.starts_tried = static_cast<int>(r.fit.maxima.size());
+  o.value = -r.fit.log_likelihood;
+  for (const int entry : r.fit.undetermined)
+    if (entry >= static_cast<int>(H)) o.undetermined.push_back(entry - static_cast<int>(H));
+
+  for (std::size_t a = 0; a < o.u.size(); ++a) {
+    if (std::ranges::find(r.fit.at_limit, static_cast<int>(outer_entry(s, a))) == r.fit.at_limit.end()) continue;
+    o.boundary_index.push_back(static_cast<int>(a));
+    o.boundary.push_back({.direction = 0});
+  }
+  describe_boundary(s, o);
+}
+
+criterion_covariance covariance_of(const fit_setup& s, const break_point_solution& r, const fit_outcome& o) {
+  criterion_covariance w;
+  const std::size_t H = s.penalties.coordinates.size();
+  const auto C = static_cast<std::size_t>(s.lowered.spec.n_global);
+  const std::size_t A = H + C;
+  const numbers& M = r.fit.covariance_root;
+  if (M.size() != A * A) return w;
+
+  const std::size_t n = o.u.size();
+  w.entries.assign(n * n, 0.0);
+  const auto in = [](const std::vector<int>& list, std::size_t entry) {
+    return std::ranges::find(list, static_cast<int>(entry)) != list.end();
+  };
+  for (std::size_t a = 0; a < n; ++a) {
+    const std::size_t oa = outer_entry(s, a);
+    for (std::size_t b = 0; b < n; ++b) {
+      const std::size_t ob = outer_entry(s, b);
+      if (in(r.fit.undetermined, oa) || in(r.fit.undetermined, ob)) {
+        w.entries[b * n + a] = nan;
+      } else if (in(r.fit.at_limit, oa) || in(r.fit.at_limit, ob)) {
+        w.entries[b * n + a] = 0.0;
+      } else {
+        double v = 0.0;
+        for (std::size_t k = 0; k < A; ++k) v += M[oa * A + k] * M[ob * A + k];
+        w.entries[b * n + a] = v;
+      }
+    }
+  }
+  w.curvature.positive_definite = r.fit.undetermined.empty();
+  return w;
+}
+
+void add_changes(fit_setup& s, const break_point_solution& r) {
+  if (r.moments.empty()) return;
+  lowered_model& low = s.lowered;
+  engine::row_model_spec& spec = low.spec;
+  const std::size_t n_rows = spec.group.size();
+  for (std::size_t t = 0; t < low.break_points.size(); ++t) {
+    const lowered_break_point& b = low.break_points[t];
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    std::vector<numbers> subject_effects(static_cast<std::size_t>(spec.n_groups));
+    for (int g = 0; g < spec.n_groups; ++g)
+      subject_effects[static_cast<std::size_t>(g)] =
+          effects_of_subject(r, static_cast<std::size_t>(g), static_cast<int>(t), b.group_effect.size(), false);
+    spec.offset.resize(static_cast<std::size_t>(spec.n_predictors));
+    numbers& offset = spec.offset[static_cast<std::size_t>(b.predictor)];
+    offset.resize(n_rows, 0.0);
+    for (std::size_t i = 0; i < n_rows; ++i) {
+      const numbers& m = subject_effects[static_cast<std::size_t>(spec.group[i])];
+      const double z = b.z[i];
+      double v = 0.0;
+      for (int k = 0; k < b.count; ++k) {
+        const auto base = static_cast<std::size_t>(k * block);
+        const double psi = m[base + static_cast<std::size_t>(block - 1)];
+        if (b.kind == break_point_change::slope) {
+          v += m[base] * std::max(z - psi, 0.0);
+        } else if (b.kind == break_point_change::jump) {
+          v += m[base] * (z > psi ? 1.0 : 0.0);
+        } else {
+          v += m[base] * std::max(z - psi, 0.0);
+          v += m[base + 1] * (z > psi ? 1.0 : 0.0);
+        }
+      }
+      offset[i] += v;
+    }
+  }
+  const compiled_form_choice form = find_compiled_form(low.law, s.form_request);
+  const int parameters = form.form.write_instance(low.law, spec.response_dimension, spec);
+  s.model = engine::build_row_model(spec, parameters);
+  engine::attach_law(s.model, *form.form.operations);
+}
+
+fit_certificate break_point_certificate(const fit_setup& s, const break_point_solution& r, const fit_outcome& o,
+                                        const criterion_covariance& w, const break_point_fit_settings& used) {
+  const lowered_grouping& subjects = s.lowered.groupings.front();
+  const auto names = [&](const std::vector<int>& list) {
+    std::string text = "the subjects ";
+    for (std::size_t i = 0; i < std::min<std::size_t>(list.size(), 5); ++i)
+      text += (i ? ", " : "") + quoted(subjects.levels[static_cast<std::size_t>(list[i])]);
+    if (list.size() > 5) text += " and " + std::to_string(list.size() - 5) + " more";
+    return text + " of " + quoted(subjects.factor);
+  };
+
+  fit_certificate c;
+  c.route = fit_route::break_points;
+  c.starts_tried = o.starts_tried;
+  c.boundary = o.boundary;
+  c.stopped_by_request = r.fit.stopped;
+  c.events = s.events;
+  c.criterion_search = search_summary{
+      .status = r.fit.stopped && !r.fit.converged ? "stopped_by_request" : r.fit.settled ? "converged" : "not_settled",
+      .value = o.value,
+      .iterations = r.fit.rounds};
+  if (!w.entries.empty()) c.criterion_curvature = w.curvature;
+
+  break_point_integration bp;
+  bp.merged_histories = r.route == engine::break_point_route::merged_histories;
+  bp.no_histories = r.no_histories;
+  bp.points = r.fit.n_points;
+  bp.numerical_error = r.fit.numerical_error;
+  bp.log_likelihood_error = r.fit.log_likelihood_error;
+  for (const int g : r.fit.doubtful) bp.few_points.push_back(subjects.levels[static_cast<std::size_t>(g)]);
+  c.break_points = std::move(bp);
+
+  if (!r.fit.doubtful.empty())
+    c.events.push_back({certificate_event_kind::inexact_integral, "few_effective_points",
+                        static_cast<long>(r.fit.doubtful.size()),
+                        "Few points carry the likelihood of " + names(r.fit.doubtful) +
+                            ": their rows are far from what the model expects, and the estimates may be wrong."});
+  if (r.fit.sent_on > 0)
+    c.events.push_back({certificate_event_kind::fallback, "interval_found_higher_maximum", 1,
+                        "The search of an interval found a higher maximum than the starts, and the fit went on from it."});
+
+  const auto no_standard_errors = [&] {
+    for (std::size_t a = 0; a < r.fit.standard_error.size(); ++a) {
+      if (std::ranges::find(r.fit.held, static_cast<int>(a)) != r.fit.held.end()) continue;
+      if (!std::isnan(r.fit.standard_error[a])) return false;
+    }
+    return true;
+  };
+
+  // Too few points also keep the search from settling, and then they are what the user can change.
+  const bool too_few_points =
+      !c.break_points->merged_histories && std::isfinite(r.fit.numerical_error) && r.fit.numerical_error > used.tolerance;
+
+  using enum certificate_state;
+  const auto say = [&](certificate_state state, std::string reason) {
+    c.state = state;
+    c.reason = std::move(reason);
+  };
+  if (r.fit.stopped && !r.fit.converged) {
+    say(not_converged,
+        "The progress function asked to stop the fit. The estimates are the best found so far, and nothing was checked.");
+  } else if (!std::isfinite(r.fit.log_likelihood)) {
+    std::string who;
+    if (r.fit.not_finite >= 0 && static_cast<std::size_t>(r.fit.not_finite) < subjects.levels.size())
+      who = " for the subject " + quoted(subjects.levels[static_cast<std::size_t>(r.fit.not_finite)]) + " of " +
+            quoted(subjects.factor);
+    say(not_converged,
+        "The likelihood is zero or not a number" + who +
+            ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
+            "at its rows.");
+  } else if (!r.fit.settled && !too_few_points) {
+    say(not_converged, "The search did not settle after " + std::to_string(r.fit.rounds) +
+                           " choices of the points. Raise the option `iteration_budget`, or use fewer effects by subject.");
+  } else if (no_standard_errors() && r.fit.at_limit.empty()) {
+    say(not_converged, "The second derivatives at the estimate are not those of a maximum, so there are no standard errors. "
+                       "Use fewer effects by subject, or a simpler law of the effects.");
+  } else if (r.fit.numerical_error > used.tolerance) {
+    if (c.break_points->merged_histories) {
+      say(not_converged, "Estimated again with twice the normals, " + std::to_string(r.fit.n_points) +
+                             " in a history, an estimate still moves by " + number_text(r.fit.numerical_error) +
+                             " standard errors, above the limit of " + number_text(used.tolerance) +
+                             ". Use fewer effects by subject, or a simpler law of the effects.");
+    } else {
+      std::vector<int> worst = r.fit.doubtful;
+      if (worst.empty() && !r.fit.subjects.empty()) {
+        std::vector<int> order(r.fit.subjects.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::ranges::stable_sort(
+            order, {}, [&](int g) { return r.fit.subjects[static_cast<std::size_t>(g)].effective_share; });
+        order.resize(std::min<std::size_t>(order.size(), 3));
+        worst = std::move(order);
+      }
+      say(not_converged, "Estimated again with other points, " + std::to_string(r.fit.n_points) +
+                             " for each subject, an estimate still moves by " + number_text(r.fit.numerical_error) +
+                             " standard errors, above the limit of " + number_text(used.tolerance) +
+                             ". The points serve worst " + names(worst) + "." +
+                             (r.fit.settled ? "" : " The search did not settle either, after " + std::to_string(r.fit.rounds) +
+                                                       " choices of the points.") +
+                             " Use fewer effects by subject, or a simpler law of the effects.");
+    }
+  } else if (!r.fit.undetermined.empty()) {
+    const std::size_t H = s.penalties.coordinates.size();
+    texts what;
+    for (const int entry : r.fit.undetermined) {
+      if (entry < static_cast<int>(H)) {
+        const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(entry)];
+        const penalized_block& b = s.penalties.blocks[static_cast<std::size_t>(h.block)];
+        what.push_back(owner_text(b.equation, b.term) + ", " +
+                       quoted(hyperparameter_label(b, static_cast<std::size_t>(h.hyperparameter))));
+      } else {
+        what.push_back(coordinate_text(s.lowered.coordinates[static_cast<std::size_t>(entry) - H]));
+      }
+    }
+    say(unknown, "The data do not determine these numbers: " + listed(what) + ".");
+  } else if (!r.fit.converged) {
+    say(not_converged,
+        "The search of an interval found a higher maximum again. Give more `places` in the option `break_points`.");
+  } else if (!r.fit.at_limit.empty()) {
+    texts what;
+    for (const boundary_coordinate& b : o.boundary) what.push_back(b.owner + ", " + quoted(b.name));
+    say(boundary, "The likelihood no longer changes along: " + listed(what) + ".");
+  } else {
+    say(converged, "The likelihood has a maximum at the estimate.");
+  }
+  return c;
+}
+
+std::string limit_state_text(engine::break_point_limit_state state) {
+  using enum engine::break_point_limit_state;
+  switch (state) {
+    case found: return "found";
+    case open: return "open";
+    case searches_ran_out: return "searches_ran_out";
+    case failed: return "failed";
+    case not_computed: return "not_computed";
+  }
+  return "not_computed";
+}
+
+void write_break_points(const fit_setup& s, const std::vector<engine::break_point_term>& terms,
+                        const break_point_solution& r, bool trusted, fitted_model_data& d) {
+  const lowered_model& low = s.lowered;
+  const lowered_grouping& subjects = low.groupings.front();
+  const std::size_t G = subjects.levels.size();
+  const int H = static_cast<int>(s.penalties.coordinates.size());
+  const int C = low.spec.n_global;
+  const auto A = static_cast<std::size_t>(H + C);
+
+  texts s_eq, s_term, s_subject;
+  numbers s_bp, s_pos, s_pos_sd, s_chg, s_chg_sd, s_jmp, s_jmp_sd, s_share;
+
+  texts b_eq, b_term, b_lo_state, b_hi_state, b_note;
+  numbers b_bp, b_avg, b_se, b_lo, b_hi;
+
+  for (std::size_t t = 0; t < low.break_points.size(); ++t) {
+    const lowered_break_point& b = low.break_points[t];
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    const bool has_jump = b.kind == break_point_change::slope_and_jump;
+
+    std::vector<numbers> mean(G), sd(G);
+    for (std::size_t g = 0; g < G; ++g) {
+      mean[g] = effects_of_subject(r, g, static_cast<int>(t), b.group_effect.size(), false);
+      sd[g] = trusted ? effects_of_subject(r, g, static_cast<int>(t), b.group_effect.size(), true)
+                      : numbers(b.group_effect.size(), nan);
+    }
+
+    for (int k = 0; k < b.count; ++k) {
+      const auto base = static_cast<std::size_t>(k * block);
+      const auto pos_idx = base + static_cast<std::size_t>(block - 1);
+
+      for (std::size_t g = 0; g < G; ++g) {
+        s_eq.push_back(b.equation);
+        s_term.push_back(b.term);
+        s_bp.push_back(static_cast<double>(k + 1));
+        s_subject.push_back(subjects.levels[g]);
+        s_pos.push_back(mean[g][pos_idx]);
+        s_pos_sd.push_back(sd[g][pos_idx]);
+        s_chg.push_back(mean[g][base]);
+        s_chg_sd.push_back(sd[g][base]);
+        s_jmp.push_back(has_jump ? mean[g][base + 1] : nan);
+        s_jmp_sd.push_back(has_jump ? sd[g][base + 1] : nan);
+        s_share.push_back(r.moments.empty() ? nan : r.moments[g].effective_share);
+      }
+
+      const numbers w = engine::break_point_level_weights(terms[t], k, H, H + C);
+      double avg = 0.0;
+      if (r.fit.estimate.size() == A) {
+        for (std::size_t a = 0; a < A; ++a) avg += w[a] * r.fit.estimate[a];
+      } else {
+        avg = nan;
+      }
+
+      const auto iv = std::ranges::find_if(r.fit.levels, [&](const engine::break_point_interval& one) {
+        return one.term == static_cast<int>(t) && one.break_point == k;
+      });
+
+      double se = nan, lo = nan, hi = nan;
+      std::string lo_state = "not_computed", hi_state = "not_computed";
+      if (iv != r.fit.levels.end()) {
+        se = trusted ? iv->standard_error : nan;
+        lo = iv->lower.value;
+        hi = iv->upper.value;
+        lo_state = limit_state_text(iv->lower.state);
+        hi_state = limit_state_text(iv->upper.state);
+      } else if (trusted && r.fit.covariance_root.size() == A * A) {
+        const bool any_undetermined = std::ranges::any_of(r.fit.undetermined, [&](int a) {
+          return a >= 0 && static_cast<std::size_t>(a) < A && w[static_cast<std::size_t>(a)] != 0.0;
+        });
+        if (!any_undetermined) {
+          double var = 0.0;
+          for (std::size_t j = 0; j < A; ++j) {
+            double sum = 0.0;
+            for (std::size_t a = 0; a < A; ++a) sum += w[a] * r.fit.covariance_root[a * A + j];
+            var += sum * sum;
+          }
+          se = std::sqrt(var);
+        }
+      }
+
+      const int position_effect = (k + 1) * block - 1;
+      const bool explained = std::ranges::any_of(b.constants, [&](const lowered_break_point_constant& c) {
+        return c.effect == position_effect && !c.value.empty();
+      });
+      std::string note;
+      if (explained)
+        note = "The average over the subjects, whose positions depend on explanatory variables: it is not the constant of "
+               "the equation.";
+      if (iv != r.fit.levels.end() && (iv->lower.from_inflection || iv->upper.from_inflection))
+        note += (note.empty() ? "" : " ") + std::string("The score interval ends where the profile stops being convex.");
+
+      b_eq.push_back(b.equation);
+      b_term.push_back(b.term);
+      b_bp.push_back(static_cast<double>(k + 1));
+      b_avg.push_back(avg);
+      b_se.push_back(se);
+      b_lo.push_back(lo);
+      b_hi.push_back(hi);
+      b_lo_state.push_back(std::move(lo_state));
+      b_hi_state.push_back(std::move(hi_state));
+      b_note.push_back(std::move(note));
+    }
+  }
+
+  d.subject_break_points = result_table({{"equation", std::move(s_eq)},
+                                         {"term", std::move(s_term)},
+                                         {"break_point", std::move(s_bp)},
+                                         {"subject", std::move(s_subject)},
+                                         {"position", std::move(s_pos)},
+                                         {"position_standard_deviation", std::move(s_pos_sd)},
+                                         {"change", std::move(s_chg)},
+                                         {"change_standard_deviation", std::move(s_chg_sd)},
+                                         {"jump", std::move(s_jmp)},
+                                         {"jump_standard_deviation", std::move(s_jmp_sd)},
+                                         {"effective_share", std::move(s_share)}});
+  d.break_points = result_table({{"equation", std::move(b_eq)},
+                                 {"term", std::move(b_term)},
+                                 {"break_point", std::move(b_bp)},
+                                 {"position", std::move(b_avg)},
+                                 {"standard_error", std::move(b_se)},
+                                 {"lower", std::move(b_lo)},
+                                 {"upper", std::move(b_hi)},
+                                 {"lower_state", std::move(b_lo_state)},
+                                 {"upper_state", std::move(b_hi_state)},
+                                 {"note", std::move(b_note)}});
+}
+
+}  // namespace
+
+void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
+                           const fit_progress_callback& callback) {
+  const auto began = std::chrono::steady_clock::now();
+  std::optional<fit_setup> s;
+  std::exception_ptr thrown;  // by the user's function, which the errors of the engine must not hide
+  try {
+    s = prepare_fit(d.description, data, d.plan, options);
+    const break_point_fit_settings used = options.break_points.value_or(break_point_fit_settings{});
+    const lowered_model& low = s->lowered;
+    const int H = static_cast<int>(s->penalties.coordinates.size());
+    const int C = low.spec.n_global;
+
+    break_point_problem p;
+    p.model = &s->model;
+    p.terms = engine_break_points(low);
+    p.penalties = make_lowered_penalty_terms(s->penalties, 0);
+    p.hyperparameters = lowered_outer_hyperparameters(s->penalties);
+    p.integration.n_points = used.points;
+    if (options.memory_limit) p.integration.memory_limit = static_cast<std::size_t>(*options.memory_limit);
+
+    numbers u = s->hyper_start;
+    u.insert(u.end(), s->starts.front().begin(), s->starts.front().begin() + C);
+    p.starts = {u};
+    const auto starts_count = std::ranges::find(d.plan.counts, "starts", &planned_count::what);
+    if (starts_count == d.plan.counts.end() || starts_count->count > 1) {
+      for (const engine::break_point_term& term : p.terms) {
+        std::vector<numbers> next;
+        const int places = std::max(used.places, term.n_break_points + 1);
+        for (const numbers& v : p.starts) {
+          std::vector<numbers> more = engine::break_point_starts({term}, H, v, places);
+          std::ranges::move(more, std::back_inserter(next));
+        }
+        p.starts = std::move(next);
+      }
+    }
+
+    p.fit.last_points = used.points;
+    p.fit.first_points = std::min(p.fit.first_points, used.points);
+    p.fit.search_points = std::min(p.fit.search_points, used.points);
+    p.fit.max_points = used.max_points;
+    p.fit.tolerance = used.tolerance;
+    p.fit.level_intervals = used.intervals;
+    p.fit.interval = used.interval;
+    if (options.iteration_budget) p.fit.max_rounds = *options.iteration_budget;
+    for (int c = 0; c < C; ++c)
+      if (!s->roles[static_cast<std::size_t>(c)])
+        p.fit.held.push_back({H + c, s->starts.front()[static_cast<std::size_t>(c)]});
+
+    bool stopped = false;  // once it has asked to stop the user's function is not called again
+    if (callback) {
+      p.fit.progress = [&](const engine::break_point_progress& at) -> optimizers::optimizer_request {
+        if (stopped) return optimizers::optimizer_request::stop;
+        fit_phase phase = fit_phase::break_point_starts;
+        switch (at.stage) {
+          case engine::break_point_stage::starts: phase = fit_phase::break_point_starts; break;
+          case engine::break_point_stage::finish: phase = fit_phase::break_point_search; break;
+          case engine::break_point_stage::check: phase = fit_phase::break_point_check; break;
+          case engine::break_point_stage::limits: phase = fit_phase::break_point_limits; break;
+          case engine::break_point_stage::intervals: phase = fit_phase::break_point_intervals; break;
+        }
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        try {
+          const fit_progress info{
+              .phase = phase, .iteration = at.rounds, .value = -at.log_likelihood, .elapsed_seconds = elapsed};
+          stopped = callback(info) == fit_request::stop;
+          return stopped ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
+        } catch (...) {
+          thrown = std::current_exception();
+          throw;
+        }
+      };
+    }
+
+    const break_point_solver solver = find_break_point_solver(d.plan.law.law);
+    if (!solver) throw std::logic_error("the plan names a law without a break-point unit");
+    const break_point_solution solution = solver(p);
+
+    fit_outcome o;
+    place_estimates(*s, solution, o);
+    add_changes(*s, solution);
+    o.conditional = conditional_log_likelihood(s->model, o.x);
+    const criterion_covariance w = covariance_of(*s, solution, o);
+    d.criterion.options = d.plan.options;
+    d.criterion.kind = criterion_kind::marginal_likelihood;
+    d.criterion.value = o.value;
+    d.conditional_log_likelihood = o.conditional;
+    d.certificate = break_point_certificate(*s, solution, o, w, used);
+    write_tables(*s, o, w, d);
+    write_break_points(*s, p.terms, solution, d.certificate.state != certificate_state::not_converged, d);
+    keep_for_later(d, *s, o, w, data.rows());
+  } catch (const engine::break_point_refusal& e) {
+    if (thrown) std::rethrow_exception(thrown);
+    const std::string text = e.what();
+    if (text.find("memory_limit") != std::string::npos)
+      throw model_error(model_error_code::capacity_exceeded, {},
+                        "the points of the subjects take more than the option `memory_limit` allows",
+                        "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
+    throw_engine_refusal(text, s ? &s->lowered : nullptr, d.plan.rows);
+  } catch (const std::logic_error& e) {
+    if (thrown) std::rethrow_exception(thrown);
+    throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d.plan.rows);
+  }
+}
+
+}  // namespace detail_fit
+
+void refuse_break_points(const fitted_model_data& f, const std::string& what, const std::string& remedy) {
+  if (f.criterion.kind == criterion_kind::marginal_likelihood)
+    throw model_error(model_error_code::not_applicable, {},
+                      what + " is not available for a model with a break-point term in this version", remedy);
+}
+
+}  // namespace laplace::model

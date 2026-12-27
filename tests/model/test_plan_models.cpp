@@ -77,7 +77,10 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
   for (const char* name : {"score_driven_scale", "joint_recursion"})
     check_model(name, {"108: response: `student_t1`: the parameter `nu` held in the form `plain` for a score-driven recursion: "
                        "not verified in this version. Give the parameter an equation, or hold it in a model of plain rows"});
-  check_model("break_points", {"112: no compiled unit fits a break-point term with the law `gaussian1` in this version"});
+  // the rest of the text names the laws of the build that have a unit
+  const std::vector<std::string> no_unit = refusals(model_of("break_points"), model_tables::table_of("break_points"));
+  REQUIRE(no_unit.size() == 1);
+  CHECK(no_unit[0].starts_with("112: no compiled unit fits break-points with the law `gaussian1`"));
   check_model("coupled_effects", {"108: block `hospital`: its coordinates are joined by a coupling, which has no compiled "
                                   "penalty in this version"});
   check_model("random_walk_levels",

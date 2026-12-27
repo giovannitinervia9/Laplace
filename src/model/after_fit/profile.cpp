@@ -349,6 +349,7 @@ fitted_profile write_profile(const profile_search& s, const moved_number& number
 fitted_profile profile(const fitted_model& fit, const data_table& data, const fitted_quantity& coordinate,
                        const profile_request& request, const fit_progress_callback& progress) {
   const fitted_model_data& d = fit.data();
+  refuse_break_points(d, "a profile", "`break_point_table()` has the intervals of the average positions");
   if (!(request.level > 0.0 && request.level < 1.0))
     throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
   if (request.points < 0 || request.iteration_budget < 1)

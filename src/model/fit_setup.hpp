@@ -121,8 +121,17 @@ struct criterion_covariance {
 criterion_covariance invert_criterion_hessian(const fit_outcome& o);
 
 fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const criterion_covariance& w);
+void describe_boundary(const fit_setup& s, fit_outcome& o);
 
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d);
+
+// Moves into the result what the functions after a fit read. Call it once, after write_tables().
+void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
+                    std::int64_t data_rows);
+
+// The route of a model with break-points: from the plan in d to all the rest of it, the elapsed time apart.
+void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
+                           const fit_progress_callback& callback);
 
 std::string status_text(optimizers::optimizer_status status);
 

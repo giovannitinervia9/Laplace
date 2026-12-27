@@ -178,6 +178,19 @@ TEST_CASE("fit options: the text of every option") {
   CHECK(lm::fit_options_text(p) != text);
   CHECK(lm::cross_validation().folds == 10);
 
+  lm::fit_options breaks;
+  breaks.break_points = lm::break_point_fit_settings{};
+  CHECK(lm::fit_options_text(breaks) == "{\n  \"format\": 1,\n  \"break_points\": {}\n}");
+  breaks.break_points->places = 7;
+  breaks.break_points->interval = {laplace::engine::wald_statistic{}, 0.9, 30};
+  CHECK(lm::fit_options_text(breaks) ==
+        "{\n  \"format\": 1,\n  \"break_points\": {\n    \"places\": 7,\n    \"interval\": {\n"
+        "      \"statistic\": \"wald\",\n      \"level\": 0.9\n    }\n  }\n}");
+  const lm::fit_options same = breaks;
+  CHECK(same == breaks);
+  breaks.break_points->interval.statistic = laplace::engine::score_statistic{};
+  CHECK(same != breaks);
+
   const auto rule = [](lm::selection_rule r) {
     lm::fit_options one;
     one.selection = std::move(r);

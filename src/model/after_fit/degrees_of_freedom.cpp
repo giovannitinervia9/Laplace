@@ -89,6 +89,7 @@ std::vector<double> detail_fit::coefficient_curvature::degrees_of_freedom(const 
 
 result_table fitted_model::degrees_of_freedom_table() const {
   const fitted_model_data& d = *data_;
+  refuse_break_points(d, "the table of the degrees of freedom");
   const coefficient_counts k = counts_of(d);
   std::map<std::pair<std::string, std::string>, std::size_t> place;
   std::vector<std::string> equation, term;
@@ -116,17 +117,20 @@ result_table fitted_model::information_criterion_table(std::optional<double> obs
   const double m = observations.value_or(d.observation_count);
   if (!(m > 0.0 && std::isfinite(m)))
     throw model_error(model_error_code::invalid_number, {}, "the number of observations is positive");
-  const coefficient_counts k = counts_of(d);
   std::vector<std::string> name;
   numbers likelihood, count, value;
   const auto add = [&](const char* criterion, double l, double degrees, double price) {
     name.push_back(criterion), likelihood.push_back(l), count.push_back(degrees), value.push_back(price * degrees - 2.0 * l);
   };
-  const double l = d.conditional_log_likelihood, bic = std::log(m);
-  add("conditional_aic", l, total(k.given_u), 2.0);
-  add("conditional_aic_corrected", l, total(k.corrected), 2.0);
-  add("conditional_bic", l, total(k.given_u), bic);
-  if (d.criterion.kind == criterion_kind::laplace_marginal) {
+  const double bic = std::log(m);
+  if (d.criterion.kind != criterion_kind::marginal_likelihood) {
+    const coefficient_counts k = counts_of(d);
+    const double l = d.conditional_log_likelihood;
+    add("conditional_aic", l, total(k.given_u), 2.0);
+    add("conditional_aic_corrected", l, total(k.corrected), 2.0);
+    add("conditional_bic", l, total(k.given_u), bic);
+  }
+  if (d.criterion.kind != criterion_kind::penalized_likelihood) {
     add("marginal_aic", -d.criterion.value, marginal_count(d), 2.0);
     add("marginal_bic", -d.criterion.value, marginal_count(d), bic);
   }

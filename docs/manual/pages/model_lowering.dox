@@ -148,7 +148,7 @@ A factor has a coefficient for each level that has rows, minus one unless its co
 
 ## Groupings
 
-The effects of the levels of a factor, whichever terms and equations have them, share one grouping. When the model has several, the one with the most levels is the first. Every level has its coordinates, also when it has no rows.
+The effects of the levels of a factor, whichever terms and equations have them, share one grouping. When the model has several, the one with the most levels is the first. Every level has its coordinates, also when it has no rows, except with a break-point term (see the section "Break-points" below).
 
 A coordinate of a block read with `at("first")` takes the level that the column `first` names. The labels of the two factors are matched by name, and the column takes a grouping that reads the coordinates of the other. The engine holds four groupings, these included.
 
@@ -277,7 +277,7 @@ The equations have the names `mu.change[1]`, `mu.jump[1]` and `mu.position[1]` i
 
 An equation given to every break-point, as in `position(...)`, is written once for each: every break-point has its own coefficients and, with `random_term()`, its own effects. A declared value that the equation reads keeps one set of coefficients for all of them. An equation that the description does not have is a constant.
 
-The linear predictor of the term is that of its equation, or of the terms of the equation that are linear in their coefficients. An equation with nothing else gets a predictor without coordinates.
+The linear predictor of the term is that of its equation, or of the terms of the equation that are linear in their coefficients. An equation with nothing else gets a predictor without coordinates. Subjects without rows are left out of the grouping and have no coordinates; `decisions` names them.
 
 What these equations and the rest of the model may contain is in \ref model_plans, which refuses the same models with the same codes.
 

@@ -14,7 +14,7 @@ using namespace lm;
 
 namespace {
 
-const std::string no_unit = "112: no compiled unit fits a break-point term with the law `gaussian1` in this version";
+const std::string no_unit = "112: no compiled unit fits break-points with the law `gaussian1`";
 
 term_sum one() { return intercept_term(); }
 term_sum by_subject() { return one() + random_term("g"); }
@@ -39,7 +39,9 @@ void check_taken(const std::string& name, const model_description& m) {
     throw;
   }
   lower_penalties(m, same_table(), low);
-  CHECK(refusals(m, same_table()) == std::vector<std::string>{no_unit});
+  const std::vector<std::string> found = refusals(m, same_table());
+  REQUIRE(found.size() == 1);
+  CHECK(found[0].starts_with(no_unit));
   const model_plan p = plan_before_units(m);
   check_same_counts(p, low.spec);
   CHECK(p.route == fit_route::break_points);
@@ -114,6 +116,14 @@ TEST_CASE("plan of break-points: route, roles, starts and remarks") {
   model_description other = with_law("count", named_distrib("poisson"));
   other.parameter("mu") = one() + linear_term("x") + breaks();
   CHECK(plan_before_units(other).remarks.at(1).starts_with(slow));
+  fit_options fewer;
+  fewer.break_points = break_point_fit_settings{.points = 1024};
+  const model_plan few = plan_before_units(other, fewer);
+  REQUIRE(few.remarks.size() == plan_before_units(other).remarks.size() + 1);
+  fewer.break_points->places = 3;
+  CHECK(count_of(plan_before_units(other, fewer), "starts") == 3);
+  CHECK(few.remarks.at(2).starts_with("The option `points` asks for 1024 points of each subject, fewer than the 4096"));
+  CHECK(plan_before_units(plain, fewer).remarks.size() == 2);  // no points on the faster route
   CHECK(plan_before_units(gaussian(one() + breaks(1, jump_change))).remarks.size() == 2);
   data_table one_subject;
   one_subject.add_column("y", numbers{1.5, 2.0, 0.5});
@@ -193,8 +203,8 @@ TEST_CASE("plan and lowering of break-points: what the rest of the model has") {
   model_description m = gaussian(one() + breaks());
   m.parameter("sigma") = one() + penalized_term("X", ridge_law());
   refuse("penalized, in another equation", m, smooth);
-  refuse("held", gaussian(one() + linear_term("z").hold(1.0) + breaks()), "no coefficients held at a value");
-  refuse("held inside", gaussian(one() + breaks().change(intercept_term().hold(1.0))), "no coefficients held at a value");
+  refuse("held effect", gaussian(one() + break_point_term("x").position(one() + random_term("g").hold(0.0))),
+         "the effects of the subjects cannot be held at a value");
   refuse("two groupings", gaussian(one() + random_term("h") + breaks()), "here the effects are by `g`, `h`");
   m = with_law("y", named_distrib("gaussian1"));
   auto unit = m.coefficients("free", {.size = 2});
@@ -210,11 +220,6 @@ TEST_CASE("plan and lowering of break-points: what the rest of the model has") {
   m = with_law("y", named_distrib("gaussian1").mixture(2));
   m.parameter("mu").per_component() = one() + breaks();
   refuse("components", m, "a law with components");
-
-  data_table t = same_table();
-  t.add_factor("wide", codes{0, 0, 1, 1, 3, 3}, labels{"a", "b", "none", "d"});
-  check_both_refuse("a level without rows", gaussian(one() + break_point_term("x").position(one() + random_term("wide"))),
-                    code::unsupported_combination, "the level `none` of `wide` has no row", t);
 
   const auto rate = [](double by) { return formula_term("a * x + " + std::to_string(by), {{"a", linear_term("z")}}); };
   m = gaussian(one() + rate(1.0) + rate(2.0) + breaks());

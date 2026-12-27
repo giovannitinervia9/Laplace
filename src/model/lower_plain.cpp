@@ -118,6 +118,7 @@ class plain_lowering {
       if (!r->offset.empty()) add_offset(p, r->offset);
     }
     if (m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes) set_classes();
+    if (!out_.break_points.empty()) drop_empty_levels();
     lower_groupings(placed);
     if (recursion_) finish_recursion();
     finish_break_points();
@@ -1093,9 +1094,34 @@ class plain_lowering {
                       text + " is not a level of " + quoted(g.factor));
   }
 
-  // the levels of a factor with a grouping, those without rows included
+  // the levels of a factor with a grouping, those without rows included (except with a break-point term)
   const std::vector<std::string>& levels_of(const std::string& factor) const {
+    if (const auto at = kept_levels_.find(factor); at != kept_levels_.end()) return at->second;
     return fitted_ ? fitted_grouping(factor)->levels : data_.labels(factor);
+  }
+  void drop_empty_levels() {
+    for (const grouping_plan& g : groupings_) {
+      std::vector<std::int32_t> all(static_cast<std::size_t>(data_.rows()));
+      data_.read_codes(g.factor, all);
+      const std::vector<std::string>& labels = data_.labels(g.factor);
+      std::vector<char> used(labels.size(), 0);
+      for (const std::int64_t row : rows_) used[static_cast<std::size_t>(all[static_cast<std::size_t>(row)])] = 1;
+      std::vector<std::string> kept;
+      std::string empty;
+      for (std::size_t l = 0; l < labels.size(); ++l) {
+        if (!used[l]) {
+          empty += (empty.empty() ? "" : ", ") + quoted(labels[l]);
+          continue;
+        }
+        kept.push_back(labels[l]);
+      }
+      kept_levels_[g.factor] = std::move(kept);
+      if (!empty.empty())
+        decide({}, {},
+               "The subjects of " + quoted(g.factor) +
+                   " without rows have no effects, and the average positions of the break-points do not count them: " +
+                   empty + ".");
+    }
   }
   std::vector<lowered_grouping>::const_iterator fitted_grouping(const std::string& factor) const {
     const auto at = std::ranges::find(fitted_->groupings, factor, &lowered_grouping::factor);
@@ -1565,6 +1591,7 @@ class plain_lowering {
   std::map<placed_term, term_rows> term_rows_;
   std::map<std::string, int> block_first_;  // the first coordinate, or place in a level
   std::vector<grouping_plan> groupings_;
+  std::map<std::string, std::vector<std::string>> kept_levels_;
   std::vector<std::pair<std::size_t, std::string>> grouped_terms_;  // index in out_.terms, factor
   std::optional<detail_lowering::recursion_plan> recursion_;
   std::vector<std::pair<const term_rows*, int*>> slots_;  // of the recursion: a coordinate, and where its place goes

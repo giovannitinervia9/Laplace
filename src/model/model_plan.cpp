@@ -1,5 +1,6 @@
 // check(), first part: the order of the decisions, the compiled form of the law, and the parts of a model that nothing has
 // shown to work together.
+#include <laplace/model/break_point_laws.hpp>
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/model_plan.hpp>
 
@@ -14,9 +15,18 @@ namespace laplace::model {
 
 model_plan check(const model_description& model, const data_table& data, const fit_options& options) {
   model_plan plan = detail_plan::plan_without_units(model, data, options);
-  if (plan.route == fit_route::break_points)  // the catalogue of the units that fit it is not written
-    throw model_validation_error({model_error(model_error_code::not_compiled, {},
-                                              "no compiled unit fits a break-point term with the law `" + plan.law.law + "` in this version")});
+  if (plan.route == fit_route::break_points && !find_break_point_solver(plan.law.law)) {
+    std::string text = "no compiled unit fits break-points with the law `" + plan.law.law + "`";
+    const std::vector<std::string> laws = break_point_laws();
+    if (!laws.empty()) {
+      text += "; the laws that have one are ";
+      for (std::size_t i = 0; i < laws.size(); ++i) text += (i ? ", " : "") + detail_names::quoted(laws[i]);
+    }
+    throw model_validation_error({model_error(
+        model_error_code::not_compiled, {}, std::move(text),
+        "Name the unit `" + plan.law.law + "-breakpoint` in LAPLACE_LAW_UNITS and build again, or compile it with "
+        "LAPLACE_REGISTER_BREAK_POINT_LAW (laplace/model/register_break_point.hpp)")});
+  }
   return plan;
 }
 

@@ -254,6 +254,7 @@ void write(json_writer& w, const block_hyper& v);
 void write(json_writer& w, const coefficient_block& v);
 void write(json_writer& w, const recursion_level& v);
 void write(json_writer& w, const score_driven_recursion& v);
+void write(json_writer& w, const break_point_fit_settings& v);
 void write(json_writer& w, const selection_rule& v);
 void write(json_writer& w, const start_value& v);
 void write(json_writer& w, const std::pair<int, int>& v) {
@@ -706,6 +707,38 @@ void write(json_writer& w, const model_content& v) {
 
 // ---------------------------------------------------------------- the options of a fit
 
+void write(json_writer& w, const break_point_fit_settings& v) {
+  const break_point_fit_settings def;
+  w.begin('{');
+  if (v.points != def.points) member(w, "points", v.points);
+  if (v.max_points != def.max_points) member(w, "max_points", v.max_points);
+  if (v.tolerance != def.tolerance) member(w, "tolerance", v.tolerance);
+  if (v.places != def.places) member(w, "places", v.places);
+  if (v.intervals != def.intervals) member(w, "intervals", v.intervals);
+  break_point_fit_settings only_interval;
+  only_interval.interval = v.interval;
+  if (only_interval != def) {
+    w.key("interval");
+    w.begin('{');
+    const std::string stat = std::holds_alternative<engine::wald_statistic>(v.interval.statistic)      ? "wald"
+                             : std::holds_alternative<engine::lrt_statistic>(v.interval.statistic)     ? "lrt"
+                             : std::holds_alternative<engine::score_statistic>(v.interval.statistic)   ? "score"
+                                                                                                       : "gradient";
+    member(w, "statistic", stat);
+    if (const auto* wald = std::get_if<engine::wald_statistic>(&v.interval.statistic)) {
+      if (wald->covariance == engine::covariance_kind::with_criterion_uncertainty)
+        member(w, "covariance", std::string("with_criterion_uncertainty"));
+      if (wald->reference == engine::wald_reference::satterthwaite)
+        member(w, "reference", std::string("satterthwaite"));
+    }
+    if (v.interval.level != def.interval.level) member(w, "level", v.interval.level);
+    if (v.interval.iteration_budget != def.interval.iteration_budget)
+      member(w, "iteration_budget", v.interval.iteration_budget);
+    w.end('}');
+  }
+  w.end('}');
+}
+
 void write(json_writer& w, const selection_rule& v) {
   w.begin('{');
   member(w, "kind", v.kind);
@@ -747,6 +780,7 @@ std::string fit_options_text(const fit_options& v) {
   optional_member(w, "iteration_budget", v.iteration_budget);
   optional_member(w, "starts", v.starts);
   optional_member(w, "restarts", v.restarts);
+  optional_member(w, "break_points", v.break_points);
   optional_member(w, "selection", v.selection);
   optional_member(w, "missing", v.missing);
   optional_member(w, "memory_limit", v.memory_limit);

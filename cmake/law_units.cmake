@@ -7,10 +7,11 @@
 #   inflated, adjusted                   one point of mass
 #   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain
 #   unstructured, scaled                 a vector law with a covariance matrix, or with standard deviations and correlations
+#   breakpoint                           the law beside random break-points (the plain unit is needed too)
 #
-# On gcc a unit of the default set takes 0.7 to 4 CPU minutes and 1.4 to 2.1 GB of memory.
+# On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
-  "Compiled forms of the laws: default (18 units), broad (the set of a release, over two CPU hours), or a list of <law>-<kind>")
+  "Compiled forms of the laws: default (20 units), broad (the set of a release, over two CPU hours), or a list of <law>-<kind>")
 
 set(LAPLACE_LAWS_CONTINUOUS beta cauchy chisq exponential gamma1 gamma2 gaussian1 gaussian2 gaussian3 gumbel invgauss laplace1
   laplace2 logistic lognormal1 lognormal2 powerexp pseudohuber skewnormal skewt student_t1 student_t2 vonmises weibull)
@@ -21,7 +22,8 @@ set(LAPLACE_LAWS_OF_SHARES multinomial dirichlet)
 set(LAPLACE_LAW_UNITS_default
   gaussian1-plain gamma1-plain student_t1-plain poisson-plain negbin2-plain bernoulli-plain binomial-plain
   gaussian1-smooth gaussian1-response gaussian1-windowed poisson-windowed gamma1-adjusted poisson-inflated
-  poisson-mixture2 poisson-latent2 poisson-recursion poisson-regime2 mvgaussian-scaled)
+  poisson-mixture2 poisson-latent2 poisson-recursion poisson-regime2 mvgaussian-scaled
+  gaussian1-breakpoint poisson-breakpoint)
 
 set(LAPLACE_LAW_UNITS_broad)
 foreach(law IN LISTS LAPLACE_LAWS_CONTINUOUS LAPLACE_LAWS_DISCRETE)
@@ -48,6 +50,9 @@ endforeach()
 foreach(law IN ITEMS gaussian1 gamma1 student_t1 poisson negbin2)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-regime2 ${law}-regime3)
 endforeach()
+foreach(law IN ITEMS gaussian1 gamma1 student_t1 poisson negbin2 binomial bernoulli)
+  list(APPEND LAPLACE_LAW_UNITS_broad ${law}-breakpoint)
+endforeach()
 foreach(law IN LISTS LAPLACE_LAWS_WITH_STRUCTURE)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-unstructured ${law}-scaled)
 endforeach()
@@ -73,6 +78,7 @@ foreach(unit IN LISTS LAPLACE_LAW_UNIT_NAMES)
   set(D "laplace::distrib::${law}_distrib")
   set(LAW_LISTS "laplace::engine::distrib_list")
   set(LAW_TYPE "")
+  set(LAW_TEMPLATE law_unit)
   if(law IN_LIST LAPLACE_LAWS_WITH_STRUCTURE)
     set(LAW_HEADER ${law}1)
     if(law STREQUAL "mvstudent")
@@ -112,12 +118,15 @@ foreach(unit IN LISTS LAPLACE_LAW_UNIT_NAMES)
       set(LAW_TYPE "laplace::distrib::truncated_distrib<${D}>")
     elseif(kind STREQUAL "adjusted" OR (kind STREQUAL "inflated" AND law IN_LIST LAPLACE_LAWS_DISCRETE))
       set(LAW_TYPE "laplace::distrib::atom_mixture_distrib<${D}, laplace::distrib::atom_mode::${kind}>")
+    elseif(kind STREQUAL "breakpoint")
+      set(LAW_TYPE "${D}")
+      set(LAW_TEMPLATE break_point_unit)
     endif()
   endif()
   if(NOT LAW_TYPE)
     message(FATAL_ERROR "LAPLACE_LAW_UNITS: there is no unit '${unit}'; the laws and the kinds are in cmake/law_units.cmake")
   endif()
   set(source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp)
-  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/model/catalogue/law_unit.cpp.in ${source} @ONLY)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/model/catalogue/${LAW_TEMPLATE}.cpp.in ${source} @ONLY)
   list(APPEND LAPLACE_LAW_UNIT_SOURCES ${source})
 endforeach()

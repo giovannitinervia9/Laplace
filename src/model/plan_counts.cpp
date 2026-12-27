@@ -729,6 +729,7 @@ void plan_check::count() {
 // Every choice of as many places as a term has break-points is a start; a position whose equation has no constant is not
 // moved. A start that the user gives for the constant of a position is the only one.
 void plan_check::count_starts() {
+  const break_point_fit_settings settings = options_.break_points.value_or(break_point_fit_settings{});
   std::int64_t starts = 1;
   bool given = false;
   for (const placed& t : break_points_) {
@@ -743,7 +744,7 @@ void plan_check::count_starts() {
               });
     }
     if (!moved) continue;
-    const std::int64_t K = c.options.count, places = std::max<std::int64_t>(break_point_places, K + 1);
+    const std::int64_t K = c.options.count, places = std::max<std::int64_t>(settings.places, K + 1);
     std::int64_t choices = 1;
     for (std::int64_t k = 1; k <= K; ++k) choices = choices * (places - K + k) / k;
     starts = std::min<std::int64_t>(starts * choices, 1000000);

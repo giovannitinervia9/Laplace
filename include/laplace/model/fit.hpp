@@ -14,15 +14,21 @@ namespace laplace::model {
 /// \ingroup model_fits
 /// \brief Which search a fit_progress is about.
 enum class fit_phase {
-  criterion_search,   ///< over the numbers on the criterion
-  coefficient_search  ///< over the coefficients, with those numbers fixed
+  criterion_search,     ///< over the numbers on the criterion
+  coefficient_search,   ///< over the coefficients, with those numbers fixed
+  break_point_starts,   ///< with a break-point term: the search with few points from every start
+  break_point_search,   ///< the searches from the best starts, with more points
+  break_point_check,    ///< the search with other points
+  break_point_limits,   ///< the hyperparameters whose likelihood may level off
+  break_point_intervals ///< the intervals of the average positions
 };
 
 /// \ingroup model_fits
 /// \brief Where a fit is.
 struct fit_progress {
   fit_phase phase = fit_phase::criterion_search;                ///< the search that made a step
-  int iteration = 0;                                            ///< its number in that search, from one
+  /// Its number in that search, from one; with a break-point term, how many times the points were chosen.
+  int iteration = 0;
   long coefficient_searches = 0;                                ///< the searches over the coefficients that have made a step so far
   double value = std::numeric_limits<double>::quiet_NaN();      ///< the function that the search minimizes
   double decrement = std::numeric_limits<double>::quiet_NaN();  ///< the decrease that one more step predicts

@@ -74,7 +74,21 @@ struct boundary_coordinate {
   std::string owner;                                        ///< the equation and the term, or the block, or the component
   std::string name;                                         ///< the hyperparameter, or the label of the coefficient
   double value = std::numeric_limits<double>::quiet_NaN();  ///< where the search stopped, on the natural scale
-  int direction = 0;                                        ///< 1 or -1: where the criterion no longer changes, on the free scale
+  /// 1 or -1: where the criterion no longer changes, on the free scale; 0: not known, with a break-point term.
+  int direction = 0;
+};
+
+/// \ingroup model_fits
+/// \brief How the effects of the subjects of a model with break-points were integrated out, and how well.
+struct break_point_integration {
+  bool merged_histories = false;    ///< by merged histories, a quadrature; `false`: by weighted points
+  std::string no_histories;         ///< why the merged histories were not used; empty when they were
+  int points = 0;                   ///< points of each subject at the end; the normals of a history for merged histories
+  /// The largest move of an estimate when it was estimated again with other points, in standard errors; infinite when none.
+  double numerical_error = std::numeric_limits<double>::quiet_NaN();
+  /// The standard error of the log-likelihood that comes from the points.
+  double log_likelihood_error = std::numeric_limits<double>::quiet_NaN();
+  std::vector<std::string> few_points;  ///< the subjects with too few effective points, whose log-likelihood may be wrong
 };
 
 /// \ingroup model_fits
@@ -87,12 +101,14 @@ struct fit_certificate {
   bool stopped_by_request = false;                       ///< the callback of fit() asked to stop
   fit_route route = fit_route::marginal_criterion;       ///< what the fit maximized
   std::optional<search_summary> criterion_search;        ///< the search over the criterion; not set: nothing is on it
-  search_summary coefficient_search;                     ///< the search over the coefficients, at the estimate
+  /// The search over the coefficients, at the estimate; empty with a break-point term, where the effects are integrated.
+  search_summary coefficient_search;
   curvature_summary coefficient_curvature;               ///< the second derivative of what that search minimizes
   std::optional<curvature_summary> determinant_curvature;  ///< the matrix whose determinant the criterion has
   std::optional<curvature_summary> criterion_curvature;  ///< the second derivative of the criterion, without the coordinates of `boundary`
   std::vector<boundary_coordinate> boundary;             ///< the estimates at the end of their domain
   std::vector<std::string> coefficients_at_kink;         ///< the coefficients, or sums of coefficients, that sit at the kink of their penalty
+  std::optional<break_point_integration> break_points;   ///< set for a model with a break-point term
   std::vector<certificate_event> events;                 ///< what happened on the way
   int starts_tried = 1;                                  ///< the number of starting points at which the function was computed
   double elapsed_seconds = 0.0;                          ///< the time of fit()
@@ -101,8 +117,9 @@ struct fit_certificate {
 /// \ingroup model_fits
 /// \brief Which likelihood a number is.
 enum class likelihood_kind {
-  conditional,  ///< of the response, given every coefficient at its estimate
-  marginal      ///< with the integrated coefficients integrated out by the Laplace approximation
+  conditional,        ///< of the response, given every coefficient at its estimate
+  marginal,           ///< with the integrated coefficients integrated out by the Laplace approximation
+  marginal_numerical  ///< with the effects of the subjects integrated out numerically, without the Laplace approximation
 };
 
 /// \ingroup model_fits
@@ -116,7 +133,8 @@ struct fitted_likelihood {
 /// \brief The function that a fit minimizes.
 enum class criterion_kind {
   penalized_likelihood,  ///< minus the log-likelihood plus the penalties
-  laplace_marginal       ///< minus the logarithm of the marginal likelihood by the Laplace approximation
+  laplace_marginal,      ///< minus the logarithm of the marginal likelihood by the Laplace approximation
+  marginal_likelihood    ///< minus the logarithm of the likelihood with the effects of the subjects integrated out numerically
 };
 
 /// \ingroup model_fits
@@ -181,9 +199,24 @@ class fitted_model {
   /// the shares, which are on their free scale. In a recursion they are the filtered ones, given the past. With components
   /// there is a column for each parameter of each component, such as `mu[2]`, and none for the weights or the moves.
   const result_table& row_table() const;
+  /// \brief The break-points of each subject of a model with a break-point term: means and standard deviations given the
+  /// response, at the estimates.
+  ///
+  /// Columns: `equation`, `term`; `break_point`, its number from one; `subject`; `position`, `change` and `jump`, whole
+  /// values, the shared part included, each followed by its `position_standard_deviation`, `change_standard_deviation`,
+  /// `jump_standard_deviation`, which take the estimates as known; `effective_share`, the share of the points of the subject
+  /// that carries its value. `jump` is NaN but for the kind `slope_and_jump`. No rows without a break-point term.
+  const result_table& subject_break_points() const;
+  /// \brief The average positions of the break-points over the subjects with rows in the fit, one row for each break-point.
+  ///
+  /// Columns: `equation`, `term`, `break_point`, `position`, `standard_error`, `lower`, `upper`, `lower_state`,
+  /// `upper_state` and `note`. The states are `found`, `open` (the likelihood never falls far enough on that side, and the
+  /// end is infinite), `searches_ran_out`, `failed` and `not_computed`. The interval is that of fit_options::break_points.
+  /// No rows without a break-point term.
+  const result_table& break_point_table() const;
   /// What the fit reached.
   const fit_certificate& certificate() const;
-  /// The marginal log-likelihood when the fit has a marginal criterion, the conditional one otherwise.
+  /// The marginal log-likelihood when the fit has a marginal criterion or break-points, the conditional one otherwise.
   fitted_likelihood log_likelihood() const;
   /// The log-likelihood of the response given every coefficient at its estimate.
   double conditional_log_likelihood() const;
@@ -252,8 +285,9 @@ class fitted_model {
   /// Columns: `criterion`, `log_likelihood`, `degrees_of_freedom` and `value`. `conditional_aic` and `conditional_bic`
   /// read the likelihood given the coefficients and count `degrees_of_freedom` of degrees_of_freedom_table(), and
   /// `conditional_aic_corrected` its other total. `marginal_aic` and `marginal_bic`, present when the fit has a marginal
-  /// criterion, read the marginal likelihood and count the numbers on the criterion and the integrated coefficients without
-  /// a law: they compare only fits in which the latter are the same.
+  /// criterion or break-points, read the marginal likelihood and count the numbers on the criterion and the integrated
+  /// coefficients without a law: they compare only fits in which the latter are the same. With a break-point term only the
+  /// two marginal rows are present.
   /// \param observations The number whose logarithm the two BIC take for each degree of freedom, such as the number of
   ///   groups; empty: the number of rows used, or the sum of their weights.
   /// \throw laplace::model::model_error If `observations` is not a positive number (code `invalid_number`).

@@ -1,0 +1,6 @@
+// The unit @unit@ of LAPLACE_LAW_UNITS, written by cmake/law_units.cmake.
+#include <laplace/model/register_break_point.hpp>
+
+#include <laplace/distrib/@LAW_HEADER@.hpp>
+
+LAPLACE_REGISTER_BREAK_POINT_LAW("@LAW_NAME@", @LAW_TYPE@)

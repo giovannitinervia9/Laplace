@@ -414,6 +414,36 @@ void set_criterion_options(engine::law_criterion& c, const planned_options& opti
 
 double conditional_log_likelihood(const engine::row_model& model, const numbers& x) { return log_likelihood_at(model, x); }
 
+void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
+                    std::int64_t data_rows) {
+  d.closed.assign(o.x.size(), 0);
+  for (const closed_component& c : o.closed)
+    for (const int j : c.coordinates) d.closed[static_cast<std::size_t>(j)] = 1;
+  d.x = std::move(o.x), d.u = std::move(o.u);
+  d.at_kink = std::move(o.at_kink);
+  d.criterion_hessian = std::move(o.criterion_hessian);
+  d.mode_derivative = std::move(o.mode_derivative);
+  d.information = std::move(o.information), d.penalty_curvature = std::move(o.penalty_curvature);
+  d.criterion_covariance = w.entries;
+
+  d.response_dimension = s.lowered.spec.response_dimension;
+  d.data_rows = data_rows;
+  const numbers& weight = s.lowered.spec.weight;
+  d.observation_count =
+      weight.empty() ? static_cast<double>(d.plan.rows.size()) : std::accumulate(weight.begin(), weight.end(), 0.0);
+  d.form_request = s.form_request;
+  d.roles = std::move(s.roles), d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
+  d.smooth_products = std::move(s.smooth_products);
+  d.lowered = std::move(s.lowered);
+  // of the rows, what lower_new_rows() reads: the response of the first one
+  engine::row_model_spec first;
+  first.response_dimension = d.response_dimension;
+  first.y.assign(d.lowered.spec.y.begin(), d.lowered.spec.y.begin() + d.response_dimension);
+  d.lowered.spec = std::move(first);
+  d.lowered.value_bases.clear();  // only the specification points at them
+  d.penalties = std::move(s.penalties);
+}
+
 }  // namespace detail_fit
 
 fitted_model fit(const model_description& model, const data_table& data, const fit_options& options,
@@ -430,6 +460,11 @@ fitted_model fit(const model_description& model, const data_table& data, const f
                       "option `threads`: the program runs on " + std::to_string(running) +
                           " threads, a number fixed when it started",
                       "Leave the option out, or start the program with the number that you want");
+  if (d->plan.route == fit_route::break_points) {
+    fit_with_break_points(*d, data, options, callback);
+    d->certificate.elapsed_seconds = progress.seconds();
+    return fitted_model(std::move(d));
+  }
   std::optional<fit_setup> s;
   try {
     s = prepare_fit(model, data, d->plan, options);
@@ -451,35 +486,11 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     const criterion_covariance w = invert_criterion_hessian(o);
     d->certificate = make_certificate(*s, o, w);
     write_tables(*s, o, w, *d);
-
-    d->closed.assign(o.x.size(), 0);
-    for (const closed_component& c : o.closed)
-      for (const int j : c.coordinates) d->closed[static_cast<std::size_t>(j)] = 1;
-    d->x = std::move(o.x), d->u = std::move(o.u);
-    d->at_kink = std::move(o.at_kink);
-    d->criterion_hessian = std::move(o.criterion_hessian);
-    d->mode_derivative = std::move(o.mode_derivative);
-    d->information = std::move(o.information), d->penalty_curvature = std::move(o.penalty_curvature);
-    d->criterion_covariance = w.entries;
+    keep_for_later(*d, *s, o, w, data.rows());
   } catch (const std::logic_error& e) {  // the engine refuses with invalid_argument, logic_error and out_of_range
     if (progress.thrown()) std::rethrow_exception(progress.thrown());
     throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d->plan.rows);
   }
-  d->response_dimension = s->lowered.spec.response_dimension;
-  d->data_rows = data.rows();
-  const numbers& weight = s->lowered.spec.weight;
-  d->observation_count = weight.empty() ? static_cast<double>(d->plan.rows.size()) : std::accumulate(weight.begin(), weight.end(), 0.0);
-  d->form_request = s->form_request;
-  d->roles = std::move(s->roles), d->on_criterion = std::move(s->on_criterion), d->centred = std::move(s->centred);
-  d->smooth_products = std::move(s->smooth_products);
-  d->lowered = std::move(s->lowered);
-  // of the rows, what lower_new_rows() reads: the response of the first one
-  engine::row_model_spec first;
-  first.response_dimension = d->response_dimension;
-  first.y.assign(d->lowered.spec.y.begin(), d->lowered.spec.y.begin() + d->response_dimension);
-  d->lowered.spec = std::move(first);
-  d->lowered.value_bases.clear();  // only the specification points at them
-  d->penalties = std::move(s->penalties);
   d->certificate.elapsed_seconds = progress.seconds();
   return fitted_model(std::move(d));
 }

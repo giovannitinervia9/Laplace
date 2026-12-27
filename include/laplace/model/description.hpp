@@ -12,6 +12,7 @@
 #include <variant>
 #include <vector>
 
+#include <laplace/engine/interval_request.hpp>
 #include <laplace/model/distrib_description.hpp>
 #include <laplace/model/terms.hpp>
 
@@ -707,6 +708,34 @@ struct start_value {
 };
 
 /// \ingroup model_whole
+/// \brief The options of the fit of a model with a break-point term: the points that integrate the effects of a subject, the
+/// places where the break-points start, and the intervals of their average positions.
+struct break_point_fit_settings {
+  int points = 4096;       ///< points of each subject at the end of the search; doubled while the estimates move
+  int max_points = 16384;  ///< the most points of each subject
+  double tolerance = 0.1;  ///< the largest numerical error of an estimate, in standard errors
+  /// Places along the column from which each break-point starts; one more than the break-points of a term, if that is more.
+  int places = 5;
+  bool intervals = true;   ///< whether the average positions have an interval
+  /// The statistic, the level and the budget of each search of the intervals.
+  engine::interval_request interval{engine::lrt_statistic{}, 0.95, 30};
+  bool operator==(const break_point_fit_settings& o) const;
+};
+
+inline bool break_point_fit_settings::operator==(const break_point_fit_settings& o) const {
+  if (points != o.points || max_points != o.max_points || tolerance != o.tolerance || places != o.places ||
+      intervals != o.intervals || interval.level != o.interval.level ||
+      interval.iteration_budget != o.interval.iteration_budget ||
+      interval.statistic.index() != o.interval.statistic.index())
+    return false;
+  if (const auto* a = std::get_if<engine::wald_statistic>(&interval.statistic)) {
+    const auto& b = std::get<engine::wald_statistic>(o.interval.statistic);
+    return a->covariance == b.covariance && a->reference == b.reference;
+  }
+  return true;
+}
+
+/// \ingroup model_whole
 /// \brief The options of a fit. What is not set is chosen by the library.
 struct fit_options {
   std::optional<fit_method> method;                         ///< what is maximized
@@ -720,6 +749,7 @@ struct fit_options {
   std::optional<int> iteration_budget;                      ///< the most iterations
   std::vector<start_value> starts;                          ///< starting values given by the user
   std::optional<int> restarts;                              ///< the number of automatic starts
+  std::optional<break_point_fit_settings> break_points;     ///< for a model with a break-point term
   std::optional<selection_rule> selection;                  ///< the rule for candidate values
   std::optional<missing_rule> missing;                      ///< what is done with missing values
   std::optional<std::uint64_t> memory_limit;                ///< the most memory, in bytes

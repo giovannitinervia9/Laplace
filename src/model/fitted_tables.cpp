@@ -376,6 +376,8 @@ const result_table& fitted_model::coefficient_table() const { return data_->coef
 const result_table& fitted_model::hyper_table() const { return data_->hyperparameters; }
 const result_table& fitted_model::constant_parameter_table() const { return data_->constants; }
 const result_table& fitted_model::row_table() const { return data_->rows; }
+const result_table& fitted_model::subject_break_points() const { return data_->subject_break_points; }
+const result_table& fitted_model::break_point_table() const { return data_->break_points; }
 const fit_certificate& fitted_model::certificate() const { return data_->certificate; }
 double fitted_model::conditional_log_likelihood() const { return data_->conditional_log_likelihood; }
 const fitted_criterion& fitted_model::criterion() const { return data_->criterion; }
@@ -385,6 +387,8 @@ const std::vector<lowering_decision>& fitted_model::lowering_decisions() const {
 
 fitted_likelihood fitted_model::log_likelihood() const {
   if (data_->criterion.kind == criterion_kind::laplace_marginal) return {likelihood_kind::marginal, -data_->criterion.value};
+  if (data_->criterion.kind == criterion_kind::marginal_likelihood)
+    return {likelihood_kind::marginal_numerical, -data_->criterion.value};
   return {likelihood_kind::conditional, data_->conditional_log_likelihood};
 }
 
