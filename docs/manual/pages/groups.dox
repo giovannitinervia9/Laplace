@@ -486,6 +486,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup model */
 /** \addtogroup model_compiled_forms
 \ingroup model */
+/** \addtogroup model_law_plugins
+\ingroup model */
 /** \addtogroup model_validation
 \ingroup model */
 /** \addtogroup model_plans

@@ -52,7 +52,7 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
     }
   }
   const auto fail = [&](const std::string& sentence) {
-    const std::string unit = entry.takes_margins ? "" : law_unit_name(entry.name, form, needed);
+    const std::string unit = law_unit_name(entry.name, form, needed);
     throw model_error(model_error_code::not_compiled, {.unit = unit}, sentence);
   };
   if (any.empty()) fail("no law has a compiled form in this program");
@@ -131,6 +131,21 @@ distrib_form described_form(const distrib_description& law, bool windowed) {
 }
 
 std::string law_unit_name(const std::string& law, const distrib_form& form, const engine::law_capabilities& c) {
+  if (!form.margins.empty()) {  // <copula>-<correlation>-<law>-<law>...
+    static constexpr std::string_view correlations[] = {"unstructured", "ar1", "compound_symmetry", "toeplitz"};
+    const std::size_t open = form.structure.find('('), end = form.structure.find("_correlation)");
+    if (open == std::string::npos || end == std::string::npos || special(c) ||
+        form != distrib_form{.structure = form.structure, .margins = form.margins})
+      return "";
+    const std::string correlation = form.structure.substr(open + 1, end - open - 1);
+    if (std::ranges::find(correlations, correlation) == std::end(correlations)) return "";
+    std::string unit = form.structure.substr(0, open) + "_" + law + "-" + correlation;
+    for (const std::string& margin : form.margins) {
+      if (margin.find(' ') != std::string::npos) return "";  // a margin with a property has no unit
+      unit += "-" + margin;
+    }
+    return unit;
+  }
   std::string kind;
   if (c.vector_response) kind = "";  // a vector law has one unit per structure, which does all that it can
   else if (c.latent_classes) kind = "latent" + std::to_string(c.latent_classes);

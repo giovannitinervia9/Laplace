@@ -110,21 +110,27 @@ TEST_CASE("compiled forms: a Student t copula with its degrees of freedom held")
 
 TEST_CASE("compiled forms: what a compiled copula does not serve") {
   using code = lm::model_error_code;
-  const auto refused = [](const lm::distrib_description& law, const std::string& text) {
+  const auto refused = [](const lm::distrib_description& law, const std::string& text, const std::string& unit) {
     check_refused(code::not_compiled, "",
                   "`copula` in the form `" + text +
                       "` is not compiled; its compiled forms are `student(unstructured_correlation) of gaussian1, "
                       "gamma1`",
                   [&] { lm::find_compiled_form(law); });
+    try {
+      lm::find_compiled_form(law);
+    } catch (const lm::model_error& e) {
+      CHECK(e.place().unit == unit);
+    }
   };
   refused(described(lm::gaussian_coupling(lm::unstructured_correlation())),
-          "gaussian(unstructured_correlation) of gamma1, gaussian1");
-  refused(described(lm::student_coupling(lm::ar1_correlation())), "student(ar1_correlation) of gamma1, gaussian1");
+          "gaussian(unstructured_correlation) of gamma1, gaussian1", "gaussian_copula-unstructured-gamma1-gaussian1");
+  refused(described(lm::student_coupling(lm::ar1_correlation())), "student(ar1_correlation) of gamma1, gaussian1",
+          "student_copula-ar1-gamma1-gaussian1");
   auto other = student();
   other.margins[1] = lm::named_distrib("weibull");
-  refused(other, "student(unstructured_correlation) of gamma1, weibull");
+  refused(other, "student(unstructured_correlation) of gamma1, weibull", "student_copula-unstructured-gamma1-weibull");
   other.margins[1] = lm::named_distrib("gaussian1").truncated({.above = 0.0});
-  refused(other, "student(unstructured_correlation) of gamma1, gaussian1 (truncated)");
+  refused(other, "student(unstructured_correlation) of gamma1, gaussian1 (truncated)", "");
   // two margins of one law need no other form
   other.margins[1] = lm::named_distrib("gamma1");
   CHECK(lm::find_compiled_form(other).form.form.margins == std::vector<std::string>{"gaussian1", "gamma1"});

@@ -105,6 +105,11 @@ class distrib_registry {
   /// \throw laplace::model::model_error If the law has already this form with the same capabilities, or the form wraps a
   /// law with other parameters.
   void add_form(const std::string& name, distrib_compiled_form form);
+  /// \brief Adds the laws of another registry and its compiled forms, whose laws may be in either.
+  /// \return The forms added, one sentence each.
+  /// \throw laplace::model::model_error As add() and add_form(), or if a form is of a law that neither has. What was added
+  /// before the refusal stays.
+  std::vector<std::string> add_all(const distrib_registry& other);
   /// \brief Whether there is a law with this name.
   bool contains(std::string_view name) const { return entries_.contains(name); }
   /// \brief The law with this name.
@@ -124,6 +129,11 @@ class distrib_registry {
 /// A program that links `Laplace::catalogue` finds in it the laws of the library when `main()` begins. Adding a law
 /// while another thread reads the catalogue is not safe.
 distrib_registry& distrib_catalogue();
+
+namespace detail_catalogue {
+// distrib_catalogue() gives this registry from now on: a library of compiled laws reads the catalogue of its program
+void use(distrib_registry& catalogue);
+}  // namespace detail_catalogue
 
 /// \ingroup model_catalogue
 /// \brief What a parameter of a described law belongs to.

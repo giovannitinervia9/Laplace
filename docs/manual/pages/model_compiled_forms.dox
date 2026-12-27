@@ -61,7 +61,7 @@ The member `unit` of the place of the error is the name to add to `LAPLACE_LAW_U
 
 ## Choosing what is compiled
 
-The CMake option `LAPLACE_LAW_UNITS` is `default`, `broad`, or a list of units separated by semicolons:
+The CMake option `LAPLACE_LAW_UNITS` is `default`, `broad`, `none`, or a list of units separated by semicolons:
 
 \code{.sh}
 cmake -S . -B build -DLAPLACE_LAW_UNITS="gamma1-plain;gamma1-windowed;poisson-latent3"
@@ -79,6 +79,8 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `unstructured`, `scaled` | `mvgaussian` or `mvstudent` with a covariance matrix, or with standard deviations and correlations |
 | `breakpoint` | the law for a model with random break-points (the `plain` unit is needed too) |
 
+The unit of a copula is `gaussian_copula` or `student_copula`, then its correlation (`unstructured`, `ar1`, `compound_symmetry` or `toeplitz`) and the continuous laws that its margins may have, joined by hyphens: `student_copula-unstructured-gaussian1-gamma1`.
+
 `default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`; `breakpoint` for `gaussian1` and `poisson`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, `breakpoint` for `gaussian1`, `gamma1`, `student_t1`, `poisson`, `negbin2`, `binomial` and `bernoulli`, and the common laws in the other kinds; the list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 
 ## Compiling another form or another law
@@ -95,7 +97,7 @@ LAPLACE_REGISTER_LAW_FORM("negbin2",
     laplace::engine::distrib_list)
 \endcode
 
-The arguments are the name of the law, the type, and one or more kinds of list, which say what the kernels do: `distrib_list`, `smooth_distrib_list`, `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list`. The form is read from the type. A unit in a shared library enters its laws when the library is loaded, provided that the library and the program share one copy of `Laplace::model`.
+The arguments are the name of the law, the type, and one or more kinds of list, which say what the kernels do: `distrib_list`, `smooth_distrib_list`, `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list`. The form is read from the type. The file can also go in a library that the program loads while it runs: see \ref model_law_plugins.
 
 `LAPLACE_REGISTER_LAW` takes the same arguments for a type that is a law by itself. The type is entered as the form `plain` of the law of that name, whatever it is made of, and the law also needs an entry in the catalogue (see \ref model_catalogue). The macro uses the default constants of the type. A law with constants of its own, such as a map or bounds, is entered with \ref laplace::model::enter_law "enter_law()", which takes an instance:
 
@@ -109,7 +111,7 @@ The same form of a law with the same capabilities cannot be entered twice.
 
 ## Compiling a copula
 
-A compiled copula holds a list of laws and takes the margins of a model among them, in any order and each as many times as needed. The lists that a program may want have no end, so `LAPLACE_LAW_UNITS` has no unit for a copula: a source file of the program names the type and calls \ref laplace::model::enter_copula_form "enter_copula_form()" of `<laplace/model/register_copula.hpp>` with the names of the laws, in the order of the type:
+A compiled copula holds a list of laws and takes the margins of a model among them, in any order and each as many times as needed. A copula of continuous laws has a unit of `LAPLACE_LAW_UNITS`, which neither `default` nor `broad` contains. Otherwise a source file of the program names the type and calls \ref laplace::model::enter_copula_form "enter_copula_form()" of `<laplace/model/register_copula.hpp>` with the names of the laws, in the order of the type:
 
 \code{.cpp}
 #include <laplace/distrib/gamma1.hpp>

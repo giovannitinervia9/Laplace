@@ -219,10 +219,34 @@ std::vector<std::string> distrib_registry::names() const {
   return list;
 }
 
-distrib_registry& distrib_catalogue() {
-  static distrib_registry catalogue;
-  return catalogue;
+std::vector<std::string> distrib_registry::add_all(const distrib_registry& other) {
+  std::vector<std::string> added;
+  const auto note = [&](const std::string& name, const distrib_compiled_form& form) {
+    added.push_back(quoted(name) + " in the form " + quoted(form_text(form.form)) + " for " +
+                    engine::law_capabilities_text(form.capabilities));
+  };
+  for (const auto& [name, entry] : other.entries_) {
+    add(entry);
+    for (const distrib_compiled_form& form : entry.forms) note(name, form);
+  }
+  for (const auto& [name, forms] : other.waiting_) {
+    static_cast<void>(entry(name));  // refuses a law that nobody has
+    for (const distrib_compiled_form& form : forms) add_form(name, form), note(name, form);
+  }
+  return added;
 }
+
+namespace {
+distrib_registry*& catalogue_in_use() {
+  static distrib_registry own;
+  static distrib_registry* in_use = &own;
+  return in_use;
+}
+}  // namespace
+
+distrib_registry& distrib_catalogue() { return *catalogue_in_use(); }
+
+void detail_catalogue::use(distrib_registry& catalogue) { catalogue_in_use() = &catalogue; }
 
 std::vector<described_parameter> described_parameters(const distrib_description& law,
                                                       const std::vector<std::string>& coordinates) {

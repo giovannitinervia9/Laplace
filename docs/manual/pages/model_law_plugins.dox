@@ -1,0 +1,47 @@
+/**
+\defgroup model_law_plugins Compiled laws from a library
+\brief How a program loads compiled forms of laws while it runs, and how the library that holds them is built.
+
+A law can be fitted when its kernels are compiled (see \ref model_compiled_forms). A form that a program does not have can be compiled on its own, in a shared library, and loaded without building the program again. The header is `<laplace/model/law_plugin.hpp>` and the CMake target `Laplace::law_plugins`. In the examples `lm` stands for the namespace `laplace::model`.
+
+## Building the library
+
+The CMake target `laplace_law_plugin` puts the units of `LAPLACE_LAW_UNITS` in one library. For a mixture of four `negbin2` components:
+
+\code{.sh}
+cmake -S <Laplace> -B build -DLAPLACE_LAW_UNITS="negbin2-mixture4"
+cmake --build build --target laplace_law_plugin
+\endcode
+
+The first command also takes the options with which the program was built, such as `Kokkos_ROOT`. The result is `laplace_laws.dll` in the directory `build`, or `laplace_laws.so` on Linux; `LAPLACE_LAW_PLUGIN_NAME` gives it another name. The names of the units are in \ref model_compiled_forms, and the member `unit` of the error that refuses a law which is not compiled is the one to write. Laplace never starts a compiler by itself.
+
+The units `breakpoint` belong in the program itself: a library does not add the fit of break-points for a law.
+
+A law that has no unit is written in a source file with the macros of that page:
+
+\code{.sh}
+cmake -S <Laplace> -B build -DLAPLACE_LAW_UNITS=none -DLAPLACE_LAW_PLUGIN_SOURCES=/path/to/my_law.cpp
+\endcode
+
+A project that contains Laplace as a subdirectory can make such libraries with the CMake function `laplace_add_law_plugin(<target> <sources>...)`.
+
+## Loading it
+
+\code{.cpp}
+Kokkos::initialize(argc, argv);
+const lm::loaded_law_plugin plugin = lm::load_law_plugin("build/laplace_laws.dll");
+for (const std::string& form : plugin.entered) std::puts(form.c_str());
+\endcode
+
+\ref laplace::model::load_law_plugin "load_law_plugin()" enters the forms of the library in the catalogue, where every function that looks for a compiled form finds them, \ref laplace::model::fit "fit()" included. Loading a library runs its code, so load only files that you trust. The path is the only place that is searched.
+
+- All the forms are entered, or none. A form that the program already has is refused with the code `duplicate_name`: a library never replaces a form.
+- A library that was entered stays loaded until the program ends. Loading its file again gives the first answer.
+- A library that is refused is given back to the system.
+
+## What the library must share with the program
+
+The two exchange C++ objects, so they must be built with the same headers of Laplace, the same compiler and standard library (up to the major version), and the same version, backend and options of Kokkos. The library carries a description of all these. It is read before anything else, and a library that differs is refused with the code `incompatible_library` and the first difference. A new version of Laplace therefore needs its libraries built again.
+
+The library contains its own copy of Kokkos. `load_law_plugin()` starts it with the number of threads of the program, and it ends when the Kokkos of the program does. Libraries of compiled laws have been tested with gcc on Windows; on Linux and with a CUDA backend they have not been tested.
+*/

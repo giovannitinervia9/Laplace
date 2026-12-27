@@ -1,0 +1,7 @@
+// The unit @unit@ of LAPLACE_LAW_UNITS, written by cmake/law_units.cmake.
+#include <laplace/model/register_copula.hpp>
+
+@LAW_INCLUDES@
+namespace {
+[[maybe_unused]] const bool entered = laplace::model::enter_copula_form<@LAW_TYPE@, laplace::engine::distrib_list>({@LAW_NAMES@});
+}

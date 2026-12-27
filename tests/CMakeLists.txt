@@ -1018,6 +1018,38 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
 endif()
 
+# laplace_tests_law_plugin: compiled laws from a second shared library. An executable of its own without compiled laws, and
+# the libraries that it loads, in one directory: two units of cmake/law_units.cmake, one of them alone, and four that are
+# refused.
+set(LAPLACE_TEST_PLUGIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/law_plugins)
+laplace_law_unit_source(exponential-plain laplace_test_exponential)
+laplace_law_unit_source(student_copula-unstructured-gaussian1-gamma1 laplace_test_copula)
+laplace_kokkos_sources(${laplace_test_exponential})
+add_library(laplace_test_exponential_unit OBJECT ${laplace_test_exponential})
+target_link_libraries(laplace_test_exponential_unit PRIVATE Laplace::laplace Laplace::model)
+laplace_add_law_plugin(test_laws ${laplace_test_copula} $<TARGET_OBJECTS:laplace_test_exponential_unit>)
+laplace_add_law_plugin(test_same_law $<TARGET_OBJECTS:laplace_test_exponential_unit>)
+laplace_add_law_plugin(test_no_law)
+laplace_add_law_plugin(test_unknown_law model/law_plugins/unknown_law.cpp)
+set(laplace_tests_law_plugin_sources model/test_law_plugin.cpp model/test_law_plugin_fit.cpp model/law_plugin_list_fit.cpp)
+laplace_kokkos_sources(model/law_plugins/other_build.cpp ${laplace_tests_law_plugin_sources})
+add_library(test_other_build MODULE model/law_plugins/other_build.cpp)
+target_include_directories(test_other_build PRIVATE ${PROJECT_BINARY_DIR})
+target_link_libraries(test_other_build PRIVATE Laplace::laplace)
+add_dependencies(test_other_build laplace_headers_hash)
+add_library(test_no_plugin MODULE model/law_plugins/no_plugin.cpp)
+set(laplace_test_plugins test_laws test_same_law test_no_law test_unknown_law test_other_build test_no_plugin)
+set_target_properties(${laplace_test_plugins} PROPERTIES PREFIX ""
+  LIBRARY_OUTPUT_DIRECTORY ${LAPLACE_TEST_PLUGIN_DIR})
+add_executable(laplace_tests_law_plugin main.cpp ${laplace_tests_law_plugin_sources})
+target_link_libraries(laplace_tests_law_plugin PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
+  Laplace::model Laplace::fit Laplace::law_plugins Laplace::catalogue laplace_doctest)
+add_dependencies(laplace_tests_law_plugin ${laplace_test_plugins})
+target_compile_definitions(laplace_tests_law_plugin PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
+  LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
+  LAPLACE_TEST_PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}" LAPLACE_TEST_PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
+add_test(NAME laplace_tests_law_plugin COMMAND laplace_tests_law_plugin)
+
 if(LAPLACE_BUILD_SHARED)
   add_subdirectory(c)
 endif()

@@ -45,6 +45,8 @@ enum class model_error_code : int {
   not_compiled = 112,             ///< The program does not hold the kernels of the law in the form asked.
   internal_error = 113,           ///< The engine refused a model that the checks had accepted; the text is the engine's.
   invalid_formula = 114,          ///< The text of a formula cannot be read or differentiated.
+  library_not_loaded = 116,       ///< A file is not a library of compiled laws, or the system does not load it.
+  incompatible_library = 117,     ///< A library of compiled laws was built otherwise than the program.
   invalid_text = 118,             ///< The text of a description, or of the options of a fit, is not of the known form.
   invalid_file = 119              ///< A file or its bytes are not a fitted model, or the file cannot be read or written.
 };

@@ -4,6 +4,9 @@ project(Laplace VERSION 0.0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the static libraries go in shared ones too; without effect on Windows
+endif()
 
 # the shared library of the C interface takes its code from the static ones
 if(LAPLACE_BUILD_SHARED)
@@ -312,10 +315,18 @@ endforeach()
 # LAPLACE_LAW_UNITS. An object library of its own, since the units need Laplace::engine and take minutes to compile, which a
 # program that only asks about the laws does not pay.
 include(cmake/law_units.cmake)
-laplace_kokkos_sources(${LAPLACE_LAW_UNIT_SOURCES})
-add_library(laplace_compiled_laws OBJECT EXCLUDE_FROM_ALL ${LAPLACE_LAW_UNIT_SOURCES})
+if(LAPLACE_LAW_UNIT_SOURCES)
+  laplace_kokkos_sources(${LAPLACE_LAW_UNIT_SOURCES})
+  add_library(laplace_compiled_laws OBJECT EXCLUDE_FROM_ALL ${LAPLACE_LAW_UNIT_SOURCES})
+  target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model)
+else()  # LAPLACE_LAW_UNITS=none
+  add_library(laplace_compiled_laws INTERFACE)
+  target_link_libraries(laplace_compiled_laws INTERFACE Laplace::engine Laplace::model)
+endif()
 add_library(Laplace::compiled_laws ALIAS laplace_compiled_laws)
-target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model)
+
+# Compiled laws from a library that the program loads while it runs, and the target that makes one.
+include(cmake/law_plugin.cmake)
 
 # From a description and its data to a fitted model (include/laplace/model/fit.hpp). It runs the engine on the table of
 # operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such
