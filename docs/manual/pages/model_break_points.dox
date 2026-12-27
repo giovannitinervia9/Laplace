@@ -46,7 +46,7 @@ The field `break_points` of \ref laplace::model::fit_options "fit_options" holds
 | `intervals` | `true` | whether intervals are computed for the average positions |
 | `interval` | `lrt_statistic{}`, `0.95`, `30` | statistic, confidence level and round budget per restricted fit |
 
-To check the numerical error, the engine estimates again at the end of the search with other points of the same number, or with twice the normals for merged histories when a term has two or more break-points. While any estimate moves by more than `tolerance` standard errors, the number of points is doubled up to `max_points`. With one break-point, merged histories have nothing to check.
+To check the numerical error, the engine estimates again at the end of the search with other points of the same number. While any estimate moves by more than `tolerance` standard errors, the number of points is doubled up to `max_points`. Merged histories have nothing to check.
 
 ## The tables
 

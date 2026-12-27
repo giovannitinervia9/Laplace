@@ -779,7 +779,7 @@ break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::
   state best = *std::min_element(found.begin(), found.end(), better);
 
   int points = histories ? o.first_points : o.last_points;
-  const bool exact = histories && c.n_break_points() == 1;  // one break-point: no history is merged
+  const bool exact = histories;  // nothing to choose again: the nodes follow the laws of the positions
   bool limits = false;
   if (s.stopped()) return halt(best);
   s.stage(break_point_stage::limits);
@@ -2198,7 +2198,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
 // Why the restricted likelihood is not computed for a model; empty where it is, or where nothing is integrated.
 template <class List>
 std::string no_restricted_likelihood(const break_point_subjects<List>& c, const break_point_fit_options& o) {
-  if (c.route() == break_point_route::merged_histories && c.n_break_points() == 1) return {};
+  if (c.route() == break_point_route::merged_histories && c.n_break_points() < 2) return {};
   const auto kept = [&](int q) {
     return std::find(o.on_criterion.begin(), o.on_criterion.end(), q) != o.on_criterion.end() ||
            std::any_of(o.held.begin(), o.held.end(), [&](const auto& h) { return h.entry == c.n_hyperparameters() + q; });
@@ -2208,9 +2208,8 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
   const std::string why = "the restricted likelihood is computed with one break-point and by merged histories only. ";
   if (c.n_break_points() > 1)
     return why + "This model has " + std::to_string(c.n_break_points()) +
-           " break-points. The reason is the merging of the histories, not the model: normals are joined into groups that "
-           "change with the parameters, so the computed likelihood has small jumps and its second derivatives, which the "
-           "restricted likelihood needs, are not reliable. By weighted points they are not reliable either.";
+           " break-points, and the second and third derivatives that the restricted likelihood needs are differences of the "
+           "gradient, whose errors are known with one break-point only.";
   return why + "This model goes by weighted points" + (c.no_histories().empty() ? std::string() : " (" + c.no_histories() + ")") +
          ", and by points the criterion and its gradient are not reliable where the standard deviation of a position is small.";
 }
@@ -2228,7 +2227,7 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
  * Every start gets a search with few points; the best `n_finished` go on with more, and the best of these to the
  * end. The last estimates are then computed again with other points, chosen from another seed without the previous
  * mixtures. Their difference in standard errors is the numerical error; while it is above `tolerance` the points
- * are doubled. For merged histories the second computation has twice the normals.
+ * are doubled. Merged histories have nothing to compute again.
  *
  * A fit that converged has in `levels` the interval of the average level of every position
  * (break_point_profile_interval()), unless `level_intervals` is false. `interval` chooses the statistic: the default

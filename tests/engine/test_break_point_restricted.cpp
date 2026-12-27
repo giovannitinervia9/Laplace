@@ -149,7 +149,8 @@ TEST_CASE("the restricted likelihood against its definition" * doctest::skip(on_
     CHECK(err_a < 1e-6);
     CHECK(err_m < 1e-6);
     CHECK(err_hld < 1e-6);
-    CHECK(max_err_g < 1e-6 * max_dV);
+    // Rounding: the third derivatives are second differences of the gradient, divided by the square of 0.0005.
+    CHECK(max_err_g < 5e-6 * max_dV);
   }
 }
 

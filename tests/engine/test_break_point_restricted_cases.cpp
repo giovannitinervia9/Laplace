@@ -62,6 +62,10 @@ TEST_CASE("the restricted likelihood asked for by name of models that it does no
   for (const int K : {2, 3})
     for (const auto route : {points, histories, le::break_point_route::automatic}) {
       const std::string why = refusal(several_changes(K), route);
+      if (K == 3 && route == histories) {  // refused before any criterion is looked at
+        CHECK(says(why, "weighted_points"));
+        continue;
+      }
       CHECK(says(why, "This model has " + std::to_string(K) + " break-points"));
       CHECK(says(why, "Ask for break_point_criterion::maximum_likelihood."));
     }
@@ -92,11 +96,11 @@ TEST_CASE("two break-points without a criterion asked for: the maximum likelihoo
   const fitted named(p, le::break_point_route::automatic, o);
   CHECK(f.r.converged);
   CHECK(f.r.criterion == le::break_point_criterion::maximum_likelihood);
-  CHECK(f.r.route == points);
+  CHECK(f.r.route == histories);
   CHECK(f.r.integrated.empty());
   CHECK(f.r.estimate == named.r.estimate);
   CHECK(f.r.message == named.r.message + " The criterion is the maximum likelihood: the restricted likelihood is computed with one "
-        "break-point and by merged histories only. This model has 2 break-points. The reason is the merging of the histories, not "
-        "the model: normals are joined into groups that change with the parameters, so the computed likelihood has small jumps and its "
-        "second derivatives, which the restricted likelihood needs, are not reliable. By weighted points they are not reliable either.");
+        "break-point and by merged histories only. This model has 2 break-points, and the second and third "
+        "derivatives that the restricted likelihood needs are differences of the gradient, whose errors are known with one "
+        "break-point only.");
 }

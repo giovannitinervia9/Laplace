@@ -523,9 +523,9 @@ void plan_check::remark_break_points() {
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
   // what the engine's exact route does not take, or takes more slowly than the points
-  if (entry_->name != "gaussian1" || weights_ || count > 1) {
+  if (entry_->name != "gaussian1" || weights_ || break_points_.size() > 1 || count > 2) {
     plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
-                            "faster route is for one break-point and the law `gaussian1` without weights.");
+                            "faster route is for one term with one or two break-points and the law `gaussian1` without weights.");
     const int points = options_.break_points.value_or(break_point_fit_settings{}).points;
     if (points < break_point_fit_settings{}.points)
       plan_.remarks.push_back("The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +

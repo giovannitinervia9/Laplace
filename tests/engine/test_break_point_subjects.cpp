@@ -184,8 +184,9 @@ double by_histories(const fixture& f, le::break_point_kind kind, int K, int g, b
   host_vector nx(static_cast<std::size_t>(q)), nl(nx);
   std::vector<int> ni(nx.size()), index(static_cast<std::size_t>(le::break_point_histories_index_size(q)));
   le::break_point_make_nodes(z.data(), n, lo, hi, 0.2, 4, nx.data(), nl.data(), ni.data());
-  host_vector work(static_cast<std::size_t>(le::break_point_histories_work_size(kind, K, q, 8)));
-  double v = le::break_point_histories_log_density(b, le::break_point_nodes{q, nx.data(), nl.data(), ni.data()}, K == 1 ? 1 : 8,
+  const int normals = K == 1 ? 1 : 64;  // with 8 the merging alone is off by up to 4.5e-4
+  host_vector work(static_cast<std::size_t>(le::break_point_histories_work_size(kind, K, q, normals)));
+  double v = le::break_point_histories_log_density(b, le::break_point_nodes{q, nx.data(), nl.data(), ni.data()}, normals,
                                                    work.data(), index.data());
   if (K == 2) v -= std::log(phi((mean[5] - mean[3]) / std::hypot(sd[3], sd[5])));
   return v;
@@ -293,10 +294,10 @@ TEST_CASE("break_point_subjects: Gaussian effects, the two routes and the histor
         const fixture f = gaussian_model(kind, K, fixed_change);
         const le::row_model m = le::build_row_model(f.spec, 2, 4);
         auto c = make(m, f, 8192, le::break_point_route::weighted_points), h = make(m, f, 1, le::break_point_route::merged_histories);
-        // Left to itself the class takes the histories for one break-point only.
+        // Left to itself the class takes the histories.
         const auto left = make(m, f, 1);
-        CHECK(left.route() == (K == 1 ? le::break_point_route::merged_histories : le::break_point_route::weighted_points));
-        CHECK(left.no_histories().empty() == (K == 1));
+        CHECK(left.route() == le::break_point_route::merged_histories);
+        CHECK(left.no_histories().empty());
         const lo::optimizer_vector u = to_view(f.u);
         c.place_points(u);
         h.place_points(u);

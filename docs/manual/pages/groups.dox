@@ -417,7 +417,7 @@ parent here, in tree order; the module pages define their groups without
 \brief A discrete class drawn once per group and summed out exactly, as a reduction kind of the model. */
 /** \defgroup engine_break_point Break-points of one subject
 \ingroup engine_nodes
-\brief Marginal log-density of one subject with random break-points: by merged histories for Gaussian observations and effects, by weighted points for any law. */
+\brief Marginal log-density of one subject with random break-points: by a sum over nodes of the positions or by merged histories for Gaussian observations and effects, by weighted points for any law. */
 /** \defgroup engine_break_point_subjects Models with random break-points
 \ingroup engine_nodes
 \brief Marginal log-likelihood of a model whose subjects have random break-points, with its gradient. */

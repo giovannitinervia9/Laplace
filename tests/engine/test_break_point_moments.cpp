@@ -198,9 +198,8 @@ TEST_CASE("break_point_subjects: the moments of the effects given the response" 
       MESSAGE(r.name << std::string(route == points ? " points" : " histories") << ": log-density " << -v - r.log_density << ", mean " << e.mean
                      << ", covariance " << e.covariance << ", smallest pivot " << smallest_pivot(o[0].covariance) << " of "
                      << smallest_pivot(r.covariance) << ", share " << o[0].effective_share);
-      const bool merged = route == histories && r.K == 2;
-      CHECK(e.mean < (route == points ? 0.03 : merged ? 0.03 : 1e-7));
-      CHECK(e.covariance < (route == points ? 0.06 : merged ? 0.04 : 1e-7));
+      CHECK(e.mean < (route == points ? 0.03 : 3e-7));
+      CHECK(e.covariance < (route == points ? 0.06 : 3e-7));
       CHECK(smallest_pivot(o[0].covariance) > 0.0);
       CHECK(o[0].constant == r.m);
       CHECK(o[0].effective_share == p.s.reports()[0].effective_share);

@@ -102,14 +102,14 @@ TEST_CASE("plan of break-points: route, roles, starts and remarks") {
   CHECK(p.starts == std::vector<planned_start>{{"mu.change[1]", start_origin::break_point}, {"mu.position[1]", start_origin::break_point},
                                                {"mu.change[2]", start_origin::break_point}, {"mu.position[2]", start_origin::break_point},
                                                {"mu", start_origin::law}, {"sigma", start_origin::law}});
-  REQUIRE(p.remarks.size() == 4);
+  REQUIRE(p.remarks.size() == 3);
   CHECK(p.remarks[0].starts_with("The fit is by maximum likelihood in the coefficients that the subjects share"));
-  CHECK(p.remarks[2] == "The equation of `mu` has a change of slope in `x` and no `linear_term(\"x\")`: the slope before the first "
+  CHECK(p.remarks[1] == "The equation of `mu` has a change of slope in `x` and no `linear_term(\"x\")`: the slope before the first "
                         "break-point is then zero on average.");
-  CHECK(p.remarks[3].starts_with("The subjects have fewer than 3 different values of `x` on average"));
+  CHECK(p.remarks[2].starts_with("The subjects have fewer than 3 different values of `x` on average"));
 
   const std::string slow = "The integral over the effects of a subject is computed by weighted points, and the fit can take minutes";
-  CHECK(p.remarks[1].starts_with(slow));
+  CHECK(plan_before_units(gaussian(one() + breaks(3))).remarks.at(1).starts_with(slow));
 
   const model_description plain = gaussian(one() + linear_term("x") + breaks());
   CHECK(plan_before_units(plain).remarks.size() == 2);

@@ -24469,3 +24469,49 @@ At shape 1 the curvature is that of the Gaussian law to the last bit, at a group
 **What it says.** Of the 60 fits, 12 have an error above 0.1 or no standard errors, and the comparison reports 11 of them; the one that it misses has a standard deviation of 0.05, 1024 points and an error of 0.136. It also reports 10 fits whose error is below 0.1, where the second choice was the worse one: two choices show that the standard errors depend on the points, not which of the two is right. With a standard deviation of 0.1, 16384 points in place of 4096 bring the largest error from 0.122 to 0.056, and it does not fall in every sample; with 0.05 one sample still has no standard errors. The comparison takes 12% of the time of the fit (median, one thread, four fits at a time): 7 s beside 72 with 1024 points, 43 beside 274 with 16384.
 
 **Open.** The threshold of 0.1 was chosen before the measure and was not tuned. CUDA was not run.
+
+## One or two break-points of a subject: rows and linear effects in closed form (2026-12-27)
+
+**What.** `break_point_positions_log_density()`, its order probability and their gradients replace the merged histories as the route `merged_histories` of `break_point_subjects`. Given the positions the rows and the linear effects of a subject are jointly Gaussian. With Lambda the sum over the rows of a a'/s^2 (a the columns of a row, s^2 its variance), xi the sum of a r/s^2 (r the response less the line at the prior mean), and mu and Omega the mean and the covariance matrix of the effects given the positions, the logarithm of the density of the rows is, up to a constant in mu, mu' xi - mu' Lambda mu / 2 - log det(I + Lambda Omega)/2 + c' Omega (I + Lambda Omega)^-1 c / 2, with c = xi - Lambda mu. Lambda and xi come from sums over the rows after a position, computed once for a subject, so a node costs the same for any number of rows. Only I + Lambda Omega is factorized: Omega may be singular, as with a change that is the same for every subject. The sum is over the nodes of the positions, 6 Gauss-Legendre points a panel. No normal is merged and the value has no jumps.
+
+**Two sets of nodes.** Each position has its own nodes, over its mean plus or minus 10 standard deviations, so a narrow position does not make those of the other finer. The sum is over the pairs, the narrower position outside. In a panel of the other position that a node of the outer one cuts, the weights are those of the integral, over the side allowed by the order, of the polynomial through the values at the nodes of the panel. Some weights are negative.
+
+**Against mpmath, 50 digits** (`tools/reference/engine_break_point_positions.py`). Sum over given nodes, 10 cases, relative: value within 6.8e-14 and gradient within 8.9e-13, and in the case with variances of the rows of 1e-6 within 5.1e-11 and 5.9e-11. Integral over the positions, 6 cases: within 1.8e-12. Probability of the order against a normal probability: within 6.6e-10.
+
+**Mean and covariance matrix of the effects given the response against mpmath, two break-points.** Errors of the merged histories with 8 normals: 0.013 standard deviations and 0.021 relative. Now: 5.1e-8 and 1.1e-7.
+
+**With one break-point** the value is that of the histories on the same nodes, within 1.8e-13, and the gradient within 3.6e-13.
+
+**Time** of a value and of a gradient, one subject, change of slope, one thread, microseconds; histories with 8 normals on nodes shared by the positions. The machine was in use by other programs, so the times are rough, here and below.
+
+| Break-points | Rows | Standard deviation of the first position | Nodes | Closed form: value, gradient | Histories: value, gradient |
+|---|---|---|---|---|---|
+| 1 | 18 | 0.70 | 186 | 40, 62 | 76, 185 |
+| 1 | 100 | 0.70 | 630 | 138, 210 | 1383, 3097 |
+| 2 | 18 | 0.70 | 180 and 174 | 5888, 9741 | 3612, 7608 |
+| 2 | 18 | 0.05 | 126 and 198 | 4516, 7197 | |
+| 2 | 100 | 0.70 | 636 and 636 | 61941, 104220 | 43104, 85522 |
+| 2 | 100 | 0.05 | 150 and 636 | 19030, 31273 | |
+
+**Two break-points against weighted points**, 18 rows a subject, seconds. "Placing" is the choice of the nodes or of the points.
+
+| Subjects | Threads | Way | Minus log-likelihood | Placing | Value | Gradient |
+|---|---|---|---|---|---|---|
+| 40 | 1 | closed form | 678.601698 | 0.27 | 0.27 | 0.41 |
+| 40 | 1 | 1024 points | 678.641250 | 9.0 | 0.03 | 0.09 |
+| 40 | 1 | 8192 points | 678.601563 | 13.4 | 0.27 | 0.68 |
+| 40 | 4 | closed form | 678.601698 | 0.07 | 0.07 | 0.11 |
+| 40 | 4 | 8192 points | 678.601563 | 3.6 | 0.07 | 0.19 |
+| 400 | 1 | closed form | 6503.255899 | 2.7 | 2.7 | 4.1 |
+| 400 | 1 | 1024 points | 6503.216297 | 87.8 | 0.33 | 0.85 |
+| 400 | 1 | 8192 points | 6503.246279 | 143.4 | 2.8 | 7.3 |
+| 400 | 4 | closed form | 6503.255899 | 0.72 | 0.74 | 1.17 |
+| 400 | 4 | 8192 points | 6503.246279 | 38.1 | 0.73 | 2.14 |
+
+**A fit.** The 40 subjects with two changes of slope of the section "With two break-points by merged histories", 4 threads, one start, without the intervals. Maximum likelihood: 30 s, -496.8388, against 66 s with 8 normals and 113 s with 256. The restricted likelihood, which the library does not offer there: 234 s, -506.9558, against 893 s with 256 normals.
+
+**The rounding of the restricted gradient.** The third derivatives that the gradient of V needs are second differences of the exact gradient at 0.0005 standard errors. In that sample the derivative of V in the logarithm of the standard deviation of the units is +2.70896 from the likelihood and -2.71311 from half the log-determinant, and the sum is 3.8e-4 off its differences. The likelihood part agrees with its own differences within 3e-8, a stricter inner search changes nothing (3.2e-4 to 3.8e-4), and a step of 0.002 makes the gap 10 times smaller: it is the rounding of the gradient divided by the square of the step. A longer step is no repair, because with a narrow position its own error is 1.5e-3. On the estimate the gap is about 1e-5 standard errors. With one break-point and 6 subjects the gradient of V is within 5.5e-6 of mpmath, its largest entry 2.4, where the histories gave 4.5e-7; the test allows 5e-6 of the largest entry instead of 1e-6.
+
+**Chosen.** The closed form for every Gaussian model with one or two break-points, by default too: with two the default was the weighted points, whose fits of 40 subjects took a median of 379 s with 5 threads. Three break-points or more go by weighted points, and are refused by the route `merged_histories`. The restricted likelihood stays refused with two break-points until its derivatives have no differences.
+
+**Open.** The recursion of `break_point_histories.hpp` is no longer used by the engine, only by the tests; the route, the option `n_normals` and the members named after it keep their names for now.
