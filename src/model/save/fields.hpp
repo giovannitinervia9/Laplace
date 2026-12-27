@@ -422,7 +422,7 @@ void fields(A& a, centred_intercept& v) {
 template <class A>
 void fields(A& a, fitted_model_data& v) {
   auto& [description, plan, coefficients, hyperparameters, constants, rows, subject_break_points, break_points,
-         decisions, selection, candidates, candidate_coefficients, certificate, criterion, conditional_log_likelihood, lowered, penalties, form_request, response_dimension, data_rows, observation_count,
+         decisions, selection, candidates, candidate_coefficients, certificate, criterion, conditional_log_likelihood, lowered, penalties, form_request, response_dimension, data_rows, observation_count, response_mark,
          x, u, roles, on_criterion, at_kink, closed, criterion_hessian, mode_derivative, information, penalty_curvature,
          centred, smooth_products, conditional_errors, constant_conditional_errors, criterion_covariance, link_values] = v;
   a("description", description), a("plan", plan);
@@ -434,6 +434,7 @@ void fields(A& a, fitted_model_data& v) {
   a("conditional_log_likelihood", conditional_log_likelihood);
   a("lowered", lowered), a("penalties", penalties), a("form_request", form_request);
   a("response_dimension", response_dimension), a("data_rows", data_rows), a("observation_count", observation_count);
+  a("response_mark", response_mark);
   a("x", x), a("u", u), a("roles", roles), a("on_criterion", on_criterion);
   a("at_kink", at_kink), a("closed", closed);
   a("criterion_hessian", criterion_hessian), a("mode_derivative", mode_derivative);

@@ -24607,3 +24607,22 @@ A row that reads a coefficient on the criterion has J W J' under the conditional
 **Matrices.** A linear or penalized term with a matrix has a curve on a grid that has the matrix: a coefficient for each column. This is what the position of a break-point with the contrasts of a factor needs.
 
 **Tests.** With all the terms of the equation the sum is the linear predictor of `predict()`, estimate and error, within 5e-16. The same column as a matrix and as a number, in a linear term and in the position of a break-point: within 4e-16.
+
+## The likelihood ratio test of two fits (2026-12-27)
+
+**What.** `likelihood_ratio_test()` and `information_criterion_comparison()` in `src/model/after_fit/fit_comparison.cpp`.
+
+**Law of the statistic.** With q coefficients more, chi-squared with q degrees of freedom. With one variance more and its c covariances, the mixture with weights 1/2 of the chi-squared with q + c and q + c + 1 degrees of freedom. The tails are `gamma_q(k/2, v/2)`, and the chi-squared with 0 degrees of freedom is the number zero. A statistic between -t and t, with t = 1e-4 max(1, 1e-3 |criterion|), counts as zero, with p-value 1, because a variance estimated at zero gives the criterion of the smaller model only within the tolerance of the search. Below -t the comparison is refused.
+
+**The same rows.** A fit keeps no response. It keeps a number of 64 bits made from the bytes of the responses and of the weights of the rows used (FNV-1a), which two fits compare. A response that differs in one bit is another response.
+
+**Tests.** The statistic against its closed form, for a coefficient of a regression and for one variance in a balanced layout: within 1e-10. The share of p-values below 0.05 when the smaller model is true, 400 samples of 30 groups of 5 rows, standard error 0.011:
+
+| The larger model adds | reml | ml |
+|---|---|---|
+| a variance | 0.045 | 0.035 |
+| a variance and a covariance | 0.050 | 0.040 |
+
+The variance was estimated at zero, with p-value 1, in 200 (reml) and 215 (ml) of the 400 samples; the mixture gives 200.
+
+**Open.** The two laws are limits for many rows or levels. No correction for few levels is made.

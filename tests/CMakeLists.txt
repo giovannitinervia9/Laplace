@@ -1023,7 +1023,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp
     model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
-    model/test_joint_covariance.cpp model/test_prediction_errors.cpp
+    model/test_joint_covariance.cpp model/test_prediction_errors.cpp model/test_fit_comparison.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp

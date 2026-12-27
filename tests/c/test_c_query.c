@@ -38,6 +38,7 @@ static const struct {
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\", \"covariance\": \"conditional\""), 1},
     {ASK("degrees_of_freedom"), 0},
     {ASK_WITH("information_criteria", "\"observations\": 12"), 0},
+    {ASK_WITH("information_criterion_comparison", "\"observations\": 12"), 0},
     {ASK("wald_intervals"), 0},
     {ASK_WITH("wald_intervals", "\"interval\": {\"covariance\": \"with_criterion_uncertainty\", \"level\": 0.9}"), 0},
     {ASK_WITH("confidence_intervals", "\"of\": [{\"equation\": \"sigma\"}], \"interval\": {\"statistic\": \"lrt\"}"), 1},
@@ -61,7 +62,7 @@ int main(void) {
   test_data values;
   laplace_data* d;
   laplace_fitted *groups, *regression, *counts;
-  const laplace_fitted *one[1], *two[2], *hole[2];
+  const laplace_fitted *one[1], *two[2], *other_way[2], *hole[2];
   laplace_tables *t, *u;
   size_t k;
   int64_t i, j, n;
@@ -75,6 +76,7 @@ int main(void) {
   if (!groups || !regression || !counts) return 1;
   one[0] = groups;
   two[0] = regression, two[1] = groups;
+  other_way[0] = groups, other_way[1] = regression;
   hole[0] = regression, hole[1] = NULL;
 
   for (k = 0; k < sizeof requests / sizeof requests[0]; ++k) {
@@ -146,6 +148,19 @@ int main(void) {
   }
   laplace_tables_free(t);
 
+  /* two fits in one table, and the test of the variance of the groups */
+  t = NULL, u = NULL;
+  CHECK_CODE(laplace_query(two, 2, ASK("information_criterion_comparison"), NULL, NULL, NULL, &t), LAPLACE_OK);
+  CHECK(rows_of(t, "information_criterion_comparison") == 2);
+  CHECK_CODE(laplace_query(two, 2, ASK("likelihood_ratio_test"), NULL, NULL, NULL, &u), LAPLACE_OK);
+  CHECK(rows_of(u, "likelihood_ratio_test") == 1);
+  if (rows_of(u, "likelihood_ratio_test") == 1) {
+    CHECK(strcmp(column_of(u, "likelihood_ratio_test", "reference").texts[0], "0.5 chi-squared(0) + 0.5 chi-squared(1)") == 0);
+    CHECK(column_of(u, "likelihood_ratio_test", "p_value").numbers[0] <= 1);
+  }
+  laplace_tables_free(t);
+  laplace_tables_free(u);
+
   /* the description of a fit is a description */
   t = ask(groups, ASK("description"), NULL);
   u = NULL;
@@ -183,6 +198,8 @@ int main(void) {
   refused(one, 1, ASK_WITH("covariance", "\"kind\": \"with_uncertainty\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
   refused(one, 1, ASK_WITH("coefficients", "\"covariance\": \"joint\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
   refused(two, 2, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "takes 1");
+  refused(two, 1, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "takes 2 fitted models");
+  refused(other_way, 2, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "the larger one does not have");
   refused(two, 0, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "`count` is 0");
   refused(hole, 2, ASK("information_criteria"), NULL, LAPLACE_INVALID_ARGUMENT, "fit 2 is null");
 

@@ -10,6 +10,7 @@
 #include <laplace/model/confidence_intervals.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
+#include <laplace/model/fit_comparison.hpp>
 #include <laplace/model/profile.hpp>
 
 #include <boost/json/value.hpp>
@@ -247,6 +248,25 @@ tables information_criteria(json_object& request, const question_context& c) {
   return {std::move(all)};
 }
 
+// the fits by their number, from one
+tables information_criterion_comparison(json_object& request, const question_context& c) {
+  std::optional<double> observations;
+  if (const auto at = request.find("observations")) observations = read_number(*at);
+  request.finish();
+  std::vector<lm::named_fitted_model> fits;
+  for (const lm::fitted_model* f : c.fits) fits.push_back({std::to_string(fits.size() + 1), *f});
+  return one_table("information_criterion_comparison", lm::information_criterion_comparison(fits, observations));
+}
+
+tables likelihood_ratio_test(json_object& request, const question_context& c) {
+  request.finish();
+  if (c.fits.size() != 2)
+    throw lm::model_error(lm::model_error_code::not_applicable, {},
+                          "a likelihood ratio test takes 2 fitted models, not " + std::to_string(c.fits.size()),
+                          "Give the smaller model first and the larger one after it");
+  return one_table("likelihood_ratio_test", lm::likelihood_ratio_test(*c.fits[0], *c.fits[1]));
+}
+
 tables profile(json_object& request, const question_context& c) {
   const lm::fitted_quantity coordinate{text_or_empty(request, "equation"), text_or_empty(request, "term"),
                                        text_or_empty(request, "name")};
@@ -317,6 +337,8 @@ constexpr question questions[] = {
     {"term_curve", false, true, true, term_curve},
     {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
     {"information_criteria", true, false, true, information_criteria},
+    {"information_criterion_comparison", true, false, true, information_criterion_comparison},
+    {"likelihood_ratio_test", true, false, true, likelihood_ratio_test},
     {"profile", false, true, true, profile},
     {"wald_intervals", false, false, true, wald_intervals},
     {"confidence_intervals", false, true, true, confidence_intervals},

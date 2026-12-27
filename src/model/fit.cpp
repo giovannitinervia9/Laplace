@@ -6,9 +6,13 @@
 #include "ordinal_response.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <exception>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <new>
@@ -546,6 +550,19 @@ void set_criterion_options(engine::law_criterion& c, const planned_options& opti
 
 double conditional_log_likelihood(const engine::row_model& model, const numbers& x) { return log_likelihood_at(model, x); }
 
+namespace {
+// A number made from the bytes of the values, by the 64-bit hash FNV-1a: two fits compare it, since they keep no response.
+std::int64_t mark_of(std::initializer_list<const numbers*> values) {
+  std::uint64_t h = 14695981039346656037u;
+  for (const numbers* v : values) {
+    for (const double one : *v)
+      for (const auto byte : std::bit_cast<std::array<unsigned char, sizeof(double)>>(one)) h = (h ^ byte) * 1099511628211u;
+    h = (h ^ 1u) * 1099511628211u;  // between one list and the next
+  }
+  return std::bit_cast<std::int64_t>(h);
+}
+}  // namespace
+
 void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
                     std::int64_t data_rows) {
   d.closed.assign(o.x.size(), 0);
@@ -564,6 +581,7 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   const numbers& weight = s.lowered.spec.weight;
   d.observation_count =
       weight.empty() ? static_cast<double>(d.plan.rows.size()) : std::accumulate(weight.begin(), weight.end(), 0.0);
+  d.response_mark = mark_of({&s.lowered.spec.y, &weight});
   d.form_request = s.form_request;
   d.roles = std::move(s.roles), d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
   d.smooth_products = std::move(s.smooth_products);

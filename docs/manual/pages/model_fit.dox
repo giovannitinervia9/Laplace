@@ -176,6 +176,27 @@ Let \f$\mathcal I\f$ be the information of the log-likelihood in the coefficient
 
 A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty leaves free does not. The marginal criterion integrates the coefficients without a penalty too, so `marginal_aic` and `marginal_bic` compare only fits in which these are the same.
 
+## Comparison of fits
+
+`information_criterion_comparison()` puts the criteria of several fits in one table, a row for each fit. All of them must have the same rows, responses and weights of the rows. A fit whose marginal criterion cannot be compared with that of the first one has NaN for `marginal_aic` and `marginal_bic`, and the column `no_marginal_because` says why.
+
+`likelihood_ratio_test(smaller, larger)` tests a model against one that contains it. The statistic is \f$\Lambda = 2 (V_0 - V_1)\f$, with \f$V_0\f$ the minimum of the criterion of the smaller model and \f$V_1\f$ that of the larger one. Let the larger model have \f$q\f$ more estimated coefficients. When the smaller model is true, the law of \f$\Lambda\f$ for many rows, and for many levels of a grouping, is:
+
+| The larger model also has | Law of \f$\Lambda\f$ |
+|---|---|
+| no other law of effects | \f$\chi^2_q\f$ |
+| one more variance of the effects of a grouping, with its \f$c\f$ covariances | \f$\frac12 \chi^2_{q+c} + \frac12 \chi^2_{q+c+1}\f$, with \f$\chi^2_0\f$ the number zero |
+| more variances, a smooth or another term | not known: the p-value is NaN, and `no_p_value_because` says why |
+
+The second law is a mixture because the smaller model has the variance at zero, the end of its domain (Self and Liang, 1987; Stram and Lee, 1994). It also assumes that the variances that both models have are not zero in truth. With few levels its p-values are too large. As an example, adding a random slope to a random intercept adds one variance and one covariance, so the law is \f$\frac12 \chi^2_1 + \frac12 \chi^2_2\f$.
+
+The coefficients of the linear terms are compared by the names of their columns, so it does not matter how the columns are divided into terms. A coefficient that the smaller model holds at a value, and the larger one estimates, counts in \f$q\f$. Every other term of the smaller model must be written in the same way in the larger one.
+
+Both laws need every coefficient of the smaller model to be estimated in the same way in the larger one. The column `estimation` says how the two were fitted:
+
+- `reml`, the default of a model with laws of effects: the criterion integrates the coefficients without a law, so the two models must have the same ones. The test is then of a variance, or of a coefficient with the role `on_criterion`.
+- `ml`: every coefficient without a law has the role `on_criterion`, or neither model has a law of effects and both are fitted by `penalized_likelihood`. The two models can then have different coefficients.
+
 ## Profiles
 
 `profile()` moves one number \f$t\f$ of the criterion and minimizes the criterion over the others. With \f$V_p(t)\f$ this minimum, the interval of level \f$1 - \alpha\f$ holds the \f$t\f$ with \f$2 (V_p(t) - V(\hat u)) \le \chi^2_{1, 1 - \alpha}\f$. Its ends are found by Newton's method on the signed root \f$\pm \{2 (V_p(t) - V(\hat u))\}^{1/2}\f$, whose derivative needs only that of \f$V\f$ in \f$t\f$ at the minimum. The other places are spread evenly in the signed root. When the criterion becomes flat before it reaches the bound, as for a standard deviation that the data allow to be zero, the interval goes to the end of the domain.
