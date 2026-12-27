@@ -130,6 +130,10 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
 // Below this many tolerances the second derivative of the criterion is that of a flat direction.
 constexpr double flat_curvature_multiple = 200.0;
 
+// Far out on a flat part a value of the criterion can be wrong by more than its rounding as criterion_rounding() measures it:
+// two values are different when this many times that rounding is between them.
+constexpr double different_values_multiple = 200.0;
+
 // The rounding of the criterion at u: its largest change under moves of the coordinates too small to change it,
 // infinite when it has no value there.
 double criterion_rounding(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved) {
@@ -141,6 +145,27 @@ double criterion_rounding(engine::law_criterion& c, const numbers& u, double val
     rounding = std::isnan(change) ? std::numeric_limits<double>::infinity() : std::max(rounding, change);
   }
   return rounding;
+}
+
+// The side on which the criterion flattens along the coordinate `a`, 1 or -1. Neither the slope at u, which can be rounding,
+// nor the way of the search, which can have begun beyond the point where it ended, tells it. Away from the boundary V changes
+// more than towards it, up or down, so its changes on the two sides are compared, further and further away until one is well
+// above the rounding. If none is, the boundary is on the side where the rounding is larger.
+int flat_side(engine::law_criterion& c, const numbers& u, double value, std::size_t a) {
+  const double here = criterion_rounding(c, u, value, {a});
+  numbers other = u;
+  const auto away = [&](double h) { other[a] = u[a] + h; return c.value(host_copy(other)); };
+  for (const double h : {4.0, 8.0, 16.0}) {
+    double change[2] = {};
+    for (const int k : {0, 1}) {
+      const double v = away(k == 0 ? -h : h);
+      const double size = std::abs(v - value);
+      if (size > different_values_multiple * here && size > different_values_multiple * criterion_rounding(c, other, v, {a})) change[k] = size;
+    }
+    if (change[0] != change[1]) return change[0] > change[1] ? 1 : -1;
+  }
+  const auto rounding = [&](double h) { const double v = away(h); return criterion_rounding(c, other, v, {a}); };
+  return rounding(16.0) > rounding(-16.0) ? 1 : -1;
 }
 
 // Where the criterion flattens towards a boundary its slope falls and its rounding grows, and a search that lands far out
@@ -309,16 +334,15 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     for (std::size_t a = 0; a < o.u.size(); ++a) {
       const double g = o.criterion_gradient[a];
       if (!(o.criterion_hessian[a * (o.u.size() + 1)] < flat_curvature_multiple * tolerance) || g == 0.0) continue;
-      const int direction = g > 0.0 ? -1 : 1;
+      const int direction = flat_side(c, o.u, o.value, a);
       numbers further = o.u;
       further[a] += 2.0 * direction;
       const double v = c.value(host_copy(further));
-      const auto no_larger = [&](double error) { return v <= o.value + 10.0 * error; };
-      if (!no_larger(tolerance) && !no_larger(criterion_rounding(c, further, v, {a})) &&
-          !no_larger(criterion_rounding(c, o.u, o.value, {a})))
+      const auto no_larger = [&](double error) { return v <= o.value + error; };
+      if (!no_larger(10.0 * tolerance) && !no_larger(different_values_multiple * criterion_rounding(c, further, v, {a})) &&
+          !no_larger(different_values_multiple * criterion_rounding(c, o.u, o.value, {a})))
         continue;
-      // far out the sign of the slope is rounding, so the direction reported is the way the search went
-      o.boundary.push_back({.direction = o.u[a] == u0[a] ? direction : o.u[a] > u0[a] ? 1 : -1});
+      o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));
     }
   }

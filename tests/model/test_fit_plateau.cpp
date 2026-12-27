@@ -125,6 +125,49 @@ TEST_CASE("fit: two smooths without effect end at the boundary") {
   CHECK(moved > 0);
 }
 
+// The search begins beyond the point where it ends, so that it comes to the boundary from the wrong side.
+TEST_CASE("fit: the direction of a boundary does not depend on the side from which the search comes") {
+  int boundaries = 0;
+  for (const int seed : {5, 11, 15, 18})
+    for (const double u : {20.0, 22.0}) {
+      CAPTURE(seed);
+      CAPTURE(u);
+      const auto f = lm::fit(two_smooth_model(), two_column_sample(seed, 1.0, false),
+                             {.starts = {{"mu", "smooth(z)", "lambda", std::exp(u)}, {"mu", "smooth(w)", "lambda", std::exp(u)}}});
+      for (const auto& b : f.certificate().boundary) {
+        CHECK(b.direction == 1);
+        ++boundaries;
+      }
+    }
+  CHECK(boundaries >= 8);  // 16 when written: so far out rounding decides whether a search converges
+}
+
+TEST_CASE("fit: a standard deviation that is zero has its boundary below, from a start above or below its end") {
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term().role(lm::on_criterion) + lm::random_term("id");
+  for (const int seed : {4, 5, 6, 7}) {
+    CAPTURE(seed);
+    et::rng r(seed);
+    numbers y;
+    std::vector<int> id;
+    labels names;
+    for (int g = 0; g < 15; ++g) {
+      names.push_back(std::to_string(g + 1));
+      for (int i = 0; i < 8; ++i) id.push_back(g), y.push_back(r.norm());
+    }
+    lm::data_table t;
+    t.add_column("y", std::move(y));
+    t.add_factor("id", std::move(id), std::move(names));
+    for (const double sd : {1.0, 1e-3, 1e-5}) {
+      CAPTURE(sd);
+      const auto f = lm::fit(m, t, {.starts = {{"mu", "random(id)", "sd[1]", sd}}});
+      REQUIRE(f.certificate().boundary.size() == 1);
+      CHECK(f.certificate().boundary[0].direction == -1);
+    }
+  }
+}
+
 // With z in thousandths the lambda of its smooth is above that of the smooth without effect, and has an estimate.
 TEST_CASE("fit: a large lambda that has an estimate is not a boundary") {
   const auto f = lm::fit(two_smooth_model(), two_column_sample(1, 1000.0, true));

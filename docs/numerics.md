@@ -24036,7 +24036,19 @@ In the last two the value itself is false, by less than four times its measured 
 
 **Coordinates, not eigenvectors.** At the ends of the 400 fits without effects every eigenvector of the second derivatives of V with a value below 2e-4 is a coordinate: in 631 such vectors no second entry exceeds 0.0035. For a tensor smooth without effect, in a Poisson model with a factor, it is 0.07. The coordinates are therefore looked at one by one.
 
-**The direction** of a boundary was the sign of the slope, which is rounding beyond u = 14; it is now the direction in which the search went. A flat coordinate is also recognized when V two units further on is larger by rounding only.
+**The direction** of a boundary was the sign of the slope, which is rounding beyond u = 14. The changes of V at 4, 8 and 16 units on the two sides are now compared, until one is above 200 times the measured rounding: away from the boundary V changes more, up or down. If none is, the boundary is on the side where the rounding is larger. The candidates were compared on 3554 coordinates that `fit()` calls flat, whose boundary is known: a smooth or a standard deviation without effect, with the starts of the search below and beyond the flat part (log lambda from -4.6 to 25, standard deviations from 1e-7 to 10).
+
+| Rule | wrong, 2878 starts before the flat part | wrong, 676 starts beyond it |
+|---|---|---|
+| sign of the slope | 202 | 649 |
+| the way in which the search went | 0 | 662, and 4 without an answer |
+| the side where the measured rounding is larger | 252 | 0 |
+| the larger change of V above 10 times the rounding, 2 to 16 units away | 3 | 23, and 1 without an answer |
+| the larger change above 50, 100, 200, 500, 1000 or 3000 times, 4 to 16 units away, then the larger rounding | 0 | 0 |
+
+With 200 the rounding decides 10 of the 3554. The factor is large because far out V can be wrong by much more than its measured rounding. For the same reason a flat coordinate is a boundary when V two units further on is larger by at most ten tolerances or 200 times the rounding. In the fits of the final code no direction is wrong in 8952 boundaries. Of 6561 fits made also with the direction of the search, 2 changed: a lambda near 100 with a second derivative below 200 tolerances is a boundary too. 600 fits with random slopes take 9.0 s, where before both changes, the return from a stall and this one, they took 7.4 s.
+
+A start far beyond the flat part, such as log lambda = 20, is still a bad one: most of these fits do not converge, and some end on the flat part although V is lower at a finite lambda.
 
 **Measured.** gaussian1 with two smooths, 150 rows, no starts given, one thread. The first set was made in R, the others here. In the last one z is in thousandths, so that its lambda is large.
 
