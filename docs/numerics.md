@@ -24313,7 +24313,7 @@ The second derivatives show that the small standard deviation is enough. Standar
 | 0.05 | 48%, 37% | 280%, 290% | 1, 0 |
 | 0.01 | none, 20% | none, 36% | 8, 3 |
 
-**What it says.** By points the restricted likelihood is refused. The standard errors by maximum likelihood by points have the same defect where a position hardly varies, and the fit does not say it yet.
+**What it says.** By points the restricted likelihood is refused. The standard errors by maximum likelihood by points have the same defect where a position hardly varies.
 
 **Tried and left out.** For the second derivatives the points of the effects that move with their constant part are held. Holding only those of the positions, and letting those of the changes move, was expected to remove an error that grows as the standard deviation of the change goes to zero. On 120 cases (two samples, the standard deviation of the change or of the position from 0.01 to 1, 1024 and 8192 points) the value and the gradient are the same to the last bit and the standard errors above are not closer: with a standard deviation of the change of 0.01, 8192 points, first sample, the largest error is 2.2% as published and 3.6% with the variant.
 
@@ -24441,3 +24441,31 @@ The scores and their derivatives to order 4 equal those of X within 1.3e-16. At 
 At shape 1 the curvature is that of the Gaussian law to the last bit, at a group at zero too.
 
 **References.** Closed forms with orthonormal columns; nine fits, Gaussian and Poisson, with mpmath at 60 digits, whose count also equals the divergence of the fitted means by central differences (`tools/reference/model_group_degrees.py`); the lasso, for groups of one coefficient. CUDA was not run.
+
+## The standard errors by weighted points say when they depend on the points
+
+**What.** After a fit by maximum likelihood by weighted points, `fit_break_points()` computes the second derivatives once more with a second choice of the points at the estimates. `standard_error_change` is the largest ratio of the two standard errors of an entry, less one. Above 0.1 the message says it and names the position that varies least among the subjects. If the second choice gives no standard errors the field is infinite and the standard errors of the result are NaN. `converged` does not change: it is about the search and the estimates.
+
+**Measure.** Four samples (1002 to 1005) of 40 subjects of 18 units, one break-point, the standard deviation of the position held at a value. For each cell the values of the four samples: the change that the fit reports, and the largest relative error of a standard error against the merged histories. "none": the fit gives no standard errors, in the first column by its own search.
+
+| Standard deviation, points | Change reported | Largest error |
+|---|---|---|
+| 0.05, 1024 | none, 0.363, 0.082, 2.871 | none, 0.157, 0.136, 0.049 |
+| 0.05, 4096 | 0.470, 0.192, 0.041, 0.189 | 0.324, 0.057, 0.090, 0.172 |
+| 0.05, 16384 | none, 0.059, 0.068, 0.080 | none, 0.046, 0.066, 0.055 |
+| 0.1, 1024 | 0.114, infinite, 0.059, 0.178 | 0.123, none, 0.054, 0.044 |
+| 0.1, 4096 | 0.202, 1.105, 0.044, 0.170 | 0.122, 0.033, 0.045, 0.029 |
+| 0.1, 16384 | 0.040, 0.129, 0.036, 0.020 | 0.033, 0.013, 0.012, 0.056 |
+| 0.2, 1024 | 0.141, 0.147, 0.050, 0.034 | 0.059, 0.028, 0.065, 0.036 |
+| 0.2, 4096 | 0.115, 0.008, 0.072, 0.068 | 0.114, 0.060, 0.019, 0.049 |
+| 0.2, 16384 | 0.156, 0.037, 0.050, 0.050 | 0.029, 0.033, 0.015, 0.043 |
+| 0.35, 1024 | 0.101, 0.368, 0.072, 0.017 | 0.074, 0.101, 0.050, 0.030 |
+| 0.35, 4096 | 0.051, 0.130, 0.035, 0.036 | 0.012, 0.129, 0.016, 0.015 |
+| 0.35, 16384 | 0.033, 0.092, 0.004, 0.042 | 0.050, 0.027, 0.005, 0.006 |
+| 0.7, 1024 | 0.094, 0.062, 0.046, 0.035 | 0.061, 0.080, 0.044, 0.068 |
+| 0.7, 4096 | 0.025, 0.012, 0.041, 0.007 | 0.004, 0.062, 0.010, 0.012 |
+| 0.7, 16384 | 0.004, 0.003, 0.014, 0.006 | 0.002, 0.062, 0.003, 0.006 |
+
+**What it says.** Of the 60 fits, 12 have an error above 0.1 or no standard errors, and the comparison reports 11 of them; the one that it misses has a standard deviation of 0.05, 1024 points and an error of 0.136. It also reports 10 fits whose error is below 0.1, where the second choice was the worse one: two choices show that the standard errors depend on the points, not which of the two is right. With a standard deviation of 0.1, 16384 points in place of 4096 bring the largest error from 0.122 to 0.056, and it does not fall in every sample; with 0.05 one sample still has no standard errors. The comparison takes 12% of the time of the fit (median, one thread, four fits at a time): 7 s beside 72 with 1024 points, 43 beside 274 with 16384.
+
+**Open.** The threshold of 0.1 was chosen before the measure and was not tuned. CUDA was not run.

@@ -196,6 +196,14 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
                         static_cast<long>(r.fit.doubtful.size()),
                         "Few points carry the likelihood of " + names(r.fit.doubtful) +
                             ": their rows are far from what the model expects, and the estimates may be wrong."});
+  if (r.fit.standard_error_change > 0.1)
+    c.events.push_back({certificate_event_kind::inexact_integral, "standard_errors_depend_on_points", 1,
+                        (std::isinf(r.fit.standard_error_change)
+                             ? std::string("With another choice of the points the second derivatives are not those of a maximum: "
+                                           "the standard errors are left out.")
+                             : "With another choice of the points a standard error changes by " +
+                                   number_text(100.0 * r.fit.standard_error_change) + " per cent: they are not reliable.") +
+                            " This happens where a position hardly varies among the subjects."});
   if (r.fit.sent_on > 0)
     c.events.push_back({certificate_event_kind::fallback, "interval_found_higher_maximum", 1,
                         "The search of an interval found a higher maximum than the starts, and the fit went on from it."});
@@ -232,7 +240,7 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
   } else if (!r.fit.settled && !too_few_points) {
     say(not_converged, "The search did not settle after " + std::to_string(r.fit.rounds) +
                            " choices of the points. Raise the option `iteration_budget`, or use fewer effects by subject.");
-  } else if (no_standard_errors() && r.fit.at_limit.empty()) {
+  } else if (no_standard_errors() && r.fit.at_limit.empty() && !std::isinf(r.fit.standard_error_change)) {
     say(not_converged, "The second derivatives at the estimate are not those of a maximum, so there are no standard errors. "
                        "Use fewer effects by subject, or a simpler law of the effects.");
   } else if (r.fit.numerical_error > used.tolerance) {

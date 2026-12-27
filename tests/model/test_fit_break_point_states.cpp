@@ -128,6 +128,8 @@ TEST_CASE("fit: break-point weighted points not converged when too few points ar
   CHECK(reason.find("`id`") != std::string::npos);
   CHECK(reason.find("did not settle either") != std::string::npos);
   CHECK(reason.find("fewer effects by subject") != std::string::npos);
+  CHECK(std::ranges::any_of(f.certificate().events,
+                            [](const auto& e) { return e.name == "standard_errors_depend_on_points"; }));
   REQUIRE(f.certificate().criterion_search.has_value());
   CHECK(f.certificate().criterion_search->status == "not_settled");
   for (const double se : f.coefficient_table().numbers("standard_error")) CHECK(std::isnan(se));
