@@ -2,8 +2,8 @@
 # two have the same functions. Which laws it holds is LAPLACE_LAW_UNITS. It exports the functions of laplace.h and nothing
 # else. On Linux every static library that it takes in must be position independent, Kokkos and SymEngine too.
 set(laplace_c_sources src/c/catalogue.cpp src/c/data.cpp src/c/errors.cpp src/c/model.cpp src/c/query.cpp
-  src/c/start.cpp src/c/tables.cpp)
-laplace_kokkos_sources(src/c/start.cpp)
+  src/c/start.cpp src/c/tables.cpp src/process_end.cpp)
+laplace_kokkos_sources(src/c/start.cpp src/process_end.cpp)
 add_library(laplace_c SHARED ${laplace_c_sources})
 if(Kokkos_ENABLE_CUDA)
   add_library(Laplace::gpu_library ALIAS laplace_c)

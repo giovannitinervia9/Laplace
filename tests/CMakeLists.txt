@@ -1050,6 +1050,30 @@ target_compile_definitions(laplace_tests_law_plugin PRIVATE LAPLACE_TEST_NO_EXTE
   LAPLACE_TEST_PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}" LAPLACE_TEST_PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
 add_test(NAME laplace_tests_law_plugin COMMAND laplace_tests_law_plugin)
 
+# A process whose Kokkos nobody finalizes ends after it used a law of a library, and with its own code. The host library
+# starts Kokkos and keeps it alive as the library of the C interface does.
+laplace_kokkos_sources(model/law_plugins/endless_host.cpp)
+add_library(laplace_test_endless_host SHARED model/law_plugins/endless_host.cpp ${PROJECT_SOURCE_DIR}/src/process_end.cpp)
+target_link_libraries(laplace_test_endless_host PRIVATE Laplace::fit Laplace::law_plugins Laplace::model Laplace::catalogue
+  Laplace::laplace)
+add_dependencies(laplace_test_endless_host test_same_law)
+set_target_properties(laplace_test_endless_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+if(WIN32)
+  # the end of the process: src/process_end.cpp
+  if(MINGW)
+    target_link_options(laplace_test_endless_host PRIVATE -Wl,-e,laplace_library_entry)
+  else()
+    target_link_options(laplace_test_endless_host PRIVATE LINKER:/ENTRY:laplace_library_entry)
+  endif()
+endif()
+add_executable(laplace_test_endless_program model/law_plugins/endless_program.cpp)
+target_link_libraries(laplace_test_endless_program PRIVATE laplace_test_endless_host)
+target_compile_definitions(laplace_test_endless_program PRIVATE
+  LAPLACE_TEST_PLUGIN="${LAPLACE_TEST_PLUGIN_DIR}/test_same_law${CMAKE_SHARED_MODULE_SUFFIX}")
+set_target_properties(laplace_test_endless_program PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME laplace_test_law_plugin_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:laplace_test_endless_program>
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/c/check_exit.cmake)
+
 if(LAPLACE_BUILD_SHARED)
   add_subdirectory(c)
 endif()

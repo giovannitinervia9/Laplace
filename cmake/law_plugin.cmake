@@ -19,7 +19,7 @@ add_custom_command(OUTPUT ${laplace_headers_hash}.stamp BYPRODUCTS ${laplace_hea
 add_custom_target(laplace_headers_hash DEPENDS ${laplace_headers_hash}.stamp)
 
 # The side of the program.
-laplace_kokkos_sources(src/model/law_plugin.cpp src/model/law_plugin_entry.cpp)
+laplace_kokkos_sources(src/model/law_plugin.cpp src/model/law_plugin_entry.cpp src/process_end.cpp)
 add_library(laplace_law_plugins STATIC src/model/law_plugin.cpp src/model/open_library.cpp)
 add_library(Laplace::law_plugins ALIAS laplace_law_plugins)
 target_include_directories(laplace_law_plugins PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -27,7 +27,7 @@ target_link_libraries(laplace_law_plugins PUBLIC laplace laplace_model PRIVATE $
 add_dependencies(laplace_law_plugins laplace_headers_hash)
 
 # The side of the library.
-add_library(laplace_law_plugin_entry OBJECT EXCLUDE_FROM_ALL src/model/law_plugin_entry.cpp)
+add_library(laplace_law_plugin_entry OBJECT EXCLUDE_FROM_ALL src/model/law_plugin_entry.cpp src/process_end.cpp)
 target_include_directories(laplace_law_plugin_entry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(laplace_law_plugin_entry PRIVATE laplace laplace_model)
 add_dependencies(laplace_law_plugin_entry laplace_headers_hash)
@@ -43,10 +43,18 @@ function(laplace_add_law_plugin target)
   add_library(${target} MODULE ${ARGN} $<TARGET_OBJECTS:laplace_law_plugin_entry>)
   set_target_properties(${target} PROPERTIES PREFIX "")
   target_link_libraries(${target} PRIVATE Laplace::laplace Laplace::model Laplace::dense Laplace::sparse)
-  if(UNIX AND NOT APPLE)
+  if(WIN32)
+    # the end of the process: src/process_end.cpp
+    if(MINGW)
+      target_link_options(${target} PRIVATE -Wl,-e,laplace_library_entry)
+    else()
+      target_link_options(${target} PRIVATE LINKER:/ENTRY:laplace_library_entry)
+    endif()
+  elseif(UNIX AND NOT APPLE)
     # its Kokkos and its Laplace must not be merged with those of the program
-    target_compile_options(${target} PRIVATE -fvisibility=hidden)
-    target_link_options(${target} PRIVATE -Wl,--exclude-libs,ALL -Wl,-Bsymbolic)
+    target_compile_options(${target} PRIVATE -fvisibility=hidden $<$<CXX_COMPILER_ID:GNU>:-fno-gnu-unique>)
+    target_link_options(${target} PRIVATE -Wl,--exclude-libs,ALL -Wl,-Bsymbolic
+      -Wl,--version-script=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/model/law_plugin.map)
   endif()
 endfunction()
 

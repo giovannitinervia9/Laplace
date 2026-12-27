@@ -1,5 +1,6 @@
 // The functions that a library of compiled laws exports (law_plugin_entry.hpp); compiled in each such library.
 #include "law_plugin_entry.hpp"
+#include "../process_end.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
 
@@ -21,6 +22,8 @@ LAPLACE_LAW_PLUGIN_EXPORT bool laplace_law_plugin_start(void* catalogue, int thr
     settings.set_num_threads(threads).set_disable_warnings(true);  // the program's Kokkos has given them
     if (device >= 0) settings.set_device_id(device);
     Kokkos::initialize(settings);
+    // a program that never finalizes its Kokkos never calls laplace_law_plugin_stop()
+    laplace::detail_process_end::keep_kokkos_instances();
   }
   laplace::model::detail_catalogue::use(*static_cast<laplace::model::distrib_registry*>(catalogue));
   return true;
@@ -30,5 +33,7 @@ LAPLACE_LAW_PLUGIN_EXPORT bool laplace_law_plugin_start(void* catalogue, int thr
 }
 
 LAPLACE_LAW_PLUGIN_EXPORT void laplace_law_plugin_stop() {
-  if (Kokkos::is_initialized()) Kokkos::finalize();
+  if (!Kokkos::is_initialized()) return;
+  laplace::detail_process_end::release_kokkos_instances();
+  Kokkos::finalize();
 }

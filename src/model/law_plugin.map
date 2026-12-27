@@ -1,0 +1,4 @@
+{
+  global: laplace_law_plugin_*;
+  local: *;
+};

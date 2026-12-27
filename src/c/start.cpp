@@ -1,5 +1,6 @@
 // The versions of the library, and its start: Kokkos is started once in a process and never stopped.
 #include "call_guard.hpp"
+#include "../process_end.hpp"
 
 #include <laplace/model/description.hpp>
 
@@ -79,20 +80,6 @@ void stay_in_memory() {
 #endif
 }
 
-// Kokkos is not finalized, and the destructors of its static instances, which run when the process ends, would then use
-// what is destroyed already. A copy that is never freed keeps each instance alive, so they do not run.
-void keep_instances() {
-#ifdef KOKKOS_ENABLE_SERIAL
-  new Kokkos::Serial();
-#endif
-#ifdef KOKKOS_ENABLE_OPENMP
-  new Kokkos::OpenMP();
-#endif
-#ifdef KOKKOS_ENABLE_CUDA
-  new Kokkos::Cuda();
-#endif
-}
-
 void start(int threads) {
   if (threads < 0 || threads > max_threads)
     refuse_argument("laplace_start", "`threads` is " + std::to_string(threads) + ", and must be from 0 to " +
@@ -118,7 +105,7 @@ void start(int threads) {
   const int host_threads = omp_get_max_threads();  // Kokkos changes it for the calling thread
 #endif
   Kokkos::initialize(settings);
-  keep_instances();
+  laplace::detail_process_end::keep_kokkos_instances();
 #ifdef _OPENMP
   omp_set_num_threads(host_threads);
 #endif
@@ -135,22 +122,6 @@ void start(int threads) {
 }
 
 }  // namespace
-
-#ifdef _WIN32
-// The entry point of the library (a link option of cmake/shared_library.cmake). When the process ends, Windows has already
-// stopped the other threads, wherever they were, and a destructor that waits for a lock of one of them would wait forever:
-// then nothing is run.
-extern "C" BOOL WINAPI DllMainCRTStartup(HINSTANCE, DWORD, LPVOID);  // that of gcc
-extern "C" BOOL WINAPI _DllMainCRTStartup(HINSTANCE, DWORD, LPVOID);  // that of MSVC
-extern "C" BOOL WINAPI laplace_library_entry(HINSTANCE self, DWORD reason, LPVOID process_ends) {
-  if (reason == DLL_PROCESS_DETACH && process_ends) return TRUE;
-#ifdef __GNUC__
-  return DllMainCRTStartup(self, reason, process_ends);
-#else
-  return _DllMainCRTStartup(self, reason, process_ends);
-#endif
-}
-#endif
 
 int laplace_interface_version(void) { return LAPLACE_INTERFACE_VERSION; }
 const char* laplace_library_version(void) { return LAPLACE_LIBRARY_VERSION; }
