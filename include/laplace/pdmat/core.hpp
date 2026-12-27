@@ -292,6 +292,13 @@ concept pdmat_structure = requires(const S s, const double* t, double* m, double
   s.params_from_matrix(t, m);
 };
 
+/// \ingroup pdmat
+/// \brief Structure without derivatives of its Cholesky factor that still supplies the factor's value more accurately
+/// than a factorization of M.
+template <class S>
+concept supplies_factor_value =
+    !S::closed_factor && requires(const S s, const double* t, double* l, double* w) { s.cholesky_factor(t, l, w); };
+
 /**
  * \ingroup pdmat
  * \brief Whether the inverse of the structure `S` has ones on its diagonal, by its member `unit_diagonal_inverse`.

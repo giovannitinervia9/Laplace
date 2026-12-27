@@ -701,6 +701,8 @@ template <class S>
 LAPLACE_HD void structure_factor(const S& s, const double* theta, double* l, double* w) {
   if constexpr (S::closed_factor) {
     s.cholesky(theta, l, w);
+  } else if constexpr (pdmat::supplies_factor_value<S>) {
+    s.cholesky_factor(theta, l, w);
   } else {
     s.matrix(theta, l, w);
     packed_cholesky_in_place(s.dim, l);

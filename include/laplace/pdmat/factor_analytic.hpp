@@ -15,7 +15,13 @@
 //   M^-1 = Psi^-1 - Z^T Z, Z = R^-1 B^T, B = Psi^-1 Lambda;
 // O(p d^2 + d^3) instead of the p^3 of a Cholesky factorization of M. At
 // d = p, where Psi^-1 and B C^-1 B^T cancel (every row is explained by the
-// factors), M^-1 comes from a Cholesky factorization of M.
+// factors), M^-1 comes from a Cholesky factorization of M. When any ratio
+// |lambda_i|^2 / psi_i exceeds woodbury_max_ratio (or is NaN), Woodbury's
+// terms cancel and C loses digits for d >= 2; log_det, inverse and the blocks
+// of G[0] in the augmented recursion then come from a sequential sweep that
+// updates the factor covariance S S^T by rotations and scaling without
+// subtracting large terms. The same sweep in the natural order 0, ..., p - 1
+// supplies cholesky_factor.
 // Derivatives along a sorted tuple F, with [S] the derivative along the
 // positions in the mask S:
 //   M: closed and sparse, as log_cholesky: a tuple of t_i alone reaches M_ii;
@@ -116,19 +122,20 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    *
    * Computes the total capacity:
    * \f[
-   * 2pd + p + 2d^2 + 128d^2 + 2d + 64n^2 + n^2 + n
+   * 2pd + p + 2d^2 + 128d^2 + 2d + 64n^2 + n^2 + n + d^2 + pd + 2p^2 + 3p + d
    * \f]
-   * doubles with \f$n = p + d\f$, accommodating Woodbury's part and the workspace for the recursion on the augmented matrix \f$A\f$ (64 masks \f$G[S]\f$, one sum matrix, and \f$n\f$ row flags).
+   * doubles with \f$n = p + d\f$, accommodating Woodbury's part, the workspace for the recursion on the augmented matrix \f$A\f$ (64 masks \f$G[S]\f$, one sum matrix, and \f$n\f$ row flags), and the sequential sweep workspace.
    *
    * \return Required scratch size in doubles.
    */
   // Woodbury's part: Lambda (p d), e^(-2 t) (p), a p x d temporary, the
   // factor R of C and C^-1 (d^2 each), C[T] and X[T] (64 d^2 each) and two
   // d-vectors; then the recursion on A (n = p + d): G[S] (64 n^2), a sum
-  // (n^2) and n row flags
+  // (n^2) and n row flags; then the sweep's part: S (d^2), v (p), H (p d),
+  // L and Y (p^2 each), f (d), order (p) and psi (p)
   LAPLACE_HD int scratch_size() const {
     const int n = dim + n_factors;
-    return woodbury_size() + detail_pdmat::generic_masks * n * n + n * n + n;
+    return woodbury_size() + detail_pdmat::generic_masks * n * n + n * n + n + sweep_size();
   }
 
   /**
@@ -182,6 +189,9 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
   /// \brief Number of principal axis factoring iterations used by `params_from_matrix()` (100).
   // the steps of principal axis factoring in params_from_matrix
   static constexpr int start_fa_iterations = 100;
+  /// \brief Largest ratio \f$|\lambda_i|^2 / \psi_i\f$ at which the values come from Woodbury's identity; above it,
+  /// from the sweep.
+  static constexpr double woodbury_max_ratio = 1e4;
 
   /**
    * \ingroup pdmat
@@ -217,6 +227,7 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    *
    * Computes \f$\log \det M = 2\sum_{i=0}^{p-1} t_i + \log \det C\f$ via Woodbury's identity,
    * where \f$C = I_d + \Lambda^\top\Psi^{-1}\Lambda = R R^\top\f$ (\f$d \times d\f$).
+   * Above `woodbury_max_ratio`, the value comes from the sweep.
    * For \f$d = 0\f$, computes \f$2\sum_i t_i\f$.
    *
    * \param theta Array of \f$q\f$ parameters.
@@ -232,6 +243,13 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
     const work s = carve(w);
     load_lambda(theta, s.lam);
     load_em2t(theta, s.em2t);
+    if (nearly_singular(s)) {
+      const sweep_work u = carve_sweep(w);
+      sweep(theta, s.lam, true, u);
+      double ld = 0.0;
+      for (int a = 0; a < p; ++a) ld += detail_pdmat::m::log(u.v[a]);
+      return ld;
+    }
     build_c(s, s.R);
     detail_pdmat::fa_cholesky(d, s.R);
     double ld = 0.0, lc = 0.0;
@@ -247,6 +265,7 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    * Computes \f$M^{-1} = \Psi^{-1} - Z^\top Z\f$ with \f$Z = R^{-1}\Lambda^\top\Psi^{-1}\f$ and
    * \f$C = I_d + \Lambda^\top\Psi^{-1}\Lambda = R R^\top\f$ via Woodbury's identity for \f$d < p\f$, and via a Cholesky
    * factorization of \f$M\f$ for \f$d = p\f$, in packed lower-triangular storage.
+   * Above `woodbury_max_ratio`, the values come from the sweep.
    * For \f$d = 0\f$, computes \f$M^{-1} = \Psi^{-1}\f$.
    *
    * \param theta Array of \f$q\f$ parameters.
@@ -259,10 +278,16 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    */
   LAPLACE_HD void inverse(const double* theta, double* m, double* w) const {
     const int p = dim, d = n_factors;
-    if (d == p && d > 0) return cholesky_inverse(theta, m, w);
     const work s = carve(w);
     load_lambda(theta, s.lam);
     load_em2t(theta, s.em2t);
+    if (nearly_singular(s)) {
+      const sweep_work u = carve_sweep(w);
+      sweep(theta, s.lam, true, u);
+      sweep_to_inverse(u, m);
+      return;
+    }
+    if (d == p && d > 0) return cholesky_inverse(theta, m, w);
     build_c(s, s.R);
     detail_pdmat::fa_cholesky(d, s.R);
     double* Z = s.tmp;  // row i: R^-1 b_i
@@ -277,6 +302,39 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
         for (int k = 0; k < d; ++k) r += Z[i * d + k] * Z[j * d + k];
         m[packed_index(i, j)] = (i == j ? s.em2t[i] : 0.0) - r;
       }
+  }
+
+  /**
+   * \ingroup pdmat
+   * \brief Evaluates the packed lower Cholesky factor \f$L(\theta)\f$ of \f$M(\theta) = L L^\top\f$.
+   *
+   * Computes \f$L\f$ from the sequential sweep in the natural variable order \f$0, \dots, p - 1\f$,
+   * with \f$L_{aa} = \sqrt{v_a}\f$ and \f$L_{ba} = L_{ba}^{\mathrm{unit}}\sqrt{v_a}\f$ for \f$b > a\f$,
+   * in packed lower-triangular storage. Valid for every \f$d\f$; for \f$d = 0\f$, computes
+   * \f$\operatorname{diag}(e^{t_i})\f$.
+   *
+   * \param theta Array of \f$q\f$ parameters.
+   * \param l Output buffer of at least \f$p(p + 1)/2\f$ doubles for packed lower triangle.
+   * \param w Caller scratch buffer of at least \c scratch_size() doubles.
+   *
+   * \see matrix(), log_det(), inverse()
+   */
+  LAPLACE_HD void cholesky_factor(const double* theta, double* l, double* w) const {
+    const int p = dim, d = n_factors, nl = n_loadings();
+    if (d == 0) {
+      detail_pdmat::fill_zero(l, packed_size(p));
+      for (int i = 0; i < p; ++i) l[packed_index(i, i)] = detail_pdmat::m::exp(theta[nl + i]);
+      return;
+    }
+    const work s = carve(w);
+    load_lambda(theta, s.lam);
+    const sweep_work u = carve_sweep(w);
+    sweep(theta, s.lam, false, u);
+    for (int a = 0; a < p; ++a) {
+      const double r = Kokkos::sqrt(u.v[a]);
+      l[packed_index(a, a)] = r;
+      for (int b = a + 1; b < p; ++b) l[packed_index(b, a)] = u.L[b * p + a] * r;
+    }
   }
 
   /**
@@ -334,6 +392,7 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    * \f]
    * with \f$G = A^{-1} = \bigl[\begin{smallmatrix}M^{-1} & U \\ U^\top & -C^{-1}\end{smallmatrix}\bigr]\f$ (\f$U = \Psi^{-1}\Lambda C^{-1} = M^{-1}\Lambda\f$)
    * and its derivatives \f$G[T]\f$ from \f$G[S] = -G[\emptyset]\sum_{\emptyset \ne T \subseteq S} A[T]\,G[S \setminus T]\f$ (forming only masks within \f$F \setminus \{f\}\f$).
+   * Above `woodbury_max_ratio`, the values come from the sweep (and for \f$d \ge 2\f$, the traces on the augmented matrix are used).
    * For \f$d = 0\f$, returns 2 for a single \f$t_i\f$ at \f$K = 1\f$ and \f$0.0\f$ otherwise.
    *
    * \tparam K Derivative order (\f$1 \le K \le 6\f$).
@@ -352,17 +411,19 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
     const double psi_part = (K == 1 && idx[0] >= nl) ? 2.0 : 0.0;
     if (d == 0) return psi_part;
     constexpr int NM = 1 << K;
-    if (d < dim) {  // Woodbury: the recursion on C and its traces
+    if (d < dim) {
       const work s = carve(w);
-      bool cnz[NM], xnz[NM];
       const detail_pdmat::trapezoid_loadings z = tz();
       z.load_lambda(theta, s.lam);
       load_em2t(theta, s.em2t);
-      detail_pdmat::loadings_gram_masks<K>(z, theta, idx, s.lam, s.em2t, true, [&](int v) { return param_row(v); }, s.C, cnz, s.u, s.v);
-      detail_pdmat::log_det_masks_inverse<K>(d, s.C, cnz, s.R, s.tmp, s.X, xnz);
-      return psi_part + detail_pdmat::log_det_masks_sum<K>(d, s.C, cnz, s.X, xnz);
+      if (d == 1 || !nearly_singular(s)) {  // Woodbury: the recursion on C and its traces
+        bool cnz[NM], xnz[NM];
+        detail_pdmat::loadings_gram_masks<K>(z, theta, idx, s.lam, s.em2t, true, [&](int v) { return param_row(v); }, s.C, cnz, s.u, s.v);
+        detail_pdmat::log_det_masks_inverse<K>(d, s.C, cnz, s.R, s.tmp, s.X, xnz);
+        return psi_part + detail_pdmat::log_det_masks_sum<K>(d, s.C, cnz, s.X, xnz);
+      }
     }
-    // d = p: Woodbury's terms cancel, the traces on A
+    // d = p, or nearly singular with d >= 2: Woodbury's terms cancel, the traces on A
     const int rest = (NM - 1) ^ 1;
     bool gz[NM];
     augmented_recursion<K>(theta, idx, rest, w, gz);
@@ -394,6 +455,7 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    * and \f$\partial^F M^{-1}\f$ is the top-left \f$p \times p\f$ block of \f$G[F]\f$. Matrix \f$A[T]\f$ is nonzero only along one repeated parameter:
    * \f$2^k \psi_i\f$ (\f$\psi_i = e^{2t_i}\f$) at \f$(i, i)\f$ for \f$t_i\f$ (\f$k\f$ its multiplicity), and the \f$k\f$-th derivative of \f$\Lambda_{rc}\f$ at \f$(r, p + c)\f$ and \f$(p + c, r)\f$.
    * Block \f$G[\emptyset]\f$ is assembled from \f$M^{-1}\f$ via inverse() and products \f$U\f$ and \f$C^{-1}\f$, so neither \f$M^{-1}\Lambda\f$ nor \f$C^{-1}\f$ comes from a subtraction.
+   * Above `woodbury_max_ratio`, the values come from the sweep.
    * For \f$d = 0\f$, returns \c true only for a pure tuple of a single repeated \f$t_i\f$ (\f$(-2)^K e^{-2t_i}\f$ at entry \f$(i, i)\f$),
    * and \c false otherwise.
    *
@@ -479,35 +541,59 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
     constexpr int NM = 1 << K;
     const int p = dim, d = n_factors, n = p + d, nn = n * n;
     double *G = w + woodbury_size(), *acc = G + detail_pdmat::generic_masks * nn, *rows = acc + nn;
-    // M^-1 into the packed lower triangle of acc, then the blocks of G[0]
-    inverse(theta, acc, w);
-    for (int i = p - 1; i >= 0; --i)
-      for (int j = i; j >= 0; --j) G[i * n + j] = G[j * n + i] = acc[packed_index(i, j)];
     const work s = carve(w);
     load_lambda(theta, s.lam);
     load_em2t(theta, s.em2t);
-    build_c(s, s.R);
-    detail_pdmat::fa_cholesky(d, s.R);
-    for (int b = 0; b < d; ++b) {  // column b of C^-1: forward, then back substitution
-      for (int i = 0; i < d; ++i) {
-        double t = i == b ? 1.0 : 0.0;
-        for (int k = 0; k < i; ++k) t -= s.R[i * d + k] * s.u[k];
-        s.u[i] = t / s.R[i * d + i];
+    if (nearly_singular(s)) {
+      const sweep_work u = carve_sweep(w);
+      sweep(theta, s.lam, true, u);
+      sweep_to_inverse(u, acc);
+      for (int i = p - 1; i >= 0; --i)
+        for (int j = i; j >= 0; --j) G[i * n + j] = G[j * n + i] = acc[packed_index(i, j)];
+      for (int a = 0; a < p; ++a) {
+        const int ia = static_cast<int>(u.order[a]);
+        for (int c = 0; c < d; ++c) {
+          double t = 0.0;
+          for (int k = a; k < p; ++k) t += u.Y[k * p + a] * u.H[k * d + c] / u.v[k];
+          G[ia * n + p + c] = G[(p + c) * n + ia] = t;
+        }
       }
-      for (int i = d - 1; i >= 0; --i) {
-        double t = s.u[i];
-        for (int k = i + 1; k < d; ++k) t -= s.R[k * d + i] * s.Ci[k * d + b];
-        s.Ci[i * d + b] = t / s.R[i * d + i];
+      for (int a = 0; a < d; ++a)
+        for (int b = 0; b < d; ++b) {
+          double t = 0.0;
+          for (int k = 0; k < d; ++k) t += u.S[a * d + k] * u.S[b * d + k];
+          G[(p + a) * n + p + b] = -t;
+        }
+    } else {
+      // M^-1 into the packed lower triangle of acc, then the blocks of G[0]
+      inverse(theta, acc, w);
+      for (int i = p - 1; i >= 0; --i)
+        for (int j = i; j >= 0; --j) G[i * n + j] = G[j * n + i] = acc[packed_index(i, j)];
+      load_lambda(theta, s.lam);
+      load_em2t(theta, s.em2t);
+      build_c(s, s.R);
+      detail_pdmat::fa_cholesky(d, s.R);
+      for (int b = 0; b < d; ++b) {  // column b of C^-1: forward, then back substitution
+        for (int i = 0; i < d; ++i) {
+          double t = i == b ? 1.0 : 0.0;
+          for (int k = 0; k < i; ++k) t -= s.R[i * d + k] * s.u[k];
+          s.u[i] = t / s.R[i * d + i];
+        }
+        for (int i = d - 1; i >= 0; --i) {
+          double t = s.u[i];
+          for (int k = i + 1; k < d; ++k) t -= s.R[k * d + i] * s.Ci[k * d + b];
+          s.Ci[i * d + b] = t / s.R[i * d + i];
+        }
       }
+      for (int i = 0; i < p; ++i)
+        for (int b = 0; b < d; ++b) {
+          double t = 0.0;
+          for (int a = 0; a < d; ++a) t += s.em2t[i] * s.lam[i * d + a] * s.Ci[a * d + b];
+          G[i * n + p + b] = G[(p + b) * n + i] = t;
+        }
+      for (int a = 0; a < d; ++a)
+        for (int b = 0; b < d; ++b) G[(p + a) * n + p + b] = -s.Ci[a * d + b];
     }
-    for (int i = 0; i < p; ++i)
-      for (int b = 0; b < d; ++b) {
-        double t = 0.0;
-        for (int a = 0; a < d; ++a) t += s.em2t[i] * s.lam[i * d + a] * s.Ci[a * d + b];
-        G[i * n + p + b] = G[(p + b) * n + i] = t;
-      }
-    for (int a = 0; a < d; ++a)
-      for (int b = 0; b < d; ++b) G[(p + a) * n + p + b] = -s.Ci[a * d + b];
     gz[0] = true;
     for (int S = 1; S < NM; ++S) {
       gz[S] = false;
@@ -558,6 +644,147 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
     s.u = s.X + nm * d * d;
     s.v = s.u + d;
     return s;
+  }
+
+  // Whether a variance psi_i is small enough beside its loadings for Woodbury's terms to cancel.
+  // s.lam and s.em2t are filled.
+  LAPLACE_HD bool nearly_singular(const work& s) const {
+    const int p = dim, d = n_factors;
+    if (d == 0) return false;
+    for (int i = 0; i < p; ++i) {
+      double sq = 0.0;
+      for (int k = 0; k < d; ++k) sq += s.lam[i * d + k] * s.lam[i * d + k];
+      const double ratio = s.em2t[i] * sq;
+      if (!(ratio <= woodbury_max_ratio)) return true;
+    }
+    return false;
+  }
+
+  struct sweep_work {
+    double *S, *v, *H, *L, *Y, *f, *order, *psi;
+  };
+  // sizes: S d*d, v p, H p*d, L p*p, Y p*p, f d, order p (indices stored as doubles), psi p
+  LAPLACE_HD int sweep_size() const {
+    const int p = dim, d = n_factors;
+    return d * d + p * d + 2 * p * p + 3 * p + d;
+  }
+  LAPLACE_HD sweep_work carve_sweep(double* w) const {
+    const int p = dim, d = n_factors, n = p + d;
+    sweep_work u;
+    u.S = w + woodbury_size() + detail_pdmat::generic_masks * n * n + n * n + n;
+    u.v = u.S + d * d;
+    u.H = u.v + p;
+    u.L = u.H + p * d;
+    u.Y = u.L + p * p;
+    u.f = u.Y + p * p;
+    u.order = u.f + d;
+    u.psi = u.order + p;
+    return u;
+  }
+
+  // Reads the variables one at a time. S S^T is the covariance of the factors given the variables already read
+  // (S = I before the first). For variable i: f = S^T lambda_i, v_i = psi_i + |f|^2 its variance given the earlier
+  // ones, H_i = S f. S then becomes S G diag(1, ..., 1, sqrt(psi_i / v_i)), G the rotations that bring f onto the
+  // last column. A direction that a tiny psi_i resolves is scaled, never subtracted, so every column of S keeps its
+  // relative accuracy.
+  // ordered: by decreasing |lambda_i|^2 / psi_i (selection sort, ties keep the lower index); otherwise 0, ..., p - 1.
+  LAPLACE_HD void sweep(const double* theta, const double* lam, bool ordered, const sweep_work& u) const {
+    const int p = dim, d = n_factors, nl = n_loadings();
+    for (int a = 0; a < d; ++a)
+      for (int b = 0; b < d; ++b) u.S[a * d + b] = a == b ? 1.0 : 0.0;
+    for (int i = 0; i < p; ++i) {
+      u.psi[i] = detail_pdmat::m::exp(2.0 * theta[nl + i]);
+      u.order[i] = static_cast<double>(i);
+    }
+    if (ordered) {
+      for (int i = 0; i < p; ++i) {
+        double sq = 0.0;
+        for (int k = 0; k < d; ++k) sq += lam[i * d + k] * lam[i * d + k];
+        u.v[i] = sq == 0.0 ? 0.0 : sq / u.psi[i];
+      }
+      for (int a = 0; a < p; ++a) {
+        int best = a;
+        int best_i = static_cast<int>(u.order[a]);
+        double best_k = u.v[best_i];
+        for (int b = a + 1; b < p; ++b) {
+          const int bi = static_cast<int>(u.order[b]);
+          const double bk = u.v[bi];
+          if (bk > best_k || (bk == best_k && bi < best_i)) {
+            best = b;
+            best_i = bi;
+            best_k = bk;
+          }
+        }
+        const double tmp = u.order[a];
+        u.order[a] = u.order[best];
+        u.order[best] = tmp;
+      }
+    }
+    for (int a = 0; a < p; ++a) {
+      const int i = static_cast<int>(u.order[a]);
+      double f2 = 0.0;
+      for (int k = 0; k < d; ++k) {
+        double t = 0.0;
+        for (int r = 0; r < d; ++r) t += u.S[r * d + k] * lam[i * d + r];
+        u.f[k] = t;
+        f2 += t * t;
+      }
+      const double vi = u.psi[i] + f2;
+      u.v[a] = vi;
+      for (int r = 0; r < d; ++r) {
+        double t = 0.0;
+        for (int k = 0; k < d; ++k) t += u.S[r * d + k] * u.f[k];
+        u.H[a * d + r] = t;
+      }
+      for (int b = a + 1; b < p; ++b) {
+        const int j = static_cast<int>(u.order[b]);
+        double num = 0.0;
+        for (int k = 0; k < d; ++k) {
+          double sj = 0.0;
+          for (int r = 0; r < d; ++r) sj += u.S[r * d + k] * lam[j * d + r];
+          num += sj * u.f[k];
+        }
+        u.L[b * p + a] = num / vi;
+      }
+      for (int k = 0; k < d - 1; ++k) {
+        const double h = Kokkos::hypot(u.f[k], u.f[k + 1]);
+        if (h == 0.0) continue;
+        const double c = u.f[k + 1] / h, sn = u.f[k] / h;
+        u.f[k + 1] = h;
+        for (int r = 0; r < d; ++r) {
+          const double x = u.S[r * d + k], y = u.S[r * d + k + 1];
+          u.S[r * d + k] = c * x - sn * y;
+          u.S[r * d + k + 1] = sn * x + c * y;
+        }
+      }
+      if (d > 0) {
+        const double sc = Kokkos::sqrt(u.psi[i] / vi);
+        for (int r = 0; r < d; ++r) u.S[r * d + d - 1] *= sc;
+      }
+    }
+  }
+
+  // Y = L^-1 (unit lower triangular, in positions) and M^-1 (packed) from a finished sweep.
+  LAPLACE_HD void sweep_to_inverse(const sweep_work& u, double* m) const {
+    const int p = dim;
+    for (int j = 0; j < p; ++j) {
+      for (int i = 0; i < j; ++i) u.Y[i * p + j] = 0.0;
+      u.Y[j * p + j] = 1.0;
+      for (int i = j + 1; i < p; ++i) {
+        double t = 0.0;
+        for (int k = j; k < i; ++k) t += u.L[i * p + k] * u.Y[k * p + j];
+        u.Y[i * p + j] = -t;
+      }
+    }
+    for (int a = 0; a < p; ++a) {
+      const int ia = static_cast<int>(u.order[a]);
+      for (int b = 0; b <= a; ++b) {
+        const int ib = static_cast<int>(u.order[b]);
+        double t = 0.0;
+        for (int k = a; k < p; ++k) t += u.Y[k * p + a] * u.Y[k * p + b] / u.v[k];
+        m[ia >= ib ? packed_index(ia, ib) : packed_index(ib, ia)] = t;
+      }
+    }
   }
 
   LAPLACE_HD detail_pdmat::trapezoid_loadings tz() const { return {dim, n_factors}; }

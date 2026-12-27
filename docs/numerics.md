@@ -23774,3 +23774,48 @@ Over the other structures: at most 3.4 up to order 2, 11.1 in c3, 8.4 in C, 34.8
 **In the engine** the law declares no expected information, so a fit keeps the observed matrix where it has no factor. From a start 4 standard deviations away a fit of 200 units reaches in 7 iterations the optimum of a near start, within 4.6e-15. Gradient and Hessian of the marginal criterion with correlated effects of 8 groups agree with differences within 1.7e-10 and 6.7e-13 (relative to 1 plus the largest entry). Missing components are refused: the marginal law of some components is not a power exponential.
 
 **Bounds of the tests**: about three times the measured error. The time per unit was not measured. CUDA was not run.
+
+## factor_analytic_pdmat at small unique variances (2026-12-26)
+
+**What.** For M = Lambda Lambda' + Psi with fewer factors than variables, the inverse came from Woodbury's identity. Its diagonal is 1 / psi_i minus a term of nearly the same size when psi_i is far below |lambda_i|^2, lambda_i the row i of Lambda, and about |lambda_i|^2 / psi_i units of 2^-52 are lost. Three of the 14 fits below stopped for this reason at an objective down to -1e190. At those points M was right within 2e-16, its inverse was wrong by factors of 1e69 and more, and the true objective was larger than at the point before, so an exact evaluation refuses the step.
+
+**How.** Where a ratio |lambda_i|^2 / psi_i exceeds `woodbury_max_ratio` = 1e4, a sweep reads the variables one at a time, in decreasing order of the ratio. It keeps a square root S of the covariance of the factors given the variables already read (S = I at the start). For the variable i, with f = S' lambda_i and v_i = psi_i + |f|^2, rotations bring f onto the last column of S, and that column is multiplied by sqrt(psi_i / v_i): no large terms are subtracted. Then log det M is the sum of log v_i, C^-1 = S S' with C = I + Lambda' Psi^-1 Lambda, and M^-1 = Y' diag(1 / v_i) Y with Y the inverse of the unit lower triangular factor of M in that order. The derivatives to order 6 come from the recursion used before, started from these values. The order of the variables is chosen at the values and is not differentiated: M^-1 and log det M do not depend on it. The sweep runs in a kernel, with the workspace of the caller. `cholesky_factor()` runs it in the natural order of the variables, and the unit kernels and the penalties that factorize M use it. Below the ratio the formulas are those of before, with at most about 1e4 units of 2^-52 lost.
+
+**Errors against mpmath** (`tools/reference/pdmat_factor_analytic_vanishing.py`, 7000 bits; psi_i from e^-18 to e^-690, for d and for d + 1 variables together, d the number of factors), in units of 2^-52 of the largest entry of the matrix of derivatives, gcc:
+
+| | order 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| M^-1 | 1.59 | 4.12 | 6.21 | 19.1 | 63.7 | 44.8 | 31.1 |
+| log det M | 1.24 | 2.21 | 7.35 | 13.3 | 35.5 | 96.0 | 602 |
+
+Two scales differ. With as many factors as variables a derivative of M^-1 with three or more loadings is a sum of terms far larger than itself, and the scale is the size of those terms; a log determinant below 1 is measured against 1. The Gaussian penalty is within 3.1 units at every order that it gives.
+
+**Fits.** One factor, 3 or 4 variables, 200 units, one explanatory variable in each mean, standard deviations in geometric progression with ratio 1, 1e3, 1e4 or 1e6 between the extremes, at most 200 iterations: 14 fits.
+
+| | before | now |
+|---|---|---|
+| converge | 2 | 4 |
+| stop at a false objective | 3 | 0 |
+| use the 200 iterations | 9 | 10 |
+
+The ten that remain are lost by the starting values, which this change does not touch.
+
+In eight further fits a unique variance goes to 0 at the maximum of the likelihood. All converge before and after. One of them reported before an objective of 2013.07465, where the exact value is 2013.07629; now it reports the exact one. In the model layer, a covariance of random effects with one factor and a unique variance that goes to 0 ends in the state `boundary`, and the message names `unique_sd[1]`, as before.
+
+**Unit kernels, generic residuals** (`tools/reference/structured_unit_vanishing.py`; residuals of the size of the loadings, one factor). With one small unique variance every output is within 34 units of 2^-52 for the Gaussian and 152 for the Student t. When more unique variances than factors are small, the Gaussian, which multiplies by M^-1, stays within the same 34. The Student t kernel goes through the Cholesky factor: its value stays within 3 units, and its derivatives lose about |lambda_i|^2 / psi_i units of 2^-52. Half of the digits are lost when d + 1 unique variances are a fraction f of the total variance of their variables, with f about 1e-8 for the first derivatives and 1e-7 for the contracted orders 3 and 4 (2 to 8 variables, 1 and 2 factors, by covariance and by precision).
+
+**Unit kernels, residuals drawn from the law**, as near the maximum of a likelihood: 2 to 4 variables, one factor, two unique variances at the fraction f, 9 cases for each f, against mpmath. Largest relative error of the value, and of the derivatives (first, second, contracted 3 and 4):
+
+| f | Gaussian, through M^-1 | Student t, through the Cholesky factor | Student t, through M^-1 |
+|---|---|---|---|
+| 1e-4 | 3.5e-12, 2.9e-13 | 1.7e-14, 8.5e-13 | 8.2e-12, 6.3e-12 |
+| 1e-6 | 1.5e-11, 1.1e-12 | 3.4e-14, 2.0e-10 | 1.6e-11, 5.8e-10 |
+| 1e-8 | 2.5e-9, 1.0e-11 | 3.3e-13, 1.5e-10 | 2.8e-9, 1.5e-8 |
+| 1e-10 | 8.2e-8, 1.6e-10 | 1.3e-12, 1.0e-8 | 9.1e-8, 9.6e-7 |
+| 1e-12 | 1.2e-5, 1.8e-9 | 8.2e-12, 3.3e-9 | 1.3e-5, 3.7e-5 |
+
+Such a residual is nearly proportional to the loadings, and the products of M^-1, of order 1 / f, with it cancel. So the Student t keeps the Cholesky factor: through M^-1 it would gain digits only at residuals that the law makes impossible, and lose them where a fit ends.
+
+**Open.** The value of the Gaussian over this structure loses digits as in the table when several unique variances are small; the Cholesky factor would give it as for the Student t. The starting values are not changed. The time was not measured.
+
+**Bounds of the tests** (`tests/pdmat/test_factor_analytic_vanishing.cpp`, `tests/distrib/test_structured_unit_vanishing.cpp`, `tests/penalty/test_factor_penalty_vanishing.cpp`, `tests/model/test_fit_factor_boundary.cpp`): about 1.5 to 3 times the error measured. With the formulas of before 6 of the 8 cases of the first three fail. CUDA was not run.

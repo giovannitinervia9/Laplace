@@ -227,6 +227,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mvgaussian_rank_deficient.cpp
   distrib/test_mvgaussian_cdf.cpp
   penalty/test_distrib_penalty.cpp
+  penalty/test_factor_penalty_vanishing.cpp
   penalty/test_independent_product.cpp
   penalty/test_linear_map.cpp
   distrib/test_univariate_as_multivariate.cpp
@@ -258,6 +259,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mv_unit_ordinal_triples.cpp
   distrib/test_mv_unit_dirichlet.cpp
   distrib/test_structured_unit_student.cpp
+  distrib/test_structured_unit_vanishing.cpp
   distrib/test_scaled_unit_gaussian.cpp
   distrib/test_scaled_unit_student.cpp
   distrib/test_scaled_inverse_unit.cpp
@@ -304,6 +306,7 @@ set(LAPLACE_TEST_SOURCES
   pdmat/test_unit_diagonal_scaled.cpp
   pdmat/test_toeplitz.cpp
   pdmat/test_factor_analytic.cpp
+  pdmat/test_factor_analytic_vanishing.cpp
   pdmat/test_reduced_rank.cpp
   pdmat/test_weighted_sum.cpp
   pdmat/test_unit_diagonal_inverse.cpp
@@ -913,6 +916,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
     model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
     model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp model/test_fit_component_own_start.cpp
+    model/test_fit_factor_boundary.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp

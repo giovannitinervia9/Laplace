@@ -396,8 +396,12 @@ struct log_cholesky_map {
       const int dd = d * d;
       const int m = packed_size(d);
       double* ws = w + m + 3 * dd;
-      structure.matrix(eta, table, ws);
-      detail_log_cholesky_map::packed_cholesky_in_place(d, table);
+      if constexpr (supplies_factor_value<S>) {
+        structure.cholesky_factor(eta, table, ws);
+      } else {
+        structure.matrix(eta, table, ws);
+        detail_log_cholesky_map::packed_cholesky_in_place(d, table);
+      }
       if (order >= 1) {
         Y = w;
         detail_pdmat::lower_inverse(d, table, Y);
