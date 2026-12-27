@@ -379,8 +379,7 @@ class plain_lowering {
       const detail_lowering::parameter_source source = detail_lowering::source_of(m_, p);
       const map_description link = source.link ? *source.link : p.default_link;
       // the matrix of a vector law, the shares and the points of mass are on their free scale inside the law
-      const bool own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
-                             (vector && (!p.bare_name.empty() ? !p.location : p.name == "correlation"));
+      const bool own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass || p.of_matrix;
       if (own_scale && link != p.default_link)
         refuse(model_error_code::unsupported_combination, source.equation, {},
                "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",

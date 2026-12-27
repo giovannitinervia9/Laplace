@@ -113,7 +113,8 @@ TEST_CASE("block refusals: the structure") {
               over(law, s));
   refused(code::missing_statement, "`common_scale`: one correlation is needed", over("mvgaussian", {.name = "common_scale"}));
   refused(code::unknown_name,
-          "there is no structure `diagonale`; the structures are `diagonal`, `scaled`, `factor`, `unstructured` and the "
+          "there is no structure `diagonale`; the structures are `diagonal`, `common_scale`, `scaled`, `factor`, "
+          "`unstructured`, `scaled_identity` and the "
           "correlations",
           over("mvgaussian", {.name = "diagonale"}));
   lm::block_description wide{{over("mvgaussian", lm::graph_correlation({{1, 2}}))}, {}};

@@ -337,7 +337,7 @@ void model_check::check_law() {
 }
 
 bool model_check::rows_may_have_gaps() const {
-  return entry_ && (entry_->name == "mvgaussian" || entry_->name == "mvstudent" ||
+  return entry_ && (entry_->takes_missing_components ||
                     (entry_->name == "copula" && missing_ == missing_rule::keep_observed));
 }
 

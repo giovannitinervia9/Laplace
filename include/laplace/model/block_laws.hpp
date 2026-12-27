@@ -18,34 +18,11 @@ namespace laplace::model {
 // ---------------------------------------------------------------- structures of a block
 
 /// \ingroup model_block_laws
-/// \brief The same variance for every coordinate, and no covariance.
-inline structure_description scaled_identity_structure() { return {.name = "scaled_identity"}; }
-/// \ingroup model_block_laws
 /// \brief A matrix without restrictions, whose free coordinates are the entries of its logarithm.
 inline structure_description matrix_log_structure() { return {.name = "matrix_log"}; }
 /// \ingroup model_block_laws
 /// \brief A correlation without restrictions, whose free coordinates are the entries of its logarithm.
 inline structure_description matrix_log_correlation() { return {.name = "matrix_log_correlation"}; }
-/// \ingroup model_block_laws
-/// \brief One standard deviation common to all coordinates, with the given correlation.
-inline structure_description common_scale_structure(structure_description correlation) {
-  structure_description s{.name = "common_scale"};
-  s.correlation.push_back(std::move(correlation));
-  return s;
-}
-/// \ingroup model_block_laws
-/// \brief The matrix whose inverse has ones on its diagonal and is proportional, row by row and column by column, to the
-/// inverse of the given correlation.
-///
-/// With \f$C\f$ the correlation and \f$D\f$ the diagonal matrix of the square roots of the diagonal of \f$C^{-1}\f$, the
-/// matrix is \f$D C D\f$. It has the parameters of \f$C\f$ and no scale. In the laws whose matrix is a precision it can be
-/// given to scaled_structure() and common_scale_structure(), whose scales are then the standard deviations of the
-/// coordinates.
-inline structure_description correlation_inverse_structure(structure_description correlation) {
-  structure_description s{.name = "correlation_inverse"};
-  s.correlation.push_back(std::move(correlation));
-  return s;
-}
 
 namespace detail_block {
 // Whether the scales of a structure are over a matrix whose inverse has unit diagonal.

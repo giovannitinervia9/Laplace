@@ -83,7 +83,7 @@ With data, the values are read too:
 
 ## Missing values
 
-A row counts as incomplete when a column that the model reads is missing there; columns that the model does not name have no effect. With an `mvgaussian` or `mvstudent` response a row is complete when at least one of the responses is there.
+A row counts as incomplete when a column that the model reads is missing there; columns that the model does not name have no effect. With an `mvgaussian`, `mvgaussian2`, `mvstudent` or `mvstudent2` response and `unstructured_structure()`, a row is complete when at least one of the responses is there. Neither `mvpowerexp` nor `mvpowerexp2` takes missing components.
 
 With \ref laplace::model::missing_rule "missing_rule::refuse", the default, each column with a missing value is an error, with the first row and the number of rows. With `missing_rule::drop_rows` the incomplete rows are left out of the result, and the other checks read the rows that remain. A row that lies between two others of a series cannot be dropped, because the rows around it would become neighbours; it is an error.
 

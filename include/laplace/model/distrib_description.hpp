@@ -204,7 +204,8 @@ struct structure_description {
   int factors = 0;                                 ///< factor structure: the number of factors
   std::vector<std::pair<int, int>> edges{};          ///< graph correlation: pairs of variables, counted from one
   std::string matrix{};                              ///< known precision: the name of a matrix of the data
-  std::vector<structure_description> correlation{};  ///< scaled structure: its one correlation; empty otherwise
+  /// the one correlation of a scaled, common_scale or correlation_inverse structure; empty otherwise
+  std::vector<structure_description> correlation{};
   bool operator==(const structure_description&) const = default;
 };
 
@@ -227,6 +228,29 @@ inline structure_description factor_structure(int factors) {
 /// \brief One standard deviation per coordinate, with the given correlation.
 inline structure_description scaled_structure(structure_description correlation) {
   structure_description s{.name = "scaled"};
+  s.correlation.push_back(std::move(correlation));
+  return s;
+}
+/// \ingroup model_laws
+/// \brief The same variance for every coordinate, and no covariance.
+inline structure_description scaled_identity_structure() { return {.name = "scaled_identity"}; }
+/// \ingroup model_laws
+/// \brief One standard deviation common to all coordinates, with the given correlation.
+inline structure_description common_scale_structure(structure_description correlation) {
+  structure_description s{.name = "common_scale"};
+  s.correlation.push_back(std::move(correlation));
+  return s;
+}
+/// \ingroup model_laws
+/// \brief The matrix whose inverse has ones on its diagonal and is proportional, row by row and column by column, to
+/// the inverse of the given correlation.
+///
+/// With \f$C\f$ the correlation and \f$D\f$ the diagonal matrix of the square roots of the diagonal of \f$C^{-1}\f$,
+/// the matrix is \f$D C D\f$. It has the parameters of \f$C\f$ and no scale. In the laws of a block whose
+/// matrix is a precision it can be given to scaled_structure() and common_scale_structure(), whose scales are then the
+/// standard deviations of the coordinates.
+inline structure_description correlation_inverse_structure(structure_description correlation) {
+  structure_description s{.name = "correlation_inverse"};
   s.correlation.push_back(std::move(correlation));
   return s;
 }
@@ -483,6 +507,49 @@ inline distrib_description mvstudent_distrib() { return named_distrib("mvstudent
 /// \brief The multivariate Student t with the given structure.
 inline distrib_description mvstudent_distrib(structure_description structure) {
   distrib_description d = mvstudent_distrib();
+  d.structure = std::move(structure);
+  return d;
+}
+/// \ingroup model_laws
+/// \brief The multivariate Gaussian whose matrix is the precision; without a structure the choice is left to the
+/// library.
+inline distrib_description mvgaussian2_distrib() { return named_distrib("mvgaussian2"); }
+/// \ingroup model_laws
+/// \brief The multivariate Gaussian whose matrix is the precision, with the given structure.
+inline distrib_description mvgaussian2_distrib(structure_description structure) {
+  distrib_description d = mvgaussian2_distrib();
+  d.structure = std::move(structure);
+  return d;
+}
+/// \ingroup model_laws
+/// \brief The multivariate Student t whose matrix is the inverse of the scale matrix; without a structure the choice is
+/// left to the library.
+inline distrib_description mvstudent2_distrib() { return named_distrib("mvstudent2"); }
+/// \ingroup model_laws
+/// \brief The multivariate Student t whose matrix is the inverse of the scale matrix, with the given structure.
+inline distrib_description mvstudent2_distrib(structure_description structure) {
+  distrib_description d = mvstudent2_distrib();
+  d.structure = std::move(structure);
+  return d;
+}
+/// \ingroup model_laws
+/// \brief The multivariate power exponential; without a structure the choice is left to the library.
+inline distrib_description mvpowerexp_distrib() { return named_distrib("mvpowerexp"); }
+/// \ingroup model_laws
+/// \brief The multivariate power exponential with the given structure.
+inline distrib_description mvpowerexp_distrib(structure_description structure) {
+  distrib_description d = mvpowerexp_distrib();
+  d.structure = std::move(structure);
+  return d;
+}
+/// \ingroup model_laws
+/// \brief The multivariate power exponential whose matrix is the inverse of the scale matrix; without a structure the
+/// choice is left to the library.
+inline distrib_description mvpowerexp2_distrib() { return named_distrib("mvpowerexp2"); }
+/// \ingroup model_laws
+/// \brief The multivariate power exponential whose matrix is the inverse of the scale matrix, with the given structure.
+inline distrib_description mvpowerexp2_distrib(structure_description structure) {
+  distrib_description d = mvpowerexp2_distrib();
   d.structure = std::move(structure);
   return d;
 }

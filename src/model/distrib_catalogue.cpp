@@ -143,14 +143,40 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
   }
   if (entry.takes_margins) {
     add_margins(table, law, coordinates);
-    detail_structure::add_correlation(table, law.coupling->correlation, coordinates);
+    const structure_description& corr = law.coupling->correlation;
+    if (corr.name == "correlation_inverse") {
+      if (law.coupling->name == "student")
+        throw model_error(model_error_code::unsupported_combination, {},
+                          quoted(law.name) +
+                              ": a Student t copula with zeros in the inverse of its correlation is not verified in "
+                              "this version",
+                          "Use the Gaussian copula");
+      if (corr.correlation.size() != 1)
+        throw model_error(model_error_code::missing_statement, {},
+                          "correlation_inverse_structure: one correlation is needed");
+      if (corr.correlation.front().name != "graph_correlation")
+        throw model_error(model_error_code::unsupported_combination, {},
+                          quoted(law.name) +
+                              ": the inverse of its correlation takes the structure `graph_correlation` only",
+                          "Without zeros, give the correlation itself");
+      std::vector<described_parameter> matrix;
+      detail_structure::add_correlation(matrix, corr.correlation.front(), coordinates);
+      detail_structure::name_as_precision(matrix);
+      std::ranges::move(matrix, std::back_inserter(table));
+    } else {
+      detail_structure::add_correlation(table, corr, coordinates);
+    }
     if (law.coupling->name == "student")
       last.push_back({{"nu", 0.0, std::numeric_limits<double>::infinity(), false, log_map(),
                        "degrees of freedom of the copula"}});
   }
-  if (entry.takes_structure)
-    detail_structure::add_structure(table, law.structure.value_or(scaled_structure(unstructured_correlation())),
+  if (entry.takes_structure) {
+    std::vector<described_parameter> matrix;
+    detail_structure::add_structure(matrix, law.structure.value_or(scaled_structure(unstructured_correlation())),
                                     coordinates);
+    if (entry.matrix_is_precision) detail_structure::name_as_precision(matrix);
+    std::ranges::move(matrix, std::back_inserter(table));
+  }
   std::ranges::move(last, std::back_inserter(table));
   return table;
 }

@@ -7,14 +7,20 @@
 #include <laplace/distrib/elliptical_copula.hpp>
 #include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/multinomial.hpp>
+#include <laplace/distrib/multivariate_unit_missing.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/distrib/mvgaussian2.hpp>
+#include <laplace/distrib/mvpowerexp1.hpp>
+#include <laplace/distrib/mvpowerexp2.hpp>
 #include <laplace/distrib/mvstudent_t1.hpp>
+#include <laplace/distrib/mvstudent_t2.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/pdmat/ar1.hpp>
 #include <laplace/pdmat/compound_symmetry.hpp>
 #include <laplace/pdmat/diagonal.hpp>
 #include <laplace/pdmat/factor_analytic.hpp>
 #include <laplace/pdmat/graph.hpp>
+#include <laplace/pdmat/scaled_identity.hpp>
 #include <laplace/pdmat/toeplitz.hpp>
 #include <laplace/pdmat/unit_diagonal_scaled.hpp>
 #include <laplace/pdmat/unstructured.hpp>
@@ -70,7 +76,7 @@ void check_law(const char* name) {
     CHECK((p.extent == lm::parameter_extent::per_label) == shares);
     CHECK((p.extent == lm::parameter_extent::per_coordinate) == (q.kind == ld::distrib_mv_param_kind::vector));
     CHECK(p.default_link.name == (shares ? "alr" : lm::default_link_map(q.lower, q.upper).name));
-    CHECK(q.regularity == ld::infinitely_smooth);
+    CHECK(p.continuous_order.value_or(ld::infinitely_smooth) == q.regularity);
   }
   CHECK(j == e.parameters.size());
   CHECK(e.takes_structure == matrix);
@@ -127,11 +133,37 @@ void check_pairs(const S& s, const lm::structure_description& described, int ski
   }
 }
 
+template <template <class> class D>
+void check_missing_and_precision(const char* name, bool precision) {
+  using S = lp::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>;
+  CAPTURE(name);
+  const lm::distrib_catalogue_entry& e = lm::distrib_catalogue().entry(name);
+  CHECK(e.takes_missing_components == ld::mv_unit_missing_rule<D<S>>::available);
+  CHECK(e.matrix_is_precision == precision);
+}
+
+template <class S>
+void check_two_coordinates(const S& s, const lm::structure_description& described) {
+  auto table = lm::described_parameters(lm::mvgaussian_distrib(described), {"0", "1"});
+  table.erase(table.begin(), table.begin() + 2);
+  REQUIRE(table.size() == 1);
+  REQUIRE(s.n_params() == 1);
+  const double theta = 0.7;
+  std::vector<double> m(static_cast<std::size_t>(lp::packed_size(2))),
+      w(static_cast<std::size_t>(s.scratch_size()) + 1);
+  s.matrix(&theta, m.data(), w.data());
+  CHECK(entry(m, 1, 0) == doctest::Approx(natural(table[0], theta)).epsilon(1e-14));
+}
+
 }  // namespace
 
 TEST_CASE("vector law catalogue: every entry is that of its type") {
   check_law<ld::mvgaussian1_distrib<lp::diagonal_pdmat>>("mvgaussian");
+  check_law<ld::mvgaussian2_distrib<lp::diagonal_pdmat>>("mvgaussian2");
   check_law<ld::mvstudent_t1_distrib<lp::diagonal_pdmat>>("mvstudent");
+  check_law<ld::mvstudent_t2_distrib<lp::diagonal_pdmat>>("mvstudent2");
+  check_law<ld::mvpowerexp1_distrib<lp::diagonal_pdmat>>("mvpowerexp");
+  check_law<ld::mvpowerexp2_distrib<lp::diagonal_pdmat>>("mvpowerexp2");
   check_law<ld::multinomial_distrib>("multinomial");
   check_law<ld::dirichlet_distrib>("dirichlet");
   check_law<ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<lp::ar1_pdmat>, ld::gaussian1_distrib>>("copula");
@@ -208,4 +240,38 @@ TEST_CASE("vector law catalogue: scales and loadings rebuild the matrix") {
       CHECK(entry(mf, i, j) == doctest::Approx(loading[i][0] * loading[j][0] + loading[i][1] * loading[j][1] +
                                                (i == j ? unique[i] * unique[i] : 0.0))
                                    .epsilon(1e-13));
+}
+
+TEST_CASE("vector law catalogue: missing components and precisions") {
+  check_missing_and_precision<ld::mvgaussian1_distrib>("mvgaussian", false);
+  check_missing_and_precision<ld::mvgaussian2_distrib>("mvgaussian2", true);
+  check_missing_and_precision<ld::mvstudent_t1_distrib>("mvstudent", false);
+  check_missing_and_precision<ld::mvstudent_t2_distrib>("mvstudent2", true);
+  check_missing_and_precision<ld::mvpowerexp1_distrib>("mvpowerexp", false);
+  check_missing_and_precision<ld::mvpowerexp2_distrib>("mvpowerexp2", true);
+}
+
+TEST_CASE("vector law catalogue: two coordinates") {
+  check_two_coordinates(lp::unstructured_corr_pdmat(2), lm::unstructured_correlation());
+  check_two_coordinates(lp::ar1_pdmat(2), lm::ar1_correlation());
+  check_two_coordinates(lp::toeplitz_pdmat(2), lm::toeplitz_correlation());
+  check_two_coordinates(lp::compound_symmetry_pdmat(2), lm::compound_symmetry_correlation());
+}
+
+TEST_CASE("vector law catalogue: one scale") {
+  const lp::unit_diagonal_scaled_pdmat<lp::ar1_pdmat> common(lp::ar1_pdmat(dim), true);
+  const auto common_table = matrix_parameters(lm::common_scale_structure(lm::ar1_correlation()));
+  REQUIRE(static_cast<int>(common_table.size()) == common.n_params());
+  CHECK(common_table[0].name == "sd");
+  const auto common_m = matrix_of(common, {0.3, 0.5});
+  for (int i = 0; i < dim; ++i)
+    CHECK(entry(common_m, i, i) == doctest::Approx(std::pow(natural(common_table[0], 0.3), 2)).epsilon(1e-14));
+
+  const lp::scaled_identity_pdmat identity(dim);
+  const auto identity_table = matrix_parameters(lm::scaled_identity_structure());
+  REQUIRE(static_cast<int>(identity_table.size()) == identity.n_params());
+  CHECK(identity_table[0].name == "sd");
+  const auto identity_m = matrix_of(identity, {0.3});
+  for (int i = 0; i < dim; ++i)
+    CHECK(entry(identity_m, i, i) == doctest::Approx(std::pow(natural(identity_table[0], 0.3), 2)).epsilon(1e-14));
 }

@@ -119,8 +119,11 @@ distrib_form described_form(const distrib_description& law, bool windowed) {
     const distrib_form own = described_form(margin);
     add_once(form.margins, own == distrib_form{} ? margin.name : margin.name + " (" + form_text(own) + ")");
   }
-  if (distrib_catalogue().entry(law.name).takes_structure)
-    form.structure = structure_text(law.structure.value_or(scaled_structure(unstructured_correlation())));
+  if (distrib_catalogue().entry(law.name).takes_structure) {
+    structure_description s = law.structure.value_or(scaled_structure(unstructured_correlation()));
+    if (s.name == "common_scale") s.name = "scaled";  // one type serves both: a flag of the instance says which
+    form.structure = structure_text(s);
+  }
   form.transformed = law.transformation.has_value();
   for (const atom_description& atom : law.atoms) form.atoms.push_back(atom.kind);
   if (law.components) form.components = law.components->count;
@@ -161,8 +164,20 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
   else if (form == distrib_form{.truncated = true}) kind = "truncated";
   else if (form == distrib_form{.atoms = {atom_kind::inflated}}) kind = "inflated";
   else if (form == distrib_form{.atoms = {atom_kind::adjusted}}) kind = "adjusted";
-  else if (form == distrib_form{.structure = "unstructured"}) kind = "unstructured";
-  else if (form == distrib_form{.structure = "scaled(unstructured_correlation)"}) kind = "scaled";
+  else if (!form.structure.empty() && form == distrib_form{.structure = form.structure}) {
+    static constexpr std::pair<std::string_view, std::string_view> structures[] = {
+        {"unstructured", "unstructured"},
+        {"scaled(unstructured_correlation)", "scaled"},
+        {"scaled_identity", "scaledidentity"},
+        {"diagonal", "diagonal"},
+        {"factor", "factor"},
+        {"scaled(ar1_correlation)", "scaledar1"},
+        {"scaled(compound_symmetry_correlation)", "scaledcompound"},
+        {"scaled(toeplitz_correlation)", "scaledtoeplitz"},
+        {"scaled(graph_correlation)", "scaledgraph"}};
+    for (const auto& [name, unit] : structures)
+      if (form.structure == name) kind = unit;
+  }
   return kind.empty() ? "" : law + "-" + kind;
 }
 

@@ -47,12 +47,13 @@ struct structure_of<pdmat::unit_diagonal_scaled_pdmat<R>> {
 
 template <class S>
 struct structure_at {
-  static S make(int dimension) { return S(dimension); }
+  static S make(const structure_description&, int dimension) { return S(dimension); }
 };
 template <class R>
 struct structure_at<pdmat::unit_diagonal_scaled_pdmat<R>> {
-  static pdmat::unit_diagonal_scaled_pdmat<R> make(int dimension) {
-    return pdmat::unit_diagonal_scaled_pdmat<R>(structure_at<R>::make(dimension));
+  static pdmat::unit_diagonal_scaled_pdmat<R> make(const structure_description& s, int dimension) {
+    return pdmat::unit_diagonal_scaled_pdmat<R>(structure_at<R>::make(s.correlation.at(0), dimension),
+                                                s.name == "common_scale");
   }
 };
 
@@ -89,7 +90,10 @@ struct form_of<E<S>> {
   static constexpr int rank = 0;
   using law = E<S>;
   static distrib_form form() { return {.structure = structure_text(structure_of<S>::description())}; }
-  static law instance(const distrib_description&, int dimension) { return law(structure_at<S>::make(dimension)); }
+  static law instance(const distrib_description& d, int dimension) {
+    const structure_description s = d.structure.value_or(scaled_structure(unstructured_correlation()));
+    return law(structure_at<S>::make(s, dimension));
+  }
 };
 
 template <class D>

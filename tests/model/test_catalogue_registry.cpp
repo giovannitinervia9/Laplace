@@ -44,6 +44,8 @@ std::string catalogue_text() {
     text += "  location:" + (location.empty() ? " none" : location) + "\n";
     if (e.vector) text += "  vector; one per coordinate:" + (repeated.empty() ? " none" : repeated) + "\n";
     if (e.takes_structure) text += "  takes a structure\n";
+    if (e.matrix_is_precision) text += "  its matrix is a precision\n";
+    if (e.takes_missing_components) text += "  takes missing components\n";
     if (e.takes_margins) text += "  takes margins\n";
   }
   return text;
@@ -95,7 +97,7 @@ TEST_CASE("law catalogue: the default link follows from the domain") {
 TEST_CASE("law catalogue: refusals of a name") {
   check_refused(code::unknown_name, "",
                 "the catalogue has no law `gama1`; its laws are `gamma1`, `gamma2`, `beta`, `gumbel`, `mcp`, `scad`, "
-                "`cauchy`, `chisq`, `enet`, `gaussian1` and 30 more",
+                "`cauchy`, `chisq`, `enet`, `gaussian1` and 34 more",
                 [] { lm::distrib_catalogue().entry("gama1"); });
   CHECK(lm::distrib_catalogue().contains("gamma1"));
   CHECK_FALSE(lm::distrib_catalogue().contains("Gamma1"));

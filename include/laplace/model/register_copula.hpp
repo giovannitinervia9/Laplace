@@ -10,26 +10,11 @@
 
 #include <laplace/distrib/elliptical_copula.hpp>
 #include <laplace/model/register_law.hpp>
-#include <laplace/pdmat/ar1.hpp>
-#include <laplace/pdmat/compound_symmetry.hpp>
-#include <laplace/pdmat/toeplitz.hpp>
+#include <laplace/model/register_structures.hpp>
 
 namespace laplace::model {
 
 namespace detail_register {
-
-template <>
-struct structure_of<pdmat::ar1_pdmat> {
-  static structure_description description() { return ar1_correlation(); }
-};
-template <>
-struct structure_of<pdmat::compound_symmetry_pdmat> {
-  static structure_description description() { return compound_symmetry_correlation(); }
-};
-template <>
-struct structure_of<pdmat::toeplitz_pdmat> {
-  static structure_description description() { return toeplitz_correlation(); }
-};
 
 template <class T>
 struct copula_type;
@@ -37,8 +22,8 @@ template <class E, class... D>
 struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
   using law = distrib::elliptical_copula_distrib<E, D...>;
   using structure = typename law::structure_type;
-  static_assert(!law::precision, "a described copula has the correlation of its scores, not its inverse: take "
-                                 "mvgaussian1_distrib or mvstudent_t1_distrib");
+  static_assert(!(law::precision && law::student),
+                "a Student t copula in its precision form is not described: take mvgaussian2_distrib");
   static constexpr std::size_t n_margins = sizeof...(D);
 
   static coupling_description coupling() {
@@ -46,9 +31,9 @@ struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
     return law::student ? student_coupling(correlation) : gaussian_coupling(correlation);
   }
   static std::vector<std::vector<std::string>> parameters() { return {parameter_names<D>()...}; }
-  static law instance(const std::vector<int>& codes) {
+  static law instance(const structure_description& correlation, const std::vector<int>& codes) {
     const int dimension = static_cast<int>(codes.size());
-    return law(structure(dimension), codes.data(), dimension, inner_law<D>()...);
+    return law(structure_at<structure>::make(correlation, dimension), codes.data(), dimension, inner_law<D>()...);
   }
 };
 
@@ -60,7 +45,9 @@ struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
 /// The form serves every `copula_distrib()` with the same coupling and correlation whose margins have laws among
 /// `margins`, in any order and each as many times as needed.
 /// \tparam T The type: `elliptical_copula_distrib<E, D...>`, with `E` `mvgaussian1_distrib<S>` or
-/// `mvstudent_t1_distrib<S>` over the structure `S` of a correlation.
+/// `mvstudent_t1_distrib<S>` over the structure `S` of a correlation, or
+/// `mvgaussian2_distrib<unit_diagonal_inverse_pdmat<graph_pdmat>>` for
+/// `correlation_inverse_structure(graph_correlation(pairs))`.
 /// \tparam Lists The kinds of list to compile it for: `laplace::engine::distrib_list`.
 /// \param margins The names of the laws `D...`, in their order.
 /// \return `true`, so that a constant with static storage can call it.
@@ -95,7 +82,7 @@ bool enter_copula_form(std::vector<std::string> margins) {
       throw model_error(model_error_code::length_mismatch, {},
                         "`copula` has " + std::to_string(codes.size()) + " margins for a response of dimension " +
                             std::to_string(dimension));
-    const T instance = read::instance(codes);
+    const T instance = read::instance(law.coupling->correlation, codes);
     spec.response_dimension = dimension;
     spec.distrib = 0;
     spec.distrib_instance = engine::make_row_distrib_instance(instance);

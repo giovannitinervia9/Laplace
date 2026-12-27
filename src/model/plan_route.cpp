@@ -718,13 +718,21 @@ void plan_check::choose_options() {
   };
   candidates(*m_.distrib);
   for (const distrib_description& margin : m_.distrib->margins) candidates(margin);
+  const bool radial = entry_->name.starts_with("mvpowerexp");  // one point for all the coordinates: one remark
+  bool remarked = false;
   for (const law_row& row : rows_) {
     if (!row.parameter || row.held || row.parameter->role != described_parameter_role::law || !row.parameter->continuous_order) continue;
     if (with_break_point_ && *row.parameter->continuous_order < 2)
       refuse(code::unsupported_combination, {"response"},
              "the log-density of " + quoted(entry_->name) + " has no two continuous derivatives in " + quoted(row.name) +
                  ", which a model with a break-point term needs");
-    else
+    else if (radial) {
+      if (!remarked)
+        plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth at a row whose response equals " +
+                                "the location in every coordinate: there its gradient in the location is not finite with " +
+                                "`beta` at 1/2 or less, and its Hessian with `beta` below 1.");
+      remarked = true;
+    } else
       plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
                               ", and the steps of the fit and the Laplace approximation assume that it is.");
   }

@@ -204,8 +204,8 @@ TEST_CASE("vector law: refusals of a structure") {
     check_refused(c, "", text, [&] { lm::described_parameters(lm::mvgaussian_distrib(s), {"a", "b", "c"}); });
   };
   refused(code::unknown_name,
-          "there is no structure `ridge`; the structures are `scaled`, `diagonal`, `factor`, `unstructured` and the "
-          "correlations",
+          "there is no structure `ridge`; the structures are `scaled`, `diagonal`, `factor`, `unstructured`, "
+          "`common_scale`, `scaled_identity` and the correlations",
           {.name = "ridge"});
   const std::string levels = " is a structure of the levels of a grouping, not of the coordinates of a vector";
   refused(code::not_applicable, "`random_walk`" + levels, lm::random_walk_structure(1));
@@ -255,4 +255,64 @@ TEST_CASE("vector law: refusals of margins, properties and names") {
                              "`sd[a]`, `sd[b]`, `correlation`",
                              lm::mvgaussian_distrib().hold("nu", 4.0));
   CHECK(error.place().parameter == "nu");
+}
+
+TEST_CASE("vector law: names of precision, power exponential and graph inverse copula parameters") {
+  const names ab = {"a", "b"};
+  const names abc = {"a", "b", "c"};
+  const auto check_of_matrix = [](const lm::distrib_description& law, const names& coords) {
+    for (const auto& p : lm::described_parameters(law, coords)) {
+      const bool non_matrix =
+          p.bare_name == "mu" || p.name == "nu" || p.name == "beta" || p.name.find('.') != std::string::npos;
+      CHECK(p.of_matrix == !non_matrix);
+    }
+  };
+
+  const auto g2 = lm::mvgaussian2_distrib();
+  CHECK(name_list(g2, ab) == "a.mu b.mu root_precision[a] root_precision[b] precision_correlation");
+  check_of_matrix(g2, ab);
+
+  const auto g2u = lm::mvgaussian2_distrib(lm::unstructured_structure());
+  CHECK(name_list(g2u, ab) == "a.mu b.mu precision[1] precision[2] precision[3]");
+  check_of_matrix(g2u, ab);
+
+  const auto t2 = lm::mvstudent2_distrib(lm::scaled_identity_structure());
+  CHECK(name_list(t2, ab) == "a.mu b.mu root_precision nu");
+  check_of_matrix(t2, ab);
+
+  const auto pe = lm::mvpowerexp_distrib(lm::common_scale_structure(lm::ar1_correlation()));
+  CHECK(name_list(pe, ab) == "a.mu b.mu sd correlation beta");
+  check_of_matrix(pe, ab);
+
+  const auto g = lm::named_distrib("gaussian1");
+  const auto cop = lm::copula_distrib(
+      {g, g, g}, lm::gaussian_coupling(lm::correlation_inverse_structure(lm::graph_correlation({{1, 2}, {2, 3}}))));
+  CHECK(name_list(cop, abc) ==
+        "a.mu a.sigma b.mu b.sigma c.mu c.sigma precision_correlation[1] precision_correlation[2]");
+  check_of_matrix(cop, abc);
+}
+
+TEST_CASE("vector law: refusals of correlation_inverse and common_scale") {
+  const auto g = lm::named_distrib("gaussian1");
+  check_refused(code::unsupported_combination, "",
+                "`copula`: a Student t copula with zeros in the inverse of its correlation is not verified in this "
+                "version. Use the Gaussian copula",
+                [&] {
+                  lm::described_parameters(
+                      lm::copula_distrib({g, g}, lm::student_coupling(lm::correlation_inverse_structure(
+                                                     lm::graph_correlation({{1, 2}})))),
+                      {"a", "b"});
+                });
+  check_refused(code::unsupported_combination, "",
+                "`copula`: the inverse of its correlation takes the structure `graph_correlation` only. Without "
+                "zeros, give the correlation itself",
+                [&] {
+                  lm::described_parameters(
+                      lm::copula_distrib({g, g}, lm::gaussian_coupling(
+                                                     lm::correlation_inverse_structure(lm::ar1_correlation()))),
+                      {"a", "b"});
+                });
+  check_refused(code::missing_statement, "", "common_scale_structure: one correlation is needed", [&] {
+    lm::described_parameters(lm::mvgaussian_distrib({.name = "common_scale"}), {"a", "b", "c"});
+  });
 }

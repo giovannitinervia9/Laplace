@@ -69,8 +69,7 @@ void plan_check::find_rows() {
     row.held = &p != &exponent_ && std::ranges::none_of(free_, [&](const described_parameter& f) {
       return f.name == p.name && f.component == p.component;
     });
-    row.own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
-                    (vector_ && (!p.bare_name.empty() ? !p.location : p.name == "correlation"));
+    row.own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass || p.of_matrix;
     const bool wrote = row.said && row.said->link;
     if (row.own_scale && wrote && *row.said->link != p.default_link)
       refuse(code::unsupported_combination, {"equation of " + quoted(row.name), row.name},

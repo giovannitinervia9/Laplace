@@ -106,12 +106,42 @@ mvgaussian: continuous, values -inf to inf, start, expected information
   location: mu
   vector; one per coordinate: mu
   takes a structure
+  takes missing components
+mvgaussian2: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; mean
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+  its matrix is a precision
+  takes missing components
+mvpowerexp: continuous, values -inf to inf, start, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location
+  beta: 0 to inf, log; shape, common to the coordinates: 1 is the Gaussian, smaller values have heavier tails
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+mvpowerexp2: continuous, values -inf to inf, start, continuous order 0 in the value
+  mu: -inf to inf, identity, continuous order 0; location
+  beta: 0 to inf, log; shape, common to the coordinates: 1 is the Gaussian, smaller values have heavier tails
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+  its matrix is a precision
 mvstudent: continuous, values -inf to inf, start, expected information
   mu: -inf to inf, identity; location
   nu: 0 to inf, log; degrees of freedom, common to the coordinates
   location: mu
   vector; one per coordinate: mu
   takes a structure
+  takes missing components
+mvstudent2: continuous, values -inf to inf, start, expected information
+  mu: -inf to inf, identity; location
+  nu: 0 to inf, log; degrees of freedom, common to the coordinates
+  location: mu
+  vector; one per coordinate: mu
+  takes a structure
+  its matrix is a precision
+  takes missing components
 negbin1: discrete, values 0 to inf, start, expected information
   mu: 0 to inf, log; mean
   theta: 0 to inf, log; dispersion: the variance is mu (1 + theta)

@@ -6,7 +6,11 @@
 #   windowed, truncated                  an interval and a window per row; constant bounds
 #   inflated, adjusted                   one point of mass
 #   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain
-#   unstructured, scaled                 a vector law with a covariance matrix, or with standard deviations and correlations
+#   unstructured, scaled                 a vector law with a free matrix, or with one scale per coordinate, or one for all, and
+#                                        correlations
+#   scaledidentity, diagonal, factor     a vector law with one scale and no correlation, one scale per coordinate, factors
+#   scaledar1, scaledcompound,           a vector law with scales and a correlation of this structure
+#   scaledtoeplitz, scaledgraph
 #   breakpoint                           the law beside random break-points (the plain unit is needed too)
 #
 # A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the continuous laws that its margins may have
@@ -19,7 +23,7 @@ set(LAPLACE_LAW_UNITS default CACHE STRING
 set(LAPLACE_LAWS_CONTINUOUS beta cauchy chisq exponential gamma1 gamma2 gaussian1 gaussian2 gaussian3 gumbel invgauss laplace1
   laplace2 logistic lognormal1 lognormal2 powerexp pseudohuber skewnormal skewt student_t1 student_t2 vonmises weibull)
 set(LAPLACE_LAWS_DISCRETE bernoulli betabinom binomial geometric negbin1 negbin2 pig poisson)
-set(LAPLACE_LAWS_WITH_STRUCTURE mvgaussian mvstudent)
+set(LAPLACE_LAWS_WITH_STRUCTURE mvgaussian mvstudent mvgaussian2 mvstudent2 mvpowerexp mvpowerexp2)
 set(LAPLACE_LAWS_OF_SHARES multinomial dirichlet)
 
 set(LAPLACE_LAW_UNITS_default
@@ -56,9 +60,10 @@ endforeach()
 foreach(law IN ITEMS gaussian1 gamma1 student_t1 poisson negbin2 binomial bernoulli)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-breakpoint)
 endforeach()
-foreach(law IN LISTS LAPLACE_LAWS_WITH_STRUCTURE)
+foreach(law IN ITEMS mvgaussian mvstudent mvgaussian2 mvstudent2)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-unstructured ${law}-scaled)
 endforeach()
+list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledidentity mvstudent-scaledidentity)
 list(APPEND LAPLACE_LAW_UNITS_broad multinomial-plain dirichlet-plain)
 
 if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")
@@ -101,7 +106,7 @@ function(laplace_law_unit_source unit variable)
     configure_file(${templates}/copula_unit.cpp.in ${source} @ONLY)
     return()
   endif()
-  if(NOT unit MATCHES "^([a-z0-9_]+)-([a-z]+)([2-6]?)$")
+  if(NOT unit MATCHES "^([a-z0-9_]+)-(scaledar1|[a-z]+)([2-6]?)$")
     message(FATAL_ERROR "LAPLACE_LAW_UNITS: '${unit}' is not <law>-<kind>; the kinds are in cmake/law_units.cmake")
   endif()
   set(law ${CMAKE_MATCH_1})
@@ -113,16 +118,31 @@ function(laplace_law_unit_source unit variable)
   set(LAW_LISTS "laplace::engine::distrib_list")
   set(LAW_TYPE "")
   set(LAW_TEMPLATE law_unit)
+  set(LAW_STRUCTURES "")
   if(law IN_LIST LAPLACE_LAWS_WITH_STRUCTURE)
-    set(LAW_HEADER ${law}1)
-    if(law STREQUAL "mvstudent")
-      set(LAW_HEADER mvstudent_t1)
+    if(NOT law MATCHES "2$")  # the engine numbers both forms, by the covariance and by the precision
+      string(APPEND LAW_HEADER 1)
     endif()
+    string(REPLACE mvstudent mvstudent_t LAW_HEADER ${LAW_HEADER})
     set(D "laplace::distrib::${LAW_HEADER}_distrib")
     if(kind STREQUAL "unstructured" AND NOT K)
       set(LAW_TYPE "${D}<laplace::pdmat::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>>")
     elseif(kind STREQUAL "scaled" AND NOT K)
       set(LAW_TYPE "${D}<laplace::pdmat::unit_diagonal_scaled_pdmat<laplace::pdmat::unstructured_corr_pdmat>>")
+    elseif(kind MATCHES "^(scaledidentity|diagonal|factor|scaledar1|scaledcompound|scaledtoeplitz|scaledgraph)$" AND NOT K)
+      set(matrix_scaledidentity scaled_identity_pdmat)
+      set(matrix_diagonal diagonal_pdmat)
+      set(matrix_factor factor_analytic_pdmat)
+      set(matrix_scaledar1 ar1_pdmat)
+      set(matrix_scaledcompound compound_symmetry_pdmat)
+      set(matrix_scaledtoeplitz toeplitz_pdmat)
+      set(matrix_scaledgraph graph_pdmat)
+      set(matrix "laplace::pdmat::${matrix_${kind}}")
+      if(kind MATCHES "^scaled" AND NOT kind STREQUAL "scaledidentity")
+        set(matrix "laplace::pdmat::unit_diagonal_scaled_pdmat<${matrix}>")
+      endif()
+      set(LAW_TYPE "${D}<${matrix}>")
+      set(LAW_STRUCTURES "#include <laplace/model/register_structures.hpp>")
     endif()
   elseif(law IN_LIST LAPLACE_LAWS_OF_SHARES)
     if(kind STREQUAL "plain" AND NOT K)

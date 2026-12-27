@@ -1030,6 +1030,22 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       AND "poisson-regime3" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
   endif()
+  # the laws of a vector: a test is named with the units that it fits and is left out without them
+  foreach(test "common_scale:mvgaussian-scaled" "identity:mvgaussian-scaledidentity,mvstudent-scaledidentity,mvgaussian-scaled"
+      "precision:mvgaussian2-unstructured,mvgaussian2-scaled,mvstudent2-scaled,mvstudent-scaled,mvgaussian-unstructured"
+      "powerexp:mvpowerexp-scaled,mvpowerexp2-scaled,mvgaussian-scaled"
+      "structures:mvgaussian-diagonal,mvgaussian-factor,mvgaussian-scaledar1,mvgaussian-scaledcompound,mvgaussian-scaledtoeplitz,mvgaussian-scaledgraph")
+    string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
+    set(name ${CMAKE_MATCH_1})
+    string(REPLACE "," ";" units ${CMAKE_MATCH_2})
+    list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
+    if(NOT units)
+      list(APPEND laplace_tests_fit_sources model/test_fit_vector_${name}.cpp)
+    endif()
+  endforeach()
+  if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
+    list(APPEND laplace_tests_fit_sources model/test_fit_copula_graph.cpp)
+  endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws

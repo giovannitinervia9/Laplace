@@ -166,8 +166,8 @@ void plan_check::choose_form() {
     law.form = form_text(choice.form.form);
     law.cost = choice.cost;
     law.held_by_offset = choice.held_by_offset;
-    // the expected information of a law without its own is computed by sums or integrals; these two have neither
-    law.expected_information = !choice.form.form.windowed && !entry_->takes_margins;
+    // a scalar law without an expected information of its own has it by sums or integrals; a vector law does not
+    law.expected_information = !choice.form.form.windowed && (!entry_->vector || entry_->has_expected_info);
     if (!law.expected_information &&
         (options_.determinant_information == information_kind::expected || options_.inner_curvature == curvature_kind::expected))
       refuse(code::unsupported_combination, {},
@@ -253,7 +253,7 @@ void plan_check::refuse_combinations() {
     refuse(code::unsupported_combination, {},
            "the law of a vector takes one smooth of a value in this version, and the model has " +
                std::to_string(value_smooths_));
-  if (!entry_->takes_structure || (m_.distrib->structure && m_.distrib->structure->name == "unstructured")) return;
+  if (!entry_->takes_missing_components || (m_.distrib->structure && m_.distrib->structure->name == "unstructured")) return;
   for (const std::int64_t row : kept_)
     for (const std::string& column : m_.response->columns)
       if (std::isnan(numbers(column)[static_cast<std::size_t>(row)]))

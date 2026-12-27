@@ -79,6 +79,9 @@ struct distrib_catalogue_entry {
   bool vector = false;           ///< the value is a vector; the ends of the values are those of each coordinate
   bool takes_structure = false;  ///< vector laws: the law has a matrix, whose structure the description gives
   bool takes_margins = false;    ///< vector laws: the coordinates have laws of their own, joined by a copula
+  bool matrix_is_precision = false;  ///< vector laws: the matrix is the inverse of the covariance or scale matrix
+  /// vector laws: with unstructured_structure(), a row may miss some of its components
+  bool takes_missing_components = false;
   /// Its compiled forms, those with the same `form` from the one that does least; add_form() enters them.
   std::vector<distrib_compiled_form> forms;
   bool operator==(const distrib_catalogue_entry&) const = default;
@@ -157,6 +160,8 @@ struct described_parameter : distrib_parameter {
   int component = 0;  ///< the component or state it belongs to, counted from one; 0: the law has no components
   int to = 0;         ///< transition: the state moved to, counted from one; 0 for the other roles
   std::string bare_name{};  ///< the name that addresses all the copies together; empty: `name` is the only one
+  /// it is one of the numbers of the matrix of a vector law, or of the correlation of a copula
+  bool of_matrix = false;
   bool operator==(const described_parameter&) const = default;
 };
 

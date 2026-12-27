@@ -4,7 +4,6 @@
 #include "coefficient_curvature.hpp"
 #include "../engine_map.hpp"
 #include "../lower_latent.hpp"
-#include "../structure_parameters.hpp"
 
 #include <laplace/model/block_penalties.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
@@ -66,13 +65,18 @@ std::optional<block_law_table> response_matrix(const distrib_description& law, c
   if (law.coupling) structure = law.coupling->correlation;
   else if (entry.takes_structure) structure = law.structure.value_or(scaled_structure(unstructured_correlation()));
   else return std::nullopt;
-  std::vector<described_parameter> list;
-  detail_structure::add_structure(list, structure, columns);
+  distrib_description bare = law;  // a held number of the matrix keeps its place
+  bare.parameters.clear();
+  std::vector<described_parameter> list = described_parameters(bare, columns);
+  std::erase_if(list, [](const described_parameter& p) { return !p.of_matrix; });
+  const bool precision = entry.matrix_is_precision || structure.name == "correlation_inverse";
   // Do not call describe_block_law(): it replaces the structure of two coordinates by another one, and here the matrix
   // must be the one that the compiled law has.
   block_law_table table;
   table.coordinates = columns;
-  table.laws.push_back(block_law_entry{.form = block_law_form::elliptical, .law = "mvgaussian1", .structure = std::move(structure)});
+  table.laws.push_back(block_law_entry{.form = block_law_form::elliptical,
+                                       .law = precision ? "mvgaussian2" : "mvgaussian1",
+                                       .structure = std::move(structure)});
   for (const described_parameter& p : list) {
     block_hyperparameter h;
     static_cast<described_parameter&>(h) = p;

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -27,7 +28,13 @@ inline described_parameter structure_parameter(std::string name, std::string bar
                                                std::string meaning) {
   described_parameter p{{std::move(name), lower, infinity, false, std::move(link), std::move(meaning)}};
   p.bare_name = std::move(bare);
+  p.of_matrix = true;
   return p;
+}
+
+inline void add_common_scale(std::vector<described_parameter>& table) {
+  table.push_back(structure_parameter("sd", "", 0.0, log_map(),
+                                      "scale common to the coordinates, the standard deviation if the law is Gaussian"));
 }
 
 // one standard deviation per coordinate
@@ -112,6 +119,13 @@ inline void add_structure(std::vector<described_parameter>& table, const structu
       throw model_error(model_error_code::missing_statement, {}, "scaled_structure: one correlation is needed");
     add_scales(table, "sd", scale, coordinates);
     add_correlation(table, s.correlation.front(), coordinates);
+  } else if (s.name == "common_scale") {
+    if (s.correlation.size() != 1)
+      throw model_error(model_error_code::missing_statement, {}, "common_scale_structure: one correlation is needed");
+    add_common_scale(table);
+    add_correlation(table, s.correlation.front(), coordinates);
+  } else if (s.name == "scaled_identity") {
+    add_common_scale(table);
   } else if (s.name == "diagonal") {
     add_scales(table, "sd", scale, coordinates);
   } else if (s.name == "unstructured") {
@@ -141,10 +155,37 @@ inline void add_structure(std::vector<described_parameter>& table, const structu
   } else if (s.name.ends_with("_correlation")) {  // a matrix with ones on its diagonal
     add_correlation(table, s, coordinates);
   } else {
-    throw model_error(model_error_code::unknown_name, {},
-                      "there is no structure " + quoted(s.name) + "; the structures are " +
-                          listed_names({"diagonal", "factor", "scaled", "unstructured"}, s.name) +
-                          " and the correlations");
+    throw model_error(
+        model_error_code::unknown_name, {},
+        "there is no structure " + quoted(s.name) + "; the structures are " +
+            listed_names({"common_scale", "diagonal", "factor", "scaled", "scaled_identity", "unstructured"}, s.name) +
+            " and the correlations");
+  }
+}
+
+// In a law whose matrix is a precision the same numbers are other quantities, and have other names; but the scales over a
+// matrix whose inverse has unit diagonal are the standard deviations of the coordinates, and keep theirs.
+inline void name_as_precision(std::vector<described_parameter>& table, bool inverse_scales = false) {
+  static const std::map<std::string, std::pair<std::string, std::string>> names = {
+      {"sd", {"root_precision", "square root of the diagonal of the precision matrix"}},
+      {"correlation", {"precision_correlation", ""}},
+      {"covariance", {"precision", ""}},
+      {"loading", {"precision_loading", ""}},
+      {"unique_sd", {"unique_root_precision", "square root of the precision that the factors leave"}}};
+  for (described_parameter& p : table) {
+    const std::string old = p.name.substr(0, p.name.find('['));
+    if (inverse_scales && old == "sd") continue;
+    const auto& [name, meaning] = names.at(old);
+    const std::string label = p.name.substr(old.size());
+    p.name = name + label;
+    if (!p.bare_name.empty()) p.bare_name = name;
+    if (old == "correlation")
+      p.meaning +=
+          ", in the precision scaled to ones on its diagonal, whose entries are minus the partial correlations";
+    else if (meaning.empty())
+      p.meaning += "; the matrix is the precision";
+    else
+      p.meaning = (label.empty() ? "" : label.substr(1, label.size() - 2) + ": ") + meaning;
   }
 }
 

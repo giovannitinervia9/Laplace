@@ -34,17 +34,38 @@ distrib_catalogue_entry vector_entry(std::string name, double lower, double uppe
   return e;
 }
 
+void add_matrix_pair(distrib_catalogue_entry entry) {
+  distrib_catalogue_entry precision = entry;
+  precision.name += "2";
+  precision.matrix_is_precision = true;
+  distrib_catalogue().add(std::move(entry));
+  distrib_catalogue().add(std::move(precision));
+}
+
 bool enter_vector_laws() {
   distrib_catalogue_entry gaussian = vector_entry("mvgaussian", -inf, inf);
   gaussian.parameters = {per_coordinate("mu", "mean")};
   gaussian.takes_structure = gaussian.has_start_value = gaussian.has_expected_info = true;
-  distrib_catalogue().add(std::move(gaussian));
+  gaussian.takes_missing_components = true;
+  add_matrix_pair(std::move(gaussian));
 
   distrib_catalogue_entry student = vector_entry("mvstudent", -inf, inf);
   student.parameters = {per_coordinate("mu", "location"),
                         {"nu", 0.0, inf, false, log_map(), "degrees of freedom, common to the coordinates"}};
   student.takes_structure = student.has_start_value = student.has_expected_info = true;
-  distrib_catalogue().add(std::move(student));
+  student.takes_missing_components = true;
+  add_matrix_pair(std::move(student));
+
+  distrib_parameter powerexp_mu = per_coordinate("mu", "location");
+  powerexp_mu.continuous_order = 0;
+  distrib_catalogue_entry powerexp = vector_entry("mvpowerexp", -inf, inf);
+  powerexp.parameters = {
+      std::move(powerexp_mu),
+      {"beta", 0.0, inf, false, log_map(),
+       "shape, common to the coordinates: 1 is the Gaussian, smaller values have heavier tails"}};
+  powerexp.takes_structure = powerexp.has_start_value = true;
+  powerexp.value_continuous_order = 0;
+  add_matrix_pair(std::move(powerexp));
 
   distrib_catalogue_entry multinomial = vector_entry("multinomial", 0.0, inf);
   multinomial.kind = distrib_value_kind::discrete;
