@@ -13,4 +13,9 @@ namespace laplace::model::detail_fit {
 std::vector<std::vector<double>> category_probabilities(const lowered_model& fitted,
                                                         const std::vector<std::vector<double>>& read);
 
+// Their derivatives in the parameters on row i, given the probabilities: a row per category, a number per parameter.
+std::vector<double> category_probability_derivatives(const lowered_model& fitted,
+                                                     const std::vector<std::vector<double>>& read,
+                                                     const std::vector<std::vector<double>>& probabilities, std::size_t i);
+
 }  // namespace laplace::model::detail_fit

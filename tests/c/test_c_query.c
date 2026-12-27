@@ -31,6 +31,8 @@ static const struct {
     {ASK("criterion_covariance"), 0},
     {ASK_WITH("fitted_values", "\"quantities\": [\"parameters\", \"link_values\"]"), 0},
     {ASK_WITH("prediction", "\"effects\": \"at_zero\", \"new_levels\": \"at_zero\", \"missing\": \"drop_rows\""), 1},
+    {ASK_WITH("prediction", "\"standard_errors\": true"), 1},
+    {ASK_WITH("prediction", "\"covariance\": \"conditional\""), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\""), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\", \"covariance\": \"conditional\""), 1},
     {ASK("degrees_of_freedom"), 0},

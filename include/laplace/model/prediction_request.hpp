@@ -2,6 +2,7 @@
 // library and laplace/model/.
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include <laplace/engine/interval_request.hpp>
@@ -60,6 +61,8 @@ struct prediction_request {
   effect_reading effects = effect_reading::conditional;  ///< how the effects of the levels are read
   new_level_rule new_levels = new_level_rule::refuse;   ///< a level that the fit does not have; with `effects` at zero no level is refused
   missing_rule missing = missing_rule::refuse;          ///< a row with a missing value; `drop_rows` gives a row of NaN in its place, the other two refuse it
+  bool standard_errors = false;                         ///< whether every quantity also has a standard error
+  std::optional<engine::covariance_kind> covariance{};  ///< what the standard errors take as known, and asks for them; empty: as fitted_model::coefficient_table()
 };
 
 /// \ingroup model_after_fit

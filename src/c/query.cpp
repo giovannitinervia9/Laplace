@@ -206,6 +206,8 @@ tables prediction(json_object& request, const question_context& c) {
   if (const auto at = request.find("missing"))
     r.missing = read_choice<lm::missing_rule>(
         *at, {{"refuse", lm::missing_rule::refuse}, {"drop_rows", lm::missing_rule::drop_rows}});
+  if (const auto at = request.find("standard_errors")) r.standard_errors = read_bool(*at);
+  r.covariance = covariance_kind_of(request);
   request.finish();
   return one_table("prediction", c.fit().predict(*c.new_data, r));
 }

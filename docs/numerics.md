@@ -24585,3 +24585,17 @@ In the first fit twice the rise of the criterion is 0.06668 at 1 - rho = 2.6e-4 
 **Tests.** `tests/model/test_inference_profile.cpp`: the second fit, by both functions. It fails with the code before.
 
 **Open.** No test reaches `no_fit_beyond`.
+
+## The standard errors of a prediction (2026-12-27)
+
+**What.** `src/model/after_fit/row_gradients.cpp`, `prediction.cpp` and `standard_errors()` in `term_curve.cpp`; `engine/unit_value_derivatives.hpp`. For a quantity q of a row the error is sqrt(g' C g), with g the derivative of q in the coefficients x and C the covariance of the coefficients: P, the inverse of the curvature of the integrated coefficients, plus J W J' for the numbers on the criterion.
+
+**How.** g is a list of the coefficients that the row reads. Where a parameter is a linear predictor, or a link of one, the row of the design is multiplied by the derivative of the link on the host. Where it has a formula, a curve or a smooth of a value, one kernel gives the derivatives in the linear predictors and in the value of each smooth, by the forward pass to order one, followed back from the last smooth to the first. Correlations, shares and probabilities of categories multiply these by their own derivatives in the parameters.
+
+g' P g is read from the selected inverse of the factor, which has the entries of P for every pair of coefficients that a row of the fit reads together. A pair outside it, which a new row can read, costs one solution of the system for that row. Before, the errors of `term_table()` made a whole column of P for each coefficient read: 8 n^2 bytes for a table that reads n coefficients, 3.2 GB for 20000.
+
+A row that reads a coefficient on the criterion has J W J' under the conditional kind too, also where the weight of the coefficient is zero. The rows of one table are then of one kind, and the error of a smooth beside such a coefficient does not depend on the function of the basis that was left out.
+
+**Tests.** Against derivatives of `predict()` by differences of fourth order in the coefficients of the fit, and a matrix P inverted in the test: the largest relative differences are 5.9e-13 for the derivatives of the engine and 9.1e-12 for the standard errors, over effects of a grouping, smooths, a constant on the criterion, a curve, smooths of a value and of a curve, correlations, weights of components and categories in order. For the average subject of a fit with break-points by subject the reference is written from the covariance of the shared coefficients, within 2.8e-17.
+
+**Open.** The break-points of one subject have no error: it needs the covariance of the effects of the subject with the shared coefficients.

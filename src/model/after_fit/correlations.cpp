@@ -114,6 +114,23 @@ std::vector<numbers> correlations_of_rows(const lowered_model& model, const bloc
   return out;
 }
 
+numbers correlation_derivatives(const lowered_model& model, const block_law_table& matrix, const std::vector<numbers>& read,
+                                std::size_t i) {
+  const std::size_t d = matrix.coordinates.size(), n = read.size();
+  std::vector<std::size_t> place;
+  numbers free;
+  for (const block_hyperparameter& h : matrix.hyperparameters)
+    place.push_back(parameter_index(model, h.name)), free.push_back(read[place.back()][i]);
+  numbers out(d * (d - 1) / 2 * n, 0.0);
+  for (std::size_t k = 0; k < place.size(); ++k) {
+    const numbers dr = correlation_d1_of_block(matrix, free, static_cast<int>(k));
+    std::size_t pair = 0;
+    for (std::size_t r = 1; r < d; ++r)
+      for (std::size_t c = 0; c < r; ++c) out[pair++ * n + place[k]] += dr[r * d + c];
+  }
+  return out;
+}
+
 }  // namespace detail_fit
 
 result_table fitted_model::correlation_table() const {

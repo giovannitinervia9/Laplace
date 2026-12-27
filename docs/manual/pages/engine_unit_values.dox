@@ -73,6 +73,18 @@ A condition of probability 0 gives NaN and not 0. This is the case of `component
 
 The probabilities are those of the model at the coordinates \f$x\f$. When \f$x\f$ is an estimate they do not contain its uncertainty, the smoothed ones included.
 
+### Derivatives of the parameters
+
+\ref laplace::engine::row_model_value_derivatives "row_model_value_derivatives()" gives the first derivatives of the parameters \f$\theta_{ij}\f$ of every unit, through all the nodes of the model. `in_predictor` holds \f$\partial \theta_{ij} / \partial \eta_{ir}\f$, in the linear predictor \f$r\f$. For a smooth of a value, \f$\zeta_{is} = b(u_{is})^\top c_s\f$ with argument \f$u_{is}\f$, basis \f$b\f$ and coefficients \f$c_s\f$, `in_smooth` holds \f$\partial \theta_{ij} / \partial \zeta_{is}\f$ with the argument fixed, so that
+
+\f[
+\frac{\partial \theta_{ij}}{\partial c_{sk}} = \frac{\partial \theta_{ij}}{\partial \zeta_{is}}\, b_k(u_{is}) ,
+\f]
+
+and `basis_row` holds the \f$b_k(u_{is})\f$ that differ from zero, from the coordinate `first_coordinate` on. What the coefficients of the predictors change through the argument of a smooth is in `in_predictor`, also when the argument of a smooth contains another smooth.
+
+The function evaluates no law, so it takes no list. It refuses a model with a recursion, whose parameters depend on the earlier units, and a vector response with more parameters, predictors or nodes than one response can have.
+
 ### Lists, charts and refusals
 
 One kernel serves every kind of model, over the blocks of the model and on the scratch buffer of the row passes. A smooth of a moving value, a response through a node and a latent class therefore need no list of their kind. A recursion needs a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list", or for a hidden chain a \ref laplace::engine::hidden_chain_distrib_list "hidden_chain_distrib_list", because the pass that filters its states runs first. The list can be \ref laplace::engine::law_table "law_table", for a model that carries its law; the law must then compile everything that the model needs, a smooth included, as for the other passes (\ref engine_law_table).

@@ -91,4 +91,22 @@ std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parame
   return read;
 }
 
+numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, const std::vector<numbers>& read,
+                            const std::vector<numbers>& natural, std::size_t i) {
+  const std::size_t n = read.size();
+  const auto of_one_set = [&](const lowered_parameter& a, const lowered_parameter& b) {
+    return a.free_scale && b.free_scale && a.link.name == "alr" && b.link.name == "alr" &&
+           of_components(a) == of_components(b) && (of_components(a) || a.component == b.component);
+  };
+  numbers d(n * n, 0.0);
+  for (std::size_t p = 0; p < n; ++p) {
+    d[p * n + p] = !parameters[p].free_scale             ? 1.0
+                   : parameters[p].link.name == "alr" ? natural[p][i]
+                                                      : link_value(parameters[p].link, read[p][i]).derivative;
+    for (std::size_t q = 0; q < n; ++q)
+      if (of_one_set(parameters[p], parameters[q])) d[p * n + q] -= natural[p][i] * natural[q][i];
+  }
+  return d;
+}
+
 }  // namespace laplace::model::detail_fit

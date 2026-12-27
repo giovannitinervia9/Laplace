@@ -222,47 +222,28 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
   if (f.certificate.state == certificate_state::not_converged) return out;
   const bool joint = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
   if (joint && !has_criterion_uncertainty(f)) return out;
-  std::set<int> read;
-  for (const weights& w : rows)
-    for (const auto& [j, v] : w)
-      if (v != 0.0 && f.roles[static_cast<std::size_t>(j)]) read.insert(j);
   const numbers& error = f.conditional_errors;  // NaN: the coefficient has no variance of either kind
-
-  std::map<int, numbers> covariance;  // a column of P for each integrated coefficient that the rows read
-  const auto integrated = [&](int j) { return f.roles[static_cast<std::size_t>(j)] == coordinate_role::integrated; };
-  try {
-    std::optional<detail_fit::coefficient_curvature> curvature;
-    for (const int j : read) {
-      if (!integrated(j) || std::isnan(error[static_cast<std::size_t>(j)])) continue;
-      if (!curvature) curvature.emplace(f);
-      numbers one(f.x.size(), 0.0);
-      one[static_cast<std::size_t>(j)] = 1.0;
-      const numbers p = curvature->inverse_times(std::move(one));
-      for (const int k : read) covariance[j].push_back(p[static_cast<std::size_t>(k)]);
-    }
-  } catch (const model_error&) {
-    return out;  // no factor, or a sum of coefficients at its kink
-  }
-
+  std::optional<detail_fit::coefficient_curvature> curvature;
+  bool no_curvature = false;
   const std::size_t outer = f.u.size();
   for (std::size_t i = 0; i < rows.size(); ++i) {
     double v = 0.0;
-    bool exists = true, with_u = joint;
+    bool exists = true, with_u = joint, integrated = false;
     for (const auto& [j, a] : rows[i]) {
-      if (a == 0.0 || !f.roles[static_cast<std::size_t>(j)]) continue;
+      const auto& role = f.roles[static_cast<std::size_t>(j)];
+      if (role == coordinate_role::on_criterion) with_u = true;  // where its weight is zero too: one kind for all the rows
+      if (a == 0.0 || !role) continue;
       exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
-      if (!exists) break;
-      if (!integrated(j)) {
-        with_u = true;
-        continue;
-      }
-      for (std::size_t k = 0; const int other : read) {
-        const auto b = rows[i].find(other);
-        if (b != rows[i].end()) v += a * b->second * covariance[j][k];
-        ++k;
-      }
+      if (role == coordinate_role::integrated) integrated = true;
     }
     if (!exists || (with_u && f.mode_derivative.empty())) continue;
+    if (integrated && !curvature && !no_curvature) try {
+        curvature.emplace(f);
+      } catch (const model_error&) {  // no factor, or a sum of coefficients at its kink
+        no_curvature = true;
+      }
+    if (integrated && no_curvature) continue;
+    if (integrated) v = curvature->quadratic_form(rows[i]);
     if (with_u) {
       numbers slope(outer, 0.0);
       for (std::size_t a = 0; a < outer; ++a)
@@ -270,9 +251,17 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
       for (std::size_t a = 0; a < outer; ++a)
         for (std::size_t b = 0; b < outer; ++b) v += slope[a] * f.criterion_covariance[b * outer + a] * slope[b];
     }
-    out[i] = std::sqrt(v);
+    out[i] = std::sqrt(std::max(v, 0.0));  // below zero by rounding only
   }
   return out;
+}
+
+covariance_kind error_kind(const fitted_model_data& f, std::optional<covariance_kind> asked) {
+  if (asked == covariance_kind::with_criterion_uncertainty)
+    refuse_break_points(f, "a standard error with the uncertainty of the numbers on the criterion",
+                        "Ask for the covariance of kind `conditional`");
+  return asked.value_or(f.criterion.kind == criterion_kind::marginal_likelihood ? covariance_kind::conditional
+                                                                                : covariance_kind::with_criterion_uncertainty);
 }
 
 }  // namespace detail_fit
@@ -344,11 +333,7 @@ result_table break_point_curve(const fitted_model_data& f, const lowered_break_p
 result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid,
                                       std::optional<covariance_kind> asked) const {
   const fitted_model_data& f = *data_;
-  if (asked == covariance_kind::with_criterion_uncertainty)
-    refuse_break_points(f, "a standard error with the uncertainty of the numbers on the criterion",
-                        "Ask for the covariance of kind `conditional`");
-  const covariance_kind kind = asked.value_or(f.lowered.break_points.empty() ? covariance_kind::with_criterion_uncertainty
-                                                                             : covariance_kind::conditional);
+  const covariance_kind kind = detail_fit::error_kind(f, asked);
   for (const lowered_break_point& b : f.lowered.break_points)
     if (b.equation == equation && b.term == term) return break_point_curve(f, b, grid);
   const lowered_term& t = find_term(f.lowered, equation, term);

@@ -827,7 +827,7 @@ if(TARGET laplace_formula)
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
-    engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp
+    engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp engine/test_unit_value_derivatives.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_formula_program_rule.cpp
     engine/test_recursion_formula_node.cpp
     engine/test_recursion_state_formula.cpp engine/test_recursion_state_formula_outer.cpp
@@ -1023,7 +1023,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp
     model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
-    model/test_joint_covariance.cpp
+    model/test_joint_covariance.cpp model/test_prediction_errors.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp
@@ -1042,7 +1042,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
     if(TARGET laplace_formula)
-      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp model/test_fit_predicted_start.cpp
+      list(APPEND laplace_tests_fit_sources model/test_prediction_errors_nodes.cpp model/test_fit_curves.cpp model/test_fit_predicted_start.cpp
         model/test_fit_value_smooth_by.cpp)
       if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
         list(APPEND laplace_tests_fit_sources model/test_fit_shared_constant.cpp)
@@ -1061,7 +1061,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
-      model/test_fit_break_point_twin.cpp model/test_fit_break_point_new_rows.cpp model/test_save_break_points.cpp)
+      model/test_fit_break_point_twin.cpp model/test_fit_break_point_new_rows.cpp model/test_save_break_points.cpp
+      model/test_prediction_errors_break_points.cpp)
   endif()
   foreach(law IN ITEMS gaussian1 poisson gamma1 student_t1 negbin2 binomial bernoulli)
     if("${law}-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
@@ -1095,6 +1096,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_ordinal_predictions.cpp)
   if(NOT "ordinal-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_ordinal_inst.cpp)
+  endif()
+  if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_prediction_errors_laws.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})

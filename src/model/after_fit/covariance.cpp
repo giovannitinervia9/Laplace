@@ -10,6 +10,7 @@
 #include <new>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -76,6 +77,28 @@ std::vector<double> coefficient_curvature::inverse_times(std::vector<double> w) 
   factor_.solve(w.data());
   clear();
   return w;
+}
+
+double coefficient_curvature::quadratic_form(const std::map<int, double>& w) {
+  if (!has_selected_inverse_) has_selected_inverse_ = factor_.compute_selected_inverse();
+  std::vector<std::pair<int, double>> read;
+  for (const auto& [j, v] : w)
+    if (v != 0.0 && !left_out_[static_cast<std::size_t>(j)]) read.emplace_back(j, v);
+  try {
+    double sum = 0.0;
+    for (std::size_t a = 0; a < read.size(); ++a)
+      for (std::size_t b = 0; b <= a; ++b)
+        sum += (a == b ? 1.0 : 2.0) * read[a].second * read[b].second *
+               factor_.selected_inverse_entry(read[a].first, read[b].first);
+    return sum;
+  } catch (const std::out_of_range&) {  // two coefficients that no row of the fit reads together
+    numbers p(left_out_.size(), 0.0);
+    for (const auto& [j, v] : read) p[static_cast<std::size_t>(j)] = v;
+    p = inverse_times(std::move(p));
+    double sum = 0.0;
+    for (const auto& [j, v] : read) sum += v * p[static_cast<std::size_t>(j)];
+    return sum;
+  }
 }
 
 std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_data& f, std::size_t j) {

@@ -22,4 +22,8 @@ std::vector<numbers> link_values_of_rows(const lowered_model& model, const numbe
 // The parameters on their natural scale, from what the law reads.
 std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parameters, std::vector<numbers> read);
 
+// The derivatives of the natural parameters of row i, `natural`, in what the law reads, `read`: a square matrix by rows.
+numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, const std::vector<numbers>& read,
+                            const std::vector<numbers>& natural, std::size_t i);
+
 }  // namespace laplace::model::detail_fit

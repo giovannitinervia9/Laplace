@@ -22,5 +22,8 @@ std::optional<block_law_table> response_matrix(const distrib_description& law, c
 std::vector<std::pair<std::string, std::string>> correlation_pairs(const block_law_table& table);
 // The correlations of the response, by pair and then by row, from the parameters as the law reads them, by parameter and then by row.
 std::vector<numbers> correlations_of_rows(const lowered_model& model, const block_law_table& matrix, const std::vector<numbers>& read);
+// Their derivatives in the parameters on row i: a row per pair, a number per parameter.
+numbers correlation_derivatives(const lowered_model& model, const block_law_table& matrix, const std::vector<numbers>& read,
+                                std::size_t i);
 
 }  // namespace laplace::model::detail_fit

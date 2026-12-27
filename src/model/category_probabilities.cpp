@@ -70,4 +70,35 @@ std::vector<std::vector<double>> category_probabilities(const lowered_model& fit
                     "Ask for the parameters");
 }
 
+std::vector<double> category_probability_derivatives(const lowered_model& fitted,
+                                                     const std::vector<std::vector<double>>& read,
+                                                     const std::vector<std::vector<double>>& probabilities, std::size_t i) {
+  const std::size_t P = read.size(), K = P + 1;
+  std::vector<double> out(K * P);
+  if (!detail_ordinal::is_ordinal(fitted.law)) {  // multinomial: d p_k / d eta_p = p_k (1{k is the category of p} - p_p)
+    const std::vector<std::string>& coords = fitted.response_coordinates;
+    const std::string& reference = fitted.law.reference.empty() ? coords.back() : fitted.law.reference;
+    std::vector<std::size_t> category;  // of each parameter
+    for (std::size_t k = 0; k < K; ++k)
+      if (coords[k] != reference) category.push_back(k);
+    for (std::size_t k = 0; k < K; ++k)
+      for (std::size_t p = 0; p < P; ++p)
+        out[k * P + p] = probabilities[k][i] * ((category[p] == k ? 1.0 : 0.0) - probabilities[category[p]][i]);
+    return out;
+  }
+  const ordinal_options o = detail_ordinal::options_of(fitted.law);
+  const distrib::mv_unit_kernel<distrib::ordinal_distrib> law(distrib::ordinal_distrib(
+      static_cast<int>(K), o.type, detail_lowering::engine_map(o.link).map, o.reverse, 0.0));
+  std::vector<double> eta(P), y(K), work(static_cast<std::size_t>(law.scratch_size(1, 0)));
+  for (std::size_t p = 0; p < P; ++p) eta[p] = read[p][i];
+  for (std::size_t k = 0; k < K; ++k) {
+    y.assign(K, 0.0);
+    y[k] = 1.0;
+    const auto unit = law.prepare(y.data(), eta.data(), 1, 0, work.data());
+    law.d1(unit, &out[k * P]);  // of the log-probability; zero outside the domain, where the probability is NaN
+    for (std::size_t p = 0; p < P; ++p) out[k * P + p] *= probabilities[k][i];
+  }
+  return out;
+}
+
 }  // namespace laplace::model::detail_fit

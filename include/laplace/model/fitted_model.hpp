@@ -304,6 +304,9 @@ class fitted_model {
   named_covariance criterion_covariance() const;
   /// \brief The law of each row of the data of the fit, one row for each of them, in their order; NaN for a row that the
   ///   fit did not use.
+  ///
+  /// It has no standard errors, which need the explanatory variables, and a fit does not keep them: predict() on the data of
+  /// the fit has them.
   /// \param quantities What to give; empty: predicted_parameters().
   /// \throw laplace::model::model_error If predicted_correlations() is asked for and the law of the response has no
   ///   correlations (code `not_applicable`).
@@ -311,11 +314,21 @@ class fitted_model {
   /// \brief The law of each row of new data, one row for each of them, in their order.
   ///
   /// The new data need the explanatory variables, the groupings and the data of the law, not the response.
+  ///
+  /// With `standard_errors`, or a `covariance`, every column `q` has a column `q.standard_error` after all of them; then
+  /// come `covariance`, the kind, and `no_error_because`, which says why one of the columns
+  /// has none on the row. A quantity \f$q\f$ is a function of
+  /// the coefficients \f$x\f$, and its standard error is \f$(g^\top C g)^{1/2}\f$, with \f$g = \partial q / \partial x\f$ and
+  /// \f$C\f$ the covariance() of the kind: exact for a linear predictor, of first order for the others. An effect read at zero
+  /// has no uncertainty, so the standard error is that of the centre of its law. What reads a
+  /// coefficient on the criterion has the error of `with_criterion_uncertainty` under both kinds. There is none for what reads
+  /// the break-points of a subject.
   /// \param data The new data.
   /// \param request What to compute.
   /// \throw laplace::model::model_error What lower_new_rows() refuses: a column that is missing or of another kind, a
   ///   missing value, a new level, a model with a recursion or with hidden states; or if predicted_correlations() is
-  ///   asked for and the law of the response has no correlations (code `not_applicable`).
+  ///   asked for and the law of the response has no correlations (code `not_applicable`), or if the uncertainty of the
+  ///   numbers on the criterion is asked for by name after a fit with break-points of each subject (`not_applicable`).
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
   /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.
   ///

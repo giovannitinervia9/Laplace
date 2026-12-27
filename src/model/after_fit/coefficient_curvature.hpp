@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <map>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,11 +22,14 @@ class coefficient_curvature {
   explicit coefficient_curvature(const fitted_model_data& fit);
   // P w
   std::vector<double> inverse_times(std::vector<double> w) const;
+  // w' P w
+  double quadratic_form(const std::map<int, double>& w);
   // the diagonal of P times `information`
   std::vector<double> degrees_of_freedom(const engine::symmetric_entries& information);
 
  private:
   std::vector<char> left_out_;
+  bool has_selected_inverse_ = false;
   sparse::sparse_ldlt factor_;
 };
 
@@ -41,5 +46,8 @@ bool has_criterion_uncertainty(const fitted_model_data& fit);
 // J W J' added where one of the coordinates is on the criterion.
 std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows,
                                     covariance_kind kind);
+
+// The kind of the standard errors when `asked` is empty; refuses the joint one for break-points by subject.
+covariance_kind error_kind(const fitted_model_data& fit, std::optional<covariance_kind> asked);
 
 }  // namespace laplace::model::detail_fit

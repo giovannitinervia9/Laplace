@@ -60,7 +60,7 @@ To check the numerical error, the engine estimates again at the end of the searc
 
 ## New rows and the curve of the term
 
-`predict()` places the break-points of a new row with its own explanatory variables. A row of a subject of the fit adds the deviations of that subject, those of `effect_table()`; with `effect_reading::at_zero` the deviations are zero, and the row belongs to the average subject. A subject that the fit does not have, or that had no rows in it, follows `new_levels` (\ref model_after_fit "after a fit").
+`predict()` places the break-points of a new row with its own explanatory variables. A row of a subject of the fit adds the deviations of that subject, those of `effect_table()`; with `effect_reading::at_zero` the deviations are zero, and the row belongs to the average subject. A subject that the fit does not have, or that had no rows in it, follows `new_levels` (\ref model_after_fit "after a fit"). A row of the average subject has standard errors, of the kind `conditional`; a quantity that reads the break-points of one subject has none, for the reason given below for its curve.
 
 `term_table()` gives the curve of the term on a grid with the column of the term and the explanatory variables of its equations. If the grid also has the column of the subjects, each row is on the curve of the subject that it names; otherwise it is on that of the average subject.
 
