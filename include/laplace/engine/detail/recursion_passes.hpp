@@ -24,6 +24,7 @@
 #include <laplace/engine/recursion_step.hpp>
 #include <laplace/engine/row_kernels.hpp>
 
+#include <type_traits>
 #include <vector>
 
 namespace laplace::engine::detail_recursion {
@@ -699,32 +700,39 @@ constexpr int regime_mixture_states() {
   else return 0;
 }
 
-// a regime chain of 3 or 4 states over D may have 5 to 8 linear predictors: only such a distrib compiles those passes
-template <class D>
-constexpr bool regime_wide_distrib() {
-  if constexpr (has_mixture_components<D>) return D::n_components >= 3;
-  else return false;
-}
-
 // no pass of the vector route is compiled for distrib D at R linear predictors
 [[noreturn]] inline void refuse_predictor_count(int R) {
   refuse_recursion("no pass is compiled for " + std::to_string(R) +
-                   " linear predictors with this distrib: more than 4 need a regime chain of 3 or 4 states");
+                   " linear predictors with this distrib: more than 4 need a specialization of recursion_max_predictors "
+                   "for it, up to 8");
+}
+
+// calls f(std::integral_constant<int, E>{}) with E = R, one of the numbers of predictors compiled for D on the vector
+// route, and refuses any other R
+template <class D, int E = 1, class F>
+void at_predictor_count(int R, const F& f) {
+  static_assert(recursion_max_predictors<D> >= 4 && recursion_max_predictors<D> <= 8,
+                "recursion_max_predictors must be from 4 to 8");
+  if constexpr (E > recursion_max_predictors<D>) {
+    refuse_predictor_count(R);
+  } else if (R == E) {
+    f(std::integral_constant<int, E>{});
+  } else {
+    at_predictor_count<D, E + 1>(R, f);
+  }
 }
 
 // a censored distrib has no expected information to scale its score by, and the scaled score of a finite mixture of
-// 3 or more components is not compiled on CUDA (score_scaling_compiled)
+// 3 or more components or with more than 4 linear predictors is not compiled on CUDA (score_scaling_compiled)
 template <class D>
 void check_score_scaling(const row_model& m) {
   if (distrib::distrib_is_censored<D>() && m.rec.score_power != 0.0)
     refuse_recursion("score_power must be 0 for a censored distrib, which has no expected information to scale the score by");
-  if constexpr (!score_scaling_compiled<D>()) {
-    if (m.rec.score_power != 0.0)
-      refuse_recursion("score_power must be 0 on CUDA for a finite mixture of 3 or more components: the kernel of its "
-                       "scaled score needs more than the 512 KB of local memory a CUDA thread may have; use the host");
-  } else {
-    (void)m;
-  }
+  const bool compiled = m.view.R > 4 ? score_scaling_compiled<D, 8>() : score_scaling_compiled<D>();
+  if (!compiled && m.rec.score_power != 0.0)
+    refuse_recursion("score_power must be 0 on CUDA for a finite mixture of 3 or more components and for more than 4 "
+                     "linear predictors: the kernel of the scaled score is not compiled there, since it can need more "
+                     "than the 512 KB of local memory a CUDA thread may have; use the host");
 }
 
 // the recursion's passes for distrib D at the model's number of linear predictors (1 to 4)

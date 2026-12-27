@@ -23918,3 +23918,22 @@ Without a floor a variable whose unique variance goes to 0 starts close to that 
 **No other number changes.** Old and new values, compared bit by bit at one thread: log p, log F, log(1 - F) and the derivatives of orders 1 and 2 of these laws and of `atom_mixture` over them, at the points of twelve reference files and at random ones, and the log mass of `multinomial` and `ordinal` at 40000 random points, 1144290 pairs in all (`atom_mixture` over the negative binomials at the first points only, because it is slow). Where the old value was finite it is the same, but for three values of log F of a zero-adjusted Poisson at a mean of 1e-306, which were -0 and are now -2.1e-307 or the like, because the masses they sum were -infinity. Some derivatives of order 1 of `negbin1` go from NaN to an infinity.
 
 **Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. Those of `negbin1` are NaN or infinite also at the tiny means above 0 of the table, where the exact ones are finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
+## Recursions with 5 to 8 linear predictors (2026-12-26)
+
+**What.** `recursion_max_predictors<D>` states for how many linear predictors the passes of `gas_pq`, `gas_joint` and `regime` are compiled for the distrib D: 8 for a finite mixture of 3 or more components, 4 for any other, or the value from 4 to 8 that a program gives. `gas` and `regime2` stay at 4.
+
+**Reference.** `tools/reference/engine_recursive_wide.py` (mpmath): objective, gradient, observed information and the outer objects tau, T[v], T[v, w] and q, by differentiation at 40 and 60 digits, which agree within 2.2e-41.
+
+| model | value, gradient, information | outer passes |
+|---|---|---|
+| `gas_pq(1, 1)`, Student t, a growth curve of 4 predictors as location, 6 predictors, score power 0 and 1 | 1.9e-15 | 9.1e-15 |
+| `gas_joint`, Student t, two levels, on the location's asymptote and on the scale, 5 predictors, score power 0 and 1 | 4.2e-15 | 1.1e-14 |
+| `regime`, two Poisson states, each mean a curve, 5 predictors | 2.3e-15 | 9.3e-15 |
+
+Largest relative errors, gcc, over 1 and 4 threads.
+
+**Cost.** Each value above 4 compiles the inner and the outer passes once more for that distrib: 26 s for the two inner passes at 5 and 6 predictors and 33 to 34 s for each outer pass, Student t, gcc, one job.
+
+**Models with up to 4 predictors.** The kernels are the same; only the choice of the number of predictors, made once per call, is written in another way. Their time was not measured.
+
+**Open.** `gas_pq` and `gas_joint` were not run at 7 and 8 predictors; the same passes run there under `regime` with 3 and 4 states. On CUDA the scaled score is not compiled above 4 predictors, since its frame has not been measured. CUDA was not run.

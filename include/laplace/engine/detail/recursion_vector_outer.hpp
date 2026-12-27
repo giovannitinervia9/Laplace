@@ -1578,25 +1578,7 @@ void vector_outer_recursive(const row_model& m, const D& instance, const xview& 
                             int A, const row_model_view::dview& acc) {
   if (m.rec.step == 4 && A > row_outer_stack_direction_capacity)
     refuse_recursion("regime: the outer passes take at most 4 directions in this version");
-  switch (m.view.R) {
-    case 1: vector_outer_recursive_at<D, 1>(m, instance, x, Hi, V, A, acc); break;
-    case 2: vector_outer_recursive_at<D, 2>(m, instance, x, Hi, V, A, acc); break;
-    case 3: vector_outer_recursive_at<D, 3>(m, instance, x, Hi, V, A, acc); break;
-    case 4: vector_outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
-    default:
-      // 5 to 8 predictors: a regime chain of 3 or 4 states only (the others are refused)
-      if constexpr (regime_wide_distrib<D>()) {
-        switch (m.view.R) {
-          case 5: vector_outer_recursive_at<D, 5>(m, instance, x, Hi, V, A, acc); break;
-          case 6: vector_outer_recursive_at<D, 6>(m, instance, x, Hi, V, A, acc); break;
-          case 7: vector_outer_recursive_at<D, 7>(m, instance, x, Hi, V, A, acc); break;
-          default: vector_outer_recursive_at<D, 8>(m, instance, x, Hi, V, A, acc); break;
-        }
-      } else {
-        refuse_predictor_count(m.view.R);
-      }
-      break;
-  }
+  at_predictor_count<D>(m.view.R, [&](auto e) { vector_outer_recursive_at<D, decltype(e)::value>(m, instance, x, Hi, V, A, acc); });
 }
 
 }  // namespace laplace::engine::detail_recursion

@@ -1044,52 +1044,17 @@ void assemble_recursive_vector_at(const row_model& m, const D& instance, const x
   }
 }
 
-// the vector recursion's passes for distrib D at the model's number of linear predictors (1 to 4; 5 to 8 for a
-// regime chain of 3 or 4 states, compiled only for such a distrib)
+// the vector recursion's passes for distrib D at the model's number of linear predictors (1 to recursion_max_predictors<D>)
 template <class D>
 void assemble_recursive_vector(const row_model& m, const D& instance, const xview& x, row_quantity q,
                                const row_model_view::dview& acc) {
-  switch (m.view.R) {
-    case 1: assemble_recursive_vector_at<D, 1>(m, instance, x, q, acc); break;
-    case 2: assemble_recursive_vector_at<D, 2>(m, instance, x, q, acc); break;
-    case 3: assemble_recursive_vector_at<D, 3>(m, instance, x, q, acc); break;
-    case 4: assemble_recursive_vector_at<D, 4>(m, instance, x, q, acc); break;
-    default:
-      if constexpr (regime_wide_distrib<D>()) {
-        switch (m.view.R) {
-          case 5: assemble_recursive_vector_at<D, 5>(m, instance, x, q, acc); break;
-          case 6: assemble_recursive_vector_at<D, 6>(m, instance, x, q, acc); break;
-          case 7: assemble_recursive_vector_at<D, 7>(m, instance, x, q, acc); break;
-          default: assemble_recursive_vector_at<D, 8>(m, instance, x, q, acc); break;
-        }
-      } else {
-        refuse_predictor_count(m.view.R);
-      }
-      break;
-  }
+  at_predictor_count<D>(m.view.R, [&](auto e) { assemble_recursive_vector_at<D, decltype(e)::value>(m, instance, x, q, acc); });
 }
 
 // the filtered path alone (first state component z_{t,0}), in the units' input order
 template <class D>
 std::vector<double> recursive_vector_path(const row_model& m, const D& instance, const xview& x) {
-  switch (m.view.R) {
-    case 1: vector_path_pass<D, 1>(m.view, m.rec, instance, x); break;
-    case 2: vector_path_pass<D, 2>(m.view, m.rec, instance, x); break;
-    case 3: vector_path_pass<D, 3>(m.view, m.rec, instance, x); break;
-    case 4: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
-    default:
-      if constexpr (regime_wide_distrib<D>()) {
-        switch (m.view.R) {
-          case 5: vector_path_pass<D, 5>(m.view, m.rec, instance, x); break;
-          case 6: vector_path_pass<D, 6>(m.view, m.rec, instance, x); break;
-          case 7: vector_path_pass<D, 7>(m.view, m.rec, instance, x); break;
-          default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
-        }
-      } else {
-        refuse_predictor_count(m.view.R);
-      }
-      break;
-  }
+  at_predictor_count<D>(m.view.R, [&](auto e) { (void)vector_path_pass<D, decltype(e)::value>(m.view, m.rec, instance, x); });
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   std::vector<double> z(m.order.size());
   for (std::size_t p = 0; p < m.order.size(); ++p) z[m.order[p]] = h(p, 0);
@@ -1099,24 +1064,7 @@ std::vector<double> recursive_vector_path(const row_model& m, const D& instance,
 // the filtered paths of every level (z_{t, o_k} for k < K), each in the units' input order
 template <class D>
 std::vector<std::vector<double>> recursive_vector_level_paths(const row_model& m, const D& instance, const xview& x) {
-  switch (m.view.R) {
-    case 1: vector_path_pass<D, 1>(m.view, m.rec, instance, x); break;
-    case 2: vector_path_pass<D, 2>(m.view, m.rec, instance, x); break;
-    case 3: vector_path_pass<D, 3>(m.view, m.rec, instance, x); break;
-    case 4: vector_path_pass<D, 4>(m.view, m.rec, instance, x); break;
-    default:
-      if constexpr (regime_wide_distrib<D>()) {
-        switch (m.view.R) {
-          case 5: vector_path_pass<D, 5>(m.view, m.rec, instance, x); break;
-          case 6: vector_path_pass<D, 6>(m.view, m.rec, instance, x); break;
-          case 7: vector_path_pass<D, 7>(m.view, m.rec, instance, x); break;
-          default: vector_path_pass<D, 8>(m.view, m.rec, instance, x); break;
-        }
-      } else {
-        refuse_predictor_count(m.view.R);
-      }
-      break;
-  }
+  at_predictor_count<D>(m.view.R, [&](auto e) { (void)vector_path_pass<D, decltype(e)::value>(m.view, m.rec, instance, x); });
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   const int K = m.rec.n_levels;
   std::vector<std::vector<double>> zs(static_cast<std::size_t>(K), std::vector<double>(m.order.size()));

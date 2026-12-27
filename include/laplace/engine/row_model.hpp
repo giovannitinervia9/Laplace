@@ -1478,8 +1478,9 @@ inline row_model build_row_model(const row_model_spec& s, int P, int rows_per_bl
   if (m.latent.n_classes > 0 && (row_runtime_layer(v) || v.n_local() > row_stack_local_capacity))
     detail_latent::refuse_latent("the node layer's run-time form (more than 4 predictors or 8 distrib inputs) and more than " +
                                  std::to_string(row_stack_local_capacity) + " local slots are not in this version");
-  // a regime chain (step 4) compiles its passes at R <= 8 and reads no run-time layer
-  if (m.rec.n_series > 0 && row_runtime_layer(v) && !(m.rec.step == 4 && v.n_inputs() <= 8 && v.smooth_node < 0))
+  // the vector route (gas_pq, gas_joint, regime) compiles its passes at R <= 8 and reads no run-time layer
+  const bool vector_route = m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4;
+  if (m.rec.n_series > 0 && row_runtime_layer(v) && !(vector_route && v.n_inputs() <= 8 && v.smooth_node < 0))
     detail_recursion::refuse_recursion("the node layer's run-time form (more than 8 distrib inputs) is not in this version");
   detail_recursion::check_coefficient_slots(s, m);
   detail_chart::build_chart_instances(s, m);

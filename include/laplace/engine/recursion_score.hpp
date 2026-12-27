@@ -21,17 +21,53 @@ namespace laplace::engine::detail_recursion {
 template <class D>
 concept has_mixture_components = requires { D::n_components; };
 
+// the limit of linear predictors of a law that does not state one: 8 for a finite mixture of 3 or more components, whose
+// chain needs at least 2 predictors of its own, 4 for any other law
+template <class D>
+constexpr int default_max_predictors() {
+  if constexpr (has_mixture_components<D>) return D::n_components >= 3 ? 8 : 4;
+  else return 4;
+}
+
+}  // namespace laplace::engine::detail_recursion
+
+namespace laplace::engine {
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief The largest number of linear predictors for which the passes of `gas_pq`, `gas_joint` and `regime` are compiled
+ *        for the law `D`: 8 for a finite mixture of 3 or more components, 4 for any other law.
+ *
+ * A model with more predictors than this is refused when it is assembled. A program that needs more specializes it, with a
+ * value from 4 to 8, before the first use of the law in a recursive_distrib_list, and in every translation unit that
+ * uses the law there:
+ * \code
+ * template <>
+ * inline constexpr int laplace::engine::recursion_max_predictors<laplace::distrib::student_t1_distrib> = 6;
+ * \endcode
+ * Each value above 4 compiles the inner and the outer passes once more for that law. `gas` and `regime2` take at most 4
+ * whatever this says.
+ * \see row_recursion, recursive_distrib_list, \ref engine_nodes_recursion
+ */
+template <class D>
+inline constexpr int recursion_max_predictors = detail_recursion::default_max_predictors<D>();
+
+}  // namespace laplace::engine
+
+namespace laplace::engine::detail_recursion {
+
 // Whether the scaled-score path (d != 0) is compiled for distrib D: a finite mixture of 3 or more components
 // exceeds the 512 KB per-thread local-memory limit on CUDA when its expected-information derivatives are
-// compiled, so CUDA omits that path for it; the host always compiles it.
-template <class D>
+// compiled, so CUDA omits that path for it, and, for every law, at more than 4 linear predictors, where the frame has
+// not been measured; the host always compiles it.
+template <class D, int E = 1>
 LAPLACE_HD constexpr bool score_scaling_compiled() {
 #if defined(KOKKOS_ENABLE_CUDA)
   if constexpr (std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::Cuda>) {
     if constexpr (has_mixture_components<D>) {
-      return D::n_components <= 2;
+      return D::n_components <= 2 && E <= 4;
     } else {
-      return true;
+      return E <= 4;
     }
   } else {
     return true;
@@ -73,7 +109,7 @@ LAPLACE_HD bool scaled_score(double d, int G, const D& dist, const Val* const* p
     return true;
   }
 
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     const auto I0 = distrib::distrib_expected_info<0>(dist);
     double K = 0.0;
     for (int j = 0; j < P; ++j)
@@ -186,7 +222,7 @@ LAPLACE_HD bool scaled_score_d3(double d, int G, const D& dist, const predictor_
     return true;
   }
 
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     const auto I0 = distrib::distrib_expected_info<0>(dist);
     double K0 = 0.0;
     for (int j = 0; j < P; ++j)
@@ -285,7 +321,7 @@ LAPLACE_HD bool scaled_score_d4(double d, int G, const D& dist, const predictor_
     return true;
   }
 
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     const auto I0 = distrib::distrib_expected_info<0>(dist);
     double K0 = 0.0;
     for (int j = 0; j < P; ++j)
@@ -456,7 +492,7 @@ LAPLACE_HD bool joint_scaled_score(double d, const int* U, int n_u, const D& dis
                                    double* u, double* du, double* hu) {
   static_assert(Order >= 0 && Order <= 2 && K >= Order + 1, "joint_scaled_score needs values of order Order + 1");
   constexpr int NP = E * (E + 1) / 2;
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     predictor_value<E, K> Ach[P * (P + 1) / 2];
     detail_outer::expected_info_chained<E, P, Order>(dist, pin, Ach);
     double r[E];
@@ -512,7 +548,7 @@ LAPLACE_HD bool joint_scaled_score_d3(double d, const int* U, int n_u, const D& 
                                       double* u3) {
   static_assert(K >= 4, "joint_scaled_score_d3 needs values of order 4");
   constexpr int n_triples = E * (E + 1) * (E + 2) / 6;
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     predictor_value<E, K> Ach[P * (P + 1) / 2];
     detail_outer::expected_info_chained<E, P, 3>(dist, pin, Ach);
     double r[E];
@@ -541,7 +577,7 @@ LAPLACE_HD bool joint_scaled_score_d4(double d, const int* U, int n_u, const D& 
                                       double* u4) {
   static_assert(K >= 5, "joint_scaled_score_d4 needs values of order 5");
   constexpr int n_quads = E * (E + 1) * (E + 2) * (E + 3) / 24;
-  if constexpr (score_scaling_compiled<D>()) {
+  if constexpr (score_scaling_compiled<D, E>()) {
     predictor_value<E, K> Ach[P * (P + 1) / 2];
     detail_outer::expected_info_chained<E, P, 4>(dist, pin, Ach);
     double r[E];

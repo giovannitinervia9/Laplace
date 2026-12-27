@@ -10,11 +10,16 @@
 // recursive_distrib_list compiles its passes itself, as before, unless it is added here and gets its units.
 #pragma once
 
+#include <laplace/distrib/student_t1.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/engine/row_kernels.hpp>
 
 #include <vector>
+
+// student_t1_distrib compiles the vector route up to 6 linear predictors for the wide recursion tests.
+template <>
+inline constexpr int laplace::engine::recursion_max_predictors<laplace::distrib::student_t1_distrib> = 6;
 
 // The kernels of a whole list L that the criterion calls: the inner rows of every distrib of L (the
 // recursion's passes through the declarations below), the starts and the path.
@@ -116,6 +121,8 @@ LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, laplace::
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, laplace::distrib::negbin2_distrib)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, laplace::distrib::student_t1_distrib)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, laplace::distrib::student_t1_distrib)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, laplace::distrib::student_t1_distrib, 5)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, laplace::distrib::student_t1_distrib, 6)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, engine_test::held_student)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, engine_test::held_student)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, laplace::distrib::gamma1_distrib)
@@ -124,6 +131,8 @@ LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, laplace::
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, laplace::distrib::poisson_distrib)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, laplace::distrib::student_t1_distrib)
 LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, laplace::distrib::student_t1_distrib)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, laplace::distrib::student_t1_distrib, 5)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, laplace::distrib::student_t1_distrib, 6)
 
 LAPLACE_TEST_RECURSION_LIST(extern, engine_test::recursive_distribs)
 LAPLACE_TEST_RECURSION_LIST_OUTER(extern, engine_test::recursive_distribs, 4)

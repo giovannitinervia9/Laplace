@@ -536,13 +536,13 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   if (s.response_value >= 0) refuse_recursion("a response through a node is not in this version");
   for (const auto& nd : s.nodes)
     if (static_cast<int>(nd.kind) == 2) refuse_recursion("a smooth_of_value node is not in this version");  // pointwise_node_kind::smooth_of_value
-  if (c.step == 4) {
-    if (R > 8) refuse_recursion("regime: at most 8 linear predictors in this version");
-    if (R > 4 && c.filtered_predictors.size() == 1)
-      refuse_recursion("regime: at most 4 linear predictors with two states in this version (8 with 3 or 4 states)");
-  } else if (R > 4) {
-    refuse_recursion("at most 4 linear predictors in this version");
-  }
+  if (R > 8) refuse_recursion("at most 8 linear predictors in this version");
+  if (R > 4 && c.step == 0)
+    refuse_recursion("gas: at most 4 linear predictors; gas_pq with one lag of the score and one of the state takes up to "
+                     "8 for a distrib whose recursion_max_predictors says so");
+  if (R > 4 && c.step == 3)
+    refuse_recursion("regime2: at most 4 linear predictors; regime with two states takes up to 8 for a distrib whose "
+                     "recursion_max_predictors says so");
   int S = 0;
   for (int k : c.series) {
     if (k < 0) refuse_recursion("a series index below 0");

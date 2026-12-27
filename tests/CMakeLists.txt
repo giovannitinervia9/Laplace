@@ -558,6 +558,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_student_t1_inner_s34.cpp
   engine/test_recursion_inst_student_t1_inner_v12.cpp
   engine/test_recursion_inst_student_t1_inner_v34.cpp
+  engine/test_recursion_inst_student_t1_inner_v56.cpp
   engine/test_recursion_inst_student_outer_s34.cpp
   engine/test_recursion_inst_student_outer_v1.cpp
   engine/test_recursion_inst_student_outer_v2.cpp
@@ -578,6 +579,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_student_t1_outer_v2.cpp
   engine/test_recursion_inst_student_t1_outer_v3.cpp
   engine/test_recursion_inst_student_t1_outer_v4.cpp
+  engine/test_recursion_inst_student_t1_outer_v5.cpp
+  engine/test_recursion_inst_student_t1_outer_v6.cpp
   engine/test_recursion_inst_list_student_inner.cpp
   engine/test_recursion_inst_list_student_outer4.cpp
   engine/test_recursion_inst_list_student_outer5.cpp
@@ -588,12 +591,14 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_regime2_inner_s34.cpp
   engine/test_recursion_inst_regime2_inner_v12.cpp
   engine/test_recursion_inst_regime2_inner_v34.cpp
+  engine/test_recursion_inst_regime2_inner_v5.cpp
   engine/test_recursion_inst_regime2_outer.cpp
   engine/test_recursion_inst_regime2_outer_s34.cpp
   engine/test_recursion_inst_regime2_outer_v1.cpp
   engine/test_recursion_inst_regime2_outer_v2.cpp
   engine/test_recursion_inst_regime2_outer_v3.cpp
   engine/test_recursion_inst_regime2_outer_v4.cpp
+  engine/test_recursion_inst_regime2_outer_v5.cpp
   engine/test_recursion_inst_regime2_list_inner.cpp
   engine/test_recursion_inst_regime2_list_outer4.cpp
   engine/test_recursion_inst_regime2_list_outer5.cpp
@@ -669,6 +674,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_coef_joint.cpp
   engine/test_recursion_coef_regime.cpp
   engine/test_recursion_coef_refusals.cpp
+  engine/test_recursion_predictor_count.cpp
   engine/test_recursion_coef_outer_gaspq.cpp
   engine/test_recursion_coef_outer_joint.cpp
   engine/test_recursion_coef_outer_regime.cpp
@@ -755,6 +761,7 @@ if(TARGET laplace_formula)
     engine/test_recursion_formula_node.cpp
     engine/test_recursion_state_formula.cpp engine/test_recursion_state_formula_outer.cpp
     engine/test_recursion_state_formula_criterion.cpp
+    engine/test_recursion_wide.cpp engine/test_recursion_wide_outer.cpp engine/test_recursion_wide_regime.cpp
     engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
