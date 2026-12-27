@@ -99,6 +99,16 @@ laplace_catalogue() gives the catalogue, which holds the \ref model_catalogue "l
 
 Yes and no are the numbers 1 and 0. The parameters without `other_links` hold the shares of a whole (`mu` of `multinomial` and `dirichlet`), whose link keeps their sum at 1. The two columns with `continuous_order` in their names are the numbers of continuous derivatives, and NaN when all are continuous. The columns have the meanings of the members of \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry", \ref laplace::model::distrib_parameter "distrib_parameter" and \ref laplace::model::distrib_compiled_form "distrib_compiled_form".
 
+## Laws from a library
+
+A law that the library does not hold is refused with `LAPLACE_NOT_COMPILED`, and laplace_error_unit() names the unit to compile. That unit can be compiled alone, in a library of its own (see \ref model_law_plugins), and loaded while the program runs:
+
+\code{.c}
+if (laplace_load_laws("build/laplace_laws.dll", NULL)) printf("%s\n", laplace_last_error());
+\endcode
+
+The two libraries must come from the same version of Laplace, the same compiler and the same Kokkos; another library is refused with `LAPLACE_INCOMPATIBLE_LIBRARY`, and the text of the error says what differs. After the load the table `forms` of laplace_catalogue() has the new forms too. Loading a library runs its code, so load only files that you trust.
+
 ## Check and fit
 
 A model is a text of JSON, the one that laplace::model::description_text() writes and laplace::model::description_from_text() reads, and the options of a fit are the text of laplace::model::fit_options_text(). Without options the fit has the defaults of laplace::model::fit_options.
@@ -169,7 +179,7 @@ laplace_fitted_save() and laplace_fitted_load() do the same with a file, whose p
 
 ## Threads of the calling program
 
-Every function may be called from any thread. Different handles can be used at the same time in different threads, and tables and fitted models can be read by several threads at once. Data that one thread is changing must not be used by another.
+Every function may be called from any thread, but no other function may run while laplace_load_laws() does. Different handles can be used at the same time in different threads, and tables and fitted models can be read by several threads at once. Data that one thread is changing must not be used by another.
 
 The functions that compute run one at a time: laplace_fit(), laplace_check() with data and the questions that need the start wait for the one that is running in another thread. The others do not wait, and laplace_fitted_free() may be called at any time on a fitted model that no thread is using.
 */

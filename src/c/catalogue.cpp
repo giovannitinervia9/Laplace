@@ -1,4 +1,4 @@
-// The catalogue of laws, maps and formula functions as tables.
+// The catalogue of laws, maps and formula functions as tables, and the libraries that add laws to it.
 #include "call_guard.hpp"
 #include "tables.hpp"
 #include "../model/map_values.hpp"
@@ -6,6 +6,7 @@
 #include <laplace/model/break_point_laws.hpp>
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
+#include <laplace/model/law_plugin.hpp>
 #ifdef LAPLACE_C_HAS_FORMULA
 #include <laplace/formula/compile_formula.hpp>
 #endif
@@ -127,5 +128,18 @@ int laplace_catalogue(laplace_tables** out) {
   return laplace::c_interface::guarded([&] {
     laplace::c_interface::required(out, "laplace_catalogue", "out") =
         laplace::c_interface::finish_tables(catalogue_tables());
+  });
+}
+
+int laplace_load_laws(const char* file, laplace_tables** out) {
+  if (out) *out = nullptr;
+  return laplace::c_interface::guarded([&] {
+    const char& path = laplace::c_interface::required(file, "laplace_load_laws", "file");
+    const laplace::c_interface::computing hold("laplace_load_laws");
+    const lm::loaded_law_plugin loaded = lm::load_law_plugin(reinterpret_cast<const char8_t*>(&path));
+    if (!out) return;
+    writer forms("forms", {"text"});
+    for (const std::string& form : loaded.entered) forms << form;
+    *out = laplace::c_interface::finish_tables({std::move(forms.table)});
   });
 }

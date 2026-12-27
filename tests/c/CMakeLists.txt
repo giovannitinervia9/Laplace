@@ -2,7 +2,7 @@
 # programs and the library are in one directory, where Windows looks for it.
 set_target_properties(laplace_c PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Threads REQUIRED)
-foreach(name IN ITEMS versions start start_environment errors data catalogue check progress query threads save)
+foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query threads save)
   set(t test_c_${name})
   add_executable(${t} ${t}.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
@@ -21,6 +21,11 @@ string(REPLACE ";" "," units "${LAPLACE_LAW_UNIT_NAMES}")
 target_compile_definitions(test_c_catalogue PRIVATE EXPECTED_UNITS="${units}"
   $<$<TARGET_EXISTS:laplace_formula>:LAPLACE_C_HAS_FORMULA>)
 set_tests_properties(laplace_test_c_start_environment PROPERTIES ENVIRONMENT "KOKKOS_NUM_THREADS=many")
+
+target_link_libraries(test_c_load_laws PRIVATE $<$<BOOL:${UNIX}>:m>)
+target_compile_definitions(test_c_load_laws PRIVATE PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}/"
+  PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
+add_dependencies(test_c_load_laws test_same_law test_no_plugin test_other_build)
 
 # a process that has started the library always ends, and with its own code
 add_test(NAME laplace_test_c_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_c_start>

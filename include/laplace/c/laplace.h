@@ -98,6 +98,8 @@ enum laplace_error_code {
   LAPLACE_NOT_COMPILED = 112,            /**< the library does not hold the kernels of the law in the form asked */
   LAPLACE_INTERNAL_ERROR = 113,          /**< a failure that the checks should have prevented */
   LAPLACE_INVALID_FORMULA = 114,         /**< a formula cannot be read or differentiated */
+  LAPLACE_LIBRARY_NOT_LOADED = 116,      /**< a file is not a library of compiled laws, or the system does not load it */
+  LAPLACE_INCOMPATIBLE_LIBRARY = 117,    /**< a library of compiled laws was built otherwise than this library */
   LAPLACE_INVALID_TEXT = 118,            /**< a text that is not of the form that the function reads */
   LAPLACE_INVALID_FILE = 119,            /**< a file or its bytes are not a fitted model, or it cannot be read or written */
   LAPLACE_OUT_OF_MEMORY = 201,           /**< the memory is not enough */
@@ -366,6 +368,21 @@ LAPLACE_C_API void laplace_tables_free(laplace_tables* tables);
  * \param out The tables.
  * \return 0 or a code. */
 LAPLACE_C_API int laplace_catalogue(laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief Loads a library of compiled laws, which the CMake target `laplace_law_plugin` makes, and adds its forms to the
+ * catalogue. Every function finds them from then on.
+ *
+ * All the forms of the library are added or none. A library that was loaded stays in memory until the process ends, and
+ * loading its file again changes nothing and gives the first answer. Loading runs the code of the file. It needs
+ * laplace_start(), and no other thread may use the functions of this header until it returns.
+ * \param file The path of the library, in UTF-8. A relative one starts from the current directory; no other directory is
+ * searched.
+ * \param out A table `forms` with the column `text`: a sentence for each form of the library. May be null.
+ * \return 0 or a code: `LAPLACE_LIBRARY_NOT_LOADED` when there is no such file or it is not a library of compiled laws,
+ * `LAPLACE_INCOMPATIBLE_LIBRARY` when it was built with other headers of Laplace, another compiler or another Kokkos,
+ * `LAPLACE_DUPLICATE_NAME` when the catalogue has one of its forms already. */
+LAPLACE_C_API int laplace_load_laws(const char* file, laplace_tables** out);
 
 /* ---------------------------------------------------------------- fits */
 
