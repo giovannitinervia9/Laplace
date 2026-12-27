@@ -151,7 +151,7 @@ The others compute, and need laplace_start(). The questions marked with a star n
 |---|---|---|
 | `covariance` | `kind`: `with_criterion_uncertainty` (default) or `conditional`; `terms`: an array of names, all when it is not given | `names` and `values`, of \ref laplace::model::fitted_model::covariance "covariance()" |
 | `criterion_covariance` | | `names` and `values`, of \ref laplace::model::fitted_model::criterion_covariance "criterion_covariance()" |
-| `fitted_values` | `quantities`: an array with some of `parameters` (default), `link_values`, `correlations` | `fitted_values`, of \ref laplace::model::fitted_model::fitted_value_table "fitted_value_table()" |
+| `fitted_values` | `quantities`: an array with some of `parameters` (default), `link_values`, `correlations`, `category_probabilities` | `fitted_values`, of \ref laplace::model::fitted_model::fitted_value_table "fitted_value_table()" |
 | `prediction` * | `quantities`, as above; `effects`: `conditional` (default), `at_zero` or `averaged_over_law`; `new_levels`: `refuse` (default) or `at_zero`; `missing`: `refuse` (default) or `drop_rows`; `standard_errors`: `true` or `false` (default); `covariance`, as for `coefficients`, which asks for the standard errors by itself | `prediction`, of \ref laplace::model::fitted_model::predict "predict()" |
 | `term_curve` * | `equation`, needed; `term`, or `terms`, an array of the terms to add; `covariance`, as for `coefficients` | `term_curve`, of \ref laplace::model::fitted_model::term_table "term_table()" or, with `terms`, \ref laplace::model::fitted_model::term_sum_table "term_sum_table()" |
 | `degrees_of_freedom` | | `degrees_of_freedom`, of \ref laplace::model::fitted_model::degrees_of_freedom_table "degrees_of_freedom_table()" |
@@ -163,6 +163,8 @@ The others compute, and need laplace_start(). The questions marked with a star n
 | `confidence_intervals` * | `of`, needed: an array of objects with `equation`, `term` and `name`; `interval`, with `statistic`: `wald` (default), `lrt`, `score` or `gradient`, `level`, `iteration_budget`, and for `wald` also `covariance` and `reference` | `intervals`, of \ref laplace::model::confidence_intervals "confidence_intervals()" |
 
 The table `values` of a covariance is the matrix: column j belongs to row j of `names`. `information_criteria` and `information_criterion_comparison` take one or more fitted models, `likelihood_ratio_test` two, the others exactly one. `new_data` of `profile` and `confidence_intervals` are the data of the fit, and those of `term_curve` the grid on which the curve is computed.
+
+The columns that each of the `quantities` gives are in the table of \ref model_after_fit. `category_probabilities` is for the ordinal law and the multinomial: a column `probability[<category>]` for each category, named by the label of the response or, for the multinomial, by the column of counts, with NaN in a row where the thresholds of a cumulative ordinal law are not in order.
 
 \code{.c}
 laplace_query(&fit, 1, "{\"format\": 1, \"ask\": \"prediction\", \"new_levels\": \"at_zero\"}", new_data, NULL, NULL, &tables);

@@ -68,7 +68,8 @@ std::vector<lm::predicted_quantity> quantities_of(json_object& request) {
   if (const auto at = request.find("quantities"))
     for (const json_node& one : read_elements(*at))
       out.push_back({read_choice<lm::predicted_quantity_kind>(
-          one, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations}})});
+          one, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations},
+                {"category_probabilities", category_probabilities}})});
   return out;
 }
 

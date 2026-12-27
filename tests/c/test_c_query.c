@@ -185,6 +185,10 @@ int main(void) {
   laplace_tables_free(u);
 
   /* refusals */
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"category_probabilities\"]"), NULL,
+          LAPLACE_NOT_APPLICABLE, "`gaussian1` has no categories");
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"probabilities\"]"), NULL,
+          LAPLACE_INVALID_TEXT, "category_probabilities");
   refused(one, 1, ASK_WITH("confidence_intervals", "\"interval\": {}"), d, LAPLACE_INVALID_TEXT, "of");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"rao\"}"), NULL, LAPLACE_INVALID_TEXT, "score");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"lrt\"}"), NULL, LAPLACE_NOT_APPLICABLE, "");

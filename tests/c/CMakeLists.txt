@@ -2,7 +2,7 @@
 # programs and the library are in one directory, where Windows looks for it.
 set_target_properties(laplace_c PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Threads REQUIRED)
-foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query threads save)
+foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query categories threads save)
   set(t test_c_${name})
   add_executable(${t} ${t}.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
@@ -26,6 +26,22 @@ target_link_libraries(test_c_load_laws PRIVATE $<$<BOOL:${UNIX}>:m>)
 target_compile_definitions(test_c_load_laws PRIVATE PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}/"
   PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
 add_dependencies(test_c_load_laws test_same_law test_no_plugin test_other_build)
+
+# the laws of categories are not in the default set: the test loads those that the library does not hold
+set(sources)
+foreach(unit IN ITEMS ordinal-plain multinomial-plain)
+  if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    laplace_law_unit_source(${unit} source)
+    list(APPEND sources ${source})
+  endif()
+endforeach()
+if(sources)
+  laplace_add_law_plugin(test_category_laws ${sources})
+  set_target_properties(test_category_laws PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${LAPLACE_TEST_PLUGIN_DIR})
+  add_dependencies(test_c_categories test_category_laws)
+  target_compile_definitions(test_c_categories PRIVATE LAWS_FILE="$<TARGET_FILE:test_category_laws>")
+endif()
+target_link_libraries(test_c_categories PRIVATE $<$<BOOL:${UNIX}>:m>)
 
 # a process that has started the library always ends, and with its own code
 add_test(NAME laplace_test_c_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_c_start>
