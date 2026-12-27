@@ -47,6 +47,12 @@ bool has_criterion_uncertainty(const fitted_model_data& fit);
 std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows,
                                     covariance_kind kind);
 
+// The table of term_sum_table() for terms of several equations, given as pairs of an equation and a term: the value is their
+// sum, and its error is of the weights that they add to each coordinate, also when a term is there twice. With
+// `whole_equation` they are all the terms of one: a constant can be alone, and no term outside the sum shares a part with it.
+result_table sum_of_terms(const fitted_model_data& fit, const std::vector<std::pair<std::string, std::string>>& terms,
+                          const data_table& grid, std::optional<covariance_kind> asked, bool whole_equation);
+
 // The kind of the standard errors when `asked` is empty; refuses the joint one for break-points by subject.
 covariance_kind error_kind(const fitted_model_data& fit, std::optional<covariance_kind> asked);
 

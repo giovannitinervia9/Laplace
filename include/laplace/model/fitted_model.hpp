@@ -318,8 +318,8 @@ class fitted_model {
   /// \param data The columns that the equations of the moves read; a constant move reads none.
   /// \param kind What the standard errors take as known; when it is empty, the kind of coefficient_table().
   /// \throw laplace::model::model_error If the law of the response has no hidden states, or if the equation of a move has an
-  ///   offset, an effect of a grouping, a formula, a curve or a named value beside other terms (code `not_applicable`); what
-  ///   term_sum_table() throws for the columns.
+  ///   offset, an effect of a grouping, a formula or a curve, also inside a named value that it reads (code `not_applicable`);
+  ///   what term_sum_table() throws for the columns.
   result_table transition_probability_table(const data_table& data, std::optional<covariance_kind> kind = {}) const;
   /// What the fit reached.
   const fit_certificate& certificate() const;

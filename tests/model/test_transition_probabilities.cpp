@@ -25,13 +25,14 @@ double drawn_count(et::rng& r, double mean) {
 struct chain_data {
   numbers y, z, time;  // the table reads them where they are
   lm::data_table table;
-  chain_data() {
+  explicit chain_data(bool curved = false) {  // curved: both moves are a curve of z
     et::rng r(61);
     int state = 0;
     for (int i = 0; i < length; ++i) {
       z.push_back(std::sin(0.7 * i)), time.push_back(i);
       y.push_back(drawn_count(r, state == 0 ? 2.0 : std::exp(2.0)));
-      if (r.unif() < (state == 0 ? logistic(-1.0 + 1.2 * z.back()) : 0.3)) state = 1 - state;
+      const double curve = logistic(-0.5 + 2.0 * std::cos(3.0 * z.back()));
+      if (r.unif() < (curved ? curve : state == 0 ? logistic(-1.0 + 1.2 * z.back()) : 0.3)) state = 1 - state;
     }
     table.add_column("y", y);
     table.add_column("z", z);
@@ -71,6 +72,36 @@ lm::fit_options from_first_mean() {
 
 std::string move(int a, int b) { return "transition[" + std::to_string(a) + ", " + std::to_string(b) + "]"; }
 std::string error_name(int a, int b) { return "standard_error(" + move(a, b) + ")"; }
+
+// The fit of a chain whose two moves read one equation, which `write` makes on the description.
+template <class Write>
+lm::fitted_model fit_moves(const chain_data& d, Write write, lm::fit_method method = lm::fit_method::penalized_likelihood) {
+  lm::model_description m = chain_model();
+  const lm::term_sum shared = write(m);
+  m.transition(1, 2) = shared;
+  m.transition(2, 1) = shared;
+  lm::fit_options options = from_near();
+  options.method = method;
+  const lm::fitted_model f = lm::fit(m, d.table, options);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  return f;
+}
+
+void check_same_moves(const chain_data& d, const lm::fitted_model& f, const lm::fitted_model& g, double bound) {
+  for (const auto kind : {lm::covariance_kind::conditional, lm::covariance_kind::with_criterion_uncertainty}) {
+    const lm::result_table p = f.transition_probability_table(d.table, kind), q = g.transition_probability_table(d.table, kind);
+    double value = 0.0, error = 0.0;
+    for (std::size_t i = 0; i < p.row_count(); ++i)
+      for (const auto& [a, b] : {std::pair{1, 2}, std::pair{2, 1}}) {
+        value = std::fmax(value, relative(p.numbers(move(a, b))[i], q.numbers(move(a, b))[i]));
+        CHECK(std::isnan(p.numbers(error_name(a, b))[i]) == std::isnan(q.numbers(error_name(a, b))[i]));
+        if (!std::isnan(q.numbers(error_name(a, b))[i]))
+          error = std::fmax(error, std::fabs(p.numbers(error_name(a, b))[i] / q.numbers(error_name(a, b))[i] - 1.0));
+      }
+    check_close("probabilities", value, 0.0, bound);
+    check_close("standard errors", error, 0.0, bound);
+  }
+}
 
 }  // namespace
 
@@ -149,6 +180,80 @@ TEST_CASE("transition probabilities: two moves that read one named value") {
   }
 }
 
+TEST_CASE("transition probabilities: a sum of named values is the equation written with one") {
+  const chain_data d;
+  const lm::fitted_model one = fit_moves(d, [](lm::model_description& m) -> lm::term_sum {
+    return m.value("move", lm::intercept_term() + lm::linear_term("z"));
+  });
+  CHECK(one.transition_probability_table(d.table).numbers(error_name(1, 2))[3] > 0.0);
+  check_same_moves(d, fit_moves(d, [](lm::model_description& m) -> lm::term_sum {
+    return m.value("a", lm::intercept_term()) + m.value("b", lm::linear_term("z"));
+  }), one, 1e-8);
+  // a value beside a term, and one inside another
+  check_same_moves(d, fit_moves(d, [](lm::model_description& m) -> lm::term_sum {
+    const auto inner = m.value("b", lm::linear_term("z"));
+    return m.value("outer", lm::intercept_term() + inner);
+  }), one, 1e-8);
+}
+
+TEST_CASE("transition probabilities: a smooth and the constant beside it in two values") {
+  const chain_data d(true);
+  const auto curve = [] { return lm::smooth_term("z", {.dimension = 6}); };
+  const auto method = lm::fit_method::marginal_laplace;
+  const lm::fitted_model one = fit_moves(d, [&](lm::model_description& m) -> lm::term_sum {
+    return m.value("move", lm::intercept_term() + curve());
+  }, method);
+  check_same_moves(d, fit_moves(d, [&](lm::model_description& m) -> lm::term_sum {
+    return m.value("a", lm::intercept_term()) + m.value("b", curve());
+  }, method), one, 1e-5);
+}
+
+TEST_CASE("transition probabilities: a curve of both moves beside a slope of one") {
+  const chain_data d(true);
+  lm::model_description m = one_equation_model();
+  const auto curve = m.value("curve", lm::smooth_term("z", {.dimension = 6, .penalty = lm::derivative_penalty(1)}));
+  m.transition(1, 2) = lm::intercept_term() + curve;
+  const auto slope = m.value("slope", lm::linear_term("z").role(lm::on_criterion));
+  m.transition(2, 1) = lm::intercept_term() + slope + curve;
+  lm::fit_options options = from_first_mean();
+  options.method = lm::fit_method::marginal_laplace;
+  const lm::fitted_model f = lm::fit(m, d.table, options);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  // alone the curve has no standard error beside the slope of the second move; the first move, a whole equation, has one
+  CHECK(!f.term_table("curve", "smooth(z)", d.table, lm::covariance_kind::conditional).text("no_error_because").front().empty());
+  const lm::result_table p = f.transition_probability_table(d.table, lm::covariance_kind::conditional);
+  for (const auto& [a, b] : {std::pair{1, 2}, std::pair{2, 1}})
+    for (const double e : p.numbers(error_name(a, b))) CHECK(e > 0.0);
+}
+
+TEST_CASE("transition probabilities: two moves with a constant each and one slope") {
+  const chain_data d;
+  lm::model_description m = one_equation_model();
+  const auto slope = m.value("slope", lm::linear_term("z"));
+  m.transition(1, 2) = lm::intercept_term() + slope;
+  m.transition(2, 1) = lm::intercept_term() + slope;
+  const lm::fitted_model f = lm::fit(m, d.table, from_first_mean());
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  const lm::result_table p = f.transition_probability_table(d.table, lm::covariance_kind::conditional);
+  const lm::named_covariance v = f.covariance(lm::covariance_kind::conditional);
+  const std::size_t n = v.names.row_count();
+  const auto place = [&](const std::string& equation) {
+    return static_cast<std::size_t>(std::ranges::find(v.names.text("equation"), equation) - v.names.text("equation").begin());
+  };
+  const std::size_t s = place("slope");
+  REQUIRE(s < n);
+  for (const int a : {1, 2}) {
+    const std::size_t c = place(move(a, 3 - a));
+    REQUIRE(c < n);
+    for (const std::size_t i : {0u, 5u, 200u}) {
+      const double z = d.z[i], moving = logistic(coefficient(f, move(a, 3 - a), "intercept") + coefficient(f, "slope", "z") * z);
+      const double var = v.values[c * n + c] + 2.0 * z * v.values[c * n + s] + z * z * v.values[s * n + s];
+      check_close("move", p.numbers(move(a, 3 - a))[i], moving, 1e-14);
+      check_close("standard error", p.numbers(error_name(a, 3 - a))[i], moving * (1.0 - moving) * std::sqrt(var), 1e-10);
+    }
+  }
+}
+
 TEST_CASE("transition probabilities: constant moves have the numbers of the table of the constants") {
   const chain_data d;
   const lm::fitted_model f = lm::fit(chain_model(), d.table, from_near());
@@ -181,6 +286,11 @@ TEST_CASE("transition probabilities: what is refused") {
   m.transition(1, 2) = lm::intercept_term() + lm::offset_term("z");
   const lm::fitted_model with_offset = lm::fit(m, d.table, from_first_mean());
   CHECK(error_of([&] { (void)with_offset.transition_probability_table(d.table); }).code() == code::not_applicable);
+
+  const auto inside = m.value("inside", lm::offset_term("z"));  // in a value that the equation reads
+  m.transition(1, 2) = lm::intercept_term() + inside;
+  const lm::fitted_model with_value = lm::fit(m, d.table, from_first_mean());
+  CHECK(error_of([&] { (void)with_value.transition_probability_table(d.table); }).code() == code::not_applicable);
 
   const linear_data plain_data(40);
   const lm::fitted_model plain = lm::fit(model_description_test::linear_regression(), plain_data.table);

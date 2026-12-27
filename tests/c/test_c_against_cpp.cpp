@@ -147,6 +147,14 @@ int main() {
     compare_components("mixed", lm::named_distrib("poisson").mixture(2));
     compare_components("by_level", lm::named_distrib("poisson").latent_classes(2, {.by = "g"}));
     compare_components("mixed", lm::named_distrib("poisson").hidden_states(2, {.order = "t", .series = "g"}));
+    // the two moves read the sum of two named values
+    lm::model_description moves;
+    moves.response("mixed", lm::named_distrib("poisson").hidden_states(2, {.order = "t", .series = "g"}));
+    moves.parameter("mu").per_component() = lm::intercept_term();
+    const auto level = moves.value("level", lm::intercept_term()), slope = moves.value("slope", lm::linear_term("x"));
+    moves.transition(1, 2) = level + slope;
+    moves.transition(2, 1) = level + slope;
+    compare(lm::description_text(moves).c_str(), data, table);
     laplace_data_free(data);
   }
   Kokkos::finalize();

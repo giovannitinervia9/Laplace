@@ -1,4 +1,6 @@
 // The probabilities of the moves between the hidden states of a fitted model, on rows of data.
+#include "coefficient_curvature.hpp"
+
 #include "../fitted_model_data.hpp"
 #include "../name_list.hpp"
 
@@ -20,9 +22,17 @@ using detail_names::quoted;
 
 std::string move_name(int from, int to) { return "transition[" + std::to_string(from) + ", " + std::to_string(to) + "]"; }
 
-// The terms of the equation of a move, all of which are sums over functions of explanatory variables.
-std::vector<std::string> terms_of_move(const fitted_model_data& f, const std::string& equation, const term_sum& written) {
+// The terms of an equation with those of the values that it reads, as pairs of an equation and a term. All of them are sums
+// over functions of explanatory variables.
+void add_terms(const fitted_model_data& f, const std::string& equation, const term_sum& written,
+               std::vector<std::pair<std::string, std::string>>& out) {
+  bool own = false;
   for (const model_term& t : written.terms) {
+    if (const auto* v = std::get_if<value_content>(&t.content)) {
+      add_terms(f, v->value, f.description.content().values.at(v->value), out);
+      continue;
+    }
+    own = true;
     const bool summed = std::holds_alternative<intercept_content>(t.content) || std::holds_alternative<linear_content>(t.content) ||
                         std::holds_alternative<penalized_content>(t.content) || std::holds_alternative<smooth_content>(t.content) ||
                         std::holds_alternative<tensor_smooth_content>(t.content);
@@ -31,10 +41,9 @@ std::vector<std::string> terms_of_move(const fitted_model_data& f, const std::st
                         "the equation of " + quoted(equation) + " has a term that is not a sum over functions of explanatory variables, "
                         "and its probabilities on rows of data are not computed in this version");
   }
-  std::vector<std::string> names;
+  if (!own) return;
   for (const lowered_term& t : f.lowered.terms)
-    if (t.equation == equation && t.grouping < 0 && t.source) names.push_back(t.term);
-  return names;
+    if (t.equation == equation && t.grouping < 0 && t.source) out.emplace_back(equation, t.term);
 }
 
 }  // namespace
@@ -62,14 +71,9 @@ result_table fitted_model::transition_probability_table(const data_table& data, 
     }
     // an equation: only with two states, where the probability p of the move is the logistic function of its value v, and
     // se(p) = p (1 - p) se(v) is also the standard error of staying
-    std::string name = move_name(a, 3 - a);
-    const term_sum* written = &equations.at({a, 3 - a});
-    // a declared value alone, which the two moves can share: its coefficients are under its own name
-    while (written->terms.size() == 1 && std::holds_alternative<value_content>(written->terms.front().content)) {
-      name = std::get<value_content>(written->terms.front().content).value;
-      written = &data_->description.content().values.at(name);
-    }
-    const result_table sum = term_sum_table(name, terms_of_move(*data_, name, *written), data, kind);
+    std::vector<std::pair<std::string, std::string>> terms;
+    add_terms(*data_, move_name(a, 3 - a), equations.at({a, 3 - a}), terms);
+    const result_table sum = detail_fit::sum_of_terms(*data_, terms, data, kind, true);
     const numbers& v = sum.numbers("estimate");
     numbers move(rows), stay(rows), error = sum.numbers("standard_error");
     for (std::size_t i = 0; i < rows; ++i) {

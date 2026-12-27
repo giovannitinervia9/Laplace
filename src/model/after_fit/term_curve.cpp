@@ -177,7 +177,7 @@ struct term_rows_builder {
 
   std::vector<weights> rows() {
     const term_content& c = term.source->content;
-    if (std::holds_alternative<intercept_content>(c)) return std::vector<weights>(count(), weights{{term.first, 1.0}});
+    if (std::holds_alternative<intercept_content>(c)) return std::vector<weights>(count(), weights{{term.coordinates.empty() ? term.first : term.coordinates.front(), 1.0}});
     if (const auto* linear = std::get_if<linear_content>(&c)) return columns(linear->columns);
     if (const auto* penalized = std::get_if<penalized_content>(&c)) return columns(penalized->columns);
     return smooth(*std::ranges::find_if(
@@ -383,26 +383,25 @@ term_values coefficient_term_values(const fitted_model_data& f, const lowered_te
   return out;
 }
 
+using term_place = std::pair<std::string, std::string>;  // the equation and the term
+
 }  // namespace
 
-result_table fitted_model::term_sum_table(const std::string& equation, const std::vector<std::string>& terms,
-                                          const data_table& grid, std::optional<covariance_kind> asked) const {
-  const fitted_model_data& f = *data_;
+result_table detail_fit::sum_of_terms(const fitted_model_data& f, const std::vector<term_place>& terms, const data_table& grid,
+                                      std::optional<covariance_kind> asked, bool whole_equation) {
   const covariance_kind kind = detail_fit::error_kind(f, asked);
-  if (terms.empty())
-    throw model_error(model_error_code::missing_statement, {.parameter = equation}, "the sum has no terms", "Name at least one term");
+  texts names;
+  for (const term_place& t : terms) names.push_back(t.second);
   term_values sum;
   for (std::size_t k = 0; k < terms.size(); ++k) {
-    const std::string& term = terms[k];
-    if (std::find(terms.begin(), terms.begin() + static_cast<std::ptrdiff_t>(k), term) != terms.begin() + static_cast<std::ptrdiff_t>(k))
-      throw model_error(model_error_code::duplicate_name, {.parameter = equation, .term = term},
-                        "the term " + quoted(term) + " is in the sum twice", "Name each term once");
+    const auto& [equation, term] = terms[k];
     const auto b = std::ranges::find_if(f.lowered.break_points, [&](const lowered_break_point& one) {
       return one.equation == equation && one.term == term;
     });
     term_values one = b != f.lowered.break_points.end()
                           ? break_point_values(f, *b, grid)
-                          : coefficient_term_values(f, find_term(f.lowered, equation, term, terms.size() > 1), grid, kind, terms);
+                          : coefficient_term_values(f, find_term(f.lowered, equation, term, whole_equation || terms.size() > 1), grid, kind, names);
+    if (whole_equation) one.no_error_because.clear();
     if (k == 0) {
       sum = std::move(one);
       continue;
@@ -422,6 +421,21 @@ result_table fitted_model::term_sum_table(const std::string& equation, const std
                        {"standard_error", std::move(error)},
                        {"covariance", std::move(used)},
                        {"no_error_because", std::move(because)}});
+}
+
+result_table fitted_model::term_sum_table(const std::string& equation, const std::vector<std::string>& terms,
+                                          const data_table& grid, std::optional<covariance_kind> asked) const {
+  detail_fit::error_kind(*data_, asked);
+  if (terms.empty())
+    throw model_error(model_error_code::missing_statement, {.parameter = equation}, "the sum has no terms", "Name at least one term");
+  std::vector<term_place> places;
+  for (const std::string& term : terms) {
+    if (std::ranges::find(places, term_place{equation, term}) != places.end())
+      throw model_error(model_error_code::duplicate_name, {.parameter = equation, .term = term},
+                        "the term " + quoted(term) + " is in the sum twice", "Name each term once");
+    places.emplace_back(equation, term);
+  }
+  return detail_fit::sum_of_terms(*data_, places, grid, asked, false);
 }
 
 result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid,
