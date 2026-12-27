@@ -114,7 +114,7 @@ struct fit_outcome {
   numbers mode_derivative;
   int starts_tried = 1;
   std::vector<int> flat_start;                // of those, the ones whose start is where the criterion does not change
-  bool search_moved_back = false;             // from a stall on a plateau of the criterion
+  std::optional<double> moved_search_tolerance{};  // of the search that went on from a point before the plateau where one had stalled
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
 };
 

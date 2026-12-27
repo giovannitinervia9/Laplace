@@ -172,7 +172,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   if (marginal) {
     const optimizers::optimizer_report& r = *o.criterion_search;
     c.criterion_search = {.status = status_text(r.status), .value = r.value, .decrement = r.decrement,
-                          .tolerance = o.outer_tolerance, .iterations = r.iterations,
+                          .tolerance = o.moved_search_tolerance.value_or(o.outer_tolerance), .iterations = r.iterations,
                           .value_evaluations = r.value_evaluations, .gradient_evaluations = r.gradient_evaluations,
                           .curvature_evaluations = r.curvature_evaluations};
     if (!o.criterion_hessian.empty()) c.criterion_curvature = w.curvature;
@@ -184,10 +184,13 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   if (marginal && s.starts.size() == 1 && o.starts_tried == 2)
     c.events.push_back({certificate_event_kind::fallback, "second_start", 1,
                         "The criterion had no value at the first start, and the search began from a second one."});
-  if (o.search_moved_back)
+  if (o.moved_search_tolerance)
     c.events.push_back({certificate_event_kind::fallback, "search_moved_back", 1,
-                        "The search went so far along a direction where the criterion is flat that rounding hid its slope, and "
-                        "it ended from a point nearer to its start."});
+                        std::string("The search went so far along a direction where the criterion is flat that rounding hid its slope, and "
+                                    "it ended from a point nearer to its start") +
+                            (*o.moved_search_tolerance > o.outer_tolerance
+                                 ? ", with ten times the tolerance, because the slope was rounding before the tolerance was reached."
+                                 : ".")});
   for (const int a : o.flat_start) {
     const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(a)];
     const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];

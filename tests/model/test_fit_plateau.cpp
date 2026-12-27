@@ -201,3 +201,36 @@ TEST_CASE("fit: a search that no nearer point can end stays not converged") {
   CHECK(moved_back(f) == 0);
   CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isnan(e); }));
 }
+
+// The curve of one group and a curve times a number, of the differences of its coefficients. In these samples the derivatives are
+// rounding before the tolerance is reached, and the last search from a nearer point ends with ten times the tolerance.
+TEST_CASE("fit: a plateau whose derivatives are rounding above the tolerance ends with ten times the tolerance") {
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("sex") + lm::smooth_term("age", {.dimension = 10, .by = "sex"}) +
+                      lm::smooth_term("age", {.dimension = 10, .penalty = lm::difference_penalty(2), .by = "bmi"});
+  long wider = 0;
+  for (const int seed : {58, 367, 526, 532, 545, 563}) {
+    CAPTURE(seed);
+    et::rng r(seed);
+    numbers age, bmi, y;
+    std::vector<int> sex;
+    for (int i = 0; i < 150; ++i) {
+      age.push_back(18.0 + 62.0 * r.unif()), bmi.push_back(25.0 + 4.0 * r.norm()), sex.push_back(i % 2);
+      y.push_back(0.8 * sex.back() + 0.05 * age.back() + 0.03 * bmi.back() * std::sin(age.back() / 12.0) + r.norm());
+    }
+    lm::data_table t;
+    t.add_column("age", age), t.add_column("bmi", bmi), t.add_column("y", y), t.add_factor("sex", sex, {"F", "M"});
+    const auto f = lm::fit(m, t);
+    const auto& c = f.certificate();
+    CHECK(c.state == lm::certificate_state::boundary);
+    CHECK(c.boundary.size() == 2);
+    CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isfinite(e); }));
+    CHECK(c.criterion_search->decrement <= c.criterion_search->tolerance);
+    if (c.criterion_search->tolerance > 5e-6) {
+      ++wider;
+      CHECK(moved_back(f) == 1);
+    }
+  }
+  CHECK(wider > 0);
+}

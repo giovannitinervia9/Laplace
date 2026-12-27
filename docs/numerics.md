@@ -24142,6 +24142,16 @@ A start far beyond the flat part, such as log lambda = 20, is still a bad one: m
 
 **Cost.** Evaluations of V without and with its second derivatives, over the 40 tables: 813 and 635 before, 1219 and 682 now; each of the 7 repaired fits takes from 13 to 157 more values and from 1 to 20 more second derivatives. Time of 400 fits: 4.7 s before and 6.1 s now without effects, where 48 fits stalled; 2.8 and 2.9 s with one effect. A fit that does not stall has no evaluation more, unless V rises at a flat coordinate.
 
+**Where the derivatives are rounding before the tolerance is reached.** gaussian1, the curves of two groups and a curve times a number, 10 functions each, 150 or 400 rows: with two flat smooths the decrement falls to 1e-6 only near log lambda = 23, where the second derivatives of V are about 1e-6 too, the size of their rounding. All five searches then stall. Writing the penalty as a sum of squares lowers the rounding and does not remove these cases. After the five a sixth search has ten times the tolerance, and the certificate gives that tolerance. Fits not converged, one thread:
+
+| Set | fits | penalty b'Sb, five searches | six | sum of squares, five | six |
+|---|---|---|---|---|---|
+| 400 rows, straight curves | 1150 | 15 | 0 | 7 | 0 |
+| 150 rows, straight curves | 1150 | 15 | 1 | 12 | 0 |
+| 400 rows, the curve of one group bends | 100 | 0 | 0 | 0 | 0 |
+
+Only fits that did not converge change. Where both penalties end at a boundary the two values of V are within 1.2e-4 of each other, and beyond 3.3e-5 in 2 of 2000 tables.
+
 **Limits.** Where the boundary is a correlation of -1 or 1, two searches that end at different points of the flat part can differ in a standard error by a few parts in a thousand; this was so before. CUDA was not run.
 
 ## Held coordinates and the pattern of the inner curvature (2026-12-26)

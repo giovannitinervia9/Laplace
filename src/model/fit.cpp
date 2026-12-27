@@ -182,17 +182,21 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, std::siz
 // stalls: the derivatives there are rounding, and even the value may be. The flat coordinates go back towards the start, the
 // farthest one first, until the rounding is small, and the search goes on from there with steps that do not jump over the
 // points where it can end. With several flat coordinates one can go too far while another is on its way, so this is done up
-// to five times. The search ends by its own rule or the stall stays. False: `r` is as it was.
-bool move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
-                            engine::marginal_fit_report& r) {
+// to five times. Where the derivatives are rounding already before the tolerance is reached every one of these searches
+// stalls, and a sixth one has ten times the tolerance. The search ends by its own rule or the stall stays. Returns the
+// tolerance with which it ended; empty: `r` is as it was.
+std::optional<double> move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
+                                             engine::marginal_fit_report& r) {
   using enum optimizers::optimizer_status;
   outer.max_step = 1.0;
   const double tolerance = outer.stop_rule.tolerance;
   const double stalled_value = r.optimizer.value;
   double rounding = 0.0;  // where the first search stalled
   engine::marginal_fit_report last = r;
-  for (int round = 0; round < 5; ++round) {
-    if ((last.optimizer.status != stalled && last.optimizer.status != line_search_failed) || !last.outer_hessian_available) return false;
+  for (int round = 0; round < 6; ++round) {
+    if ((last.optimizer.status != stalled && last.optimizer.status != line_search_failed) || !last.outer_hessian_available) return {};
+    // along V = a + b exp(-u) a decrement d leaves V 2 d above its limit
+    const double left = round == 5 ? 2.0 * (outer.stop_rule.tolerance = 10.0 * tolerance) : 0.0;
     numbers u = to_numbers(last.optimizer.point);
     std::vector<std::size_t> away, flat;
     for (std::size_t a = 0; a < u.size(); ++a)
@@ -202,7 +206,7 @@ bool move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimiz
     if (round == 0) rounding = here;
     const double flat_curvature = std::max(flat_curvature_multiple * tolerance, 10.0 * here);  // the curvature has the rounding of V
     std::ranges::copy_if(away, std::back_inserter(flat), [&](std::size_t a) { return !(last.outer_hessian[a * (u.size() + 1)] >= flat_curvature); });
-    if (flat.empty()) return false;
+    if (flat.empty()) return {};
     const auto distance = [&](std::size_t a) { return std::abs(u[a] - start[a]); };
     for (;;) {
       const std::size_t a = *std::ranges::max_element(flat, {}, distance);
@@ -218,12 +222,12 @@ bool move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimiz
     last = std::move(again);
     if (last.optimizer.status == stopped_by_request ||
         (optimizers::optimizer_succeeded(last.optimizer.status) &&
-         last.optimizer.value <= stalled_value + 10.0 * std::max(tolerance, rounding))) {
+         last.optimizer.value <= stalled_value + left + 10.0 * std::max(tolerance, rounding))) {
       r = std::move(last);
-      return true;
+      return outer.stop_rule.tolerance;
     }
   }
-  return false;
+  return {};
 }
 
 fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options,
@@ -293,7 +297,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     r = engine::fit_marginal(c, host_copy(u0), outer);
     ++o.starts_tried;
   }
-  o.search_moved_back = move_back_from_plateau(c, outer, u0, r);
+  o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
 
   o.criterion_search = r.optimizer;
