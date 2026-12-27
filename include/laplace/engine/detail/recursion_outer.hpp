@@ -389,12 +389,12 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
     double u = 0.0, du[E] = {}, hu[E * (E + 1) / 2] = {}, u3[ET] = {};
     double u4[Order4 ? EQ : 1] = {};
     bool ok = true;
-    if (rv.step == 3) {
+    if (chain_only_v<D> || rv.step == 3) {
       if constexpr (regime_mixture_states<D>() == 2) {
         (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
         (void)regime2_log_ratio<E, P, Order4 ? 4 : 3>(d, rec[0], z, pin, u, du, hu, u3, u4);
       }
-    } else {
+    } else if constexpr (!chain_only_v<D>) {
       (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
       const bool ok2 = scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       ok = ok2 && scaled_score_d3<E, P>(rv.score_power, G, d, pin, out, u3, sw3);
@@ -962,18 +962,15 @@ template <class D>
 void outer_recursive(const row_model& m, const D& instance, const xview& x,
                      const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V, int A,
                      const row_model_view::dview& acc) {
+  check_chain_only<D>(m);
   check_score_scaling<D>(m);
   if (m.rec.step == 4) check_regime<D>(m);
   if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) {
     vector_outer_recursive<D>(m, instance, x, Hi, V, A, acc);
     return;
   }
-  switch (m.view.R) {
-    case 1: outer_recursive_at<D, 1>(m, instance, x, Hi, V, A, acc); break;
-    case 2: outer_recursive_at<D, 2>(m, instance, x, Hi, V, A, acc); break;
-    case 3: outer_recursive_at<D, 3>(m, instance, x, Hi, V, A, acc); break;
-    default: outer_recursive_at<D, 4>(m, instance, x, Hi, V, A, acc); break;
-  }
+  at_scalar_predictor_count<D>(
+      m.view.R, [&](auto e) { outer_recursive_at<D, decltype(e)::value>(m, instance, x, Hi, V, A, acc); });
 }
 
 }  // namespace laplace::engine::detail_recursion

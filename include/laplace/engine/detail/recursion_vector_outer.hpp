@@ -738,23 +738,25 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
           chain = true;
         }
       }
-      if (!chain) {
-        (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
-        if (n_u > 1 && rv.score_power != 0.0) {
-          ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
-          ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
-          if constexpr (Order4) {
-            ok = joint_scaled_score_d4<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u4) && ok;
+      if constexpr (!chain_only_v<D>) {
+        if (!chain) {
+          (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+          if (n_u > 1 && rv.score_power != 0.0) {
+            ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
+            ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
+            if constexpr (Order4) {
+              ok = joint_scaled_score_d4<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u4) && ok;
+            }
           }
-        }
-        for (int j = 0; j < n_u && !(n_u > 1 && rv.score_power != 0.0); ++j) {
-          const int Gj = rv.score_predictor[j];
-          const bool ok2 = scaled_score<E, P, 2>(rv.score_power, Gj, d, pin, out, u[j], du + j * E, hu + j * NP, sw);
-          ok = ok && ok2 && scaled_score_d3<E, P>(rv.score_power, Gj, d, pin, out, u3 + j * ET, sw3);
-          if constexpr (Order4) {
-            ok = ok && scaled_score_d4<E, P>(rv.score_power, Gj, d, pin, out, u4 + j * EQ, sw3);
-          } else {
-            (void)u4;
+          for (int j = 0; j < n_u && !(n_u > 1 && rv.score_power != 0.0); ++j) {
+            const int Gj = rv.score_predictor[j];
+            const bool ok2 = scaled_score<E, P, 2>(rv.score_power, Gj, d, pin, out, u[j], du + j * E, hu + j * NP, sw);
+            ok = ok && ok2 && scaled_score_d3<E, P>(rv.score_power, Gj, d, pin, out, u3 + j * ET, sw3);
+            if constexpr (Order4) {
+              ok = ok && scaled_score_d4<E, P>(rv.score_power, Gj, d, pin, out, u4 + j * EQ, sw3);
+            } else {
+              (void)u4;
+            }
           }
         }
       }
@@ -779,8 +781,10 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
           for (int s = 0; s < S; ++s) regime_leaf_d2<E>(rv, rw, f1, s, hu, Phi2 + s * NQP);
         }
       }
-      if (!regime_step) {
-        for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, s, Phi2 + s * NQP);
+      if constexpr (!chain_only_v<D>) {
+        if (!regime_step) {
+          for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, s, Phi2 + s * NQP);
+        }
       }
       for (int j = 0; j < n_u; ++j) {
         double s_val = 0.0;
@@ -1579,7 +1583,9 @@ void vector_outer_recursive_at(const row_model& m, const D& instance, const xvie
   (void)vector_path_pass<D, E>(M, rv, instance, x);
   vector_step_gradient_pass<D, E>(M, rv, instance, x);
   vector_forward_backward_pass<E>(M, rv, !rv.crossed, true);
-  if (rv.step == 2 || rv.step == 4) {
+  if constexpr (chain_only_v<D>) {
+    vector_outer_recursive_run<D, E, true>(M, rv, map, instance, x, Hi, V, A, cols, acc);
+  } else if (rv.step == 2 || rv.step == 4) {
     vector_outer_recursive_run<D, E, true>(M, rv, map, instance, x, Hi, V, A, cols, acc);
   } else {
     vector_outer_recursive_run<D, E, false>(M, rv, map, instance, x, Hi, V, A, cols, acc);

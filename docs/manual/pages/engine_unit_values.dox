@@ -75,7 +75,7 @@ The probabilities are those of the model at the coordinates \f$x\f$. When \f$x\f
 
 ### Lists, charts and refusals
 
-One kernel serves every kind of model, over the blocks of the model and on the scratch buffer of the row passes. A smooth of a moving value, a response through a node and a latent class therefore need no list of their kind. A recursion needs a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list", because the pass that filters its states runs first. The list can be \ref laplace::engine::law_table "law_table", for a model that carries its law; the law must then compile everything that the model needs, a smooth included, as for the other passes (\ref engine_law_table).
+One kernel serves every kind of model, over the blocks of the model and on the scratch buffer of the row passes. A smooth of a moving value, a response through a node and a latent class therefore need no list of their kind. A recursion needs a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list", or for a hidden chain a \ref laplace::engine::hidden_chain_distrib_list "hidden_chain_distrib_list", because the pass that filters its states runs first. The list can be \ref laplace::engine::law_table "law_table", for a model that carries its law; the law must then compile everything that the model needs, a smooth included, as for the other passes (\ref engine_law_table).
 
 On a model with coordinate charts \f$x\f$ holds the free coordinates, as in `assemble_row_model()`.
 

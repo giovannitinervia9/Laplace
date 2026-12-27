@@ -61,7 +61,7 @@ TEST_CASE("engine regime: a number of predictors without a compiled pass is refu
   CHECK_THROWS_WITH_AS(run<List>(m, x, le::row_quantity::observed_information), message, std::invalid_argument);
   CHECK_THROWS_WITH_AS(le::recursion_path<List>(m, x), message, std::invalid_argument);
   const Kokkos::View<double*, le::row_model_view::mem> xd("x", x.size());
-  CHECK_THROWS_WITH_AS(le::detail_recursion::recursive_vector_level_paths(m, regime_test::poisson_mixture{}, xd), message,
+  CHECK_THROWS_WITH_AS(le::detail_recursion::recursive_vector_level_paths(m, regime_test::poisson_chain{}, xd), message,
                        std::invalid_argument);
   CHECK_THROWS_WITH_AS(
       outer4_test::run_outer_tau<List>(m, x, std::vector<double>(static_cast<std::size_t>(N) * N, 0.0)), message,

@@ -408,6 +408,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_regime_extreme_two.cpp
   engine/test_regime_extreme_three.cpp
   engine/test_regime_extreme_scalar.cpp
+  engine/test_hidden_chain_list.cpp
+  engine/test_hidden_chain_list_outer.cpp
   engine/test_latent_class_inner.cpp
   engine/test_latent_class_unit.cpp
   engine/test_latent_class_outer.cpp
@@ -659,55 +661,41 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_list_student_t1_outer5.cpp
   engine/test_recursion_inst_regime2_inner.cpp
   engine/test_recursion_inst_regime2_inner_s34.cpp
-  engine/test_recursion_inst_regime2_inner_v12.cpp
-  engine/test_recursion_inst_regime2_inner_v34.cpp
-  engine/test_recursion_inst_regime2_inner_v5.cpp
+  engine/test_recursion_inst_regime2_inner_v23.cpp
+  engine/test_recursion_inst_regime2_inner_v45.cpp
+  engine/test_recursion_inst_regime2_list_inner.cpp
+  engine/test_recursion_inst_regime2_list_outer4.cpp
+  engine/test_recursion_inst_regime2_list_outer5.cpp
   engine/test_recursion_inst_regime2_outer.cpp
   engine/test_recursion_inst_regime2_outer_s34.cpp
-  engine/test_recursion_inst_regime2_outer_v1.cpp
   engine/test_recursion_inst_regime2_outer_v2.cpp
   engine/test_recursion_inst_regime2_outer_v3.cpp
   engine/test_recursion_inst_regime2_outer_v4.cpp
   engine/test_recursion_inst_regime2_outer_v5.cpp
-  engine/test_recursion_inst_regime2_list_inner.cpp
-  engine/test_recursion_inst_regime2_list_outer4.cpp
-  engine/test_recursion_inst_regime2_list_outer5.cpp
   engine/test_recursion_inst_regimek3_inner.cpp
-  engine/test_recursion_inst_regimek3_inner_v12.cpp
-  engine/test_recursion_inst_regimek3_inner_v34.cpp
-  engine/test_recursion_inst_regimek3_inner_v56.cpp
-  engine/test_recursion_inst_regimek3_inner_v78.cpp
+  engine/test_recursion_inst_regimek3_inner_v45.cpp
+  engine/test_recursion_inst_regimek3_inner_v67.cpp
+  engine/test_recursion_inst_regimek3_inner_v8.cpp
   engine/test_recursion_inst_regimek3_list_inner.cpp
-  engine/test_recursion_inst_regimek4_inner.cpp
-  engine/test_recursion_inst_regimek4_inner_v12.cpp
-  engine/test_recursion_inst_regimek4_inner_v34.cpp
-  engine/test_recursion_inst_regimek4_inner_v56.cpp
-  engine/test_recursion_inst_regimek4_inner_v78.cpp
-  engine/test_recursion_inst_regimek4_list_inner.cpp
-  engine/test_recursion_inst_regimek3_outer.cpp
-  engine/test_recursion_inst_regimek3_outer_s34.cpp
-  engine/test_recursion_inst_regimek3_outer_v1.cpp
-  engine/test_recursion_inst_regimek3_outer_v2.cpp
+  engine/test_recursion_inst_regimek3_list_outer4.cpp
+  engine/test_recursion_inst_regimek3_list_outer5.cpp
   engine/test_recursion_inst_regimek3_outer_v3.cpp
   engine/test_recursion_inst_regimek3_outer_v4.cpp
   engine/test_recursion_inst_regimek3_outer_v5.cpp
   engine/test_recursion_inst_regimek3_outer_v6.cpp
   engine/test_recursion_inst_regimek3_outer_v7.cpp
   engine/test_recursion_inst_regimek3_outer_v8.cpp
-  engine/test_recursion_inst_regimek3_list_outer4.cpp
-  engine/test_recursion_inst_regimek3_list_outer5.cpp
-  engine/test_recursion_inst_regimek4_outer.cpp
-  engine/test_recursion_inst_regimek4_outer_s34.cpp
-  engine/test_recursion_inst_regimek4_outer_v1.cpp
-  engine/test_recursion_inst_regimek4_outer_v2.cpp
-  engine/test_recursion_inst_regimek4_outer_v3.cpp
+  engine/test_recursion_inst_regimek4_inner.cpp
+  engine/test_recursion_inst_regimek4_inner_v56.cpp
+  engine/test_recursion_inst_regimek4_inner_v78.cpp
+  engine/test_recursion_inst_regimek4_list_inner.cpp
+  engine/test_recursion_inst_regimek4_list_outer4.cpp
+  engine/test_recursion_inst_regimek4_list_outer5.cpp
   engine/test_recursion_inst_regimek4_outer_v4.cpp
   engine/test_recursion_inst_regimek4_outer_v5.cpp
   engine/test_recursion_inst_regimek4_outer_v6.cpp
   engine/test_recursion_inst_regimek4_outer_v7.cpp
   engine/test_recursion_inst_regimek4_outer_v8.cpp
-  engine/test_recursion_inst_regimek4_list_outer4.cpp
-  engine/test_recursion_inst_regimek4_list_outer5.cpp
   engine/test_latent_class_inst_p2.cpp
   engine/test_latent_class_inst_p3.cpp
   engine/test_latent_class_inst_g2.cpp
@@ -847,7 +835,7 @@ if(TARGET laplace_formula)
     engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})

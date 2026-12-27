@@ -185,14 +185,19 @@ LAPLACE_HD bool joint_scores(const recursion_view& rv, const D& d, const Val* co
 template <int E, int P, int Order, class D, class Val>
 LAPLACE_HD bool response_inputs(const recursion_view& rv, const D& d, double y, const Val* const* pin, const Val& out,
                                 double* u, double* du, double* hu, double* sw) {
-  if (rv.step == 4) {
+  if (chain_only_v<D> || rv.step == 4) {
     if constexpr (regime_mixture_states<D>() > 0) {
       (void)regime_log_terms<E, P, Order>(d, y, pin, u, du, hu, nullptr, nullptr);
       return true;
     }
   }
-  (void)y;
-  return joint_scores<E, P, Order>(rv, d, pin, out, u, du, hu, sw);
+  if constexpr (!chain_only_v<D>) {
+    (void)y;
+    return joint_scores<E, P, Order>(rv, d, pin, out, u, du, hu, sw);
+  } else {
+    (void)out, (void)sw;
+    return false;  // never reached: a chain returns above
+  }
 }
 
 // regime: d (input j) / d (state z_l), l < S. Input j of the chain's step is a_m - a_c = (z_m + log f_m) - (z_c + log f_c)
@@ -537,7 +542,9 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
 // Pass A: the vector path z_t of every series, stored at columns cols.z .. cols.z + S - 1; returns F = -sum_t l_t
 template <class D, int E>
 double vector_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
-  if (rv.step == 1) return pq_path_pass<D, E>(M, rv, instance, x);
+  if constexpr (!chain_only_v<D>) {
+    if (rv.step == 1) return pq_path_pass<D, E>(M, rv, instance, x);
+  }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC, INC = joint_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_terms, M.n_local(), rv.n_levels);
@@ -568,11 +575,11 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           const leaf_value<E, 1>* pin[P];
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
           bool ok = true;
-          if (rv.step == 4) {
+          if (chain_only_v<D> || rv.step == 4) {
             if constexpr (regime_mixture_states<D>() > 0) {
               fs -= regime_log_terms<E, P, 0>(d, rec[0], pin, u, nullptr, nullptr, nullptr, nullptr);
             }
-          } else {
+          } else if constexpr (!chain_only_v<D>) {
             fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
             ok = response_inputs<E, P, 0>(rv, d, rec[0], pin, out, u, nullptr, nullptr, sw);
           }
@@ -599,9 +606,11 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
 // Pass B: P_t = dPhi_t/dq (columns cols.P .. cols.P + S * NQ - 1) and the scores l_z,t (columns cols.lz .. cols.lz + K - 1) at the stored path
 template <class D, int E>
 void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
-  if (rv.step == 1) {
-    pq_step_gradient_pass<D, E>(M, rv, instance, x);
-    return;
+  if constexpr (!chain_only_v<D>) {
+    if (rv.step == 1) {
+      pq_step_gradient_pass<D, E>(M, rv, instance, x);
+      return;
+    }
   }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC;
@@ -619,8 +628,11 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         joint_unit_forward<E, P, 2>(M, rv, x, i, z, xl, val, th);
         const double* rec = &M.unit_record(i, 0);
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-        if (rv.step == 4) (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
-        else (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+        if (chain_only_v<D> || rv.step == 4) {
+          (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
+        } else if constexpr (!chain_only_v<D>) {
+          (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+        }
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
         (void)response_inputs<E, P, 1>(rv, d, rec[0], pin, out, u, du, nullptr, sw);
@@ -716,7 +728,9 @@ void vector_forward_backward_pass(const row_model_view& M, const recursion_view&
 template <class D, int E, row_quantity Q>
 LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_view& rv, const D& instance,
                                     const xview& x, int i, double* xl, double* g, double* Mt) {
-  if (rv.step == 1) return pq_unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
+  if constexpr (!chain_only_v<D>) {
+    if (rv.step == 1) return pq_unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
+  }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC;
   constexpr int INC = joint_caps<E>::INC, NQPC = joint_caps<E>::NQPC;
@@ -734,8 +748,12 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
   const D d = distrib::distrib_at_unit(instance, th, rec + 1);
   double l;
   if constexpr (observed) {
-    l = rv.step == 4 ? unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out)
-                     : unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    if constexpr (chain_only_v<D>) {
+      l = unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out);
+    } else {
+      l = rv.step == 4 ? unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out)
+                       : unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    }
   } else {
     l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
   }
@@ -765,11 +783,11 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       vector_step_d1(rv, joint_layout(rv), w, f1);
-      if (rv.step == 4) {
+      if (chain_only_v<D> || rv.step == 4) {
         double lam[SC];
         for (int k = 0; k < S; ++k) lam[k] = rv.store(i, cols.lam + k);
         regime_add_lambda_d2<E>(rv, w, f1, du, hu, lam, Mt);
-      } else {
+      } else if constexpr (!chain_only_v<D>) {
         for (int k = 0; k < S; ++k) {
           const double lamk = rv.store(i, cols.lam + k);
           joint_step_leaf_d2<E>(rv, f1, du, hu, k, Hk);
@@ -1104,11 +1122,14 @@ void assemble_recursive_vector_at(const row_model& m, const D& instance, const x
     case row_quantity::observed_information:
       vector_accumulate_pass<D, E, row_quantity::observed_information>(M, rv, instance, x, acc);
       break;
-    default: vector_accumulate_pass<D, E, row_quantity::expected_information>(M, rv, instance, x, acc); break;
+    default:  // refused for a chain before the passes
+      if constexpr (!chain_only_v<D>)
+        vector_accumulate_pass<D, E, row_quantity::expected_information>(M, rv, instance, x, acc);
+      break;
   }
 }
 
-// the vector recursion's passes for distrib D at the model's number of linear predictors (1 to recursion_max_predictors<D>)
+// the vector recursion's passes for distrib D at the model's number of linear predictors (min_predictors<D>() to recursion_max_predictors<D>)
 template <class D>
 void assemble_recursive_vector(const row_model& m, const D& instance, const xview& x, row_quantity q,
                                const row_model_view::dview& acc) {

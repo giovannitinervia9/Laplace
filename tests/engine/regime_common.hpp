@@ -30,7 +30,8 @@ namespace le = laplace::engine;
 namespace ld = laplace::distrib;
 
 using poisson_mixture = ld::finite_mixture_distrib<ld::poisson_distrib, 2>;
-using regime_distribs = le::recursive_distrib_list<poisson_mixture>;
+using regime_distribs = le::hidden_chain_distrib_list<poisson_mixture>;
+using poisson_chain = le::detail_recursion::chain_law<poisson_mixture>;  // the law of that list inside the passes
 
 inline std::vector<std::vector<std::string>> read_csv(const std::string& file) {
   std::ifstream in(std::string(LAPLACE_REFERENCE_DIR) + "/" + file);
@@ -121,14 +122,22 @@ inline constexpr int laplace::engine::recursion_max_predictors<regime_test::pois
 // test_recursion_inst_regime2_*.cpp (see recursion_instances.hpp); a program that does not link those units
 // defines LAPLACE_TEST_NO_EXTERN_INSTANCES.
 #ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
-LAPLACE_TEST_RECURSION_INNER(extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_OUTER(extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_AT, extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_INNER_VECTOR_AT, extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, regime_test::poisson_mixture, 5)
-LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_AT, extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_EACH_E(LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT, extern, regime_test::poisson_mixture)
-LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, regime_test::poisson_mixture, 5)
+LAPLACE_TEST_RECURSION_INNER(extern, regime_test::poisson_chain)
+LAPLACE_TEST_RECURSION_OUTER(extern, regime_test::poisson_chain)
+LAPLACE_TEST_RECURSION_INNER_AT(extern, regime_test::poisson_chain, 2)
+LAPLACE_TEST_RECURSION_INNER_AT(extern, regime_test::poisson_chain, 3)
+LAPLACE_TEST_RECURSION_INNER_AT(extern, regime_test::poisson_chain, 4)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, regime_test::poisson_chain, 2)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, regime_test::poisson_chain, 3)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, regime_test::poisson_chain, 4)
+LAPLACE_TEST_RECURSION_INNER_VECTOR_AT(extern, regime_test::poisson_chain, 5)
+LAPLACE_TEST_RECURSION_OUTER_AT(extern, regime_test::poisson_chain, 2)
+LAPLACE_TEST_RECURSION_OUTER_AT(extern, regime_test::poisson_chain, 3)
+LAPLACE_TEST_RECURSION_OUTER_AT(extern, regime_test::poisson_chain, 4)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, regime_test::poisson_chain, 2)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, regime_test::poisson_chain, 3)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, regime_test::poisson_chain, 4)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(extern, regime_test::poisson_chain, 5)
 LAPLACE_TEST_RECURSION_LIST(extern, regime_test::regime_distribs)
 LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_test::regime_distribs, 4)
 LAPLACE_TEST_RECURSION_LIST_OUTER(extern, regime_test::regime_distribs, 5)

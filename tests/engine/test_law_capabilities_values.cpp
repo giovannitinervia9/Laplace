@@ -53,6 +53,8 @@ TEST_CASE("engine law capabilities: what each kind of list compiles") {
   static_assert(in<le::recursive_distrib_list, mixture<2>> == with(recursion, &law_capabilities::hidden_states, 2));
   static_assert(in<le::recursive_distrib_list, mixture<4>> == with(recursion, &law_capabilities::hidden_states, 4));
   static_assert(in<le::recursive_distrib_list, mixture<5>> == recursion);  // a chain has at most 4 states
+  static_assert(in<le::hidden_chain_distrib_list, mixture<2>> == with(plain, &law_capabilities::hidden_states, 2));
+  static_assert(in<le::hidden_chain_distrib_list, mixture<4>> == with(plain, &law_capabilities::hidden_states, 4));
   static_assert(in<le::latent_class_distrib_list, mixture<5>> == with(plain, &law_capabilities::latent_classes, 5));
   static_assert(in<le::latent_class_distrib_list, normal> == plain);
   static_assert(in<le::distrib_list, vector_normal> == plain_vector);
@@ -96,7 +98,8 @@ TEST_CASE("engine law capabilities: cover, union and texts") {
 
   CHECK(error_text(three, two) ==
         "f: the model needs a hidden chain of 3 states, which is not compiled for its law (law 2 of the table, compiled "
-        "for: a hidden chain of 2 states); attach law_operations_on() with a recursive_distrib_list of a "
+        "for: a hidden chain of 2 states); attach law_operations_on() with a hidden_chain_distrib_list or a "
+        "recursive_distrib_list of a "
         "finite_mixture_distrib of 3 components, alone or joined with other lists");
   CHECK(error_text({.latent_classes = 4}, plain) ==
         "f: the model needs 4 latent classes per group, which is not compiled for its law (law 2 of the table, compiled "

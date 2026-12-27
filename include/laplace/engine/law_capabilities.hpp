@@ -129,7 +129,7 @@ class law_capability_error : public std::invalid_argument {
     if (part.response_through_node)
       how = "a response_distrib_list of a continuous law without data fields on the response's scale";
     if (part.score_recursion) how = "a recursive_distrib_list of a univariate law";
-    if (part.hidden_states > 0) how = "a recursive_distrib_list of " + mixture(part.hidden_states);
+    if (part.hidden_states > 0) how = "a hidden_chain_distrib_list or a recursive_distrib_list of " + mixture(part.hidden_states);
     if (part.latent_classes > 0) how = "a latent_class_distrib_list of " + mixture(part.latent_classes);
     return who + ": the model needs " + law_capabilities_text(part) + ", which is not compiled for its law (law " +
            std::to_string(law) + " of the table, compiled for: " + law_capabilities_text(have) +

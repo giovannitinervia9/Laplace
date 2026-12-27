@@ -1,4 +1,4 @@
-// The outer passes, vector route at E = 5, of the two-state chain (regime2), instantiated once for the regime tests (regime_common.hpp).
+// The outer passes, vector route (regime) at E = 5, of the two-state chain, instantiated once for the regime tests (regime_common.hpp).
 #include "regime_common.hpp"
 
-LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(, regime_test::poisson_mixture, 5)
+LAPLACE_TEST_RECURSION_OUTER_VECTOR_AT(, regime_test::poisson_chain, 5)

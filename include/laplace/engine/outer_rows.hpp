@@ -1027,7 +1027,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
       throw std::invalid_argument("assemble_outer_row_model: V must hold at least n_directions columns");
     if constexpr (!distrib_list_compiles_recursion_v<List>) {
       throw std::invalid_argument("assemble_outer_row_model: the model has a recursion, whose kernels are compiled "
-                                  "only for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
+                                  "only for a recursive_distrib_list: name the distribs in a recursive_distrib_list, or the "
+                                  "mixtures of a hidden Markov chain in a hidden_chain_distrib_list");
     } else {
       // the recursion walks the nodes one order above the pass
       detail_formula_node::prepare_formula_programs(
@@ -1040,7 +1041,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
         int k = 0;
         ((k++ == m.distrib
               ? (detail_rows::check_distrib<Ds>(m),
-                 detail_recursion::outer_recursive<Ds>(m, detail_rows::model_instance<Ds>(m), x, Hi, V, nA, acc),
+                 detail_recursion::outer_recursive<detail_recursion::law_in_passes<List, Ds>>(
+                     m, {detail_rows::model_instance<Ds>(m)}, x, Hi, V, nA, acc),
                  found = true)
               : false),
          ...);
@@ -1122,7 +1124,7 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
  * not 3 or 4 (or 5 with `MaxOrder` 5), when the number of directions is negative, when the model has a
  * recursion (row_reduction_kind::recursion) and the order is 5, a third cumulant is given
  * (`n_cumulant_vectors != 0`), the information is the expected one, `List` is not a
- * recursive_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), a thread's
+ * recursive_distrib_list or a hidden_chain_distrib_list, `V` has fewer than \f$A\f$ columns (at order 4 with \f$A > 0\f$), a thread's
  * scratch buffer on a recursion outer pass exceeds a team's level-1 scratch, or the recursion outer
  * store does not fit row_model_spec::scratch_memory_limit (with the bytes in the message); when order 5 is asked
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with

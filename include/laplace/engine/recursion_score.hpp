@@ -6,6 +6,7 @@
 // distribution's expected information.
 
 #include <laplace/core/config.hpp>
+#include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/engine/detail/expected_info_core.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
@@ -29,6 +30,21 @@ constexpr int default_max_predictors() {
   else return 4;
 }
 
+// The law of a hidden_chain_distrib_list inside the passes: D itself under a type of its own, so that the kernels of a
+// chain are instantiated apart from those of a recursive_distrib_list and leave out what a chain never runs.
+template <class D>
+struct chain_law : D {
+  LAPLACE_HD chain_law at_unit(const double* theta, const double* fields) const {
+    return chain_law{distrib::distrib_at_unit(static_cast<const D&>(*this), theta, fields)};
+  }
+};
+
+// whether the passes of law D run hidden chains only (the steps regime2 and regime)
+template <class D>
+inline constexpr bool chain_only_v = false;
+template <class D>
+inline constexpr bool chain_only_v<chain_law<D>> = true;
+
 }  // namespace laplace::engine::detail_recursion
 
 namespace laplace::engine {
@@ -39,8 +55,8 @@ namespace laplace::engine {
  *        for the law `D`: 8 for a finite mixture of 3 or more components, 4 for any other law.
  *
  * A model with more predictors than this is refused when it is assembled. A program that needs more specializes it, with a
- * value from 4 to 8, before the first use of the law in a recursive_distrib_list, and in every translation unit that
- * uses the law there:
+ * value from 4 to 8, before the first use of the law in a recursive_distrib_list or a hidden_chain_distrib_list, and in
+ * every translation unit that uses the law there:
  * \code
  * template <>
  * inline constexpr int laplace::engine::recursion_max_predictors<laplace::distrib::student_t1_distrib> = 6;
@@ -51,6 +67,11 @@ namespace laplace::engine {
  */
 template <class D>
 inline constexpr int recursion_max_predictors = detail_recursion::default_max_predictors<D>();
+
+/// \cond LAPLACE_INTERNAL
+template <class D>
+inline constexpr int recursion_max_predictors<detail_recursion::chain_law<D>> = recursion_max_predictors<D>;
+/// \endcond
 
 }  // namespace laplace::engine
 

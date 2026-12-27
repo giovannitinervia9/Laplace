@@ -562,7 +562,7 @@ void check_response_compiled(const row_model& m, bool compiled, const char* wher
                                 ": a response through a node is not in this version for a multivariate distrib");
 }
 
-template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp, bool CompileRec, bool CompileLatent>
+template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp, class RecursionLaw, bool CompileLatent>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);

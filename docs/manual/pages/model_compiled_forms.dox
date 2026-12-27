@@ -75,7 +75,7 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `smooth`, `response`, `recursion` | the law for a smooth of a value, a response through a node, a score-driven recursion |
 | `windowed`, `truncated` | a censored response with a window per row; constant bounds |
 | `inflated`, `adjusted` | one point of mass; `inflated` for discrete laws only |
-| `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6 |
+| `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6, for hidden states to 4 |
 | `unstructured`, `scaled` | `mvgaussian`, `mvgaussian2`, `mvstudent`, `mvstudent2`, `mvpowerexp` or `mvpowerexp2` with a free matrix, or with `scaled_structure()` or `common_scale_structure()` and `unstructured_correlation()` |
 | `scaledidentity`, `diagonal`, `factor` | any of those six vector laws with `scaled_identity_structure()`, `diagonal_structure()` or `factor_structure()` |
 | `scaledar1`, `scaledcompound`, `scaledtoeplitz`, `scaledgraph` | any of those six vector laws with `scaled_structure()` or `common_scale_structure()` and `ar1_correlation()`, `compound_symmetry_correlation()`, `toeplitz_correlation()` or `graph_correlation()` |
@@ -99,7 +99,7 @@ LAPLACE_REGISTER_LAW_FORM("negbin2",
     laplace::engine::distrib_list)
 \endcode
 
-The arguments are the name of the law, the type, and one or more kinds of list, which say what the kernels do: `distrib_list`, `smooth_distrib_list`, `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list`. The form is read from the type. The file can also go in a library that the program loads while it runs: see \ref model_law_plugins.
+The arguments are the name of the law, the type, and one or more kinds of list, which say what the kernels do: `distrib_list`, `smooth_distrib_list`, `response_distrib_list`, `recursive_distrib_list`, `hidden_chain_distrib_list`, `latent_class_distrib_list`. The form is read from the type. The file can also go in a library that the program loads while it runs: see \ref model_law_plugins.
 
 `LAPLACE_REGISTER_LAW` takes the same arguments for a type that is a law by itself. The type is entered as the form `plain` of the law of that name, whatever it is made of, and the law also needs an entry in the catalogue (see \ref model_catalogue). The macro uses the default constants of the type. A law with constants of its own, such as a map or bounds, is entered with \ref laplace::model::enter_law "enter_law()", which takes an instance:
 

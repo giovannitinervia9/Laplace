@@ -223,7 +223,8 @@ distrib_compiled_form compiled_form(distrib_form form) {
 /// read with its structure.
 /// \tparam T The type.
 /// \tparam Lists The kinds of list to compile it for, the cheapest first: `distrib_list`, `smooth_distrib_list`,
-/// `response_distrib_list`, `recursive_distrib_list`, `latent_class_distrib_list` of `laplace::engine`.
+/// `response_distrib_list`, `recursive_distrib_list`, `hidden_chain_distrib_list`, `latent_class_distrib_list` of
+/// `laplace::engine`.
 /// \param name The name of the law, whose entry may be added before or after.
 /// \return `true`, so that a constant with static storage can call it.
 /// \throw laplace::model::model_error As distrib_registry::add_form().

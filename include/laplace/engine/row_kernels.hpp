@@ -130,6 +130,20 @@ inline constexpr bool distrib_list_compiles_response_v = false;
 template <class... Ds>
 struct recursive_distrib_list : distrib_list<Ds...> {};
 
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief A distrib_list whose distribs also get the kernels of a hidden Markov chain, and of no other recursion.
+ *
+ * Each distrib must be a finite_mixture_distrib of \f$K = 2\f$ to \f$4\f$ components. With \f$K = 2\f$ the list compiles
+ * `recursion_step_kind::regime2` and `recursion_step_kind::regime`, with more components `regime` alone, from \f$K\f$
+ * linear predictors on. A chain runs the same operations as through a recursive_distrib_list, which compiles the
+ * score-driven recursions too and takes longer to compile. A model with a score-driven recursion is refused.
+ * \tparam Ds Finite mixtures of 2 to 4 components.
+ * \see recursive_distrib_list, distrib_list_hidden_chains_only_v, \ref engine_nodes_recursion
+ */
+template <class... Ds>
+struct hidden_chain_distrib_list : distrib_list<Ds...> {};
+
 struct row_model;
 namespace detail_recursion {
 template <class D>
@@ -140,13 +154,24 @@ void assemble_recursive(const row_model& m, const D& instance, const Kokkos::Vie
 /**
  * \ingroup engine_nodes_recursion
  * \brief Whether a type list compiles the kernels of models with a recursion: `true` for
- *        recursive_distrib_list, `false` otherwise.
+ *        recursive_distrib_list and for hidden_chain_distrib_list, `false` otherwise.
  *
  * \tparam List A distrib list type.
- * \see recursive_distrib_list, \ref engine_nodes_recursion
+ * \see recursive_distrib_list, distrib_list_hidden_chains_only_v, \ref engine_nodes_recursion
  */
 template <class List>
 inline constexpr bool distrib_list_compiles_recursion_v = false;
+
+/**
+ * \ingroup engine_nodes_recursion
+ * \brief Whether the recursions that a type list compiles are the hidden Markov chains alone: `true` for
+ *        hidden_chain_distrib_list, `false` otherwise.
+ *
+ * \tparam List A distrib list type.
+ * \see hidden_chain_distrib_list, \ref engine_nodes_recursion
+ */
+template <class List>
+inline constexpr bool distrib_list_hidden_chains_only_v = false;
 
 /**
  * \ingroup engine_latent_class
@@ -186,7 +211,22 @@ template <class... Ds>
 inline constexpr bool distrib_list_compiles_response_v<response_distrib_list<Ds...>> = true;
 template <class... Ds>
 inline constexpr bool distrib_list_compiles_recursion_v<recursive_distrib_list<Ds...>> = true;
+template <class... Ds>
+inline constexpr bool distrib_list_compiles_recursion_v<hidden_chain_distrib_list<Ds...>> = true;
+template <class... Ds>
+inline constexpr bool distrib_list_hidden_chains_only_v<hidden_chain_distrib_list<Ds...>> = true;
 /// \endcond
+
+namespace detail_recursion {
+template <class D>
+struct chain_law;
+
+// the type under which the passes of a recursion take the law D of a list, and void when the list compiles no recursion
+template <class List, class D>
+using law_or_chain = std::conditional_t<distrib_list_hidden_chains_only_v<List>, chain_law<D>, D>;
+template <class List, class D>
+using law_in_passes = std::conditional_t<distrib_list_compiles_recursion_v<List>, law_or_chain<List, D>, void>;
+}  // namespace detail_recursion
 
 /**
  * \ingroup engine_row_kernels
@@ -1076,7 +1116,8 @@ void check_distrib(const row_model& m) {
   }
 }
 
-template <class D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false, bool CompileLatent = false>
+// RecursionLaw: detail_recursion::law_in_passes of the list and D
+template <class D, bool CompileSmooth, bool CompileResp = false, class RecursionLaw = void, bool CompileLatent = false>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc) {
   check_distrib<D>(m);
@@ -1091,12 +1132,13 @@ void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model
     }
   }
   if (m.rec.n_series > 0) {  // a recursive model: the passes of detail/recursion_passes.hpp
-    if constexpr (CompileRec) {
-      detail_recursion::assemble_recursive<D>(m, model_instance<D>(m), x, q, acc);
+    if constexpr (!std::is_void_v<RecursionLaw>) {
+      detail_recursion::assemble_recursive<RecursionLaw>(m, RecursionLaw{model_instance<D>(m)}, x, q, acc);
       return;
     } else {
       throw std::invalid_argument("assemble_row_model: the model has a recursion, whose kernels are compiled only "
-                                  "for a recursive_distrib_list: name the distribs in a recursive_distrib_list");
+                                  "for a recursive_distrib_list: name the distribs in a recursive_distrib_list, or the "
+                                  "mixtures of a hidden Markov chain in a hidden_chain_distrib_list");
     }
   }
   check_smooth_compiled(m, CompileSmooth, "assemble_row_model");
@@ -1124,7 +1166,7 @@ void check_distrib(const row_model& m);
 template <distrib::multivariate_distrib D>
 void check_response_compiled(const row_model& m, bool compiled, const char* where);
 
-template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp = false, bool CompileRec = false,
+template <distrib::multivariate_distrib D, bool CompileSmooth, bool CompileResp = false, class RecursionLaw = void,
           bool CompileLatent = false>
 void run_distrib(const row_model& m, const Kokkos::View<const double*, row_model_view::mem>& x, row_quantity q,
                  const row_model_view::dview& acc);
@@ -1183,7 +1225,7 @@ void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, 
     int k = 0;
     ((k++ == m.distrib ? (detail_rows::run_distrib<Ds, distrib_list_compiles_smooth_v<List>,
                                                    distrib_list_compiles_response_v<List>,
-                                                   distrib_list_compiles_recursion_v<List>,
+                                                   detail_recursion::law_in_passes<List, Ds>,
                                                    distrib_list_compiles_latent_v<List>>(m, x, q, acc),
                           found = true)
                         : false),

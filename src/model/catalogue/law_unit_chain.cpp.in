@@ -1,0 +1,8 @@
+// Part @part@ of the unit @unit@ of LAPLACE_LAW_UNITS, written by cmake/law_units.cmake: passes that @unit@.cpp declares.
+#include <laplace/engine/detail/recursion_instances.hpp>
+
+#include <laplace/distrib/finite_mixture.hpp>
+#include <laplace/distrib/@LAW_HEADER@.hpp>
+
+using laplace_unit_chain = laplace::engine::detail_recursion::chain_law<@LAW_TYPE@>;
+@LAW_PASSES@

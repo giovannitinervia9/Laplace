@@ -23967,6 +23967,7 @@ Without a floor a variable whose unique variance goes to 0 starts close to that 
 **No other number changes.** Old and new values, compared bit by bit at one thread: log p, log F, log(1 - F) and the derivatives of orders 1 and 2 of these laws and of `atom_mixture` over them, at the points of twelve reference files and at random ones, and the log mass of `multinomial` and `ordinal` at 40000 random points, 1144290 pairs in all (`atom_mixture` over the negative binomials at the first points only, because it is slow). Where the old value was finite it is the same, but for three values of log F of a zero-adjusted Poisson at a mean of 1e-306, which were -0 and are now -2.1e-307 or the like, because the masses they sum were -infinity. Some derivatives of order 1 of `negbin1` go from NaN to an infinity.
 
 **Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. Those of `negbin1` are NaN or infinite also at the tiny means above 0 of the table, where the exact ones are finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
+
 ## Recursions with 5 to 8 linear predictors (2026-12-26)
 
 **What.** `recursion_max_predictors<D>` states for how many linear predictors the passes of `gas_pq`, `gas_joint` and `regime` are compiled for the distrib D: 8 for a finite mixture of 3 or more components, 4 for any other, or the value from 4 to 8 that a program gives. `gas` and `regime2` stay at 4.
@@ -23983,7 +23984,7 @@ Largest relative errors, gcc, over 1 and 4 threads.
 
 **Cost.** Each value above 4 compiles the inner and the outer passes once more for that distrib: 26 s for the two inner passes at 5 and 6 predictors and 33 to 34 s for each outer pass, Student t, gcc, one job.
 
-**Models with up to 4 predictors.** The kernels are the same; only the choice of the number of predictors, made once per call, is written in another way. Their time was not measured.
+**Models with up to 4 predictors.** The kernels are the same; only the choice of the number of predictors, made once per call, is written in another way. Time of the outer passes (`benchmarks/engine_recursion_outer.cpp gaspq`, 100 series of 40 units, five `gas_pq` models with 1 to 4 lags, order 3 and order 4 with 1, 2 and 4 directions), gcc, the code before and the code now alternated on a machine reserved for the measurement, smallest of 4 rounds of 10 repetitions: the change is within the noise. Over the 20 rows its median is +0.1 per cent at one thread and +0.2 per cent at 8, where the two halves of the rounds of one program differ by 0.6 and 1.2 per cent; a single row changes by -0.8 to +0.9 per cent at one thread and by -4.1 to +6.2 per cent at 8. The inner passes were not timed.
 
 **Open.** `gas_pq` and `gas_joint` were not run at 7 and 8 predictors; the same passes run there under `regime` with 3 and 4 states. On CUDA the scaled score is not compiled above 4 predictors, since its frame has not been measured. CUDA was not run.
 
@@ -24000,14 +24001,7 @@ Largest relative errors, gcc, over 1 and 4 threads.
 | 2 states | 7 | 3.4e-9 | 3.0e-8 |
 | 3 states | 13 | 5.5e-8 | 1.9e-7 |
 
-**Time** (`benchmarks/engine_regime.cpp`). No difference above the noise. Rough, at one thread on a machine in use, the smallest of 3 alternated runs of 3 repetitions each, 2 series of 40 counts; milliseconds per outer pass of order 4, the code before and the code now:
-
-| Directions | 2 states | 3 states | 4 states |
-|---|---|---|---|
-| 1 | 3.58, 3.6 | 117, 120 | 1627, 1622 |
-| 2 | 4.09, 4.12 | 121, 122 | 1636, 1637 |
-| 3 | 4.78, 4.88 | 128, 139 | 1653, 1664 |
-| 4 | 5.78, 5.77 | 155, 143 | 1754, 1704 |
+**Time** (`benchmarks/engine_regime.cpp`). No difference above the noise: on 5 series of 40 counts the value, gradient, information and outer pass of order 4 with 4 directions take between 0.96 and 1.02 times the time of the code before at one thread, and between 0.98 and 1.05 at 8, less than the rounds differ (conditions in the next section).
 
 CUDA was not run.
 
@@ -24053,21 +24047,37 @@ The loss of 4.8e-11 with a column of the transition matrix of ratio 1e6, reporte
 
 **Fits.** Two models with a random intercept per series, its standard deviation estimated by the marginal criterion, each from two starts of the hyperparameter, with the code before and the code now: a two-state chain with `regime2` and a three-state one with `regime`. The four fits converge in the same number of outer iterations (12 and 4; 1 and 5), to criteria equal within 2.3e-16 relative, hyperparameters within 3.1e-11 and coefficients within 1.6e-15. With 3 states the two starts end at two different optima, 138.27 and 138.65, before and now.
 
-**Time** (`benchmarks/engine_regime.cpp`): Rough, at one thread on a machine in use, the smallest of 3 alternated runs of 3 repetitions each, 2 series of 40 counts; milliseconds per pass, the code before and the code now:
+**Time** (`benchmarks/engine_regime.cpp`), gcc, 5 series of 40 counts, the code before and the code now alternated on a machine reserved for the measurement, milliseconds per pass, the smallest of 4 rounds of 3 repetitions each; in brackets how many times faster:
 
-| Pass | 2 states | 3 states | 4 states |
-|---|---|---|---|
-| value | 0.076, 0.050 | 0.102, 0.074 | 0.153, 0.115 |
-| gradient | 0.26, 0.22 | 0.40, 0.30 | 0.69, 0.44 |
-| observed information | 0.48, 0.35 | 1.37, 0.78 | 4.1, 2.2 |
-| outer, no direction | 1.03, 0.60 | 6.7, 3.0 | 39, 18 |
-| outer, 1 direction | 3.7, 1.7 | 118, 21 | 1648, 214 |
-| outer, 4 directions | 5.9, 3.8 | 141, 40 | 1766, 316 |
+| Threads | Pass | 2 states | 3 states | 4 states |
+|---|---|---|---|---|
+| 1 | value | 0.160, 0.103 (1.55) | 0.224, 0.162 (1.39) | 0.329, 0.244 (1.35) |
+| 1 | gradient | 0.568, 0.453 (1.25) | 0.866, 0.661 (1.31) | 1.48, 0.961 (1.54) |
+| 1 | observed information | 1.08, 0.767 (1.41) | 3.07, 1.78 (1.73) | 8.77, 4.73 (1.85) |
+| 1 | outer, order 4, 4 directions | 12.6, 8.59 (1.47) | 310, 88.0 (3.52) | 3768, 658 (5.73) |
+| 8 | value | 0.101, 0.085 (1.18) | 0.114, 0.089 (1.28) | 0.149, 0.123 (1.21) |
+| 8 | gradient | 0.324, 0.299 (1.08) | 0.366, 0.314 (1.17) | 0.502, 0.407 (1.23) |
+| 8 | observed information | 0.452, 0.379 (1.19) | 0.788, 0.522 (1.51) | 1.87, 1.11 (1.68) |
+| 8 | outer, order 4, 4 directions | 2.26, 1.64 (1.38) | 45.2, 13.8 (3.26) | 542, 98.2 (5.52) |
 
-The outer pass of order 4 takes 1.6 to 2.2 times less with 2 states, 3.5 to 5.7 with 3 and 5.6 to 7.7 with 4. The passes no longer need the derivatives of the mixture's log-density one order above their own, which the derivatives of the score required, and the step has fewer inputs. The time of `regime2` was not measured.
+The slowest round exceeds the fastest by up to 16 per cent at one thread and by up to 57 per cent at 8, where the passes of less than a millisecond differ most (20 to 22 per cent for the outer pass): at 8 threads only the ratios of the outer pass, and with less certainty those of the information with 3 and 4 states, are above that spread. The passes no longer need the derivatives of the mixture's log-density one order above their own, which the derivatives of the score required, and the step has fewer inputs. The time of `regime2` was not measured.
 
 CUDA was not run.
-**Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
+
+## A hidden Markov chain compiled alone (2026-12-27)
+
+**What.** `hidden_chain_distrib_list<Ds...>`. A finite mixture named in `recursive_distrib_list` compiles its hidden chains and also the score-driven recursions (`gas`, `gas_pq`, `gas_joint`) of the mixture. The new list compiles the chains alone: `regime` with 2 to 4 components and `regime2` with 2, from as many linear predictors as states. What it does not compile is refused, and the message names `recursive_distrib_list`, which still compiles all of it.
+
+**Same numbers.** A Poisson mixture of 2 components, at one thread: value, gradient and observed information of `regime2` and `regime`, and the outer pass of order 4 of `regime` with 2 directions, are equal by bytes under the two lists (`tests/engine/test_hidden_chain_list.cpp`, `test_hidden_chain_list_outer.cpp`).
+
+**Compile time.** The units of the catalogue that register a hidden chain (`cmake/law_units.cmake`) use the new list, and each takes its passes from files of their own, `<unit>-pass<n>.cpp`, so that several compilers can share the work. Seconds without the cache, gcc, one file at a time, one measurement on a machine in use (rough):
+
+| Unit | before, one file | now, all files | now, slowest file |
+|---|---|---|---|
+| `poisson-regime2` | 144 | 136, in 4 files | 50 |
+| `poisson-regime3` | 292 | 167, in 5 files | 57 |
+
+With two states the total hardly changes; what falls is the time of the slowest file. A unit with 4 states was not timed. CUDA was not run.
 
 ## A search that stalls where the criterion is flat (2026-12-27)
 

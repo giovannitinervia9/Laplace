@@ -238,11 +238,11 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
           double u = 0.0;
           bool ok = true;
-          if (rv.step == 3) {
+          if (chain_only_v<D> || rv.step == 3) {
             if constexpr (regime_mixture_states<D>() == 2) {
               fs -= regime2_log_ratio<E, P, 0>(d, rec[0], z, pin, u, nullptr, nullptr, nullptr, nullptr);
             }
-          } else {
+          } else if constexpr (!chain_only_v<D>) {
             fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
             ok = scaled_score<E, P, 0>(rv.score_power, rv.state_predictor, d, pin, out, u, nullptr, nullptr, sw);
           }
@@ -273,12 +273,12 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
         double u = 0.0, du[E] = {};
-        if (rv.step == 3) {
+        if (chain_only_v<D> || rv.step == 3) {
           if constexpr (regime_mixture_states<D>() == 2) {
             (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
             (void)regime2_log_ratio<E, P, 1>(d, rec[0], z, pin, u, du, nullptr, nullptr, nullptr);
           }
-        } else {
+        } else if constexpr (!chain_only_v<D>) {
           (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
           (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
         }
@@ -352,11 +352,11 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
   const D d = distrib::distrib_at_unit(instance, th, rec + 1);
   double l = 0.0;
   if constexpr (observed) {
-    if (rv.step == 3) {
+    if (chain_only_v<D> || rv.step == 3) {
       if constexpr (regime_mixture_states<D>() == 2) {
         l = unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out);
       }
-    } else {
+    } else if constexpr (!chain_only_v<D>) {
       l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
     }
   } else {
@@ -368,11 +368,11 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
       const leaf_value<E, K>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
       double u = 0.0, du[E] = {}, hu[E * (E + 1) / 2] = {}, sw[scaled_score_ws_doubles(E, P)];
-      if (rv.step == 3) {
+      if (chain_only_v<D> || rv.step == 3) {
         if constexpr (regime_mixture_states<D>() == 2) {
           (void)regime2_log_ratio<E, P, 2>(d, rec[0], z, pin, u, du, hu, nullptr, nullptr);
         }
-      } else {
+      } else if constexpr (!chain_only_v<D>) {
         (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       }
       double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
@@ -681,7 +681,10 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
     case row_quantity::observed_information:
       accumulate_pass<D, E, row_quantity::observed_information>(M, rv, instance, x, acc);
       break;
-    default: accumulate_pass<D, E, row_quantity::expected_information>(M, rv, instance, x, acc); break;
+    default:  // refused for a chain before the passes
+      if constexpr (!chain_only_v<D>)
+        accumulate_pass<D, E, row_quantity::expected_information>(M, rv, instance, x, acc);
+      break;
   }
 }
 
@@ -725,16 +728,39 @@ void check_regime(const row_model& m) {
                    "(finite_mixture_distrib<D, K>)");
 }
 
-// no pass of the vector route is compiled for distrib D at R linear predictors
+// a hidden_chain_distrib_list compiles no score-driven recursion
+template <class D>
+void check_chain_only(const row_model& m) {
+  if constexpr (chain_only_v<D>) {
+    static_assert(regime_mixture_states<D>() > 0,
+                  "a hidden_chain_distrib_list takes finite_mixture_distrib laws of 2 to 4 components");
+    if (m.rec.step != 3 && m.rec.step != 4)
+      refuse_recursion("a score-driven recursion (gas, gas_pq, gas_joint) is not compiled for a "
+                       "hidden_chain_distrib_list: name the distribs in a recursive_distrib_list");
+  } else {
+    (void)m;
+  }
+}
+
+// no pass is compiled for distrib D at R linear predictors
 [[noreturn]] inline void refuse_predictor_count(int R) {
-  refuse_recursion("no pass is compiled for " + std::to_string(R) +
-                   " linear predictors with this distrib: more than 4 need a specialization of recursion_max_predictors "
-                   "for it, up to 8");
+  refuse_recursion("no pass is compiled for " + std::to_string(R) + " linear predictors with this distrib: " +
+                   (R > 4 ? "more than 4 need a specialization of recursion_max_predictors for it, up to 8"
+                          : "a hidden_chain_distrib_list compiles a chain of K states from K linear predictors on; name "
+                            "the distribs in a recursive_distrib_list"));
+}
+
+// the smallest number of linear predictors compiled for D: a chain of K states has the K - 1 predictors of its states
+// and at least one more for its components
+template <class D>
+constexpr int min_predictors() {
+  if constexpr (chain_only_v<D>) return regime_mixture_states<D>();
+  else return 1;
 }
 
 // calls f(std::integral_constant<int, E>{}) with E = R, one of the numbers of predictors compiled for D on the vector
 // route, and refuses any other R
-template <class D, int E = 1, class F>
+template <class D, int E = min_predictors<D>(), class F>
 void at_predictor_count(int R, const F& f) {
   static_assert(recursion_max_predictors<D> >= 4 && recursion_max_predictors<D> <= 8,
                 "recursion_max_predictors must be from 4 to 8");
@@ -744,6 +770,25 @@ void at_predictor_count(int R, const F& f) {
     f(std::integral_constant<int, E>{});
   } else {
     at_predictor_count<D, E + 1>(R, f);
+  }
+}
+
+// The same for the scalar route, 1 to 4 linear predictors. Of the chains only that of two states takes this route.
+template <class D, class F>
+void at_scalar_predictor_count(int R, const F& f) {
+  if constexpr (!chain_only_v<D> || regime_mixture_states<D>() == 2) {
+    switch (R) {
+      case 1:
+        if constexpr (!chain_only_v<D>) f(std::integral_constant<int, 1>{});
+        else refuse_predictor_count(R);
+        break;
+      case 2: f(std::integral_constant<int, 2>{}); break;
+      case 3: f(std::integral_constant<int, 3>{}); break;
+      default: f(std::integral_constant<int, 4>{}); break;
+    }
+  } else {  // check_regime2 has refused the model
+    (void)f;
+    refuse_predictor_count(R);
   }
 }
 
@@ -764,6 +809,7 @@ void check_score_scaling(const row_model& m) {
 template <class D>
 void assemble_recursive(const row_model& m, const D& instance, const xview& x, row_quantity q,
                         const row_model_view::dview& acc) {
+  check_chain_only<D>(m);
   check_score_scaling<D>(m);
   if (m.rec.step == 3) {
     check_regime2<D>(m);
@@ -781,27 +827,20 @@ void assemble_recursive(const row_model& m, const D& instance, const xview& x, r
     assemble_recursive_vector<D>(m, instance, x, q, acc);
     return;
   }
-  switch (m.view.R) {
-    case 1: assemble_recursive_at<D, 1>(m, instance, x, q, acc); break;
-    case 2: assemble_recursive_at<D, 2>(m, instance, x, q, acc); break;
-    case 3: assemble_recursive_at<D, 3>(m, instance, x, q, acc); break;
-    default: assemble_recursive_at<D, 4>(m, instance, x, q, acc); break;
-  }
+  at_scalar_predictor_count<D>(
+      m.view.R, [&](auto e) { assemble_recursive_at<D, decltype(e)::value>(m, instance, x, q, acc); });
 }
 
 // the filtered path alone, in the units' input order
 template <class D>
 std::vector<double> recursive_path(const row_model& m, const D& instance, const xview& x) {
+  check_chain_only<D>(m);
   check_score_scaling<D>(m);
   if (m.rec.step == 3) check_regime2<D>(m);
   if (m.rec.step == 4) check_regime<D>(m);
   if (m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4) return recursive_vector_path<D>(m, instance, x);
-  switch (m.view.R) {
-    case 1: path_pass<D, 1>(m.view, m.rec, instance, x); break;
-    case 2: path_pass<D, 2>(m.view, m.rec, instance, x); break;
-    case 3: path_pass<D, 3>(m.view, m.rec, instance, x); break;
-    default: path_pass<D, 4>(m.view, m.rec, instance, x); break;
-  }
+  at_scalar_predictor_count<D>(
+      m.view.R, [&](auto e) { (void)path_pass<D, decltype(e)::value>(m.view, m.rec, instance, x); });
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   std::vector<double> z(m.order.size());
   for (std::size_t p = 0; p < m.order.size(); ++p) z[m.order[p]] = h(p, 0);
@@ -840,7 +879,8 @@ std::vector<double> recursion_path(const row_model& m, const std::vector<double>
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
     ((k++ == m.distrib ? (detail_rows::check_distrib<Ds>(m),
-                          z = detail_recursion::recursive_path<Ds>(m, detail_rows::model_instance<Ds>(m), xd),
+                          z = detail_recursion::recursive_path<detail_recursion::law_or_chain<List, Ds>>(
+                              m, {detail_rows::model_instance<Ds>(m)}, xd),
                           found = true)
                        : false),
      ...);

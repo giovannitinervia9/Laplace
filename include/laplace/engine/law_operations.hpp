@@ -135,7 +135,7 @@ constexpr law_capabilities capabilities_in() {
     c.smooth_of_value = distrib_list_compiles_smooth_v<List>;
     c.response_through_node = distrib_list_compiles_response_v<List> &&
                               D::kind == distrib::distrib_kind::continuous && !distrib::distrib_has_response_bounds<D>();
-    c.score_recursion = distrib_list_compiles_recursion_v<List>;
+    c.score_recursion = distrib_list_compiles_recursion_v<List> && !distrib_list_hidden_chains_only_v<List>;
     if constexpr (distrib_list_compiles_recursion_v<List>) c.hidden_states = detail_recursion::regime_mixture_states<D>();
     if constexpr (distrib_list_compiles_latent_v<List> && detail_latent::latent_mixture_distrib<D>)
       c.latent_classes = D::n_components;
@@ -151,7 +151,7 @@ constexpr law_capabilities capabilities_in() {
  *
  * The kind of the list says which kernels are compiled (capabilities()), and a model that needs others is refused with
  * law_capability_error before any kernel runs or any start is looked for. The other refusals are those of the list.
- * \tparam List A distrib_list, smooth_distrib_list, response_distrib_list, recursive_distrib_list or
+ * \tparam List A distrib_list, smooth_distrib_list, response_distrib_list, recursive_distrib_list, hidden_chain_distrib_list or
  *         latent_class_distrib_list.
  * \see law_operations_on(), \ref engine_law_table
  */

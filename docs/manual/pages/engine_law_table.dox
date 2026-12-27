@@ -50,7 +50,7 @@ The kind of the list decides the kernels of the table, as it does without one. `
 | `smooth_of_value` | a \ref laplace::engine::smooth_distrib_list "smooth_distrib_list"; with a vector response, every list |
 | `response_through_node` | a \ref laplace::engine::response_distrib_list "response_distrib_list", when \f$D\f$ is continuous and has no data field on the scale of the response, as a censored law has |
 | `score_recursion` | a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list", when \f$D\f$ is univariate |
-| `hidden_states` | a `recursive_distrib_list`, when \f$D\f$ is a finite mixture of \f$K = 2\f$ to \f$4\f$ components: chains of exactly \f$K\f$ states |
+| `hidden_states` | a \ref laplace::engine::hidden_chain_distrib_list "hidden_chain_distrib_list" or a `recursive_distrib_list`, when \f$D\f$ is a finite mixture of \f$K = 2\f$ to \f$4\f$ components: chains of exactly \f$K\f$ states |
 | `latent_classes` | a \ref laplace::engine::latent_class_distrib_list "latent_class_distrib_list", when \f$D\f$ is a finite mixture of \f$K = 2\f$ to \f$6\f$ components: exactly \f$K\f$ classes |
 | `vector_response` | every list, when \f$D\f$ is multivariate |
 | `third_cumulant` | every list, when \f$D\f$ is univariate or its kernel has the derivatives along triples of directions |

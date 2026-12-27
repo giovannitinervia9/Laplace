@@ -5,13 +5,16 @@
 #   plain, smooth, response, recursion   the law, for the kind of list of that name
 #   windowed, truncated                  an interval and a window per row; constant bounds
 #   inflated, adjusted                   one point of mass
-#   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain
+#   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain (K at most 4)
 #   unstructured, scaled                 a vector law with a free matrix, or with one scale per coordinate, or one for all, and
 #                                        correlations
 #   scaledidentity, diagonal, factor     a vector law with one scale and no correlation, one scale per coordinate, factors
 #   scaledar1, scaledcompound,           a vector law with scales and a correlation of this structure
 #   scaledtoeplitz, scaledgraph
 #   breakpoint                           the law beside random break-points (the plain unit is needed too)
+#
+# A unit is one source file, <unit>.cpp, which enters the law. That of a hidden chain takes the passes of the chain from
+# <unit>-pass<n>.cpp, so that no file compiles all of them: 1 has the inner passes, the others the outer ones.
 #
 # A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the continuous laws that its margins may have
 # and the correlation unstructured, ar1, compound_symmetry or toeplitz: student_copula-unstructured-gaussian1-gamma1.
@@ -75,7 +78,7 @@ else()
 endif()
 list(REMOVE_DUPLICATES LAPLACE_LAW_UNIT_NAMES)
 
-# laplace_law_unit_source(<unit> <variable>): writes the source file of a unit and gives its path.
+# laplace_law_unit_source(<unit> <variable>): writes the source files of a unit and gives their paths.
 function(laplace_law_unit_source unit variable)
   set(templates ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/model/catalogue)
   set(source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp)
@@ -157,8 +160,8 @@ function(laplace_law_unit_source unit variable)
       set(LAW_TYPE "laplace::distrib::finite_mixture_distrib<${D}, ${K}>")
       if(kind STREQUAL "latent")
         set(LAW_LISTS "laplace::engine::latent_class_distrib_list")
-      elseif(kind STREQUAL "regime")
-        set(LAW_LISTS "laplace::engine::recursive_distrib_list")
+      elseif(kind STREQUAL "regime" AND K LESS_EQUAL 4)
+        set(LAW_LISTS "laplace::engine::hidden_chain_distrib_list")
       elseif(NOT kind STREQUAL "mixture")
         set(LAW_TYPE "")
       endif()
@@ -184,7 +187,38 @@ function(laplace_law_unit_source unit variable)
   if(NOT LAW_TYPE)
     message(FATAL_ERROR "LAPLACE_LAW_UNITS: there is no unit '${unit}'; the laws and the kinds are in cmake/law_units.cmake")
   endif()
-  configure_file(${templates}/${LAW_TEMPLATE}.cpp.in ${source} @ONLY)
+  set(LAW_DECLARATIONS "")
+  if(kind STREQUAL "regime")
+    # the numbers of linear predictors that a chain of K states can have: K to recursion_max_predictors
+    if(K EQUAL 2)
+      set(parts "INNER_S 2 3 4 INNER_V 2 3 4" "OUTER_S 2 3 4" "OUTER_V 2 3 4")
+    elseif(K EQUAL 3)
+      set(parts "INNER_V 3 4 5 6 7 8" "OUTER_V 3 4 5" "OUTER_V 6 7" "OUTER_V 8")
+    else()
+      set(parts "INNER_V 4 5 6 7 8" "OUTER_V 4 5" "OUTER_V 6 7" "OUTER_V 8")
+    endif()
+    string(CONCAT LAW_DECLARATIONS "\n#include <laplace/engine/detail/recursion_instances.hpp>\n\n"
+      "using laplace_unit_chain = laplace::engine::detail_recursion::chain_law<${LAW_TYPE}>;\n")
+    set(part 0)
+    foreach(passes IN LISTS parts)
+      math(EXPR part "${part} + 1")
+      set(LAW_PASSES "")
+      separate_arguments(passes)
+      foreach(word IN LISTS passes)
+        if(word MATCHES "^[0-9]")
+          string(APPEND LAW_PASSES "LAPLACE_RECURSION_${pass}(, laplace_unit_chain, ${word})\n")
+          string(APPEND LAW_DECLARATIONS "LAPLACE_RECURSION_${pass}(extern, laplace_unit_chain, ${word})\n")
+        else()
+          set(pass ${word})
+        endif()
+      endforeach()
+      set(part_source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}-pass${part}.cpp)
+      configure_file(${templates}/law_unit_chain.cpp.in ${part_source} @ONLY)
+      list(APPEND source ${part_source})
+    endforeach()
+    set(${variable} ${source} PARENT_SCOPE)
+  endif()
+  configure_file(${templates}/${LAW_TEMPLATE}.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp @ONLY)
 endfunction()
 
 set(LAPLACE_LAW_UNIT_SOURCES)

@@ -10,7 +10,7 @@
 // adds a second kernel over the groups, a hidden Markov chain one over the series, backward in time.
 //
 // Every kind of model takes the same kernel, so a list needs to be of a particular kind for a recursion alone, whose
-// path pass is compiled only for a recursive_distrib_list.
+// path pass is compiled only for a recursive_distrib_list or a hidden_chain_distrib_list.
 
 #include <laplace/engine/coordinate_chart.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -340,7 +340,8 @@ std::vector<double> in_data_order(const row_model& m, const View& v) {
   return out;
 }
 
-template <class D, bool CompileRec>
+// RecursionLaw: detail_recursion::law_in_passes of the list and D
+template <class D, class RecursionLaw>
 unit_law_values evaluate_law(const row_model& m, const xview& x) {
   const char* const who = "row_model_unit_law_values";
   detail_rows::check_distrib<D>(m);
@@ -351,12 +352,14 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
     throw std::invalid_argument(std::string(who) + ": a latent class per group needs a finite_mixture_distrib with the "
                                 "model's latent_classes components");
   if (m.rec.n_series > 0) {
-    if constexpr (CompileRec) {
+    if constexpr (!std::is_void_v<RecursionLaw>) {
       clear_states(m);
-      (void)detail_recursion::recursive_path<D>(m, instance, x);  // leaves the states in the recursion's store
+      // leaves the states in the recursion's store
+      (void)detail_recursion::recursive_path<RecursionLaw>(m, RecursionLaw{instance}, x);
     } else {
       throw std::invalid_argument(std::string(who) + ": the model has a recursion, whose kernels are compiled only for "
-                                  "a recursive_distrib_list: name the distribs in a recursive_distrib_list");
+                                  "a recursive_distrib_list: name the distribs in a recursive_distrib_list, or the mixtures "
+                                  "of a hidden Markov chain in a hidden_chain_distrib_list");
     }
   }
   const int n = m.view.n;
@@ -406,7 +409,7 @@ unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
   bool found = false;
   [&]<class... Ds>(distrib_list<Ds...>) {
     int k = 0;
-    ((k++ == m.distrib ? (r = evaluate_law<Ds, distrib_list_compiles_recursion_v<List>>(m, x), found = true) : false),
+    ((k++ == m.distrib ? (r = evaluate_law<Ds, detail_recursion::law_in_passes<List, Ds>>(m, x), found = true) : false),
      ...);
   }(List{});
   if (!found) throw std::invalid_argument("row_model_unit_law_values: the distrib index is outside the list");
@@ -424,13 +427,14 @@ unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
  * one of each unit and minus the sum of `group_log_density` is the value.
  *
  * Serves every model of build_row_model(). A smooth of a value, a response through a node and a latent class need no
- * list of their kind; a recursion needs a recursive_distrib_list. On law_table the law must compile everything that the
+ * list of their kind; a recursion needs a recursive_distrib_list, a hidden chain that or a
+ * hidden_chain_distrib_list. On law_table the law must compile everything that the
  * model needs, as for the other passes. In a series whose scaled score does not exist at a unit, where the value pass
  * gives \f$+\infty\f$, the units after that one are NaN. A recursive model keeps its states in `m`, so two calls on it
  * must not run at the same time.
  *
  * Throws `std::invalid_argument` if `x` does not have `m.n_coordinates()` numbers, if `m.distrib` is outside `List`, if
- * the model does not fit its law, or if it has a recursion and `List` is not a recursive_distrib_list;
+ * the model does not fit its law, or if it has a recursion and `List` compiles none (distrib_list_compiles_recursion_v);
  * law_capability_error on law_table when the law does not compile what the model needs. Runs on the host.
  * \tparam List A distrib list type that `m.distrib` indexes, or law_table (law_operations.hpp).
  * \param m Built model from build_row_model().

@@ -88,7 +88,8 @@ TEST_CASE("engine law capabilities: the refusals of the union") {
   const std::string text =
       ": the model needs a hidden chain of 2 states, which is not compiled for its law (law 0 of the table, compiled for: "
       "plain rows, a smooth of a value, a score-driven recursion, a third cumulant); attach law_operations_on() with a "
-      "recursive_distrib_list of a finite_mixture_distrib of 2 components, alone or joined with other lists";
+      "hidden_chain_distrib_list or a recursive_distrib_list of a finite_mixture_distrib of 2 components, alone or joined "
+      "with other lists";
   check_uncompiled("rows", rows<le::law_table>(c, le::row_quantity::value), "assemble_row_model" + text);
   check_uncompiled("start", start<le::law_table>(c), "row_model_start_value" + text);
   check_uncompiled("criterion", criterion<le::law_table>(c, {}), "row model" + text);
