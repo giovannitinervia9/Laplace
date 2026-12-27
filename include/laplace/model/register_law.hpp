@@ -27,6 +27,10 @@
 
 namespace laplace::model {
 
+namespace detail_lowering {
+bijector::scalar_bijector engine_map(const map_description& m);  // src/model/link_value.cpp
+}
+
 namespace detail_register {
 
 // the structures of a vector law that have a name in a description
@@ -57,10 +61,6 @@ struct structure_at<pdmat::unit_diagonal_scaled_pdmat<R>> {
   }
 };
 
-template <class D>
-inline constexpr bool is_transformed = false;
-template <class D>
-inline constexpr bool is_transformed<distrib::transformed_distrib<D>> = true;
 template <class T>
 inline constexpr bool is_atom_mixture = false;
 template <class D, distrib::atom_mode... M>
@@ -70,9 +70,8 @@ inline constexpr bool is_atom_mixture<distrib::atom_mixture_distrib<D, M...>> = 
 // The order of the wrappers is that of distrib_form, checked by `rank`.
 template <class D>
 struct form_of {
-  static_assert(!is_transformed<D> && !distrib::distrib_is_censored<D>() && !distrib::detail_truncated::is_unit_truncated<D>::value,
-                "this wrapper is not a form of a law: a window is censored_distrib over unit_truncated_distrib, and a "
-                "transformed law is entered as a law of its own with enter_law()");
+  static_assert(!distrib::distrib_is_censored<D>() && !distrib::detail_truncated::is_unit_truncated<D>::value,
+                "this wrapper is not a form of a law: a window is censored_distrib over unit_truncated_distrib");
   static constexpr int rank = 0;
   using law = D;
   static distrib_form form() { return {}; }
@@ -93,6 +92,19 @@ struct form_of<E<S>> {
   static law instance(const distrib_description& d, int dimension) {
     const structure_description s = d.structure.value_or(scaled_structure(unstructured_correlation()));
     return law(structure_at<S>::make(s, dimension));
+  }
+};
+
+// The map is a value of the instance, so one type serves every map.
+template <class D>
+struct form_of<distrib::transformed_distrib<D>> {
+  static constexpr int rank = 0;
+  using law = typename form_of<D>::law;
+  static_assert(std::is_same_v<law, D> && !distrib::multivariate_distrib<D>,
+                "transformed_distrib goes on the law of one number itself, inside every other wrapper");
+  static distrib_form form() { return {.transformed = true}; }
+  static distrib::transformed_distrib<D> instance(const distrib_description& d, int dimension) {
+    return distrib::transformed(form_of<D>::instance(d, dimension), detail_lowering::engine_map(d.transformation.value()));
   }
 };
 
@@ -218,7 +230,7 @@ distrib_compiled_form compiled_form(distrib_form form) {
 /// \ingroup model_compiled_forms
 /// \brief Compiles a type for one law of the catalogue and enters it as a form of that law.
 ///
-/// The form is read from the type: `truncated_distrib`, `atom_mixture_distrib`, `finite_mixture_distrib` and
+/// The form is read from the type: `transformed_distrib`, `truncated_distrib`, `atom_mixture_distrib`, `finite_mixture_distrib` and
 /// `censored_distrib` over `unit_truncated_distrib` are properties, what is inside them is the law, and a vector law is
 /// read with its structure.
 /// \tparam T The type.

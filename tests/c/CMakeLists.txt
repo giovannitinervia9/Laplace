@@ -2,7 +2,7 @@
 # programs and the library are in one directory, where Windows looks for it.
 set_target_properties(laplace_c PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Threads REQUIRED)
-foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query categories threads save)
+foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query categories transformed_law threads save)
   set(t test_c_${name})
   add_executable(${t} ${t}.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
@@ -42,6 +42,15 @@ if(sources)
   target_compile_definitions(test_c_categories PRIVATE LAWS_FILE="$<TARGET_FILE:test_category_laws>")
 endif()
 target_link_libraries(test_c_categories PRIVATE $<$<BOOL:${UNIX}>:m>)
+
+# nor is the law of a transformed variable
+if(TARGET laplace_test_transformed_unit)
+  laplace_add_law_plugin(test_transformed_law $<TARGET_OBJECTS:laplace_test_transformed_unit>)
+  set_target_properties(test_transformed_law PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${LAPLACE_TEST_PLUGIN_DIR})
+  add_dependencies(test_c_transformed_law test_transformed_law)
+  target_compile_definitions(test_c_transformed_law PRIVATE LAWS_FILE="$<TARGET_FILE:test_transformed_law>")
+endif()
+target_link_libraries(test_c_transformed_law PRIVATE $<$<BOOL:${UNIX}>:m>)
 
 # a process that has started the library always ends, and with its own code
 add_test(NAME laplace_test_c_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_c_start>

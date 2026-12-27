@@ -14,7 +14,7 @@ The name of a form, from \ref laplace::model::form_text "form_text()", is `plain
 |---|---|---|
 | the name of a structure | `structure` of a vector law | the law over that structure |
 | the name of a copula and its correlation, then the laws of its margins | `copula_distrib()` | \ref laplace::distrib::elliptical_copula_distrib "elliptical_copula_distrib" |
-| `transformed` | `transformed()` | no compiled form in this version |
+| `transformed` | `transformed()` | \ref laplace::distrib::transformed_distrib "transformed_distrib" |
 | `truncated` | `truncated()` | \ref laplace::distrib::truncated_distrib "truncated_distrib" |
 | `inflated`, `adjusted` | `inflated_at()`, `adjusted_at()` | \ref laplace::distrib::atom_mixture_distrib "atom_mixture_distrib" |
 | `2 components` and so on | `mixture()`, `latent_classes()`, `hidden_states()` | \ref laplace::distrib::finite_mixture_distrib "finite_mixture_distrib" |
@@ -74,6 +74,7 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `plain` | the law for plain rows |
 | `smooth`, `response`, `recursion` | the law for a smooth of a value, a response through a node, a score-driven recursion |
 | `windowed`, `truncated` | a censored response with a window per row; constant bounds |
+| `transformed` | the law of a transformed variable, for any continuous law but `vonmises`; one unit serves every map |
 | `inflated`, `adjusted` | one point of mass; `inflated` for discrete laws only |
 | `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6, for hidden states to 4 |
 | `unstructured`, `scaled` | `mvgaussian`, `mvgaussian2`, `mvstudent`, `mvstudent2`, `mvpowerexp` or `mvpowerexp2` with a free matrix, or with `scaled_structure()` or `common_scale_structure()` and `unstructured_correlation()` |
@@ -82,6 +83,8 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `breakpoint` | the law for a model with random break-points (the `plain` unit is needed too) |
 
 The unit of a copula is `gaussian_copula` or `student_copula`, then its correlation (`unstructured`, `ar1`, `compound_symmetry` or `toeplitz`) and the continuous laws that its margins may have, joined by hyphens: `student_copula-unstructured-gaussian1-gamma1`.
+
+No set contains the kind `transformed`. The map is a constant of the instance, so `gaussian1-transformed` serves the law of \f$g(X)\f$ with \f$X\f$ under `gaussian1` for every map \f$g\f$ of \ref model_laws "a description". When \f$g\f$ is not defined at all the values of the law, as for `log_map()` over `gaussian1`, the density of the others is not divided by their probability (\ref distrib_transformed).
 
 `default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`; `breakpoint` for `gaussian1` and `poisson`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, `breakpoint` for `gaussian1`, `gamma1`, `student_t1`, `poisson`, `negbin2`, `binomial` and `bernoulli`, and the common laws in the other kinds. Among vector laws with a structure, it has `unstructured` and `scaled` of `mvgaussian`, `mvstudent`, `mvgaussian2` and `mvstudent2`, and `scaledidentity` of `mvgaussian` and `mvstudent`; every other one is named by the user. The full list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 

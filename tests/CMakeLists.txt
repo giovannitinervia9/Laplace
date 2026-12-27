@@ -1103,6 +1103,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_prediction_errors_laws.cpp)
   endif()
+  list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws
@@ -1113,6 +1114,16 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_HAS_FORMULA)
   endif()
   add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
+endif()
+# gaussian1-transformed is in no set: it is compiled once for laplace_tests_fit and for the library of tests/c
+if(NOT "gaussian1-transformed" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+  laplace_law_unit_source(gaussian1-transformed laplace_test_transformed)
+  laplace_kokkos_sources(${laplace_test_transformed})
+  add_library(laplace_test_transformed_unit OBJECT EXCLUDE_FROM_ALL ${laplace_test_transformed})
+  target_link_libraries(laplace_test_transformed_unit PRIVATE Laplace::laplace Laplace::model)
+  if(TARGET laplace_tests_fit)
+    target_sources(laplace_tests_fit PRIVATE $<TARGET_OBJECTS:laplace_test_transformed_unit>)
+  endif()
 endif()
 
 # laplace_tests_law_plugin: compiled laws from a second shared library. An executable of its own without compiled laws, and

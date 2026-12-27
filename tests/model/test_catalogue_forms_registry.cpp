@@ -59,6 +59,9 @@ TEST_CASE("compiled forms: the name of a form and of its unit") {
   };
   CHECK(unit({}, {.rows = true}) == "a-plain");
   CHECK(unit({}, {.rows = true, .smooth_of_value = true}) == "a-smooth");
+  CHECK(unit({.transformed = true}, {.rows = true}) == "a-transformed");
+  CHECK(unit({.transformed = true}, {.rows = true, .smooth_of_value = true}) == "");
+  CHECK(unit({.transformed = true, .truncated = true}, {.rows = true}) == "");
   CHECK(unit({.components = 2}, {.rows = true, .hidden_states = 2}) == "a-regime2");
   CHECK(unit({.components = 2}, {.rows = true, .smooth_of_value = true}) == "");
   CHECK(unit({.atoms = {lm::atom_kind::inflated}, .windowed = true}, {.rows = true}) == "");

@@ -4,6 +4,7 @@
 #
 #   plain, smooth, response, recursion   the law, for the kind of list of that name
 #   windowed, truncated                  an interval and a window per row; constant bounds
+#   transformed                          the law of a transformed variable: one unit for every map (no set contains it)
 #   inflated, adjusted                   one point of mass
 #   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain (K at most 4)
 #   unstructured, scaled                 a vector law with a free matrix, or with one scale per coordinate, or one for all, and
@@ -177,6 +178,8 @@ function(laplace_law_unit_source unit variable)
       set(LAW_TYPE "laplace::distrib::censored_distrib<laplace::distrib::unit_truncated_distrib<${D}>>")
     elseif(kind STREQUAL "truncated" AND NOT law STREQUAL "vonmises")
       set(LAW_TYPE "laplace::distrib::truncated_distrib<${D}>")
+    elseif(kind STREQUAL "transformed" AND law IN_LIST LAPLACE_LAWS_CONTINUOUS AND NOT law STREQUAL "vonmises")
+      set(LAW_TYPE "laplace::distrib::transformed_distrib<${D}>")
     elseif(kind STREQUAL "adjusted" OR (kind STREQUAL "inflated" AND law IN_LIST LAPLACE_LAWS_DISCRETE))
       set(LAW_TYPE "laplace::distrib::atom_mixture_distrib<${D}, laplace::distrib::atom_mode::${kind}>")
     elseif(kind STREQUAL "breakpoint")

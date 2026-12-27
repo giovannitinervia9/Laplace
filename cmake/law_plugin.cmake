@@ -43,7 +43,7 @@ function(laplace_add_law_plugin target)
   endif()
   add_library(${target} MODULE ${ARGN} $<TARGET_OBJECTS:laplace_law_plugin_entry>)
   set_target_properties(${target} PROPERTIES PREFIX "")
-  target_link_libraries(${target} PRIVATE Laplace::laplace Laplace::model Laplace::dense Laplace::sparse)
+  target_link_libraries(${target} PRIVATE Laplace::laplace Laplace::model laplace_link_value Laplace::dense Laplace::sparse)
   if(WIN32)
     # the end of the process: src/process_end.cpp
     if(MINGW)

@@ -162,6 +162,7 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
   else if (components) kind = "mixture" + std::to_string(form.components);
   else if (form == distrib_form{.windowed = true}) kind = "windowed";
   else if (form == distrib_form{.truncated = true}) kind = "truncated";
+  else if (form == distrib_form{.transformed = true}) kind = "transformed";
   else if (form == distrib_form{.atoms = {atom_kind::inflated}}) kind = "inflated";
   else if (form == distrib_form{.atoms = {atom_kind::adjusted}}) kind = "adjusted";
   else if (!form.structure.empty() && form == distrib_form{.structure = form.structure}) {

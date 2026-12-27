@@ -274,12 +274,15 @@ laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_nonlinear.cpp s
   src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
   src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)
+# The maps of a description as those of the engine: by itself, because a compiled law under a map reads it too.
+add_library(laplace_link_value STATIC src/model/link_value.cpp)
+target_link_libraries(laplace_link_value PUBLIC laplace laplace_model)
 add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
-  src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp
+  src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
   src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)
 add_library(Laplace::lowering ALIAS laplace_lowering)
-target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_block_laws laplace_dense)
+target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_link_value laplace_block_laws laplace_dense)
 if(TARGET laplace_formula)  # without it a formula or a curve is refused by name
   target_link_libraries(laplace_lowering PUBLIC laplace_formula)
   target_compile_definitions(laplace_lowering PRIVATE LAPLACE_MODEL_HAS_FORMULA)
@@ -319,7 +322,7 @@ include(cmake/law_units.cmake)
 if(LAPLACE_LAW_UNIT_SOURCES)
   laplace_kokkos_sources(${LAPLACE_LAW_UNIT_SOURCES})
   add_library(laplace_compiled_laws OBJECT EXCLUDE_FROM_ALL ${LAPLACE_LAW_UNIT_SOURCES})
-  target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model)
+  target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::model laplace_link_value)
 else()  # LAPLACE_LAW_UNITS=none
   add_library(laplace_compiled_laws INTERFACE)
   target_link_libraries(laplace_compiled_laws INTERFACE Laplace::engine Laplace::model)
