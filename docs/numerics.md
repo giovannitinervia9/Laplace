@@ -23819,3 +23819,33 @@ Such a residual is nearly proportional to the loadings, and the products of M^-1
 **Open.** The value of the Gaussian over this structure loses digits as in the table when several unique variances are small; the Cholesky factor would give it as for the Student t. The starting values are not changed. The time was not measured.
 
 **Bounds of the tests** (`tests/pdmat/test_factor_analytic_vanishing.cpp`, `tests/distrib/test_structured_unit_vanishing.cpp`, `tests/penalty/test_factor_penalty_vanishing.cpp`, `tests/model/test_fit_factor_boundary.cpp`): about 1.5 to 3 times the error measured. With the formulas of before 6 of the 8 cases of the first three fail. CUDA was not run.
+## The scan of the places of a break-point common to all the rows (2026-12-26)
+
+`include/laplace/engine/break_point_scan.hpp`. For a row model fitted at the coefficients b and a list of places c of an explanatory variable z, `scan_break_points()` gives the score U_c of the coefficients of the new columns (a change of slope, a jump, or both) at 0, their covariance J, and the fall of the quadratic approximation of the penalized objective for a place and for a pair of places, without a new fit.
+
+**Derivatives for each row.** With s_j the derivative of the log-density of row j in its predictor, W_j minus its second derivative or the expectation of that, A_j the mixed derivatives of minus the log-density in the predictor and in b, H the penalized information and G the gradient of the penalized objective: U_c = sum s_j x_cj + B_c' H^-1 G, J_cd = sum W_j x_cj x_dj - B_c' H^-1 B_d, B_c = sum A_j x_cj. The rows come from one assembly of a copy of the model with one more grouping whose groups are the rows (`with_row_effects()`), so the scan has no code of its own for a law.
+
+**Sums.** They run from the last place to the first, with the moments of z about the current place; moving the place adds terms of one sign when W_j >= 0, so nothing large is subtracted. The products B' H^-1 B are quadratic in the number of places.
+
+**Which information.** For a Gaussian mean with an estimated standard deviation, n rows and t^2 the statistic with the expected information, the observed information gives t^2 / (1 - 2 t^2 / n): it grows without limit and then turns negative at a large change. The expected information is the better choice where the law declares it; a law without it is refused by name.
+
+**Reference**: mpmath at 50 digits from the definition, partial derivatives of the penalized objective (`tools/reference/engine_break_point_scan.py`, 9 cases: Gaussian and Poisson, nested and crossed groups, weights, a design of two columns, a change in the logarithm of the standard deviation, held coordinates). Largest errors on gcc, relative to the largest entry of the case, the larger of 1 and 4 threads:
+
+| U | J | fall, one place | fall, two places | bound of the curve |
+|---|---|---|---|---|
+| 3.5e-15 | 4.0e-14 | 1.9e-13 | 2.0e-13 | 2.4e-12 |
+
+For a Gaussian law with known standard deviation the fall is that of a new fit at the place, within the 1e-8 that the test asks.
+
+**Size of the two p-values of the largest statistic.** Share of samples with a p-value below 0.05, 5000 simulated samples of 100 rows without a change, 2000 draws, expected information; the standard error of a share is 0.003:
+
+| law and change | bound of the curve | normal draws |
+|---|---|---|
+| Gaussian, estimated standard deviation, slope | 0.045 | 0.049 |
+| Gaussian, estimated standard deviation, jump | | 0.050 |
+| Poisson, slope | | 0.046 |
+| Poisson, jump | | 0.052 |
+
+With a change of slope of 0.5 at 6, z uniform on (0, 10) and standard deviation 1, the shares are 0.80 and 0.81. The test repeats this with 500 samples, where the shares go from 0.034 to 0.074, and asks that they stay between 0.02 and 0.09. Two places with the same rows give a singular J; the normal draws go on, and the test covers it.
+
+**Open.** The time of a scan was not measured. CUDA was not run; the scan is on the host only.

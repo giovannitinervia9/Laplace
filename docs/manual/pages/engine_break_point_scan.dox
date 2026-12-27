@@ -1,0 +1,71 @@
+/**
+\addtogroup engine_break_point_scan
+
+### What it computes
+
+Given a row model fitted at coefficients \f$b \in \mathbb{R}^N\f$ (\f$N\f$ coordinates), the header `<laplace/engine/break_point_scan.hpp>` evaluates what adding new columns in one linear predictor would contribute at many candidate places \f$c\f$ of an explanatory variable \f$z\f$ at once, without refitting the model. At place \f$c\f$, row \f$j \in \{1, \dots, n\}\f$ gets \f$(z_j - c)_+ = \max(z_j - c, 0)\f$ for `slope`, \f$\mathbf{1}(z_j > c)\f$ for `jump`, or both for `slope_and_jump` (\ref laplace::engine::break_point_kind "break_point_kind"). Each of these is multiplied by the \f$q \ge 1\f$ columns of a design matrix (one column of ones by default), giving \f$p = n_d q\f$ columns \f$x_c\f$ per place, where \f$n_d\f$ is \ref laplace::engine::break_point_effect_count "break_point_effect_count()". All functions belong to `laplace::engine` and run on the host.
+
+For every place in a list, \ref laplace::engine::scan_break_points "scan_break_points()" computes the score of the new coefficients at \f$0\f$, their covariance matrix, and the quadratic statistic, returning \ref laplace::engine::break_point_scan "break_point_scan". From that scan, \ref laplace::engine::best_break_point_places "best_break_point_places()" and \ref laplace::engine::best_break_point_pairs "best_break_point_pairs()" return local maxima of the fall of the quadratic approximation of the penalized objective as \ref laplace::engine::break_point_proposal "break_point_proposal" entries.
+
+### Per-row derivatives
+
+For row \f$j\f$, let \f$s_j\f$ be the derivative of the weighted log-density of row \f$j\f$ in the target predictor. Let \f$W_j\f$ be minus the second derivative (`observed_information`) or its expectation (`expected_information`) in \ref laplace::engine::row_quantity "row_quantity", and let \f$A_j \in \mathbb{R}^N\f$ be the sparse vector of mixed derivatives of minus the log-density in the predictor and in \f$b\f$.
+
+\ref laplace::engine::with_row_effects "with_row_effects()" copies a \ref laplace::engine::row_model_spec "row_model_spec" and appends one grouping whose \f$n\f$ groups are the rows, feeding the chosen predictor with value \f$1\f$. \ref laplace::engine::row_derivatives_of_predictor "row_derivatives_of_predictor()" then calls \ref laplace::engine::assemble_row_model "assemble_row_model()" once on that \ref laplace::engine::row_model "row_model" at \f$(b, 0)\f$ and fills \ref laplace::engine::predictor_row_derivatives "predictor_row_derivatives". Because all derivatives come from `assemble_row_model()`, they hold for every law and every predictor of the model. The model must have a free place for a grouping (at most `row_grouping_capacity`) and no recursion or latent class.
+
+### Score and covariance
+
+Let \f$H\f$ be the information plus the second derivative of the penalties on the free (non-held) coordinates, and let \f$G\f$ be the gradient of the penalized objective (\f$0\f$ at a minimum, zeroed on held coordinates). Write \f$x_{cj} \in \mathbb{R}^p\f$ for row \f$j\f$ at place \f$c\f$, and \f$B_c = \sum_{j=1}^n A_j x_{cj}^\top \in \mathbb{R}^{N \times p}\f$ with rows restricted to the free coordinates. The score vector \f$U_c\f$ and covariance block \f$J_{cd}\f$ between places \f$c\f$ and \f$d\f$ are
+\f[
+U_c = \sum_{j=1}^n s_j x_{cj} + B_c^\top H^{-1} G, \qquad
+J_{cd} = \sum_{j=1}^n W_j x_{cj} x_{dj}^\top - B_c^\top H^{-1} B_d.
+\f]
+The single-place statistic is \f$T_c = U_c^\top J_{cc}^{-1} U_c\f$ with quadratic fall \f$T_c / 2\f$. For a pair \f$(c, d)\f$, the fall is \f$\frac{1}{2} U_{(c,d)}^\top J_{(c,d)}^{-1} U_{(c,d)}\f$ on the \f$2p \times 2p\f$ block of the two places. These falls are exact for a quadratic objective, such as a Gaussian law with known standard deviation.
+
+The sums over the rows sweep from the last candidate place to the first, updating moments of \f$z\f$ about the current place. When \f$W_j \ge 0\f$, every update adds terms of one sign, avoiding subtraction of large numbers. For \f$C\f$ places, the cost is a sort of the \f$n\f$ rows, \f$n\f$ accumulation steps, one solve with the sparse \f$LDL^\top\f$ factor of \f$H\f$ per column (\f$C p\f$ solves), and the products \f$B^\top H^{-1} B\f$, quadratic in \f$C\f$.
+
+### Which places count
+
+A place \f$c\f$ is marked not usable when a Cholesky pivot of \f$J_{cc}\f$ is at most \f$10^{-8}\f$ times the unadjusted diagonal \f$\sum_{j=1}^n W_j x_{c,k,j}^2\f$ (or that diagonal is not positive), indicating that the column is a linear combination of the model columns there. In `best_break_point_pairs()`, each \f$2p \times 2p\f$ block must have Cholesky pivots above \f$10^{-8}\f$ times its own diagonal entries, with at least `least_values` distinct values of \f$z\f$ in \f$(c, d]\f$.
+
+With the observed information of a law that has an estimated scale, \f$J\f$ can become too small or negative at a place with a strong change, so the expected information is the better choice. For a Gaussian mean with estimated standard deviation, \f$n\f$ rows, and \f$t^2\f$ the statistic computed with the expected information, the statistic with the observed information is \f$t^2 / (1 - 2 t^2 / n)\f$.
+
+### Candidate places
+
+\ref laplace::engine::places_between_values "places_between_values()" takes `z`, `kind`, existing places `others`, and \ref laplace::engine::break_point_place_options "break_point_place_options", returning \ref laplace::engine::break_point_places "break_point_places". An interval between consecutive distinct sorted values \f$v_m < v_{m+1}\f$ is kept when at least `least_values` distinct values lie on each side and between it and every entry of `others`. Each kept interval yields its midpoint for `jump`, or `places_per_interval` evenly spaced points starting at \f$v_m\f$ for `slope` and `slope_and_jump`. Candidates outside `[lower, upper]` are dropped, `possible` records how many remain, and if `possible` exceeds `limit`, `limit` evenly indexed candidates are returned. \ref laplace::engine::evenly_spaced_places "evenly_spaced_places()" trims `edge_share` of the sorted values from each end and returns `number` evenly spaced places between those endpoints, inclusive. Candidate places, \f$z\f$, `kind`, and the optional design are passed to `scan_break_points()` in \ref laplace::engine::break_point_candidates "break_point_candidates".
+
+### The largest statistic
+
+Two functions compute p-values of \f$\max_c T_c\f$ over usable places when no change exists, both returning \f$1\f$ when no place is usable.
+
+\ref laplace::engine::largest_score_curve_bound "largest_score_curve_bound()" applies to one column per place (`block == 1`) with `kind` other than `jump`. Setting \f$t = \sqrt{\max(0, \max_c T_c)}\f$ and curve length \f$L = \sum \arccos R_{c, d}\f$ over consecutive usable places \f$c, d\f$, where \f$R_{c, d} = J_{cd} / \sqrt{J_{cc} J_{dd}}\f$, it returns the upper bound \f$\min\bigl(1,\, 2\Phi(-t) + (L / \pi)\exp(-t^2 / 2)\bigr)\f$ (Davies, 1977, 1987).
+
+\ref laplace::engine::largest_score_normal_draws "largest_score_normal_draws()" standardizes \f$J\f$ over usable places into a correlation matrix with identity diagonal blocks and computes a complete-pivoting Cholesky factor \f$F\f$, stopping at pivots of at most \f$10^{-10}\f$. This handles singular \f$J\f$, such as two places separating the same rows. It draws `draws` normal vectors with covariance \f$J\f$ in parallel on the host and returns \f$(1 + r) / (1 + D)\f$, where \f$D\f$ is `draws` and \f$r\f$ is the count of draws whose largest per-place statistic is at least the observed one. The same `seed` gives the same value for any number of threads.
+
+### Accuracy
+
+See \ref accuracy "How accuracy is measured" for general conventions. Values from `tools/reference/engine_break_point_scan.py` were computed with mpmath (The mpmath development team, 2023) at \f$50\f$ digits from the partial derivatives of the penalized objective. The test suite covers \f$9\f$ cases: Gaussian and Poisson laws, groups, crossed groups, weights, a two-column design, a change in the logarithm of the standard deviation, and held coordinates. Measured largest relative errors on gcc:
+
+| Quantity | Measured max relative error (gcc) |
+|---|---|
+| Score \f$U\f$ | \f$3.5 \times 10^{-15}\f$ |
+| Covariance \f$J\f$ | \f$4.0 \times 10^{-14}\f$ |
+| Fall of a single place | \f$1.9 \times 10^{-13}\f$ |
+| Fall of a pair | \f$2.0 \times 10^{-13}\f$ |
+| Curve bound | \f$2.4 \times 10^{-12}\f$ |
+
+Empirical size at the \f$5\f$ per cent level was measured on \f$5000\f$ simulated samples of \f$100\f$ rows without a change using \f$2000\f$ draws and expected information (simulation standard error \f$0.003\f$):
+
+| Model and change | Curve bound | Normal draws |
+|---|---|---|
+| Gaussian mean with estimated standard deviation, `slope` | \f$0.045\f$ | \f$0.049\f$ |
+| Gaussian `jump` | | \f$0.050\f$ |
+| Poisson `slope` | | \f$0.046\f$ |
+| Poisson `jump` | | \f$0.052\f$ |
+
+## References
+
+- Davies, R. B. (1977), Hypothesis testing when a nuisance parameter is present only under the alternative, Biometrika 64, 247-254.
+- Davies, R. B. (1987), Hypothesis testing when a nuisance parameter is present only under the alternative, Biometrika 74, 33-43.
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+*/

@@ -692,6 +692,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_interval.cpp
   engine/test_break_point_interval_statistics.cpp
   engine/test_break_point_moments.cpp
+  engine/test_break_point_scan.cpp
+  engine/test_break_point_scan_law.cpp
   engine/test_interval_request.cpp
   engine/test_fit_accessors.cpp
   engine/test_fit_accessors_kinked.cpp
