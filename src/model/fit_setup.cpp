@@ -269,11 +269,91 @@ void start_effects(const std::vector<engine::penalty_term>& terms, const numbers
   }
 }
 
+// Whether two values of the engine are one function of the rows at `x`: they read the same nodes, links, offsets and data,
+// and coefficients that are the same or equal there. A coefficient at zero counts as absent.
+struct value_comparison {
+  const engine::row_model_spec& spec;
+  const numbers& x;
+
+  bool same(int v, int w) const {
+    if (v == w) return true;
+    const int R = spec.n_predictors;
+    if (v < 0 || w < 0 || (v < R) != (w < R)) return false;
+    return v < R ? same_predictor(v, w) : same_node(spec.nodes[static_cast<std::size_t>(v - R)], spec.nodes[static_cast<std::size_t>(w - R)]);
+  }
+
+ private:
+  double at(int j) const { return j < 0 ? 0.0 : x[static_cast<std::size_t>(j)]; }
+  bool same_coefficient(int i, int j) const { return i == j || at(i) == at(j); }
+  bool same_column(int i, int j) const {
+    return i == j || (i >= 0 && j >= 0 && spec.data_column[static_cast<std::size_t>(i)] == spec.data_column[static_cast<std::size_t>(j)]);
+  }
+
+  bool same_entries(const engine::design_entries& a, const engine::design_entries& b) const {
+    if (a.width != b.width) return false;
+    for (std::size_t i = 0; i < a.value.size(); ++i)
+      if (!same_coefficient(a.coefficient[i], b.coefficient[i]) || (at(a.coefficient[i]) != 0.0 && a.value[i] != b.value[i])) return false;
+    return true;
+  }
+  std::vector<const engine::design_entries*> entries_of(int predictor) const {
+    std::vector<const engine::design_entries*> out;
+    for (const engine::design_entries& d : spec.design)
+      if (d.predictor == predictor && std::ranges::any_of(d.coefficient, [&](int j) { return at(j) != 0.0; })) out.push_back(&d);
+    return out;
+  }
+  bool same_predictor(int v, int w) const {
+    const auto offset = [&](int r) { return static_cast<std::size_t>(r) < spec.offset.size() ? spec.offset[static_cast<std::size_t>(r)] : numbers{}; };
+    if (offset(v) != offset(w)) return false;
+    const auto mine = entries_of(v);
+    auto other = entries_of(w);
+    if (mine.size() != other.size()) return false;
+    for (const engine::design_entries* a : mine) {  // the terms can be written in another order
+      const auto found = std::ranges::find_if(other, [&](const engine::design_entries* b) { return same_entries(*a, *b); });
+      if (found == other.end()) return false;
+      other.erase(found);
+    }
+    return true;
+  }
+
+  bool same_node(const engine::pointwise_node& a, const engine::pointwise_node& b) const {
+    if (a.kind != b.kind || !same_column(a.data_column, b.data_column)) return false;
+    const auto numbers_of = [](const bijector::scalar_bijector& g) {
+      return std::tuple(g.map, g.inverted, g.location, g.scale, g.exponent, g.sharpness, g.lower, g.upper);
+    };
+    if (numbers_of(a.link) != numbers_of(b.link)) return false;
+    if (a.kind != engine::pointwise_node_kind::formula) return same(a.input[0], b.input[0]);
+    const engine::formula_node_spec& f = spec.formulas[static_cast<std::size_t>(a.formula)];
+    const engine::formula_node_spec& g = spec.formulas[static_cast<std::size_t>(b.formula)];
+    return f.text == g.text && std::ranges::equal(f.input, g.input, [&](int i, int j) { return same(i, j); }) &&
+           std::ranges::equal(f.data_column, g.data_column, [&](int i, int j) { return same_column(i, j); });
+  }
+};
+
+// the weights, the moves and the first state are not parameters of a component
+bool is_of_component(const lowered_parameter& p) {
+  return p.name != "component_weight" && p.name != "transition" && p.name != "initial_state";
+}
+
+// Whether each parameter is the same function of the rows in components a and b at `x`.
+bool same_equations(const lowered_model& low, const numbers& x, int a, int b) {
+  const value_comparison values{low.spec, x};
+  for (std::size_t i = 0; i < low.parameters.size(); ++i) {
+    const lowered_parameter& p = low.parameters[i];
+    if (p.component != a || !is_of_component(p)) continue;
+    const auto q = std::ranges::find_if(low.parameters, [&](const lowered_parameter& o) { return o.component == b && o.name == p.name; });
+    const auto j = static_cast<std::size_t>(q - low.parameters.begin());
+    if (q == low.parameters.end() || p.held != q->held || p.free_scale != q->free_scale || (p.free_scale && p.link != q->link) ||
+        !values.same(low.spec.param_value[i], low.spec.param_value[j]))
+      return false;
+  }
+  return true;
+}
+
 // Where two components have the same parameters the derivatives do not tell them apart, and the search keeps them equal.
 std::optional<std::pair<int, int>> equal_components(const lowered_model& low, const numbers& x) {
   std::map<int, std::map<coordinate_key, double>> own;  // of each component, its own coefficients that are not zero
   for (const lowered_parameter& p : low.parameters)
-    if (p.name != "component_weight" && p.name != "transition" && p.name != "initial_state") own[p.component];
+    if (is_of_component(p)) own[p.component];
   for (std::size_t j = 0; j < x.size(); ++j) {
     const lowered_coordinate& c = low.coordinates[j];
     if (x[j] == 0.0 || c.equation.starts_with("component_weight") || c.equation.starts_with("initial_state")) continue;
@@ -285,7 +365,7 @@ std::optional<std::pair<int, int>> equal_components(const lowered_model& low, co
   }
   for (auto a = own.begin(); a != own.end(); ++a)
     for (auto b = std::next(a); b != own.end(); ++b)
-      if (a->second == b->second) return std::pair{a->first, b->first};
+      if (a->second == b->second && same_equations(low, x, a->first, b->first)) return std::pair{a->first, b->first};
   return std::nullopt;
 }
 

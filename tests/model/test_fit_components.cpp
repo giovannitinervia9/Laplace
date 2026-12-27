@@ -147,3 +147,48 @@ TEST_CASE("fit: components that start equal are refused") {
   CHECK(equal.code() == code::missing_statement);
   CHECK(std::string(equal.what()).find("components 1 and 2") != std::string::npos);
 }
+
+TEST_CASE("fit: components that read one value in different ways are not equal") {
+  lm::data_table t;
+  const numbers count{0, 1, 7, 9, 1, 0, 8, 6, 2, 10, 2, 7}, time{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  t.add_column("count", count);
+  t.add_column("time", time);
+  const lm::fit_options options{.method = lm::fit_method::penalized_likelihood, .starts = {start("c", 2.0)}};
+  for (const bool chain : {false, true}) {
+    CAPTURE(chain);
+    // the means exp(c) and c; with `alike`, exp(c) for both
+    const auto model = [&](bool alike) {
+      lm::model_description m;
+      m.response("count", chain ? lm::named_distrib("poisson").hidden_states(2, {.order = "time"}) : lm::named_distrib("poisson").mixture(2));
+      const auto c = m.value("c", lm::intercept_term());
+      m.parameter("mu").component(1) = c;
+      m.parameter("mu").component(2) = c;
+      if (!alike) m.parameter("mu").component(2).link(lm::identity_map());
+      return m;
+    };
+    const lm::fitted_model f = lm::fit(model(false), t, options);
+    CHECK(f.certificate().state == lm::certificate_state::converged);
+    const lm::result_table means = f.fitted_value_table();
+    const double c = coefficient(f, "c", "intercept");
+    check_close("first mean", means.numbers("mu[1]")[0], std::exp(c), 1e-14);
+    check_close("second mean", means.numbers("mu[2]")[0], c, 1e-14);
+
+    const auto equal = error_of([&] { lm::fit(model(true), t, options); });
+    CHECK(equal.code() == code::missing_statement);
+    CHECK(std::string(equal.what()).find("components 1 and 2") != std::string::npos);
+  }
+}
+
+TEST_CASE("fit: components that differ in an offset are not equal") {
+  lm::data_table t;
+  const numbers count{0, 1, 7, 9, 1, 0, 8, 6, 2, 10, 2, 7}, shift(12, 1.5);
+  t.add_column("count", count);
+  t.add_column("shift", shift);
+  lm::model_description m;
+  m.response("count", lm::named_distrib("poisson").mixture(2));
+  const auto c = m.value("c", lm::intercept_term());
+  m.parameter("mu").component(1) = c;
+  m.parameter("mu").component(2) = c + lm::offset_term("shift");
+  const lm::fitted_model f = lm::fit(m, t, {.method = lm::fit_method::penalized_likelihood, .starts = {start("c", 0.5)}});
+  CHECK(f.certificate().state == lm::certificate_state::converged);
+}
