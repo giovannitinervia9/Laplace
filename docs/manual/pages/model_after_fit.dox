@@ -123,7 +123,7 @@ Let \f$b\f$ be the row of the term's functions at a point of the grid, \f$m\f$ t
 (b - m)^\top \hat\beta
 \f]
 
-for a smooth without a factor and without a multiplier in an equation whose constant is estimated, because `coefficient_table()` shows that constant with the means added. For every other term it is \f$b^\top \hat\beta\f$. In both cases the constant shown and the terms of an equation that is a sum of such terms add up to its value. A curve that multiplies a number contains the number: put 1 in its column for the curve alone.
+for a smooth without a factor and without a multiplier in an equation whose constant is estimated, because `coefficient_table()` shows that constant with the means added. For every other term it is \f$b^\top \hat\beta\f$. In both cases the constant shown and the terms of an equation that is a sum of such terms add up to its value. The curve of each level of a factor has mean zero over all the rows of the fit already, by its \ref model_lowering "functions". A curve that multiplies a number contains the number: put 1 in its column for the curve alone.
 
 The standard error is the square root of \f$w^\top P w\f$, with \f$w\f$ the row above and \f$P\f$ the matrix of `covariance()`. If one of the coefficients of the row is on the criterion, \f$s^\top W s\f$ is added inside the root, with \f$W\f$ the matrix of `criterion_covariance()` and \f$s\f$ the derivative of \f$w^\top \hat x\f$ in the numbers on the criterion. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
 

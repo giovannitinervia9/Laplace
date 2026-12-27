@@ -266,23 +266,36 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
 
 void plan_check::read_law_of(const placed& t) {
   planned_hyperparameter place{.equation = t.equation, .term = term_identifier(*t.term)};
-  const auto curves = [&](const std::string& by, const hyper_settings& settings, int matrices) {
-    const block_description block{.laws = {with_settings(named_distrib("quadratic"), settings)},
-                                  .coordinates = {"basis"}, .matrices = matrices};
-    if (by.empty() || data_->kind(by) != column_kind::factor) return read_law(place, block);
+  const auto curves = [&](const std::string& by, const hyper_settings& settings,
+                          const std::vector<std::string>& variables, bool common_to_levels) {
+    const int matrices = std::max<int>(1, static_cast<int>(variables.size()));
+    const auto read = [&](const std::vector<std::string>& levels, const std::string& level) {
+      const std::string where = place.equation.empty() ? (m_.blocks.contains(place.term) ? "block " : "terms joined as ")
+                                                       : "equation of " + quoted(place.equation) + ", term ";
+      const check_place at{where + quoted(place.term), place.equation, place.term};
+      hyper_settings own;
+      if (attempt(at, [&] { own = detail_shared::curve_settings(settings, variables, levels, level); }))
+        read_law(place, {.laws = {with_settings(named_distrib("quadratic"), own)}, .coordinates = {"basis"},
+                         .matrices = matrices});
+    };
+    if (by.empty() || common_to_levels || data_->kind(by) != column_kind::factor) return read({}, {});
     std::set<double> levels;
     for (const std::int64_t row : kept_) levels.insert(numbers(by)[static_cast<std::size_t>(row)]);
-    for (const double level : levels) {
-      place.part = by + "[" + data_->labels(by)[static_cast<std::size_t>(level)] + "]";
-      read_law(place, block);
+    std::vector<std::string> labels;
+    for (const double level : levels) labels.push_back(data_->labels(by)[static_cast<std::size_t>(level)]);
+    for (const std::string& label : labels) {
+      place.part = by + "[" + label + "]";
+      read(labels, label);
     }
   };
   if (const auto* s = std::get_if<smooth_content>(&t.term->content)) {
-    curves(s->options.by, s->options.hyper, 1);
+    curves(s->options.by, s->options.hyper, {}, s->options.common_to_levels);
   } else if (const auto* surface = std::get_if<tensor_smooth_content>(&t.term->content)) {
-    curves(surface->options.by, surface->options.hyper, static_cast<int>(surface->columns.size()));
+    curves(surface->options.by, surface->options.hyper,
+           surface->options.common_to_margins ? std::vector<std::string>{} : surface->columns,
+           surface->options.common_to_levels);
   } else if (const auto* of_value = std::get_if<smooth_of_content>(&t.term->content)) {
-    curves({}, of_value->options.hyper, 1);
+    curves({}, of_value->options.hyper, {}, false);
   } else if (const auto* effects = std::get_if<random_content>(&t.term->content)) {
     distrib_description law = effects->options.law.value_or(mvgaussian_distrib());
     if (effects->options.structure) law.structure = effects->options.structure;

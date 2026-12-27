@@ -920,16 +920,16 @@ class plain_lowering {
 
   term_rows make_rows(const smooth_content& c, const placed_term& t) {
     const smooth_options& o = c.options;
-    return smooth({{o.basis, o.dimension, o.degree, o.penalty, o.period, o.origin}}, {c.column}, o.by, t);
+    return smooth({{o.basis, o.dimension, o.degree, o.penalty, o.period, o.origin, o.range}}, {c.column}, o.by, t);
   }
   term_rows make_rows(const tensor_smooth_content& c, const placed_term& t) {
     std::vector<smooth_margin> margins = c.options.margins;
     margins.resize(c.columns.size());
-    return smooth(margins, c.columns, c.options.by, t);
+    return smooth(margins, c.columns, c.options.by, t, c.options.common_to_margins);
   }
 
   term_rows smooth(const std::vector<smooth_margin>& margins, const std::vector<std::string>& names,
-                   const std::string& by, const placed_term& t) {
+                   const std::string& by, const placed_term& t, bool common_to_margins = false) {
     std::vector<numbers> x;
     for (const std::string& name : names) x.push_back(column(name));
     detail_lowering::smooth_rows r;
@@ -941,7 +941,8 @@ class plain_lowering {
       r = {*at, detail_lowering::smooth_rows_at(*at, x)};
     } else {
       try {
-        r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t));
+        r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t), common_to_margins,
+                                              !by.empty() && is_factor(by));
       } catch (const model_error& e) {
         refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
       } catch (const std::invalid_argument& e) {
@@ -989,6 +990,8 @@ class plain_lowering {
       text += " from " + number_text(m.lower) + " to " + number_text(m.upper) + "; its penalty is on ";
       if (m.penalty.kind == smooth_penalty_kind::derivative)
         text += "the derivative of order " + std::to_string(m.penalty.order) + ".";
+      else if (m.penalty.kind == smooth_penalty_kind::difference)
+        text += "the differences of order " + std::to_string(m.penalty.order) + " of its coefficients.";
       else
         text += "what is not a wave of period " + number_text(m.penalty.period) + " with " +
                 std::to_string(m.penalty.harmonics) + (m.penalty.harmonics == 1 ? " frequency" : " frequencies") +
@@ -1002,6 +1005,9 @@ class plain_lowering {
     if (s.dropped_column >= 0)
       decide(s.equation, s.term, "Basis function " + std::to_string(s.dropped_column + 1) + " is left out, because " +
                                      other + " is in the equation or belongs to another term.");
+    else if (!s.transform.empty() && !s.levels.empty())
+      decide(s.equation, s.term, "The curve of each level of " + quoted(s.by) + " has mean zero over all the rows, those "
+                                     "of the other levels included.");
     else if (!s.transform.empty())
       decide(s.equation, s.term, "The basis is transformed so that each curve sums to zero over the rows, because " +
                                      other + " is in the equation or belongs to another term.");

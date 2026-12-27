@@ -505,4 +505,18 @@ void model_check::check_varies(const std::string& column, const check_place& at,
            "column " + quoted(column) + " is " + number_text(first) + " in every row: " + why, {}, {.column = column});
 }
 
+void model_check::check_in_range(const std::string& column, const value_range& range, const check_place& at) {
+  const std::vector<double>& v = numbers(column);
+  faulty_rows outside;
+  for (const std::int64_t i : kept_) {
+    const double x = v[static_cast<std::size_t>(i)];
+    if (x < range.from || x > range.to) outside.add(i);
+  }
+  if (outside.count > 0)
+    refuse(model_error_code::invalid_number, at,
+           "column " + quoted(column) + " is " + number_text(v[static_cast<std::size_t>(outside.first)]) + outside.text() +
+               ", outside the `range` of the basis, from " + number_text(range.from) + " to " + number_text(range.to),
+           "Give a `range` that holds the data", {.column = column, .row = outside.first + 1});
+}
+
 }  // namespace laplace::model::detail_validate

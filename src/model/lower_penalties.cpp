@@ -95,9 +95,9 @@ class penalty_lowering {
       if (!t.source) {
         lower_block(t, m_.blocks.at(t.term));
       } else if (const auto* s = std::get_if<smooth_content>(&t.source->content)) {
-        lower_smooth(t, s->options.hyper);
+        lower_smooth(t, s->options.hyper, s->options.common_to_levels);
       } else if (const auto* s = std::get_if<tensor_smooth_content>(&t.source->content)) {
-        lower_smooth(t, s->options.hyper);
+        lower_smooth(t, s->options.hyper, s->options.common_to_levels);
       } else if (const auto* s = std::get_if<smooth_of_content>(&t.source->content)) {
         // the whole basis, with the coefficient that the lowering holds: its value counts in the penalty of the curve
         lower_smooth(t, s->options.hyper);
@@ -166,19 +166,32 @@ class penalty_lowering {
 
   // ---- terms
 
-  void lower_smooth(const lowered_term& t, const hyper_settings& hyper) {
+  void lower_smooth(const lowered_term& t, const hyper_settings& hyper, bool common_to_levels = false) {
     const block_place at{block_owner_kind::term, t.equation, t.term};
     const auto s = std::ranges::find_if(low_.smooths, [&](const lowered_smooth& one) {
       return one.equation == t.equation && one.term == t.term;
     });
     std::vector<block_matrix> matrices;  // symmetric, so by rows and by columns are the same
     for (const numbers& matrix : s->penalty) matrices.push_back({s->columns, matrix});
-    const distrib_description law = with_settings(named_distrib("quadratic"), hyper);
-    names_list names;
+    names_list names, variables;
     for (int k = 1; k <= s->columns; ++k) names.push_back("basis[" + std::to_string(k) + "]");
+    if (matrices.size() > 1)
+      for (const lowered_margin& m : s->margins) variables.push_back(m.column);
+    const auto described = [&](const names_list& levels, const std::string& level) {
+      const hyper_settings own = at.placed([&] { return detail_shared::curve_settings(hyper, variables, levels, level); });
+      return block_description{.laws = {with_settings(named_distrib("quadratic"), own)}, .coordinates = names,
+                               .matrices = static_cast<int>(matrices.size())};
+    };
+    std::vector<std::vector<int>> curves;
+    for (int c = 0; c < s->curves; ++c) curves.push_back(consecutive(s->first + c * s->columns, s->columns));
+    if (common_to_levels) {
+      add(at, described({}, {}), curves, s->levels, matrices);
+      if (s->curves > 1) decide(at, "The " + std::to_string(s->curves) + " curves have one smoothing parameter.");
+      return;
+    }
     for (int c = 0; c < s->curves; ++c)
-      add(at, {.laws = {law}, .coordinates = names, .matrices = static_cast<int>(matrices.size())},
-          {consecutive(s->first + c * s->columns, s->columns)}, {}, matrices,
+      add(at, described(s->levels, s->levels.empty() ? "" : s->levels[static_cast<std::size_t>(c)]),
+          {curves[static_cast<std::size_t>(c)]}, {}, matrices,
           s->levels.empty() ? "" : s->by + "[" + s->levels[static_cast<std::size_t>(c)] + "]");
     if (s->curves > 1)
       decide(at, "Each of the " + std::to_string(s->curves) + " curves has a smoothing parameter of its own, unless its "

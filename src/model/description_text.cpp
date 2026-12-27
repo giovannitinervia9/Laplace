@@ -151,6 +151,7 @@ void write(json_writer& w, smooth_penalty_kind v) {
     LAPLACE_ENUM_CASE(smooth_penalty_kind, derivative);
     LAPLACE_ENUM_CASE(smooth_penalty_kind, oscillator);
     LAPLACE_ENUM_CASE(smooth_penalty_kind, harmonic);
+    LAPLACE_ENUM_CASE(smooth_penalty_kind, difference);
   }
 }
 void write(json_writer& w, recursion_start_kind v) {
@@ -424,6 +425,7 @@ template <class T>
 void period_members(json_writer& w, const T& v) {
   optional_member(w, "period", v.period);
   optional_member(w, "origin", v.origin);
+  optional_member(w, "range", v.range);
 }
 void write(json_writer& w, const smooth_margin& v) {
   w.begin('{');
@@ -471,13 +473,16 @@ struct content_writer {
     basis_members(w, c.options);
     period_members(w, c.options);
     optional_member(w, "by", c.options.by);
+    if (c.options.common_to_levels) member(w, "common_to_levels", true);
     optional_member(w, "hyper", c.options.hyper);
   }
   void operator()(const tensor_smooth_content& c) const {
     kind("tensor_smooth");
     member(w, "columns", c.columns);
     optional_member(w, "margins", c.options.margins);
+    if (c.options.common_to_margins) member(w, "common_to_margins", true);
     optional_member(w, "by", c.options.by);
+    if (c.options.common_to_levels) member(w, "common_to_levels", true);
     optional_member(w, "hyper", c.options.hyper);
   }
   void operator()(const random_content& c) const {

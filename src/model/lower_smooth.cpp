@@ -45,13 +45,30 @@ lb::differential_operator operator_of(const smooth_penalty& p) {
   return lb::harmonic_operator(p.period, p.harmonics);
 }
 
+// D'D, where D takes the differences of this order between K coefficients; the periodic ones go around
+std::vector<double> difference_gram(int K, int order, bool periodic) {
+  std::vector<double> weight{1.0};  // of a difference, up to its sign: 1, -1; 1, -2, 1; 1, -3, 3, -1
+  for (int o = 0; o < order; ++o) {
+    weight.push_back(0.0);
+    for (std::size_t j = weight.size() - 1; j > 0; --j) weight[j] -= weight[j - 1];
+  }
+  std::vector<double> s(static_cast<std::size_t>(K) * K, 0.0);
+  for (int r = 0; r < (periodic ? K : K - order); ++r)
+    for (int a = 0; a <= order; ++a)
+      for (int b = 0; b <= order; ++b)
+        s[static_cast<std::size_t>((r + a) % K) + static_cast<std::size_t>((r + b) % K) * K] +=
+            weight[static_cast<std::size_t>(a)] * weight[static_cast<std::size_t>(b)];
+  return s;
+}
+
 lowered_margin completed(const smooth_margin& said, const std::vector<double>& x, bool surface) {
   const detail_shared::chosen_basis chosen = detail_shared::choose_basis(said, surface);
   lowered_margin m;
   m.basis = chosen.basis, m.dimension = chosen.dimension, m.degree = chosen.degree, m.penalty = chosen.penalty;
   const auto [low, high] = std::ranges::minmax_element(x);
-  m.lower = said.origin.value_or(*low);
-  m.upper = said.period ? m.lower + *said.period : *high;  // validate() asks every periodic basis for its period
+  m.lower = said.origin.value_or(said.range ? said.range->from : *low);
+  // validate() asks every periodic basis for its period
+  m.upper = said.period ? m.lower + *said.period : said.range ? said.range->to : *high;
   return m;
 }
 
@@ -63,7 +80,7 @@ any_basis basis_of(const lowered_margin& m) {
     case smooth_basis::legendre: return lb::make_legendre_basis(m.lower, m.upper, m.degree);
     case smooth_basis::bspline: break;
   }
-  return lb::bspline_basis_owner::uniform_clamped(m.lower, m.upper, m.dimension, m.degree);
+  return spline_of(m);
 }
 
 // the rows of the product of two bases, the functions of `b` varying fastest
@@ -120,10 +137,43 @@ std::vector<double> without_last(const std::vector<double>& s, int K) {
   return kept;
 }
 
+// The first K - 1 functions of a basis that sums to one, each less its mean over the rows: T is the identity over a row of
+// zeros, less a column of ones times the means. A penalty that leaves the constant free is the same as without the last
+// function, and the constant that the curve gives up has a coefficient of one, so the marginal criterion of a single curve
+// is that of the sparse form.
+void centre_spline(smooth_rows& out, int K) {
+  std::vector<double> mean(static_cast<std::size_t>(K), 0.0);
+  const auto n = static_cast<double>(out.rows.value.size() / static_cast<std::size_t>(out.rows.width));
+  for (std::size_t e = 0; e < out.rows.value.size(); ++e)
+    mean[static_cast<std::size_t>(out.rows.coefficient[e])] += out.rows.value[e] / n;
+  const auto q = static_cast<std::size_t>(K - 1);
+  for (std::size_t c = 0; c < q; ++c)
+    for (std::size_t k = 0; k <= q; ++k) out.smooth.transform.push_back((k == c ? 1.0 : 0.0) - mean[c]);
+  for (std::vector<double>& s : out.smooth.penalty) {
+    std::vector<double> sum(static_cast<std::size_t>(K), 0.0);  // S times a vector of ones
+    double total = 0.0;
+    for (std::size_t j = 0; j <= q; ++j)
+      for (std::size_t i = 0; i <= q; ++i) sum[j] += s[i + j * (q + 1)];
+    for (const double v : sum) total += v;
+    s = without_last(s, K);
+    for (std::size_t j = 0; j < q; ++j)
+      for (std::size_t i = 0; i < q; ++i)
+        s[i + j * q] += mean[i] * mean[j] * total - (mean[i] * sum[j] + mean[j] * sum[i]);
+  }
+}
+
 }  // namespace
 
+// The splines of a margin that is not periodic. The differences of the coefficients leave polynomials free only when the
+// knots past the ends are equally spaced too; the curves on the interval are the same.
+basis::bspline_basis_owner spline_of(const lowered_margin& m) {
+  return m.penalty.kind == smooth_penalty_kind::difference
+             ? lb::bspline_basis_owner::uniform_extended(m.lower, m.upper, m.dimension, m.degree)
+             : lb::bspline_basis_owner::uniform_clamped(m.lower, m.upper, m.dimension, m.degree);
+}
+
 smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const std::vector<std::vector<double>>& x,
-                             bool without_constant) {
+                             bool without_constant, bool common_to_margins, bool by_factor) {
   smooth_rows out;
   std::vector<any_basis> bases;
   int K = 1;
@@ -135,24 +185,42 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   }
   out.rows = unconstrained_rows(bases, out.smooth.margins, x);
 
-  // the penalty of each direction: the integral of the square of its operator, over the other directions too
+  // the penalty of each direction: the integral of the square of its operator, over the other directions too, or the
+  // squared differences of its coefficients. A direction penalized by differences enters the penalties of the others
+  // with the identity
   for (std::size_t m = 0; m < bases.size(); ++m) {
     std::vector<std::vector<double>> factor(bases.size());
     std::vector<lb::kronecker_factor> factors;
     for (std::size_t k = 0; k < bases.size(); ++k) {
-      const int size = out.smooth.margins[k].dimension;
-      factor[k].resize(static_cast<std::size_t>(size) * size);
-      with_basis(bases[k], [&](const auto& b) {
-        if (k == m)
-          lb::operator_penalty_matrix(b, operator_of(out.smooth.margins[k].penalty), factor[k].data());
-        else
-          b.cross_gram(0, 0, factor[k].data());
-      });
+      const lowered_margin& margin = out.smooth.margins[k];
+      const int size = margin.dimension;
+      if (margin.penalty.kind == smooth_penalty_kind::difference) {
+        if (k == m) {
+          factor[k] = difference_gram(size, margin.penalty.order, margin.basis == smooth_basis::cyclic);
+        } else {
+          factor[k].assign(static_cast<std::size_t>(size) * size, 0.0);
+          for (int i = 0; i < size; ++i) factor[k][static_cast<std::size_t>(i) * (size + 1)] = 1.0;
+        }
+      } else {
+        factor[k].resize(static_cast<std::size_t>(size) * size);
+        with_basis(bases[k], [&](const auto& b) {
+          if (k == m)
+            lb::operator_penalty_matrix(b, operator_of(margin.penalty), factor[k].data());
+          else
+            b.cross_gram(0, 0, factor[k].data());
+        });
+      }
       factors.push_back({factor[k].data(), size, size});
     }
     std::vector<double> s(static_cast<std::size_t>(K) * K);
     lb::kronecker_product(factors, s.data());
     out.smooth.penalty.push_back(std::move(s));
+  }
+  if (common_to_margins) {
+    std::vector<double> total(static_cast<std::size_t>(K) * K, 0.0);
+    for (const std::vector<double>& s : out.smooth.penalty)
+      for (std::size_t i = 0; i < total.size(); ++i) total[i] += s[i];
+    out.smooth.penalty = {std::move(total)};
   }
   out.smooth.columns = K;
   if (!without_constant) return out;
@@ -160,7 +228,13 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   out.smooth.columns = K - 1;
   const smooth_basis only = out.smooth.margins.front().basis;
   if (bases.size() == 1 && (only == smooth_basis::bspline || only == smooth_basis::cyclic)) {
-    // the functions sum to one, so without one of them they span the same curves up to a constant
+    // The functions sum to one, so without one of them they span the same curves up to a constant. One constant cannot
+    // make up for the curves of several levels, nor for a penalty that weighs the constant of the curve.
+    if (by_factor || out.smooth.margins.front().penalty.kind == smooth_penalty_kind::oscillator) {
+      centre_spline(out, K);
+      constrain_rows(out.smooth, out.rows);
+      return out;
+    }
     out.smooth.dropped_column = K - 1;
     constrain_rows(out.smooth, out.rows);
     for (std::vector<double>& s : out.smooth.penalty) s = without_last(s, K);

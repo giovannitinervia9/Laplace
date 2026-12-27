@@ -291,6 +291,13 @@ TEST_CASE("identify: what is said") {
                                  "Give it `derivative_penalty(1)`");
   CHECK(level.column == "still");
   CHECK(level.level == "a");
+  // without an effect of `g` one value is enough for the slope of a level, unless it is the mean of all the rows
+  t.add_column("central", numbers{3, 3, 1, 2, 4, 5});
+  t.add_column("beside", numbers{3, 3, 1, 2, 4, 6});
+  check_valid(gaussian(intercept_term() + smooth_term("beside", {.by = "g"})), t);
+  check_error(gaussian(intercept_term() + smooth_term("central", {.by = "g"})), t, code::not_identified,
+              "parameter `mu`, term `smooth(central, by = g)`: column `central` has 1 value in the level `a` of `g`, and a curve "
+              "whose penalty is on the derivative of order 2 needs at least 2. Give it `derivative_penalty(1)`");
   t.add_column("switch", numbers{1, 1, 0, 0, 0, 0});
   check_error(gaussian(intercept_term() + smooth_term("still", {.by = "switch"})), t, code::not_identified,
               "parameter `mu`, term `smooth(still, by = switch)`: column `still` has 1 value where `switch` is not zero, and a "

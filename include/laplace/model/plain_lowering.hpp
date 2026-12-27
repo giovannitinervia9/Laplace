@@ -109,7 +109,8 @@ struct lowered_smooth {
   int curves = 1;                            ///< the number of curves
   int dropped_column = -1;                   ///< the basis function left out, counted from zero; -1: none
   std::vector<double> transform;             ///< \f$T\f$, functions by `columns`: the rows are \f$b(x)^\top T\f$; empty: none
-  std::vector<std::vector<double>> penalty;  ///< one matrix `columns` by `columns` per direction
+  /// One matrix `columns` by `columns` per direction, or their sum when they have one smoothing parameter.
+  std::vector<std::vector<double>> penalty;
   bool operator==(const lowered_smooth&) const = default;
 };
 

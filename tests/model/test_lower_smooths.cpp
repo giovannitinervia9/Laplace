@@ -146,6 +146,23 @@ TEST_CASE("lowering: the constraint of the other bases") {
                   dense_rows(legendre, x), {penalty_of(legendre, lb::derivative_operator(1))});
 }
 
+TEST_CASE("lowering: a penalty that weighs the constant takes the curves with mean zero, not the last function out") {
+  const auto m = lowered(with_smooth({.dimension = 6, .penalty = lm::oscillator_penalty(4.0)}));
+  const lm::lowered_smooth& s = m.smooths.at(0);
+  CHECK(s.dropped_column == -1);
+  REQUIRE(s.transform.size() == 30);
+  const auto owner = lb::bspline_basis_owner::uniform_clamped(1.0, 6.0, 6, 3);
+  CHECK(largest_difference(dense_rows(m.spec.design.at(1), s.first, 5), product(dense_rows(owner.host(), x), s.transform, 6)) < 1e-14);
+  const numbers S = penalty_of(owner.host(), lb::oscillator_operator(4.0, 1));
+  const numbers half = product(S, s.transform, 6);  // S T, row-major; S is symmetric
+  numbers column_major(half.size());
+  for (int k = 0; k < 6; ++k)
+    for (int c = 0; c < 5; ++c) column_major[c * 6 + k] = half[k * 5 + c];
+  CHECK(largest_difference(s.penalty.at(0), product(s.transform, column_major, 6)) <= 1e-13 * largest(S));
+  // the others leave the constant free, and keep the sparse rows
+  CHECK(lowered(with_smooth({.dimension = 6, .penalty = lm::harmonic_penalty(4.0)})).smooths.at(0).dropped_column == 5);
+}
+
 TEST_CASE("lowering: a surface") {
   const auto d = gaussian(lm::intercept_term() +
                           lm::tensor_smooth_term({"x", "z"}, {.margins = {{.dimension = 4}, {.basis = smooth_basis::legendre, .dimension = 3}}}));
@@ -187,8 +204,20 @@ TEST_CASE("lowering: one curve per level of a factor") {
   CHECK(m.spec.n_global == 11);
   const auto owner = lb::bspline_basis_owner::uniform_clamped(1.0, 6.0, 4, 3);
   const numbers all = dense_rows(owner.host(), x), rows = dense_rows(m.spec.design.at(1), 1, 9);
-  for (int i = 0; i < 6; ++i)
-    for (int c = 0; c < 9; ++c) CHECK(rows[i * 9 + c] == (c / 3 == i / 2 ? all[i * 4 + c % 3] : 0.0));
+  // the functions less their means over all the rows, those of the other levels too
+  CHECK(s.dropped_column == -1);
+  REQUIRE(s.transform.size() == 12);
+  for (int c = 0; c < 9; ++c) {
+    double mean = 0.0;
+    for (int i = 0; i < 6; ++i) mean += all[i * 4 + c % 3] / 6.0;
+    for (int i = 0; i < 6; ++i)
+      CHECK(std::fabs(rows[i * 9 + c] - (c / 3 == i / 2 ? all[i * 4 + c % 3] - mean : 0.0)) < 1e-15);
+  }
+  const numbers S = penalty_of(owner.host(), lb::derivative_operator(2));
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) CHECK(std::fabs(s.penalty.at(0)[i + 3 * j] - S[i + 4 * j]) <= 1e-14 * largest(S));
+  CHECK(decided(m, "mu", "smooth(x, by = g)",
+                "The curve of each level of `g` has mean zero over all the rows, those of the other levels included."));
   CHECK(m.coordinates[4] == lm::lowered_coordinate{"mu", "smooth(x, by = g)", "g[b], basis[1]", {0}});
   const std::string reminder =
       "The curves of the levels of `g` have no constant of their own, and the equation has no effect of `g`: add "

@@ -39,6 +39,14 @@ chosen_basis choose_basis(const smooth_margin& said, bool surface);
 // The same for a smooth of a value of the model, of which the engine takes fewer.
 chosen_basis choose_value_basis(const smooth_of_term_options& said);
 
+// The settings of one curve of a smooth under the names of the law `quadratic`. A smooth with one matrix has `lambda`, and
+// `lambda[<level>]` is that of one level. A surface with one matrix per variable has `lambda[1]`, `lambda[2]`, also written
+// `lambda[<variable>]`, and `lambda[<variable>, <level>]`. The more specific name wins. `variables` is empty with one
+// matrix; `levels` are all the levels that have a curve of their own, and `level` is that of this one. Names that are none
+// of these stay, for the law to refuse.
+hyper_settings curve_settings(hyper_settings said, const std::vector<std::string>& variables,
+                              const std::vector<std::string>& levels, const std::string& level);
+
 // Every basis spans the constant. A smooth loses it when its equation has a constant or an earlier smooth without a
 // factor; one that a number multiplies spans that number instead. One curve per level of a factor always loses it.
 struct constant_use {

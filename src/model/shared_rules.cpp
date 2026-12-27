@@ -4,9 +4,11 @@
 #include "validate_checks.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <list>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -24,6 +26,7 @@ chosen_basis choose_basis(const smooth_margin& said, bool surface) {
     bad("a basis of one function has no curve", "Give a dimension of at least 2");
   // of the differential operator whose square is penalized
   const int order = !said.penalty                                              ? 0
+                    : said.penalty->kind == smooth_penalty_kind::difference    ? 0
                     : said.penalty->kind == smooth_penalty_kind::derivative    ? said.penalty->order
                     : said.penalty->kind == smooth_penalty_kind::oscillator    ? 2 * said.penalty->harmonics
                                                                                : 2 * said.penalty->harmonics + 1;
@@ -65,6 +68,37 @@ chosen_basis choose_value_basis(const smooth_of_term_options& said) {
                           std::to_string(detail_validate::active_function_limit),
                       "Use a B-spline, or a smaller dimension");
   return m;
+}
+
+hyper_settings curve_settings(hyper_settings said, const std::vector<std::string>& variables,
+                              const std::vector<std::string>& levels, const std::string& level) {
+  // moves the settings of the levels, written `lambda[<before><level>]`, to `name`
+  const auto take_levels = [&](const std::string& before, const std::string& name) {
+    std::optional<hyper_setting> own;
+    for (const std::string& l : levels)
+      if (const auto node = said.extract("lambda[" + before + l + "]"); !node.empty() && l == level) own = node.mapped();
+    if (own) said.insert_or_assign(name, *own);
+  };
+  if (variables.empty()) {
+    take_levels("", "lambda");
+    return said;
+  }
+  std::vector<std::string> numbered;
+  for (std::size_t k = 1; k <= variables.size(); ++k) numbered.push_back("lambda[" + std::to_string(k) + "]");
+  for (std::size_t k = 0; k < variables.size(); ++k) {
+    const std::string named = "lambda[" + variables[k] + "]";
+    // a column called `2` does not take the name of the second margin
+    if (std::ranges::find(numbered, named) == numbered.end())
+      if (auto node = said.extract(named); !node.empty()) {
+        if (said.contains(numbered[k]))
+          throw model_error(model_error_code::contradictory_statement, {.parameter = named},
+                            "`" + named + "` and `" + numbered[k] + "` are the same smoothing parameter",
+                            "State the hyperparameter once");
+        said.emplace(numbered[k], node.mapped());
+      }
+    take_levels(variables[k] + ", ", numbered[k]);
+  }
+  return said;
 }
 
 constant_use find_constant(const std::vector<const model_term*>& equation, const data_table& data) {

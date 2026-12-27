@@ -88,8 +88,7 @@ value_smooth make_value_smooth(const smooth_of_term_options& o, const std::optio
     out.block.basis = engine::smooth_basis_kind::legendre;
     out.block.legendre = basis::make_legendre_basis(m.lower, m.upper, m.degree);
   } else {
-    out.knots = std::make_shared<const basis::bspline_basis_owner>(
-        basis::bspline_basis_owner::uniform_clamped(m.lower, m.upper, m.dimension, m.degree));
+    out.knots = std::make_shared<const basis::bspline_basis_owner>(spline_of(m));
     out.block.spline = out.knots->host();
   }
   return out;

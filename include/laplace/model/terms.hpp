@@ -75,15 +75,17 @@ enum class smooth_basis {
 };
 
 /// \ingroup model_terms
-/// \brief The differential operator whose squared integral penalizes a smooth.
-enum class smooth_penalty_kind { derivative, oscillator, harmonic };
+/// \brief What the penalty of a smooth measures: the squared integral of a differential operator, or the differences of the
+/// coefficients.
+enum class smooth_penalty_kind { derivative, oscillator, harmonic, difference };
 
 /// \ingroup model_terms
-/// \brief The penalty of a smooth: the integral of the square of a differential operator applied to the curve.
-/// \see derivative_penalty(), oscillator_penalty(), harmonic_penalty()
+/// \brief The penalty of a smooth: the integral of the square of a differential operator applied to the curve, or the sum of
+/// the squared differences of its coefficients.
+/// \see derivative_penalty(), oscillator_penalty(), harmonic_penalty(), difference_penalty()
 struct smooth_penalty {
   smooth_penalty_kind kind = smooth_penalty_kind::derivative;  ///< the operator
-  int order = 0;                                               ///< derivative: its order
+  int order = 0;                                               ///< derivative, difference: its order
   double period = 0.0;                                         ///< oscillator, harmonic: the period
   int harmonics = 0;                                           ///< oscillator, harmonic: the number of frequencies
   bool operator==(const smooth_penalty&) const = default;
@@ -91,6 +93,12 @@ struct smooth_penalty {
 /// \ingroup model_terms
 /// \brief The derivative of the given order: polynomials of a lower degree are not penalized.
 inline smooth_penalty derivative_penalty(int order) { return {smooth_penalty_kind::derivative, order, 0.0, 0}; }
+/// \ingroup model_terms
+/// \brief The differences of the given order, 1 to 3, between the coefficients of a B-spline or cyclic B-spline basis.
+///
+/// The knots are then equally spaced past the ends too, so polynomials of a degree below the order, up to that of the
+/// pieces, are not penalized. The differences of a cyclic basis go around the period: only the constant is not penalized.
+inline smooth_penalty difference_penalty(int order) { return {smooth_penalty_kind::difference, order, 0.0, 0}; }
 /// \ingroup model_terms
 /// \brief Sines and cosines of the given period and of its first `harmonics` frequencies are not penalized.
 inline smooth_penalty oscillator_penalty(double period, int harmonics = 1) {
@@ -103,6 +111,13 @@ inline smooth_penalty harmonic_penalty(double period, int harmonics = 1) {
 }
 
 /// \ingroup model_terms
+/// \brief An interval of values.
+struct value_range {
+  double from = 0.0;  ///< the lower end
+  double to = 0.0;    ///< the upper end
+  bool operator==(const value_range&) const = default;
+};
+/// \ingroup model_terms
 /// \brief Options of smooth_term(). What is not set is chosen by the library.
 struct smooth_options {
   std::optional<smooth_basis> basis{};      ///< the basis
@@ -111,7 +126,11 @@ struct smooth_options {
   std::optional<smooth_penalty> penalty{};  ///< the penalty
   std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
   std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
+  /// The interval of the basis, which holds the data; not set: from their smallest to their largest value.
+  std::optional<value_range> range{};
   std::string by{};                         ///< a factor: one curve per level; a number: a coefficient that varies
+  /// By a factor: one smoothing parameter for the curves of all the levels, not one per level.
+  bool common_to_levels = false;
   hyper_settings hyper{};                   ///< the settings of its hyperparameters
   bool operator==(const smooth_options&) const = default;
 };
@@ -124,22 +143,21 @@ struct smooth_margin {
   std::optional<smooth_penalty> penalty{};  ///< the penalty
   std::optional<double> period{};           ///< the period of a cyclic or Fourier basis, which needs one
   std::optional<double> origin{};           ///< where a period starts; not set: at the smallest value of the data
+  /// The interval of the basis, which holds the data; not set: from their smallest to their largest value.
+  std::optional<value_range> range{};
   bool operator==(const smooth_margin&) const = default;
 };
 /// \ingroup model_terms
 /// \brief Options of tensor_smooth_term().
 struct tensor_smooth_options {
   std::vector<smooth_margin> margins{};  ///< one per column, in order; empty: chosen by the library
+  /// One smoothing parameter for the sum of the penalties of the margins, not one per margin.
+  bool common_to_margins = false;
   std::string by{};                      ///< as in smooth_options
+  /// By a factor: one smoothing parameter for the curves of all the levels, not one per level.
+  bool common_to_levels = false;
   hyper_settings hyper{};                ///< the settings of its hyperparameters
   bool operator==(const tensor_smooth_options&) const = default;
-};
-/// \ingroup model_terms
-/// \brief An interval of values.
-struct value_range {
-  double from = 0.0;  ///< the lower end
-  double to = 0.0;    ///< the upper end
-  bool operator==(const value_range&) const = default;
 };
 /// \ingroup model_terms
 /// \brief Options of smooth_of_term().

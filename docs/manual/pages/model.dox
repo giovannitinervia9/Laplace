@@ -63,8 +63,8 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `intercept_term()` | the constant | |
 | `linear_term(columns)` | one coefficient per column | `coding` of the factors |
 | `offset_term(column)` | a column with coefficient one | |
-| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `by`, `hyper` |
-| `tensor_smooth_term(columns)` | a penalized surface | `margins`, `by`, `hyper` |
+| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `range`, `by`, `common_to_levels`, `hyper` |
+| `tensor_smooth_term(columns)` | a penalized surface | `margins`, `common_to_margins`, `by`, `common_to_levels`, `hyper` |
 | `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
 | `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
 | `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
@@ -76,6 +76,21 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 Every term accepts `named(identifier)`, `role(role)` and `hold(value)`, for all its coefficients or for the one whose label is given first. \ref laplace::model::term_identifier "term_identifier()" returns the identifier, or a name made from the kind and the columns, such as `smooth(times)`, when none was given.
 
 A basis that is periodic, `cyclic` or `fourier`, needs its `period`, which has no default: months from 1 to 12 have period 12, while their range is 11. A period starts at `origin`, or at the smallest value of the data when `origin` is not set. Each of the `margins` of a surface has the same two options. For a smooth of a value, the period is the length of `range`.
+
+A basis that is not periodic takes `range` as its interval, by default from the smallest to the largest value of the rows. Each margin of a surface has its own `range`. `difference_penalty(m)`, for \f$m\f$ from 1 to 3, penalizes the squared differences of order \f$m\f$ between neighbouring coefficients of a `bspline` or `cyclic` basis. It takes the place of the integral of a squared derivative, and the curve is then a P-spline.
+
+By default, a surface has one smoothing parameter per margin, and a smooth by a factor has one per level. Setting `common_to_margins` gives one parameter to the whole surface, and `common_to_levels` gives one parameter to all levels of the factor.
+
+For a smooth of `x` and `z` by the factor `g` with a level `a`, the names accepted in `hyper` correspond to the `part` and `name` columns of the table of hyperparameters as follows:
+
+| Smooth | Name in `hyper` | `part` | `name` |
+|---|---|---|---|
+| one curve, or a common parameter | `lambda` | empty | `lambda` |
+| a curve per level | `lambda[a]` | `g[a]` | `lambda` |
+| a surface, its second margin `z` | `lambda[z]` or `lambda[2]` | empty | `lambda[2]` |
+| the same per level | `lambda[z, a]` | `g[a]` | `lambda[2]` |
+
+Writing `lambda` alone sets every smoothing parameter of the term, and `lambda[z]` sets that of `z` in every level, with the more specific name taking precedence. A start value uses the label made of `part` and `name`, such as `g[a], lambda[2]`.
 
 The law of a penalized term is a law like any other. The ready ones below are short forms of the distribution in the second column, with its location at zero, and their parameters have the names of that distribution:
 

@@ -577,6 +577,15 @@ void model_check::check_basis_statements(const smooth_margin& s, const check_pla
   else if (s.period && !(*s.period > 0.0 && std::isfinite(*s.period)))
     bad("the period of the basis must be positive");
   if (s.origin && !std::isfinite(*s.origin)) bad("the origin of the period is not a finite number");
+  if (s.range) {
+    if (periodic)
+      refuse(model_error_code::not_applicable, at, "a periodic basis takes no `range`", "Give its `period` and `origin`");
+    else if (!std::isfinite(s.range->from) || !std::isfinite(s.range->to))
+      bad("the ends of `range` must be finite");
+    else if (!(s.range->from < s.range->to))
+      refuse(model_error_code::bounds_out_of_order, at,
+             "the `range` of the basis goes from " + number_text(s.range->from) + " to " + number_text(s.range->to));
+  }
   if (!s.penalty) return;
   const smooth_penalty& p = *s.penalty;
   if (p.kind == smooth_penalty_kind::derivative) {
@@ -588,21 +597,38 @@ void model_check::check_basis_statements(const smooth_margin& s, const check_pla
     else if (s.degree && pieces && *s.degree >= 0 && p.order > *s.degree)
       bad("the derivative of order " + std::to_string(p.order) + " of a spline of degree " + std::to_string(*s.degree) +
           " is zero");
+  } else if (p.kind == smooth_penalty_kind::difference) {
+    if (!pieces)
+      refuse(model_error_code::not_applicable, at, "a penalty on differences needs a basis of B-splines",
+             "Use `derivative_penalty()`");
+    else if (p.order < 1 || p.order > 3)
+      bad("the order of the differences in the penalty must be 1, 2 or 3");
+    else if (s.dimension && *s.dimension >= 1 && p.order >= *s.dimension)
+      bad("a penalty on the differences of order " + std::to_string(p.order) + " leaves nothing to penalize in dimension " +
+          std::to_string(*s.dimension));
   } else {
     if (!(p.period > 0.0) || !std::isfinite(p.period)) bad("the period of the penalty must be positive");
     if (p.harmonics < 1) bad("the penalty needs at least one frequency");
   }
 }
 
-void model_check::check_by(const std::string& by, const check_place& at) {
+void model_check::check_by(const std::string& by, bool common_to_levels, const check_place& at) {
   if (!by.empty()) use_column(by, {column_kind::numeric, column_kind::factor}, at);
+  if (common_to_levels && (by.empty() || (data_ && data_->has_column(by) && data_->kind(by) != column_kind::factor)))
+    refuse(model_error_code::not_applicable, at,
+           "`common_to_levels` is about the curves of the levels of a factor, and `by` is not one");
 }
 
 void model_check::check(const smooth_content& c, const model_term&, const check_place& at) {
-  if (use_numeric(c.column, at) && data_)
+  if (use_numeric(c.column, at) && data_) {
     on_rows_.push_back([this, column = c.column, at] { check_varies(column, at, "it has no curve"); });
-  check_by(c.options.by, at);
-  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty, c.options.period, c.options.origin},
+    if (c.options.range && std::isfinite(c.options.range->from) && std::isfinite(c.options.range->to) &&
+        c.options.range->from < c.options.range->to)
+      on_rows_.push_back([this, column = c.column, range = *c.options.range, at] { check_in_range(column, range, at); });
+  }
+  check_by(c.options.by, c.options.common_to_levels, at);
+  check_basis({c.options.basis, c.options.dimension, c.options.degree, c.options.penalty, c.options.period, c.options.origin,
+               c.options.range},
               at);
   check_settings(c.options.hyper, at);
 }
@@ -611,13 +637,21 @@ void model_check::check(const tensor_smooth_content& c, const model_term&, const
   if (c.columns.size() < 2)
     refuse(model_error_code::missing_statement, at, "a surface needs at least two columns", "Use `smooth_term()` for one");
   std::set<std::string> seen;
-  for (const std::string& name : c.columns) {
-    if (!seen.insert(name).second)
+  for (std::size_t k = 0; k < c.columns.size(); ++k) {
+    const std::string& name = c.columns[k];
+    if (!seen.insert(name).second) {
       refuse(model_error_code::duplicate_name, at, "the column " + quoted(name) + " is given twice", {}, {.column = name});
-    else if (use_numeric(name, at) && data_)
-      on_rows_.push_back([=, this] { check_varies(name, at, "it has no curve"); });
+    } else if (use_numeric(name, at) && data_) {
+      on_rows_.push_back([this, name, at] { check_varies(name, at, "it has no curve"); });
+      if (c.options.margins.size() == c.columns.size())
+        if (const auto& range = c.options.margins[k].range;
+            range && std::isfinite(range->from) && std::isfinite(range->to) && range->from < range->to) {
+          const check_place margin_at = inside(at, "margin " + std::to_string(k + 1));
+          on_rows_.push_back([this, name, range = *range, margin_at] { check_in_range(name, range, margin_at); });
+        }
+    }
   }
-  check_by(c.options.by, at);
+  check_by(c.options.by, c.options.common_to_levels, at);
   if (!c.options.margins.empty() && c.options.margins.size() != c.columns.size())
     refuse(model_error_code::length_mismatch, at,
            std::to_string(c.options.margins.size()) + " margins are given for " + std::to_string(c.columns.size()) +

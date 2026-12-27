@@ -144,7 +144,7 @@ class model_check {
   void check(const break_point_content& c, const model_term& t, const check_place& at);
   void check_basis(const smooth_margin& s, const check_place& at, bool surface = false);
   void check_basis_statements(const smooth_margin& s, const check_place& at);
-  void check_by(const std::string& by, const check_place& at);
+  void check_by(const std::string& by, bool common_to_levels, const check_place& at);
   void check_labels_differ(const std::vector<std::string>& columns, const check_place& at);
   void check_nonlinear_parameters(const std::vector<nonlinear_parameter>& parameters, const check_place& at);
 
@@ -181,6 +181,7 @@ class model_check {
   void check_order_values(const std::string& order, const std::string& series, const check_place& at);
   void check_constant_within(const std::string& column, const std::string& grouping, const check_place& at);
   void check_varies(const std::string& column, const check_place& at, const std::string& why);
+  void check_in_range(const std::string& column, const value_range& range, const check_place& at);
   // the numbers of a column by rows: the entries of a matrix, the codes of a factor
   const std::vector<double>& numbers(const std::string& column);
 

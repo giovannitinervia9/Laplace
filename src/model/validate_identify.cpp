@@ -48,7 +48,11 @@ std::string joined(const std::vector<std::string>& parts) {
   return t;
 }
 
-bool is_derivative(const smooth_margin& m) { return !m.penalty || m.penalty->kind == smooth_penalty_kind::derivative; }
+bool leaves_powers(const smooth_margin& m) {
+  return !m.penalty || m.penalty->kind == smooth_penalty_kind::derivative ||
+         m.penalty->kind == smooth_penalty_kind::difference;
+}
+bool is_difference(const smooth_margin& m) { return m.penalty && m.penalty->kind == smooth_penalty_kind::difference; }
 
 // The order of the derivative in the penalty; when it is not said, the one that the lowering takes.
 int derivative_order(const smooth_margin& m) {
@@ -60,16 +64,20 @@ int derivative_order(const smooth_margin& m) {
 
 // How many powers of its column a curve has without a penalty, the constant included; a periodic basis has no other.
 int free_powers(const smooth_margin& m) {
-  if (!is_derivative(m)) return 0;
+  if (!leaves_powers(m)) return 0;
   return m.basis == smooth_basis::cyclic || m.basis == smooth_basis::fourier ? 1 : derivative_order(m);
 }
 
 std::vector<free_function> free_functions(const smooth_margin& m, const std::string& column) {
   std::vector<free_function> f;
   if (free_powers(m) > 0 || (m.penalty && m.penalty->kind == smooth_penalty_kind::harmonic)) f.emplace_back();
-  for (int k = 1; k < free_powers(m); ++k) f.push_back({{quoted(column), k}});
+  // pieces of a low degree make no higher power
+  const int limit = is_difference(m)
+                        ? std::min(free_powers(m), m.degree.value_or(std::min(3, m.dimension.value_or(10) - 1)) + 1)
+                        : free_powers(m);
+  for (int k = 1; k < limit; ++k) f.push_back({{quoted(column), k}});
   // a wave is in a Fourier basis when a whole number of its periods makes one of the basis; splines only approach it
-  if (!is_derivative(m) && m.basis == smooth_basis::fourier && m.period)
+  if (!leaves_powers(m) && m.basis == smooth_basis::fourier && m.period)
     for (int j = 1; j <= m.penalty->harmonics; ++j) {
       const double turns = j * *m.period / m.penalty->period;
       if (turns == std::round(turns) && turns <= (m.dimension.value_or(11) - 1) / 2)
@@ -79,7 +87,7 @@ std::vector<free_function> free_functions(const smooth_margin& m, const std::str
 }
 
 smooth_margin margin_of(const smooth_options& o) {
-  return {o.basis, o.dimension, o.degree, o.penalty, o.period, o.origin};
+  return {o.basis, o.dimension, o.degree, o.penalty, o.period, o.origin, o.range};
 }
 
 bool holds_any(const model_term& t) { return !t.held_values.empty() || !t.held_coefficients.empty(); }
@@ -88,8 +96,9 @@ bool holds_any(const model_term& t) { return !t.held_values.empty() || !t.held_c
 bool same_smooth(const model_term& a, const model_term& b) {
   const auto bare = [](const model_term& t) {
     auto content = t.content;
-    if (auto* s = std::get_if<smooth_content>(&content)) s->options.hyper.clear();
-    if (auto* s = std::get_if<tensor_smooth_content>(&content)) s->options.hyper.clear();
+    if (auto* s = std::get_if<smooth_content>(&content)) s->options.hyper.clear(), s->options.common_to_levels = false;
+    if (auto* s = std::get_if<tensor_smooth_content>(&content))
+      s->options.hyper.clear(), s->options.common_to_levels = false, s->options.common_to_margins = false;
     return content;
   };
   const bool smooth = std::holds_alternative<smooth_content>(a.content) ||
@@ -365,12 +374,13 @@ void model_check::check_flat_blocks() {
 }
 
 void model_check::check_free_powers(const smooth_content& c, bool with_effect, const check_place& at) {
-  const int order = free_powers(margin_of(c.options));
+  const smooth_margin margin = margin_of(c.options);
+  const int order = free_powers(margin);
   const std::string& by = c.options.by;
   if (order < 2 || (!by.empty() && !data_->has_column(by))) return;
   const bool levels = !by.empty() && data_->kind(by) == column_kind::factor;
   // the curve of a level has no constant, so one power less is free unless the factor gives the level its own
-  const int needed = levels && !with_effect ? order - 1 : order;
+  const int fewest = levels && !with_effect ? order - 1 : order;
   const std::vector<double>& x = numbers(c.column);
   const std::vector<double>* w = by.empty() ? nullptr : &numbers(by);
   std::map<double, std::set<double>> values;  // by level; one set without a factor
@@ -378,8 +388,20 @@ void model_check::check_free_powers(const smooth_content& c, bool with_effect, c
     const auto i = static_cast<std::size_t>(row);
     if (levels || !w || (*w)[i] != 0.0) values[levels ? (*w)[i] : 0.0].insert(x[i]);
   }
+  // the power that vanishes at every value of a level is free if its mean over all the rows is zero, as that of the curve
+  const auto vanishes = [&](const std::set<double>& seen) {
+    double sum = 0.0, size = 0.0;
+    for (const std::int64_t row : kept_) {
+      double p = 1.0;
+      for (const double v : seen) p *= x[static_cast<std::size_t>(row)] - v;
+      sum += p, size += std::fabs(p);
+    }
+    return std::fabs(sum) <= 1e-12 * size;
+  };
+  const bool diff = is_difference(margin);
   for (const auto& [level, seen] : values) {
     const auto count = static_cast<int>(seen.size());
+    const int needed = fewest < order && count == fewest && vanishes(seen) ? order : fewest;
     if (count >= needed || (by.empty() && count < 2)) continue;  // one value in all the rows: check_varies()
     const std::string label = levels ? data_->labels(by)[static_cast<std::size_t>(level)] : "";
     return refuse(model_error_code::not_identified, at,
@@ -387,9 +409,11 @@ void model_check::check_free_powers(const smooth_content& c, bool with_effect, c
                       (levels           ? " in the level " + quoted(label) + " of " + quoted(by)
                        : by.empty()     ? ""
                                         : " where " + quoted(by) + " is not zero") +
-                      ", and a curve whose penalty is on the derivative of order " + std::to_string(order) +
-                      " needs at least " + std::to_string(needed),
-                  "Give it `derivative_penalty(" + std::to_string(count) + ")`", {.column = c.column, .level = label});
+                      ", and a curve whose penalty is on the " + (diff ? "differences" : "derivative") + " of order " +
+                      std::to_string(order) + " needs at least " + std::to_string(needed),
+                  std::string("Give it `") + (diff ? "difference" : "derivative") + "_penalty(" + std::to_string(count) +
+                      ")`",
+                  {.column = c.column, .level = label});
   }
 }
 

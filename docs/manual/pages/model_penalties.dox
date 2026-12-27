@@ -37,9 +37,9 @@ A \ref laplace::model::penalized_block "penalized_block" is a law with its copie
 | Part of the description | Law | Replicates |
 |---|---|---|
 | a smooth of one variable | `quadratic`, with the matrix of its penalty | one |
-| a smooth of several variables | `quadratic`, with a matrix per direction | one |
+| a smooth of several variables | `quadratic`, with a matrix per direction, or their sum with `common_to_margins` | one |
 | `smooth_of_term()` | `quadratic`, with the matrix of the penalty of the whole basis | one |
-| a smooth by a factor | as above, in a block per curve | one |
+| a smooth by a factor | as above, in a block per curve, or one block with `common_to_levels` | one, or one per curve with `common_to_levels` |
 | `random_term()` | its law, `mvgaussian` if it has none | one per level, those without rows included |
 | a block with a grouping | its joint law, or one law per coordinate; `mvgaussian` if it has none | one per level |
 | a block without a grouping | the same | one per copy |
@@ -50,7 +50,7 @@ A \ref laplace::model::penalized_block "penalized_block" is a law with its copie
 
 The coefficient of a `smooth_of_term()` that `lowered_model::held` fixes, because the constant is elsewhere in the sum, is among the coordinates of its block. At zero it does not change the penalty of the curve, and a value given with `hold()` counts in it.
 
-Each curve of a smooth by a factor has a smoothing parameter of its own. A setting given with `shared()` makes it common to the curves.
+Each curve of a smooth by a factor has a smoothing parameter of its own. The option `common_to_levels` gives one parameter to all of them, and a setting given with `shared()` makes it common to the curves.
 
 The weight of a penalized coefficient multiplies the coefficient: the law is that of \f$w_j \beta_j\f$. A lasso then has the penalty \f$\lambda w_j |\beta_j|\f$, and a ridge a penalty with the factor \f$w_j^2\f$. A coefficient whose weight is zero has no penalty and is left out of the block. The groups of a group lasso can have different sizes: there is then one block per size, and all have the same `sigma`, without a factor for the size.
 
