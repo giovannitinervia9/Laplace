@@ -27,6 +27,11 @@ LAPLACE_HD double multinomial_log_mass(const double* y, int d, double n, const L
       zero_mass += np;
       continue;
     }
+    // where y / (n mu) overflows the deviance, or n mu has underflowed to 0: its form in log mu
+    if (np * detail_binomial::deviance_overflow <= y[j]) {
+      v -= 0.5 * math::log(two_pi * y[j]) + math::stirling_error(y[j]) + y[j] * (math::log(y[j] / n) - lm - 1.0) + np;
+      continue;
+    }
     const double e = y[j] - np;
     v -= 0.5 * math::log(two_pi * y[j]) + math::stirling_error(y[j]) + np * detail_binomial::deviance_unit(e / np);
   }

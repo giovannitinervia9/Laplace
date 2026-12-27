@@ -92,7 +92,8 @@ struct negbin1_distrib {
    * \brief Evaluates the log-mass \f$\log p(y; \mu, \theta)\f$.
    *
    * Written in Loader's saddle-point form, so that no term is larger than the result at any
-   * count, with the deviance taken at the single numerator \f$\Delta = (y - \mu)/(1 + \theta)\f$.
+   * count, with the deviance taken at the single numerator \f$\Delta = (y - \mu)/(1 + \theta)\f$. Where
+   * \f$\mu/\theta\f$ underflows to \f$0\f$ all the mass is at \f$0\f$.
    * \param y Observation point \f$y \ge 0\f$.
    * \return Log-mass value; \f$-\infty\f$ when \p y is negative, not an integer, infinite, or NaN.
    * \see distrib_negbin1, logpmf_dk()

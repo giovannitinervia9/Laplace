@@ -41,6 +41,9 @@ namespace laplace::distrib {
 
 namespace detail_binomial {
 
+// the ratio 1 + w above which (1 + w) log1p(w) is not finite in double precision
+inline constexpr double deviance_overflow = 2.56e305;
+
 // D(1 + w), D(z) = z log z - z + 1: the series sum_(k>=2) (-1)^k w^k / (k (k-1)) below |w| = 1/4,
 // (1 + w) log1p(w) - w above
 LAPLACE_HD_FORCEINLINE double deviance_unit(double w) {
@@ -90,7 +93,8 @@ struct binomial_distrib {
    * \ingroup distrib_binomial
    * \brief Evaluates the log-mass \f$\log p(y; \mu)\f$ by the saddle-point representation.
    *
-   * Returns \f$-\infty\f$ when \f$y\f$ is not an integer in \f$\{0, \dots, n\}\f$.
+   * Returns \f$-\infty\f$ when \f$y\f$ is not an integer in \f$\{0, \dots, n\}\f$. At \f$\mu = 0\f$
+   * and \f$\mu = 1\f$ all the mass is at \f$n\mu\f$.
    * \param y Observation point.
    * \return Log-mass value.
    * \see distrib_binomial, logpmf_dk()
@@ -98,9 +102,15 @@ struct binomial_distrib {
   LAPLACE_HD double logpmf(double y) const {
     const double n = size;
     if (!(y >= 0.0 && y <= n) || y != Kokkos::floor(y)) return -distrib_infinity;
-    if (y == 0.0) return n * Kokkos::log1p(-mu);
+    if (y == 0.0) return n == 0.0 ? -n : n * Kokkos::log1p(-mu);  // no trials: probability one at mu = 1 too
     if (y == n) return n * math::log(mu);
     const double m = n - y, np = n * mu, nq = n * (1.0 - mu), e = Kokkos::fma(-n, mu, y);  // y - n mu
+    if (nq == 0.0) return -distrib_infinity;  // mu = 1 and y < n
+    // where y / (n mu) overflows the deviance: its form in log mu, -infinity at a mu that has underflowed to 0
+    if (np * detail_binomial::deviance_overflow <= y)
+      return 0.5 * math::log(n / (6.28318530717958647693 * y * m)) + math::stirling_error(n) - math::stirling_error(y) -
+             math::stirling_error(m) + y * (1.0 + math::log(mu) - math::log(y / n)) - np -
+             nq * detail_binomial::deviance_unit(-e / nq);
     return 0.5 * math::log(n / (6.28318530717958647693 * y * m)) + math::stirling_error(n) - math::stirling_error(y) -
            math::stirling_error(m) - np * detail_binomial::deviance_unit(e / np) -
            nq * detail_binomial::deviance_unit(-e / nq);

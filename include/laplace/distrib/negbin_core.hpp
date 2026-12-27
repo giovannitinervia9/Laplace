@@ -145,7 +145,7 @@ LAPLACE_HD void kappa_derivs(double z, double* out) {
 // D^(k) = (-1)^k (k-2)! / (1 + w)^(k-1) for k >= 2
 template <int K>
 LAPLACE_HD void deviance_derivs(double w, double* out) {
-  out[0] = detail_binomial::deviance_unit(w);
+  out[0] = w <= -1.0 ? 1.0 : detail_binomial::deviance_unit(w);  // D(0) = 1; w can round to just below -1
   if constexpr (K >= 1) out[1] = Kokkos::log1p(w);
   double p = 1.0;  // (1 + w)^(k - 1)
   for (int k = 2; k <= K; ++k) {
@@ -574,6 +574,12 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
     pair_axpy<K>(-1.0, c, G);
     return;
   }
+  if constexpr (K == 0) {
+    if (mu / th == 0.0) {  // a shape that has underflowed to 0: all the mass is at 0
+      G[0] = -distrib_infinity;
+      return;
+    }
+  }
   const double M1 = y * th + mu;
   // u = y theta / mu and its packed partials
   pair_affine<K>(y * th, 0.0, y, a);
@@ -660,7 +666,9 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
 
 // F(k) = I_p(r, k + 1) and its complement. p is the success probability and q = 1 - p, given apart: where q < 1/2 the
 // function is taken from its other side, 1 - I_q(k + 1, r), since p rounded near 1 has lost the digits of q.
+// A shape that has underflowed to 0 is the law with all its mass at 0.
 LAPLACE_HD math::own::beta_inc_result cdf_sides(double r, double k, double p, double q) {
+  if (r == 0.0) return {1.0, 0.0, 0.0, -distrib_infinity};
   if (!(q < 0.5)) return math::own::beta_inc(r, k + 1.0, p);
   const auto t = math::own::beta_inc(k + 1.0, r, q);
   return {t.ic, t.i, t.log_ic, t.log_i, t.log_ic_lo, t.log_i_lo};

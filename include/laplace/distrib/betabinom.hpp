@@ -498,7 +498,8 @@ struct betabinom_distrib {
    * compensated numerators and a compensated sum, for \f$n \le 8\f$ or outside
    * \f$10\sigma \le \min(\mu, 1 - \mu)\f$, and a bounded-cost form through Stirling's error above, so
    * that the two log-betas are never formed and the value at \f$\sigma \to 0\f$ is the binomial's.
-   * Returns \f$-\infty\f$ when \f$y\f$ is not an integer in \f$\{0, \dots, n\}\f$.
+   * Returns \f$-\infty\f$ when \f$y\f$ is not an integer in \f$\{0, \dots, n\}\f$. At \f$\mu = 0\f$
+   * and \f$\mu = 1\f$ all the mass is at \f$n\mu\f$.
    * \param y Observation point.
    * \return Log-mass value.
    * \see distrib_betabinom, logpmf_dk()
@@ -506,6 +507,7 @@ struct betabinom_distrib {
   LAPLACE_HD double logpmf(double y) const {
     const double n = size;
     if (!(y >= 0.0 && y <= n) || y != Kokkos::floor(y)) return -distrib_infinity;
+    if (mu == 0.0 || mu == 1.0) return y == n * mu ? 0.0 : -distrib_infinity;  // all the mass is on one count
     return detail_betabinom::use_stirling(mu, sigma, n, 0) ? detail_betabinom::logpmf_stirling(mu, sigma, n, y)
                                                            : detail_betabinom::logpmf_sums(mu, sigma, n, y);
   }

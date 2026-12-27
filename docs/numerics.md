@@ -23888,3 +23888,33 @@ Without a floor a variable whose unique variance goes to 0 starts close to that 
 **Open.** 60 of the 252 fits in different units converge from none of these starts, 50 of them with 6 variables.
 
 **Bounds of the tests** (`tests/pdmat/test_start_scales.cpp`, `tests/engine/test_vector_start_scales_factor.cpp`): 1e-12 on the starts and on the objective after the change of units (measured 1.1e-14 and 1.3e-14), at most 8 iterations (measured 6), at most 30 for the fit with a unique variance of 0 (measured 11). With the start of before the four new cases fail; with a floor of 1e-6 the last one does. CUDA was not run.
+## The values of the count laws at a mean of 0 (2026-12-27)
+
+**What.** A mean such as exp(-800) is 0 in double precision. There the Poisson log mass was NaN at a positive count, where its limit is -infinity, and a line search that meets a NaN cannot read it as an infinite objective. The value of every count law was checked at a mean or a probability of 0, at a probability of 1 and at means down to the smallest double, for log p, log F and log(1 - F).
+
+**What was wrong** (values not listed were right; `pig`, `negbin2` and `bernoulli` had none):
+
+| law | where | before | limit | now |
+|---|---|---|---|---|
+| `poisson` | mean 0, y > 0 | NaN | -infinity | -infinity |
+| `poisson` | y / mean above about 2.56e305 | NaN or -infinity | finite | finite |
+| `geometric` | mean below about 5.6e-309, 0 included, y = 0 | NaN | -log(1 + mean) | -log(1 + mean) |
+| `negbin1` | mean 0, y > 0 | NaN | -infinity | -infinity |
+| `negbin1` | mean 0, log F and log(1 - F) | NaN | 0 and -infinity | 0 and -infinity |
+| `negbin1` | some y > 0 at tiny means: 1e-16 at y = 5, 1e-14 at y = 1000, 1e-12 at y = 1e6 | NaN | finite | finite; -infinity where the mean is subnormal |
+| `binomial` | probability 0 or 1, counts other than 0 and n | NaN | -infinity | -infinity |
+| `binomial` | probability 1, no trials | NaN | 0 | 0 |
+| `binomial` | y / (n p) above about 2.56e305 | NaN | finite | finite |
+| `betabinom` | probability 0 or 1 | NaN at the counts without mass | -infinity | -infinity |
+| `multinomial`, `ordinal` | a probability that underflows, its count positive | NaN | finite, from the log-probability | finite |
+| `atom_mixture` | no mass left off the adjusted points | NaN | depends on the parent | -infinity |
+
+**How.** Each case has an explicit comparison before the formula; none relies on a cancellation, which FMA would break on the device. In the saddle-point form the unit deviance D(z) = z log z - z + 1 overflows for z = y / mean above about 2.56e305: there the terms in log(mean) are written out, y (1 + log(mean) - log y) - mean, and log(0) gives the limit. In `negbin1` D is needed at 0, where it is 1, and its argument can round to just below 0.
+
+**A choice, not a limit.** For `atom_mixture` with every point of positive mass adjusted, -infinity off the points is a guard: it makes the objective infinite. The limit of the law can be finite: with a Poisson parent and 0 adjusted, the value at y = 1 tends to log pi_N.
+
+**Accuracy** of the log mass near the smallest means against mpmath from the definition (`tools/reference/distrib_count_ends.py`, 207 values), in units of 2^-52 max(|v|, 1): `poisson` 0.862, `binomial` 1.31, `negbin1` 5.49, `multinomial` 0.785, `ordinal` 0.608, the same at 1, 4, 6 and 12 threads. The bounds of `tests/distrib/test_count_ends.cpp` are about twice these.
+
+**No other number changes.** Old and new values, compared bit by bit at one thread: log p, log F, log(1 - F) and the derivatives of orders 1 and 2 of these laws and of `atom_mixture` over them, at the points of twelve reference files and at random ones, and the log mass of `multinomial` and `ordinal` at 40000 random points, 1144290 pairs in all (`atom_mixture` over the negative binomials at the first points only, because it is slow). Where the old value was finite it is the same, but for three values of log F of a zero-adjusted Poisson at a mean of 1e-306, which were -0 and are now -2.1e-307 or the like, because the masses they sum were -infinity. Some derivatives of order 1 of `negbin1` go from NaN to an infinity.
+
+**Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. Those of `negbin1` are NaN or infinite also at the tiny means above 0 of the table, where the exact ones are finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.

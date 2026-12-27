@@ -168,6 +168,7 @@ struct geometric_distrib {
    */
   LAPLACE_HD double logpmf(double y) const {
     if (!(y >= 0.0) || y != Kokkos::floor(y)) return -distrib_infinity;  // off the support: no mass
+    if (y == 0.0) return -Kokkos::log1p(mu);  // the product below is 0 times infinity where 1 / mu overflows
     return -y * Kokkos::log1p(1.0 / mu) - Kokkos::log1p(mu);
   }
 

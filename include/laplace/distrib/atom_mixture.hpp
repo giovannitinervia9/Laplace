@@ -506,7 +506,9 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   /**
    * \brief Evaluates the log-density, or the log mass where the law has one.
    * \param y Observation point.
-   * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere.
+   * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere. Where \f$R\f$ has
+   * underflowed to \f$0\f$ it is \f$-\infty\f$ there, a guard for a line search and not the limit of the law, which
+   * can be finite: a Poisson truncated at zero tends to all its mass at \f$y = 1\f$ as \f$\mu \to 0\f$.
    */
   LAPLACE_HD double log_value(double y) const {
     detail_atom_mixture::y_free_values<D::n_params, 1> f;
@@ -536,7 +538,9 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * \tparam N Order of the terms.
    * \param y Observation point.
    * \param f The terms, from y_free_terms().
-   * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere.
+   * \return The log mass at an atom and \f$\log \pi_N + \log f(y) - \log R\f$ elsewhere. Where \f$R\f$ has
+   * underflowed to \f$0\f$ it is \f$-\infty\f$ there, a guard for a line search and not the limit of the law, which
+   * can be finite: a Poisson truncated at zero tends to all its mass at \f$y = 1\f$ as \f$\mu \to 0\f$.
    */
   template <int N>
   LAPLACE_HD double log_value(double y, const detail_atom_mixture::y_free_values<D::n_params, N>& f) const {
@@ -548,11 +552,15 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       } else {
         constexpr bool md[] = {(M == atom_mode::inflated)...};
         if (!md[i]) return f.lpi[i];
+        if (lr == -distrib_infinity) return f.lpi[i];  // the parent gives nothing to the point, as below
         const double a = f.lpi[i], b = f.lpi[n_atom_points] + parent_log_value(point[i]) - lr;
         const double term[2] = {a, b};
         return detail_atom_mixture::log_sum_exp(term, 2);
       }
     }
+    // no mass of the parent is left off the adjusted points (its mean has underflowed to 0): an infinite objective for
+    // the line search, not the limit of the law, which can be finite (log pi_N at y = 1 for a Poisson adjusted at 0)
+    if (lr == -distrib_infinity) return -distrib_infinity;
     return f.lpi[n_atom_points] + parent_log_value(y) - lr;
   }
 
