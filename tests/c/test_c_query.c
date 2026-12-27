@@ -178,6 +178,14 @@ int main(void) {
     CHECK(strcmp(column_of(t, "likelihood_ratio_test", "reference").texts[0], "0.5 chi-squared(0) + 0.5 chi-squared(1)") == 0);
   }
   laplace_tables_free(t);
+  /* its profile, without a marginal criterion: the ends are 1.96^2 / 2 above the minimum */
+  t = ask(regression_of_counts, ASK_WITH("profile", "\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\", \"points\": 1"), d);
+  CHECK(rows_of(t, "points") >= 3 && rows_of(t, "interval") == 1);
+  if ((n = rows_of(t, "points")) >= 3) {
+    CHECK(fabs(column_of(t, "points", "criterion_difference").numbers[0] - 1.9207294) <= 1e-6);
+    CHECK(fabs(column_of(t, "points", "signed_root").numbers[n - 1] - 1.9599640) <= 1e-6);
+  }
+  laplace_tables_free(t);
   of_counts[1] = counts;
   refused(of_counts, 2, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "only one of the two integrates");
   laplace_fitted_free(regression_of_counts);

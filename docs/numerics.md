@@ -24609,6 +24609,8 @@ In the first fit twice the rise of the criterion is 0.06668 at 1 - rho = 2.6e-4 
 
 **Tests.** `tests/model/test_inference_profile.cpp`: the second fit, by both functions. It fails with the code before.
 
+**A fit by penalized likelihood.** The same search moves one coefficient, with the restricted fits of the intervals (`src/model/after_fit/coefficient_restricted_fit.hpp`). The slope of the profile in the coefficient x_j is y'g / y_j, with g the gradient and y column j of the inverse curvature. Tests: `tests/model/test_inference_profile_likelihood.cpp`, against the closed form n/2 log(RSS_0 / RSS) and the likelihood ratio intervals.
+
 **Open.** No test reaches `no_fit_beyond`.
 
 ## The standard errors of a prediction (2026-12-27)

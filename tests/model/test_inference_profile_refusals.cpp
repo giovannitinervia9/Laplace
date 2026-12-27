@@ -25,8 +25,6 @@ TEST_CASE("profile: refusals by name") {
     CHECK(error_of([&] { (void)lm::profile(f, d.table, sigma, {.level = level}); }).code() == code::invalid_number);
   CHECK(error_of([&] { (void)lm::profile(f, d.table, sigma, {.points = -1}); }).code() == code::invalid_number);
 
-  const lm::fitted_model g = lm::fit(m, d.table, {.method = lm::fit_method::penalized_likelihood});
-  CHECK(error_of([&] { (void)lm::profile(g, d.table, sigma); }).code() == code::not_applicable);
   const lm::fitted_model h = lm::fit(m, d.table, {.outer_tolerance = 1e-12, .iteration_budget = 1});
   REQUIRE(h.certificate().state == lm::certificate_state::not_converged);
   CHECK(error_of([&] { (void)lm::profile(h, d.table, sigma); }).code() == code::not_applicable);

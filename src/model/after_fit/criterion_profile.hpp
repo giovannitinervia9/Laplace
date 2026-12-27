@@ -1,5 +1,5 @@
-// The search along one coordinate of the marginal criterion, shared by profile() and confidence_intervals(). Private to
-// src/model.
+// The search along one number of a fit, and that number on the marginal criterion, shared by profile() and
+// confidence_intervals(). Private to src/model.
 #pragma once
 
 #include "../fit_setup.hpp"
@@ -105,24 +105,11 @@ struct interval_end {
   std::string state = "not_found";
 };
 
-class profile_search {
+// The places visited along one number, the ends of its interval and the places between them. A derived class computes a
+// place, and gives the one at the estimate first.
+class profile_walk {
  public:
-  profile_search(engine::law_criterion& c, const fitted_model_data& d, std::size_t moved, const profile_request& request,
-                 const fit_progress_callback& progress)
-      : c_(c), moved_(moved), progress_(progress), tolerance_(d.certificate.criterion_search->tolerance),
-        bound_(math::Phi_inv(0.5 * (1.0 + request.level))),
-        longest_step_(moved < d.u.size() - d.on_criterion.size() ? longest_hyper_step : infinite) {
-    newton_.stop_rule.tolerance = tolerance_;
-    newton_.max_iterations = request.iteration_budget;
-    const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[moved * (d.u.size() + 1)];
-    const profile_place at = place_at(d.u, false);  // already a minimum
-    if (at.state != "estimated")
-      throw model_error(model_error_code::not_applicable, {},
-                        "the criterion has no value at the estimate when it is computed again");
-    estimate_ = d.u[moved], lowest_ = at.value, places_[estimate_] = at;
-    if (variance > 0.0) scale_ = std::sqrt(variance);
-    else flat_side_ = at.slope > 0.0 ? -1 : 1;
-  }
+  virtual ~profile_walk() = default;
 
   double signed_root(double t) const {
     const double r = std::sqrt(std::max(0.0, 2.0 * (places_.at(t).value - lowest_)));
@@ -197,6 +184,38 @@ class profile_search {
     }
   }
 
+ protected:
+  profile_walk(double tolerance, double level, double longest_step)
+      : tolerance_(tolerance), bound_(math::Phi_inv(0.5 * (1.0 + level))), longest_step_(longest_step) {}
+  virtual const profile_place& compute(double t) = 0;  // keeps the place in places_
+
+  double tolerance_, bound_, longest_step_;
+  double scale_ = 1.0;  // the standard error, or 1 at a boundary
+  int flat_side_ = 0;   // at a boundary: the side where the criterion no longer changes
+  double estimate_ = nan, lowest_ = nan;
+  std::map<double, profile_place> places_;
+};
+
+// a number on the marginal criterion
+class profile_search final : public profile_walk {
+ public:
+  profile_search(engine::law_criterion& c, const fitted_model_data& d, std::size_t moved, const profile_request& request,
+                 const fit_progress_callback& progress)
+      : profile_walk(d.certificate.criterion_search->tolerance, request.level,
+                     moved < d.u.size() - d.on_criterion.size() ? longest_hyper_step : infinite),
+        c_(c), moved_(moved), progress_(progress) {
+    newton_.stop_rule.tolerance = tolerance_;
+    newton_.max_iterations = request.iteration_budget;
+    const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[moved * (d.u.size() + 1)];
+    const profile_place at = place_at(d.u, false);  // already a minimum
+    if (at.state != "estimated")
+      throw model_error(model_error_code::not_applicable, {},
+                        "the criterion has no value at the estimate when it is computed again");
+    estimate_ = d.u[moved], lowest_ = at.value, places_[estimate_] = at;
+    if (variance > 0.0) scale_ = std::sqrt(variance);
+    else flat_side_ = at.slope > 0.0 ? -1 : 1;
+  }
+
   // of a recursion: whether another start reaches a lower value at an end
   bool another_start_is_lower(double t) {
     c_.set_recursion_starts(true);
@@ -207,7 +226,7 @@ class profile_search {
   }
 
  private:
-  const profile_place& compute(double t) {
+  const profile_place& compute(double t) override {
     const auto above = places_.lower_bound(t);  // the nearest place with an estimate gives the start
     const profile_place* from = nullptr;
     double distance = infinite;
@@ -287,11 +306,6 @@ class profile_search {
   std::size_t moved_;
   const fit_progress_callback& progress_;
   optimizers::newton_optimizer<> newton_;
-  double tolerance_, bound_, longest_step_;
-  double scale_ = 1.0;  // the standard error, or 1 at a boundary
-  int flat_side_ = 0;   // at a boundary: the side where the criterion no longer changes
-  double estimate_ = nan, lowest_ = nan;
-  std::map<double, profile_place> places_;
   int computed_ = 0;
   std::chrono::steady_clock::time_point began_ = std::chrono::steady_clock::now();
 };

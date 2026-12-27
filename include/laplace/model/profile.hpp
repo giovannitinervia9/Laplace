@@ -14,7 +14,7 @@ namespace laplace::model {
 /// \brief The number that profile() moves, by the names that the tables of the fit print.
 ///
 /// With `term` and `name`: a hyperparameter, whose name follows the part of its term when it has one, as in
-/// `group[a], lambda`; or a coefficient on the criterion, by its label. With `equation` alone: the parameter of the law
+/// `group[a], lambda`; or a coefficient, by its label. With `equation` alone: the parameter of the law
 /// of that name, when it is a row of fitted_model::constant_parameter_table().
 struct fitted_quantity {
   std::string equation;  ///< the equation; empty for a block
@@ -36,7 +36,7 @@ struct fitted_profile {
   /// \brief The profile, one row for each place, in increasing order of `free_value`.
   ///
   /// Columns: `value`, on the natural scale, a coefficient with the sign of the description; `free_value`; `criterion`, its
-  /// minimum over the other numbers;
+  /// minimum over the other numbers (of a fit by penalized likelihood: minus the log-likelihood plus the penalties);
   /// `criterion_difference` from the estimate; `signed_root`, the square root of twice the difference with the sign of the
   /// side; and `state`: `estimated`, `below_the_fit` or `not_converged`.
   result_table points;
@@ -56,14 +56,19 @@ struct fitted_profile {
 /// The interval holds the values at which twice the difference of the criterion from the estimate is at most the quantile
 /// `level` of a chi-square law with one degree of freedom. It does not depend on the scale of the number. Each place needs
 /// a search over the other numbers.
-/// \param fit A fit with a marginal criterion that reached an estimate.
+///
+/// With a marginal criterion the number is a hyperparameter or a coefficient on the criterion. A fit by penalized likelihood
+/// has the coefficients alone. Without penalties its profile is that of the likelihood, and the interval that of the
+/// likelihood ratio. With penalties it is the profile of the penalized likelihood, which is no likelihood ratio.
+/// \param fit A fit that reached an estimate.
 /// \param data The data of the fit, which it does not keep.
 /// \param coordinate The number to move.
 /// \param request The options.
 /// \param progress Called after each place, with the number of places so far as its iteration.
 /// \throw laplace::model::model_error With code `unknown_name` for a number that the criterion does not have;
-///   `not_applicable` for an integrated coefficient, a fit without a criterion or without an estimate, and data that are
-///   not those of the fit; `invalid_number` for a level or a count out of range.
+///   `not_applicable` for a coefficient that the marginal criterion integrates, a coefficient shown with the means of the
+///   smooths beside it, a model whose penalty has kinks when the fit is by penalized likelihood, a model with break-points,
+///   a fit without an estimate, and data that are not those of the fit; `invalid_number` for a level or a count out of range.
 fitted_profile profile(const fitted_model& fit, const data_table& data, const fitted_quantity& coordinate,
                        const profile_request& request = {}, const fit_progress_callback& progress = {});
 

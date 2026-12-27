@@ -1,8 +1,10 @@
-// profile(): the criterion of a fit minimized over its other numbers, along one of them.
+// profile(): the criterion of a fit minimized over its other numbers, along one of them. Without a marginal criterion the
+// function is the penalized likelihood, and its numbers are the coefficients.
 //
 // With V_p(t) that minimum and V its value at the estimate, the signed root r(t) = +-sqrt(2 (V_p(t) - V)) is close to a
 // straight line. The ends of the interval solve |r| = z by Newton's method, with dr/dt = V_p'(t) / r and V_p'(t) the
 // derivative of the criterion in t at the minimum, inside a bracket.
+#include "coefficient_restricted_fit.hpp"
 #include "criterion_profile.hpp"
 
 #include "../break_point_values.hpp"
@@ -142,7 +144,31 @@ namespace {
 using namespace detail_fit;
 using code = model_error_code;
 
-fitted_profile write_profile(const profile_search& s, const moved_number& number, double estimate, interval_end lower,
+// a coefficient of a fit by penalized likelihood
+class coefficient_search final : public profile_walk {
+ public:
+  coefficient_search(const fitted_model_data& d, const fit_setup& setup, int coordinate, const profile_request& request,
+                     const fit_progress_callback& progress)
+      : profile_walk(d.certificate.coefficient_search.tolerance, request.level, infinite),
+        fits_(d, setup, static_cast<std::size_t>(coordinate), request.iteration_budget, progress) {
+    estimate_ = fits_.estimate(), scale_ = fits_.scale();
+    lowest_ = compute(estimate_).value;
+  }
+
+ private:
+  const profile_place& compute(double t) override {
+    const restricted_place at = fits_.at(t);
+    profile_place& p = places_[t];
+    if (!at.available) return p;
+    p.value = at.values.value, p.slope = at.values.slope;
+    p.state = p.value < lowest_ - 10.0 * tolerance_ ? "below_the_fit" : "estimated";
+    return p;
+  }
+
+  coefficient_restricted_fit fits_;
+};
+
+fitted_profile write_profile(const profile_walk& s, const moved_number& number, double estimate, interval_end lower,
                              interval_end upper) {
   numbers value, free, criterion, difference, root;
   std::vector<std::string> state;
@@ -180,14 +206,18 @@ fitted_profile profile(const fitted_model& fit, const data_table& data, const fi
     throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
   if (request.points < 0 || request.iteration_budget < 1)
     throw model_error(code::invalid_number, {}, "a profile takes no negative number of points and at least one step per search");
-  if (d.criterion.kind != criterion_kind::laplace_marginal)
-    throw model_error(code::not_applicable, {}, "the fit has no marginal criterion, so there is nothing to profile",
-                      "Fit with the marginal criterion, and give the coefficient the role `on_criterion`");
   if (d.certificate.state != certificate_state::converged && d.certificate.state != certificate_state::boundary)
     throw model_error(code::not_applicable, {}, "the fit did not reach an estimate: " + d.certificate.reason);
-  const moved_number number = find_number(d, coordinate);
+  const bool marginal = d.criterion.kind == criterion_kind::laplace_marginal;
+  const moved_number number = find_number(d, coordinate, !marginal);
   const std::unique_ptr<opened_criterion> opened = open_criterion(fit, data);
   try {
+    if (!marginal) {
+      coefficient_search search(d, opened->setup, number.coordinate, request, progress);
+      const interval_end lower = search.find_end(-1), upper = search.find_end(1);
+      search.fill(request.points);
+      return write_profile(search, number, search.estimate(), lower, upper);
+    }
     engine::law_criterion& c = *opened->criterion;
     const bool recursion = c.n_recursion_starts() > 0;
     if (recursion) c.set_recursion_starts(false);  // along the path the start is the mode of the place before
