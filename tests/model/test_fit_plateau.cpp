@@ -168,6 +168,22 @@ TEST_CASE("fit: a standard deviation that is zero has its boundary below, from a
   }
 }
 
+TEST_CASE("fit: a start where the criterion is flat is said, and one where it is not is not") {
+  const auto t = two_column_sample(1, 1.0, true);
+  const auto flat = [&](std::vector<lm::start_value> starts) {
+    const auto f = lm::fit(two_smooth_model(), t, {.starts = std::move(starts)});
+    std::vector<std::string> texts;
+    for (const auto& e : f.certificate().events)
+      if (e.kind == lm::certificate_event_kind::flat_start) texts.push_back(e.text);
+    return texts;
+  };
+  CHECK(flat({}).empty());
+  CHECK(flat({{"mu", "smooth(z)", "lambda", 1e-2}}).empty());
+  const auto far = flat({{"mu", "smooth(z)", "lambda", std::exp(20.0)}});
+  REQUIRE(far.size() == 1);
+  CHECK(far[0].starts_with("The start given to `lambda` of the equation of `mu`, term `smooth(z)` is where the criterion is flat"));
+}
+
 // With z in thousandths the lambda of its smooth is above that of the smooth without effect, and has an estimate.
 TEST_CASE("fit: a large lambda that has an estimate is not a boundary") {
   const auto f = lm::fit(two_smooth_model(), two_column_sample(1, 1000.0, true));

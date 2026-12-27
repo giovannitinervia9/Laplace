@@ -136,6 +136,8 @@ A standard deviation that goes to zero, or a smooth that becomes a straight line
 
 Far out on such a flat part the derivatives, and then \f$V\f$ itself, are rounding, and a search that lands there stalls. The flat coordinates, those with \f$h < \max(200 \tau, 10 r)\f$, then go back towards the start by steps of 2, the one farthest from it first and never beyond it, until \f$r \leq \tau / 100\f$. The search goes on from there with steps of at most 1 in each coordinate, and this is done up to five times. A search that converges to a value at most \f$10 \max(\tau, r)\f$ above that of the first stall, with \f$r\f$ measured at that stall, is the result, and `events` counts `search_moved_back`. If there is none, the fit is `not_converged`.
 
+A start given by the user can itself lie on such a flat part, where the search has nothing to follow. `events` counts `flat_start` for each hyperparameter whose start is so: \f$V\f$ changes by at most \f$\max(\tau, 200 r)\f$ one unit away on both sides, with \f$r\f$ measured at the start. The fit is not changed.
+
 With components, a component can close. The table `boundary` of the certificate then has a line:
 
 | `name` | `owner` | When |

@@ -362,6 +362,15 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
       o.boundary_index.push_back(static_cast<int>(a));
     }
   }
+  // a start of the user from which the search has nothing to follow
+  for (const int a : s.user_hyper_start) {
+    if (progress.stopped()) break;
+    const auto k = static_cast<std::size_t>(a);
+    const double v = c.value(host_copy(u0));
+    const double same = std::max(o.outer_tolerance, different_values_multiple * criterion_rounding(c, u0, v, {k}));
+    const auto change = [&](double h) { numbers near = u0; near[k] += h; return std::abs(c.value(host_copy(near)) - v); };
+    if (std::isfinite(v) && change(1.0) <= same && change(-1.0) <= same) o.flat_start.push_back(a);
+  }
   return o;
 }
 

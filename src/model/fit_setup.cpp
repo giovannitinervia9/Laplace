@@ -378,6 +378,7 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
     s.events.push_back({certificate_event_kind::fallback, "start_without_information", 1,
                         "The response says nothing of some coefficients at the start, and a hyperparameter of their law "
                         "started from 1."});
+  for (const auto& [a, value] : given_hyper) s.user_hyper_start.push_back(a);
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
   for (numbers& x : s.starts) start_effects(terms, engine_values, keep, x);
 }

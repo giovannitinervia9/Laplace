@@ -188,6 +188,14 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     c.events.push_back({certificate_event_kind::fallback, "search_moved_back", 1,
                         "The search went so far along a direction where the criterion is flat that rounding hid its slope, and "
                         "it ended from a point nearer to its start."});
+  for (const int a : o.flat_start) {
+    const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(a)];
+    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
+    c.events.push_back({certificate_event_kind::flat_start, "flat_start", 1,
+                        "The start given to " + quoted(hyperparameter_label(block, static_cast<std::size_t>(h.hyperparameter))) + " of the " +
+                            owner_text(block.equation, block.term) + " is where the criterion is flat, and the search may have missed a "
+                            "lower point elsewhere. Leave this start out and compare the values of the criterion."});
+  }
 
   describe_boundary(s, o);
   c.boundary = o.boundary;

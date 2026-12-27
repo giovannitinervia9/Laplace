@@ -30,6 +30,7 @@ struct fit_setup {
   std::vector<int> fixed;                             // the coordinates held
   std::vector<numbers> starts;                        // of the coordinates: one, or several for a recursion
   numbers hyper_start;                                // the free values of the estimated hyperparameters
+  std::vector<int> user_hyper_start;                  // the hyperparameters whose start the user gave
   numbers second_hyper_start;                         // tried when the criterion has no value at the first one
   std::vector<centred_intercept> centred;
   std::vector<numbers> smooth_products;               // as in fitted_model_data
@@ -112,6 +113,7 @@ struct fit_outcome {
   engine::symmetric_entries information, penalty_curvature;
   numbers mode_derivative;
   int starts_tried = 1;
+  std::vector<int> flat_start;                // of those, the ones whose start is where the criterion does not change
   bool search_moved_back = false;             // from a stall on a plateau of the criterion
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
 };

@@ -54,7 +54,8 @@ enum class certificate_event_kind {
   fallback,          ///< a step or a number came from the second choice of a method
   inexact_integral,  ///< an integral was approximated beyond the Laplace approximation
   failed_evaluation,  ///< the criterion had no value at a point that the search tried
-  end_of_candidates   ///< the value chosen for a strength is the first or the last of its candidates
+  end_of_candidates,  ///< the value chosen for a strength is the first or the last of its candidates
+  flat_start          ///< the criterion does not change around a start that the user gave
 };
 
 /// \ingroup model_fits
