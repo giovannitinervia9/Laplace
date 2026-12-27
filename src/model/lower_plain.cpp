@@ -106,18 +106,19 @@ class plain_lowering {
     std::vector<std::pair<int, const term_rows*>> read = placed;
     if (recursion_) number_recursion(placed, read);
     if (chain_) number_chain(placed);
-    number_break_points(read);
+    number_break_points(placed, read);
     lower_value_smooths();
     out_.spec.n_global = static_cast<int>(out_.coordinates.size());
     for (const auto& [p, r] : placed) {
       for (engine::design_entries d : r->design) {
         d.predictor = p;
         out_.spec.design.push_back(std::move(d));
+        note_change(r);
       }
       if (!r->offset.empty()) add_offset(p, r->offset);
     }
     if (m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes) set_classes();
-    if (!out_.break_points.empty() && !fitted_) drop_empty_levels();
+    if (by_subject_ && !fitted_) drop_empty_levels();
     lower_groupings(placed);
     if (recursion_) finish_recursion();
     finish_break_points();
@@ -175,7 +176,8 @@ class plain_lowering {
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
     if (r.kind == response_kind::box_cox) detail_shared::check_box_cox(r, *m_.distrib);
-    detail_shared::check_break_points(m_, data_, rows_, [](const model_error& e) { throw e; });
+    // the rules of the model, which the fit has kept, and of the data of the fit; check_new_columns() has those of new rows
+    if (!fitted_) detail_shared::check_break_points(m_, data_, rows_, [](const model_error& e) { throw e; });
   }
 
   // ---- the columns, at the rows kept
@@ -778,7 +780,7 @@ class plain_lowering {
   // a recursion adds its state to the predictor by itself
   term_rows make_rows(const score_driven_content&, const placed_term&) { return {}; }
   term_rows make_rows(const recursion_level_content&, const placed_term&) { return {}; }
-  // nor has the design rows of a break-point term: see number_break_points()
+  // nor has a break-point term rows of its own: see number_break_points()
   term_rows make_rows(const break_point_content&, const placed_term&) { return {}; }
 
   term_rows make_rows(const intercept_content&, const placed_term& t) {
@@ -1230,7 +1232,7 @@ class plain_lowering {
       found.push_back(levels_by_label(g));
       // every row has a level for the engine; one whose own is new reads no coordinate of it. add_break_points() reads the
       // subjects first, and gives such a row its level
-      const int lowest = k == 0 && !out_.break_points.empty() ? -1 : 0;
+      const int lowest = k == 0 && by_subject_ ? -1 : 0;
       for (const int level : found.back()) r.group.push_back(std::max(level, lowest));
       r.n_groups = static_cast<int>(g.levels.size()), r.width = g.width, r.block = g.read_from;
       if (k == 0)
@@ -1247,6 +1249,7 @@ class plain_lowering {
           const std::vector<int>& level = found[static_cast<std::size_t>(k)];
           for (std::size_t i = 0; i < level.size(); ++i)
             if (level[i] < 0) s.design.back().coefficient[i] = -1;
+          note_change(r);
         }
   }
 
@@ -1460,18 +1463,39 @@ class plain_lowering {
 
   // ---- break-points
 
-  // Gives coordinates to the equations of the changes and of the positions. No row of the design reads them; `read` gains
-  // them with the predictor that the term enters.
-  void number_break_points(std::vector<std::pair<int, const term_rows*>>& read) {
+  // Gives coordinates to the equations of the changes and of the positions; `read` gains them with the predictor that the term
+  // enters. With places of each subject no row of the design reads them. With places common to all the rows `placed` gains
+  // the changes and the positions.
+  void number_break_points(std::vector<std::pair<int, const term_rows*>>& placed, std::vector<std::pair<int, const term_rows*>>& read) {
     for (std::size_t p = 0; p < equations_.size(); ++p)
       for (const placed_term& t : equations_[p]) {
         const auto* c = std::get_if<break_point_content>(&t.term->content);
         if (!c) continue;
         lowered_break_point b{t.equation, identifier(t), c->column, static_cast<int>(p), c->options.kind, c->options.count,
                               column(c->column), {}, {}};
-        for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c)) {
-          for (const placed_term& one : terms_of(*part.equation, inner_equation(t, part.name))) {
+        const std::vector<detail_shared::break_point_part> parts = detail_shared::break_point_parts(*c);
+        const std::size_t block = parts.size() / static_cast<std::size_t>(b.count);
+        b.common = detail_shared::is_common(m_, *c);
+        by_subject_ = by_subject_ || !b.common;
+        if (b.common) {
+          b.changes.resize(static_cast<std::size_t>(b.count));
+          b.same_equation = true;
+          for (std::size_t e = block; e < parts.size(); ++e)
+            b.same_equation = b.same_equation && (parts[e].is_position || *parts[e].equation == *parts[e - block].equation);
+        }
+        if (fitted_) {
+          const auto k = out_.break_points.size();
+          if (k >= fitted_->break_points.size()) another_model();
+          b.places = fitted_->break_points[k].places, b.shares = fitted_->break_points[k].shares;
+        }
+        for (const detail_shared::break_point_part& part : parts) {
+          const std::string equation = inner_equation(t, part.name);
+          for (const placed_term& one : terms_of(*part.equation, equation)) {
             const term_rows& rows = rows_of(one);
+            if (b.common) {
+              placed.emplace_back(static_cast<int>(p), &rows);
+              changes_[&rows] = {out_.break_points.size(), b.group_effect.size()};
+            }
             read.emplace_back(static_cast<int>(p), &rows);
             break_point_reads_.push_back({out_.break_points.size(), static_cast<int>(b.group_effect.size()), &rows});
           }
@@ -1479,16 +1503,34 @@ class plain_lowering {
         }
         out_.break_points.push_back(std::move(b));
       }
-    if (!out_.break_points.empty() && out_.spec.n_predictors > detail_shared::break_point_predictor_limit)
+    if (by_subject_ && out_.spec.n_predictors > detail_shared::break_point_predictor_limit)
       throw model_error(model_error_code::capacity_exceeded, {},
                         "the model needs " + std::to_string(out_.spec.n_predictors) + " linear predictors and one with a break-point term holds " +
                             std::to_string(detail_shared::break_point_predictor_limit));
   }
 
+  // Records where the design has the last entry, when it is one of a change at a place common to all the rows.
+  void note_change(const term_rows* rows) {
+    const auto at = changes_.find(rows);
+    if (at == changes_.end()) return;
+    lowered_break_point& b = out_.break_points[at->second.first];
+    const std::size_t block = b.group_effect.size() / static_cast<std::size_t>(b.count), part = at->second.second % block;
+    lowered_break_point_change& change = b.changes[at->second.second / block];
+    const int entry = static_cast<int>(out_.spec.design.size()) - 1;
+    if (part + 1 == block) change.working_entry = entry;
+    else if (b.kind == break_point_change::jump || part == 1) change.jump_entries.push_back(entry);
+    else change.slope_entries.push_back(entry);
+  }
+
   // The place of the effect of a subject, and the value that multiplies each shared coefficient in each subject: that of
   // its first row, the columns being constant within a subject. New rows have a value each.
   void finish_break_points() {
-    if (out_.break_points.empty()) return;
+    if (!by_subject_) {
+      for (const break_point_read& r : break_point_reads_)
+        for (int k = r.rows->first; k < r.rows->first + r.rows->count; ++k)
+          out_.break_points[r.term].constants.push_back({r.effect, k, {}});
+      return;
+    }
     const std::vector<int>& subject = out_.spec.group;
     std::vector<std::size_t> first(static_cast<std::size_t>(out_.spec.n_groups), rows_.size());
     if (fitted_) {
@@ -1669,6 +1711,8 @@ class plain_lowering {
   std::vector<std::size_t> first_rows_;  // by series
   struct break_point_read { std::size_t term; int effect; const term_rows* rows; };  // by index in out_.break_points
   std::vector<break_point_read> break_point_reads_;  // the terms of the equations of the break-points
+  bool by_subject_ = false;                          // a break-point term has a place for each subject
+  std::map<const term_rows*, std::pair<std::size_t, std::size_t>> changes_;  // common places: a term, its break-point term and effect
 };
 
 }  // namespace

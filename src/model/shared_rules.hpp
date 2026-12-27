@@ -108,8 +108,12 @@ struct constant_use {
 };
 constant_use find_constants(const std::vector<read_equation>& equations, const data_table& data);
 
-// What the engine holds with a break-point term (laplace/engine/break_point_subjects.hpp).
+// What the engine holds with a break-point of each subject (laplace/engine/break_point_subjects.hpp), and what its search
+// takes for the places common to all the rows (laplace/engine/common_break_points.hpp): break-points in a term, and
+// different values of the column on each side of a place.
 inline constexpr int break_point_predictor_limit = 4;
+inline constexpr int common_break_point_limit = 5;
+inline constexpr int common_break_point_values = 3;
 
 // The changes and the position of each break-point of a term, in the order in which the engine counts the effects.
 struct break_point_part {
@@ -119,6 +123,13 @@ struct break_point_part {
   bool for_every = false;    // the equation was given to all of them, and there is more than one
 };
 std::vector<break_point_part> break_point_parts(const break_point_content& c);
+
+// No position of the term has an effect of a grouping: its break-points are at places common to all the rows.
+bool is_common(const model_content& m, const break_point_content& c);
+// The model has a break-point term with effects in a position, which the fit integrates out subject by subject.
+bool breaks_by_subject(const model_content& m);
+// Whether the search takes these places: increasing, with enough different values of the column before, between and after.
+bool places_are_admissible(std::vector<double> column, const std::vector<double>& places);
 
 // Reports what a model with a break-point term cannot have in this version; nothing for a model without one.
 void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,

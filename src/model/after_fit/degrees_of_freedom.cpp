@@ -6,6 +6,7 @@
 // The marginal criteria count the numbers in u and the integrated coefficients that have no law.
 #include "coefficient_curvature.hpp"
 
+#include "../break_point_values.hpp"
 #include "../fit_setup.hpp"
 #include "../shared_rules.hpp"
 
@@ -80,6 +81,19 @@ double total(const numbers& v) { return std::accumulate(v.begin(), v.end(), 0.0)
 
 }  // namespace
 
+// The places of break-points common to all the rows count one each. That of a slope is a coefficient, unless the last fit held
+// it; the others are counted here.
+double detail_fit::places_without_coefficient(const fitted_model_data& d) {
+  double count = 0.0;
+  if (!detail_fit::has_common_break_points(d.lowered)) return count;
+  for (const lowered_break_point& b : d.lowered.break_points)
+    for (int k = 0; k < b.count; ++k) {
+      const int j = detail_fit::working_coordinate(b, k);
+      count += j < 0 || !d.roles[static_cast<std::size_t>(j)];
+    }
+  return count;
+}
+
 std::vector<double> detail_fit::coefficient_curvature::degrees_of_freedom(const engine::symmetric_entries& information) {
   if (!factor_.compute_selected_inverse()) return numbers(left_out_.size(), nan);
   return engine::degrees_of_freedom_by_coordinate(information, [&](int i, int j) {
@@ -126,17 +140,17 @@ result_table detail_fit::information_criteria(const fitted_model_data& d, std::o
   const auto add = [&](const char* criterion, double l, double degrees, double price) {
     name.push_back(criterion), likelihood.push_back(l), count.push_back(degrees), value.push_back(price * degrees - 2.0 * l);
   };
-  const double bic = std::log(m);
+  const double bic = std::log(m), places = detail_fit::places_without_coefficient(d);
   if (d.criterion.kind != criterion_kind::marginal_likelihood) {
     const coefficient_counts k = counts_of(d);
     const double l = d.conditional_log_likelihood;
-    add("conditional_aic", l, total(k.given_u), 2.0);
-    add("conditional_aic_corrected", l, total(k.corrected), 2.0);
-    add("conditional_bic", l, total(k.given_u), bic);
+    add("conditional_aic", l, total(k.given_u) + places, 2.0);
+    add("conditional_aic_corrected", l, total(k.corrected) + places, 2.0);
+    add("conditional_bic", l, total(k.given_u) + places, bic);
   }
   if (d.criterion.kind != criterion_kind::penalized_likelihood) {
-    add("marginal_aic", -d.criterion.value, marginal_count(d), 2.0);
-    add("marginal_bic", -d.criterion.value, marginal_count(d), bic);
+    add("marginal_aic", -d.criterion.value, marginal_count(d) + places, 2.0);
+    add("marginal_bic", -d.criterion.value, marginal_count(d) + places, bic);
   }
   return result_table({{"criterion", name}, {"log_likelihood", likelihood}, {"degrees_of_freedom", count}, {"value", value}});
 }

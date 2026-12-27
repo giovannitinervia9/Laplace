@@ -301,15 +301,16 @@ struct term_values {
   std::string no_error_because;  // of all the rows
 };
 
-// A break-point term: the curve of the subject that each row names if the grid has their column, otherwise of the average
-// subject, whose effects are zero. Only the latter has standard errors: those of a subject would need the covariance of its
-// effects with the shared coefficients.
+// A break-point term. With places common to all the rows it is the shared part of the changes: the coordinate of the place
+// of a slope is a step from it, and that of a jump is taken as known. Otherwise it is the curve of the subject that each row
+// names if the grid has their column, or of the average subject, whose effects are zero. The curve of a subject has no
+// standard errors: they would need the covariance of its effects with the shared coefficients.
 term_values break_point_values(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
   const lowered_model& low = f.lowered;
   const lowered_term named{.equation = b.equation, .term = b.term};
   term_rows_builder own{low, named, grid};
-  const lowered_grouping& subjects = low.groupings.front();
-  const bool of_subjects = grid.has_column(subjects.column);
+  const lowered_grouping subjects = b.common ? lowered_grouping{} : low.groupings.front();
+  const bool of_subjects = !b.common && grid.has_column(subjects.column);
   texts names{b.column};
   if (of_subjects) names.push_back(subjects.column);
   own.check(names);
@@ -335,7 +336,8 @@ term_values break_point_values(const fitted_model_data& f, const lowered_break_p
   std::vector<weights> slope(rows);  // of the estimate in the shared coefficients
   for (std::size_t i = 0; i < rows; ++i) {
     for (std::size_t e = 0; e < count; ++e) {
-      effects[e] = !of_subjects || b.group_effect[e] < 0
+      effects[e] = b.common && (e + 1) % block == 0 ? b.places[e / block]
+                   : !of_subjects || b.group_effect[e] < 0
                        ? 0.0
                        : f.x[static_cast<std::size_t>(subjects.first_coordinate + subject[i] * subjects.width + b.group_effect[e])];
       for (const auto& [j, v] : shared[e][i]) effects[e] += v * f.x[static_cast<std::size_t>(j)];

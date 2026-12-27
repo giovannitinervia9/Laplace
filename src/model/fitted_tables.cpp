@@ -36,6 +36,7 @@ struct table_writer {
   std::set<int> boundary{o.boundary_index.begin(), o.boundary_index.end()};
   numbers estimate = o.x, error = numbers(o.x.size(), nan), conditional_error;
   texts state = texts(o.x.size(), "estimated");
+  std::map<int, std::string> place_reason;  // by coordinate: why the place of a break-point has no step in the last fit
 
   double error_of_u(std::size_t a) const {
     if (!trusted || w.entries.empty() || boundary.contains(static_cast<int>(a))) return nan;
@@ -56,6 +57,15 @@ struct table_writer {
       error[j] = error_of_u(a);
       if (boundary.contains(static_cast<int>(a))) state[j] = "boundary";
     }
+    if (s.common_places)
+      for (const common_place_search::place& p : s.common_places->places) {
+        if (p.coordinate < 0) continue;
+        const auto j = static_cast<std::size_t>(p.coordinate);
+        estimate[j] = p.value;
+        if (p.jump) state[j] = "between_values", place_reason[p.coordinate] = "Every place between two values of the column is the same fit.";
+        if (p.at_limit) state[j] = "boundary", place_reason[p.coordinate] = "Its place is the last one that the search may reach.";
+        else if (!p.located) state[j] = "not_located", place_reason[p.coordinate] = "The data do not locate it.";
+      }
     for (const closed_component& c : o.closed)
       for (const int j : c.coordinates) error[static_cast<std::size_t>(j)] = nan, state[static_cast<std::size_t>(j)] = "boundary";
     for (std::size_t k = 0; k < s.centred.size(); ++k) {
@@ -117,7 +127,7 @@ struct table_writer {
   }
 
   result_table coefficients(const std::vector<lowering_decision>& decisions) const {
-    std::map<int, std::string> reason;  // of the coordinates that the lowering holds
+    std::map<int, std::string> reason = place_reason;  // and of the coordinates that the lowering holds
     for (const lowering_decision& d : decisions)
       for (const int j : d.held) reason.emplace(j, d.text);
     texts equation, term, label, role, how, why;

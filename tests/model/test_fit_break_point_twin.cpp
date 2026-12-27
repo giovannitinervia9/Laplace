@@ -246,7 +246,8 @@ TEST_CASE("fit: break-point model drops an unused level of the grouping") {
   CHECK(f2.log_likelihood().value == f.log_likelihood().value);
   CHECK(f2.coefficient_table().numbers("estimate") == f.coefficient_table().numbers("estimate"));
   CHECK(f2.hyper_table().numbers("estimate") == f.hyper_table().numbers("estimate"));
-  CHECK(f2.break_point_table().columns() == f.break_point_table().columns());
+  for (const std::string column : {"position", "standard_error", "lower", "upper"})
+    CHECK(f2.break_point_table().numbers(column) == f.break_point_table().numbers(column));
 
   const lm::result_table eff2 = f2.effect_table();
   for (const std::string& level : eff2.text("level")) CHECK(level != "none");

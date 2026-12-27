@@ -1,6 +1,7 @@
 // fit(): the two routes through the engine, and what is read from it at the end.
 #include "fit_setup.hpp"
 
+#include "break_point_values.hpp"
 #include "name_list.hpp"
 #include "selection.hpp"
 #include "ordinal_response.hpp"
@@ -55,6 +56,20 @@ class progress_caller {
       return stopped_ ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
     };
   }
+  common_place_trace trace_of_places() {
+    if (!call_) return {};
+    return [this](const engine::common_break_point_progress& p) {
+      if (stopped_) return optimizers::optimizer_request::stop;
+      try {
+        stopped_ = call_({.phase = fit_phase::break_point_places, .iteration = p.round, .value = p.value,
+                          .elapsed_seconds = seconds()}) == fit_request::stop;
+      } catch (...) {
+        thrown_ = std::current_exception();
+        throw;
+      }
+      return stopped_ ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
+    };
+  }
   double seconds() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count(); }
   const std::exception_ptr& thrown() const { return thrown_; }
   bool stopped() const { return stopped_; }
@@ -92,14 +107,6 @@ search_summary summary_of(const optimizers::optimizer_report& r, double toleranc
   return {.status = status_text(r.status), .value = r.value, .decrement = r.decrement, .tolerance = tolerance,
           .iterations = r.iterations, .value_evaluations = r.value_evaluations,
           .gradient_evaluations = r.gradient_evaluations, .curvature_evaluations = r.curvature_evaluations};
-}
-
-engine::row_curvature engine_curvature(curvature_kind k) {
-  switch (k) {
-    case curvature_kind::observed: return engine::row_curvature::observed;
-    case curvature_kind::expected: return engine::row_curvature::expected;
-    default: return engine::row_curvature::observed_else_expected;
-  }
 }
 
 // The variances, the coordinates that nothing determines and the centred constants. `entry(j)` is the diagonal of the
@@ -251,6 +258,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
                           s.starts.front(), inner);
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
   set_criterion_options(c, plan.options);
+  if (!s.counted.empty()) c.count_held_coordinates(s.counted);
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
@@ -535,6 +543,14 @@ std::string status_text(optimizers::optimizer_status status) {
   return "unknown";
 }
 
+engine::row_curvature engine_curvature(curvature_kind k) {
+  switch (k) {
+    case curvature_kind::observed: return engine::row_curvature::observed;
+    case curvature_kind::expected: return engine::row_curvature::expected;
+    default: return engine::row_curvature::observed_else_expected;
+  }
+}
+
 void set_criterion_options(engine::law_criterion& c, const planned_options& options) {
   if (options.determinant_information == information_kind::expected)
     c.set_determinant_information(engine::marginal_determinant_information::expected);
@@ -597,7 +613,7 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   first.y.assign(d.lowered.spec.y.begin(), d.lowered.spec.y.begin() + d.response_dimension);
   d.lowered.spec = std::move(first);
   d.lowered.value_bases.clear();  // only the specification points at them
-  for (lowered_break_point& b : d.lowered.break_points) b.z.clear();
+  for (lowered_break_point& b : d.lowered.break_points) b.z.clear(), b.changes.clear();
   d.penalties = std::move(s.penalties);
 }
 
@@ -625,6 +641,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
   std::optional<fit_setup> s;
   try {
     s = prepare_fit(model, data, d->plan, options);
+    if (has_common_break_points(s->lowered)) place_common_break_points(*s, d->plan, options, progress.trace_of_places());
     d->criterion.options = d->plan.options;
     const bool marginal = d->plan.route == fit_route::marginal_criterion;
     const search_runner one = [&](const fit_setup& at, planned_options& used) {
@@ -674,6 +691,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
               engine::row_model_unit_law_values<engine::law_table>(s->model, o.x).parameters))
         d->certificate.events.push_back({certificate_event_kind::failed_evaluation, "thresholds_meet", 1, *text});
     write_tables(*s, o, w, *d);
+    if (s->common_places) write_common_break_points(*s, *d);
     keep_for_later(*d, *s, o, w, data.rows());
   } catch (const std::logic_error& e) {  // the engine refuses with invalid_argument, logic_error and out_of_range
     if (progress.thrown()) std::rethrow_exception(progress.thrown());

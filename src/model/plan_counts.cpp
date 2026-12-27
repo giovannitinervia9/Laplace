@@ -673,7 +673,7 @@ void plan_check::count() {
     holder = "a chain of " + text(component_count()) + " states holds ";
     limit = component_count() > 2 ? long_chain_predictor_limit : structured_predictor_limit;
   }
-  if (with_break_point_) holder = "one with a break-point term holds ", limit = detail_shared::break_point_predictor_limit;
+  if (by_subject_) holder = "one with a break-point term holds ", limit = detail_shared::break_point_predictor_limit;
   std::string detail;
   for (const auto& [owner, n] : spent_) detail += (detail.empty() ? "" : ", ") + text(n) + " for " + owner;
   const auto predictors = static_cast<std::int64_t>(predictors_.size());
@@ -719,13 +719,13 @@ void plan_check::count() {
   // ---- groupings and coefficients
   std::int64_t groupings = 0;
   for (const auto& [factor, columns] : level_columns_) groupings += static_cast<std::int64_t>(columns.size());
-  add_count("groupings", groupings, with_break_point_ ? 1 : detail_validate::grouping_limit);
+  add_count("groupings", groupings, by_subject_ ? 1 : detail_validate::grouping_limit);
   if (groupings > detail_validate::grouping_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(groupings) + " groupings, one for each column that gives the level of a row, and the engine "
            "holds " + text(detail_validate::grouping_limit));
   add_count("coefficients outside groupings", ordinary_, {});
-  if (with_break_point_) count_starts();
+  if (by_subject_) count_starts();
 }
 
 // Every choice of as many places as a term has break-points is a start; a position whose equation has no constant is not

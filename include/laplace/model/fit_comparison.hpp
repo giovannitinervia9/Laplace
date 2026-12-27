@@ -46,8 +46,8 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// - with one variance more, and its c covariances, the mixture with weights 1/2 of the chi-squared with q + c and with
 ///   q + c + 1 degrees of freedom, because the smaller model has the variance at zero, the end of its domain.
 ///
-/// With another difference that is only in the larger model, such as two variances or a smooth, the p-value is NaN and
-/// `no_p_value_because` has the reason.
+/// With another difference that is only in the larger model, such as two variances, a smooth or a break-point, the p-value is NaN
+/// and `no_p_value_because` has the reason. A place common to all the rows counts one in `added_coefficients`.
 ///
 /// The laws hold when every coefficient of the smaller model is estimated in the same way in the larger one. By `reml` the two
 /// must therefore integrate the same coefficients without a law, and the test is of variances, or of coefficients that have the

@@ -58,7 +58,7 @@ TEST_CASE("fit: break-point tables, row predictors, likelihood and criterion cov
                                    "change", "change_standard_deviation", "jump", "jump_standard_deviation",
                                    "effective_share"});
   CHECK(column_names(bp) == labels{"equation", "term", "break_point", "position", "standard_error", "lower", "upper",
-                                   "lower_state", "upper_state", "note"});
+                                   "lower_state", "upper_state", "between_lower", "between_upper", "note"});
   REQUIRE(sb.row_count() == 24);
   REQUIRE(bp.row_count() == 1);
 

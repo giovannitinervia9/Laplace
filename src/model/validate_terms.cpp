@@ -1111,15 +1111,14 @@ void model_check::check(const break_point_content& c, const model_term&, const c
         refuse(model_error_code::missing_statement, one, "its equation has no terms", "Give it a constant at least");
       check_sum(equation, one);
     }
-  // the equations are those of a subject, not of a row
+  // with effects in the positions the equations are those of a subject, not of a row
   std::string subject;
-  for (const auto* part : {&c.positions, &c.changes, &c.jumps})
-    for (const auto& [k, equation] : *part)
-      for (const model_term* t : expanded(equation)) {
-        if (const auto* r = std::get_if<random_content>(&t->content); r && subject.empty()) subject = r->grouping;
-        if (const auto* u = std::get_if<block_coordinate_content>(&t->content); u && subject.empty())
-          if (const auto b = m_.blocks.find(u->block); b != m_.blocks.end()) subject = b->second.by;
-      }
+  for (const auto& [k, equation] : c.positions)
+    for (const model_term* t : expanded(equation)) {
+      if (const auto* r = std::get_if<random_content>(&t->content); r && subject.empty()) subject = r->grouping;
+      if (const auto* u = std::get_if<block_coordinate_content>(&t->content); u && subject.empty())
+        if (const auto b = m_.blocks.find(u->block); b != m_.blocks.end()) subject = b->second.by;
+    }
   if (data_ && data_->has_column(subject))
     for (const auto& [part, name] : {std::pair(&c.positions, "position"), std::pair(&c.changes, "change"), std::pair(&c.jumps, "jump")})
       for (const auto& [k, equation] : *part)

@@ -201,11 +201,27 @@ struct lowered_break_point_constant {
 };
 
 /// \ingroup model_lowering
+/// \brief Where the design of the engine has the change at a break-point common to all the rows, by index in
+///        `row_model_spec::design`.
+struct lowered_break_point_change {
+  std::vector<int> slope_entries;  ///< the columns of the equation of a change of slope
+  std::vector<int> jump_entries;   ///< the columns of the equation of a jump
+  int working_entry = -1;          ///< the column of the place
+  bool operator==(const lowered_break_point_change&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief A break-point term.
 ///
 /// Its effects are, for each break-point in turn, the change of slope or of level (both, the slope first, for the kind
 /// `slope_and_jump`) and then the position. The coordinates of their equations have the equations `mu.change[1]`,
 /// `mu.jump[1]` and `mu.position[1]` in lowered_coordinate.
+///
+/// When no position has an effect of a grouping the places are common to all the rows, and the design has the columns of the
+/// changes. In lower_plain_model() and lower_new_rows() they hold the values of the equation alone: the fit multiplies those of a
+/// slope by \f$(z - \psi)_+\f$ and those of a jump by \f$\mathbf{1}(z > \psi)\f$, with \f$\psi\f$ the place. The coordinate of the
+/// position of a slope is then the last step of its place, zero at the end of a fit, and has the variance of the place. That of a
+/// jump is zero in every fit.
 struct lowered_break_point {
   std::string equation;           ///< as in lowered_coordinate
   std::string term;               ///< as in lowered_coordinate
@@ -216,6 +232,11 @@ struct lowered_break_point {
   std::vector<double> z;          ///< the value of `column` in each row
   std::vector<int> group_effect;  ///< for each effect, the place among the coordinates of a subject that it adds; -1: none
   std::vector<lowered_break_point_constant> constants;  ///< the coefficients shared by the subjects, by effect
+  bool common = false;            ///< the places are common to all the rows; the members below are then set
+  bool same_equation = false;     ///< its changes have the same equation
+  std::vector<lowered_break_point_change> changes;  ///< by break-point
+  std::vector<double> places;     ///< of the fit, increasing; from lower_plain_model() empty
+  std::vector<double> shares;     ///< for a slope whose place is a value of `column`: the share of its working column there
   bool operator==(const lowered_break_point&) const = default;
 };
 
@@ -277,7 +298,8 @@ enum class new_level_rule {
 /// the groupings are those of `fitted`, and levels are matched by label. Of the data only `fitted.columns` are read, so the
 /// new rows need no response. In its place every row has that of the first row of `fitted`, or the interval of the whole line
 /// if `fitted.windowed`; a window then has only the constant bounds of the law. The rows have no weights. Everything in the
-/// result other than `spec` and `rows` equals `fitted`, except that `value_bases` are the result's own. With a break-point term `spec.group` is -1 for a new level.
+/// result other than `spec` and `rows` equals `fitted`, except that `value_bases` are the result's own. With break-points of
+/// each subject `spec.group` is -1 for a new level.
 /// \param model The description that `fitted` was built from.
 /// \param fitted What lower_plain_model() returned for the data of the fit. Of its `spec` only the response of the first
 ///   row and `response_dimension` are read.

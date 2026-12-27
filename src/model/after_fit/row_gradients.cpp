@@ -36,6 +36,7 @@ std::vector<row_weights> predictor_weights(const engine::row_model_spec& s, std:
 void add_break_point_weights(const lowered_model& low, const numbers& x, const std::vector<int>& subjects,
                              bool effects_at_zero, std::vector<row_weights>& of_predictor,
                              std::vector<std::string>& because) {
+  if (has_common_break_points(low)) return;  // they are columns of the design
   for (const lowered_break_point& b : low.break_points) {
     const std::size_t count = b.group_effect.size(), block = count / static_cast<std::size_t>(b.count);
     for (std::size_t i = 0; i < b.z.size(); ++i) {

@@ -911,8 +911,8 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_validate_identify.cpp model/test_plan_counts.cpp model/test_plan_lowered.cpp model/test_plan_latent.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
-  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_shared_coefficients.cpp
-  model/test_lower_break_point.cpp model/test_lower_break_point_columns.cpp
+  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_plan_common_break_point.cpp model/test_shared_coefficients.cpp
+  model/test_lower_break_point.cpp model/test_lower_common_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
   model/test_penalties_effects.cpp model/test_penalties_terms.cpp model/test_penalties_levels.cpp
@@ -954,8 +954,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
-  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_shared_coefficients.cpp
-  model/test_lower_break_point.cpp model/test_lower_break_point_columns.cpp
+  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_plan_common_break_point.cpp model/test_shared_coefficients.cpp
+  model/test_lower_break_point.cpp model/test_lower_common_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
   model/test_matrix_names.cpp model/test_shares_reference.cpp model/test_shared_parts.cpp model/test_flat_block.cpp model/test_plan_steps.cpp
@@ -1068,6 +1068,11 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()
+  endif()
+  if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_common_break_point_slope.cpp model/test_fit_common_break_point_jump.cpp
+      model/test_fit_common_break_point_beside.cpp model/test_fit_common_break_point_states.cpp
+      model/test_fit_common_break_point_oracle.cpp)
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp

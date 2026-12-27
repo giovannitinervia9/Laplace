@@ -137,7 +137,7 @@ These questions read what the fitted model holds, and need no start:
 | `rows` | `rows` | \ref laplace::model::fitted_model::row_table "row_table()" |
 | `component_probabilities` | `component_probabilities` | \ref laplace::model::fitted_model::component_probability_table "component_probability_table()" |
 | `state_probabilities` | `state_probabilities` | \ref laplace::model::fitted_model::state_probability_table "state_probability_table()" |
-| `certificate` | `summary`, `searches`, `curvatures`, `boundary`, `at_kink`, `events`; with break-points also `integration` and `few_points` | the members of \ref laplace::model::fit_certificate "fit_certificate" |
+| `certificate` | `summary`, `searches`, `curvatures`, `boundary`, `at_kink`, `events`; with break-points of each subject also `integration` and `few_points`, and with places common to all the rows `places` and `places_tried` | the members of \ref laplace::model::fit_certificate "fit_certificate" |
 | `plan` | those of laplace_check(), without `coefficients` | the members of \ref laplace::model::model_plan "model_plan" |
 | `likelihood` | `likelihood`, with `kind` and `value`; `criterion`, with the function that the fit minimized and its options | \ref laplace::model::fitted_likelihood "fitted_likelihood" and \ref laplace::model::fitted_criterion "fitted_criterion" |
 | `selection` | `summary`, with the rule and the row chosen, counted from one; `candidates`; `coefficients`. All without rows when the model has no candidate values | \ref laplace::model::selection_summary "selection_summary", \ref laplace::model::fitted_model::selection_table "selection_table()" and \ref laplace::model::fitted_model::selection_coefficient_table "selection_coefficient_table()" |

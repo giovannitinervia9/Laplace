@@ -140,6 +140,10 @@ class plan_check : public detail_validate::model_check {
   void choose_route();
   void check_kinks();
   void remark_break_points();
+  void remark_common_break_points();
+  void remark_slopes_without_line();
+  void assign_common_break_points(const placed& t, bool location, const std::string& why);
+  void check_starts_of_places();
   void refuse_break_point_options();
   void check_numbers();
   void choose_options();
@@ -157,6 +161,8 @@ class plan_check : public detail_validate::model_check {
 
   bool recursion_ = false, chain_ = false, classes_ = false, vector_ = false, box_cox_ = false, weights_ = false;
   bool windowed_ = false;                      // the response is censored or has limits by row
+  bool by_subject_ = false;                    // a break-point term has a place for each subject
+  bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
   int formulas_ = 0, value_smooths_ = 0;
 
   described_parameter exponent_;                       // of a Box-Cox response, which is not in the law

@@ -272,7 +272,7 @@ With the uniform start the states have equal probabilities in the first row of e
 
 ## Break-points
 
-A term `break_point_term()` is not in `spec`: it becomes a \ref laplace::model::lowered_break_point "lowered_break_point" in `break_points`, with what a \ref laplace::engine::break_point_term "break_point_term" of the engine needs (\ref engine_break_point_subjects). In this example each subject has its own level, its own change of slope and its own position:
+A term `break_point_term()` with effects in its positions is not in `spec`: it becomes a \ref laplace::model::lowered_break_point "lowered_break_point" in `break_points`, with what a \ref laplace::engine::break_point_term "break_point_term" of the engine needs (\ref engine_break_point_subjects). In this example each subject has its own level, its own change of slope and its own position:
 
 \code{.cpp}
 auto u = m.effects("u", {.by = "id", .size = 3});
@@ -289,6 +289,8 @@ An equation given to every break-point, as in `position(...)`, is written once f
 The linear predictor of the term is that of its equation, or of the terms of the equation that are linear in their coefficients. An equation with nothing else gets a predictor without coordinates. Subjects without rows are left out of the grouping and have no coordinates; `decisions` names them.
 
 What these equations and the rest of the model may contain is in \ref model_plans, which refuses the same models with the same codes.
+
+When no position has an effect of a grouping, the places are common to all the rows and the equations of the changes are columns of `spec.design`, after those of the other terms. They have the values of their equations alone, without the function of the place, which only the fit knows. `common` is then true, and `changes` has, for each break-point, the indices of these columns: `slope_entries`, `jump_entries` and `working_entry`, a column of ones whose coordinate `mu.position[1]` is the step of the place. For the position of a jump this coordinate is zero in every fit.
 
 ## New rows
 
@@ -309,7 +311,7 @@ const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_
 - With latent classes the columns include their grouping, and the engine takes new rows only if the values of each weight are the same in all the rows of a level. With `new_level_rule::at_zero`, the rows of new levels count as rows of the first one.
 - Beyond the interval of the fit, or the `range` of a smooth of a value, B-splines and Legendre polynomials go on as straight lines, and periodic bases repeat.
 
-Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it. With a break-point term, a shared coefficient has in `constants` one value for each row instead of one for each subject.
+Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it. With break-points of each subject, a shared coefficient has in `constants` one value for each row instead of one for each subject. With places common to all the rows, `places` and `shares` are those of the fit, and the columns of the changes have the values of their equations in the new rows.
 
 ## What was chosen
 

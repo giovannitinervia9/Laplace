@@ -34,7 +34,7 @@ Let \f$u\f$ be the numbers on the criterion, which are the free values of the es
 
 The first kind does not depend on which coefficients are integrated and which are on the criterion when the log-likelihood is quadratic in them and the variances are held. In a fit by penalized likelihood nothing is on the criterion, and the two are the same matrix.
 
-`coefficient_table()`, `constant_parameter_table()`, `effect_table()`, `term_table()` and the Wald intervals take the same argument and have the same default, and their column `covariance` says which kind a row has. A break-point fit has the `conditional` kind only, which is its default (\ref model_break_points "Fitting a model with break-points").
+`coefficient_table()`, `constant_parameter_table()`, `effect_table()`, `term_table()` and the Wald intervals take the same argument and have the same default, and their column `covariance` says which kind a row has. A fit with break-points of each subject has the `conditional` kind only, which is its default (\ref model_break_points "Fitting a model with break-points").
 
 The coefficients are those that `coefficient_table()` shows. A constant that is shown with the mean of its smooths is the sum \f$w^\top x\f$ of several coordinates \f$x\f$ of the model, and its row has \f$w^\top\f$ times the matrix. The square root of a diagonal entry is the standard error of the table with the same kind.
 
@@ -287,7 +287,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points") |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |

@@ -104,15 +104,23 @@ void fields(A& a, break_point_integration& v) {
 }
 
 template <class A>
+void fields(A& a, common_break_point_search& v) {
+  auto& [status, rounds, fits, criterion_fits, scans, places_tried, places_possible, by_scores] = v;
+  a("status", status), a("rounds", rounds), a("fits", fits), a("criterion_fits", criterion_fits), a("scans", scans);
+  a("places_tried", places_tried), a("places_possible", places_possible), a("by_scores", by_scores);
+}
+
+template <class A>
 void fields(A& a, fit_certificate& v) {
   auto& [state, reason, stopped_by_request, route, criterion_search, coefficient_search, coefficient_curvature,
-         determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, events,
+         determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, common_break_points, events,
          starts_tried, elapsed_seconds] = v;
   a("state", state), a("reason", reason), a("stopped_by_request", stopped_by_request), a("route", route);
   a("criterion_search", criterion_search), a("coefficient_search", coefficient_search);
   a("coefficient_curvature", coefficient_curvature), a("determinant_curvature", determinant_curvature);
   a("criterion_curvature", criterion_curvature), a("boundary", boundary);
-  a("coefficients_at_kink", coefficients_at_kink), a("break_points", break_points), a("events", events);
+  a("coefficients_at_kink", coefficients_at_kink), a("break_points", break_points);
+  a("common_break_points", common_break_points), a("events", events);
   a("starts_tried", starts_tried), a("elapsed_seconds", elapsed_seconds);
 }
 
@@ -305,9 +313,12 @@ void fields(A& a, lowered_break_point_constant& v) {
 
 template <class A>
 void fields(A& a, lowered_break_point& v) {
-  auto& [equation, term, column, predictor, kind, count, z, group_effect, constants] = v;
+  auto& [equation, term, column, predictor, kind, count, z, group_effect, constants, common, same_equation, changes, places,
+         shares] = v;
+  (void)changes;  // the rows make them again
   a("equation", equation), a("term", term), a("column", column), a("predictor", predictor);
   a("kind", kind), a("count", count), a("z", z), a("group_effect", group_effect), a("constants", constants);
+  a("common", common), a("same_equation", same_equation), a("places", places), a("shares", shares);
 }
 
 template <class A>

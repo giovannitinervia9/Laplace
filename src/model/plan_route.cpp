@@ -90,6 +90,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   }
   if (const auto* c = std::get_if<score_driven_content>(&term.content)) return assign_step(levels_of(*c, t.equation));
   if (const auto* c = std::get_if<break_point_content>(&term.content)) {
+    if (!by_subject_) return assign_common_break_points(t, location, why);
     for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c)) inner(*part.equation, part.name);
     return;
   }
@@ -104,7 +105,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     refuse(code::contradictory_statement, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
            "its coefficients are put on the criterion, and the options ask for the penalized likelihood, which has none");
 
-  if (with_break_point_ && !penalized &&
+  if (by_subject_ && !penalized &&
       (term.assigned_role == integrated ||
        std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == integrated; })))
     refuse(code::not_applicable, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
@@ -146,10 +147,43 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
   if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);
   if (penalized) return add_role(t.equation, name, integrated, has_law, others);
-  if (with_break_point_) return add_role(t.equation, name, on_criterion, of_likelihood, others);
+  if (by_subject_) return add_role(t.equation, name, on_criterion, of_likelihood, others);
   if (likelihood) return add_role(t.equation, name, integrated, "the penalized likelihood has no criterion", others);
   if (location) return add_role(t.equation, name, integrated, "it feeds a location", others);
   add_role(t.equation, name, on_criterion, why, others);
+}
+
+// The place of a slope has a coordinate, which is on the criterion exactly when the coefficients of its change are: they have
+// one role then. That of a jump is held.
+void plan_check::assign_common_break_points(const placed& t, bool location, const std::string& why) {
+  const auto& c = std::get<break_point_content>(t.term->content);
+  const bool slope = c.options.kind == break_point_change::slope;
+  const coordinate_role by_default = options_.method == fit_method::penalized_likelihood || location ? integrated : on_criterion;
+  std::set<coordinate_role> roles;  // of the coefficients of the change
+  for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(c)) {
+    const std::string equation = t.equation + "." + part.name;
+    if (part.is_position) {
+      if (roles.size() > 1)
+        refuse(code::unsupported_combination, {"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation,
+                                               term_identifier(*t.term)},
+               "the coefficients of the change at " + quoted(part.name) + " have two roles, and with a place common to all the rows they have one",
+               "Give all of them the same role");
+      if (slope && !part.equation->terms.empty())
+        add_role(equation, term_identifier(part.equation->terms.front()), roles.empty() ? by_default : *roles.begin(),
+                 "it is a place, which follows the coefficients of its change", 1);
+      jump_integrated_ = jump_integrated_ || (!slope && roles.contains(integrated));
+      roles.clear();
+      continue;
+    }
+    for (const placed& one : placed_terms(*part.equation, equation)) {
+      const model_term& term = *one.term;
+      if ((!is<intercept_content>(term) && !is<linear_content>(term)) || !term.held_values.empty()) continue;
+      for (const auto& [label, role] : term.coefficient_roles) roles.insert(role);
+      if (coefficients_of(one) > std::ssize(term.coefficient_roles) + std::ssize(term.held_coefficients))
+        roles.insert(term.assigned_role.value_or(by_default));
+    }
+    assign_sum(*part.equation, equation, location, why);
+  }
 }
 
 void plan_check::assign_sum(const term_sum& sum, const std::string& equation, bool location, const std::string& why) {
@@ -464,7 +498,7 @@ void plan_check::choose_likelihood() {
 void plan_check::choose_route() {
   const std::string criterion = number_of(estimated_, "estimated hyperparameter") + " and " +
                                 number_of(on_criterion_, "coefficient") + " on the criterion";
-  if (with_break_point_) {
+  if (by_subject_) {
     plan_.route = fit_route::break_points;
     plan_.route_reason = "a break-point term" + (groupings_.empty() ? "" : " with effects of " + quoted(*groupings_.begin()));
     if (options_.method)
@@ -495,8 +529,15 @@ void plan_check::choose_route() {
         refuse(code::missing_statement, {},
                quoted(h.name) + " of " + quoted(h.term) + " is estimated, and the penalized likelihood has no criterion for it",
                "Hold it, or use `marginal_laplace`", {.parameter = h.equation, .term = h.term});
+    if (with_break_point_) remark_common_break_points();
     return;
   }
+  if (with_break_point_) remark_common_break_points();
+  if (jump_integrated_ && !kinks_.empty())
+    refuse(code::unsupported_combination, {},
+           "the marginal criterion integrates the coefficients of a jump at a place common to all the rows and those of a penalty "
+           "with kinks, which is not in this version",
+           "Give the change the role `on_criterion`; or hold the hyperparameters and use `method = penalized_likelihood`");
   add_count("numbers on the criterion", estimated_ + on_criterion_,
             classes_ ? std::optional<std::int64_t>(class_criterion_limit) : std::nullopt);
   if (classes_ && estimated_ + on_criterion_ > class_criterion_limit)
@@ -518,22 +559,7 @@ void plan_check::choose_route() {
                             " numbers, which takes many evaluations.");
 }
 
-void plan_check::remark_break_points() {
-  plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
-                          "comparable with the marginal criterion of a model without break-points.");
-  int count = 0;
-  for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
-  // what the engine's exact route does not take, or takes more slowly than the points
-  if (entry_->name != "gaussian1" || weights_ || break_points_.size() > 1 || count > 2) {
-    plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
-                            "faster route is for one term with one or two break-points and the law `gaussian1` without weights.");
-    const int points = options_.break_points.value_or(break_point_fit_settings{}).points;
-    if (points < break_point_fit_settings{}.points)
-      plan_.remarks.push_back("The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +
-                              std::to_string(break_point_fit_settings{}.points) +
-                              " of the default. The estimates hold well before the standard errors do: in a Poisson model of 40 "
-                              "subjects a standard error was 12 per cent off with 1024 points, and none more than 1.4 per cent with 4096.");
-  }
+void plan_check::remark_slopes_without_line() {
   // the slope before the first break-point is that of a linear term of the same equation
   const std::function<void(const term_sum&, const std::string&)> walk = [&](const term_sum& sum, const std::string& equation) {
     const std::vector<placed> terms = placed_terms(sum, equation);
@@ -552,6 +578,37 @@ void plan_check::remark_break_points() {
   };
   for (const law_row& row : rows_)
     if (row.terms()) walk(*row.terms(), row.name);
+}
+
+void plan_check::remark_common_break_points() {
+  remark_slopes_without_line();
+  const bool jump = std::ranges::any_of(break_points_, [](const placed& t) {
+    return std::get<break_point_content>(t.term->content).options.kind != break_point_change::slope;
+  });
+  if (jump)
+    plan_.remarks.push_back("The place of a jump is taken as known in the standard errors: the likelihood does not change while the place "
+                            "moves between two values of its column, and jumps when it passes one.");
+  plan_.remarks.push_back("The information criteria count one number for each place of a break-point common to all the rows. A model with "
+                          "one break-point more is not compared by a likelihood ratio with its usual law.");
+}
+
+void plan_check::remark_break_points() {
+  plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
+                          "comparable with the marginal criterion of a model without break-points.");
+  int count = 0;
+  for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
+  // what the engine's exact route does not take, or takes more slowly than the points
+  if (entry_->name != "gaussian1" || weights_ || break_points_.size() > 1 || count > 2) {
+    plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
+                            "faster route is for one term with one or two break-points and the law `gaussian1` without weights.");
+    const int points = options_.break_points.value_or(break_point_fit_settings{}).points;
+    if (points < break_point_fit_settings{}.points)
+      plan_.remarks.push_back("The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +
+                              std::to_string(break_point_fit_settings{}.points) +
+                              " of the default. The estimates hold well before the standard errors do: in a Poisson model of 40 "
+                              "subjects a standard error was 12 per cent off with 1024 points, and none more than 1.4 per cent with 4096.");
+  }
+  remark_slopes_without_line();
   if (groupings_.empty()) return;
   std::set<std::string> columns;
   for (const placed& t : break_points_) columns.insert(std::get<break_point_content>(t.term->content).column);
@@ -729,7 +786,8 @@ void plan_check::choose_options() {
     if (with_break_point_ && *row.parameter->continuous_order < 2)
       refuse(code::unsupported_combination, {"response"},
              "the log-density of " + quoted(entry_->name) + " has no two continuous derivatives in " + quoted(row.name) +
-                 ", which a model with a break-point term needs");
+                 ", which a model with a break-point term needs",
+             "Use a law that has them, or leave the term out");
     else if (radial) {
       if (!remarked)
         plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth at a row whose response equals " +
@@ -745,6 +803,31 @@ void plan_check::choose_options() {
 
 // ---------------------------------------------------------------- starts
 
+// Places common to all the rows start where the user says, all those of a term or none.
+void plan_check::check_starts_of_places() {
+  for (const placed& t : break_points_) {
+    const auto& c = std::get<break_point_content>(t.term->content);
+    std::vector<double> places;
+    for (int k = 1; k <= c.options.count; ++k)
+      for (const start_value& s : options_.starts)
+        if (s.parameter == t.equation + ".position[" + std::to_string(k) + "]") places.push_back(s.value);
+    if (places.empty()) continue;
+    const check_place at{"starts of the positions of " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)};
+    if (std::ssize(places) != c.options.count) {
+      refuse(code::missing_statement, at, "there are " + number_of(std::ssize(places), "start") + " for " + number_of(c.options.count, "place"),
+             "Give one for each position, or none");
+      continue;
+    }
+    std::vector<double> z;
+    for (const std::int64_t row : kept_) z.push_back(numbers(c.column)[static_cast<std::size_t>(row)]);
+    if (!detail_shared::places_are_admissible(std::move(z), places))
+      refuse(code::invalid_number, at,
+             "they must increase, with at least " + std::to_string(detail_shared::common_break_point_values) + " different values of " +
+                 quoted(c.column) + " before the first, between two and after the last",
+             "Move the starts, or leave them out");
+  }
+}
+
 void plan_check::choose_starts() {
   std::vector<std::string> equations;
   std::map<std::string, std::vector<std::string>> terms;
@@ -753,6 +836,13 @@ void plan_check::choose_starts() {
     terms[t.equation].push_back(t.term);
   }
   for (const planned_hyperparameter& h : plan_.hyperparameters) terms[h.equation].push_back(h.term);
+  if (!by_subject_)
+    for (const placed& t : break_points_)  // the place of a jump has no coefficient, and takes a start
+      for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(std::get<break_point_content>(t.term->content)))
+        if (part.is_position && !terms.contains(t.equation + "." + part.name) && !part.equation->terms.empty()) {
+          equations.push_back(t.equation + "." + part.name);
+          terms[equations.back()].push_back(term_identifier(part.equation->terms.front()));
+        }
   std::set<std::vector<std::string>> given;
   for (const start_value& s : options_.starts) {
     const check_place at{"start of " + (s.parameter.empty() ? "" : quoted(s.parameter) + ", ") + quoted(s.term) +
@@ -784,6 +874,7 @@ void plan_check::choose_starts() {
     if (held) refuse(code::contradictory_statement, at, "it is held at a value, and takes no start");
   }
 
+  if (with_break_point_ && !by_subject_) check_starts_of_places();
   const auto by_hand = [&](const std::string& equation) {
     return std::ranges::any_of(options_.starts, [&](const start_value& s) { return s.parameter == equation; });
   };

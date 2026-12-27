@@ -95,6 +95,22 @@ struct break_point_integration {
 };
 
 /// \ingroup model_fits
+/// \brief How the places of break-points common to all the rows were searched.
+///
+/// `status` is `converged`; `at_limit`, a place that cannot go further without leaving too few values of its column on one
+/// side; `not_located`, the data do not say where a change of slope is; `not_settled`; `fit_failed`; or `stopped`.
+struct common_break_point_search {
+  std::string status;                ///< how the search ended
+  int rounds = 0;                    ///< times that the places were searched with the numbers on the criterion as they were
+  long fits = 0;                     ///< fits of the coefficients, with those numbers fixed
+  long criterion_fits = 0;           ///< fits of the marginal criterion, with the places fixed
+  long scans = 0;                    ///< times that every place was compared through the score of the change
+  std::vector<int> places_tried;     ///< by term: the different places fitted when a place was last compared with the others
+  std::vector<int> places_possible;  ///< by term: the places that there are, one between any two values of the column that leaves enough values
+  bool by_scores = true;             ///< the places to fit were chosen by the score and the loss of each; `false`: each was fitted
+};
+
+/// \ingroup model_fits
 /// \brief What a fit reached, and how.
 ///
 /// It is about the point where the fit ended: another point may be better.
@@ -111,7 +127,8 @@ struct fit_certificate {
   std::optional<curvature_summary> criterion_curvature;  ///< the second derivative of the criterion, without the coordinates of `boundary`
   std::vector<boundary_coordinate> boundary;             ///< the estimates at the end of their domain
   std::vector<std::string> coefficients_at_kink;         ///< the coefficients, or sums of coefficients, that sit at the kink of their penalty
-  std::optional<break_point_integration> break_points;   ///< set for a model with a break-point term
+  std::optional<break_point_integration> break_points;   ///< set for a model with break-points of each subject
+  std::optional<common_break_point_search> common_break_points;  ///< set for a model with break-points at places common to all the rows
   std::vector<certificate_event> events;                 ///< what happened on the way
   int starts_tried = 1;                                  ///< the number of starting points at which the function was computed
   double elapsed_seconds = 0.0;                          ///< the time of fit()
@@ -178,7 +195,8 @@ class fitted_model {
   /// \brief The coefficients, one row each.
   ///
   /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `covariance`, `role` (`integrated`, `on_criterion`
-  /// or `held`), `state` (`estimated`, `held`, `at_kink` or `boundary`) and `held_because`, a sentence for a held
+  /// or `held`), `state` (`estimated`, `held`, `at_kink`, `boundary`, or for the place of a break-point also `not_located`,
+  /// and `between_values` for that of a jump) and `held_because`, a sentence for a held
   /// coefficient. The coefficients of a block have an empty `equation`.
   ///
   /// The standard errors are the square roots of the diagonal of covariance() with
@@ -189,7 +207,7 @@ class fitted_model {
   /// \brief The same table with the standard errors of a kind.
   /// \param kind What is taken as known. With `conditional` a coefficient on the criterion keeps the standard error of its
   ///   estimate, since it is not known given itself.
-  /// \throw laplace::model::model_error For `with_criterion_uncertainty` in a model with break-points (code
+  /// \throw laplace::model::model_error For `with_criterion_uncertainty` in a model with break-points of each subject (code
   ///   `not_applicable`).
   result_table coefficient_table(covariance_kind kind) const;
   /// \brief The effects of the levels of the groupings, one row for each level and column.
@@ -246,12 +264,16 @@ class fitted_model {
   /// Columns: `equation`, `term`; `break_point`, its number from one; `subject`; `position`, `change` and `jump`, whole
   /// values, the shared part included, each followed by its `position_standard_deviation`, `change_standard_deviation`,
   /// `jump_standard_deviation`, which take the estimates as known; `effective_share`, the share of the points of the subject
-  /// that carries its value. `jump` is NaN but for the kind `slope_and_jump`. No rows without a break-point term.
+  /// that carries its value. `jump` is NaN but for the kind `slope_and_jump`. No rows without a break-point term, or
+  /// with places common to all the rows.
   const result_table& subject_break_points() const;
-  /// \brief The average positions of the break-points over the subjects with rows in the fit, one row for each break-point.
+  /// \brief The places of the break-points, one row for each: the average over the subjects with rows in the fit when each has
+  /// its own, the place itself when it is common to all the rows.
   ///
   /// Columns: `equation`, `term`, `break_point`, `position`, `standard_error`, `lower`, `upper`, `lower_state`,
-  /// `upper_state` and `note`. The states are `found`, `open` (the likelihood never falls far enough on that side, and the
+  /// `upper_state`, `between_lower`, `between_upper` and `note`. The place of a jump common to all the rows lies between two
+  /// values of its column, `between_lower` and `between_upper`, where every place is the same fit; it has no standard error. The
+  /// two are NaN for every other place. Places common to all the rows have no interval in this version. The states are `found`, `open` (the likelihood never falls far enough on that side, and the
   /// end is infinite), `searches_ran_out`, `failed` and `not_computed`. The interval is that of fit_options::break_points.
   /// No rows without a break-point term.
   const result_table& break_point_table() const;
@@ -385,7 +407,8 @@ class fitted_model {
   /// The curve of a break-point term is that of the
   /// subject that each row names when `grid` has the column of the subjects, without standard errors, as `no_error_because`
   /// says; otherwise it is that of the average subject, whose effects are zero, with the position of a jump taken as known by
-  /// the standard errors. A fit with break-points has the kind `conditional` only.
+  /// the standard errors. With places common to all the rows it is the latter always, with errors of the kind asked for; a fit
+  /// with break-points of each subject has the kind `conditional` only.
   /// \param equation The equation, as coefficient_table() names it.
   /// \param term The term, as coefficient_table() names it: a linear term, a penalized one, a smooth
   ///   or a break-point term.
@@ -425,7 +448,8 @@ class fitted_model {
   /// `conditional_aic_corrected` its other total. `marginal_aic` and `marginal_bic`, present when the fit has a marginal
   /// criterion or break-points, read the marginal likelihood and count the numbers on the criterion and the integrated
   /// coefficients without a law: they compare only fits in which the latter are the same. With a break-point term only the
-  /// two marginal rows are present.
+  /// two marginal rows are present, when its places are of each subject. Each place common to all the rows counts one, that of a
+  /// jump too, which has no coefficient in degrees_of_freedom_table().
   /// \param observations The number whose logarithm the two BIC take for each degree of freedom, such as the number of
   ///   groups; empty: the number of rows used, or the sum of their weights.
   /// \throw laplace::model::model_error If `observations` is not a positive number (code `invalid_number`).

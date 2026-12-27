@@ -116,6 +116,7 @@ void plan_check::find_parts() {
     }
   }
   recursion_ = with_recursion_;
+  by_subject_ = with_break_point_ && detail_shared::breaks_by_subject(m_);
   chain_ = has_component(component_kind::hidden_states);
   classes_ = has_component(component_kind::latent_classes);
   vector_ = entry_->vector;
@@ -243,7 +244,7 @@ void plan_check::refuse_combinations() {
       refuse(code::unsupported_combination, at,
              "effects that depend on each other across the levels are not verified on the marginal criterion in this version",
              "Hold every hyperparameter and use `method = penalized_likelihood`");
-    if (b.across_levels && with_break_point_)
+    if (b.across_levels && by_subject_)
       refuse(code::unsupported_combination, at, "its law ties the subjects, and with a break-point term they are independent in this version",
              "Give it a law whose levels are independent");
   }

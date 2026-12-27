@@ -4,6 +4,7 @@
 #include "validate_checks.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <list>
@@ -216,6 +217,51 @@ namespace {
 
 using detail_names::quoted;
 
+bool is_effect(const model_term& t) {
+  return std::holds_alternative<random_content>(t.content) || std::holds_alternative<block_coordinate_content>(t.content);
+}
+
+// Calls `f` with the break-point terms of the parameters, those inside formulas and curves included.
+void for_each_break_point(const model_content& m, const std::function<void(const break_point_content&)>& f) {
+  const std::function<void(const term_sum&)> walk = [&](const term_sum& sum) {
+    for (const placed_term& t : placed_terms(m, sum, {})) {
+      if (const auto* c = std::get_if<break_point_content>(&t.term->content)) f(*c);
+      detail_validate::for_each_inner_sum(*t.term, walk);
+    }
+  };
+  for (const auto& [name, p] : m.parameters)
+    if (p.equation.terms) walk(*p.equation.terms);
+}
+
+}  // namespace
+
+bool is_common(const model_content& m, const break_point_content& c) {
+  return std::ranges::none_of(break_point_parts(c), [&](const break_point_part& part) {
+    return part.is_position && std::ranges::any_of(placed_terms(m, *part.equation, {}), [](const placed_term& t) { return is_effect(*t.term); });
+  });
+}
+
+bool breaks_by_subject(const model_content& m) {
+  bool any = false;
+  for_each_break_point(m, [&](const break_point_content& c) { any = any || !is_common(m, c); });
+  return any;
+}
+
+bool places_are_admissible(std::vector<double> column, const std::vector<double>& places) {
+  std::ranges::sort(column);
+  column.erase(std::ranges::unique(column).begin(), column.end());
+  std::ptrdiff_t before = 0;
+  for (std::size_t k = 0; k < places.size(); ++k) {
+    if (!std::isfinite(places[k]) || (k > 0 && !(places[k] > places[k - 1]))) return false;
+    const std::ptrdiff_t at = std::ranges::upper_bound(column, places[k]) - column.begin();
+    if (at - before < common_break_point_values) return false;
+    before = at;
+  }
+  return std::ssize(column) - before >= common_break_point_values;
+}
+
+namespace {
+
 class break_point_rules {
  public:
   break_point_rules(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
@@ -223,20 +269,20 @@ class break_point_rules {
       : m_(m), data_(data), rows_(rows), report_(report) {}
 
   void run() {
-    bool any = false;
-    const std::function<void(const term_sum&)> find = [&](const term_sum& sum) {
-      for (const placed_term& t : placed_terms(m_, sum, {})) {
-        any = any || std::holds_alternative<break_point_content>(t.term->content);
-        detail_validate::for_each_inner_sum(*t.term, find);
-      }
-    };
-    for (const auto& [name, p] : m_.parameters)
-      if (p.equation.terms) find(*p.equation.terms);
+    bool any = false, by_subject = false;
+    for_each_break_point(m_, [&](const break_point_content& c) {
+      const bool common = is_common(m_, c);
+      any = true, common_ = common_ || common, by_subject = by_subject || !common;
+    });
     if (!any) return;
-    if (m_.distrib->components) return refuse_model("a break-point term and a law with components in one model: not verified in this version");
+    if (common_ && by_subject)
+      return refuse_model("a break-point term at places common to all the rows and one with the places of each subject in one model: "
+                          "not in this version", "Give an effect of the subjects to every position, or to none");
+    if (m_.distrib->components) return refuse_model("a break-point term and a law with components in one model: not verified in this version",
+                                                   "Leave one of the two out");
     for (const auto& [name, p] : m_.parameters)
       if (p.equation.terms) walk(*p.equation.terms, name);
-    check_grouping();
+    if (!common_) check_grouping();
   }
 
  private:
@@ -247,12 +293,13 @@ class break_point_rules {
     const break_point_part* part;  // of a break-point term; null: the rows read it
   };
 
-  void refuse_model(const std::string& what) const {
-    report_(model_error(model_error_code::unsupported_combination, {}, what));
+  void refuse_model(const std::string& what, std::string remedy = {}) const {
+    report_(model_error(model_error_code::unsupported_combination, {}, what, std::move(remedy)));
   }
-  void refuse(const placed_term& t, const std::string& what, std::string remedy = {}) const {
+  void refuse(const placed_term& t, const std::string& what, std::string remedy = {},
+              model_error_code code = model_error_code::unsupported_combination) const {
     const std::string term = term_identifier(*t.term);
-    report_(model_error(model_error_code::unsupported_combination, {.parameter = t.equation, .term = term},
+    report_(model_error(code, {.parameter = t.equation, .term = term},
                         "equation of " + quoted(t.equation) + ", term " + quoted(term) + ": " + what, std::move(remedy)));
   }
 
@@ -261,6 +308,17 @@ class break_point_rules {
     const place here{++sums_, nullptr};
     for (const placed_term& t : placed_terms(m_, sum, equation)) {
       const term_content& c = t.term->content;
+      if (common_) {
+        read_once(t, here);
+        if (std::holds_alternative<smooth_of_content>(c))
+          refuse(t, "a smooth of a value of the model and a break-point term in one model: not verified in this version",
+                 "Leave one of the two out");
+        else if (std::holds_alternative<break_point_content>(c))
+          check_common_term(t);
+        else if (std::holds_alternative<formula_content>(c) || std::holds_alternative<curve_content>(c))
+          detail_validate::for_each_inner_sum(*t.term, [&](const term_sum& inner) { walk(inner, t.equation); });
+        continue;
+      }
       check_held(t);
       if (std::holds_alternative<smooth_content>(c) || std::holds_alternative<tensor_smooth_content>(c) ||
           std::holds_alternative<penalized_content>(c) || std::holds_alternative<smooth_of_content>(c))
@@ -280,6 +338,72 @@ class break_point_rules {
         (!t.term->held_values.empty() || !t.term->held_coefficients.empty()))
       refuse(t, "the effects of the subjects cannot be held at a value with a break-point term", "Leave the term out");
   }
+
+  // ---- places common to all the rows
+
+  // The search takes a break-point out by setting the coefficients of its change to zero, and moves one place at a time: the
+  // coefficients of a change are read by it alone.
+  void read_once(const placed_term& t, const place& here) {
+    effect e{t.equation, t.term, {}, {}};
+    if (const auto* u = std::get_if<block_coordinate_content>(&t.term->content))
+      e = {{}, nullptr, u->block, std::to_string(u->copy) + ":" + u->coordinate};
+    const auto [at, added] = effects_.try_emplace(e, here);
+    if (added || at->second.sum == here.sum || (!here.part && !at->second.part) || !refused_.insert(e).second) return;
+    refuse(t, "it is in the equation of a change at a break-point and elsewhere, and the coefficients of a change are its own in this version",
+           "Write a term of its own in each equation");
+  }
+
+  void check_common_term(const placed_term& t) {
+    if (!terms_.emplace(t.equation, t.term).second)
+      return refuse(t, "a break-point term enters one linear predictor, and two equations read this one",
+                    "Write a term in each equation");
+    const auto& c = std::get<break_point_content>(t.term->content);
+    if (c.options.count > common_break_point_limit)
+      refuse(t, "it has " + std::to_string(c.options.count) + " break-points at places common to all the rows, and the search holds " +
+                    std::to_string(common_break_point_limit),
+             "Ask for fewer break-points", model_error_code::capacity_exceeded);
+    std::vector<double> all(static_cast<std::size_t>(data_.rows()));
+    data_.read_column(c.column, all);
+    std::set<double> values;
+    for (const std::int64_t i : rows_) values.insert(all[static_cast<std::size_t>(i)]);
+    const int needed = common_break_point_values * (c.options.count + 1);
+    if (c.options.count <= common_break_point_limit && std::ssize(values) < needed)
+      refuse(t, quoted(c.column) + " has " + std::to_string(values.size()) + " different values, and " +
+                    std::to_string(c.options.count) + (c.options.count == 1 ? " break-point needs " : " break-points need ") +
+                    std::to_string(needed) + ": " + std::to_string(common_break_point_values) + " before, between and after the places",
+             c.options.count > 1 ? "Ask for fewer break-points" : "Use a column with more values, or leave the term out", model_error_code::not_identified);
+
+    const auto& parts = parts_.emplace_back(break_point_parts(c));
+    for (const break_point_part& part : parts) {
+      const place here{++sums_, &part};
+      const std::string of = "the equation of " + quoted(part.name) + " ";
+      if (part.is_position) {
+        const std::vector<model_term>& terms = part.equation->terms;
+        const bool constant = terms.size() == 1 && std::holds_alternative<intercept_content>(terms.front().content);
+        if (!constant)
+          refuse(t, of + "has no effect of a grouping, and is then one number common to all the rows, a constant",
+                 "Add a random effect of the grouping of the subjects, and the equation takes explanatory variables; or leave the equation out");
+        else if (!terms.front().held_values.empty() || !terms.front().held_coefficients.empty())
+          refuse(t, of + "is held at a value, which a place common to all the rows cannot be in this version",
+                 "Make the column of the change in the data, and give it to a linear term");
+        else if (terms.front().assigned_role || !terms.front().coefficient_roles.empty())
+          refuse(t, of + "has a role, and a place common to all the rows follows the coefficients of its change", "Leave the role out");
+        continue;
+      }
+      for (const placed_term& one : placed_terms(m_, *part.equation, t.equation + "." + part.name)) {
+        const model_term& inner = *one.term;
+        const auto* u = std::get_if<block_coordinate_content>(&inner.content);
+        if (std::holds_alternative<intercept_content>(inner.content) || std::holds_alternative<linear_content>(inner.content) ||
+            std::holds_alternative<random_content>(inner.content) || (u && !m_.blocks.at(u->block).by.empty()))
+          read_once(one, here);
+        else
+          refuse(t, of + "takes a constant, linear terms and effects of a grouping, and " + quoted(term_identifier(inner)) + " is none of these",
+                 "Put it beside the break-point term, or leave it out");
+      }
+    }
+  }
+
+  // ---- places of each subject
 
   void check_term(const placed_term& t) {
     if (!terms_.emplace(t.equation, t.term).second)
@@ -307,8 +431,8 @@ class break_point_rules {
         }
       }
       if (part.is_position && effects == 0)
-        refuse(t, of + "has no effect of a grouping, and a break-point at the same place in every subject is not in this version",
-               "Add a random effect of the grouping of the subjects to it");
+        refuse(t, of + "has no effect of a grouping and that of another break-point has one: not in this version",
+               "Add a random effect of the grouping of the subjects to it, or leave the effect out of every position");
     }
   }
 
@@ -355,6 +479,7 @@ class break_point_rules {
   const data_table& data_;
   const std::vector<std::int64_t>& rows_;
   const std::function<void(const model_error&)>& report_;
+  bool common_ = false;  // the places are common to all the rows
   int sums_ = 0;
   std::set<std::pair<std::string, const model_term*>> terms_;
   std::list<std::vector<break_point_part>> parts_;  // that `place` points at

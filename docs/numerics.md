@@ -24723,3 +24723,14 @@ No fit failed. The jumps in a Gaussian mean, one or two, end at the lowest place
 **Result.** `places_tried` counts the different places fitted in the last trial of one break-point; the other places were at most ranked.
 
 **Tests.** `tests/engine/test_common_break_points_lowest.cpp`: a jump and a slope in the log standard deviation, 200 rows, and two jumps, 60 rows, ten samples each: the number of samples above the lowest of the fits from every place (every eighth for the slope). None is above, with two jumps in the model and in the data too; with one of them in the data, 40 rows, 2 of 10, by at most 3.11. With the search of before 2, 2, 5 and 3 samples are above and the four cases fail. CUDA was not run.
+## Break-points at places common to all the rows in a fitted model (2026-12-27)
+
+**What.** `src/model/fit_common_break_points.cpp`: the search of `find_common_break_points()`, then the ordinary fit with the columns of the changes in its design.
+
+**How it is checked.** `tools/reference/model_common_break_points.py` (mpmath, 60 digits) finds the places by enumeration of the cells between values of the column and Newton's method on the likelihood with the places among the parameters. Cases: one and two slopes, a slope that depends on an explanatory variable, a Poisson law, jumps, the marginal criterion. Jumps are also compared with every place tried one by one, and those whose coefficients the criterion integrates with the restricted likelihood in closed form over every place.
+
+**What it says** (gcc, 4 threads and 1). Estimates and standard errors agree within 6e-8, the largest for the place of a slope that depends on an explanatory variable. With an integrated jump the criterion agrees within 4.9e-15 and sigma within 3.3e-8. At the default tolerances two fits of the same model stop about 1e-5 of a standard error apart; the tests ask for 1e-12.
+
+**The standard error of a place.** It is that of the working column. For constant changes it is that of the second derivatives of the likelihood. For a change that depends on an explanatory variable the two differ: 0.1515 against 0.1500 in one model of 40 rows.
+
+**Open.** The place of a jump has no standard error, and the errors of the other coefficients take it as known. The likelihood ratio of a model with one more break-point has no known law here.

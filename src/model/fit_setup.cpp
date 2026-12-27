@@ -1,6 +1,7 @@
 // What fit() prepares: the model of the engine, the role of every coordinate and the starting values.
 #include "fit_setup.hpp"
 
+#include "break_point_values.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
 #include "selection.hpp"
@@ -366,7 +367,7 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
       if (given.contains(m.coordinate))
         for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
   }
-  if (!low.break_points.empty()) {
+  if (!has_common_break_points(low)) {
     for (const lowered_break_point& b : low.break_points) {
       if (b.z.empty()) continue;
       const auto [lo, hi] = std::ranges::minmax_element(b.z);
@@ -394,7 +395,7 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
 
   if (s.penalties.blocks.empty()) return;
   const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;
-  const numbers information = low.break_points.empty()
+  const numbers information = low.break_points.empty() || has_common_break_points(low)
                                   ? information_diagonal(s.model, expected, s.starts.front())
                                   : break_point_information(s, build, expected, plan.rows.size());
   const auto rows = static_cast<double>(plan.rows.size());
@@ -521,12 +522,19 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
                               " has an equation, which the fit does not take in this version",
                           "Give it one value for all the levels");
   place_first_candidates(s.penalties);
+  fit_options coefficients = options;  // without the starts of places common to all the rows, which are no coefficients
+  const bool common = has_common_break_points(s.lowered);
+  if (common) start_places(s, coefficients.starts);
   s.model = build(s.lowered);
 
   s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
   if (plan.route == fit_route::break_points)
     for (int c = 0; c < s.lowered.spec.n_global; ++c)
       if (s.roles[static_cast<std::size_t>(c)]) s.roles[static_cast<std::size_t>(c)] = on_criterion;
+  if (common) {
+    set_roles_of_places(s.lowered, s.roles);
+    if (plan.route == fit_route::marginal_criterion) s.counted = counted_places(s.lowered, s.roles);
+  }
   for (std::size_t c = 0; c < s.roles.size(); ++c) {
     if (!s.roles[c]) s.fixed.push_back(static_cast<int>(c));
     if (s.roles[c] == on_criterion) s.on_criterion.push_back(static_cast<int>(c));
@@ -537,7 +545,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s, data, plan.rows);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
-  find_starts(s, model, data, plan, options, build);
+  find_starts(s, model, data, plan, coefficients, build);
   return s;
 }
 

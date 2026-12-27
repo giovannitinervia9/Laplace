@@ -366,7 +366,7 @@ std::vector<named_result_table> plan_tables(const model_plan& plan) {
 
 std::vector<named_result_table> certificate_tables(const fit_certificate& certificate) {
   const auto& [state, reason, stopped_by_request, route, criterion_search, coefficient_search, coefficient_curvature,
-               determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, events,
+               determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, common_break_points, events,
                starts_tried, elapsed_seconds] = certificate;
 
   summary_builder summary;
@@ -395,6 +395,19 @@ std::vector<named_result_table> certificate_tables(const fit_certificate& certif
     integration.add_number("log_likelihood_error", log_likelihood_error);
     out.push_back({"integration", integration.finish()});
     out.push_back({"few_points", result_table({{"subject", few_points}})});
+  }
+  if (common_break_points) {
+    const auto& [status, rounds, fits, criterion_fits, scans, places_tried, places_possible, by_scores] = *common_break_points;
+    summary_builder places;
+    places.add_text("status", status);
+    places.add_number("rounds", static_cast<double>(rounds));
+    places.add_number("fits", static_cast<double>(fits));
+    places.add_number("criterion_fits", static_cast<double>(criterion_fits));
+    places.add_number("scans", static_cast<double>(scans));
+    places.add_number("by_scores", flag(by_scores));
+    out.push_back({"places", places.finish()});
+    out.push_back({"places_tried", result_table({{"tried", std::vector<double>(places_tried.begin(), places_tried.end())},
+                                                 {"possible", std::vector<double>(places_possible.begin(), places_possible.end())}})});
   }
   return out;
 }

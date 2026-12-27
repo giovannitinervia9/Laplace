@@ -1,8 +1,25 @@
-// The standard errors of predict() with break-points: at places of each subject
-// against the covariance of the shared coefficients.
+// The standard errors of predict() with break-points: at places common to all the rows against differences, at places of
+// each subject against the covariance of the shared coefficients.
+#include "common_break_point_data.hpp"
 #include "prediction_error_reference.hpp"
 
 using namespace prediction_error_test;
+namespace common = common_break_point_test;
+
+TEST_CASE("prediction errors: a change of slope common to all the rows") {
+  const common::slope_data d;
+  const lm::fitted_model f = lm::fit(common::model_of(common::one() + lm::linear_term("z") + common::breaks()), d.table,
+                                     common::likelihood_options());
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  lm::data_table at;
+  at.add_column("z", numbers{1.0, 2.0, 3.0, 5.0, 9.0, 14.0, 18.0});
+  check_errors("common break-point", f, at, {.quantities = both}, joint, 1e-9);
+  // the line and the change of slope together have the error of the equation; the level is the intercept's
+  const lm::result_table sum = f.term_sum_table("mu", {"linear(z)", "break_point(z)"}, at);
+  CHECK(sum.text("no_error_because")[0].empty());
+  const lm::result_table line = f.term_table("mu", "linear(z)", at);
+  CHECK(sum.numbers("standard_error")[0] == doctest::Approx(line.numbers("standard_error")[0]).epsilon(1e-12));
+}
 
 TEST_CASE("prediction errors: break-points of each subject") {
   et::rng r(311);

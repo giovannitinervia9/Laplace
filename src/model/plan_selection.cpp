@@ -55,7 +55,7 @@ void plan_check::check_selection() {
     if (options_.selection) refuse(code::not_applicable, at, "no hyperparameter has candidate values", "Leave it out");
     return;
   }
-  if (plan_.route == fit_route::break_points)
+  if (with_break_point_)
     return refuse(code::unsupported_combination, {}, "a hyperparameter has candidate values, and with a break-point term no "
                   "choice among them is made in this version", "Give it one value, or let the fit estimate it");
   const selection_rule rule = options_.selection.value_or(default_rule(chosen));

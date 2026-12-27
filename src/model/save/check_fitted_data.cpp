@@ -115,8 +115,13 @@ void check_break_points(const lowered_model& low, std::size_t n) {
   for (const lowered_break_point& b : low.break_points) {
     const std::string what = "the break-point term " + b.term;
     const std::int64_t block = b.kind == break_point_change::slope_and_jump ? 3 : 2;
-    need(!low.groupings.empty() && b.count > 0 && static_cast<std::int64_t>(b.group_effect.size()) == block * b.count, what);
-    for (const int e : b.group_effect) need(e >= -1 && e < low.groupings.front().width, what);
+    if (b.common) {
+      const auto count = static_cast<std::size_t>(std::max(b.count, 0));
+      need(count > 0 && b.places.size() == count && b.shares.size() == count &&
+               std::ranges::all_of(b.group_effect, [](int e) { return e == -1; }), what);
+    }
+    need((b.common || !low.groupings.empty()) && b.count > 0 && static_cast<std::int64_t>(b.group_effect.size()) == block * b.count, what);
+    for (const int e : b.group_effect) need(b.common || e >= -1 && e < low.groupings.front().width, what);
     for (const lowered_break_point_constant& c : b.constants)
       need(c.effect >= 0 && c.effect < block * b.count && fits(c.coordinate, 1, n), what);
   }

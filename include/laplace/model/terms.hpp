@@ -665,6 +665,9 @@ inline score_driven_model_term score_driven_term(score_driven_options options) {
 
 /// \ingroup model_terms
 /// \brief Changes of slope or of level along a column, at positions to be estimated.
+///
+/// With an effect of a grouping in the equations of the positions each subject has its own; without one the places are common to
+/// all the rows (\ref model_break_points).
 /// \throw laplace::model::model_error If `options.count < 1`.
 inline break_point_model_term break_point_term(std::string column, break_point_options options = {}) {
   if (options.count < 1)

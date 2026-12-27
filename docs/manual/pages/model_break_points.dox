@@ -19,6 +19,8 @@ for (std::size_t i = 0; i < bp.row_count(); ++i)
               bp.numbers("lower")[i], bp.numbers("upper")[i]);
 \endcode
 
+This page is about break-points of each subject, whose positions have an effect of a grouping. Without such an effect the places are common to all the rows: see "Places common to all the rows" below.
+
 The CMake target is `Laplace::fit`. The program also links `Laplace::catalogue` and the break-point units of the laws that it fits (\ref model_compiled_forms "compiled forms"). Kokkos must be initialized before the call.
 
 ## What is maximized
@@ -52,7 +54,7 @@ To check the numerical error, the engine estimates again at the end of the searc
 
 `subject_break_points()` has one row for each break-point and subject with rows in the fit. Its columns `position`, `change` and `jump` give the means given the subject's response, taking the hyperparameters and shared coefficients as known. They are followed by `position_standard_deviation`, `change_standard_deviation`, `jump_standard_deviation` and `effective_share`. All values are whole, with the shared part included; `jump` and its deviation are NaN except for `slope_and_jump`.
 
-`break_point_table()` has one row for each break-point, with columns `equation`, `term`, `break_point`, `position`, `standard_error`, `lower`, `upper`, `lower_state`, `upper_state` and `note`. Here `position` is the mean over the subjects of the shared part of the position. When the position's equation includes explanatory variables, this average is not the constant of the equation. That constant is the position where those variables are zero and keeps its own row in `coefficient_table()`; `note` records this distinction. The five states of `lower_state` and `upper_state` are `found`, `open` (when the log-likelihood stays within the threshold up to the end of the column's range, making the end infinite), `searches_ran_out`, `failed` and `not_computed`.
+`break_point_table()` has one row for each break-point, with columns `equation`, `term`, `break_point`, `position`, `standard_error`, `lower`, `upper`, `lower_state`, `upper_state`, `between_lower`, `between_upper` and `note`. The columns `between_lower` and `between_upper` are for jumps common to all the rows, and NaN here. Here `position` is the mean over the subjects of the shared part of the position. When the position's equation includes explanatory variables, this average is not the constant of the equation. That constant is the position where those variables are zero and keeps its own row in `coefficient_table()`; `note` records this distinction. The five states of `lower_state` and `upper_state` are `found`, `open` (when the log-likelihood stays within the threshold up to the end of the column's range, making the end infinite), `searches_ran_out`, `failed` and `not_computed`.
 
 `row_table()` and `fitted_value_table()` evaluate the parameters of the law and `log_density` at the estimates of the shared coefficients and the mean effects of each subject given its response. Because a break-point enters nonlinearly, the parameter at the mean effects of a subject is not the mean of the parameter over the law of the effects given the response.
 
@@ -110,6 +112,48 @@ The usual asymptotic argument for these criteria does not hold when comparing mo
 ## Compiled units
 
 A model with break-points requires a compiled unit of kind `breakpoint` for the law of the response (\ref model_compiled_forms "compiled forms"). The default build (`LAPLACE_LAW_UNITS=default`) compiles `gaussian1` and `poisson`. The broad build (`LAPLACE_LAW_UNITS=broad`) adds `gamma1`, `student_t1`, `negbin2`, `binomial` and `bernoulli`. Other univariate laws are compiled with `<law>-breakpoint` in `LAPLACE_LAW_UNITS` or with `LAPLACE_REGISTER_BREAK_POINT_LAW`.
+
+## Places common to all the rows
+
+When no equation of a position has an effect of a grouping, each place is one number for all the rows:
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("t") + lm::break_point_term("t", {.count = 2});
+const lm::fitted_model f = lm::fit(m, data);
+\endcode
+
+The model keeps the route that it has without the term, the marginal criterion or the penalized likelihood (\ref model_fits), and needs no unit of kind `breakpoint`. fit() first finds the places with the \ref engine_common_break_points "search of the engine" and then makes its ordinary fit at them. The other equations and terms of the model may have smooths, penalized terms, effects of any grouping and, in the equation of a change, explanatory variables and effects.
+
+### A change of slope
+
+With \f$z\f$ the column, \f$\psi\f$ the place and \f$\beta\f$ the change of slope at a row, the term adds \f$\beta (z - \psi)_+\f$. The last fit has one more column, the derivative \f$-\beta \, \mathbf{1}(z > \psi)\f$ of the term in \f$\psi\f$, whose coefficient is a step of the place, zero at the estimate. The variance of this coefficient is that of the place, so `coefficient_table()` has the place and its standard error in the row of the position, `covariance()` has its covariances with the other coefficients, and the standard error of the curve of `term_table()` counts them. These errors leave out the second derivative of the term in \f$\beta\f$ and \f$\psi\f$ together, which has no effect when \f$\beta\f$ is the same at all the rows; with a \f$\beta\f$ that depends on an explanatory variable it has: in one model of 40 rows the error of the place is 0.1515, and 0.1500 with it. The place follows the coefficients of its change: it is integrated when they are, and on the criterion when they are.
+
+### A jump
+
+The likelihood is the same at every place between two neighbouring values of the column, and jumps when the place passes one. `break_point_table()` gives the two values in `between_lower` and `between_upper` and the middle in `position`. The place has no standard error: its row in `coefficient_table()` has the state `between_values`. The standard errors of the other coefficients take the place as known, which makes them too small when the data hardly locate the jump. The kind `slope_and_jump` is treated in the same way. When the marginal criterion integrates the coefficients of the change it counts the place as one more of them, so that without random effects the variance of a Gaussian response is the residual sum of squares divided by the number of rows minus the coefficients of the mean and the places. The column of the place is then the change of the predictor over one interval between values, with the formula of \ref laplace::engine::with_break_point_columns "with_break_point_columns()". This is not available beside a penalty with kinks. A place is not counted when the change is on the criterion.
+
+### Starts, certificate and what follows the fit
+
+The column needs at least 3 different values before the first place, between two places and after the last. `fit_options::starts` may give the places where the search begins, one for each position of the term, under the name of the position, such as `mu.position[1]`, the term `intercept` and the label `intercept`; the search then compares them with other places all the same.
+
+The certificate adds this to the states of \ref model_fits "a fit":
+
+| How the search ended | State |
+|---|---|
+| no better place among those that the search fitted, for one or for two break-points at a time | that of the last fit. Other minima are possible |
+| at the last place that leaves 3 values on each side | `boundary`, with the position in the table of the boundary: the data support fewer changes |
+| the data do not locate the place of a slope | `unknown` |
+| before the places settled, by a fit that failed, or by the callback | `not_converged` |
+
+It is `not_converged` too when the last fit moves a place by more than a hundredth of its standard error. A place at the limit, or not located, is held in the last fit and has no standard error. The member `common_break_points` of \ref laplace::model::fit_certificate "fit_certificate" has the \ref laplace::model::common_break_point_search "counts of the search".
+
+The information criteria count one number for each place, that of a jump too, although its row of `degrees_of_freedom_table()` counts no coefficient. What is said above of comparing models with different numbers of break-points holds here as well. `likelihood_ratio_test()` compares fits with the same break-points, each at the places of its own search. When only the larger model has a break-point, or another kind of change at one, the table has the statistic without a p-value: without its change the smaller model does not have the place, and the law of the statistic is not a chi-squared.
+
+`predict()` and the curve of the term use the places of the fit. Their standard errors contain the uncertainty of the place of a slope, and take that of a jump as known. The intervals of `break_point_table()` are not computed in this version: `lower_state` and `upper_state` are `not_computed`. `profile()` and the intervals that need other fits are refused, because each of those fits would need a search of its own; Wald intervals of the coefficients are available.
+
+In this version the following are refused with places common to all the rows: a term with places of each subject in the same model; an explanatory variable, a declared value, a held value or a role in the equation of a position; a smooth, a penalized term or an offset in the equation of a change; a coefficient or an effect that the equation of a change shares with another equation; two roles among the coefficients of one change; more than 5 break-points in a term; candidate values of a hyperparameter; a smooth of a value of the model; a law of the response without two continuous derivatives in its parameters; and what every break-point term refuses, a recursion, hidden states, latent classes, the law of a vector and a Box-Cox response.
 
 ## Refusals
 

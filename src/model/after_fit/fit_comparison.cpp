@@ -6,6 +6,7 @@
 // other term must be written in the same way in both, or be in the larger model only.
 #include <laplace/model/fit_comparison.hpp>
 
+#include "../break_point_values.hpp"
 #include "../fitted_model_data.hpp"
 #include "../fit_setup.hpp"
 #include "../name_list.hpp"
@@ -96,6 +97,10 @@ model_parts parts_of(const fitted_model_data& d) {
       }
     out.others.push_back(&t);
   }
+  // the places of break-points common to all the rows are compared by added_places()
+  for (const lowered_break_point& b : d.lowered.break_points)
+    for (int k = 0; b.common && k < b.count; ++k)
+      if (const int j = detail_fit::working_coordinate(b, k); j >= 0) has_law[static_cast<std::size_t>(j)] = 1;
   for (std::size_t j = 0; j < all.size(); ++j) {
     if (has_law[j]) continue;
     const lowered_coordinate& c = all[j];
@@ -196,6 +201,34 @@ term_list terms_without_coefficients(const model_content& m) {
   return out;
 }
 
+// The number of places of break-points, common to all the rows, that only the larger model has, or the reason why the smaller one
+// is not in it. Without its changes the smaller model does not have the place, so the law of the statistic is not chi-squared.
+struct added_places {
+  int count = 0;
+  std::string unknown;
+};
+
+added_places compare_places(const std::vector<lowered_break_point>& smaller, const std::vector<lowered_break_point>& larger) {
+  const auto text = [](const lowered_break_point& b) { return quoted(b.term) + " in the equation of " + quoted(b.equation); };
+  const auto partner = [](const std::vector<lowered_break_point>& of, const lowered_break_point& b) {
+    return std::ranges::find_if(of, [&](const lowered_break_point& o) { return o.equation == b.equation && o.term == b.term; });
+  };
+  for (const lowered_break_point& b : smaller) {
+    const auto at = partner(larger, b);
+    if (at == larger.end() || at->count < b.count || (at->kind != b.kind && at->kind != break_point_change::slope_and_jump))
+      throw not_comparable("the smaller model has the break-points of " + text(b) + ", which the larger one does not have");
+  }
+  added_places out;
+  for (const lowered_break_point& b : larger) {
+    const auto at = partner(smaller, b);
+    const int more = b.count - (at == smaller.end() ? 0 : at->count);
+    out.count += more;
+    if (more > 0) out.unknown = "the law of the statistic is not known for a break-point that only the larger model has, of " + text(b);
+    else if (at->kind != b.kind) out.unknown = "the law of the statistic is not known for another kind of change at the break-points of " + text(b);
+  }
+  return out;
+}
+
 // The effects that only the larger model has, as one variance with its covariances or as a reason not to know the law.
 struct added_effects {
   int variances = 0, covariances = 0;
@@ -263,7 +296,8 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
     // of a fit without an integral, whose own table has no marginal rows
     const double count = !plain || d.certificate.state == certificate_state::not_converged
                              ? nan
-                             : static_cast<double>(std::ranges::count_if(d.roles, [](const auto& r) { return r.has_value(); }));
+                             : detail_fit::places_without_coefficient(d) +
+                                   static_cast<double>(std::ranges::count_if(d.roles, [](const auto& r) { return r.has_value(); }));
     const double price[] = {2.0, std::log(observations.value_or(d.observation_count))};
     for (std::size_t c = 0; c < criteria.size(); ++c) {
       const auto at = std::ranges::find(t.text("criterion"), criteria[c]) - t.text("criterion").begin();
@@ -328,7 +362,9 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
                          "and only one of the two integrates " + listed(other),
                          "Compare them by maximum likelihood: give every coefficient without a law the role `on_criterion` in both models");
 
-  int added = 0;
+  const added_places places = compare_places(s.lowered.break_points, l.lowered.break_points);
+  if (unknown.empty()) unknown = places.unknown;
+  int added = places.count;
   for (const auto& [key, c] : of_l.coefficients) {
     const auto at = of_s.coefficients.find(key);
     const bool in_smaller = at != of_s.coefficients.end() && at->second.role;

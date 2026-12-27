@@ -256,6 +256,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     if (std::ranges::any_of(o.closed, &closed_component::unbounded)) c.state = not_converged;
     else if (c.state == converged) c.state = boundary;
   }
+  if (s.common_places) certify_common_places(s, o, w, c);
   return c;
 }
 

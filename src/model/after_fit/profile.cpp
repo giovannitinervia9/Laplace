@@ -5,6 +5,7 @@
 // derivative of the criterion in t at the minimum, inside a bracket.
 #include "criterion_profile.hpp"
 
+#include "../break_point_values.hpp"
 #include "../name_list.hpp"
 
 #include <laplace/model/link_value.hpp>
@@ -84,7 +85,8 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
     names.push_back(c.label);
     if (c.label != p.name) continue;
     if (!d.roles[j]) refuse(quoted(p.name) + " is held at a value");
-    const auto natural = [sign = c.negated ? -1.0 : 1.0](double u) { return sign * u; };
+    const auto natural = [sign = c.negated ? -1.0 : 1.0, place = detail_fit::place_of_coordinate(d.lowered, static_cast<int>(j))](
+                             double u) { return place + sign * u; };
     if (d.roles[j] == integrated && integrated_too) return {0, natural, c.negated, static_cast<int>(j)};
     if (d.roles[j] == integrated)
       refuse("the coefficient " + quoted(p.name) + " was integrated out, and is not on the criterion",
@@ -103,6 +105,10 @@ std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const 
     return model_error(code::not_applicable, {}, "these are not the data of the fit",
                        "Give the data that the model was fitted to");
   };
+  if (detail_fit::has_common_break_points(d.lowered))
+    throw model_error(code::not_applicable, {}, "the model has break-points at places common to all the rows, and to fit it again with one "
+                      "number held would take a search of the places at every value, which is not in this version",
+                      "Use the Wald intervals, which need no other fit");
   if (data.rows() != d.data_rows) throw other_data();
 
   std::unique_ptr<opened_criterion> out;

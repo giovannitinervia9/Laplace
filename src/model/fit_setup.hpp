@@ -4,11 +4,13 @@
 
 #include "fitted_model_data.hpp"
 
+#include <laplace/engine/common_break_points.hpp>
 #include <laplace/engine/law_operations.hpp>
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
 
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -20,6 +22,22 @@ namespace laplace::model::detail_fit {
 using numbers = std::vector<double>;
 inline constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
+// What the search for the places common to all the rows found: one entry in `places` for each break-point, term after term.
+struct common_place_search {
+  struct place {
+    std::string name;  // `mu.position[1]`
+    double value = nan;
+    int coordinate = -1;  // of its step; that of a jump is held at 0
+    bool jump = false;
+    bool at_limit = false, located = true;
+    double lower = nan, upper = nan;  // of a jump: the values of the column that it lies between
+  };
+  common_break_point_search summary;
+  std::string failure;  // the status of the fit that ended the search; empty: none did
+  std::vector<place> places;
+};
+using common_place_trace = std::function<optimizers::optimizer_request(const engine::common_break_point_progress&)>;
+
 struct fit_setup {
   lowered_model lowered;
   lowered_penalties penalties;
@@ -28,6 +46,7 @@ struct fit_setup {
   std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
   std::vector<int> on_criterion;                      // the coordinates on the criterion, in increasing order
   std::vector<int> fixed;                             // the coordinates held
+  std::vector<int> counted;                           // of those, the places of jumps that the determinant of the criterion counts
   std::vector<numbers> starts;                        // of the coordinates: one, or several for a recursion
   numbers hyper_start;                                // the free values of the estimated hyperparameters
   std::vector<int> user_hyper_start;                  // the hyperparameters whose start the user gave
@@ -35,6 +54,9 @@ struct fit_setup {
   std::vector<centred_intercept> centred;
   std::vector<numbers> smooth_products;               // as in fitted_model_data
   std::vector<certificate_event> events;
+  std::vector<engine::design_entries> change_equations;  // common places: the design before write_change_columns()
+  std::vector<char> user_places;                         // by break-point term: the user gives the start of its places
+  std::optional<common_place_search> common_places;
 };
 
 // From a model that check() accepts to the arguments of the engine.
@@ -139,9 +161,24 @@ void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, co
 // keep_estimates() it needs the certificate, the kind and the value of the criterion and the log-likelihood.
 result_table information_criteria(const fitted_model_data& d, std::optional<double> observations);
 
+// The places of break-points common to all the rows that the degrees of freedom count beside the coefficients.
+double places_without_coefficient(const fitted_model_data& d);
+
 // Moves into the result what the functions after a fit read. Call it once, after write_tables().
 void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
                     std::int64_t data_rows);
+
+// Break-points at places common to all the rows. Moves the starts of their places out of `starts` and writes their columns
+// at the start; without starts the places are spread over the values of the column.
+void start_places(fit_setup& s, std::vector<start_value>& starts);
+// The coordinate of the place of a slope is on the criterion when the coefficients of its change are; that of a jump is held.
+void set_roles_of_places(const lowered_model& low, std::vector<std::optional<coordinate_role>>& roles);
+// The coordinates of the places of jumps with coefficients that the marginal criterion integrates.
+std::vector<int> counted_places(const lowered_model& low, const std::vector<std::optional<coordinate_role>>& roles);
+// Finds the places, writes their columns and leaves the model, the start and the roles for the last fit.
+void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_options& options, common_place_trace trace);
+void certify_common_places(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fit_certificate& c);
+void write_common_break_points(const fit_setup& s, fitted_model_data& d);  // after write_tables()
 
 // The route of a model with break-points: from the plan in d to all the rest of it, the elapsed time apart.
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
@@ -160,6 +197,7 @@ std::string hyperparameter_label(const penalized_block& b, std::size_t k);
                                        const std::vector<std::int64_t>& rows);
 
 // Shared by fit() and what evaluates its criterion again.
+engine::row_curvature engine_curvature(curvature_kind k);
 void set_criterion_options(engine::law_criterion& c, const planned_options& options);
 double conditional_log_likelihood(const engine::row_model& model, const numbers& x);
 

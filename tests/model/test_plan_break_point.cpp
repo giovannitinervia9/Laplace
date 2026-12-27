@@ -144,7 +144,6 @@ TEST_CASE("plan and lowering of break-points: what an equation of a change or of
   const auto refuse = [](const std::string& name, const model_description& m, const std::string& text) {
     check_both_refuse(name, m, code::unsupported_combination, text);
   };
-  refuse("position without an effect", gaussian(one() + break_point_term("x")), "the equation of `position[1]` has no effect of a grouping");
   refuse("smooth", gaussian(one() + breaks().change(smooth_term("x"))), "`smooth(x)` is none of these");
   refuse("offset", gaussian(one() + breaks().change(one() + offset_term("of_g"))), "`offset(of_g)` is none of these");
   refuse("penalized", gaussian(one() + breaks().change(one() + penalized_term("X", ridge_law()))), "is none of these");

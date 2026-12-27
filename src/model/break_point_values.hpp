@@ -23,6 +23,17 @@ inline break_point_value break_point_value_at(break_point_change kind, const dou
 
 // Adds the break-point terms of `low` to the offsets of its predictors, at the coordinates `x`, whose effects of the subjects
 // are deviations. `new_rows`: `low` is of lower_new_rows(), whose shared coefficients have a value for each row.
+// Break-points at places common to all the rows have columns in the design instead: write_change_columns() makes them.
 void add_break_points(lowered_model& low, const std::vector<double>& x, bool new_rows);
+
+bool has_common_break_points(const lowered_model& low);
+// The coordinate of a place common to all the rows, `k` from zero; -1: it has none.
+int working_coordinate(const lowered_break_point& b, int k);
+// What is added to the coordinate `j` to have the number that it is: the place, for the coordinate of one; 0 for every other.
+double place_of_coordinate(const lowered_model& low, int j);
+// Turns the columns of the changes, which hold the values of their equations, into those at the places of `low`. The column
+// of the place of a slope is its derivative at the coordinates `x`; that of a jump, whose coordinate is 0 in every fit, is
+// written for the coordinates `counted`, and is the change of the predictor over one interval between values of the column.
+void write_change_columns(lowered_model& low, const std::vector<double>& x, const std::vector<int>& counted = {});
 
 }  // namespace laplace::model::detail_fit

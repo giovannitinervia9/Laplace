@@ -421,6 +421,7 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
                                          {"jump", std::move(s_jmp)},
                                          {"jump_standard_deviation", std::move(s_jmp_sd)},
                                          {"effective_share", std::move(s_share)}});
+  const numbers none(b_eq.size(), nan);
   d.break_points = result_table({{"equation", std::move(b_eq)},
                                  {"term", std::move(b_term)},
                                  {"break_point", std::move(b_bp)},
@@ -430,12 +431,15 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
                                  {"upper", std::move(b_hi)},
                                  {"lower_state", std::move(b_lo_state)},
                                  {"upper_state", std::move(b_hi_state)},
+                                 {"between_lower", none},
+                                 {"between_upper", none},
                                  {"note", std::move(b_note)}});
 }
 
 }  // namespace
 
 void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
+  if (has_common_break_points(low)) return write_change_columns(low, x);
   engine::row_model_spec& spec = low.spec;
   const std::size_t rows = spec.group.size();
   const auto width = static_cast<std::size_t>(spec.group_width);
