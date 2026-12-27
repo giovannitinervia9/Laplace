@@ -27,7 +27,7 @@ bijector::scalar_bijector engine_map(const map_description& m) {
   using map = bijector::scalar_bijector_map;
   using bijector::scalar_bijector;
   static const std::map<std::string, map> plain = {
-      {"identity", map::identity}, {"log", map::log},         {"logit", map::logit},
+      {"identity", map::identity}, {"log", map::log},         {"exp", map::exp},       {"logit", map::logit},
       {"probit", map::probit},     {"cauchit", map::cauchit}, {"cloglog", map::cloglog},
       {"loglog", map::loglog},     {"inverse", map::inverse}, {"inverse_sq", map::inverse_sq},
       {"sqrt", map::sqrt},         {"atanh", map::atanh},     {"asinh", map::asinh}};

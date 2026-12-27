@@ -24,7 +24,7 @@ To prevent either cumulative value from being the complement of a small probabil
 - lower tail, used when \f$F(b; \theta) \le S(a^-; \theta)\f$: \f$Z(\theta) = F(b; \theta) - F(a^-; \theta)\f$;
 - upper tail otherwise: \f$Z(\theta) = S(a^-; \theta) - S(b; \theta)\f$.
 
-Infinite bounds \f$-\infty\f$ and \f$+\infty\f$ are read as limits \f$0\f$ and \f$1\f$ in the chosen tail. Either expression is a difference \f$Z = A - B\f$ of two numbers held on the log scale (\f$\log A\f$ and \f$\log B\f$), evaluated by `log_norm()` as
+Infinite bounds \f$-\infty\f$ and \f$+\infty\f$ are read as limits \f$0\f$ and \f$1\f$ in the chosen tail. At an infinite end of the window, the cumulative limit of a parent that loses mass is \f$\log M\f$ (\ref laplace::distrib::distrib_log_total_mass "distrib_log_total_mass()") rather than \f$0\f$, so the truncation of a law that loses mass has total mass \f$1\f$ within its window. Either expression is a difference \f$Z = A - B\f$ of two numbers held on the log scale (\f$\log A\f$ and \f$\log B\f$), evaluated by `log_norm()` as
 \f[
 \log Z = \log A + \log\left(1 - e^{\log B - \log A}\right),
 \f]

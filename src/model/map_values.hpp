@@ -17,10 +17,11 @@ namespace laplace::model::detail_maps {
 // the maps by name, with how many numbers they take
 inline const std::map<std::string, int>& map_table() {
   static const std::map<std::string, int> table = {
-      {"identity", 0},   {"log", 0},      {"logit", 0},         {"probit", 0},        {"cauchit", 0},
-      {"cloglog", 0},    {"loglog", 0},   {"inverse", 0},       {"inverse_sq", 0},    {"sqrt", 0},
-      {"atanh", 0},      {"asinh", 0},    {"affine", 2},        {"power", 1},         {"softplus", 1},
-      {"bounded", 2},    {"box_cox", 1},  {"lower_bounded", 1}, {"upper_bounded", 1}, {"yeo_johnson", 1}};
+      {"identity", 0},   {"log", 0},      {"exp", 0},           {"logit", 0},         {"probit", 0},
+      {"cauchit", 0},    {"cloglog", 0},  {"loglog", 0},        {"inverse", 0},       {"inverse_sq", 0},
+      {"sqrt", 0},       {"atanh", 0},    {"asinh", 0},         {"affine", 2},        {"power", 1},
+      {"softplus", 1},   {"bounded", 2},  {"box_cox", 1},       {"lower_bounded", 1}, {"upper_bounded", 1},
+      {"yeo_johnson", 1}};
   return table;
 }
 
@@ -39,7 +40,7 @@ inline std::string map_fault(const map_description& m) {
 inline std::pair<double, double> map_domain(const map_description& m) {
   constexpr double inf = std::numeric_limits<double>::infinity();
   const std::string& n = m.name;
-  if (n == "identity" || n == "asinh" || n == "affine" || n == "yeo_johnson") return {-inf, inf};
+  if (n == "identity" || n == "exp" || n == "asinh" || n == "affine" || n == "yeo_johnson") return {-inf, inf};
   if (n == "logit" || n == "probit" || n == "cauchit" || n == "cloglog" || n == "loglog") return {0.0, 1.0};
   if (n == "atanh") return {-1.0, 1.0};
   if (n == "bounded") return {m.numbers[0], m.numbers[1]};
@@ -63,6 +64,7 @@ inline double map_value(const map_description& m, double v) {
     return n == "cauchit" ? std::tan(std::numbers::pi * (v - 0.5)) : std::numeric_limits<double>::quiet_NaN();
   }
   if (n == "log") return std::log(v);
+  if (n == "exp") return std::exp(v);
   if (n == "logit") return std::log(v / (1.0 - v));
   if (n == "cloglog") return std::log(-std::log1p(-v));
   if (n == "loglog") return -std::log(-std::log(v));

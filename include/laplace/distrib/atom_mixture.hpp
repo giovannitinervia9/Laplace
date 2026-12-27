@@ -1130,6 +1130,8 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     for (int i = 0; i < n_atom_points; ++i) hi = point[i] > hi ? point[i] : hi;
     return hi;
   }
+  /// \brief Whether the parent keeps a total mass below 1 (transformed_distrib). \return The answer.
+  LAPLACE_HD bool loses_mass() const { return distrib_loses_mass(parent); }
   /// \brief Rough location, for placing a quadrature. \return The parent's.
   LAPLACE_HD double center() const { return parent.center(); }
   /// \brief Rough spread, for placing a quadrature. \return The parent's.

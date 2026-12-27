@@ -35,7 +35,7 @@ TEST_CASE("law description: settings of a hyperparameter") {
 
 TEST_CASE("law description: maps") {
   const std::vector<lm::map_description> maps = {
-      lm::identity_map(), lm::log_map(), lm::logit_map(), lm::probit_map(), lm::cauchit_map(), lm::cloglog_map(),
+      lm::identity_map(), lm::log_map(), lm::exp_map(), lm::logit_map(), lm::probit_map(), lm::cauchit_map(), lm::cloglog_map(),
       lm::loglog_map(), lm::inverse_map(), lm::inverse_sq_map(), lm::sqrt_map(), lm::atanh_map(), lm::asinh_map(),
       lm::affine_map(1.0, 2.0), lm::affine_map(2.0, 1.0), lm::power_map(3.0), lm::softplus_map(1.0),
       lm::bounded_map(0.0, 2.0), lm::lower_bounded_map(1.0), lm::upper_bounded_map(1.0), lm::box_cox_map(0.5),

@@ -146,9 +146,10 @@ void start_matrix(const block_law_entry& e, const std::vector<double>& sd, doubl
 scalar_bijector scalar_bijector_of(const map_description& m) {
   using map = bijector::scalar_bijector_map;
   static const std::map<std::string, map> names = {
-      {"identity", map::identity}, {"log", map::log},         {"logit", map::logit},     {"probit", map::probit},
-      {"cauchit", map::cauchit},   {"cloglog", map::cloglog}, {"loglog", map::loglog},   {"inverse", map::inverse},
-      {"inverse_sq", map::inverse_sq}, {"sqrt", map::sqrt},   {"atanh", map::atanh},     {"asinh", map::asinh}};
+      {"identity", map::identity}, {"log", map::log},         {"exp", map::exp},       {"logit", map::logit},
+      {"probit", map::probit},     {"cauchit", map::cauchit}, {"cloglog", map::cloglog}, {"loglog", map::loglog},
+      {"inverse", map::inverse},   {"inverse_sq", map::inverse_sq}, {"sqrt", map::sqrt}, {"atanh", map::atanh},
+      {"asinh", map::asinh}};
   const auto known = detail_maps::map_table().find(m.name);
   if (known == detail_maps::map_table().end()) {
     std::vector<std::string> all;

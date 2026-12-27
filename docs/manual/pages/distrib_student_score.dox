@@ -22,6 +22,8 @@ Function \ref laplace::distrib::distrib_student_score "distrib_student_score(d, 
 \f]
 where \f$t_\nu\f$ is the density. Where this gives \f$|t| > e^{23} \max(1, \nu)\f$ the solution is \f$t = -\exp((C(\nu) - \log F) / \nu)\f$ in closed form, because the term left out is below one rounding.
 
+When `d` declares `score_log_tail(y, upper)` and `score_log_tail_dk<K>(y, upper)`, as \ref distrib_transformed "transformed_distrib" does, `distrib_student_score()` and its derivatives read those members instead of the law's own cumulative tails. For a transformed law \f$Y = g(X)\f$, these members return the parent's own tails at \f$g^{-1}(y)\f$ over all values of \f$X\f$, so the score of \f$y\f$ is the score of \f$g^{-1}(y)\f$ under the parent, with the sign changed for a decreasing \f$g\f$. In a copula, the lost values of a margin therefore count as values beyond the end of its range.
+
 ## Derivatives
 
 Functions \ref laplace::distrib::distrib_student_score_d1 "distrib_student_score_d1()" to \ref laplace::distrib::distrib_student_score_d4 "distrib_student_score_d4()" take `d`, `y`, `nu`, `z` and the derivatives of lower order, and return a packed `sym_tensor<P + 1, K>`. The indices \f$0, \dots, P - 1\f$ are the parameters \f$\theta\f$ and the index \f$P\f$ is \f$\nu\f$.

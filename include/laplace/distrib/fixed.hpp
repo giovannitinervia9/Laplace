@@ -801,6 +801,8 @@ struct fixed_distrib<D, C...> : detail_fixed::forwarded_y_regularity<D, D::kind>
   LAPLACE_HD double support_lower() const { return parent.support_lower(); }
   /// \brief Upper end of the support, the parent's. \return The value.
   LAPLACE_HD double support_upper() const { return parent.support_upper(); }
+  /// \brief Whether the parent keeps a total mass below 1 (transformed_distrib). \return The answer.
+  LAPLACE_HD bool loses_mass() const { return distrib_loses_mass(parent); }
   /// \brief Rough location, for placing a quadrature. \return The parent's.
   LAPLACE_HD double center() const { return parent.center(); }
   /// \brief Rough spread, for placing a quadrature. \return The parent's.

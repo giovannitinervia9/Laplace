@@ -1599,4 +1599,47 @@ LAPLACE_HD sym_tensor<D::n_params, K> distrib_log_ccdf_dk(const D& d, double y) 
   }
 }
 
+namespace detail_generic {
+template <class D>
+concept has_loses_mass = requires(const D& d) { d.loses_mass(); };
+}  // namespace detail_generic
+
+/**
+ * \ingroup distrib_generic
+ * \brief Whether the distribution may keep a total mass below 1.
+ *
+ * Returns `d.loses_mass()` when the distribution provides that member, and `false` otherwise.
+ *
+ * \tparam D Distribution type.
+ * \param d Distribution object.
+ * \return `true` when the law may keep a total mass below 1, `false` otherwise.
+ * \see distrib_log_total_mass()
+ */
+template <class D>
+LAPLACE_HD bool distrib_loses_mass(const D& d) {
+  if constexpr (detail_generic::has_loses_mass<D>) {
+    return d.loses_mass();
+  } else {
+    (void)d;
+    return false;
+  }
+}
+
+/**
+ * \ingroup distrib_generic
+ * \brief Natural logarithm of the total mass kept by the distribution.
+ *
+ * Returns `distrib_log_cdf(d, d.support_upper())` when distrib_loses_mass(d) is `true`, and `0.0`
+ * otherwise.
+ *
+ * \tparam D Distribution type.
+ * \param d Distribution object.
+ * \return \f$\log M\f$ where \f$M \le 1\f$ is the total mass kept by \p d.
+ * \see distrib_loses_mass(), distrib_log_cdf()
+ */
+template <class D>
+LAPLACE_HD double distrib_log_total_mass(const D& d) {
+  return distrib_loses_mass(d) ? distrib_log_cdf(d, d.support_upper()) : 0.0;
+}
+
 }  // namespace laplace::distrib

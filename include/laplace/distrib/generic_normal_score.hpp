@@ -59,6 +59,28 @@ constexpr double half_log_2pi = 0.91893853320467274178;
 template <class D, int J, int K>
 concept has_logpdf_dy_dk = requires(const D& d, double y) { d.template logpdf_dy_dk<J, K>(y); };
 
+// a law whose score is read from other tails than its own: a transformed law that loses mass takes the score of X
+template <class D>
+concept has_score_log_tail = requires(const D& d, double y) { d.score_log_tail(y, false); };
+
+template <class D>
+LAPLACE_HD double score_log_tail(const D& d, double y, bool upper) {
+  if constexpr (has_score_log_tail<D>) {
+    return d.score_log_tail(y, upper);
+  } else {
+    return upper ? distrib_log_ccdf(d, y) : distrib_log_cdf(d, y);
+  }
+}
+
+template <int K, class D>
+LAPLACE_HD sym_tensor<D::n_params, K> score_log_tail_dk(const D& d, double y, bool upper) {
+  if constexpr (has_score_log_tail<D>) {
+    return d.template score_log_tail_dk<K>(y, upper);
+  } else {
+    return upper ? distrib_log_ccdf_dk<K>(d, y) : distrib_log_cdf_dk<K>(d, y);
+  }
+}
+
 template <int J, int K, class D>
 LAPLACE_HD sym_tensor<D::n_params, K> eval_logpdf_dy_dk(const D& d, double y) {
   if constexpr (has_logpdf_dy_dk<D, J, K>) {
@@ -94,12 +116,12 @@ LAPLACE_HD double distrib_normal_score(const D& d, double y) {
   if (y != y) return y;
   if (D::kind == distrib_kind::discrete ? y < d.support_lower() : y <= d.support_lower()) return -distrib_infinity;
   if (y >= d.support_upper()) return distrib_infinity;
-  const double lc = distrib_log_cdf(d, y);
+  const double lc = detail_normal_score::score_log_tail(d, y, false);
   if (lc <= detail_normal_score::log_half) {
     if (lc == -distrib_infinity) return -distrib_infinity;
     return math::Phi_inv_logp(lc);
   }
-  const double lu = distrib_log_ccdf(d, y);
+  const double lu = detail_normal_score::score_log_tail(d, y, true);
   if (lu == -distrib_infinity) return distrib_infinity;
   return -math::Phi_inv_logp(lu);
 }
@@ -125,7 +147,7 @@ LAPLACE_HD sym_tensor<D::n_params, 1> distrib_normal_score_d1(const D& d, double
   const double s = lower ? 1.0 : -1.0;
   const double t = s * z;
   const double L1 = math::log_Phi_d1(t);
-  const sym_tensor<P, 1> l1 = lower ? distrib_log_cdf_dk<1>(d, y) : distrib_log_ccdf_dk<1>(d, y);
+  const sym_tensor<P, 1> l1 = detail_normal_score::score_log_tail_dk<1>(d, y, !lower);
   sym_tensor<P, 1> out;
   for (int a = 0; a < P; ++a) out[a] = s * l1[a] / L1;
   return out;
@@ -154,7 +176,7 @@ LAPLACE_HD sym_tensor<D::n_params, 2> distrib_normal_score_d2(const D& d, double
   const double t = s * z;
   const double L1 = math::log_Phi_d1(t);
   const double L2 = math::log_Phi_d2(t);
-  const sym_tensor<P, 2> l2 = lower ? distrib_log_cdf_dk<2>(d, y) : distrib_log_ccdf_dk<2>(d, y);
+  const sym_tensor<P, 2> l2 = detail_normal_score::score_log_tail_dk<2>(d, y, !lower);
   double t1[P];
   for (int a = 0; a < P; ++a) t1[a] = s * z1[a];
   sym_tensor<P, 2> out;
@@ -193,7 +215,7 @@ LAPLACE_HD sym_tensor<D::n_params, 3> distrib_normal_score_d3(const D& d, double
   const double L1 = math::log_Phi_d1(t);
   const double L2 = math::log_Phi_d2(t);
   const double L3 = math::log_Phi_d3(t);
-  const sym_tensor<P, 3> l3 = lower ? distrib_log_cdf_dk<3>(d, y) : distrib_log_ccdf_dk<3>(d, y);
+  const sym_tensor<P, 3> l3 = detail_normal_score::score_log_tail_dk<3>(d, y, !lower);
   double t1[P];
   for (int a = 0; a < P; ++a) t1[a] = s * z1[a];
   double t2[P][P];
@@ -246,7 +268,7 @@ LAPLACE_HD sym_tensor<D::n_params, 4> distrib_normal_score_d4(const D& d, double
   const double L2 = math::log_Phi_d2(t);
   const double L3 = math::log_Phi_d3(t);
   const double L4 = math::log_Phi_d4(t);
-  const sym_tensor<P, 4> l4 = lower ? distrib_log_cdf_dk<4>(d, y) : distrib_log_ccdf_dk<4>(d, y);
+  const sym_tensor<P, 4> l4 = detail_normal_score::score_log_tail_dk<4>(d, y, !lower);
   double t1[P];
   for (int a = 0; a < P; ++a) t1[a] = s * z1[a];
   double t2[P][P];

@@ -206,13 +206,15 @@ bool model_check::check_law_properties(const distrib_description& law, const che
                  " and takes no transformation");
     } else if (check_map(*law.transformation, at)) {
       const auto [from, to] = detail_maps::map_domain(*law.transformation);
-      if (values.lower < from || values.upper > to) {
+      const double lo = std::max(values.lower, from);
+      const double hi = std::min(values.upper, to);
+      if (!(lo < hi)) {
         refuse(model_error_code::not_applicable, at,
                "the map " + quoted(law.transformation->name) + " takes " + value_interval{from, to}.text() +
-                   ", and the values of " + quoted(law.name) + " are " + values.text());
+                   ", and no value of " + quoted(law.name) + " is in it");
       } else {
-        const double a = detail_maps::map_value(*law.transformation, values.lower);
-        const double b = detail_maps::map_value(*law.transformation, values.upper);
+        const double a = detail_maps::map_value(*law.transformation, lo);
+        const double b = detail_maps::map_value(*law.transformation, hi);
         values.lower = std::min(a, b);
         values.upper = std::max(a, b);
       }

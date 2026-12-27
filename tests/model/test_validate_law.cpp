@@ -59,11 +59,12 @@ TEST_CASE("validate law: properties that a kind of law does not take") {
               "response: the truncation leaves no value to `gamma1`, whose values are numbers above 0");
   check_error(with_law("count", named_distrib("poisson").truncated({.above = 3.0, .below = 4.0})), code::outside_support,
               "response: the truncation leaves no value to `poisson`, whose values are integers from 0 on");
-  check_error(with_law("y", named_distrib("gaussian1").transformed(lm::log_map())), code::not_applicable,
-              "response: the map `log` takes numbers above 0, and the values of `gaussian1` are the real numbers");
+  check_valid(with_law("y", named_distrib("gaussian1").transformed(lm::log_map())));
+  check_error(with_law("y", named_distrib("gamma1").transformed(lm::upper_bounded_map(-1.0))), code::not_applicable,
+              "response: the map `upper_bounded` takes numbers below -1, and no value of `gamma1` is in it");
   check_error(with_law("y", named_distrib("gaussian1").transformed({"lgo", {}})), code::unknown_name,
-              "response: there is no map `lgo`; the maps are `log`, `logit`, `loglog`, `cloglog`, `sqrt`, "
-              "`asinh`, `atanh`, `power`, `probit`, `affine` and 10 more");
+              "response: there is no map `lgo`; the maps are `log`, `exp`, `logit`, `loglog`, `cloglog`, "
+              "`sqrt`, `asinh`, `atanh`, `power`, `probit` and 11 more");
   check_valid(with_law("count", named_distrib("poisson").inflated_at(0.0)));
   check_valid(with_law("y", named_distrib("gamma1").truncated({.below = 4.0})));
 }

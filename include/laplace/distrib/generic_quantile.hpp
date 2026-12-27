@@ -159,6 +159,16 @@ LAPLACE_HD double quantile_root(const D& d, double t, bool upper, double target)
   return ny > d.support_lower() && ny < d.support_upper() ? ny : y;
 }
 
+// the y with log F(y) = t (upper = false) or log S(y) = t (upper = true) of a law whose total mass is M <= 1: NaN when t > log M
+template <class D>
+LAPLACE_HD double quantile_root_kept(const D& d, double t, bool upper) {
+  const double lm = distrib_log_total_mass(d);
+  if (!(t < lm)) return t == lm ? (upper ? d.support_lower() : d.support_upper()) : math::detail::quiet_nan();
+  if (t <= lm + log_half) return quantile_root(d, t, upper, math::exp(t));
+  const double r = lm + log1mexp(t - lm);  // log(M - e^t), the other side
+  return quantile_root(d, r, !upper, math::exp(r));
+}
+
 // the smallest k of the support with log F(k) >= t (upper = false) or log(1 - F(k)) <= t (upper = true);
 // NaN when the search met a cumulative value that is NaN (a tail that did not converge)
 template <class D>
@@ -225,6 +235,7 @@ LAPLACE_HD double quantile_search(const D& d, double t, bool upper) {
  * - If \f$p = 0\f$, returns `d.support_lower()`.
  * - If \f$p = 1\f$, returns `d.support_upper()`.
  * - If \f$p < 0.0\f$, \f$p > 1.0\f$, or \f$p\f$ is NaN, returns quiet NaN.
+ * - For a distribution whose total mass is below 1, a level above the total mass gives quiet NaN.
  *
  * \par Measured accuracy
  * Worst error 31.9 (gcc), on gamma1(2, 0.3) at \f$p = 10^{-300}\f$, in units of the change of \f$y\f$ caused by one ulp of \f$y\f$ or of \f$p\f$ (the measure is defined on the module page), over 13 values of \f$p\f$ from \f$10^{-300}\f$ to \f$1 - 10^{-15}\f$ on gaussian1, laplace and gamma1.
@@ -234,6 +245,10 @@ LAPLACE_HD double quantile_search(const D& d, double t, bool upper) {
 template <class D>
 LAPLACE_HD double quantile_by_root(const D& d, double p) {
   if (!(p > 0.0)) return p == 0.0 ? d.support_lower() : math::detail::quiet_nan();
+  if (distrib_loses_mass(d)) {
+    if (!(p <= 1.0)) return math::detail::quiet_nan();
+    return detail_generic::quantile_root_kept(d, math::log(p), false);
+  }
   if (!(p < 1.0)) return p == 1.0 ? d.support_upper() : math::detail::quiet_nan();
   return p <= 0.5 ? detail_generic::quantile_root(d, math::log(p), false, p)
                   : detail_generic::quantile_root(d, Kokkos::log1p(-p), true, 1.0 - p);
@@ -254,6 +269,7 @@ LAPLACE_HD double quantile_by_root(const D& d, double p) {
  * - If \f$\log p = 0\f$, returns `d.support_upper()`.
  * - If \f$\log p\f$ is \f$-\infty\f$ (at most `-distrib_infinity`), returns `d.support_lower()`.
  * - If \f$\log p > 0.0\f$ or is NaN, returns quiet NaN.
+ * - For a distribution whose total mass is below 1, a level above the total mass gives quiet NaN.
  *
  * \par Measured accuracy
  * The same points and worst error as quantile_by_root(): 31.9 (gcc).
@@ -262,6 +278,11 @@ LAPLACE_HD double quantile_by_root(const D& d, double p) {
  */
 template <class D>
 LAPLACE_HD double quantile_by_root_from_log(const D& d, double log_p) {
+  if (distrib_loses_mass(d)) {
+    if (!(log_p <= 0.0)) return math::detail::quiet_nan();
+    if (!(log_p > -distrib_infinity)) return d.support_lower();
+    return detail_generic::quantile_root_kept(d, log_p, false);
+  }
   if (!(log_p < 0.0)) return log_p == 0.0 ? d.support_upper() : math::detail::quiet_nan();
   if (!(log_p > -distrib_infinity)) return d.support_lower();
   if (log_p <= detail_generic::log_half) return detail_generic::quantile_root(d, log_p, false, math::exp(log_p));
@@ -284,6 +305,7 @@ LAPLACE_HD double quantile_by_root_from_log(const D& d, double log_p) {
  * - If \f$\log q = 0\f$, returns `d.support_lower()`.
  * - If \f$\log q\f$ is \f$-\infty\f$ (at most `-distrib_infinity`), returns `d.support_upper()`.
  * - If \f$\log q > 0.0\f$ or is NaN, returns quiet NaN.
+ * - For a distribution whose total mass is below 1, a level above the total mass gives quiet NaN.
  *
  * \par Measured accuracy
  * The same worst error as quantile_by_root() for \f$p \ge 10^{-15}\f$, 31.9 (gcc); at \f$\log q = -50\f$ and \f$-300\f$ the tests check that \f$\log(1 - F)\f$ at the result equals \f$\log q\f$ to a relative \f$10^{-12}\f$.
@@ -292,6 +314,11 @@ LAPLACE_HD double quantile_by_root_from_log(const D& d, double log_p) {
  */
 template <class D>
 LAPLACE_HD double quantile_by_root_from_log_upper(const D& d, double log_q) {
+  if (distrib_loses_mass(d)) {
+    if (!(log_q <= 0.0)) return math::detail::quiet_nan();
+    if (!(log_q > -distrib_infinity)) return d.support_upper();
+    return detail_generic::quantile_root_kept(d, log_q, true);
+  }
   if (!(log_q < 0.0)) return log_q == 0.0 ? d.support_lower() : math::detail::quiet_nan();
   if (!(log_q > -distrib_infinity)) return d.support_upper();
   if (log_q <= detail_generic::log_half) return detail_generic::quantile_root(d, log_q, true, math::exp(log_q));

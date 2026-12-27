@@ -27,6 +27,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_double_double.cpp
   math/test_polygamma_dd.cpp
   bijector/test_scalar.cpp
+  bijector/test_scalar_exp.cpp
   bijector/test_affine.cpp
   bijector/test_shifted.cpp
   bijector/test_bounded.cpp
@@ -212,6 +213,9 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_student_score_weibull_student.cpp
   distrib/test_generic_atoms.cpp
   distrib/test_transformed.cpp
+  distrib/test_transformed_mass.cpp
+  distrib/test_transformed_mass_dk.cpp
+  distrib/test_transformed_uses.cpp
   distrib/test_fixed.cpp
   distrib/test_generic_prox.cpp
   distrib/test_mcp_scad.cpp

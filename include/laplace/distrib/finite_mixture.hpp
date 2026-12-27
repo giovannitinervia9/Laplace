@@ -297,15 +297,15 @@ struct finite_mixture_distrib : detail_finite_mixture::observation_regularity<D,
   LAPLACE_HD sym_tensor<n_params, 5> logpmf_d5(double y) const requires(D::kind == distrib_kind::discrete) { return logpmf_dk<5>(y); }
   LAPLACE_HD sym_tensor<n_params, 6> logpmf_d6(double y) const requires(D::kind == distrib_kind::discrete) { return logpmf_dk<6>(y); }
 
-  /// \f$\log F(y)\f$; above \f$-\log 2\f$ as \f$\log(1 - (1 - F))\f$, so that a value near 0 keeps its digits.
+  /// \f$\log F(y)\f$; above \f$-\log 2\f$ as \f$\log(1 - (1 - F))\f$ when the total mass is 1, so that a value near 0 keeps its digits, and directly when any component loses mass.
   LAPLACE_HD double log_cdf(double y) const requires(detail_finite_mixture::has_log_cdf<D>) {
     const double l = log_value<target::cdf>(y);
-    return l > -0.6931471805599453 ? Kokkos::log1p(-math::exp(log_value<target::ccdf>(y))) : l;
+    return l > -0.6931471805599453 && !loses_mass() ? Kokkos::log1p(-math::exp(log_value<target::ccdf>(y))) : l;
   }
-  /// \f$\log(1 - F(y))\f$; above \f$-\log 2\f$ as \f$\log(1 - F)\f$ read from \f$\log F\f$.
+  /// \f$\log(1 - F(y))\f$; above \f$-\log 2\f$ as \f$\log(1 - F)\f$ read from \f$\log F\f$ when the total mass is 1, and directly when any component loses mass.
   LAPLACE_HD double log_ccdf(double y) const requires(detail_finite_mixture::has_log_cdf<D>) {
     const double l = log_value<target::ccdf>(y);
-    return l > -0.6931471805599453 ? Kokkos::log1p(-math::exp(log_value<target::cdf>(y))) : l;
+    return l > -0.6931471805599453 && !loses_mass() ? Kokkos::log1p(-math::exp(log_value<target::cdf>(y))) : l;
   }
   /// \f$F(y)\f$.
   LAPLACE_HD double cdf(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return math::exp(log_cdf(y)); }
@@ -351,6 +351,12 @@ struct finite_mixture_distrib : detail_finite_mixture::observation_regularity<D,
     double s = component[0].support_upper();
     for (int k = 1; k < K; ++k) s = component[k].support_upper() > s ? component[k].support_upper() : s;
     return s;
+  }
+  /// \brief Whether any component keeps a total mass below 1 (transformed_distrib). \return `true` when any component loses mass.
+  LAPLACE_HD bool loses_mass() const {
+    for (int k = 0; k < K; ++k)
+      if (distrib_loses_mass(component[k])) return true;
+    return false;
   }
   /// \f$\sum_k \pi_k c_k\f$, with \f$c_k\f$ the components' centers.
   LAPLACE_HD double center() const {

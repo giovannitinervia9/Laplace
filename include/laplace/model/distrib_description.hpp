@@ -137,6 +137,9 @@ inline map_description identity_map() { return {"identity", {}}; }
 /// \brief \f$\log v\f$, for \f$v > 0\f$.
 inline map_description log_map() { return {"log", {}}; }
 /// \ingroup model_laws
+/// \brief \f$e^v\f$.
+inline map_description exp_map() { return {"exp", {}}; }
+/// \ingroup model_laws
 /// \brief \f$\log(v / (1 - v))\f$, for \f$0 < v < 1\f$.
 inline map_description logit_map() { return {"logit", {}}; }
 /// \ingroup model_laws

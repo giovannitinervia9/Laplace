@@ -24347,3 +24347,35 @@ Then 21 laws, one at a time beside a Gaussian one, correlation parameter 0.5, at
 **What it says.** No law has a wrong derivative at these points. The errors include those of the differences, so they bound the accuracy of the derivatives and do not measure it. With Gaussian laws `P` is quadratic in the coefficients and its orders 5 and 6 are 0 (from order 4 with gaussian3): there the computed numbers are rounding.
 
 **Open.** The time of the coded form against the typed one was not measured. CUDA was not run.
+
+## transformed_distrib: maps defined on a part of the parent's support (2026-12-26)
+
+**What.** `transformed(parent, map)` accepts a parent whose support is not inside the domain of the map g, for example a Gaussian through the logarithm. The values of X that g does not carry are lost: with D = [d1, d2] the closed domain of g, the law of Y = g(X) has total mass M = P(X in D, g(X) finite), and its density is not divided by M. `scalar_bijector_map::exp` is a map of its own.
+
+**How.** With [a, b] the parent's support clipped to D, F(y) = P(X in D, g(X) <= y) and S(y) = P(X in D, g(X) > y), so F + S = M: both are the log-probability of an interval of X, with its six orders, by the routine of `truncated_distrib`, less the mass of the atoms whose image is not finite. Below the support S = M, above it F = M. A quantile at p > M is NaN, so a draw by inversion is NaN with probability 1 - M. The map `exp` calls the functions of `log` with the two directions exchanged. Where nothing is lost (asked at run time, `loses_mass()`) the code is the one of before.
+
+What reads a tail as 1 minus the other, or a tail at an infinite end as 1, now reads M: `finite_mixture`, `truncated`, `unit_truncated`, `censored`. The normal and Student scores of a law that loses mass are those of X at the inverse image h(y), with the sign changed when g is decreasing, because F and S do not meet at a common median.
+
+**References.** `tools/reference/distrib_transformed_mass.py` (mpmath): 3584 values from the definition, probabilities as differences of the parent's cumulative function, derivatives by central differences at 1000 and 1200 bits. Five Gaussian laws (means -10 to 170) through `log` and through `inverse`, which is decreasing, and four gamma laws through `logit`.
+
+**Measured** (gcc, the same at 1 and 4 threads; units: 2^-52 max(1, |value|)):
+
+| check | Gaussian, log | Gaussian, inverse | gamma, logit |
+|---|---|---|---|
+| log-density | 4.3 | 4.7 | 2.0 |
+| log F | 3.0 | 1.0 | 1.7 |
+| log S | 5.0 | 2.5 | 4.7 |
+| log M | 0.7 | 0.7 | 2.2 |
+| derivatives of log F, log S, log M, orders 1 to 6, relative to the largest of the order | 1.1e-14 | 6.4e-15 | 2.4e-13 |
+| F + S - M | 1.6e-15 | 1.6e-15 | 2.2e-16 |
+| quantile of F(y) and of S(y) against y, each side, units below | 1.2, 0.8 | 1.2, 1.2 | 1.2, 1.5 |
+
+The quantile's error is in units of 2^-52 (max(1, |y|) + P max(1, |log P|) / f(y)), with P the probability given and f the density: the second term is what the rounding of log P moves, and for F the factor max(1, |log P|) is left out.
+
+The scores and their derivatives to order 4 equal those of X within 1.3e-16. At a lost mass of about 1e-64 (Gaussian with mean 170 and standard deviation 10 through `log`) the tails of the two routes, the law's own and the one of the scores, are equal. The first two derivatives of a truncated and of a censored law over a law that loses mass agree with differences within 3.5e-11. The Gaussian copula of (log X1, X2), where log loses the negative values of X1, has the density and the gradient of the copula of (X1, X2), up to the log-Jacobian, within 1.8e-16 (relative to the largest entry or to 1, whichever is larger), on both sides of the median.
+
+**Where nothing is lost** the outputs of 17 laws (values, derivatives in the parameters and in y, tails, quantiles, information, scores; maps, wrappers and atoms among them) are byte for byte those of the code before.
+
+**What was chosen.** The expected information stays the parent's, over all the values of X: it is that of Y only when nothing is lost. The expectations and the moments are not divided by M either. Truncating the parent to D before the transformation gives the law with total mass 1.
+
+**Open.** `fixed_distrib` and `finite_mixture_distrib` over a law that loses mass do not forward the scores of X, so as components of a copula their score jumps at the median. The time per call was not measured. CUDA was not run.

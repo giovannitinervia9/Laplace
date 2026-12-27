@@ -352,12 +352,11 @@ TEST_CASE("transformed: an atom inside a gaussian under a decreasing map") {
 }
 
 TEST_CASE("transformed: the refusals") {
-  // the normal's support is not inside the domain of log
-  CHECK_THROWS_AS(ld::transformed(ld::gaussian2_distrib{0.3, 0.64}, lb::scalar_bijector{lb::scalar_bijector_map::log}),
-                  std::invalid_argument);
-  // an atom at 0 has no finite image under log
+  // the values outside the domain of log are lost mass
+  CHECK_NOTHROW(ld::transformed(ld::gaussian2_distrib{0.3, 0.64}, lb::scalar_bijector{lb::scalar_bijector_map::log}));
+  // an atom at 0 has no finite image under log: lost mass
   const zag z{.parent = ld::gamma2_distrib{2.0, 0.5}, .atom_alr = {-1.0}, .point = {0.0}};
-  CHECK_THROWS_AS(ld::transformed(z, lb::scalar_bijector{lb::scalar_bijector_map::log}), std::invalid_argument);
+  CHECK_NOTHROW(ld::transformed(z, lb::scalar_bijector{lb::scalar_bijector_map::log}));
   // laplace1's kink at 1 and Yeo-Johnson's at 0 make two; shifted by one and carried through Yeo-Johnson
   // again, they land off 0 and the map adds its own, three non-smooth points (atoms are not kinks).
   // A distribution declares at most eight of them (distrib_kinks), so three are carried and the

@@ -206,8 +206,8 @@ TEST_CASE("block refusals: the compiled side") {
                 "set_block_covariance: the standard deviations must be positive and the correlation matrix positive definite",
                 [&] { lm::set_block_covariance(joint, {{1.0, 1.0}, {1.0, 2.0, 2.0, 1.0}}, free); });
   check_refused(code::unknown_name, "",
-                "there is no map `logg`; the maps are `log`, `logit`, `loglog`, `cloglog`, `power`, `sqrt`, `asinh`, "
-                "`atanh`, `probit`, `affine` and 10 more",
+                "there is no map `logg`; the maps are `log`, `logit`, `loglog`, `cloglog`, `exp`, `power`, `sqrt`, "
+                "`asinh`, `atanh`, `probit` and 11 more",
                 [] { lm::scalar_bijector_of({"logg", {}}); });
   check_refused(code::invalid_number, "", "the map `power`: it takes 1 numbers, not 0",
                 [] { lm::scalar_bijector_of({"power", {}}); });

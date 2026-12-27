@@ -30,6 +30,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/generic_cdf.hpp>
+#include <laplace/distrib/generic_normal_score.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/student_t1.hpp>
 #include <laplace/math/elementary.hpp>
@@ -133,11 +134,11 @@ LAPLACE_HD score_point point_at(double z) {
 template <class D>
 LAPLACE_HD score_point solve(const D& d, double y, double nu) {
   score_point p{true, 1.0, 0.0, 1.0, 0.0};
-  double l = distrib_log_cdf(d, y);
+  double l = detail_normal_score::score_log_tail(d, y, false);
   if (!(l <= log_half)) {
     p.lower = false;
     p.s = -1.0;
-    l = distrib_log_ccdf(d, y);
+    l = detail_normal_score::score_log_tail(d, y, true);
   }
   p.t = lower_quantile(l, nu, p.log_m);
   p.m = Kokkos::fmax(1.0, -p.t);
@@ -146,7 +147,7 @@ LAPLACE_HD score_point solve(const D& d, double y, double nu) {
 
 template <int K, class D>
 LAPLACE_HD sym_tensor<D::n_params, K> log_tail_dk(const D& d, double y, bool lower) {
-  return lower ? distrib_log_cdf_dk<K>(d, y) : distrib_log_ccdf_dk<K>(d, y);
+  return detail_normal_score::score_log_tail_dk<K>(d, y, !lower);
 }
 
 // the directions v_a and v_ab from the scaled derivatives u_a = z_a / m and u_ab = z_ab / m

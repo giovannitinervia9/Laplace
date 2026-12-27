@@ -1,7 +1,14 @@
 // A distribution carried through a fixed monotone map (laplace::distrib): the
 // law of Y = g(X), with X following a parent distribution and g a scalar
-// bijector (bijector/scalar.hpp). The plan is note/piano_wrapper.md section
-// 5quater, and the composition rule its section 5ter.
+// bijector (bijector/scalar.hpp).
+//
+// With D = [d1, d2] the closed domain of g and [a, b] the parent's support
+// clipped to D, values of X outside D and atoms whose image under g is not
+// finite are lost: the law keeps total mass M = P(X in D, g(X) finite) <= 1
+// and the density is not divided by M. F(y) = P(X in D, g(X) <= y) and
+// S(y) = P(X in D, g(X) > y), so F + S = M; a quantile above M and a draw
+// whose X lies outside D are NaN. Truncating the parent to the domain of g
+// before the transformation gives the law with total mass 1.
 //
 // With h = g^-1 the inverse map,
 //
@@ -18,12 +25,12 @@
 //
 //   d^K l / dtheta^K (y) = d^K l_X / dtheta^K (h(y)),    K = 1..6.
 //
-// The expected information and its derivatives are the parent's as well. For
-// any function a of the observation, E_Y[a(h(Y))] = E_X[a(X)], because Y = g(X)
-// and h(g(X)) = X; the observed derivatives in theta of l_Y at y are those of
-// l_X at h(y), so -E_Y[d^2 l_Y] = -E_X[d^2 l_X], and the same holds for every
-// expectation the derivatives of the information are made of. A parent's atom
-// keeps its mass under a bijection, so the argument covers a law with atoms too.
+// The expected information and its derivatives are the parent's, over all
+// values of X, those outside the domain of g included. When no mass is lost
+// they are those of Y: for any function a of the observation,
+// E_Y[a(h(Y))] = E_X[a(X)], because h(g(X)) = X, and the derivatives in theta
+// of l_Y at y are those of l_X at h(y). A parent's atom keeps its mass under a
+// bijection, so this covers a law with atoms too.
 //
 // Only the direction in y needs the chain rule. With x = h(y) and h^(m) the
 // derivatives of the inverse map, Faa di Bruno's formula gives, for J >= 1,
@@ -33,22 +40,25 @@
 //
 // with B_(J,k) the partial Bell polynomials of math/faa_di_bruno.hpp.
 //
-// The cumulative functions pass through with no difference formed. For an
-// increasing map F_Y(y) = F_X(h(y)) and 1 - F_Y(y) = 1 - F_X(h(y)). For a
-// decreasing map the two sides swap, F_Y(y) = P(X >= h(y)) and
-// 1 - F_Y(y) = P(X < h(y)), which differ from the parent's tails only by the
-// mass of an atom the parent may carry at h(y). The direction is read once, by
-// the builder, from the sign of g' at the parent's center, never from the
-// map's name. The quantile is g of the parent's quantile at p (increasing) or of
-// its upper quantile at p (decreasing).
+// When no mass is lost, the cumulative functions pass through with no
+// difference formed: for an increasing map F_Y(y) = F_X(h(y)) and
+// 1 - F_Y(y) = 1 - F_X(h(y)), while for a decreasing map the two sides swap,
+// F_Y(y) = P(X >= h(y)) and 1 - F_Y(y) = P(X < h(y)), differing from the
+// parent's tails only by the mass of an atom the parent may carry at h(y).
+// When mass is lost, F(y) and S(y) are evaluated on the clipped interval [a, b]
+// with lost atoms excluded, and the quantile is found by root finding (returning
+// NaN above M). The direction is read once, by the builder, from the sign of g'
+// at the parent's center (or at an interior point of (a, b) when the parent's
+// center lies outside it), never from the map's name.
 //
-// The builder transformed() refuses what is not a law, following the two other
-// wrappers: a parent whose support is not inside the domain of g, an atom whose
-// image is not finite, and a union of kinks in y longer than the two points
-// distrib_kinks holds; it also stores the images of the parent's atoms, which
-// the device then compares against instead of recomputing g(c), whose last bit
-// may differ there. The aggregate itself checks nothing, so that it can be built
-// inside a kernel; over a parent with atoms whoever builds it fills atom_image.
+// The builder transformed() refuses a parent whose support has no open interval
+// in common with the domain of g, a map whose derivative at the test point is
+// neither positive nor negative, and a union of kinks in y longer than the
+// eight points distrib_kinks holds; it also stores the images of the parent's
+// atoms (NaN when not finite), which the device compares against instead of
+// recomputing g(c), whose last bit may differ there. The aggregate itself
+// checks nothing, so that it can be built inside a kernel; over a parent with
+// atoms whoever builds it fills atom_image.
 #pragma once
 
 #include <laplace/bijector/scalar.hpp>
@@ -67,11 +77,34 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace laplace::distrib {
 
 namespace detail_transformed {
+
+// the parent under a type of its own, so that truncated_distrib may take a parent that is itself a truncation
+template <class D>
+struct window_parent : D {};
+template <class D>
+using windowed = std::conditional_t<detail_truncated::is_truncated<D>::value ||
+                                        detail_truncated::is_unit_truncated<D>::value,
+                                    window_parent<D>, D>;
+// an interval of X between a and b; an open end leaves out the atom sitting on it
+struct x_interval {
+  double a, b;
+  bool open_a, open_b, empty;
+};
+
+// an interior point of (a, b) and a width around it, used when the parent's center c is not strictly inside (a, b)
+LAPLACE_HD void interior_point_and_width(double c, double s, double a, double b, double& pt, double& width) {
+  const bool below = c <= a;
+  const double dist = below ? a - c : c - b;
+  const double t = Kokkos::fmin(s * s / (s + dist), 0.5 * (b - a));
+  pt = below ? a + t : b - t;
+  width = t;
+}
 
 // h^(k)(y) and d^k log |h'(y)| / dy^k, k = 1..6, through the bijector's one
 // function per order
@@ -111,9 +144,14 @@ LAPLACE_HD void add_faa_di_bruno(sym_tensor<D::n_params, K>& t, const D& p, doub
  * \ingroup distrib_transformed
  * \brief The law of \f$Y = g(X)\f$, with \f$X\f$ following a parent distribution and \f$g\f$ a fixed scalar bijector.
  *
- * Build it with transformed(), which checks that the parent's support lies in the domain of \f$g\f$ and reads the
- * direction of the map, and which fills the images of the parent's atoms; the aggregate itself checks nothing,
- * so that one built on the host can be copied into a kernel.
+ * Values of \f$X\f$ outside the closed domain \f$D\f$ of \f$g\f$ and atoms whose image is not finite are lost:
+ * the law keeps total mass \f$M = P(X \in D, g(X)\text{ finite}) \le 1\f$ and its density is not divided by \f$M\f$.
+ * A quantile above \f$M\f$ and a draw whose \f$X\f$ lies outside \f$D\f$ are NaN. Truncating the parent to the
+ * domain of \f$g\f$ before the transformation gives the law with total mass 1.
+ *
+ * Build it with transformed(), which checks that the parent's support and the domain of \f$g\f$ share an open
+ * interval, reads the direction of the map, and fills the images of the parent's atoms; the aggregate itself
+ * checks nothing, so that one built on the host can be copied into a kernel.
  * \tparam D Parent distribution type, continuous.
  */
 template <class D>
@@ -190,23 +228,37 @@ struct transformed_distrib {
   }
   /// \brief Whether \f$y\f$ lies in the closed support. \param y Observation point. \return The answer.
   LAPLACE_HD bool inside(double y) const { return y >= support_lower() && y <= support_upper(); }
+  /// \brief Whether the law may keep a total mass below 1 (parent support extending past the map's domain, or an atom whose image is not finite). \return The answer.
+  LAPLACE_HD bool loses_mass() const {
+    if (!(parent.support_lower() >= map.forward_domain_lower() &&
+          parent.support_upper() <= map.forward_domain_upper()))
+      return true;
+    for (int i = 0; i < n_atoms; ++i)
+      if (atom_image[i] != atom_image[i]) return true;
+    return false;
+  }
 
   /**
    * \brief Evaluates the log-density, or the log mass at the image of an atom.
    * \param y Observation point.
    * \return \f$\log f_X(h(y)) + \log|h'(y)|\f$; the parent's log mass at an atom's image; \f$-\infty\f$ outside
-   *         the support.
+   *         the support or at the preimage of a lost atom.
    */
   LAPLACE_HD double logpdf(double y) const {
     if (!inside(y)) return -distrib_infinity;
     if (at_atom(y)) return parent.logpdf(preimage(y));
-    return parent.logpdf(map.inverse(y)) + map.inverse_log_jacobian(y);
+    const double x = map.inverse(y);
+    if constexpr (n_atoms > 0) {
+      if (at_lost_atom(x)) return -distrib_infinity;
+    }
+    return parent.logpdf(x) + map.inverse_log_jacobian(y);
   }
 
   /**
    * \brief Evaluates the derivatives of order \f$K\f$ of the log-density in the parameters.
    *
-   * The parent's own, at \f$h(y)\f$: the Jacobian term carries no parameter. Zero outside the support.
+   * The parent's own, at \f$h(y)\f$: the Jacobian term carries no parameter. Zero outside the support or at the
+   * preimage of a lost atom.
    * \tparam K Derivative order, \f$1 \le K \le 6\f$.
    * \param y Observation point.
    * \return The packed symmetric tensor of order \f$K\f$.
@@ -215,7 +267,11 @@ struct transformed_distrib {
   LAPLACE_HD sym_tensor<n_params, K> logpdf_dk(double y) const {
     static_assert(K >= 1 && K <= 6, "orders one to six");
     if (!inside(y)) return sym_tensor<n_params, K>{};
-    return detail_generic::log_density_dk<K>(parent, preimage(y));
+    const double x = preimage(y);
+    if constexpr (n_atoms > 0) {
+      if (!at_atom(y) && at_lost_atom(x)) return sym_tensor<n_params, K>{};
+    }
+    return detail_generic::log_density_dk<K>(parent, x);
   }
 
   /// \brief First derivatives of the log-density. \param y Observation point. \return Order-1 tensor.
@@ -260,15 +316,16 @@ struct transformed_distrib {
   }
 
   /**
-   * \brief Evaluates \f$\log F(y)\f$ or \f$\log(1 - F(y))\f$.
+   * \brief Evaluates the parent's own tail at \f$h(y)\f$, over all values of \f$X\f$, those outside the domain of \f$g\f$ included.
    *
-   * The parent's own tail at \f$h(y)\f$, on the same side for an increasing map and on the other side for a
-   * decreasing one, where the mass of an atom at \f$h(y)\f$ moves to the side that holds it.
+   * On the same side for an increasing map and on the other side for a decreasing one, where the mass of an atom
+   * at \f$h(y)\f$ moves to the side that holds it. The normal and Student scores read it, so that the score of
+   * \f$Y\f$ is the score of \f$X\f$ (its opposite for a decreasing \f$g\f$).
    * \param y Observation point.
-   * \param upper_tail \c true for \f$\log(1 - F)\f$, \c false for \f$\log F\f$.
+   * \param upper_tail \c true for the upper tail, \c false for the lower tail.
    * \return The value.
    */
-  LAPLACE_HD double log_cdf_tail(double y, bool upper_tail) const {
+  LAPLACE_HD double score_log_tail(double y, bool upper_tail) const {
     if (y < support_lower()) return upper_tail ? 0.0 : -distrib_infinity;
     if (!(y < support_upper())) return upper_tail ? -distrib_infinity : 0.0;
     const double x = preimage(y);
@@ -279,27 +336,19 @@ struct transformed_distrib {
     return detail_truncated::log_combine_value(t, parent.logpdf(x), upper_tail);
   }
 
-  /// \brief Evaluates \f$\log F(y)\f$. \param y Observation point. \return The value.
-  LAPLACE_HD double log_cdf(double y) const { return log_cdf_tail(y, false); }
-  /// \brief Evaluates \f$\log(1 - F(y))\f$. \param y Observation point. \return The value.
-  LAPLACE_HD double log_ccdf(double y) const { return log_cdf_tail(y, true); }
-  /// \brief Evaluates \f$F(y)\f$. \param y Observation point. \return The value.
-  LAPLACE_HD double cdf(double y) const { return math::exp(log_cdf(y)); }
-  /// \brief Evaluates \f$1 - F(y)\f$. \param y Observation point. \return The value.
-  LAPLACE_HD double ccdf(double y) const { return math::exp(log_ccdf(y)); }
-
   /**
-   * \brief Evaluates the derivatives of order \f$K\f$ of \f$\log F\f$ or of \f$\log(1 - F)\f$.
+   * \brief Evaluates the derivatives of order \f$K\f$ of score_log_tail().
    *
-   * The parent's own, on the side log_cdf_tail() reads; at an atom's image under a decreasing map the sum or
-   * difference with the atom's mass, through the Bell relation of \ref distrib_generic. Zero outside the support.
+   * The parent's own tail derivatives at \f$h(y)\f$, over all values of \f$X\f$, those outside the domain of
+   * \f$g\f$ included; the normal and Student scores read it, so that the score of \f$Y\f$ is the score of \f$X\f$
+   * (its opposite for a decreasing \f$g\f$). Zero outside the support.
    * \tparam K Derivative order, \f$1 \le K \le 6\f$.
    * \param y Observation point.
-   * \param upper_tail \c true for \f$\log(1 - F)\f$, \c false for \f$\log F\f$.
+   * \param upper_tail \c true for the upper tail, \c false for the lower tail.
    * \return The packed symmetric tensor of order \f$K\f$.
    */
   template <int K>
-  LAPLACE_HD sym_tensor<n_params, K> log_cdf_tail_dk(double y, bool upper_tail) const {
+  LAPLACE_HD sym_tensor<n_params, K> score_log_tail_dk(double y, bool upper_tail) const {
     static_assert(K >= 1 && K <= 6, "orders one to six");
     sym_tensor<n_params, K> t;
     if (y < support_lower() || !(y < support_upper())) return t;
@@ -315,6 +364,45 @@ struct transformed_distrib {
     if (!(g.lv > -distrib_infinity)) return t;
     for (int i = 0; i < t.size; ++i) t[i] = g.t.v[g.t.offset(K) + i];
     return t;
+  }
+
+  /**
+   * \brief Evaluates \f$\log F(y)\f$ or \f$\log S(y)\f$, where \f$F(y) = P(X \in D, g(X) \le y)\f$ and \f$S(y) = P(X \in D, g(X) > y)\f$.
+   *
+   * When no mass is lost, equals score_log_tail(); otherwise evaluates the parent's mass on the clipped side with
+   * lost atoms excluded.
+   * \param y Observation point.
+   * \param upper_tail \c true for \f$\log S\f$, \c false for \f$\log F\f$.
+   * \return The value.
+   */
+  LAPLACE_HD double log_cdf_tail(double y, bool upper_tail) const {
+    return loses_mass() ? kept_log_tail(y, upper_tail) : score_log_tail(y, upper_tail);
+  }
+
+  /// \brief Evaluates \f$\log F(y)\f$. \param y Observation point. \return The value.
+  LAPLACE_HD double log_cdf(double y) const { return log_cdf_tail(y, false); }
+  /// \brief Evaluates \f$\log S(y)\f$. \param y Observation point. \return The value.
+  LAPLACE_HD double log_ccdf(double y) const { return log_cdf_tail(y, true); }
+  /// \brief Evaluates \f$F(y)\f$. \param y Observation point. \return The value.
+  LAPLACE_HD double cdf(double y) const { return math::exp(log_cdf(y)); }
+  /// \brief Evaluates \f$S(y)\f$. \param y Observation point. \return The value.
+  LAPLACE_HD double ccdf(double y) const { return math::exp(log_ccdf(y)); }
+
+  /**
+   * \brief Evaluates the derivatives of order \f$K\f$ of \f$\log F\f$ or of \f$\log S\f$.
+   *
+   * When no mass is lost, equals score_log_tail_dk(); otherwise evaluates the derivatives on the clipped side
+   * with lost atoms excluded. Outside the support, those of \f$\log M\f$ on the side that holds the whole mass and
+   * zero on the other.
+   * \tparam K Derivative order, \f$1 \le K \le 6\f$.
+   * \param y Observation point.
+   * \param upper_tail \c true for \f$\log S\f$, \c false for \f$\log F\f$.
+   * \return The packed symmetric tensor of order \f$K\f$.
+   */
+  template <int K>
+  LAPLACE_HD sym_tensor<n_params, K> log_cdf_tail_dk(double y, bool upper_tail) const {
+    static_assert(K >= 1 && K <= 6, "orders one to six");
+    return loses_mass() ? kept_log_tail_dk<K>(y, upper_tail) : score_log_tail_dk<K>(y, upper_tail);
   }
 
   /// \brief First derivatives of \f$\log F\f$. \param y Observation point. \return Order-1 tensor.
@@ -345,48 +433,50 @@ struct transformed_distrib {
   /**
    * \brief Evaluates the quantile \f$F^{-1}(p)\f$.
    *
-   * \f$g\f$ of the parent's quantile at \f$p\f$ for an increasing map; for a decreasing one \f$g\f$ of the
-   * parent's upper quantile at \f$\log p\f$, so that a small \f$p\f$ is not lost in \f$1 - p\f$; where
-   * \f$p\f$ falls in an atom's jump that quantile is the atom point.
+   * When no mass is lost, \f$g\f$ of the parent's quantile at \f$p\f$ for an increasing map, or \f$g\f$ of the
+   * parent's upper quantile at \f$\log p\f$ for a decreasing map, so that a small \f$p\f$ is not lost in
+   * \f$1 - p\f$; where \f$p\f$ falls in an atom's jump that quantile is the atom point. When mass is lost, solved by quantile_by_root(),
+   * which returns quiet NaN for \f$p\f$ above the total mass \f$M\f$.
    * \param p Probability in \f$[0, 1]\f$.
-   * \return The quantile.
+   * \return The quantile, or quiet NaN above the total mass \f$M\f$.
    */
   LAPLACE_HD double quantile(double p) const {
     if (!(p > 0.0)) return p == 0.0 ? support_lower() : math::detail::quiet_nan();
+    if (loses_mass()) return quantile_by_root(*this, p);
     if (!(p < 1.0)) return p == 1.0 ? support_upper() : math::detail::quiet_nan();
     if (!decreasing) return map.forward(distrib_quantile(parent, p));
     return map.forward(distrib_quantile_from_log_upper(parent, math::log(p)));
   }
 
   /**
-   * \brief The expected information, the parent's: an expectation over \f$Y\f$ of a function of \f$h(Y)\f$ is
-   * the same expectation over \f$X\f$.
+   * \brief The expected information of \f$X\f$, over all its values, those outside the domain of \f$g\f$ included.
    * \return The parent's member, or the generic route over the parent.
    */
   LAPLACE_HD sym_tensor<n_params, 2> expected_info() const { return distrib_expected_info<0>(parent); }
-  /// \brief Derivatives of order 1 of the expected information, the parent's. \return The tensor.
+  /// \brief Derivatives of order 1 of the expected information of \f$X\f$, over all its values, those outside the domain of \f$g\f$ included. \return The tensor.
   LAPLACE_HD expected_info_tensor<n_params, 1> expected_info_d1() const { return distrib_expected_info<1>(parent); }
-  /// \brief Derivatives of order 2 of the expected information, the parent's. \return The tensor.
+  /// \brief Derivatives of order 2 of the expected information of \f$X\f$, over all its values, those outside the domain of \f$g\f$ included. \return The tensor.
   LAPLACE_HD expected_info_tensor<n_params, 2> expected_info_d2() const { return distrib_expected_info<2>(parent); }
-  /// \brief Derivatives of order 3 of the expected information, the parent's. \return The tensor.
+  /// \brief Derivatives of order 3 of the expected information of \f$X\f$, over all its values, those outside the domain of \f$g\f$ included. \return The tensor.
   LAPLACE_HD expected_info_tensor<n_params, 3> expected_info_d3() const { return distrib_expected_info<3>(parent); }
-  /// \brief Derivatives of order 4 of the expected information, the parent's. \return The tensor.
+  /// \brief Derivatives of order 4 of the expected information of \f$X\f$, over all its values, those outside the domain of \f$g\f$ included. \return The tensor.
   LAPLACE_HD expected_info_tensor<n_params, 4> expected_info_d4() const { return distrib_expected_info<4>(parent); }
 
   /**
    * \brief Position of atom \f$i\f$, the image of the parent's.
    * \param i Atom index.
-   * \return \f$g\f$ of the parent's atom position.
+   * \return \f$g\f$ of the parent's atom position, or NaN when the image is not finite.
    */
   LAPLACE_HD double atom_point(int i) const requires(distrib_n_atoms<D>() > 0) {
     return atom_image[i];
   }
   /**
-   * \brief Log mass on atom \f$i\f$, the parent's: a bijection carries the mass unchanged.
+   * \brief Log mass on atom \f$i\f$, the parent's, or \f$-\infty\f$ when the atom's image is not finite.
    * \param i Atom index.
-   * \return The parent's log mass.
+   * \return The parent's log mass, or \f$-\infty\f$ when lost.
    */
   LAPLACE_HD double atom_log_mass(int i) const requires(distrib_n_atoms<D>() > 0) {
+    if (atom_image[i] != atom_image[i]) return -distrib_infinity;
     return distrib_atom_log_mass(parent, i);
   }
 
@@ -420,18 +510,26 @@ struct transformed_distrib {
     if (x == map.forward_domain_upper()) return decreasing ? map.inverse_domain_lower() : map.inverse_domain_upper();
     return map.forward(x);
   }
-  /// \brief Lower end of the support. \return The image of the parent's lower end, or of its upper end when \f$g\f$ decreases.
+  /// \brief Lower end of the support. \return The image of the kept lower end, or of the kept upper end when \f$g\f$ decreases.
   LAPLACE_HD double support_lower() const {
-    return end_image(decreasing ? parent.support_upper() : parent.support_lower());
+    return end_image(decreasing ? kept_upper() : kept_lower());
   }
-  /// \brief Upper end of the support. \return The image of the parent's upper end, or of its lower end when \f$g\f$ decreases.
+  /// \brief Upper end of the support. \return The image of the kept upper end, or of the kept lower end when \f$g\f$ decreases.
   LAPLACE_HD double support_upper() const {
-    return end_image(decreasing ? parent.support_lower() : parent.support_upper());
+    return end_image(decreasing ? kept_lower() : kept_upper());
   }
-  /// \brief Rough location, for placing a quadrature. \return \f$g\f$ of the parent's.
-  LAPLACE_HD double center() const { return map.forward(parent.center()); }
-  /// \brief Rough spread, for placing a quadrature. \return The parent's, pushed to first order: times \f$|g'|\f$ at its center.
-  LAPLACE_HD double scale() const { return parent.scale() * Kokkos::fabs(map.forward_d1(parent.center())); }
+  /// \brief Rough location, for placing a quadrature. \return \f$g\f$ of the parent's center, or of an interior point of the kept interval when the law loses mass and the parent's center lies outside it.
+  LAPLACE_HD double center() const {
+    double pt, width;
+    eval_center_scale(pt, width);
+    return map.forward(pt);
+  }
+  /// \brief Rough spread, for placing a quadrature. \return The parent's scale (or the width at the interior point), pushed to first order: times \f$|g'|\f$ at that point.
+  LAPLACE_HD double scale() const {
+    double pt, width;
+    eval_center_scale(pt, width);
+    return width * Kokkos::fabs(map.forward_d1(pt));
+  }
 
   /**
    * \brief Writes every non-smooth point of \f$\log f\f$ in \f$y\f$: the images of the parent's, then the map's own.
@@ -452,7 +550,10 @@ struct transformed_distrib {
       order = o < order ? o : order;
     };
     const distrib_kinks pk = parent.y_kinks();
-    for (int i = 0; i < pk.count; ++i) add(map.forward(pk.point[i]), pk.continuous_order);
+    for (int i = 0; i < pk.count; ++i) {
+      const double img = map.forward(pk.point[i]);
+      if (img == img) add(img, pk.continuous_order);
+    }
     const bijector::bijector_kinks mk = map.inverse_kinks();
     for (int i = 0; i < mk.count; ++i) add(mk.point[i], mk.continuous_order);
     for (int i = 1; i < n; ++i)
@@ -482,16 +583,111 @@ struct transformed_distrib {
    * \return The parent's, at \f$h(y)\f$.
    */
   LAPLACE_HD distrib_kinks param_kinks(int j, double y) const { return parent.param_kinks(j, preimage(y)); }
+
+ private:
+  LAPLACE_HD double kept_lower() const { return Kokkos::fmax(parent.support_lower(), map.forward_domain_lower()); }
+  LAPLACE_HD double kept_upper() const { return Kokkos::fmin(parent.support_upper(), map.forward_domain_upper()); }
+
+  LAPLACE_HD bool at_lost_atom(double x) const {
+    for (int i = 0; i < n_atoms; ++i)
+      if (atom_image[i] != atom_image[i] && x == distrib_atom_point(parent, i)) return true;
+    return false;
+  }
+
+  LAPLACE_HD void eval_center_scale(double& pt, double& width) const {
+    const double c = parent.center(), s = parent.scale();
+    const double a = kept_lower(), b = kept_upper();
+    if (loses_mass() && !(c > a && c < b)) {
+      detail_transformed::interior_point_and_width(c, s, a, b, pt, width);
+    } else {
+      pt = c;
+      width = s;
+    }
+  }
+
+  LAPLACE_HD detail_transformed::x_interval side(double y, bool upper) const {
+    const double a = kept_lower(), b = kept_upper();
+    if (y < support_lower()) return {a, b, false, false, !upper};
+    if (!(y < support_upper())) return {a, b, false, false, upper};
+    double x = preimage(y);
+    x = x < a ? a : (x > b ? b : x);
+    if (upper != decreasing) return {x, b, !decreasing, false, false};
+    return {a, x, false, decreasing, false};
+  }
+
+  LAPLACE_HD truncated_distrib<detail_transformed::windowed<D>> kept_window(
+      const detail_transformed::x_interval& s) const {
+    bool lo_open = s.open_a;
+    if constexpr (n_atoms > 0) {
+      for (int i = 0; i < n_atoms; ++i)
+        if (atom_image[i] != atom_image[i] && distrib_atom_point(parent, i) == s.a) lo_open = true;
+    }
+    return truncated_distrib<detail_transformed::windowed<D>>{
+        .parent = detail_transformed::windowed<D>{parent},
+        .lower = s.a,
+        .upper = s.b,
+        .lower_open = lo_open};
+  }
+
+  LAPLACE_HD bool subtract_atom(int i, const detail_transformed::x_interval& s) const {
+    const double c = distrib_atom_point(parent, i);
+    const bool lost = atom_image[i] != atom_image[i];
+    return c > s.a && ((lost && c < s.b) || (c == s.b && (lost || s.open_b)));
+  }
+
+  LAPLACE_HD double kept_log_tail(double y, bool upper) const {
+    const detail_transformed::x_interval s = side(y, upper);
+    if (s.empty || !(s.a <= s.b)) return -distrib_infinity;
+    const auto w = kept_window(s);
+    double m = w.log_norm();
+    if (m != m) return m;
+    if constexpr (n_atoms > 0) {
+      for (int i = 0; i < n_atoms; ++i) {
+        if (subtract_atom(i, s)) m = detail_truncated::log_combine_value(m, distrib_atom_log_mass(parent, i), true);
+      }
+    }
+    return m;
+  }
+
+  template <int K>
+  LAPLACE_HD sym_tensor<n_params, K> kept_log_tail_dk(double y, bool upper) const {
+    sym_tensor<n_params, K> t;
+    const detail_transformed::x_interval s = side(y, upper);
+    if (s.empty || !(s.a <= s.b)) return t;
+    const auto w = kept_window(s);
+    auto g = w.template log_norm_term<K>();
+    if (g.lv == g.lv) {
+      if constexpr (n_atoms > 0) {
+        for (int i = 0; i < n_atoms; ++i) {
+          if (subtract_atom(i, s)) {
+            g = detail_truncated::log_combine(g, detail_truncated::value_term<K>(parent, distrib_atom_point(parent, i)),
+                                              true);
+          }
+        }
+      }
+    }
+    if (g.lv != g.lv) {
+      for (int i = 0; i < t.size; ++i) t[i] = g.lv;
+      return t;
+    }
+    if (!(g.lv > -distrib_infinity)) return t;
+    for (int i = 0; i < t.size; ++i) t[i] = g.t.v[g.t.offset(K) + i];
+    return t;
+  }
 };
 
 /**
  * \ingroup distrib_transformed
- * \brief Builds the law of \f$g(X)\f$, checking that it is one.
+ * \brief Builds the law of \f$g(X)\f$, checking that the parent's support and the domain of \f$g\f$ share an open interval.
  *
- * Refuses a parent whose support is not inside the closed domain of \f$g\f$, a map that is not strictly monotone
- * at the parent's center, an atom whose image is not finite, and more than two non-smooth points in \f$y\f$
- * (those of the parent carried through \f$g\f$ together with the map's own), which is all that distrib_kinks
- * holds.
+ * Values of \f$X\f$ outside the closed domain \f$D\f$ of \f$g\f$ and atoms whose image is not finite are lost:
+ * the law keeps total mass \f$M = P(X \in D, g(X)\text{ finite}) \le 1\f$ and its density is not divided by \f$M\f$.
+ * A quantile above \f$M\f$ and a draw whose \f$X\f$ lies outside \f$D\f$ are NaN. Truncating the parent to the
+ * domain of \f$g\f$ before the transformation gives the law with total mass 1.
+ *
+ * Refuses a parent whose support and the closed domain of \f$g\f$ have no open interval in common, a map that is
+ * not strictly monotone at the test point, and more than eight non-smooth points in \f$y\f$ (those of the parent
+ * carried through \f$g\f$ together with the map's own), which is all that distrib_kinks holds.
  * \tparam D Parent distribution type, continuous.
  * \param parent The wrapped distribution.
  * \param map The map \f$g\f$, with its parameters fixed.
@@ -502,20 +698,23 @@ template <class D>
 transformed_distrib<D> transformed(const D& parent, const bijector::scalar_bijector& map) {
   const double lo = parent.support_lower(), hi = parent.support_upper();
   const double dlo = map.forward_domain_lower(), dhi = map.forward_domain_upper();
-  if (!(lo >= dlo && hi <= dhi))
+  const double a = std::fmax(lo, dlo), b = std::fmin(hi, dhi);
+  if (!(a < b))
     throw std::invalid_argument("transformed: the parent's support [" + std::to_string(lo) + ", " +
-                                std::to_string(hi) + "] is not inside the domain [" + std::to_string(dlo) + ", " +
-                                std::to_string(dhi) + "] of the map");
-  const double slope = map.forward_d1(parent.center());
+                                std::to_string(hi) + "] and the domain [" + std::to_string(dlo) + ", " +
+                                std::to_string(dhi) + "] of the map have no interval in common");
+  transformed_distrib<D> t{.parent = parent, .map = map, .decreasing = false};
+  for (int i = 0; i < distrib_n_atoms<D>(); ++i) {
+    const double img = map.forward(distrib_atom_point(parent, i));
+    t.atom_image[i] = std::isfinite(img) ? img : math::detail::quiet_nan();
+  }
+  double pt = parent.center(), width = parent.scale();
+  if (t.loses_mass() && !(pt > a && pt < b)) detail_transformed::interior_point_and_width(pt, width, a, b, pt, width);
+  const double slope = map.forward_d1(pt);
   if (!(slope > 0.0 || slope < 0.0))
-    throw std::invalid_argument("transformed: the map's derivative at the parent's center is " + std::to_string(slope) +
-                                ", so its direction cannot be read there");
-  transformed_distrib<D> t{.parent = parent, .map = map, .decreasing = slope < 0.0};
-  for (int i = 0; i < distrib_n_atoms<D>(); ++i) t.atom_image[i] = map.forward(distrib_atom_point(parent, i));
-  for (int i = 0; i < distrib_n_atoms<D>(); ++i)
-    if (!std::isfinite(t.atom_image[i]))
-      throw std::invalid_argument("transformed: the parent's atom at " + std::to_string(distrib_atom_point(parent, i)) +
-                                  " has no finite image under the map");
+    throw std::invalid_argument("transformed: the map's derivative at " + std::to_string(pt) + " is " +
+                                std::to_string(slope) + ", so its direction cannot be read there");
+  t.decreasing = slope < 0.0;
   double p[16];
   int order;
   const int n = t.all_y_kinks(p, order);

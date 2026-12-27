@@ -145,12 +145,12 @@ struct y_free_values {
   log_term<Q, N> z;
 };
 
-// log F(y) (upper = false) or log(1 - F(y)) of the parent, an infinite end read
-// as its limit
+// log F(y) (upper = false) or log S(y) of the parent, an infinite end read as
+// its limit (the log of the total mass for a parent that loses mass)
 template <class D>
 LAPLACE_HD double tail_value(const D& p, double y, bool upper) {
-  if (y == distrib_infinity) return upper ? -distrib_infinity : 0.0;
-  if (y == -distrib_infinity) return upper ? 0.0 : -distrib_infinity;
+  if (y == distrib_infinity) return upper ? -distrib_infinity : distrib_log_total_mass(p);
+  if (y == -distrib_infinity) return upper ? distrib_log_total_mass(p) : -distrib_infinity;
   return upper ? distrib_log_ccdf(p, y) : distrib_log_cdf(p, y);
 }
 

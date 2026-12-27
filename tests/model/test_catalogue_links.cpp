@@ -18,6 +18,7 @@ namespace {
 scalar_bijector bijector_of(const lm::map_description& map) {
   if (map.name == "identity") return {scalar_bijector_map::identity};
   if (map.name == "log") return {scalar_bijector_map::log};
+  if (map.name == "exp") return {scalar_bijector_map::exp};
   if (map.name == "logit") return {scalar_bijector_map::logit};
   if (map.name == "lower_bounded") return scalar_bijector::lower_bounded(map.numbers.at(0));
   if (map.name == "upper_bounded") return scalar_bijector::upper_bounded(map.numbers.at(0));

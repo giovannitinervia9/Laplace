@@ -46,7 +46,9 @@ derivatives to order 6 (`log_cdf_dk<N>()`, `log_ccdf_dk<N>()` and the `_d1` to `
 \f$\ell_k\f$ the component's log cumulative, and `quantile()`, by the generic root search for a continuous family and
 the generic search for a discrete one (\ref distrib_generic "the generic routes"). When \f$\log F(y)\f$ lies above
 \f$-\log 2\f$ it is computed as \f$\log(1 - (1 - F(y)))\f$ from \f$\log(1 - F(y))\f$, so a value close to zero keeps
-its digits; \f$\log(1 - F(y))\f$ is computed the same way from \f$\log F(y)\f$.
+its digits; \f$\log(1 - F(y))\f$ is computed the same way from \f$\log F(y)\f$. The law also declares `loses_mass()`;
+when any component loses mass, `log_cdf()` and `log_ccdf()` return the log-sum-exp of the components' own values at
+every level without forming \f$1 - e^{\ell}\f$ from the other side, which assumes \f$F + S = 1\f$.
 
 `support_lower()` and `support_upper()` are the least and the largest of the components' bounds. `center()` is
 \f$\sum_k \pi_k c_k\f$ and `scale()` is \f$\bigl(\sum_k \pi_k (s_k^2 + (c_k - c)^2)\bigr)^{1/2}\f$, where \f$c_k\f$ and

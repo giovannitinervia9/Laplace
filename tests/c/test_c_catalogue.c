@@ -86,7 +86,7 @@ int main(void) {
   numbers = column(t, "maps", "numbers", &n);
   lower = column(t, "maps", "lower", &n);
   upper = column(t, "maps", "upper", &n);
-  CHECK(n == 20);
+  CHECK(n == 21);
   for (i = found = 0; i < n; ++i) {
     if (strcmp(names.texts[i], "log") == 0)
       CHECK(numbers.numbers[i] == 0 && lower.numbers[i] == 0 && upper.numbers[i] == HUGE_VAL), ++found;
