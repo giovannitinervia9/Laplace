@@ -24675,3 +24675,51 @@ The last two rows have the tolerance of the outer search at 1e-14. At its defaul
 The pass of order four skips the entries of the coordinates that the matrix of the determinant leaves out, so not those of a counted coordinate, although the inner fit holds it. The blocks of a small model take a route that skips nothing; the 70 coordinates make the case take the other. If the pass skipped every held coordinate, the Hessian of that case would differ from mpmath by 9.0e-5 to 0.74, relative, while the value and the gradient would stay right.
 
 **Tests.** `tests/engine/test_counted_coordinate.cpp`, `tests/engine/test_common_break_points_counted.cpp`; reference `tools/reference/engine_counted_coordinate.py`. CUDA was not run; the criterion's algebra is on the host.
+
+## The search for common break-points tries every place of a jump (2026-12-27)
+
+**What.** `find_common_break_points()` took out one break-point at a time and fitted it at the five places that the score scan ranks first at the fit without the change. For a jump in the log of a scale the lowest place was often not among them: the scan is a quadratic approximation at the wrong coefficients.
+
+**How, a jump** (kinds `jump` and `slope_and_jump`). At a fit with the change at psi, hold every coefficient. A row has the predictor without the change when z <= v and with delta (z - psi) + gamma when z > v, so two log-densities a row, and one running sum from each end over the sorted z, give the loss of every place v. The best five are fitted, and the ranking is repeated from the best of them while F falls. The rankings start from the present fit, from the five places of the scan and from the three quartiles of the possible places. The penalties of the coefficients are left out of the ranking; the fits decide. A law without the values of its units keeps the places of the scan and the quartiles.
+
+**How, a slope.** Its two values a row depend on v, so the running sums do not serve. It is settled from the five places of the scan and from the three quartiles, each to its own minimum.
+
+**Against the fit of every place.** Simulated samples, z uniform within equal cells of (0, 10), gcc; the share of samples whose objective ends more than 1e-6 above the lowest over all the places, the largest excess, and the mean number of fits. The same samples before and after.
+
+| Change | size | rows | samples | above, before | after | largest excess, before | after | fits, before | after |
+|---|---|---|---|---|---|---|---|---|---|
+| jump, log sigma | 0.25 | 200 | 200 | 9.0% | 3.0% | 2.84 | 2.84 | 14.0 | 16.3 |
+| jump, log of a gamma dispersion | 0.25 | 200 | 200 | 16.0% | 9.5% | 4.71 | 4.71 | 14.0 | 18.3 |
+| jump, log of a Poisson mean | 0.25 | 200 | 200 | 0.0% | 0.0% | 0 | 0 | 14.0 | 15.8 |
+| jump, log sigma | 0.50 | 200 | 200 | 8.5% | 0.0% | 2.62 | 0 | 14.0 | 14.7 |
+| jump, log of a gamma dispersion | 0.50 | 200 | 200 | 13.0% | 5.0% | 3.42 | 2.40 | 14.0 | 15.9 |
+| jump, log of a Poisson mean | 0.50 | 200 | 200 | 0.5% | 0.0% | 0.54 | 0 | 14.0 | 13.7 |
+| jump, log sigma | 1.30 | 200 | 200 | 36.0% | 0.0% | 20.27 | 0 | 14.0 | 14.6 |
+| jump, log of a gamma dispersion | 1.30 | 200 | 200 | 16.5% | 0.0% | 3.72 | 0 | 14.0 | 14.4 |
+| jump, log of a Poisson mean | 1.30 | 200 | 200 | 5.0% | 0.0% | 0.23 | 0 | 14.0 | 14.1 |
+| jump, log sigma | 2.50 | 200 | 200 | 52.0% | 0.0% | 100.21 | 0 | 14.0 | 14.8 |
+| jump, log of a gamma dispersion | 2.50 | 200 | 200 | 32.0% | 0.0% | 69.23 | 0 | 14.0 | 14.2 |
+| jump, log of a Poisson mean | 2.50 | 200 | 200 | 0.5% | 0.0% | 8.76 | 0 | 11.2 | 13.9 |
+| slope, log sigma | 0.25 | 100 | 100 | 15.0% | 8.0% | 4.97 | 4.97 | 46.2 | 94.7 |
+| slope, Gaussian mean | 0.25 | 100 | 100 | 5.0% | 4.0% | 0.0002 | 0 | 31.3 | 88.2 |
+| slope, log sigma | 0.50 | 100 | 100 | 13.0% | 5.0% | 7.50 | 7.48 | 41.4 | 85.1 |
+| slope, Gaussian mean | 0.50 | 100 | 100 | 0.0% | 0.0% | 0 | 0 | 27.1 | 83.7 |
+| slope, log sigma | 1.00 | 100 | 100 | 28.0% | 5.0% | 30.10 | 1.93 | 26.7 | 80.1 |
+| slope, Gaussian mean | 1.00 | 100 | 100 | 1.0% | 0.0% | 0.0065 | 0 | 22.9 | 61.2 |
+| two jumps, log sigma | 0.50 | 60 | 60 | 48.3% | 31.7% | 8.31 | 8.10 | 34.6 | 50.8 |
+| two jumps, log sigma | 1.30 | 60 | 60 | 31.7% | 0.0% | 3.02 | 0 | 32.8 | 49.8 |
+| two jumps, log sigma | 2.50 | 60 | 60 | 65.0% | 0.0% | 20.49 | 0 | 31.8 | 51.8 |
+
+No fit failed. The jumps in a Gaussian mean, one or two, end at the lowest place in every sample, before and after. In 1 sample of 100, for each of the two slopes of size 0.25, before and after, the search ends below the lowest of the places fitted one by one.
+
+**Time.** One thread, 200 rows, with other programs running, so only the ratio is given: a jump takes 1.5 to 1.9 times the time of before, two jumps 2.2 to 2.6, a slope 2.5 to 3.2.
+
+**Left out.**
+- Seven starts instead of three: 1 to 3 points in four of sixteen lines, for 13 to 60 per cent more fits.
+- A ranking of the places of a slope at the final fit: at most 2 points in a model of the search on simulated data.
+
+**Known limits.** The search does not guarantee the lowest place. It misses weak changes in the log of a scale: a jump of 0.25 or 0.5 in up to 9.5 per cent of the samples, a slope in 5 to 8, two jumps of 0.5 in 60 rows in 32. Two break-points taken together are still placed by the scan alone. With two jumps in the model and one of 1.3 in the data (40 rows, 10 samples) the search ends above the lowest place in 2 samples, by up to 3.1 in F, against 3 before: a likelihood ratio between k and k + 1 jumps in the log of a scale can be too small by twice that.
+
+**Result.** `places_tried` counts the different places fitted in the last trial of one break-point; the other places were at most ranked.
+
+**Tests.** `tests/engine/test_common_break_points_lowest.cpp`: a jump and a slope in the log standard deviation, 200 rows, and two jumps, 60 rows, ten samples each: the number of samples above the lowest of the fits from every place (every eighth for the slope). None is above, with two jumps in the model and in the data too; with one of them in the data, 40 rows, 2 of 10, by at most 3.11. With the search of before 2, 2, 5 and 3 samples are above and the four cases fail. CUDA was not run.

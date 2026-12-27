@@ -31,9 +31,24 @@ With constant changes under `jump`, \f$F\f$ is constant for \f$\psi_k \in [z_{(m
 
 ### Trial of other places
 
-Because \f$F\f$ has several local minima in the places, once the places settle, the search takes out one break-point at a time and puts it at the places that the score scan (\ref engine_break_point_scan "break-point scan") ranks best. When `same_equation` is `true`, it then tries two break-points at a time. Each candidate is fitted, the best three are settled, and the state changes when \f$F\f$ falls. The scan ranks and the fit decides, because the fall that the scan gives is a quadratic approximation, far too small for a large change.
+Because \f$F\f$ has several local minima in the places, once the places settle, the search takes out one break-point at a time and starts it again from the five places that the score scan (\ref engine_break_point_scan "break-point scan") ranks best and from the three quartiles of the possible places:
 
-Above `limit` places, the scan first takes evenly spread candidates and then all those around the best three; `places_tried` and `places_possible` say how many of how many. When the model has no scan (no free place for a grouping, a recursion, or a latent class) or when a change has a coefficient held away from \f$0\f$, `trial_by_scan` is `false` and places are fitted one by one, \f$20\f$ at a time. This search does not guarantee the lowest point.
+- A `slope` change is fitted at every start and settled from it to a minimum.
+- A change of kind `jump` or `slope_and_jump` is fitted at every start. At that fit, and first of all at the present one, every possible place is ranked by the loss that it gives with all the coefficients held; the best five are fitted, and the ranking is repeated from the best of them while \f$F\f$ falls. The best three places are settled.
+
+When `same_equation` is `true`, the search then tries two break-points at a time, at the pairs that the scan ranks best; each pair is fitted and the best three are settled. The state changes when \f$F\f$ falls. The rankings choose the places to fit and the fit decides: the fall that the scan gives is a quadratic approximation, far too small for a large change, and the ranking with the coefficients held leaves out the terms of the penalties.
+
+Above `limit` places, the scan first takes evenly spread candidates and then all those around the best three. In the last trial of one break-point of each term, `places_tried` counts the different places that were fitted and `places_possible` the places it could take. When the model has no scan (no free place for a grouping, a recursion, or a latent class) or when a change has a coefficient held away from \f$0\f$, `trial_by_scan` is `false` and places are fitted one by one, \f$20\f$ at a time. This search does not guarantee the lowest point. Against the fit of every place on simulated samples, it ended above the lowest place in these shares of them (`docs/numerics.md` has every case):
+
+| Model | Size of the change | Share above the lowest |
+|---|---|---|
+| One jump in a Gaussian or a Poisson mean, \f$200\f$ rows | \f$0.25\f$ to \f$2.5\f$ | none |
+| One jump in \f$\log\sigma\f$ or in the log of a gamma dispersion, \f$200\f$ rows | \f$1.3\f$ and \f$2.5\f$ | none |
+| The same | \f$0.25\f$ and \f$0.5\f$ | up to \f$3\%\f$ and up to \f$9.5\%\f$ |
+| One slope in \f$\log\sigma\f$, \f$100\f$ rows | \f$0.25\f$ to \f$1\f$ | \f$5\%\f$ to \f$8\%\f$ |
+| Two jumps in \f$\log\sigma\f$, \f$60\f$ rows | \f$1.3\f$ and \f$2.5\f$; \f$0.5\f$ | none; \f$32\%\f$ |
+| Two jumps in \f$\log\sigma\f$ where the data have one, \f$40\f$ rows | \f$1.3\f$ | \f$2\f$ samples of \f$10\f$ |
+
 
 ### Marginal criterion
 

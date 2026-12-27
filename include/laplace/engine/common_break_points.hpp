@@ -23,6 +23,7 @@
 #include <laplace/engine/inner_curvature.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/marginal_criterion.hpp>
+#include <laplace/engine/unit_values.hpp>
 #include <laplace/optimizers/newton.hpp>
 #include <laplace/optimizers/proximal_newton.hpp>
 
@@ -33,6 +34,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -156,8 +158,8 @@ struct common_break_points {
   long fits = 0;                                 ///< number of inner objective fits performed
   long criterion_fits = 0;                       ///< number of marginal criterion fits performed
   long scans = 0;                                ///< number of score scans performed
-  std::vector<int> places_tried;                 ///< per term, in the last trial of one place
-  std::vector<int> places_possible;              ///< per term, in the last trial of one place
+  std::vector<int> places_tried;                 ///< per term, different places fitted in the last trial of one place
+  std::vector<int> places_possible;              ///< per term, places that trial could choose from
   bool trial_by_scan = true;                     ///< false when the places were fitted one by one: no scan for the model, or a coefficient of a change held away from 0
 };
 
@@ -765,6 +767,31 @@ struct search_context {
     return res;
   }
 
+  // The fits of F at given places, shares and working coordinates 0, kept while the hyperparameters and the coordinates
+  // that only the criterion moves stay the same: the trials of a search come back to the same places.
+  std::vector<double> known_at;
+  std::map<std::vector<double>, f_fit_result> known_fits;
+  std::set<std::vector<double>> settled_from;  // the starts that settle() has followed to their end
+
+  void keep_known_fits_of(const search_state& st) {
+    std::vector<double> at = st.hyperparameter;
+    for (int c : problem.on_criterion)
+      if (!meta.read_by_term_pred[static_cast<std::size_t>(c)]) at.push_back(st.x[static_cast<std::size_t>(c)]);
+    if (at == known_at) return;
+    known_at = std::move(at);
+    known_fits.clear();
+    settled_from.clear();
+  }
+
+  f_fit_result fit_at_places(const std::vector<double>& flat_places, const std::vector<double>& x0, const search_state& st) {
+    const auto it = known_fits.find(flat_places);
+    if (it != known_fits.end()) return it->second;
+    f_fit_result fr = objective_fit(flat_places, std::vector<double>(static_cast<std::size_t>(meta.total_K), 0.0), x0,
+                                    st.hyperparameter, std::vector<char>(static_cast<std::size_t>(meta.total_K), 0));
+    if (fr.ok) known_fits.emplace(flat_places, fr);
+    return fr;
+  }
+
   bool one_sided_f(const std::vector<double>& flat_places, const std::vector<double>& x,
                    std::vector<double>& G0, std::vector<double>& G1) {
     const std::vector<double> s0(static_cast<std::size_t>(meta.total_K), 0.0);
@@ -1247,9 +1274,7 @@ struct search_context {
     }
 
     bool held_fit(const std::vector<double>& q, search_state& st, double& val) {
-      const std::vector<char> none_free(static_cast<std::size_t>(ctx.meta.total_K), 0);
-      const std::vector<double> zero_s(static_cast<std::size_t>(ctx.meta.total_K), 0.0);
-      const f_fit_result r = ctx.objective_fit(q, zero_s, st.x, st.hyperparameter, none_free);
+      const f_fit_result r = ctx.fit_at_places(q, st.x, st);
       if (!r.ok) return false;
       st.x = r.x;
       st.objective = r.value;
@@ -1431,6 +1456,102 @@ struct search_context {
     }
   }
 
+  // The places that the changes `removed_k` of term t may take, the other changes staying at `flat_places`; at most `limit`.
+  break_point_places free_places(int t, const std::vector<int>& removed_k, const std::vector<double>& flat_places, int limit,
+                                 break_point_place_options& po, std::vector<double>& other_active) const {
+    const auto& term = problem.terms[static_cast<std::size_t>(t)];
+    const auto& ti = meta.terms[static_cast<std::size_t>(t)];
+    other_active.clear();
+    for (int k = 0; k < ti.K; ++k) {
+      const double v = flat_places[static_cast<std::size_t>(ti.offset + k)];
+      if (std::isfinite(v) && std::find(removed_k.begin(), removed_k.end(), k) == removed_k.end()) other_active.push_back(v);
+    }
+    po = options.places;
+    po.limit = limit;
+    if (removed_k.size() == 1 && !term.same_equation) {
+      const int k = removed_k[0];
+      if (k > 0 && std::isfinite(flat_places[static_cast<std::size_t>(ti.offset + k - 1)]))
+        po.lower = std::nextafter(flat_places[static_cast<std::size_t>(ti.offset + k - 1)],
+                                  std::numeric_limits<double>::infinity());
+      if (k + 1 < ti.K && std::isfinite(flat_places[static_cast<std::size_t>(ti.offset + k + 1)]))
+        po.upper = std::nextafter(flat_places[static_cast<std::size_t>(ti.offset + k + 1)],
+                                  -std::numeric_limits<double>::infinity());
+    }
+    return places_between_values(term.z, term.kind == break_point_kind::slope ? break_point_kind::slope : break_point_kind::jump,
+                                 other_active, po);
+  }
+
+  // The places of a change with a jump by the loss that they give with every coefficient held at the fit `cs`, best first.
+  // Moved to v, change k leaves the predictor of a row without the change when z <= v and gives it delta (z - psi) + gamma
+  // when z > v: two values a row for every v, so two log-densities a row and their running sums give all the losses. The
+  // penalties of the coefficients are left out: gamma moves by delta (v - psi) with v, and the fit that follows decides.
+  std::vector<double> places_by_held_loss(int t, int k, const search_state& cs, const std::vector<double>& places,
+                                          std::size_t how_many) const {
+    const auto& term = problem.terms[static_cast<std::size_t>(t)];
+    const auto& ch = term.change[static_cast<std::size_t>(k)];
+    const std::size_t flat = static_cast<std::size_t>(meta.terms[static_cast<std::size_t>(t)].offset + k);
+    const double psi = cs.place[flat];
+    std::vector<double> without = cs.place;
+    without[flat] = std::numeric_limits<double>::infinity();
+    const std::vector<double> no_share(static_cast<std::size_t>(meta.total_K), 0.0);
+    const row_model_spec before = with_break_point_columns(problem, unflatten(meta, without), unflatten(meta, no_share), cs.x);
+    row_model_spec after = before;
+    const std::size_t n = static_cast<std::size_t>(meta.n);
+    for (int e : ch.jump_entries)
+      after.design[static_cast<std::size_t>(e)].value = problem.spec.design[static_cast<std::size_t>(e)].value;
+    for (int e : ch.slope_entries) {
+      const auto& own = problem.spec.design[static_cast<std::size_t>(e)];
+      auto& d = after.design[static_cast<std::size_t>(e)];
+      const std::size_t w = static_cast<std::size_t>(own.width);
+      for (std::size_t j = 0; j < n; ++j)
+        for (std::size_t c = 0; c < w; ++c) d.value[j * w + c] = own.value[j * w + c] * (term.z[j] - psi);
+    }
+
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return term.z[a] < term.z[b]; });
+    std::vector<double> sorted(n), first(n + 1, 0.0), last(n + 1, 0.0);
+    try {
+      const unit_law_values l0 = row_model_unit_law_values<List>(problem.build(before), cs.x);
+      const unit_law_values l1 = row_model_unit_law_values<List>(problem.build(after), cs.x);
+      for (std::size_t q = 0; q < n; ++q) {
+        sorted[q] = term.z[order[q]];
+        first[q + 1] = first[q] - l0.weight[order[q]] * l0.log_density[order[q]];
+      }
+      for (std::size_t q = n; q-- > 0;) last[q] = last[q + 1] - l1.weight[order[q]] * l1.log_density[order[q]];
+    } catch (const std::invalid_argument&) {
+      return {};  // a law without the values of its units: the places of the scan stay
+    }
+
+    std::vector<std::pair<double, double>> loss;
+    for (double v : places) {
+      const std::size_t m = static_cast<std::size_t>(std::upper_bound(sorted.begin(), sorted.end(), v) - sorted.begin());
+      const double h = first[m] + last[m];
+      if (std::isfinite(h)) loss.push_back({h, v});
+    }
+    const std::size_t kept = std::min(how_many, loss.size());
+    std::partial_sort(loss.begin(), loss.begin() + static_cast<std::ptrdiff_t>(kept), loss.end());
+    std::vector<double> out;
+    for (std::size_t i = 0; i < kept; ++i) out.push_back(loss[i].second);
+    return out;
+  }
+
+  // Adds the three quartiles of the possible places to the starts of one place, and counts the starts.
+  std::vector<place_proposal> with_quartiles(int t, const std::vector<int>& removed_k, const std::vector<double>& flat_places,
+                                             std::vector<place_proposal> starts) {
+    break_point_place_options po;
+    std::vector<double> others;
+    const break_point_places all =
+        free_places(t, removed_k, flat_places, std::max(2, places_possible[static_cast<std::size_t>(t)]), po, others);
+    for (std::size_t q = 1; q <= 3 && !all.place.empty(); ++q) {
+      const double v = all.place[q * (all.place.size() - 1) / 4];
+      if (std::none_of(starts.begin(), starts.end(), [&](const place_proposal& s) { return s.places[0] == v; }))
+        starts.push_back({{v}, 0.0});
+    }
+    places_tried[static_cast<std::size_t>(t)] = static_cast<int>(starts.size());
+    return starts;
+  }
+
   std::vector<place_proposal> propose(int t, const std::vector<int>& removed_k, const search_state& st,
                                       double& F0_out, std::vector<double>& x0_out) {
     std::vector<place_proposal> out;
@@ -1444,31 +1565,16 @@ struct search_context {
     const std::vector<double> zero_s(static_cast<std::size_t>(meta.total_K), 0.0);
     const std::vector<char> none_free(static_cast<std::size_t>(meta.total_K), 0);
 
-    const f_fit_result base_fit = objective_fit(rem_places, zero_s, st.x, st.hyperparameter, none_free);
+    const f_fit_result base_fit = fit_at_places(rem_places, st.x, st);
     if (!base_fit.ok) return out;
     F0_out = base_fit.value;
     x0_out = base_fit.x;
 
     std::vector<double> other_active;
-    for (int k = 0; k < ti.K; ++k) {
-      const double v = rem_places[static_cast<std::size_t>(ti.offset + k)];
-      if (std::isfinite(v)) other_active.push_back(v);
-    }
-
-    break_point_place_options po = options.places;
-    if (how_many == 1 && !term.same_equation) {
-      const int k = removed_k[0];
-      if (k > 0 && std::isfinite(st.place[static_cast<std::size_t>(ti.offset + k - 1)]))
-        po.lower = std::nextafter(st.place[static_cast<std::size_t>(ti.offset + k - 1)],
-                                  std::numeric_limits<double>::infinity());
-      if (k + 1 < ti.K && std::isfinite(st.place[static_cast<std::size_t>(ti.offset + k + 1)]))
-        po.upper = std::nextafter(st.place[static_cast<std::size_t>(ti.offset + k + 1)],
-                                  -std::numeric_limits<double>::infinity());
-    }
-
+    break_point_place_options po;
+    const break_point_places bp = free_places(t, removed_k, rem_places, options.places.limit, po, other_active);
     const break_point_kind place_kind =
         (term.kind == break_point_kind::slope) ? break_point_kind::slope : break_point_kind::jump;
-    const break_point_places bp = places_between_values(term.z, place_kind, other_active, po);
     if (how_many == 1) {
       places_possible[static_cast<std::size_t>(t)] = bp.possible;
       places_tried[static_cast<std::size_t>(t)] = static_cast<int>(bp.place.size());
@@ -1543,7 +1649,6 @@ struct search_context {
               cand2.place = bp2.place;
               const break_point_scan scan2 = scan_break_points(rows, pen_curv, scan_held, cand2);
               ++scans;
-              places_tried[static_cast<std::size_t>(t)] += static_cast<int>(bp2.place.size());
               const auto best2 = best_break_point_places(scan2, 5);
               for (const auto& pr : best2)
                 joined.push_back({{scan2.place[static_cast<std::size_t>(pr.place[0])]}, pr.fall});
@@ -1565,9 +1670,9 @@ struct search_context {
                 if (unique_top.size() == 5) break;
               }
             }
-            return unique_top;
+            return with_quartiles(t, removed_k, rem_places, std::move(unique_top));
           }
-          return joined;
+          return with_quartiles(t, removed_k, rem_places, std::move(joined));
         } else {
           const auto best = best_break_point_pairs(scan, term.z, 5, options.places.least_values);
           for (const auto& pr : best)
@@ -1616,7 +1721,7 @@ struct search_context {
           std::vector<double> cand_p, cand_x;
           apply_places_to_term(t, removed_k, {all_bp.place[static_cast<std::size_t>(idx)]}, rem_places, x0_out,
                                cand_p, cand_x);
-          const f_fit_result fr = objective_fit(cand_p, zero_s, cand_x, st.hyperparameter, none_free);
+          const f_fit_result fr = fit_at_places(cand_p, cand_x, st);
           ++places_tried[static_cast<std::size_t>(t)];
           fv = fr.ok ? fr.value : std::numeric_limits<double>::infinity();
           fitted[idx] = fv;
@@ -1651,37 +1756,90 @@ struct search_context {
     const auto props = propose(t, removed_k, st, F0, x0);
     if (props.empty()) return false;
 
-    const std::vector<double> zero_s(static_cast<std::size_t>(meta.total_K), 0.0);
-    const std::vector<char> none_free(static_cast<std::size_t>(meta.total_K), 0);
-
     struct fitted_cand {
       double value;
       search_state state;
     };
     std::vector<fitted_cand> cands;
-    for (const auto& pr : props) {
+    const bool with_jump = problem.terms[static_cast<std::size_t>(t)].kind != break_point_kind::slope;
+    const bool one_by_scan = removed_k.size() == 1 && trial_by_scan;
+    // a fit at new places; false when it fails or when the places are not admissible
+    const auto fit_at = [&](const std::vector<double>& places, const search_state& from, const std::vector<int>& moved,
+                            search_state& cs) {
       std::vector<double> cand_p, cand_x;
-      apply_places_to_term(t, removed_k, pr.places, st.place, st.x, cand_p, cand_x);
-      if (!admissible_all(cand_p)) continue;
-      const f_fit_result fr = objective_fit(cand_p, zero_s, cand_x, st.hyperparameter, none_free);
-      // The fall of the scan is a quadratic approximation, far too small for a large change: only the fit decides.
-      if (!fr.ok || fr.value > st.objective + 2.0) continue;
-      search_state cs = st;
+      apply_places_to_term(t, moved, places, from.place, from.x, cand_p, cand_x);
+      if (!admissible_all(cand_p)) return false;
+      const f_fit_result fr = fit_at_places(cand_p, cand_x, st);
+      if (!fr.ok) return false;
+      cs = st;
       cs.place = std::move(cand_p);
       cs.share.assign(static_cast<std::size_t>(meta.total_K), 0.0);
       cs.x = fr.x;
       cs.objective = fr.value;
-      cands.push_back({fr.value, std::move(cs)});
+      return true;
+    };
+    if (one_by_scan && with_jump) {
+      // From the present fit and from every start: rank all the places at the fit, fit the best five, go on from the best.
+      std::map<double, search_state> fitted;  // by the place of the moved change
+      std::map<double, bool> ranked;
+      const std::size_t offset = static_cast<std::size_t>(meta.terms[static_cast<std::size_t>(t)].offset);
+      const double here = st.place[offset + static_cast<std::size_t>(removed_k[0])];
+      break_point_place_options po;
+      std::vector<double> others;
+      const std::vector<double> all =
+          free_places(t, removed_k, st.place, std::max(2, places_possible[static_cast<std::size_t>(t)]), po, others).place;
+      const auto fit_new = [&](double v) {
+        if (fitted.count(v)) return;
+        search_state cs;
+        if (!fit_at({v}, st, removed_k, cs)) cs.objective = std::numeric_limits<double>::infinity();
+        fitted.emplace(v, std::move(cs));
+      };
+      std::vector<double> starts;
+      if (std::isfinite(here)) {
+        fitted.emplace(here, st);
+        starts.push_back(here);
+      }
+      for (const auto& pr : props) starts.push_back(pr.places[0]);
+      for (double cur : starts) {
+        fit_new(cur);
+        while (std::isfinite(fitted.at(cur).objective) && !ranked[cur]) {
+          ranked[cur] = true;
+          const search_state& cs = fitted.at(cur);
+          const auto at = std::find(cs.place.begin() + static_cast<std::ptrdiff_t>(offset), cs.place.end(), cur);
+          const int k = static_cast<int>(at - cs.place.begin()) - static_cast<int>(offset);
+          double best = cur;
+          for (double v : places_by_held_loss(t, k, cs, all, 5)) {
+            fit_new(v);
+            if (fitted.at(v).objective < fitted.at(best).objective) best = v;
+          }
+          if (!(fitted.at(best).objective < cs.objective - 1e-6 - 1e-10 * std::abs(cs.objective))) break;
+          cur = best;
+        }
+      }
+      fitted.erase(here);
+      places_tried[static_cast<std::size_t>(t)] = static_cast<int>(fitted.size());
+      for (auto& [v, cs] : fitted)
+        if (cs.objective <= st.objective + 2.0) cands.push_back({cs.objective, std::move(cs)});
+    } else {
+      for (const auto& pr : props) {
+        search_state cs;
+        if (!fit_at(pr.places, st, removed_k, cs)) continue;
+        // The fall of the scan is a quadratic approximation, far too small for a large change: only the fit decides. A
+        // single slope moves from every start to its own minimum, however high the start is.
+        if (!one_by_scan && cs.objective > st.objective + 2.0) continue;
+        cands.push_back({cs.objective, std::move(cs)});
+      }
     }
     if (cands.empty()) return false;
 
     std::sort(cands.begin(), cands.end(),
               [](const fitted_cand& a, const fitted_cand& b) { return a.value < b.value; });
-    const int n_try = std::min(3, static_cast<int>(cands.size()));
+    const int n_try = (one_by_scan && !with_jump) ? static_cast<int>(cands.size()) : std::min(3, static_cast<int>(cands.size()));
     const double improve_thresh = st.objective - 1e-6 - 1e-10 * std::abs(st.objective);
     f_evaluator eval(*this);
     for (int i = 0; i < n_try; ++i) {
       search_state cs = cands[static_cast<std::size_t>(i)].state;
+      if (!settled_from.insert(cs.place).second) continue;
       double val = cs.objective;
       const settle_outcome so = settle(cs, val, eval);
       if (val < improve_thresh) {
@@ -1694,6 +1852,7 @@ struct search_context {
   }
 
   settle_outcome search_f(search_state& st) {
+    keep_known_fits_of(st);
     f_evaluator eval(*this);
     // the hyperparameters may have moved since the last fit of F: F and x are taken again at these places
     double val = std::numeric_limits<double>::quiet_NaN();
@@ -1735,6 +1894,7 @@ struct search_context {
   bool initialize_places(search_state& st) {
     st.place.assign(static_cast<std::size_t>(meta.total_K), std::numeric_limits<double>::infinity());
     st.share.assign(static_cast<std::size_t>(meta.total_K), 0.0);
+    keep_known_fits_of(st);
 
     for (int t = 0; t < static_cast<int>(meta.terms.size()); ++t) {
       const auto& term = problem.terms[static_cast<std::size_t>(t)];
@@ -1744,9 +1904,6 @@ struct search_context {
           st.place[static_cast<std::size_t>(ti.offset + k)] = term.start[static_cast<std::size_t>(k)];
       }
     }
-
-    const std::vector<double> zero_s(static_cast<std::size_t>(meta.total_K), 0.0);
-    const std::vector<char> none_free(static_cast<std::size_t>(meta.total_K), 0);
 
     for (int t = 0; t < static_cast<int>(meta.terms.size()); ++t) {
       const auto& term = problem.terms[static_cast<std::size_t>(t)];
@@ -1764,7 +1921,7 @@ struct search_context {
           std::vector<double> cand_p, cand_x;
           apply_places_to_term(t, {k}, pr.places, st.place, x0, cand_p, cand_x);
           if (!admissible_all(cand_p)) continue;
-          const f_fit_result fr = objective_fit(cand_p, zero_s, cand_x, st.hyperparameter, none_free);
+          const f_fit_result fr = fit_at_places(cand_p, cand_x, st);
           if (fr.ok && fr.value < best_val) {
             best_val = fr.value;
             best_p = std::move(cand_p);
@@ -1791,7 +1948,7 @@ struct search_context {
       }
     }
 
-    const f_fit_result init_fit = objective_fit(st.place, st.share, st.x, st.hyperparameter, none_free);
+    const f_fit_result init_fit = fit_at_places(st.place, st.x, st);
     if (!init_fit.ok) return false;
     st.x = init_fit.x;
     st.objective = init_fit.value;

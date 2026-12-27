@@ -771,6 +771,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_common_break_points_law_table.cpp
   engine/test_counted_coordinate.cpp
   engine/test_common_break_points_counted.cpp
+  engine/test_common_break_points_lowest.cpp
   engine/test_interval_request.cpp
   engine/test_fit_accessors.cpp
   engine/test_fit_accessors_kinked.cpp
