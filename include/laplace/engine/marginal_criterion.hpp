@@ -113,7 +113,10 @@
 // and join those of S > 0 with all their derivatives at S = 0. Such a point
 // takes the dense inverse. Refused (+inf, counted): two or more indices at
 // their kink, one through a linear map, a near index off its kink that is not
-// far, a slack not positive, and the route of Expectation Propagation.
+// far, a slack not positive, and the route of Expectation Propagation. With a
+// kinked penalty, a mode whose off-kink decrement exceeds
+// 10 max(tolerance, eps |F(x^)|) (or is NaN) is also refused (+inf, counted in
+// kink_mode_not_resolved).
 
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_curvature.hpp>
@@ -285,6 +288,7 @@ struct marginal_criterion_counts {
   long inner_decrement_from_prox_mapping = 0; ///< inner fits of a kinked penalty whose decrement is the fallback measure of the proximal gradient mapping
   long polishing_steps_across_kink = 0;       ///< polishing steps not taken because they carry an index across its kink
   long kink_integral_not_finite = 0;          ///< of `not_positive_definite`, the points where \f$H\f$ had a factor and the integral over the orthants was not finite
+  long kink_mode_not_resolved = 0;            ///< with a kinked penalty, points whose mode is off by more than the inner tolerance and the rounding of the objective allow: \f$+\infty\f$
   long dense_trace_fallbacks = 0;             ///< of `dense_trace_evaluations`, those of the selected route: an entry of \f$\dot H_a\f$ outside the pattern of \f$H\f$
 };
 
@@ -873,10 +877,7 @@ class laplace_marginal_criterion {
    */
   double inner_value() const {
     require_point("inner_value");
-    double f = inner_.last_assembly().value + inner_.penalties().value([&](int j) { return xhat_[j]; });
-    const auto zeta = kink_offsets();
-    for (std::size_t j = 0; j < kinks_.size(); ++j) f += kinks_[j].rate * std::abs(zeta[j]);
-    return f;
+    return value_at_mode();
   }
   /**
    * \ingroup engine_marginal_laplace
@@ -899,19 +900,7 @@ class laplace_marginal_criterion {
    */
   double inner_decrement() const {
     require_point("inner_decrement");
-    vec g = inner_.last_assembly().gradient;
-    inner_.penalties().add_gradient([&](int j) { return xhat_[j]; }, [&](int j, double v) { g[j] += v; });
-    const auto zeta = kink_offsets();
-    for (std::size_t j = 0; j < kinks_.size(); ++j) {
-      if (std::find(at_kink_.begin(), at_kink_.end(), static_cast<int>(j)) != at_kink_.end()) continue;
-      const double slope = zeta[j] > 0.0 ? kinks_[j].rate : -kinks_[j].rate;
-      for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) g[kinks_[j].col[q]] += slope * kinks_[j].val[q];
-    }
-    vec d = hi_times(g);
-    restrict_off_kinks(d);
-    double s = 0.0;
-    for (int j = 0; j < n_; ++j) s += g[j] * d[j];
-    return 0.5 * s;
+    return decrement_at_mode();
   }
   /**
    * \ingroup engine_marginal_laplace
@@ -1301,6 +1290,29 @@ class laplace_marginal_criterion {
     project_off_kinks(w);
     for (int j : at_kink_)
       if (kinks_[j].unit) w[kinks_[j].col[0]] = 0.0;
+  }
+  double value_at_mode() const {
+    double f = inner_.last_assembly().value + inner_.penalties().value([&](int j) { return xhat_[j]; });
+    const auto zeta = kink_offsets();
+    for (std::size_t j = 0; j < kinks_.size(); ++j) f += kinks_[j].rate * std::abs(zeta[j]);
+    return f;
+  }
+  double decrement_at_mode() const {
+    vec g = inner_.last_assembly().gradient;
+    inner_.penalties().add_gradient([&](int j) { return xhat_[j]; }, [&](int j, double v) { g[j] += v; });
+    const auto zeta = kink_offsets();
+    for (std::size_t j = 0; j < kinks_.size(); ++j) {
+      if (std::find(at_kink_.begin(), at_kink_.end(), static_cast<int>(j)) != at_kink_.end()) continue;
+      const double slope = zeta[j] > 0.0 ? kinks_[j].rate : -kinks_[j].rate;
+      for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) g[kinks_[j].col[q]] += slope * kinks_[j].val[q];
+    }
+    for (int j : at_kink_)
+      if (kinks_[j].unit) g[kinks_[j].col[0]] = 0.0;  // as in the polishing step
+    vec d = hi_times(g);
+    restrict_off_kinks(d);
+    double s = 0.0;
+    for (int j = 0; j < n_; ++j) s += g[j] * d[j];
+    return 0.5 * s;
   }
   // the selected inverse of the observed H: det()'s own when that is the matrix, else one of ldlt_
   void ensure_observed_selected() {
@@ -1972,10 +1984,10 @@ class laplace_marginal_criterion {
         const double sg = zeta[j] > 0.0 ? 1.0 : -1.0;
         for (std::size_t q = 0; q < kinks_[j].col.size(); ++q) d[kinks_[j].col[q]] -= kinks_[j].rate * sg * kinks_[j].val[q];
       }
-      d = hi_times(d);
-      project_off_kinks(d);
+      // the slope of a coordinate at its kink is no part of the step; through an H close to singular it would leave rounding
       for (int j : at_kink_)
-        if (kinks_[j].unit) d[kinks_[j].col[0]] = 0.0;  // a coordinate at its kink stays exactly there
+        if (kinks_[j].unit) d[kinks_[j].col[0]] = 0.0;
+      restrict_off_kinks(d = hi_times(d));  // a coordinate at its kink stays exactly there
       // a step that carries an index across its kink is not taken
       bool crosses = false;
       for (std::size_t j = 0; j < kinks_.size(); ++j) {
@@ -2101,6 +2113,13 @@ class laplace_marginal_criterion {
     if (cubic_on() && k > 0) {
       cubic_value();
       V_ += C3_;
+    }
+    // F and g~' H^-1 g~ / 2 cancel: with a mode that rounding does not resolve nothing is left of their difference
+    const double resolution = std::numeric_limits<double>::epsilon() * std::abs(value_at_mode());
+    if (!(decrement_at_mode() <= 10.0 * std::max(prox_.stop_rule.tolerance, resolution))) {
+      ++counts_.kink_mode_not_resolved;
+      V_ = inf;
+      return;
     }
     if (indefinite_ && std::isfinite(V_)) ++counts_.kink_indefinite_points;
   }

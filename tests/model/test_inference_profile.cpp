@@ -132,3 +132,15 @@ TEST_CASE("profile: an estimate at the end of its domain") {
   CHECK(state(p, "upper_state") == "found");
   check_close("root at the upper end", std::sqrt(2.0 * (d.profile(end(p, "upper")) - d.profile(0.0))), normal_975, 1e-5);
 }
+
+TEST_CASE("profile: beside a lasso the criterion has a value at the estimate") {
+  balanced_data d(0.5);
+  numbers x;
+  for (int i = 0; i < 60; ++i) x.push_back(std::cos(1.7 * i));
+  d.table.add_matrix("X", x, 30, 2, lm::matrix_order::row_major);
+  lm::model_description m = grouped();
+  m.parameter("mu") = lm::intercept_term() + lm::random_term("g") + lm::penalized_term("X", lm::lasso_law({.lambda = lm::hold_value(1.0)}));
+  const lm::fitted_profile p = lm::profile(lm::fit(m, d.table, tight), d.table, standard_deviation);
+  CHECK((state(p, "lower_state") == "found" && state(p, "upper_state") == "found"));
+  for (const auto& s : p.points.text("state")) CHECK(s == "estimated");
+}

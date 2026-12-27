@@ -54,7 +54,7 @@ constexpr double bound_criterion_grad = 2e-9;  // measured 1.0e-9 on CUDA (GB), 
 constexpr double bound_criterion_hess = 1e-9;  // measured 6.3e-10 on CUDA (GB), 3.8e-10 on gcc 1 to 16 threads
 constexpr double bound_criterion_grad_expected = 1.5e-9;  // measured 1.0e-9 on CUDA, 8.2e-10 on gcc 1 to 16 threads (GB)
 constexpr double bound_criterion_hess_expected = 9e-10;  // measured 5.7e-10 on CUDA, 4.0e-10 on gcc 1 to 16 threads (GB)
-constexpr double bound_c3_grad = 3.8e-10;  // measured 2.5e-10 on gcc 1 to 16 threads and on CUDA (none)
+constexpr double bound_c3_grad = 1.5e-11;  // measured 4.5e-12 on gcc, 1, 4 and 12 threads (none)
 constexpr double bound_r3_criterion_grad = 5e-9;  // measured 3.3e-9 on gcc 1 to 16 threads, 2.4e-9 on CUDA; the differences' rounding (V 257)
 constexpr double bound_r3_criterion_hess = 3e-10;  // measured 1.6e-11 to 1.7e-10 on gcc 1 to 16 threads (fit_inner polished), 2.8e-11 on CUDA
 
@@ -492,12 +492,16 @@ TEST_CASE("engine smooth_of_value: the cubic correction with a lasso, value and 
 
   auto check_correction = [&](const char* label, le::marginal_kink_correction corr) {
     crit.set_kink_correction(corr);
-    const double h = 1e-5;
-    const double vp = crit.value(vec({log_lambda + h}));
-    const double vm = crit.value(vec({log_lambda - h}));
-    REQUIRE(std::isfinite(vp));
-    REQUIRE(std::isfinite(vm));
-    const double fd = (vp - vm) / (2.0 * h);
+    // differences of order 4: with a step of 1e-5 one unit in the last place of the value is already 9e-11 of the slope
+    const double h = 1e-3;
+    const auto slope = [&](double step) {
+      const double vp = crit.value(vec({log_lambda + step}));
+      const double vm = crit.value(vec({log_lambda - step}));
+      REQUIRE(std::isfinite(vp));
+      REQUIRE(std::isfinite(vm));
+      return (vp - vm) / (2.0 * step);
+    };
+    const double fd = (4.0 * slope(h) - slope(2.0 * h)) / 3.0;
 
     double worst = 0.0;
     const le::latent_inverse_route routes[3] = {le::latent_inverse_route::dense, le::latent_inverse_route::selected,

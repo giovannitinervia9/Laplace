@@ -60,6 +60,8 @@ std::vector<certificate_event> events_of(const fit_outcome& o) {
        "Points of the criterion where the expected information was not positive definite."},
       {failed_evaluation, "too_many_kinks", c.kink_limit_exceeded,
        "Points of the criterion with more coefficients at a kink than the sum over orthants takes."},
+      {failed_evaluation, "mode_not_resolved", c.kink_mode_not_resolved,
+       "Points of the criterion where rounding left the coefficients too far from their optimum for the value to have correct digits."},
       {failed_evaluation, "expectation_propagation_failed", c.kink_ep_not_converged,
        "Points of the criterion where Expectation Propagation did not converge."}};
   std::erase_if(all, [](const certificate_event& e) { return e.count == 0; });

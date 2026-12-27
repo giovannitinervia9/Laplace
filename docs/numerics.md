@@ -23849,3 +23849,14 @@ For a Gaussian law with known standard deviation the fall is that of a new fit a
 With a change of slope of 0.5 at 6, z uniform on (0, 10) and standard deviation 1, the shares are 0.80 and 0.81. The test repeats this with 500 samples, where the shares go from 0.034 to 0.074, and asks that they stay between 0.02 and 0.09. Two places with the same rows give a singular J; the normal draws go on, and the test covers it.
 
 **Open.** The time of a scan was not measured. CUDA was not run; the scan is on the host only.
+## A kinked criterion whose mode rounding does not resolve (2026-12-26)
+
+**What.** With a kinked penalty the value contains F minus half a quadratic form in the gradient, two terms that grow together with the weight of a smooth penalty. A point is refused, with the value +infinity and the count `kink_mode_not_resolved`, when the decrement at the mode exceeds 10 max(t, eps |F|), where t is the tolerance of the inner fit, F the inner objective at the mode and eps = 2^-52.
+
+**Measured.** 400 rows, eight bins under a second-difference penalty of weight exp(u) held fixed, three slopes with a lasso, u from 0 to 250 in steps of 10: the criterion reaches its limit (208.46671 at rate 0.2) with a decrement of at most 1.2e-11 up to u = 20, and every point from u = 30 is +infinity, most of them already refused by the inner fit.
+
+24 fits with a lasso on log sigma beside a smooth of the mean (a straight or an exponential mean, 2000 rows, six samples, with the largest outer step of 5 and without it) evaluate the criterion at 430 points. One is refused, without the largest step: weight exp(53.8), criterion 3982 where the optimum is at -216, decrement 1.1e-3 against a limit of 1e-5. The next trial is then another point, and that fit, which converged, stops without converging. With the default step no point is refused and the 12 fits are the same as before.
+
+**The polishing step.** On the Box-Cox model whose curvature is singular at S = 0, with an inner tolerance of 1e-15, one point near S = 0 was refused with a decrement 82 times the limit. The mode had been moved by the polishing step itself: the slope at the kinked coordinate, 202, went through the inverse of an almost singular matrix before the projection that cancels it, and left its rounding in the other coordinates. The step and the decrement now set that slope to zero before the product. The largest decrement over the limit is then 4e-17 in the same tests, and the limit did not change.
+
+**Cost.** Five rounds of the 12 fits with a lasso and the default step, one thread, other builds running: medians of 20.9 s before the refusal, 19.3 s with it and 18.6 s with the repaired step, from 15.6 to 25.5 s within a version; no difference can be read. CUDA was not run.

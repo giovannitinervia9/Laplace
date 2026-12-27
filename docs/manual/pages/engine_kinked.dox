@@ -184,6 +184,10 @@ with \f$A_Z\f$ the rows \f$a_j^\top\f$ for \f$j \in Z\f$: for kinks per coordina
 
 In `marginal_criterion_counts`, `polishing_steps_across_kink` counts the polishing steps skipped because they would carry an index across its kink, and `kink_integral_not_finite` the points refused because \f$\log L\f$ on the orthant route is not finite; the latter are also in `not_positive_definite`.
 
+With a kinked penalty a point is refused when rounding does not resolve its mode. Let \f$f(\hat x)\f$ be the value of the inner objective at the mode (`inner_value()`), \f$\delta\f$ the decrement there (`inner_decrement()`), \f$t\f$ the tolerance of the inner fit and \f$\varepsilon = 2^{-52}\f$. The point is kept when \f$\delta \le 10 \max(t, \varepsilon \lvert f(\hat x) \rvert)\f$; otherwise the criterion is \f$+\infty\f$ and `kink_mode_not_resolved` counts it. The reason is that the value contains the difference between the smooth part of the objective and half a quadratic form in its gradient, two terms that grow together when a weight of a smooth penalty grows without limit: past the resolution of the mode no digit of their difference is correct.
+
+The polishing step and `inner_decrement()` leave out the slope of a coordinate at its kink. That slope is of the size of the rate and changes nothing in exact arithmetic, but multiplied by the inverse of an almost singular \f$H_f\f$ it would leave its rounding in the other coordinates.
+
 ## Accuracy and tests
 
 | Test suite and model | Reference or check | Tolerance |
