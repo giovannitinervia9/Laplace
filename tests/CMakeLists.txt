@@ -457,7 +457,6 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_kinked_scalar.cpp
   engine/test_vector_kinked_gaussian.cpp
   engine/test_vector_kinked_other.cpp
-  engine/test_vector_kinked_refusals.cpp
   engine/test_ordinal_inst.cpp
   engine/test_ordinal_inner.cpp
   engine/test_ordinal_criterion.cpp
@@ -832,7 +831,8 @@ if(TARGET laplace_formula)
     engine/test_recursion_state_formula_criterion.cpp
     engine/test_recursion_wide.cpp engine/test_recursion_wide_outer.cpp engine/test_recursion_wide_regime.cpp
     engine/test_vector_formula.cpp engine/test_vector_formula_nested.cpp engine/test_vector_formula_smooth.cpp
-    engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp)
+    engine/test_vector_scalar_nodes.cpp engine/test_vector_criterion_nodes.cpp
+    engine/test_vector_kinked_refusals.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
 set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states)")
