@@ -1,6 +1,7 @@
 // validate(), first part: the response, its law and the properties stated on it, and the settings of hyperparameters.
 #include "map_values.hpp"
 #include "name_list.hpp"
+#include "ordinal_response.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
@@ -297,6 +298,15 @@ void model_check::check_law() {
   const bool one_of_counts = entry_->vector && entry_->kind == distrib_value_kind::discrete && columns.size() == 1;
   choices_ = one_of_counts && data_ && data_->has_column(columns[0]) && data_->kind(columns[0]) == column_kind::factor;
   coordinates_ = choices_ ? data_->labels(columns[0]) : entry_->vector ? columns : std::vector<std::string>{};
+
+  if (detail_ordinal::is_ordinal(law)) {
+    const std::string needs = "`ordinal` needs one factor, whose labels are the categories in their order, and ";
+    if (columns.size() != 1)
+      return refuse(model_error_code::length_mismatch, at, needs + std::to_string(columns.size()) + " columns are given",
+                    "Write counts as one row for each category, with the count as the weight of the row");
+    if (!choices_ && data_ && data_->has_column(columns[0]))
+      return refuse(model_error_code::wrong_kind, at, needs + quoted(columns[0]) + " is not one", {}, {.column = columns[0]});
+  }
 
   if (law.components) check_components(*law.components);
   if (entry_->vector) {

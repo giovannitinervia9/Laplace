@@ -69,11 +69,13 @@ void plan_check::find_rows() {
     row.held = &p != &exponent_ && std::ranges::none_of(free_, [&](const described_parameter& f) {
       return f.name == p.name && f.component == p.component;
     });
-    row.own_scale = p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass || p.of_matrix;
+    row.own_scale = p.on_link_scale || p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
+                    p.of_matrix;
     const bool wrote = row.said && row.said->link;
     if (row.own_scale && wrote && *row.said->link != p.default_link)
       refuse(code::unsupported_combination, {"equation of " + quoted(row.name), row.name},
-             "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link", "Leave the link out");
+             "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",
+             p.on_link_scale ? "Give the link to the law" : "Leave the link out");
     if (!row.held)
       plan_.links.push_back({row.name, wrote ? *row.said->link : p.default_link, !wrote, !row.terms()});
     rows_.push_back(std::move(row));

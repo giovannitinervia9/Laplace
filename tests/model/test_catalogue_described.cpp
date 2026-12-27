@@ -146,7 +146,7 @@ TEST_CASE("described law: the properties together, in any order") {
 TEST_CASE("described law: refusals") {
   check_refused(code::unknown_name, "",
                 "the catalogue has no law `poison`; its laws are `poisson`, `chisq`, `pig`, `copula`, "
-                "`logistic`, `vonmises`, `beta`, `cauchy`, `enet`, `gamma1` and 34 more",
+                "`logistic`, `vonmises`, `beta`, `cauchy`, `enet`, `gamma1` and 35 more",
                 [] { lm::described_parameters(lm::named_distrib("poison")); });
   const auto error = check_refused(
       code::unknown_name, "", "`student_t1` has no parameter `df`; its parameters are `mu`, `nu`, `sigma`",

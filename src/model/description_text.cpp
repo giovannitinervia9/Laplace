@@ -118,6 +118,7 @@ void write(json_writer& w, const coupling_description& v);
 void write(json_writer& w, const truncation_bounds& v);
 void write(json_writer& w, const atom_description& v);
 void write(json_writer& w, const component_description& v);
+void write(json_writer& w, const ordinal_options& v);
 void write(json_writer& w, const distrib_description& v);
 void write(json_writer& w, const term_sum& v);  // the array of its terms
 void write(json_writer& w, const model_term& v);
@@ -265,11 +266,19 @@ void write(json_writer& w, const component_description& v) {
   if (v.initial != chain_initial_law::uniform) member(w, "initial", v.initial);
   w.end('}');
 }
+void write(json_writer& w, const ordinal_options& v) {
+  w.begin('{');
+  member(w, "type", v.type);
+  member(w, "link", v.link);
+  if (v.reverse) member(w, "reverse", true);
+  w.end('}');
+}
 void write(json_writer& w, const distrib_description& v) {
   w.begin('{');
   member(w, "name", v.name);
   optional_member(w, "matrix", v.matrix);
   optional_member(w, "reference", v.reference);
+  optional_member(w, "ordinal", v.ordinal);
   optional_member(w, "parameters", v.parameters);
   optional_member(w, "structure", v.structure);
   optional_member(w, "margins", v.margins);

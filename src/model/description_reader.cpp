@@ -80,6 +80,7 @@ void read(const json_node& at, coupling_description& out);
 void read(const json_node& at, truncation_bounds& out);
 void read(const json_node& at, atom_description& out);
 void read(const json_node& at, component_description& out);
+void read(const json_node& at, ordinal_options& out);
 void read(const json_node& at, distrib_description& out);
 void read(const json_node& at, term_sum& out);
 void read(const json_node& at, model_term& out);
@@ -269,6 +270,14 @@ void read(const json_node& at, component_description& out) {
   object.finish();
 }
 
+void read(const json_node& at, ordinal_options& out) {
+  json_object object(at);
+  require(object, "type", out.type);
+  require(object, "link", out.link);
+  take(object, "reverse", out.reverse);
+  object.finish();
+}
+
 void read(const json_node& at, distrib_description& out) {
   json_object object(at);
   require(object, "name", out.name);
@@ -282,6 +291,7 @@ void read(const json_node& at, distrib_description& out) {
   take(object, "truncated", out.truncation);
   take(object, "atoms", out.atoms);
   take(object, "components", out.components);
+  take(object, "ordinal", out.ordinal);
   object.finish();
 }
 

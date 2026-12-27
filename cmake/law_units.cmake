@@ -24,7 +24,7 @@ set(LAPLACE_LAWS_CONTINUOUS beta cauchy chisq exponential gamma1 gamma2 gaussian
   laplace2 logistic lognormal1 lognormal2 powerexp pseudohuber skewnormal skewt student_t1 student_t2 vonmises weibull)
 set(LAPLACE_LAWS_DISCRETE bernoulli betabinom binomial geometric negbin1 negbin2 pig poisson)
 set(LAPLACE_LAWS_WITH_STRUCTURE mvgaussian mvstudent mvgaussian2 mvstudent2 mvpowerexp mvpowerexp2)
-set(LAPLACE_LAWS_OF_SHARES multinomial dirichlet)
+set(LAPLACE_LAWS_OF_SHARES multinomial dirichlet ordinal)
 
 set(LAPLACE_LAW_UNITS_default
   gaussian1-plain gamma1-plain student_t1-plain poisson-plain negbin2-plain bernoulli-plain binomial-plain
@@ -64,7 +64,7 @@ foreach(law IN ITEMS mvgaussian mvstudent mvgaussian2 mvstudent2)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-unstructured ${law}-scaled)
 endforeach()
 list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledidentity mvstudent-scaledidentity)
-list(APPEND LAPLACE_LAW_UNITS_broad multinomial-plain dirichlet-plain)
+list(APPEND LAPLACE_LAW_UNITS_broad multinomial-plain dirichlet-plain ordinal-plain)
 
 if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")
   set(LAPLACE_LAW_UNIT_NAMES ${LAPLACE_LAW_UNITS_${LAPLACE_LAW_UNITS}})
@@ -114,6 +114,10 @@ function(laplace_law_unit_source unit variable)
   set(K ${CMAKE_MATCH_3})
   set(LAW_NAME ${law})
   set(LAW_HEADER ${law})
+  set(LAW_REGISTER register_law)
+  if(law STREQUAL "ordinal")
+    set(LAW_REGISTER register_ordinal)
+  endif()
   set(D "laplace::distrib::${law}_distrib")
   set(LAW_LISTS "laplace::engine::distrib_list")
   set(LAW_TYPE "")

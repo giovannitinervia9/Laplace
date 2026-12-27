@@ -3,6 +3,7 @@
 
 #include "name_list.hpp"
 #include "selection.hpp"
+#include "ordinal_response.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/start_values.hpp>
@@ -339,6 +340,11 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
                                     [&](const numbers& x) { return equal_components(low, x).has_value(); }),
                      s.starts.end());
   }
+
+  if (detail_ordinal::is_ordinal(low.law))
+    detail_ordinal::check_threshold_start(
+        low.law, low.response_coordinates, plan.rows,
+        engine::row_model_unit_law_values<engine::law_table>(s.model, s.starts.front()).parameters);
 
   if (s.penalties.blocks.empty()) return;
   const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;

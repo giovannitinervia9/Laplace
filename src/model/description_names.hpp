@@ -19,6 +19,10 @@ constexpr auto names_of(hyper_state) {
 constexpr auto names_of(atom_kind) {
   return std::array{LAPLACE_ENUM_NAME(atom_kind, inflated), LAPLACE_ENUM_NAME(atom_kind, adjusted)};
 }
+constexpr auto names_of(ordinal_comparison) {
+  return std::array{LAPLACE_ENUM_NAME(ordinal_comparison, cumulative), LAPLACE_ENUM_NAME(ordinal_comparison, adjacent),
+                    LAPLACE_ENUM_NAME(ordinal_comparison, sequential)};
+}
 constexpr auto names_of(component_kind) {
   return std::array{LAPLACE_ENUM_NAME(component_kind, mixture), LAPLACE_ENUM_NAME(component_kind, latent_classes),
                     LAPLACE_ENUM_NAME(component_kind, hidden_states)};

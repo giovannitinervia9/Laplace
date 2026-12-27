@@ -237,7 +237,7 @@ add_library(laplace_model STATIC src/model/compiled_forms.cpp src/model/break_po
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
   src/model/validate_identify.cpp
   src/model/validate_data.cpp src/model/model_plan.cpp src/model/plan_counts.cpp src/model/plan_route.cpp
-  src/model/plan_selection.cpp src/model/shared_rules.cpp
+  src/model/plan_selection.cpp src/model/shared_rules.cpp src/model/ordinal_response.cpp
   src/model/result_table.cpp src/model/block_laws/describe_block_law.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
@@ -335,6 +335,7 @@ set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/mode
   src/model/component_starts.cpp src/model/component_ends.cpp
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/selection.cpp
   src/model/plan_tables.cpp
+  src/model/category_probabilities.cpp
   src/model/after_fit/row_laws.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp
   src/model/after_fit/degrees_of_freedom.cpp src/model/after_fit/profile.cpp

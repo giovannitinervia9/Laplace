@@ -284,6 +284,9 @@ void model_check::check_equation(const parameter_equation& e, const described_pa
     if (target && target->default_link.name == "alr")
       refuse(model_error_code::not_applicable, at,
              "it is a share of a whole: its scale is the logarithm of its ratio to the reference, and it takes no link");
+    else if (target && target->on_link_scale && *e.link != target->default_link)
+      refuse(model_error_code::unsupported_combination, at,
+             "the law takes it on the scale of " + quoted(target->default_link.name) + ", and no other link", "Give the link to the law");
     else
       check_map(*e.link, at);
   }

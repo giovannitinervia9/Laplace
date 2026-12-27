@@ -87,7 +87,7 @@ std::vector<named_table> catalogue_tables() {
     for (const lm::distrib_parameter& p : e.parameters) {
       // as own_scale in src/model/plan_counts.cpp
       const bool own_scale =
-          p.default_link.name == "alr" || (e.vector && !p.location && p.extent != lm::parameter_extent::one);
+          p.default_link.name == "alr" || name == "ordinal" || (e.vector && !p.location && p.extent != lm::parameter_extent::one);
       parameters << name << p.name << p.lower << p.upper << p.circular << map_text(p.default_link) << p.location
                  << extent_text(p.extent) << number(p.continuous_order) << p.meaning << !own_scale;
     }

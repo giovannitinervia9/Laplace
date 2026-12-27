@@ -14,9 +14,10 @@ namespace laplace::model {
 /// \ingroup model_after_fit
 /// \brief The kind of a predicted_quantity.
 enum class predicted_quantity_kind {
-  parameters,   ///< the parameters of the law, on their natural scale
-  link_values,  ///< the values of their equations, before the inverse of the link
-  correlations  ///< the correlations between the columns of the response
+  parameters,             ///< the parameters of the law, on their natural scale
+  link_values,            ///< the values of their equations, before the inverse of the link
+  correlations,           ///< the correlations between the columns of the response
+  category_probabilities  ///< the probabilities of the categories of the response
 };
 
 /// \ingroup model_after_fit
@@ -38,6 +39,12 @@ inline predicted_quantity predicted_link_values() { return {predicted_quantity_k
 /// \brief The correlations between the columns of the response: a column `correlation(<first>, <second>)` for each pair, in the
 /// order of fitted_model::correlation_table(). For a Student t law they are those of its scale matrix, for a copula those of the scores.
 inline predicted_quantity predicted_correlations() { return {predicted_quantity_kind::correlations}; }
+
+/// \ingroup model_after_fit
+/// \brief The probabilities of the categories of the response: a column `probability[<category>]` for each, in their order.
+///
+/// For the ordinal law and the multinomial. In a row where the thresholds of a cumulative ordinal law are not in order they do not exist and are NaN.
+inline predicted_quantity predicted_category_probabilities() { return {predicted_quantity_kind::category_probabilities}; }
 
 /// \ingroup model_after_fit
 /// \brief How a prediction reads the effects of the levels of the groupings.

@@ -2,6 +2,7 @@
 #include <laplace/model/validate.hpp>
 
 #include "name_list.hpp"
+#include "ordinal_response.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
@@ -33,6 +34,7 @@ std::vector<std::int64_t> model_check::run() {
     on_rows_.push_back([this] { check_weights_column(); });
   check_equations();
   check_definitions();
+  attempt({"response"}, [this] { detail_ordinal::check_threshold_equations(m_, table_); });
   check_joined_terms();
   check_shared_names();
   check_cycles();

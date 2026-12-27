@@ -2,6 +2,7 @@
 #include <laplace/model/distrib_catalogue.hpp>
 
 #include "name_list.hpp"
+#include "ordinal_response.hpp"
 #include "structure_parameters.hpp"
 
 #include <algorithm>
@@ -117,6 +118,8 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
     throw model_error(model_error_code::not_applicable, {},
                       quoted(law.name) + " is the law of a vector: a transformation, a truncation and a point of mass "
                                          "are properties of the law of one number");
+  if (detail_ordinal::is_ordinal(law))
+    return detail_ordinal::comparison_parameters(entry.parameters.front(), law, coordinates);
   check_coordinates(entry, coordinates);
   if (!law.reference.empty() && std::ranges::find(coordinates, law.reference) == coordinates.end())
     throw model_error(model_error_code::unknown_name, {},
@@ -277,6 +280,9 @@ void detail_catalogue::use(distrib_registry& catalogue) { catalogue_in_use() = &
 std::vector<described_parameter> described_parameters(const distrib_description& law,
                                                       const std::vector<std::string>& coordinates) {
   const distrib_catalogue_entry& entry = distrib_catalogue().entry(law.name);
+  if (law.ordinal && law.name != "ordinal")
+    throw model_error(model_error_code::not_applicable, {},
+                      quoted(law.name) + " is not the ordinal law, so it takes no comparison of ordered categories");
   if (!law.reference.empty() &&
       std::ranges::none_of(entry.parameters, [](const distrib_parameter& p) { return p.extent == parameter_extent::per_label; }))
     throw model_error(model_error_code::not_applicable, {},

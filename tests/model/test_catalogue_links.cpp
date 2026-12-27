@@ -47,5 +47,5 @@ TEST_CASE("law catalogue: the inverse of a default link is inside the domain") {
         ++checked;
       }
     }
-  CHECK(checked == 3 * 89);
+  CHECK(checked == 3 * 90);
 }

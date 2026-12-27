@@ -915,6 +915,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
   model/test_matrix_names.cpp model/test_shares_reference.cpp model/test_shared_parts.cpp model/test_flat_block.cpp model/test_plan_steps.cpp
+  model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp model/test_ordinal_refusals.cpp
+  model/test_shares_common_value.cpp
   model/test_penalties_effects.cpp model/test_penalties_terms.cpp model/test_penalties_levels.cpp
   model/test_penalties_refusals.cpp model/test_start_curves.cpp model/test_start_models.cpp model/test_start_copula.cpp
   model/test_penalties_equations.cpp model/test_penalties_equation_columns.cpp
@@ -1045,6 +1047,11 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endforeach()
   if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_graph.cpp)
+  endif()
+  list(APPEND laplace_tests_fit_sources model/test_ordinal_oracle.cpp model/test_ordinal_crossing.cpp
+    model/test_ordinal_predictions.cpp)
+  if(NOT "ordinal-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_ordinal_inst.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})

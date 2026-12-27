@@ -162,6 +162,7 @@ struct described_parameter : distrib_parameter {
   std::string bare_name{};  ///< the name that addresses all the copies together; empty: `name` is the only one
   /// it is one of the numbers of the matrix of a vector law, or of the correlation of a copula
   bool of_matrix = false;
+  bool on_link_scale = false;  ///< the law reads it before the inverse of its default link, so no equation gives it another link
   bool operator==(const described_parameter&) const = default;
 };
 

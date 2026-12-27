@@ -3,6 +3,7 @@
 #include "curve_names.hpp"
 #include "hyper_equation.hpp"
 #include "name_list.hpp"
+#include "ordinal_response.hpp"
 #include "plan_checks.hpp"
 #include "shared_rules.hpp"
 
@@ -736,6 +737,7 @@ void plan_check::choose_options() {
       plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
                               ", and the steps of the fit and the Laplace approximation assume that it is.");
   }
+  if (const auto remark = detail_ordinal::separate_coefficients_remark(m_, table_)) plan_.remarks.push_back(*remark);
 }
 
 // ---------------------------------------------------------------- starts

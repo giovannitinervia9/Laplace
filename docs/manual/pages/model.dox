@@ -46,7 +46,18 @@ A law is given by name, with \ref laplace::model::named_distrib "named_distrib()
 
 The properties are not a nesting, and the order in which they are called has no meaning, except that the points of mass are kept in the order given. Two contradictory statements are refused with \ref laplace::model::model_error "model_error": a second truncation, transformation or set of components, a truncation without a bound or with two bounds on the same side, and fewer than two components.
 
-A vector law is \ref laplace::model::mvgaussian_distrib "mvgaussian_distrib()", \ref laplace::model::mvgaussian2_distrib "mvgaussian2_distrib()", \ref laplace::model::mvstudent_distrib "mvstudent_distrib()", \ref laplace::model::mvstudent2_distrib "mvstudent2_distrib()", \ref laplace::model::mvpowerexp_distrib "mvpowerexp_distrib()", \ref laplace::model::mvpowerexp2_distrib "mvpowerexp2_distrib()", \ref laplace::model::multinomial_distrib "multinomial_distrib()", \ref laplace::model::dirichlet_distrib "dirichlet_distrib()", or \ref laplace::model::copula_distrib "copula_distrib()". The matrix of a law whose name ends in `2` is the precision, which is the inverse of the covariance or scale matrix. `copula_distrib()` joins continuous laws of one number through a correlation. A correlation alone gives the Gaussian copula, and \ref laplace::model::student_coupling "student_coupling(correlation)" in its place gives the Student t copula, whose degrees of freedom are the parameter `nu`. The functions whose names end in `_structure` and `_correlation` describe the matrices.
+A vector law is \ref laplace::model::mvgaussian_distrib "mvgaussian_distrib()", \ref laplace::model::mvgaussian2_distrib "mvgaussian2_distrib()", \ref laplace::model::mvstudent_distrib "mvstudent_distrib()", \ref laplace::model::mvstudent2_distrib "mvstudent2_distrib()", \ref laplace::model::mvpowerexp_distrib "mvpowerexp_distrib()", \ref laplace::model::mvpowerexp2_distrib "mvpowerexp2_distrib()", \ref laplace::model::multinomial_distrib "multinomial_distrib()", \ref laplace::model::dirichlet_distrib "dirichlet_distrib()", \ref laplace::model::ordinal_distrib "ordinal_distrib()", or \ref laplace::model::copula_distrib "copula_distrib()". The matrix of a law whose name ends in `2` is the precision, which is the inverse of the covariance or scale matrix. `copula_distrib()` joins continuous laws of one number through a correlation. A correlation alone gives the Gaussian copula, and \ref laplace::model::student_coupling "student_coupling(correlation)" in its place gives the Student t copula, whose degrees of freedom are the parameter `nu`. The functions whose names end in `_structure` and `_correlation` describe the matrices.
+
+For \ref laplace::model::ordinal_distrib "ordinal_distrib()" (see \ref distrib_ordinal "the ordinal page"), the response is one factor, and the order of its labels is the order of the categories. Its options are `type`, `link` and `reverse`. Counts are written as one row for each category with `weights()`.
+
+\code{.cpp}
+lm::model_description m;
+m.response("pain", lm::ordinal_distrib({.type = lm::ordinal_comparison::cumulative, .link = lm::logit_map()}));
+auto common = m.value("common", lm::linear_term("age"));
+m.parameter("mu") = lm::intercept_term() + common + lm::linear_term("treated");
+\endcode
+
+An equation on `mu` gives each comparison coefficients of its own, and a named value has one set for all. Here the constants and the coefficients of `treated` are separate, and that of `age` is common. The proportional odds model is the one with the logit link where only the constants are separate. An equation on `mu[1]` is that of the first comparison alone.
 
 ## Equations
 

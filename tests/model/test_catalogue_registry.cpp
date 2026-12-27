@@ -97,7 +97,7 @@ TEST_CASE("law catalogue: the default link follows from the domain") {
 TEST_CASE("law catalogue: refusals of a name") {
   check_refused(code::unknown_name, "",
                 "the catalogue has no law `gama1`; its laws are `gamma1`, `gamma2`, `beta`, `gumbel`, `mcp`, `scad`, "
-                "`cauchy`, `chisq`, `enet`, `gaussian1` and 34 more",
+                "`cauchy`, `chisq`, `enet`, `gaussian1` and 35 more",
                 [] { lm::distrib_catalogue().entry("gama1"); });
   CHECK(lm::distrib_catalogue().contains("gamma1"));
   CHECK_FALSE(lm::distrib_catalogue().contains("Gamma1"));

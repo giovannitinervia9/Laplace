@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <laplace/distrib/ordinal_comparison.hpp>
 #include <laplace/model/model_error.hpp>
 
 namespace laplace::model {
@@ -388,6 +389,19 @@ struct component_description {
 };
 
 /// \ingroup model_laws
+/// \brief What an ordinal law compares.
+using distrib::ordinal_comparison;
+
+/// \ingroup model_laws
+/// \brief Options of ordinal_distrib().
+struct ordinal_options {
+  ordinal_comparison type = ordinal_comparison::cumulative;  ///< the probabilities that the linear predictors give
+  map_description link = logit_map();  ///< the link: logit, probit, cauchit, cloglog or loglog
+  bool reverse = false;                ///< the complement of each probability is modelled instead
+  bool operator==(const ordinal_options&) const = default;
+};
+
+/// \ingroup model_laws
 /// \brief A law by name, with the properties stated on it.
 ///
 /// The methods state properties, not a nesting: the order in which they are called has no meaning, except for the
@@ -406,6 +420,7 @@ struct distrib_description {
   std::vector<atom_description> atoms;             // points of mass, in the order given
   std::optional<component_description> components; // several components of this law
   std::string reference;                           // of a law of shares: the coordinate that the others are compared to; empty: the last
+  std::optional<ordinal_options> ordinal;          // the ordinal law; not set: its defaults
 
   /// \brief Holds a parameter at a value, on the natural scale.
   distrib_description& hold(std::string parameter, double value) {
@@ -570,6 +585,13 @@ inline distrib_description multinomial_distrib(shares_options options = {}) {
 inline distrib_description dirichlet_distrib(shares_options options = {}) {
   distrib_description d = named_distrib("dirichlet");
   d.reference = std::move(options.reference);
+  return d;
+}
+/// \ingroup model_laws
+/// \brief The ordinal law.
+inline distrib_description ordinal_distrib(ordinal_options options = {}) {
+  distrib_description d = named_distrib("ordinal");
+  d.ordinal = std::move(options);
   return d;
 }
 /// \ingroup model_laws

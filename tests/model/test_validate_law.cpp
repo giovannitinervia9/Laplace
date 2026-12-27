@@ -11,7 +11,7 @@ lm::response_description counts() { return lm::column_response("count").field("s
 TEST_CASE("validate law: names of laws, data and parameters") {
   check_error(with_law("y", named_distrib("gausian1")), code::unknown_name,
               "response: the catalogue has no law `gausian1`; its laws are `gaussian1`, `gaussian2`, `gaussian3`, "
-              "`gamma1`, `mvgaussian`, `mvgaussian2`, `gamma2`, `negbin1`, `cauchy`, `gumbel` and 34 more");
+              "`gamma1`, `mvgaussian`, `mvgaussian2`, `gamma2`, `negbin1`, `cauchy`, `gumbel` and 35 more");
   check_error(with_law("count", named_distrib("binomial")), code::missing_statement,
               "response: `binomial` needs `size`, the number of trials, an integer >= y. Name the column of the data that has "
               "it");

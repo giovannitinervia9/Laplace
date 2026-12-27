@@ -26,7 +26,7 @@ The name of a univariate law is that of its distribution without the ending `_di
 | continuous | `beta`, `cauchy`, `chisq`, `exponential`, `gamma1`, `gamma2`, `gaussian1`, `gaussian2`, `gaussian3`, `gumbel`, `invgauss`, `laplace1`, `laplace2`, `logistic`, `lognormal1`, `lognormal2`, `powerexp`, `pseudohuber`, `skewnormal`, `skewt`, `student_t1`, `student_t2`, `vonmises`, `weibull` |
 | discrete | `bernoulli`, `betabinom`, `binomial`, `geometric`, `negbin1`, `negbin2`, `pig`, `poisson` |
 | continuous, used as penalties | `enet`, `mcp`, `scad` |
-| of a vector | `copula`, `dirichlet`, `multinomial`, `mvgaussian`, `mvgaussian2`, `mvpowerexp`, `mvpowerexp2`, `mvstudent`, `mvstudent2` |
+| of a vector | `copula`, `dirichlet`, `multinomial`, `mvgaussian`, `mvgaussian2`, `mvpowerexp`, `mvpowerexp2`, `mvstudent`, `mvstudent2`, `ordinal` |
 
 `mcp` and `scad` have a Student t tail, whose scale and degrees of freedom are the parameters `tail_scale` and `tail_df`.
 
@@ -36,7 +36,7 @@ A \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry" holds t
 
 - The kind, and the ends of the values that the law can take. For `binomial` and `betabinom` the upper end is the data field `size`, and `support_upper_field` holds its name.
 - The parameters, each a \ref laplace::model::distrib_parameter "distrib_parameter": the name, the open domain, the default link, the meaning in one phrase, and how many derivatives of the log-density are continuous.
-- The location: the parameter that says where the values are, such as a mean, a median or a probability. It is the first parameter of every univariate law and `mu` of `mvgaussian`, `mvgaussian2`, `mvstudent`, `mvstudent2`, `mvpowerexp`, `mvpowerexp2`, `multinomial` and `dirichlet`. In a `copula` it is the location of each margin.
+- The location: the parameter that says where the values are, such as a mean, a median or a probability. It is the first parameter of every univariate law and `mu` of `mvgaussian`, `mvgaussian2`, `mvstudent`, `mvstudent2`, `mvpowerexp`, `mvpowerexp2`, `multinomial`, `dirichlet` and `ordinal`. In a `copula` it is the location of each margin.
 - The data fields, which are numbers per row that are not parameters.
 - Whether the law computes starting values from a sample, and whether it has an expected information of its own.
 - For a continuous law, how many derivatives of the log-density in the value are continuous. The number is 0 for a law with a cusp, such as `laplace1`.
@@ -107,11 +107,14 @@ auto table = lm::described_parameters(lm::mvgaussian_distrib(), {"cost", "stay"}
 | `mvpowerexp`, `mvpowerexp2` | `<coordinate>.mu`, then those of the structure, then `beta` |
 | `multinomial` | `mu[<coordinate>]` for all coordinates but the reference |
 | `dirichlet` | `mu[<coordinate>]` for all coordinates but the reference, then `phi` |
+| `ordinal` | `mu[1]`, ..., `mu[K-1]` for \f$K\f$ categories |
 | `copula` | `<coordinate>.<parameter>` for each parameter of each margin, then those of the correlation, then `nu` for the Student t copula |
 
 The probabilities \f$\mu_j\f$ of the multinomial and the means \f$\mu_j\f$ of the Dirichlet are shares that sum to one, and have the link `alr`. The link compares each with the reference, which is the last coordinate unless `multinomial_distrib({.reference = "train"})` or `dirichlet_distrib({.reference = "train"})` names another; the other coordinates keep their order. The concentrations of the Dirichlet are \f$\phi \mu_j\f$.
 
 The shape `beta` of the power exponential is 1 for the Gaussian, and smaller values have heavier tails. The law has no expected information. Its log-density is not smooth at a row whose response equals the location in every coordinate: there the gradient in the location is not finite with `beta` at 1/2 or less, and the Hessian with `beta` below 1. Such a model is not refused, and `remarks` of the plan says it (\ref distrib_mvpowerexp1 "mvpowerexp1" gives the derivatives at that point).
+
+For `ordinal`, `mu[k]` is a probability whose member `meaning` says which comparison it is (see \ref distrib_ordinal "the ordinal page" for the probabilities, the links and the domain). With categories `none`, `mild` and `severe`, `mu[1]` is `P(response <= none)` for the cumulative type, `P(response = none | none or mild)` for the adjacent one, and `P(response = none | none or higher)` for the sequential one. `reverse` gives the complement of each. The default link of every `mu[k]` is the link of the law, and `on_link_scale` is `true`. An equation that asks for another link is refused because the link is an option of the law. A reference is refused, since the categories are ordered.
 
 The structure gives the parameters of the matrix. Let \f$d\f$ be the number of coordinates:
 

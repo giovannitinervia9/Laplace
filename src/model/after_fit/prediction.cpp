@@ -1,6 +1,7 @@
 // The parameters of the law on the rows of a fit and on new ones.
 #include "correlations.hpp"
 #include "row_laws.hpp"
+#include "../category_probabilities.hpp"
 
 #include "../break_point_values.hpp"
 
@@ -31,6 +32,11 @@ result_table quantity_table(const fitted_model_data& f, std::vector<predicted_qu
     columns.push_back({std::move(name), std::move(all)});
   };
   for (const predicted_quantity& q : quantities) {
+    if (q.kind == predicted_quantity_kind::category_probabilities) {
+      const std::vector<numbers> p = detail_fit::category_probabilities(fitted, read);
+      for (std::size_t k = 0; k < p.size(); ++k) add("probability[" + fitted.response_coordinates[k] + "]", p[k]);
+      continue;
+    }
     if (q.kind == predicted_quantity_kind::correlations) {
       const model_content& content = f.description.content();
       const std::optional<block_law_table> matrix =

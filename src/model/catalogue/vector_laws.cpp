@@ -81,6 +81,14 @@ bool enter_vector_laws() {
   dirichlet.has_start_value = dirichlet.has_expected_info = true;
   distrib_catalogue().add(std::move(dirichlet));
 
+  distrib_catalogue_entry ordinal = vector_entry("ordinal", 0.0, inf);
+  ordinal.kind = distrib_value_kind::discrete;
+  distrib_parameter ordinal_mu = shares("probability that a comparison of the categories gives");
+  ordinal_mu.default_link = logit_map();
+  ordinal.parameters = {std::move(ordinal_mu)};
+  ordinal.has_start_value = ordinal.has_expected_info = true;
+  distrib_catalogue().add(std::move(ordinal));
+
   distrib_catalogue_entry copula = vector_entry("copula", -inf, inf);
   copula.takes_margins = copula.has_start_value = true;  // each margin has the start of its own law
   distrib_catalogue().add(std::move(copula));

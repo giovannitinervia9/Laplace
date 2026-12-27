@@ -3,6 +3,7 @@
 
 #include "name_list.hpp"
 #include "selection.hpp"
+#include "ordinal_response.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -631,6 +632,11 @@ fitted_model fit(const model_description& model, const data_table& data, const f
     d->conditional_log_likelihood = o.conditional;
     const criterion_covariance w = invert_criterion_hessian(o);
     d->certificate = make_certificate(*s, o, w);
+    if (detail_ordinal::is_ordinal(s->lowered.law) && d->certificate.state == certificate_state::not_converged)
+      if (const auto text = detail_ordinal::meeting_thresholds_text(
+              s->lowered.law, s->lowered.response_coordinates, d->plan.rows,
+              engine::row_model_unit_law_values<engine::law_table>(s->model, o.x).parameters))
+        d->certificate.events.push_back({certificate_event_kind::failed_evaluation, "thresholds_meet", 1, *text});
     write_tables(*s, o, w, *d);
     keep_for_later(*d, *s, o, w, data.rows());
   } catch (const std::logic_error& e) {  // the engine refuses with invalid_argument, logic_error and out_of_range

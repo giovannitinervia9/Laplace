@@ -150,6 +150,10 @@ negbin2: discrete, values 0 to inf, start, expected information
   mu: 0 to inf, log; mean
   theta: 0 to inf, log; dispersion: the variance is mu + mu^2 / theta
   location: mu
+ordinal: discrete, values 0 to inf, start, expected information
+  mu: 0 to 1, logit; probability that a comparison of the categories gives
+  location: mu
+  vector; one per coordinate: mu but the last
 pig: discrete, values 0 to inf, start, expected information
   mu: 0 to inf, log; mean
   alpha: 0 to inf, log; shape: the limit for large values is the Poisson
