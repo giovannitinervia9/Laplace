@@ -592,6 +592,35 @@ void model_check::check_labels_differ(const std::vector<std::string>& columns, c
   }
 }
 
+std::vector<std::string> model_check::column_labels(const std::vector<std::string>& columns) const {
+  std::vector<std::string> labels;
+  for (const std::string& name : columns) {
+    if (data_->kind(name) == column_kind::numeric) {
+      labels.push_back(name);
+    } else if (const std::vector<std::string>& names = data_->matrix_column_names(name); !names.empty()) {
+      labels.insert(labels.end(), names.begin(), names.end());
+    } else {
+      for (std::int64_t j = 1; j <= data_->width(name); ++j) labels.push_back(name + "[" + std::to_string(j) + "]");
+    }
+  }
+  return labels;
+}
+
+void model_check::check_known_precision(const std::string& matrix, const std::vector<std::string>& coordinates,
+                                        const check_place& at) {
+  attempt(at, [&] {
+    const std::int64_t rows = data_->auxiliary_rows(matrix), size = static_cast<std::int64_t>(coordinates.size());
+    if (rows != data_->auxiliary_columns(matrix))
+      throw model_error(model_error_code::invalid_shape, {.column = matrix},
+                        "the auxiliary matrix " + quoted(matrix) + " of `known_precision` must be square");
+    if (rows != size)
+      throw model_error(model_error_code::length_mismatch, {.column = matrix},
+                        "the matrix " + quoted(matrix) + " has " + std::to_string(rows) + (rows == 1 ? " row for " : " rows for ") +
+                            std::to_string(size) + (size == 1 ? " coefficient" : " coefficients"));
+    if (!data_->auxiliary_labels(matrix).empty()) data_->match_auxiliary_labels(matrix, coordinates);
+  });
+}
+
 void model_check::check(const linear_content& c, const model_term&, const check_place& at) {
   if (c.columns.empty()) refuse(model_error_code::missing_statement, at, "no column is given");
   for (const std::string& name : c.columns) {
@@ -739,6 +768,7 @@ void model_check::check(const random_content& c, const model_term&, const check_
     check_structure(*c.options.structure, c.columns, at);
   if (!c.options.law) return;
   check_block_law(*c.options.law, at);
+  if (!detail_shared::known_precision_matrix(*c.options.law).empty()) check_structure(*c.options.law->structure, c.columns, at);
   for (const auto& [name, setting] : c.options.hyper) check_two_settings(c.options.law->parameters, name, setting, at);
 }
 
@@ -785,6 +815,20 @@ void model_check::check(const penalized_content& c, const model_term&, const che
                (*width == 1 ? " coefficient" : " coefficients"),
            {}, {.column = c.law.matrix});
 
+  if (const std::string known = detail_shared::known_precision_matrix(c.law);
+      !known.empty() && data_ && width && c.joined_name.empty()) {
+    if (o.groups.empty()) {
+      check_known_precision(known, column_labels(c.columns), at);
+    } else if (data_->has_auxiliary_matrix(known) && !data_->auxiliary_labels(known).empty()) {
+      refuse(model_error_code::unknown_label, at,
+             "its columns are in groups, and the matrix " + quoted(known) + " has labels, which cannot name the columns of every group",
+             "Give the matrix without labels, with its rows in the order of the columns of a group", {.column = known});
+    } else if (const std::set<int> groups(o.groups.begin(), o.groups.end());
+               o.groups.size() % groups.size() == 0) {  // groups of different sizes are refused with the other laws
+      check_known_precision(known, std::vector<std::string>(o.groups.size() / groups.size()), at);
+    }
+  }
+
   if (c.joined_name.empty()) return;
   const auto [first, added] = joined_.try_emplace(c.joined_name, &c, 0);
   ++first->second.second;
@@ -793,11 +837,36 @@ void model_check::check(const penalized_content& c, const model_term&, const che
            "the terms joined as " + quoted(c.joined_name) + " must have the same columns, law and options");
 }
 
+std::vector<std::string> model_check::joined_equations(const std::string& name) const {
+  std::vector<std::string> equations;
+  for (const described_parameter& of_law : table_) {
+    const auto found = m_.parameters.find(of_law.name);
+    if (found == m_.parameters.end() || found->second.per_component || !found->second.equation.terms) continue;
+    for (const model_term& t : found->second.equation.terms->terms)
+      if (const auto* p = std::get_if<penalized_content>(&t.content); p && p->joined_name == name)
+        equations.push_back(of_law.name);
+  }
+  const auto joined = joined_.find(name);
+  if (joined == joined_.end() || static_cast<int>(equations.size()) != joined->second.second) equations.clear();
+  return equations;
+}
+
 void model_check::check_joined_terms() {
-  for (const auto& [name, found] : joined_)
+  for (const auto& [name, found] : joined_) {
     if (found.second < 2)
       refuse(model_error_code::missing_statement, {},
              "only one penalized term is joined as " + quoted(name) + ", and a joint law needs at least two");
+    const std::string known = detail_shared::known_precision_matrix(found.first->law);
+    if (known.empty() || !data_ || found.second < 2) continue;
+    const std::vector<std::string> equations = joined_equations(name);
+    const check_place at{"terms joined as " + quoted(name), {}, name};
+    if (data_->has_auxiliary_matrix(known) && data_->auxiliary_labels(known).empty())
+      refuse(model_error_code::missing_statement, at,
+             "the auxiliary matrix " + quoted(known) + " has no labels to match with the equations of the terms", {},
+             {.column = known});
+    else if (!equations.empty())  // the lowering matches those of other sums
+      check_known_precision(known, equations, at);
+  }
 }
 
 void model_check::check_nonlinear_parameters(const std::vector<nonlinear_parameter>& parameters, const check_place& at) {

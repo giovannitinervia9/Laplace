@@ -173,6 +173,62 @@ TEST_CASE("validate terms: penalized terms") {
               "parameter `sigma`, term `penalized(x)`: the terms joined as `s` must have the same columns, law and options");
 }
 
+TEST_CASE("validate terms: a known precision of the coefficients") {
+  lm::data_table t = small_table();
+  const auto add = [&](const std::string& name, numbers m, std::int64_t n, labels rows) {
+    t.add_auxiliary_matrix(name, lm::dense_matrix(std::move(m), n, n, lm::matrix_order::row_major), std::move(rows));
+  };
+  add("bare", {2, 0, 0, 2}, 2, {});
+  add("columns", {2, 0, 0, 2}, 2, {"z", "x"});
+  add("equations", {2, 0, 0, 2}, 2, {"sigma", "mu"});
+  const auto law = [](const std::string& matrix) { return lm::mvgaussian_distrib(lm::known_precision(matrix)); };
+  const auto penalized = [&](const std::string& matrix, lm::penalized_term_options options = {}) {
+    return gaussian(intercept_term() + lm::penalized_term({"x", "z"}, law(matrix), std::move(options)));
+  };
+  const std::string at = "parameter `mu`, term `penalized(x, z)`: ";
+  check_valid(penalized("bare"), t);
+  check_valid(penalized("columns"), t);
+  check_error(penalized("K"), t, code::length_mismatch, at + "the matrix `K` has 3 rows for 2 coefficients");
+  check_error(penalized("wide"), t, code::invalid_shape,
+              at + "the auxiliary matrix `wide` of `known_precision` must be square");
+  check_error(penalized("K2"), t, code::unknown_label,
+              at + "auxiliary matrix `K2` has no row with the label `x`; its labels are `a`, `b`");
+
+  // in groups the rows are the columns of a group, in order
+  check_valid(penalized("bare", {.groups = {1, 1}}), t);
+  check_error(penalized("bare", {.groups = {1, 2}}), t, code::length_mismatch,
+              at + "the matrix `bare` has 2 rows for 1 coefficient");
+  check_error(penalized("columns", {.groups = {1, 1}}), t, code::unknown_label,
+              at + "its columns are in groups, and the matrix `columns` has labels, which cannot name the columns of every "
+                   "group. Give the matrix without labels, with its rows in the order of the columns of a group");
+
+  // of terms that are joined the coordinates are the equations
+  const auto joined = [&](const std::string& matrix) {
+    lm::model_description m = gaussian(intercept_term() + lm::penalized_term("x", law(matrix)).joined("s"));
+    m.parameter("sigma") = intercept_term() + lm::penalized_term("x", law(matrix)).joined("s");
+    return m;
+  };
+  check_valid(joined("equations"), t);
+  check_error(joined("columns"), t, code::unknown_label,
+              "terms joined as `s`: auxiliary matrix `columns` has no row with the label `mu`; its labels are `z`, `x`");
+  check_error(joined("bare"), t, code::missing_statement,
+              "terms joined as `s`: the auxiliary matrix `bare` has no labels to match with the equations of the terms");
+  check_error(joined("K"), t, code::length_mismatch, "terms joined as `s`: the matrix `K` has 3 rows for 2 coefficients");
+
+  // the coordinates of a level have no such matrix, whichever way it is stated
+  const std::string levels = "`known_precision` is a structure of the levels of a grouping, not of the coordinates of a vector";
+  check_error(gaussian(lm::random_term("g", {"1", "x"}, {.structure = lm::known_precision("bare")})), t, code::not_applicable,
+              "parameter `mu`, term `random(g: 1, x)`: " + levels);
+  check_error(gaussian(lm::random_term("g", {"1", "x"}, {.law = law("bare")})), t, code::not_applicable,
+              "parameter `mu`, term `random(g: 1, x)`: " + levels);
+  lm::model_description m;
+  auto u = m.coefficients("u", {.size = 2});
+  u.law(law("bare"));
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = intercept_term() + lm::column("x") * u[1] + lm::column("z") * u[2];
+  check_error(m, t, code::not_applicable, "block `u`: " + levels);
+}
+
 TEST_CASE("validate terms: formulas") {
   const std::vector<lm::nonlinear_parameter> a = {{"a", intercept_term()}};
   check_valid(gaussian(formula_term("a * exp(-x / 1e1) + pi", a)));

@@ -264,7 +264,8 @@ inline structure_description random_walk_structure(int order) {
   return {.name = "random_walk", .order = order};
 }
 /// \ingroup model_laws
-/// \brief A precision proportional to a matrix of the data, whose rows are matched by label.
+/// \brief A precision proportional to a matrix of the data, whose rows are matched by label; without labels, those of a
+/// penalized term are in the order of its columns.
 inline structure_description known_precision(std::string matrix) {
   return {.name = "known_precision", .matrix = std::move(matrix)};
 }

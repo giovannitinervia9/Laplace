@@ -16,6 +16,11 @@ namespace laplace::model::detail_shared {
 // Whether a block of coefficients has the constant density, without a penalty or hyperparameters.
 inline bool is_flat(const coefficient_block& b) { return b.law && b.law->name == "flat"; }
 
+// The matrix of the data that a law reads as a precision over the coordinates of one copy; empty when it reads none.
+inline std::string known_precision_matrix(const distrib_description& law) {
+  return law.structure && law.structure->name == "known_precision" ? law.structure->matrix : std::string{};
+}
+
 // The labels of the coefficients of a block without a grouping, copy after copy.
 inline std::vector<std::string> coefficient_labels(const coefficient_block& b) {
   std::vector<std::string> labels;

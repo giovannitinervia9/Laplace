@@ -121,6 +121,8 @@ class model_check {
   void check_recursion(const std::string& name, const score_driven_recursion& r);
   void check_recursion_start(const recursion_start& start, const check_place& at);
   void check_joined_terms();
+  // the parameters whose equations have the terms joined by a name, in the order of the law; empty when one term is elsewhere
+  std::vector<std::string> joined_equations(const std::string& name) const;
   // what is said of the coefficients of a term that have a shared name, and what the uses of a name have in common
   void check_shared_statements(const model_term& term, const check_place& at);
   void check_shared_names();
@@ -150,6 +152,10 @@ class model_check {
   void check_basis(const smooth_margin& s, const check_place& at, bool surface = false);
   void check_basis_statements(const smooth_margin& s, const check_place& at);
   void check_by(const std::string& by, bool common_to_levels, const check_place& at);
+  // the labels of the coefficients of these columns, numbers and matrices, which the data have
+  std::vector<std::string> column_labels(const std::vector<std::string>& columns) const;
+  // a precision given in the data against the coordinates of one copy of the law
+  void check_known_precision(const std::string& matrix, const std::vector<std::string>& coordinates, const check_place& at);
   void check_labels_differ(const std::vector<std::string>& columns, const check_place& at);
   void check_nonlinear_parameters(const std::vector<nonlinear_parameter>& parameters, const check_place& at);
 

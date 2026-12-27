@@ -264,7 +264,8 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
   const check_place at{where + quoted(place.term), place.equation, place.term};
   attempt(at, [&] {
     const block_law_table table = describe_block_law(block);
-    if (groups && table.laws.front().form != block_law_form::elliptical)
+    if (groups && table.laws.front().form != block_law_form::elliptical &&
+        detail_shared::known_precision_matrix(block.laws.front()).empty())
       refuse(code::not_applicable, at,
              "its columns are in groups, and the law " + quoted(block.laws.front().name) +
                  " gives independent coefficients, on which groups have no effect",
@@ -331,8 +332,9 @@ void plan_check::read_law_of(const placed& t) {
       if (!p.options.weights.empty() || !p.options.groups.empty() || p.options.difference_order || p.law.name == "quadratic")
         return refuse(code::unsupported_combination, {"terms joined as " + quoted(p.joined_name), {}, p.joined_name},
                       "their law joins the coefficients of a column, and takes no weights, groups, differences or matrix");
-      return read_law({.equation = {}, .term = p.joined_name},
-                      {.laws = {p.law}, .coordinates = numbered(static_cast<std::size_t>(joined_.at(p.joined_name).second))});
+      std::vector<std::string> equations = joined_equations(p.joined_name);
+      if (equations.empty()) equations = numbered(static_cast<std::size_t>(joined_.at(p.joined_name).second));
+      return read_law({.equation = {}, .term = p.joined_name}, {.laws = {p.law}, .coordinates = std::move(equations)});
     }
     const penalized_term_options& o = p.options;
     const check_place at{"equation of " + quoted(place.equation) + ", term " + quoted(place.term), place.equation, place.term};

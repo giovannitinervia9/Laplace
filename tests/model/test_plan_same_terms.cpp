@@ -106,6 +106,10 @@ TEST_CASE("plan and lowering: groups, weights and joined laws of coefficients") 
   };
   check_same("a weight of zero", with(ridge_law(), {.weights = {0.0, 2.0}}));
   check_same("groups", with(mvgaussian_distrib(), {.groups = {1, 1}}));
+  data_table t = same_table();
+  t.add_auxiliary_matrix("bare", dense_matrix(numbers{2.0, 0.5, 0.5, 3.0}, 2, 2, matrix_order::row_major));
+  check_same("a known precision", with(mvgaussian_distrib(known_precision("bare")), {}), t);
+  check_same("a known precision in groups", with(mvgaussian_distrib(known_precision("bare")), {.groups = {1, 1}}), t);
   check_both_refuse("independent law", with(ridge_law(), {.groups = {1, 2}}), code::not_applicable,
                     "its columns are in groups, and the law `ridge` gives independent coefficients, on which groups have no effect");
   check_both_refuse("weights", with(mvgaussian_distrib(), {.groups = {1, 1}, .weights = {1.0, 2.0}}), code::unsupported_combination,
@@ -114,6 +118,10 @@ TEST_CASE("plan and lowering: groups, weights and joined laws of coefficients") 
                     "every weight of the penalty is zero. Use `linear_term()` for these columns");
   check_both_refuse("unequal", gaussian(one() + penalized_term({"X", "x"}, mvgaussian_distrib(), {.groups = {1, 1, 2}})),
                     code::unsupported_combination, "its groups have different numbers of columns, and the law `mvgaussian` has parameters");
+  model_description joined = with_law("y", gauss());
+  for (const char* parameter : {"mu", "sigma"})
+    joined.parameter(parameter) = one() + penalized_term("X", mvgaussian_distrib().hold("sd[sigma]", 0.5)).joined("both");
+  check_same("the coordinates of a joined law are the equations", joined);
   model_description m = with_law("y", gauss());
   for (const char* parameter : {"mu", "sigma"})
     m.parameter(parameter) = one() + penalized_term("X", mvgaussian_distrib(), {.weights = {1.0, 2.0}}).joined("both");

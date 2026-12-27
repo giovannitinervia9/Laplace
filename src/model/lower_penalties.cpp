@@ -231,6 +231,7 @@ class penalty_lowering {
     std::vector<block_matrix> matrices;
     if (c.law.name == "quadratic")
       matrices = at.placed([&] { return std::vector{square_matrix(c.law.matrix)}; });
+    else matrices = known_precision(at, c.law, b.coordinates);
     add(at, b, {coordinates}, {}, std::move(matrices));
   }
 
@@ -256,10 +257,12 @@ class penalty_lowering {
     for (auto& [size, group] : by_size) {
       names_list names;
       for (std::size_t k = 1; k <= size; ++k) names.push_back(std::to_string(k));
+      std::vector<block_matrix> matrices = known_precision(at, c.law, names);
+      const bool joint = !matrices.empty();
       const penalized_block& b =
           add(at, {.laws = {c.law}, .coordinates = std::move(names)}, std::move(group.first), std::move(group.second),
-              {}, by_size.size() == 1 ? "" : "groups of " + std::to_string(size));
-      if (b.table.laws.front().form != block_law_form::elliptical)
+              std::move(matrices), by_size.size() == 1 ? "" : "groups of " + std::to_string(size));
+      if (!joint && b.table.laws.front().form != block_law_form::elliptical)
         at.refuse(code::not_applicable, "its columns are in groups, and the law " + quoted(c.law.name) +
                                             " gives independent coefficients, on which groups have no effect",
                   "Leave the groups out, or use a joint law such as `group_lasso`");
@@ -284,7 +287,8 @@ class penalty_lowering {
       if (equations.size() == 1)
         for (int k = 0; k < t.count; ++k) labels.push_back(low_.coordinates[static_cast<std::size_t>(t.first + k)].label);
     }
-    add(at, {.laws = {c.law}, .coordinates = equations}, std::move(replicates), std::move(labels));
+    std::vector<block_matrix> matrices = known_precision(at, c.law, equations);
+    add(at, {.laws = {c.law}, .coordinates = equations}, std::move(replicates), std::move(labels), std::move(matrices));
   }
 
   // ---- blocks
@@ -435,6 +439,17 @@ class penalty_lowering {
       for (std::size_t j = 0; j < n; ++j)
         m.entries[i * n + j] = all.entries[static_cast<std::size_t>(row[i]) * n + static_cast<std::size_t>(row[j])];
     return m;
+  }
+
+  // The precision that the law of a penalized term reads, if any, with its rows in the order of the coordinates: by label,
+  // or as they are when the matrix has no labels.
+  std::vector<block_matrix> known_precision(const block_place& at, const distrib_description& law,
+                                            const names_list& coordinates) const {
+    const std::string matrix = detail_shared::known_precision_matrix(law);
+    if (matrix.empty()) return {};
+    return at.placed([&] {
+      return std::vector{data_.auxiliary_labels(matrix).empty() ? square_matrix(matrix) : precision_of(matrix, coordinates)};
+    });
   }
 
   static bool rows_sum_to_zero(const block_matrix& m) {

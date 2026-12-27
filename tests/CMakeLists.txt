@@ -1030,7 +1030,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
-    model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp)
+    model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp
+    model/test_fit_known_precision.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
   endif()
