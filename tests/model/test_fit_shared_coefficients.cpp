@@ -99,7 +99,6 @@ TEST_CASE("fit: shared coefficients of one equation multiply the sum of their co
     check_close("criterion", f.criterion().value, g.criterion().value, 1e-11);
     check_close("estimate", coefficient(f, "mu", "group[a]"), coefficient(g, "mu", "contrast"), 1e-9);
   }
-}
 
 TEST_CASE("fit: a shared constant, held and free") {
   const shared_data d;
@@ -121,15 +120,9 @@ TEST_CASE("fit: a shared constant, held and free") {
   check_close("estimate", coefficient(f, "sigma", "male"), coefficient(g, "sigma", "male"), 1e-9);
 }
 
-TEST_CASE("fit: a curve beside a shared constant on the criterion has no conditional error, and says why") {
+TEST_CASE("fit: a curve keeps its constant beside a shared one that another equation determines") {
   const shared_data d;
   const auto constant = [] { return lm::intercept_term().share("intercept", "a").role(lm::on_criterion); };
   const auto f = lm::fit(gaussian(constant() + lm::linear_term("male"), constant() + lm::smooth_term("x", {.dimension = 6})), d.table);
-  const lm::lowered_term* curve = nullptr;
-  for (const lm::lowered_term& t : f.data().lowered.terms)
-    if (t.equation == "sigma" && t.count > 0) curve = &t;
-  REQUIRE(curve != nullptr);
-  const lm::result_table t = f.term_table("sigma", curve->term, d.table, lm::covariance_kind::conditional);
-  CHECK(std::isnan(t.numbers("standard_error")[0]));
-  CHECK(t.text("no_error_because")[0].find("share a part") != std::string::npos);
+  CHECK(f.term_table("sigma", "smooth(x)", d.table, lm::covariance_kind::conditional).numbers("standard_error")[0] > 0.0);
 }

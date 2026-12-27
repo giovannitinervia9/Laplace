@@ -5,8 +5,11 @@
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -53,16 +56,6 @@ chosen_basis choose_value_basis(const smooth_of_term_options& said);
 hyper_settings curve_settings(hyper_settings said, const std::vector<std::string>& variables,
                               const std::vector<std::string>& levels, const std::string& level);
 
-// Every basis spans the constant. A smooth loses it when its equation has a constant or an earlier smooth without a
-// factor; one that a number multiplies spans that number instead. One curve per level of a factor always loses it.
-struct constant_use {
-  bool constant = false;                          // the equation has one in the end
-  std::vector<const model_term*> without_constant;  // the smooths that lose it
-  std::vector<const model_term*> without_effect;    // those by a factor that has no coefficients in the equation
-  std::set<std::string> spanned;                    // the numbers that multiply a free coefficient, "" for the constant
-};
-constant_use find_constant(const std::vector<const model_term*>& equation, const data_table& data);
-
 // Refuses what the law of a Box-Cox response cannot have.
 void check_box_cox(const response_description& r, const distrib_description& law);
 
@@ -70,9 +63,45 @@ void check_box_cox(const response_description& r, const distrib_description& law
 struct placed_term {
   const model_term* term;
   std::string equation;
+  bool operator==(const placed_term&) const = default;
 };
 // The terms of a sum, the named values replaced by their own.
 std::vector<placed_term> placed_terms(const model_content& m, const term_sum& sum, const std::string& equation);
+
+// The number of these rows that are linearly independent. A row has its entries that are not zero, by column.
+template <class Column>
+int rank_of(std::vector<std::map<Column, double>> rows) {
+  int found = 0;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    std::erase_if(rows[i], [](const auto& one) { return std::fabs(one.second) < 1e-9; });
+    if (rows[i].empty()) continue;
+    ++found;
+    const auto [pivot, value] = *rows[i].begin();
+    for (std::size_t j = i + 1; j < rows.size(); ++j) {
+      const auto at = rows[j].find(pivot);
+      if (at == rows[j].end()) continue;
+      const double factor = at->second / value;
+      for (const auto& [column, number] : rows[i]) rows[j][column] -= factor * number;
+    }
+  }
+  return found;
+}
+
+// An equation with the terms of the values that it reads. `argument`: it is the argument of a smooth, whose curve can
+// take up a shift of it.
+struct read_equation {
+  std::vector<placed_term> terms;
+  bool argument = false;
+};
+// Every basis spans the constant, and beside a number that multiplies it, that number. The data see the sum of the
+// constants of each equation, so a smooth loses its own when it is a combination, over all the equations, of the constants
+// of the other terms and of the smooths before it; the smooths of a value of the model come last. An argument counts only
+// for a smooth that no other equation has. One curve per level of a factor always loses it.
+struct constant_use {
+  std::vector<placed_term> without_constant;  // the smooths that lose it, each once
+  std::vector<placed_term> without_effect;    // for each equation, those by a factor that has no coefficients in it
+};
+constant_use find_constants(const std::vector<read_equation>& equations, const data_table& data);
 
 // What the engine holds with a break-point term (laplace/engine/break_point_subjects.hpp).
 inline constexpr int break_point_predictor_limit = 4;

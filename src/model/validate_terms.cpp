@@ -400,23 +400,10 @@ void model_check::check_repeated(const std::string& column, const std::vector<co
 // is determined if and only if the rank of the equations that contain it falls without it.
 bool model_check::any_undetermined(const equations_by_term& all, const std::vector<const model_term*>& who) {
   const auto rank_without = [&](const model_term* left_out) {
-    std::vector<std::map<const term_sum*, double>> v;
+    std::vector<std::map<const term_sum*, double>> rows;
     for (const auto& [t, one] : all)
-      if (t != left_out) v.push_back(one);
-    int found = 0;
-    for (std::size_t i = 0; i < v.size(); ++i) {
-      std::erase_if(v[i], [](const auto& one) { return std::fabs(one.second) < 1e-9; });
-      if (v[i].empty()) continue;
-      ++found;
-      const auto [pivot, value] = *v[i].begin();
-      for (std::size_t j = i + 1; j < v.size(); ++j) {
-        const auto at = v[j].find(pivot);
-        if (at == v[j].end()) continue;
-        const double factor = at->second / value;
-        for (const auto& [equation, number] : v[i]) v[j][equation] -= factor * number;
-      }
-    }
-    return found;
+      if (t != left_out) rows.push_back(one);
+    return detail_shared::rank_of(std::move(rows));
   };
   const int whole = rank_without(nullptr);
   return std::ranges::any_of(who, [&](const model_term* t) { return all.contains(t) && rank_without(t) == whole; });

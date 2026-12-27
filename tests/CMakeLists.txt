@@ -899,7 +899,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp
   model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
-  model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
+  model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp model/test_lower_shared_constant.cpp
   model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
   model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
@@ -936,6 +936,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_validate_smooth_options.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
   model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
+  model/test_lower_shared_constant.cpp
   model/test_lower_smooths.cpp model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
   model/test_lower_groupings.cpp
   model/test_lower_formulas.cpp model/test_lower_curves.cpp
@@ -1080,7 +1081,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
   endif()
   # the laws of a vector: a test is named with the units that it fits and is left out without them
-  foreach(test "common_scale:mvgaussian-scaled" "identity:mvgaussian-scaledidentity,mvstudent-scaledidentity,mvgaussian-scaled"
+  foreach(test "common_scale:mvgaussian-scaled" "shared_curve:mvgaussian-scaledidentity" "identity:mvgaussian-scaledidentity,mvstudent-scaledidentity,mvgaussian-scaled"
       "precision:mvgaussian2-unstructured,mvgaussian2-scaled,mvstudent2-scaled,mvstudent-scaled,mvgaussian-unstructured"
       "powerexp:mvpowerexp-scaled,mvpowerexp2-scaled,mvgaussian-scaled"
       "structures:mvgaussian-diagonal,mvgaussian-factor,mvgaussian-scaledar1,mvgaussian-scaledcompound,mvgaussian-scaledtoeplitz,mvgaussian-scaledgraph")
@@ -1095,7 +1096,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_graph.cpp)
   endif()
-  list(APPEND laplace_tests_fit_sources model/test_ordinal_oracle.cpp model/test_ordinal_crossing.cpp
+  list(APPEND laplace_tests_fit_sources model/test_fit_shared_curve.cpp model/test_ordinal_oracle.cpp model/test_ordinal_crossing.cpp
     model/test_ordinal_predictions.cpp)
   if(NOT "ordinal-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_ordinal_inst.cpp)

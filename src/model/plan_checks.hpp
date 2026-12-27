@@ -98,7 +98,7 @@ class plan_check : public detail_validate::model_check {
   void check_step_of(const std::string& recursion, const std::map<std::string, recursion_level>& levels);
   void count();
   counted_value count_row(std::size_t row);
-  counted_value count_sum(const term_sum& sum, const std::string& equation, bool of_parameter = false);
+  counted_value count_sum(const term_sum& sum, const std::string& equation, bool of_parameter = false, bool argument = false);
   counted_value count_node(const placed& t);
   void count_predictor(const value_key& key);
   void count_link(const counted_value& value, const map_description& link);
@@ -186,7 +186,8 @@ class plan_check : public detail_validate::model_check {
   std::set<std::pair<std::string, const model_term*>> counted_terms_;  // whose coefficients were counted
   std::set<std::string> counted_blocks_;                               // the same, by block
   std::vector<placed> smooths_;                                        // of columns, counted when all equations are read
-  std::set<std::pair<std::string, const model_term*>> without_constant_;
+  std::vector<detail_shared::read_equation> read_equations_;           // in the order met
+  std::vector<placed> without_constant_;                               // the smooths that lose it, once count() knows them
   std::pair<std::string, int> reader_;                  // the equation being counted, and its component if it is of one alone
   std::int64_t on_criterion_ = 0;              // coefficients on the criterion
   std::int64_t estimated_ = 0;                 // hyperparameters that are estimated, the shared ones once

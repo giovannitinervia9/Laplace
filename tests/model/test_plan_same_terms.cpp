@@ -29,6 +29,10 @@ TEST_CASE("plan and lowering: the coefficients of a smooth with and without the 
   m.parameter("mu") = v;
   m.parameter("sigma") = one() + v;
   check_same("read with a constant and without", m);
+  m.parameter("mu") = one() + v;
+  check_same("read with a constant twice", m);
+  m.parameter("mu") = smooth_term("z") + v;
+  check_same("read beside a smooth and a constant", m);
 }
 
 TEST_CASE("plan and lowering: a block with one coordinate that has its own law") {

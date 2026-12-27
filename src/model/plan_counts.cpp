@@ -409,7 +409,7 @@ plan_check::counted_value plan_check::count_row(std::size_t index) {
   return v;
 }
 
-plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::string& equation, bool of_parameter) {
+plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::string& equation, bool of_parameter, bool argument) {
   counted_value v;
   value_key linear;
   std::vector<placed> nodes;
@@ -430,16 +430,8 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
     count_predictor(linear);
     v.predictors.insert(linear);
   }
-  std::vector<const model_term*> of_columns;
-  for (const auto& [name, t] : linear)
-    if (t) of_columns.push_back(t);
-  // in the order of the equation, on which it depends which smooth keeps the constant
-  const std::vector<placed> all = placed_terms(sum, equation);
-  std::ranges::sort(of_columns, {}, [&](const model_term* t) { return std::ranges::find(all, t, &placed::term) - all.begin(); });
-  const detail_shared::constant_use use = detail_shared::find_constant(of_columns, *data_);
-  for (const placed& t : all)
-    if (std::ranges::find(use.without_constant, t.term) != use.without_constant.end()) without_constant_.emplace(t.equation, t.term);
   for (const placed& t : nodes) v.predictors.merge(count_node(t).predictors);
+  read_equations_.push_back({placed_terms(sum, equation), argument});
   const std::size_t parts = nodes.size() + (linear.empty() ? 0 : 1);
   if (parts > 1 && !nodes.empty()) sums_.insert(v.key);
   if (parts > static_cast<std::size_t>(detail_validate::formula_input_limit))
@@ -477,8 +469,8 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
   const std::pair<std::string, const model_term*> key{t.equation, t.term};
   if (const auto at = nodes_.find(key); at != nodes_.end()) return at->second;
   counted_value v{{key}, {}};
-  const auto read = [&](const term_sum& sum, const std::string& name) {
-    const counted_value part = count_sum(sum, t.equation + "." + name);
+  const auto read = [&](const term_sum& sum, const std::string& name, bool argument = false) {
+    const counted_value part = count_sum(sum, t.equation + "." + name, false, argument);
     v.predictors.insert(part.predictors.begin(), part.predictors.end());
     return part;
   };
@@ -498,7 +490,7 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
     const smooth_of_content& s = std::get<smooth_of_content>(t.term->content);
     attempt({"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)},
             [&] { detail_shared::choose_value_basis(s.options); });
-    read(s.argument, "argument");
+    read(s.argument, "argument", true);
     count_coefficients(t);
   }
   nodes_.emplace(key, v);
@@ -516,7 +508,7 @@ std::int64_t plan_check::levels_used(const std::string& factor) {
 
 std::int64_t plan_check::coefficients_of(const placed& one) {
   const model_term& t = *one.term;
-  const int constant = without_constant_.contains({one.equation, one.term});
+  const int constant = std::ranges::find(without_constant_, one) != without_constant_.end();
   const auto curves = [&](const std::string& by) {
     return !by.empty() && data_->kind(by) == column_kind::factor ? levels_used(by) : 1;
   };
@@ -667,6 +659,7 @@ void plan_check::count() {
       }
   }
 
+  without_constant_ = detail_shared::find_constants(read_equations_, *data_).without_constant;
   for (const placed& t : smooths_) count_ordinary(term_identifier(*t.term), coefficients_of(t));
   // the grouping of the latent classes is one of the engine's also without effects of it
   if (classes_ && in_level_.empty()) count_in_level(m_.distrib->components->by, m_.distrib->components->by, 0);

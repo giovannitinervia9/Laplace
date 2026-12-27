@@ -109,7 +109,8 @@ std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const 
   try {
     out = std::make_unique<opened_criterion>(opened_criterion{
         .setup = prepare_fit(d.description, data, d.plan, {.starts = start_from(fit)}), .criterion = nullptr});
-    if (out->setup.lowered.coordinates != d.lowered.coordinates || out->setup.on_criterion != d.on_criterion)
+    if (out->setup.lowered.coordinates != d.lowered.coordinates || out->setup.lowered.held != d.lowered.held ||
+        out->setup.on_criterion != d.on_criterion)
       throw other_data();
     out->setup.penalties = d.penalties;  // with the values chosen among candidates
     const double again = conditional_log_likelihood(out->setup.model, d.x);

@@ -101,42 +101,6 @@ hyper_settings curve_settings(hyper_settings said, const std::vector<std::string
   return said;
 }
 
-constant_use find_constant(const std::vector<const model_term*>& equation, const data_table& data) {
-  constant_use use;
-  std::set<std::string> spanned;  // numeric columns, and "" for the constant
-  std::set<std::string> with_effect;
-  for (const model_term* t : equation) {
-    const auto held = [&](const auto& matches) {  // a held coefficient spans nothing
-      return !t->held_values.empty() ||
-             std::ranges::any_of(t->held_coefficients, [&](const auto& h) { return matches(h.first); });
-    };
-    if (std::holds_alternative<intercept_content>(t->content) && !held([](const std::string&) { return true; }))
-      spanned.insert("");
-    const auto* linear = std::get_if<linear_content>(&t->content);
-    if (!linear) continue;
-    for (const std::string& name : linear->columns) {
-      with_effect.insert(name);
-      if (data.kind(name) == column_kind::numeric && !held([&](const std::string& label) { return label == name; }))
-        spanned.insert(name);
-      if (data.kind(name) == column_kind::factor && linear->options.coding == factor_coding::full &&
-          !held([&](const std::string& label) { return label.starts_with(name + "["); }))
-        spanned.insert("");
-    }
-  }
-  for (const model_term* t : equation) {
-    const std::string* by = nullptr;
-    if (const auto* s = std::get_if<smooth_content>(&t->content)) by = &s->options.by;
-    if (const auto* s = std::get_if<tensor_smooth_content>(&t->content)) by = &s->options.by;
-    if (!by) continue;
-    const bool levels = !by->empty() && data.kind(*by) == column_kind::factor;
-    if (levels || !spanned.insert(*by).second) use.without_constant.push_back(t);
-    if (levels && !with_effect.contains(*by)) use.without_effect.push_back(t);
-  }
-  use.constant = spanned.contains("");
-  use.spanned = std::move(spanned);
-  return use;
-}
-
 void check_box_cox(const response_description& r, const distrib_description& law) {
   const auto refuse = [](const std::string& what) {
     throw model_error(model_error_code::unsupported_combination, {},
@@ -157,6 +121,76 @@ std::vector<placed_term> placed_terms(const model_content& m, const term_sum& su
     else
       list.push_back({&t, equation});
   return list;
+}
+
+constant_use find_constants(const std::vector<read_equation>& equations, const data_table& data) {
+  using equation_row = std::map<std::size_t, double>;  // 1 in the equations that contain a coefficient
+  constant_use use;
+  // by the numeric column that a coefficient multiplies, "" for the constant: the coefficients of the terms, by the name
+  // that they share or by their place, and then those of the smooths that keep theirs
+  std::map<std::string, std::map<std::string, equation_row>> of_terms;
+  std::map<std::string, std::vector<equation_row>> kept;
+  struct placed_smooth {
+    placed_term place;
+    const std::string* by;
+    equation_row row;
+  };
+  std::vector<placed_smooth> smooths, of_values;
+
+  for (std::size_t e = 0; e < equations.size(); ++e) {
+    std::set<std::string> with_effect;
+    for (const placed_term& t : equations[e].terms) {
+      const auto spans = [&](const std::string& column, const auto& matches) {  // a held coefficient spans nothing
+        const auto of_these = [&](const auto& one) { return matches(one.first); };
+        if (!t.term->held_values.empty() || std::ranges::any_of(t.term->held_coefficients, of_these)) return;
+        const auto shared = std::ranges::find_if(t.term->shared_coefficients, of_these);
+        const std::string place = t.equation + "|" + std::to_string(reinterpret_cast<std::uintptr_t>(t.term));
+        of_terms[column][shared == t.term->shared_coefficients.end() ? place : "shared " + shared->second][e] = 1.0;
+      };
+      if (std::holds_alternative<intercept_content>(t.term->content)) spans("", [](const std::string&) { return true; });
+      const auto* linear = std::get_if<linear_content>(&t.term->content);
+      if (!linear) continue;
+      for (const std::string& name : linear->columns) {
+        with_effect.insert(name);
+        if (data.kind(name) == column_kind::numeric)
+          spans(name, [&](const std::string& label) { return label == name; });
+        else if (data.kind(name) == column_kind::factor && linear->options.coding == factor_coding::full)
+          spans("", [&](const std::string& label) { return label.starts_with(name + "["); });
+      }
+    }
+    for (const placed_term& t : equations[e].terms) {
+      const std::string* by = nullptr;
+      const bool of_value = std::holds_alternative<smooth_of_content>(t.term->content);
+      if (const auto* s = std::get_if<smooth_content>(&t.term->content)) by = &s->options.by;
+      if (const auto* s = std::get_if<tensor_smooth_content>(&t.term->content)) by = &s->options.by;
+      if (const auto* s = std::get_if<smooth_of_content>(&t.term->content)) by = &s->options.by;
+      if (!by || (of_value && (!t.term->held_values.empty() || !t.term->held_coefficients.empty()))) continue;
+      std::vector<placed_smooth>& all = of_value ? of_values : smooths;
+      auto at = std::ranges::find(all, t, &placed_smooth::place);
+      if (at == all.end()) at = all.insert(all.end(), {t, by, {}});
+      at->row[e] = 1.0;
+      if (!by->empty() && data.kind(*by) == column_kind::factor && !with_effect.contains(*by)) use.without_effect.push_back(t);
+    }
+  }
+  for (const auto& [column, coefficients] : of_terms)
+    for (const auto& [name, row] : coefficients) kept[column].push_back(row);
+
+  const auto is_argument = [&](const auto& one) { return equations[one.first].argument; };
+  for (std::vector<placed_smooth>* all : {&smooths, &of_values})
+    for (const placed_smooth& s : *all) {
+      std::vector<equation_row>& others = kept[*s.by];
+      std::vector<equation_row> rows = others;
+      rows.push_back(s.row);
+      if (!std::ranges::all_of(s.row, is_argument))
+        for (equation_row& row : rows) std::erase_if(row, is_argument);
+      const int with = rank_of(rows);
+      rows.pop_back();
+      if ((!s.by->empty() && data.kind(*s.by) == column_kind::factor) || with == rank_of(rows))
+        use.without_constant.push_back(s.place);
+      else
+        others.push_back(s.row);
+    }
+  return use;
 }
 
 // ---------------------------------------------------------------- break-points

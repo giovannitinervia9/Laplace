@@ -65,12 +65,6 @@ struct term_rows {
   std::vector<int> shared;   // those of other terms that it reads as well
 };
 
-// A sum in which nodes stand beside terms linear in the coefficients.
-struct node_sum {
-  int linear = -1;  // the predictor of the latter; -1: none
-  std::vector<placed_term> smooths;  // of a value
-};
-
 // the term is a node of the engine, not rows of the design
 bool is_node(const model_term& t) {
   return std::holds_alternative<formula_content>(t.content) || std::holds_alternative<curve_content>(t.content) ||
@@ -105,9 +99,7 @@ class plain_lowering {
     lower_response();
     lower_parameters();
     find_recursion();
-    std::vector<bool> with_constant;
-    for (const std::vector<placed_term>& equation : equations_) with_constant.push_back(find_constraints(equation));
-    find_constrained_nodes(with_constant);
+    find_constraints();
     std::vector<std::pair<int, const term_rows*>> placed;  // predictor, rows
     for (std::size_t p = 0; p < equations_.size(); ++p)
       for (const placed_term& t : equations_[p]) placed.emplace_back(static_cast<int>(p), &rows_of(t));
@@ -504,7 +496,16 @@ class plain_lowering {
 
   // The value of a sum: a predictor for the terms linear in their coefficients, a node for each of the others, and one
   // more for their sum. The same sum is one value, but two parameters never share a predictor.
-  int value_of(const std::vector<placed_term>& terms, bool of_parameter) {
+  int value_of(const std::vector<placed_term>& terms, bool of_parameter, bool argument = false) {
+    const int value = value_of_sum(terms, of_parameter);
+    detail_shared::read_equation read{{}, argument};
+    for (const placed_term& t : terms) read.terms.push_back({t.term, t.equation});
+    const auto same = std::ranges::find(read_equations_, read.terms, &detail_shared::read_equation::terms);
+    if (same == read_equations_.end()) read_equations_.push_back(std::move(read));
+    else same->argument = same->argument && argument;
+    return value;
+  }
+  int value_of_sum(const std::vector<placed_term>& terms, bool of_parameter) {
     if (const auto at = values_.find(terms); at != values_.end())
       if (!of_parameter || std::ranges::any_of(terms, [](const placed_term& t) { return is_node(*t.term); }) ||
           of_parameters_.insert(at->second).second)
@@ -516,14 +517,9 @@ class plain_lowering {
       value = new_predictor(terms);
       if (of_parameter) of_parameters_.insert(value);
     } else {
-      node_sum sum;
       std::vector<int> parts;
-      if (!linear.empty()) parts.push_back(sum.linear = value_of(linear, false));
-      for (const placed_term& t : nodes) {
-        parts.push_back(node_of(t));
-        if (std::holds_alternative<smooth_of_content>(t.term->content)) sum.smooths.push_back(t);
-      }
-      sums_.push_back(std::move(sum));
+      if (!linear.empty()) parts.push_back(value_of_sum(linear, false));
+      for (const placed_term& t : nodes) parts.push_back(node_of(t));
       value = parts.size() == 1 ? parts.front()
                                 : at_term(nodes.front(), [&] { return detail_lowering::add_sum(out_.spec, parts); });
     }
@@ -610,7 +606,7 @@ class plain_lowering {
     } else if (const auto* smooth = std::get_if<smooth_of_content>(&t.term->content)) {
       detail_lowering::value_smooth made =
           at_term(t, [&] { return detail_lowering::make_value_smooth(smooth->options, range_of(t, smooth->options)); });
-      const int argument = value_of(terms_of(smooth->argument, inner_equation(t, "argument")), false);
+      const int argument = value_of(terms_of(smooth->argument, inner_equation(t, "argument")), false, true);
       if (!value_smooths_.empty() && out_.spec.response_dimension > 1)
         refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
                "it is the second smooth of a value of the model, and a model with the law of a vector takes one in this version");
@@ -719,38 +715,16 @@ class plain_lowering {
 
   // ---- identifiability
 
-  // Which smooths of an equation lose the constant; whether the equation has one in the end.
-  bool find_constraints(const std::vector<placed_term>& equation) {
-    std::vector<const model_term*> terms;
-    for (const placed_term& t : equation) terms.push_back(t.term);
-    const detail_shared::constant_use use = detail_shared::find_constant(terms, data_);
-    for (const placed_term& t : equation) {
-      if (std::ranges::find(use.without_constant, t.term) != use.without_constant.end()) constrained_.insert(t);
-      if (std::ranges::find(use.without_effect, t.term) == use.without_effect.end()) continue;
+  // Which smooths lose the constant.
+  void find_constraints() {
+    const detail_shared::constant_use use = detail_shared::find_constants(read_equations_, data_);
+    for (const detail_shared::placed_term& t : use.without_constant) constrained_.insert({t.equation, t.term});
+    for (const detail_shared::placed_term& t : use.without_effect) {
       const auto* s = std::get_if<smooth_content>(&t.term->content);
       const std::string& by = s ? s->options.by : std::get<tensor_smooth_content>(t.term->content).options.by;
-      decide(t.equation, identifier(t),
+      decide(t.equation, identifier({t.equation, t.term}),
              "The curves of the levels of " + quoted(by) + " have no constant of their own, and the equation has no "
              "effect of " + quoted(by) + ": add a linear term of this column if the levels differ in their mean.");
-    }
-    return use.constant;
-  }
-
-  // The same for the smooths of a value: the first of a sum keeps the constant if nothing else of the sum has one.
-  void find_constrained_nodes(const std::vector<bool>& with_constant) {
-    for (const node_sum& sum : sums_) {
-      std::set<std::string> spanned;  // the numbers that multiply a free coefficient, and "" for the constant
-      if (sum.linear >= 0) {
-        const auto linear = static_cast<std::size_t>(sum.linear);
-        std::vector<const model_term*> terms;
-        for (const placed_term& t : equations_[linear]) terms.push_back(t.term);
-        spanned = detail_shared::find_constant(terms, data_).spanned;
-        if (with_constant[linear]) spanned.insert("");
-      }
-      for (const placed_term& t : sum.smooths) {
-        if (!t.term->held_values.empty() || !t.term->held_coefficients.empty()) continue;
-        if (!spanned.insert(std::get<smooth_of_content>(t.term->content).options.by).second) constrained_.insert(t);
-      }
     }
   }
 
@@ -1311,8 +1285,11 @@ class plain_lowering {
     }
     parameter_values_ = out_.spec.param_value;
     check_nodes();
-    for (const detail_lowering::step_coefficient& c : recursion_->coefficients)
+    for (const detail_lowering::step_coefficient& c : recursion_->coefficients) {
       expand(c.equation ? *c.equation : constant(), part_of(recursion_->levels.front(), c.name), equations_.emplace_back());
+      std::vector<detail_shared::placed_term>& read = read_equations_.emplace_back().terms;
+      for (const placed_term& t : equations_.back()) read.push_back({t.term, t.equation});
+    }
   }
 
   // Gives coordinates to the parts of the step. `placed` loses the constant that the step takes from a predictor; `read`
@@ -1663,7 +1640,7 @@ class plain_lowering {
   std::set<int> of_parameters_;  // the predictors that are the equation of a parameter
   std::map<placed_term, int> node_values_;
   std::vector<std::tuple<int, map_description, int>> links_;  // what is read, the link, its value
-  std::vector<node_sum> sums_;
+  std::vector<detail_shared::read_equation> read_equations_;  // the sums whose constant the data or a node see
   std::vector<std::pair<placed_term, detail_lowering::value_smooth>> value_smooths_;  // in the order of their nodes
   std::map<placed_term, std::vector<nonlinear_parameter>> curves_;  // with the equations left out, whose terms are read
   std::map<std::string, int> data_columns_;  // read by the nodes

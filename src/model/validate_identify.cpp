@@ -277,15 +277,6 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
 
 void model_check::record_free_coefficients(const std::vector<const model_term*>& terms, const check_place& at) {
   if (std::ranges::none_of(m_.blocks, [](const auto& b) { return detail_shared::is_flat(b.second); })) return;
-  const bool has_constant = std::ranges::any_of(terms, [&](const model_term* t) {
-    if (std::holds_alternative<intercept_content>(t->content)) return true;
-    const auto* linear = std::get_if<linear_content>(&t->content);
-    if (!linear || linear->options.coding != factor_coding::full) return false;
-    return std::ranges::any_of(linear->columns, [&](const std::string& column) {
-      return !data_ || (data_->has_column(column) && data_->kind(column) == column_kind::factor);
-    });
-  });
-
   for (const model_term* t : terms) {
     const std::string key = std::to_string(reinterpret_cast<std::uintptr_t>(t));
     if (std::holds_alternative<intercept_content>(t->content)) {
@@ -303,10 +294,8 @@ void model_check::record_free_coefficients(const std::vector<const model_term*>&
     } else if (std::holds_alternative<smooth_content>(t->content) ||
                std::holds_alternative<tensor_smooth_content>(t->content)) {
       if (holds_any(*t)) continue;
-      for (const auto& one : smooth_free_functions(*t, data_)) {
-        if (one.first.empty() && has_constant) continue;
+      for (const auto& one : smooth_free_functions(*t, data_))
         free_coefficients_[key + "|" + text(one.first)][{at.where, one.first}] += 1.0;
-      }
     } else if (const auto* c = std::get_if<block_coordinate_content>(&t->content)) {
       const auto found = m_.blocks.find(c->block);
       if (found == m_.blocks.end() || !detail_shared::is_flat(found->second)) continue;

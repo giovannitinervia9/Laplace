@@ -146,15 +146,15 @@ TEST_CASE("lowering: a value read by two equations has its coefficients once") {
   lm::model_description d;
   auto eta = d.value("eta", lm::linear_term("x") + lm::linear_term("g") + lm::smooth_term("z", {.dimension = 4}));
   d.response("y", lm::named_distrib("gaussian1"));
-  d.parameter("mu") = eta;  // the constant is in the other equation alone, and the curve is one
+  d.parameter("mu") = eta;  // it has no other constant, so the curve keeps its own
   d.parameter("sigma") = lm::intercept_term() + eta;
   const auto m = lowered(d);
   check_coordinates(m, {"eta | linear(x) | x", "eta | linear(g) | g[b]", "eta | linear(g) | g[c]",
                         "eta | smooth(z) | basis[1]", "eta | smooth(z) | basis[2]", "eta | smooth(z) | basis[3]",
-                        "sigma | intercept | intercept"});
+                        "eta | smooth(z) | basis[4]", "sigma | intercept | intercept"});
   REQUIRE(m.spec.design.size() == 7);
   CHECK(m.smooths.size() == 1);
-  CHECK(m.smooths[0].dropped_column == 3);
+  CHECK(m.smooths[0].dropped_column == -1);
   for (std::size_t k = 0; k < 3; ++k) {
     CHECK(entries(m, k).predictor == 0);
     CHECK(entries(m, k + 4).predictor == 1);
