@@ -865,6 +865,9 @@ class row_model_objective {
   /**
    * \ingroup engine_inner_objective
    * \brief The position of entry \f$(r, c)\f$, \f$r \ge c\f$, in the sparse pattern (sparse objectives only).
+   *
+   * A held coordinate has its diagonal entry alone.
+   *
    * \param r Row.
    * \param c Column.
    * \return Index into the values of the pattern; throws `std::logic_error` when the entry is outside it.
@@ -920,9 +923,13 @@ class row_model_objective {
       if (held_[j]) g(j) = 0.0;
   }
 
+  // whether coordinate j has the row and column of the identity in the sparse curvature, its diagonal entry alone
+  bool leaves_pattern(int j) const { return held_[j] != 0; }
+
   // the lower triangle of the information joined with the diagonal and the pairs of every replicate whose penalty
   // couples its coordinates (penalty_evaluator::couples_coordinates),
-  // column by column, the rows sorted (the diagonal first)
+  // column by column, the rows sorted (the diagonal first). A coordinate that leaves the pattern has its diagonal entry
+  // alone: the zeros of its row and column would otherwise fill the factor
   void build_pattern() {
     const auto& ir = model_->information_row;
     const auto& ic = model_->information_column;
@@ -943,6 +950,8 @@ class row_model_objective {
     col_ptr_.assign(1, 0);
     for (int c = 0; c < n_; ++c) {
       auto& rc = rows[c];
+      if (leaves_pattern(c)) rc.assign(1, c);
+      else std::erase_if(rc, [&](int r) { return leaves_pattern(r); });
       std::sort(rc.begin(), rc.end());
       rc.erase(std::unique(rc.begin(), rc.end()), rc.end());
       for (int r : rc) {
@@ -957,7 +966,8 @@ class row_model_objective {
   void write_curvature(const optimizers::optimizer_point& x, curvature_type& H) const {
     const auto& A = last_.information;
     if constexpr (sparse) {
-      if (H.row_idx.size() != row_idx_.size()) {
+      // compared entry by entry: two objectives with other held coordinates can have patterns of one size
+      if (H.row_idx != row_idx_ || H.col_ptr != col_ptr_) {
         H.n = n_;
         H.col_ptr = col_ptr_;
         H.row_idx = row_idx_;
@@ -965,11 +975,10 @@ class row_model_objective {
       H.values.resize(row_idx_.size());
       for (std::size_t q = 0; q < row_idx_.size(); ++q) H.values[q] = pos_[q] >= 0 ? A[pos_[q]] : 0.0;
       pen_.for_each_hessian_entry(x, [&](int r, int c, double v) {
-        if (r >= c) H.values[pattern_position(r, c)] += v;
+        if (r >= c && !leaves_pattern(r) && !leaves_pattern(c)) H.values[pattern_position(r, c)] += v;
       });
       for (int c = 0; c < n_; ++c)
-        for (int q = col_ptr_[c]; q < col_ptr_[c + 1]; ++q)
-          if (held_[c] || held_[row_idx_[q]]) H.values[q] = row_idx_[q] == c ? 1.0 : 0.0;
+        if (leaves_pattern(c)) H.values[col_ptr_[c]] = 1.0;
     } else {
       for (int c = 0; c < n_; ++c)
         for (int r = 0; r < n_; ++r) H(r, c) = 0.0;

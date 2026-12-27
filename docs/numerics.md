@@ -24067,3 +24067,29 @@ A start far beyond the flat part, such as log lambda = 20, is still a bad one: m
 **Cost.** Evaluations of V without and with its second derivatives, over the 40 tables: 813 and 635 before, 1219 and 682 now; each of the 7 repaired fits takes from 13 to 157 more values and from 1 to 20 more second derivatives. Time of 400 fits: 4.7 s before and 6.1 s now without effects, where 48 fits stalled; 2.8 and 2.9 s with one effect. A fit that does not stall has no evaluation more, unless V rises at a flat coordinate.
 
 **Limits.** Where the boundary is a correlation of -1 or 1, two searches that end at different points of the flat part can differ in a standard error by a few parts in a thousand; this was so before. CUDA was not run.
+
+## Held coordinates and the pattern of the inner curvature (2026-12-26)
+
+A coordinate held in the inner fit, such as a coefficient estimated on the marginal criterion, has the row and column of the identity in the sparse curvature H. The pattern of H listed the pairs of coordinates that meet in a unit, held ones included, so the zeros of p held coefficients that every unit reads were a dense p x p block of the factor. The outer Hessian differentiates the selected inverse once per outer coordinate, which cost about p^4 operations on zeros, on one thread.
+
+**What.** `row_model_objective` leaves a held coordinate out of the pattern but for its diagonal entry. The derivatives of the objective that mix held and free coordinates, which give the derivative of the mode, are read from the assembly of the units and not from this matrix.
+
+**Numbers.** The entries that leave are exact zeros, so the criterion does not change but for rounding: the order of elimination and the route of the factor can be others.
+
+**Measured.** Gaussian regression with a random intercept (20 rows a level), p coefficients, the constant and log sigma on the criterion. One Hessian of the criterion, seconds, gcc: the best of three runs on a quiet machine of 24 cores:
+
+| rows | p | 1 thread, before | after | 8 threads, before | after |
+|---|---|---|---|---|---|
+| 200 | 5 | 0.00044 | 0.00041 | 0.00070 | 0.00080 |
+| 200 | 20 | 0.00402 | 0.00360 | 0.00216 | 0.00177 |
+| 200 | 100 | 1.310 | 0.226 | 1.137 | 0.0656 |
+| 2000 | 5 | 0.00335 | 0.00339 | 0.00167 | 0.00151 |
+| 2000 | 20 | 0.0352 | 0.0333 | 0.00980 | 0.00726 |
+| 2000 | 100 | 3.491 | 2.212 | 1.682 | 0.398 |
+| 20000 | 5 | 0.0332 | 0.0318 | 0.00927 | 0.00787 |
+| 20000 | 20 | 0.347 | 0.326 | 0.0826 | 0.0620 |
+| 20000 | 100 | not run | not run | 5.006 | 4.090 |
+
+With 100 coefficients the time saved is that of the derivatives of the selected inverse. What remains is the pass over the units, which grows with the rows. In ten more rounds at one thread the times with 5 and 20 coefficients are 2 to 10 per cent below those before; the 0.1 ms more with 200 rows, 5 coefficients and 8 threads is the only time that grows by more than 2 per cent. The value of the criterion is the same in 17 digits but for the last model, where it differs by 9e-16; the Hessian entry printed differs by at most 4e-14.
+
+**Tests.** `tests/engine/test_held_pattern.cpp`, `tests/engine/test_held_criterion.cpp`: with 13, 70 and 3 coefficients on the criterion the value equals that of a dense determinant, the gradient and the Hessian agree between the dense and the selected route within 2.2e-16 of the largest entry and with differences within 3.6e-11. With every coefficient on the criterion and no penalty the criterion is minus the log-likelihood, with its derivatives, to the last bit. CUDA was not run.

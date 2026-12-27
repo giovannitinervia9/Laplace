@@ -721,6 +721,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_stop_request.cpp
   engine/test_criterion_empty_outer.cpp
   engine/test_curvature_derivative.cpp
+  engine/test_held_pattern.cpp
+  engine/test_held_criterion.cpp
   engine/test_curvature_derivative_kinked.cpp
   engine/test_curvature_derivative_latent.cpp
   engine/test_curvature_derivative_vector.cpp
