@@ -21,7 +21,7 @@ static_assert(!std::is_constructible_v<progress_callback, answers_bool>);
 static_assert(std::is_constructible_v<progress_callback, answers_nothing>);
 
 le::break_point_fit_options without_intervals() {
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.level_intervals = false;
   return o;
 }
@@ -34,7 +34,7 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
   CHECK(plain.r.settled);
   CHECK_FALSE(plain.r.stopped);
   std::vector<le::break_point_stage> stages;
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.progress = [&](const le::break_point_progress& q) {
     CHECK(q.rounds > 0);
     CHECK(q.n_points > 0);
@@ -52,7 +52,7 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
   for (const auto stage : seen) {
     CAPTURE(static_cast<int>(stage));
     int after = 0;
-    le::break_point_fit_options q;
+    le::break_point_fit_options q = by_likelihood();
     q.progress = [&](const le::break_point_progress& now) {
       if (now.stage == stage) after = 1;
       else if (after > 0) ++after;
@@ -75,7 +75,7 @@ TEST_CASE("fit_break_points: progress, and a stop at any stage" * doctest::skip(
 TEST_CASE("fit_break_points: a stop inside a round keeps the last accepted point" * doctest::skip(on_device)) {
   const problem p = slopes(1002, 20, 1.0);
   std::vector<double> told;
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.progress = [&](const le::break_point_progress& q) {
     CHECK(q.rounds == 1);  // still the first choice of the points
     told.push_back(q.log_likelihood);
@@ -118,7 +118,7 @@ TEST_CASE("fit_break_points: entries held at a value" * doctest::skip(on_device)
   }
 
   // The interval of the level with a coefficient and a standard deviation held; a level held whole has none.
-  le::break_point_fit_options q;
+  le::break_point_fit_options q = by_likelihood();
   q.held = {{6, 0.0}, {3, std::log(0.7)}};
   const fitted some(p, histories, q);
   REQUIRE(some.r.converged);

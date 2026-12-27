@@ -13,7 +13,7 @@ using namespace break_point_slopes_test;
 namespace {
 
 le::break_point_fit_options without_intervals() {
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.level_intervals = false;
   return o;
 }
@@ -26,7 +26,7 @@ TEST_CASE("break-point interval: score and gradient limits by their definition" 
   const double h = 0.05;
 
   const auto check_statistic = [&](const le::interval_statistic& stat_kind, const std::string& kind_name, bool is_score) {
-    le::break_point_fit_options o;
+    le::break_point_fit_options o = by_likelihood();
     o.held = base_held;
     o.interval.statistic = stat_kind;
     const fitted f(p, histories, o);
@@ -71,7 +71,7 @@ TEST_CASE("break-point interval: score and gradient limits by their definition" 
 
 TEST_CASE("break-point interval: Wald, and what it needs" * doctest::skip(on_device)) {
   const problem p = slopes(1002, 20, 1.0);
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.held = {{6, 0.0}, {3, std::log(0.7)}};
   o.interval.statistic = le::wald_statistic{};
   fitted f(p, histories, o);
@@ -117,7 +117,7 @@ TEST_CASE("break-point interval: a score limit at an inflection" * doctest::test
   CHECK(by_lrt.lower.state == le::break_point_limit_state::open);
   CHECK(by_lrt.lower.loss < 1.0);
 
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.interval.statistic = le::score_statistic{};
   const auto by_score = le::break_point_profile_interval(f.c, f.r, w, -12.0, 5.0, o);
   REQUIRE(by_score.lower.state == le::break_point_limit_state::found);
@@ -145,22 +145,22 @@ TEST_CASE("break-point interval: requests that are refused" * doctest::skip(on_d
                                        std::vector<le::penalty_hyperparameter>(static_cast<std::size_t>(p.n_hyperparameters)), so);
 
   for (const double level : {0.0, 1.0, std::numeric_limits<double>::quiet_NaN()}) {
-    le::break_point_fit_options o;
+    le::break_point_fit_options o = by_likelihood();
     o.interval.level = level;
     CHECK_THROWS_AS(le::fit_break_points(c, {p.start}, o), std::invalid_argument);
   }
   {
-    le::break_point_fit_options o;
+    le::break_point_fit_options o = by_likelihood();
     o.interval.iteration_budget = 0;
     CHECK_THROWS_AS(le::fit_break_points(c, {p.start}, o), std::invalid_argument);
   }
   {
-    le::break_point_fit_options o;
+    le::break_point_fit_options o = by_likelihood();
     o.interval.statistic = le::wald_statistic{le::covariance_kind::with_criterion_uncertainty, le::wald_reference::chi_squared};
     CHECK_THROWS_AS(le::fit_break_points(c, {p.start}, o), std::invalid_argument);
   }
   {
-    le::break_point_fit_options o;
+    le::break_point_fit_options o = by_likelihood();
     o.interval.statistic = le::wald_statistic{le::covariance_kind::conditional, le::wald_reference::satterthwaite};
     CHECK_THROWS_AS(le::fit_break_points(c, {p.start}, o), std::invalid_argument);
   }
@@ -171,7 +171,7 @@ TEST_CASE("break-point interval: requests that are refused" * doctest::skip(on_d
   host_vector w(f.r.estimate.size(), 0.0);
   w[3] = 1.0;
 
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.interval.statistic = le::wald_statistic{};
   CHECK_THROWS_AS(le::break_point_profile_interval(f.c, f.r, w, -12.0, 5.0, o), std::invalid_argument);
 

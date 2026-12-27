@@ -485,6 +485,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
       }
     }
 
+    p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one with one break-point
     p.fit.last_points = used.points;
     p.fit.first_points = std::min(p.fit.first_points, used.points);
     p.fit.search_points = std::min(p.fit.search_points, used.points);

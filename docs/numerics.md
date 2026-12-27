@@ -24227,3 +24227,84 @@ In the last case F has no minimum. The mean, a line in another variable, can pas
 A fit fails in 5 samples of the Poisson law with two slopes and in 1 of the Gaussian law with two jumps, and the status says so. In 1 of the 5 the likelihood has no maximum: every count beyond the last place is 0, and the change there goes to minus infinity. In 2 the changes reach -410 and -886 between two places near each other, which points to the same cause; the counts there were not read. In the other 2 the last fit of the criterion that failed stalled; the cause was not looked for. In the sample with jumps the criterion used up its iterations while the effects of the groups went to 0. Two of the 5 have no finite objective and count as not at the lowest place.
 
 **Open.** The time of a search was not measured. The search does not guarantee the lowest place. CUDA was not run; the search is on the host only.
+
+## Restricted likelihood of a model with random break-points (2026-12-27)
+
+**What.** `fit_break_points()` maximizes by default the restricted likelihood (REML) of a model with one break-point by merged histories. From the fit by maximum likelihood it goes on with the coefficients b shared by the subjects that enter the predictor of a term or the position of a break-point integrated out by Laplace's approximation. With M(theta, b) minus the marginal log-likelihood, theta the other entries of the outer vector, b(theta) the minimum of M in b, H its second derivatives in b there and p their number, the criterion is minus V, where V(theta) = M(theta, b(theta)) + log det H / 2 - p log(2 pi) / 2. For any other model the default is the maximum likelihood, and the message says why; the restricted likelihood asked for by name is refused there. `criterion` asks for one of the two, `on_criterion` leaves coefficients out of the integral.
+
+**How.** H, its derivatives and those of b(theta) come from first and second central differences of the exact gradient of M along the columns of R, with R'HR close to the identity, so that the step is in standard errors. The error of V is estimated by 400 importance draws from a Student t law with 5 degrees of freedom centred at b(theta), 800 when it is close to 0.1 or 0.5: `laplace_error` is the correction to add to the restricted log-likelihood. Above 0.1 the message says it; above 0.5 the fit does not count as converged. When a standard deviation is at a limit, or that of a position is below 0.03 of the range of z, a second search starts from more spread positions; the two ends are compared after the correction, by the same draws, and when they differ by less than two standard errors of the difference the one with the smaller correction is kept.
+
+**The step of the differences.** Worst error of the gradient of V against a much finer reference, one sample of 40 subjects: 0.15 at a step of 0.02 standard errors, 1.5e-3 at 0.002, 9.4e-5 at 0.0005. The fits of 17 samples with one break-point have the same estimates, values and choices at 0.002 and 0.0005 to the digits printed (four decimals of V). **Chosen:** 0.0005.
+
+**Against the definition.** mpmath, 6 subjects, one jump, two places (`tools/reference/engine_break_point_restricted.py`): V within 6.6e-8, b within 1.5e-7, the gradient within 1.9e-7 of its largest entry. Gradient against differences of V, one change of slope, 40 subjects: within 5.5e-6 (largest entry 117).
+
+**Bias of the standard deviation of a position.** 100 samples of 40 subjects with 18 Gaussian units and one change of slope, by a prototype of this criterion, not by this function; true value 0.700:
+
+| | Maximum likelihood | Restricted likelihood |
+|---|---|---|
+| Mean (its standard error) | 0.550 (0.033) | 0.664 (0.033) |
+| Median error of the logarithm | -0.184 | -0.013 |
+| Root mean square error | 0.354 | 0.328 |
+| Samples at zero | 14 | 5 |
+| True average position inside its 95 per cent interval | 95 | 94 |
+
+**The fit.** The same model, 17 samples with a mean change of 0.35: 16 converge, with a correction of at most 0.040 in size. In the other, sample 1001, both searches end without settling, along a path where the smallest scaled curvature of the shared coefficients falls to 0.07 and the correction reaches -0.85; the corrected values of the two ends differ by 0.003 (standard error 0.012), and the fit says that it did not converge. Median time at one thread, programs running beside it: 4.2 s by maximum likelihood, 19.5 s for the whole fit by restricted likelihood. At 4 threads, a fit of 40 subjects of 18 units, three samples: 0.5 to 0.8 s by maximum likelihood, 2.2 to 7.4 s by restricted likelihood, 0.3 to 0.8 s more with the intervals.
+
+*Mean change of 0.* The position is hardly determined when many subjects have a change near 0. Five samples: two converge (corrections 0.081 and 0.045); three do not, with corrections of 0.153, 0.167 and 0.269. The approximation is worst here.
+
+*When the maximum of the shared coefficients is lost.* The search can go where H is no longer positive definite, and V has then no value. If the search did not settle and the correction is above 0.5 the fit stops, says so and gives the estimates by maximum likelihood, not converged.
+
+### With two break-points by merged histories
+
+With two break-points a history keeps at most a given number of normals, 8 by default, and the others that reach a node are joined into groups by their cumulative weight. A small change of the parameters moves a normal to another group, and the value jumps. The exact gradient holds the groups fixed, so its differences over the step of 0.0005 magnify the jump in the second derivatives. One sample, 10 subjects of 18 units, entry of the logarithm of the standard deviation of the units; the parts are M and half the log-determinant.
+
+| Normals kept | Derivative of V, analytic | Difference at 1e-3 | Difference at 1e-4 | Difference at 1e-3 of M, of half the log-determinant, less their analytic parts | Time of one value and gradient, one thread |
+|---|---|---|---|---|---|
+| 8 | 0.21880 | -0.22103 | 0.21880 | -0.277, -0.163 | 0.22 s |
+| 32 | 0.20882 | -0.17586 | 0.20881 | -0.0016, -0.383 | 0.16 s |
+| 256 | 0.20931 | 0.20923 | 0.20932 | -9e-5, 8e-6 | 0.23 s |
+
+The maximum of the shared coefficients is the same from both starts of the inner search, to seven digits, so there are not two maxima. At 32 normals one place 0.001 away has a derivative of -232.7 where its neighbours have 0.49 and 0.18: a jump fell inside the step of the differences. With 256 normals no jump is seen. The times were taken once, with programs running beside.
+
+The same with 40 subjects of 18 units, 271 nodes for a subject, 4 threads, one start, without the intervals:
+
+| Normals kept | Maximum likelihood | Restricted likelihood, the whole fit |
+|---|---|---|
+| 8, then 16 (32 at the end of the second) | converged, 66 s, -496.8383 | not converged, 1654 s |
+| 256, then 512 | converged, 113 s, -496.8388 | converged, 893 s, -506.9558, correction 0.013 |
+
+The maximum likelihood estimates agree within 5e-4 standard errors where these exist, so the jumps do not matter there. At the end of the second fit the gradient agrees with its differences at 1e-4 within 1.4e-5. The times were taken once, on a shared machine.
+
+**Why every normal is not kept.** The arrays grow with the square of the number of nodes, and the nodes are as close as the smaller of the two standard deviations asks over the range of both. In this sample, with standard deviations of 0.46 and 0.77, they are 0.34 GB for each thread; with one of 0.05 the nodes would be about 1700 and the arrays 13 GB for each thread, above the limit at which the model is refused. **Chosen:** no restricted likelihood with two break-points; the maximum likelihood keeps its normals.
+
+### By weighted points
+
+**Measured.** V and its gradient by points against merged histories, at the estimates by maximum likelihood, 4 choices of the points. Root mean square errors over the choices that gave a value; the gradient is that of the worst entry.
+
+| Subjects | Standard deviation of the position | Points | Choices without a value | Error of V | Error of the gradient |
+|---|---|---|---|---|---|
+| 8 | 0.006 | 1024, 4096, 16384 | 4 of 4 each | | |
+| 16 | 0.04 | 1024 | 2 of 4 | 0.40 | 11.7 |
+| 16 | 0.04 | 4096 | 1 of 4 | 0.30 | 3.0 |
+| 16 | 0.04 | 16384 | 1 of 4 | 0.29 | 2.0 |
+| 40 | 0.74 | 1024 | none | 0.051 | 0.28 |
+| 40 | 0.74 | 4096 | none | 0.016 | 0.08 |
+| 40 | 0.74 | 16384 | none | 0.006 | 0.05 |
+
+With 16 subjects V is too high in every choice, by 0.28 on average at 4096 and at 16384 points: a bias, whose cause was not found.
+
+The second derivatives show that the small standard deviation is enough. Standard errors of the 5 shared coefficients of a fit by maximum likelihood, the hyperparameters taken as known, against merged histories: two samples of 40 subjects, only the standard deviation of the position changed, 8192 points, 8 choices of the points. The worst of the five coefficients, first sample and second; units about 0.55 apart in z.
+
+| Standard deviation of the position | Mean error | Largest error | Choices without standard errors, of 8 |
+|---|---|---|---|
+| 0.35 | 1.8%, 0.7% | 5%, 5% | 0, 0 |
+| 0.2 | 1.5%, 0.4% | 8%, 4% | 0, 0 |
+| 0.1 | 5%, 4% | 29%, 17% | 0, 0 |
+| 0.05 | 48%, 37% | 280%, 290% | 1, 0 |
+| 0.01 | none, 20% | none, 36% | 8, 3 |
+
+**What it says.** By points the restricted likelihood is refused. The standard errors by maximum likelihood by points have the same defect where a position hardly varies, and the fit does not say it yet.
+
+**Tried and left out.** For the second derivatives the points of the effects that move with their constant part are held. Holding only those of the positions, and letting those of the changes move, was expected to remove an error that grows as the standard deviation of the change goes to zero. On 120 cases (two samples, the standard deviation of the change or of the position from 0.01 to 1, 1024 and 8192 points) the value and the gradient are the same to the last bit and the standard errors above are not closer: with a standard deviation of the change of 0.01, 8192 points, first sample, the largest error is 2.2% as published and 3.6% with the variant.
+
+**Open.** The restricted likelihood by points above a threshold for the standard deviation of every position: the threshold needs V and its gradient measured by standard deviation. Until then effects that are not jointly Gaussian have only the maximum likelihood; so do models with two or more break-points. CUDA was not run.

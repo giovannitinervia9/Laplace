@@ -146,6 +146,7 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
   p.hyperparameters = std::vector<le::penalty_hyperparameter>(3);
   p.integration.n_points = 256;
   p.starts = {{std::log(0.5), std::log(0.3), std::log(0.8), 1.0, 0.2, std::log(0.4), 0.5, 1.2, 5.0, 1.0}};
+  p.fit.criterion = le::break_point_criterion::maximum_likelihood;
   p.fit.search_points = 256;
   p.fit.first_points = 256;
   p.fit.last_points = 256;

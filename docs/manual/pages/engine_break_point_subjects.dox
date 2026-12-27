@@ -64,7 +64,9 @@ The functions run on the host.
 
 ### Fit
 
-`fit_break_points()` maximizes the marginal likelihood. One search is a sequence of rounds: the points (or the nodes) are chosen at the current estimates and held fixed while `bfgs_optimizer` moves the outer vector, then they are chosen again. A trial is refused where a subject keeps less than `keep_share` of the effective share that its points had when they were chosen. The search ends when a new choice of the points moves no estimate by more than half of `tolerance`, in standard errors, or when two choices in a row gain almost nothing.
+`fit_break_points()` maximizes the restricted likelihood of a model with one break-point that goes by merged histories, and the marginal likelihood of any other model or with `break_point_criterion::maximum_likelihood`. `criterion` of the result says which of the two, and `message` gives the reason when nothing was asked for and the restricted likelihood is not computed. Asked for by name, the restricted likelihood of such a model is refused before any search with a \ref laplace::engine::break_point_refusal "break_point_refusal" that names the maximum likelihood. It needs second derivatives of the marginal likelihood, and these are not reliable by weighted points where the standard deviation of a position is small, nor with two or more break-points by merged histories, whose groups of normals change with the parameters and make the value jump. The derivatives of the curvature of the shared coefficients are formed by differences of the exact gradient, and the gradient of the criterion is within \f$10^{-4}\f$ of one from much finer differences.
+
+The search by restricted likelihood starts from the fit by maximum likelihood, which the rest of this section describes. One search is a sequence of rounds: the points (or the nodes) are chosen at the current estimates and held fixed while `bfgs_optimizer` moves the outer vector, then they are chosen again. A trial is refused where a subject keeps less than `keep_share` of the effective share that its points had when they were chosen. The search ends when a new choice of the points moves no estimate by more than half of `tolerance`, in standard errors, or when two choices in a row gain almost nothing.
 
 The likelihood has several local maxima in the positions, so the fit takes several starts. break_point_starts() places the levels of the positions on every increasing choice of `n_places` places that divide the range of \f$z\f$ evenly. Every start gets a short search with `search_points` points, the best `n_finished` go on with `first_points`, and the best of these to the end with `last_points`.
 
@@ -81,7 +83,7 @@ The likelihood has several local maxima in the positions, so the fit takes sever
 
 #### What to expect of a fit
 
-Simulated Gaussian units, 40 subjects with 18 units each, one break-point whose position has standard deviation \f$0.7\f$ on a range of \f$10\f$, merged histories, starts from 5 places, 5 threads of a shared machine:
+By maximum likelihood. Simulated Gaussian units, 40 subjects with 18 units each, one break-point whose position has standard deviation \f$0.7\f$ on a range of \f$10\f$, merged histories, starts from 5 places, 5 threads of a shared machine:
 
 | Term | Converged | Median time |
 |---|---|---|
@@ -100,6 +102,8 @@ A fit that converged gives in `levels`, for every position that has an entry of 
 m = \frac{1}{G} \sum_g \sum_{t \in C_e} v_{gt}\, c_{q_t},
 \f]
 where \f$e\f$ is the effect of that position and \f$G\f$ the number of subjects. When explanatory variables enter the position, \f$m\f$ is not the coefficient of the level, which is the position where those variables are zero; that coefficient keeps its standard error in `standard_error`, and `message` says which of the two the interval is about. The statistic and the confidence level come from `interval` of the options (\ref laplace::engine::interval_request "interval_request"; the formulas of the four statistics are on \ref engine_intervals). The likelihood ratio (`lrt_statistic`) is the default here, while that of `interval_request` is `wald_statistic`, because its held searches also find a higher maximum. With another statistic those searches are still made, as a check, and cost the same time, unless `level_intervals` is false. `level_intervals` set to false leaves the intervals out, and `message` says so.
+
+The likelihood of the likelihood ratio, the score and the gradient is always the marginal one, also after a fit by restricted likelihood, and `message` says when the restricted estimate lies outside the interval; a limit of Wald takes the estimate and the standard error of the fit. `criterion` of the interval says which.
 
 Let \f$\ell(m)\f$ be the largest log-likelihood with the average held at \f$m\f$ and all the other entries estimated again, and \f$\hat\ell\f$ that of the fit. For the likelihood ratio the limits are the two values of \f$m\f$ where \f$r(m) = \sqrt{2\,(\hat\ell - \ell(m))}\f$ is \f$1.96\f$, the normal quantile of the level \f$0.95\f$; at another `interval.level` its quantile takes this place, here and below, and half its square that of \f$1.92\f$. The standard deviations are estimated again too, so the interval does not take as known one that the fit left at a limit. It follows the shape of the likelihood and need not be symmetric around the estimate.
 

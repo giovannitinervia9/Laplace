@@ -96,9 +96,15 @@ problem jumps(bool gaussian, int G, double level_sd = 0.5) {
   return p;
 }
 
+le::break_point_fit_options by_likelihood() {
+  le::break_point_fit_options o;
+  o.criterion = le::break_point_criterion::maximum_likelihood;
+  return o;
+}
+
 // Few points: the tests look at the logic of the fit.
 le::break_point_fit_options small() {
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.search_points = 64;
   o.first_points = 128;
   o.last_points = 256;
@@ -124,7 +130,7 @@ constexpr auto histories = le::break_point_route::merged_histories;
 
 TEST_CASE("fit_break_points: the maximum by both routes" * doctest::skip(on_device)) {
   const problem p = jumps(true, 12);
-  const auto exact = fit(p, histories, {});
+  const auto exact = fit(p, histories, by_likelihood());
   CHECK(exact.converged);
   CHECK(exact.message.rfind("Converged.", 0) == 0);
   CHECK(exact.maxima.size() == 5);
@@ -173,13 +179,13 @@ TEST_CASE("fit_break_points: why a fit did not converge" * doctest::test_suite("
   SUBCASE("the data do not determine a coefficient") {
     problem p = good;
     std::fill(p.terms[0].constants[2].value.begin(), p.terms[0].constants[2].value.end(), 0.0);
-    const auto r = fit(p, histories, {});
+    const auto r = fit(p, histories, by_likelihood());
     CHECK_FALSE(r.converged);
     CHECK(r.undetermined == std::vector<int>{4});
     CHECK(says(r, "NOT converged. The data do not determine the entries 4"));
   }
   SUBCASE("a variance that goes to zero is a limit, not a failure") {
-    const auto r = fit(jumps(true, 12, 0.0), histories, {});
+    const auto r = fit(jumps(true, 12, 0.0), histories, by_likelihood());
     MESSAGE("MEASURE limit " << r.message << " " << r.estimate[0]);
     CHECK(r.converged);
     CHECK(r.at_limit == std::vector<int>{0});
@@ -195,7 +201,7 @@ TEST_CASE("fit_break_points: why a fit did not converge" * doctest::test_suite("
   SUBCASE("a limit set with few points is looked at again with many") {
     // With 128 points the log-likelihood levels off within a large error, long before it does with 4096.
     problem p = jumps(true, 12, 0.0);
-    const auto exact = fit(p, histories, {});
+    const auto exact = fit(p, histories, by_likelihood());
     p.starts = {p.starts[2]};
     auto o = small();
     o.search_points = 128;

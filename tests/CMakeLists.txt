@@ -705,6 +705,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_fit.cpp
   engine/test_break_point_fit_control.cpp
   engine/test_break_point_interval.cpp
+  engine/test_break_point_restricted.cpp
+  engine/test_break_point_restricted_cases.cpp
   engine/test_break_point_interval_statistics.cpp
   engine/test_break_point_moments.cpp
   engine/test_break_point_scan.cpp

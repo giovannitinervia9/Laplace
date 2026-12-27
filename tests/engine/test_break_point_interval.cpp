@@ -35,7 +35,7 @@ TEST_CASE("break-point level: the zero of the explanatory variable does not matt
 }
 
 TEST_CASE("break-point level: a standard deviation, on request, and an end of the range" * doctest::skip(on_device)) {
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.level_intervals = false;
   fitted f(slopes(1023, 40, 0.35), histories, o);
   REQUIRE(f.r.converged);
@@ -64,7 +64,7 @@ TEST_CASE("break-point level: a law that cannot be widened, and no intervals" * 
   CHECK_FALSE(f.r.levels[0].lower.two_starts);
   CHECK(std::isfinite(f.r.levels[0].lower.value));
   CHECK(says(f.r.message, "The lower side was checked from one start only."));
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.level_intervals = false;
   fitted g(p, histories, o);
   CHECK(g.r.converged);
@@ -95,7 +95,7 @@ TEST_CASE("break-point level: two break-points, and no intervals" * doctest::tes
   REQUIRE(f.r.converged);
   REQUIRE(f.r.levels.size() == 2);
   CHECK_FALSE(says(f.r.message, "were left out"));
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.level_intervals = false;
   const fitted g(p, histories, o);
   REQUIRE(g.r.converged);
@@ -110,7 +110,7 @@ TEST_CASE("break-point level: two break-points, and no intervals" * doctest::tes
 TEST_CASE("break-point level: weighted points against merged histories" * doctest::test_suite("slow") * doctest::skip(on_device)) {
   const problem p = slopes(1002, 8, 0.6);
   fitted f(p, histories);
-  le::break_point_fit_options o;
+  le::break_point_fit_options o = by_likelihood();
   o.last_points = o.max_points = 1024;
   o.tolerance = 0.5;
   o.min_effective_points = 1.0;

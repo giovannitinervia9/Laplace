@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -364,6 +365,77 @@ class break_point_subjects {
   const std::string& no_histories() const { return no_histories_; }
   /// \return The break-points of the model.
   const std::vector<break_point_term>& terms() const { return terms_; }
+  /**
+   * \brief Global coordinates of the model that enter the predictor of some term or a constant part of a break-point.
+   * \return Sorted coordinates, each once.
+   */
+  std::vector<int> predictor_coefficients() const {
+    const row_model_view& M = view();
+    std::vector<char> used(static_cast<std::size_t>(M.n_global), 0);
+    std::vector<char> term_pred(static_cast<std::size_t>(M.R), 0);
+    for (const auto& t : terms_) {
+      term_pred[static_cast<std::size_t>(t.predictor)] = 1;
+      for (const auto& c : t.constants) used[static_cast<std::size_t>(c.coefficient)] = 1;
+    }
+    for (int i = 0; i < M.n; ++i)
+      for (int e = 0; e < M.width; ++e) {
+        const int q = M.design_slot(i, e);
+        if (q >= 0 && q < M.n_global && term_pred[static_cast<std::size_t>(M.entry_predictor(e))] &&
+            M.design_value(i, e) != 0.0)
+          used[static_cast<std::size_t>(q)] = 1;
+      }
+    std::vector<int> out;
+    for (int q = 0; q < M.n_global; ++q)
+      if (used[static_cast<std::size_t>(q)]) out.push_back(q);
+    return out;
+  }
+  /**
+   * \brief 64-bit FNV-1a hash of the columns of the given global coordinates in the predictors and constants of the terms.
+   * \param coefficients Global coordinates of the model, in the order to hash.
+   * \return Hash value, equal for two models whose given coefficients have the same columns.
+   */
+  std::uint64_t coefficient_data(const std::vector<int>& coefficients) const {
+    const row_model_view& M = view();
+    std::uint64_t h = 14695981039346656037ULL;
+    const auto add = [&](double v) {
+      if (v == 0.0) v = 0.0;
+      unsigned char bytes[8];
+      std::memcpy(bytes, &v, sizeof(bytes));
+      for (const unsigned char b : bytes) {
+        h ^= static_cast<std::uint64_t>(b);
+        h *= 1099511628211ULL;
+      }
+    };
+    const std::size_t n = static_cast<std::size_t>(M.n);
+    for (std::size_t t = 0; t < terms_.size(); ++t) {
+      add(static_cast<double>(static_cast<int>(terms_[t].kind)));
+      add(static_cast<double>(terms_[t].n_break_points));
+      for (std::size_t i = 0; i < n; ++i) add(z_[t * n + i]);
+    }
+    for (const int coeff : coefficients) {
+      for (int i = 0; i < M.n; ++i) {
+        for (const auto& t : terms_) {
+          double sum = 0.0;
+          for (int e = 0; e < M.width; ++e)
+            if (M.design_slot(i, e) == coeff && M.entry_predictor(e) == t.predictor) sum += M.design_value(i, e);
+          add(sum);
+        }
+      }
+      for (std::size_t t = 0; t < terms_.size(); ++t) {
+        for (const auto& c : terms_[t].constants) {
+          if (c.coefficient != coeff) continue;
+          add(static_cast<double>(t));
+          add(static_cast<double>(c.effect));
+          if (c.value.empty()) {
+            for (int g = 0; g < M.n_groups; ++g) add(1.0);
+          } else {
+            for (const double v : c.value) add(v);
+          }
+        }
+      }
+    }
+    return h;
+  }
   /**
    * \brief Standard deviation of a position under its law, from the second derivatives of the penalties at their centre.
    * \param u Outer vector.

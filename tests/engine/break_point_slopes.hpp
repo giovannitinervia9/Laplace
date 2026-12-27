@@ -89,11 +89,17 @@ inline problem slopes(int seed, int G, double size, double w_shift = 0.0, bool h
   return p;
 }
 
+inline le::break_point_fit_options by_likelihood() {
+  le::break_point_fit_options o;
+  o.criterion = le::break_point_criterion::maximum_likelihood;
+  return o;
+}
+
 struct fitted {
   le::row_model model;
   le::break_point_subjects<distribs> c;
   le::break_point_fit_result r;
-  fitted(const problem& p, le::break_point_route route, const le::break_point_fit_options& o = {})
+  fitted(const problem& p, le::break_point_route route, const le::break_point_fit_options& o = by_likelihood())
       : model(le::build_row_model(p.spec, 2, 4)),
         c(model, p.terms, p.laws, std::vector<le::penalty_hyperparameter>(static_cast<std::size_t>(p.n_hyperparameters)), options(route)),
         r(le::fit_break_points(c, {p.start}, o)) {}
