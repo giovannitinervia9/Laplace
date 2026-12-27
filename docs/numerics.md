@@ -24644,3 +24644,34 @@ The variance was estimated at zero, with p-value 1, in 200 (reml) and 215 (ml) o
 **Tests.** The mean of a Poisson law with a line of random effects against its closed form, within 5.5e-16, its standard error within 2.3e-16; a Bernoulli probability against Simpson's rule on 4000 intervals, within 2.3e-15; a mean and a scale with joint effects within 2.3e-16. For a curve with two random parameters the mean over draws is within four simulation errors of the closed form, and these are below 2 per cent of it.
 
 **Open.** Effects with a Gaussian law, the same for every level. The errors do not carry the uncertainty of S.
+## A held coordinate that the marginal criterion counts, and a jump under REML (2026-12-27)
+
+**What.** `laplace_marginal_criterion::count_held_coordinates()` names coordinates that stay at their value in the inner fit and enter the determinant. With I the free coordinates, C the counted ones and D = I and C together, the criterion becomes F(x^) + log|H_DD| / 2 - (|D| / 2) log(2 pi): the mode and its derivatives solve with H_II as before, the determinant and its derivatives read H_DD. An empty list gives the criterion of before, to the last bit.
+
+`find_common_break_points()` uses it for a jump, and for a slope with a jump, whose coefficients the marginal criterion integrates, which it refused before. F is constant while the place of a jump moves between two neighbouring values of z, so the place has no derivative and its coordinate cannot be free. Its working column is the change of the predictor over one interval, divided by the length of the interval: with c- and c+ the middles of the intervals on the two sides, delta the change of slope and gamma the jump,
+
+    [delta {(z - c+)_+ - (z - c-)_+} + gamma {1(z > c+) - 1(z > c-)}] / (c+ - c-).
+
+The place then counts as one coefficient in the determinant, as that of a slope does through its own working column. In a Gaussian regression without random effects the estimated variance is the residual sum of squares over n less the number of coefficients and of places.
+
+This is a convention: the likelihood in the place of a jump is a step function and has no curvature there. Whether the intervals that follow from it cover at their level was not measured.
+
+**Cost.** One more assembly and one more factorization for each value of the criterion, only with a list that is not empty. The time was not measured.
+
+**Refused.** A counted coordinate that is not held or that is on the criterion; penalties with kinks; penalties with a term of their own in the criterion. Recursions and latent classes are not refused and were not tested.
+
+**Measured.** gcc, 1 and 4 threads, the larger:
+
+| Check | Largest error |
+|---|---|
+| value, gradient, Hessian against mpmath (Gaussian and Poisson with a random intercept), relative | 3.7e-16, 5.2e-16, 9.8e-15 |
+| the same with 70 more coordinates fixed at 0 and not counted | 3.7e-16, 5.2e-16, 9.8e-15 |
+| two counted coordinates against differences, without and with the 70: gradient, Hessian | 4.1e-10, 3.2e-10 |
+| variance of a regression against the residual sum of squares: one jump, two jumps, a slope with a jump; relative | 1.7e-15, 4.6e-12, 1.6e-13 |
+| gradient of the criterion at the end of a search with a random intercept | 3.0e-12 |
+
+The last two rows have the tolerance of the outer search at 1e-14. At its default, 1e-6, the search ends with a relative error of 6.0e-8 to 3.0e-6 in the variance and a gradient of 1.8e-5.
+
+The pass of order four skips the entries of the coordinates that the matrix of the determinant leaves out, so not those of a counted coordinate, although the inner fit holds it. The blocks of a small model take a route that skips nothing; the 70 coordinates make the case take the other. If the pass skipped every held coordinate, the Hessian of that case would differ from mpmath by 9.0e-5 to 0.74, relative, while the value and the gradient would stay right.
+
+**Tests.** `tests/engine/test_counted_coordinate.cpp`, `tests/engine/test_common_break_points_counted.cpp`; reference `tools/reference/engine_counted_coordinate.py`. CUDA was not run; the criterion's algebra is on the host.

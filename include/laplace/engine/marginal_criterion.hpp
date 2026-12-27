@@ -380,13 +380,8 @@ class laplace_marginal_criterion {
     for (int c : fixed) held_[c] = 1;
     q_ = 0;
     for (int j = 0; j < n_; ++j) q_ += held_[j] ? 0 : 1;
-    if (q_ < n_) {
-      Kokkos::View<int*, row_model_view::mem> lo("laplace::engine::left_out", n_);
-      auto h = Kokkos::create_mirror_view(lo);
-      for (int j = 0; j < n_; ++j) h(j) = held_[j];
-      Kokkos::deep_copy(lo, h);
-      left_out_ = lo;
-    }
+    outside_det_.assign(held_.begin(), held_.end());
+    build_left_out();
     const auto& pen = inner_.penalties();
     std::vector<int> seen(K(), 0);
     for (int t = 0; t < static_cast<int>(pen.terms().size()); ++t) {
@@ -629,7 +624,8 @@ class laplace_marginal_criterion {
   }
   /**
    * \ingroup engine_marginal_laplace
-   * \brief Pivots of the matrix whose determinant the criterion reads: \f$H\f$, or \f$I_E\f$ under marginal_determinant_information::expected.
+   * \brief Pivots of the matrix whose determinant the criterion reads: \f$H\f$, or \f$I_E\f$ under marginal_determinant_information::expected, with the rows of the counted coordinates
+   *        (count_held_coordinates()).
    * \return The pivots.
    */
   curvature_pivots determinant_pivots() const {
@@ -988,8 +984,47 @@ class laplace_marginal_criterion {
     info_ = information;
     level_ = -1;
     u_last_.clear();
-    if (info_ == marginal_determinant_information::expected && !expected_inner_)
-      expected_inner_.emplace(*model_, penalties_, natural_at_zero(hyper_), row_curvature::expected, held_list_);
+    build_det_inner();
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Counts coordinates held at their value in the determinant of the criterion.
+   *
+   * With a list \f$C\f$ of `fixed` coordinates the criterion is \f$F(\hat x) + \tfrac12\log|H_{DD}| -
+   * \tfrac{|D|}2\log 2\pi\f$, where \f$D\f$ joins \f$C\f$ to the \f$q\f$ coordinates that the inner fit estimates.
+   * The coordinates of \f$C\f$ keep their value: \f$\hat x\f$ and its derivatives in \f$u\f$ do not change, and only
+   * the determinant and its derivatives read the larger matrix. Gradient and Hessian are exact. Under
+   * marginal_determinant_information::expected \f$H_{DD}\f$ is the block of \f$I_E\f$. A counted coordinate stands for a
+   * parameter that was estimated outside the inner fit and whose column in the predictor is known, such as the place of a
+   * jump (\ref engine_common_break_points). Where \f$H_{DD}\f$ is not positive definite the criterion is \f$+\infty\f$.
+   * Each value needs one more assembly and one more factorization. Drops the cached evaluation.
+   * \param coordinates The list \f$C\f$, which replaces the one before; empty (the default) counts none.
+   * \throws std::invalid_argument when a coordinate is outside \f$[0, N)\f$, given twice or not one of the `fixed` ones,
+   *         and, for a list that is not empty, with a penalty that has kinks or a criterion term.
+   */
+  void count_held_coordinates(std::vector<int> coordinates) {
+    std::vector<char> outside(held_.begin(), held_.end());
+    for (int c : coordinates) {
+      if (c < 0 || c >= n_)
+        throw std::invalid_argument("laplace_marginal_criterion: a counted coordinate outside [0, N)");
+      if (held_[c] && !outside[c])
+        throw std::invalid_argument("laplace_marginal_criterion: a counted coordinate given twice");
+      if (!held_[c] || std::find(psi_.begin(), psi_.end(), c) != psi_.end())
+        throw std::invalid_argument("laplace_marginal_criterion: a counted coordinate must be one of the fixed coordinates");
+      outside[c] = 0;
+    }
+    if (!coordinates.empty() && !kinked_terms_.empty())
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: a counted coordinate with a penalty with kinks is not in this version");
+    if (!coordinates.empty() && criterion_terms_)
+      throw std::invalid_argument(
+          "laplace_marginal_criterion: a counted coordinate with a penalty that has a criterion term is not in this version");
+    counted_ = std::move(coordinates);
+    outside_det_ = std::move(outside);
+    build_left_out();
+    level_ = -1;
+    u_last_.clear();
+    build_det_inner();
   }
   /**
    * \ingroup engine_marginal_laplace
@@ -1194,7 +1229,7 @@ class laplace_marginal_criterion {
   marginal_criterion_counts counts_;
   std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
   std::vector<int> held_list_;
-  Kokkos::View<const int*, row_model_view::mem> left_out_;  // held_ on the device; empty without a held coordinate
+  Kokkos::View<const int*, row_model_view::mem> left_out_;  // outside_det_ on the device; empty when it has no 1
   std::vector<penalty_term> kinked_terms_;  // the penalties with kinks, in their order among the terms
   bool criterion_terms_ = false;
   int kink_limit_ = 3;
@@ -1230,14 +1265,36 @@ class laplace_marginal_criterion {
   double ind_sigma_ = 0.0, ind_log_s_ = 0.0;
   std::vector<double> ind_v_;
   marginal_determinant_information info_ = marginal_determinant_information::observed;
-  std::optional<row_model_objective<List, optimizers::sparse_curvature_matrix>> expected_inner_;
-  sparse::sparse_ldlt ldlt_expected_;               // the factor of I_E
-  optimizers::sparse_curvature_matrix Hs_expected_;  // I_E at x^
+  std::vector<int> counted_;       // held coordinates that the determinant contains (count_held_coordinates)
+  std::vector<char> outside_det_;  // 1 for a coordinate that the matrix of the determinant leaves out
+  // the matrix of the determinant when it is not the H of the inner fit: I_E, or H with the counted coordinates free
+  std::optional<row_model_objective<List, optimizers::sparse_curvature_matrix>> det_inner_;
+  sparse::sparse_ldlt ldlt_det_;               // the factor of det_inner_'s matrix
+  optimizers::sparse_curvature_matrix Hs_det_;  // that matrix at x^
   bool expected() const { return info_ == marginal_determinant_information::expected; }
-  // the factor and the matrix of the determinant: H by default, I_E under expected
-  sparse::sparse_ldlt& det() { return expected() ? ldlt_expected_ : ldlt_; }
-  const sparse::sparse_ldlt& det() const { return expected() ? ldlt_expected_ : ldlt_; }
-  const optimizers::sparse_curvature_matrix& det_matrix() const { return expected() ? Hs_expected_ : Hs_; }
+  bool own_det_matrix() const { return expected() || !counted_.empty(); }
+  void build_left_out() {
+    left_out_ = {};
+    if (std::find(outside_det_.begin(), outside_det_.end(), 1) == outside_det_.end()) return;
+    Kokkos::View<int*, row_model_view::mem> lo("laplace::engine::left_out", n_);
+    auto h = Kokkos::create_mirror_view(lo);
+    for (int j = 0; j < n_; ++j) h(j) = outside_det_[j];
+    Kokkos::deep_copy(lo, h);
+    left_out_ = lo;
+  }
+  void build_det_inner() {
+    det_inner_.reset();
+    if (!own_det_matrix()) return;
+    std::vector<int> held;
+    for (int c : held_list_)
+      if (outside_det_[c]) held.push_back(c);
+    det_inner_.emplace(*model_, penalties_, natural_at_zero(hyper_),
+                       expected() ? row_curvature::expected : row_curvature::observed_else_expected, held);
+  }
+  // the factor and the matrix of the determinant: those of the inner fit's H by default, else det_inner_'s
+  sparse::sparse_ldlt& det() { return own_det_matrix() ? ldlt_det_ : ldlt_; }
+  const sparse::sparse_ldlt& det() const { return own_det_matrix() ? ldlt_det_ : ldlt_; }
+  const optimizers::sparse_curvature_matrix& det_matrix() const { return own_det_matrix() ? Hs_det_ : Hs_; }
   // the state at the last point
   std::vector<double> u_last_;
   int level_ = -1;  // -1 nothing, 0 value, 1 gradient, 2 Hessian
@@ -1266,7 +1323,7 @@ class laplace_marginal_criterion {
   kept_mode kept_;
   bool refuse_trials_ = false;
   bool trial_refused_ = false;  // the last evaluation was refused
-  bool have_observed_selected_ = false;   // under expected: ldlt_ holds its selected inverse
+  bool have_observed_selected_ = false;   // under own_det_matrix(): ldlt_ holds its selected inverse
   std::vector<vec> kink_projection_;      // Z_Z Sigma_ZZ^-1 by columns, one per index at its kink; empty until asked
 
   void require_point(const char* who) const {
@@ -1324,7 +1381,7 @@ class laplace_marginal_criterion {
   }
   // the selected inverse of the observed H: det()'s own when that is the matrix, else one of ldlt_
   void ensure_observed_selected() {
-    bool& have = expected() ? have_observed_selected_ : have_selected_;
+    bool& have = own_det_matrix() ? have_observed_selected_ : have_selected_;
     if (!have) have = ldlt_.compute_selected_inverse();
   }
   void ensure_kink_projection() {
@@ -1670,28 +1727,31 @@ class laplace_marginal_criterion {
         if (!held_[j]) xhat_[j] += d[j];
       ++counts_.polishing_steps;
     }
-    if (expected()) {
-      // I_E at the same x^ (after the polishing step), in the pattern of H
-      expected_inner_->set_hyperparameters(theta);
+    if (own_det_matrix()) {
+      // I_E, or H with the counted coordinates free, at the same x^ (after the polishing step)
+      // ponytail: under counted coordinates this assembles the units again; H_DD could be written from inner_'s assembly
+      det_inner_->set_hyperparameters(theta);
       const auto xv = point_view();
       t0 = clock::now();
-      (void)expected_inner_->value_gradient_curvature(xv, g, Hs_expected_);
+      if (expected()) (void)det_inner_->value_gradient_curvature(xv, g, Hs_det_);
+      else (void)det_inner_->observed_value_gradient_curvature(xv, g, Hs_det_);
       counts_.seconds_observed += std::chrono::duration<double>(clock::now() - t0).count();
       bool finite = true;
-      for (double v : Hs_expected_.values) finite = finite && std::isfinite(v);
+      for (double v : Hs_det_.values) finite = finite && std::isfinite(v);
       t0 = clock::now();
-      const auto out = finite ? ldlt_expected_.factorize(n_, Hs_expected_.col_ptr.data(), Hs_expected_.row_idx.data(),
-                                                         Hs_expected_.values.data())
+      const auto out = finite ? ldlt_det_.factorize(n_, Hs_det_.col_ptr.data(), Hs_det_.row_idx.data(),
+                                                         Hs_det_.values.data())
                               : sparse::sparse_ldlt_outcome::not_positive_definite;
       const double tf = std::chrono::duration<double>(clock::now() - t0).count();
       counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
       if (out != sparse::sparse_ldlt_outcome::positive_definite) {
-        ++counts_.expected_not_positive_definite;
+        ++(expected() ? counts_.expected_not_positive_definite : counts_.not_positive_definite);
         V_ = std::numeric_limits<double>::infinity();
         return;
       }
     }
-    V_ = F + 0.5 * det().log_abs_determinant() - 0.5 * q_ * std::log(2.0 * std::numbers::pi);
+    V_ = F + 0.5 * det().log_abs_determinant() -
+         0.5 * (q_ + static_cast<int>(counted_.size())) * std::log(2.0 * std::numbers::pi);
     if (criterion_terms_) {
       const auto& pen = inner_.penalties();
       std::vector<double> b;
@@ -2154,7 +2214,7 @@ class laplace_marginal_criterion {
   // the determinant (H, or I_E under expected)
   double hi(int i, int j) const {
     if (!selected_) return Hi_[i + static_cast<std::size_t>(n_) * j];
-    return held_[i] || held_[j] ? 0.0 : det().selected_inverse_entry(i, j);
+    return outside_det_[i] || outside_det_[j] ? 0.0 : det().selected_inverse_entry(i, j);
   }
   // Hi w, Hi padded with zeros on held rows and columns: one solve (H is the identity on them); always the
   // observed H, whose inverse gives the directions v_a and x^_ab
@@ -2182,12 +2242,12 @@ class laplace_marginal_criterion {
     Hi_.assign(static_cast<std::size_t>(N) * N, 0.0);
     std::vector<double> b(N);
     for (int j = 0; j < N; ++j) {
-      if (held_[j]) continue;
+      if (outside_det_[j]) continue;
       std::fill(b.begin(), b.end(), 0.0);
       b[j] = 1.0;
       if (indefinite_) b = hi_times(b);  // route (ii): the rank-one term
       else det().solve(b.data());
-      for (int i = 0; i < N; ++i) Hi_[i + static_cast<std::size_t>(N) * j] = held_[i] ? 0.0 : b[i];
+      for (int i = 0; i < N; ++i) Hi_[i + static_cast<std::size_t>(N) * j] = outside_det_[i] ? 0.0 : b[i];
     }
     have_hi_ = true;
   }
@@ -4448,7 +4508,7 @@ class laplace_marginal_criterion {
     for (int a = 0; a < A; ++a) {
       double* d = dH.data() + static_cast<std::size_t>(a) * nz;
       auto add = [&](int r, int c, double x) {
-        if (x == 0.0 || held_[r] || held_[c]) return true;
+        if (x == 0.0 || outside_det_[r] || outside_det_[c]) return true;
         const long p = at(r, c);
         if (p < 0) return false;
         d[p] += x;

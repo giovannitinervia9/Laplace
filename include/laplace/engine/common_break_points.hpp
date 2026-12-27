@@ -11,7 +11,10 @@
 //
 //   w_kj = -delta_kj { 1(z_j > psi_k) + a_k 1(z_j = psi_k) },   a_k in [0, 1],
 //
-// whose coordinate g_k is the local step in psi_k and is zero at the end of the search. The search settles the
+// whose coordinate g_k is the local step in psi_k and is zero at the end of the search. A change with a jump has no
+// derivative in psi_k. When the marginal criterion integrates its coefficients the working column is the change of the
+// predictor over one interval between neighbouring values of z, with coordinate 0 in every fit, and the determinant of
+// the criterion counts it (laplace_marginal_criterion::count_held_coordinates). The search settles the
 // places by Muggeo-style iterations with one-sided slope checks at values of z, proposes single places and pairs
 // through the score scan of break_point_scan.hpp (falling back to direct fits when a model has no scan), and
 // optionally alternates with the Laplace marginal criterion. Host only.
@@ -46,7 +49,7 @@ namespace laplace::engine {
 struct common_break_point_change {
   std::vector<int> slope_entries;  ///< indices into row_model_spec::design, multiplied by \f$(z - \psi)_+\f$
   std::vector<int> jump_entries;   ///< indices into row_model_spec::design, multiplied by \f$\mathbf{1}(z > \psi)\f$
-  int working_entry = -1;          ///< index of the entry of the working column; needed for a slope, -1 for the other kinds
+  int working_entry = -1;  ///< index of the entry of the working column; needed for a slope, and for a kind with a jump when the marginal criterion integrates its coefficients; else -1
 };
 
 /**
@@ -199,6 +202,32 @@ inline std::vector<std::pair<int, int>> constant_columns_of_entry(const design_e
     if (constant) out.push_back({c, coord});
   }
   return out;
+}
+
+// The value in row j of the equation written by `entries`, at the coordinates x.
+inline double equation_value(const row_model_spec& spec, const std::vector<int>& entries, int j,
+                             const std::vector<double>& x) {
+  double v = 0.0;
+  for (int ei : entries) {
+    const auto& d = spec.design[static_cast<std::size_t>(ei)];
+    for (int c = 0; c < d.width; ++c) {
+      const std::size_t q = static_cast<std::size_t>(j) * d.width + c;
+      if (d.coefficient[q] >= 0) v += d.value[q] * x[static_cast<std::size_t>(d.coefficient[q])];
+    }
+  }
+  return v;
+}
+
+// The middles of the intervals before and after the interval of psi, `values` sorted and different; half an interval
+// outside the values where there is no interval.
+inline std::pair<double, double> neighbour_middles(const std::vector<double>& values, double psi) {
+  const std::size_t M = values.size();
+  const std::size_t m = static_cast<std::size_t>(std::upper_bound(values.begin(), values.end(), psi) - values.begin());
+  if (m < 1 || m >= M)
+    throw std::invalid_argument("with_break_point_columns: the place of a jump has no value of z on one side");
+  const double lo = values[m - 1], hi = values[m];
+  return {m > 1 ? 0.5 * (values[m - 2] + lo) : lo - 0.5 * (hi - lo),
+          m + 1 < M ? 0.5 * (hi + values[m + 1]) : hi + 0.5 * (hi - lo)};
 }
 
 struct term_info {
@@ -412,14 +441,10 @@ problem_meta validate_and_analyze(const common_break_point_problem& problem,
           throw std::invalid_argument("find_common_break_points: a jump change must not have slope_entries");
         if (ch.jump_entries.empty())
           throw std::invalid_argument("find_common_break_points: a jump change must have jump_entries");
-        if (ch.working_entry >= 0)
-          throw std::invalid_argument("find_common_break_points: a jump change must not have a working_entry");
       } else {
         if (ch.slope_entries.empty() || ch.jump_entries.empty())
           throw std::invalid_argument(
               "find_common_break_points: a slope_and_jump change must have both slope_entries and jump_entries");
-        if (ch.working_entry >= 0)
-          throw std::invalid_argument("find_common_break_points: a slope_and_jump change must not have a working_entry");
       }
 
       for (int ei : ch.slope_entries) claim_entry(ei);
@@ -479,21 +504,47 @@ problem_meta validate_and_analyze(const common_break_point_problem& problem,
                     "the coordinates of the constant-coefficient columns of its slope_entries that are not fixed are");
             }
           }
-        } else {
-          auto check_jump_on_crit = [&](const std::vector<int>& entries) {
-            for (int ei : entries) {
-              const auto cols = constant_columns_of_entry(problem.spec.design[static_cast<std::size_t>(ei)], meta.n);
-              for (const auto& [col, coord] : cols) {
-                (void)col;
-                if (!meta.in_on_criterion[static_cast<std::size_t>(coord)] && !meta.in_fixed[static_cast<std::size_t>(coord)])
-                  throw std::invalid_argument(
-                      "find_common_break_points: a jump whose coefficients are integrated by the marginal criterion is "
-                      "not in this version");
-              }
+        }
+      }
+      if (term.kind != break_point_kind::slope) {
+        int integrated = 0, on_criterion = 0;
+        auto count_columns = [&](const std::vector<int>& entries) {
+          for (int ei : entries)
+            for (const auto& [col, coord] :
+                 constant_columns_of_entry(problem.spec.design[static_cast<std::size_t>(ei)], meta.n)) {
+              (void)col;
+              if (meta.in_fixed[static_cast<std::size_t>(coord)]) continue;
+              ++(meta.in_on_criterion[static_cast<std::size_t>(coord)] ? on_criterion : integrated);
             }
-          };
-          check_jump_on_crit(ch.jump_entries);
-          check_jump_on_crit(ch.slope_entries);
+        };
+        if (problem.marginal) {
+          count_columns(ch.slope_entries);
+          count_columns(ch.jump_entries);
+        }
+        if (integrated > 0 && on_criterion > 0)
+          throw std::invalid_argument(
+              "find_common_break_points: the coefficients of a jump must be all on the criterion or all integrated");
+        if (integrated == 0 && ch.working_entry >= 0)
+          throw std::invalid_argument(
+              "find_common_break_points: a jump whose coefficients are not integrated by the marginal criterion must "
+              "not have a working_entry");
+        if (integrated > 0) {
+          if (ch.working_entry < 0)
+            throw std::invalid_argument(
+                "find_common_break_points: a jump whose coefficients are integrated by the marginal criterion must have "
+                "a working_entry, the column that the determinant counts");
+          const int gc = ti.working_coord[static_cast<std::size_t>(k)];
+          bool read = meta.in_on_criterion[static_cast<std::size_t>(gc)] != 0;
+          for (const auto& pt : problem.penalties)
+            for (const auto& rep : pt.replicates) read = read || std::find(rep.begin(), rep.end(), gc) != rep.end();
+          if (read)
+            throw std::invalid_argument(
+                "find_common_break_points: the working coordinate of a jump must be read by no penalty and must not be "
+                "on the criterion");
+          if (meta.has_kinked)
+            throw std::invalid_argument(
+                "find_common_break_points: a jump counted by the marginal criterion with a penalty with kinks is not in "
+                "this version");
         }
       }
 
@@ -753,12 +804,15 @@ struct search_context {
   }
 
   // Marginal criterion helper: constructs outer_coords and fixed_coords for a given set of active places and
-  // free_outer_working mask (for slopes whose working coordinate is in on_criterion).
+  // free_outer_working mask (for slopes whose working coordinate is in on_criterion), and the working coordinates of
+  // the active jumps, held at 0 and counted in the determinant.
   void marginal_lists(const std::vector<double>& flat_places, const std::vector<char>& free_outer_working,
-                      std::vector<int>& outer_coords, std::vector<int>& fixed_coords) const {
+                      std::vector<int>& outer_coords, std::vector<int>& fixed_coords,
+                      std::vector<int>& counted_coords) const {
     std::vector<char> to_fix(static_cast<std::size_t>(meta.N), 0);
     for (int c : problem.fixed) to_fix[static_cast<std::size_t>(c)] = 1;
 
+    counted_coords.clear();
     std::vector<char> leave_outer(static_cast<std::size_t>(meta.N), 0);
     for (int idx = 0; idx < meta.total_K; ++idx) {
       const int t = meta.flat_term[static_cast<std::size_t>(idx)];
@@ -777,6 +831,9 @@ struct search_context {
           leave_outer[static_cast<std::size_t>(gc)] = 1;
           to_fix[static_cast<std::size_t>(gc)] = 1;
         }
+      } else if (gc >= 0 && problem.terms[static_cast<std::size_t>(t)].kind != break_point_kind::slope) {
+        to_fix[static_cast<std::size_t>(gc)] = 1;
+        counted_coords.push_back(gc);
       } else if (gc >= 0 && meta.in_on_criterion[static_cast<std::size_t>(gc)]) {
         if (!free_outer_working[static_cast<std::size_t>(idx)]) {
           leave_outer[static_cast<std::size_t>(gc)] = 1;
@@ -813,14 +870,15 @@ struct search_context {
     const row_model_spec spec = with_break_point_columns(problem, p_nested, s_nested, x0);
     const row_model model = problem.build(spec);
 
-    std::vector<int> outer_coords, fixed_coords;
-    marginal_lists(flat_places, free_outer_working, outer_coords, fixed_coords);
+    std::vector<int> outer_coords, fixed_coords, counted_coords;
+    marginal_lists(flat_places, free_outer_working, outer_coords, fixed_coords, counted_coords);
 
     std::vector<double> x0_clean = prepare_x0_for_f(flat_places, x0);
 
     laplace_marginal_criterion<List> crit(model, problem.penalties, problem.hyperparameters, outer_coords, fixed_coords,
                                           x0_clean, options.inner);
     if (options.configure) options.configure(crit);
+    if (!counted_coords.empty()) crit.count_held_coordinates(counted_coords);
 
     const int n_hyp = static_cast<int>(problem.hyperparameters.size());
     const int n_out = crit.n_outer();
@@ -875,8 +933,8 @@ struct search_context {
       }
     }
     const auto p_nested = unflatten(meta, flat_places);
-    std::vector<int> outer_coords, fixed_coords;
-    marginal_lists(flat_places, movable, outer_coords, fixed_coords);
+    std::vector<int> outer_coords, fixed_coords, counted_coords;
+    marginal_lists(flat_places, movable, outer_coords, fixed_coords, counted_coords);
 
     std::vector<double> x0_clean = prepare_x0_for_f(flat_places, st.x);
     const int n_hyp = static_cast<int>(problem.hyperparameters.size());
@@ -896,6 +954,7 @@ struct search_context {
       laplace_marginal_criterion<List> crit(model, problem.penalties, problem.hyperparameters, outer_coords,
                                             fixed_coords, x0_clean, options.inner);
       if (options.configure) options.configure(crit);
+      if (!counted_coords.empty()) crit.count_held_coordinates(counted_coords);
       optimizers::optimizer_vector g("laplace::engine::common_bp::g_os", static_cast<std::size_t>(n_out));
       const double v = crit.value_gradient(optimizers::optimizer_point(u), g);
       if (!std::isfinite(v)) return false;
@@ -1819,14 +1878,21 @@ struct search_context {
  *
  * Each slope entry is multiplied by \f$(z_j - \psi_k)_+\f$, each jump entry by \f$\mathbf{1}(z_j > \psi_k)\f$, and
  * each slope working column is filled with \f$-\delta_{kj}\{\mathbf{1}(z_j > \psi_k) + a_k \mathbf{1}(z_j = \psi_k)\}\f$,
- * with \f$\delta_{kj}\f$ read at `x` from the equation values in `problem.spec`. Non-finite places are inactive and
- * produce zero columns.
+ * with \f$\delta_{kj}\f$ read at `x` from the equation values in `problem.spec`. The working column of a change with a
+ * jump is the change of the predictor over one interval,
+ * \f[ \frac{\delta_{kj}\{(z_j - c_+)_+ - (z_j - c_-)_+\} + \gamma_{kj}\{\mathbf{1}(z_j > c_+) - \mathbf{1}(z_j > c_-)\}}
+ * {c_+ - c_-}, \f]
+ * where \f$c_-\f$ and \f$c_+\f$ are the middles of the intervals between neighbouring values of \f$z\f$ before and after
+ * the interval of \f$\psi_k\f$; beside the first or the last interval, where one of them is missing, it is half an
+ * interval outside the values. Its share is not read. Non-finite places are inactive and produce zero columns.
  *
  * \param problem Problem specification carrying the equation values in its design entries.
  * \param place Break-point places `[term][k]`.
  * \param share Shares `[term][k]` in \f$[0, 1]\f$.
  * \param x Coordinate vector of length \f$N\f$ used to evaluate \f$\delta_{kj}\f$.
  * \return Modified `row_model_spec`.
+ * \throws std::invalid_argument when the place of a change with a jump and a working column has no value of \f$z\f$
+ *         on one side.
  * \see find_common_break_points(), \ref engine_common_break_points
  */
 inline row_model_spec with_break_point_columns(const common_break_point_problem& problem,
@@ -1839,6 +1905,13 @@ inline row_model_spec with_break_point_columns(const common_break_point_problem&
   for (std::size_t t = 0; t < problem.terms.size(); ++t) {
     const auto& term = problem.terms[t];
     const std::size_t K = term.change.size();
+    const bool with_jump = term.kind != break_point_kind::slope;
+    std::vector<double> values;  // the different values of z, for the working columns of jumps
+    if (with_jump && std::any_of(term.change.begin(), term.change.end(), [](const auto& c) { return c.working_entry >= 0; })) {
+      values = term.z;
+      std::sort(values.begin(), values.end());
+      values.erase(std::unique(values.begin(), values.end()), values.end());
+    }
     for (std::size_t k = 0; k < K; ++k) {
       const auto& ch = term.change[k];
       const double psi = place[t][k];
@@ -1849,6 +1922,20 @@ inline row_model_spec with_break_point_columns(const common_break_point_problem&
         auto& wd = out.design[static_cast<std::size_t>(ch.working_entry)];
         if (!active) {
           std::fill(wd.value.begin(), wd.value.end(), 0.0);
+        } else if (with_jump) {
+          const auto [before, after] = detail_common_break_points::neighbour_middles(values, psi);
+          const double width = after - before;
+          for (int j = 0; j < n; ++j) {
+            const double zj = term.z[static_cast<std::size_t>(j)];
+            double change = 0.0;
+            if (zj > before) {
+              if (!ch.slope_entries.empty())
+                change = detail_common_break_points::equation_value(problem.spec, ch.slope_entries, j, x) *
+                         (std::max(zj - after, 0.0) - (zj - before));
+              if (zj <= after) change -= detail_common_break_points::equation_value(problem.spec, ch.jump_entries, j, x);
+            }
+            wd.value[static_cast<std::size_t>(j)] = change / width;
+          }
         } else {
           for (int j = 0; j < n; ++j) {
             const double zj = term.z[static_cast<std::size_t>(j)];
@@ -1857,16 +1944,7 @@ inline row_model_spec with_break_point_columns(const common_break_point_problem&
               wd.value[static_cast<std::size_t>(j)] = 0.0;
               continue;
             }
-            double delta = 0.0;
-            for (int ei : ch.slope_entries) {
-              const auto& orig = problem.spec.design[static_cast<std::size_t>(ei)];
-              const int w = orig.width;
-              for (int c = 0; c < w; ++c) {
-                const int coord = orig.coefficient[static_cast<std::size_t>(j) * w + c];
-                if (coord >= 0)
-                  delta += orig.value[static_cast<std::size_t>(j) * w + c] * x[static_cast<std::size_t>(coord)];
-              }
-            }
+            const double delta = detail_common_break_points::equation_value(problem.spec, ch.slope_entries, j, x);
             wd.value[static_cast<std::size_t>(j)] = -delta * w_factor;
           }
         }

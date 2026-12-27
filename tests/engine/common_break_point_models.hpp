@@ -155,10 +155,10 @@ struct built_problem {
 };
 
 // Coordinates: b0, b1, then for every place its delta or gamma (both for slope_and_jump) and, for a slope, g;
-// then log_sd (Gaussian); then u_0..u_{G-1} when there are groups.
+// (`counted`: also the working coordinate of a change with a jump, after its coefficients) then log_sd (Gaussian); then u_0..u_{G-1} when there are groups.
 inline built_problem make_problem(const std::vector<double>& z, const std::vector<double>& y, bool gaussian,
                                   le::break_point_kind kind, int K, const std::vector<int>& group = {},
-                                  int n_groups = 0, bool marginal = false) {
+                                  int n_groups = 0, bool marginal = false, bool counted = false) {
   const int n = static_cast<int>(z.size());
   const std::vector<double> one(static_cast<std::size_t>(n), 1.0);
 
@@ -195,7 +195,12 @@ inline built_problem make_problem(const std::vector<double>& z, const std::vecto
       bp.effect_coords.push_back(jc);
       ch.jump_entries = {static_cast<int>(spec.design.size())};
       spec.design.push_back(le::design_column(0, one, jc));
-      ch.working_entry = -1;
+      if (counted) {
+        const int gc = next_coord++;
+        bp.working_coords.push_back(gc);
+        ch.working_entry = static_cast<int>(spec.design.size());
+        spec.design.push_back(le::design_column(0, one, gc));
+      }
     } else {
       const int dc = next_coord++;
       const int jc = next_coord++;
@@ -205,7 +210,12 @@ inline built_problem make_problem(const std::vector<double>& z, const std::vecto
       spec.design.push_back(le::design_column(0, one, dc));
       ch.jump_entries = {static_cast<int>(spec.design.size())};
       spec.design.push_back(le::design_column(0, one, jc));
-      ch.working_entry = -1;
+      if (counted) {
+        const int gc = next_coord++;
+        bp.working_coords.push_back(gc);
+        ch.working_entry = static_cast<int>(spec.design.size());
+        spec.design.push_back(le::design_column(0, one, gc));
+      }
     }
   }
 

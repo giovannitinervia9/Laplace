@@ -13,7 +13,7 @@ where \f$(u)_+ = \max(u, 0)\f$, \f$\mathbf{1}(\cdot)\f$ is the indicator functio
 
 ### Problem specification
 
-In \ref laplace::engine::common_break_point_problem "common_break_point_problem", `spec` is a \ref laplace::engine::row_model_spec "row_model_spec" whose design entries for every change carry the values of its equation, or \f$1\f$ for a constant change. For a `slope` change, one extra design entry of width \f$1\f$ with one coordinate across all rows holds the working column, whose values the search overwrites. \ref laplace::engine::with_break_point_columns "with_break_point_columns()" multiplies each change's entries by the hinge or the indicator and fills any working column, and `build` builds the model from that specification at every fit. Places given in a term's `start` are starting values only and are not held; when `trial` is `false`, the search moves from them alone.
+In \ref laplace::engine::common_break_point_problem "common_break_point_problem", `spec` is a \ref laplace::engine::row_model_spec "row_model_spec" whose design entries for every change carry the values of its equation, or \f$1\f$ for a constant change. For a `slope` change, and for a change with a jump whose coefficients the marginal criterion integrates, one extra design entry of width \f$1\f$ with one coordinate across all rows holds the working column, whose values the search overwrites. \ref laplace::engine::with_break_point_columns "with_break_point_columns()" multiplies each change's entries by the hinge or the indicator and fills any working column, and `build` builds the model from that specification at every fit. Places given in a term's `start` are starting values only and are not held; when `trial` is `false`, the search moves from them alone.
 
 ### Working column of a slope
 
@@ -27,7 +27,7 @@ At a value of \f$z\f$, \f$F\f$ has two one-sided derivatives in \f$\psi_k\f$: \f
 
 ### Jumps
 
-With constant changes under `jump`, \f$F\f$ is constant for \f$\psi_k \in [z_{(m)}, z_{(m+1)})\f$ between neighbouring different sorted values \f$z_{(m)} < z_{(m+1)}\f$ of \f$z\f$. The position is that interval, given in `lower` and `upper` with `place` at its middle, and intervals are compared without a working column. The same applies to `slope_and_jump`.
+With constant changes under `jump`, \f$F\f$ is constant for \f$\psi_k \in [z_{(m)}, z_{(m+1)})\f$ between neighbouring different sorted values \f$z_{(m)} < z_{(m+1)}\f$ of \f$z\f$. The position is that interval, given in `lower` and `upper` with `place` at its middle, and intervals are compared by their fits. The same applies to `slope_and_jump`. The working column of these kinds is needed only when the marginal criterion integrates the coefficients of the change: its coordinate stays \f$0\f$ and counts in the determinant (\ref laplace::engine::laplace_marginal_criterion::count_held_coordinates "count_held_coordinates()").
 
 ### Trial of other places
 

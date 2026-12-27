@@ -446,11 +446,11 @@ TEST_CASE("common break-points rules: refusals") {
     CHECK_THROWS_WITH_AS(le::find_common_break_points<bp_distribs>(m7.problem, opt), doctest::Contains("working coordinate"),
                          std::invalid_argument);
   }
-  // marginal true: jump whose coefficients are not in on_criterion.
+  // marginal true: a jump whose coefficients are integrated, without a working column.
   {
     built_problem mj = make_problem(d.z, d.y4, true, le::break_point_kind::jump, 1, d.g, 4, true);
     CHECK_THROWS_WITH_AS(le::find_common_break_points<bp_distribs>(mj.problem, opt),
-                         doctest::Contains("a jump whose coefficients are integrated by the marginal criterion is not in this version"),
+                         doctest::Contains("must have a working_entry"),
                          std::invalid_argument);
   }
   // same_equation with different coordinate counts.
