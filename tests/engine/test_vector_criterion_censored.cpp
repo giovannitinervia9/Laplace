@@ -1,6 +1,7 @@
 // Marginal criterion gradient and Hessian against Richardson central differences for a bivariate Gaussian with censored
 // components and correlated group effects.
 #include "censored_fit.hpp"
+#include "censored_vector_instances.hpp"
 #include "vector_fit_common.hpp"
 
 #include <laplace/distrib/mv_censored.hpp>

@@ -10,6 +10,8 @@
 
 namespace ld = laplace::distrib;
 
+LAPLACE_TEST_CENSORED_WINDOW(, ld::gaussian1_distrib)  // for test_censored_truncated_gaussian1.cpp too
+
 TEST_CASE("censored and unit_truncated: gaussian1 against mpmath") {
   const double bound_cens[7] = {4, 300, 300, 300, 300, 300, 300};
   const double bound_ut[7] = {4, 4, 4, 5, 4, 15, 7};

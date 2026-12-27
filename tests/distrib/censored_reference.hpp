@@ -93,29 +93,13 @@ L make_censored_proto() {
   }
 }
 
-// log P(W) with its derivatives to order Last, the term that a unit's window subtracts; zero for a law without a window
-template <class D, int Last, class L>
-LAPLACE_HD ld::detail_truncated::log_term<D::n_params, Last> window_term(const L& d) {
-  if constexpr (std::is_same_v<L, ld::unit_truncated_distrib<D>>) {
-    return d.template log_norm_term<Last>();
-  } else if constexpr (std::is_same_v<L, ld::censored_distrib<ld::unit_truncated_distrib<D>>>) {
-    return d.parent.template log_norm_term<Last>();
-  } else {
-    ld::detail_truncated::log_term<D::n_params, Last> z;
-    z.zero();
-    return z;
-  }
-}
-
 using reference_view = Kokkos::View<double**, Kokkos::LayoutRight>;
 
-// The derivatives of orders First to Last (order 0 is the value) of the law L at the n rows of in, into out,
-// and those of log P(W) into win; which says how the law reads a row (censored_reference_case below).
+// The derivatives of orders First to Last (order 0 is the value) of the law L at the n rows of in, into out;
+// which says how the law reads a row (censored_reference_case below).
 template <class L, class D, int First, int Last>
-void censored_reference_orders(int which, int n, const reference_view& in, const reference_view& out,
-                               const reference_view& win) {
+void censored_reference_orders(int which, int n, const reference_view& in, const reference_view& out) {
   static_assert(0 <= First && First <= Last && 1 <= Last && Last <= 6);
-  constexpr int from = First > 1 ? ld::detail_atom_mixture::flat_tensors<D::n_params, 6>::offset(First) : 0;
   const L proto = make_censored_proto<L, D>();
   Kokkos::parallel_for(
       "distrib_censored_reference", n, KOKKOS_LAMBDA(const int i) {
@@ -145,19 +129,30 @@ void censored_reference_orders(int which, int n, const reference_view& in, const
           }
         }
         store_order_k<(First > 1 ? First : 1), Last>(d, lower, out, i);
-        const auto z = window_term<D, Last>(d);
-        if (First == 0) win(i, 0) = z.lv;
-        for (int c = from; c < z.t.total; ++c) win(i, 1 + c) = z.t.v[c];
+      });
+}
+
+// log P(W) with its derivatives to order 6, the term that a unit's window subtracts: a kernel of its own, one for
+// every law over the parent D that has a window
+template <class D>
+void censored_reference_window(int n, const reference_view& in, const reference_view& win) {
+  const auto proto = ld::unit_truncated(D{});
+  Kokkos::parallel_for(
+      "distrib_censored_reference_window", n, KOKKOS_LAMBDA(const int i) {
+        const double theta[2] = {in(i, 0), in(i, 1)};
+        const double fields[2] = {in(i, 4), in(i, 5)};
+        const auto z = ld::distrib_at_unit(proto, theta, fields).template log_norm_term<6>();
+        win(i, 0) = z.lv;
+        for (int c = 0; c < z.t.total; ++c) win(i, 1 + c) = z.t.v[c];
       });
 }
 
 // the orders First to 6 in one kernel per part, each part ending at the next of Ends
 template <class L, class D, int First, int End, int... Ends>
-void censored_reference_parts(int which, int n, const reference_view& in, const reference_view& out,
-                              const reference_view& win) {
-  censored_reference_orders<L, D, First, End>(which, n, in, out, win);
+void censored_reference_parts(int which, int n, const reference_view& in, const reference_view& out) {
+  censored_reference_orders<L, D, First, End>(which, n, in, out);
   if constexpr (sizeof...(Ends) > 0) {
-    censored_reference_parts<L, D, End + 1, Ends...>(which, n, in, out, win);
+    censored_reference_parts<L, D, End + 1, Ends...>(which, n, in, out);
   }
 }
 
@@ -165,10 +160,14 @@ void censored_reference_parts(int which, int n, const reference_view& in, const 
 
 // The kernel of the orders First to Last of the law L over the parent D, declared (EXT = extern) in the file of
 // the test case and instantiated (EXT empty) in a file beside it.
-#define LAPLACE_TEST_CENSORED_ORDERS(EXT, L, D, First, Last)                                       \
-  EXT template void laplace_censored_test::censored_reference_orders<L, D, First, Last>(           \
-      int, int, const laplace_censored_test::reference_view&, const laplace_censored_test::reference_view&, \
-      const laplace_censored_test::reference_view&);
+#define LAPLACE_TEST_CENSORED_ORDERS(EXT, L, D, First, Last)                             \
+  EXT template void laplace_censored_test::censored_reference_orders<L, D, First, Last>( \
+      int, int, const laplace_censored_test::reference_view&, const laplace_censored_test::reference_view&);
+
+// The kernel of log P(W) over the parent D, in the same way.
+#define LAPLACE_TEST_CENSORED_WINDOW(EXT, D)                              \
+  EXT template void laplace_censored_test::censored_reference_window<D>( \
+      int, const laplace_censored_test::reference_view&, const laplace_censored_test::reference_view&);
 
 // The error of an order is divided by the largest reference component of that order or, when larger, by the
 // largest component of log P(W): the contribution is a difference of two log-probabilities, and where they
@@ -212,7 +211,9 @@ void censored_reference_case(const char* label, const char* law, int which, cons
   Kokkos::deep_copy(in, h_in);
 
   Kokkos::View<double**, Kokkos::LayoutRight> out("out", n, 1 + total), win("win", n, 1 + total);
-  laplace_censored_test::censored_reference_parts<L, D, 0, Ends..., 6>(which, n, in, out, win);
+  laplace_censored_test::censored_reference_parts<L, D, 0, Ends..., 6>(which, n, in, out);
+  if constexpr (!std::is_same_v<L, ld::censored_distrib<D>>)  // without a window log P(W) = 0
+    laplace_censored_test::censored_reference_window<D>(n, in, win);
   auto h_out = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
   auto h_win = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), win);
 

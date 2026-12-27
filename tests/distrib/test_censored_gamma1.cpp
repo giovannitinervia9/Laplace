@@ -10,6 +10,8 @@
 
 namespace ld = laplace::distrib;
 
+LAPLACE_TEST_CENSORED_WINDOW(, ld::gamma1_distrib)  // for test_censored_truncated_gamma1.cpp too
+
 TEST_CASE("censored and unit_truncated: gamma1 against mpmath") {
   const double bound_cens[7] = {10, 100, 90, 60, 130, 600, 500};
   const double bound_ut[7] = {7, 25, 20, 35, 60, 95, 150};

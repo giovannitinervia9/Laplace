@@ -1,8 +1,6 @@
 // Engine tests for a Gaussian copula with two binary components: saturated 2 x 2 table fit and record refusal.
+#include "copula_discrete_instances.hpp"
 #include "vector_fit_common.hpp"
-
-#include <laplace/distrib/bernoulli.hpp>
-#include <laplace/distrib/elliptical_copula.hpp>
 
 #include <cmath>
 #include <stdexcept>
@@ -13,7 +11,7 @@ namespace {
 
 using namespace vector_fit_test;
 using corr = lp::unstructured_corr_pdmat;
-using law_t = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::bernoulli_distrib>;
+using law_t = copula_test_inst::binary_copula;
 using bin_list = le::distrib_list<law_t>;
 
 double expit(double x) { return 1.0 / (1.0 + std::exp(-x)); }

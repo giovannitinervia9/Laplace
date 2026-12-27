@@ -1,8 +1,6 @@
 // Engine tests for a Gaussian copula with two Poisson components: inner fit and objective derivatives.
+#include "copula_discrete_instances.hpp"
 #include "vector_fit_common.hpp"
-
-#include <laplace/distrib/elliptical_copula.hpp>
-#include <laplace/distrib/poisson.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +11,7 @@ namespace {
 
 using namespace vector_fit_test;
 using corr = lp::unstructured_corr_pdmat;
-using law_t = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::poisson_distrib>;
+using law_t = copula_test_inst::count_copula;
 using count_list = le::distrib_list<law_t>;
 
 le::row_model_spec make_count_spec(int n, const double* true_par, std::uint64_t seed) {

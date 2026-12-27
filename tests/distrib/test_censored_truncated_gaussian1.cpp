@@ -12,6 +12,7 @@
 namespace ld = laplace::distrib;
 using censored_ut_gaussian1 = ld::censored_distrib<ld::unit_truncated_distrib<ld::gaussian1_distrib>>;
 
+LAPLACE_TEST_CENSORED_WINDOW(extern, ld::gaussian1_distrib)  // compiled in test_censored_gaussian1.cpp
 LAPLACE_TEST_CENSORED_ORDERS(extern, censored_ut_gaussian1, ld::gaussian1_distrib, 4, 6)
 
 TEST_CASE("censored of unit_truncated: gaussian1 against mpmath") {

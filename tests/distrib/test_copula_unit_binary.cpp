@@ -1,11 +1,5 @@
 // Reference, probability-sum and host-check tests for Gaussian copulas with binary components.
-#include "copula_unit_common.hpp"
-
-#include <laplace/distrib/bernoulli.hpp>
-#include <laplace/distrib/gamma1.hpp>
-#include <laplace/distrib/gaussian1.hpp>
-#include <laplace/distrib/mv_censored.hpp>
-#include <laplace/pdmat/unstructured.hpp>
+#include "copula_unit_instances.hpp"
 
 #include <cmath>
 #include <limits>
@@ -19,11 +13,9 @@ namespace ld = laplace::distrib;
 namespace lp = laplace::pdmat;
 
 constexpr const char* file = "distrib_copula_censored.csv";
-using corr = lp::unstructured_corr_pdmat;
-
-using bin_one = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::gaussian1_distrib,
-                                              ld::bernoulli_distrib, ld::gamma1_distrib>;
-using bin_two = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::bernoulli_distrib, ld::gamma1_distrib>;
+using copula_unit_test::bin_one;
+using copula_unit_test::bin_two;
+using copula_unit_test::corr;
 using bin_only = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::bernoulli_distrib>;
 
 const bin_one one_law(corr(3), {0, 1, 2});

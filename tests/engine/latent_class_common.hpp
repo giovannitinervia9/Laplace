@@ -204,6 +204,20 @@ LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::p3_mixture)
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::g2_mixture)
 // the row kernels of the g2 mixture (the gaussian mixture of mixture_common.hpp, the same type), which the list's
 // passes reach on a model without latent classes, compiled once in test_engine_inst_gaussian_mixture*.cpp
-LAPLACE_TEST_ENGINE_ALL(extern, latent_class_test::g2_mixture, false)
+LAPLACE_TEST_ENGINE_ROWS(extern, latent_class_test::g2_mixture, false)
+LAPLACE_TEST_ENGINE_OUTER3(extern, latent_class_test::g2_mixture, false)
+LAPLACE_TEST_ENGINE_OUTER_AT(extern, latent_class_test::g2_mixture, 4, observed, false)
+LAPLACE_TEST_ENGINE_OUTER5(extern, latent_class_test::g2_mixture, false)
+// Its outer pass of order 4 with the expected information takes nvcc half an hour, and no test runs it: a
+// specialization that throws takes its place (test_engine_inst_gaussian_mixture_outer45.cpp). The unit poisson-mixture2
+// of the compiled laws compiles that pass for a mixture.
+template <>
+void laplace::engine::assemble_outer_rows<latent_class_test::g2_mixture, 4,
+                                          laplace::engine::marginal_determinant_information::expected, false, false>(
+    const laplace::engine::row_model_view&, const latent_class_test::g2_mixture&,
+    const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,
+    const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,
+    const laplace::engine::row_model_view::dview&, int,
+    const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&);
 LAPLACE_TEST_LATENT_LIST_OUTER(extern, latent_class_test::latent_list<latent_class_test::p2_mixture>, 5)
 #endif

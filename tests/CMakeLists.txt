@@ -195,14 +195,19 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_censored_truncated_gaussian1_orders46.cpp
   distrib/test_censored_gamma1.cpp
   distrib/test_censored_truncated_gamma1.cpp
+  distrib/test_censored_truncated_gamma1_order2.cpp
   distrib/test_censored_truncated_gamma1_orders34.cpp
   distrib/test_censored_truncated_gamma1_order5.cpp
   distrib/test_censored_truncated_gamma1_order6.cpp
   distrib/test_censored_poisson.cpp
   distrib/test_censored_truncated_poisson.cpp
   distrib/test_censored_negbin2.cpp
+  distrib/test_censored_negbin2_orders56.cpp
   distrib/test_censored_negbin2_window.cpp
+  distrib/test_censored_negbin2_window_orders56.cpp
+  distrib/test_censored_negbin2_window_mass.cpp
   distrib/test_censored_truncated_negbin2.cpp
+  distrib/test_censored_truncated_negbin2_order2.cpp
   distrib/test_censored_truncated_negbin2_orders34.cpp
   distrib/test_censored_truncated_negbin2_order5.cpp
   distrib/test_censored_truncated_negbin2_order6.cpp
@@ -295,6 +300,18 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_copula_unit_binary.cpp
   distrib/test_copula_unit_interval.cpp
   distrib/test_copula_unit_count.cpp
+  distrib/test_copula_unit_inst_continuous.cpp
+  distrib/test_copula_unit_inst_binary_three.cpp
+  distrib/test_copula_unit_inst_binary_two.cpp
+  distrib/test_copula_unit_inst_count_one.cpp
+  distrib/test_copula_unit_inst_counts.cpp
+  distrib/test_copula_unit_inst_censored_two.cpp
+  distrib/test_copula_unit_inst_censored_three.cpp
+  distrib/test_copula_unit_inst_censored_same.cpp
+  distrib/test_copula_unit_inst_censored_precision.cpp
+  distrib/test_copula_unit_inst_censored_binary_three.cpp
+  distrib/test_copula_unit_inst_censored_binary_two.cpp
+  distrib/test_copula_unit_inst_censored_counts.cpp
   distrib/test_student_copula_unit_missing.cpp
   distrib/test_copula_law.cpp
   distrib/test_student_copula_unit_covariance.cpp
@@ -376,7 +393,6 @@ set(LAPLACE_TEST_SOURCES
   engine/test_mixture_criterion.cpp
   engine/test_engine_inst_gaussian_mixture.cpp
   engine/test_engine_inst_gaussian_mixture_outer45.cpp
-  engine/test_engine_inst_gaussian_mixture_outer4e.cpp
   engine/test_regime_step.cpp
   engine/test_regime_inner.cpp
   engine/test_regime_outer.cpp
@@ -446,6 +462,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_ordinal_start.cpp
   engine/test_ordinal_kinked.cpp
   engine/test_copula_inst.cpp
+  engine/test_copula_inst_gradient.cpp
+  engine/test_copula_inst_observed.cpp
   engine/test_copula_inst_outer3.cpp
   engine/test_copula_inst_outer4.cpp
   engine/test_copula_inst_gaussian.cpp
@@ -460,8 +478,34 @@ set(LAPLACE_TEST_SOURCES
   engine/test_student_copula_fit.cpp
   engine/test_copula_missing.cpp
   engine/test_copula_censored.cpp
+  engine/test_copula_censored_criterion.cpp
+  engine/test_censored_inst_copula_value.cpp
+  engine/test_censored_inst_copula_gradient.cpp
+  engine/test_censored_inst_copula_observed.cpp
+  engine/test_censored_inst_copula_outer3.cpp
+  engine/test_censored_inst_copula_outer4.cpp
+  engine/test_censored_inst_mvg1_value.cpp
+  engine/test_censored_inst_mvg1_gradient.cpp
+  engine/test_censored_inst_mvg1_observed.cpp
+  engine/test_censored_inst_mvg1_outer3.cpp
+  engine/test_censored_inst_mvg1_outer4.cpp
+  engine/test_censored_inst_mvg1_cumulants4.cpp
+  engine/test_censored_inst_mvg1_cumulants5.cpp
+  engine/test_censored_inst_mvg2_value.cpp
+  engine/test_censored_inst_mvg2_gradient.cpp
+  engine/test_censored_inst_mvg2_observed.cpp
+  engine/test_censored_inst_mvg2_outer3.cpp
+  engine/test_censored_inst_mvg2_outer4.cpp
+  engine/test_censored_inst_mvg2_cumulants4.cpp
+  engine/test_censored_inst_mvg2_cumulants5.cpp
   engine/test_copula_binary.cpp
   engine/test_copula_count.cpp
+  engine/test_copula_inst_binary_value.cpp
+  engine/test_copula_inst_binary_gradient.cpp
+  engine/test_copula_inst_binary_observed.cpp
+  engine/test_copula_inst_count_value.cpp
+  engine/test_copula_inst_count_gradient.cpp
+  engine/test_copula_inst_count_observed.cpp
   engine/test_vector_start.cpp
   engine/test_vector_start_scales.cpp
   engine/test_vector_start_scales_corr.cpp
@@ -503,7 +547,6 @@ set(LAPLACE_TEST_SOURCES
   engine/test_engine_inst_ztnb.cpp
   engine/test_engine_inst_ztnb_outer4.cpp
   engine/test_engine_inst_ztnb_outer4e.cpp
-  engine/test_engine_inst_ztnb_outer5.cpp
   engine/test_engine_inst_trunc_gauss.cpp
   engine/test_engine_inst_trunc_gauss_outer45.cpp
   engine/test_engine_inst_trunc_binom.cpp

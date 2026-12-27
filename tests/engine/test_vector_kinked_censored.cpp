@@ -1,8 +1,7 @@
 // A lasso on the slopes of the two means of a bivariate Gaussian with censored components: the criterion with the cubic
 // correction, its gradient and its Hessian against differences.
+#include "censored_vector_instances.hpp"
 #include "vector_kinked_common.hpp"
-
-#include <laplace/distrib/mv_censored.hpp>
 
 #include <cmath>
 #include <limits>

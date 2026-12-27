@@ -1,5 +1,5 @@
 // Reference checks for the covariance-form Gaussian copula unit kernel.
-#include "copula_unit_common.hpp"
+#include "copula_unit_instances.hpp"
 
 #include <laplace/distrib/gamma1.hpp>
 #include <laplace/distrib/gaussian1.hpp>

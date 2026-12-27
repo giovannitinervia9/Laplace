@@ -1,16 +1,8 @@
 // Reference, Gaussian-equivalence, edge and host-check tests for Gaussian copulas with interval-censored components.
-#include "copula_unit_common.hpp"
+#include "copula_unit_instances.hpp"
 
-#include <laplace/distrib/gamma1.hpp>
-#include <laplace/distrib/gaussian1.hpp>
-#include <laplace/distrib/mv_censored.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
-#include <laplace/distrib/student_t1.hpp>
-#include <laplace/distrib/weibull.hpp>
-#include <laplace/pdmat/ar1.hpp>
 #include <laplace/pdmat/log_cholesky_map.hpp>
-#include <laplace/pdmat/unit_diagonal_inverse.hpp>
-#include <laplace/pdmat/unstructured.hpp>
 
 #include <cmath>
 #include <limits>
@@ -24,14 +16,12 @@ namespace ld = laplace::distrib;
 namespace lp = laplace::pdmat;
 
 constexpr const char* file = "distrib_copula_interval.csv";
-using corr = lp::unstructured_corr_pdmat;
-using ar1_inverse = lp::unit_diagonal_inverse_pdmat<lp::ar1_pdmat>;
+using copula_unit_test::ar1_inverse;
+using copula_unit_test::corr;
+using copula_unit_test::cov_three;
+using copula_unit_test::prec_three;
 using log_chol = lp::unstructured_pdmat<laplace::bijector::log_cholesky_bijector>;
 
-using cov_three = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::weibull_distrib,
-                                                ld::student_t1_distrib, ld::gamma1_distrib>;
-using prec_three = ld::elliptical_copula_distrib<ld::mvgaussian2_distrib<ar1_inverse>, ld::gamma1_distrib,
-                                                 ld::student_t1_distrib, ld::gaussian1_distrib>;
 using cov_gauss = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::gaussian1_distrib>;
 using cov_weib = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::weibull_distrib, ld::gaussian1_distrib>;
 

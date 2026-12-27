@@ -1,13 +1,7 @@
 // Reference, probability-sum, zero-inflated, large-mean and table-reuse tests for Gaussian copulas with counts.
-#include "copula_unit_common.hpp"
+#include "copula_unit_instances.hpp"
 
 #include <laplace/distrib/atom_mixture.hpp>
-#include <laplace/distrib/gamma1.hpp>
-#include <laplace/distrib/gaussian1.hpp>
-#include <laplace/distrib/mv_censored.hpp>
-#include <laplace/distrib/negbin2.hpp>
-#include <laplace/distrib/poisson.hpp>
-#include <laplace/pdmat/unstructured.hpp>
 
 #include <cmath>
 #include <limits>
@@ -19,12 +13,10 @@ namespace ld = laplace::distrib;
 namespace lp = laplace::pdmat;
 
 constexpr const char* file = "distrib_copula_interval.csv";
-using corr = lp::unstructured_corr_pdmat;
-
-using count_one = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::gaussian1_distrib, ld::poisson_distrib>;
-using count_two = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::poisson_distrib, ld::gamma1_distrib,
-                                                ld::negbin2_distrib>;
-using count_three = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::poisson_distrib>;
+using copula_unit_test::corr;
+using copula_unit_test::count_one;
+using copula_unit_test::count_three;
+using copula_unit_test::count_two;
 using zip_t = ld::atom_mixture_distrib<ld::poisson_distrib, ld::atom_mode::inflated>;
 using zip_cop = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::gaussian1_distrib, zip_t>;
 

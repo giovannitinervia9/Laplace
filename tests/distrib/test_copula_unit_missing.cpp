@@ -1,13 +1,5 @@
 // Reference checks for the unit kernel of the Gaussian copula when some components of the response are missing.
-#include "copula_unit_common.hpp"
-
-#include <laplace/distrib/gamma1.hpp>
-#include <laplace/distrib/gaussian1.hpp>
-#include <laplace/distrib/student_t1.hpp>
-#include <laplace/distrib/weibull.hpp>
-#include <laplace/pdmat/ar1.hpp>
-#include <laplace/pdmat/unit_diagonal_inverse.hpp>
-#include <laplace/pdmat/unstructured.hpp>
+#include "copula_unit_instances.hpp"
 
 namespace {
 
@@ -15,12 +7,10 @@ namespace ld = laplace::distrib;
 namespace lp = laplace::pdmat;
 
 constexpr const char* file = "distrib_copula_missing.csv";
-using corr = lp::unstructured_corr_pdmat;
-using ar1_inverse = lp::unit_diagonal_inverse_pdmat<lp::ar1_pdmat>;
-using cov_three = ld::elliptical_copula_distrib<ld::mvgaussian1_distrib<corr>, ld::weibull_distrib, ld::student_t1_distrib,
-                                                ld::gamma1_distrib>;
-using prec_three = ld::elliptical_copula_distrib<ld::mvgaussian2_distrib<ar1_inverse>, ld::gamma1_distrib,
-                                                 ld::student_t1_distrib, ld::gaussian1_distrib>;
+using copula_unit_test::ar1_inverse;
+using copula_unit_test::corr;
+using copula_unit_test::cov_three;
+using copula_unit_test::prec_three;
 
 const cov_three cov_law(corr(3), {0, 1, 2});
 const prec_three prec_law(ar1_inverse(lp::ar1_pdmat(3)), {0, 1, 2});

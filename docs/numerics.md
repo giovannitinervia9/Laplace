@@ -23374,7 +23374,7 @@ The criterion of `gas_pq(1, 1)`, 8 series of 60 units, random effects on the pre
 
 The 26 values also agree, within the rounding of the stored number, with a direct integral of the conditional density that uses neither the Taylor polynomial of the reference script nor its quadrature; the derivatives have no such second check. **Three censored components with the inverse of the matrix** have no reference value: the correlation matrix of that structure is positive definite, but it has a zero between components 0 and 2, and is then not a diagonal matrix plus l l', the form that the quadrature needs. One such unit is compared with the covariance form at the same matrix, largest difference 5.2 units (C), and all its derivatives, that of the matrix parameter included, with differences of the order below, largest relative difference 5.5e-10.
 
-**In the engine** (`tests/engine/test_copula_censored.cpp`, `test_copula_binary.cpp`), the largest over 1, 2, 4 and 8 threads:
+**In the engine** (`tests/engine/test_copula_censored.cpp`, `test_copula_censored_criterion.cpp`, `test_copula_binary.cpp`), the largest over 1, 2, 4 and 8 threads:
 
 | check | difference |
 |---|---|

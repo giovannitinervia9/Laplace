@@ -1,5 +1,6 @@
 // Fits of a bivariate Gaussian whose second component is censored, against the same likelihood written as the product of
 // the density of the first component and a univariate censored regression of the second on it; the refusals.
+#include "censored_vector_instances.hpp"
 #include "vector_fit_common.hpp"
 
 #include <laplace/distrib/censored.hpp>
