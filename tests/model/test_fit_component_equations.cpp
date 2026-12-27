@@ -78,14 +78,24 @@ TEST_CASE("fit: a mixture of two Poisson laws with a shared slope") {
   check_close("criterion", f.criterion().value, g.criterion().value, 1e-9);
 }
 
-TEST_CASE("fit: the constant of a component beside a shared one is refused") {
+TEST_CASE("fit: the constant of a component beside a shared one is the difference of the two") {
   const lm::data_table t = shared_slope_data(false);
+  const lm::distrib_description law = lm::named_distrib("poisson").mixture(2);
   lm::model_description m;
-  m.response("count", lm::named_distrib("poisson").mixture(2));
+  m.response("count", law);
   const auto base = m.value("base", lm::intercept_term());
   m.parameter("mu").component(1) = base;
   m.parameter("mu").component(2) = base + lm::intercept_term();
-  CHECK(error_of([&] { lm::fit(m, t); }).code() == lm::model_error_code::not_identified);
+  // both components start from the same mean, which no search can leave
+  CHECK(error_of([&] { lm::fit(m, t); }).code() == lm::model_error_code::missing_statement);
+
+  const lm::fitted_model f = lm::fit(m, t, {.starts = {start("base", 0.3), start("mu[2]", 1.7)}});
+  const lm::fitted_model g = lm::fit(two_means(law), t, {.starts = {start("mu[1]", 0.3), start("mu[2]", 2.0)}});
+  CAPTURE(f.certificate().reason);
+  CHECK(f.certificate().state == lm::certificate_state::converged);
+  check_close("criterion", f.criterion().value, g.criterion().value, 1e-9);
+  check_close("second mean", coefficient(f, "base", "intercept") + coefficient(f, "mu[2]", "intercept"),
+              coefficient(g, "mu[2]", "intercept"), 1e-6);
 }
 
 #ifdef LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE

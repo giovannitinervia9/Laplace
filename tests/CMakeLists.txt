@@ -847,6 +847,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_catalogue_links.cpp model/test_catalogue_described.cpp
   model/test_catalogue_vector.cpp model/test_catalogue_vector_types.cpp
   model/test_validate_models.cpp model/test_validate_law.cpp model/test_validate_terms.cpp
+  model/test_validate_constants.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
   model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
   model/test_lower_smooths.cpp model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
@@ -938,6 +939,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
     if(TARGET laplace_formula)
       list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp model/test_fit_predicted_start.cpp)
+      if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+        list(APPEND laplace_tests_fit_sources model/test_fit_shared_constant.cpp)
+      endif()
     endif()
   endif()
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES

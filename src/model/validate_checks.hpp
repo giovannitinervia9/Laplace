@@ -100,7 +100,12 @@ class model_check {
   void check_equations();
   void check_parameter(const std::string& name, const parameter_description& p);
   void check_equation(const parameter_equation& e, const described_parameter* target, const check_place& at);
-  void check_sum(const term_sum& sum, const check_place& at);
+  // `of_rows`: the data see the constant of the sum, so that this can tell apart the constants of the values it reads
+  void check_sum(const term_sum& sum, const check_place& at, bool of_rows = true);
+  void check_repeated(const std::string& column, const std::vector<const model_term*>& who, const term_sum& sum,
+                      const check_place& at, bool of_rows);
+  void check_repeated_functions();
+  bool is_free_number(const model_term& t) const;
   void check_term(const model_term& term, const check_place& at);
   void check_term_statements(const model_term& term, const check_place& at);
   void check_definitions();
@@ -194,6 +199,16 @@ class model_check {
   bool with_smooth_of_ = false, with_break_point_ = false, with_recursion_ = false, with_kinks_ = false;
   // the coefficients without a penalty, each by its (equation, function) with the multiple; only when a block is flat
   std::map<std::string, std::map<std::pair<std::string, std::map<std::string, int>>, double>> free_coefficients_;
+
+  // by function (a column; empty: the constant) and term with a free coefficient of it, the equations where it stands
+  std::map<std::string, std::map<const model_term*, std::map<const term_sum*, double>>> equations_of_;
+  struct repeated_function {
+    std::string column;
+    std::vector<const model_term*> terms;
+    std::string names;
+    check_place at;
+  };
+  std::vector<repeated_function> repeated_;  // in one equation, partly through named values
 
   std::vector<std::function<void()>> on_rows_;  // the checks that read the rows kept, run last
   std::vector<std::int64_t> kept_;              // the rows without a missing value, from zero

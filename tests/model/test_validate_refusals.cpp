@@ -294,7 +294,7 @@ TEST_CASE("validate refusals: more linear predictors than the engine holds") {
   lm::term_sum sum = intercept_term();
   for (int f = 0; f < 5; ++f) {
     std::vector<lm::nonlinear_parameter> parameters;
-    std::string text = std::to_string(f);
+    std::string text = std::to_string(f) + " * x";
     for (int k = 1; k <= 8; ++k) {
       parameters.push_back({"p" + std::to_string(k), intercept_term()});
       text += " + p" + std::to_string(k);

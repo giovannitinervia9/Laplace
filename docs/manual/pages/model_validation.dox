@@ -62,6 +62,10 @@ A smooth has functions that its penalty does not reach. With `derivative_penalty
 
 To keep all the terms, give the smooths `derivative_penalty(1)`, in each margin of a surface: it penalizes everything but the constant. In \f$s(x) + s(z) + t(x, z)\f$ it is enough to give it to the two margins of \f$t\f$, and the lines then belong to the two curves. The constant itself needs no statement, since a smooth loses it when another term has it (\ref model_lowering).
 
+The constant, and a column, may also reach an equation through a named value. In `sigma = intercept_term() + eta`, where `eta` is the predictor of the mean, `intercept_term() + linear_term("x")`, the equation of \f$\log\sigma\f$ has two constants, its own \f$a\f$ and the \f$m_0\f$ of `eta`. The equation of the mean has \f$m_0\f$ without \f$a\f$, so the data tell them apart, and the model is accepted. For each function `validate()` takes the equations in which each coefficient stands and refuses a coefficient that is not determined by all of them together, such as \f$m_0\f$ when no other equation reads `eta`. An equation reads a value at most once. A formula counts as an equation that determines the values it reads; the argument of a smooth does not, because the curve can take up a shift of it.
+
+A formula without columns, whose parameters are all constants, is one number for all the rows. Beside the constant of the equation it is refused if one of its parameters is its own: with \f$\mu = m_0\f$, the \f$a\f$ and \f$b\f$ of \f$\log\sigma = a + b\,m_0\f$ are not determined.
+
 Also refused are the same smooth written twice, and two `random_term()` of one grouping that multiply the same column under the same law.
 
 The comparison reads names, so it does not see a column that repeats another one under a second name, nor a matrix that contains a column. The curves of `smooth_term()` by a factor are compared only with data, which say whether the column is a factor or a number.
