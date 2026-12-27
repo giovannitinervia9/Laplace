@@ -79,7 +79,10 @@ struct term_rows_builder {
     lowered_model read;
     for (const lowered_column& c : low.columns)
       if (std::ranges::find(names, c.name) != names.end()) read.columns.push_back(c);
-    if (names == texts{argument_column}) read.columns = {{argument_column}};
+    if (std::holds_alternative<smooth_of_content>(term.source->content)) {
+      std::erase_if(read.columns, [](const lowered_column& c) { return c.name == argument_column; });
+      read.columns.push_back({argument_column});
+    }
     for (const lowered_column& c : read.columns)
       if (c.kind != column_kind::numeric && c.kind != column_kind::factor)
         throw model_error(model_error_code::not_applicable, {.parameter = term.equation, .term = term.term, .column = c.name},
@@ -117,11 +120,12 @@ struct term_rows_builder {
   std::vector<weights> columns(const texts& names) {
     check(names);
     std::vector<weights> out(count());
-    int first = term.first;
+    int first = 0;
+    const auto at = [&](int k) { return term.coordinates.empty() ? term.first + k : term.coordinates[static_cast<std::size_t>(k)]; };
     for (const std::string& name : names) {
       if (grid.kind(name) == column_kind::numeric) {
         const numbers v = column(name);
-        for (std::size_t i = 0; i < v.size(); ++i) out[i][first] = v[i];
+        for (std::size_t i = 0; i < v.size(); ++i) out[i][at(first)] += v[i];
         ++first;
         continue;
       }
@@ -134,9 +138,9 @@ struct term_rows_builder {
       for (std::size_t i = 0; i < place.size(); ++i) {
         const int l = place[i] - treatment;  // the first level is the reference of a treatment coding, the last of a sum
         if (sum && l == levels - 1)
-          for (int k = 0; k < l; ++k) out[i][first + k] = -1.0;
+          for (int k = 0; k < l; ++k) out[i][at(first + k)] -= 1.0;
         else if (l >= 0)
-          out[i][first + l] = 1.0;
+          out[i][at(first + l)] += 1.0;
       }
       first += levels - (treatment || sum);
     }
@@ -188,7 +192,10 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
     const auto* linear = std::get_if<linear_content>(&other.source->content);
     const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
     if (!constant && !(linear && std::ranges::any_of(linear->columns, read_by_smooth))) continue;
-    for (int j = other.first; j < other.first + other.count; ++j)
+    std::vector<int> coordinates = other.coordinates;
+    if (coordinates.empty())
+      for (int k = 0; k < other.count; ++k) coordinates.push_back(other.first + k);
+    for (const int j : coordinates)
       if (f.roles[static_cast<std::size_t>(j)] == coordinate_role::on_criterion)
         return "the curve and the term " + quoted(other.term) + " share a part, and the coefficient of that term is on the criterion";
   }

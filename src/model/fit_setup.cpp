@@ -56,7 +56,8 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s) {
   const auto n = static_cast<double>(low.spec.y.size() / static_cast<std::size_t>(low.spec.response_dimension));
   std::vector<centred_intercept> out;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
-    if (!is_intercept(term[c]) || !s.roles[c]) continue;
+    // a constant of several equations is no value of one of them
+    if (!is_intercept(term[c]) || !s.roles[c] || !term[c]->source->shared_coefficients.empty()) continue;
     centred_intercept one{static_cast<int>(c), {}};
     for (const lowered_smooth& m : low.smooths) {
       if (m.equation != low.coordinates[c].equation || !m.by.empty()) continue;

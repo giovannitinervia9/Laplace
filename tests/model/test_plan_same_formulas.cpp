@@ -19,6 +19,8 @@ TEST_CASE("plan and lowering: formulas and named curves") {
   check_same("links of a curve", gaussian(curve_term("logistic3", "x", {{"s", one(), identity_map()}, {"A", one(), log_map()}})));
   check_same("a curve of two columns", gaussian(curve_term("compartment1", {"size", "x"})));
   check_same("with a smooth of a value", gaussian(slope("x") + smooth_of_term(linear_term("z"), {.range = value_range{-2.0, 3.0}})));
+  check_same("with a smooth of a value by a number",
+             gaussian(slope("x") + smooth_of_term(linear_term("z"), {.range = value_range{-2.0, 3.0}, .by = "x"})));
   model_description m = with_law("y", named_distrib("gaussian1").mixture(2));
   m.parameter("mu").per_component() = one();
   m.parameter("sigma").per_component() = one() + formula_term("a * m", {{"a", one()}, {"m", m.parameter("mu").value()}});

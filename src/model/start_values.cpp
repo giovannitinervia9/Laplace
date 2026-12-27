@@ -77,17 +77,24 @@ class start_finder {
       }
       if (node(s, end).kind != pointwise_node_kind::formula) continue;  // it feeds another parameter too
       const std::vector<int>& parts = formula(end).input;
-      const bool plain = std::ranges::find(low_.nonlinear_terms, end, &lowered_nonlinear_term::value) == low_.nonlinear_terms.end() &&
-                         std::ranges::all_of(parts, [&](int v) { return has_coefficients(v); });
+      const bool product = is_curve_by_number(end);
+      const bool plain = product || (!is_term(end) && std::ranges::all_of(parts, [&](int v) {
+                           return has_coefficients(v) || is_curve_by_number(v);
+                         }));
+      const auto first = product ? parts.end() : std::ranges::find_if(parts, [&](int v) { return has_coefficients(v); });
+      const bool leads = plain && first != parts.end();
       engine::pointwise_node stand_in;
       stand_in.kind = pointwise_node_kind::link;
-      stand_in.input[0] = plain ? parts.front() : 0;
-      stand_in.link = plain ? bijector::scalar_bijector{} : bijector::scalar_bijector::affine(0.0, 0.0);
+      stand_in.input[0] = leads ? *first : 0;
+      stand_in.link = leads ? bijector::scalar_bijector{} : bijector::scalar_bijector::affine(0.0, 0.0);
       node(s, end) = stand_in;
-      if (plain)
+      if (plain) {
         settled_.insert(parts.begin(), parts.end());
-      else
+        for (const int part : parts)
+          if (is_curve_by_number(part)) settled_.insert(formula(part).input.front());
+      } else {
         roots_.push_back(end);
+      }
     }
     model_ = build_(low_);
     starts_ = engine::row_model_start_values<engine::law_table>(model_);
@@ -149,6 +156,13 @@ class start_finder {
   int end_of_links(int value) const {
     while (is(value, pointwise_node_kind::link)) value = node(value).input[0];
     return value;
+  }
+  // the formula of a term of the description; the others are sums, and the curves of a value that a number multiplies
+  bool is_term(int value) const {
+    return std::ranges::find(low_.nonlinear_terms, value, &lowered_nonlinear_term::value) != low_.nonlinear_terms.end();
+  }
+  bool is_curve_by_number(int value) const {
+    return is_formula(value) && !is_term(value) && formula(value).input.size() == 1;
   }
   bool searched() const { return !roots_.empty() || !low_.nonlinear_terms.empty(); }
   bool has_coefficients(int value) const {
@@ -326,7 +340,7 @@ class start_finder {
   // The formula that is the whole value of a sum when its other parts have no coefficient to look for and are zero, as the
   // state of a recursion and effects with a law: the search knows a named curve by its own formula only.
   int alone_in_sum(int value) const {
-    if (std::ranges::find(low_.nonlinear_terms, value, &lowered_nonlinear_term::value) != low_.nonlinear_terms.end()) return value;
+    if (is_term(value)) return value;
     int only = -1;
     for (const int part : formula(value).input) {
       numbers values;

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct constant_use {
   bool constant = false;                          // the equation has one in the end
   std::vector<const model_term*> without_constant;  // the smooths that lose it
   std::vector<const model_term*> without_effect;    // those by a factor that has no coefficients in the equation
+  std::set<std::string> spanned;                    // the numbers that multiply a free coefficient, "" for the constant
 };
 constant_use find_constant(const std::vector<const model_term*>& equation, const data_table& data);
 

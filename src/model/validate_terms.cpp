@@ -148,6 +148,7 @@ std::set<std::string> model_check::columns_read(const term_sum& sum) const {
                               columns.insert(c.columns.begin(), c.columns.end());
                               add(c.options.by);
                             },
+                            [&](const smooth_of_content& c) { add(c.options.by); },
                             [&](const random_content& c) {
                               add(c.grouping);
                               for (const std::string& name : c.columns)
@@ -229,6 +230,7 @@ void model_check::check_equations() {
       refuse(model_error_code::not_applicable, one,
              "the probability of staying in a state follows from the others and has no equation");
     check_equation({std::nullopt, terms}, nullptr, one);
+    refuse_shared(terms, one);
   }
 
   if (components && !m_.parameters.empty() && !table_.empty() &&
@@ -443,6 +445,7 @@ void model_check::check_term(const model_term& term, const check_place& at) {
 
 // The role and the held values stated on a term.
 void model_check::check_term_statements(const model_term& t, const check_place& at) {
+  if (!t.shared_coefficients.empty()) check_shared_statements(t, at);
   const bool holds = !t.held_values.empty() || !t.held_coefficients.empty();
   const bool has_role = t.assigned_role || !t.coefficient_roles.empty();
   if (!holds && !has_role) return;
@@ -491,6 +494,59 @@ void model_check::check_term_statements(const model_term& t, const check_place& 
     refuse(model_error_code::length_mismatch, at,
            "it has " + std::to_string(*count) + (*count == 1 ? " coefficient" : " coefficients") + ", and " +
                std::to_string(held) + " held values are given");
+}
+
+void model_check::check_shared_statements(const model_term& t, const check_place& at) {
+  if (!is<intercept_content>(t) && !is<linear_content>(t))
+    return refuse(model_error_code::not_applicable, at,
+                  "only the coefficients of a constant and of a linear term can be equal to others",
+                  "Declare a block of coefficients, whose coordinates enter any number of equations");
+  if (!t.held_values.empty())
+    return refuse(model_error_code::contradictory_statement, at, "all its coefficients are held, and some have a shared name",
+                  "Hold them by label");
+  // one term in the equations of all the components, or of all the columns of the response, is a use for each
+  const auto parameter = m_.parameters.find(at.parameter);
+  const bool copied = (parameter != m_.parameters.end() && parameter->second.per_component) ||
+                      std::ranges::count(free_, at.parameter, &described_parameter::bare_name) > 1;
+  for (const auto& [label, name] : t.shared_coefficients) {
+    if (name.empty()) {
+      refuse(model_error_code::empty_name, at, "the shared name of the coefficient " + quoted(label) + " is empty");
+      continue;
+    }
+    const auto held = t.held_coefficients.find(label);
+    const auto role = t.coefficient_roles.find(label);
+    const std::optional<double> value = held == t.held_coefficients.end() ? std::nullopt : std::optional(held->second);
+    const std::optional<coordinate_role> own = role == t.coefficient_roles.end() ? t.assigned_role : std::optional(role->second);
+    const auto [one, added] = shared_names_.try_emplace(name, shared_coefficient{{}, value, own, at, false});
+    one->second.uses.emplace(&t, label);
+    one->second.copied = one->second.copied || (copied && !at.parameter.empty());
+    if (!added && (one->second.held != value || one->second.role != own))
+      refuse(model_error_code::contradictory_statement, at,
+             "the coefficient " + quoted(label) + " is " + quoted(name) + ", which has another " +
+                 (one->second.held != value ? "held value" : "role") + " in " + one->second.first.where,
+             "Say the same in both");
+  }
+}
+
+void model_check::check_shared_names() {
+  for (const auto& [name, one] : shared_names_) {
+    if (one.uses.size() < 2 && !one.copied)
+      refuse(model_error_code::missing_statement, one.first,
+             "only one coefficient has the shared name " + quoted(name) + ", and it needs at least two");
+    if (with_break_point_)
+      refuse(model_error_code::unsupported_combination, one.first,
+             "a model with a break-point term has no coefficient that two terms share in this version");
+  }
+}
+
+void model_check::refuse_shared(const term_sum& sum, const check_place& at) {
+  for (const model_term* t : expanded(sum)) {
+    if (!t->shared_coefficients.empty())
+      refuse(model_error_code::unsupported_combination, at,
+             quoted(term_identifier(*t)) + " has a coefficient with a shared name, which only the equations of the parameters "
+                                           "of the response can have in this version");
+    for_each_inner_sum(*t, [&](const term_sum& inner) { refuse_shared(inner, at); });
+  }
 }
 
 void model_check::check_labels_differ(const std::vector<std::string>& columns, const check_place& at) {
@@ -917,6 +973,17 @@ void model_check::check(const smooth_of_content& c, const model_term&, const che
     refuse(model_error_code::bounds_out_of_order, at,
            "the interval of the argument goes from " + number_text(c.options.range->from) + " to " +
                number_text(c.options.range->to));
+  if (const std::string& by = c.options.by; !by.empty()) {
+    if (data_ && data_->has_column(by) && data_->kind(by) == column_kind::factor)
+      refuse(model_error_code::unsupported_combination, at,
+             "a curve of a value for each level of " + quoted(by) + " is not available in this version: `by` is a numeric column",
+             "Multiply a curve by the 0/1 column of each level", {.column = by});
+    else
+      use_numeric(by, at);
+    if (by == "argument")
+      refuse(model_error_code::duplicate_name, at, "the table of the curve has a column `argument` of its own",
+             "Rename the column", {.column = by});
+  }
   check_settings(c.options.hyper, at);
   check_sum(c.argument, inside(at, "argument"), false);  // the curve can take up a shift of its argument
 }
@@ -928,6 +995,7 @@ void model_check::check_recursion_start(const recursion_start& s, const check_pl
   if (s.equation.terms.empty())
     refuse(model_error_code::missing_statement, start, "a free start needs an equation", "Write `intercept_term()` for one value");
   check_sum(s.equation, start);
+  refuse_shared(s.equation, start);
 }
 
 void model_check::check(const score_driven_content& c, const model_term&, const check_place& at) {
@@ -956,6 +1024,7 @@ void model_check::check(const score_driven_content& c, const model_term&, const 
       refuse(model_error_code::unknown_name, at,
              "the recursion has no coefficient " + quoted(name) + "; its coefficients are " + listed_names(names, name));
     check_sum(equation, inside(at, "coefficient " + quoted(name)));
+    refuse_shared(equation, inside(at, "coefficient " + quoted(name)));
   }
 }
 
@@ -1164,6 +1233,7 @@ void model_check::check_block_hyper(const coefficient_block& b, const std::strin
   if (equation.terms.empty())
     refuse(model_error_code::missing_statement, one, "its equation has no terms", "Write `intercept_term()` for a constant");
   check_sum(equation, one);
+  refuse_shared(equation, one);
   for (const model_term* t : expanded(equation))
     if (!is<intercept_content>(*t) && !is<linear_content>(*t) && !is<offset_content>(*t) && !is<value_content>(*t))
       refuse(model_error_code::unsupported_combination, one,
@@ -1243,6 +1313,7 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
       }
     const check_place step = inside(one, "terms inside the step");
     check_sum(level.inside, step);
+    refuse_shared(level.inside, step);
     for (const model_term* t : expanded(level.inside))
       if (is<intercept_content>(*t))
         refuse(model_error_code::not_identified, step,
@@ -1252,6 +1323,7 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
       const check_place c = inside(one, "coefficient " + quoted(coefficient));
       if (equation.terms.empty()) refuse(model_error_code::missing_statement, c, "its equation has no terms");
       check_sum(equation, c);
+      refuse_shared(equation, c);
     }
     if (level.start) check_recursion_start(*level.start, one);
   }
@@ -1436,6 +1508,7 @@ void model_check::check_counts() {
         for_each_inner_sum(t, count_sum);
       } else if (is<smooth_of_content>(t)) {
         ++smooths;
+        formulas += !std::get<smooth_of_content>(t.content).options.by.empty();
         for_each_inner_sum(t, count_sum);
       }
     }

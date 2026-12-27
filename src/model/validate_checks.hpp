@@ -121,6 +121,11 @@ class model_check {
   void check_recursion(const std::string& name, const score_driven_recursion& r);
   void check_recursion_start(const recursion_start& start, const check_place& at);
   void check_joined_terms();
+  // what is said of the coefficients of a term that have a shared name, and what the uses of a name have in common
+  void check_shared_statements(const model_term& term, const check_place& at);
+  void check_shared_names();
+  // refuses a shared coefficient in an equation that is not of a parameter of the response
+  void refuse_shared(const term_sum& sum, const check_place& at);
   void check_cycles();
   void check_unused();
   void check_combinations();
@@ -203,6 +208,15 @@ class model_check {
   std::map<std::string, std::set<std::string>> read_through_;  // by grouping: the columns of `at()` that name its levels
   std::set<std::string> values_read_, coordinates_placed_, levels_placed_;
   std::map<std::string, std::pair<const penalized_content*, int>> joined_;
+  // by shared name: the terms and labels that have it, what is said of the first, and whether one use is enough
+  struct shared_coefficient {
+    std::set<std::pair<const model_term*, std::string>> uses;
+    std::optional<double> held;
+    std::optional<coordinate_role> role;
+    check_place first;
+    bool copied = false;
+  };
+  std::map<std::string, shared_coefficient> shared_names_;
   std::vector<std::pair<std::string, std::string>> orders_;  // order and series of the recursions and chains
   bool with_smooth_of_ = false, with_break_point_ = false, with_recursion_ = false, with_kinks_ = false;
   // the coefficients without a penalty, each by its (equation, function) with the multiple; only when a block is flat

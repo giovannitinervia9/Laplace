@@ -69,11 +69,22 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
 | `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
 | `curve_term(name, columns, parameters)` | a curve given by name, of one column, or of the dose and the time for `compartment1` | for each parameter an equation, a link and a start |
-| `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `hyper` |
+| `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `by`, `hyper` |
 | `score_driven_term(options)` | a state moved by the score of the parameter in whose equation it is | `order`, `series`, `score_lags`, `state_lags`, `scaling`, `start`; `coefficient(name, equation)` |
 | `break_point_term(column)` | changes along a column at positions to be estimated | `kind`, `count`; `position()`, `change()`, `jump()` |
 
 Every term accepts `named(identifier)`, `role(role)` and `hold(value)`, for all its coefficients or for the one whose label is given first. \ref laplace::model::term_identifier "term_identifier()" returns the identifier, or a name made from the kind and the columns, such as `smooth(times)`, when none was given.
+
+`share(label, name)` makes one coefficient of an `intercept_term()` or of a `linear_term()` equal to every other one with the same name. Here men have one coefficient, in the mean and in the logarithm of the standard deviation:
+
+\code{.cpp}
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("sex").share("sex[M]", "male");
+m.parameter("sigma") = lm::intercept_term() + lm::linear_term("sex").share("sex[M]", "male");
+\endcode
+
+A name needs at least two coefficients. They may be of one term, as two levels of a factor that have the same effect, and one term is enough in an equation of which every component of a mixture, or every column of the response, has a copy. The coefficients of a name have the same role and the same held value, and their row in the tables is in the first equation. They enter the equations of the parameters of the response, not those of the coefficients of a recursion, of a break-point, of a transition or of a hyperparameter, and a model with a break-point term has none.
+
+With `by`, `smooth_of_term()` is the curve times a numeric column.
 
 A basis that is periodic, `cyclic` or `fourier`, needs its `period`, which has no default: months from 1 to 12 have period 12, while their range is 11. A period starts at `origin`, or at the smallest value of the data when `origin` is not set. Each of the `margins` of a surface has the same two options. For a smooth of a value, the period is the length of `range`.
 

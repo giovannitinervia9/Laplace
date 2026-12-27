@@ -167,6 +167,7 @@ struct smooth_of_term_options {
   std::optional<int> degree{};              ///< the degree of the pieces of a spline
   std::optional<smooth_penalty> penalty{};  ///< the penalty
   std::optional<value_range> range{};       ///< the interval that holds the argument, which no column can give
+  std::string by{};                         ///< a numeric column that multiplies the curve; empty: none
   hyper_settings hyper{};                   ///< the settings of its hyperparameters
   bool operator==(const smooth_of_term_options&) const = default;
 };
@@ -409,6 +410,7 @@ struct model_term {
   std::map<std::string, coordinate_role> coefficient_roles;  ///< the role of single coefficients, by label
   std::vector<double> held_values;                           ///< held: one value per coefficient, or one for all
   std::map<std::string, double> held_coefficients;           ///< single coefficients held, by label
+  std::map<std::string, std::string> shared_coefficients{};  ///< by label, the name of the number that a coefficient is
   bool operator==(const model_term&) const = default;
 };
 
@@ -460,6 +462,14 @@ struct term_with_methods : model_term {
   /// \brief Holds one coefficient, by its label.
   Self& hold(std::string coefficient, double value) {
     held_coefficients.insert_or_assign(std::move(coefficient), value);
+    return self();
+  }
+  /// \brief Makes one coefficient, by its label, equal to every other one that is given the same name.
+  ///
+  /// The term is an intercept_term() or a linear_term(), in an equation of a parameter of the response; the others may be
+  /// in the same equation or in another one. They are one number, with one role and one held value.
+  Self& share(std::string coefficient, std::string name) {
+    shared_coefficients.insert_or_assign(std::move(coefficient), std::move(name));
     return self();
   }
 

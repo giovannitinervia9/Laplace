@@ -36,6 +36,9 @@ struct lowered_coordinate {
 /// Without a grouping, they are `first` to `first + count - 1`. With one, `first` is the place of the first of them
 /// among those of a level, and `count` how many a level has: that of level `g` and place `j` is
 /// `groupings[grouping].first_coordinate + g * groupings[grouping].width + first + j`.
+///
+/// A coefficient that another term shares (model_term::shared_coefficients) is a coordinate of the first term that has it.
+/// It is not among the `count` of the others, and `coordinates` has where it is.
 struct lowered_term {
   std::string equation;  ///< as in lowered_coordinate
   std::string term;      ///< as in lowered_coordinate
@@ -43,6 +46,7 @@ struct lowered_term {
   int count = 0;         ///< the number of coordinates, or of coordinates per level
   int grouping = -1;     ///< the index in lowered_model::groupings; -1: none
   std::optional<model_term> source{};  ///< the term of the description, with its law, options and roles; none for a block
+  std::vector<int> coordinates{};      ///< of every coefficient, in the order of the term; empty if none is shared
   bool operator==(const lowered_term&) const = default;
 };
 

@@ -55,6 +55,7 @@ void plan_check::find_locations(const term_sum& sum) {
       find_locations(m_.values.at(v->value));
     if (const auto* c = std::get_if<block_coordinate_content>(&t.content))
       blocks_in_locations_.insert(c->block + "[" + c->coordinate + "]");
+    for (const auto& [label, name] : t.shared_coefficients) shared_in_locations_.insert(name);
     for_each_inner_sum(t, [&](const term_sum& inner) { find_locations(inner); });
   }
 }
@@ -119,10 +120,27 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     if (n) add_role(t.equation, name, role, reason, n, std::move(labels));
   };
   const std::int64_t count = is<random_content>(term) ? 1 : coefficients_of(t);
-  const std::int64_t others = count - static_cast<std::int64_t>(term.held_coefficients.size() + term.coefficient_roles.size());
+  std::int64_t others = count - static_cast<std::int64_t>(term.held_coefficients.size() + term.coefficient_roles.size());
   single(held, {}, "held");
   single(inside, integrated, by_user);
   single(outside, on_criterion, by_user);
+  for (const auto& [label, shared] : term.shared_coefficients) {
+    const bool counted = !shared_assigned_.insert(shared).second;  // it has its coordinate in another term
+    if (const auto said = term.coefficient_roles.find(label); said != term.coefficient_roles.end()) {
+      if (counted && said->second == on_criterion) --on_criterion_;
+      continue;
+    }
+    if (term.held_coefficients.contains(label)) continue;
+    const bool in_location = shared_in_locations_.contains(shared);
+    const bool inner = likelihood || in_location;
+    add_role(t.equation, name, term.assigned_role ? term.assigned_role : std::optional(inner ? integrated : on_criterion),
+             (term.assigned_role ? std::string(by_user)
+              : likelihood       ? "the penalized likelihood has no criterion"
+              : in_location      ? "it feeds a location"
+                                 : why) + "; shared as " + quoted(shared),
+             counted ? 0 : 1, {label});
+    --others;
+  }
   if ((is<intercept_content>(term) || is<linear_content>(term)) && others <= 0) return;  // each was named
   if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
   if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);

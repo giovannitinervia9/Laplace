@@ -545,6 +545,10 @@ std::int64_t plan_check::coefficients_of(const placed& one) {
   return 0;
 }
 
+std::int64_t plan_check::shared_elsewhere(const placed& t) {
+  return std::ranges::count_if(t.term->shared_coefficients, [&](const auto& s) { return !shared_counted_.insert(s.second).second; });
+}
+
 void plan_check::count_ordinary(const std::string& term, std::int64_t coefficients) {
   ordinary_ += coefficients;
   if (coefficients > largest_.first) largest_ = {coefficients, term};
@@ -571,7 +575,7 @@ void plan_check::count_coefficients(const placed& t) {
   } else if (is<smooth_content>(*t.term) || is<tensor_smooth_content>(*t.term)) {
     smooths_.push_back(t);
   } else {
-    count_ordinary(term_identifier(*t.term), coefficients_of(t));
+    count_ordinary(term_identifier(*t.term), coefficients_of(t) - shared_elsewhere(t));
   }
 }
 
@@ -688,7 +692,11 @@ void plan_check::count() {
 
   // ---- nodes
   std::int64_t formulas = static_cast<std::int64_t>(sums_.size()), smooths = 0;
-  for (const auto& [key, value] : nodes_) ++(is<smooth_of_content>(*key.second) ? smooths : formulas);
+  for (const auto& [key, value] : nodes_) {
+    const auto* smooth = std::get_if<smooth_of_content>(&key.second->content);
+    ++(smooth ? smooths : formulas);
+    if (smooth && !smooth->options.by.empty()) ++formulas;  // the product
+  }
   const std::int64_t nodes = static_cast<std::int64_t>(links_.size()) + formulas + smooths + (box_cox_ ? 2 : 0);
   detail = text(static_cast<std::int64_t>(links_.size())) + " for links, " + text(formulas) +
            " for formulas, curves and sums that contain them, " + text(smooths) + " for smooths of a value" +

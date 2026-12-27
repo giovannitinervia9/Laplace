@@ -89,6 +89,8 @@ The basis of `smooth_of_term()` is a B-spline or a Legendre basis, with the same
 
 The coordinates of these smooths follow all the others that belong to no grouping. When the sum has a constant, or an earlier smooth that kept it, one coefficient is held at zero and listed in `held`: the last one of a B-spline, the first one of a Legendre basis. The matrices in `smooths` are those of the whole basis, and the margin has no column.
 
+With `by`, a formula multiplies the curve by the column, which takes one node more. The constant of the curve is then a multiple of the column: a coefficient is held when a linear term has the column, or another smooth of the sum is multiplied by it.
+
 The knots of the B-splines are in `value_bases`, and the specification points at them: keep the `lowered_model`, or a copy of it or of `value_bases`, until the engine's model is built.
 
 ## Starting values
@@ -141,6 +143,8 @@ Each coordinate has the list of the parameters that it feeds, as indices in `par
 A coefficient that the description holds keeps its coordinate and its place in the design. `held` lists the coordinate and the value, which a fit must keep fixed. A held constant or column does not count for the constraints of the smooths, because the data do not estimate it.
 
 Two terms of an equation with the same text are told apart by a number: the second is `random(g) (2)`. The coordinates of a block belong to no equation; their term is the name of the block. `terms` lists the terms and the blocks that have coordinates, and keeps in `source` a copy of the term of the description, with its law, its options and its roles.
+
+A coefficient that `share()` gives to several terms is one coordinate, of the first term that has it. The others have it in `lowered_term::coordinates` and not among their `count`, and a decision says where its row is in the tables.
 
 ## Factors
 

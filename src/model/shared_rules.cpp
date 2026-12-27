@@ -133,6 +133,7 @@ constant_use find_constant(const std::vector<const model_term*>& equation, const
     if (levels && !with_effect.contains(*by)) use.without_effect.push_back(t);
   }
   use.constant = spanned.contains("");
+  use.spanned = std::move(spanned);
   return use;
 }
 

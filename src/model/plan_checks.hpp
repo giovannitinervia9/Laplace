@@ -109,6 +109,8 @@ class plan_check : public detail_validate::model_check {
   std::int64_t levels_used(const std::string& factor);
   // the coefficients of a term outside groupings; those of a smooth once count() has said whether it keeps the constant
   std::int64_t coefficients_of(const placed& t);
+  // how many of them have a shared name, and their coordinate in a term met before
+  std::int64_t shared_elsewhere(const placed& t);
   void count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients);
   std::vector<std::size_t> first_rows(const std::string& order, const std::string& series);  // of each series, in the table
   bool is_one(const std::vector<std::string>& columns);  // whether their product is 1 in the rows kept
@@ -169,6 +171,8 @@ class plan_check : public detail_validate::model_check {
 
   std::set<std::string> feeds_location_;       // the named values that reach a location
   std::set<std::string> blocks_in_locations_;  // "block[coordinate]", of those that reach a location
+  std::set<std::string> shared_in_locations_;  // the shared names of the coefficients that reach a location
+  std::set<std::string> shared_assigned_, shared_counted_;  // the shared names that have their role, and those counted
   std::set<std::pair<std::string, const model_term*>> assigned_;  // the terms that have their role
   std::vector<placed> break_points_;           // the break-point terms, in the order met
   std::set<std::string> joined_done_;

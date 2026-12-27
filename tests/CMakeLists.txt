@@ -838,7 +838,7 @@ laplace_kokkos_sources(model/test_catalogue_types.cpp model/test_catalogue_links
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_validate_identify.cpp model/test_plan_counts.cpp model/test_plan_lowered.cpp model/test_plan_latent.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
-  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp
+  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_shared_coefficients.cpp
   model/test_lower_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
@@ -876,7 +876,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
-  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp
+  model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_shared_coefficients.cpp
   model/test_lower_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
   model/test_lower_new_rows_latent.cpp
@@ -945,7 +945,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
-    model/test_fit_plateau.cpp)
+    model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
   endif()
@@ -960,7 +960,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
     if(TARGET laplace_formula)
-      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp model/test_fit_predicted_start.cpp)
+      list(APPEND laplace_tests_fit_sources model/test_fit_curves.cpp model/test_fit_predicted_start.cpp
+        model/test_fit_value_smooth_by.cpp)
       if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
         list(APPEND laplace_tests_fit_sources model/test_fit_shared_constant.cpp)
       endif()

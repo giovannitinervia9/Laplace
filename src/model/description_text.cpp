@@ -541,6 +541,7 @@ struct content_writer {
     member(w, "argument", c.argument);
     basis_members(w, c.options);
     optional_member(w, "range", c.options.range);
+    optional_member(w, "by", c.options.by);
     optional_member(w, "hyper", c.options.hyper);
   }
   void operator()(const score_driven_content& c) const {
@@ -580,6 +581,7 @@ void write(json_writer& w, const model_term& v) {
   optional_member(w, "coefficient_roles", v.coefficient_roles);
   optional_member(w, "hold", v.held_values);
   optional_member(w, "coefficient_holds", v.held_coefficients);
+  optional_member(w, "shared_coefficients", v.shared_coefficients);
   w.end('}');
 }
 void write(json_writer& w, const term_sum& v) { write(w, v.terms); }

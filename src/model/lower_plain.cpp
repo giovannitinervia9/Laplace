@@ -62,6 +62,7 @@ struct term_rows {
   std::vector<level_rows> levels;
   numbers offset;  // empty: none
   int first = 0, count = 0;  // its coordinates that belong to no grouping
+  std::vector<int> shared;   // those of other terms that it reads as well
 };
 
 // A sum in which nodes stand beside terms linear in the coefficients.
@@ -611,8 +612,13 @@ class plain_lowering {
       node.input[0] = argument;
       out_.spec.nodes.push_back(node);
       value = out_.spec.n_predictors + static_cast<int>(out_.spec.nodes.size()) - 1;
+      if (const std::string& by = smooth->options.by; !by.empty())
+        value = at_term(t, [&] {
+          return detail_lowering::add_formula(out_.spec, "curve * number", {"curve"}, {value},
+                                              [&](const std::string&) { return data_column(by); });
+        });
       // the argument may have a smooth of its own, which comes first among the nodes and here
-      made.smooth.equation = t.equation, made.smooth.term = identifier(t);
+      made.smooth.equation = t.equation, made.smooth.term = identifier(t), made.smooth.by = smooth->options.by;
       value_smooths_.emplace_back(t, std::move(made));
     } else {
       value = natural_value_(t);
@@ -726,11 +732,17 @@ class plain_lowering {
   // The same for the smooths of a value: the first of a sum keeps the constant if nothing else of the sum has one.
   void find_constrained_nodes(const std::vector<bool>& with_constant) {
     for (const node_sum& sum : sums_) {
-      bool constant = sum.linear >= 0 && with_constant[static_cast<std::size_t>(sum.linear)];
+      std::set<std::string> spanned;  // the numbers that multiply a free coefficient, and "" for the constant
+      if (sum.linear >= 0) {
+        const auto linear = static_cast<std::size_t>(sum.linear);
+        std::vector<const model_term*> terms;
+        for (const placed_term& t : equations_[linear]) terms.push_back(t.term);
+        spanned = detail_shared::find_constant(terms, data_).spanned;
+        if (with_constant[linear]) spanned.insert("");
+      }
       for (const placed_term& t : sum.smooths) {
         if (!t.term->held_values.empty() || !t.term->held_coefficients.empty()) continue;
-        if (constant) constrained_.insert(t);
-        constant = true;
+        if (!spanned.insert(std::get<smooth_of_content>(t.term->content).options.by).second) constrained_.insert(t);
       }
     }
   }
@@ -750,8 +762,9 @@ class plain_lowering {
       if (constrained_.contains(t)) {
         const int j = s.margins.front().basis == smooth_basis::legendre ? 0 : s.columns - 1;
         out_.held.push_back({s.first + j, 0.0});
-        decide(s.equation, s.term, "The coefficient " + quoted(labels[static_cast<std::size_t>(j)]) +
-                                       " is held at 0, because the constant is in the equation or belongs to another term.",
+        decide(s.equation, s.term, "The coefficient " + quoted(labels[static_cast<std::size_t>(j)]) + " is held at 0, because " +
+                                       (s.by.empty() ? "the constant" : quoted(s.by)) +
+                                       " is in the equation or belongs to another term.",
                {s.first + j});
       }
       out_.spec.smooths.push_back(made.block);
@@ -894,10 +907,63 @@ class plain_lowering {
   // gives the coefficients of a term their coordinates
   term_rows numbered(column_rows c, const placed_term& t) {
     term_rows out;
+    if (!t.term->shared_coefficients.empty()) return numbered_with_shared(std::move(c), t);
     out.first = new_coordinates(t, c.labels), out.count = static_cast<int>(c.labels.size());
     for (engine::design_entries& d : c.design)
       for (int& k : d.coefficient)
         if (k >= 0) k += out.first;
+    out.design = std::move(c.design);
+    return out;
+  }
+
+  // The same when some coefficients have a shared name: the first of a name takes the coordinate, the others read it.
+  term_rows numbered_with_shared(column_rows c, const placed_term& t) {
+    const std::map<std::string, std::string>& shared = t.term->shared_coefficients;
+    for (const auto& [label, name] : shared)
+      if (std::ranges::find(c.labels, label) == c.labels.end())
+        refuse(model_error_code::unknown_name, t.equation, identifier(t),
+               "it has no coefficient " + quoted(label) + "; its coefficients are " + detail_names::listed_names(c.labels, label));
+    term_rows out;
+    const int first = static_cast<int>(out_.coordinates.size());
+    std::vector<int> coordinate;  // of each coefficient
+    std::vector<std::string> own;
+    std::vector<std::pair<std::string, std::string>> read;  // label and name of those that have a coordinate already
+    for (const std::string& label : c.labels) {
+      const int next = first + static_cast<int>(own.size());
+      const auto said = shared.find(label);
+      if (said != shared.end()) {
+        const auto [place, added] = shared_first_.try_emplace(said->second, next);
+        if (!added) {
+          coordinate.push_back(place->second);
+          out.shared.push_back(place->second);
+          read.emplace_back(label, said->second);
+          continue;
+        }
+      }
+      coordinate.push_back(next);
+      own.push_back(label);
+    }
+    new_coordinates(t, own);
+    lowered_term& lowered = out_.terms.back();
+    if (own.empty()) lowered.first = coordinate.front();
+    lowered.coordinates = coordinate;
+    out.first = lowered.first, out.count = lowered.count;
+    for (const auto& [label, name] : read) {
+      const lowered_coordinate& at = out_.coordinates[static_cast<std::size_t>(shared_first_.at(name))];
+      decide(t.equation, identifier(t),
+             "The coefficient " + quoted(label) + " is " + quoted(at.label) + " of the term " + quoted(at.term) +
+                 " in the equation of " + quoted(at.equation) + ", which has its row in the tables: both are " + quoted(name) + ".");
+    }
+    for (engine::design_entries& d : c.design) {
+      for (int& k : d.coefficient)
+        if (k >= 0) k = coordinate[static_cast<std::size_t>(k)];
+      // a row names a coordinate once
+      const auto width = static_cast<std::size_t>(d.width);
+      for (std::size_t row = 0; row < d.coefficient.size(); row += width)
+        for (std::size_t e = row + 1; e < row + width; ++e)
+          for (std::size_t before = row; before < e && d.coefficient[e] >= 0; ++before)
+            if (d.coefficient[before] == d.coefficient[e]) d.value[before] += d.value[e], d.value[e] = 0.0, d.coefficient[e] = -1;
+    }
     out.design = std::move(c.design);
     return out;
   }
@@ -1528,6 +1594,7 @@ class plain_lowering {
     for (const auto& [p, r] : placed) {
       const parameter_set bit = reaches[static_cast<std::size_t>(p)];
       for (int c = r->first; c < r->first + r->count; ++c) read[static_cast<std::size_t>(c)] |= bit;
+      for (const int c : r->shared) read[static_cast<std::size_t>(c)] |= bit;
       for (const level_rows& l : r->levels) {
         const lowered_grouping& g = *std::ranges::find(out_.groupings, l.factor, &lowered_grouping::factor);
         for (std::size_t level = 0; level < g.levels.size(); ++level)
@@ -1556,6 +1623,7 @@ class plain_lowering {
       for (std::size_t k = 0; k < own.size(); ++k) out_.held.push_back({own[k], all[all.size() == 1 ? 0 : k]});
     for (const auto& [label, value] : t.term->held_coefficients) {
       const auto at = std::ranges::find(labels, label);
+      if (at == labels.end() && t.term->shared_coefficients.contains(label)) continue;  // held where it has its coordinate
       if (at == labels.end())
         refuse(model_error_code::unknown_name, t.equation, identifier(t),
                "it has no coefficient " + quoted(label) + "; its coefficients are " +
@@ -1596,6 +1664,7 @@ class plain_lowering {
   std::set<placed_term> constrained_;
   std::map<placed_term, term_rows> term_rows_;
   std::map<std::string, int> block_first_;  // the first coordinate, or place in a level
+  std::map<std::string, int> shared_first_;  // by shared name, the coordinate
   std::vector<grouping_plan> groupings_;
   std::map<std::string, std::vector<std::string>> kept_levels_;
   std::vector<std::pair<std::size_t, std::string>> grouped_terms_;  // index in out_.terms, factor

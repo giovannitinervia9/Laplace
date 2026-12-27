@@ -34,6 +34,7 @@ std::vector<std::int64_t> model_check::run() {
   check_equations();
   check_definitions();
   check_joined_terms();
+  check_shared_names();
   check_cycles();
   check_unused();
   check_combinations();
