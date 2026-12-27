@@ -24326,3 +24326,24 @@ The second derivatives show that the small standard deviation is enough. Standar
 With nu = 1e7 the criterion and its gradient differ from those of Gaussian effects by 2.5e-6, a difference of order 1 / nu.
 
 **Bounds of the tests**: 2.5 to 9 times the measured error. The time was not measured. CUDA was not run.
+
+
+## Laws of a normal score penalty chosen at run time (2026-12-27)
+
+**What.** `coded_normal_score_penalty<M, D...>` (`include/laplace/penalty/normal_score_penalty.hpp`) is `normal_score_penalty` with the law of each coordinate chosen by a code from the set `D...`. The two types share one body.
+
+**How it was checked** (gcc, at 1 and 4 threads). With gamma, Student t and Gaussian coordinates every value and derivative, 2216 comparisons at each of three points and two sets of hyperparameters, is the same number as with the typed penalty (`tests/penalty/test_coded_normal_score.cpp`); against mpmath it keeps the bounds of the typed one. The marginal criterion keeps the references and bounds of the typed one too.
+
+Then 21 laws, one at a time beside a Gaussian one, correlation parameter 0.5, at the quantiles 0.1, 0.35, 0.6 and 0.9 (`tests/penalty/coded_normal_score_laws.hpp`): the probability between two points against the integral of the density, and every order of `P` (up to 6) and of `C` (up to 2) against a central difference with five points of the exact order below. Largest error of an order, relative to the largest number up to that order:
+
+| laws | probability | P, order 1 | 2 | 3 | 4 | 5 | 6 | C, order 1 | 2 |
+|---|---|---|---|---|---|---|---|---|---|
+| gaussian1, gaussian2, gaussian3, gumbel, logistic, vonmises | 7.2e-16 | 1.1e-11 | 3.6e-11 | 2.8e-11 | 4.5e-11 | 1.9e-10 | 2.7e-10 | 2.9e-12 | 1.3e-11 |
+| cauchy | 3.0e-14 | 1.9e-10 | 5.2e-10 | 2.5e-9 | 5.7e-9 | 6.3e-9 | 1.0e-8 | 4.2e-10 | 7.2e-10 |
+| beta, chisq, exponential, gamma1, gamma2, invgauss, lognormal1, lognormal2, weibull | 2.4e-13 | 7.0e-11 | 1.9e-10 | 4.4e-10 | 8.8e-10 | 1.6e-9 | 1.6e-9 | 1.7e-11 | 7.0e-11 |
+| pseudohuber | 1.4e-15 | 7.7e-12 | 1.6e-11 | 1.2e-10 | 3.7e-10 | 1.7e-9 | 2.8e-9 | 2.6e-11 | 1.3e-10 |
+| skewnormal, skewt, student_t1, student_t2 | 6.1e-16 | 1.2e-11 | 3.2e-11 | 4.5e-11 | 6.0e-11 | 1.7e-10 | 2.1e-10 | 2.1e-12 | 1.8e-11 |
+
+**What it says.** No law has a wrong derivative at these points. The errors include those of the differences, so they bound the accuracy of the derivatives and do not measure it. With Gaussian laws `P` is quadratic in the coefficients and its orders 5 and 6 are 0 (from order 4 with gaussian3): there the computed numbers are rounding.
+
+**Open.** The time of the coded form against the typed one was not measured. CUDA was not run.

@@ -38,7 +38,9 @@
 #include <laplace/penalty/core.hpp>
 
 #include <cstddef>
+#include <initializer_list>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -162,6 +164,64 @@ LAPLACE_HD void fill_b_orders(const Dk& law, double y, int cur, distrib::normal_
   }
 }
 
+// Coordinate k has the type number code[k] of the set D.... The same two functions as typed_margins.
+template <class... D>
+struct law_set {
+  template <class F>
+  LAPLACE_HD void visit(int, const F&) const {}
+};
+
+template <class D, class... R>
+struct law_set<D, R...> {
+  D head{};
+  law_set<R...> tail{};
+
+  law_set() = default;
+  LAPLACE_HD explicit law_set(const D& h, const R&... r) : head(h), tail(r...) {}
+
+  template <class F>
+  LAPLACE_HD void visit(int code, const F& f) const {
+    if (code == 0) f(head);
+    else tail.visit(code - 1, f);
+  }
+};
+
+template <class... D>
+struct coded_margins {
+  static constexpr int max_dim = 16;
+
+  law_set<D...> laws{};
+  int n = 0;                         // coordinates
+  int code[max_dim] = {};            // the law of each
+  int count[max_dim] = {};           // its parameters
+  int theta_at[max_dim + 1] = {};    // the first of them in theta, then their number
+  int orders_start[max_dim + 1] = {};  // its place in the cached orders, then their size
+
+  coded_margins() = default;
+  // the codes are in the set and d is at most max_dim
+  coded_margins(const law_set<D...>& set, const int* codes, int d) : laws(set), n(d) {
+    for (int k = 0; k < d; ++k) {
+      code[k] = codes[k];
+      laws.visit(code[k], [&]<class Dk>(const Dk&) { count[k] = Dk::n_params; });
+      theta_at[k + 1] = theta_at[k] + count[k];
+      orders_start[k + 1] = orders_start[k] + orders_doubles(count[k]);
+    }
+  }
+
+  LAPLACE_HD int dim() const { return n; }
+  LAPLACE_HD int theta_size() const { return theta_at[n]; }
+  LAPLACE_HD int orders_size() const { return orders_start[n]; }
+  template <class F>
+  LAPLACE_HD void each_count(const F& f) const {
+    for (int k = 0; k < n; ++k) f(k, count[k], theta_at[k], orders_start[k]);
+  }
+  template <class F>
+  LAPLACE_HD void each_law(const F& f) const {
+    for (int k = 0; k < n; ++k)
+      laws.visit(code[k], [&](const auto& prototype) { f(prototype, k, theta_at[k], orders_start[k]); });
+  }
+};
+
 // The four functions below are all that the penalty asks of a law. They depend on the law alone, so that a unit with
 // several couplings compiles them once.
 
@@ -226,7 +286,7 @@ constexpr void check_margin() {
  * natural parameters of margin 0, margin 1, ..., margin \f$d - 1\f$ (in each law's field order), followed by
  * the coupling parameters \f$\eta\f$.
  *
- * Not built directly: \ref normal_score_penalty derives from it.
+ * Not built directly: \ref normal_score_penalty and \ref coded_normal_score_penalty derive from it.
  *
  * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
  * \tparam Margins The laws of the coordinates.
@@ -700,6 +760,92 @@ struct normal_score_penalty
     if (m.dim() != this->dim()) {
       throw std::invalid_argument("normal_score_penalty: coupling dimension does not match the number of margins");
     }
+  }
+};
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Penalty on the normal scores of a vector whose coordinates have laws chosen at run time from a compiled set.
+ *
+ * The penalty of \ref normal_score_penalty, with the same numbers: `D` is a set of laws, in any order, and coordinate
+ * \f$k\f$ has the law of position `margin_code(k)` in it, counted from 0. A law may serve several coordinates or none.
+ * The dimension is that of the coupling, at most `max_dim`. Values, derivatives and state are those of
+ * \ref normal_score_penalty_body.
+ *
+ * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
+ * \tparam D The set: univariate continuous infinitely smooth distribution types.
+ */
+template <class M, class... D>
+struct coded_normal_score_penalty
+    : normal_score_penalty_body<M, detail_normal_score_penalty::coded_margins<D...>> {
+  static_assert(sizeof...(D) >= 1, "coded_normal_score_penalty: the set needs at least one law");
+  static_assert((true && ... && (detail_normal_score_penalty::check_margin<D>(), true)));
+
+  /// The largest number of coordinates.
+  static constexpr int max_dim = detail_normal_score_penalty::coded_margins<D...>::max_dim;
+
+  /// Default constructor: no coordinate.
+  coded_normal_score_penalty() = default;
+  /**
+   * \brief Construct from a Gaussian coupling, the code of each coordinate and one prototype per law of the set.
+   *
+   * Parameters of each prototype are overwritten at each evaluation; non-parameter fields (such as bounds) are preserved.
+   *
+   * \param m Proper Gaussian coupling of dimension `d`.
+   * \param codes The position in the set of the law of each coordinate, `d` numbers.
+   * \param d Number of coordinates, from 1 to `max_dim`.
+   * \param prototypes One law per type of the set, in the order of the set.
+   * \throws std::invalid_argument when `d` is out of its range or is not `m.dim()`, or a code is not in the set.
+   */
+  explicit coded_normal_score_penalty(const M& m, const int* codes, int d, const D&... prototypes)
+      : body(m, laws(detail_normal_score_penalty::law_set<D...>(prototypes...), codes, checked(m, codes, d))) {}
+  /**
+   * \brief Construct from a Gaussian coupling and the code of each coordinate, with default prototypes.
+   * \param m Proper Gaussian coupling of dimension `codes.size()`.
+   * \param codes The position in the set of the law of each coordinate.
+   * \throws std::invalid_argument as the constructor above.
+   */
+  explicit coded_normal_score_penalty(const M& m, std::initializer_list<int> codes)
+      : body(m, laws({}, codes.begin(), checked(m, codes.begin(), static_cast<int>(codes.size())))) {}
+
+  /**
+   * \brief The law of a coordinate.
+   * \param k Coordinate, from 0.
+   * \return Its position in the set, from 0.
+   */
+  LAPLACE_HD int margin_code(int k) const { return this->margins.code[k]; }
+  /**
+   * \brief The number of parameters of the law of a coordinate.
+   * \param k Coordinate, from 0.
+   * \return Its `n_params`.
+   */
+  LAPLACE_HD int margin_param_count(int k) const { return this->margins.count[k]; }
+  /**
+   * \brief The place in \f$\theta\f$ of the parameters of a coordinate.
+   * \param k Coordinate, from 0; `dim()` gives the place of the coupling's parameters.
+   * \return Index of the first of them.
+   */
+  LAPLACE_HD int margin_param_offset(int k) const { return this->margins.theta_at[k]; }
+
+ private:
+  using laws = detail_normal_score_penalty::coded_margins<D...>;
+  using body = normal_score_penalty_body<M, laws>;
+
+  static int checked(const M& m, const int* codes, int d) {
+    const auto refuse = [](const std::string& why) {
+      throw std::invalid_argument("coded_normal_score_penalty: " + why);
+    };
+    constexpr int n_laws = static_cast<int>(sizeof...(D));
+    if (d < 1 || d > max_dim)
+      refuse("the number of coordinates is " + std::to_string(d) + "; it must be from 1 to " + std::to_string(max_dim));
+    if (m.dim() != d)
+      refuse("the coupling has dimension " + std::to_string(m.dim()) + " and the number of margin codes is " +
+             std::to_string(d));
+    for (int k = 0; k < d; ++k)
+      if (codes[k] < 0 || codes[k] >= n_laws)
+        refuse("the margin code of coordinate " + std::to_string(k) + " is " + std::to_string(codes[k]) +
+               "; the set has " + std::to_string(n_laws) + " laws, with codes from 0 to " + std::to_string(n_laws - 1));
+    return d;
   }
 };
 

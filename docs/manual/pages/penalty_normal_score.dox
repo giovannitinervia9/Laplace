@@ -2,7 +2,7 @@
 \defgroup penalty_normal_score Penalty on normal scores
 \brief A prior on heterogeneous univariate margins coupled through a multivariate Gaussian on their normal scores.
 
-Include `<laplace/penalty/normal_score_penalty.hpp>` for \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>", which lives in namespace `laplace::penalty`. Its evaluation members are marked `LAPLACE_HD` and run on the host and inside Kokkos kernels on the device when `M` and `D...` do, while the constructor taking arguments is host-only. Against \f$150\f$-digit `mpmath` references on the CPU for \f$d = 3\f$, errors of the penalty \f$P\f$ stay within \f$212\f$ units of \f$2^{-52}\f$ of the largest entry across orders up to \f$5\f$ at moderate and tail points, reaching \f$9.1 \times 10^9\f$ at a point with strong cancellation.
+Include `<laplace/penalty/normal_score_penalty.hpp>` for \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" and \ref laplace::penalty::coded_normal_score_penalty "coded_normal_score_penalty\<M, D...\>", which live in namespace `laplace::penalty`. Their evaluation members are marked `LAPLACE_HD` and run on the host and inside Kokkos kernels on the device when `M` and `D...` do, while the constructors taking arguments are host-only. Against \f$150\f$-digit `mpmath` references on the CPU for \f$d = 3\f$, errors of the penalty \f$P\f$ stay within \f$212\f$ units of \f$2^{-52}\f$ of the largest entry across orders up to \f$5\f$ at moderate and tail points, reaching \f$9.1 \times 10^9\f$ at a point with strong cancellation.
 
 ## Definitions
 
@@ -30,6 +30,12 @@ The coupling `M` must be a proper \ref laplace::distrib::mvgaussian1_distrib "mv
 The normal scores have unit variance when \f$S\f$ has a unit diagonal, as with \ref laplace::pdmat::ar1_pdmat "ar1_pdmat" or \ref laplace::pdmat::compound_symmetry_pdmat "compound_symmetry_pdmat" (\ref pdmat "Positive definite structures"). The class does not require unit diagonal on \f$S\f$; with another \f$S\f$, the margins of \f$b\f$ are no longer the \f$F_k\f$. Hyperparameters are ordered as the natural parameters of margin \f$1\f$, of margin \f$2\f$, and so on up to margin \f$d\f$ (in each law's field order), followed by \f$\eta\f$.
 
 Outside or at the boundary of any margin's support, `value()` returns \f$+\infty\f$, and a NaN score propagates as quiet NaN. Calling `start_value()` writes the median of each margin into `beta`. Under the descriptors of \ref penalty_framework "Framework", the penalty is `proper` and `coupled`, has no kinks and no proximal operator (`prox` is `none`), is \f$C^\infty\f$ in both \f$\beta\f$ and \f$\theta\f$, and `weak_convexity()` returns \f$+\infty\f$.
+
+## Laws chosen at run time
+
+In `normal_score_penalty` the law of each coordinate is a type, so every combination of laws is compiled on its own. In `coded_normal_score_penalty<M, D...>` the types `D...` are a set, and each coordinate has a code, the position of its law in the set counted from \f$0\f$. One compiled type then serves every combination of its laws and every dimension from \f$1\f$ to \f$16\f$ (`max_dim`). A law may serve several coordinates or none, and the set is closed when the program is compiled.
+
+The definitions, the order of the hyperparameters, the derivatives and the state are those of this page for both types. `margin_code(k)`, `margin_param_count(k)` and `margin_param_offset(k)`, with \f$k\f$ counted from \f$0\f$, give the code of a coordinate, the number of its parameters and the place of the first of them in \f$\theta\f$; `margin_param_offset(dim())` is the place of \f$\eta\f$. The constructors take the coupling and the codes, with one prototype per law of the set or with default prototypes. They throw `std::invalid_argument` when the number of codes is not between \f$1\f$ and \f$16\f$ or differs from the dimension of the coupling, and when a code is not in the set.
 
 ## Derivatives and state
 
@@ -97,7 +103,9 @@ double normal_score_penalty_example(double (&grad)[2]) {
 ## Module types
 
 - \ref laplace::penalty::normal_score_coupling "normal_score_coupling\<M\>" — trait identifying admissible Gaussian couplings
-- \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" — penalty on normal scores of heterogeneous univariate margins
+- \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" — penalty on normal scores of heterogeneous univariate margins, one type per coordinate
+- \ref laplace::penalty::coded_normal_score_penalty "coded_normal_score_penalty\<M, D...\>" — the same penalty with the law of each coordinate chosen by a code from a set
+- \ref laplace::penalty::normal_score_penalty_body "normal_score_penalty_body\<M, Margins\>" — the values, derivatives and state that the two share
 
 ## References
 
