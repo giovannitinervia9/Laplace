@@ -127,13 +127,13 @@ for a smooth without a factor and without a multiplier in an equation whose cons
 
 The standard error is the square root of \f$w^\top P w\f$, with \f$w\f$ the row above and \f$P\f$ the matrix of `covariance()`. If one of the coefficients of the row is on the criterion, \f$s^\top W s\f$ is added inside the root, with \f$W\f$ the matrix of `criterion_covariance()` and \f$s\f$ the derivative of \f$w^\top \hat x\f$ in the numbers on the criterion. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
 
-A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows.
+A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page".
 
 ## Refusals
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix; `covariance()`, `term_table()` and `predict()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |

@@ -166,21 +166,21 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
   REQUIRE(hyp.row_count() == 3);
   REQUIRE(coefs.row_count() == 7 + 3 * full_data::subjects);  // the effects by subject follow the 7 shared ones
   for (std::size_t k = 0; k < 3; ++k) {
-    check_close("hyper free estimate " + std::to_string(k), hyp.numbers("free_estimate")[k], hand.fit.estimate[k], 1e-9);
+    check_close("hyper free estimate " + std::to_string(k), hyp.numbers("free_estimate")[k], hand.fit.estimate[k], 1e-12);
     check_close("hyper free se " + std::to_string(k), hyp.numbers("free_standard_error")[k], hand.fit.standard_error[k],
-                1e-9);
+                1e-12);
   }
   for (std::size_t c = 0; c < 7; ++c) {
-    check_close("coef estimate " + std::to_string(c), coefs.numbers("estimate")[c], hand.fit.estimate[3 + c], 1e-9);
-    check_close("coef se " + std::to_string(c), coefs.numbers("standard_error")[c], hand.fit.standard_error[3 + c], 1e-9);
+    check_close("coef estimate " + std::to_string(c), coefs.numbers("estimate")[c], hand.fit.estimate[3 + c], 1e-12);
+    check_close("coef se " + std::to_string(c), coefs.numbers("standard_error")[c], hand.fit.standard_error[3 + c], 1e-12);
   }
-  check_close("log-likelihood", f.log_likelihood().value, hand.fit.log_likelihood, 1e-9);
+  check_close("log-likelihood", f.log_likelihood().value, hand.fit.log_likelihood, 1e-12);
 
   const lm::result_table& bp = f.break_point_table();
   REQUIRE(hand.fit.levels.size() == 1);
-  check_close("interval lower", bp.numbers("lower")[0], hand.fit.levels[0].lower.value, 1e-9);
-  check_close("interval upper", bp.numbers("upper")[0], hand.fit.levels[0].upper.value, 1e-9);
-  check_close("interval se", bp.numbers("standard_error")[0], hand.fit.levels[0].standard_error, 1e-9);
+  check_close("interval lower", bp.numbers("lower")[0], hand.fit.levels[0].lower.value, 1e-12);
+  check_close("interval upper", bp.numbers("upper")[0], hand.fit.levels[0].upper.value, 1e-12);
+  check_close("interval se", bp.numbers("standard_error")[0], hand.fit.levels[0].standard_error, 1e-12);
   check_close("average position", bp.numbers("position")[0], hand.fit.levels[0].estimate, 1e-12);
   CHECK(bp.text("note")[0].starts_with("The average over the subjects, whose positions depend on explanatory variables"));
 
@@ -205,18 +205,18 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
   };
   for (std::size_t g = 0; g < static_cast<std::size_t>(full_data::subjects); ++g) {
     const le::break_point_effect_moments& m = hand.moments[g];
-    check_close("change " + std::to_string(g), sb.numbers("change")[g], m.mean[static_cast<std::size_t>(idx_change)], 1e-9);
-    check_close("change sd " + std::to_string(g), sb.numbers("change_standard_deviation")[g], sd_of(m, idx_change), 1e-9);
-    check_close("jump " + std::to_string(g), sb.numbers("jump")[g], m.mean[static_cast<std::size_t>(idx_jump)], 1e-9);
-    check_close("jump sd " + std::to_string(g), sb.numbers("jump_standard_deviation")[g], sd_of(m, idx_jump), 1e-9);
-    check_close("position " + std::to_string(g), sb.numbers("position")[g], m.mean[static_cast<std::size_t>(idx_pos)], 1e-9);
-    check_close("position sd " + std::to_string(g), sb.numbers("position_standard_deviation")[g], sd_of(m, idx_pos), 1e-9);
+    check_close("change " + std::to_string(g), sb.numbers("change")[g], m.mean[static_cast<std::size_t>(idx_change)], 1e-12);
+    check_close("change sd " + std::to_string(g), sb.numbers("change_standard_deviation")[g], sd_of(m, idx_change), 1e-12);
+    check_close("jump " + std::to_string(g), sb.numbers("jump")[g], m.mean[static_cast<std::size_t>(idx_jump)], 1e-12);
+    check_close("jump sd " + std::to_string(g), sb.numbers("jump_standard_deviation")[g], sd_of(m, idx_jump), 1e-12);
+    check_close("position " + std::to_string(g), sb.numbers("position")[g], m.mean[static_cast<std::size_t>(idx_pos)], 1e-12);
+    check_close("position sd " + std::to_string(g), sb.numbers("position_standard_deviation")[g], sd_of(m, idx_pos), 1e-12);
     check_close("level effect " + std::to_string(g), eff.numbers("estimate")[3 * g],
-                m.mean[static_cast<std::size_t>(idx_level)] - m.constant[static_cast<std::size_t>(idx_level)], 1e-9);
+                m.mean[static_cast<std::size_t>(idx_level)] - m.constant[static_cast<std::size_t>(idx_level)], 1e-12);
     for (const int e : {idx_level, idx_jump, idx_pos}) {
       const auto column = static_cast<std::size_t>(hand.effects[static_cast<std::size_t>(e)].column);
       check_close("effect sd " + std::to_string(g) + " of column " + std::to_string(column),
-                  eff.numbers("standard_error")[3 * g + column], sd_of(m, e), 1e-9);
+                  eff.numbers("standard_error")[3 * g + column], sd_of(m, e), 1e-12);
     }
   }
 
@@ -230,7 +230,7 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
     const double jmp = m.mean[static_cast<std::size_t>(idx_jump)];
     const double psi = m.mean[static_cast<std::size_t>(idx_pos)];
     const double mu_hand = b0 + b1 * d.z[i] + u1 + chg * std::max(d.z[i] - psi, 0.0) + (d.z[i] > psi ? jmp : 0.0);
-    check_close("row mu " + std::to_string(i), rows.numbers("mu")[i], mu_hand, 1e-10);
+    check_close("row mu " + std::to_string(i), rows.numbers("mu")[i], mu_hand, 1e-14);
   }
 }
 

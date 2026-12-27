@@ -1,4 +1,5 @@
 // fit() of a model with break-points: from the lowered model to the solver of its law, and what is read from it.
+#include "break_point_values.hpp"
 #include "fit_setup.hpp"
 
 #include "name_list.hpp"
@@ -95,6 +96,12 @@ void place_estimates(const fit_setup& s, const break_point_solution& r, fit_outc
     }
   }
 
+  // the shared coefficients are themselves on the criterion; how the deviations move with them is not computed
+  o.mode_derivative.assign(o.u.size() * o.x.size(), nan);
+  for (std::size_t a = 0; a < o.u.size(); ++a)
+    for (std::size_t c = 0; c < C; ++c)
+      o.mode_derivative[a * o.x.size() + c] = a >= H && s.on_criterion[a - H] == static_cast<int>(c) ? 1.0 : 0.0;
+
   o.at_kink.assign(C + G * W, 0);
   o.starts_tried = static_cast<int>(r.fit.maxima.size());
   o.value = -r.fit.log_likelihood;
@@ -141,40 +148,11 @@ criterion_covariance covariance_of(const fit_setup& s, const break_point_solutio
   return w;
 }
 
-void add_changes(fit_setup& s, const break_point_solution& r) {
+void add_changes(fit_setup& s, const break_point_solution& r, const numbers& x) {
   if (r.moments.empty()) return;
   lowered_model& low = s.lowered;
   engine::row_model_spec& spec = low.spec;
-  const std::size_t n_rows = spec.group.size();
-  for (std::size_t t = 0; t < low.break_points.size(); ++t) {
-    const lowered_break_point& b = low.break_points[t];
-    const int block = static_cast<int>(b.group_effect.size()) / b.count;
-    std::vector<numbers> subject_effects(static_cast<std::size_t>(spec.n_groups));
-    for (int g = 0; g < spec.n_groups; ++g)
-      subject_effects[static_cast<std::size_t>(g)] =
-          effects_of_subject(r, static_cast<std::size_t>(g), static_cast<int>(t), b.group_effect.size(), false);
-    spec.offset.resize(static_cast<std::size_t>(spec.n_predictors));
-    numbers& offset = spec.offset[static_cast<std::size_t>(b.predictor)];
-    offset.resize(n_rows, 0.0);
-    for (std::size_t i = 0; i < n_rows; ++i) {
-      const numbers& m = subject_effects[static_cast<std::size_t>(spec.group[i])];
-      const double z = b.z[i];
-      double v = 0.0;
-      for (int k = 0; k < b.count; ++k) {
-        const auto base = static_cast<std::size_t>(k * block);
-        const double psi = m[base + static_cast<std::size_t>(block - 1)];
-        if (b.kind == break_point_change::slope) {
-          v += m[base] * std::max(z - psi, 0.0);
-        } else if (b.kind == break_point_change::jump) {
-          v += m[base] * (z > psi ? 1.0 : 0.0);
-        } else {
-          v += m[base] * std::max(z - psi, 0.0);
-          v += m[base + 1] * (z > psi ? 1.0 : 0.0);
-        }
-      }
-      offset[i] += v;
-    }
-  }
+  add_break_points(low, x, false);
   const compiled_form_choice form = find_compiled_form(low.law, s.form_request);
   const int parameters = form.form.write_instance(low.law, spec.response_dimension, spec);
   s.model = engine::build_row_model(spec, parameters);
@@ -449,6 +427,35 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
 
 }  // namespace
 
+void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
+  engine::row_model_spec& spec = low.spec;
+  const std::size_t rows = spec.group.size();
+  const auto width = static_cast<std::size_t>(spec.group_width);
+  for (const lowered_break_point& b : low.break_points) {
+    const std::size_t block = b.group_effect.size() / static_cast<std::size_t>(b.count);
+    spec.offset.resize(static_cast<std::size_t>(spec.n_predictors));
+    numbers& offset = spec.offset[static_cast<std::size_t>(b.predictor)];
+    offset.resize(rows, 0.0);
+    numbers effects(b.group_effect.size());
+    for (std::size_t i = 0; i < rows; ++i) {
+      const int subject = spec.group[i];  // -1: one that the fit does not have
+      for (std::size_t e = 0; e < effects.size(); ++e)
+        effects[e] = subject < 0 || b.group_effect[e] < 0
+                         ? 0.0
+                         : x[static_cast<std::size_t>(spec.n_global) + static_cast<std::size_t>(subject) * width +
+                             static_cast<std::size_t>(b.group_effect[e])];
+      for (const lowered_break_point_constant& c : b.constants)
+        effects[static_cast<std::size_t>(c.effect)] +=
+            x[static_cast<std::size_t>(c.coordinate)] *
+            (c.value.empty() ? 1.0 : c.value[new_rows ? i : static_cast<std::size_t>(subject)]);
+      for (std::size_t e = 0; e < effects.size(); e += block)
+        offset[i] += break_point_value_at(b.kind, &effects[e], b.z[i]).value;
+    }
+  }
+  if (!low.break_points.empty())
+    for (int& subject : spec.group) subject = std::max(subject, 0);  // the engine wants a level, of which such a row reads nothing
+}
+
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
                            const fit_progress_callback& callback) {
   const auto began = std::chrono::steady_clock::now();
@@ -529,7 +536,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
 
     fit_outcome o;
     place_estimates(*s, solution, o);
-    add_changes(*s, solution);
+    add_changes(*s, solution, o.x);
     o.conditional = conditional_log_likelihood(s->model, o.x);
     const criterion_covariance w = covariance_of(*s, solution, o);
     d.criterion.options = d.plan.options;

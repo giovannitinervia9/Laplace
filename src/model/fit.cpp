@@ -560,6 +560,7 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   first.y.assign(d.lowered.spec.y.begin(), d.lowered.spec.y.begin() + d.response_dimension);
   d.lowered.spec = std::move(first);
   d.lowered.value_bases.clear();  // only the specification points at them
+  for (lowered_break_point& b : d.lowered.break_points) b.z.clear();
   d.penalties = std::move(s.penalties);
 }
 

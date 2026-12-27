@@ -119,7 +119,7 @@ class plain_lowering {
       if (!r->offset.empty()) add_offset(p, r->offset);
     }
     if (m_.distrib->components && m_.distrib->components->kind == component_kind::latent_classes) set_classes();
-    if (!out_.break_points.empty()) drop_empty_levels();
+    if (!out_.break_points.empty() && !fitted_) drop_empty_levels();
     lower_groupings(placed);
     if (recursion_) finish_recursion();
     finish_break_points();
@@ -173,9 +173,6 @@ class plain_lowering {
       throw model_error(model_error_code::unsupported_combination, {},
                         std::string("new rows of a model with ") + (hidden ? "hidden states" : "a recursion") +
                             ": their state depends on the rows before them, and it is not computed in this version");
-    if (fitted_ && !fitted_->break_points.empty())
-      throw model_error(model_error_code::unsupported_combination, {},
-                        "new rows of a model with a break-point term: the position of each subject is not computed in this version");
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
@@ -1246,8 +1243,10 @@ class plain_lowering {
       const lowered_grouping& g = out_.groupings[static_cast<std::size_t>(k)];
       engine::row_grouping r;
       found.push_back(levels_by_label(g));
-      // every row has a level for the engine; one whose own is new reads no coordinate of it
-      for (const int level : found.back()) r.group.push_back(std::max(level, 0));
+      // every row has a level for the engine; one whose own is new reads no coordinate of it. add_break_points() reads the
+      // subjects first, and gives such a row its level
+      const int lowest = k == 0 && !out_.break_points.empty() ? -1 : 0;
+      for (const int level : found.back()) r.group.push_back(std::max(level, lowest));
       r.n_groups = static_cast<int>(g.levels.size()), r.width = g.width, r.block = g.read_from;
       if (k == 0)
         s.group = std::move(r.group), s.n_groups = r.n_groups, s.group_width = r.width;
@@ -1499,12 +1498,17 @@ class plain_lowering {
   }
 
   // The place of the effect of a subject, and the value that multiplies each shared coefficient in each subject: that of
-  // its first row, the columns being constant within a subject.
+  // its first row, the columns being constant within a subject. New rows have a value each.
   void finish_break_points() {
     if (out_.break_points.empty()) return;
     const std::vector<int>& subject = out_.spec.group;
     std::vector<std::size_t> first(static_cast<std::size_t>(out_.spec.n_groups), rows_.size());
-    for (std::size_t i = subject.size(); i-- > 0;) first[static_cast<std::size_t>(subject[i])] = i;
+    if (fitted_) {
+      first.resize(rows_.size());
+      std::iota(first.begin(), first.end(), std::size_t{0});
+    } else {
+      for (std::size_t i = subject.size(); i-- > 0;) first[static_cast<std::size_t>(subject[i])] = i;
+    }
     for (const break_point_read& r : break_point_reads_) {
       lowered_break_point& b = out_.break_points[r.term];
       if (!r.rows->levels.empty()) b.group_effect[static_cast<std::size_t>(r.effect)] = r.rows->levels.front().place;

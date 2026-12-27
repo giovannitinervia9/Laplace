@@ -309,7 +309,7 @@ const lm::lowered_model rows = lm::lower_new_rows(m, low, more, {0, 1}, lm::new_
 - With latent classes the columns include their grouping, and the engine takes new rows only if the values of each weight are the same in all the rows of a level. With `new_level_rule::at_zero`, the rows of new levels count as rows of the first one.
 - Beyond the interval of the fit, or the `range` of a smooth of a value, B-splines and Legendre polynomials go on as straight lines, and periodic bases repeat.
 
-Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it. So is one with a break-point term, which needs the position of each subject.
+Every new row has the response of the first row of the fit in place of its own, because the engine's model needs one. In the form with a window, it has the interval of the whole line, inside the constant bounds of the law. The log-density of such a row means nothing. A model with a recursion or with hidden states is refused: the state of a row depends on the rows before it. With a break-point term, a shared coefficient has in `constants` one value for each row instead of one for each subject.
 
 ## What was chosen
 

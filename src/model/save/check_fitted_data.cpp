@@ -110,6 +110,18 @@ void check_terms(const lowered_model& low, std::size_t n) {
   }
 }
 
+// The effects of the break-points, as term_table() reads them.
+void check_break_points(const lowered_model& low, std::size_t n) {
+  for (const lowered_break_point& b : low.break_points) {
+    const std::string what = "the break-point term " + b.term;
+    const std::int64_t block = b.kind == break_point_change::slope_and_jump ? 3 : 2;
+    need(!low.groupings.empty() && b.count > 0 && static_cast<std::int64_t>(b.group_effect.size()) == block * b.count, what);
+    for (const int e : b.group_effect) need(e >= -1 && e < low.groupings.front().width, what);
+    for (const lowered_break_point_constant& c : b.constants)
+      need(c.effect >= 0 && c.effect < block * b.count && fits(c.coordinate, 1, n), what);
+  }
+}
+
 void check_penalties(const lowered_penalties& p, std::size_t n) {
   const std::size_t outer = p.coordinates.size();
   const auto coordinate = [&](int c) { return c >= -1 && c < static_cast<int>(outer); };
@@ -195,6 +207,7 @@ void check_fitted_data(const fitted_model_data& d) {
   }
   need(!d.selection || fits(d.selection->chosen_row, 1, d.candidates.row_count()), "the chosen candidate");
   check_terms(low, n);
+  check_break_points(low, n);
   check_penalties(d.penalties, n);
   check_rows(d);
 }

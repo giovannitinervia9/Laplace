@@ -113,6 +113,15 @@ TEST_CASE("fit: break-point tables, row predictors, likelihood and criterion cov
     const std::size_t k = c + 1;
     CHECK(std::fabs(std::sqrt(cov.values[k * n + k]) - coefs.numbers("standard_error")[c]) <= 1e-12);
   }
+
+  // the curve of a jump for the average subject: nothing before the position, the jump and its error after it
+  lm::data_table grid;
+  grid.add_column("z", numbers{pos_const - 1.0, pos_const + 1.0});
+  const lm::result_table curve = f.term_table("mu", "break_point(z)", grid);
+  CHECK(curve.numbers("estimate") == numbers{0.0, change});
+  CHECK(curve.numbers("standard_error")[0] == 0.0);
+  check_close("error of a jump", curve.numbers("standard_error")[1],
+              coefficient(f, "mu.change[1]", "intercept", "standard_error"), 1e-14);
 }
 
 TEST_CASE("fit: break-point intervals by Wald, by likelihood ratio, and omitted") {
@@ -207,7 +216,5 @@ TEST_CASE("fit: after-fit functions refused for a model with a break-point term"
   };
   refused([&] { (void)f.covariance(); });
   refused([&] { (void)f.degrees_of_freedom_table(); });
-  refused([&] { (void)f.predict(d.table); });
-  refused([&] { (void)f.term_table("mu", "intercept", d.table); });
   refused([&] { (void)lm::profile(f, d.table, {"sigma"}); });
 }

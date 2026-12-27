@@ -51,7 +51,8 @@ struct fitted_model_data {
   std::vector<char> at_kink;                          // by coordinate
   std::vector<char> closed;                           // by coordinate: those of a component that has closed
   std::vector<double> criterion_hessian;              // in `u`, by columns; empty when it was not computed
-  std::vector<double> mode_derivative;                // of `x` in `u`, by columns; empty when absent or above 10^7 numbers
+  std::vector<double> mode_derivative;                // of `x` in `u`, by columns; empty when absent or above 10^7 numbers;
+                                                      // with break-points NaN for the effects of the subjects
   engine::symmetric_entries information;              // of the log-likelihood
   engine::symmetric_entries penalty_curvature;
   std::vector<centred_intercept> centred;

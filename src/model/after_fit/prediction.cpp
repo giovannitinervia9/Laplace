@@ -2,6 +2,8 @@
 #include "correlations.hpp"
 #include "row_laws.hpp"
 
+#include "../break_point_values.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -67,7 +69,6 @@ result_table fitted_model::fitted_value_table(const std::vector<predicted_quanti
 
 result_table fitted_model::predict(const data_table& data, const prediction_request& request) const {
   const fitted_model_data& f = *data_;
-  refuse_break_points(f, "the prediction of new rows");
   std::vector<std::string> names;
   for (const lowered_column& c : f.lowered.columns) names.push_back(c.name);
   std::vector<std::int64_t> rows = data.complete_rows(names);
@@ -86,6 +87,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
                                        no_effects ? new_level_rule::at_zero : request.new_levels);
     if (low.parameters != f.lowered.parameters)  // of a file that was changed
       throw std::invalid_argument("the parameters of the law are not those of the fit");
+    detail_fit::add_break_points(low, x, true);
     // the fit may have written its response in the windowed form, which is then the one to ask for
     const compiled_form_choice form =
         find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});

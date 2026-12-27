@@ -1,6 +1,7 @@
 // What one term adds to the value of its equation, on a grid of its explanatory variables.
 #include "coefficient_curvature.hpp"
 
+#include "../break_point_values.hpp"
 #include "../fit_setup.hpp"
 #include "../lower_smooth.hpp"
 #include "../name_list.hpp"
@@ -41,6 +42,7 @@ const lowered_term& find_term(const lowered_model& low, const std::string& equat
   for (const lowered_term& t : low.terms)
     if (meet(t.equation, t.term) && !found) found = &t;
   for (const lowered_nonlinear_term& t : low.nonlinear_terms) nonlinear |= meet(t.equation, t.term);
+  for (const lowered_break_point& b : low.break_points) meet(b.equation, b.term);
   const auto unknown = [&](const char* what, const std::string& name, const std::set<std::string>& known) {
     throw model_error(model_error_code::unknown_name, {.parameter = equation, .term = term},
                       std::string("there is no ") + what + " " + quoted(name) + " with coefficients; the " + what + "s are " +
@@ -266,9 +268,73 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
 
 }  // namespace detail_fit
 
+namespace {
+
+// The curve of a break-point term: of the subject that each row names if the grid has their column, otherwise of the average
+// subject, whose effects are zero. Only the latter has standard errors: those of a subject would need the covariance of its
+// effects with the shared coefficients.
+result_table break_point_curve(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
+  const lowered_model& low = f.lowered;
+  const lowered_term named{.equation = b.equation, .term = b.term};
+  term_rows_builder own{low, named, grid};
+  const lowered_grouping& subjects = low.groupings.front();
+  const bool of_subjects = grid.has_column(subjects.column);
+  texts names{b.column};
+  if (of_subjects) names.push_back(subjects.column);
+  own.check(names);
+  const numbers z = own.column(b.column);
+  const std::size_t rows = z.size(), count = b.group_effect.size(), block = count / static_cast<std::size_t>(b.count);
+
+  std::vector<std::vector<weights>> shared(count, std::vector<weights>(rows));  // by effect and row
+  for (const lowered_term& t : low.terms) {
+    if (t.grouping >= 0 || !t.source) continue;
+    std::set<int> effects;
+    for (const lowered_break_point_constant& c : b.constants)
+      if (c.coordinate >= t.first && c.coordinate < t.first + t.count) effects.insert(c.effect);
+    if (effects.empty()) continue;
+    const std::vector<weights> read = std::holds_alternative<intercept_content>(t.source->content)
+                                          ? std::vector<weights>(rows, weights{{t.first, 1.0}})
+                                          : term_rows_builder{low, t, grid}.rows();
+    for (const int e : effects)
+      for (std::size_t i = 0; i < rows; ++i)
+        for (const auto& [j, v] : read[i]) shared[static_cast<std::size_t>(e)][i][j] += v;
+  }
+  std::vector<int> subject;
+  if (of_subjects) subject = own.places(subjects.column, subjects.levels);
+
+  numbers estimate(rows, 0.0), effects(count);
+  std::vector<weights> slope(rows);  // of the estimate in the shared coefficients
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t e = 0; e < count; ++e) {
+      effects[e] = !of_subjects || b.group_effect[e] < 0
+                       ? 0.0
+                       : f.x[static_cast<std::size_t>(subjects.first_coordinate + subject[i] * subjects.width + b.group_effect[e])];
+      for (const auto& [j, v] : shared[e][i]) effects[e] += v * f.x[static_cast<std::size_t>(j)];
+    }
+    for (std::size_t e = 0; e < count; e += block) {
+      const detail_fit::break_point_value at = detail_fit::break_point_value_at(b.kind, &effects[e], z[i]);
+      estimate[i] += at.value;
+      const auto add = [&](std::size_t effect, double derivative) {
+        for (const auto& [j, v] : shared[effect][i]) slope[i][j] += derivative * v;
+      };
+      add(e, at.in_change);
+      if (block == 3) add(e + 1, at.in_jump);
+      add(e + block - 1, at.in_position);
+    }
+  }
+  numbers error = of_subjects ? numbers(rows, nan) : detail_fit::standard_errors(f, slope);
+  texts because(rows, of_subjects ? "the curve of one subject has no standard error in this version" : "");
+  return result_table({{"estimate", std::move(estimate)},
+                       {"standard_error", std::move(error)},
+                       {"no_error_because", std::move(because)}});
+}
+
+}  // namespace
+
 result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid) const {
   const fitted_model_data& f = *data_;
-  refuse_break_points(f, "the table of a term");
+  for (const lowered_break_point& b : f.lowered.break_points)
+    if (b.equation == equation && b.term == term) return break_point_curve(f, b, grid);
   const lowered_term& t = find_term(f.lowered, equation, term);
   std::vector<weights> rows = term_rows_builder{f.lowered, t, grid}.rows();
   // the curve beside the constant that coefficient_table() shows

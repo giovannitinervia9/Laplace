@@ -305,10 +305,14 @@ class fitted_model {
   /// coefficient_table(), and is NaN where a coefficient of the row has none. It is NaN on every row of a smooth, and
   /// `no_error_because` says why, when the criterion holds a coefficient that shares a part with the curve: the constant
   /// for which a function of the basis was left out, or a linear term in a variable of the smooth. With that coefficient
-  /// taken as known, the error would depend on which function was left out.
+  /// taken as known, the error would depend on which function was left out. The curve of a break-point term is that of the
+  /// subject that each row names when `grid` has the column of the subjects, without standard errors, as `no_error_because`
+  /// says; otherwise it is that of the average subject, whose effects are zero, with the position of a jump taken as known by
+  /// the standard errors.
   /// \param equation The equation, as coefficient_table() names it.
-  /// \param term The term, as coefficient_table() names it: a linear term, a penalized one or a smooth.
-  /// \param grid The columns that the term reads; `argument` for a smooth of a value of the model. Other columns are not read.
+  /// \param term The term, as coefficient_table() names it: a linear term, a penalized one, a smooth
+  ///   or a break-point term.
+  /// \param grid The columns that the term reads, with those of the equations of its break-points; `argument` for a smooth of a value of the model. Other columns are not read.
   /// \throw laplace::model::model_error For an unknown equation or term (code `unknown_name`); for a term of another kind
   ///   or with a matrix (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
   ///   value or infinite, or with a level that has no coefficients (`unknown_label`).

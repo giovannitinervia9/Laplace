@@ -84,14 +84,18 @@ TEST_CASE("break-points: a declared value read by two positions is one coefficie
   CHECK(m.coordinates[3].equation == "start");
 }
 
-TEST_CASE("break-points: new rows are refused, because they need the position of each subject") {
-  const auto d = gaussian(one() + lm::break_point_term("x").position(one() + lm::random_term("g")));
+TEST_CASE("break-points: on new rows a shared coefficient has one value for each row") {
+  const auto d = gaussian(one() + lm::break_point_term("x").position(one() + lm::linear_term("of_g") + lm::random_term("g")));
+  const auto data = small_table();
   const auto fitted = lowered(d);
-  try {
-    lm::lower_new_rows(d, fitted, small_table(), {0, 1});
-    FAIL("nothing was refused");
-  } catch (const lm::model_error& e) {
-    CHECK(e.code() == code::unsupported_combination);
-    CHECK(std::string(e.what()).starts_with("new rows of a model with a break-point term: "));
-  }
+  const auto m = lm::lower_new_rows(d, fitted, data, {1, 2, 1, 4});
+  CHECK(m.coordinates == fitted.coordinates);
+  REQUIRE(m.break_points.size() == 1);
+  const auto& b = m.break_points[0];
+  CHECK(b.group_effect == fitted.break_points[0].group_effect);
+  CHECK(b.z == numbers{2, 3, 2, 5});
+  int columns = 0;
+  for (const auto& c : b.constants)
+    if (!c.value.empty()) columns += c.value == numbers{7, 8, 7, 9};
+  CHECK(columns == 1);
 }

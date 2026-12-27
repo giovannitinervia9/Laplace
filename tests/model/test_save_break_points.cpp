@@ -12,7 +12,8 @@ TEST_CASE("save: a jump at a random position") {
   CAPTURE(fit.certificate().reason);
   CHECK(fit.certificate().state == lm::certificate_state::converged);
   CHECK(fit.subject_break_points().row_count() == 24);
-  check_saved(fit, &data);  // the prediction is refused, with the same words
+  check_saved(fit, &data);
+  CHECK(fit.predict(data).row_count() == data.rows());
 
   const lm::fitted_model back = lm::fitted_model_from_bytes(lm::fitted_model_to_bytes(fit));
   CHECK(same_table(fit.subject_break_points(), back.subject_break_points()));

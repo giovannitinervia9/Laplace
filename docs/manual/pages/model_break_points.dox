@@ -58,6 +58,22 @@ To check the numerical error, the engine estimates again at the end of the searc
 
 `effect_table()` lists the subject-specific deviations of each subject with rows in the fit, giving the mean given the response minus the shared part as `estimate` and the standard deviation as `standard_error`. Shared coefficients and hyperparameters appear in `coefficient_table()`, `hyper_table()`, `constant_parameter_table()` and `criterion_covariance()`.
 
+## New rows and the curve of the term
+
+`predict()` places the break-points of a new row with its own explanatory variables. A row of a subject of the fit adds the deviations of that subject, those of `effect_table()`; with `effect_reading::at_zero` the deviations are zero, and the row belongs to the average subject. A subject that the fit does not have, or that had no rows in it, follows `new_levels` (\ref model_after_fit "after a fit").
+
+`term_table()` gives the curve of the term on a grid with the column of the term and the explanatory variables of its equations. If the grid also has the column of the subjects, each row is on the curve of the subject that it names; otherwise it is on that of the average subject.
+
+\code{.cpp}
+lm::data_table grid;
+grid.add_column("t", std::vector<double>{0.0, 2.5, 5.0});
+const lm::result_table curve = f.term_table("mu", "break_point(t)", grid);  // columns estimate, standard_error
+\endcode
+
+The standard error of the average curve is \f$\sqrt{s^\top V s}\f$, with \f$V\f$ the covariance matrix of the shared coefficients and \f$s\f$ the derivative of the curve in them. For a change of slope \f$\beta\f$ at the position \f$\psi\f$, the derivative of \f$\beta (z - \psi)_+\f$ in \f$\psi\f$ is \f$-\beta\f$ after the break-point and zero before it. A jump has no derivative in its position, which is taken as known: near a jump the standard error is too small. The curve of one subject has no standard error, because that would need the covariance between the deviations of the subject and the shared coefficients, which the fit does not compute.
+
+The curve of the average subject is not the average of the curves of the subjects: their break-points are at different places, and the average of the curves is smoother.
+
 ## Intervals of the average positions
 
 The field `interval` of `break_point_fit_settings` is an \ref laplace::engine::interval_request "interval_request", taking \ref laplace::engine::wald_statistic "wald_statistic", \ref laplace::engine::lrt_statistic "lrt_statistic", \ref laplace::engine::score_statistic "score_statistic" or \ref laplace::engine::gradient_statistic "gradient_statistic" (\ref engine_intervals "statistics of an interval"). The default here is `lrt_statistic`. The search, the second start for widely spread positions and the handling of a higher maximum found during an interval search are described on \ref engine_break_point_subjects "the engine's page".
@@ -65,6 +81,8 @@ The field `interval` of `break_point_fit_settings` is an \ref laplace::engine::i
 Intervals by likelihood ratio take most of the time where the integral is computed by points. A Poisson model with one random jump, 40 subjects and 400 rows took 156 seconds on 4 threads with 4096 points, 116 of them for the interval, and 70 seconds with 1024 points, 34 of them for the interval. With `intervals = false` no restricted fit is computed. With `wald_statistic` the limits come from the standard error, but the restricted fits are still computed, as a check for a higher maximum.
 
 The numerical error that the fit reports is that of the estimates. The standard errors come from second derivatives, which need more points: in the same model they were within 1.4 per cent of the exact ones with 4096 points, and one of them was 12 per cent off with 1024.
+
+\warning The standard errors computed by weighted points are not reliable when the estimated standard deviation of the positions is small against the range of the column. With a standard deviation of 0.1 or less on a column from 0 to 10 they can be wrong by tens of per cent, and the fit does not say so: only the estimates are compared with those of other points. The Wald intervals and the standard errors of the curve of the term are computed from the same second derivatives. Fits by merged histories do not use these points.
 
 ## The certificate
 
@@ -98,7 +116,7 @@ What \ref model_plans refuses is refused with the same codes. In addition:
 | Code | When |
 |---|---|
 | `not_compiled` | the program has no compiled unit of kind `breakpoint` for the law of the response |
-| `not_applicable` | `covariance()`, `degrees_of_freedom_table()`, `term_table()`, `predict()` or `profile()` on a break-point fit; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
+| `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a break-point fit; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
 | `invalid_number` | a member of `break_point_fit_settings` outside its range |
 | `capacity_exceeded` | the points of the subjects require more memory than `fit_options::memory_limit` allows |
 

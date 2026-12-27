@@ -196,7 +196,7 @@ struct lowered_recursion {
 struct lowered_break_point_constant {
   int effect = 0;             ///< the change or position, as in lowered_break_point::group_effect
   int coordinate = 0;         ///< the coordinate of the coefficient, which no row of the design reads
-  std::vector<double> value;  ///< one number for each subject; empty: 1 for all, the level of the effect
+  std::vector<double> value;  ///< one number for each subject, from lower_new_rows() for each row; empty: 1 for all, the level of the effect
   bool operator==(const lowered_break_point_constant&) const = default;
 };
 
@@ -277,7 +277,7 @@ enum class new_level_rule {
 /// the groupings are those of `fitted`, and levels are matched by label. Of the data only `fitted.columns` are read, so the
 /// new rows need no response. In its place every row has that of the first row of `fitted`, or the interval of the whole line
 /// if `fitted.windowed`; a window then has only the constant bounds of the law. The rows have no weights. Everything in the
-/// result other than `spec` and `rows` equals `fitted`, except that `value_bases` are the result's own.
+/// result other than `spec` and `rows` equals `fitted`, except that `value_bases` are the result's own. With a break-point term `spec.group` is -1 for a new level.
 /// \param model The description that `fitted` was built from.
 /// \param fitted What lower_plain_model() returned for the data of the fit. Of its `spec` only the response of the first
 ///   row and `response_dimension` are read.
@@ -285,8 +285,8 @@ enum class new_level_rule {
 /// \param rows The rows of `data` to use, counted from zero, complete in `fitted.columns` (data_table::complete_rows()).
 /// \param new_levels What to do with a level of a grouping that is not in `fitted`.
 /// \throw laplace::model::model_error For a column that is missing, of another kind or width, or without a finite value in
-///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion, with hidden
-///   states or with a break-point term (code `unsupported_combination`).
+///   one of the rows; for a level that has no coefficients (code `unknown_label`); for a model with a recursion or with
+///   hidden states (code `unsupported_combination`).
 /// \throw std::invalid_argument If `fitted` is not the lowering of `model`.
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,
                              const std::vector<std::int64_t>& rows, new_level_rule new_levels = new_level_rule::refuse);
