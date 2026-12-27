@@ -849,6 +849,25 @@ LAPLACE_HD_NOINLINE void row_backward(const row_model_view& M, int i, const doub
 
 namespace detail_rows {
 
+// whether distrib D has an expected information: a multivariate one when it declares it, a univariate one unless it is
+// censored (the generic routes compute it for a distrib that declares none)
+template <class D>
+constexpr bool distrib_has_expected_information() {
+  if constexpr (distrib::multivariate_distrib<D>) return distrib::mv_unit_has_expected_info<D>;
+  else return !distrib::distrib_is_censored<D>();
+}
+
+// refuses the expected information that `who` was asked for where distrib D has none
+template <class D>
+void check_kernel_expected_information(const char* who) {
+  if constexpr (!distrib_has_expected_information<D>())
+    throw std::invalid_argument(std::string(who) +
+                                ": this distrib has no expected information: it is censored, or it is a multivariate "
+                                "distrib that declares none; use the observed information");
+  else
+    (void)who;
+}
+
 }  // namespace detail_rows
 
 /**
@@ -860,6 +879,8 @@ namespace detail_rows {
  * 1 (`gradient` or `expected_information`), or 2 (`observed_information`). `acc` must have length
  * \f$1\f$ (`value`), \f$1 + N\f$ (`gradient`), or \f$1 + N + \f$ `row_model_view::information_size`
  * (`observed_information` or `expected_information`), where \f$N = \f$ `M.n_coordinates()`.
+ * Throws `std::invalid_argument` for `Q = row_quantity::expected_information` on a distrib without
+ * an expected information (censored, or a multivariate one that declares none).
  *
  * \tparam D Distribution type satisfying \ref distrib_core (`D::n_params <= row_param_capacity`).
  * \tparam Q Quantity to assemble (`row_quantity`).
@@ -885,6 +906,8 @@ void assemble_rows(const row_model_view& M, const D& instance,
   static_assert(!(Smooth && Resp), "a response through a node with a smooth_of_value node is not in this version");
   static_assert(!(Resp && Q == row_quantity::expected_information),
                 "the expected information with a transformed response is not in this version");
+  if constexpr (Q == row_quantity::expected_information)
+    detail_rows::check_kernel_expected_information<D>("assemble_rows");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   // the sizes are members of a type, not local constants: nvcc refuses a local constant that an
@@ -994,14 +1017,6 @@ void check_response_compiled(const row_model& m, bool compiled, const char* wher
     throw std::invalid_argument(std::string(where) +
                                 ": a response through a node needs a distrib whose data fields hold no point of the "
                                 "response's scale: the node would not move the ends of the interval or of the window");
-}
-
-// whether distrib D has an expected information: a multivariate one when it declares it, a univariate one unless it is
-// censored (the generic routes compute it for a distrib that declares none)
-template <class D>
-constexpr bool distrib_has_expected_information() {
-  if constexpr (distrib::multivariate_distrib<D>) return distrib::mv_unit_has_expected_info<D>;
-  else return !distrib::distrib_is_censored<D>();
 }
 
 // the same for the distrib of the list that model m names; an index outside the list is refused elsewhere
@@ -1160,6 +1175,7 @@ void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, 
   if (q == row_quantity::complete_data_information && m.latent.n_classes == 0)
     throw std::invalid_argument("assemble_row_model: the complete-data information is defined for a latent class per "
                                 "group only (row_reduction_kind::log_sum_exp)");
+  if (q == row_quantity::expected_information) check_expected_information<List>(m, "assemble_row_model");
   const int size = 1 + (g ? N : 0) + (h ? I : 0);
   row_model_view::dview acc("laplace::engine::row_assembly", size);
   bool found = false;
@@ -1192,7 +1208,9 @@ void assemble_row_model_x(const row_model& m, const Kokkos::View<const double*, 
  * device accumulator, launches assemble_rows(), and copies the assembled value, gradient, and
  * arrowhead information into `out`. Throws `std::invalid_argument` if `m.distrib` is out of range,
  * the model does not fit the distrib (check_row_model_distrib()), `m.view.R` is outside \f$[1, 4]\f$,
- * or if the model has a smooth_of_value node and `List` is not a smooth_distrib_list. Runs on the host.
+ * `q == row_quantity::expected_information` on a distrib without an expected information (censored,
+ * or a multivariate one that declares none), or if the model has a smooth_of_value node and `List` is
+ * not a smooth_distrib_list. Runs on the host.
  * On a model with coordinate charts (row_model::chart_instances), `x` holds the free coordinates y; the
  * kernels run at x = h(y) and the gradient and information are returned in y (coordinate_chart.hpp).
  *

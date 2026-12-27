@@ -693,6 +693,9 @@ namespace laplace::engine {
  * \ingroup engine_outer_passes
  * \brief Executes the outer pass of order 3, 4 or 5 for distribution `D` and \f$R\f$ predictors, adding into `acc`.
  *
+ * Throws `std::invalid_argument` for `Info = marginal_determinant_information::expected` on a distrib without an
+ * expected information (censored, or a multivariate one that declares none).
+ *
  * \tparam D Distribution type satisfying \ref distrib_core, with log-density derivatives to the pass's order.
  * \tparam Order 3 (the vector \f$\tau\f$), 4 (also the direction terms of the header) or 5 (also \f$h_{ab}\f$ and
  *         \f$k_{ab}\f$; observed information only).
@@ -735,6 +738,8 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
                 "the expected information with a transformed response is not in this version");
   static_assert(Order < 5 || Info == marginal_determinant_information::observed,
                 "the order-5 pass reads the observed derivatives only");
+  if constexpr (Info == marginal_determinant_information::expected)
+    detail_rows::check_kernel_expected_information<D>("assemble_outer_rows");
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   using S = detail_outer::outer_sizes<D, Order, Resp>;
@@ -1076,6 +1081,8 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
     }
 #endif
   }
+  if (info == marginal_determinant_information::expected)
+    detail_rows::check_expected_information<List>(m, "assemble_outer_row_model");
   detail_formula_node::prepare_formula_programs(
       m, order, info == marginal_determinant_information::observed && !detail_rows::model_distrib_is_vector<List>(m),
       detail_scratch::device_free_bytes());
@@ -1121,7 +1128,9 @@ void assemble_outer_row_model_x(const row_model& m, int order, const Kokkos::Vie
  * with the expected information, with \f$J\f$ outside \f$[0,\f$ outer_cumulant_vector_capacity\f$]\f$, with
  * `third_cumulant` not of \f$J^3\f$ numbers or `V` with fewer than \f$A + 1 + J\f$ columns; when the
  * pass takes the scratch route and its buffers do not fit the device
- * (row_model_spec::scratch_memory_limit), with the bytes in the message; or if the model has a
+ * (row_model_spec::scratch_memory_limit), with the bytes in the message; when `info ==
+ * marginal_determinant_information::expected` on a distrib without an expected information (censored, or a
+ * multivariate one that declares none); or if the model has a
  * smooth_of_value node and `List` is not a smooth_distrib_list.
  * On a model with coordinate charts, `x` holds y, `Hi` is the inverse in y and `V` the directions in y; the
  * pass runs in x and its outputs are carried to y (coordinate_chart.hpp); order 5, a third cumulant and the

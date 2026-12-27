@@ -142,4 +142,47 @@ TEST_CASE("engine vector: a copula refuses the expected information before any f
     CHECK(message.find("has no expected information") != std::string::npos);
     CHECK(crit.counts().inner_fits == 0);
   }
+
+  {
+    const int N = m.n_coordinates();
+    const int I = m.view.information_size;
+    const std::vector<double> x0 = {0.2, 0.0, std::log(1.5), std::log(0.5), 0.2, 0.0, 0.0, 0.0};
+    Kokkos::View<double*, le::row_model_view::mem> x("x", N);
+    auto hx = Kokkos::create_mirror_view(x);
+    for (int j = 0; j < N; ++j) hx(j) = x0[static_cast<std::size_t>(j)];
+    Kokkos::deep_copy(x, hx);
+
+    Kokkos::View<double*, le::row_model_view::mem> Hi_buf("Hi", I);
+    Kokkos::deep_copy(Hi_buf, 0.0);
+    const le::outer_information_view Hi = Hi_buf;
+
+    Kokkos::View<double**, Kokkos::LayoutLeft, le::row_model_view::mem> V_buf("V", N, 1);
+    Kokkos::deep_copy(V_buf, 0.0);
+    const le::outer_matrix_view V = V_buf;
+
+    {
+      le::row_assembly a;
+      std::string message;
+      try {
+        le::assemble_row_model<copula_list>(m, x, le::row_quantity::expected_information, a);
+      } catch (const std::invalid_argument& e) {
+        message = e.what();
+      }
+      INFO(message);
+      CHECK(message.find("has no expected information") != std::string::npos);
+    }
+
+    {
+      std::vector<double> out;
+      std::string message;
+      try {
+        le::assemble_outer_row_model<copula_list>(m, 3, x, Hi, V, 0, out,
+                                                  le::marginal_determinant_information::expected);
+      } catch (const std::invalid_argument& e) {
+        message = e.what();
+      }
+      INFO(message);
+      CHECK(message.find("has no expected information") != std::string::npos);
+    }
+  }
 }

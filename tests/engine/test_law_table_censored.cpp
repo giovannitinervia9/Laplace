@@ -44,4 +44,6 @@ TEST_CASE("engine law table: a censored law refuses the expected information as 
   };
   check_same_refusal("objective", objective.operator()<censored_list>(), objective.operator()<le::law_table>(),
                      "censored");
+  check_same_refusal("rows", rows<censored_list>(c, le::row_quantity::expected_information),
+                     rows<le::law_table>(c, le::row_quantity::expected_information), "no expected information");
 }

@@ -9,7 +9,7 @@ Let \f$\ell_i = \log f(y_i; \theta_i)\f$ denote the log-density (or log-mass) of
 - `value`: node order \f$0\f$, returning \f$f(x) = -\sum_{i=0}^{n-1} w_i \ell_i\f$.
 - `gradient`: node order \f$1\f$, returning \f$f(x)\f$ and \f$\nabla f(x)\f$.
 - `observed_information`: node order \f$2\f$, returning \f$f(x)\f$, \f$\nabla f(x)\f$, and the observed Hessian \f$\nabla^2 f(x)\f$.
-- `expected_information`: node order \f$1\f$, returning \f$f(x)\f$, \f$\nabla f(x)\f$, and \f$\sum_{i=0}^{n-1} w_i J_i^\top I(\theta_i) J_i\f$, where \f$J_i = \mathrm{d}\theta_i / \mathrm{d}x\f$ and \f$I(\theta_i)\f$ is the distribution's expected information matrix.
+- `expected_information`: node order \f$1\f$, returning \f$f(x)\f$, \f$\nabla f(x)\f$, and \f$\sum_{i=0}^{n-1} w_i J_i^\top I(\theta_i) J_i\f$, where \f$J_i = \mathrm{d}\theta_i / \mathrm{d}x\f$ and \f$I(\theta_i)\f$ is the distribution's expected information matrix. A distribution without one, which is a censored distribution or a multivariate one that declares none, is refused with `std::invalid_argument`.
 
 With \f$\theta = \theta(\eta)\f$, the chain rule from parameters \f$\theta\f$ to linear predictors \f$\eta\f$ gives
 \f[
