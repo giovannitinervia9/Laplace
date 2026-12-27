@@ -196,6 +196,16 @@ tables fitted_values(json_object& request, const question_context& c) {
   return one_table("fitted_values", c.fit().fitted_value_table(quantities));
 }
 
+tables state_probabilities(json_object& request, const question_context& c) {
+  using enum lm::state_information;
+  lm::state_information given = whole_series;
+  if (const auto at = request.find("given"))
+    given = read_choice<lm::state_information>(
+        *at, {{"whole_series", whole_series}, {"rows_so_far", rows_so_far}, {"earlier_rows", earlier_rows}});
+  request.finish();
+  return one_table("state_probabilities", c.fit().state_probability_table(given));
+}
+
 tables prediction(json_object& request, const question_context& c) {
   lm::prediction_request r;
   r.quantities = quantities_of(request);
@@ -325,6 +335,8 @@ constexpr question questions[] = {
     {"subject_break_points", false, false, false, member_table<&fm::subject_break_points>},
     {"break_points", false, false, false, member_table<&fm::break_point_table>},
     {"rows", false, false, false, member_table<&fm::row_table>},
+    {"component_probabilities", false, false, false, member_table<&fm::component_probability_table>},
+    {"state_probabilities", false, false, false, state_probabilities},
     {"certificate", false, false, false, certificate},
     {"plan", false, false, false, plan},
     {"likelihood", false, false, false, likelihood},

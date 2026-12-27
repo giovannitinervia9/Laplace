@@ -29,6 +29,9 @@ struct fitted_model_data {
   model_plan plan;
   result_table coefficients, hyperparameters, constants, rows;
   result_table subject_break_points, break_points;
+  // Of the components given the responses: one table for a mixture or latent classes, one for each state_information, in
+  // its order, for hidden states; empty without components.
+  std::vector<result_table> probabilities;
   std::vector<lowering_decision> decisions;  // of the model, then of its penalties
   std::optional<selection_summary> selection;        // not set: no candidates
   result_table candidates, candidate_coefficients;  // empty without candidates

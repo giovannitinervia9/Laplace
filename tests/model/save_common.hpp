@@ -103,6 +103,11 @@ inline void check_saved(const lm::fitted_model& fit, const lm::data_table* new_r
                     [](const lm::fitted_model& m) { return m.constant_parameter_table(); });
   check_same_answer("correlation_table", fit, back, [](const lm::fitted_model& m) { return m.correlation_table(); });
   check_same_answer("row_table", fit, back, [](const lm::fitted_model& m) { return m.row_table(); });
+  check_same_answer("component_probability_table", fit, back,
+                    [](const lm::fitted_model& m) { return m.component_probability_table(); });
+  for (const auto given : {lm::state_information::whole_series, lm::state_information::rows_so_far, lm::state_information::earlier_rows})
+    check_same_answer("state_probability_table", fit, back,
+                      [given](const lm::fitted_model& m) { return m.state_probability_table(given); });
   check_same_answer("covariance", fit, back, [](const lm::fitted_model& m) { return m.covariance(); });
   check_same_answer("coefficient_table(conditional)", fit, back,
                     [](const lm::fitted_model& m) { return m.coefficient_table(lm::covariance_kind::conditional); });

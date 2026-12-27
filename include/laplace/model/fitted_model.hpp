@@ -158,6 +158,14 @@ struct selection_summary {
   std::uint64_t seed = 0;       ///< of the parts of the data in a cross-validation
 };
 
+/// \ingroup model_fits
+/// \brief Which responses of its series the probability of a hidden state takes as known.
+enum class state_information {
+  whole_series,  ///< all of them
+  rows_so_far,   ///< those up to the row, the row included
+  earlier_rows   ///< those before the row
+};
+
 struct fitted_model_data;
 
 /// \ingroup model_fits
@@ -262,6 +270,22 @@ class fitted_model {
   const result_table& selection_coefficient_table() const;
   /// How the value was chosen; not set without candidates.
   const std::optional<selection_summary>& selection() const;
+  /// \brief The probability of each component given the responses, for a mixture or for latent classes.
+  ///
+  /// Columns, for a mixture: `row`, as in row_table(), and `component_probability[1]`, `component_probability[2]` and so
+  /// on, one for each component, given the response of the row. For latent classes there is a row for each level:
+  /// `grouping`, `level`, and the same columns, given all the responses of the level. The estimates are taken as known. NaN
+  /// for a level without rows, and where the responses have probability 0 in every component.
+  /// \throw laplace::model::model_error If the law of the response has no components, or has hidden states (code
+  ///   `not_applicable`).
+  result_table component_probability_table() const;
+  /// \brief The probability of each hidden state at each row that the fit used, in the order of the data.
+  ///
+  /// Columns: `row`, as in row_table(), and `state_probability[1]`, `state_probability[2]` and so on, one for each state. The
+  /// estimates are taken as known. NaN where the responses taken as known have probability 0 in every state.
+  /// \param given The responses of the series that are taken as known.
+  /// \throw laplace::model::model_error If the law of the response has no hidden states (code `not_applicable`).
+  result_table state_probability_table(state_information given = state_information::whole_series) const;
   /// What the fit reached.
   const fit_certificate& certificate() const;
   /// The marginal log-likelihood when the fit has a marginal criterion or break-points, the conditional one otherwise.

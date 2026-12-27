@@ -135,6 +135,8 @@ These questions read what the fitted model holds, and need no start:
 | `subject_break_points` | `subject_break_points` | \ref laplace::model::fitted_model::subject_break_points "subject_break_points()" |
 | `break_points` | `break_points` | \ref laplace::model::fitted_model::break_point_table "break_point_table()" |
 | `rows` | `rows` | \ref laplace::model::fitted_model::row_table "row_table()" |
+| `component_probabilities` | `component_probabilities` | \ref laplace::model::fitted_model::component_probability_table "component_probability_table()" |
+| `state_probabilities` | `state_probabilities` | \ref laplace::model::fitted_model::state_probability_table "state_probability_table()" |
 | `certificate` | `summary`, `searches`, `curvatures`, `boundary`, `at_kink`, `events`; with break-points also `integration` and `few_points` | the members of \ref laplace::model::fit_certificate "fit_certificate" |
 | `plan` | those of laplace_check(), without `coefficients` | the members of \ref laplace::model::model_plan "model_plan" |
 | `likelihood` | `likelihood`, with `kind` and `value`; `criterion`, with the function that the fit minimized and its options | \ref laplace::model::fitted_likelihood "fitted_likelihood" and \ref laplace::model::fitted_criterion "fitted_criterion" |
@@ -144,6 +146,8 @@ These questions read what the fitted model holds, and need no start:
 | `starts` | `starts`, with `parameter`, `term`, `label` and `value`: the estimates as starting values of another fit | \ref laplace::model::start_value "start_value" |
 
 The tables `summary`, `criterion` and `integration` have a row for each property, with the columns `name`, `text` and `number`: a property that is a text has NaN in `number`, and one that is a number has an empty `text`.
+
+The question `state_probabilities` has a member of its own, `given`: `whole_series` (default), `rows_so_far` or `earlier_rows`, the responses that are taken as known, as in \ref laplace::model::state_information "state_information".
 
 The others compute, and need laplace_start(). The questions marked with a star need the argument `new_data`, which every other question refuses:
 

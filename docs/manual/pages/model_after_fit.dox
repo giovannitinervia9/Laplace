@@ -139,9 +139,37 @@ A law with components has a column for each of them, `mu[1]` and `mu[2]`, also w
 | latent classes | `component_weight[k]`: the probability of class \f$k\f$ before the responses of the level are seen, for a new level as for one of the fit |
 | hidden states | `state_probability[k]`: the probability of state \f$k\f$ given the earlier rows of the series |
 
-The last component has no column: its probability is what is left. Nothing here uses the response of the row itself, so these are not the probabilities that classify a row.
+The last component has no column: its probability is what is left. Nothing here uses the response of the row itself, so these are not the probabilities that classify a row. Those are in \ref model_after_fit_components "The components of a row".
 
 A link value is computed from the terms of its equation, so it keeps its digits when the parameter is at an end of its domain to the last bit. If the equation has a formula, a curve or a smooth of a value, or if the model has a recursion, it is the link of the parameter, and it is infinite there.
+
+\anchor model_after_fit_components
+## The components of a row
+
+`component_probability_table()` gives the probabilities of the components for a mixture or for latent classes, and refuses a model without components or with hidden states. `state_probability_table()` gives the probabilities of the states for hidden states, and refuses any other model. Both refusals carry the code `not_applicable`.
+
+For a mixture, `component_probability_table()` has one row for each row that the fit used, in the order of the data, with columns `row` (as in `row_table()`) and `component_probability[1]` through `component_probability[K]`. For latent classes, it has one row for each level of the grouping, in the order of its levels, with columns `grouping`, `level`, and the same \f$K\f$ columns. With \f$\pi_{i k}\f$ or \f$\pi_{\ell k}\f$ the weight of component \f$k\f$ and \f$f_k(y_i)\f$ the density or probability of the response \f$y_i\f$ in component \f$k\f$, the probabilities for row \f$i\f$ of a mixture and for level \f$\ell\f$ of latent classes are
+
+\f[
+\begin{aligned}
+p_{i k} &= \frac{\pi_{i k} f_k(y_i)}{\sum_{j = 1}^{K} \pi_{i j} f_j(y_i)} , \\
+p_{\ell k} &= \frac{\pi_{\ell k} \prod_{i \in \ell} f_k(y_i)}{\sum_{j = 1}^{K} \pi_{\ell j} \prod_{i \in \ell} f_j(y_i)} .
+\end{aligned}
+\f]
+
+In a mixture, the observation weight of a row does not enter its probabilities.
+
+For hidden states, `state_probability_table()` has one row for each row that the fit used, in the order of the data, with columns `row` and `state_probability[1]` through `state_probability[K]`. Its argument chooses which responses of the series are taken as known.
+
+| `state_information` | Responses taken as known |
+|---|---|
+| `whole_series` | all the responses of the series (the default) |
+| `rows_so_far` | the responses of the series up to the row, the row included |
+| `earlier_rows` | the responses of the series before the row |
+
+Along each series in its order, every sequence of states is weighted by the probability of its first state, the probabilities of the moves between consecutive states, and the probabilities of the responses of the rows taken as known. The probability of state \f$k\f$ at a row is the sum of the weights of the sequences in state \f$k\f$ at that row, divided by the sum over all sequences. Under `earlier_rows`, the response of the row itself does not enter.
+
+The estimates are taken as known, so the numbers do not contain the uncertainty of the estimates. The columns follow the numbering that the fit shows (\ref model_fits "Fits and their tables"): column \f$k\f$ is the component of `mu[k]`. A level without rows has NaN in all \f$K\f$ columns. So has a row whose response has probability 0 in every component, and under `whole_series` every row of a series that contains such a row has NaN as well.
 
 ## New rows
 

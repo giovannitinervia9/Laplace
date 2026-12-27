@@ -349,6 +349,38 @@ probability_estimates probabilities_of_ratios(const numbers& ratios, const numbe
   return {std::move(p), std::move(error)};
 }
 
+namespace {
+
+// `first`, then a column for each of the `count` components from their probabilities by rows.
+result_table probability_table(std::vector<result_column> first, const std::string& name, const numbers& by_rows, int count) {
+  const auto K = static_cast<std::size_t>(count);
+  for (std::size_t k = 0; k < K; ++k) {
+    numbers one(by_rows.size() / K);
+    for (std::size_t i = 0; i < one.size(); ++i) one[i] = by_rows[i * K + k];
+    first.push_back({name + "[" + std::to_string(k + 1) + "]", std::move(one)});
+  }
+  return result_table(std::move(first));
+}
+
+std::vector<result_table> probability_tables(const lowered_model& lowered, const result_column& row,
+                                             const engine::unit_law_values& v) {
+  if (!lowered.law.components) return {};
+  const component_description& c = *lowered.law.components;
+  if (c.kind == component_kind::mixture)
+    return {probability_table({row}, "component_probability", v.component_probability, c.count)};
+  if (c.kind == component_kind::latent_classes) {
+    const auto g = std::ranges::find(lowered.groupings, c.by, &lowered_grouping::factor);
+    return {probability_table({{"grouping", texts(g->levels.size(), g->factor)}, {"level", g->levels}},
+                              "component_probability", v.class_probability, c.count)};
+  }
+  std::vector<result_table> out;  // in the order of state_information
+  for (const numbers* p : {&v.state_probability, &v.component_probability, &v.component_weight})
+    out.push_back(probability_table({row}, "state_probability", *p, c.count));
+  return out;
+}
+
+}  // namespace
+
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d) {
   const covariance_kind kind = d.criterion.kind == criterion_kind::marginal_likelihood
                                    ? covariance_kind::conditional : covariance_kind::with_criterion_uncertainty;
@@ -375,6 +407,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
     columns.push_back({component_name(s.lowered.parameters[p]), std::move(one)});
   }
   columns.push_back({"log_density", v.log_density});
+  d.probabilities = probability_tables(s.lowered, columns[0], v);
   d.rows = result_table(std::move(columns));
   d.link_values = link_values_of_rows(s.lowered, o.x, v.parameters);
 }

@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -62,6 +63,24 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
   const double value = column_of(t, "likelihood", "value").numbers[0];
   CHECK(value == expected.log_likelihood().value);
   laplace_tables_free(t);
+  if (const auto& components = expected.description().content().distrib->components) {
+    if (components->kind != lm::component_kind::hidden_states) {
+      t = ask(fit, "{\"format\": 1, \"ask\": \"component_probabilities\"}", nullptr);
+      same_table(t, "component_probabilities", expected.component_probability_table());
+      laplace_tables_free(t);
+    } else {
+      const auto same_states = [&](const std::string& member, const lm::result_table& states) {
+        laplace_tables* found = ask(fit, ("{\"format\": 1, \"ask\": \"state_probabilities\"" + member + "}").c_str(), nullptr);
+        same_table(found, "state_probabilities", states);
+        laplace_tables_free(found);
+      };
+      same_states("", expected.state_probability_table());
+      for (const auto& [name, given] : {std::pair{"whole_series", lm::state_information::whole_series},
+                                        std::pair{"rows_so_far", lm::state_information::rows_so_far},
+                                        std::pair{"earlier_rows", lm::state_information::earlier_rows}})
+        same_states(std::string(", \"given\": \"") + name + "\"", expected.state_probability_table(given));
+    }
+  }
   laplace_fitted_free(fit);
 }
 
@@ -106,6 +125,25 @@ int main() {
     breaks.parameter("mu") = lm::intercept_term() + lm::break_point_term("t", {.kind = lm::jump_change})
                                                         .position(lm::intercept_term() + lm::random_term("g"));
     compare(lm::description_text(breaks).c_str(), data, table);
+
+    // two components: a mixture, classes of the groups, and states along each group
+    std::vector<double> mixed(ROWS), by_level(ROWS);
+    for (int i = 0; i < ROWS; ++i) {
+      const int low = (i * 31) % 7 % 3, level = i % LEVELS;
+      mixed[i] = low + ((i / LEVELS / 4 + level) % 2 ? 8 : 0);
+      by_level[i] = low + (level % 2 ? 8 : 0);
+    }
+    add("mixed", mixed);
+    add("by_level", by_level);
+    const auto compare_components = [&](const char* response, const lm::distrib_description& law) {
+      lm::model_description m;
+      m.response(response, law);
+      m.parameter("mu").per_component() = lm::intercept_term();
+      compare(lm::description_text(m).c_str(), data, table);
+    };
+    compare_components("mixed", lm::named_distrib("poisson").mixture(2));
+    compare_components("by_level", lm::named_distrib("poisson").latent_classes(2, {.by = "g"}));
+    compare_components("mixed", lm::named_distrib("poisson").hidden_states(2, {.order = "t", .series = "g"}));
     laplace_data_free(data);
   }
   Kokkos::finalize();

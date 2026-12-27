@@ -925,6 +925,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
   model/test_description_models.cpp model/test_description_laws.cpp model/test_message_words.cpp
+  model/test_saved_members.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
   model/test_description_reader.cpp model/test_description_reader_refusals.cpp model/test_coefficient_names.cpp
   model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_break_point_laws.cpp
@@ -1059,7 +1060,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
       model/test_inference_components.cpp model/test_selection_components.cpp
-      model/test_save_components.cpp)
+      model/test_save_components.cpp model/test_component_probabilities.cpp)
     if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()
