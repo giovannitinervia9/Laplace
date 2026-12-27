@@ -200,7 +200,7 @@ TEST_CASE("lowering: formulas with a Box-Cox response, whose nodes come last") {
   check_refused(d, code::capacity_exceeded,
                 "the model needs 9 nodes and the engine holds 8: 1 for links, 6 for formulas, curves and sums that contain "
                 "them, 0 for smooths of a value, 2 for the Box-Cox transform. Write a formula that is read by another inside "
-                "it, or give a parameter the link `identity_map()`");
+                "it, or give a parameter the link `identity`");
 }
 
 TEST_CASE("lowering: a formula of eight parameters that another one of eight reads") {
@@ -276,7 +276,7 @@ TEST_CASE("lowering: formulas that are refused") {
   check_refused(gaussian(seven), code::capacity_exceeded,
                 "the model needs 9 nodes and the engine holds 8: 1 for links, 8 for formulas, curves and sums that contain "
                 "them, 0 for smooths of a value. Write a formula that is read by another inside it, or give a parameter the "
-                "link `identity_map()`");
+                "link `identity`");
 }
 
 #else

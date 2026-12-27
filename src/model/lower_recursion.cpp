@@ -169,7 +169,7 @@ class recursion_reader {
                                detail_names::listed_names(names, name));
         if (equation.terms.empty())
           refuse_recursion(model_error_code::missing_statement, r_.levels[k].name, name, "its equation has no terms",
-                           "Write `intercept_term()` for a constant");
+                           "Give it a constant at least");
       }
     }
   }

@@ -260,7 +260,7 @@ void model_check::check_shared_functions(const std::vector<const model_term*>& g
              (linear.empty() ? "Leave " + std::string(one ? "it" : "them") + " to one term, and give"
                              : "Take " + joined(texts) + " out of " + joined(linear) + ", or give") +
                  " the smooths" + (linear.empty() ? " among the others" : "") +
-                 " `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a curve "
+                 " a penalty on the derivative of order 1, in each margin of a surface: it leaves only the constant of a curve "
                  "without a penalty");
     };
     if (own(who)) {
@@ -411,8 +411,8 @@ void model_check::check_free_powers(const smooth_content& c, bool with_effect, c
                                         : " where " + quoted(by) + " is not zero") +
                       ", and a curve whose penalty is on the " + (diff ? "differences" : "derivative") + " of order " +
                       std::to_string(order) + " needs at least " + std::to_string(needed),
-                  std::string("Give it `") + (diff ? "difference" : "derivative") + "_penalty(" + std::to_string(count) +
-                      ")`",
+                  std::string("Penalize its ") + (diff ? "differences" : "derivative") + " of order " + std::to_string(count) +
+                      " instead",
                   {.column = c.column, .level = label});
   }
 }

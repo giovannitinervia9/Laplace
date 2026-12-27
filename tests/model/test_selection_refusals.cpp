@@ -58,6 +58,20 @@ TEST_CASE("selection refusals: a shape is no strength, and a fit that does not c
   says(none, "no candidate has a fit that can be compared; the first one, mu, penalized(X), lambda = 0.6: ");
 }
 
+TEST_CASE("selection refusals: candidate values beside a break-point term") {
+  lm::data_table t;
+  t.add_column("y", numbers{1.0, 1.4, 2.9, 0.7, 1.6, 3.5, 1.2, 1.1, 2.4});
+  t.add_column("x", numbers{0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0});
+  t.add_factor("id", std::vector<int>{0, 0, 0, 1, 1, 1, 2, 2, 2}, labels{"a", "b", "c"});
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::random_term("id", {"1"}, {.hyper = {{"sd", lm::candidate_values({0.5, 1.0})}}}) +
+                      lm::break_point_term("x").position(lm::intercept_term() + lm::random_term("id"));
+  const lm::model_error e = error_of([&] { (void)lm::fit(m, t); });
+  CHECK(e.code() == code::unsupported_combination);
+  says(e, "a hyperparameter has candidate values, and with a break-point term no choice among them is made in this version");
+}
+
 TEST_CASE("selection: the end of the candidates is an event, and the progress counts the fits") {
   const path_reference r("orthogonal_10", "lasso");
   const lm::model_description m =

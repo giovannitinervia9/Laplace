@@ -11,7 +11,7 @@ using lm::smooth_term;
 
 TEST_CASE("validate terms: sums") {
   check_error(gaussian(lm::term_sum()), code::missing_statement,
-              "parameter `mu`: its equation has no terms. Write `intercept_term()` for a constant");
+              "parameter `mu`: its equation has no terms. Give it a constant at least");
   check_error(gaussian(intercept_term() + linear_term("x") + intercept_term()), code::not_identified,
               "parameter `mu`: the constant enters more than once, in `intercept`, `intercept`. Keep one of them; a factor "
               "beside a constant takes the coding `treatment` or `sum`");
@@ -102,7 +102,7 @@ TEST_CASE("validate terms: smooth terms") {
     return gaussian(intercept_term() + lm::tensor_smooth_term(std::move(columns), std::move(options)));
   };
   check_error(tensor({"x"}), code::missing_statement,
-              "parameter `mu`, term `tensor_smooth(x)`: a surface needs at least two columns. Use `smooth_term()` for one");
+              "parameter `mu`, term `tensor_smooth(x)`: a surface needs at least two columns. Use a smooth for one");
   check_error(tensor({"x", "x"}), code::duplicate_name,
               "parameter `mu`, term `tensor_smooth(x, x)`: the column `x` is given twice");
   check_error(tensor({"x", "z"}, {.margins = {{.dimension = 5}}}), code::length_mismatch,
@@ -123,8 +123,7 @@ TEST_CASE("validate terms: random terms") {
   check_error(random({"1", "h"}), code::wrong_kind, at + "column `h` is a factor, not a numeric column");
   check_error(random({"1"}, {.structure = lm::diagonal_structure(), .law = lm::mvstudent_distrib()}),
               code::contradictory_statement,
-              at + "it is given a structure, which is that of a Gaussian law, and a law. State the structure in the law, for "
-                   "example `mvstudent_distrib(structure)`");
+              at + "it is given a structure, which is that of a Gaussian law, and a law. State the structure in the law");
   check_error(random({"1"}, {.law = lm::mvstudent_distrib().hold("nu", 4.0), .hyper = {{"nu", lm::hold_value(5.0)}}}),
               code::contradictory_statement,
               at + "`nu` is held at 4 in the law and held at 5 beside it. State the hyperparameter once");
@@ -242,8 +241,7 @@ TEST_CASE("validate terms: formulas") {
   check_error(gaussian(formula_term(" ")), code::missing_statement,
               "parameter `mu`, term `formula( )`: the formula is empty");
   check_error(gaussian(formula_term("a * x", {{"a", lm::term_sum()}})), code::missing_statement,
-              "parameter `mu`, term `formula(a * x)`, `a`: its equation has no terms. Write `intercept_term()` for a "
-              "constant");
+              "parameter `mu`, term `formula(a * x)`, `a`: its equation has no terms. Give it a constant at least");
   check_error(gaussian(formula_term("a * x", {{"a", intercept_term() + linear_term("w")}})), code::unknown_name,
               "parameter `mu`, term `formula(a * x)`, `a`, term `linear(w)`: the data have no column `w`; their columns are "
               "`y`, `x`, `z`, `g`, `h`, `X`, `y2`, `one`, `day`, `size` and 3 more");
@@ -297,8 +295,7 @@ TEST_CASE("validate terms: score-driven terms and break-points") {
   check_error(gaussian(intercept_term() + lm::break_point_term("one")), code::not_identified,
               "parameter `mu`, term `break_point(one)`: column `one` is 1 in every row: nothing can change along it");
   check_error(gaussian(intercept_term() + lm::break_point_term("x").position(lm::term_sum())), code::missing_statement,
-              "parameter `mu`, term `break_point(x)`, position: its equation has no terms. Write `intercept_term()` for a "
-              "constant");
+              "parameter `mu`, term `break_point(x)`, position: its equation has no terms. Give it a constant at least");
 }
 
 TEST_CASE("validate terms: values and parameters read by name") {

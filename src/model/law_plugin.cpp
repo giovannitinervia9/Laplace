@@ -66,7 +66,7 @@ void check_build(const std::string& file, const std::vector<law_library_property
 loaded_law_plugin load_law_plugin(const std::filesystem::path& file) {
   if (!Kokkos::is_initialized() || Kokkos::is_finalized())
     not_loaded("a library of compiled laws is loaded while Kokkos runs, and it is not running",
-               "Call Kokkos::initialize() first");
+               "Start Kokkos first");
   const law_library_description read = read_law_library(file);
   const std::filesystem::path& full = read.file;
   const std::string name = path_text(full);

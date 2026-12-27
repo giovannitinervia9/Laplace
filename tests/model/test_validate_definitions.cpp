@@ -137,7 +137,7 @@ TEST_CASE("validate definitions: recursions") {
   check_error(with_recursion([](auto&, auto& g) { g.level("sigma").inside(intercept_term() + linear_term("z")); }),
               code::not_identified,
               "recursion `f`, level of `sigma`, terms inside the step: the constant of a recursion is that of the equation of "
-              "`sigma`, and a second one is given. Remove `intercept_term()` here");
+              "`sigma`, and a second one is given. Remove the constant here");
   check_error(with_recursion([](auto& m, auto& g) { m.parameter("mu") = intercept_term() + g["sigma"]; }),
               code::not_applicable,
               "parameter `mu`, term `f[sigma]`: it is the level of `sigma`, which is moved by the score of that parameter. "
@@ -203,7 +203,7 @@ TEST_CASE("validate definitions: more than the engine holds") {
   }
   check_error(with_law(columns, lm::mvgaussian_distrib(lm::unstructured_structure())), t, code::capacity_exceeded,
               "the model needs 252 parameters of the law of the response and the engine holds 250. Use a structure with fewer "
-              "parameters, such as `factor_structure(1)` or `scaled_structure(ar1_correlation())`, or fewer responses");
+              "parameters, such as `factor` with one factor or `ar1_correlation` with its scales, or fewer responses");
   check_valid(with_law(columns, lm::mvgaussian_distrib(lm::scaled_structure(lm::ar1_correlation()))), t);
   columns.pop_back();
   check_valid(with_law(columns, lm::mvgaussian_distrib(lm::unstructured_structure())), t);
@@ -213,7 +213,7 @@ TEST_CASE("validate definitions: more than the engine holds") {
   for (int k = 0; k < 7; ++k) sum = sum + formula("p1 * x + " + std::to_string(k), 1);
   check_error(gaussian(sum), code::capacity_exceeded,
               "the model needs 9 nodes and the engine holds 8: 1 for the links of `sigma`, 8 for formulas and curves. Hold a "
-              "parameter, or give one the link `identity_map()`, which needs no node");
+              "parameter, or give one the link `identity`, which needs no node");
 
   // so is a formula that another one reads
   const auto nested = [](int inner) {
@@ -228,5 +228,5 @@ TEST_CASE("validate definitions: more than the engine holds") {
   check_valid(nested(6));
   check_error(nested(7), code::capacity_exceeded,
               "the model needs 9 nodes and the engine holds 8: 1 for the links of `sigma`, 8 for formulas and curves. Hold a "
-              "parameter, or give one the link `identity_map()`, which needs no node");
+              "parameter, or give one the link `identity`, which needs no node");
 }

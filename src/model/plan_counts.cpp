@@ -341,13 +341,13 @@ void plan_check::check_level(const recursion_level& level, const std::string& pa
         if (!begins.contains(static_cast<double>(k)))
           return refuse(code::not_identified, start,
                         "no series begins in the level " + quoted(labels[k]) + " of " + quoted(column) + ", whose start has no data",
-                        "Give the starts a law with `random_term(\"" + column + "\")`");
+                        "Give the starts a law, with a random effect of `" + column + "`");
     }
   }
   if (!one)
     refuse(code::unsupported_combination, start, "its equation is not one coefficient for each series",
-           "Write `intercept_term()` for one start, `random_term()` with a grouping for starts with a law, or `linear_term()` of "
-           "a factor with the coding `full` for free ones");
+           "Give it a constant for one start, a random effect of a grouping for starts with a law, or a linear term of a "
+           "factor with the coding `full` for free ones");
 }
 
 bool plan_check::is_one(const std::vector<std::string>& columns) {
@@ -464,7 +464,7 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
         refuse(code::unsupported_combination,
                {"equation of " + quoted(t.equation) + ", term " + quoted(term_identifier(*t.term)), t.equation, term_identifier(*t.term)},
                quoted(c->parameter) + " differs between the components, and an equation that they share reads it",
-               "Say which component is read, as in `component(1).value()`, or give each component an equation of its own");
+               "Say which component is read, or give each component an equation of its own");
     }
     if (at->own_scale && at->parameter->default_link.name == "alr")
       refuse(code::unsupported_combination,
@@ -707,7 +707,7 @@ void plan_check::count() {
   if (!vector_ && nodes > detail_validate::node_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(nodes) + " nodes and the engine holds " + text(detail_validate::node_limit) + ": " + detail,
-           "Write a formula that is read by another inside it, or give a parameter the link `identity_map()`");
+           "Write a formula that is read by another inside it, or give a parameter the link `identity`");
 
   // ---- the parameters of the law, the weights of the components included
   std::int64_t parameters = std::max(component_count() - 1, 0);

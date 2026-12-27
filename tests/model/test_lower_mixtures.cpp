@@ -150,8 +150,7 @@ TEST_CASE("lowering: what mixtures and latent classes do not hold is refused") {
   shared.parameter("sigma") = lm::intercept_term() + shared.parameter("mu").value();
   check_refused(shared, code::unsupported_combination,
                 "equation of `sigma`, term `value(mu)`: `mu` differs between the components, and an equation that they share "
-                "reads it. Say which component is read, as in `component(1).value()`, or give each component an equation of its "
-                "own");
+                "reads it. Say which component is read, or give each component an equation of its own");
 
   lm::model_description driven;
   driven.response("y", law("gaussian1").mixture(2));

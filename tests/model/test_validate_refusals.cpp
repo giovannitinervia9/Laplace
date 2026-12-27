@@ -12,7 +12,7 @@ using lm::named_distrib;
 namespace {
 
 constexpr double infinite = std::numeric_limits<double>::infinity();
-const std::string constant = " Write `intercept_term()` for a constant";
+const std::string constant = " Give it a constant at least";
 
 lm::model_description held(lm::hyper_setting setting) {
   return with_law("y", named_distrib("gaussian1").hyper("mu", std::move(setting)));
@@ -169,7 +169,7 @@ TEST_CASE("validate refusals: score-driven terms and break-points") {
   check_error(gaussian(intercept_term() +
                        lm::score_driven_term({.order = "x", .start = lm::free_start(lm::term_sum())}).named("f")),
               code::missing_statement,
-              "parameter `mu`, term `f`, start: a free start needs an equation. Write `intercept_term()` for one value");
+              "parameter `mu`, term `f`, start: a free start needs an equation. Give it a constant for one value");
 
   const auto breaks = [](lm::break_point_content content) {
     lm::plain_term t;
@@ -190,13 +190,14 @@ TEST_CASE("validate refusals: copies and levels of a block") {
   auto u = m.coefficients("u", {.size = 1, .copies = 2});
   m.parameter("mu") = intercept_term() + u[1] * lm::column("x");
   check_error(m, code::missing_statement,
-              "parameter `mu`, term `u[1] * x`: the block `u` has 2 copies, and none is named. Place a coordinate of `copy(j)`");
+              "parameter `mu`, term `u[1] * x`: the block `u` has 2 copies, and none is named. Say which copy the coordinate "
+              "is of");
   m.parameter("mu") = intercept_term() + u.copy(1)[1] * lm::column("x");
   check_valid(m);
   m.parameter("mu") = intercept_term() + u.copy(1)[1].at("g");
   check_error(m, code::not_applicable,
               "parameter `mu`, term `" + lm::term_identifier(u.copy(1)[1].at("g")) +
-                  "`: the block `u` has no grouping whose level `at()` could name");
+                  "`: the block `u` has no grouping, and a level of one is named");
 }
 
 TEST_CASE("validate refusals: the law of a block") {
@@ -263,7 +264,7 @@ TEST_CASE("validate refusals: levels and hyperparameters of a block") {
 TEST_CASE("validate refusals: recursions and values") {
   lm::model_description m = gaussian(intercept_term());
   m.score_driven("f", {.order = "x"});
-  check_error(m, code::missing_statement, "recursion `f`: it has no level. Declare one with `level()`");
+  check_error(m, code::missing_statement, "recursion `f`: it has no level. Declare one, for the parameter that it moves");
   m = with_law("y", named_distrib("student_t1"));
   auto f = m.score_driven("f", {.order = "x", .scaling = infinite});
   f.level("mu");
@@ -277,8 +278,8 @@ TEST_CASE("validate refusals: recursions and values") {
   m.parameter("mu") = intercept_term() + h["mu"] + h["sigma"];
   h.level("mu").score_of("sigma", {1});
   check_error(m, code::unknown_name,
-              "parameter `mu`, term `h[sigma]`: the recursion `h` has no level for `sigma`; its levels are `mu`. Declare it "
-              "with `level()`");
+              "parameter `mu`, term `h[sigma]`: the recursion `h` has no level for `sigma`; its levels are `mu`. Declare this "
+              "level in the recursion");
   m = lm::model_description();
   m.response("y", named_distrib("gaussian1"));
   m.parameter("mu") = intercept_term() + m.value("", linear_term("x"));

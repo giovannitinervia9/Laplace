@@ -115,7 +115,7 @@ TEST_CASE("plan and lowering: groups, weights and joined laws of coefficients") 
   check_both_refuse("weights", with(mvgaussian_distrib(), {.groups = {1, 1}, .weights = {1.0, 2.0}}), code::unsupported_combination,
                     "groups cannot be together with weights or differences in this version");
   check_both_refuse("weights of zero", with(ridge_law(), {.weights = {0.0, 0.0}}), code::contradictory_statement,
-                    "every weight of the penalty is zero. Use `linear_term()` for these columns");
+                    "every weight of the penalty is zero. Use a linear term for these columns, which has no penalty");
   check_both_refuse("unequal", gaussian(one() + penalized_term({"X", "x"}, mvgaussian_distrib(), {.groups = {1, 1, 2}})),
                     code::unsupported_combination, "its groups have different numbers of columns, and the law `mvgaussian` has parameters");
   model_description joined = with_law("y", gauss());

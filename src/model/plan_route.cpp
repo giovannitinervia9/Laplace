@@ -360,7 +360,8 @@ void plan_check::read_law_of(const placed& t) {
     for (const double w : o.weights)
       if (w != 0.0) block.weights.push_back(w);
     if (!o.weights.empty() && block.weights.empty())
-      return refuse(code::contradictory_statement, at, "every weight of the penalty is zero", "Use `linear_term()` for these columns");
+      return refuse(code::contradictory_statement, at, "every weight of the penalty is zero",
+                    "Use a linear term for these columns, which has no penalty");
     block.coordinates = numbered(o.weights.empty() ? static_cast<std::size_t>(coefficients_of(t)) : block.weights.size());
     read_law(place, block);
   }
@@ -391,7 +392,7 @@ void plan_check::read_block(const std::string& name, const coefficient_block& b)
     if (detail_hyper::has_own_laws(b) || law.name != "mvgaussian" || (block.coordinates.size() > 1 && !independent))
       return refuse(code::unsupported_combination, at,
                     "its levels depend on each other, and the law of its coordinates is not Gaussian and independent",
-                    "Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
+                    "Give the block the law `mvgaussian` with the structure `diagonal`, or a block for each coordinate");
     const structure_description& across = b.across_levels->structure;
     law.structure = across.name == "ar1_correlation" ? common_scale_structure(across) : across;
     const std::vector<std::string> levels = numbered(static_cast<std::size_t>(levels_used(b.by)));
@@ -546,7 +547,7 @@ void plan_check::remark_break_points() {
             return l && std::ranges::find(l->columns, c->column) != l->columns.end();
           }))
         plan_.remarks.push_back("The equation of " + quoted(t.equation) + " has a change of slope in " + quoted(c->column) +
-                                " and no `linear_term(\"" + c->column + "\")`: the slope before the first break-point is then zero on average.");
+                                " and no linear term of it: the slope before the first break-point is then zero on average.");
     }
   };
   for (const law_row& row : rows_)
@@ -574,7 +575,7 @@ void plan_check::check_kinks() {
       refuse(code::unsupported_combination, k.at,
              "the law " + quoted(k.law) + " has a kink, and the effects of the subjects have a smooth law with a break-point term in "
              "this version",
-             "Use a smooth law, such as `mvgaussian_distrib()`");
+             "Use a smooth law, such as `mvgaussian`");
     return;
   }
   if (plan_.route == fit_route::penalized_likelihood) return;

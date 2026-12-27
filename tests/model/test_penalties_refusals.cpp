@@ -42,7 +42,8 @@ TEST_CASE("lowered penalties: refused groups, weights and joined terms") {
                           place + "its columns are in groups, and the law `ridge` gives independent coefficients, on which "
                                   "groups have no effect. Leave the groups out, or use a joint law such as `group_lasso`");
   check_penalties_refused(penalized(lm::ridge_law(), {.weights = {0.0, 0.0}}), code::contradictory_statement,
-                          place + "every weight of the penalty is zero. Use `linear_term()` for these columns");
+                          place + "every weight of the penalty is zero. Use a linear term for these columns, which has no "
+                                  "penalty");
 
   const auto term = [] {
     return lm::penalized_term("X", lm::mvgaussian_distrib(), {.weights = {1.0, 2.0}}).joined("both");
@@ -79,7 +80,7 @@ TEST_CASE("lowered penalties: refused laws across the levels") {
       with_effects([](lm::block_handle& u) { u.across_levels(lm::random_walk_structure(1), {.order = "of_g"}); }, 2),
       code::unsupported_combination,
       "block `u`: its levels depend on each other, and so do its coordinates: the two together have no compiled penalty in "
-      "this version. Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
+      "this version. Give the block the law `mvgaussian` with the structure `diagonal`, or a block for each coordinate");
 
   lm::data_table t;
   t.add_column("y", numbers{1.0, 2.0, 0.5, 1.5});

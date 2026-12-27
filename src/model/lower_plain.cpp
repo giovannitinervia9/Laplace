@@ -433,7 +433,7 @@ class plain_lowering {
         if (!component && (!reader.second || (t.equation != reader.first && !t.equation.starts_with(reader.first + "."))))
           refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
                  quoted(name) + " differs between the components, and an equation that they share reads it",
-                 "Say which component is read, as in `component(1).value()`, or give each component an equation of its own");
+                 "Say which component is read, or give each component an equation of its own");
         const int read = component ? component : reader.second;
         at = std::ranges::find_if(table, [&](const described_parameter& p) { return p.name == name && p.component == read; });
       }
@@ -681,7 +681,7 @@ class plain_lowering {
                           " for links, " + count(engine::pointwise_node_kind::formula) +
                           " for formulas, curves and sums that contain them, " +
                           count(engine::pointwise_node_kind::smooth_of_value) + " for smooths of a value" + (s.response_value >= 0 ? ", 2 for the Box-Cox transform" : ""),
-                      "Write a formula that is read by another inside it, or give a parameter the link `identity_map()`");
+                      "Write a formula that is read by another inside it, or give a parameter the link `identity`");
   }
 
   void add_offset(int predictor, const numbers& v) {
@@ -725,7 +725,7 @@ class plain_lowering {
       const std::string& by = s ? s->options.by : std::get<tensor_smooth_content>(t.term->content).options.by;
       decide(t.equation, identifier(t),
              "The curves of the levels of " + quoted(by) + " have no constant of their own, and the equation has no "
-             "effect of " + quoted(by) + ": add `linear_term(\"" + by + "\")` if the levels differ in their mean.");
+             "effect of " + quoted(by) + ": add a linear term of this column if the levels differ in their mean.");
     }
     return use.constant;
   }
@@ -1162,7 +1162,7 @@ class plain_lowering {
     if (fitted_)
       throw model_error(model_error_code::unknown_label, {.column = g.column, .level = level, .row = rows_[i] + 1},
                         text + " in row " + std::to_string(rows_[i] + 1) + " is not a level of " + quoted(g.factor) + " in the fit",
-                        "Give `new_level_rule::at_zero` to take its effects at zero");
+                        "Predict with `new_levels = at_zero` to take its effects at zero");
     throw model_error(model_error_code::unknown_label, {.column = g.column, .level = level},
                       text + " is not a level of " + quoted(g.factor));
   }
@@ -1424,7 +1424,7 @@ class plain_lowering {
                                           "no series begins in the level " +
                                               quoted(labels[static_cast<std::size_t>(at - begins.begin())]) + " of " + quoted(factor) +
                                               ", whose start has no data",
-                                          "Give the starts a law with `random_term(\"" + factor + "\")`");
+                                          "Give the starts a law, with a random effect of `" + factor + "`");
       const auto [at, added] = term_rows_.try_emplace(terms.front());
       if (added)
         at->second.levels.push_back(
@@ -1441,8 +1441,8 @@ class plain_lowering {
     }
     detail_lowering::refuse_recursion(model_error_code::unsupported_combination, l.name, "start",
                                       "its equation is not one coefficient for each series",
-                                      "Write `intercept_term()` for one start, `random_term()` with a grouping for starts with "
-                                      "a law, or `linear_term()` of a factor with the coding `full` for free ones");
+                                      "Give it a constant for one start, a random effect of a grouping for starts with a law, "
+                                      "or a linear term of a factor with the coding `full` for free ones");
   }
 
   // the places of the coordinates in a block of the engine, once the groupings are known

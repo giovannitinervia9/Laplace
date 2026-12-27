@@ -37,8 +37,8 @@ TEST_CASE("new rows: a new level of the grouping of the latent classes") {
     t.add_column("x", numbers{2.0, 3.0});
     t.add_factor("g", codes{0, 1}, labels{"b", "new"});
     check_new_refused(code::unknown_label,
-                      "the level `new` of `g` in row 2 is not a level of `g` in the fit. Give `new_level_rule::at_zero` to take "
-                      "its effects at zero",
+                      "the level `new` of `g` in row 2 is not a level of `g` in the fit. Predict with `new_levels = at_zero` "
+                      "to take its effects at zero",
                       {.column = "g", .level = "new", .row = 2}, [&] { lm::lower_new_rows(m, fit, t, all_of(t)); });
     const auto rows = lm::lower_new_rows(m, fit, t, all_of(t), lm::new_level_rule::at_zero);
     check_records(rows, fit);

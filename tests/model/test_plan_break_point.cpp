@@ -104,7 +104,8 @@ TEST_CASE("plan of break-points: route, roles, starts and remarks") {
                                                {"mu", start_origin::law}, {"sigma", start_origin::law}});
   REQUIRE(p.remarks.size() == 3);
   CHECK(p.remarks[0].starts_with("The fit is by maximum likelihood in the coefficients that the subjects share"));
-  CHECK(p.remarks[1] == "The equation of `mu` has a change of slope in `x` and no `linear_term(\"x\")`: the slope before the first "
+  CHECK(p.remarks[1] == "The equation of `mu` has a change of slope in `x` and no linear term of it: the slope before the "
+                        "first "
                         "break-point is then zero on average.");
   CHECK(p.remarks[2].starts_with("The subjects have fewer than 3 different values of `x` on average"));
 
@@ -177,7 +178,7 @@ TEST_CASE("plan and lowering of break-points: an effect has one place") {
   refuse("two effects of a break-point", block([](auto& u) { return one() + u[1] + breaks().position(one() + u[2]).change(one() + u[2]); }),
          "it enters two effects of break-points, and with a break-point term each effect has one place. Declare the block");
   refuse("one equation for two", block([](auto& u) { return one() + u[1] + breaks(2).position(one() + u[2]); }),
-         "write one for each, as in `position(1, ...)` and `position(2, ...)`");
+         "write one for each, with a coordinate of its own");
   model_description m = with_law("y", named_distrib("gaussian1"));
   const auto effect = m.value("effect", random_term("g"));
   m.parameter("mu") = one() + effect + breaks();

@@ -133,8 +133,8 @@ TEST_CASE("new rows: a new level of a grouping") {
   t.add_factor("g", codes{0, 1, 1}, labels{"b", "new"});
   t.add_factor("h", codes{1, 0, 1}, labels{"other", "v"});
   check_new_refused(code::unknown_label,
-                    "the level `new` of `g` in row 2 is not a level of `g` in the fit. Give `new_level_rule::at_zero` to take its "
-                    "effects at zero",
+                    "the level `new` of `g` in row 2 is not a level of `g` in the fit. Predict with `new_levels = at_zero` to "
+                    "take its effects at zero",
                     {.column = "g", .level = "new", .row = 2}, [&] { lm::lower_new_rows(d, fit, t, {1, 2}); });
   const auto m = lm::lower_new_rows(d, fit, t, all_of(t), lm::new_level_rule::at_zero);
   check_records(m, fit);
@@ -159,8 +159,8 @@ TEST_CASE("new rows: a new level of a grouping") {
   s.add_factor("first", codes{0, 1}, labels{"p", "t"});
   s.add_factor("second", codes{0, 1}, labels{"s", "q"});  // no row of the fit had `s`, which has an effect all the same
   check_new_refused(code::unknown_label,
-                    "the level `t` of `first` in row 2 is not a level of `player` in the fit. Give `new_level_rule::at_zero` to take "
-                    "its effects at zero",
+                    "the level `t` of `first` in row 2 is not a level of `player` in the fit. Predict with `new_levels = "
+                    "at_zero` to take its effects at zero",
                     {.column = "first", .level = "t", .row = 2}, [&] { lm::lower_new_rows(p, pairs, s, all_of(s)); });
   const auto q = lm::lower_new_rows(p, pairs, s, all_of(s), lm::new_level_rule::at_zero);
   CHECK(dense_row(q, 0) == numbers{0, 1, 0, 0, -1, 1, 0, 0, 0, 0});

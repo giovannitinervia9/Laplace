@@ -228,7 +228,7 @@ class penalty_lowering {
     }
     if (coordinates.empty())
       at.refuse(code::contradictory_statement, "every weight of the penalty is zero",
-                "Use `linear_term()` for these columns");
+                "Use a linear term for these columns, which has no penalty");
     for (const std::string& label : left_out)
       decide(at, "The coefficient of " + quoted(label) + " has weight 0 and no penalty.");
     std::vector<block_matrix> matrices;
@@ -350,12 +350,12 @@ class penalty_lowering {
     if (own_laws || law.name != "mvgaussian" || (law.structure && !independent && names.size() > 1))
       at.refuse(code::unsupported_combination, "its levels depend on each other, and the law of its coordinates is not "
                                                "Gaussian and independent",
-                "Leave the law out, or use `mvgaussian_distrib(diagonal_structure())`");
+                "Leave the law out, or use `mvgaussian` with the structure `diagonal`");
     if (names.size() > 1 && !independent)
       at.refuse(code::unsupported_combination,
                 "its levels depend on each other, and so do its coordinates: the two together have no compiled penalty in "
                 "this version",
-                "Give the block the law `mvgaussian_distrib(diagonal_structure())`, or a block for each coordinate");
+                "Give the block the law `mvgaussian` with the structure `diagonal`, or a block for each coordinate");
     law = with_settings(std::move(law), settings);
 
     const names_list& levels = levels_of(t);

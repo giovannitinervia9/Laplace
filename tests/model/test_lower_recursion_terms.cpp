@@ -153,13 +153,13 @@ TEST_CASE("recursion lowering: free starts") {
   check_refused(gaussian(with_state({.start = lm::free_start(lm::linear_term("four", {.coding = lm::factor_coding::full}))})),
                 code::not_identified,
                 "recursion of `mu`, start: no series begins in the level `c` of `four`, whose start has no data. Give the starts a "
-                "law with `random_term(\"four\")`", t);
+                "law, with a random effect of `four`", t);
   for (const lm::term_sum& equation : {lm::intercept_term() + lm::random_term("g"), lm::term_sum(lm::linear_term("x")),
                                        lm::term_sum(lm::linear_term("g"))})
     check_refused(gaussian(with_state({.start = lm::free_start(equation)})), code::unsupported_combination,
-                  "recursion of `mu`, start: its equation is not one coefficient for each series. Write `intercept_term()` for "
-                  "one start, `random_term()` with a grouping for starts with a law, or `linear_term()` of a factor with the "
-                  "coding `full` for free ones");
+                  "recursion of `mu`, start: its equation is not one coefficient for each series. Give it a constant for one "
+                  "start, a random effect of a grouping for starts with a law, or a linear term of a factor with the coding "
+                  "`full` for free ones");
 }
 
 TEST_CASE("recursion lowering: the scale that keeps it stationary") {
@@ -340,7 +340,7 @@ TEST_CASE("recursion lowering: refusals") {
                 "recursion of `mu`: its coefficients are held in their own equations. Hold a coefficient in the recursion: "
                 "give `kappa[1]`, for example, an equation whose constant is held");
   check_refused(driven_mean(state().coefficient("kappa[1]", lm::term_sum{})), code::missing_statement,
-                "recursion of `mu`, coefficient `kappa[1]`: its equation has no terms. Write `intercept_term()` for a constant");
+                "recursion of `mu`, coefficient `kappa[1]`: its equation has no terms. Give it a constant at least");
 
   lm::model_description d;
   auto f = d.score_driven("f", {.order = "day", .series = "g"});

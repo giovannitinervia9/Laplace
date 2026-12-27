@@ -244,8 +244,8 @@ TEST_CASE("identify: what is said of a term that comes from a value") {
   const auto beside = [&](const lm::model_term& t) -> reader { return [=](const lm::term_sum& eta) { return one + t + eta; }; };
   check_error(reading(linear_term("x"), constant, beside(smooth_term("x"))), code::not_identified,
               "parameter `sigma`: `x` enters more than once without a penalty, in `smooth(x)`, `linear(x)` of `eta`" + apart +
-                  "Take `x` out of `linear(x)` of `eta`, or give the smooths `derivative_penalty(1)`, in each margin of a "
-                  "surface: it leaves only the constant of a curve without a penalty");
+                  "Take `x` out of `linear(x)` of `eta`, or give the smooths a penalty on the derivative of order 1, in each "
+                  "margin of a surface: it leaves only the constant of a curve without a penalty");
   check_error(reading(smooth_term("x"), constant, beside(smooth_term("x"))), code::not_identified,
               "parameter `sigma`: `smooth(x)` and `smooth(x)` of `eta` are the same smooth: the data cannot divide the curve "
               "between them. Keep one of them");
@@ -259,10 +259,12 @@ TEST_CASE("identify: what is said of a term that comes from a value") {
 TEST_CASE("identify: what is said") {
   const std::string at = "parameter `mu`: ";
   const std::string remedy =
-      " the smooths `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a curve without a "
+      " the smooths a penalty on the derivative of order 1, in each margin of a surface: it leaves only the constant of a "
+      "curve without a "
       "penalty";
   const std::string others =
-      " the smooths among the others `derivative_penalty(1)`, in each margin of a surface: it leaves only the constant of a "
+      " the smooths among the others a penalty on the derivative of order 1, in each margin of a surface: it leaves only the "
+      "constant of a "
       "curve without a penalty";
   const auto place = check_error(gaussian(intercept_term() + linear_term({"x", "z"}) + smooth_term("x")), code::not_identified,
                                  at + "`x` enters more than once without a penalty, in `linear(x, z)`, `smooth(x)`. "
@@ -288,7 +290,7 @@ TEST_CASE("identify: what is said") {
   const auto level = check_error(gaussian(intercept_term() + linear_term("g") + smooth_term("still", {.by = "g"})), t, code::not_identified,
                                  "parameter `mu`, term `smooth(still, by = g)`: column `still` has 1 value in the level `a` of "
                                  "`g`, and a curve whose penalty is on the derivative of order 2 needs at least 2. "
-                                 "Give it `derivative_penalty(1)`");
+                                 "Penalize its derivative of order 1 instead");
   CHECK(level.column == "still");
   CHECK(level.level == "a");
   // without an effect of `g` one value is enough for the slope of a level, unless it is the mean of all the rows
@@ -297,11 +299,12 @@ TEST_CASE("identify: what is said") {
   check_valid(gaussian(intercept_term() + smooth_term("beside", {.by = "g"})), t);
   check_error(gaussian(intercept_term() + smooth_term("central", {.by = "g"})), t, code::not_identified,
               "parameter `mu`, term `smooth(central, by = g)`: column `central` has 1 value in the level `a` of `g`, and a curve "
-              "whose penalty is on the derivative of order 2 needs at least 2. Give it `derivative_penalty(1)`");
+              "whose penalty is on the derivative of order 2 needs at least 2. Penalize its derivative of order 1 instead");
   t.add_column("switch", numbers{1, 1, 0, 0, 0, 0});
   check_error(gaussian(intercept_term() + smooth_term("still", {.by = "switch"})), t, code::not_identified,
               "parameter `mu`, term `smooth(still, by = switch)`: column `still` has 1 value where `switch` is not zero, and a "
-              "curve whose penalty is on the derivative of order 2 needs at least 2. Give it `derivative_penalty(1)`");
+              "curve whose penalty is on the derivative of order 2 needs at least 2. Penalize its derivative of order 1 "
+              "instead");
 }
 
 TEST_CASE("identify: what is accepted, and what is found without data and through values") {

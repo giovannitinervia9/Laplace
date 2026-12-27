@@ -196,7 +196,7 @@ void model_check::check_equations() {
     if (m_.distrib && (!components || chain))
       refuse(model_error_code::not_applicable, at,
              chain ? "hidden states have no weights" : "the law has no components",
-             chain ? "Give equations to the transitions, with `transition(from, to)`" : "");
+             chain ? "Give equations to the transitions between the states" : "");
     if (weight.equation.terms) check_equation(weight.equation, nullptr, at);
     for (const auto& [k, equation] : weight.components) {
       const check_place one{"weight of component " + std::to_string(k)};
@@ -239,7 +239,7 @@ void model_check::check_equations() {
       }))
     refuse(model_error_code::not_identified, {"response"},
            "no parameter differs between the " + std::to_string(count) + " components, which are then one law",
-           "Give a parameter one equation per component, with `per_component()` or `component(k)`");
+           "Give a parameter one equation per component");
 }
 
 void model_check::check_parameter(const std::string& name, const parameter_description& p) {
@@ -292,7 +292,7 @@ void model_check::check_equation(const parameter_equation& e, const described_pa
   }
   if (!e.terms) return;
   if (e.terms->terms.empty()) {
-    refuse(model_error_code::missing_statement, at, "its equation has no terms", "Write `intercept_term()` for a constant");
+    refuse(model_error_code::missing_statement, at, "its equation has no terms", "Give it a constant at least");
     return;
   }
   check_sum(*e.terms, at);
@@ -685,7 +685,7 @@ void model_check::check_basis_statements(const smooth_margin& s, const check_pla
   } else if (p.kind == smooth_penalty_kind::difference) {
     if (!pieces)
       refuse(model_error_code::not_applicable, at, "a penalty on differences needs a basis of B-splines",
-             "Use `derivative_penalty()`");
+             "Penalize a derivative instead");
     else if (p.order < 1 || p.order > 3)
       bad("the order of the differences in the penalty must be 1, 2 or 3");
     else if (s.dimension && *s.dimension >= 1 && p.order >= *s.dimension)
@@ -735,7 +735,7 @@ void model_check::check(const smooth_content& c, const model_term&, const check_
 
 void model_check::check(const tensor_smooth_content& c, const model_term&, const check_place& at) {
   if (c.columns.size() < 2)
-    refuse(model_error_code::missing_statement, at, "a surface needs at least two columns", "Use `smooth_term()` for one");
+    refuse(model_error_code::missing_statement, at, "a surface needs at least two columns", "Use a smooth for one");
   std::set<std::string> seen;
   for (std::size_t k = 0; k < c.columns.size(); ++k) {
     const std::string& name = c.columns[k];
@@ -775,7 +775,7 @@ void model_check::check(const random_content& c, const model_term&, const check_
   if (c.options.structure && c.options.law)
     refuse(model_error_code::contradictory_statement, at,
            "it is given a structure, which is that of a Gaussian law, and a law",
-           "State the structure in the law, for example `mvstudent_distrib(structure)`");
+           "State the structure in the law");
   if (c.options.structure && !c.columns.empty() && seen.size() == c.columns.size())
     check_structure(*c.options.structure, c.columns, at);
   if (!c.options.law) return;
@@ -890,7 +890,7 @@ void model_check::check_nonlinear_parameters(const std::vector<nonlinear_paramet
     if (p.start && !std::isfinite(*p.start))
       refuse(model_error_code::invalid_number, one, "its starting value is not a finite number");
     if (p.equation.terms.empty())
-      refuse(model_error_code::missing_statement, one, "its equation has no terms", "Write `intercept_term()` for a constant");
+      refuse(model_error_code::missing_statement, one, "its equation has no terms", "Give it a constant at least");
     check_sum(p.equation, one);
   }
 }
@@ -993,11 +993,12 @@ void model_check::check(const block_coordinate_content& c, const model_term&, co
   coordinates_placed_.insert(c.block + "[" + c.coordinate + "]");
   if (b.by.empty()) {
     if (!c.index_column.empty())
-      refuse(model_error_code::not_applicable, at, "the block " + quoted(c.block) + " has no grouping whose level `at()` could name");
+      refuse(model_error_code::not_applicable, at,
+             "the block " + quoted(c.block) + " has no grouping, and a level of one is named");
     if (c.copy == 0 && b.copies > 1)
       refuse(model_error_code::missing_statement, at,
              "the block " + quoted(c.block) + " has " + std::to_string(b.copies) + " copies, and none is named",
-             "Place a coordinate of `copy(j)`");
+             "Say which copy the coordinate is of");
     if (c.copy > b.copies)
       refuse(model_error_code::invalid_number, at,
              "the block " + quoted(c.block) + " has no copy " + std::to_string(c.copy));
@@ -1034,7 +1035,7 @@ void model_check::check(const recursion_level_content& c, const model_term&, con
       refuse(model_error_code::unknown_name, at,
              "the recursion " + quoted(c.recursion) + " has no level for " + quoted(c.level) + "; its levels are " +
                  listed_names(levels, c.level),
-             "Declare it with `level()`");
+             "Declare this level in the recursion");
   } else if (at.parameter != c.level || !at.of_parameter) {
     refuse(model_error_code::not_applicable, at,
            "it is the level of " + quoted(c.level) + ", which is moved by the score of that parameter",
@@ -1074,7 +1075,7 @@ void model_check::check_recursion_start(const recursion_start& s, const check_pl
   if (s.kind == recursion_start_kind::given) use_numeric(s.column, start);
   if (s.kind != recursion_start_kind::free) return;
   if (s.equation.terms.empty())
-    refuse(model_error_code::missing_statement, start, "a free start needs an equation", "Write `intercept_term()` for one value");
+    refuse(model_error_code::missing_statement, start, "a free start needs an equation", "Give it a constant for one value");
   check_sum(s.equation, start);
   refuse_shared(s.equation, start);
 }
@@ -1120,7 +1121,7 @@ void model_check::check(const break_point_content& c, const model_term&, const c
       const check_place one = inside(at, k ? name + (" " + std::to_string(k)) : std::string(name));
       if (k > c.options.count) refuse(model_error_code::invalid_number, one, "there is no such break-point");
       if (equation.terms.empty())
-        refuse(model_error_code::missing_statement, one, "its equation has no terms", "Write `intercept_term()` for a constant");
+        refuse(model_error_code::missing_statement, one, "its equation has no terms", "Give it a constant at least");
       check_sum(equation, one);
     }
   // the equations are those of a subject, not of a row
@@ -1312,7 +1313,7 @@ void model_check::check_block_hyper(const coefficient_block& b, const std::strin
     refuse(model_error_code::contradictory_statement, one, "it has a setting in the law and an equation");
   if (b.by.empty()) refuse(model_error_code::not_applicable, one, "an equation reads columns of the grouping, and the block has none");
   if (equation.terms.empty())
-    refuse(model_error_code::missing_statement, one, "its equation has no terms", "Write `intercept_term()` for a constant");
+    refuse(model_error_code::missing_statement, one, "its equation has no terms", "Give it a constant at least");
   check_sum(equation, one);
   refuse_shared(equation, one);
   for (const model_term* t : expanded(equation))
@@ -1352,7 +1353,8 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
   if (r.scaling && !std::isfinite(*r.scaling))
     refuse(model_error_code::invalid_number, at, "the power of the scaling is not a finite number");
   if (r.start) check_recursion_start(*r.start, at);
-  if (r.levels.empty()) refuse(model_error_code::missing_statement, at, "it has no level", "Declare one with `level()`");
+  if (r.levels.empty())
+    refuse(model_error_code::missing_statement, at, "it has no level", "Declare one, for the parameter that it moves");
   if (static_cast<int>(r.levels.size()) > recursion_level_limit)
     refuse(model_error_code::capacity_exceeded, at,
            "it has " + std::to_string(r.levels.size()) + " levels and the engine holds " +
@@ -1399,7 +1401,7 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
       if (is<intercept_content>(*t))
         refuse(model_error_code::not_identified, step,
                "the constant of a recursion is that of the equation of " + quoted(parameter) + ", and a second one is given",
-               "Remove `intercept_term()` here");
+               "Remove the constant here");
     for (const auto& [coefficient, equation] : level.coefficients) {
       const check_place c = inside(one, "coefficient " + quoted(coefficient));
       if (equation.terms.empty()) refuse(model_error_code::missing_statement, c, "its equation has no terms");
@@ -1568,8 +1570,8 @@ void model_check::check_counts() {
                                static_cast<int>(std::ranges::count_if(free_, of_the_law)),
                                vector ? vector_predictor_limit : law_parameter_limit, {},
                                entry_ && entry_->takes_structure
-                                   ? "Use a structure with fewer parameters, such as `factor_structure(1)` or "
-                                     "`scaled_structure(ar1_correlation())`, or fewer responses"
+                                   ? "Use a structure with fewer parameters, such as `factor` with one factor or "
+                                     "`ar1_correlation` with its scales, or fewer responses"
                                    : "");
 
   int predictors = 0, formulas = 0, smooths = 0;
@@ -1627,7 +1629,7 @@ void model_check::check_counts() {
   for (const auto& [n, what] : {std::pair(formulas, "formulas and curves"), std::pair(smooths, "smooths of a value")})
     if (n > 0) detail += (detail.empty() ? ": " : ", ") + std::to_string(n) + " for " + what;
   beyond("nodes", static_cast<int>(links.size()) + formulas + smooths, node_limit, detail,
-         "Hold a parameter, or give one the link `identity_map()`, which needs no node");
+         "Hold a parameter, or give one the link `identity`, which needs no node");
 }
 
 }  // namespace laplace::model::detail_validate

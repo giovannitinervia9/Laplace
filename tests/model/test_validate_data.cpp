@@ -154,7 +154,7 @@ TEST_CASE("validate data: missing values") {
   const lm::model_error_place place =
       check_error(m, t, code::missing_value,
                   "column `w` has a missing value at row 2 (2 rows with missing values in this column). Remove the rows with "
-                  "missing values, or fit with `missing_rule::drop_rows`");
+                  "missing values, or fit with `missing = drop_rows`");
   CHECK(place.column == "w");
   CHECK(place.row == 2);
   CHECK(lm::validate(m, t, lm::missing_rule::drop_rows) == std::vector<std::int64_t>{0, 2, 3, 5});
@@ -179,8 +179,8 @@ TEST_CASE("validate data: a vector response with missing components") {
   t.add_column("b", numbers{1, 2, missing, 1, missing, 2});
   const lm::model_description m = with_law({"a", "b"}, lm::mvgaussian_distrib());
   check_error(m, t, code::missing_value,
-              "response: every value is missing at row 5. Remove the rows without a response, or fit with "
-              "`missing_rule::drop_rows`");
+              "response: every value is missing at row 5. Remove the rows without a response, or fit with `missing = "
+              "drop_rows`");
   CHECK(lm::validate(m, t, lm::missing_rule::drop_rows) == std::vector<std::int64_t>{0, 1, 2, 3, 5});
   // the other laws of a vector need every component
   CHECK(lm::validate(with_law({"a", "b"}, lm::copula_distrib({named_distrib("gaussian1"), named_distrib("gaussian1")},
@@ -207,7 +207,7 @@ TEST_CASE("validate data: keep_observed") {
     m.parameter("a.mu") = lm::intercept_term() + lm::linear_term("w");
     check_error(m, t, code::missing_value,
                 "column `w` has a missing value at row 3 (1 row with missing values in this column). Remove the rows with "
-                "missing values, or fit with `missing_rule::drop_rows`",
+                "missing values, or fit with `missing = drop_rows`",
                 lm::missing_rule::keep_observed);
   }
 

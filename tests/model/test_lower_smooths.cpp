@@ -220,8 +220,8 @@ TEST_CASE("lowering: one curve per level of a factor") {
                 "The curve of each level of `g` has mean zero over all the rows, those of the other levels included."));
   CHECK(m.coordinates[4] == lm::lowered_coordinate{"mu", "smooth(x, by = g)", "g[b], basis[1]", {0}});
   const std::string reminder =
-      "The curves of the levels of `g` have no constant of their own, and the equation has no effect of `g`: add "
-      "`linear_term(\"g\")` if the levels differ in their mean.";
+      "The curves of the levels of `g` have no constant of their own, and the equation has no effect of `g`: add a "
+      "linear term of this column if the levels differ in their mean.";
   CHECK(decided(m, "mu", "smooth(x, by = g)", reminder));
   CHECK(!decided(lowered(gaussian(lm::intercept_term() + lm::linear_term("g") + lm::smooth_term("x", {.dimension = 4, .by = "g"}))),
                  "mu", "smooth(x, by = g)", reminder));

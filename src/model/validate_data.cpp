@@ -127,7 +127,7 @@ void model_check::find_kept_rows() {
         try {
           data_->require_complete(one);
         } catch (const model_error& e) {
-          refuse(e.code(), {}, e.sentence(), "Remove the rows with missing values, or fit with `missing_rule::drop_rows`",
+          refuse(e.code(), {}, e.sentence(), "Remove the rows with missing values, or fit with `missing = drop_rows`",
                  e.place());
         }
       }
@@ -147,7 +147,7 @@ void model_check::find_kept_rows() {
     });
     if (missing_ == missing_rule::refuse && empty.count > 0)
       refuse(model_error_code::missing_value, {"response"}, "every value is missing" + empty.text(),
-             "Remove the rows without a response, or fit with `missing_rule::drop_rows`", {.row = empty.first + 1});
+             "Remove the rows without a response, or fit with `missing = drop_rows`", {.row = empty.first + 1});
   }
   if (kept_.empty() && missing_ != missing_rule::refuse)
     refuse(model_error_code::missing_value, {}, "no row is left after those with missing values are dropped");

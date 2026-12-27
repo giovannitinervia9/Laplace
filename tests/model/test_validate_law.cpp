@@ -80,8 +80,8 @@ TEST_CASE("validate law: components") {
   check_valid(m);
   m.parameter("mu") = lm::intercept_term();
   check_error(m, code::not_identified,
-              "response: no parameter differs between the 2 components, which are then one law. Give a parameter one "
-              "equation per component, with `per_component()` or `component(k)`");
+              "response: no parameter differs between the 2 components, which are then one law. Give a parameter one equation "
+              "per component");
   m.parameter("mu").component(3) = lm::intercept_term();
   check_error(m, code::invalid_number, "parameter `mu` of component 3: the law has 2 components");
   m = with_law("y", named_distrib("gaussian1"));
@@ -100,8 +100,7 @@ TEST_CASE("validate law: weights and transitions") {
   m = with_law("y", named_distrib("gaussian1").hidden_states(2, {.order = "x"}));
   m.component_weight() = lm::intercept_term();
   check_error(m, code::not_applicable,
-              "component weights: hidden states have no weights. Give equations to the transitions, with "
-              "`transition(from, to)`");
+              "component weights: hidden states have no weights. Give equations to the transitions between the states");
   m = with_law("y", named_distrib("gaussian1"));
   m.transition(1, 2) = lm::intercept_term();
   check_error(m, code::not_applicable, "transition from state 1 to state 2: the law has no hidden states");

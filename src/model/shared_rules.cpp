@@ -274,7 +274,7 @@ class break_point_rules {
       }
       if (part.is_position && effects == 0)
         refuse(t, of + "has no effect of a grouping, and a break-point at the same place in every subject is not in this version",
-               "Add `random_term()` with the grouping of the subjects to it");
+               "Add a random effect of the grouping of the subjects to it");
     }
   }
 
@@ -301,8 +301,7 @@ class break_point_rules {
     refuse(t, std::string("it is one effect of a level and it enters ") +
                   (here.part && at->second.part ? "two effects of break-points" : here.part || at->second.part ? "the rows and a break-point" : "two linear predictors") +
                   ", and with a break-point term each effect has one place",
-           every ? "The equation is that of every break-point: write one for each, as in `position(1, ...)` and `position(2, ...)`, "
-                   "with a coordinate of its own"
+           every ? "The equation is that of every break-point: write one for each, with a coordinate of its own"
                  : "Declare the block with one more effect");
   }
 

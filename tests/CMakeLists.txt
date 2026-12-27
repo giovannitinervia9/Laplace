@@ -924,7 +924,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
 add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
-  model/test_description_models.cpp model/test_description_laws.cpp
+  model/test_description_models.cpp model/test_description_laws.cpp model/test_message_words.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
   model/test_description_reader.cpp model/test_description_reader_refusals.cpp model/test_coefficient_names.cpp
   model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_break_point_laws.cpp

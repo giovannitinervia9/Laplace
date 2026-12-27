@@ -52,10 +52,10 @@ TEST_CASE("validate smooth options: range, difference penalty and common_to_leve
 
   // difference_penalty
   check_error(smooth({.basis = smooth_basis::legendre, .penalty = lm::difference_penalty(2)}), code::not_applicable,
-              at + "a penalty on differences needs a basis of B-splines. Use `derivative_penalty()`");
+              at + "a penalty on differences needs a basis of B-splines. Penalize a derivative instead");
   check_error(smooth({.basis = smooth_basis::fourier, .penalty = lm::difference_penalty(2), .period = 12.0}),
               code::not_applicable,
-              at + "a penalty on differences needs a basis of B-splines. Use `derivative_penalty()`");
+              at + "a penalty on differences needs a basis of B-splines. Penalize a derivative instead");
   check_error(smooth({.penalty = lm::difference_penalty(0)}), code::invalid_number,
               at + "the order of the differences in the penalty must be 1, 2 or 3");
   check_error(smooth({.penalty = lm::difference_penalty(4)}), code::invalid_number,
@@ -95,7 +95,8 @@ TEST_CASE("validate smooth options: identifiability with difference penalty and 
   check_error(gaussian(intercept_term() + linear_term("x") + smooth_term("x", {.penalty = lm::difference_penalty(2)})),
               code::not_identified,
               "parameter `mu`: `x` enters more than once without a penalty, in `linear(x)`, `smooth(x)`. Take `x` out "
-              "of `linear(x)`, or give the smooths `derivative_penalty(1)`, in each margin of a surface: it leaves only "
+              "of `linear(x)`, or give the smooths a penalty on the derivative of order 1, in each margin of a surface: it "
+              "leaves only "
               "the constant of a curve without a penalty");
   check_valid(gaussian(intercept_term() + linear_term("x") + smooth_term("x", {.penalty = lm::difference_penalty(1)})));
   check_valid(gaussian(intercept_term() + linear_term("x") +
