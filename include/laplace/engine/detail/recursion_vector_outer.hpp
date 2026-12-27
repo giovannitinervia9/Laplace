@@ -727,26 +727,35 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       joint_unit_forward<E, P, WalkOrder>(M, rv, x, i, z, xl, val, th);
       const double* rec = &M.unit_record(i, 0);
       const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-      (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
-
       const leaf_value<E, WalkOrder>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
       bool ok = true;
-      if (n_u > 1 && rv.score_power != 0.0) {
-        ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
-        ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
-        if constexpr (Order4) {
-          ok = joint_scaled_score_d4<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u4) && ok;
+      bool chain = false;
+      if constexpr (regime_outer_v<D, Joint>) {
+        if (rv.step == 4) {
+          (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
+          (void)regime_log_terms<E, P, Order4 ? 4 : 3>(d, rec[0], pin, u, du, hu, u3, u4);
+          chain = true;
         }
       }
-      for (int j = 0; j < n_u && !(n_u > 1 && rv.score_power != 0.0); ++j) {
-        const int Gj = rv.score_predictor[j];
-        const bool ok2 = scaled_score<E, P, 2>(rv.score_power, Gj, d, pin, out, u[j], du + j * E, hu + j * NP, sw);
-        ok = ok && ok2 && scaled_score_d3<E, P>(rv.score_power, Gj, d, pin, out, u3 + j * ET, sw3);
-        if constexpr (Order4) {
-          ok = ok && scaled_score_d4<E, P>(rv.score_power, Gj, d, pin, out, u4 + j * EQ, sw3);
-        } else {
-          (void)u4;
+      if (!chain) {
+        (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+        if (n_u > 1 && rv.score_power != 0.0) {
+          ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
+          ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
+          if constexpr (Order4) {
+            ok = joint_scaled_score_d4<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u4) && ok;
+          }
+        }
+        for (int j = 0; j < n_u && !(n_u > 1 && rv.score_power != 0.0); ++j) {
+          const int Gj = rv.score_predictor[j];
+          const bool ok2 = scaled_score<E, P, 2>(rv.score_power, Gj, d, pin, out, u[j], du + j * E, hu + j * NP, sw);
+          ok = ok && ok2 && scaled_score_d3<E, P>(rv.score_power, Gj, d, pin, out, u3 + j * ET, sw3);
+          if constexpr (Order4) {
+            ok = ok && scaled_score_d4<E, P>(rv.score_power, Gj, d, pin, out, u4 + j * EQ, sw3);
+          } else {
+            (void)u4;
+          }
         }
       }
       if (!ok) {

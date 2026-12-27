@@ -23961,3 +23961,60 @@ Largest relative errors, gcc, over 1 and 4 threads.
 | 4 | 5.78, 5.77 | 155, 143 | 1754, 1704 |
 
 CUDA was not run.
+
+## Hidden chains: the step reads the log-densities of the states (2026-12-27)
+
+**What was wrong.** The steps `regime2` and `regime` rebuilt the filtered law from the score of the mixture, p_k = s_k + pi_k. When the posterior probability of a state is small this subtracts two numbers near each other, and its relative error is the rounding unit divided by the probability. The step then takes logarithms of the prediction, whose derivatives divide by it, so with rare moves the loss grows with the order: with 3 states and leaving probabilities of 1e-6 the outer passes of order 4 had no correct digit.
+
+**What is done now.** The step reads a_k = z_k + log f_k(y), shifted so that the largest is 0, and forms the filtered law as their softmax (`detail/recursion_regime_terms.hpp`). The filtered law depends on the differences of the terms only, so the derivatives are taken in a_m - a_c for the states m other than c, and in the transition coordinates: 3, 8 and 15 inputs with 2, 3 and 4 states, where they were 4, 10 and 18. `regime2` reads the predicted log-odds and the log-ratio of the two densities.
+
+**Which state is c.** The most probable one at the observation, the first at a tie. A first version held the last state always; when that state is the improbable one, the derivatives in the other terms have to cancel, and digits are lost:
+
+| 3 states, one with a posterior below 1e-150 | information, last state held | outer passes | information, most probable state held | outer passes |
+|---|---|---|---|---|
+| the improbable state is the first | 5.7e-15 | 7.7e-14 | 5.7e-15 | 1.2e-13 |
+| the improbable state is the last | 2.9e-11 | 7.6e-9 | 8.5e-15 | 7.6e-14 |
+
+**The passes against mpmath** (`tools/reference/engine_regime_extreme.py`: the forward recursion differentiated at 40 and 60 digits, which agree within 2.0e-41). Poisson chains with an intercept per series, 2 series of 6 counts; errors relative to the largest entry, the worst of the outputs of orders 3 and 4:
+
+| Model | information, before | after | outer passes, before | after |
+|---|---|---|---|---|
+| 2 states, leaving probability 1e-2 | 3.8e-13 | 1.4e-14 | 6.6e-9 | 1.5e-13 |
+| 2 states, 1e-6 | 1.2e-10 | 2.6e-14 | 14 | 6.3e-13 |
+| 3 states, 1e-2 | 1.3e-12 | 2.6e-15 | 9.1e-9 | 1.2e-14 |
+| 3 states, 1e-6 | 3.3e-4 | 1.7e-14 | 2.3e7 | 6.2e-14 |
+| 3 states, one of density 0 | 3.0e-13 | 5.7e-15 | 5.3e-8 | 1.6e-13 |
+| 3 states, posterior below 1e-150, first | 4.1e-13 | 5.7e-15 | 1.2e-8 | 1.2e-13 |
+| 3 states, posterior below 1e-150, last | 1.1e-11 | 8.5e-15 | 1.3e-7 | 7.6e-14 |
+| `regime2`, 1e-2 | 1.6e-13 | 6.8e-15 | 3.3e-9 | 3.9e-14 |
+| `regime2`, 1e-6 | 4.2e-11 | 3.2e-15 | 1.4 | 5.4e-14 |
+
+A state of density 0 keeps its meaning: posterior 0, derivatives 0; when every density is 0 the log-likelihood is minus infinity.
+
+**The step alone** (`engine_regime_k_step.py`, `engine_regime_step.py`: SymPy from the definition, mpmath at 50 digits; 9 points for each number of states, 10 for `regime2`), error relative to the largest component of the order, or to 1 when that is smaller, for orders 0 to 5:
+
+| Step | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| 2 states | 1.9e-16 | 1.7e-16 | 2.3e-16 | 7.1e-16 | 2.6e-15 | 1.9e-14 |
+| 3 states | 5.0e-16 | 3.3e-16 | 4.3e-16 | 7.1e-16 | 1.0e-15 | 4.0e-15 |
+| 4 states | 2.5e-16 | 2.2e-16 | 2.4e-16 | 6.7e-16 | 3.1e-17 | 6.9e-18 |
+| `regime2` | 1.9e-16 | 3.3e-16 | 1.1e-16 | 7.1e-16 | 2.0e-15 | 7.6e-15 |
+
+The loss of 4.8e-11 with a column of the transition matrix of ratio 1e6, reported when the step was written, is gone (at most 1.4e-14).
+
+**Fits.** Two models with a random intercept per series, its standard deviation estimated by the marginal criterion, each from two starts of the hyperparameter, with the code before and the code now: a two-state chain with `regime2` and a three-state one with `regime`. The four fits converge in the same number of outer iterations (12 and 4; 1 and 5), to criteria equal within 2.3e-16 relative, hyperparameters within 3.1e-11 and coefficients within 1.6e-15. With 3 states the two starts end at two different optima, 138.27 and 138.65, before and now.
+
+**Time** (`benchmarks/engine_regime.cpp`): Rough, at one thread on a machine in use, the smallest of 3 alternated runs of 3 repetitions each, 2 series of 40 counts; milliseconds per pass, the code before and the code now:
+
+| Pass | 2 states | 3 states | 4 states |
+|---|---|---|---|
+| value | 0.076, 0.050 | 0.102, 0.074 | 0.153, 0.115 |
+| gradient | 0.26, 0.22 | 0.40, 0.30 | 0.69, 0.44 |
+| observed information | 0.48, 0.35 | 1.37, 0.78 | 4.1, 2.2 |
+| outer, no direction | 1.03, 0.60 | 6.7, 3.0 | 39, 18 |
+| outer, 1 direction | 3.7, 1.7 | 118, 21 | 1648, 214 |
+| outer, 4 directions | 5.9, 3.8 | 141, 40 | 1766, 316 |
+
+The outer pass of order 4 takes 1.6 to 2.2 times less with 2 states, 3.5 to 5.7 with 3 and 5.6 to 7.7 with 4. The passes no longer need the derivatives of the mixture's log-density one order above their own, which the derivatives of the score required, and the step has fewer inputs. The time of `regime2` was not measured.
+
+CUDA was not run.

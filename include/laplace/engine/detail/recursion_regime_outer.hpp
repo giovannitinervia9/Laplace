@@ -1,17 +1,20 @@
 #pragma once
 
 // The terms of the outer pass V1 (recursion_vector_outer.hpp) that the K-state chain (recursion_step_kind::regime,
-// regime_step_type) adds to those of the joint layout. The step Phi_k(w) reads the inputs w = (z, u, theta); z and
-// theta are leaves, the scores u_j are functions of the predictor leaves with derivatives du, hu (H_j), u3, u4. By
-// the chain rule (Faa di Bruno) the leaf derivatives of Phi_k are
+// regime_step_type) adds to those of the joint layout. The step Phi_k(w) reads the inputs w = (a, theta), with
+// a_0 .. a_S the shifted log terms and derivatives in the n = S + KS inputs (a_m for m != c, theta), a_c the largest
+// term, held; input j is a_m - a_c = (z_m - z_c) + g_j where z (z_S = 0) and theta are leaves and
+// g_j = log f_m - log f_c (m = regimek_input_state(j, c)) are functions of the predictor
+// leaves with derivatives du, hu (H_j), u3, u4. By the chain rule (Faa di Bruno) the leaf derivatives of Phi_k are
 //   order 2: J' f2 J + f1 . H
 //   order 3: f3[J, J, J] + 3 sym f2[J, H] + f1 . T
 //   order 4: f4[J, J, J, J] + 6 sym f3[J, J, H] + 3 sym f2[H, H] + 4 sym f2[J, T] + f1 . Q
-// with J (n x NQ) the leaf map of the inputs. The joint helpers (joint_leaf_d3_*, joint_leaf_d4_trace) already give
-// the f1 terms (cu = f1 over the scores) and the f2 terms with one factor H or T on a score, when their vectors v_j
-// are v_j = J' f2[., u_j]; this header adds the f3 and f4 terms, the f2[H, H] terms of the order-4 trace, and the
-// f2 term of the order-3 matrix whose two free leaves are both predictor leaves. The derivatives of orders 3 and 4
-// are streamed from regimek_entry one sorted tuple at a time into the contractions that use them:
+// with J = da/dq (n x NQ) the leaf map of the n derivative inputs. The joint helpers (joint_leaf_d3_*,
+// joint_leaf_d4_trace) already give the f1 terms (cu = f1 over the g_j) and the f2 terms with one factor H or T on
+// a g_j, when their vectors v_j are v_j = J' f2[., j]; this header adds the f3 and f4 terms, the f2[H, H] terms of
+// the order-4 trace, and the f2 term of the order-3 matrix whose two free leaves are both predictor leaves. The
+// derivatives of orders 3 and 4 are streamed from regimek_entry one sorted tuple at a time into the contractions
+// that use them:
 //   F3G_k[i]       = sum_{jl} f3_k[i, j, l] G_jl,  G = J B J'
 //   M3v_k[a][i][j] = sum_l f3_k[i, j, l] v_a[l],    v_a = J x_a (x_a the leaf vector of direction a)
 //   F4G[i][j]      = sum_k lam_k sum_{lm} f4_k[i, j, l, m] G_lm
@@ -37,22 +40,22 @@ constexpr int regime_work_states() {
 // K < 2 (a recursion that is not a chain)
 LAPLACE_HD constexpr int regime_direction_doubles(int K, int A) {
   if (K < 2) return 0;
-  const int n = 2 * (K - 1) + K * (K - 1);
+  const int n = (K - 1) + K * (K - 1);
   return A * n + K * A * n * n;
 }
 
-// sized by the mixture's K (2 to 4): N = 2S + KS step inputs, S = K - 1 outputs
+// sized by the mixture's K (2 to 4): N = S + KS step derivative inputs, S = K - 1 outputs
 template <int E, int K>
 struct regime_outer_work {
   static constexpr int SK = K - 1;
-  static constexpr int N = 2 * SK + K * SK;  // 4, 10, 18 at K = 2, 3, 4
+  static constexpr int N = SK + K * SK;  // 3, 8, 15 at K = 2, 3, 4
   static constexpr int NQC = joint_caps<E>::NQC;
   static constexpr int UC = joint_caps<E>::UC;
   int n = 0, S = 0, NQ = 0, A = 0;
   double J[N * NQC];               // J[i * NQ + a]
   double F2[SK][N * N];             // f2_k dense
   double F2lam[N * N];             // sum_k lam_k f2_k
-  double vk[SK][UC * NQC];          // v_j of output k: J' f2_k[., S + j]
+  double vk[SK][UC * NQC];          // v_j of output k: J' f2_k[., j]
   double vlam[UC * NQC];           // sum_k lam_k vk[k]
   double G[N * N];                 // J B J'
   double h[UC];                    // tr(B H_j)
@@ -74,13 +77,15 @@ LAPLACE_HD void regime_outer_begin(const recursion_view& rv, const double* w, co
   const int n_theta = rv.n_terms, NQ = E + S + n_theta, nt = n * (n + 1) / 2;
   rw.n = n, rw.S = S, rw.NQ = NQ;
   for (int q = 0; q < n * NQ; ++q) rw.J[q] = 0.0;
-  for (int i = 0; i < S; ++i) rw.J[i * NQ + E + i] = 1.0;
-  for (int j = 0; j < S; ++j)
+  const int held = detail_regime::regimek_held(S + 1, w);
+  for (int i = 0; i < S; ++i) {
+    for (int l = 0; l < S; ++l) rw.J[i * NQ + E + l] = regime_input_dz(i, l, held);
     for (int a = 0; a < NQ; ++a) {
       const int ca = joint_leaf_predictor(a, E, rv);
-      if (ca >= 0) rw.J[(S + j) * NQ + a] = du[j * E + ca];
+      if (ca >= 0) rw.J[i * NQ + a] += du[i * E + ca];
     }
-  for (int e = 0; e < n_theta; ++e) rw.J[(2 * S + e) * NQ + E + S + e] = 1.0;
+  }
+  for (int e = 0; e < n_theta; ++e) rw.J[(S + e) * NQ + E + S + e] = 1.0;
   double f2[regime_outer_work<E, K>::SK * N2];
   regime_step_type::d2(S + 1, w, f2);
   for (int q = 0; q < n * n; ++q) rw.F2lam[q] = 0.0;
@@ -97,7 +102,7 @@ LAPLACE_HD void regime_outer_begin(const recursion_view& rv, const double* w, co
       double sl = 0.0;
       for (int k = 0; k < S; ++k) {
         double s = 0.0;
-        for (int i = 0; i < n; ++i) s += rw.F2[k][i * n + S + j] * rw.J[i * NQ + a];
+        for (int i = 0; i < n; ++i) s += rw.F2[k][i * n + j] * rw.J[i * NQ + a];
         rw.vk[k][j * NQ + a] = s;
         sl += lam[k] * s;
       }
@@ -105,12 +110,12 @@ LAPLACE_HD void regime_outer_begin(const recursion_view& rv, const double* w, co
     }
 }
 
-// Phi2_k (packed over the NQ leaves) = sum_j f1_k[S + j] H_j + J' f2_k J
+// Phi2_k (packed over the NQ leaves) = sum_j f1_k[S + j] H_j + J' f2_k J (f1 in the expanded layout, n_in = 2S + KS)
 template <int E, int K>
 LAPLACE_HD void regime_leaf_d2(const recursion_view& rv, const regime_outer_work<E, K>& rw, const double* f1, int k,
                                const double* hu, double* Phi2) {
   constexpr int NP = E * (E + 1) / 2;
-  const int n = rw.n, S = rw.S, NQ = rw.NQ;
+  const int n = rw.n, S = rw.S, NQ = rw.NQ, n_in = 2 * S + rv.n_terms;
   for (int a = 0; a < NQ; ++a) {
     const int ca = joint_leaf_predictor(a, E, rv);
     for (int b = a; b < NQ; ++b) {
@@ -118,7 +123,7 @@ LAPLACE_HD void regime_leaf_d2(const recursion_view& rv, const regime_outer_work
       double v = 0.0;
       if (ca >= 0 && cb >= 0) {
         const int cab = sorted_pair(ca, cb, E);
-        for (int j = 0; j < S; ++j) v += f1[k * n + S + j] * hu[j * NP + cab];
+        for (int j = 0; j < S; ++j) v += f1[k * n_in + S + j] * hu[j * NP + cab];
       }
       for (int i = 0; i < n; ++i) {
         const double ja = rw.J[i * NQ + a];
@@ -370,10 +375,10 @@ LAPLACE_HD double regime_c4(const recursion_view& rv, const regime_outer_work<E,
     regime_hx<E>(rv, NQ, hu + j * NP, xe, Hxe[j]);
   }
   // f3: G_ij (x_d' H_l x_e), v_d v_e h_l, 2 v_e (J_j B H_l x_d), 2 v_d (J_j B H_l x_e)
-  for (int l = 0; l < S; ++l) c += rw.F3Glam[S + l] * hde[l];
+  for (int l = 0; l < S; ++l) c += rw.F3Glam[l] * hde[l];
   for (int l = 0; l < S; ++l) {
     double s = 0.0;
-    for (int i = 0; i < n; ++i) s += rw.M3vlam[d * n * n + i * n + S + l] * ve[i];
+    for (int i = 0; i < n; ++i) s += rw.M3vlam[d * n * n + i * n + l] * ve[i];
     c += s * rw.h[l];
   }
   for (int l = 0; l < S; ++l) {
@@ -387,13 +392,13 @@ LAPLACE_HD double regime_c4(const recursion_view& rv, const regime_outer_work<E,
     for (int j = 0; j < n; ++j) {
       double xjd = 0.0, xje = 0.0;  // J_j B H_l x_d, J_j B H_l x_e
       for (int a = 0; a < NQ; ++a) xjd += rw.J[j * NQ + a] * BHd[a], xje += rw.J[j * NQ + a] * BHe[a];
-      c += 2.0 * rw.M3vlam[e * n * n + j * n + S + l] * xjd + 2.0 * rw.M3vlam[d * n * n + j * n + S + l] * xje;
+      c += 2.0 * rw.M3vlam[e * n * n + j * n + l] * xjd + 2.0 * rw.M3vlam[d * n * n + j * n + l] * xje;
     }
   }
-  // f2[H, H]: (x_d' H_i x_e) h_j + 2 (H_i x_d)' B (H_j x_e), i, j over the scores
+  // f2[H, H]: (x_d' H_i x_e) h_j + 2 (H_i x_d)' B (H_j x_e), i, j over the inputs of the log terms
   for (int i = 0; i < S; ++i)
     for (int j = 0; j < S; ++j) {
-      const double f = rw.F2lam[(S + i) * n + S + j];
+      const double f = rw.F2lam[i * n + j];
       if (f == 0.0) continue;
       double hbh = 0.0;
       for (int a = 0; a < NQ; ++a) {

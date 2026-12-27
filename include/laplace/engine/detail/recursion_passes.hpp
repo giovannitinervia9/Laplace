@@ -4,8 +4,8 @@
 // F(x) = -sum_t l_t over the leaves q_t = (eta_lin_t, z_t) of each unit, E + 1 of them, with E the linear
 // predictors. Every node value and the distrib read eta = eta_lin + e_G z, so a value's derivative in the leaf a
 // is its derivative in the predictor c(a) = a (a < E) or G (a = E, the state). The step Phi(z, u, kappa, xi)
-// declares its partials (gas_step_type); the scaled score u = K^{-d} dl/deta_G (recursion_score.hpp) and the two
-// step values are composed by the chain rule:
+// declares its partials (gas_step_type); the scaled score u = K^{-d} dl/deta_G (recursion_score.hpp), or for
+// regime2 the log-ratio of the two densities, and the two step values are composed by the chain rule:
 //   grad_q Phi   = sum_j Phi_j grad_q w_j,
 //   hess_q Phi   = sum_j Phi_j hess_q w_j + sum_jk Phi_jk grad_q w_j grad_q w_k'.
 // A (one thread per series, in order): z_1 = 0, z_{t+1} = Phi; B (one thread per unit): p_t = grad_q Phi_t and
@@ -20,6 +20,7 @@
 // (C keeps only its backward sweep), and writes the clique of S_s through pair_position.
 // The start and the level enter only z_1, Z_1 and the +1 of the level's slot in each Z update.
 
+#include <laplace/engine/detail/recursion_regime_terms.hpp>
 #include <laplace/engine/recursion_score.hpp>
 #include <laplace/engine/recursion_step.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -58,8 +59,8 @@ LAPLACE_HD void unit_forward(const row_model_view& M, const recursion_view& rv, 
   for (int j = 0; j < P; ++j) th[j] = val[M.param_value[j]].v;
 }
 
-// the unit's log-density and its derivatives in eta to order K (in out.d1 .. out.dK)
-template <int E, int P, int K, class D>
+// the unit's log-density and its derivatives in eta to order T (in out.d1 .. out.dT, T <= K)
+template <int E, int P, int K, int T = K, class D>
 LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const D& d, double y, const leaf_value<E, K>* val,
                                    leaf_value<E, K>& out) {
   const leaf_value<E, K>* pin[P];
@@ -67,16 +68,16 @@ LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const D& d, double y
   const double f = detail_rows::log_density(d, y);
   const auto l1 = detail_rows::log_density_d1(d, y);
   chain_rule_d1<E, P>(pin, l1.v, out);
-  if constexpr (K >= 2) {
+  if constexpr (T >= 2) {
     const auto l2 = detail_rows::log_density_d2(d, y);
     chain_rule_d2<E, P>(pin, l1.v, l2.v, out);
-    if constexpr (K >= 3) {
+    if constexpr (T >= 3) {
       const auto l3 = detail_rows::log_density_d3(d, y);
       chain_rule_d3<E, P>(pin, l1.v, l2.v, l3.v, out);
-      if constexpr (K >= 4) {
+      if constexpr (T >= 4) {
         const auto l4 = detail_rows::log_density_d4(d, y);
         chain_rule_d4<E, P>(pin, l1.v, l2.v, l3.v, l4.v, out);
-        if constexpr (K >= 5) {
+        if constexpr (T >= 5) {
           const auto l5 = detail_rows::log_density_d5(d, y);
           chain_rule_d5<E, P>(pin, l1.v, l2.v, l3.v, l4.v, l5.v, out);
         }
@@ -90,7 +91,8 @@ LAPLACE_HD int sorted_pair(int a, int b, int n) { return a <= b ? packed_pair(a,
 
 // The step's inputs w = (z, u, kappa, xi) and their gradients in the E + 1 leaves (dw[j][a]); with Hess, their
 // Hessians packed on sorted leaf pairs (hw[j][.]). u, du (E) and hu (E(E + 1)/2 packed, with Hess) are the scaled
-// score and its derivatives in the E predictors (recursion_score.hpp); val holds the walk's values.
+// score (or, for regime2, the log-ratio of the two densities) and its derivatives in the E predictors
+// (recursion_score.hpp, recursion_regime_terms.hpp); val holds the walk's values.
 template <int E, int K, bool Hess>
 LAPLACE_HD void step_inputs(const recursion_view& rv, double z, double u, const double* du, const double* hu,
                             const leaf_value<E, K>* val, double* w, double (*dw)[E + 1],
@@ -232,12 +234,18 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           unit_forward<E, P, 1>(M, rv, x, i, z, xl, val, th);
           const double* rec = &M.unit_record(i, 0);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-          fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
           const leaf_value<E, 1>* pin[P];
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-          double u;
-          const bool ok =
-              scaled_score<E, P, 0>(rv.score_power, rv.state_predictor, d, pin, out, u, nullptr, nullptr, sw);
+          double u = 0.0;
+          bool ok = true;
+          if (rv.step == 3) {
+            if constexpr (regime_mixture_states<D>() == 2) {
+              fs -= regime2_log_ratio<E, P, 0>(d, rec[0], z, pin, u, nullptr, nullptr, nullptr, nullptr);
+            }
+          } else {
+            fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
+            ok = scaled_score<E, P, 0>(rv.score_power, rv.state_predictor, d, pin, out, u, nullptr, nullptr, sw);
+          }
           if (!ok) {
             fs += Kokkos::Experimental::infinity_v<double>;
             break;
@@ -262,11 +270,18 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
         unit_forward<E, P, 2>(M, rv, x, i, z, xl, val, th);
         const double* rec = &M.unit_record(i, 0);
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-        (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-        double u, du[E];
-        (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
+        double u = 0.0, du[E] = {};
+        if (rv.step == 3) {
+          if constexpr (regime_mixture_states<D>() == 2) {
+            (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
+            (void)regime2_log_ratio<E, P, 1>(d, rec[0], z, pin, u, du, nullptr, nullptr, nullptr);
+          }
+        } else {
+          (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+          (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
+        }
         double w[4], dw[4][NQ], f1[4];
         double (*hw)[NQP] = nullptr;
         step_inputs<E, 2, false>(rv, z, u, du, nullptr, val, w, dw, hw);
@@ -335,14 +350,31 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
   unit_forward<E, P, K>(M, rv, x, i, z, xl, val, th);
   const double* rec = &M.unit_record(i, 0);
   const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-  const double l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+  double l = 0.0;
+  if constexpr (observed) {
+    if (rv.step == 3) {
+      if constexpr (regime_mixture_states<D>() == 2) {
+        l = unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out);
+      }
+    } else {
+      l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    }
+  } else {
+    l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+  }
   for (int q = 0; q < NQ; ++q) g[q] = -out.d1[leaf_predictor(q, E, G)];
   if constexpr (want_h) {
     if constexpr (observed) {
       const leaf_value<E, K>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-      double u, du[E], hu[E * (E + 1) / 2], sw[scaled_score_ws_doubles(E, P)];
-      (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
+      double u = 0.0, du[E] = {}, hu[E * (E + 1) / 2] = {}, sw[scaled_score_ws_doubles(E, P)];
+      if (rv.step == 3) {
+        if constexpr (regime_mixture_states<D>() == 2) {
+          (void)regime2_log_ratio<E, P, 2>(d, rec[0], z, pin, u, du, hu, nullptr, nullptr);
+        }
+      } else {
+        (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
+      }
       double w[4], dw[4][NQ], hw[4][NQP], f1[4], f2[10];
       step_inputs<E, K, true>(rv, z, u, du, hu, val, w, dw, hw);
       detail_step::scalar_d1(rv.step, w, f1);
@@ -653,8 +685,9 @@ void assemble_recursive_at(const row_model& m, const D& instance, const xview& x
   }
 }
 
-// regime2 reads the score of the state's predictor as the filtered probability less its prior: the law must be a
-// two-component finite mixture whose last parameter (its log-ratio coordinate) is fed by the state's predictor alone
+// regime2 reads the two component densities and the mixture's log-ratio coordinate as the predicted log-odds: the law
+// must be a two-component finite mixture whose last parameter (its log-ratio coordinate) is fed by the state's
+// predictor alone
 template <class D>
 void check_regime2(const row_model& m) {
   if constexpr (has_mixture_components<D>) {
@@ -670,8 +703,8 @@ void check_regime2(const row_model& m) {
   refuse_recursion("regime2: the distrib must be a two-component finite mixture (finite_mixture_distrib<D, 2>)");
 }
 
-// regime reads the scores of the S state predictors as the filtered law less its prior: the law must be a finite
-// mixture of K = S + 1 components whose log-ratio coordinate k (parameter n_params - S + k) is fed by
+// regime reads the K component densities and the mixture's S log-ratio coordinates as the predicted log-ratios: the law
+// must be a finite mixture of K = S + 1 components whose log-ratio coordinate k (parameter n_params - S + k) is fed by
 // filtered_predictors[k] alone
 template <class D>
 void check_regime(const row_model& m) {
@@ -690,14 +723,6 @@ void check_regime(const row_model& m) {
   }
   refuse_recursion("regime: the distrib must be a finite mixture of K = filtered_predictors + 1 components "
                    "(finite_mixture_distrib<D, K>)");
-}
-
-// the number of states K (2 to 4) of a regime chain over D: the mixture's components, 0 when D is not a finite
-// mixture of 2 to 4 components (the outer passes compile the regime terms only for K > 0)
-template <class D>
-constexpr int regime_mixture_states() {
-  if constexpr (has_mixture_components<D>) return D::n_components >= 2 && D::n_components <= 4 ? D::n_components : 0;
-  else return 0;
 }
 
 // no pass of the vector route is compiled for distrib D at R linear predictors

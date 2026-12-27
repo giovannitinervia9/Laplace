@@ -550,27 +550,26 @@ LAPLACE_HD void logistic_derivatives(double x, double* g) {
   g[5] = v * (1.0 - v * (30.0 - 120.0 * v));
 }
 
-// What every derivative of the regime step reads at one input w = (z, s, gamma_0, gamma_1).
+// What every derivative of the regime step reads at one input w = (z, g, gamma_0, gamma_1).
 struct regime2_parts {
-  double sz[6], sz_minus, s0[6], s1[6];  // sigma^(n) at z, sigma(-z), d^n sigma(gamma_0), d^n sigma(-gamma_1)
-  double p, pbar, amb, q, qbar;          // p = s + sigma(z), 1 - p, a - b, q, 1 - q
-  double logit[6];                       // logit^(k)(q), k = 1 .. 5
+  double sz[6], s0[6], s1[6];  // sigma^(n) at z + g, d^n sigma(gamma_0), d^n sigma(-gamma_1)
+  double pbar, amb, q, qbar;   // 1 - p = sigma(-(z + g)), a - b, q, 1 - q
+  double logit[6];             // logit^(k)(q), k = 1 .. 5
 };
 
 LAPLACE_HD regime2_parts regime2_prepare(const double* w, int max_k) {
   regime2_parts r;
-  logistic_derivatives(w[0], r.sz);
+  const double v = w[0] + w[1];
+  logistic_derivatives(v, r.sz);
   logistic_derivatives(w[2], r.s0);
   logistic_derivatives(-w[3], r.s1);  // b = Gamma_10 = 1 - Gamma_11 = sigma(-gamma_1): odd orders change sign
   r.s1[1] = -r.s1[1], r.s1[3] = -r.s1[3], r.s1[5] = -r.s1[5];
-  r.sz_minus = 1.0 / (1.0 + Kokkos::exp(w[0]));
-  r.p = w[1] + r.sz[0];
-  r.pbar = r.sz_minus - w[1];
+  r.pbar = 1.0 / (1.0 + Kokkos::exp(v));
   const double a = r.s0[0], b = r.s1[0];
   const double abar = 1.0 / (1.0 + Kokkos::exp(w[2])), bbar = 1.0 / (1.0 + Kokkos::exp(-w[3]));
   r.amb = a - b;
-  r.q = r.p * a + r.pbar * b;
-  r.qbar = r.p * abar + r.pbar * bbar;
+  r.q = r.sz[0] * a + r.pbar * b;
+  r.qbar = r.sz[0] * abar + r.pbar * bbar;
   double fact = 1.0, iq = 1.0, iqb = 1.0;  // (k - 1)!, q^-k, (1 - q)^-k
   for (int k = 1; k <= max_k; ++k) {
     iq /= r.q;
@@ -581,16 +580,12 @@ LAPLACE_HD regime2_parts regime2_prepare(const double* w, int max_k) {
   return r;
 }
 
-// The partial of q over the multiset with mz z's, ms s's, n0 gamma_0's and n1 gamma_1's (total >= 1).
-LAPLACE_HD double regime2_dq(const regime2_parts& r, int mz, int ms, int n0, int n1) {
-  if (ms >= 2 || (n0 > 0 && n1 > 0) || (ms == 1 && mz > 0)) return 0.0;
-  if (n0 == 0 && n1 == 0) return ms == 1 ? r.amb : r.sz[mz] * r.amb;
-  if (n0 > 0) {
-    if (ms == 1) return r.s0[n0];
-    return mz == 0 ? r.p * r.s0[n0] : r.sz[mz] * r.s0[n0];
-  }
-  if (ms == 1) return -r.s1[n1];
-  return mz == 0 ? r.pbar * r.s1[n1] : -r.sz[mz] * r.s1[n1];
+// The partial of q over the multiset with n positions on z or g, n0 on gamma_0 and n1 on gamma_1 (total >= 1).
+LAPLACE_HD double regime2_dq(const regime2_parts& r, int n, int n0, int n1) {
+  if (n0 > 0 && n1 > 0) return 0.0;
+  if (n0 == 0 && n1 == 0) return r.sz[n] * r.amb;
+  if (n0 > 0) return r.sz[n] * r.s0[n0];
+  return (n == 0 ? r.pbar : -r.sz[n]) * r.s1[n1];
 }
 
 // One component of the derivative of order m (1 to 5) of Phi = logit(q) over the sorted inputs idx[0 .. m-1]:
@@ -603,7 +598,7 @@ LAPLACE_HD double regime2_entry(const regime2_parts& r, const int* idx, int m) {
     int c[4] = {0, 0, 0, 0};
     for (int j = 0; j < m; ++j)
       if (T & (1 << j)) ++c[idx[j]];
-    dq[T] = regime2_dq(r, c[0], c[1], c[2], c[3]);
+    dq[T] = regime2_dq(r, c[0] + c[1], c[2], c[3]);
   }
   for (int T = 1; T <= full; ++T) B[T] = dq[T];  // k = 1
   double total = r.logit[1] * B[full];
@@ -646,24 +641,27 @@ LAPLACE_HD void regime2_fill(const double* w, int m, double* f) {
  * \brief Step type descriptor for a two-state hidden Markov chain, whose state is the predicted log-odds of state 0.
  *
  * With the emissions as the components of a two-component finite mixture (distrib::finite_mixture_distrib) whose
- * log-ratio coordinate \f$u_t = \log(\pi_{t|t-1}(0) / \pi_{t|t-1}(1))\f$ is the state, the mixture's log-density is
- * the term \f$\log p(y_t \mid y_{1:t-1})\f$ of the exact log-likelihood, and the score \f$s\f$ of the log-ratio
- * coordinate gives the filtered probability \f$p = s + \sigma(u_t)\f$ of state 0, with \f$\sigma(x) = 1/(1 + e^{-x})\f$.
- * Reads four inputs \f$w = (z, s, \gamma_0, \gamma_1)\f$ (state, score, and the transition coordinates on the
- * stay chart, \f$\Gamma_{00} = \sigma(\gamma_0)\f$, \f$\Gamma_{11} = \sigma(\gamma_1)\f$; a symmetric chain feeds
- * both from one value) and computes the next state
+ * log-ratio coordinate \f$z = \log(\pi_{t|t-1}(0) / \pi_{t|t-1}(1))\f$ is the state, the mixture's log-density is
+ * the term \f$\log p(y_t \mid y_{1:t-1})\f$ of the exact log-likelihood, and the log-ratio of the two component
+ * densities \f$g = \log f_0(y_t) - \log f_1(y_t)\f$ gives the filtered probability \f$p = \sigma(z + g)\f$ of
+ * state 0, with \f$\sigma(x) = 1/(1 + e^{-x})\f$. Reads four inputs \f$w = (z, g, \gamma_0, \gamma_1)\f$ (state,
+ * log-ratio of the densities, and the transition coordinates on the stay chart, \f$\Gamma_{00} = \sigma(\gamma_0)\f$,
+ * \f$\Gamma_{11} = \sigma(\gamma_1)\f$; a symmetric chain feeds both from one value) and computes the next state
  * \f[
- * \Phi(w) = \operatorname{logit}(q), \qquad q = p\,\sigma(\gamma_0) + (1 - p)\,\sigma(-\gamma_1),
+ * \Phi(w) = \operatorname{logit}(q), \qquad q = p\,\sigma(\gamma_0) + (1 - p)\,\sigma(-\gamma_1), \qquad p = \sigma(z + g),
  * \f]
- * the predicted log-odds of state 0. Its packed partial derivatives of orders 1 to 5 follow the layout of
- * gas_step_type; every order is nonzero.
+ * the predicted log-odds of state 0. Because \f$p\f$ depends on \f$z\f$ and \f$g\f$ only through \f$z + g\f$, every
+ * derivative in \f$z\f$ equals the same derivative in \f$g\f$. The log-ratio \f$g\f$ may be \f$+\infty\f$ or
+ * \f$-\infty\f$ when a component density is zero, giving \f$p = 1\f$ or \f$p = 0\f$ with zero derivatives in \f$z\f$
+ * and \f$g\f$. Its packed partial derivatives of orders 1 to 5 follow the layout of gas_step_type; every order is
+ * nonzero.
  *
  * \see recursion_step_kind, library_step_types, distrib::finite_mixture_distrib, \ref engine_nodes_recursion
  */
 struct regime2_step_type {
   /// Step kind tag matching `recursion_step_kind::regime2`.
   static constexpr recursion_step_kind kind = recursion_step_kind::regime2;
-  /// Number of inputs \f$(z, s, \gamma_0, \gamma_1)\f$.
+  /// Number of inputs \f$(z, g, \gamma_0, \gamma_1)\f$.
   static constexpr int n_inputs = 4;
   /// Number of states.
   static constexpr int n_states = 1;
@@ -687,7 +685,7 @@ struct regime2_step_type {
 
   /**
    * \brief Evaluates \f$\Phi(w) = \log q - \log(1 - q)\f$, with \f$q\f$ and \f$1 - q\f$ formed directly.
-   * \param w Input array \f$(z, s, \gamma_0, \gamma_1)\f$ of length 4.
+   * \param w Input array \f$(z, g, \gamma_0, \gamma_1)\f$ of length 4.
    * \return Step value.
    */
   LAPLACE_HD static double value(const double* w) {
@@ -707,11 +705,14 @@ struct regime2_step_type {
 };
 
 namespace detail_regime {
-// The K-state chain (regime_step_type), K = 2 .. 4, S = K - 1. Inputs w = (z_0 .. z_{S-1}, s_0 .. s_{S-1}, gamma),
+// The K-state chain (regime_step_type), K = 2 .. 4, S = K - 1. Inputs w = (a_0 .. a_S, gamma), with
+// a_k = z_k + log f_k(y) shifted so that the largest is 0 (that of the held state, regimek_held(), has no derivative
+// index: the derivative in it is minus the sum of the others, where a state of probability near 1 cancels) and
 // gamma_{e(j,m)} for row j and column m != j in row-major order (e = j S + (m < j ? m : m - 1)).
 struct regimek_parts {
   int K = 2, S = 1;
-  double pi[4], p[4];   // predicted law pi(z) (softmax of (z, 0)), filtered law p
+  int held = 0;         // the state whose log term is held
+  double p[4];          // filtered law p = softmax(a_0 .. a_S)
   double G[4][4];       // transition matrix, rows softmax of (0 at the diagonal, -gamma_jm)
   double q[4];          // q_k = sum_j p_j G_jk
   double dlog[4][6];    // log^(j)(q_k) = (-1)^(j-1) (j-1)! q_k^-j, j = 1 .. 5
@@ -733,21 +734,26 @@ LAPLACE_HD int regimek_high_bit(int T) {
   return b;
 }
 
-LAPLACE_HD int regimek_n_inputs(int K) { return 2 * (K - 1) + K * (K - 1); }
+// the state whose log term is held: the first of the largest of a_0 .. a_{K-1}
+LAPLACE_HD int regimek_held(int K, const double* a) {
+  int c = 0;
+  for (int k = 1; k < K; ++k) c = a[k] > a[c] ? k : c;
+  return c;
+}
+
+// the state of the derivative input i (i < K - 1): the states without the held one, in increasing order
+LAPLACE_HD int regimek_input_state(int i, int held) { return i < held ? i : i + 1; }
+
+LAPLACE_HD int regimek_n_inputs(int K) { return (K - 1) + K * (K - 1); }
 
 LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
   regimek_parts r;
-  r.K = K, r.S = K - 1;
+  r.K = K, r.S = K - 1, r.held = regimek_held(K, w);
   const int S = r.S;
+  regimek_softmax(w, K, r.p);
   double a[4];
-  for (int k = 0; k < S; ++k) a[k] = w[k];
-  a[S] = 0.0;
-  regimek_softmax(a, K, r.pi);
-  double ssum = 0.0;
-  for (int k = 0; k < S; ++k) r.p[k] = w[S + k] + r.pi[k], ssum += w[S + k];
-  r.p[S] = r.pi[S] - ssum;
   for (int j = 0; j < K; ++j) {
-    for (int m = 0; m < K; ++m) a[m] = m == j ? 0.0 : -w[2 * S + j * S + (m < j ? m : m - 1)];
+    for (int m = 0; m < K; ++m) a[m] = m == j ? 0.0 : -w[K + j * S + (m < j ? m : m - 1)];
     regimek_softmax(a, K, r.G[j]);
   }
   for (int k = 0; k < K; ++k) {
@@ -765,32 +771,32 @@ LAPLACE_HD regimek_parts regimek_prepare(int K, const double* w, int max_m) {
 }
 
 // One component of the derivative of order m (1 to 5) of Phi_k = log q_k - log q_S over the sorted inputs
-// idx[0 .. m-1]. The partials of q over every subset T of the m positions come from the softmax partials of pi
-// (z positions) and of the rows of G (gamma positions of one row), by the Leibniz recursion
-// d_{T+b} pi_j = delta_{j b} d_T pi_j - sum_{U subset T} d_U pi_j d_{T \ U} pi_b (for G with the sign of -gamma);
+// idx[0 .. m-1] (i < S for the log term of regimek_input_state(i, held), S + e for gamma_e). The partials of q over every
+// subset T of the m positions come from the softmax partials of p (a positions) and of the rows of G (gamma
+// positions of one row), by the Leibniz recursion
+// d_{T+b} p_j = delta_{j b} d_T p_j - sum_{U subset T} d_U p_j d_{T \ U} p_b (for G with the sign of -gamma);
 // then d_T log q = sum_j log^(j)(q) B_j(T), B_1 = dq, B_j(T) = sum over B holding the least position of T of
 // dq(B) B_{j-1}(T \ B).
 LAPLACE_HD double regimek_entry(const regimek_parts& r, int k_out, const int* idx, int m) {
   constexpr int MM = 32;
   const int S = r.S, K = r.K;
   const int full = (1 << m) - 1;
-  int kind[5], var[5], row[5];  // 0 z, 1 s, 2 gamma; z/s index or gamma column; gamma row
+  int kind[5], var[5], row[5];  // 0 term a, 1 gamma; term index or gamma column; gamma row
   for (int i = 0; i < m; ++i) {
     const int v = idx[i];
-    if (v < S) kind[i] = 0, var[i] = v, row[i] = -1;
-    else if (v < 2 * S) kind[i] = 1, var[i] = v - S, row[i] = -1;
+    if (v < S) kind[i] = 0, var[i] = regimek_input_state(v, r.held), row[i] = -1;
     else {
-      const int e = v - 2 * S, j = e / S, c = e % S;
-      kind[i] = 2, row[i] = j, var[i] = c < j ? c : c + 1;
+      const int e = v - S, j = e / S, c = e % S;
+      kind[i] = 1, row[i] = j, var[i] = c < j ? c : c + 1;
     }
   }
-  int zmask = 0, smask = 0, gmask = 0;
-  for (int i = 0; i < m; ++i) (kind[i] == 0 ? zmask : kind[i] == 1 ? smask : gmask) |= 1 << i;
-  // softmax partials of pi over z-only masks, of G's row over gamma masks of that row
+  int amask = 0, gmask = 0;
+  for (int i = 0; i < m; ++i) (kind[i] == 0 ? amask : gmask) |= 1 << i;
+  // softmax partials of p over a-only masks, of G's row over gamma masks of that row
   double Dz[MM][4], Dg[MM][4];
-  for (int j = 0; j < K; ++j) Dz[0][j] = r.pi[j];
+  for (int j = 0; j < K; ++j) Dz[0][j] = r.p[j];
   for (int T = 1; T <= full; ++T) {
-    if ((T & ~zmask) == 0) {
+    if ((T & ~amask) == 0) {
       int b = regimek_high_bit(T);
       const int Tp = T ^ (1 << b), vb = var[b];
       for (int j = 0; j < K; ++j) {
@@ -824,22 +830,8 @@ LAPLACE_HD double regimek_entry(const regimek_parts& r, int k_out, const int* id
   // dq over every nonempty mask, for q_{k_out} and q_S
   double dqa[MM], dqb[MM];
   for (int T = 1; T <= full; ++T) {
-    const int A = T & (zmask | smask), B = T & gmask;
-    double pa[4];  // d_A p_j
-    bool zero = false;
-    if (A & smask) {
-      if (A != (A & smask) || (A & (A - 1))) zero = true;  // an s with anything else in A, or two s's
-      else {
-        const int i = regimek_high_bit(A);
-        for (int j = 0; j < S; ++j) pa[j] = j == var[i] ? 1.0 : 0.0;
-        pa[S] = -1.0;
-      }
-    } else if (A) {
-      for (int j = 0; j < K; ++j) pa[j] = Dz[A][j];
-    } else {
-      for (int j = 0; j < K; ++j) pa[j] = r.p[j];
-    }
-    if (zero) { dqa[T] = dqb[T] = 0.0; continue; }
+    const int A = T & amask, B = T & gmask;
+    const double* pa = A ? Dz[A] : r.p;
     if (B == 0) {
       double va = 0.0, vb = 0.0;
       for (int j = 0; j < K; ++j) va += pa[j] * r.G[j][k_out], vb += pa[j] * r.G[j][S];
@@ -912,21 +904,24 @@ LAPLACE_HD void regimek_fill(int K, const double* w, int m, double* f) {
  * \brief Step type descriptor for a hidden Markov chain of \f$K\f$ states (\f$2 \le K \le 4\f$), whose state is the
  * vector of the predicted log-ratios of a \f$K\f$-component finite mixture.
  *
- * With \f$S = K - 1\f$, the state is \f$z_k = \log(\pi_{t|t-1}(k) / \pi_{t|t-1}(S))\f$, \f$k < S\f$, the
- * mixture's log-ratio coordinates (distrib::finite_mixture_distrib), and the scores \f$s_k\f$ of those coordinates
- * give the filtered law \f$p_k = s_k + \pi_k(z)\f$, \f$p_S = \pi_S(z) - \sum_k s_k\f$. Each row of the transition
- * matrix is a softmax with its diagonal entry as reference, \f$\gamma_{jm} = \log(\Gamma_{jj} / \Gamma_{jm})\f$
- * for \f$m \ne j\f$. Reads \f$n = 2S + KS\f$ inputs \f$w = (z_0, \dots, z_{S-1}, s_0, \dots, s_{S-1}, \gamma)\f$,
- * \f$\gamma\f$ row-major with the diagonal skipped, and computes
+ * With \f$S = K - 1\f$, the state is \f$z_k = \log(\pi_{t|t-1}(k) / \pi_{t|t-1}(S))\f$, \f$k < S\f$ (\f$z_S = 0\f$),
+ * the mixture's log-ratio coordinates (distrib::finite_mixture_distrib). The step reads \f$K + KS\f$ numbers
+ * \f$w = (a_0, \dots, a_S, \gamma)\f$: the \f$K\f$ log terms \f$a_k = z_k + \log f_k(y)\f$ (shifted so that the
+ * largest is 0; terms other than the largest may be \f$-\infty\f$) followed by the \f$KS\f$ transition coordinates
+ * \f$\gamma_{jm} = \log(\Gamma_{jj} / \Gamma_{jm})\f$ for \f$m \ne j\f$, row-major with the diagonal skipped, so that
+ * each row of \f$\Gamma\f$ is a softmax with its diagonal entry as reference. It forms the filtered law directly from
+ * \f$a\f$ and computes
  * \f[
- * \Phi_k(w) = \log q_k - \log q_S, \qquad q_k = \sum_j p_j \Gamma_{jk}, \qquad k < S.
+ * p = \operatorname{softmax}(a_0, \dots, a_S), \qquad q_k = \sum_j p_j \Gamma_{jk}, \qquad
+ * \Phi_k(w) = \log q_k - \log q_S, \qquad k < S.
  * \f]
- * At \f$K = 2\f$ this is regime2_step_type with \f$\gamma_0 = \gamma_{01}\f$, \f$\gamma_1 = \gamma_{10}\f$. Since
- * \f$q_k\f$ lies between the smallest and the largest entry of column \f$k\f$ of \f$\Gamma\f$, the rounding error
- * of \f$p\f$ reaches \f$\Phi\f$ and its derivatives amplified by at most that column's ratio.
- * The derivative of order \f$m\f$ is written, for each output \f$k\f$, as the sorted \f$m\f$-tuples of inputs in
- * lexicographic order (`regime_step_type::n_tuples(K, m)` of them) at `f[k * n_tuples(K, m) + t]`; every order
- * is nonzero.
+ * The relative error of \f$q_k\f$ is that of the terms' exponentials; \f$p\f$ has no subtraction, so small filtered
+ * probabilities keep their digits. The derivatives are taken in the \f$n = S + KS\f$ inputs
+ * \f$((a_k)_{k \ne c}, \gamma)\f$, in increasing order of \f$k\f$, with \f$a_c\f$ held, \f$c\f$ the first state
+ * of the largest log term (softmax does not change under a common shift, so these are the derivatives in
+ * \f$a_k - a_c\f$ and \f$\gamma\f$). The derivative of order \f$m\f$ is written, for each
+ * output \f$k\f$, as the sorted \f$m\f$-tuples of those \f$n\f$ inputs in lexicographic order
+ * (`regime_step_type::n_tuples(K, m)` of them) at `f[k * n_tuples(K, m) + t]`; every order is nonzero.
  *
  * \see recursion_step_kind, regime2_step_type, distrib::finite_mixture_distrib, \ref engine_nodes_recursion
  */
@@ -935,8 +930,8 @@ struct regime_step_type {
   static constexpr recursion_step_kind kind = recursion_step_kind::regime;
   /// Largest number of states.
   static constexpr int max_states_K = 4;
-  /// Largest number of inputs (at \f$K = 4\f$: \f$2 \cdot 3 + 4 \cdot 3\f$).
-  static constexpr int n_inputs = 18;
+  /// Largest number of derivative inputs (at \f$K = 4\f$: \f$3 + 4 \cdot 3\f$).
+  static constexpr int n_inputs = 15;
   /// Lag of the state.
   static constexpr int lag = 1;
   /// Largest derivative order provided.
@@ -948,30 +943,30 @@ struct regime_step_type {
 
   /// Declares input `j` of the step: every input is smooth and nonlinear.
   static node_input_declaration input_declaration(int j) { (void)j; return node_input_declaration{}; }
-  /// Number of inputs \f$2(K - 1) + K(K - 1)\f$.
+  /// Number of derivative inputs \f$(K - 1) + K(K - 1)\f$.
   LAPLACE_HD static int n_step_inputs(int K) { return detail_regime::regimek_n_inputs(K); }
-  /// Number of sorted \f$m\f$-tuples of inputs per output.
+  /// Number of sorted \f$m\f$-tuples of derivative inputs per output.
   LAPLACE_HD static int n_tuples(int K, int m) { return detail_regime::regimek_tuples(n_step_inputs(K), m); }
 
   /**
    * \brief Evaluates \f$\Phi_k(w) = \log q_k - \log q_S\f$ into `phi[0 .. K-2]`.
    * \param K Number of states.
-   * \param w Input array of length `n_step_inputs(K)`.
+   * \param w Input array \f$(a_0, \dots, a_S, \gamma)\f$ of length \f$K + K(K - 1)\f$.
    * \param phi Output array of length \f$K - 1\f$.
    */
   LAPLACE_HD static void value(int K, const double* w, double* phi) {
     const detail_regime::regimek_parts r = detail_regime::regimek_prepare(K, w, 0);
     for (int k = 0; k < K - 1; ++k) phi[k] = Kokkos::log(r.q[k]) - Kokkos::log(r.q[K - 1]);
   }
-  /// First partial derivatives, `f[k * n + j]`.
+  /// First partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, `f[k * n + j]`.
   LAPLACE_HD static void d1(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 1, f); }
-  /// Second partial derivatives, sorted pairs per output.
+  /// Second partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, sorted pairs per output.
   LAPLACE_HD static void d2(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 2, f); }
-  /// Third partial derivatives, sorted triples per output.
+  /// Third partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, sorted triples per output.
   LAPLACE_HD static void d3(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 3, f); }
-  /// Fourth partial derivatives, sorted quadruples per output.
+  /// Fourth partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, sorted quadruples per output.
   LAPLACE_HD static void d4(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 4, f); }
-  /// Fifth partial derivatives, sorted quintuples per output.
+  /// Fifth partial derivatives in \f$((a_k)_{k \ne c}, \gamma)\f$, sorted quintuples per output.
   LAPLACE_HD static void d5(int K, const double* w, double* f) { detail_regime::regimek_fill(K, w, 5, f); }
 };
 

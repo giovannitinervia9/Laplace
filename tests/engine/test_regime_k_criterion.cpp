@@ -92,7 +92,7 @@ TEST_CASE("engine regime: 3 states, the criterion against mpmath") {
                  eh = std::abs(H(0, 0) - d2V[0]) / std::max(1.0, std::abs(d2V[0]));
     MESSAGE("MEASURE route ", static_cast<int>(route), ": V ", v, " error ", ev, ", V' error ", eg, ", V'' error ", eh,
             ", xhat error ", ex);
-    // gcc: V 0, V' 7.2e-15 (dense, automatic) and 3.6e-15 (selected), V'' 1.1e-15, xhat 2.2e-16; V' = -0.041 is a
+    // gcc: V 0, V' 7.2e-15 (dense, automatic) and 3.6e-15 (selected), V'' 4.1e-15, xhat 2.2e-16; V' = -0.041 is a
     // difference of terms of order 1 to 10, and the routes differ from each other by as much as from the reference
     CHECK(ev <= 1e-15);
     CHECK(eg <= 2e-14);

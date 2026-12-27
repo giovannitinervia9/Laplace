@@ -6,6 +6,7 @@
 #include "recursion_outer4_common.hpp"
 
 #include <array>
+#include <limits>
 #include <map>
 #include <string>
 #include <tuple>
@@ -37,7 +38,11 @@ inline model_reference read_model(const std::string& file, const std::string& mo
   return r;
 }
 
-inline double relative_to_one(double got, double ref) { return std::fabs(got - ref) / std::max(1.0, std::fabs(ref)); }
+// infinity for a NaN, which std::max would drop from the largest error
+inline double relative_to_one(double got, double ref) {
+  const double e = std::fabs(got - ref) / std::max(1.0, std::fabs(ref));
+  return e == e ? e : std::numeric_limits<double>::infinity();
+}
 
 template <class List>
 void check_inner(const std::string& label, const le::row_model& m, const model_reference& ref, double bound) {

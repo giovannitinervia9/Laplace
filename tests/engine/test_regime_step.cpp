@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -108,29 +109,38 @@ void check_step(const double* bound) {
     s = std::max(s, std::abs(r.ref));
   }
   for (auto& [key, s] : scale)
-    if (key.second == 0) s = std::max(s, 1.0);  // the value is near 0 at a symmetric point: absolute there
+    s = std::max(s, 1.0);  // an order may be near 0 where a state is almost certain: absolute below 1, the size of the first derivatives
   double worst[6] = {0, 0, 0, 0, 0, 0}, worst_dev = 0.0;
+  std::vector<std::array<double, 6>> worst_pt(points.size() / 4, {0, 0, 0, 0, 0, 0});
   for (const auto& r : rows) {
     const int p = point_of[std::vector<double>(r.w, r.w + 4)];
     double host[126];
     step_all(r.w, host);
     const int k = order_offset[r.order] + (r.order == 0 ? 0 : packed_index(r.idx, r.order));
-    const double sc = std::max(scale[{p, r.order}], 1e-300);
+    const double s_ref = scale[{p, r.order}];
+    const double sc = s_ref > 0.0 ? s_ref : 1.0;
     const double e = std::abs(host[k] - r.ref) / sc;
     worst[r.order] = std::max(worst[r.order], e);
+    worst_pt[static_cast<std::size_t>(p)][static_cast<std::size_t>(r.order)] =
+        std::max(worst_pt[static_cast<std::size_t>(p)][static_cast<std::size_t>(r.order)], e);
     worst_dev = std::max(worst_dev, std::abs(dev[126 * p + k] - host[k]) / sc);
     CHECK(e <= bound[r.order]);
   }
   MESSAGE("MEASURE regime2 step worst per order 0..5: " << worst[0] << " " << worst[1] << " " << worst[2] << " "
                                                         << worst[3] << " " << worst[4] << " " << worst[5]
                                                         << "; device against host " << worst_dev);
+  for (std::size_t p = 0; p < worst_pt.size(); ++p) {
+    MESSAGE("MEASURE regime2 step point " << p << " worst 0..5: " << worst_pt[p][0] << " " << worst_pt[p][1] << " "
+                                          << worst_pt[p][2] << " " << worst_pt[p][3] << " " << worst_pt[p][4] << " "
+                                          << worst_pt[p][5]);
+  }
   CHECK(worst_dev <= 1e-13);
 }
 
 }  // namespace regime_step_test
 
 TEST_CASE("regime2 step: value and derivatives to order 5 against mpmath") {
-  // measured on gcc: orders 1 to 5 1.9e-16, 9.0e-16, 1.5e-15, 5.4e-15, 1.2e-15
-  const double bound[6] = {1e-15, 1e-15, 5e-15, 1e-14, 2e-14, 1e-14};
+  // gcc: 2.0e-16, 3.4e-16, 1.1e-16, 7.1e-16, 2.1e-15, 7.7e-15 for orders 0 to 5
+  const double bound[6] = {2e-15, 2e-15, 2e-15, 4e-15, 1.5e-14, 5e-14};
   regime_step_test::check_step(bound);
 }

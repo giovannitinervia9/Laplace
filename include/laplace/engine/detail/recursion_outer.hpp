@@ -384,18 +384,25 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
     unit_forward<E, P, WalkOrder>(M, rv, x, i, z, xl, val, th);
     const double* rec = &M.unit_record(i, 0);
     const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-    (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
-
     const leaf_value<E, WalkOrder>* pin[P];
     for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-    double u, du[E], hu[E * (E + 1) / 2], u3[ET];
-    double u4[Order4 ? EQ : 1];
-    const bool ok2 = scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
-    bool ok = ok2 && scaled_score_d3<E, P>(rv.score_power, G, d, pin, out, u3, sw3);
-    if constexpr (Order4) {
-      ok = ok && scaled_score_d4<E, P>(rv.score_power, G, d, pin, out, u4, sw3);
+    double u = 0.0, du[E] = {}, hu[E * (E + 1) / 2] = {}, u3[ET] = {};
+    double u4[Order4 ? EQ : 1] = {};
+    bool ok = true;
+    if (rv.step == 3) {
+      if constexpr (regime_mixture_states<D>() == 2) {
+        (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
+        (void)regime2_log_ratio<E, P, Order4 ? 4 : 3>(d, rec[0], z, pin, u, du, hu, u3, u4);
+      }
     } else {
-      (void)u4;
+      (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+      const bool ok2 = scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
+      ok = ok2 && scaled_score_d3<E, P>(rv.score_power, G, d, pin, out, u3, sw3);
+      if constexpr (Order4) {
+        ok = ok && scaled_score_d4<E, P>(rv.score_power, G, d, pin, out, u4, sw3);
+      } else {
+        (void)u4;
+      }
     }
     if (!ok) {
       const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
