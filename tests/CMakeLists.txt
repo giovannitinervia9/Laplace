@@ -944,6 +944,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
+    model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
     model/test_fit_plateau.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)

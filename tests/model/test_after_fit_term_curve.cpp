@@ -179,3 +179,28 @@ TEST_CASE("term_table: what is refused, and a fit that has not converged has no 
   CHECK(std::isfinite(t.numbers("estimate")[0]));
   CHECK(std::isnan(t.numbers("standard_error")[0]));
 }
+
+TEST_CASE("term_table: no error for a curve whose constant is on the criterion") {
+  et::rng r(16);
+  numbers y, x;
+  for (int i = 0; i < 150; ++i) x.push_back(r.unif()), y.push_back(std::sin(5.0 * x.back()) + (0.2 + 0.3 * x.back()) * r.norm());
+  lm::data_table t;
+  t.add_column("y", y);
+  t.add_column("x", x);
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 8});
+  m.parameter("sigma") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 6});
+  const lm::fitted_model f = lm::fit(m, t);
+  REQUIRE(f.certificate().state != lm::certificate_state::not_converged);
+  const lm::result_table known = f.term_table("sigma", term_with(f, "sigma", "basis[1]"), t);
+  const lm::result_table curve = f.term_table("mu", term_with(f, "mu", "basis[1]"), t);
+  REQUIRE(known.row_count() == 150);
+  for (std::size_t i = 0; i < 150; ++i) {
+    CHECK(std::isfinite(known.numbers("estimate")[i]));
+    CHECK(std::isnan(known.numbers("standard_error")[i]));
+    CHECK(!known.text("no_error_because")[i].empty());
+    CHECK(curve.numbers("standard_error")[i] > 0.0);
+    CHECK(curve.text("no_error_because")[i].empty());
+  }
+}

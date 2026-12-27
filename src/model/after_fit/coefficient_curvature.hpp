@@ -5,7 +5,9 @@
 
 #include <laplace/sparse/sparse_ldlt.hpp>
 
+#include <cstddef>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace laplace::model::detail_fit {
@@ -25,6 +27,9 @@ class coefficient_curvature {
   std::vector<char> left_out_;
   sparse::sparse_ldlt factor_;
 };
+
+// The weights on the coordinates of the engine that give coefficient j as coefficient_table() shows it.
+std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_data& fit, std::size_t j);
 
 // The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
 // added where one of the coefficients is among them.

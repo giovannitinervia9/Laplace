@@ -172,6 +172,28 @@ struct term_rows_builder {
   }
 };
 
+// Why the standard error of a smooth, with the numbers on the criterion taken as known, would have no meaning; empty: it has
+// one. With the constant known, it depends on which function of the basis was left out for it.
+std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_term& term) {
+  const auto s = std::ranges::find_if(f.lowered.smooths, [&](const lowered_smooth& one) {
+    return one.equation == term.equation && one.term == term.term;
+  });
+  if (s == f.lowered.smooths.end()) return {};
+  const auto read_by_smooth = [&](const std::string& column) {
+    return column == s->by || std::ranges::any_of(s->margins, [&](const lowered_margin& m) { return m.column == column; });
+  };
+  for (const lowered_term& other : f.lowered.terms) {
+    if (other.equation != term.equation || other.grouping >= 0 || !other.source) continue;
+    const auto* linear = std::get_if<linear_content>(&other.source->content);
+    const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
+    if (!constant && !(linear && std::ranges::any_of(linear->columns, read_by_smooth))) continue;
+    for (int j = other.first; j < other.first + other.count; ++j)
+      if (f.roles[static_cast<std::size_t>(j)] == coordinate_role::on_criterion)
+        return "the curve and the term " + quoted(other.term) + " share a part, and the coefficient of that term is on the criterion";
+  }
+  return {};
+}
+
 }  // namespace
 
 namespace detail_fit {
@@ -253,7 +275,12 @@ result_table fitted_model::term_table(const std::string& equation, const std::st
     estimate.push_back(v);
   }
   numbers error = detail_fit::standard_errors(f, rows);
-  return result_table({{"estimate", std::move(estimate)}, {"standard_error", std::move(error)}});
+  const std::string why = curve_part_on_criterion(f, t);
+  if (!why.empty()) std::ranges::fill(error, nan);
+  texts because(error.size(), why);
+  return result_table({{"estimate", std::move(estimate)},
+                       {"standard_error", std::move(error)},
+                       {"no_error_because", std::move(because)}});
 }
 
 }  // namespace laplace::model

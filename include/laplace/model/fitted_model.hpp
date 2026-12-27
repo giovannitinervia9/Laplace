@@ -229,22 +229,29 @@ class fitted_model {
   /// \brief What the library chose in the model and that the description does not say, such as the interval of a smooth or a
   /// coefficient held at zero.
   const std::vector<lowering_decision>& lowering_decisions() const;
-  /// \brief The covariance of the integrated coefficients, as coefficient_table() shows them.
+  /// \brief The covariance of the coefficients, as coefficient_table() shows them.
   ///
-  /// `names` has the columns `equation`, `term` and `label`. The numbers on the criterion are taken as known. A
-  /// coefficient without a standard error in coefficient_table() has NaN.
+  /// `names` has the columns `equation`, `term` and `label`. With `covariance_kind::conditional` it is that of
+  /// the integrated coefficients, and the numbers on the criterion are taken as known. With
+  /// `covariance_kind::with_criterion_uncertainty` it is one matrix of the integrated coefficients and of those on the
+  /// criterion: with \f$P\f$ the conditional one, zero for a coefficient on the criterion, \f$W\f$ criterion_covariance() and
+  /// \f$J\f$ the derivative of the coefficients in the numbers on the criterion, it is \f$P + J W J^\top\f$. The two are
+  /// equal when nothing is on the criterion. A coefficient without a standard error in coefficient_table() has NaN.
   /// \param kind What is taken as known.
   /// \param terms The terms, as coefficient_table() names them, in any equation; empty: all.
-  /// \throw laplace::model::model_error If the fit has not converged, if the coefficients asked for are all held or on the
-  ///   criterion, or if a sum of coefficients is at a kink (code `not_applicable`); for an unknown term (`unknown_name`);
-  ///   for a matrix that does not fit in memory (`capacity_exceeded`).
+  /// \throw laplace::model::model_error If the fit has not converged, if the coefficients asked for are all held or, with
+  ///   `conditional`, on the criterion, if a sum of coefficients is at a kink, or if `with_criterion_uncertainty` lacks the
+  ///   mode derivative or criterion_covariance() (code `not_applicable`); for an unknown term (`unknown_name`); for a matrix that does not fit
+  ///   in memory (`capacity_exceeded`).
   named_covariance covariance(covariance_kind kind = covariance_kind::conditional, const std::vector<std::string>& terms = {}) const;
   /// \brief The covariance of the numbers on the criterion: the hyperparameters on their free scale, then the coefficients.
   ///
   /// `names` has the columns `equation`, `term` and `name`. A hyperparameter that several blocks share has the names of the
-  /// first. An estimate at the end of its domain has NaN, and the others are computed without it.
-  /// \throw laplace::model::model_error If the fit has not converged, has nothing on the criterion, or has a second
-  ///   derivative of the criterion without an inverse (code `not_applicable`).
+  /// first. A coefficient is the one that coefficient_table() shows, as in covariance(): the constant of an equation with
+  /// smooths is that of the curves with mean zero. An estimate at the end of its domain has NaN, and the others are computed
+  /// without it; such a constant has NaN too when the fit lacks the mode derivative.
+  /// \throw laplace::model::model_error If the fit has not converged, has nothing on the criterion, has a second derivative
+  ///   of the criterion without an inverse, or has such a constant and a sum of coefficients at a kink (code `not_applicable`).
   named_covariance criterion_covariance() const;
   /// \brief The law of each row of the data of the fit, one row for each of them, in their order; NaN for a row that the
   ///   fit did not use.
@@ -263,10 +270,14 @@ class fitted_model {
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
   /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.
   ///
-  /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link. A smooth
+  /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link, and
+  /// `no_error_because`, a text. A smooth
   /// without a factor and without a multiplier has mean zero over the rows of the fit when coefficient_table() shows a
   /// constant beside it, so that the curves and that constant add up. The standard error follows the rule of
-  /// coefficient_table(), and is NaN where a coefficient of the row has none.
+  /// coefficient_table(), and is NaN where a coefficient of the row has none. It is NaN on every row of a smooth, and
+  /// `no_error_because` says why, when the criterion holds a coefficient that shares a part with the curve: the constant
+  /// for which a function of the basis was left out, or a linear term in a variable of the smooth. With that coefficient
+  /// taken as known, the error would depend on which function was left out.
   /// \param equation The equation, as coefficient_table() names it.
   /// \param term The term, as coefficient_table() names it: a linear term, a penalized one or a smooth.
   /// \param grid The columns that the term reads; `argument` for a smooth of a value of the model. Other columns are not read.

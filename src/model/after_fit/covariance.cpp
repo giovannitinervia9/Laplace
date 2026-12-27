@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <new>
+#include <numeric>
 #include <set>
 #include <string>
 #include <utility>
@@ -77,6 +78,14 @@ std::vector<double> coefficient_curvature::inverse_times(std::vector<double> w) 
   return w;
 }
 
+std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_data& f, std::size_t j) {
+  std::vector<std::pair<std::size_t, double>> w{{j, f.lowered.coordinates[j].negated ? -1.0 : 1.0}};
+  for (const centred_intercept& c : f.centred)
+    if (static_cast<std::size_t>(c.coordinate) == j)
+      for (const auto& [i, mean] : c.means) w.emplace_back(static_cast<std::size_t>(i), mean);
+  return w;
+}
+
 }  // namespace detail_fit
 
 named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms) const {
@@ -84,8 +93,9 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
   refuse_break_points(f, "the covariance of the integrated coefficients",
                       "`criterion_covariance()` has that of the shared coefficients and of the hyperparameters");
   check_converged(f);
-  if (kind != covariance_kind::conditional)
-    refuse("a covariance with the uncertainty of the numbers on the criterion is not computed in this version",
+  const bool with_u = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
+  if (with_u && (f.mode_derivative.empty() || f.criterion_covariance.empty()))
+    refuse("the fit lacks the mode derivative or the covariance of the numbers on the criterion",
            "Ask for `covariance_kind::conditional`");
   const texts& term = f.coefficients.text("term");
   for (const std::string& t : terms)
@@ -100,37 +110,50 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
   numbers error;  // the standard errors of the table
   for (std::size_t j = 0; j < f.x.size(); ++j) {
     const lowered_coordinate& c = f.lowered.coordinates[j];
-    if (f.roles[j] != coordinate_role::integrated) continue;
+    // the derivative of the mode has a unit row for a coordinate on the criterion
+    if (f.roles[j] != coordinate_role::integrated && !(with_u && f.roles[j] == coordinate_role::on_criterion)) continue;
     if (!terms.empty() && std::ranges::find(terms, c.term) == terms.end()) continue;
     asked.push_back(j), error.push_back(f.coefficients.numbers("standard_error")[j]);
     equations.push_back(c.equation), names.push_back(c.term), labels.push_back(c.label);
   }
   if (asked.empty())
-    refuse("none of the coefficients asked for is integrated: they are held or on the criterion",
-           "`criterion_covariance()` has those on the criterion");
+    refuse(with_u ? "the coefficients asked for are held, so they have no covariance"
+                  : "none of the coefficients asked for is integrated: they are held or on the criterion",
+           with_u ? "" : "`covariance_kind::with_criterion_uncertainty` has those on the criterion too");
 
-  // the coefficients of the description: a centred constant is a sum of coordinates, a move between states minus one
-  const auto as_shown = [&](std::size_t j) {
-    std::vector<std::pair<std::size_t, double>> w{{j, f.lowered.coordinates[j].negated ? -1.0 : 1.0}};
-    for (const centred_intercept& c : f.centred)
-      if (static_cast<std::size_t>(c.coordinate) == j)
-        for (const auto& [i, mean] : c.means) w.emplace_back(static_cast<std::size_t>(i), mean);
-    return w;
-  };
   const std::size_t n = asked.size();
   named_covariance out{result_table({{"equation", equations}, {"term", names}, {"label", labels}}), square(n)};
   const auto exists = [&](std::size_t a) { return !std::isnan(error[a]); };
   if (std::ranges::all_of(error, [](double e) { return std::isnan(e); })) return out;
   const detail_fit::coefficient_curvature curvature(f);
+  std::vector<std::vector<std::pair<std::size_t, double>>> weights(n);
+  for (std::size_t a = 0; a < n; ++a)
+    if (exists(a)) weights[a] = detail_fit::shown_weights(f, asked[a]);
+  std::vector<numbers> slopes, w_slopes;
+  if (with_u) {
+    const std::size_t N = f.x.size(), A = f.u.size();
+    slopes.resize(n), w_slopes.resize(n);
+    for (std::size_t a = 0; a < n; ++a) {
+      if (!exists(a)) continue;
+      slopes[a].assign(A, 0.0);
+      for (std::size_t r = 0; r < A; ++r)
+        for (const auto& [j, v] : weights[a]) slopes[a][r] += v * f.mode_derivative[r * N + j];
+      w_slopes[a].assign(A, 0.0);
+      for (std::size_t r = 0; r < A; ++r)
+        for (std::size_t c = 0; c < A; ++c) w_slopes[a][r] += f.criterion_covariance[c * A + r] * slopes[a][c];
+    }
+  }
   for (std::size_t a = 0; a < n; ++a) {
     if (!exists(a)) continue;
     numbers w(f.x.size(), 0.0);
-    for (const auto& [j, v] : as_shown(asked[a])) w[j] += v;
+    for (const auto& [j, v] : weights[a]) w[j] += v;
     const numbers p = curvature.inverse_times(std::move(w));
     for (std::size_t b = 0; b <= a; ++b) {
       if (!exists(b)) continue;
       double c = 0.0;
-      for (const auto& [j, v] : as_shown(asked[b])) c += v * p[j];
+      for (const auto& [j, v] : weights[b]) c += v * p[j];
+      if (with_u)
+        for (std::size_t r = 0; r < f.u.size(); ++r) c += slopes[b][r] * w_slopes[a][r];
       out.values[a * n + b] = out.values[b * n + a] = c;
     }
   }
@@ -153,16 +176,60 @@ named_covariance fitted_model::criterion_covariance() const {
     const lowered_coordinate& c = f.lowered.coordinates[static_cast<std::size_t>(j)];
     equation.push_back(c.equation), term.push_back(c.term), name.push_back(c.label);
   }
-  named_covariance out{result_table({{"equation", equation}, {"term", term}, {"name", name}}), f.criterion_covariance};
-  const std::size_t n = f.u.size(), first = n - f.on_criterion.size();
-  for (std::size_t k = 0; k < f.on_criterion.size(); ++k) {
-    if (!f.lowered.coordinates[static_cast<std::size_t>(f.on_criterion[k])].negated) continue;
-    for (std::size_t b = 0; b < n; ++b) out.values[(first + k) * n + b] *= -1.0, out.values[b * n + first + k] *= -1.0;
-  }
+  const std::size_t n = f.u.size(), N = f.x.size(), first = n - f.on_criterion.size();
+  // A coefficient as coefficient_table() shows it: a constant beside smooths is a sum of coordinates, w'x, that moves with
+  // u by J'w and has the variance w'Pw with u known.
+  std::vector<char> exists(n, 1);
+  std::vector<numbers> in_u(n, numbers(n, 0.0));
+  std::vector<std::pair<std::size_t, numbers>> sums;  // the place of such a constant, and w
   for (std::size_t a = 0; a < n; ++a) {
-    if (f.criterion_covariance[a * (n + 1)] != 0.0) continue;  // zero: at the end of its domain
-    for (std::size_t b = 0; b < n; ++b) out.values[a * n + b] = out.values[b * n + a] = nan;
+    exists[a] = f.criterion_covariance[a * (n + 1)] != 0.0;  // zero: at the end of its domain
+    in_u[a][a] = 1.0;
   }
+  for (std::size_t k = 0; k < f.on_criterion.size(); ++k) {
+    const std::size_t a = first + k;
+    const auto shown = detail_fit::shown_weights(f, static_cast<std::size_t>(f.on_criterion[k]));
+    if (shown.size() == 1) {
+      in_u[a][a] = shown.front().second;
+      continue;
+    }
+    exists[a] = exists[a] && !f.mode_derivative.empty();
+    if (!exists[a]) continue;
+    numbers w(N, 0.0);
+    for (const auto& [j, v] : shown) w[j] += v;
+    for (std::size_t b = 0; b < n; ++b) {
+      in_u[a][b] = 0.0;
+      for (const auto& [j, v] : shown) in_u[a][b] += v * f.mode_derivative[b * N + j];
+    }
+    sums.emplace_back(a, std::move(w));
+  }
+  named_covariance out{result_table({{"equation", equation}, {"term", term}, {"name", name}}), numbers(n * n, 0.0)};
+  for (std::size_t a = 0; a < n; ++a) {
+    numbers row(n, 0.0);
+    for (std::size_t c = 0; c < n; ++c)
+      if (in_u[a][c] != 0.0)
+        for (std::size_t b = 0; b < n; ++b) row[b] += in_u[a][c] * f.criterion_covariance[b * n + c];
+    for (std::size_t b = 0; b <= a; ++b) {
+      double v = 0.0;
+      for (std::size_t c = 0; c < n; ++c) v += row[c] * in_u[b][c];
+      out.values[a * n + b] = out.values[b * n + a] = v;
+    }
+  }
+  if (!sums.empty()) {
+    const detail_fit::coefficient_curvature curvature(f);
+    for (const auto& [a, w] : sums) {
+      const numbers p = curvature.inverse_times(w);
+      for (const auto& [b, other] : sums) {
+        if (b > a) continue;
+        const double v = std::inner_product(p.begin(), p.end(), other.begin(), 0.0);
+        out.values[a * n + b] += v;
+        if (a != b) out.values[b * n + a] += v;
+      }
+    }
+  }
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t b = 0; b < n; ++b)
+      if (!exists[a] || !exists[b]) out.values[a * n + b] = nan;
   return out;
 }
 
