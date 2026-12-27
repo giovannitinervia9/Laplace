@@ -2794,9 +2794,11 @@ LAPLACE_HD void log_and_normalized(int k, int N, bool exp, double* c, double* m)
   for (int n = 1; n <= N; ++n) {
     for (int q = 0; q < n; ++q) t[q] = 0;
     int pos = tuples_upto(k, n - 1);
+    // n <= mvn_trunc_max_order, the size of t, a and b: written in the bound, where the compiler sees it
+    const int n_splits = (1 << (n < mvn_trunc_max_order ? n - 1 : mvn_trunc_max_order - 1)) - 1;
     do {
       double v = 0.0;
-      for (int s = 0; s < (1 << (n - 1)) - 1; ++s) {
+      for (int s = 0; s < n_splits; ++s) {
         int na = 0, nb = 0;
         a[na++] = t[0];
         for (int q = 1; q < n; ++q) {

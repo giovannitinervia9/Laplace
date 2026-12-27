@@ -679,7 +679,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
     const int L = map.base.width(i);
     const int NQP = cols.NQP;
     const int p_lags = rv.score_lags;
-    const int n_u = rv.n_scores;
+    const int n_u = E == 1 ? 1 : rv.n_scores;  // n_scores <= E: with E = 1 the joint score is not compiled
     const int n_in = S + n_u + n_theta;
     double* const xl = ws;
     double* const Kt = xl + Ll;

@@ -306,7 +306,7 @@ LAPLACE_HD constexpr int recursion_vector_series_doubles(int m, int L, int E, in
   return L + m * (2 + E + n_theta + S) + (want_h ? m * (m + 1) / 2 : 0);
 }
 
-inline void refuse_recursion(const std::string& why) {
+[[noreturn]] inline void refuse_recursion(const std::string& why) {
   throw std::invalid_argument("build_row_model: recursion: " + why);
 }
 

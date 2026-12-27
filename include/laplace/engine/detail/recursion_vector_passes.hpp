@@ -150,7 +150,7 @@ LAPLACE_HD void joint_unit_forward(const row_model_view& M, const recursion_view
 template <int E, int P, int Order, class D, class Val>
 LAPLACE_HD bool joint_scores(const recursion_view& rv, const D& d, const Val* const* pin, const Val& out, double* u,
                              double* du, double* hu, double* sw) {
-  if (rv.n_scores == 1) {
+  if (E == 1 || rv.n_scores == 1) {  // n_scores <= E: with E = 1 the joint score is not compiled
     return scaled_score<E, P, Order>(rv.score_power, rv.score_predictor[0], d, pin, out, u[0],
                                      Order >= 1 ? du : nullptr, Order >= 2 ? hu : nullptr, sw);
   }

@@ -152,10 +152,13 @@ struct rect_log_table {
     double* const f = w;
     double* const M = f + mn::tuples_upto(k, N);
     math::log_mvn_rect_derivs(k, N, lo, hi, V, f, M + size());
-    int t[5], s[10], A[5], B[5];
+    constexpr int max_order = 5;
+    int t[max_order], s[2 * max_order], A[max_order], B[max_order];
     for (int r = 1; r <= n; ++r) {
       for (int q = 0; q < r; ++q) t[q] = 0;
       int pos = mn::tuples_upto(m, r - 1);
+      // r <= max_order, the size of the arrays: written in the bound, where the compiler sees it
+      const int n_splits = (1 << (r < max_order ? r - 1 : max_order - 1)) - 1;
       do {
         int len = 0;
         double c = 1.0;
@@ -175,7 +178,7 @@ struct rect_log_table {
         M[pos] = c * f[mn::tuples_upto(k, len - 1) + mn::tuple_rank(k, len, s)];
         // the first index stays in the block of the cumulant
         double v = M[pos];
-        for (int S = 0; S < (1 << (r - 1)) - 1; ++S) {
+        for (int S = 0; S < n_splits; ++S) {
           int na = 1, nb = 0;
           A[0] = t[0];
           for (int q = 1; q < r; ++q) ((S >> (q - 1)) & 1 ? A[na++] : B[nb++]) = t[q];
