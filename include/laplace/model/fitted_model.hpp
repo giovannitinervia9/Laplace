@@ -355,10 +355,26 @@ class fitted_model {
   /// \param grid The columns that the term reads, with those of the equations of its break-points; `argument` for a smooth of a value of the model. Other columns are not read.
   /// \param kind What the standard error takes as known; when it is empty, the kind of coefficient_table().
   /// \throw laplace::model::model_error For an unknown equation or term (code `unknown_name`); for a term of another kind
-  ///   or with a matrix (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
+  ///   (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
   ///   value or infinite, or with a level that has no coefficients (`unknown_label`).
   result_table term_table(const std::string& equation, const std::string& term, const data_table& grid,
                           std::optional<covariance_kind> kind = {}) const;
+  /// \brief The sum of what several terms of one equation add to its value, a row for each row of a grid.
+  ///
+  /// The estimate is the sum of those of the terms, as term_table() has them, and the standard error is that of the
+  /// sum: it has the covariances between the terms. An example is \f$b z + d (z - \psi)_+\f$, a line with the change of its slope.
+  /// In a sum of two terms or more the constant of the equation, `intercept`, can be one of them. With all the terms of an equation
+  /// the sum is the linear predictor of predict(). The terms may read different columns, and each row of the grid has a value
+  /// of each. With `conditional` a smooth and a coefficient on the criterion that shares a part with it have a standard error
+  /// together. There is no standard error when one of the terms has none for another reason.
+  /// \param equation The equation, as coefficient_table() names it.
+  /// \param terms The terms, each once; the table of one term is term_table().
+  /// \param grid The columns that the terms read.
+  /// \param kind What the standard error takes as known; when it is empty, the kind of coefficient_table().
+  /// \throw laplace::model::model_error What term_table() throws; without terms (code `missing_statement`), and for a term
+  ///   named twice (`duplicate_name`).
+  result_table term_sum_table(const std::string& equation, const std::vector<std::string>& terms, const data_table& grid,
+                              std::optional<covariance_kind> kind = {}) const;
   /// \brief The effective degrees of freedom: a row for each term, and a last row `total`.
   ///
   /// Columns: `equation`, `term`, `coefficients`, those not held; `degrees_of_freedom`, with the numbers on the criterion

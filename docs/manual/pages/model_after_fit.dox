@@ -200,13 +200,27 @@ for a smooth without a factor and without a multiplier in an equation whose cons
 
 The standard error is the square root of \f$w^\top C w\f$, with \f$w\f$ the row above and \f$C\f$ the matrix of `covariance()` of the kind asked for. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
 
+A linear or penalized term with a matrix of columns has its value on a grid that has the matrix, with as many columns as in the fit.
+
+`term_sum_table()` gives the sum of several terms of one equation, with the standard error of the sum:
+
+\code{.cpp}
+lm::data_table grid;
+grid.add_column("z", std::vector<double>{0.0, 5.0, 10.0});
+const lm::result_table line = f.term_sum_table("mu", {"linear(z)", "break_point(z)"}, grid);  // the same columns
+\endcode
+
+The row \f$w\f$ is the sum of the rows of the terms, so \f$w^\top C w\f$ has the covariances between them, which the standard errors of the single terms do not. The grid needs the columns of every term, and the terms may read different ones. The constant, `intercept`, can be a term of a sum. A smooth and a linear term in the same variable give the curve with mean zero over the rows of the fit plus the line \f$b z\f$, with \f$b\f$ the coefficient that `coefficient_table()` shows; with the constant too, the sum is the value of the equation, as `predict()` gives it, if there are no other terms.
+
+With `covariance_kind::conditional` a smooth beside a constant or a linear term on the criterion that shares a part with it has no standard error alone, and has one in a sum that contains that term.
+
 A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page".
 
 ## Refusals
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant, of the effects of a grouping, of a formula, of a named curve or of a matrix of columns; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with a break-point term (\ref model_break_points "Fitting a model with break-points") |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |

@@ -24599,3 +24599,11 @@ A row that reads a coefficient on the criterion has J W J' under the conditional
 **Tests.** Against derivatives of `predict()` by differences of fourth order in the coefficients of the fit, and a matrix P inverted in the test: the largest relative differences are 5.9e-13 for the derivatives of the engine and 9.1e-12 for the standard errors, over effects of a grouping, smooths, a constant on the criterion, a curve, smooths of a value and of a curve, correlations, weights of components and categories in order. For the average subject of a fit with break-points by subject the reference is written from the covariance of the shared coefficients, within 2.8e-17.
 
 **Open.** The break-points of one subject have no error: it needs the covariance of the effects of the subject with the shared coefficients.
+
+## The curve of the sum of several terms (2026-12-27)
+
+**What.** `term_sum_table()` in `src/model/after_fit/term_curve.cpp`; `term_table()` is its case with one term. The weights of the terms in the coefficients are added row by row before the standard error, sqrt(w' C w), so the covariances between the terms are in it. A break-point term adds its derivatives at the estimates, with the place of a slope among the coefficients. A smooth beside a coefficient on the criterion that shares a part with it has a conditional error when that coefficient is in the sum.
+
+**Matrices.** A linear or penalized term with a matrix has a curve on a grid that has the matrix: a coefficient for each column. This is what the position of a break-point with the contrasts of a factor needs.
+
+**Tests.** With all the terms of the equation the sum is the linear predictor of `predict()`, estimate and error, within 5e-16. The same column as a matrix and as a number, in a linear term and in the position of a break-point: within 4e-16.

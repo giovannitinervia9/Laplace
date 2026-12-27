@@ -213,10 +213,15 @@ tables prediction(json_object& request, const question_context& c) {
 }
 
 tables term_curve(json_object& request, const question_context& c) {
-  const std::string equation = read_text(request.at("equation")), term = read_text(request.at("term"));
+  const std::string equation = read_text(request.at("equation"));
+  std::vector<std::string> terms;
+  if (const auto at = request.find("terms"))
+    for (const json_node& one : read_elements(*at)) terms.push_back(read_text(one));
+  else
+    terms.push_back(read_text(request.at("term")));
   const auto kind = covariance_kind_of(request);
   request.finish();
-  return one_table("term_curve", c.fit().term_table(equation, term, *c.new_data, kind));
+  return one_table("term_curve", c.fit().term_sum_table(equation, terms, *c.new_data, kind));
 }
 
 // the tables of the fits one below the other, after a column with the number of the fit

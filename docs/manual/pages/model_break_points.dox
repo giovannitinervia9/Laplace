@@ -72,6 +72,8 @@ const lm::result_table curve = f.term_table("mu", "break_point(t)", grid);  // c
 
 The standard error of the average curve is \f$\sqrt{s^\top V s}\f$, with \f$V\f$ the covariance matrix of the shared coefficients and \f$s\f$ the derivative of the curve in them. For a change of slope \f$\beta\f$ at the position \f$\psi\f$, the derivative of \f$\beta (z - \psi)_+\f$ in \f$\psi\f$ is \f$-\beta\f$ after the break-point and zero before it. A jump has no derivative in its position, which is taken as known: near a jump the standard error is too small. The curve of one subject has no standard error, because that would need the covariance between the deviations of the subject and the shared coefficients, which the fit does not compute.
 
+For a change of slope the term does not contain the slope before the break-point. `term_sum_table()` with the linear term and the break-point term gives the whole broken line, with its standard error (\ref model_after_fit "after a fit").
+
 The curve of the average subject is not the average of the curves of the subjects: their break-points are at different places, and the average of the curves is smoother.
 
 ## Intervals of the average positions

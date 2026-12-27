@@ -31,7 +31,8 @@ using weights = std::map<int, double>;  // of a row: a coordinate, and what mult
 // the grid column of the value that a smooth of a value is a function of
 const char* const argument_column = "argument";
 
-const lowered_term& find_term(const lowered_model& low, const std::string& equation, const std::string& term) {
+// `in_sum`: the constant of the equation is a term too
+const lowered_term& find_term(const lowered_model& low, const std::string& equation, const std::string& term, bool in_sum) {
   std::set<std::string> equations, terms;
   const lowered_term* found = nullptr;
   bool nonlinear = false;
@@ -55,7 +56,7 @@ const lowered_term& find_term(const lowered_model& low, const std::string& equat
     const term_content& c = found->source->content;
     if (std::holds_alternative<linear_content>(c) || std::holds_alternative<penalized_content>(c) ||
         std::holds_alternative<smooth_content>(c) || std::holds_alternative<tensor_smooth_content>(c) ||
-        std::holds_alternative<smooth_of_content>(c))
+        std::holds_alternative<smooth_of_content>(c) || (in_sum && std::holds_alternative<intercept_content>(c)))
       return *found;
   }
   throw model_error(model_error_code::not_applicable, {.parameter = equation, .term = term},
@@ -87,11 +88,6 @@ struct term_rows_builder {
       std::erase_if(read.columns, [](const lowered_column& c) { return c.name == argument_column; });
       read.columns.push_back({argument_column});
     }
-    for (const lowered_column& c : read.columns)
-      if (c.kind != column_kind::numeric && c.kind != column_kind::factor)
-        throw model_error(model_error_code::not_applicable, {.parameter = term.equation, .term = term.term, .column = c.name},
-                          "the column " + quoted(c.name) + " of the term " + quoted(term.term) + " is a matrix, along which there is no curve",
-                          "Its coefficients are in the table of the coefficients");
     detail_lowering::check_new_columns(read, grid, all);
   }
 
@@ -131,6 +127,14 @@ struct term_rows_builder {
         const numbers v = column(name);
         for (std::size_t i = 0; i < v.size(); ++i) out[i][at(first)] += v[i];
         ++first;
+        continue;
+      }
+      if (grid.kind(name) != column_kind::factor) {  // a matrix: a coefficient for each of its columns
+        const auto width = static_cast<std::size_t>(grid.width(name));
+        numbers v(count() * width);
+        grid.read_matrix(name, v, matrix_order::row_major);
+        for (std::size_t e = 0; e < v.size(); ++e) out[e / width][at(first + static_cast<int>(e % width))] += v[e];
+        first += static_cast<int>(width);
         continue;
       }
       const lowered_factor& f = *std::ranges::find_if(low.factors, [&](const lowered_factor& one) {
@@ -173,6 +177,7 @@ struct term_rows_builder {
 
   std::vector<weights> rows() {
     const term_content& c = term.source->content;
+    if (std::holds_alternative<intercept_content>(c)) return std::vector<weights>(count(), weights{{term.first, 1.0}});
     if (const auto* linear = std::get_if<linear_content>(&c)) return columns(linear->columns);
     if (const auto* penalized = std::get_if<penalized_content>(&c)) return columns(penalized->columns);
     return smooth(*std::ranges::find_if(
@@ -181,8 +186,9 @@ struct term_rows_builder {
 };
 
 // Why the standard error of a smooth, with the numbers on the criterion taken as known, would have no meaning; empty: it has
-// one. With the constant known, it depends on which function of the basis was left out for it.
-std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_term& term) {
+// one. With the constant known, it depends on which function of the basis was left out for it. The terms of `added`, which the
+// sum has too, take nothing away.
+std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_term& term, const texts& added) {
   const auto s = std::ranges::find_if(f.lowered.smooths, [&](const lowered_smooth& one) {
     return one.equation == term.equation && one.term == term.term;
   });
@@ -192,6 +198,7 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
   };
   for (const lowered_term& other : f.lowered.terms) {
     if (other.equation != term.equation || other.grouping >= 0 || !other.source) continue;
+    if (std::ranges::find(added, other.term) != added.end()) continue;
     const auto* linear = std::get_if<linear_content>(&other.source->content);
     const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
     if (!constant && !(linear && std::ranges::any_of(linear->columns, read_by_smooth))) continue;
@@ -268,10 +275,17 @@ covariance_kind error_kind(const fitted_model_data& f, std::optional<covariance_
 
 namespace {
 
-// The curve of a break-point term: of the subject that each row names if the grid has their column, otherwise of the average
+// What some terms add to an equation on each row of a grid, and its derivatives in the coefficients.
+struct term_values {
+  numbers estimate;
+  std::vector<weights> rows;
+  std::string no_error_because;  // of all the rows
+};
+
+// A break-point term: the curve of the subject that each row names if the grid has their column, otherwise of the average
 // subject, whose effects are zero. Only the latter has standard errors: those of a subject would need the covariance of its
 // effects with the shared coefficients.
-result_table break_point_curve(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
+term_values break_point_values(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
   const lowered_model& low = f.lowered;
   const lowered_term named{.equation = b.equation, .term = b.term};
   term_rows_builder own{low, named, grid};
@@ -290,9 +304,7 @@ result_table break_point_curve(const fitted_model_data& f, const lowered_break_p
     for (const lowered_break_point_constant& c : b.constants)
       if (c.coordinate >= t.first && c.coordinate < t.first + t.count) effects.insert(c.effect);
     if (effects.empty()) continue;
-    const std::vector<weights> read = std::holds_alternative<intercept_content>(t.source->content)
-                                          ? std::vector<weights>(rows, weights{{t.first, 1.0}})
-                                          : term_rows_builder{low, t, grid}.rows();
+    const std::vector<weights> read = term_rows_builder{low, t, grid}.rows();
     for (const int e : effects)
       for (std::size_t i = 0; i < rows; ++i)
         for (const auto& [j, v] : read[i]) shared[static_cast<std::size_t>(e)][i][j] += v;
@@ -320,51 +332,77 @@ result_table break_point_curve(const fitted_model_data& f, const lowered_break_p
       add(e + block - 1, at.in_position);
     }
   }
-  numbers error = of_subjects ? numbers(rows, nan) : detail_fit::standard_errors(f, slope, covariance_kind::conditional);
-  texts because(rows, of_subjects ? "the curve of one subject has no standard error in this version" : "");
-  return result_table({{"estimate", std::move(estimate)},
-                       {"standard_error", std::move(error)},
-                       {"covariance", texts(rows, covariance_name(covariance_kind::conditional))},
-                       {"no_error_because", std::move(because)}});
+  return {std::move(estimate), std::move(slope),
+          of_subjects ? "the curve of one subject has no standard error in this version" : ""};
+}
+
+term_values coefficient_term_values(const fitted_model_data& f, const lowered_term& t, const data_table& grid,
+                                    covariance_kind kind, const texts& added) {
+  term_rows_builder builder{f.lowered, t, grid};
+  term_values out{{}, builder.rows(), {}};
+  // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
+  // coefficient has what the curve gives up
+  for (const centred_intercept& c : f.centred)
+    for (std::size_t i = 0; i < out.rows.size(); ++i) {
+      const auto at = out.rows[i].find(c.coordinate);
+      const double number = at == out.rows[i].end() ? 0.0 : at->second;
+      for (const auto& [j, mean] : c.means)
+        if (j >= t.first && j < t.first + t.count) out.rows[i][j] -= mean * builder.multiplier[i];
+        else if (number != 0.0) out.rows[i][j] += mean * number;
+    }
+  for (const weights& w : out.rows) {
+    double v = 0.0;
+    for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
+    out.estimate.push_back(v);
+  }
+  if (kind == covariance_kind::conditional) out.no_error_because = curve_part_on_criterion(f, t, added);
+  return out;
 }
 
 }  // namespace
 
-result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid,
-                                      std::optional<covariance_kind> asked) const {
+result_table fitted_model::term_sum_table(const std::string& equation, const std::vector<std::string>& terms,
+                                          const data_table& grid, std::optional<covariance_kind> asked) const {
   const fitted_model_data& f = *data_;
   const covariance_kind kind = detail_fit::error_kind(f, asked);
-  for (const lowered_break_point& b : f.lowered.break_points)
-    if (b.equation == equation && b.term == term) return break_point_curve(f, b, grid);
-  const lowered_term& t = find_term(f.lowered, equation, term);
-  term_rows_builder builder{f.lowered, t, grid};
-  std::vector<weights> rows = builder.rows();
-  // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
-  // coefficient has what the curve gives up
-  for (const centred_intercept& c : f.centred)
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      const auto at = rows[i].find(c.coordinate);
-      const double number = at == rows[i].end() ? 0.0 : at->second;
-      for (const auto& [j, mean] : c.means)
-        if (j >= t.first && j < t.first + t.count) rows[i][j] -= mean * builder.multiplier[i];
-        else if (number != 0.0) rows[i][j] += mean * number;
+  if (terms.empty())
+    throw model_error(model_error_code::missing_statement, {.parameter = equation}, "the sum has no terms", "Name at least one term");
+  term_values sum;
+  for (std::size_t k = 0; k < terms.size(); ++k) {
+    const std::string& term = terms[k];
+    if (std::find(terms.begin(), terms.begin() + static_cast<std::ptrdiff_t>(k), term) != terms.begin() + static_cast<std::ptrdiff_t>(k))
+      throw model_error(model_error_code::duplicate_name, {.parameter = equation, .term = term},
+                        "the term " + quoted(term) + " is in the sum twice", "Name each term once");
+    const auto b = std::ranges::find_if(f.lowered.break_points, [&](const lowered_break_point& one) {
+      return one.equation == equation && one.term == term;
+    });
+    term_values one = b != f.lowered.break_points.end()
+                          ? break_point_values(f, *b, grid)
+                          : coefficient_term_values(f, find_term(f.lowered, equation, term, terms.size() > 1), grid, kind, terms);
+    if (k == 0) {
+      sum = std::move(one);
+      continue;
     }
-  numbers estimate;
-  for (const weights& w : rows) {
-    double v = 0.0;
-    for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
-    estimate.push_back(v);
+    for (std::size_t i = 0; i < one.rows.size(); ++i) {
+      sum.estimate[i] += one.estimate[i];
+      for (const auto& [j, v] : one.rows[i]) sum.rows[i][j] += v;
+    }
+    if (sum.no_error_because.empty()) sum.no_error_because = std::move(one.no_error_because);
   }
-  numbers error = detail_fit::standard_errors(f, rows, kind);
-  std::string why;
-  if (kind == covariance_kind::conditional) why = curve_part_on_criterion(f, t);
-  else if (!detail_fit::has_criterion_uncertainty(f)) why = "the fit lacks the uncertainty of the numbers on the criterion";
-  if (!why.empty()) std::ranges::fill(error, nan);
-  texts because(error.size(), why), used(error.size(), covariance_name(kind));
-  return result_table({{"estimate", std::move(estimate)},
+  numbers error = detail_fit::standard_errors(f, sum.rows, kind);
+  if (kind == covariance_kind::with_criterion_uncertainty && !detail_fit::has_criterion_uncertainty(f))
+    sum.no_error_because = "the fit lacks the uncertainty of the numbers on the criterion";
+  if (!sum.no_error_because.empty()) std::ranges::fill(error, nan);
+  texts because(error.size(), sum.no_error_because), used(error.size(), covariance_name(kind));
+  return result_table({{"estimate", std::move(sum.estimate)},
                        {"standard_error", std::move(error)},
                        {"covariance", std::move(used)},
                        {"no_error_because", std::move(because)}});
+}
+
+result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid,
+                                      std::optional<covariance_kind> asked) const {
+  return term_sum_table(equation, {term}, grid, asked);
 }
 
 }  // namespace laplace::model

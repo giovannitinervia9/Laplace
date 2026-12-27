@@ -1062,7 +1062,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
       model/test_fit_break_point_twin.cpp model/test_fit_break_point_new_rows.cpp model/test_save_break_points.cpp
-      model/test_prediction_errors_break_points.cpp)
+      model/test_prediction_errors_break_points.cpp model/test_term_sum.cpp)
   endif()
   foreach(law IN ITEMS gaussian1 poisson gamma1 student_t1 negbin2 binomial bernoulli)
     if("${law}-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
