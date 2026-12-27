@@ -64,7 +64,7 @@ constexpr double bound_ep_c3_fd = 8.8e-9;
 // central differences of the gradient, a Student prior beside a lasso of scale 1/25 and 1/4 and the gamma model with
 // a logistic curve, at 1 to 16 threads, 4.51e-10 (1.5 times).
 constexpr double bound_ep_c3_d2 = 1e-13;
-constexpr double bound_ep_c3_hess_fd = 6.8e-10;
+constexpr double bound_ep_c3_hess_fd = 1.5e-9;  // measured 6.84e-10 at 4 threads (gcc)
 
 namespace le = laplace::engine;
 namespace lo = laplace::optimizers;

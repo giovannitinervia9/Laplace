@@ -622,7 +622,7 @@ TEST_CASE(
     {
       const double e = hessian_error("gamma, logistic curve, cubic", c, u, zeros_4_to_6);
       MESSAGE("gamma, logistic curve, cubic: Hessian error ", e);
-      CHECK(e <= 7e-10);  // measured 7.2e-11 (gcc)
+      CHECK(e <= 1.5e-9);  // measured 7.2e-11 at 1 thread, 7.1e-10 at 4 (gcc)
     }
     c.set_kink_correction(le::marginal_kink_correction::none);
     CHECK(hessian_error("gamma, logistic curve", c, u, zeros_4_to_6) <=
