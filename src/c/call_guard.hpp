@@ -38,4 +38,18 @@ T& required(T* pointer, const char* function, const char* argument) {
   return *pointer;
 }
 
+// Held by a function that computes, for as long as it does. It refuses a library that is not started, a process copied by
+// fork, a parallel region of the caller and a call from a progress function; another thread waits. The caller's number of
+// threads of OpenMP is that of the library meanwhile.
+class computing {
+ public:
+  explicit computing(const char* function);
+  ~computing();
+  computing(const computing&) = delete;
+  computing& operator=(const computing&) = delete;
+
+ private:
+  int host_threads_ = 0;
+};
+
 }  // namespace laplace::c_interface

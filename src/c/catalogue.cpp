@@ -1,9 +1,14 @@
-// The catalogue of laws as tables.
+// The catalogue of laws, maps and formula functions as tables.
 #include "call_guard.hpp"
 #include "tables.hpp"
+#include "../model/map_values.hpp"
 
+#include <laplace/model/break_point_laws.hpp>
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
+#ifdef LAPLACE_C_HAS_FORMULA
+#include <laplace/formula/compile_formula.hpp>
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -69,17 +74,23 @@ std::vector<named_table> catalogue_tables() {
                        "takes_structure", "takes_margins", "has_start_value", "has_expected_info",
                        "value_continuous_order"});
   writer parameters("parameters", {"law", "name", "lower", "upper", "circular", "default_link", "location", "extent",
-                                   "continuous_order", "meaning"});
+                                   "continuous_order", "meaning", "other_links"});
   writer fields("data_fields", {"law", "name", "meaning"});
   writer forms("forms", {"law", "form", "serves", "unit", "cpu", "gpu"});
+  writer maps("maps", {"name", "numbers", "lower", "upper"});
+  writer functions("formula_functions", {"name"});
   for (const std::string& name : lm::distrib_catalogue().names()) {
     const lm::distrib_catalogue_entry& e = lm::distrib_catalogue().entry(name);
     laws << name << std::string(e.kind == lm::distrib_value_kind::continuous ? "continuous" : "discrete") << e.support_lower
          << e.support_upper << e.support_upper_field << e.vector << e.takes_structure << e.takes_margins
          << e.has_start_value << e.has_expected_info << number(e.value_continuous_order);
-    for (const lm::distrib_parameter& p : e.parameters)
+    for (const lm::distrib_parameter& p : e.parameters) {
+      // as own_scale in src/model/plan_counts.cpp
+      const bool own_scale =
+          p.default_link.name == "alr" || (e.vector && !p.location && p.extent != lm::parameter_extent::one);
       parameters << name << p.name << p.lower << p.upper << p.circular << map_text(p.default_link) << p.location
-                 << extent_text(p.extent) << number(p.continuous_order) << p.meaning;
+                 << extent_text(p.extent) << number(p.continuous_order) << p.meaning << !own_scale;
+    }
     for (const lm::distrib_data_field& d : e.data_fields) fields << name << d.name << d.meaning;
     for (const lm::distrib_compiled_form& form : e.forms) {
       const auto runs_on = [&](lm::compute_device device) {
@@ -90,11 +101,23 @@ std::vector<named_table> catalogue_tables() {
             << runs_on(lm::compute_device::gpu);
     }
   }
+  const bool gpu = laplace_device() == LAPLACE_GPU;
+  for (const std::string& name : lm::break_point_laws())
+    forms << name << name << std::string("break_points") << name + "-breakpoint" << !gpu << gpu;
+  for (const auto& [name, count] : lm::detail_maps::map_table()) {
+    const std::vector<double> missing(static_cast<std::size_t>(count), std::numeric_limits<double>::quiet_NaN());
+    const auto [lower, upper] = lm::detail_maps::map_domain({name, missing});
+    maps << name << double(count) << lower << upper;
+  }
+#ifdef LAPLACE_C_HAS_FORMULA
+  for (const std::string& name : laplace::formula::formula_function_names()) functions << name;
+#endif
   // a column without rows has not been told that it holds texts
-  for (named_table* t : {&fields.table, &forms.table})
+  for (named_table* t : {&fields.table, &forms.table, &functions.table})
     for (table_column& c : t->columns)
       if (t->rows() == 0) c.is_text = c.name != "cpu" && c.name != "gpu";
-  return {std::move(laws.table), std::move(parameters.table), std::move(fields.table), std::move(forms.table)};
+  return {std::move(laws.table), std::move(parameters.table), std::move(fields.table),
+          std::move(forms.table), std::move(maps.table), std::move(functions.table)};
 }
 
 }  // namespace

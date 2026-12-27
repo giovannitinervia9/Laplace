@@ -3,13 +3,18 @@
 // the same order, so that equal descriptions give the same bytes.
 #include <laplace/model/description.hpp>
 
+#include "description_names.hpp"
+#include "description_parts.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace laplace::model {
 namespace {
@@ -96,139 +101,13 @@ void write(json_writer& w, double v) {
   w.raw(std::string_view(buffer, static_cast<std::size_t>(r.ptr - buffer)));
 }
 
-#define LAPLACE_ENUM_CASE(type, value) \
-  case type::value:                    \
-    return w.string(#value)
-void write(json_writer& w, hyper_state v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(hyper_state, estimate);
-    LAPLACE_ENUM_CASE(hyper_state, hold);
-    LAPLACE_ENUM_CASE(hyper_state, candidates);
-  }
+template <class E>
+  requires std::is_enum_v<E>
+void write(json_writer& w, E v) {
+  for (const auto& [value, name] : detail_description_names::names_of(v))
+    if (value == v) return w.string(name);
+  throw std::logic_error("description_text: unknown enumerator");
 }
-void write(json_writer& w, atom_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(atom_kind, inflated);
-    LAPLACE_ENUM_CASE(atom_kind, adjusted);
-  }
-}
-void write(json_writer& w, component_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(component_kind, mixture);
-    LAPLACE_ENUM_CASE(component_kind, latent_classes);
-    LAPLACE_ENUM_CASE(component_kind, hidden_states);
-  }
-}
-void write(json_writer& w, chain_initial_law v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(chain_initial_law, uniform);
-    LAPLACE_ENUM_CASE(chain_initial_law, free);
-  }
-}
-void write(json_writer& w, coordinate_role v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(coordinate_role, integrated);
-    LAPLACE_ENUM_CASE(coordinate_role, on_criterion);
-  }
-}
-void write(json_writer& w, factor_coding v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(factor_coding, treatment);
-    LAPLACE_ENUM_CASE(factor_coding, sum);
-    LAPLACE_ENUM_CASE(factor_coding, full);
-  }
-}
-void write(json_writer& w, smooth_basis v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(smooth_basis, bspline);
-    LAPLACE_ENUM_CASE(smooth_basis, cyclic);
-    LAPLACE_ENUM_CASE(smooth_basis, fourier);
-    LAPLACE_ENUM_CASE(smooth_basis, legendre);
-  }
-}
-void write(json_writer& w, smooth_penalty_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(smooth_penalty_kind, derivative);
-    LAPLACE_ENUM_CASE(smooth_penalty_kind, oscillator);
-    LAPLACE_ENUM_CASE(smooth_penalty_kind, harmonic);
-    LAPLACE_ENUM_CASE(smooth_penalty_kind, difference);
-  }
-}
-void write(json_writer& w, recursion_start_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(recursion_start_kind, stationary);
-    LAPLACE_ENUM_CASE(recursion_start_kind, given);
-    LAPLACE_ENUM_CASE(recursion_start_kind, free);
-  }
-}
-void write(json_writer& w, break_point_change v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(break_point_change, slope);
-    LAPLACE_ENUM_CASE(break_point_change, jump);
-    LAPLACE_ENUM_CASE(break_point_change, slope_and_jump);
-  }
-}
-void write(json_writer& w, response_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(response_kind, columns);
-    LAPLACE_ENUM_CASE(response_kind, interval);
-    LAPLACE_ENUM_CASE(response_kind, right_censored);
-    LAPLACE_ENUM_CASE(response_kind, left_censored);
-    LAPLACE_ENUM_CASE(response_kind, box_cox);
-  }
-}
-void write(json_writer& w, fit_method v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(fit_method, marginal_laplace);
-    LAPLACE_ENUM_CASE(fit_method, penalized_likelihood);
-  }
-}
-void write(json_writer& w, information_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(information_kind, observed);
-    LAPLACE_ENUM_CASE(information_kind, expected);
-  }
-}
-void write(json_writer& w, curvature_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(curvature_kind, observed);
-    LAPLACE_ENUM_CASE(curvature_kind, expected);
-    LAPLACE_ENUM_CASE(curvature_kind, observed_else_expected);
-  }
-}
-void write(json_writer& w, kink_correction_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(kink_correction_kind, none);
-    LAPLACE_ENUM_CASE(kink_correction_kind, cubic);
-  }
-}
-void write(json_writer& w, kink_integral_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(kink_integral_kind, orthant_sum);
-    LAPLACE_ENUM_CASE(kink_integral_kind, expectation_propagation);
-  }
-}
-void write(json_writer& w, missing_rule v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(missing_rule, refuse);
-    LAPLACE_ENUM_CASE(missing_rule, drop_rows);
-    LAPLACE_ENUM_CASE(missing_rule, keep_observed);
-  }
-}
-void write(json_writer& w, device_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(device_kind, cpu);
-    LAPLACE_ENUM_CASE(device_kind, gpu);
-  }
-}
-void write(json_writer& w, selection_kind v) {
-  switch (v) {
-    LAPLACE_ENUM_CASE(selection_kind, cross_validation);
-    LAPLACE_ENUM_CASE(selection_kind, information_criterion);
-    LAPLACE_ENUM_CASE(selection_kind, marginal_criterion);
-  }
-}
-#undef LAPLACE_ENUM_CASE
 
 // ---------------------------------------------------------------- declarations: the types contain each other
 
@@ -797,5 +676,17 @@ std::string fit_options_text(const fit_options& v) {
   w.end('}');
   return w.take();
 }
+
+namespace detail_parts {
+template <class T>
+std::string part_text(const T& part) {
+  json_writer w;
+  write(w, part);
+  return w.take();
+}
+#define LAPLACE_PART(T) template std::string part_text<T>(const T&);
+LAPLACE_DESCRIPTION_PARTS(LAPLACE_PART)
+#undef LAPLACE_PART
+}  // namespace detail_parts
 
 }  // namespace laplace::model

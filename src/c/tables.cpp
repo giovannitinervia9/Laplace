@@ -4,12 +4,27 @@
 
 #include <memory>
 #include <utility>
+#include <variant>
 
 struct laplace_tables {
   std::vector<laplace::c_interface::named_table> tables;
 };
 
 namespace laplace::c_interface {
+
+named_table table_of(std::string name, const model::result_table& table) {
+  named_table out{std::move(name), {}};
+  for (const model::result_column& c : table.columns()) {
+    table_column& to = out.columns.emplace_back();
+    to.name = c.name;
+    to.is_text = std::holds_alternative<std::vector<std::string>>(c.values);
+    if (to.is_text)
+      to.texts = std::get<std::vector<std::string>>(c.values);
+    else
+      to.numbers = std::get<std::vector<double>>(c.values);
+  }
+  return out;
+}
 
 laplace_tables* finish_tables(std::vector<named_table> tables) {
   auto out = std::make_unique<laplace_tables>();

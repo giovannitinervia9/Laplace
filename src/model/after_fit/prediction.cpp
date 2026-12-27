@@ -84,6 +84,8 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   try {
     lowered_model low = lower_new_rows(f.description, f.lowered, data, rows,
                                        no_effects ? new_level_rule::at_zero : request.new_levels);
+    if (low.parameters != f.lowered.parameters)  // of a file that was changed
+      throw std::invalid_argument("the parameters of the law are not those of the fit");
     // the fit may have written its response in the windowed form, which is then the one to ask for
     const compiled_form_choice form =
         find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});

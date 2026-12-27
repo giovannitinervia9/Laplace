@@ -10,28 +10,56 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 namespace laplace::c_interface {
 namespace {
 
-using enum model::model_error_code;
-static_assert(LAPLACE_EMPTY_NAME == int(empty_name) && LAPLACE_DUPLICATE_NAME == int(duplicate_name) &&
-              LAPLACE_UNKNOWN_NAME == int(unknown_name) && LAPLACE_LENGTH_MISMATCH == int(length_mismatch) &&
-              LAPLACE_WRONG_KIND == int(wrong_kind) && LAPLACE_WRONG_ELEMENT_TYPE == int(wrong_element_type) &&
-              LAPLACE_INVALID_SHAPE == int(invalid_shape) && LAPLACE_INVALID_CODE == int(invalid_code) &&
-              LAPLACE_DUPLICATE_LABEL == int(duplicate_label) && LAPLACE_UNKNOWN_LABEL == int(unknown_label) &&
-              LAPLACE_INVALID_SPARSE_STRUCTURE == int(invalid_sparse_structure) &&
-              LAPLACE_MISSING_VALUE == int(missing_value) && LAPLACE_INEXACT_INTEGER == int(inexact_integer));
-static_assert(LAPLACE_INVALID_NUMBER == int(invalid_number) &&
-              LAPLACE_CONTRADICTORY_STATEMENT == int(contradictory_statement) &&
-              LAPLACE_MISSING_STATEMENT == int(missing_statement) && LAPLACE_NOT_APPLICABLE == int(not_applicable) &&
-              LAPLACE_OUTSIDE_SUPPORT == int(outside_support) && LAPLACE_BOUNDS_OUT_OF_ORDER == int(bounds_out_of_order) &&
-              LAPLACE_CYCLIC_DEFINITION == int(cyclic_definition) && LAPLACE_CAPACITY_EXCEEDED == int(capacity_exceeded) &&
-              LAPLACE_UNSUPPORTED_COMBINATION == int(unsupported_combination) &&
-              LAPLACE_NOT_CONSTANT_IN_LEVEL == int(not_constant_in_level) &&
-              LAPLACE_REPEATED_POSITION == int(repeated_position) && LAPLACE_NOT_IDENTIFIED == int(not_identified) &&
-              LAPLACE_NOT_COMPILED == int(not_compiled) &&
-              LAPLACE_INTERNAL_ERROR == int(internal_error) && LAPLACE_INVALID_FORMULA == int(invalid_formula) &&
-              LAPLACE_INVALID_TEXT == int(invalid_text));
+const char* name_of(model::model_error_code c) noexcept {
+  using enum model::model_error_code;
+#define LAPLACE_C_CODE(number, name) \
+  case name: static_assert(number == int(name)); return #name
+  switch (c) {
+    LAPLACE_C_CODE(LAPLACE_EMPTY_NAME, empty_name);
+    LAPLACE_C_CODE(LAPLACE_DUPLICATE_NAME, duplicate_name);
+    LAPLACE_C_CODE(LAPLACE_UNKNOWN_NAME, unknown_name);
+    LAPLACE_C_CODE(LAPLACE_LENGTH_MISMATCH, length_mismatch);
+    LAPLACE_C_CODE(LAPLACE_WRONG_KIND, wrong_kind);
+    LAPLACE_C_CODE(LAPLACE_WRONG_ELEMENT_TYPE, wrong_element_type);
+    LAPLACE_C_CODE(LAPLACE_INVALID_SHAPE, invalid_shape);
+    LAPLACE_C_CODE(LAPLACE_INVALID_CODE, invalid_code);
+    LAPLACE_C_CODE(LAPLACE_DUPLICATE_LABEL, duplicate_label);
+    LAPLACE_C_CODE(LAPLACE_UNKNOWN_LABEL, unknown_label);
+    LAPLACE_C_CODE(LAPLACE_INVALID_SPARSE_STRUCTURE, invalid_sparse_structure);
+    LAPLACE_C_CODE(LAPLACE_MISSING_VALUE, missing_value);
+    LAPLACE_C_CODE(LAPLACE_INEXACT_INTEGER, inexact_integer);
+    LAPLACE_C_CODE(LAPLACE_INVALID_NUMBER, invalid_number);
+    LAPLACE_C_CODE(LAPLACE_CONTRADICTORY_STATEMENT, contradictory_statement);
+    LAPLACE_C_CODE(LAPLACE_MISSING_STATEMENT, missing_statement);
+    LAPLACE_C_CODE(LAPLACE_NOT_APPLICABLE, not_applicable);
+    LAPLACE_C_CODE(LAPLACE_OUTSIDE_SUPPORT, outside_support);
+    LAPLACE_C_CODE(LAPLACE_BOUNDS_OUT_OF_ORDER, bounds_out_of_order);
+    LAPLACE_C_CODE(LAPLACE_CYCLIC_DEFINITION, cyclic_definition);
+    LAPLACE_C_CODE(LAPLACE_CAPACITY_EXCEEDED, capacity_exceeded);
+    LAPLACE_C_CODE(LAPLACE_UNSUPPORTED_COMBINATION, unsupported_combination);
+    LAPLACE_C_CODE(LAPLACE_NOT_CONSTANT_IN_LEVEL, not_constant_in_level);
+    LAPLACE_C_CODE(LAPLACE_REPEATED_POSITION, repeated_position);
+    LAPLACE_C_CODE(LAPLACE_NOT_IDENTIFIED, not_identified);
+    LAPLACE_C_CODE(LAPLACE_NOT_COMPILED, not_compiled);
+    LAPLACE_C_CODE(LAPLACE_INTERNAL_ERROR, internal_error);
+    LAPLACE_C_CODE(LAPLACE_INVALID_FORMULA, invalid_formula);
+    LAPLACE_C_CODE(LAPLACE_INVALID_TEXT, invalid_text);
+    LAPLACE_C_CODE(LAPLACE_INVALID_FILE, invalid_file);
+  }
+#undef LAPLACE_C_CODE
+  return "";
+}
 
 struct stored_error {
   int code = 0;
@@ -44,7 +72,38 @@ struct thread_errors {
   std::string text;            // of all of them
   bool out_of_memory = false;  // told without allocating
 };
-thread_local thread_errors last;
+#if defined(_WIN32) && defined(__GNUC__)
+// Not thread_local: this gcc frees the memory of the variables of a thread before it runs their destructors.
+void WINAPI free_errors(void* errors) { delete static_cast<thread_errors*>(errors); }
+
+// Freed when the library is unloaded, which can happen as long as it is not started: Windows then calls free_errors() for
+// every thread, and no thread that ends later calls a function that is gone. When the process ends no destructor runs.
+struct error_slot {
+  const DWORD index = FlsAlloc(free_errors);
+  ~error_slot() {
+    if (index != FLS_OUT_OF_INDEXES) FlsFree(index);
+  }
+};
+
+thread_errors& last() noexcept {
+  static thread_errors shared;  // for a thread without memory for its own
+  static const error_slot slot;
+  void* own = FlsGetValue(slot.index);
+  if (!own) {
+    own = new (std::nothrow) thread_errors;
+    if (own && !FlsSetValue(slot.index, own)) {
+      free_errors(own);
+      own = nullptr;
+    }
+  }
+  return own ? *static_cast<thread_errors*>(own) : shared;
+}
+#else
+thread_errors& last() noexcept {
+  thread_local thread_errors errors;
+  return errors;
+}
+#endif
 
 constexpr const char* no_memory = "the memory is not enough";
 
@@ -53,16 +112,16 @@ stored_error stored(const model::model_error& e) {
 }
 
 void store_one(int code, const std::string& text) {
-  last.errors = {{code, text, text, {}, {}}};
-  last.text = text;
+  last().errors = {{code, text, text, {}, {}}};
+  last().text = text;
 }
 
 }  // namespace
 
 void clear_errors() noexcept {
-  last.errors.clear();
-  last.text.clear();
-  last.out_of_memory = false;
+  last().errors.clear();
+  last().text.clear();
+  last().out_of_memory = false;
 }
 
 int store_current_exception() noexcept {
@@ -72,12 +131,12 @@ int store_current_exception() noexcept {
     } catch (const model::model_validation_error& e) {
       std::vector<stored_error> found;
       for (const model::model_error& one : e.errors()) found.push_back(stored(one));
-      last.errors = std::move(found);
-      last.text = e.what();
+      last().errors = std::move(found);
+      last().text = e.what();
       return int(e.code());
     } catch (const model::model_error& e) {
-      last.errors = {stored(e)};
-      last.text = e.what();
+      last().errors = {stored(e)};
+      last().text = e.what();
       return int(e.code());
     } catch (const call_error& e) {
       store_one(e.code, e.what());
@@ -94,7 +153,7 @@ int store_current_exception() noexcept {
     return LAPLACE_INTERNAL_ERROR;
   } catch (...) {  // no memory, for the work or for the text of its error
     clear_errors();
-    last.out_of_memory = true;
+    last().out_of_memory = true;
     return LAPLACE_OUT_OF_MEMORY;
   }
 }
@@ -103,17 +162,17 @@ int store_current_exception() noexcept {
 
 using namespace laplace::c_interface;
 
-const char* laplace_last_error(void) { return last.out_of_memory ? no_memory : last.text.c_str(); }
+const char* laplace_last_error(void) { return last().out_of_memory ? no_memory : last().text.c_str(); }
 
-int laplace_error_count(void) { return last.out_of_memory ? 1 : int(last.errors.size()); }
+int laplace_error_count(void) { return last().out_of_memory ? 1 : int(last().errors.size()); }
 
 int laplace_error_at(int index, laplace_error* out) {
   if (!out || index < 0 || index >= laplace_error_count()) return LAPLACE_INVALID_ARGUMENT;
-  if (last.out_of_memory) {
+  if (last().out_of_memory) {
     *out = {LAPLACE_OUT_OF_MEMORY, no_memory, no_memory, "", "", "", "", "", 0};
     return LAPLACE_OK;
   }
-  const stored_error& e = last.errors[std::size_t(index)];
+  const stored_error& e = last().errors[std::size_t(index)];
   *out = {e.code,
           e.text.c_str(),
           e.sentence.c_str(),
@@ -124,4 +183,22 @@ int laplace_error_at(int index, laplace_error* out) {
           e.place.level.c_str(),
           e.place.row};
   return LAPLACE_OK;
+}
+
+const char* laplace_error_unit(int index) {
+  const std::vector<stored_error>& errors = last().errors;
+  return index < 0 || std::size_t(index) >= errors.size() ? "" : errors[std::size_t(index)].place.unit.c_str();
+}
+
+const char* laplace_error_name(int code) {
+  switch (code) {
+    case LAPLACE_OK: return "ok";
+    case LAPLACE_OUT_OF_MEMORY: return "out_of_memory";
+    case LAPLACE_INVALID_ARGUMENT: return "invalid_argument";
+    case LAPLACE_NOT_STARTED: return "not_started";
+    case LAPLACE_BUSY: return "busy";
+    case LAPLACE_OTHER_START: return "other_start";
+    case LAPLACE_STOPPED: return "stopped";
+    default: return name_of(static_cast<laplace::model::model_error_code>(code));
+  }
 }

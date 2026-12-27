@@ -21,6 +21,8 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace {
@@ -33,6 +35,12 @@ constexpr int max_threads = 1024;
 std::mutex start_lock;
 int asked = 0;                // the number given at the start
 std::atomic<int> running{0};  // 0: not started
+#ifndef _WIN32
+pid_t started_in = 0;  // a process copied by fork has none of the threads
+#endif
+
+std::mutex compute_lock;
+thread_local bool computes = false;  // this thread holds compute_lock
 
 // Kokkos ends the process when one of its variables is malformed, so they are read here first, by its own rules.
 void check_environment() {
@@ -119,6 +127,9 @@ void start(int threads) {
   if (const cudaError_t e = cudaDeviceSetLimit(cudaLimitStackSize, 8192); e != cudaSuccess)
     throw std::runtime_error(std::string("the stack of the device was not set: ") + cudaGetErrorString(e));
 #endif
+#ifndef _WIN32
+  started_in = getpid();
+#endif
   asked = threads;
   running = Kokkos::num_threads();
 }
@@ -157,3 +168,36 @@ int laplace_start(int threads) {
 }
 
 int laplace_threads(void) { return running; }
+
+namespace laplace::c_interface {
+
+computing::computing(const char* function) {
+  const std::string f = function;
+  const int threads = running;
+  if (threads == 0) throw call_error(LAPLACE_NOT_STARTED, f + ": the library is not started. Call laplace_start() before");
+#ifndef _WIN32
+  if (getpid() != started_in)
+    throw call_error(LAPLACE_OTHER_START, f + ": this process is a copy, made by fork, of one that had started the library, "
+                                              "whose threads it does not have. Use new processes instead of copies");
+#endif
+  if (computes) throw call_error(LAPLACE_BUSY, f + ": called by a progress function, while the library computes");
+#ifdef _OPENMP
+  if (omp_in_parallel()) refuse_argument(function, "called from inside a parallel region of OpenMP. Call it outside");
+#endif
+  compute_lock.lock();
+  computes = true;
+#ifdef _OPENMP
+  host_threads_ = omp_get_max_threads();
+  omp_set_num_threads(threads);
+#endif
+}
+
+computing::~computing() {
+#ifdef _OPENMP
+  omp_set_num_threads(host_threads_);
+#endif
+  computes = false;
+  compute_lock.unlock();
+}
+
+}  // namespace laplace::c_interface

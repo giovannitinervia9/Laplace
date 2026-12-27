@@ -1,0 +1,186 @@
+/* Every question on a fitted model, and the refusals. */
+#include "models.h"
+
+#include <math.h>
+
+#define ASK(question) "{\"format\": 1, \"ask\": \"" question "\"}"
+#define ASK_WITH(question, members) "{\"format\": 1, \"ask\": \"" question "\", " members "}"
+
+static const struct {
+  const char* request;
+  int reads_data;
+} requests[] = {
+    {ASK("coefficients"), 0},
+    {ASK("effects"), 0},
+    {ASK("hyperparameters"), 0},
+    {ASK("constant_parameters"), 0},
+    {ASK("correlations"), 0},
+    {ASK("rows"), 0},
+    {ASK("certificate"), 0},
+    {ASK("plan"), 0},
+    {ASK("likelihood"), 0},
+    {ASK("description"), 0},
+    {ASK("decisions"), 0},
+    {ASK("starts"), 0},
+    {ASK_WITH("covariance", "\"kind\": \"conditional\", \"terms\": [\"linear(x)\"]"), 0},
+    {ASK_WITH("covariance", "\"kind\": \"with_criterion_uncertainty\""), 0},
+    {ASK("selection"), 0},
+    {ASK("criterion_covariance"), 0},
+    {ASK_WITH("fitted_values", "\"quantities\": [\"parameters\", \"link_values\"]"), 0},
+    {ASK_WITH("prediction", "\"effects\": \"at_zero\", \"new_levels\": \"at_zero\", \"missing\": \"drop_rows\""), 1},
+    {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\""), 1},
+    {ASK("degrees_of_freedom"), 0},
+    {ASK_WITH("information_criteria", "\"observations\": 12"), 0},
+    {ASK("wald_intervals"), 0},
+    {ASK_WITH("wald_intervals", "\"interval\": {\"covariance\": \"with_criterion_uncertainty\", \"level\": 0.9}"), 0},
+    {ASK_WITH("confidence_intervals", "\"of\": [{\"equation\": \"sigma\"}], \"interval\": {\"statistic\": \"lrt\"}"), 1},
+    {ASK_WITH("profile", "\"equation\": \"sigma\", \"level\": 0.9, \"points\": 3, \"iteration_budget\": 40"), 1},
+};
+
+static void refused(const laplace_fitted* const* fits, int count, const char* request, const laplace_data* d, int code,
+                    const char* part) {
+  laplace_tables* t = NULL;
+  CHECK_CODE(laplace_query(fits, count, request, d, NULL, NULL, &t), code);
+  CHECK(t == NULL);
+  CHECK_TEXT(laplace_last_error(), part);
+}
+
+/* the numbers of two columns, bit by bit */
+static void same_numbers(laplace_column a, const double* b, int64_t rows) {
+  CHECK(a.numbers && b && memcmp(a.numbers, b, (size_t)rows * sizeof(double)) == 0);
+}
+
+int main(void) {
+  test_data values;
+  laplace_data* d;
+  laplace_fitted *groups, *regression, *counts;
+  const laplace_fitted *one[1], *two[2], *hole[2];
+  laplace_tables *t, *u;
+  size_t k;
+  int64_t i, j, n;
+
+  fill(&values);
+  d = data_of(&values);
+  CHECK_CODE(laplace_start(2), LAPLACE_OK);
+  groups = fit_of(GROUPS, d);
+  regression = fit_of(REGRESSION, d);
+  counts = fit_of(COUNTS, d);
+  if (!groups || !regression || !counts) return 1;
+  one[0] = groups;
+  two[0] = regression, two[1] = groups;
+  hole[0] = regression, hole[1] = NULL;
+
+  for (k = 0; k < sizeof requests / sizeof requests[0]; ++k) {
+    t = ask(groups, requests[k].request, requests[k].reads_data ? d : NULL);
+    CHECK(laplace_tables_count(t) >= 1);
+    laplace_tables_free(t);
+    refused(one, 1, requests[k].request, requests[k].reads_data ? NULL : d, LAPLACE_INVALID_ARGUMENT, "new_data");
+  }
+
+  /* a covariance is symmetric, with a column for each name */
+  t = ask(groups, ASK("covariance"), NULL);
+  n = rows_of(t, "names");
+  CHECK(n >= 2 && rows_of(t, "values") == n);
+  for (i = 0; i < n; ++i)
+    for (j = 0; j <= i; ++j) {
+      laplace_column a, b;
+      const int at = find_table(t, "values");
+      CHECK_CODE(laplace_table_column(t, at, i, &a), LAPLACE_OK);
+      CHECK_CODE(laplace_table_column(t, at, j, &b), LAPLACE_OK);
+      CHECK(a.numbers[j] == b.numbers[i]);
+      if (i == j) CHECK(a.numbers[i] > 0);
+    }
+  laplace_tables_free(t);
+
+  /* the prediction on the data of the fit is the fitted values */
+  t = ask(counts, ASK("fitted_values"), NULL);
+  u = ask(counts, ASK("prediction"), d);
+  CHECK(rows_of(t, "fitted_values") == ROWS && rows_of(u, "prediction") == ROWS);
+  same_numbers(column_of(t, "fitted_values", "mu"), column_of(u, "prediction", "mu").numbers, ROWS);
+  laplace_tables_free(t);
+  laplace_tables_free(u);
+
+  /* the likelihood of a model with integrated coefficients, and of one without */
+  t = ask(groups, ASK("likelihood"), NULL);
+  CHECK(rows_of(t, "likelihood") == 2);
+  if (rows_of(t, "likelihood") == 2) {
+    CHECK(strcmp(column_of(t, "likelihood", "kind").texts[0], "marginal") == 0);
+    CHECK(strcmp(column_of(t, "likelihood", "kind").texts[1], "conditional") == 0);
+  }
+  CHECK(strcmp(text_named(t, "criterion", "kind"), "laplace_marginal") == 0);
+  laplace_tables_free(t);
+
+  /* information criteria: one fit below the other */
+  t = NULL;
+  CHECK_CODE(laplace_query(two, 2, ASK("information_criteria"), NULL, NULL, NULL, &t), LAPLACE_OK);
+  if ((n = rows_of(t, "information_criteria")) > 0) {
+    int64_t at = 0;
+    const laplace_column fit = column_of(t, "information_criteria", "fit");
+    CHECK(fit.numbers[0] == 1 && fit.numbers[n - 1] == 2);
+    for (k = 0; k < 2; ++k) {
+      const int64_t rows = rows_of(u = ask(two[k], ASK("information_criteria"), NULL), "information_criteria");
+      laplace_table_info info;
+      CHECK(at + rows <= n);
+      CHECK_CODE(laplace_table_describe(u, 0, &info), LAPLACE_OK);
+      for (j = 1; at + rows <= n && j < info.columns; ++j) {
+        laplace_column a, b;
+        CHECK_CODE(laplace_table_column(t, 0, j, &a), LAPLACE_OK);
+        CHECK_CODE(laplace_table_column(u, 0, j, &b), LAPLACE_OK);
+        CHECK(strcmp(a.name, b.name) == 0);
+        if (b.numbers) CHECK(memcmp(a.numbers + at, b.numbers, (size_t)rows * sizeof(double)) == 0);
+        for (i = 0; b.texts && i < rows; ++i) CHECK(strcmp(a.texts[at + i], b.texts[i]) == 0);
+      }
+      at += rows;
+      laplace_tables_free(u);
+    }
+    CHECK(at == n);
+  } else {
+    CHECK(n > 0);
+  }
+  laplace_tables_free(t);
+
+  /* the description of a fit is a description */
+  t = ask(groups, ASK("description"), NULL);
+  u = NULL;
+  if (t) CHECK_CODE(laplace_check(column_of(t, "description", "text").texts[0], d, NULL, &u), LAPLACE_OK);
+  laplace_tables_free(t);
+  laplace_tables_free(u);
+
+  /* the Wald interval of one coefficient is the same in the two questions */
+  t = ask(regression, ASK("wald_intervals"), NULL);
+  u = ask(regression, ASK_WITH("confidence_intervals", "\"of\": [{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\"}]"), d);
+  CHECK(rows_of(u, "intervals") == 1);
+  n = rows_of(t, "intervals");
+  for (i = 0, j = -1; i < n; ++i)
+    if (strcmp(column_of(t, "intervals", "name").texts[i], "x") == 0) j = i;
+  CHECK(j >= 0);
+  if (j >= 0 && rows_of(u, "intervals") == 1) {
+    const double lower = column_of(t, "intervals", "lower").numbers[j], other = column_of(u, "intervals", "lower").numbers[0];
+    CHECK(fabs(lower - other) <= 1e-12 * fabs(lower));
+  }
+  laplace_tables_free(t);
+  laplace_tables_free(u);
+
+  /* refusals */
+  refused(one, 1, ASK_WITH("confidence_intervals", "\"interval\": {}"), d, LAPLACE_INVALID_TEXT, "of");
+  refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"rao\"}"), NULL, LAPLACE_INVALID_TEXT, "score");
+  refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"lrt\"}"), NULL, LAPLACE_NOT_APPLICABLE, "");
+  refused(one, 1, ASK("coefficient"), NULL, LAPLACE_INVALID_TEXT, "coefficients");
+  refused(one, 1, ASK_WITH("coefficients", "\"bogus\": 1"), NULL, LAPLACE_INVALID_TEXT, "bogus");
+  refused(one, 1, "{\"format\": 1}", NULL, LAPLACE_INVALID_TEXT, "ask");
+  refused(one, 1, "{\"ask\": \"rows\"}", NULL, LAPLACE_INVALID_TEXT, "format");
+  refused(one, 1, "{\"format\": 99, \"ask\": \"rows\"}", NULL, LAPLACE_INVALID_TEXT, "format");
+  refused(one, 1, "", NULL, LAPLACE_INVALID_TEXT, "");
+  refused(one, 1, ASK_WITH("prediction", "\"effects\": \"none\""), d, LAPLACE_INVALID_TEXT, "at_zero");
+  refused(one, 1, ASK_WITH("profile", "\"equation\": \"sigma\", \"level\": 2"), d, LAPLACE_INVALID_NUMBER, "");
+  refused(one, 1, ASK_WITH("covariance", "\"kind\": \"with_uncertainty\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
+  refused(two, 2, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "takes 1");
+  refused(two, 0, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "`count` is 0");
+  refused(hole, 2, ASK("information_criteria"), NULL, LAPLACE_INVALID_ARGUMENT, "fit 2 is null");
+
+  laplace_fitted_free(groups);
+  laplace_fitted_free(regression);
+  laplace_fitted_free(counts);
+  laplace_data_free(d);
+  return TEST_RESULT;
+}

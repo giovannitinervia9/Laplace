@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -780,5 +781,22 @@ std::string description_text(const model_description& model);
 /// \brief The canonical text of the options of a fit, as JSON, by the rules of description_text().
 /// \throw laplace::model::model_error If a number of the options is NaN.
 std::string fit_options_text(const fit_options& options);
+
+/// \ingroup model_whole
+/// \brief Reads a description from its text: the inverse of description_text().
+///
+/// It checks the form of the text and not the model, which is for validate(). A member that is left out has its default. An
+/// infinity is written `"inf"` or `"-inf"`. Of a member written twice in one object the last one is read.
+/// \param text The text.
+/// \throw laplace::model::model_error For what is not JSON, for an unknown or a missing member, for a value of another kind
+///   and for a newer format (code `invalid_text`). The error names the place, such as `parameters.mu.terms[2]`, where the
+///   elements of an array are counted from zero.
+model_description description_from_text(std::string_view text);
+
+/// \ingroup model_whole
+/// \brief Reads the options of a fit from their text: the inverse of fit_options_text(). An empty text gives the defaults.
+/// \param text The text.
+/// \throw laplace::model::model_error As description_from_text().
+fit_options fit_options_from_text(std::string_view text);
 
 }  // namespace laplace::model

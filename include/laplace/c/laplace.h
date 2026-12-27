@@ -99,9 +99,13 @@ enum laplace_error_code {
   LAPLACE_INTERNAL_ERROR = 113,          /**< a failure that the checks should have prevented */
   LAPLACE_INVALID_FORMULA = 114,         /**< a formula cannot be read or differentiated */
   LAPLACE_INVALID_TEXT = 118,            /**< a text that is not of the form that the function reads */
+  LAPLACE_INVALID_FILE = 119,            /**< a file or its bytes are not a fitted model, or it cannot be read or written */
   LAPLACE_OUT_OF_MEMORY = 201,           /**< the memory is not enough */
   LAPLACE_INVALID_ARGUMENT = 202,        /**< a null pointer, or a number out of its range */
-  LAPLACE_OTHER_START = 205              /**< the library runs already, with another number of threads */
+  LAPLACE_NOT_STARTED = 203,             /**< a function that computes was called before laplace_start() */
+  LAPLACE_BUSY = 204,                    /**< a function that computes was called by a progress function */
+  LAPLACE_OTHER_START = 205,             /**< the library runs already, with another number of threads or in the process that this one was copied from */
+  LAPLACE_STOPPED = 206                  /**< the progress function stopped a question, or a fit before the choice among candidate values */
 };
 
 /** \ingroup c_interface
@@ -136,6 +140,20 @@ LAPLACE_C_API int laplace_error_count(void);
  * \param out The error. Its texts are valid as long as that of laplace_last_error().
  * \return 0, or `LAPLACE_INVALID_ARGUMENT`. */
 LAPLACE_C_API int laplace_error_at(int index, laplace_error* out);
+
+/** \ingroup c_interface
+ * \brief The unit to compile, when one of the errors of the calling thread is a law without the compiled form that is
+ * asked (`LAPLACE_NOT_COMPILED`): a name of the list `LAPLACE_LAW_UNITS`. This function leaves the errors as they are.
+ * \param index Which one, from zero.
+ * \return The name, valid as long as the text of laplace_last_error(). Empty for the other errors, for a form that no
+ * unit compiles and for an index that is not one of an error. */
+LAPLACE_C_API const char* laplace_error_unit(int index);
+
+/** \ingroup c_interface
+ * \brief The name of a code, such as `unknown_name`. The names are stable, like the numbers.
+ * \param code A \ref laplace_error_code.
+ * \return The name; `ok` for 0, and an empty text for a number that is not a code. It is valid for the whole process. */
+LAPLACE_C_API const char* laplace_error_name(int code);
 
 /* ---------------------------------------------------------------- start */
 
@@ -245,16 +263,22 @@ LAPLACE_C_API int laplace_data_add_factor(laplace_data* data, const char* name, 
  * \param data The data.
  * \param name The name.
  * \param values The matrix.
+ * \param names The names of its columns, by which a model calls their coefficients; may be null when `name_count` is 0.
+ * \param name_count How many names: 0, or one for each column.
  * \return 0 or a code. */
-LAPLACE_C_API int laplace_data_add_matrix(laplace_data* data, const char* name, const laplace_matrix* values);
+LAPLACE_C_API int laplace_data_add_matrix(laplace_data* data, const char* name, const laplace_matrix* values,
+                                          const char* const* names, int64_t name_count);
 
 /** \ingroup c_interface
  * \brief Adds a sparse matrix with one row for each row of the data.
  * \param data The data.
  * \param name The name.
  * \param values The matrix.
+ * \param names The names of its columns, by which a model calls their coefficients; may be null when `name_count` is 0.
+ * \param name_count How many names: 0, or one for each column.
  * \return 0 or a code. */
-LAPLACE_C_API int laplace_data_add_sparse_matrix(laplace_data* data, const char* name, const laplace_sparse* values);
+LAPLACE_C_API int laplace_data_add_sparse_matrix(laplace_data* data, const char* name, const laplace_sparse* values,
+                                                 const char* const* names, int64_t name_count);
 
 /** \ingroup c_interface
  * \brief Adds a dense auxiliary matrix, such as a penalty or a relationship between levels.
@@ -335,12 +359,143 @@ LAPLACE_C_API int laplace_table_column(const laplace_tables* tables, int table, 
 LAPLACE_C_API void laplace_tables_free(laplace_tables* tables);
 
 /** \ingroup c_interface
- * \brief The laws that the library knows, as the tables `laws`, `parameters`, `data_fields` and `forms`.
+ * \brief What the library knows by name: the laws in the tables `laws`, `parameters`, `data_fields` and `forms`, the maps that
+ * a link can be in `maps`, and the functions that a formula can use in `formula_functions`.
  *
  * It needs no start.
  * \param out The tables.
  * \return 0 or a code. */
 LAPLACE_C_API int laplace_catalogue(laplace_tables** out);
+
+/* ---------------------------------------------------------------- fits */
+
+/** \ingroup c_interface
+ * \brief Which search made a step. */
+enum laplace_fit_phase {
+  LAPLACE_CRITERION_SEARCH = 0,     /**< over the numbers on the criterion */
+  LAPLACE_COEFFICIENT_SEARCH = 1,   /**< over the coefficients, with those numbers fixed */
+  LAPLACE_BREAK_POINT_STARTS = 2,   /**< with a break-point term: the search with few points from every start */
+  LAPLACE_BREAK_POINT_SEARCH = 3,   /**< the searches from the best starts, with more points */
+  LAPLACE_BREAK_POINT_CHECK = 4,    /**< the search with other points */
+  LAPLACE_BREAK_POINT_LIMITS = 5,   /**< the hyperparameters whose likelihood may level off */
+  LAPLACE_BREAK_POINT_INTERVALS = 6 /**< the intervals of the average positions */
+};
+
+/** \ingroup c_interface
+ * \brief Where a fit is, after a step of a search. */
+typedef struct laplace_progress {
+  int phase;                    /**< a \ref laplace_fit_phase */
+  int iteration;                /**< the step in that search, from one */
+  int64_t coefficient_searches; /**< the searches over the coefficients that have made a step so far */
+  double value;                 /**< the function that the search minimizes */
+  double decrement;             /**< the decrease that one more step predicts; NaN: not known */
+  double elapsed_seconds;       /**< since the function was called */
+  int fit;                      /**< which fit is in progress, from one, of a question or of a choice among candidate values */
+  int fits;                     /**< how many fits there are; 0: not known. In laplace_fit() 1 without candidate values */
+} laplace_progress;
+
+/** \ingroup c_interface
+ * \brief A function that is called after each step, on the thread that called the library.
+ *
+ * It must return, and not jump out nor throw an exception. It may call the functions that do not compute; one that
+ * computes is refused with `LAPLACE_BUSY`.
+ * \param now Where the fit is; valid during the call.
+ * \param user The address given with the function.
+ * \return 0 to go on; any other number to stop. */
+typedef int (*laplace_progress_function)(const laplace_progress* now, void* user);
+
+/** \ingroup c_interface
+ * \brief A fitted model. It does not change, and several threads may read it at once. */
+typedef struct laplace_fitted laplace_fitted;
+
+/** \ingroup c_interface
+ * \brief Checks a model without fitting it.
+ *
+ * Without data it checks what the description alone can tell, needs no start, and gives no table.
+ * \param description The model, as the text of laplace::model::description_text().
+ * \param data Its data, or null.
+ * \param options The options of a fit, as the text of laplace::model::fit_options_text(); null or empty: the defaults.
+ * \param out The plan: the tables `summary`, `links`, `terms`, `hyperparameters`, `counts`, `starts`, `remarks`, `rows`
+ * and `coefficients`. Null after an error. To be freed with laplace_tables_free().
+ * \return 0 or a code; every error of the model is found at once. */
+LAPLACE_C_API int laplace_check(const char* description, const laplace_data* data, const char* options,
+                                laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief Fits a model.
+ *
+ * A fit that does not converge is not an error, and neither is one that `progress` stops: the certificate of the fitted
+ * model says it. Only a stop before the choice among candidate values gives no fitted model, and `LAPLACE_STOPPED`. The
+ * fitted model keeps nothing of the data, which may be freed.
+ * \param description The model, as in laplace_check().
+ * \param data Its data.
+ * \param options The options, as in laplace_check().
+ * \param progress Called after each step; may be null.
+ * \param user Given to `progress`.
+ * \param out The fitted model; null after an error. To be freed with laplace_fitted_free().
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_fit(const char* description, const laplace_data* data, const char* options,
+                              laplace_progress_function progress, void* user, laplace_fitted** out);
+
+/** \ingroup c_interface
+ * \brief Answers a question on one or more fitted models.
+ * \param fits The fitted models, in the order that the question says.
+ * \param count How many.
+ * \param request The question, an object of JSON such as `{"format": 1, "ask": "coefficients"}`. The module page lists
+ * the questions, their members and their tables.
+ * \param new_data The data that some questions read; null for the others.
+ * \param progress Called after each step of the fits that the question makes; may be null. When it stops one, the
+ * question ends with `LAPLACE_STOPPED` and gives nothing.
+ * \param user Given to `progress`.
+ * \param out The tables; null after an error. To be freed with laplace_tables_free().
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_query(const laplace_fitted* const* fits, int count, const char* request,
+                                const laplace_data* new_data, laplace_progress_function progress, void* user,
+                                laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief The bytes of a fitted model, from which laplace_fitted_from_bytes() makes it again.
+ *
+ * With `bytes` null it only gives the size. The same fitted model has the same bytes. It needs no start.
+ * \param fit The fitted model.
+ * \param bytes Where to write; may be null.
+ * \param capacity How many bytes there are at `bytes`. When they are too few nothing is written, and the code is
+ * `LAPLACE_INVALID_ARGUMENT`.
+ * \param size The number of bytes of the fitted model, also when `capacity` is too small.
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_fitted_to_bytes(const laplace_fitted* fit, void* bytes, int64_t capacity, int64_t* size);
+
+/** \ingroup c_interface
+ * \brief The fitted model of the bytes that laplace_fitted_to_bytes() gave. It needs no start.
+ * \param bytes The bytes. They are not trusted, and are not needed after the call.
+ * \param size How many.
+ * \param out The fitted model; null after an error. To be freed with laplace_fitted_free().
+ * \return 0 or a code; `LAPLACE_INVALID_FILE` when the bytes are not a fitted model or are damaged. */
+LAPLACE_C_API int laplace_fitted_from_bytes(const void* bytes, int64_t size, laplace_fitted** out);
+
+/** \ingroup c_interface
+ * \brief Writes a fitted model to a file, which has the bytes of laplace_fitted_to_bytes().
+ *
+ * A file that was there is replaced by a whole one, or stays as it was.
+ * \param fit The fitted model.
+ * \param file The path, UTF-8 on every system.
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_fitted_save(const laplace_fitted* fit, const char* file);
+
+/** \ingroup c_interface
+ * \brief Reads the file that laplace_fitted_save() wrote.
+ * \param file The path, UTF-8 on every system.
+ * \param out The fitted model; null after an error. To be freed with laplace_fitted_free().
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_fitted_load(const char* file, laplace_fitted** out);
+
+/** \ingroup c_interface
+ * \brief Frees a fitted model.
+ *
+ * It may be called while another thread computes, and does not wait for it: a fitted model is plain data, but for the
+ * knots of its smooths, and the memory of Kokkos that these hold is freed by Kokkos under locks of its own.
+ * \param fit The fitted model, or null. */
+LAPLACE_C_API void laplace_fitted_free(laplace_fitted* fit);
 
 #ifdef __cplusplus
 }

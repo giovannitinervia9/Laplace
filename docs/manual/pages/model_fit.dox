@@ -184,6 +184,30 @@ With candidate values the answer `stop` is an error of code `not_applicable` unt
 
 The answer `stop` ends the fit at the last point that the search accepted; the function is not called again and no other start is tried. The certificate has `stopped_by_request` equal to `true`, the state `not_converged` and a reason that says so. The estimates, `row_table()` and `predict()` are at that point; there are no standard errors, and the two covariances are refused. A stop before the criterion has a value returns the starting values, and the value of the criterion is then infinite. Components are not renumbered by their mean after a stop. `start_from()` gives the estimates as the starts of another fit, which goes on from there.
 
+## Saving
+
+From `<laplace/model/save_fit.hpp>`, `save_fitted_model()` writes a fitted model to a file and `load_fitted_model()` reads it. `fitted_model_to_bytes()` and `fitted_model_from_bytes()` do the same in memory.
+
+\code{.cpp}
+lm::save_fitted_model(f, "growth.fit");
+const lm::fitted_model loaded = lm::load_fitted_model("growth.fit");
+\endcode
+
+A saved model holds the description, the plan, the estimates, the certificate, the covariances and what `row_table()` shows for each row used. It does not hold the data, nor the options as the user gave them; `plan().options` holds those that change a number. Numbers keep all their bits, so every table of the loaded model is the same as before. The tables, the certificate and the covariances need nothing else. `predict()` and the residuals need the compiled form of the law in the program that loads the model, and otherwise refuse with `not_compiled`, as after `fit()`.
+
+`save_fitted_model()` writes the whole file under `<file>.part` and then renames it, so an interrupted save leaves the previous file as it was. The layout uses little-endian byte order:
+
+| Bytes | Content |
+|---|---|
+| 0 to 7 | the text `LAPLFIT` and a zero byte |
+| 8 to 11 | the format, 1, an unsigned integer of 32 bits |
+| 12 to 15 | zero |
+| 16 to 23 | the length of the header, an unsigned integer of 64 bits |
+| from 24 | the header, a JSON text, filled with spaces to a multiple of 8 |
+| after it | the lists of more than 16 numbers |
+
+A file is not trusted: lengths, places and indices are checked before they are used. A file that is incomplete, contradicts itself or has another format, older or newer, is refused with `invalid_file`. A changed estimate is not found, because the file has no checksum.
+
 ## Refusals
 
 What `check()` refuses is refused with the same error. The other codes are:
@@ -199,6 +223,7 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `not_applicable` | no candidate has a fit that converged; a grid from the data cannot be computed; `one_standard_error` for a hyperparameter that is not a strength |
 | `not_identified` | in a cross-validation, every row that a coefficient without a law reads is in one part |
 | `unsupported_combination` | a hyperparameter has an equation |
+| `invalid_file` | a file or its bytes are not a fitted model, are damaged, or cannot be read or written |
 | `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
 
 A fit that does not converge is not an error.

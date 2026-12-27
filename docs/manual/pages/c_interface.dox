@@ -1,7 +1,7 @@
 /**
 \addtogroup c_interface
 
-The header `<laplace/c/laplace.h>` is written for C99 and C++, includes only `<stdint.h>`, and declares the functions of a shared library. A language that can call C can load the library and use them. This version holds the versions, the errors, the start, the data and the catalogue of laws. The library is built with the CMake option `LAPLACE_BUILD_SHARED`:
+The header `<laplace/c/laplace.h>` is written for C99 and C++, includes only `<stdint.h>`, and declares the functions of a shared library. A language that can call C can load the library and use them. With them it checks and fits a model given as a text, asks the fitted model for its results, and saves it. The library is built with the CMake option `LAPLACE_BUILD_SHARED`:
 
 \code{.sh}
 cmake -S . -B build -DLAPLACE_BUILD_SHARED=ON
@@ -22,13 +22,26 @@ The two libraries have the same functions, and each computes on its own device o
 #include <stdio.h>
 
 int main(void) {
-  const double y[3] = {1.2, 0.7, 2.9};
-  const laplace_array values = {y, LAPLACE_FLOAT64, 3, sizeof(double)};
+  static const char model[] =
+      "{\"format\": 1, \"response\": {\"columns\": [\"y\"], \"distrib\": {\"name\": \"gaussian1\"}},"
+      " \"parameters\": {\"mu\": {\"terms\": [{\"kind\": \"intercept\"}]}}}";
+  const double y[5] = {1.2, 0.7, 2.9, 1.8, 2.2};
+  const laplace_array values = {y, LAPLACE_FLOAT64, 5, sizeof(double)};
   laplace_data* data = NULL;
+  laplace_fitted* fit = NULL;
+  laplace_tables* tables = NULL;
+  laplace_column estimate;
 
   if (laplace_interface_version() != LAPLACE_INTERFACE_VERSION) return 1;
-  if (laplace_start(4) || laplace_data_create(&data) || laplace_data_add_column(data, "y", &values))
+  if (laplace_start(4) || laplace_data_create(&data) || laplace_data_add_column(data, "y", &values) ||
+      laplace_fit(model, data, NULL, NULL, NULL, &fit) ||
+      laplace_query((const laplace_fitted* const*)&fit, 1, "{\"format\": 1, \"ask\": \"coefficients\"}", NULL, NULL, NULL, &tables) ||
+      laplace_table_column(tables, 0, 3, &estimate))
     printf("%s\n", laplace_last_error());
+  else
+    printf("%s %g\n", estimate.name, estimate.numbers[0]);
+  laplace_tables_free(tables);
+  laplace_fitted_free(fit);
   laplace_data_free(data);
   return 0;
 }
@@ -36,15 +49,17 @@ int main(void) {
 
 ## Codes and errors
 
-Most functions return a code: 0 after a success, otherwise a \ref laplace_error_code. No C++ exception leaves the library. The codes up to 199 are those of \ref laplace::model::model_error_code "model_error_code", with the same numbers, and those from 200 belong to the C interface. An exception that no check foresaw gives `LAPLACE_INTERNAL_ERROR` and its text.
+Most functions return a code: 0 after a success, otherwise a \ref laplace_error_code. No C++ exception leaves the library. The codes up to 199 are those of \ref laplace::model::model_error_code "model_error_code", with the same numbers, and those from 200 belong to the C interface: `LAPLACE_NOT_STARTED` for a function that computes before laplace_start(), `LAPLACE_BUSY` for one that a progress function calls, `LAPLACE_OTHER_START` for a start that differs from the first, and `LAPLACE_STOPPED` for a question that the progress function stopped. An exception that no check foresaw gives `LAPLACE_INTERNAL_ERROR` and its text.
 
-The errors are kept for each thread. laplace_last_error() gives their text, and laplace_error_at() the parts of one of them: the sentence, the remedy, and the parameter, term, column, level or row where it is. There may be several, since the checks of a model find all its errors at once. The next function that returns a code replaces them; laplace_error_at() does not.
+The errors are kept for each thread. laplace_last_error() gives their text, and laplace_error_at() the parts of one of them: the sentence, the remedy, and the parameter, term, column, level or row where it is. There may be several, since the checks of a model find all its errors at once. The next function that returns a code replaces them; laplace_error_at() does not. laplace_error_name() gives the name of a code, as `unknown_name`, for a program that turns codes into conditions of its own language; the name of a number that is no code is the empty text; it needs no start and leaves the errors of the thread as they are. laplace_error_unit() names the unit to compile when a law is not in the library in the form that a model asks.
 
 ## Start
 
-laplace_start() starts Kokkos with a number of threads. This happens once in a process: the same number, or 0, may be given again, and another number is refused with `LAPLACE_OTHER_START`. The versions, the data, the tables and the catalogue need no start.
+laplace_start() starts Kokkos with a number of threads. This happens once in a process: the same number, or 0, may be given again, and another number is refused with `LAPLACE_OTHER_START`. The versions, the data, the tables, the catalogue, a check without data, saving and the questions that only read a fitted model need no start.
 
 The start refuses what would otherwise make Kokkos end the process: an environment variable with a value that Kokkos does not read, such as `KOKKOS_NUM_THREADS=many`, and a call from inside a parallel region of OpenMP. A number of threads given to laplace_start() prevails over the variable. The number of threads that the calling program has set for its own OpenMP loops is left as it was.
+
+A library built with OpenBLAS takes memory for each thread that OpenBLAS may use, at the moment it is loaded and before laplace_start(). The environment variable `OMP_NUM_THREADS`, set before the library is loaded, limits it.
 
 Kokkos is never stopped, and the library stays in memory until the process ends. No destructor of the library runs at that moment on Windows, where the other threads have been stopped already.
 
@@ -65,22 +80,96 @@ The codes of a factor may start from any integer. When they start from 0 they ar
 | a NumPy array of `float64`, `float32`, `int32` or `int64` | its address and its strides; other types are converted by the caller |
 | the codes of a pandas `Categorical` | converted to `int32` when they are shorter; `first_code` 0, missing -1 |
 
+The names given to the columns of a matrix are the labels of their coefficients in the results.
+
 ## Tables
 
 Results come as \ref laplace_tables "laplace_tables": tables with a name, whose columns hold numbers or texts. The addresses that laplace_table_describe() and laplace_table_column() give are valid until laplace_tables_free().
 
-laplace_catalogue() gives the \ref model_catalogue "catalogue of laws" in four tables:
+laplace_catalogue() gives the catalogue, which holds the \ref model_catalogue "laws", the maps and the functions of a formula, in six tables:
 
 | Table | Columns |
 |---|---|
 | `laws` | `name`; `values`, `continuous` or `discrete`; `support_lower`, `support_upper`, and `support_upper_field`, the data field that is the largest value; `vector`, `takes_structure`, `takes_margins`; `has_start_value`, `has_expected_info`; `value_continuous_order` |
-| `parameters` | `law`, `name`; the open domain `lower`, `upper`, and `circular`; `default_link`; `location`; `extent`, which is `one`, `per_coordinate` or `per_label`; `continuous_order`; `meaning` |
+| `parameters` | `law`, `name`; the open domain `lower`, `upper`, and `circular`; `default_link`; `location`; `extent`, which is `one`, `per_coordinate` or `per_label`; `continuous_order`; `meaning`; `other_links`, whether a link other than the default can be chosen |
 | `data_fields` | `law`, `name`, `meaning` |
 | `forms` | `law`, `form`, `serves`, `unit`, `cpu`, `gpu`: what is compiled, the use that each form serves, its unit in `LAPLACE_LAW_UNITS`, empty when there is none, and the devices on which it runs |
+| `maps` | `name`; `numbers`, how many numbers the map takes; `lower`, `upper`, the open interval where it is defined, NaN for an end that is one of its numbers |
+| `formula_functions` | `name`: the functions that a formula can use; without rows in a library built without SymEngine |
 
-Yes and no are the numbers 1 and 0. The two columns with `continuous_order` in their names are the numbers of continuous derivatives, and NaN when all are continuous. The columns have the meanings of the members of \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry", \ref laplace::model::distrib_parameter "distrib_parameter" and \ref laplace::model::distrib_compiled_form "distrib_compiled_form".
+Yes and no are the numbers 1 and 0. The parameters without `other_links` hold the shares of a whole (`mu` of `multinomial` and `dirichlet`), whose link keeps their sum at 1. The two columns with `continuous_order` in their names are the numbers of continuous derivatives, and NaN when all are continuous. The columns have the meanings of the members of \ref laplace::model::distrib_catalogue_entry "distrib_catalogue_entry", \ref laplace::model::distrib_parameter "distrib_parameter" and \ref laplace::model::distrib_compiled_form "distrib_compiled_form".
+
+## Check and fit
+
+A model is a text of JSON, the one that laplace::model::description_text() writes and laplace::model::description_from_text() reads, and the options of a fit are the text of laplace::model::fit_options_text(). Without options the fit has the defaults of laplace::model::fit_options.
+
+laplace_check() finds the errors of a model without fitting it. With data it also gives the \ref model_plans "plan of the fit" as tables, and in the table `coefficients` the names that the coefficients will have. laplace_fit() fits the model and gives a \ref laplace_fitted. A fit that does not converge is not an error: the question `certificate` tells what it reached. A fitted model keeps no address of the data, which can be freed after the fit.
+
+laplace_fit() and laplace_query() take a \ref laplace_progress_function, which is called after each step of a search. An answer other than 0 stops the work: a stopped laplace_fit() still gives a fitted model, whose certificate has `stopped_by_request`, unless the model has candidate values and none was chosen yet; that fit, like a stopped question, gives `LAPLACE_STOPPED`. The function runs on the thread that called the library, so it may call the interpreter of another language, but it must return and not jump out.
+
+## Questions
+
+laplace_query() answers a question with tables. The request is an object of JSON with the members `format`, which is 1, and `ask`, the name of the question; some questions have members of their own, and a member that the question does not know is refused.
+
+These questions read what the fitted model holds, and need no start:
+
+| `ask` | Tables | The columns are those of |
+|---|---|---|
+| `coefficients` | `coefficients` | \ref laplace::model::fitted_model::coefficient_table "coefficient_table()" |
+| `effects` | `effects` | \ref laplace::model::fitted_model::effect_table "effect_table()" |
+| `hyperparameters` | `hyperparameters` | \ref laplace::model::fitted_model::hyper_table "hyper_table()" |
+| `constant_parameters` | `constant_parameters` | \ref laplace::model::fitted_model::constant_parameter_table "constant_parameter_table()" |
+| `correlations` | `correlations` | \ref laplace::model::fitted_model::correlation_table "correlation_table()" |
+| `subject_break_points` | `subject_break_points` | \ref laplace::model::fitted_model::subject_break_points "subject_break_points()" |
+| `break_points` | `break_points` | \ref laplace::model::fitted_model::break_point_table "break_point_table()" |
+| `rows` | `rows` | \ref laplace::model::fitted_model::row_table "row_table()" |
+| `certificate` | `summary`, `searches`, `curvatures`, `boundary`, `at_kink`, `events`; with break-points also `integration` and `few_points` | the members of \ref laplace::model::fit_certificate "fit_certificate" |
+| `plan` | those of laplace_check(), without `coefficients` | the members of \ref laplace::model::model_plan "model_plan" |
+| `likelihood` | `likelihood`, with `kind` and `value`; `criterion`, with the function that the fit minimized and its options | \ref laplace::model::fitted_likelihood "fitted_likelihood" and \ref laplace::model::fitted_criterion "fitted_criterion" |
+| `selection` | `summary`, with the rule and the row chosen, counted from one; `candidates`; `coefficients`. All without rows when the model has no candidate values | \ref laplace::model::selection_summary "selection_summary", \ref laplace::model::fitted_model::selection_table "selection_table()" and \ref laplace::model::fitted_model::selection_coefficient_table "selection_coefficient_table()" |
+| `description` | `description`, with one row and the column `text`: the model as JSON | |
+| `decisions` | `decisions`, with `equation`, `term` and `text` | \ref laplace::model::lowering_decision "lowering_decision" |
+| `starts` | `starts`, with `parameter`, `term`, `label` and `value`: the estimates as starting values of another fit | \ref laplace::model::start_value "start_value" |
+
+The tables `summary`, `criterion` and `integration` have a row for each property, with the columns `name`, `text` and `number`: a property that is a text has NaN in `number`, and one that is a number has an empty `text`.
+
+The others compute, and need laplace_start(). The questions marked with a star need the argument `new_data`, which every other question refuses:
+
+| `ask` | Members | Tables |
+|---|---|---|
+| `covariance` | `kind`: `conditional` (default) or `with_criterion_uncertainty`; `terms`: an array of names, all when it is not given | `names` and `values`, of \ref laplace::model::fitted_model::covariance "covariance()" |
+| `criterion_covariance` | | `names` and `values`, of \ref laplace::model::fitted_model::criterion_covariance "criterion_covariance()" |
+| `fitted_values` | `quantities`: an array with some of `parameters` (default), `link_values`, `correlations` | `fitted_values`, of \ref laplace::model::fitted_model::fitted_value_table "fitted_value_table()" |
+| `prediction` * | `quantities`, as above; `effects`: `conditional` (default) or `at_zero`; `new_levels`: `refuse` (default) or `at_zero`; `missing`: `refuse` (default) or `drop_rows` | `prediction`, of \ref laplace::model::fitted_model::predict "predict()" |
+| `term_curve` * | `equation` and `term`, both needed | `term_curve`, of \ref laplace::model::fitted_model::term_table "term_table()" |
+| `degrees_of_freedom` | | `degrees_of_freedom`, of \ref laplace::model::fitted_model::degrees_of_freedom_table "degrees_of_freedom_table()" |
+| `information_criteria` | `observations`: a number | `information_criteria`, of \ref laplace::model::fitted_model::information_criterion_table "information_criterion_table()", after a column `fit` with the number of the fitted model |
+| `profile` * | `equation`, `term` and `name`: the number to move; `level`, `points`, `iteration_budget` | `points` and `interval`, of \ref laplace::model::profile "profile()" |
+| `wald_intervals` | `interval`, with `level`, `covariance` | `intervals`, of every estimate, as \ref laplace::model::confidence_intervals "confidence_intervals()" without data |
+| `confidence_intervals` * | `of`, needed: an array of objects with `equation`, `term` and `name`; `interval`, with `statistic`: `wald` (default), `lrt`, `score` or `gradient`, `level`, `iteration_budget`, and for `wald` also `covariance` and `reference` | `intervals`, of \ref laplace::model::confidence_intervals "confidence_intervals()" |
+
+The table `values` of a covariance is the matrix: column j belongs to row j of `names`. `information_criteria` takes one or more fitted models, the others exactly one. `new_data` of `profile` and `confidence_intervals` are the data of the fit, and those of `term_curve` the grid on which the curve is computed.
+
+\code{.c}
+laplace_query(&fit, 1, "{\"format\": 1, \"ask\": \"prediction\", \"new_levels\": \"at_zero\"}", new_data, NULL, NULL, &tables);
+\endcode
+
+## Saving
+
+laplace_fitted_to_bytes() gives a fitted model as bytes, which a program can keep where it wants, and laplace_fitted_from_bytes() makes the fitted model again. It is called twice, first without a buffer for the size:
+
+\code{.c}
+int64_t size;
+laplace_fitted_to_bytes(fit, NULL, 0, &size);
+void* bytes = malloc((size_t)size);
+laplace_fitted_to_bytes(fit, bytes, size, &size);
+\endcode
+
+laplace_fitted_save() and laplace_fitted_load() do the same with a file, whose path is UTF-8 also on Windows. The fitted model that comes back gives the same answers. Bytes that are cut or damaged are refused with `LAPLACE_INVALID_FILE`. The functions are those of `<laplace/model/save_fit.hpp>`.
 
 ## Threads of the calling program
 
-Every function may be called from any thread. Different handles can be used at the same time in different threads, and tables can be read by several threads at once. Data that one thread is changing must not be used by another.
+Every function may be called from any thread. Different handles can be used at the same time in different threads, and tables and fitted models can be read by several threads at once. Data that one thread is changing must not be used by another.
+
+The functions that compute run one at a time: laplace_fit(), laplace_check() with data and the questions that need the start wait for the one that is running in another thread. The others do not wait, and laplace_fitted_free() may be called at any time on a fitted model that no thread is using.
 */

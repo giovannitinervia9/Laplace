@@ -855,6 +855,10 @@ formula_program compile_expression(const RCP<const Basic>& f, const std::vector<
 
 }  // namespace
 
+std::vector<std::string> formula_function_names() {
+  return {std::begin(function_names), std::end(function_names)};
+}
+
 formula_program compile_formula(const std::string& formula, const std::vector<std::string>& params,
                                 const std::vector<std::string>& data, int max_order) {
   if (max_order < 0 || max_order > formula_max_order) {

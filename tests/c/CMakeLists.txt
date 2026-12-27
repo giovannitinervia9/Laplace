@@ -2,7 +2,7 @@
 # programs and the library are in one directory, where Windows looks for it.
 set_target_properties(laplace_c PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Threads REQUIRED)
-foreach(name IN ITEMS versions start start_environment errors data catalogue)
+foreach(name IN ITEMS versions start start_environment errors data catalogue check progress query threads save)
   set(t test_c_${name})
   add_executable(${t} ${t}.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
@@ -14,15 +14,32 @@ foreach(name IN ITEMS versions start start_environment errors data catalogue)
   add_test(NAME laplace_${t} COMMAND ${t})
 endforeach()
 target_link_libraries(test_c_errors PRIVATE Threads::Threads)
+target_link_libraries(test_c_threads PRIVATE Threads::Threads $<$<BOOL:${UNIX}>:m>)
 target_compile_definitions(test_c_versions PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
   EXPECTED_DEVICE=$<IF:$<BOOL:${Kokkos_ENABLE_CUDA}>,LAPLACE_GPU,LAPLACE_CPU>)
 string(REPLACE ";" "," units "${LAPLACE_LAW_UNIT_NAMES}")
-target_compile_definitions(test_c_catalogue PRIVATE EXPECTED_UNITS="${units}")
+target_compile_definitions(test_c_catalogue PRIVATE EXPECTED_UNITS="${units}"
+  $<$<TARGET_EXISTS:laplace_formula>:LAPLACE_C_HAS_FORMULA>)
 set_tests_properties(laplace_test_c_start_environment PROPERTIES ENVIRONMENT "KOKKOS_NUM_THREADS=many")
 
 # a process that has started the library always ends, and with its own code
 add_test(NAME laplace_test_c_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_c_start>
   -P ${CMAKE_CURRENT_SOURCE_DIR}/check_exit.cmake)
+
+# the same fits by the C interface and by the C++ functions, in one program
+laplace_kokkos_sources(test_c_against_cpp.cpp)
+add_executable(test_c_against_cpp test_c_against_cpp.cpp)
+set_target_properties(test_c_against_cpp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(test_c_against_cpp PRIVATE laplace_c Laplace::fit Laplace::model Laplace::catalogue
+  Laplace::compiled_laws Laplace::laplace)
+add_test(NAME laplace_test_c_against_cpp COMMAND test_c_against_cpp)
+
+if(WIN32)  # elsewhere the library stays in memory by a link option
+  add_executable(test_c_unload test_c_unload.c)
+  set_target_properties(test_c_unload PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_dependencies(test_c_unload laplace_c)
+  add_test(NAME laplace_test_c_unload COMMAND test_c_unload $<TARGET_FILE:laplace_c>)
+endif()
 
 # the header alone, as C++
 add_library(laplace_c_header_cxx OBJECT header_is_cxx.cpp)

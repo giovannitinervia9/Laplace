@@ -1,0 +1,343 @@
+// The questions on fitted models: a request in JSON, answered with tables.
+#include "call_guard.hpp"
+#include "handles.hpp"
+#include "tables.hpp"
+#include "../model/description_parts.hpp"
+#include "../model/json_reader.hpp"
+#include "../model/name_list.hpp"
+#include "../model/plan_tables.hpp"
+
+#include <laplace/model/confidence_intervals.hpp>
+#include <laplace/model/description.hpp>
+#include <laplace/model/fit.hpp>
+#include <laplace/model/profile.hpp>
+
+#include <boost/json/value.hpp>
+
+#include <cstddef>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace lm = laplace::model;
+using namespace laplace::c_interface;
+using namespace lm::detail_json;
+using lm::detail_names::listed_names;
+using lm::detail_names::quoted;
+
+using tables = std::vector<named_table>;
+
+struct question_context {
+  std::vector<const lm::fitted_model*> fits;
+  const lm::data_table* new_data = nullptr;  // null unless the question reads data
+  lm::fit_progress_callback progress;
+  const lm::fitted_model& fit() const { return *fits.front(); }
+};
+
+// ---------------------------------------------------------------- the members of a request
+
+template <class Enum>
+Enum read_choice(const json_node& at, std::initializer_list<std::pair<const char*, Enum>> choices) {
+  const std::string text = read_text(at);
+  std::vector<std::string> names;
+  for (const auto& [name, value] : choices) {
+    if (text == name) return value;
+    names.emplace_back(name);
+  }
+  refuse(at, "unknown value " + quoted(text), "The values are " + listed_names(names, text));
+}
+
+std::string text_or_empty(json_object& request, const char* name) {
+  const auto at = request.find(name);
+  return at ? read_text(*at) : std::string();
+}
+
+int count_or(json_object& request, const char* name, int otherwise) {
+  const auto at = request.find(name);
+  return at ? int(read_integer(*at, 1, 1000000)) : otherwise;
+}
+
+std::vector<lm::predicted_quantity> quantities_of(json_object& request) {
+  using enum lm::predicted_quantity_kind;
+  std::vector<lm::predicted_quantity> out;
+  if (const auto at = request.find("quantities"))
+    for (const json_node& one : read_elements(*at))
+      out.push_back({read_choice<lm::predicted_quantity_kind>(
+          one, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations}})});
+  return out;
+}
+
+// ---------------------------------------------------------------- the answers
+
+tables one_table(const char* name, const lm::result_table& table) { return {table_of(name, table)}; }
+
+tables all_of(const std::vector<lm::detail_tables::named_result_table>& found) {
+  tables out;
+  for (const auto& [name, table] : found) out.push_back(table_of(name, table));
+  return out;
+}
+
+// a question without members, whose answer is one table of the fit
+template <auto Member>
+tables member_table(json_object& request, const question_context& c) {
+  request.finish();
+  return one_table(read_text(request.at("ask")).c_str(), (c.fit().*Member)());
+}
+
+tables certificate(json_object& request, const question_context& c) {
+  request.finish();
+  return all_of(lm::detail_tables::certificate_tables(c.fit().certificate()));
+}
+
+tables plan(json_object& request, const question_context& c) {
+  request.finish();
+  return all_of(lm::detail_tables::plan_tables(c.fit().plan()));
+}
+
+tables likelihood(json_object& request, const question_context& c) {
+  request.finish();
+  const lm::fitted_model& f = c.fit();
+  return all_of(lm::detail_tables::likelihood_tables(f.log_likelihood(), f.conditional_log_likelihood(), f.criterion()));
+}
+
+tables selection(json_object& request, const question_context& c) {
+  request.finish();
+  const lm::fitted_model& f = c.fit();
+  return all_of(lm::detail_tables::selection_tables(f.selection(), f.selection_table(), f.selection_coefficient_table()));
+}
+
+tables description(json_object& request, const question_context& c) {
+  request.finish();
+  return {{"description", {{.name = "text", .is_text = true, .texts = {lm::description_text(c.fit().description())}}}}};
+}
+
+tables decisions(json_object& request, const question_context& c) {
+  request.finish();
+  table_column equation{.name = "equation", .is_text = true}, term{.name = "term", .is_text = true},
+      text{.name = "text", .is_text = true};
+  for (const lm::lowering_decision& d : c.fit().lowering_decisions())
+    equation.texts.push_back(d.equation), term.texts.push_back(d.term), text.texts.push_back(d.text);
+  return {{"decisions", {std::move(equation), std::move(term), std::move(text)}}};
+}
+
+tables starts(json_object& request, const question_context& c) {
+  request.finish();
+  table_column parameter{.name = "parameter", .is_text = true}, term{.name = "term", .is_text = true},
+      label{.name = "label", .is_text = true}, value{.name = "value"};
+  for (const lm::start_value& s : lm::start_from(c.fit()))
+    parameter.texts.push_back(s.parameter), term.texts.push_back(s.term), label.texts.push_back(s.label),
+        value.numbers.push_back(s.value);
+  return {{"starts", {std::move(parameter), std::move(term), std::move(label), std::move(value)}}};
+}
+
+// `names`, and `values` with a column for each row of it
+tables covariance_tables(const lm::named_covariance& v) {
+  const std::size_t n = v.names.row_count();
+  named_table values{"values", {}};
+  for (std::size_t j = 0; j < n; ++j) {
+    table_column& c = values.columns.emplace_back();
+    c.name = std::to_string(j + 1);
+    c.numbers.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) c.numbers.push_back(v.values[i * n + j]);
+  }
+  return {table_of("names", v.names), std::move(values)};
+}
+
+tables covariance(json_object& request, const question_context& c) {
+  using enum lm::covariance_kind;
+  lm::covariance_kind kind = conditional;
+  std::vector<std::string> terms;
+  if (const auto at = request.find("kind"))
+    kind = read_choice<lm::covariance_kind>(
+        *at, {{"conditional", conditional}, {"with_criterion_uncertainty", with_criterion_uncertainty}});
+  if (const auto at = request.find("terms"))
+    for (const json_node& one : read_elements(*at)) terms.push_back(read_text(one));
+  request.finish();
+  return covariance_tables(c.fit().covariance(kind, terms));
+}
+
+tables criterion_covariance(json_object& request, const question_context& c) {
+  request.finish();
+  return covariance_tables(c.fit().criterion_covariance());
+}
+
+tables fitted_values(json_object& request, const question_context& c) {
+  const auto quantities = quantities_of(request);
+  request.finish();
+  return one_table("fitted_values", c.fit().fitted_value_table(quantities));
+}
+
+tables prediction(json_object& request, const question_context& c) {
+  lm::prediction_request r;
+  r.quantities = quantities_of(request);
+  if (const auto at = request.find("effects"))
+    r.effects = read_choice<lm::effect_reading>(
+        *at, {{"conditional", lm::effect_reading::conditional}, {"at_zero", lm::effect_reading::at_zero}});
+  if (const auto at = request.find("new_levels"))
+    r.new_levels = read_choice<lm::new_level_rule>(
+        *at, {{"refuse", lm::new_level_rule::refuse}, {"at_zero", lm::new_level_rule::at_zero}});
+  if (const auto at = request.find("missing"))
+    r.missing = read_choice<lm::missing_rule>(
+        *at, {{"refuse", lm::missing_rule::refuse}, {"drop_rows", lm::missing_rule::drop_rows}});
+  request.finish();
+  return one_table("prediction", c.fit().predict(*c.new_data, r));
+}
+
+tables term_curve(json_object& request, const question_context& c) {
+  const std::string equation = read_text(request.at("equation")), term = read_text(request.at("term"));
+  request.finish();
+  return one_table("term_curve", c.fit().term_table(equation, term, *c.new_data));
+}
+
+// the tables of the fits one below the other, after a column with the number of the fit
+tables information_criteria(json_object& request, const question_context& c) {
+  std::optional<double> observations;
+  if (const auto at = request.find("observations")) observations = read_number(*at);
+  request.finish();
+  named_table all{"information_criteria", {{.name = "fit"}}};
+  for (std::size_t i = 0; i < c.fits.size(); ++i) {
+    const named_table one = table_of({}, c.fits[i]->information_criterion_table(observations));
+    all.columns[0].numbers.insert(all.columns[0].numbers.end(), one.rows(), double(i + 1));
+    if (i == 0) {
+      all.columns.insert(all.columns.end(), one.columns.begin(), one.columns.end());
+      continue;
+    }
+    for (std::size_t j = 0; j < one.columns.size(); ++j) {  // every fit has the same columns
+      table_column& to = all.columns[j + 1];
+      const table_column& from = one.columns[j];
+      to.numbers.insert(to.numbers.end(), from.numbers.begin(), from.numbers.end());
+      to.texts.insert(to.texts.end(), from.texts.begin(), from.texts.end());
+    }
+  }
+  return {std::move(all)};
+}
+
+tables profile(json_object& request, const question_context& c) {
+  const lm::fitted_quantity coordinate{text_or_empty(request, "equation"), text_or_empty(request, "term"),
+                                       text_or_empty(request, "name")};
+  lm::profile_request r;
+  if (const auto at = request.find("level")) r.level = read_number(*at);
+  r.points = count_or(request, "points", r.points);
+  r.iteration_budget = count_or(request, "iteration_budget", r.iteration_budget);
+  request.finish();
+  const lm::fitted_profile p = lm::profile(c.fit(), *c.new_data, coordinate, r, c.progress);
+  return {table_of("points", p.points), table_of("interval", p.interval)};
+}
+
+lm::interval_request interval_of(json_object& request) {
+  const auto at = request.find("interval");
+  return at ? lm::detail_parts::interval_request_from(*at) : lm::interval_request{};
+}
+
+// of every estimate, without a restricted fit
+tables wald_intervals(json_object& request, const question_context& c) {
+  const lm::interval_request r = interval_of(request);
+  request.finish();
+  return one_table("intervals", lm::confidence_intervals(c.fit(), r));
+}
+
+tables confidence_intervals(json_object& request, const question_context& c) {
+  std::vector<lm::fitted_quantity> of;
+  for (const json_node& one : read_elements(request.at("of"))) {
+    json_object quantity(one);
+    of.push_back({text_or_empty(quantity, "equation"), text_or_empty(quantity, "term"), text_or_empty(quantity, "name")});
+    quantity.finish();
+  }
+  const lm::interval_request r = interval_of(request);
+  request.finish();
+  return one_table("intervals", lm::confidence_intervals(c.fit(), *c.new_data, of, r, c.progress));
+}
+
+// ---------------------------------------------------------------- the questions
+
+struct question {
+  const char* name;
+  bool several;     // takes one fit or more; otherwise one
+  bool reads_data;  // needs `new_data`; otherwise refuses it
+  bool computes;    // holds `computing` while it answers; otherwise it reads what the fit holds, and needs no start
+  tables (*answer)(json_object&, const question_context&);
+};
+
+using fm = lm::fitted_model;
+constexpr question questions[] = {
+    {"coefficients", false, false, false, member_table<&fm::coefficient_table>},
+    {"effects", false, false, false, member_table<&fm::effect_table>},
+    {"hyperparameters", false, false, false, member_table<&fm::hyper_table>},
+    {"constant_parameters", false, false, false, member_table<&fm::constant_parameter_table>},
+    {"correlations", false, false, false, member_table<&fm::correlation_table>},
+    {"subject_break_points", false, false, false, member_table<&fm::subject_break_points>},
+    {"break_points", false, false, false, member_table<&fm::break_point_table>},
+    {"rows", false, false, false, member_table<&fm::row_table>},
+    {"certificate", false, false, false, certificate},
+    {"plan", false, false, false, plan},
+    {"likelihood", false, false, false, likelihood},
+    {"selection", false, false, false, selection},
+    {"description", false, false, false, description},
+    {"decisions", false, false, false, decisions},
+    {"starts", false, false, false, starts},
+    {"covariance", false, false, true, covariance},
+    {"criterion_covariance", false, false, true, criterion_covariance},
+    {"fitted_values", false, false, true, fitted_values},
+    {"prediction", false, true, true, prediction},
+    {"term_curve", false, true, true, term_curve},
+    {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
+    {"information_criteria", true, false, true, information_criteria},
+    {"profile", false, true, true, profile},
+    {"wald_intervals", false, false, true, wald_intervals},
+    {"confidence_intervals", false, true, true, confidence_intervals},
+};
+
+question question_of(const json_node& at) {
+  const std::string ask = read_text(at);
+  std::vector<std::string> names;
+  for (const question& q : questions) {
+    if (ask == q.name) return q;
+    names.emplace_back(q.name);
+  }
+  refuse(at, "unknown question " + quoted(ask), "The questions are " + listed_names(names, ask));
+}
+
+}  // namespace
+
+int laplace_query(const laplace_fitted* const* fits, int count, const char* request, const laplace_data* new_data,
+                  laplace_progress_function progress, void* user, laplace_tables** out) {
+  static constexpr const char* f = "laplace_query";
+  if (out) *out = nullptr;
+  return guarded([&] {
+    laplace_tables*& answer = required(out, f, "out");
+    const char* text = &required(request, f, "request");
+    if (count < 1) refuse_argument(f, "`count` is " + std::to_string(count) + ", and must be at least 1");
+    required(fits, f, "fits");
+    question_context c;
+    for (int i = 0; i < count; ++i) {
+      if (!fits[i]) refuse_argument(f, "fit " + std::to_string(i + 1) + " is null");
+      c.fits.push_back(&fits[i]->fit);
+    }
+
+    const boost::json::value root = parse_json(text);
+    json_object object(json_node{&root, {}});
+    read_integer(object.at("format"), 1, lm::description_format);
+    const question q = question_of(object.at("ask"));
+    if (!q.several && count != 1)
+      refuse_argument(f, "`count` is " + std::to_string(count) + ", and the question " + quoted(q.name) + " takes 1 fitted model");
+    if (q.reads_data && !new_data) refuse_argument(f, "`new_data` is null, and the question " + quoted(q.name) + " reads data");
+    if (!q.reads_data && new_data)
+      refuse_argument(f, "`new_data` is given, and the question " + quoted(q.name) + " reads no data");
+    if (new_data) c.new_data = &new_data->table;
+    if (progress)
+      // the profile and the intervals make restricted fits, which their `iteration` counts
+      c.progress = [&](const lm::fit_progress& p) {
+        const laplace_progress now = progress_of(p, p.iteration, 0);
+        if (progress(&now, user)) throw call_error(LAPLACE_STOPPED, "laplace_query: stopped by the progress function");
+        return lm::fit_request::proceed;
+      };
+
+    std::optional<computing> hold;
+    if (q.computes) hold.emplace(f);
+    answer = finish_tables(q.answer(object, c));
+  });
+}

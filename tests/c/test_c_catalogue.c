@@ -27,13 +27,13 @@ static laplace_column column(const laplace_tables* t, const char* table, const c
 int main(void) {
   laplace_tables* t = NULL;
   laplace_table_info info;
-  laplace_column names, lower, upper, link, law, start, unit, cpu;
+  laplace_column names, lower, upper, link, law, start, unit, cpu, other_links, numbers;
   int64_t n = 0, i, found = 0, units = 0;
   const char* p;
 
   CHECK_CODE(laplace_catalogue(&t), LAPLACE_OK);
-  CHECK(laplace_tables_count(t) == 4);
-  CHECK_CODE(laplace_table_describe(t, 4, &info), LAPLACE_INVALID_ARGUMENT);
+  CHECK(laplace_tables_count(t) == 6);
+  CHECK_CODE(laplace_table_describe(t, 6, &info), LAPLACE_INVALID_ARGUMENT);
   CHECK_CODE(laplace_table_describe(t, -1, &info), LAPLACE_INVALID_ARGUMENT);
   CHECK_CODE(laplace_table_column(t, 0, 99, &names), LAPLACE_INVALID_ARGUMENT);
   CHECK_TEXT(laplace_last_error(), "`laws`");
@@ -54,13 +54,18 @@ int main(void) {
   lower = column(t, "parameters", "lower", &n);
   upper = column(t, "parameters", "upper", &n);
   link = column(t, "parameters", "default_link", &n);
+  other_links = column(t, "parameters", "other_links", &n);
   for (i = found = 0; i < n; ++i)
     if (strcmp(law.texts[i], "gamma1") == 0) {
       CHECK(strcmp(names.texts[i], found ? "phi" : "mu") == 0);
       CHECK(lower.numbers[i] == 0 && upper.numbers[i] == HUGE_VAL && strcmp(link.texts[i], "log") == 0);
+      CHECK(other_links.numbers[i] == 1);
+      ++found;
+    } else if (strcmp(law.texts[i], "multinomial") == 0) {
+      CHECK(other_links.numbers[i] == 0); /* shares, which only their own map keeps in place */
       ++found;
     }
-  CHECK(found == 2);
+  CHECK(found == 3);
 
   names = column(t, "data_fields", "meaning", &n);
   CHECK(n > 0);
@@ -76,6 +81,30 @@ int main(void) {
   }
   CHECK(n == units);
   for (i = 0; i < n; ++i) CHECK(cpu.numbers[i] == (laplace_device() == LAPLACE_CPU));
+
+  names = column(t, "maps", "name", &n);
+  numbers = column(t, "maps", "numbers", &n);
+  lower = column(t, "maps", "lower", &n);
+  upper = column(t, "maps", "upper", &n);
+  CHECK(n == 20);
+  for (i = found = 0; i < n; ++i) {
+    if (strcmp(names.texts[i], "log") == 0)
+      CHECK(numbers.numbers[i] == 0 && lower.numbers[i] == 0 && upper.numbers[i] == HUGE_VAL), ++found;
+    if (strcmp(names.texts[i], "bounded") == 0)
+      CHECK(numbers.numbers[i] == 2 && isnan(lower.numbers[i]) && isnan(upper.numbers[i])), ++found;
+    if (strcmp(names.texts[i], "lower_bounded") == 0)
+      CHECK(numbers.numbers[i] == 1 && isnan(lower.numbers[i]) && upper.numbers[i] == HUGE_VAL), ++found;
+  }
+  CHECK(found == 3);
+
+  names = column(t, "formula_functions", "name", &n);
+#ifdef LAPLACE_C_HAS_FORMULA
+  for (i = found = 0; i < n; ++i)
+    if (strcmp(names.texts[i], "exp") == 0 || strcmp(names.texts[i], "lgamma") == 0) ++found;
+  CHECK(found == 2);
+#else
+  CHECK(n == 0 && names.texts != NULL && names.numbers == NULL);
+#endif
   laplace_tables_free(t);
   return TEST_RESULT;
 }

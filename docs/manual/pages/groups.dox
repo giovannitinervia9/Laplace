@@ -501,4 +501,4 @@ parent here, in tree order; the module pages define their groups without
 \ingroup model */
 
 /** \defgroup c_interface C interface
-\brief The functions of the shared library that programs in C and in other languages call: versions, errors, start, data and tables. */
+\brief The functions of the shared library that programs in C and in other languages call: versions, errors, start, data, fits, questions on them, and saving. */

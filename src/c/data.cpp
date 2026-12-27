@@ -1,17 +1,12 @@
 // The data of the C interface: a data_table of views.
 #include "call_guard.hpp"
-
-#include <laplace/model/data_table.hpp>
+#include "handles.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <utility>
 #include <vector>
-
-struct laplace_data {
-  laplace::model::data_table table;
-};
 
 namespace {
 
@@ -52,12 +47,14 @@ lm::sparse_matrix view(const laplace_sparse& m, const char* function) {
   return s;
 }
 
-std::vector<std::string> texts(const char* const* labels, std::int64_t count, const char* function) {
-  if (count < 0) refuse_argument(function, "`label_count` is negative");
-  if (count > 0) required(labels, function, "labels");
+// `what`: label or name
+std::vector<std::string> texts(const char* const* labels, std::int64_t count, const char* function,
+                               const std::string& what = "label") {
+  if (count < 0) refuse_argument(function, "`" + what + "_count` is negative");
+  if (count > 0) required(labels, function, (what + "s").c_str());
   std::vector<std::string> out;
   for (std::int64_t i = 0; i < count; ++i) {
-    if (!labels[i]) refuse_argument(function, "label " + std::to_string(i + 1) + " is null");
+    if (!labels[i]) refuse_argument(function, what + " " + std::to_string(i + 1) + " is null");
     out.emplace_back(labels[i]);
   }
   return out;
@@ -117,17 +114,21 @@ int laplace_data_add_factor(laplace_data* data, const char* name, const laplace_
   });
 }
 
-int laplace_data_add_matrix(laplace_data* data, const char* name, const laplace_matrix* values) {
+int laplace_data_add_matrix(laplace_data* data, const char* name, const laplace_matrix* values, const char* const* names,
+                            int64_t name_count) {
   static constexpr const char* f = "laplace_data_add_matrix";
   return guarded([&] {
-    required(data, f, "data").table.add_matrix(&required(name, f, "name"), view(required(values, f, "values"), f));
+    required(data, f, "data").table.add_matrix(&required(name, f, "name"), view(required(values, f, "values"), f),
+                                              texts(names, name_count, f, "name"));
   });
 }
 
-int laplace_data_add_sparse_matrix(laplace_data* data, const char* name, const laplace_sparse* values) {
+int laplace_data_add_sparse_matrix(laplace_data* data, const char* name, const laplace_sparse* values,
+                                   const char* const* names, int64_t name_count) {
   static constexpr const char* f = "laplace_data_add_sparse_matrix";
   return guarded([&] {
-    required(data, f, "data").table.add_sparse_matrix(&required(name, f, "name"), view(required(values, f, "values"), f));
+    required(data, f, "data").table.add_sparse_matrix(&required(name, f, "name"), view(required(values, f, "values"), f),
+                                                     texts(names, name_count, f, "name"));
   });
 }
 

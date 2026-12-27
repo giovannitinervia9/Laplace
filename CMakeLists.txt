@@ -164,6 +164,9 @@ if(OpenMP_CXX_FOUND)
 else()
   message(STATUS "Laplace: no OpenMP, the supernodal factorization runs its loops on one thread")
 endif()
+if(MINGW AND OpenMP_CXX_FOUND AND LAPLACE_LAPACK_LIBRARIES)
+  list(APPEND laplace_lapack_link gomp)  # the static OpenBLAS calls OpenMP, which the linker must meet after it
+endif()
 add_library(laplace_sparse STATIC src/sparse/eigen_sparse_backend.cpp src/sparse/supernodal_ldlt.cpp
   src/sparse/host_dense_root_block.cpp ${laplace_dense_kernels_source} ${laplace_dense_device_source})
 add_library(Laplace::sparse ALIAS laplace_sparse)
@@ -224,18 +227,25 @@ if(LAPLACE_FORMULA)
   endif()
 endif()
 
-# The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library only, never compiled
+# The interface by names (laplace::model, include/laplace/model/): host C++ on the standard library and Boost.JSON, never compiled
 # by nvcc.
 add_library(laplace_model STATIC src/model/compiled_forms.cpp src/model/break_point_laws.cpp src/model/data_table.cpp
-  src/model/description_text.cpp
+  src/model/description_text.cpp src/model/json_reader.cpp src/model/description_reader.cpp
   src/model/distrib_catalogue.cpp src/model/validate.cpp src/model/validate_law.cpp src/model/validate_terms.cpp
   src/model/validate_identify.cpp
   src/model/validate_data.cpp src/model/model_plan.cpp src/model/plan_counts.cpp src/model/plan_route.cpp
   src/model/plan_selection.cpp src/model/shared_rules.cpp
-  src/model/block_laws/describe_block_law.cpp)
+  src/model/result_table.cpp src/model/block_laws/describe_block_law.cpp)
 add_library(Laplace::model ALIAS laplace_model)
 target_include_directories(laplace_model PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+# Boost.JSON, compiled inside json_reader.cpp: no library of Boost is linked
+if(LAPLACE_BOOST_INCLUDE)
+  target_include_directories(laplace_model SYSTEM PRIVATE ${LAPLACE_BOOST_INCLUDE})
+else()
+  target_link_libraries(laplace_model PRIVATE Boost::headers)
+endif()
+target_compile_definitions(laplace_model PRIVATE BOOST_ALL_NO_LIB)
 
 # The marginal criterion and the inner fits on the table of operations per law (include/laplace/engine/law_operations.hpp),
 # compiled once for every law. The unit instantiates Kokkos kernels of the engine, so a CUDA build compiles it with nvcc.
@@ -260,11 +270,11 @@ target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
   src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
-  src/model/lower_hyper_equation.cpp)
+  src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)
 add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
   src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
-  src/model/lower_hyper_equation.cpp)
+  src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)
 add_library(Laplace::lowering ALIAS laplace_lowering)
 target_link_libraries(laplace_lowering PUBLIC laplace laplace_model laplace_block_laws laplace_dense)
 if(TARGET laplace_formula)  # without it a formula or a curve is refused by name
@@ -313,14 +323,21 @@ target_link_libraries(laplace_compiled_laws PUBLIC Laplace::engine Laplace::mode
 set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/model/fit_setup.cpp
   src/model/component_starts.cpp src/model/component_ends.cpp
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/selection.cpp
+  src/model/plan_tables.cpp
   src/model/after_fit/row_laws.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp
   src/model/after_fit/degrees_of_freedom.cpp src/model/after_fit/profile.cpp
-  src/model/after_fit/confidence_intervals.cpp)
+  src/model/after_fit/confidence_intervals.cpp
+  src/model/save/save_fit.cpp src/model/save/check_fitted_data.cpp)
 laplace_kokkos_sources(${laplace_fit_sources})
 add_library(laplace_fit STATIC ${laplace_fit_sources})
 add_library(Laplace::fit ALIAS laplace_fit)
 target_link_libraries(laplace_fit PUBLIC laplace_lowering laplace_engine laplace_dense)
+if(LAPLACE_BOOST_INCLUDE)  # the headers of Boost.JSON, for save_fit.cpp
+  target_include_directories(laplace_fit SYSTEM PRIVATE ${LAPLACE_BOOST_INCLUDE})
+else()
+  target_link_libraries(laplace_fit PRIVATE Boost::headers)
+endif()
 
 # The C interface as a shared library: laplace_cpu or laplace_gpu
 option(LAPLACE_BUILD_SHARED "Build the shared library of the C interface" OFF)

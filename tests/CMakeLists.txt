@@ -827,7 +827,7 @@ endforeach()
 
 # laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked for the
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
-laplace_kokkos_sources(model/test_catalogue_types.cpp model/test_catalogue_links.cpp
+laplace_kokkos_sources(model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp
   model/test_lower_smooth_options.cpp
@@ -855,6 +855,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
   model/test_description_models.cpp model/test_description_laws.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
+  model/test_description_reader.cpp model/test_description_reader_refusals.cpp model/test_coefficient_names.cpp
   model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_break_point_laws.cpp
   model/test_catalogue_types.cpp
   model/test_catalogue_links.cpp model/test_catalogue_described.cpp
@@ -945,6 +946,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_inference_degrees.cpp model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
+    model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
+    model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
@@ -971,14 +974,15 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
-      model/test_inference_components.cpp model/test_selection_components.cpp)
+      model/test_inference_components.cpp model/test_selection_components.cpp
+      model/test_save_components.cpp)
     if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
-      model/test_fit_break_point_twin.cpp)
+      model/test_fit_break_point_twin.cpp model/test_save_break_points.cpp)
   endif()
   foreach(law IN ITEMS gaussian1 poisson gamma1 student_t1 negbin2 binomial bernoulli)
     if("${law}-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
@@ -993,11 +997,14 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
-  add_executable(laplace_tests_fit main.cpp ${laplace_tests_fit_sources})
+  add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws
     laplace_doctest)
   target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
     LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+  if(TARGET laplace_formula)
+    target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_HAS_FORMULA)
+  endif()
   add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
 endif()
 

@@ -48,9 +48,9 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
                                                              const lowered_penalties& penalties, bool likelihood);
 
 // Starts of a law with components, from the response alone: `options.restarts` of them, one without it. The first one gives
-// every component an equal share of the rows, by the size of the response or, when no component has a location of its own, by
-// its distance from the median, and `form`, the compiled form of the law, gives the start of a component from its share. Throws a model_error with `missing_statement` when the first start does not exist;
-// a later one that does not is left out.
+// every component an equal share of the rows, by the size of the response or, when no component has a location of its own,
+// by its distance from the median, and `form`, the compiled form of the law, gives the start of a component from its share.
+// Throws a model_error with `missing_statement` when the first start does not exist; a later one that does not is left out.
 std::vector<numbers> component_start_values(const data_table& data, const lowered_model& low,
                                             const distrib_compiled_form& form, const fit_options& options);
 

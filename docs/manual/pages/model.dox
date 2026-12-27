@@ -239,4 +239,8 @@ The role of a coefficient is \ref laplace::model::integrated "integrated" or \re
 - In strings the quotation mark, the backslash and the control characters are escaped, and every other byte is copied.
 
 \ref laplace::model::fit_options_text "fit_options_text()" writes the \ref laplace::model::fit_options "options of a fit" by the same rules.
+
+\ref laplace::model::description_from_text "description_from_text()" is the inverse: for every description `d`, the text of `d` reads back as a description equal to `d`. It checks the form of the text; whether the model makes sense is for \ref model_validation "validate()". \ref laplace::model::fit_options_from_text "fit_options_from_text()" is the inverse of \ref laplace::model::fit_options_text "fit_options_text()", and an empty text gives the default options.
+
+A member that is left out has its default, and an infinity is written `"inf"` or `"-inf"`. Both functions refuse, with the code `invalid_text`, what is not JSON (with line and column), an unknown or missing member, a value of another kind, and a text with a newer `format`. The error names the place, as `parameters.mu.terms[2]`, with elements counted from zero.
 */

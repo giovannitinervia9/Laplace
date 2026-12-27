@@ -80,21 +80,25 @@ int main(void) {
 
   /* matrices */
   m.data = x, m.element = LAPLACE_FLOAT64, m.rows = N, m.columns = 2, m.row_stride = 8, m.column_stride = 8 * N;
-  CHECK_CODE(laplace_data_add_matrix(d, "by_columns", &m), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_matrix(d, "by_columns", &m, NULL, 0), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_matrix(d, "named", &m, labels, 2), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_matrix(d, "misnamed", &m, labels, 3), LAPLACE_LENGTH_MISMATCH);
+  CHECK_CODE(laplace_data_add_matrix(d, "unnamed", &m, NULL, 2), LAPLACE_INVALID_ARGUMENT);
+  CHECK_TEXT(laplace_last_error(), "`names` is null");
   m.row_stride = 16, m.column_stride = 8;
   square = m, square.columns = N, square.row_stride = 8 * N;
-  CHECK_CODE(laplace_data_add_matrix(d, "by_rows", &m), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_matrix(d, "by_rows", &m, NULL, 0), LAPLACE_OK);
   CHECK_CODE(laplace_data_add_auxiliary_matrix(d, "aux", &square, four, N), LAPLACE_OK);
   CHECK_CODE(laplace_data_add_auxiliary_matrix(d, "aux2", &m, NULL, 0), LAPLACE_OK);
   CHECK_CODE(laplace_data_add_auxiliary_matrix(d, "aux3", &m, labels, 3), LAPLACE_INVALID_SHAPE);
   m.element = -1;
-  CHECK_CODE(laplace_data_add_matrix(d, "type", &m), LAPLACE_INVALID_ARGUMENT);
+  CHECK_CODE(laplace_data_add_matrix(d, "type", &m, NULL, 0), LAPLACE_INVALID_ARGUMENT);
 
   s.format = LAPLACE_COMPRESSED_ROWS, s.rows = N, s.columns = 2;
   s.offsets = array_of(offsets, LAPLACE_INT32, N + 1, 4);
   s.indices = array_of(indices, LAPLACE_INT32, N, 4);
   s.values = array_of(y, LAPLACE_FLOAT64, N, 8);
-  CHECK_CODE(laplace_data_add_sparse_matrix(d, "csr", &s), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_sparse_matrix(d, "csr", &s, NULL, 0), LAPLACE_OK);
   CHECK_CODE(laplace_data_add_auxiliary_sparse_matrix(d, "aux_csr", &s, NULL, 0), LAPLACE_OK);
   s.columns = N;
   CHECK_CODE(laplace_data_add_auxiliary_sparse_matrix(d, "aux_labels", &s, four, N), LAPLACE_OK);
@@ -102,11 +106,11 @@ int main(void) {
   s.format = LAPLACE_COMPRESSED_COLUMNS;
   s.offsets = array_of(by_column, LAPLACE_INT32, 3, 4);
   s.indices = array_of(rows, LAPLACE_INT32, N, 4);
-  CHECK_CODE(laplace_data_add_sparse_matrix(d, "csc", &s), LAPLACE_OK);
+  CHECK_CODE(laplace_data_add_sparse_matrix(d, "csc", &s, NULL, 0), LAPLACE_OK);
   s.indices = array_of(bad_rows, LAPLACE_INT32, N, 4);
-  CHECK_CODE(laplace_data_add_sparse_matrix(d, "outside", &s), LAPLACE_INVALID_SPARSE_STRUCTURE);
+  CHECK_CODE(laplace_data_add_sparse_matrix(d, "outside", &s, NULL, 0), LAPLACE_INVALID_SPARSE_STRUCTURE);
   s.format = 2;
-  CHECK_CODE(laplace_data_add_sparse_matrix(d, "format", &s), LAPLACE_INVALID_ARGUMENT);
+  CHECK_CODE(laplace_data_add_sparse_matrix(d, "format", &s, NULL, 0), LAPLACE_INVALID_ARGUMENT);
 
   /* the names of what was refused are free */
   v = array_of(y, LAPLACE_FLOAT64, N, 8);

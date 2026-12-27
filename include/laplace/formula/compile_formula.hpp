@@ -43,4 +43,11 @@ namespace laplace::formula {
 formula_program compile_formula(const std::string& formula, const std::vector<std::string>& params,
                                 const std::vector<std::string>& data, int max_order);
 
+/**
+ * \ingroup formula
+ * \brief The functions that a formula can use, by name.
+ * \return The names, in the order of the compiler.
+ */
+std::vector<std::string> formula_function_names();
+
 }  // namespace laplace::formula
