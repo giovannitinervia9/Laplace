@@ -141,6 +141,23 @@ LAPLACE_HD void kappa_derivs(double z, double* out) {
   }
 }
 
+// h(z) = log1p(z) / z, z > 0: 1 + kappa(z) below 1/2, above it the recursion z h^(q) + q h^(q-1) = d^q log1p(z), because
+// 1 + kappa loses the digits of a small h at large z. Fills out[0..K].
+template <int K>
+LAPLACE_HD void log1p_ratio_derivs(double z, double* out) {
+  if (z < 0.5) {
+    kappa_derivs<K>(z, out);
+    out[0] += 1.0;
+    return;
+  }
+  out[0] = Kokkos::log1p(z) / z;
+  double d = 1.0 / (1.0 + z);  // (-1)^(q-1) (q-1)! / (1 + z)^q
+  for (int q = 1; q <= K; ++q) {
+    out[q] = (d - q * out[q - 1]) / z;
+    d *= -q / (1.0 + z);
+  }
+}
+
 // the derivatives of D(1 + w) = (1 + w) log1p(w) - w in w: D' = log1p(w), D'' = 1/(1 + w),
 // D^(k) = (-1)^k (k-2)! / (1 + w)^(k-1) for k >= 2
 template <int K>
@@ -550,6 +567,52 @@ LAPLACE_HD void negbin2_partials(double mu, double th, double y, double* G) {
   pair_axpy<K>(-1.0, c, G);
 }
 
+// The derivatives of negbin1 at a count y >= 1 where the shape r = mu / theta is small. The deviance at the shape is
+// taken at v = -theta w1 with 1 + v = r (1 + theta) / (y + r), which loses the digits of a small r and rounds to 0
+// below about 1e-16 y. With Gamma(r) = Gamma(1 + r) / r the log-mass is instead a sum of terms regular at r = 0 but for
+// log mu,
+//
+//   l = log mu + (y - 1) log(theta / (1 + theta)) - log1p(theta) - mu log1p(theta) / theta + S(mu / theta) - log y!,
+//   S(r) = log Gamma(y + r) - log Gamma(1 + r),   S^(k)(r) = psi^(k-1)(y + r) - psi^(k-1)(1 + r).
+//
+// The partials of the first three terms are closed; those of log(theta / (1 + theta)) go through
+// E_q = 1 - (theta / (1 + theta))^q, a sum of terms of one sign. The value G[0] is not filled: it has its own form.
+// Used below r = 1, where its errors are the smaller ones; above it the partials of S(mu / theta) in theta grow as
+// powers of r and cancel.
+inline constexpr double negbin1_small_shape_cut = 1.0;
+
+template <int K>
+LAPLACE_HD void negbin1_small_shape_partials(double mu, double th, double y, double* G) {
+  constexpr int N = pair_count(K);
+  double a[N], b[N], T[N], g[K + 1];
+  pair_zero<K>(G);
+  // at order q: f = (-1)^(q-1) (q-1)!, rho = (theta / (1 + theta))^(q-1), and the powers mu^q, theta^q, (1 + theta)^q
+  double f = 1.0, mp = 1.0, tq = 1.0, lq = 1.0, E = 0.0, rho = 1.0;
+  for (int q = 1; q <= K; ++q) {
+    mp *= mu, tq *= th, lq *= 1.0 + th;
+    E += rho / (1.0 + th);
+    rho *= th / (1.0 + th);
+    G[pair_index(q, 0)] += f / mp;
+    G[pair_index(0, q)] += f * ((y - 1.0) * (E / tq) - 1.0 / lq);
+    f *= -q;
+  }
+  log1p_ratio_derivs<K>(th, g);
+  for (int q = 0; q <= K; ++q) {
+    G[pair_index(0, q)] -= mu * g[q];
+    if (q < K) G[pair_index(1, q)] -= g[q];
+  }
+  if (y > 1.0) {
+    const double r = mu / th;
+    g[0] = 0.0;
+    for (int k = 1; k <= K; ++k) g[k] = math::polygamma(k - 1, y + r) - math::polygamma(k - 1, 1.0 + r);
+    pair_affine<K>(mu, 1.0, 0.0, a);
+    pair_recip_affine<K>(th, 0.0, 1.0, b);
+    pair_mul<K>(a, b, T);  // r
+    pair_compose<K>(g, T, a);
+    pair_axpy<K>(1.0, a, G);
+  }
+}
+
 // negbin1: (r, m) = (mu / theta, mu). Then (y + r) / r = 1 + u with u = y theta / mu,
 // b1 = (y theta + mu) / (1 + theta) = y - (y - mu) / (1 + theta) (whose partials are closed and
 // of one term each), w1 = (y - mu) / (y theta + mu), and the deviance at the shape is
@@ -563,13 +626,12 @@ LAPLACE_HD void negbin1_partials(double mu, double th, double y, double* G) {
   constexpr int N = pair_count(K);
   double a[N], b[N], c[N], T[N], U[N], g[K + 1];
   pair_zero<K>(G);
-  if (!(y > 0.0)) {  // l = -(mu / theta) log1p(theta) = -mu (1 + kappa(theta))
+  if (!(y > 0.0)) {  // l = -(mu / theta) log1p(theta), a term that cancels between the counts in log F
     double kt[K + 1];
-    kappa_derivs<K>(th, kt);
+    log1p_ratio_derivs<K>(th, kt);
     pair_affine<K>(mu, 1.0, 0.0, a);
     pair_zero<K>(b);
     for (int q = 0; q <= K; ++q) b[pair_index(0, q)] = kt[q];
-    b[pair_index(0, 0)] += 1.0;
     pair_mul<K>(a, b, c);
     pair_axpy<K>(-1.0, c, G);
     return;

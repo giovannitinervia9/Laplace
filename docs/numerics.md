@@ -24093,3 +24093,46 @@ A coordinate held in the inner fit, such as a coefficient estimated on the margi
 With 100 coefficients the time saved is that of the derivatives of the selected inverse. What remains is the pass over the units, which grows with the rows. In ten more rounds at one thread the times with 5 and 20 coefficients are 2 to 10 per cent below those before; the 0.1 ms more with 200 rows, 5 coefficients and 8 threads is the only time that grows by more than 2 per cent. The value of the criterion is the same in 17 digits but for the last model, where it differs by 9e-16; the Hessian entry printed differs by at most 4e-14.
 
 **Tests.** `tests/engine/test_held_pattern.cpp`, `tests/engine/test_held_criterion.cpp`: with 13, 70 and 3 coefficients on the criterion the value equals that of a dense determinant, the gradient and the Hessian agree between the dense and the selected route within 2.2e-16 of the largest entry and with differences within 3.6e-11. With every coefficient on the criterion and no penalty the criterion is minus the log-likelihood, with its derivatives, to the last bit. CUDA was not run.
+## The derivatives of negbin1 at small shapes, and at y = 0 for a large theta (2026-12-27)
+
+**The defect.** The derivatives in the parameters of the log mass of `negbin1` were taken from the deviance at the shape r = mu / theta, at 1 + v = r (1 + theta) / (y + r). This number was formed as a difference from 1: it loses the digits of a small r, and it is 0 below about 1e-16 y, where the derivatives became NaN or infinite. At y = 0 the log mass is -mu log1p(theta) / theta, and log1p(theta) / theta was formed as 1 + kappa(theta), which loses its digits when theta is large.
+
+**What is computed now.** At y >= 1 and r < 1, with Gamma(r) = Gamma(1 + r) / r,
+
+l = log mu + (y - 1) log(theta / (1 + theta)) - log1p(theta) - mu log1p(theta) / theta + S(mu / theta) - log y!, S(r) = log Gamma(y + r) - log Gamma(1 + r),
+
+in which every term but log mu is regular at r = 0. One function (`log1p_ratio_derivs`) gives the derivatives of log1p(theta) / theta: 1 + kappa below theta = 1/2, the ratio itself above it. It serves this form and y = 0 at every shape. The value of the log mass changes only at y = 0 and theta >= 1/2.
+
+**Why r = 1.** Error in units of 2^-52 of the largest derivative of the order, each multiplied by the powers of its parameters; largest over orders 1 to 6, y in {1, 2, 3, 5, 20, 1000, 1e6}, theta from 1e-16 to 1e6. Below r = 1 the new form is the better one in every decade; between 1 and 10 the two are alike (98 the old, 76 the new); above 10 the new one loses digits (270 and growing), because the derivatives of S(mu / theta) in theta grow as powers of r and cancel.
+
+**Against mpmath, from the definition.** Same units, orders 1 to 6; the points where the derivative itself is beyond the range of a double are left out.
+
+| Where | before | after |
+|---|---|---|
+| y >= 1, r < 1, theta 1e-16 to 1e6: 26538 derivatives | 7260 not finite; the others up to 985, and 9.1e9 at one point | at most 5.4 |
+| y >= 1, r from 1e-10 to 0.99, theta 1e3 to 1e8: 3888 derivatives | at most 88 | at most 34 |
+| y = 0, theta up to 1e3 | at most 29 | at most 7.1 |
+| y = 0, theta 1e4 | 150 | 3.4 |
+| y = 0, theta 1e6 | 9.1e3 | 1.5 |
+| y = 0, theta 1e8 | 1.1e6 | 2.6 |
+
+Some single values, scaled the same way:
+
+| y, mu, theta | derivative | before | after | mpmath |
+|---|---|---|---|---|
+| 5, 1e-16, 0.5 | mu | inf | 1.0000000000000004 | 1.0000000000000004 |
+| 5, 1e-16, 0.5 | theta | NaN | 2.3333333333333326 | 2.3333333333333330 |
+| 1000, 1e-14, 10 | theta, order 6 | NaN | -52143.128393546693 | -52143.128393546700 |
+| 1e6, 1e-12, 0.5 | theta, order 2 | NaN | -888887.88888888888 | -888887.88888888888 |
+
+**What changes where the old value was finite.** At y >= 1 and r < 1, in the first row of the table, 18143 of 19278 values change, by 0.79 units in the median and 130 at the 99th percentile, within the old error. At y >= 1 and r >= 1 nothing changes: 5040000 numbers (value and orders 1 to 6, theta from 1e-8 to 1e4) are equal bit by bit. At y = 0, 79057 of 560000 change, 4965 of them values of the log mass, by 8 times 2^-52 of the number in the median and 926 at most.
+
+**The other count laws at the same means.** `negbin2`, `pig` and `betabinom` have no derivative that is not finite at means of 1e-20 and above, and are not changed.
+
+**log F at mu = 40, theta = 1000.** With the more accurate derivatives eleven checks of `test_negbin.cpp` failed: nine on the derivatives of log F (order 2 at y = 1; orders 2, 4, 5 and 6 at y = 2 and at 2.5) and two on those of log(1 - F) (order 6 at y = 2 and at 2.5). The results there are of the size of (1 + theta)^-K and the terms of the sum of the size of mu^-K, so the sum is ill-conditioned and the old bounds were met by chance: the same sum fed with derivatives rounded once from mpmath gives 164 units at order 2, where the bound was 59, and 2.1e9 at order 6, where it was 1.4e9; and at mu = 31.7 the old code gives 629 at order 2. At this point these orders are now bounded by one relative rounding (2^-52) of the terms, whose size the test computes (781 units at order 2, 1.75e10 at order 6). Over 14 means from 31.7 to 100 and orders 2 to 6 the largest error is 0.54 of it for the law and 0.64 for the derivatives rounded once.
+
+**Open.**
+
+- log F there can be had without the cancellation: with F = p(0) Q(mu), Q the sum of p(i) / p(0), a polynomial in mu with positive coefficients, the six derivatives in mu at y = 1 and 2 are within 6.4 units in double precision. The other tail does not help: 7.4e7 units at order 6 even from derivatives of log(1 - F) rounded once.
+- At means of 1e-100 and 1e-300, mixed derivatives of `betabinom` and some derivatives of `pig` at y = 0 are not finite where the exact ones are, at orders where the derivative in the mean alone overflows.
+- Subnormal means, and log F and log(1 - F) of `negbin1` at a mean of 1e300.

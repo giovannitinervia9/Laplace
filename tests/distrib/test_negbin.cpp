@@ -17,11 +17,13 @@
 
 #include "check_common.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace laplace_distrib_check;  // the shared checks, ld included
@@ -114,6 +116,51 @@ std::vector<double> score_variance(const D& d, int n) {
     r[2] += p * s[1] * s[1];
   }
   return r;
+}
+
+// The largest in absolute value of the derivatives of order K of the log-mass at i, each times the powers of its
+// parameters.
+template <int K>
+double scaled_size(const ld::negbin1_distrib& d, double i) {
+  const auto t = d.logpmf_dk<K>(i);
+  double m = 0.0;
+  for (int b = 0; b <= K; ++b) m = std::fmax(m, std::fabs(t[b]) * std::pow(d.mu, K - b) * std::pow(d.theta, b));
+  return m;
+}
+
+// The size of the terms that log_cdf_dk_by_sum() (upper: log_ccdf_dk_by_sum()) adds in the derivatives of order 1 to 6,
+// times 1 / mu^K, the largest factor of an order where mu < theta: |d^K l(s)| at the start s of the sum plus the
+// cumulants of W = sum_i e^(l(i) - l(s)) with the absolute value of every term, the Bell polynomials taken at
+// |d^j l(i)| + |d^j l(s)|. One relative rounding of 2^-52 of these terms is an error of 2^-52 times this size.
+std::array<double, 7> tail_sum_size(const ld::negbin1_distrib& d, double y, bool upper) {
+  const auto sizes = [&](double i) {
+    return std::array<double, 7>{0.0, scaled_size<1>(d, i), scaled_size<2>(d, i), scaled_size<3>(d, i),
+                                 scaled_size<4>(d, i), scaled_size<5>(d, i), scaled_size<6>(d, i)};
+  };
+  const double start = std::floor(y) + (upper ? 1.0 : 0.0), ls = d.logpmf(start);
+  const auto at_start = sizes(start);
+  double W = 1.0, sum[7] = {};
+  for (double i = upper ? start + 1.0 : start - 1.0; i >= 0.0; i += upper ? 1.0 : -1.0) {
+    const double w = std::exp(d.logpmf(i) - ls);
+    auto m = sizes(i);
+    double B[7] = {1.0};
+    for (int n = 1; n <= 6; ++n) {
+      m[n] += at_start[n];
+      double c = 1.0;  // the binomial coefficient of n - 1 over j - 1
+      for (int j = 1; j <= n; c *= double(n - j) / j, ++j) B[n] += c * m[j] * B[n - j];
+      sum[n] += w * B[n];
+    }
+    W += w;
+    if (upper && w * B[6] < 1e-12 * sum[6]) break;
+  }
+  std::array<double, 7> k{}, out{};
+  for (int n = 1; n <= 6; ++n) {
+    k[n] = sum[n] / W;
+    double c = 1.0;
+    for (int j = 1; j < n; c *= double(n - j) / j, ++j) k[n] += c * k[j] * sum[n - j] / W;
+    out[n] = (at_start[n] + k[n]) / std::pow(d.mu, n);
+  }
+  return out;
 }
 
 }  // namespace
@@ -405,6 +452,17 @@ TEST_CASE("distrib negbin: every order against mpmath") {
                                  {{28.0, 90.0, 2340.0, 23.0, 9.1, 7.8, 13.5},
                                   {450.0, 26.0, 5640.0, 800.0, 1460.0, 8700.0, 1.2e4},
                                   {310.0, 69.0, 108.0, 254.0, 342.0, 780.0, 548.0}}};
+  // At mu = 40, theta = 1000 the derivatives of log F in mu are far smaller than the terms their sum adds: the
+  // terms are of the size of 1 / mu^K, the results of 1 / (1 + theta)^K. The same sum fed with derivatives rounded
+  // once from mpmath errs there by 164 ulp at order 2 and by 2.1e9 at order 6, over the bounds of the table. For
+  // the orders below the bound is therefore one relative rounding (2^-52) of the terms, tail_sum_size(). Over 14
+  // means from 31.7 to 100 at this theta the largest error was 0.54 of it at orders 2 to 6 for the law, 0.64 for
+  // the derivatives rounded once.
+  const auto bound_from_terms = [](const row& r) {
+    return r.fam == 1 && r.mu == 40.0 && r.theta == 1000.0 &&
+           ((r.kind == 1 && (r.K == 2 || r.K >= 4)) || (r.kind == 2 && r.K == 6));
+  };
+  std::map<std::pair<int, double>, std::array<double, 7>> term_size;
   for (const auto& r : rows) {
     double v;
     if (r.fam == 2) {
@@ -430,7 +488,16 @@ TEST_CASE("distrib negbin: every order against mpmath") {
     worst[r.fam][r.kind][r.K] = std::fmax(worst[r.fam][r.kind][r.K], ulp);
     INFO("fam " << r.fam << " kind " << r.kind << " y " << r.y << " mu " << r.mu << " theta " << r.theta << " K "
                 << r.K << " b " << r.b << " ulp " << ulp);
-    CHECK(ulp <= bound[r.fam][r.kind][r.K]);
+    double limit = bound[r.fam][r.kind][r.K];
+    if (bound_from_terms(r)) {
+      const auto key = std::make_pair(r.kind, r.y);
+      if (!term_size.count(key))
+        term_size[key] = tail_sum_size(ld::negbin1_distrib{r.mu, r.theta}, r.y, r.kind == 2);
+      limit = term_size[key][r.K] / std::ldexp(1.0, std::ilogb(sc));
+      if (std::getenv("LAPLACE_PRINT_ERRORS") && r.b == 0)
+        std::printf("terms: kind %d y %g K %d limit %.3g ulp, error %.3g\n", r.kind, r.y, r.K, limit, ulp);
+    }
+    CHECK(ulp <= limit);
   }
   if (std::getenv("LAPLACE_PRINT_ERRORS"))
     for (int fam = 1; fam <= 2; ++fam)

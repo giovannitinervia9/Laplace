@@ -110,7 +110,8 @@ struct negbin1_distrib {
    * \brief Evaluates partial derivatives of order \f$K\f$ of \f$\log p(y; \mu, \theta)\f$.
    *
    * Composes the deviance and Stirling's error with inner maps that are regular at
-   * \f$\theta = 0\f$ (never with the shape \f$\mu/\theta\f$ itself); component \f$b\f$ holds
+   * \f$\theta = 0\f$ (never with the shape \f$\mu/\theta\f$ itself), and at \f$y \ge 1\f$ with
+   * \f$\mu/\theta < 1\f$ differentiates a form regular at \f$\mu/\theta = 0\f$; component \f$b\f$ holds
    * \f$\partial^K \log p / \partial\mu^{K-b}\partial\theta^{b}\f$.
    * \tparam K Derivative order (\f$1 \le K \le 6\f$).
    * \param y Observation point \f$y \ge 0\f$.
@@ -119,7 +120,10 @@ struct negbin1_distrib {
   template <int K>
   LAPLACE_HD sym_tensor<2, K> logpmf_dk(double y) const {
     double G[detail_negbin::pair_count(K)];
-    detail_negbin::negbin1_partials<K>(mu, theta, y, G);
+    if (y > 0.0 && shape() < detail_negbin::negbin1_small_shape_cut)
+      detail_negbin::negbin1_small_shape_partials<K>(mu, theta, y, G);
+    else
+      detail_negbin::negbin1_partials<K>(mu, theta, y, G);
     sym_tensor<2, K> t;
     for (int b = 0; b <= K; ++b) t[b] = G[detail_negbin::pair_index(K - b, b)];
     return t;

@@ -312,7 +312,25 @@ Because \f$b_2 = b_1/\theta\f$ and \f$w_2 = -\theta w_1\f$ exactly, the deviance
 a product with no \f$1/\theta\f$ left in it. The deviance at the count is the one of
 \ref distrib_negbin2 "the quadratic parametrization" with these maps. At \f$y = 0\f$ the log-mass is
 \f$-\mu\,(1 + \kappa(\theta))\f$ with \f$\kappa(\theta) = \operatorname{log1p}(\theta)/\theta - 1\f$,
-which is of the size of \f$\theta\f$ as \f$\theta \to 0\f$ and loses nothing there. The difference of
+which is of the size of \f$\theta\f$ as \f$\theta \to 0\f$ and loses nothing there.
+
+\anchor distrib_negbin1_small_shape
+At a small shape the argument of the deviance is
+\f$1 - \theta w_1 = r(1 + \theta)/(y + r)\f$, formed as a difference from \f$1\f$: it loses the digits of \f$r\f$ and rounds to
+\f$0\f$ once \f$r\f$ is about \f$10^{-16}\, y\f$. For \f$y \ge 1\f$ and \f$r < 1\f$ the derivatives in the parameters are
+therefore those of the equal form
+
+\f[
+\ell = \log\mu + (y - 1)\log\frac{\theta}{1 + \theta} - \operatorname{log1p}(\theta) - \mu\,\frac{\operatorname{log1p}(\theta)}{\theta}
+  + S(\mu/\theta) - \log y!, \qquad S(r) = \log\Gamma(y + r) - \log\Gamma(1 + r),
+\f]
+
+which follows from \f$\Gamma(r) = \Gamma(1 + r)/r\f$ and in which every term but \f$\log\mu\f$ is regular at \f$r = 0\f$. The
+derivatives of \f$S\f$ are differences of \ref gamma "polygamma functions". At \f$y = 0\f$ the log-mass is
+\f$-\mu \operatorname{log1p}(\theta)/\theta\f$ alone. Its ratio is formed as \f$1 + \kappa(\theta)\f$ below \f$\theta = 1/2\f$ and
+directly above, where \f$1 + \kappa\f$ would lose the digits of a small ratio.
+
+The difference of
 Stirling's errors \f$\delta(y + r) - \delta(r)\f$ is taken as a function of \f$s = \theta/\mu\f$
 above \f$r = 10\f$, where both arguments are in the range of the asymptotic series of
 \ref stirling "stirling" and the difference is an explicit function of \f$s\f$; below \f$r = 10\f$
@@ -372,10 +390,10 @@ largest component of the same order at the same point, with the test's bounds fo
 
 | quantity | worst measured | test bound |
 | --- | --- | --- |
-| `logpmf` | 41.2 | 62 |
-| `logpmf_dk`, orders 1 to 6 | 24.6 to \f$3.1 \times 10^3\f$ | 430, 37, 60, 4600, 660, 2000 |
-| `log_cdf` and its derivatives | 39.3 to \f$9.0 \times 10^8\f$ | \f$8.1 \times 10^5\f$, 62, 59, \f$2.5 \times 10^4\f$, \f$4.0 \times 10^5\f$, \f$1.8 \times 10^7\f$, \f$1.4 \times 10^9\f$ |
-| `log_ccdf` and its generic derivatives | 25 to 272 | 410, 43, 43, 38, 38, 82, 164 |
+| `logpmf` | 2.68 | 62 |
+| `logpmf_dk`, orders 1 to 6 | 24.4 to \f$3.1 \times 10^3\f$ | 430, 37, 60, 4600, 660, 2000 |
+| `log_cdf` and its derivatives | 3.25 to \f$1.9 \times 10^9\f$ | \f$8.1 \times 10^5\f$, 62, 59, \f$2.5 \times 10^4\f$, \f$4.0 \times 10^5\f$, \f$1.8 \times 10^7\f$, \f$1.4 \times 10^9\f$ |
+| `log_ccdf` and its generic derivatives | 24.7 to 201 | 410, 43, 43, 38, 38, 82, 164 |
 
 The worst values in the table above were measured with the generic sum; the members, which take the
 quadrature on the upper tail beyond the cut, pass the same test bounds on that test's points, and their
@@ -388,8 +406,19 @@ the \f$3.1 \times 10^3\f$ ulp comes from. At \f$(10^3, 10^{-6})\f$ the success p
 \f$1 - 10^{-6}\f$ and \f$\log I_p\f$ is within \f$10^{-6}\f$ of zero, where its relative error is
 that of a logarithm near zero: \f$5.4 \times 10^5\f$ ulp on the value of \f$\log F\f$. At
 \f$\theta = 1000\f$, a shape of \f$0.04\f$ whose tail decays by \f$0.999\f$ a step, the summation
-route reaches \f$9.0 \times 10^8\f$ ulp at order six. On the two builds the measured figures agree
-everywhere but two cells, where they differ by one ulp.
+route reaches \f$1.9 \times 10^9\f$ ulp at order six. These are the figures of the `gcc` build.
+
+That last corner is the sum's own rounding. At \f$(\mu, \theta) = (40, 1000)\f$ the derivatives of \f$\log F\f$ in
+\f$\mu\f$ are of the size of \f$(1 + \theta)^{-K}\f$ and the terms summed of the size of \f$\mu^{-K}\f$: the same sum fed
+with derivatives rounded once from `mpmath` errs there by up to 164 ulp at order two and \f$2.1 \times 10^9\f$ at order
+six. At this point the test bounds orders 2, 4, 5 and 6 of \f$\log F\f$ and order 6 of \f$\log(1 - F)\f$ by
+\f$2^{-52}\f$ of the size of the terms, not by the table.
+
+At small shapes, `tests/distrib/test_negbin1_small_shape.cpp` compares orders 1 to 6 with 3137 values from
+`tools/reference/distrib_negbin1_small_shape.py` (`mpmath`, from the definition) at 144 points, with \f$\mu/\theta\f$
+from about \f$10^{-300}\f$ to \f$0.99\f$ for \f$y \ge 1\f$, to \f$100\f$ for \f$y = 0\f$, and \f$\theta\f$ from
+\f$10^{-3}\f$ to \f$10^8\f$. The derivatives are multiplied by the powers of their parameters; the worst errors are 2.7,
+2.1, 4.5, 18, 12 and 33 eps of the order's largest component.
 
 For the expected information, `tests/distrib/test_negbin_info.cpp` evaluates \f$2699\f$ rows of
 `tests/data/reference/distrib_negbin_info.csv` inside a Kokkos kernel against references computed
