@@ -121,7 +121,7 @@ TEST_CASE("fit: a shared constant, held and free") {
   check_close("estimate", coefficient(f, "sigma", "male"), coefficient(g, "sigma", "male"), 1e-9);
 }
 
-TEST_CASE("fit: a curve beside a shared constant on the criterion has no error, and says why") {
+TEST_CASE("fit: a curve beside a shared constant on the criterion has no conditional error, and says why") {
   const shared_data d;
   const auto constant = [] { return lm::intercept_term().share("intercept", "a").role(lm::on_criterion); };
   const auto f = lm::fit(gaussian(constant() + lm::linear_term("male"), constant() + lm::smooth_term("x", {.dimension = 6})), d.table);
@@ -129,7 +129,7 @@ TEST_CASE("fit: a curve beside a shared constant on the criterion has no error, 
   for (const lm::lowered_term& t : f.data().lowered.terms)
     if (t.equation == "sigma" && t.count > 0) curve = &t;
   REQUIRE(curve != nullptr);
-  const lm::result_table t = f.term_table("sigma", curve->term, d.table);
+  const lm::result_table t = f.term_table("sigma", curve->term, d.table, lm::covariance_kind::conditional);
   CHECK(std::isnan(t.numbers("standard_error")[0]));
   CHECK(t.text("no_error_because")[0].find("share a part") != std::string::npos);
 }

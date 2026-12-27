@@ -31,8 +31,15 @@ class coefficient_curvature {
 // The weights on the coordinates of the engine that give coefficient j as coefficient_table() shows it.
 std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_data& fit, std::size_t j);
 
-// The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
-// added where one of the coefficients is among them.
-std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows);
+// The standard errors of coefficient_table(kind), by coordinate.
+const std::vector<double>& coefficient_errors(const fitted_model_data& fit, covariance_kind kind);
+
+// Whether the fit has what the uncertainty of the numbers on the criterion needs.
+bool has_criterion_uncertainty(const fitted_model_data& fit);
+
+// The standard errors of sums of coordinates: of P + J W J' for `with_criterion_uncertainty`; for `conditional` of P, with
+// J W J' added where one of the coordinates is on the criterion.
+std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows,
+                                    covariance_kind kind);
 
 }  // namespace laplace::model::detail_fit

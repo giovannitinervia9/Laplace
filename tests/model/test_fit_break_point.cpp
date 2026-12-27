@@ -215,6 +215,15 @@ TEST_CASE("fit: after-fit functions refused for a model with a break-point term"
     CHECK(std::string(e.what()).find("break-point term") != std::string::npos);
   };
   refused([&] { (void)f.covariance(); });
+  refused([&] { (void)f.coefficient_table(lm::covariance_kind::with_criterion_uncertainty); });
+  refused([&] { (void)f.constant_parameter_table(lm::covariance_kind::with_criterion_uncertainty); });
+  refused([&] { (void)f.effect_table(lm::covariance_kind::with_criterion_uncertainty); });
+  for (const std::string& kind : f.coefficient_table().text("covariance")) CHECK(kind == "conditional");
+  const lm::result_table known = f.coefficient_table(lm::covariance_kind::conditional);
+  for (std::size_t j = 0; j < known.row_count(); ++j) {
+    const double a = known.numbers("standard_error")[j], b = f.coefficient_table().numbers("standard_error")[j];
+    CHECK((a == b || (std::isnan(a) && std::isnan(b))));
+  }
   refused([&] { (void)f.degrees_of_freedom_table(); });
   refused([&] { (void)lm::profile(f, d.table, {"sigma"}); });
 }

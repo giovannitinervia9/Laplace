@@ -328,8 +328,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
         s, o, [&](int j) { return c.inverse_curvature_entry(j, j, off); },
         [&](const numbers& w) { return c.inverse_curvature_times(w, off); },
         [&](const numbers& w) { return c.mode_derivative_transpose_times(w); });
-    // ponytail: dense, left out above 10^7 numbers; I9 can solve again from the information and the curvature
-    if (o.x.size() * o.u.size() <= 10'000'000) o.mode_derivative = c.mode_derivative_matrix();
+    o.mode_derivative = c.mode_derivative_matrix();
   } else {
     o.coefficient_search_ended_well = false;
     o.coefficient_search.status = status_text(progress.stopped() ? optimizers::optimizer_status::stopped_by_request
@@ -555,7 +554,8 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   d.x = std::move(o.x), d.u = std::move(o.u);
   d.at_kink = std::move(o.at_kink);
   d.criterion_hessian = std::move(o.criterion_hessian);
-  d.mode_derivative = std::move(o.mode_derivative);
+  // ponytail: dense, left out above 10^7 numbers; the cross derivatives of the criterion, which are sparse, would do instead
+  if (o.mode_derivative.size() <= 10'000'000) d.mode_derivative = std::move(o.mode_derivative);
   d.information = std::move(o.information), d.penalty_curvature = std::move(o.penalty_curvature);
   d.criterion_covariance = w.entries;
 

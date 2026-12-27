@@ -2,6 +2,7 @@
 #include "description_models.hpp"
 #include "fit_common.hpp"
 
+#include <laplace/model/confidence_intervals.hpp>
 #include <laplace/model/profile.hpp>
 
 using namespace fit_test;
@@ -119,6 +120,46 @@ TEST_CASE("profile: an interval that begins at zero") {
   CHECK(end(p, "lower") == 0.0);
   CHECK(state(p, "upper_state") == "found");
   check_close("root at the upper end", std::sqrt(2.0 * (d.profile(end(p, "upper")) - lowest)), normal_975, 1e-6);
+}
+
+TEST_CASE("profile: a correlation near one that the data do not determine") {
+  constexpr int groups = 20, size = 10;
+  numbers x, y;
+  std::vector<int> group;
+  labels names;
+  for (int g = 0; g < groups; ++g) names.push_back("g" + std::to_string(g));
+  for (int i = 0; i < groups * size; ++i) {
+    const double g = i / size, v = 1.4 * std::cos(1.7 * i);
+    group.push_back(i / size), x.push_back(v);
+    y.push_back(1.0 + 0.5 * v + (0.9 + 0.15 * v) * std::sin(2.1 * g) + 1.4 * std::sin(2.3 * i + 0.4 * i * i));
+  }
+  lm::data_table table;
+  table.add_column("x", std::move(x)), table.add_column("y", std::move(y));
+  table.add_factor("g", std::move(group), names);
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") +
+                      lm::random_term("g", {"1", "x"}, {.structure = lm::scaled_structure(lm::unstructured_correlation())});
+  const lm::fitted_model f = lm::fit(m, table);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  const lm::fitted_quantity correlation{"mu", f.hyper_table().text("term")[0], "correlation"};
+  const lm::fitted_profile p = lm::profile(f, table, correlation, {.points = 0});
+  CAPTURE(end(p, "estimate"));
+  CHECK(state(p, "lower_state") == "domain_end");
+  CHECK(state(p, "upper_state") == "domain_end");
+  CHECK(end(p, "lower") == -1.0);
+  CHECK(end(p, "upper") == 1.0);
+  // followed close to both ends, by a few places
+  const lm::result_table& t = p.points;
+  CHECK(t.row_count() <= 9);
+  CHECK(t.numbers("value").front() < -0.9999);
+  CHECK(t.numbers("value").back() > 0.9999);
+  for (const double r : t.numbers("signed_root")) CHECK(std::abs(r) < normal_975);
+
+  // the search of confidence_intervals() has the same rule
+  const lm::result_table c = lm::confidence_intervals(f, table, {correlation}, {.statistic = lm::lrt_statistic{}});
+  CHECK(c.text("lower_state")[0] == "domain_end");
+  CHECK(c.text("upper_state")[0] == "domain_end");
 }
 
 TEST_CASE("profile: an estimate at the end of its domain") {

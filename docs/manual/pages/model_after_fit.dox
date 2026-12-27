@@ -19,21 +19,31 @@ const std::size_t n = c.names.row_count();  // c.values[a * n + b] is the covari
 
 ## The covariance of the coefficients
 
-Let \f$\mathcal I\f$ be the observed information of the log-likelihood at the estimates and \f$H_S\f$ the second derivative of the penalties. `covariance()` returns entries of
+Let \f$\mathcal I\f$ be the observed information of the log-likelihood at the estimates and \f$H_S\f$ the second derivative of the penalties, both over the integrated coefficients, and
 
 \f[
-P = (\mathcal I + H_S)^{-1}
+P = (\mathcal I + H_S)^{-1}.
 \f]
 
-over the integrated coefficients, each column by one solve with the sparse factor of \f$\mathcal I + H_S\f$. The numbers on the criterion are taken as known, at their estimates, and have no row here. In a fit by penalized likelihood every coefficient that is not held has a row.
+Let \f$u\f$ be the numbers on the criterion, which are the free values of the estimated hyperparameters and the coefficients on the criterion, \f$W\f$ their covariance, which is the matrix of `criterion_covariance()`, and \f$J\f$ the derivative of the estimates of all the coefficients in \f$u\f$. The row of \f$J\f$ of a coefficient on the criterion is that of the identity. `covariance()` takes one of two kinds:
 
-The coefficients are those that `coefficient_table()` shows. A constant that is shown with the mean of its smooths is the sum \f$w^\top x\f$ of several coordinates \f$x\f$ of the model, and its row has \f$w^\top P\f$. The square root of a diagonal entry is the standard error of the table, except for such a constant when one of its smooths is on the criterion: the table then adds the uncertainty of the criterion.
+| `covariance_kind` | The matrix | What it takes as known |
+|---|---|---|
+| `with_criterion_uncertainty` (default) | \f$P + J W J^\top\f$, with \f$P\f$ zero for the coefficients on the criterion | nothing |
+| `conditional` | \f$P\f$ | the numbers on the criterion, at their estimates |
+
+The first kind does not depend on which coefficients are integrated and which are on the criterion when the log-likelihood is quadratic in them and the variances are held. In a fit by penalized likelihood nothing is on the criterion, and the two are the same matrix.
+
+`coefficient_table()`, `constant_parameter_table()`, `effect_table()`, `term_table()` and the Wald intervals take the same argument and have the same default, and their column `covariance` says which kind a row has. A break-point fit has the `conditional` kind only, which is its default (\ref model_break_points "Fitting a model with break-points").
+
+The coefficients are those that `coefficient_table()` shows. A constant that is shown with the mean of its smooths is the sum \f$w^\top x\f$ of several coordinates \f$x\f$ of the model, and its row has \f$w^\top\f$ times the matrix. The square root of a diagonal entry is the standard error of the table with the same kind.
 
 | Coefficient | Its row and column |
 |---|---|
 | integrated | the covariances |
 | at the kink of its penalty, of a component that has closed, or not determined by the data | NaN; the others are computed with the coefficient at its kink, or of the closed component, held there |
-| held, or on the criterion | none |
+| on the criterion | the covariances with `with_criterion_uncertainty`, none with `conditional` |
+| held | none |
 
 `terms` restricts the matrix to some terms, by the names of the column `term`; a name takes the term in every equation that has it. The matrix has 8 bytes per entry, so a model with many levels needs this argument. A penalty on sums of coefficients with one of the sums at its kink is refused.
 
@@ -41,11 +51,48 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 
 `criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it.
 
-The two matrices are not blocks of one covariance: the first is conditional on the numbers of the second.
+The constant of an equation with smooths is the one that the tables show, here too: its row has the covariances of the sum with the means of the smooths, and its diagonal entry is the square of the standard error in `coefficient_table()`.
+
+## Confidence intervals
+
+`confidence_intervals(f)` gives the Wald interval of every coefficient, hyperparameter and constant parameter from the tables alone. With the data of the fit and a list of quantities it gives the interval of each of them by one of four statistics.
+
+\code{.cpp}
+#include <laplace/model/confidence_intervals.hpp>
+
+const lm::result_table wald = lm::confidence_intervals(f);
+const lm::result_table ratio = lm::confidence_intervals(f, data, {{"mu", "random(g)", "sd[1]"}, {"mu", "x"}},
+                                                        {.statistic = lm::lrt_statistic{}, .level = 0.9});
+\endcode
+
+Let \f$t\f$ be the quantity on its free scale, \f$\hat t\f$ its estimate, and \f$F(t)\f$ the minimum over the other numbers of the function that the fit minimized for it: the criterion for a number on the criterion, and the penalized minus log-likelihood, with the numbers on the criterion held at their estimates, for an integrated coefficient. With \f$F'\f$ its derivative, \f$F''\f$ its second derivative and \f$z\f$ the standard error, an end of the interval is where the statistic reaches the quantile `level` of a chi-square law with one degree of freedom.
+
+| Statistic | Its value at \f$t\f$ | New fits |
+|---|---|---|
+| `wald_statistic` | \f$(t - \hat t)^2 / z^2\f$ | none |
+| `lrt_statistic` | \f$2\,(F(t) - F(\hat t))\f$ | some at each end |
+| `score_statistic` | \f$F'(t)^2 / F''(t)\f$ | some at each end |
+| `gradient_statistic` | \f$F'(t)\,(t - \hat t)\f$ | some at each end |
+
+The ends are on the natural scale. The Wald interval takes the kinds of covariance above, and its column `covariance` says which; the other three do not read a covariance, and for an integrated coefficient they take the numbers on the criterion as known. `wald_reference::satterthwaite` replaces the normal quantile with that of a Student t law with estimated degrees of freedom, for an integrated coefficient with the conditional covariance.
+
+The columns `lower_state` and `upper_state` say what each end is:
+
+| State | The end |
+|---|---|
+| `found` | the statistic crosses the quantile there |
+| `domain_end` | the end of the domain, such as 0 for a standard deviation and 1 for a correlation: \f$F\f$ has been followed until it is flat, below the bound |
+| `not_found` | NaN: the search used all its places |
+| `no_fit_beyond` | NaN: the search stopped at a place beyond which no restricted fit reaches a minimum |
+| `below_the_fit` | NaN, both ends: a restricted fit is lower than the fit at the estimate |
+| `from_inflection` | an end of a score interval, on a function that loses convexity before the bound of the likelihood ratio |
+| `no_estimate` | NaN: a Wald interval of a number without a standard error |
+
+\f$F\f$ counts as flat when over a step of at least two standard errors, or of 4 on the free scale of a hyperparameter if that is shorter, it rises by no more than its rounding, or by less than \f$10^{-4}\f$ of what is missing to the bound with a slope that would not add more in another such step. `profile()` gives \f$F\f$ itself at several places, for a number on the criterion.
 
 ## The effects of the levels
 
-`effect_table()` lists the effects of the levels of the groupings, with one row for each level and column, and has no rows when the model has no groupings. Its columns are `grouping`, `level`, `equation`, `term`, `column`, `estimate`, `standard_error` and `state`. Here `column` is `1` for the constant, the name of the explanatory variable, or the name of a coordinate of a declared block. Rows of a declared block have an empty `equation`. Levels without rows are included, and the numbers are those of `coefficient_table()`.
+`effect_table()` lists the effects of the levels of the groupings, with one row for each level and column, and has no rows when the model has no groupings. Its columns are `grouping`, `level`, `equation`, `term`, `column`, `estimate`, `standard_error`, `covariance` and `state`. Here `column` is `1` for the constant, the name of the explanatory variable, or the name of a coordinate of a declared block. Rows of a declared block have an empty `equation`. Levels without rows are included, and the numbers are those of `coefficient_table()`.
 
 ## Correlations by the names of the pair
 
@@ -117,7 +164,7 @@ With latent classes each row is read alone: the weights may differ between new r
 \code{.cpp}
 lm::data_table grid;
 grid.add_column("times", std::vector<double>{0.0, 0.5, 1.0});
-const lm::result_table curve = f.term_table("mu", "smooth(times)", grid);  // columns estimate, standard_error
+const lm::result_table curve = f.term_table("mu", "smooth(times)", grid);  // columns estimate, standard_error, covariance, no_error_because
 \endcode
 
 Let \f$b\f$ be the row of the term's functions at a point of the grid, \f$m\f$ the mean of these rows over the rows of the fit, and \f$\hat\beta\f$ the coefficients of the term. The estimate is
@@ -128,7 +175,7 @@ Let \f$b\f$ be the row of the term's functions at a point of the grid, \f$m\f$ t
 
 for a smooth without a factor and without a multiplier in an equation whose constant is estimated, because `coefficient_table()` shows that constant with the means added. For a smooth that multiplies a number \f$z\f$, in an equation where the coefficient of \f$z\f$ in a linear term is estimated too, the estimate is \f$z\,(b - m)^\top \hat\beta\f$, with \f$b\f$ and \f$m\f$ those of the curve before the multiplication, and the table shows the coefficient of \f$z\f$ with \f$m^\top \hat\beta\f$ added. A coefficient with a shared name is shown as it is, and the curves beside it are not centred. For every other term the estimate is \f$b^\top \hat\beta\f$, with the coefficients as `coefficient_table()` shows them. In all cases the coefficients shown and the terms of an equation that is a sum of such terms add up to its value. The curve of each level of a factor has mean zero over all the rows of the fit already, by its \ref model_lowering "functions". A curve that multiplies a number contains the number: put 1 in its column for the curve alone.
 
-The standard error is the square root of \f$w^\top P w\f$, with \f$w\f$ the row above and \f$P\f$ the matrix of `covariance()`. If one of the coefficients of the row is on the criterion, \f$s^\top W s\f$ is added inside the root, with \f$W\f$ the matrix of `criterion_covariance()` and \f$s\f$ the derivative of \f$w^\top \hat x\f$ in the numbers on the criterion. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
+The standard error is the square root of \f$w^\top C w\f$, with \f$w\f$ the row above and \f$C\f$ the matrix of `covariance()` of the kind asked for. It is NaN where a coefficient that the row reads has no standard error, and everywhere if the fit has not converged. The reference level of a factor has the estimate 0 and the standard error 0. The uncertainty of the constant is not included.
 
 A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page".
 

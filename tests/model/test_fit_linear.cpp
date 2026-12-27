@@ -91,7 +91,7 @@ TEST_CASE("fit: a linear regression gives the numbers of the engine run by hand"
   const char* label[3] = {"intercept", "x1", "x2"};
   for (int j = 0; j < 3; ++j) {
     CHECK(coefficient(f, "mu", label[j]) == h.x(static_cast<std::size_t>(j)));
-    CHECK(coefficient(f, "mu", label[j], "standard_error") ==
+    CHECK(f.coefficient_table(lm::covariance_kind::conditional).numbers("standard_error")[static_cast<std::size_t>(j)] ==
           std::sqrt(h.criterion.inverse_curvature_entry(j, j, le::inner_curvature_directions::off_kinks)));
   }
   CHECK(f.certificate().criterion_search->iterations == h.report.optimizer.iterations);

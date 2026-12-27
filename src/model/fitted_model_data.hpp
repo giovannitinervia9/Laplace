@@ -60,9 +60,15 @@ struct fitted_model_data {
   // For each smooth of `lowered`, curve after curve, the cross products of its design columns over the rows of the curve,
   // `columns` by `columns`. The columns are centred, except beside a numeric multiplier; empty for a smooth of a value.
   std::vector<std::vector<double>> smooth_products;
+  // The standard errors of `coefficients` and of `constants` with the numbers on the criterion taken as known; the tables
+  // have those with their uncertainty, except beside break-points.
+  std::vector<double> conditional_errors, constant_conditional_errors;
   std::vector<double> criterion_covariance;      // the inverse of `criterion_hessian`, zero at a boundary; empty without a factor
   std::vector<std::vector<double>> link_values;  // on the rows used, by parameter; empty: the column of `rows`
 };
+
+// `conditional` or `with_criterion_uncertainty`, as a column `covariance` says it
+std::string covariance_name(covariance_kind kind);
 
 // Refuses what a fit with break-points does not have.
 void refuse_break_points(const fitted_model_data& f, const std::string& what, const std::string& remedy = {});

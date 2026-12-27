@@ -2,21 +2,24 @@
 #include "../fitted_model_data.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace laplace::model {
 
-result_table fitted_model::effect_table() const {
+result_table fitted_model::effect_table(std::optional<covariance_kind> kind) const {
   const fitted_model_data& f = *data_;
+  const result_table coefficients = kind ? coefficient_table(*kind) : f.coefficients;
   using texts = std::vector<std::string>;
   using numbers = std::vector<double>;
-  texts grouping, level, equation, term, column, state;
+  texts grouping, level, equation, term, column, covariance, state;
   numbers estimate, standard_error;
-  const numbers& est = f.coefficients.numbers("estimate");
-  const numbers& err = f.coefficients.numbers("standard_error");
-  const texts& st = f.coefficients.text("state");
+  const numbers& est = coefficients.numbers("estimate");
+  const numbers& err = coefficients.numbers("standard_error");
+  const texts& st = coefficients.text("state");
+  const texts& used = coefficients.text("covariance");
   for (const lowered_grouping& g : f.lowered.groupings) {
     if (g.read_from >= 0) continue;
     for (std::size_t l = 0; l < g.levels.size(); ++l) {
@@ -31,6 +34,7 @@ result_table fitted_model::effect_table() const {
         column.push_back(c.label.size() > prefix.size() + 2 ? c.label.substr(prefix.size() + 2) : "1");
         estimate.push_back(est[j]);
         standard_error.push_back(err[j]);
+        covariance.push_back(used[j]);
         state.push_back(st[j]);
       }
     }
@@ -42,6 +46,7 @@ result_table fitted_model::effect_table() const {
                        {"column", std::move(column)},
                        {"estimate", std::move(estimate)},
                        {"standard_error", std::move(standard_error)},
+                       {"covariance", std::move(covariance)},
                        {"state", std::move(state)}});
 }
 

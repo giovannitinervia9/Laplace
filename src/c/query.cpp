@@ -88,6 +88,33 @@ tables member_table(json_object& request, const question_context& c) {
   return one_table(read_text(request.at("ask")).c_str(), (c.fit().*Member)());
 }
 
+// `covariance`, what the standard errors take as known; empty: what the table does by itself
+std::optional<lm::covariance_kind> covariance_kind_of(json_object& request, const char* name = "covariance") {
+  using enum lm::covariance_kind;
+  const auto at = request.find(name);
+  if (!at) return std::nullopt;
+  return read_choice<lm::covariance_kind>(
+      *at, {{"conditional", conditional}, {"with_criterion_uncertainty", with_criterion_uncertainty}});
+}
+
+tables coefficients(json_object& request, const question_context& c) {
+  const auto kind = covariance_kind_of(request);
+  request.finish();
+  return one_table("coefficients", kind ? c.fit().coefficient_table(*kind) : c.fit().coefficient_table());
+}
+
+tables effects(json_object& request, const question_context& c) {
+  const auto kind = covariance_kind_of(request);
+  request.finish();
+  return one_table("effects", c.fit().effect_table(kind));
+}
+
+tables constant_parameters(json_object& request, const question_context& c) {
+  const auto kind = covariance_kind_of(request);
+  request.finish();
+  return one_table("constant_parameters", kind ? c.fit().constant_parameter_table(*kind) : c.fit().constant_parameter_table());
+}
+
 tables certificate(json_object& request, const question_context& c) {
   request.finish();
   return all_of(lm::detail_tables::certificate_tables(c.fit().certificate()));
@@ -148,12 +175,8 @@ tables covariance_tables(const lm::named_covariance& v) {
 }
 
 tables covariance(json_object& request, const question_context& c) {
-  using enum lm::covariance_kind;
-  lm::covariance_kind kind = conditional;
+  const lm::covariance_kind kind = covariance_kind_of(request, "kind").value_or(lm::covariance_kind::with_criterion_uncertainty);
   std::vector<std::string> terms;
-  if (const auto at = request.find("kind"))
-    kind = read_choice<lm::covariance_kind>(
-        *at, {{"conditional", conditional}, {"with_criterion_uncertainty", with_criterion_uncertainty}});
   if (const auto at = request.find("terms"))
     for (const json_node& one : read_elements(*at)) terms.push_back(read_text(one));
   request.finish();
@@ -189,8 +212,9 @@ tables prediction(json_object& request, const question_context& c) {
 
 tables term_curve(json_object& request, const question_context& c) {
   const std::string equation = read_text(request.at("equation")), term = read_text(request.at("term"));
+  const auto kind = covariance_kind_of(request);
   request.finish();
-  return one_table("term_curve", c.fit().term_table(equation, term, *c.new_data));
+  return one_table("term_curve", c.fit().term_table(equation, term, *c.new_data, kind));
 }
 
 // the tables of the fits one below the other, after a column with the number of the fit
@@ -264,10 +288,10 @@ struct question {
 
 using fm = lm::fitted_model;
 constexpr question questions[] = {
-    {"coefficients", false, false, false, member_table<&fm::coefficient_table>},
-    {"effects", false, false, false, member_table<&fm::effect_table>},
+    {"coefficients", false, false, false, coefficients},
+    {"effects", false, false, false, effects},
     {"hyperparameters", false, false, false, member_table<&fm::hyper_table>},
-    {"constant_parameters", false, false, false, member_table<&fm::constant_parameter_table>},
+    {"constant_parameters", false, false, false, constant_parameters},
     {"correlations", false, false, false, member_table<&fm::correlation_table>},
     {"subject_break_points", false, false, false, member_table<&fm::subject_break_points>},
     {"break_points", false, false, false, member_table<&fm::break_point_table>},

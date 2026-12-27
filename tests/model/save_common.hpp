@@ -104,8 +104,12 @@ inline void check_saved(const lm::fitted_model& fit, const lm::data_table* new_r
   check_same_answer("correlation_table", fit, back, [](const lm::fitted_model& m) { return m.correlation_table(); });
   check_same_answer("row_table", fit, back, [](const lm::fitted_model& m) { return m.row_table(); });
   check_same_answer("covariance", fit, back, [](const lm::fitted_model& m) { return m.covariance(); });
-  check_same_answer("covariance with the uncertainty of the criterion", fit, back, [](const lm::fitted_model& m) {
-    return m.covariance(lm::covariance_kind::with_criterion_uncertainty);
+  check_same_answer("coefficient_table(conditional)", fit, back,
+                    [](const lm::fitted_model& m) { return m.coefficient_table(lm::covariance_kind::conditional); });
+  check_same_answer("constant_parameter_table(conditional)", fit, back,
+                    [](const lm::fitted_model& m) { return m.constant_parameter_table(lm::covariance_kind::conditional); });
+  check_same_answer("covariance with the numbers on the criterion known", fit, back, [](const lm::fitted_model& m) {
+    return m.covariance(lm::covariance_kind::conditional);
   });
   check_same_answer("selection_table", fit, back, [](const lm::fitted_model& m) { return m.selection_table(); });
   check_same_answer("selection_coefficient_table", fit, back,

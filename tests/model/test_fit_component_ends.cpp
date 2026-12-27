@@ -129,7 +129,7 @@ TEST_CASE("fit: a component without units and a move that never happens") {
     // the closed move has no error, and the covariance of the others holds it, as the table does
     const auto& error = f.coefficient_table().numbers("standard_error");
     const numbers degrees = f.degrees_of_freedom_table().numbers("degrees_of_freedom");
-    const lm::named_covariance v = f.covariance(lm::covariance_kind::conditional);
+    const lm::named_covariance v = f.covariance();
     REQUIRE(error.size() == 4);
     REQUIRE(v.values.size() == 16);
     int missing = 0;

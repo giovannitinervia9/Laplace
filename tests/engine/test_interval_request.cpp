@@ -99,7 +99,7 @@ TEST_CASE("interval statistics: never negative, and not a number only where the 
   CHECK(std::isnan(le::interval_statistic_value(le::wald_statistic{}, 2.0, {3.0, 0.0, -0.5}).value));
   const le::interval_request request;
   CHECK(std::holds_alternative<le::wald_statistic>(request.statistic));
-  CHECK(std::get<le::wald_statistic>(request.statistic).covariance == le::covariance_kind::conditional);
+  CHECK_FALSE(std::get<le::wald_statistic>(request.statistic).covariance.has_value());
   CHECK(std::get<le::wald_statistic>(request.statistic).reference == le::wald_reference::chi_squared);
   CHECK(request.level == 0.95);
 }

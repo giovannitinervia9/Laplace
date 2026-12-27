@@ -693,11 +693,12 @@ void read(const json_node& at, engine::interval_request& out) {
   take(object, "statistic", statistic);
   if (statistic == "wald") {
     engine::wald_statistic wald;
-    std::string covariance = "conditional", reference = "chi_squared";
+    std::string covariance, reference = "chi_squared";
     take(object, "covariance", covariance);
     take(object, "reference", reference);
     if (covariance == "with_criterion_uncertainty") wald.covariance = engine::covariance_kind::with_criterion_uncertainty;
-    else if (covariance != "conditional") refuse(at, "unknown covariance \"" + covariance + "\"");
+    else if (covariance == "conditional") wald.covariance = engine::covariance_kind::conditional;
+    else if (!covariance.empty()) refuse(at, "unknown covariance \"" + covariance + "\"");
     if (reference == "satterthwaite") wald.reference = engine::wald_reference::satterthwaite;
     else if (reference != "chi_squared") refuse(at, "unknown reference \"" + reference + "\"");
     out.statistic = wald;

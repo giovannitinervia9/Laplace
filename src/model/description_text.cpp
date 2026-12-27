@@ -630,8 +630,9 @@ void write(json_writer& w, const break_point_fit_settings& v) {
                                                                                                        : "gradient";
     member(w, "statistic", stat);
     if (const auto* wald = std::get_if<engine::wald_statistic>(&v.interval.statistic)) {
-      if (wald->covariance == engine::covariance_kind::with_criterion_uncertainty)
-        member(w, "covariance", std::string("with_criterion_uncertainty"));
+      if (wald->covariance)
+        member(w, "covariance", std::string(*wald->covariance == engine::covariance_kind::conditional ? "conditional"
+                                                                                                      : "with_criterion_uncertainty"));
       if (wald->reference == engine::wald_reference::satterthwaite)
         member(w, "reference", std::string("satterthwaite"));
     }

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <type_traits>
 #include <variant>
 
@@ -31,8 +32,10 @@ enum class wald_reference {
 /// \ingroup engine_intervals
 /// \brief The squared distance from the estimate over its variance. It needs no restricted fit.
 struct wald_statistic {
-  covariance_kind covariance = covariance_kind::conditional;  ///< the variance used
-  wald_reference reference = wald_reference::chi_squared;     ///< the law of the statistic
+  /// The variance used. Empty: `with_criterion_uncertainty` for an interval of a fitted model with `chi_squared`, and
+  /// `conditional` with `satterthwaite` and in a fit of break-points, which have no other.
+  std::optional<covariance_kind> covariance;
+  wald_reference reference = wald_reference::chi_squared;  ///< the law of the statistic
 };
 
 /// \ingroup engine_intervals

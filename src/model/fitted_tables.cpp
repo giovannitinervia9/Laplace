@@ -32,8 +32,9 @@ struct table_writer {
   const fit_outcome& o;
   const criterion_covariance& w;
   bool trusted;  // false: the search did not end well, and there are no standard errors
+  covariance_kind kind;  // of `error`; a fit with break-points has the conditional ones only
   std::set<int> boundary{o.boundary_index.begin(), o.boundary_index.end()};
-  numbers estimate = o.x, error = numbers(o.x.size(), nan);
+  numbers estimate = o.x, error = numbers(o.x.size(), nan), conditional_error;
   texts state = texts(o.x.size(), "estimated");
 
   double error_of_u(std::size_t a) const {
@@ -72,6 +73,47 @@ struct table_writer {
         for (std::size_t b = 0; b < slope.size(); ++b) v += slope[a] * w.entries.at(b * slope.size() + a) * slope[b];
       error[j] = std::sqrt(v);
     }
+    conditional_error = error;
+    if (kind == covariance_kind::with_criterion_uncertainty && !o.u.empty()) add_criterion_uncertainty();
+  }
+
+  // the row of the derivative of the coefficients in u
+  numbers slope_of(std::size_t j) const {
+    numbers slope(o.u.size());
+    for (std::size_t a = 0; a < slope.size(); ++a) slope[a] = o.mode_derivative[a * o.x.size() + j];
+    return slope;
+  }
+
+  double form_of_u(const numbers& v, const numbers& z) const {  // v' W z
+    double sum = 0.0;
+    for (std::size_t a = 0; a < v.size(); ++a)
+      for (std::size_t b = 0; b < v.size(); ++b) sum += v[a] * w.entries[b * v.size() + a] * z[b];
+    return sum;
+  }
+
+  bool has_joint() const { return !w.entries.empty() && !o.mode_derivative.empty(); }
+
+  // From the variances given u to those of P + J W J'. A coefficient on the criterion alone has its own already.
+  void add_criterion_uncertainty() {
+    if (!has_joint()) {
+      std::ranges::fill(error, nan);
+      return;
+    }
+    for (std::size_t j = 0; j < error.size(); ++j)
+      if (!std::isnan(error[j]) && s.roles[j] == integrated) {
+        const numbers slope = slope_of(j);
+        error[j] = std::sqrt(o.variance[j] + form_of_u(slope, slope));
+      }
+    for (std::size_t k = 0; k < s.centred.size() && k < o.centred_variance.size(); ++k) {
+      const auto j = static_cast<std::size_t>(s.centred[k].coordinate);
+      if (std::isnan(error[j])) continue;
+      numbers slope = slope_of(j);
+      for (const auto& [i, mean] : s.centred[k].means) {
+        const numbers one = slope_of(static_cast<std::size_t>(i));
+        for (std::size_t a = 0; a < slope.size(); ++a) slope[a] += mean * one[a];
+      }
+      error[j] = std::sqrt(o.centred_variance[k] + form_of_u(slope, slope));
+    }
   }
 
   result_table coefficients(const std::vector<lowering_decision>& decisions) const {
@@ -89,7 +131,8 @@ struct table_writer {
       why.push_back(s.roles[j] ? "" : found == reason.end() ? "The description holds it." : found->second);
     }
     return result_table({{"equation", equation}, {"term", term}, {"label", label}, {"estimate", value},
-                         {"standard_error", errors}, {"role", role}, {"state", how}, {"held_because", why}});
+                         {"standard_error", errors}, {"covariance", texts(errors.size(), covariance_name(kind))},
+                         {"role", role}, {"state", how}, {"held_because", why}});
   }
 
   result_table hyperparameters() const {
@@ -120,7 +163,9 @@ struct table_writer {
   }
 
   // A parameter is one number when its equation is a constant alone: no offset, no named value, no formula, no recursion.
-  result_table constants(const model_description& model) const {
+  result_table constants(const model_description& model, covariance_kind of) const {
+    const bool joint = of == covariance_kind::with_criterion_uncertainty;
+    const numbers& coefficient_error = joint ? error : conditional_error;
     const lowered_model& low = s.lowered;
     const bool vector = distrib_catalogue().entry(model.content().distrib->name).vector;
     std::set<std::string> locations;
@@ -159,7 +204,7 @@ struct table_writer {
       const std::string& equation = low.coordinates[j].equation;
       if ((equation != parameter.name && equation != component_name(parameter)) || term == low.terms.end()) continue;
       const natural_value v = link_value(parameter.link, estimate[j]);
-      add(equation, v.value, error[j] * std::abs(v.derivative), state[j]);
+      add(equation, v.value, coefficient_error[j] * std::abs(v.derivative), state[j]);
     }
     if (low.law.components) {
       const int K = low.law.components->count;
@@ -170,6 +215,14 @@ struct table_writer {
         if (!s.roles[ui] || !s.roles[uj]) return 0.0;
         if (undetermined.contains(i) || undetermined.contains(j) || o.at_kink[ui] || o.at_kink[uj]) return nan;
         const double sign = low.coordinates[ui].negated != low.coordinates[uj].negated ? -1.0 : 1.0;
+        if (joint && !o.u.empty()) {
+          if (!has_joint()) return nan;
+          const auto col = o.ratio_columns.find(i);
+          const double given_u = s.roles[ui] != integrated || s.roles[uj] != integrated ? 0.0
+                                 : col == o.ratio_columns.end()                         ? nan
+                                                                                        : col->second[uj];
+          return sign * (given_u + form_of_u(slope_of(ui), slope_of(uj)));
+        }
         if (s.roles[ui] == on_criterion && s.roles[uj] == on_criterion) {
           if (w.entries.empty()) return nan;
           const auto pi = static_cast<std::size_t>(std::ranges::find(s.on_criterion, i) - s.on_criterion.begin());
@@ -260,7 +313,8 @@ struct table_writer {
         if (initial.size() == static_cast<std::size_t>(K - 1)) add_ratio_set(initial, labels, K - 1);
       }
     }
-    return result_table({{"parameter", name}, {"estimate", value}, {"standard_error", errors}, {"state", states}});
+    return result_table({{"parameter", name}, {"estimate", value}, {"standard_error", errors},
+                         {"covariance", texts(errors.size(), covariance_name(of))}, {"state", states}});
   }
 };
 
@@ -296,13 +350,17 @@ probability_estimates probabilities_of_ratios(const numbers& ratios, const numbe
 }
 
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d) {
-  table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged};
+  const covariance_kind kind = d.criterion.kind == criterion_kind::marginal_likelihood
+                                   ? covariance_kind::conditional : covariance_kind::with_criterion_uncertainty;
+  table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged, kind};
   t.read_coordinates();
   d.decisions = s.lowered.decisions;
   d.decisions.insert(d.decisions.end(), s.penalties.decisions.begin(), s.penalties.decisions.end());
   d.coefficients = t.coefficients(d.decisions);
   d.hyperparameters = t.hyperparameters();
-  d.constants = t.constants(d.description);
+  d.constants = t.constants(d.description, kind);
+  d.conditional_errors = t.conditional_error;
+  d.constant_conditional_errors = t.constants(d.description, covariance_kind::conditional).numbers("standard_error");
 
   const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(s.model, o.x);
   const auto count = static_cast<std::size_t>(v.n_params);
@@ -325,7 +383,38 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
 
 // ---------------------------------------------------------------- fitted_model
 
+std::string covariance_name(covariance_kind kind) {
+  return kind == covariance_kind::conditional ? "conditional" : "with_criterion_uncertainty";
+}
+
+namespace {
+
+// a table of the fit with the standard errors of a kind
+result_table with_errors(const fitted_model_data& f, const result_table& table, const std::vector<double>& conditional,
+                         covariance_kind kind) {
+  if (kind == covariance_kind::with_criterion_uncertainty) {
+    refuse_break_points(f, "a standard error with the uncertainty of the numbers on the criterion",
+                        "Ask for the covariance of kind `conditional`: every coefficient shared by the subjects is estimated "
+                        "together with the hyperparameters");
+    return table;
+  }
+  std::vector<result_column> columns = table.columns();
+  for (result_column& c : columns) {
+    if (c.name == "standard_error") c.values = conditional;
+    if (c.name == "covariance") c.values = std::vector<std::string>(conditional.size(), covariance_name(kind));
+  }
+  return result_table(std::move(columns));
+}
+
+}  // namespace
+
 const result_table& fitted_model::coefficient_table() const { return data_->coefficients; }
+result_table fitted_model::coefficient_table(covariance_kind kind) const {
+  return with_errors(*data_, data_->coefficients, data_->conditional_errors, kind);
+}
+result_table fitted_model::constant_parameter_table(covariance_kind kind) const {
+  return with_errors(*data_, data_->constants, data_->constant_conditional_errors, kind);
+}
 const result_table& fitted_model::hyper_table() const { return data_->hyperparameters; }
 const result_table& fitted_model::constant_parameter_table() const { return data_->constants; }
 const result_table& fitted_model::row_table() const { return data_->rows; }

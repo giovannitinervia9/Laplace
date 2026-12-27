@@ -102,6 +102,11 @@ TEST_CASE("break-point interval: Wald, and what it needs" * doctest::skip(on_dev
   CHECK(std::abs(direct.lower.value - l.lower.value) < 1e-12);
   CHECK(std::abs(direct.upper.value - l.upper.value) < 1e-12);
   CHECK(direct.lower.searches == 0);
+  // the kind left to the library is `conditional`
+  o.interval.statistic = le::wald_statistic{.covariance = le::covariance_kind::conditional};
+  const auto named = le::break_point_profile_interval(f.c, f.r, l.weights, *lo, *hi, o, 0, 0);
+  CHECK(named.lower.value == direct.lower.value);
+  CHECK(named.upper.value == direct.upper.value);
   CHECK(direct.upper.searches == 0);
 }
 

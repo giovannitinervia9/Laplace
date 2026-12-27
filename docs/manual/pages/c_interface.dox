@@ -123,6 +123,8 @@ laplace_query() answers a question with tables. The request is an object of JSON
 
 These questions read what the fitted model holds, and need no start:
 
+`coefficients`, `effects` and `constant_parameters` take the member `covariance`, which is `with_criterion_uncertainty` or `conditional`: what their standard errors take as known (\ref model_after_fit "After a fit"). Without it a table has the first kind, and that of a model with break-points the second.
+
 | `ask` | Tables | The columns are those of |
 |---|---|---|
 | `coefficients` | `coefficients` | \ref laplace::model::fitted_model::coefficient_table "coefficient_table()" |
@@ -147,11 +149,11 @@ The others compute, and need laplace_start(). The questions marked with a star n
 
 | `ask` | Members | Tables |
 |---|---|---|
-| `covariance` | `kind`: `conditional` (default) or `with_criterion_uncertainty`; `terms`: an array of names, all when it is not given | `names` and `values`, of \ref laplace::model::fitted_model::covariance "covariance()" |
+| `covariance` | `kind`: `with_criterion_uncertainty` (default) or `conditional`; `terms`: an array of names, all when it is not given | `names` and `values`, of \ref laplace::model::fitted_model::covariance "covariance()" |
 | `criterion_covariance` | | `names` and `values`, of \ref laplace::model::fitted_model::criterion_covariance "criterion_covariance()" |
 | `fitted_values` | `quantities`: an array with some of `parameters` (default), `link_values`, `correlations` | `fitted_values`, of \ref laplace::model::fitted_model::fitted_value_table "fitted_value_table()" |
 | `prediction` * | `quantities`, as above; `effects`: `conditional` (default) or `at_zero`; `new_levels`: `refuse` (default) or `at_zero`; `missing`: `refuse` (default) or `drop_rows` | `prediction`, of \ref laplace::model::fitted_model::predict "predict()" |
-| `term_curve` * | `equation` and `term`, both needed | `term_curve`, of \ref laplace::model::fitted_model::term_table "term_table()" |
+| `term_curve` * | `equation` and `term`, both needed; `covariance`, as for `coefficients` | `term_curve`, of \ref laplace::model::fitted_model::term_table "term_table()" |
 | `degrees_of_freedom` | | `degrees_of_freedom`, of \ref laplace::model::fitted_model::degrees_of_freedom_table "degrees_of_freedom_table()" |
 | `information_criteria` | `observations`: a number | `information_criteria`, of \ref laplace::model::fitted_model::information_criterion_table "information_criterion_table()", after a column `fit` with the number of the fitted model |
 | `profile` * | `equation`, `term` and `name`: the number to move; `level`, `points`, `iteration_budget` | `points` and `interval`, of \ref laplace::model::profile "profile()" |

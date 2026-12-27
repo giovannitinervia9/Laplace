@@ -24566,3 +24566,22 @@ An outer pass of order 4 writes, for A directions v_a and a unit that reads L co
 | 20000 | 100 | not run | not run | 4.090 | 0.434 |
 
 **Tests.** `tests/engine/test_outer_left_out.cpp`: the pass with and without the list, on the stack and the scratch route, on the compile-time and the run-time form of the node layer, with the observed and the expected information; `==` at one thread. CUDA was not run.
+
+## The end of a profile interval where the data do not determine the number (2026-12-27)
+
+**What.** `src/model/after_fit/criterion_profile.hpp`, read by `profile()` and by the likelihood ratio, score and gradient intervals of `confidence_intervals()`.
+
+**The defect.** The search for an end took its first step from the standard error on the free scale, and called the function flat only when it rose by at most 10 times the tolerance over two standard errors. For the correlation of two random effects the free value is atanh(rho), and near 1 the criterion loses digits: beyond 1 - |rho| of about 1e-10 it is only rounding.
+
+| Fit | estimate, free standard error | before | now |
+|---|---|---|---|
+| 200 rows, 20 groups, coefficients of the mean on the criterion | 0.790, 1.74 | -1 `domain_end`; `not_found` after 40 places towards 1 | -1 and 1, `domain_end`, 5 places in all, the estimate included |
+| 200 rows, 20 groups, default roles of the coefficients | 0.879, 13.3 | `below_the_fit` on both sides, 68 places | -1 and 1, `domain_end`, at most 9 places |
+
+In the first fit twice the rise of the criterion is 0.06668 at 1 - rho = 2.6e-4 and 0.06680 at 3.1e-10, against a bound of 3.84. In the second one a place at 1 - rho = 1.9e-13 had a value 0.0042 below the minimum, by rounding.
+
+**How.** (a) The step along a hyperparameter is at most 4 on the free scale, a factor of 55 in a standard deviation and of 3000 in 1 - |rho|. (b) The function is flat also when over two standard errors, or over that longest step, it rises by less than 1e-4 of what is missing to the bound, with a slope that would not add more over another such step. (c) A search that finds no minimum beyond a place stops when its step is below 1e-3 standard errors, with the state `no_fit_beyond`.
+
+**Tests.** `tests/model/test_inference_profile.cpp`: the second fit, by both functions. It fails with the code before.
+
+**Open.** No test reaches `no_fit_beyond`.

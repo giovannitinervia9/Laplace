@@ -51,6 +51,7 @@ TEST_CASE("fit: an additive model gives the numbers of the engine run by hand, a
   CHECK(f.data().lowered.spec.y.size() == 1);
 
   // the constant shown makes each curve have mean zero over the rows
+  const numbers known = f.coefficient_table(lm::covariance_kind::conditional).numbers("standard_error");
   const auto check_centred = [&](std::size_t constant, std::size_t first, std::size_t columns, bool on_criterion) {
     numbers w(30, 0.0);
     w[constant] = 1.0;
@@ -61,7 +62,8 @@ TEST_CASE("fit: an additive model gives the numbers of the engine run by hand, a
     double estimate = 0.0, variance = 0.0;
     const numbers p = h.criterion.inverse_curvature_times(w);
     for (std::size_t j = 0; j < 30; ++j) estimate += w[j] * h.x(j), variance += w[j] * p[j];
-    if (on_criterion) {  // the variance of u enters, by the inverse of the 3 by 3 Hessian
+    if (!on_criterion) check_close("its error with u known", known[constant], std::sqrt(variance), 1e-8);
+    {  // the variance of u enters, by the inverse of the 3 by 3 Hessian
       const numbers slope = h.criterion.mode_derivative_transpose_times(w);
       double a[3][4];
       for (int i = 0; i < 3; ++i) {
@@ -78,6 +80,7 @@ TEST_CASE("fit: an additive model gives the numbers of the engine run by hand, a
     }
     check_close("centred constant", f.coefficient_table().numbers("estimate")[constant], estimate, 1e-9);
     check_close("its standard error", f.coefficient_table().numbers("standard_error")[constant], std::sqrt(variance), 1e-8);
+    if (on_criterion) check_close("the same for the other kind", known[constant], std::sqrt(variance), 1e-8);
   };
   check_centred(0, 1, 19, false);
   check_centred(20, 21, 9, true);

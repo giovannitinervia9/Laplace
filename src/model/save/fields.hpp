@@ -424,7 +424,7 @@ void fields(A& a, fitted_model_data& v) {
   auto& [description, plan, coefficients, hyperparameters, constants, rows, subject_break_points, break_points,
          decisions, selection, candidates, candidate_coefficients, certificate, criterion, conditional_log_likelihood, lowered, penalties, form_request, response_dimension, data_rows, observation_count,
          x, u, roles, on_criterion, at_kink, closed, criterion_hessian, mode_derivative, information, penalty_curvature,
-         centred, smooth_products, criterion_covariance, link_values] = v;
+         centred, smooth_products, conditional_errors, constant_conditional_errors, criterion_covariance, link_values] = v;
   a("description", description), a("plan", plan);
   a("coefficients", coefficients), a("hyperparameters", hyperparameters);
   a("constants", constants), a("rows", rows);
@@ -439,6 +439,7 @@ void fields(A& a, fitted_model_data& v) {
   a("criterion_hessian", criterion_hessian), a("mode_derivative", mode_derivative);
   a("information", information), a("penalty_curvature", penalty_curvature);
   a("centred", centred), a("smooth_products", smooth_products);
+  a("conditional_errors", conditional_errors), a("constant_conditional_errors", constant_conditional_errors);
   a("criterion_covariance", criterion_covariance), a("link_values", link_values);
 }
 

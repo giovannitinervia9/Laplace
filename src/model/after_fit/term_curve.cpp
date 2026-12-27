@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -208,16 +209,24 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
 
 namespace detail_fit {
 
-// The standard errors, by the rule of coefficient_table(): given the numbers on the criterion, with their uncertainty
-// added where one of the coefficients is among them.
-numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows) {
+const numbers& coefficient_errors(const fitted_model_data& f, covariance_kind kind) {
+  return kind == covariance_kind::conditional ? f.conditional_errors : f.coefficients.numbers("standard_error");
+}
+
+bool has_criterion_uncertainty(const fitted_model_data& f) {
+  return f.u.empty() || (!f.mode_derivative.empty() && !f.criterion_covariance.empty());
+}
+
+numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows, covariance_kind kind) {
   numbers out(rows.size(), nan);
   if (f.certificate.state == certificate_state::not_converged) return out;
+  const bool joint = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
+  if (joint && !has_criterion_uncertainty(f)) return out;
   std::set<int> read;
   for (const weights& w : rows)
     for (const auto& [j, v] : w)
       if (v != 0.0 && f.roles[static_cast<std::size_t>(j)]) read.insert(j);
-  const numbers& error = f.coefficients.numbers("standard_error");
+  const numbers& error = f.conditional_errors;  // NaN: the coefficient has no variance of either kind
 
   std::map<int, numbers> covariance;  // a column of P for each integrated coefficient that the rows read
   const auto integrated = [&](int j) { return f.roles[static_cast<std::size_t>(j)] == coordinate_role::integrated; };
@@ -238,13 +247,13 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
   const std::size_t outer = f.u.size();
   for (std::size_t i = 0; i < rows.size(); ++i) {
     double v = 0.0;
-    bool exists = true, on_criterion = false;
+    bool exists = true, with_u = joint;
     for (const auto& [j, a] : rows[i]) {
       if (a == 0.0 || !f.roles[static_cast<std::size_t>(j)]) continue;
       exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
       if (!exists) break;
       if (!integrated(j)) {
-        on_criterion = true;
+        with_u = true;
         continue;
       }
       for (std::size_t k = 0; const int other : read) {
@@ -253,8 +262,8 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
         ++k;
       }
     }
-    if (!exists || (on_criterion && f.mode_derivative.empty())) continue;
-    if (on_criterion) {
+    if (!exists || (with_u && f.mode_derivative.empty())) continue;
+    if (with_u) {
       numbers slope(outer, 0.0);
       for (std::size_t a = 0; a < outer; ++a)
         for (const auto& [j, w] : rows[i]) slope[a] += w * f.mode_derivative[a * f.x.size() + static_cast<std::size_t>(j)];
@@ -322,17 +331,24 @@ result_table break_point_curve(const fitted_model_data& f, const lowered_break_p
       add(e + block - 1, at.in_position);
     }
   }
-  numbers error = of_subjects ? numbers(rows, nan) : detail_fit::standard_errors(f, slope);
+  numbers error = of_subjects ? numbers(rows, nan) : detail_fit::standard_errors(f, slope, covariance_kind::conditional);
   texts because(rows, of_subjects ? "the curve of one subject has no standard error in this version" : "");
   return result_table({{"estimate", std::move(estimate)},
                        {"standard_error", std::move(error)},
+                       {"covariance", texts(rows, covariance_name(covariance_kind::conditional))},
                        {"no_error_because", std::move(because)}});
 }
 
 }  // namespace
 
-result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid) const {
+result_table fitted_model::term_table(const std::string& equation, const std::string& term, const data_table& grid,
+                                      std::optional<covariance_kind> asked) const {
   const fitted_model_data& f = *data_;
+  if (asked == covariance_kind::with_criterion_uncertainty)
+    refuse_break_points(f, "a standard error with the uncertainty of the numbers on the criterion",
+                        "Ask for the covariance of kind `conditional`");
+  const covariance_kind kind = asked.value_or(f.lowered.break_points.empty() ? covariance_kind::with_criterion_uncertainty
+                                                                             : covariance_kind::conditional);
   for (const lowered_break_point& b : f.lowered.break_points)
     if (b.equation == equation && b.term == term) return break_point_curve(f, b, grid);
   const lowered_term& t = find_term(f.lowered, equation, term);
@@ -354,12 +370,15 @@ result_table fitted_model::term_table(const std::string& equation, const std::st
     for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
     estimate.push_back(v);
   }
-  numbers error = detail_fit::standard_errors(f, rows);
-  const std::string why = curve_part_on_criterion(f, t);
+  numbers error = detail_fit::standard_errors(f, rows, kind);
+  std::string why;
+  if (kind == covariance_kind::conditional) why = curve_part_on_criterion(f, t);
+  else if (!detail_fit::has_criterion_uncertainty(f)) why = "the fit lacks the uncertainty of the numbers on the criterion";
   if (!why.empty()) std::ranges::fill(error, nan);
-  texts because(error.size(), why);
+  texts because(error.size(), why), used(error.size(), covariance_name(kind));
   return result_table({{"estimate", std::move(estimate)},
                        {"standard_error", std::move(error)},
+                       {"covariance", std::move(used)},
                        {"no_error_because", std::move(because)}});
 }
 

@@ -181,7 +181,10 @@ void check_fitted_data(const fitted_model_data& d) {
   need(d.roles.size() == n && d.at_kink.size() == n && d.closed.size() == n && low.coordinates.size() == n, "the coefficients");
   need(d.coefficients.row_count() == n, "the table of the coefficients");
   for (const char* name : {"estimate", "standard_error"}) d.coefficients.numbers(name);
-  for (const char* name : {"equation", "term", "label", "state"}) d.coefficients.text(name);
+  for (const char* name : {"equation", "term", "label", "state", "covariance"}) d.coefficients.text(name);
+  for (const char* name : {"parameter", "state", "covariance"}) d.constants.text(name);
+  for (const char* name : {"estimate", "standard_error"}) d.constants.numbers(name);
+  need(d.conditional_errors.size() == n && d.constant_conditional_errors.size() == d.constants.row_count(), "the standard errors");
   for (const lowered_coordinate& c : low.coordinates) need(all_within(c.parameters, low.parameters.size()), "the coefficient " + c.label);
 
   need(outer == d.penalties.coordinates.size() + d.on_criterion.size() && all_within(d.on_criterion, n), "the numbers on the criterion");

@@ -40,13 +40,15 @@ struct interval_rows {
     lower_lr.push_back(lo_lr), upper_lr.push_back(hi_lr);
   }
 
-  result_table table() const {
+  // `covariance`: that of a Wald interval, empty for the other statistics
+  result_table table(const std::string& covariance = {}) const {
     return result_table({{"equation", equation},
                          {"term", term},
                          {"name", name},
                          {"estimate", estimate},
                          {"lower", lower},
                          {"upper", upper},
+                         {"covariance", texts(name.size(), covariance)},
                          {"lower_state", lower_state},
                          {"upper_state", upper_state},
                          {"lower_likelihood_ratio", lower_lr},
@@ -65,23 +67,10 @@ void check_request(const fitted_model_data& d, const interval_request& request) 
     throw model_error(code::not_applicable, {}, "the fit did not reach an estimate: " + d.certificate.reason);
 }
 
-// Variance of an integrated coefficient from `fit.covariance(kind)` matched by equation, term and label.
-double matched_variance(const named_covariance& cov, const std::string& eq, const std::string& tm, const std::string& lb) {
-  const std::size_t n = cov.names.row_count();
-  const texts& eqs = cov.names.text("equation");
-  const texts& tms = cov.names.text("term");
-  const texts& lbs = cov.names.text("label");
-  for (std::size_t i = 0; i < n; ++i)
-    if (eqs[i] == eq && tms[i] == tm && lbs[i] == lb) return cov.values[i * n + i];
-  return nan;
-}
-
-double integrated_standard_error(const fitted_model_data& d, std::size_t j, const std::optional<named_covariance>& cov) {
-  if (d.coefficients.text("state")[j] != "estimated") return nan;
-  if (!cov) return d.coefficients.numbers("standard_error")[j];
-  const lowered_coordinate& c = d.lowered.coordinates[j];
-  const double v = matched_variance(*cov, c.equation, c.term, c.label);
-  return v > 0.0 ? std::sqrt(v) : nan;
+// The covariance of a Wald interval, when the request leaves it to the library.
+covariance_kind covariance_of(const wald_statistic& wald) {
+  return wald.covariance.value_or(wald.reference == wald_reference::satterthwaite ? covariance_kind::conditional
+                                                                                  : covariance_kind::with_criterion_uncertainty);
 }
 
 bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
@@ -90,7 +79,7 @@ bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
 
 // On the scale of the free number, then mapped; an integrated coefficient as coefficient_table() shows it.
 void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quantity& q, const moved_number& number,
-               const std::optional<named_covariance>& cov, double z, bool refuse_boundary) {
+               const numbers& errors, double z, bool refuse_boundary) {
   const bool constant = q.term.empty() && q.name.empty();
   double free = nan, error = nan;
   std::function<double(double)> natural = number.natural;
@@ -103,7 +92,7 @@ void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quan
   } else {
     const auto j = static_cast<std::size_t>(number.coordinate);
     free = constant ? d.x[j] : d.coefficients.numbers("estimate")[j];
-    error = integrated_standard_error(d, j, cov);
+    error = errors[j];
     if (!constant) natural = [](double v) { return v; };
   }
   if (!(error > 0.0)) {
@@ -264,7 +253,8 @@ struct visited_place {
 
 template <class Place>
 searched_end search_side(int side, Place&& place, double estimate, const engine::restricted_fit_values& at_estimate,
-                         double scale, int flat_side, double tolerance, const interval_request& request, double z) {
+                         double scale, double longest_step, int flat_side, double tolerance, const interval_request& request,
+                         double z) {
   if (side == flat_side) return {side * infinite, "domain_end", nan};
   const double q = z * z;
   constexpr int max_places = 80;
@@ -279,7 +269,7 @@ searched_end search_side(int side, Place&& place, double estimate, const engine:
   double inside = estimate, r_inside = -z, inside_value = at_estimate.value;
   restricted_place inside_place{at_estimate, true};
   double outside = nan, r_outside = nan;
-  double step = z * scale;
+  double step = std::min(z * scale, longest_step);
   double found_t = nan;
   restricted_place found_place{};
 
@@ -290,6 +280,7 @@ searched_end search_side(int side, Place&& place, double estimate, const engine:
     const restricted_place p = evaluate(t);
     if (!p.available) {
       step *= 0.5;
+      if (step < shortest_step * scale) return {nan, "no_fit_beyond", nan};
       continue;
     }
     if (p.values.value < at_estimate.value - 10.0 * tolerance) return {nan, "below_the_fit", nan};
@@ -311,10 +302,11 @@ searched_end search_side(int side, Place&& place, double estimate, const engine:
       break;
     }
     const double length = std::abs(t - inside);
-    if (flat_side == 0 && length >= 2.0 * scale && p.values.value - inside_value <= 10.0 * tolerance)
+    if (flat_side == 0 && flat_to_the_domain_end(p.values.value - inside_value, side * p.values.slope, length, scale,
+                                                 longest_step, 0.5 * (q - lr), tolerance))
       return {side * infinite, "domain_end", nan};
     inside = t, r_inside = r, inside_value = p.values.value, inside_place = p;
-    step *= 2.0;
+    step = std::min(2.0 * step, longest_step);
   }
 
   // Bracketing phase: Illinois regula falsi on r, bisection when an r is infinite.
@@ -393,14 +385,14 @@ searched_end search_side(int side, Place&& place, double estimate, const engine:
 
 template <class Place>
 void push_searched_interval(interval_rows& out, const fitted_quantity& q, Place&& place, double estimate, double scale,
-                            int flat_side, double tolerance, const std::function<double(double)>& natural,
+                            double longest_step, int flat_side, double tolerance, const std::function<double(double)>& natural,
                             const interval_request& request, double z) {
   const restricted_place at = place(estimate);
   if (!at.available)
     throw model_error(code::not_applicable, {.parameter = q.equation, .term = q.term},
                       "the function has no value at the estimate when it is computed again");
-  searched_end lower = search_side(-1, place, estimate, at.values, scale, flat_side, tolerance, request, z);
-  searched_end upper = search_side(1, place, estimate, at.values, scale, flat_side, tolerance, request, z);
+  searched_end lower = search_side(-1, place, estimate, at.values, scale, longest_step, flat_side, tolerance, request, z);
+  searched_end upper = search_side(1, place, estimate, at.values, scale, longest_step, flat_side, tolerance, request, z);
   if (lower.state == "below_the_fit" || upper.state == "below_the_fit") lower = upper = {nan, "below_the_fit", nan};
   if (natural(estimate - 1e-3) > natural(estimate + 1e-3)) std::swap(lower, upper);
   const auto map_end = [&](const searched_end& e) { return std::isnan(e.free) ? nan : natural(e.free); };
@@ -420,9 +412,9 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
                       "Give the data and the quantities");
 
   const double z = math::Phi_inv(0.5 * (1.0 + request.level));
-  std::optional<named_covariance> cov;
-  const bool has_integrated = std::ranges::any_of(d.roles, [](const auto& r) { return r == integrated; });
-  if (wald->covariance == covariance_kind::with_criterion_uncertainty && has_integrated) cov = fit.covariance(wald->covariance);
+  const covariance_kind kind = covariance_of(*wald);
+  const numbers& errors = coefficient_errors(d, kind);
+  const result_table constants = fit.constant_parameter_table(kind);
 
   interval_rows out;
   const auto none = [&](const std::string& equation, const std::string& term, const std::string& name, double estimate) {
@@ -431,8 +423,7 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
   for (std::size_t j = 0; j < d.x.size(); ++j) {
     const lowered_coordinate& c = d.lowered.coordinates[j];
     const double estimate = d.coefficients.numbers("estimate")[j];
-    const double error = d.roles[j] == integrated ? integrated_standard_error(d, j, cov)
-                                                  : d.coefficients.numbers("standard_error")[j];
+    const double error = errors[j];
     if (error > 0.0)
       out.push(c.equation, c.term, c.label, estimate, estimate - z * error, estimate + z * error, "found", "found");
     else none(c.equation, c.term, c.label, estimate);
@@ -442,18 +433,18 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
     for (std::size_t k = 0; k < b.sources.size(); ++k, ++row) {
       const fitted_quantity q{b.equation, b.term, hyperparameter_label(b, k)};
       if (b.sources[k].coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
-      else push_wald(out, d, q, find_number(d, q), cov, z, false);
+      else push_wald(out, d, q, find_number(d, q), errors, z, false);
     }
-  const texts& parameter = d.constants.text("parameter");
+  const texts& parameter = constants.text("parameter");
   for (std::size_t i = 0; i < parameter.size(); ++i) {
-    const double estimate = d.constants.numbers("estimate")[i], error = d.constants.numbers("standard_error")[i];
+    const double estimate = constants.numbers("estimate")[i], error = constants.numbers("standard_error")[i];
     if (!(error > 0.0)) none(parameter[i], "", "", estimate);
     else if (constant_coordinate(d, parameter[i]) >= 0)
-      push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), cov, z, false);
+      push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), errors, z, false);
     else  // a probability of several coefficients
       out.push(parameter[i], "", "", estimate, estimate - z * error, estimate + z * error, "found", "found");
   }
-  return out.table();
+  return out.table(covariance_name(kind));
 }
 
 result_table confidence_intervals(const fitted_model& fit, const data_table& data,
@@ -463,18 +454,32 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
   check_request(d, request);
   const double z = math::Phi_inv(0.5 * (1.0 + request.level));
 
+  const auto* wald = std::get_if<wald_statistic>(&request.statistic);
+  // a constant beside smooths is no single number of the criterion, and its Wald interval is that of coefficient_table()
+  std::vector<std::optional<std::size_t>> summed(quantities.size());
   std::vector<moved_number> resolved;
   resolved.reserve(quantities.size());
-  for (const fitted_quantity& q : quantities) resolved.push_back(find_number(d, q, true));
+  for (std::size_t i = 0; i < quantities.size(); ++i) {
+    const fitted_quantity& q = quantities[i];
+    if (wald && wald->reference == wald_reference::chi_squared && !q.term.empty())
+      for (const centred_intercept& c : d.centred) {
+        const auto j = static_cast<std::size_t>(c.coordinate);
+        const lowered_coordinate& at = d.lowered.coordinates[j];
+        if (d.roles[j] && at.equation == q.equation && at.term == q.term && at.label == q.name) summed[i] = j;
+      }
+    resolved.push_back(summed[i] ? moved_number{} : find_number(d, q, true));
+  }
 
   interval_rows out;
 
   // Wald intervals
-  if (const auto* wald = std::get_if<wald_statistic>(&request.statistic)) {
+  if (wald) {
+    const covariance_kind kind = covariance_of(*wald);
+    const numbers& errors = coefficient_errors(d, kind);
     if (wald->reference == wald_reference::satterthwaite) {
       if (d.criterion.kind != criterion_kind::laplace_marginal)
         throw model_error(code::not_applicable, {}, "Satterthwaite degrees of freedom require a marginal criterion");
-      if (wald->covariance != covariance_kind::conditional)
+      if (kind != covariance_kind::conditional)
         throw model_error(code::not_applicable, {}, "Satterthwaite degrees of freedom require conditional covariance");
       if (d.criterion_covariance.empty())
         throw model_error(code::not_applicable, {},
@@ -483,7 +488,7 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
         if (resolved[i].coordinate < 0 || quantities[i].term.empty())
           throw model_error(code::not_applicable, {.parameter = quantities[i].equation, .term = quantities[i].term},
                             "Satterthwaite degrees of freedom apply only to integrated coefficients");
-      if (quantities.empty()) return out.table();
+      if (quantities.empty()) return out.table(covariance_name(kind));
       const std::unique_ptr<opened_criterion> opened = open_criterion(fit, data);
       try {
         engine::law_criterion& criterion = *opened->criterion;
@@ -493,7 +498,7 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
         for (std::size_t i = 0; i < quantities.size(); ++i) {
           const auto j = static_cast<std::size_t>(resolved[i].coordinate);
           const double est = d.coefficients.numbers("estimate")[j];
-          const double se = integrated_standard_error(d, j, std::nullopt);
+          const double se = errors[j];
           if (!(se > 0.0)) {
             out.push(quantities[i].equation, quantities[i].term, quantities[i].name, est, nan, nan, "no_estimate",
                      "no_estimate");
@@ -517,20 +522,24 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
           out.push(quantities[i].equation, quantities[i].term, quantities[i].name, est, est - quantile * se,
                    est + quantile * se, "found", "found");
         }
-        return out.table();
+        return out.table(covariance_name(kind));
       } catch (const std::logic_error& e) {
         throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
       }
     }
 
     // Chi-squared Wald
-    std::optional<named_covariance> cov;
-    const bool needs_cov = wald->covariance == covariance_kind::with_criterion_uncertainty &&
-                           std::ranges::any_of(resolved, [](const moved_number& r) { return r.coordinate >= 0; });
-    if (needs_cov) cov = fit.covariance(wald->covariance);
-
-    for (std::size_t i = 0; i < quantities.size(); ++i) push_wald(out, d, quantities[i], resolved[i], cov, z, true);
-    return out.table();
+    for (std::size_t i = 0; i < quantities.size(); ++i) {
+      const fitted_quantity& q = quantities[i];
+      if (!summed[i]) {
+        push_wald(out, d, q, resolved[i], errors, z, true);
+        continue;
+      }
+      const double estimate = d.coefficients.numbers("estimate")[*summed[i]], error = errors[*summed[i]];
+      const char* const state = error > 0.0 ? "found" : "no_estimate";
+      out.push(q.equation, q.term, q.name, estimate, estimate - z * error, estimate + z * error, state, state);
+    }
+    return out.table(covariance_name(kind));
   }
 
   // Restricted-fit statistics: likelihood ratio, score, gradient
@@ -557,13 +566,14 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
           if (p.state == "not_converged") return {{}, false};
           return {{.value = p.value, .slope = p.slope, .variance = 1.0 / p.curvature}, true};
         };
-        push_searched_interval(out, q, place, search.estimate(), search.scale(), search.flat_side(), search.tolerance(),
-                               r.natural, request, z);
+        push_searched_interval(out, q, place, search.estimate(), search.scale(), search.longest_step(), search.flat_side(),
+                               search.tolerance(), r.natural, request, z);
       } else {
         coefficient_restricted_fit search(d, opened->setup, static_cast<std::size_t>(r.coordinate), request.iteration_budget,
                                           progress);
         const auto place = [&](double t) { return search.at(t); };
-        push_searched_interval(out, q, place, search.estimate(), search.scale(), 0, search.tolerance(), r.natural, request, z);
+        push_searched_interval(out, q, place, search.estimate(), search.scale(), infinite, 0, search.tolerance(), r.natural,
+                               request, z);
       }
     }
     return out.table();

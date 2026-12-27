@@ -500,6 +500,7 @@ TEST_CASE("description reader: the options of a fit with break-points") {
   same({.points = 512, .max_points = 2048, .tolerance = 0.25, .places = 3, .intervals = false});
   for (const interval_statistic& s :
        {interval_statistic(wald_statistic{}), interval_statistic(score_statistic{}), interval_statistic(gradient_statistic{}),
+        interval_statistic(wald_statistic{covariance_kind::conditional, wald_reference::chi_squared}),
         interval_statistic(wald_statistic{covariance_kind::with_criterion_uncertainty, wald_reference::satterthwaite})})
     same({.interval = {s, 0.9, 12}});
   for (const char* wrong : {R"json({"format": 1, "break_points": {"interval": {"statistic": "exact"}}})json",

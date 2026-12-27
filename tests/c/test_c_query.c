@@ -12,6 +12,9 @@ static const struct {
 } requests[] = {
     {ASK("coefficients"), 0},
     {ASK("effects"), 0},
+    {ASK_WITH("coefficients", "\"covariance\": \"conditional\""), 0},
+    {ASK_WITH("effects", "\"covariance\": \"conditional\""), 0},
+    {ASK_WITH("constant_parameters", "\"covariance\": \"with_criterion_uncertainty\""), 0},
     {ASK("hyperparameters"), 0},
     {ASK("constant_parameters"), 0},
     {ASK("correlations"), 0},
@@ -29,6 +32,7 @@ static const struct {
     {ASK_WITH("fitted_values", "\"quantities\": [\"parameters\", \"link_values\"]"), 0},
     {ASK_WITH("prediction", "\"effects\": \"at_zero\", \"new_levels\": \"at_zero\", \"missing\": \"drop_rows\""), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\""), 1},
+    {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\", \"covariance\": \"conditional\""), 1},
     {ASK("degrees_of_freedom"), 0},
     {ASK_WITH("information_criteria", "\"observations\": 12"), 0},
     {ASK("wald_intervals"), 0},
@@ -174,6 +178,7 @@ int main(void) {
   refused(one, 1, ASK_WITH("prediction", "\"effects\": \"none\""), d, LAPLACE_INVALID_TEXT, "at_zero");
   refused(one, 1, ASK_WITH("profile", "\"equation\": \"sigma\", \"level\": 2"), d, LAPLACE_INVALID_NUMBER, "");
   refused(one, 1, ASK_WITH("covariance", "\"kind\": \"with_uncertainty\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
+  refused(one, 1, ASK_WITH("coefficients", "\"covariance\": \"joint\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
   refused(two, 2, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "takes 1");
   refused(two, 0, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "`count` is 0");
   refused(hole, 2, ASK("information_criteria"), NULL, LAPLACE_INVALID_ARGUMENT, "fit 2 is null");

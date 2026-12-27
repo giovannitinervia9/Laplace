@@ -87,12 +87,13 @@ TEST_CASE("effect_table: declared block with named coordinates") {
   check_against_coefficients(f, e);
 }
 
-TEST_CASE("effect_table: a linear regression has zero rows and the eight columns") {
+TEST_CASE("effect_table: a linear regression has zero rows and the nine columns") {
   const linear_data d(40);
   const lm::fitted_model f = lm::fit(model_description_test::linear_regression(), d.table);
   const lm::result_table e = f.effect_table();
   CHECK(e.row_count() == 0);
   labels names;
   for (const auto& col : e.columns()) names.push_back(col.name);
-  CHECK(names == labels{"grouping", "level", "equation", "term", "column", "estimate", "standard_error", "state"});
+  CHECK(names == labels{"grouping", "level", "equation", "term", "column", "estimate", "standard_error", "covariance",
+                        "state"});
 }

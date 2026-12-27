@@ -56,7 +56,7 @@ To check the numerical error, the engine estimates again at the end of the searc
 
 `row_table()` and `fitted_value_table()` evaluate the parameters of the law and `log_density` at the estimates of the shared coefficients and the mean effects of each subject given its response. Because a break-point enters nonlinearly, the parameter at the mean effects of a subject is not the mean of the parameter over the law of the effects given the response.
 
-`effect_table()` lists the subject-specific deviations of each subject with rows in the fit, giving the mean given the response minus the shared part as `estimate` and the standard deviation as `standard_error`. Shared coefficients and hyperparameters appear in `coefficient_table()`, `hyper_table()`, `constant_parameter_table()` and `criterion_covariance()`.
+`effect_table()` lists the subject-specific deviations of each subject with rows in the fit, giving the mean given the response minus the shared part as `estimate` and the standard deviation as `standard_error`. Shared coefficients and hyperparameters appear in `coefficient_table()`, `hyper_table()`, `constant_parameter_table()` and `criterion_covariance()`. The column `covariance` of these tables is `conditional`: the deviations of a subject are given with the shared coefficients and the hyperparameters taken as known.
 
 ## New rows and the curve of the term
 
@@ -116,7 +116,7 @@ What \ref model_plans refuses is refused with the same codes. In addition:
 | Code | When |
 |---|---|
 | `not_compiled` | the program has no compiled unit of kind `breakpoint` for the law of the response |
-| `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a break-point fit; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
+| `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a break-point fit; a table with `covariance_kind::with_criterion_uncertainty`; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
 | `invalid_number` | a member of `break_point_fit_settings` outside its range |
 | `capacity_exceeded` | the points of the subjects require more memory than `fit_options::memory_limit` allows |
 

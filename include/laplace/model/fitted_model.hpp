@@ -169,17 +169,30 @@ class fitted_model {
  public:
   /// \brief The coefficients, one row each.
   ///
-  /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `role` (`integrated`, `on_criterion` or `held`),
-  /// `state` (`estimated`, `held`, `at_kink` or `boundary`) and `held_because`, a sentence for a held coefficient. The
-  /// coefficients of a block have an empty `equation`.
+  /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `covariance`, `role` (`integrated`, `on_criterion`
+  /// or `held`), `state` (`estimated`, `held`, `at_kink` or `boundary`) and `held_because`, a sentence for a held
+  /// coefficient. The coefficients of a block have an empty `equation`.
+  ///
+  /// The standard errors are the square roots of the diagonal of covariance() with
+  /// `covariance_kind::with_criterion_uncertainty`: they count that the numbers on the criterion were estimated. They are NaN
+  /// when the second derivative of the criterion has no inverse. In a model with break-points those of the effects of the
+  /// subjects take the estimates as known. The column `covariance` names the kind, `with_criterion_uncertainty` or `conditional`.
   const result_table& coefficient_table() const;
+  /// \brief The same table with the standard errors of a kind.
+  /// \param kind What is taken as known. With `conditional` a coefficient on the criterion keeps the standard error of its
+  ///   estimate, since it is not known given itself.
+  /// \throw laplace::model::model_error For `with_criterion_uncertainty` in a model with break-points (code
+  ///   `not_applicable`).
+  result_table coefficient_table(covariance_kind kind) const;
   /// \brief The effects of the levels of the groupings, one row for each level and column.
   ///
   /// Columns: `grouping`, the factor; `level`; `equation` and `term`, as in coefficient_table(); `column`, what the effect
   /// multiplies: `1` for the constant, the name of an explanatory variable, or that of a coordinate of a block, as in the names
-  /// of the hyperparameters; `estimate`, `standard_error` and `state`, as in coefficient_table(). Levels without rows are
-  /// included. The table has no rows for a model without groupings.
-  result_table effect_table() const;
+  /// of the hyperparameters; `estimate`, `standard_error`, `covariance` and `state`, as in coefficient_table(). Levels without
+  /// rows are included. The table has no rows for a model without groupings.
+  /// \param kind What the standard errors take as known; empty: as coefficient_table() without a kind.
+  /// \throw laplace::model::model_error As coefficient_table() with a kind.
+  result_table effect_table(std::optional<covariance_kind> kind = {}) const;
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///
   /// Columns: `equation`, `term`, `part`, `name`, `estimate`, `standard_error`, `free_estimate`, `free_standard_error`,
@@ -188,10 +201,16 @@ class fitted_model {
   const result_table& hyper_table() const;
   /// \brief The parameters of the law that are one number, on their natural scale.
   ///
-  /// Columns: `parameter`, `estimate`, `standard_error` and `state` (`estimated`, `held` or `boundary`). A parameter with
+  /// Columns: `parameter`, `estimate`, `standard_error` and `covariance`, as in coefficient_table(), and `state`
+  /// (`estimated`, `held` or `boundary`). A parameter with
   /// an equation for each component has a row for each, such as `mu[2]`. The weights of the components, the moves between
   /// hidden states and the law of the first state are probabilities, the last weight and staying included.
   const result_table& constant_parameter_table() const;
+  /// \brief The same table with the standard errors of a kind.
+  /// \param kind What is taken as known. With `conditional` a probability that reads integrated coefficients and
+  ///   coefficients on the criterion has none.
+  /// \throw laplace::model::model_error As coefficient_table() with a kind.
+  result_table constant_parameter_table(covariance_kind kind) const;
   /// \brief The correlations that the model estimates as constants, one row for each pair of names.
   ///
   /// Columns: `equation`, `term` and `part`, as in hyper_table(), of the coefficients that have the correlation, all three empty for
@@ -272,7 +291,8 @@ class fitted_model {
   ///   `conditional`, on the criterion, if a sum of coefficients is at a kink, or if `with_criterion_uncertainty` lacks the
   ///   mode derivative or criterion_covariance() (code `not_applicable`); for an unknown term (`unknown_name`); for a matrix that does not fit
   ///   in memory (`capacity_exceeded`).
-  named_covariance covariance(covariance_kind kind = covariance_kind::conditional, const std::vector<std::string>& terms = {}) const;
+  named_covariance covariance(covariance_kind kind = covariance_kind::with_criterion_uncertainty,
+                              const std::vector<std::string>& terms = {}) const;
   /// \brief The covariance of the numbers on the criterion: the hyperparameters on their free scale, then the coefficients.
   ///
   /// `names` has the columns `equation`, `term` and `name`. A hyperparameter that several blocks share has the names of the
@@ -299,26 +319,33 @@ class fitted_model {
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
   /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.
   ///
-  /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link, and
-  /// `no_error_because`, a text. A smooth
+  /// Columns: `estimate` and `standard_error`, on the scale of the equation, before the inverse of the link; `covariance`, the
+  /// kind; and `no_error_because`, a text. A smooth
   /// without a factor and without a multiplier has mean zero over the rows of the fit when coefficient_table() shows a
   /// constant beside it, so that the curves and that constant add up. A curve that multiplies a number has mean zero over
-  /// them, before the multiplication, when the coefficient of that number is shown beside it. The standard error follows the rule of
-  /// coefficient_table(), and is NaN where a coefficient of the row has none. It is NaN on every row of a smooth, and
-  /// `no_error_because` says why, when the criterion holds a coefficient that shares a part with the curve: the constant
-  /// for which a function of the basis was left out, or a linear term in a variable of the smooth. With that coefficient
-  /// taken as known, the error would depend on which function was left out. The curve of a break-point term is that of the
+  /// them, before the multiplication, when the coefficient of that number is shown beside it.
+  /// The standard error is that of a sum of coefficients with covariance() of the same kind, and is NaN where a coefficient of
+  /// the row has none.
+  ///
+  /// With `conditional` it is NaN on every row of a smooth, and `no_error_because` says why, when the criterion holds a
+  /// coefficient that shares a part with the curve: the constant for which a function of the basis was left out, or a linear
+  /// term in a variable of the smooth. With that coefficient taken as known, the error would depend on which function was
+  /// left out. Another row that reads a coefficient on the criterion has the error of `with_criterion_uncertainty`.
+  ///
+  /// The curve of a break-point term is that of the
   /// subject that each row names when `grid` has the column of the subjects, without standard errors, as `no_error_because`
   /// says; otherwise it is that of the average subject, whose effects are zero, with the position of a jump taken as known by
-  /// the standard errors.
+  /// the standard errors. A fit with break-points has the kind `conditional` only.
   /// \param equation The equation, as coefficient_table() names it.
   /// \param term The term, as coefficient_table() names it: a linear term, a penalized one, a smooth
   ///   or a break-point term.
   /// \param grid The columns that the term reads, with those of the equations of its break-points; `argument` for a smooth of a value of the model. Other columns are not read.
+  /// \param kind What the standard error takes as known; when it is empty, the kind of coefficient_table().
   /// \throw laplace::model::model_error For an unknown equation or term (code `unknown_name`); for a term of another kind
   ///   or with a matrix (`not_applicable`); for a column that is missing (`unknown_name`), of another kind, with a missing
   ///   value or infinite, or with a level that has no coefficients (`unknown_label`).
-  result_table term_table(const std::string& equation, const std::string& term, const data_table& grid) const;
+  result_table term_table(const std::string& equation, const std::string& term, const data_table& grid,
+                          std::optional<covariance_kind> kind = {}) const;
   /// \brief The effective degrees of freedom: a row for each term, and a last row `total`.
   ///
   /// Columns: `equation`, `term`, `coefficients`, those not held; `degrees_of_freedom`, with the numbers on the criterion

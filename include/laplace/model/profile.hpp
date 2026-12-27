@@ -44,8 +44,9 @@ struct fitted_profile {
   ///
   /// Columns: `estimate`, `lower` and `upper`, on the natural scale; `lower_state` and `upper_state`: `found`;
   /// `domain_end`, when the criterion stays below the bound up to the end of the domain, which is then the end of the
-  /// interval; `not_found`; or `below_the_fit`, when the criterion is lower there than at the estimate, so that the fit did
-  /// not reach its minimum. The last two have the end NaN; with a place `below_the_fit` both ends are NaN.
+  /// interval; `not_found`, after 40 places; `no_fit_beyond`, when beyond the last place no search over the other numbers
+  /// reaches a minimum; or `below_the_fit`, when the criterion is lower there than at the estimate, so that the fit did
+  /// not reach its minimum. The last three have the end NaN; with a place `below_the_fit` both ends are NaN.
   result_table interval;
 };
 

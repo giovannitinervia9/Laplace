@@ -47,7 +47,7 @@ lm::model_description grouped() {
 TEST_CASE("covariance: of a linear regression, sigma^2 (X'X)^-1 and 1 / (2 (n - p))") {
   const linear_data d(40);
   const lm::fitted_model f = lm::fit(model_description_test::linear_regression(), d.table, tight);
-  const lm::named_covariance c = f.covariance();
+  const lm::named_covariance c = f.covariance(lm::covariance_kind::conditional);
   REQUIRE(c.names.row_count() == 3);
   CHECK(c.names.text("label") == labels{"intercept", "x1", "x2"});
   CHECK(c.names.text("equation") == labels{"mu", "mu", "mu"});
@@ -85,7 +85,8 @@ TEST_CASE("covariance: of effects it is the inverse of the curvature, with the v
   const grouped_data d(false);
   const lm::fitted_model f = lm::fit(grouped(), d.table);
   REQUIRE(f.certificate().state == lm::certificate_state::converged);
-  const lm::named_covariance c = f.covariance();
+  const lm::named_covariance c = f.covariance(lm::covariance_kind::conditional);
+  const lm::result_table table = f.coefficient_table(lm::covariance_kind::conditional);
   const std::size_t n = c.names.row_count();
   REQUIRE(n == 11);
   std::vector<int> j;
@@ -93,7 +94,8 @@ TEST_CASE("covariance: of effects it is the inverse of the curvature, with the v
     if (f.data().roles[static_cast<std::size_t>(k)] == lm::coordinate_role::integrated) j.push_back(k);
   check_close("curvature times the covariance, less 1", distance_from_inverse(curvature_of(f, j), c.values, n), 0.0, 1e-11);
   for (std::size_t a = 0; a < n; ++a) {
-    const double e = coefficient(f, c.names.text("equation")[a], c.names.text("label")[a], "standard_error");
+    const double e = table.numbers("standard_error")[row_of(
+        table, {{"equation", c.names.text("equation")[a]}, {"label", c.names.text("label")[a]}})];
     check_close("a variance", c.values[a * n + a], e * e, 1e-12);
     for (std::size_t b = 0; b < n; ++b) CHECK(c.values[a * n + b] == c.values[b * n + a]);
   }
@@ -115,10 +117,10 @@ TEST_CASE("covariance: a constant shown with its smooth has the covariance of wh
   m.parameter("mu") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 10});
   const lm::fitted_model f = lm::fit(m, t);
   REQUIRE(f.data().centred.size() == 1);
-  const lm::named_covariance c = f.covariance();
+  const lm::named_covariance c = f.covariance(lm::covariance_kind::conditional);
   const std::size_t n = c.names.row_count();
   REQUIRE(c.names.text("label")[0] == "intercept");
-  const double e = coefficient(f, "mu", "intercept", "standard_error");
+  const double e = f.coefficient_table(lm::covariance_kind::conditional).numbers("standard_error")[0];
   check_close("variance of the constant", c.values[0], e * e, 1e-12);
   // the mean of the response is the constant: with a Gaussian law it does not covary with a curve of mean zero
   check_close("variance of the constant, sigma^2 / n", c.values[0], std::pow(constant(f, "sigma"), 2) / 120.0, 1e-9);
@@ -310,7 +312,8 @@ TEST_CASE("covariance: with the coefficients on the criterion it is the inverse 
     check_close("mixed model equations times the covariance, less 1",
                 distance_from_inverse(A, c.values, 9), 0.0, 1e-12);
   }
-  CHECK(fits[1].covariance().names.row_count() == 7);
+  CHECK(fits[1].covariance().names.row_count() == 9);
+  CHECK(fits[1].covariance(lm::covariance_kind::conditional).names.row_count() == 7);
 }
 
 TEST_CASE("criterion_covariance: a constant beside a smooth is the one that is shown") {

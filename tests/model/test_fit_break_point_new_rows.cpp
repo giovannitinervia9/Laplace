@@ -170,6 +170,10 @@ TEST_CASE("break-points on new rows: the table of the term, with standard errors
   CHECK(beyond >= 4);
   CHECK(beyond < static_cast<int>(n.z.size()));
 
+  CHECK(average.text("covariance")[0] == "conditional");
+  CHECK(error_of([&] {
+          (void)o.f.term_table("mu", term, n.table(false), lm::covariance_kind::with_criterion_uncertainty);
+        }).code() == code::not_applicable);
   const lm::result_table own = o.f.term_table("mu", term, n.table(false));
   const double place = deviation(o.f, "mu.position[1]", "s5");
   for (std::size_t i = 0; i < n.z.size(); ++i) {

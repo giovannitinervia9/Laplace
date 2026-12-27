@@ -86,6 +86,20 @@ struct profile_place {
   std::string state = "not_converged";
 };
 
+// The longest step along a hyperparameter, whose free scale is a logarithm or an inverse hyperbolic tangent: a factor of 55 in
+// a standard deviation, of 3000 in the distance of a correlation from 1. The standard error of a number that the data do
+// not determine is longer, and would lead to places where the criterion is only rounding.
+inline constexpr double longest_hyper_step = 4.0;
+// Whether the function no longer reaches the bound on this side: over a step of at least two standard errors, or of the
+// longest step, it rises by rounding only, or by less than 1e-4 of the distance `left` to the bound, with a slope that would not add more.
+inline bool flat_to_the_domain_end(double rise, double slope, double length, double scale, double longest_step, double left,
+                                   double tolerance) {
+  if (length < std::min(2.0 * scale, 0.999 * longest_step)) return false;
+  return rise <= 10.0 * tolerance || (rise <= 1e-4 * left && slope * length <= 1e-4 * left);
+}
+// below this step, in standard errors, a search gives up beyond which no place has a minimum
+inline constexpr double shortest_step = 1e-3;
+
 struct interval_end {
   double free = nan;
   std::string state = "not_found";
@@ -96,7 +110,8 @@ class profile_search {
   profile_search(engine::law_criterion& c, const fitted_model_data& d, std::size_t moved, const profile_request& request,
                  const fit_progress_callback& progress)
       : c_(c), moved_(moved), progress_(progress), tolerance_(d.certificate.criterion_search->tolerance),
-        bound_(math::Phi_inv(0.5 * (1.0 + request.level))) {
+        bound_(math::Phi_inv(0.5 * (1.0 + request.level))),
+        longest_step_(moved < d.u.size() - d.on_criterion.size() ? longest_hyper_step : infinite) {
     newton_.stop_rule.tolerance = tolerance_;
     newton_.max_iterations = request.iteration_budget;
     const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[moved * (d.u.size() + 1)];
@@ -122,10 +137,11 @@ class profile_search {
   double estimate() const { return estimate_; }
   double scale() const { return scale_; }
   int flat_side() const { return flat_side_; }
+  double longest_step() const { return longest_step_; }
   double tolerance() const { return tolerance_; }
 
   interval_end find_end(int side) {
-    double inside = estimate_, latest = estimate_, outside = nan, reach = 2.0 * scale_;
+    double inside = estimate_, latest = estimate_, outside = nan, reach = std::min(2.0 * scale_, longest_step_);
     for (int k = 0; k < 40; ++k) {
       const double root = std::abs(signed_root(latest)), slope = side * places_.at(latest).slope;
       double step = root > 0.0 && slope > 0.0 ? (bound_ - root) * root / slope
@@ -142,6 +158,7 @@ class profile_search {
       if (p.state == "below_the_fit") return {nan, p.state};
       if (p.state != "estimated") {
         reach = 0.5 * length, latest = inside;
+        if (reach < shortest_step * scale_) return {nan, "no_fit_beyond"};
         continue;
       }
       const double r = std::abs(signed_root(t));
@@ -153,9 +170,11 @@ class profile_search {
       }
       inside = t;
       if (bracketed) continue;
-      if (length >= 2.0 * scale_ && p.value - before <= 10.0 * tolerance_ && (flat_side_ == 0 || flat_side_ == side))
+      const double left = 0.5 * bound_ * bound_ - (p.value - lowest_);
+      if ((flat_side_ == 0 || flat_side_ == side) &&
+          flat_to_the_domain_end(p.value - before, side * p.slope, length, scale_, longest_step_, left, tolerance_))
         return {side * infinite, "domain_end"};
-      reach = std::max(reach, 2.0 * length);
+      reach = std::min(std::max(reach, 2.0 * length), longest_step_);
     }
     return {};
   }
@@ -268,7 +287,7 @@ class profile_search {
   std::size_t moved_;
   const fit_progress_callback& progress_;
   optimizers::newton_optimizer<> newton_;
-  double tolerance_, bound_;
+  double tolerance_, bound_, longest_step_;
   double scale_ = 1.0;  // the standard error, or 1 at a boundary
   int flat_side_ = 0;   // at a boundary: the side where the criterion no longer changes
   double estimate_ = nan, lowest_ = nan;

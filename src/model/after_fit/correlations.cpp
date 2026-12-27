@@ -200,7 +200,7 @@ result_table fitted_model::correlation_table() const {
             for (std::size_t j = 0; j < i; ++j, ++pair)
               if (const double v = dr[i * d + j]; v != 0.0) rows[pair][coord[k]] += v;
         }
-        se = detail_fit::standard_errors(f, rows);
+        se = detail_fit::standard_errors(f, rows, covariance_kind::with_criterion_uncertainty);
       }
       append("", "", "", m, corr, se, mat_state);
     }

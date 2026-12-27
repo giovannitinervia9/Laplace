@@ -108,13 +108,13 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
     }
   std::vector<std::size_t> asked;
   texts equations, names, labels;
-  numbers error;  // the standard errors of the table
+  numbers error;  // with the numbers on the criterion taken as known: NaN for a coefficient without a variance
   for (std::size_t j = 0; j < f.x.size(); ++j) {
     const lowered_coordinate& c = f.lowered.coordinates[j];
     // the derivative of the mode has a unit row for a coordinate on the criterion
     if (f.roles[j] != coordinate_role::integrated && !(with_u && f.roles[j] == coordinate_role::on_criterion)) continue;
     if (!terms.empty() && std::ranges::find(terms, c.term) == terms.end()) continue;
-    asked.push_back(j), error.push_back(f.coefficients.numbers("standard_error")[j]);
+    asked.push_back(j), error.push_back(f.conditional_errors[j]);
     equations.push_back(c.equation), names.push_back(c.term), labels.push_back(c.label);
   }
   if (asked.empty())
