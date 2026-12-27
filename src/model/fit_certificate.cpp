@@ -181,7 +181,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   c.stopped_by_request = o.stopped;
   c.events = s.events;
   std::ranges::move(events_of(o), std::back_inserter(c.events));
-  if (marginal && s.starts.size() == 1 && o.starts_tried == 2)
+  if (o.second_start)
     c.events.push_back({certificate_event_kind::fallback, "second_start", 1,
                         "The criterion had no value at the first start, and the search began from a second one."});
   if (o.moved_search_tolerance)

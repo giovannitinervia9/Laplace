@@ -137,6 +137,7 @@ struct fit_outcome {
   int starts_tried = 1;
   std::vector<int> flat_start;                // of those, the ones whose start is where the criterion does not change
   std::optional<double> moved_search_tolerance{};  // of the search that went on from a point before the plateau where one had stalled
+  bool second_start = false;  // the criterion had no value at the first start, and the search began from another
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
 };
 

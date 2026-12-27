@@ -122,6 +122,15 @@ TEST_CASE("fit: restarts on a mixture are reproducible and no worse than one sta
   check_close("repeated restarts criterion", r1.criterion().value, r2.criterion().value, 1e-12);
 }
 
+TEST_CASE("fit: two starts of a mixture are not a second start after a failure") {
+  const lm::fitted_model f =
+      lm::fit(two_means(lm::named_distrib("poisson").mixture(2)), mixture_data(),
+              {.method = lm::fit_method::marginal_laplace, .restarts = 2});
+  REQUIRE(f.certificate().criterion_search.has_value());
+  REQUIRE(f.certificate().starts_tried == 2);
+  for (const lm::certificate_event& e : f.certificate().events) CHECK(e.name != "second_start");
+}
+
 TEST_CASE("fit: automatic starts on a mixture with an offset") {
   et::rng r(54);
   numbers y, log_exposure;

@@ -308,6 +308,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     u0 = outer_start(s.second_hyper_start, s.starts.front());
     r = engine::fit_marginal(c, host_copy(u0), outer);
     ++o.starts_tried;
+    o.second_start = true;
   }
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
@@ -510,6 +511,7 @@ fit_outcome search_components(fit_setup& s, const fit_options& options, const pr
           if (ended_well(ordered) && std::isfinite(ordered.value) &&
               ordered.value <= o.value + 1e-6 * (1.0 + std::abs(o.value))) {
             ordered.starts_tried = o.starts_tried;
+            ordered.second_start = o.second_start;
             o = std::move(ordered);
           }
         }
