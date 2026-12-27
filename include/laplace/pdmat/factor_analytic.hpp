@@ -142,53 +142,69 @@ struct factor_analytic_pdmat : pdmat_orders<factor_analytic_pdmat> {
    * \ingroup pdmat
    * \brief Computes starting parameters \f$\theta\f$ from a target packed matrix \f$\hat{M}\f$.
    *
-   * Host-only function. Initializes \f$\psi_i\f$ to the mean of the \f$p - d\f$ trailing
-   * eigenvalues of \f$\hat{M}\f$ (probabilistic PCA fit, floored at \f$10^{-6}\f$ times
-   * the largest diagonal entry), runs \c start_fa_iterations steps of principal axis
-   * factoring updating \f$\Lambda\f$ from the \f$d\f$ leading eigenpairs of \f$\hat{M} - \Psi\f$
-   * and \f$\Psi = \operatorname{diag}(\hat{M} - \Lambda\Lambda^\top)\f$ (floored), and
+   * Host-only function. Works on the correlation matrix \f$\hat{R}\f$ of \f$\hat{M}\f$. Initializes
+   * \f$\psi_i\f$ to the mean of the \f$p - d\f$ trailing eigenvalues of \f$\hat{R}\f$ (probabilistic PCA
+   * fit, floored at \c start_unique_floor), runs \c start_fa_iterations steps of principal axis
+   * factoring updating \f$\Lambda\f$ from the \f$d\f$ leading eigenpairs of \f$\hat{R} - \Psi\f$
+   * and \f$\Psi = \operatorname{diag}(\hat{R} - \Lambda\Lambda^\top)\f$ (floored),
    * converts the loadings to lower-trapezoidal form via the first \f$d\f$ Cholesky columns
-   * of \f$AA^\top\f$.
+   * of \f$AA^\top\f$, and puts the standard deviations of \f$\hat{M}\f$ back into the loadings and the
+   * \f$\psi_i\f$. A change of units of the variables changes the result by the units only.
    *
    * \param m_hat Target symmetric \f$p \times p\f$ matrix in packed lower-triangular storage.
    * \param theta Output array of \c n_params() doubles inside the domain.
    *
-   * Accuracy: on \f$(p, d) = (8, 2)\f$, relative matrix distance \f$\max|M(\hat\theta) - \hat{M}|/\max|\hat{M}|\f$ reaches \f$1.1 \times 10^{-3}\f$ on a matrix of its own structure (test bound 0.05) and 0.17 on a generic positive definite matrix on gcc 14.2/OpenMP. These errors are expected: the result is a starting value for the optimizer, which refines it, and not a fit of the factor model to \f$\hat{M}\f$.
+   * Accuracy: on \f$(p, d) = (8, 2)\f$, relative matrix distance \f$\max|M(\hat\theta) - \hat{M}|/\max|\hat{M}|\f$ reaches \f$1.9 \times 10^{-8}\f$ on a matrix of its own structure (test bound 0.05) and 0.24 on a generic positive definite matrix on gcc 14.2/OpenMP. These errors are expected: the result is a starting value for the optimizer, which refines it, and not a fit of the factor model to \f$\hat{M}\f$.
    *
    * \see matrix(), start_fa_iterations, pdmat
    */
-  // host: principal axis factoring, start_fa_iterations steps from the
-  // probabilistic PCA fit (psi the mean of the trailing eigenvalues): Lambda
-  // the leading d eigenvectors of M_hat - Psi scaled by the square roots of
-  // their eigenvalues, then Psi = diag(M_hat - Lambda Lambda^T); eigenvalues
-  // and psi_i floored; Lambda to the trapezoidal convention
+  // host: principal axis factoring of the correlation matrix r of M_hat,
+  // start_fa_iterations steps from the probabilistic PCA fit (psi the mean of
+  // the trailing eigenvalues): Lambda the leading d eigenvectors of r - Psi
+  // scaled by the square roots of their eigenvalues, then
+  // Psi = diag(r - Lambda Lambda^T); eigenvalues floored at 1e-6, psi_i at
+  // start_unique_floor; Lambda to
+  // the trapezoidal convention; then the standard deviations put back
   void params_from_matrix(const double* m_hat, double* theta) const {
     namespace dp = detail_pdmat;
     const int p = dim, d = n_factors;
-    const auto dg = dp::start_variances(p, m_hat);
-    const double top = *std::max_element(dg.begin(), dg.end()), low = dp::start_eigen_floor * top;
-    std::vector<double> lam, V, A(p * d), e(m_hat, m_hat + packed_size(p)), psi(p);
-    dp::eigen_decreasing(p, m_hat, lam, V);
+    constexpr double low = dp::start_eigen_floor;  // the diagonal of r is 1
+    std::vector<double> sd = dp::start_variances(p, m_hat), r(packed_size(p), 1.0);
+    for (double& v : sd) v = std::sqrt(v);
+    for (int i = 0; i < p; ++i)
+      for (int j = 0; j < i; ++j) r[packed_index(i, j)] = m_hat[packed_index(i, j)] / sd[i] / sd[j];
+    std::vector<double> lam, V, A(p * d), e(r), psi(p);
+    dp::eigen_decreasing(p, r.data(), lam, V);
     double s2 = 0.0;
     for (int k = d; k < p; ++k) s2 += lam[k] / (p - d);
-    for (int i = 0; i < p; ++i) psi[i] = std::max(d < p ? s2 : 0.0, low);
+    for (int i = 0; i < p; ++i) psi[i] = std::max(d < p ? s2 : 0.0, start_unique_floor);
     for (int it = 0; it < start_fa_iterations && d > 0; ++it) {
-      for (int i = 0; i < p; ++i) e[packed_index(i, i)] = m_hat[packed_index(i, i)] - psi[i];
+      for (int i = 0; i < p; ++i) e[packed_index(i, i)] = 1.0 - psi[i];
       dp::eigen_decreasing(p, e.data(), lam, V);
       for (int i = 0; i < p; ++i)
         for (int k = 0; k < d; ++k) A[i * d + k] = V[i * p + k] * std::sqrt(std::max(lam[k], low));
       for (int i = 0; i < p; ++i) {
-        double r = m_hat[packed_index(i, i)];
-        for (int k = 0; k < d; ++k) r -= A[i * d + k] * A[i * d + k];
-        psi[i] = std::max(r, low);
+        double left = 1.0;
+        for (int k = 0; k < d; ++k) left -= A[i * d + k] * A[i * d + k];
+        psi[i] = std::max(left, start_unique_floor);
       }
     }
     if (d > 0) dp::trapezoid_params(p, d, A.data(), theta);
-    for (int i = 0; i < p; ++i) theta[n_loadings() + i] = 0.5 * std::log(psi[i]);
+    const dp::trapezoid_loadings tz{p, d};
+    for (int i = 0; i < p; ++i) {
+      for (int c = 0; c <= std::min(i, d - 1); ++c) {
+        double& t = theta[tz.row_offset(i) + c];
+        t = i == c ? t + std::log(sd[i]) : t * sd[i];
+      }
+      theta[n_loadings() + i] = 0.5 * std::log(psi[i]) + std::log(sd[i]);
+    }
   }
   /// \brief Number of principal axis factoring iterations used by `params_from_matrix()` (100).
   // the steps of principal axis factoring in params_from_matrix
   static constexpr int start_fa_iterations = 100;
+  /// \brief Smallest part of the variance of a variable that `params_from_matrix()` leaves to its unique variance (0.05).
+  // nearer to 0 a fit starts where its Hessian is indefinite, and its steps are short in the units of the data
+  static constexpr double start_unique_floor = 0.05;
   /// \brief Largest ratio \f$|\lambda_i|^2 / \psi_i\f$ at which the values come from Woodbury's identity; above it,
   /// from the sweep.
   static constexpr double woodbury_max_ratio = 1e4;

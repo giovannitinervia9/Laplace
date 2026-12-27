@@ -53,7 +53,7 @@ template <class Law, bool Heavy>
 inline le::row_model make_model(const Law& law, const std::vector<double>& y, const std::vector<double>& x) {
   const std::vector<double> one(x.size(), 1.0);
   const int d = law.dim();
-  const int P = d + d * (d + 1) / 2 + (Heavy ? 1 : 0);
+  const int P = d + law.structure.n_params() + (Heavy ? 1 : 0);
   le::row_model_spec s;
   s.n_predictors = P;
   s.distrib = 0;
@@ -74,12 +74,12 @@ inline le::row_model make_model(const Law& law, const std::vector<double>& y, co
 }
 
 template <class Law, bool Heavy, class Make>
-void check_scales(const char* name, Make make, int most_iterations) {
+void check_scales(const char* name, Make make, int most_iterations, const std::vector<int>& dims = {2, 3}) {
   using list = le::distrib_list<Law>;
   constexpr int n = 200;
   int max_it = 0;
   double worst = 0.0;  // largest relative distance of the shifted objective from the one at ratio 1
-  for (const int d : {2, 3}) {
+  for (const int d : dims) {
     const Law law = make(d);
     double base_value = 0.0;
     for (const double ratio : {1.0, 1e3, 3e3, 1e4, 1e6}) {

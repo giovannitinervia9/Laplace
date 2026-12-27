@@ -437,6 +437,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_start.cpp
   engine/test_vector_start_scales.cpp
   engine/test_vector_start_scales_corr.cpp
+  engine/test_vector_start_scales_factor.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp

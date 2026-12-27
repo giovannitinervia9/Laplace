@@ -6,11 +6,13 @@
 //     log_cholesky_bijector::forward(M) bit for bit;
 //   - a singular correlation matrix keeps the standard deviations while
 //     raising the correlation eigenvalues;
-//   - a zero diagonal entry is raised to 1e-6 times the largest as before.
+//   - a zero diagonal entry is raised to 1e-6 times the largest as before;
+//   - the start of factor analysis changes with the units of the variables by the units only.
 // Set LAPLACE_PRINT_ERRORS=1 to print the errors.
 #include <doctest/doctest.h>
 
 #include <laplace/pdmat/diagonal.hpp>
+#include <laplace/pdmat/factor_analytic.hpp>
 #include <laplace/pdmat/unit_diagonal_scaled.hpp>
 #include <laplace/pdmat/unstructured.hpp>
 
@@ -175,4 +177,37 @@ TEST_CASE("start scales: a variance of zero is raised as before") {
       CHECK(std::fabs(tc[lp::packed_index(i, i)] - want) <= 1e-14);
     }
   }
+}
+
+TEST_CASE("start scales: factor analysis follows the units of the variables") {
+  constexpr int p = 4;
+  const std::vector<double> r = {1.0, 0.6, 1.0, -0.3, 0.2, 1.0, 0.5, 0.4, -0.1, 1.0};
+  double worst = 0.0;
+  for (const int d : {1, 2}) {
+    const lp::factor_analytic_pdmat s(p, d);
+    const lp::detail_pdmat::trapezoid_loadings tz{p, d};
+    const auto t1 = params_of(s, r);
+    for (const double q : {1e3, 1e4, 1e6, 1e8})
+      for (const bool small_first : {true, false}) {
+        double sd[p];
+        std::vector<double> m(r);
+        for (int i = 0; i < p; ++i) sd[i] = std::pow(q, (small_first ? i : p - 1 - i) / (p - 1.0));
+        for (int i = 0; i < p; ++i)
+          for (int j = 0; j <= i; ++j) m[lp::packed_index(i, j)] *= sd[i] * sd[j];
+        const auto t = params_of(s, m);
+        const auto check = [&](double e) {
+          CHECK(e <= 1e-12);  // false for a NaN
+          worst = std::fmax(worst, e);
+        };
+        for (int i = 0; i < p; ++i) {
+          for (int c = 0; c <= std::min(i, d - 1); ++c) {
+            const int k = tz.row_offset(i) + c;
+            check(std::fabs(i == c ? t[k] - t1[k] - std::log(sd[i]) : t[k] / sd[i] - t1[k]));
+          }
+          const int k = s.n_loadings() + i;
+          check(std::fabs(t[k] - t1[k] - std::log(sd[i])));
+        }
+      }
+  }
+  if (print_errors()) std::printf("start_scales factor_analytic                worst %.2e\n", worst);
 }

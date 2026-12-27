@@ -23860,3 +23860,31 @@ With a change of slope of 0.5 at 6, z uniform on (0, 10) and standard deviation 
 **The polishing step.** On the Box-Cox model whose curvature is singular at S = 0, with an inner tolerance of 1e-15, one point near S = 0 was refused with a decrement 82 times the limit. The mode had been moved by the polishing step itself: the slope at the kinked coordinate, 202, went through the inverse of an almost singular matrix before the projection that cancels it, and left its rounding in the other coordinates. The step and the decrement now set that slope to zero before the product. The largest decrement over the limit is then 4e-17 in the same tests, and the limit did not change.
 
 **Cost.** Five rounds of the 12 fits with a lasso and the default step, one thread, other builds running: medians of 20.9 s before the refusal, 19.3 s with it and 18.6 s with the repaired step, from 15.6 to 25.5 s within a version; no difference can be read. CUDA was not run.
+
+## Starting values of factor_analytic_pdmat on the correlation matrix (2026-12-27)
+
+**What.** `params_from_matrix()` ran principal axis factoring on the matrix itself. With variables in different units the leading eigenvectors are those of the variables with the largest variance, and the start said nothing of the others: 10 of the 14 fits of the previous section used their 200 iterations. The start also changed with the units.
+
+**How.** The steps run on the correlation matrix, and the standard deviations are then put back into the loadings and the unique variances. A unique variance is kept at least 0.05 of the variance of its variable (`start_unique_floor`; it was 1e-6 of the largest variance). The floor acts at every step, so the loadings agree with it.
+
+**Units.** For 4 variables and 1 or 2 factors, multiplying the standard deviations by factors in a ratio from 1e3 to 1e8 moves the start by the units only, within 1.1e-14 (bound 1e-12); with the start of before the difference reaches 13.
+
+**The 14 fits** all converge, in 4 or 5 iterations (4 converged before).
+
+**The floor.** One factor, 3, 4 or 6 variables, 200 units, one explanatory variable in each mean, 12 samples, at most 200 iterations. Number of fits that converge, by start:
+
+| fits | of | before | 1e-6 | 0.001 | 0.005 | 0.02 | 0.05 | 0.1 | 0.2 |
+|---|---|---|---|---|---|---|---|---|---|
+| standard deviations in a ratio of 1 to 1e6 | 252 | 52 | 191 | 191 | 191 | 191 | 191 | 191 | 191 |
+| a unique variance of 0, one unit | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 | 72 |
+| the same, the first variable in units of 1000 | 36 | 26 | 33 | 33 | 34 | 33 | 35 | 34 | 34 |
+| the same, the last variable in units of 1000 | 36 | 26 | 24 | 25 | 30 | 35 | 36 | 36 | 32 |
+| all | 396 | 176 | 320 | 321 | 327 | 331 | 334 | 333 | 329 |
+
+Without a floor a variable whose unique variance goes to 0 starts close to that end, often where the Hessian is indefinite. There a component of the step of `newton_optimizer` is at most 1 in the units of the data, and a slope that starts at 0 and ends near 420 needs hundreds of steps.
+
+**What it costs.** With a unique variance of 0 and one unit the fits take 12 iterations on average, 7 before. One fit with 3 variables, the last in units of 1000, takes 167 iterations, 5 before. Two of the 396 fits converged before and do not now: one stalls at the best objective found, the other uses its 200 iterations with every floor. On a matrix of its own structure, 8 variables and 2 factors, the start is within 1.9e-8 of the matrix (1.1e-3 before); on a generic one within 0.24 (0.17 before).
+
+**Open.** 60 of the 252 fits in different units converge from none of these starts, 50 of them with 6 variables.
+
+**Bounds of the tests** (`tests/pdmat/test_start_scales.cpp`, `tests/engine/test_vector_start_scales_factor.cpp`): 1e-12 on the starts and on the objective after the change of units (measured 1.1e-14 and 1.3e-14), at most 8 iterations (measured 6), at most 30 for the fit with a unique variance of 0 (measured 11). With the start of before the four new cases fail; with a floor of 1e-6 the last one does. CUDA was not run.
