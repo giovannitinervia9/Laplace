@@ -484,10 +484,12 @@ struct vector_outer_slot_map {
 };
 
 // Doubles of each vector pass's per-thread workspace: NQ leaves, S states, Ll = M.n_local() (the unit's xl),
-// L slots (L_w), A directions, AA = A(A+1)/2.
+// L slots (L_w), A directions, AA = A(A+1)/2; K_chain is the states of a hidden chain (0 for another recursion),
+// adding regime_direction_doubles(K_chain, A) to the unit pass.
 LAPLACE_HD constexpr int recursion_vector_outer_rows_doubles(int S, int L) { return S * L; }
-LAPLACE_HD constexpr int recursion_vector_outer_unit_doubles(int NQ, int S, int Ll, int L, int A) {
-  return Ll + NQ * L + L * L + L + 2 * S * L + A * NQ + A * (NQ * (NQ + 1) / 2);
+LAPLACE_HD constexpr int recursion_vector_outer_unit_doubles(int NQ, int S, int Ll, int L, int A, int K_chain) {
+  return Ll + NQ * L + L * L + L + 2 * S * L + A * NQ + A * (NQ * (NQ + 1) / 2) +
+         regime_direction_doubles(K_chain, A);
 }
 LAPLACE_HD constexpr int recursion_vector_outer_series_doubles(int NQ, int S, int L, int A) {
   return A * S * L + (A * (A + 1) / 2) * S * L + (A * (A + 1) / 2) * S + S * L + NQ * L + A * S + (A * (A + 1) / 2) * S;
@@ -671,6 +673,8 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
   const int Ll = map.base.M.n_local();
   const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
   const recursion_store_columns rc(E, S, n_theta, Ll, map.base.rv.n_levels);
+  constexpr int KC = regime_outer_v<D, Joint> ? regime_work_states<D>() : 0;
+  const int K_chain = map.base.rv.step == 4 ? S + 1 : 0;
   const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
     (void)V, (void)A;
     const row_model_view& M = map.base.M;
@@ -689,7 +693,8 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
     double* const gamma = kme + S * L;
     double* const ka = gamma + S * L;
     double* const Dp = ka + A * NQ;
-    (void)ka, (void)Dp;
+    double* const directions = Dp + A * NQP;
+    (void)ka, (void)Dp, (void)directions;
 
     double th[P];
     leaf_value<E, WalkOrder> val[E + row_node_capacity];
@@ -911,7 +916,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
               ka[ad * NQ + p] = s;
             }
         }
-        regime_outer_stream<E>(rv, w, Bh, hu, lam, ka, Order4 ? A : 0, Order4, rw);
+        regime_outer_stream<E>(rv, w, Bh, hu, lam, ka, Order4 ? A : 0, Order4, rw, directions);
       }
     }
 
@@ -1085,9 +1090,9 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
     }
   };
-  return recursion_outer_launch<recursion_vector_outer_unit_doubles(NQC, SC, LC, LC, AC)>(
+  return recursion_outer_launch<recursion_vector_outer_unit_doubles(NQC, SC, LC, LC, AC, KC)>(
       "laplace::engine::recursion_vector_outer_unit", map.base.M, map.base.M.n,
-      recursion_vector_outer_unit_doubles(NQ, S, Ll, Lw, cols.A), Lw <= LC && Ll <= LC && cols.A <= AC,
+      recursion_vector_outer_unit_doubles(NQ, S, Ll, Lw, cols.A, K_chain), Lw <= LC && Ll <= LC && cols.A <= AC,
       map.base.M.n_coordinates(), body);
 }
 
@@ -1576,8 +1581,6 @@ template <class D>
 void vector_outer_recursive(const row_model& m, const D& instance, const xview& x,
                             const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
                             int A, const row_model_view::dview& acc) {
-  if (m.rec.step == 4 && A > row_outer_stack_direction_capacity)
-    refuse_recursion("regime: the outer passes take at most 4 directions in this version");
   at_predictor_count<D>(m.view.R, [&](auto e) { vector_outer_recursive_at<D, decltype(e)::value>(m, instance, x, Hi, V, A, acc); });
 }
 

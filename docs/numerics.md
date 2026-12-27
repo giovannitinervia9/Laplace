@@ -23937,3 +23937,27 @@ Largest relative errors, gcc, over 1 and 4 threads.
 **Models with up to 4 predictors.** The kernels are the same; only the choice of the number of predictors, made once per call, is written in another way. Their time was not measured.
 
 **Open.** `gas_pq` and `gas_joint` were not run at 7 and 8 predictors; the same passes run there under `regime` with 3 and 4 states. On CUDA the scaled score is not compiled above 4 predictors, since its frame has not been measured. CUDA was not run.
+
+## The chain of K states with any number of outer directions (2026-12-26)
+
+**What.** `detail/recursion_regime_outer.hpp`, `detail/recursion_vector_outer.hpp`. The outer pass of order 4 under `regime` was refused with more than 4 directions, that is with more than 4 numbers on the marginal criterion (hyperparameters, coefficients or parameters), because three arrays of fixed size on the thread's stack grew with the directions: the images of the directions in the step's inputs and the step's third derivatives contracted with them. They are now in the workspace of the unit pass, A n + K A n^2 doubles for A directions and the n inputs of the step (4, 10 and 18 with 2, 3 and 4 states). The refusal is gone; what bounds the number of directions is the memory of the pass's store, as for the other recursions.
+
+**Same numbers.** With 1 to 4 directions the value, gradient, observed information and outer passes of the benchmark's models with 2, 3 and 4 states (5118 numbers) are equal by bytes to those of the code before, at one thread.
+
+**More than 4 directions** (`tests/engine/test_regime_k_directions.cpp`): a pass with 10 directions (2 and 3 states) or 5 (4 states) against passes with 2 of them at a time, every pair: equal at one thread, within 1.4e-15 at four, where the order of the sums changes. The criterion with coefficients on it (`test_regime_k_free_coefficients.cpp`), against central differences:
+
+| Model | Directions | gradient | Hessian |
+|---|---|---|---|
+| 2 states | 7 | 3.4e-9 | 3.0e-8 |
+| 3 states | 13 | 5.5e-8 | 1.9e-7 |
+
+**Time** (`benchmarks/engine_regime.cpp`). No difference above the noise. Rough, at one thread on a machine in use, the smallest of 3 alternated runs of 3 repetitions each, 2 series of 40 counts; milliseconds per outer pass of order 4, the code before and the code now:
+
+| Directions | 2 states | 3 states | 4 states |
+|---|---|---|---|
+| 1 | 3.58, 3.6 | 117, 120 | 1627, 1622 |
+| 2 | 4.09, 4.12 | 121, 122 | 1636, 1637 |
+| 3 | 4.78, 4.88 | 128, 139 | 1653, 1664 |
+| 4 | 5.78, 5.77 | 155, 143 | 1754, 1704 |
+
+CUDA was not run.

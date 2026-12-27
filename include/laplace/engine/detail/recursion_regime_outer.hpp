@@ -15,7 +15,7 @@
 //   F3G_k[i]       = sum_{jl} f3_k[i, j, l] G_jl,  G = J B J'
 //   M3v_k[a][i][j] = sum_l f3_k[i, j, l] v_a[l],    v_a = J x_a (x_a the leaf vector of direction a)
 //   F4G[i][j]      = sum_k lam_k sum_{lm} f4_k[i, j, l, m] G_lm
-// At most row_outer_stack_direction_capacity directions.
+// The arrays with one entry per direction are in the unit's workspace, so the number of directions has no limit.
 
 #include <laplace/engine/detail/recursion_vector_passes.hpp>
 
@@ -33,6 +33,14 @@ constexpr int regime_work_states() {
   return regime_mixture_states<D>() > 0 ? regime_mixture_states<D>() : 2;
 }
 
+// The doubles of the three arrays of regime_outer_work that depend on the number of directions A, at K states; 0 for
+// K < 2 (a recursion that is not a chain)
+LAPLACE_HD constexpr int regime_direction_doubles(int K, int A) {
+  if (K < 2) return 0;
+  const int n = 2 * (K - 1) + K * (K - 1);
+  return A * n + K * A * n * n;
+}
+
 // sized by the mixture's K (2 to 4): N = 2S + KS step inputs, S = K - 1 outputs
 template <int E, int K>
 struct regime_outer_work {
@@ -40,7 +48,6 @@ struct regime_outer_work {
   static constexpr int N = 2 * SK + K * SK;  // 4, 10, 18 at K = 2, 3, 4
   static constexpr int NQC = joint_caps<E>::NQC;
   static constexpr int UC = joint_caps<E>::UC;
-  static constexpr int AC = row_outer_stack_direction_capacity;
   int n = 0, S = 0, NQ = 0, A = 0;
   double J[N * NQC];               // J[i * NQ + a]
   double F2[SK][N * N];             // f2_k dense
@@ -49,10 +56,12 @@ struct regime_outer_work {
   double vlam[UC * NQC];           // sum_k lam_k vk[k]
   double G[N * N];                 // J B J'
   double h[UC];                    // tr(B H_j)
-  double vdir[AC][N];              // J x_a
   double F3G[SK][N], F3Glam[N];
-  double M3v[SK][AC][N * N], M3vlam[AC][N * N];
   double F4G[N * N];
+  // sized by the pass's directions, in the unit's workspace (regime_direction_doubles(K, A) doubles)
+  double* vdir = nullptr;    // J x_d at vdir + d * n
+  double* M3v = nullptr;     // M3v_k[d] (n x n) at M3v + (k * A + d) * n * n
+  double* M3vlam = nullptr;  // sum_k lam_k M3v_k[d] (n x n) at M3vlam + d * n * n
 };
 
 // J, f2 per output, vk and vlam
@@ -157,10 +166,14 @@ LAPLACE_HD void regime_hx(const recursion_view& rv, int NQ, const double* hu_j, 
 // when with4, the order-4 entries into F4G
 template <int E, int K>
 LAPLACE_HD void regime_outer_stream(const recursion_view& rv, const double* w, const double* B, const double* hu,
-                                    const double* lam, const double* X, int A, bool with4, regime_outer_work<E, K>& rw) {
+                                    const double* lam, const double* X, int A, bool with4, regime_outer_work<E, K>& rw,
+                                    double* directions) {
   constexpr int NP = E * (E + 1) / 2;
   const int n = rw.n, S = rw.S, NQ = rw.NQ;
   rw.A = A;
+  rw.vdir = directions;
+  rw.M3v = rw.vdir + A * n;
+  rw.M3vlam = rw.M3v + S * A * n * n;
   for (int i = 0; i < n; ++i) {
     double JB[joint_caps<E>::NQC];
     for (int b = 0; b < NQ; ++b) {
@@ -190,17 +203,17 @@ LAPLACE_HD void regime_outer_stream(const recursion_view& rv, const double* w, c
     for (int i = 0; i < n; ++i) {
       double s = 0.0;
       for (int a = 0; a < NQ; ++a) s += rw.J[i * NQ + a] * X[d * NQ + a];
-      rw.vdir[d][i] = s;
+      rw.vdir[d * n + i] = s;
     }
   for (int i = 0; i < n; ++i) rw.F3Glam[i] = 0.0;
   for (int d = 0; d < A; ++d)
-    for (int q = 0; q < n * n; ++q) rw.M3vlam[d][q] = 0.0;
+    for (int q = 0; q < n * n; ++q) rw.M3vlam[d * n * n + q] = 0.0;
   for (int q = 0; q < n * n; ++q) rw.F4G[q] = 0.0;
   const detail_regime::regimek_parts r = detail_regime::regimek_prepare(S + 1, w, with4 ? 4 : 3);
   for (int k = 0; k < S; ++k) {
     for (int i = 0; i < n; ++i) rw.F3G[k][i] = 0.0;
     for (int d = 0; d < A; ++d)
-      for (int q = 0; q < n * n; ++q) rw.M3v[k][d][q] = 0.0;
+      for (int q = 0; q < n * n; ++q) rw.M3v[(k * A + d) * n * n + q] = 0.0;
     int t[3] = {0, 0, 0};
     for (;;) {
       const double f = detail_regime::regimek_entry(r, k, t, 3);
@@ -213,7 +226,7 @@ LAPLACE_HD void regime_outer_stream(const recursion_view& rv, const double* w, c
           const int i0 = t[a], i1 = t[b], i2 = t[c];
           const double fw = f * wgt;
           rw.F3G[k][i0] += fw * rw.G[i1 * n + i2];
-          for (int d = 0; d < A; ++d) rw.M3v[k][d][i0 * n + i1] += fw * rw.vdir[d][i2];
+          for (int d = 0; d < A; ++d) rw.M3v[(k * A + d) * n * n + i0 * n + i1] += fw * rw.vdir[d * n + i2];
         }
       int j = 2;
       while (j >= 0 && t[j] == n - 1) --j;
@@ -223,7 +236,7 @@ LAPLACE_HD void regime_outer_stream(const recursion_view& rv, const double* w, c
     }
     for (int i = 0; i < n; ++i) rw.F3Glam[i] += lam[k] * rw.F3G[k][i];
     for (int d = 0; d < A; ++d)
-      for (int q = 0; q < n * n; ++q) rw.M3vlam[d][q] += lam[k] * rw.M3v[k][d][q];
+      for (int q = 0; q < n * n; ++q) rw.M3vlam[d * n * n + q] += lam[k] * rw.M3v[(k * A + d) * n * n + q];
   }
   if (!with4) return;
   int t[4] = {0, 0, 0, 0};
@@ -280,7 +293,7 @@ LAPLACE_HD void regime_add_matrix(const recursion_view& rv, const regime_outer_w
   for (int i = 0; i < n; ++i)
     for (int b = 0; b < NQ; ++b) {
       double s = 0.0;
-      for (int j = 0; j < n; ++j) s += rw.M3vlam[d][i * n + j] * rw.J[j * NQ + b];
+      for (int j = 0; j < n; ++j) s += rw.M3vlam[d * n * n + i * n + j] * rw.J[j * NQ + b];
       T[i * NQ + b] = s;
     }
   double hx[joint_caps<E>::UC][NQC];
@@ -328,7 +341,7 @@ LAPLACE_HD void regime_add_pair(const recursion_view& rv, const regime_outer_wor
   double y[regime_outer_work<E, K>::N];
   for (int i = 0; i < n; ++i) {
     double s = 0.0;
-    for (int j = 0; j < n; ++j) s += rw.M3v[k][d][i * n + j] * rw.vdir[e][j];
+    for (int j = 0; j < n; ++j) s += rw.M3v[(k * rw.A + d) * n * n + i * n + j] * rw.vdir[e * n + j];
     y[i] = s;
   }
   regime_add_jt<E>(rw, y, out);
@@ -344,8 +357,8 @@ LAPLACE_HD double regime_c4(const recursion_view& rv, const regime_outer_work<E,
   const int n = rw.n, S = rw.S, NQ = rw.NQ;
   const double* xd = X + d * NQ;
   const double* xe = X + e * NQ;
-  const double* vd = rw.vdir[d];
-  const double* ve = rw.vdir[e];
+  const double* vd = rw.vdir + d * n;
+  const double* ve = rw.vdir + e * n;
   double c = 0.0;
   // f4[v_d, v_e, G]
   for (int i = 0; i < n; ++i)
@@ -360,7 +373,7 @@ LAPLACE_HD double regime_c4(const recursion_view& rv, const regime_outer_work<E,
   for (int l = 0; l < S; ++l) c += rw.F3Glam[S + l] * hde[l];
   for (int l = 0; l < S; ++l) {
     double s = 0.0;
-    for (int i = 0; i < n; ++i) s += rw.M3vlam[d][i * n + S + l] * ve[i];
+    for (int i = 0; i < n; ++i) s += rw.M3vlam[d * n * n + i * n + S + l] * ve[i];
     c += s * rw.h[l];
   }
   for (int l = 0; l < S; ++l) {
@@ -374,7 +387,7 @@ LAPLACE_HD double regime_c4(const recursion_view& rv, const regime_outer_work<E,
     for (int j = 0; j < n; ++j) {
       double xjd = 0.0, xje = 0.0;  // J_j B H_l x_d, J_j B H_l x_e
       for (int a = 0; a < NQ; ++a) xjd += rw.J[j * NQ + a] * BHd[a], xje += rw.J[j * NQ + a] * BHe[a];
-      c += 2.0 * rw.M3vlam[e][j * n + S + l] * xjd + 2.0 * rw.M3vlam[d][j * n + S + l] * xje;
+      c += 2.0 * rw.M3vlam[e * n * n + j * n + S + l] * xjd + 2.0 * rw.M3vlam[d * n * n + j * n + S + l] * xje;
     }
   }
   // f2[H, H]: (x_d' H_i x_e) h_j + 2 (H_i x_d)' B (H_j x_e), i, j over the scores

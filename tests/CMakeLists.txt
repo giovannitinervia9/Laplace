@@ -375,6 +375,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_regime_k_launch.cpp
   engine/test_regime_k_outer.cpp
   engine/test_regime_k_criterion.cpp
+  engine/test_regime_k_directions.cpp
+  engine/test_regime_k_free_coefficients.cpp
   engine/test_latent_class_inner.cpp
   engine/test_latent_class_unit.cpp
   engine/test_latent_class_outer.cpp
