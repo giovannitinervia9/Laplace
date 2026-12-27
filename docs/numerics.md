@@ -23773,7 +23773,37 @@ Over the other structures: at most 3.4 up to order 2, 11.1 in c3, 8.4 in C, 34.8
 
 **In the engine** the law declares no expected information, so a fit keeps the observed matrix where it has no factor. From a start 4 standard deviations away a fit of 200 units reaches in 7 iterations the optimum of a near start, within 4.6e-15. Gradient and Hessian of the marginal criterion with correlated effects of 8 groups agree with differences within 1.7e-10 and 6.7e-13 (relative to 1 plus the largest entry). Missing components are refused: the marginal law of some components is not a power exponential.
 
-**Bounds of the tests**: about three times the measured error. The time per unit was not measured. CUDA was not run.
+**Time per unit** (gcc, one thread, 2026-12-27; each number is the best of 5 repetitions of one run), microseconds. Order 2 is value, gradient and Hessian; "blocks" is the general kernel. Over the log-Cholesky structure (`benchmarks/distrib_mv_unit.cpp`; the last two columns are `prepare(order = 4)` and the contractions c3, C and n with one direction):
+
+| law | d | order 2 | blocks, order 2 | orders 3 and 4 | blocks, orders 3 and 4 |
+|---|---|---|---|---|---|
+| `mvpowerexp1` | 2 | 0.552 | 3.88 | 2.17 | 324 |
+| `mvpowerexp2` | 2 | 0.495 | 2.62 | 1.60 | 262 |
+| `mvpowerexp1` | 4 | 1.82 | 42.4 | 6.80 | 12774 |
+| `mvpowerexp2` | 4 | 1.44 | 13.4 | 4.62 | 6497 |
+
+`mvpowerexp1` over the other structures (`benchmarks/distrib_structured_unit.cpp`; order 3: c3; order 4: c3, C and n with two directions; a dash: the blocks are not timed there):
+
+| structure | d | order 2 | blocks, order 2 | order 3 | blocks, order 3 | order 4 | blocks, order 4 |
+|---|---|---|---|---|---|---|---|
+| D R D, free correlation | 2 | 0.955 | 4.67 | 1.58 | 72.3 | 5.88 | 335 |
+| D R D, free correlation | 4 | 3.06 | 71.1 | 6.04 | 1673 | 22.5 | 13800 |
+| D R D, free correlation | 6 | 10.2 | 547 | 21.7 | 19970 | 73.1 | - |
+| D R D, free correlation | 8 | 23.6 | 2638 | 70.2 | 144172 | 200 | - |
+| diagonal | 2 | 0.728 | 1.65 | 1.34 | 31.0 | 5.49 | 121 |
+| diagonal | 4 | 2.11 | 3.68 | 4.55 | 121 | 20.1 | 564 |
+| diagonal | 6 | 8.06 | 6.77 | 17.7 | 339 | 70.1 | - |
+| diagonal | 8 | 27.1 | 12.5 | 47.6 | 787 | 189 | - |
+| one factor | 2 | 1.29 | 9.83 | 3.23 | 143 | 13.5 | 730 |
+| one factor | 4 | 6.41 | 38.7 | 27.5 | 853 | 220 | 6202 |
+| one factor | 6 | 30.7 | 97.7 | 166 | 3078 | 1485 | - |
+| one factor | 8 | 115 | 208 | 643 | 8932 | 6299 | - |
+| matrix logarithm | 2 | 8.02 | 15.8 | 27.4 | 139 | 94.6 | 754 |
+| matrix logarithm | 4 | 209 | 367 | 2045 | 6444 | 17434 | 75791 |
+
+The rows with one factor were measured with the formulas of `factor_analytic_pdmat` that precede commit 44be00d; the next section gives the cost of the new ones. Only the diagonal structure with 6 and 8 variables is slower than the blocks, and only at order 2 (1.2 and 2.2 times). In the same run the kernel takes 0.96 to 1.26 times the time of the Student t kernel over these structures, and 0.88 to 1.28 times over the log-Cholesky one from order 2 on.
+
+**Bounds of the tests**: about three times the measured error. CUDA was not run.
 
 ## factor_analytic_pdmat at small unique variances (2026-12-26)
 
@@ -23816,7 +23846,25 @@ In eight further fits a unique variance goes to 0 at the maximum of the likeliho
 
 Such a residual is nearly proportional to the loadings, and the products of M^-1, of order 1 / f, with it cancel. So the Student t keeps the Cholesky factor: through M^-1 it would gain digits only at residuals that the law makes impossible, and lose them where a fit ends.
 
-**Open.** The value of the Gaussian over this structure loses digits as in the table when several unique variances are small; the Cholesky factor would give it as for the Student t. The starting values are not changed. The time was not measured.
+**Time** (gcc, one thread, 2026-12-27), new over before, where the ratios |lambda_i|^2 / psi_i are below 1e4 and Woodbury's identity still serves. Ratio of the medians of 10 alternated runs; value: M^-1 and log det M; orders 1 and 2: one derivative of both:
+
+| variables | value, 1 / 2 / 3 factors | order 1 | order 2 |
+|---|---|---|---|
+| 4 | 0.98 / 1.03 / 1.03 | 1.21 / 1.15 / 1.16 | 1.09 / 1.11 / 1.08 |
+| 8 | 1.00 / 1.05 / 1.04 | 1.15 / 1.17 / 1.15 | 1.12 / 1.10 / 1.11 |
+| 12 | 1.05 / 1.06 / 1.07 | 1.17 / 1.15 / 1.17 | 1.11 / 1.09 / 1.11 |
+| 16 | 1.08 / 1.06 / 1.09 | 1.16 / 1.15 / 1.16 | 1.10 / 1.10 / 1.11 |
+
+With 4 variables and one factor the value takes 90 ns, a first derivative 212 and a second 340. With small unique variances (two of them at 1e-10 of the variance of their variables, so that the sweep serves) the Student t kernel by covariance with one factor keeps its advantage over the general kernel. Microseconds per unit, best of 200 passes; orders 3 and 4 with two directions:
+
+| variables | order 2 | general, order 2 | orders 3 and 4 | general, orders 3 and 4 |
+|---|---|---|---|---|
+| 2 | 1.19 | 8.67 | 15.5 | 394 |
+| 3 | 3.43 | 23.1 | 60.8 | 1521 |
+| 4 | 6.98 | 39.0 | 247 | 4613 |
+| 8 | 128 | 302 | - | - |
+
+**Chosen.** The new formulas everywhere: a first derivative costs 15 to 21 per cent more, and the digits are kept. **Open.** The value of the Gaussian over this structure loses digits as in the table when several unique variances are small; the Cholesky factor would give it as for the Student t. The starting values are not changed. The time with 5 to 7 variables, with two factors in the unit kernels, and at orders 3 and 4 with 8 variables was not measured; neither was the time of the sweep alone.
 
 **Bounds of the tests** (`tests/pdmat/test_factor_analytic_vanishing.cpp`, `tests/distrib/test_structured_unit_vanishing.cpp`, `tests/penalty/test_factor_penalty_vanishing.cpp`, `tests/model/test_fit_factor_boundary.cpp`): about 1.5 to 3 times the error measured. With the formulas of before 6 of the 8 cases of the first three fail. CUDA was not run.
 ## The scan of the places of a break-point common to all the rows (2026-12-26)
