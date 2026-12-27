@@ -13,9 +13,9 @@ using code = model_error_code;
 namespace {
 
 std::string rule_text(const selection_rule& r) {
-  return r.kind == selection_kind::marginal_criterion ? "`marginal_criterion_rule()`"
-         : r.kind == selection_kind::cross_validation ? "`cross_validation()` in " + std::to_string(r.folds) + " parts"
-                                                      : "`information_criterion(\"" + r.criterion + "\")`";
+  return r.kind == selection_kind::marginal_criterion ? "the marginal criterion"
+         : r.kind == selection_kind::cross_validation ? "cross-validation in " + std::to_string(r.folds) + " parts"
+                                                      : "the information criterion `" + r.criterion + "`";
 }
 
 }  // namespace
@@ -73,19 +73,19 @@ void plan_check::check_selection() {
         if (!marginal)
           refuse(code::unsupported_combination, at,
                  "the law " + quoted(k.law) + " of " + quoted(k.at.term) + " is not on the marginal criterion: " + why,
-                 "Use `cross_validation()`");
+                 "Choose by cross-validation");
       }
     if (off) return;
     if (!marginal)
       refuse(code::unsupported_combination, at, "the options ask for the penalized likelihood, which has no marginal criterion",
-             "Use `cross_validation()` or `information_criterion()`");
+             "Choose by cross-validation or by an information criterion");
   } else if (rule.kind == selection_kind::information_criterion) {
     static const std::vector<std::string> names = {"conditional_aic", "conditional_bic"};
     if (rule.criterion == "marginal_aic" || rule.criterion == "marginal_bic")
       refuse(code::not_applicable, at,
              quoted(rule.criterion) + " counts the same parameters for every candidate, and orders them as the marginal "
                                       "criterion does",
-             "Use `marginal_criterion_rule()`");
+             "Choose by the marginal criterion");
     else if (std::ranges::find(names, rule.criterion) == names.end())
       refuse(code::unknown_name, at,
              "there is no information criterion " + quoted(rule.criterion) + "; the criteria are " +
@@ -95,7 +95,7 @@ void plan_check::check_selection() {
         refuse(code::unsupported_combination, at,
                "the degrees of freedom of the law " + quoted(k.law) + " of " + quoted(k.at.term) +
                    " are not computed in this version: " + off_criterion(k.kind),
-               "Use `cross_validation()`");
+               "Choose by cross-validation");
   } else {
     // the fit without a part gives its rows the weight 0
     const std::string with = recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
@@ -123,7 +123,7 @@ void plan_check::check_selection() {
            (options_.selection ? "the choice by an information criterion"
                                : "the default rule, " + rule_text(rule) + ",") +
                " is not in this version",
-           "Use `marginal_criterion_rule()` or `cross_validation()`");
+           "Choose by the marginal criterion or by cross-validation");
 
   plan_.candidate_count = 1;
   for (const planned_hyperparameter* h : chosen)
@@ -131,7 +131,7 @@ void plan_check::check_selection() {
       return refuse(code::capacity_exceeded, at,
                     "every combination of the candidates of " + std::to_string(chosen.size()) +
                         " hyperparameters is fitted, and there are more than a million",
-                    "Give fewer candidates, or the same name to hyperparameters that can be one, with `shared()`");
+                    "Give fewer candidates, or the same name to hyperparameters that can be one");
   // at every candidate, without each part of the data, at the value chosen, and without the block of a grid from the data
   const bool parts = rule.kind == selection_kind::cross_validation;
   plan_.fit_count = plan_.candidate_count * (parts ? 1 + rule.folds : 1) + 1 + data_grid_;

@@ -209,7 +209,7 @@ const distrib_catalogue_entry& distrib_registry::entry(std::string_view name) co
   const std::string sentence = "the catalogue has no law " + quoted(name);
   if (entries_.empty())
     throw model_error(model_error_code::unknown_name, {}, sentence + "; it is empty",
-                      "Link the CMake target Laplace::catalogue");
+                      "Link the program with the CMake target laplace_catalogue");
   throw model_error(model_error_code::unknown_name, {}, sentence + "; its laws are " + listed_names(names(), name));
 }
 

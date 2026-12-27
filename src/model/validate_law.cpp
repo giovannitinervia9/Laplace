@@ -257,7 +257,7 @@ bool model_check::check_law_properties(const distrib_description& law, const che
       refuse(model_error_code::not_applicable, at,
              quoted(law.name) + " is a continuous law and gives no mass to " + number_text(atom.point) +
                  " that could be inflated",
-             "Use `adjusted_at()`, which adds a point of mass to a continuous law");
+             "Use an adjusted law, which adds a point of mass to a continuous one");
     if (discrete && atom.point != std::floor(atom.point))
       refuse(model_error_code::invalid_number, at,
              quoted(law.name) + " takes integers, and the point of mass " + number_text(atom.point) + " is not one");
@@ -343,7 +343,7 @@ void model_check::check_response() {
   const check_place at{"response"};
   if (!m_.response) {
     refuse(model_error_code::missing_statement, at, "the model has no response",
-           "Call `response()` with what is observed and its law");
+           "Say what is observed and its law");
     return;
   }
   const response_description& r = *m_.response;
@@ -391,7 +391,7 @@ void model_check::check_response() {
   if (!entry_->vector && r.kind == response_kind::columns && given > 1) {
     refuse(model_error_code::length_mismatch, at,
            law + " is the law of one number, and the response has " + std::to_string(given) + " columns",
-           "Use the law of a vector, such as `copula_distrib()`");
+           "Use the law of a vector, such as `copula`");
     complete = false;
   }
   if (is_circular(*entry_) && (two || window))
@@ -415,7 +415,7 @@ void model_check::check_response() {
     }
     if (field.name == "size" && (choices_ || (!data_ && one_of_counts))) continue;
     refuse(model_error_code::missing_statement, at, law + " needs " + quoted(field.name) + ", the " + field.meaning,
-           "Give its column with `field(\"" + field.name + "\", ...)`");
+           "Name the column of the data that has it");
     complete = false;
   }
   for (const auto& [name, column] : r.fields)

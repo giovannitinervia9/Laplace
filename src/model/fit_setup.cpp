@@ -464,7 +464,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
       if (!b.sources[k].equation.empty())
         throw model_error(code::unsupported_combination, {.parameter = b.equation, .term = b.term},
                           "the hyperparameter " + quoted(hyperparameter_label(b, k)) + " of " + quoted(b.term) +
-                              " has an equation, which fit() does not take in this version",
+                              " has an equation, which the fit does not take in this version",
                           "Give it one value for all the levels");
   place_first_candidates(s.penalties);
   s.model = build(s.lowered);

@@ -334,8 +334,8 @@ result_table::result_table(std::vector<result_column> columns) : columns_(std::m
                         "two columns of the table are called " + detail_names::quoted(c.name));
     if (length(c) != length(columns_.front()))
       throw model_error(model_error_code::length_mismatch, {.column = c.name},
-                        "the column " + detail_names::quoted(c.name) + " has " + std::to_string(length(c)) +
-                            " values and the first one " + std::to_string(length(columns_.front())));
+                        detail_names::quoted(c.name) + " has " + std::to_string(length(c)) + " values and " +
+                            detail_names::quoted(columns_.front().name) + " has " + std::to_string(length(columns_.front())));
   }
 }
 
@@ -358,7 +358,7 @@ const std::vector<std::string>& result_table::text(std::string_view column) cons
   const auto* v = std::get_if<std::vector<std::string>>(&named(column).values);
   if (!v)
     throw model_error(model_error_code::wrong_kind, {.column = std::string(column)},
-                      "the column " + detail_names::quoted(column) + " has numbers", "Read it with `numbers()`");
+                      "the column " + detail_names::quoted(column) + " has numbers", "Read it as a column of numbers");
   return *v;
 }
 
@@ -366,7 +366,7 @@ const std::vector<double>& result_table::numbers(std::string_view column) const 
   const auto* v = std::get_if<std::vector<double>>(&named(column).values);
   if (!v)
     throw model_error(model_error_code::wrong_kind, {.column = std::string(column)},
-                      "the column " + detail_names::quoted(column) + " has texts", "Read it with `text()`");
+                      "the column " + detail_names::quoted(column) + " has texts", "Read it as a column of text");
   return *v;
 }
 

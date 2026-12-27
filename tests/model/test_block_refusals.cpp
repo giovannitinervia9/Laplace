@@ -101,8 +101,8 @@ TEST_CASE("block refusals: the law") {
 
 TEST_CASE("block refusals: the structure") {
   refused(code::not_applicable,
-          "`ar1_correlation` has no parameter with one coordinate: the variance is fixed. Give the structure a scale "
-          "with scaled_structure()",
+          "`ar1_correlation` has no parameter with one coordinate: the variance is fixed. Use the structure `scaled` over it, "
+          "which adds a scale",
           over("mvgaussian", lm::ar1_correlation()), 1);
   for (const std::string law : {"mvgaussian", "mvpowerexp"})
     for (const auto& s : {lm::scaled_structure(lm::correlation_inverse_structure(lm::ar1_correlation())),

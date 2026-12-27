@@ -55,7 +55,8 @@ struct interval_rows {
 };
 
 void check_request(const fitted_model_data& d, const interval_request& request) {
-  refuse_break_points(d, "an interval of a coefficient", "`break_point_table()` has the intervals of the average positions");
+  refuse_break_points(d, "an interval of a coefficient",
+                      "The table of the break-points has the intervals of the average positions");
   if (!(request.level > 0.0 && request.level < 1.0))
     throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
   if (request.iteration_budget < 1)
@@ -475,7 +476,8 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
       if (wald->covariance != covariance_kind::conditional)
         throw model_error(code::not_applicable, {}, "Satterthwaite degrees of freedom require conditional covariance");
       if (d.criterion_covariance.empty())
-        throw model_error(code::not_applicable, {}, "Satterthwaite degrees of freedom require criterion_covariance()");
+        throw model_error(code::not_applicable, {},
+                          "Satterthwaite degrees of freedom require the covariance of the numbers on the criterion");
       for (std::size_t i = 0; i < resolved.size(); ++i)
         if (resolved[i].coordinate < 0 || quantities[i].term.empty())
           throw model_error(code::not_applicable, {.parameter = quantities[i].equation, .term = quantities[i].term},

@@ -93,6 +93,6 @@ TEST_CASE("compiled forms: a form is entered before or after its law") {
 
 TEST_CASE("compiled forms: a program without compiled laws") {
   check_refused(code::not_compiled, "",
-                "no law has a compiled form in this program. Link the CMake target Laplace::compiled_laws",
+                "no law has a compiled form in this program",
                 [&] { lm::find_compiled_form(lm::named_distrib("poisson")); });
 }

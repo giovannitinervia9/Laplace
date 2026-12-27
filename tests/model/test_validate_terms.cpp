@@ -189,7 +189,7 @@ TEST_CASE("validate terms: formulas") {
               "parameter `mu`, term `formula(a * x)`, `a`: its equation has no terms. Write `intercept_term()` for a "
               "constant");
   check_error(gaussian(formula_term("a * x", {{"a", intercept_term() + linear_term("w")}})), code::unknown_name,
-              "parameter `mu`, term `formula(a * x)`, `a`, term `linear(w)`: the table has no column `w`; its columns are "
+              "parameter `mu`, term `formula(a * x)`, `a`, term `linear(w)`: the data have no column `w`; their columns are "
               "`y`, `x`, `z`, `g`, `h`, `X`, `y2`, `one`, `day`, `size` and 3 more");
   check_error(gaussian(formula_term("a * x", {{"a", intercept_term(), {}, NAN}})), code::invalid_number,
               "parameter `mu`, term `formula(a * x)`, `a`: its starting value is not a finite number");

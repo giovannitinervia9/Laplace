@@ -34,14 +34,15 @@ void judged(const lm::model_description& m, const lm::fit_options& o, std::int64
 // nothing is wrong with the rule, which is not in this version
 void only_missing(const lm::model_description& m, const lm::fit_options& o) {
   refused(m, code::unsupported_combination,
-          "the choice by an information criterion is not in this version. Use `marginal_criterion_rule()` or `cross_validation()`", o);
+          "the choice by an information criterion is not in this version. "
+          "Choose by the marginal criterion or by cross-validation", o);
 }
 
 }  // namespace
 
 TEST_CASE("plan selection: the rule when the options name none") {
-  const std::string bic = "the default rule, `information_criterion(\"conditional_bic\")`, is not in this version. Use "
-                          "`marginal_criterion_rule()` or `cross_validation()`";
+  const std::string bic = "the default rule, the information criterion `conditional_bic`, is not in this version. "
+                          "Choose by the marginal criterion or by cross-validation";
   const auto method = [](std::optional<lm::fit_method> m) { lm::fit_options o; o.method = m; return o; };
   refused(lasso(), code::unsupported_combination, bic, {});
   refused(with(lm::scad_law({.lambda = two, .a = lm::hold_value(3.7)})), code::unsupported_combination, bic, method(likelihood));
@@ -52,7 +53,7 @@ TEST_CASE("plan selection: the rule when the options name none") {
   const lm::model_plan p = plan_of(smooth, small_table(), {});
   CHECK(p.options.selection == lm::marginal_criterion_rule());
   CHECK(std::ranges::find(p.remarks, "The options name no rule for the candidate values, and the default is "
-                                     "`marginal_criterion_rule()`.") != p.remarks.end());
+                                     "the marginal criterion.") != p.remarks.end());
   // degrees of freedom that are not computed
   const lm::model_plan group = plan_of(with(lm::group_lasso_law({.sigma = two})), small_table(), method(likelihood));
   CHECK(group.options.selection == lm::cross_validation({.folds = 6}));  // the table has six rows
@@ -94,7 +95,7 @@ TEST_CASE("plan selection: many fits, and groups divided by the parts") {
                                     .alpha = lm::candidate_values(lm::log_grid(0.1, 0.9, 501))})),
           code::capacity_exceeded,
           "every combination of the candidates of 2 hyperparameters is fitted, and there are more than a million. Give fewer "
-          "candidates, or the same name to hyperparameters that can be one, with `shared()`",
+          "candidates, or the same name to hyperparameters that can be one",
           by_rule(lm::marginal_criterion_rule()));
   const lm::model_description grouped =
       gaussian(lm::intercept_term() + lm::penalized_term("X", lm::lasso_law({.lambda = two})) + lm::random_term("g"));
@@ -107,7 +108,7 @@ TEST_CASE("plan selection: many fits, and groups divided by the parts") {
 
 TEST_CASE("plan selection: the marginal criterion") {
   const auto marginal = lm::marginal_criterion_rule();
-  const std::string advice = ". Use `cross_validation()` or `information_criterion()`";
+  const std::string advice = ". Choose by cross-validation or by an information criterion";
   refused(lasso(), code::unsupported_combination,
           "the options ask for the penalized likelihood, which has no marginal criterion" + advice, by_rule(marginal, likelihood));
   lm::model_description alone = lasso();
@@ -122,7 +123,8 @@ TEST_CASE("plan selection: the marginal criterion") {
         lm::fit_route::penalized_likelihood);
   const auto off = [&](lm::distrib_description law, const std::string& name, const std::string& why) {
     refused(with(law), code::unsupported_combination,
-            "the law `" + name + "` of `penalized(X)` is not on the marginal criterion: " + why + ". Use `cross_validation()`",
+            "the law `" + name + "` of `penalized(X)` is not on the marginal criterion: " + why +
+                ". Choose by cross-validation",
             by_rule(marginal, likelihood));
     // on the marginal route the law itself is refused, once
     check_refusal(with(law), code::unsupported_combination,
@@ -147,12 +149,12 @@ TEST_CASE("plan selection: information criteria") {
   for (const char* name : {"marginal_aic", "marginal_bic"})
     refused(lasso(), code::not_applicable,
             "`" + std::string(name) + "` counts the same parameters for every candidate, and orders them as the marginal "
-                                      "criterion does. Use `marginal_criterion_rule()`",
+                                      "criterion does. Choose by the marginal criterion",
             by_rule(information_criterion(name)));
   const auto uncounted = [&](lm::distrib_description law, const std::string& name, const std::string& why) {
     refused(with(std::move(law)), code::unsupported_combination,
             "the degrees of freedom of the law `" + name + "` of `penalized(X)` are not computed in this version: " + why +
-                ". Use `cross_validation()`",
+                ". Choose by cross-validation",
             by_rule(information_criterion("conditional_aic"), likelihood));
   };
   uncounted(lm::group_lasso_law({.sigma = two}), "group_lasso", "its kink is radial");

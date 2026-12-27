@@ -57,24 +57,24 @@ TEST_CASE("data_table: refusals of a name") {
   check_refused(code::empty_name, "", "an auxiliary matrix needs a name: the name given is empty",
                 [&] { table.add_auxiliary_matrix("", matrix); });
   check_refused(code::duplicate_name, "y",
-                "the table already has a column `y`", [&] { table.add_matrix("y", matrix); });
-  check_refused(code::duplicate_name, "y", "the table already has a column `y`",
+                "the data already have a column `y`", [&] { table.add_matrix("y", matrix); });
+  check_refused(code::duplicate_name, "y", "the data already have a column `y`",
                 [&] { table.add_factor("y", std::vector<int>{0}, {"a"}); });
   table.add_auxiliary_matrix("Q", matrix);
-  check_refused(code::duplicate_name, "Q", "the table already has an auxiliary matrix `Q`",
+  check_refused(code::duplicate_name, "Q", "the data already have an auxiliary matrix `Q`",
                 [&] { table.add_auxiliary_matrix("Q", matrix); });
 }
 
 TEST_CASE("data_table: refusals of a length") {
-  check_add_refused(code::length_mismatch, "column `Z` has 4 rows and the table has 5, fixed by its first column `y`",
+  check_add_refused(code::length_mismatch, "`Z` has 4 rows and `y` has 5",
                     [](lm::data_table& t) { t.add_column("Z", std::vector<double>(4)); });
-  check_add_refused(code::length_mismatch, "column `Z` has 1 row and the table has 5, fixed by its first column `y`",
+  check_add_refused(code::length_mismatch, "`Z` has 1 row and `y` has 5",
                     [](lm::data_table& t) { t.add_factor("Z", std::vector<int>{0}, {"a"}); });
-  check_add_refused(code::length_mismatch, "column `Z` has 2 rows and the table has 5, fixed by its first column `y`",
+  check_add_refused(code::length_mismatch, "`Z` has 2 rows and `y` has 5",
                     [](lm::data_table& t) {
                       t.add_matrix("Z", std::vector<double>(6), 2, 3, matrix_order::row_major);
                     });
-  check_add_refused(code::length_mismatch, "column `Z` has 1 row and the table has 5, fixed by its first column `y`",
+  check_add_refused(code::length_mismatch, "`Z` has 1 row and `y` has 5",
                     [](lm::data_table& t) {
                       t.add_sparse_matrix("Z", {lm::sparse_format::compressed_rows, 1, 2, std::vector<int>{0, 0},
                                                 std::vector<int>{}, std::vector<double>{}});
@@ -82,7 +82,7 @@ TEST_CASE("data_table: refusals of a length") {
   lm::data_table empty;
   empty.add_column("none", std::vector<double>{});
   check_refused(code::length_mismatch, "y",
-                "column `y` has 5 rows and the table has 0, fixed by its first column `none`",
+                "`y` has 5 rows and `none` has 0",
                 [&] { empty.add_column("y", y5); });
 }
 
@@ -170,12 +170,12 @@ TEST_CASE("data_table: refusals of an auxiliary matrix") {
   CHECK(twice.place().level == "b");
   check_refused(code::invalid_shape, "Q", "auxiliary matrix `Q` has an invalid shape: 0 rows and 0 columns",
                 [&] { table.add_auxiliary_matrix("Q", lm::dense_matrix()); });
-  check_refused(code::unknown_name, "Q", "the table has no auxiliary matrix `Q`; it has no auxiliary matrices",
+  check_refused(code::unknown_name, "Q", "the data have no auxiliary matrix `Q`; they have no auxiliary matrices",
                 [&] { (void)table.auxiliary_rows("Q"); });
 
   table.add_auxiliary_matrix("Q", square, {"a", "b", "c"});
   table.add_auxiliary_matrix("S", wide);
-  check_refused(code::unknown_name, "R", "the table has no auxiliary matrix `R`; its auxiliary matrices are `Q`, `S`",
+  check_refused(code::unknown_name, "R", "the data have no auxiliary matrix `R`; their auxiliary matrices are `Q`, `S`",
                 [&] { (void)table.auxiliary_labels("R"); });
   const auto unknown = check_refused(code::unknown_label, "Q",
                                      "auxiliary matrix `Q` has no row with the label `d`; its labels are `a`, `b`, `c`",
@@ -192,12 +192,12 @@ TEST_CASE("data_table: refusals of an auxiliary matrix") {
 
 TEST_CASE("data_table: an unknown name lists the existing ones, the closest first") {
   lm::data_table table;
-  check_refused(code::unknown_name, "tims", "the table has no column `tims`; it has no columns",
+  check_refused(code::unknown_name, "tims", "the data have no column `tims`; they have no columns",
                 [&] { (void)table.kind("tims"); });
   for (const char* name : {"accel", "weight", "Times", "time"}) table.add_column(name, y5);
   // distances from `tims`: accel 5, weight 5, Times 1, time 1
   const auto error = check_refused(code::unknown_name, "tims",
-                                   "the table has no column `tims`; its columns are `Times`, `time`, `accel`, `weight`",
+                                   "the data have no column `tims`; their columns are `Times`, `time`, `accel`, `weight`",
                                    [&] { (void)table.kind("tims"); });
   CHECK(error.remedy().empty());
   CHECK(error.sentence() == error.what());
@@ -205,7 +205,7 @@ TEST_CASE("data_table: an unknown name lists the existing ones, the closest firs
   table.add_auxiliary_matrix("Q", lm::dense_matrix(y5, 5, 1, matrix_order::row_major));
   const auto apart = check_refused(
       code::unknown_name, "Q",
-      "the table has no column `Q`; its columns are `time`, `accel`, `Times`, `weight`. "
+      "the data have no column `Q`; their columns are `time`, `accel`, `Times`, `weight`. "
       "An auxiliary matrix has this name; auxiliary matrices are not columns.",
       [&] { (void)table.width("Q"); });
   CHECK(apart.remedy() == "An auxiliary matrix has this name; auxiliary matrices are not columns.");
@@ -213,7 +213,7 @@ TEST_CASE("data_table: an unknown name lists the existing ones, the closest firs
   lm::data_table many;
   for (int i = 1; i <= 15; ++i) many.add_column("c" + std::to_string(i), y5);
   check_refused(code::unknown_name, "c",
-                "the table has no column `c`; its columns are `c1`, `c2`, `c3`, `c4`, `c5`, `c6`, `c7`, `c8`, `c9`, "
+                "the data have no column `c`; their columns are `c1`, `c2`, `c3`, `c4`, `c5`, `c6`, `c7`, `c8`, `c9`, "
                 "`c10` and 5 more",
                 [&] { (void)many.labels("c"); });
 }

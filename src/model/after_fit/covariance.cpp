@@ -28,7 +28,7 @@ using texts = std::vector<std::string>;
 
 void check_converged(const fitted_model_data& f) {
   if (f.certificate.state == certificate_state::not_converged)
-    refuse("the fit has not converged, so its estimates have no covariance", "`certificate()` says where it ended");
+    refuse("the fit has not converged, so its estimates have no covariance", "The certificate of the fit says where it ended");
 }
 
 numbers square(std::size_t n) {
@@ -91,12 +91,13 @@ std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_dat
 named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms) const {
   const fitted_model_data& f = *data_;
   refuse_break_points(f, "the covariance of the integrated coefficients",
-                      "`criterion_covariance()` has that of the shared coefficients and of the hyperparameters");
+                      "The covariance of the numbers on the criterion has that of the shared coefficients and of the "
+                      "hyperparameters");
   check_converged(f);
   const bool with_u = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
   if (with_u && (f.mode_derivative.empty() || f.criterion_covariance.empty()))
     refuse("the fit lacks the mode derivative or the covariance of the numbers on the criterion",
-           "Ask for `covariance_kind::conditional`");
+           "Ask for the covariance of kind `conditional`");
   const texts& term = f.coefficients.text("term");
   for (const std::string& t : terms)
     if (std::ranges::find(term, t) == term.end()) {
@@ -119,7 +120,7 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
   if (asked.empty())
     refuse(with_u ? "the coefficients asked for are held, so they have no covariance"
                   : "none of the coefficients asked for is integrated: they are held or on the criterion",
-           with_u ? "" : "`covariance_kind::with_criterion_uncertainty` has those on the criterion too");
+           with_u ? "" : "The covariance of kind `with_criterion_uncertainty` has those on the criterion too");
 
   const std::size_t n = asked.size();
   named_covariance out{result_table({{"equation", equations}, {"term", names}, {"label", labels}}), square(n)};
@@ -163,9 +164,9 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
 named_covariance fitted_model::criterion_covariance() const {
   const fitted_model_data& f = *data_;
   check_converged(f);
-  if (f.u.empty()) refuse("the fit has nothing on the criterion", "`covariance()` has the coefficients");
+  if (f.u.empty()) refuse("the fit has nothing on the criterion", "Ask for the covariance of the coefficients");
   if (f.criterion_covariance.empty())
-    refuse("the second derivative of the criterion has no inverse at the estimate", "`certificate()` says why");
+    refuse("the second derivative of the criterion has no inverse at the estimate", "The certificate of the fit says why");
   texts equation, term, name;
   for (const penalty_coordinate& c : f.penalties.coordinates) {
     const penalized_block& b = f.penalties.blocks[static_cast<std::size_t>(c.block)];

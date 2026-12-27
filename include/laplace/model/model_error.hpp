@@ -58,6 +58,7 @@ struct model_error_place {
   std::string column{};     ///< Column or auxiliary matrix of the data.
   std::string level{};      ///< Label of a level.
   std::int64_t row = 0;     ///< The user's row number, counted from one.
+  std::string unit{};       ///< Unit to compile for a law that is not compiled in this form, as law_unit_name() gives it.
 };
 
 /**

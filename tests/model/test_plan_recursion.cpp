@@ -64,8 +64,8 @@ TEST_CASE("plan recursion: refusals of the steps") {
   model_description m = with_recursion(lags(1, 1));
   m.parameter("sigma") = intercept_term() + score_driven_term({.order = "x"});
   check_refusal(m, code::unsupported_combination,
-                "the model has 2 score-driven recursions and the engine holds one. Declare one with `score_driven()` and give "
-                "it a level in each parameter");
+                "the model has 2 score-driven recursions and the engine holds one. Declare one recursion, with a level in "
+                "each parameter");
 
   auto moving = lags(2, 1).coefficient("kappa[1]", intercept_term() + linear_term("z"));
   check_refusal(with_recursion(moving), code::unsupported_combination,
@@ -90,7 +90,7 @@ TEST_CASE("plan recursion: refusals of the steps") {
   still.g.level("mu").score_of("mu", {}).level_of("mu", {});
   check_refusal(still.m, code::not_applicable,
                 "recursion `f`, level of `mu`: nothing moves the level: it has no lag of a score and none of a level. Give it "
-                "a lag in `score_of()` or in `level_of()`");
+                "a lag of a score or of a level");
 }
 
 TEST_CASE("plan recursion: the largest lags of the levels, at the limit and one above") {

@@ -41,7 +41,7 @@ A missing value is a NaN in a floating column or matrix, or a negative code in a
 
 Every refusal throws a \ref laplace::model::model_error "model_error" with a code whose number is stable, the place in the user's terms, a sentence and, when one is known, a remedy. A function that fails to add leaves the table as it was. An unknown name is refused with the existing names, the closest first by edit distance and at most ten of them:
 
-    the table has no column `tims`; its columns are `Times`, `time`, `accel`, `weight`
+    the data have no column `tims`; their columns are `Times`, `time`, `accel`, `weight`
 
 Rows and columns are counted from zero in the arguments and results of functions. In the messages, and in the member `row` of \ref laplace::model::model_error_place "model_error_place", they are counted from one.
 

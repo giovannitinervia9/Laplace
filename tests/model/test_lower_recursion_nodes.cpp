@@ -76,7 +76,7 @@ TEST_CASE("recursion lowering: scores and terms that a model with formulas does 
   };
   check_refused(driven_by_mu(slope("a")), code::unsupported_combination,
                 "recursion of `sigma`: it needs the score of `mu`, whose equation has no term linear in its coefficients. Add "
-                "`intercept_term()` to the equation of `mu`");
+                "a constant to the equation of `mu`");
   const auto m = lowered(driven_by_mu(slope("a") + lm::intercept_term()));
   CHECK(m.spec.reduction.recursion.driver_predictors == codes{0});
   check_builds(m);

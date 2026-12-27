@@ -133,7 +133,7 @@ void plan_check::choose_step() {
   if (all.size() > 1)
     return refuse(code::unsupported_combination, {},
                   "the model has " + text(static_cast<std::int64_t>(all.size())) + " score-driven recursions and the engine holds one",
-                  "Declare one with `score_driven()` and give it a level in each parameter");
+                  "Declare one recursion, with a level in each parameter");
   if (all.empty()) return;
   const std::size_t before = found_.size();
   check_step_of(all.front().first, all.front().second);
@@ -164,7 +164,7 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
       }
     if (moved_by == 0)
       refuse(code::not_applicable, one, "nothing moves the level: it has no lag of a score and none of a level",
-             "Give it a lag in `score_of()` or in `level_of()`");
+             "Give it a lag of a score or of a level");
     if (kind(level) != kind(levels.begin()->second))
       refuse(code::unsupported_combination, one,
              "its start is not of the same kind as that of the level of " + quoted(levels.begin()->first) +
@@ -231,7 +231,7 @@ void plan_check::check_scores() {
         if (!t.term->held_values.empty() || !t.term->held_coefficients.empty())
           refuse(code::not_applicable, {"recursion of " + quoted(row.name), row.name},
                  "its coefficients are held in their own equations",
-                 "Write `coefficient(\"kappa[1]\", intercept_term().hold(...))`");
+                 "Hold a coefficient in the recursion: give `kappa[1]`, for example, an equation whose constant is held");
       }
     int value = -1;
     if (row.held || !row.terms()) {
@@ -249,7 +249,7 @@ void plan_check::check_scores() {
     if (value < 0)
       refuse(code::unsupported_combination, at,
              "it needs the score of " + quoted(source) + ", whose equation has no term linear in its coefficients",
-             "Add `intercept_term()` to the equation of " + quoted(source));
+             "Add a constant to the equation of " + quoted(source));
     for (const auto& [name, other] : predictor_of)
       if (value >= 0 && name != source && other.first == value)
         refuse(code::unsupported_combination, at,

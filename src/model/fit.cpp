@@ -571,7 +571,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
   d->plan = check(model, data, options);
   progress_caller progress(callback, d->plan.options.selection ? d->plan.fit_count : 0);
   if (!Kokkos::is_initialized())
-    throw model_error(code::missing_statement, {}, "the library is not started", "Call `Kokkos::initialize()` first");
+    throw model_error(code::missing_statement, {}, "the library is not started", "Start it before the first fit");
   if (const int running = Kokkos::DefaultHostExecutionSpace().concurrency(); options.threads && *options.threads != running)
     throw model_error(code::not_applicable, {},
                       "option `threads`: the program runs on " + std::to_string(running) +

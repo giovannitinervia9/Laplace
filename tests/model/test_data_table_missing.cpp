@@ -83,6 +83,6 @@ TEST_CASE("data_table: the smallest matrix column of the first missing row is na
 TEST_CASE("data_table: the complete rows of an unknown column are refused") {
   lm::data_table table;
   table.add_column("y", std::vector<double>{1, 2});
-  check_refused(lm::model_error_code::unknown_name, "z", "the table has no column `z`; its columns are `y`",
+  check_refused(lm::model_error_code::unknown_name, "z", "the data have no column `z`; their columns are `y`",
                 [&] { (void)table.complete_rows({"y", "z"}); });
 }

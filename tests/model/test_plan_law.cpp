@@ -239,8 +239,8 @@ TEST_CASE("plan law: a missing value of a vector with a structure other than the
   lm::data_table t = small_table();
   t.add_column("hole", numbers{0.5, 1.0, std::nan(""), 2.0, 1.5, 3.0});
   check_refusal(with_law({"y", "hole"}, lm::mvgaussian_distrib(lm::diagonal_structure())), code::unsupported_combination,
-                "response: row 3 has a missing value in `hole`, and `mvgaussian` takes one only with "
-                "`unstructured_structure()`. Use that structure, or drop the incomplete rows from the table",
+                "response: row 3 has a missing value in `hole`, and `mvgaussian` takes one only with the structure "
+                "`unstructured`. Use that structure, or drop the incomplete rows from the data",
                 {}, t);
   CHECK(accepted(with_law({"y", "hole"}, lm::mvgaussian_distrib(lm::unstructured_structure())), t) == "");
 }

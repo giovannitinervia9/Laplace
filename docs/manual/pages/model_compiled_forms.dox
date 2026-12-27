@@ -50,13 +50,14 @@ The form described is taken when it is compiled. Two replacements are made:
 
 The member `cost` says what a replacement costs, and is empty when there is none.
 
-A law that no form serves is refused with a \ref laplace::model::model_error "model_error" of code `not_compiled`. The message lists the compiled forms of the law and the laws that are compiled for what was asked, the closest name first, and says how to compile the missing one:
+A law that no form serves is refused with a \ref laplace::model::model_error "model_error" of code `not_compiled`. The message lists the compiled forms of the law and the laws that are compiled for what was asked, the closest name first:
 
 \code{.unparsed}
 `negbin2` in the form `plain` is not compiled for a score-driven recursion; it is compiled for plain rows, a third
-cumulant; the laws compiled in that form for a score-driven recursion are `poisson`. Name the unit `negbin2-recursion` in
-LAPLACE_LAW_UNITS and build again, or compile it with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)
+cumulant; the laws compiled in that form for a score-driven recursion are `poisson`
 \endcode
+
+The member `unit` of the place of the error is the name to add to `LAPLACE_LAW_UNITS`, here `negbin2-recursion`. It is empty for a form that no unit compiles, which the next section enters by hand.
 
 ## Choosing what is compiled
 

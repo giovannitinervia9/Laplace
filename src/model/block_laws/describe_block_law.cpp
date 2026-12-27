@@ -135,7 +135,7 @@ std::vector<described_parameter> matrix_parameters(structure_description& s, con
   if ((is_correlation(s.name) || s.name == "correlation_inverse") && size < 2)
     throw model_error(code::not_applicable, {},
                       quoted(s.name) + " has no parameter with one coordinate: the variance is fixed",
-                      "Give the structure a scale with scaled_structure()");
+                      "Use the structure `scaled` over it, which adds a scale");
   if (s.name == "scaled" || s.name == "common_scale") {
     structure_description correlation = only_correlation(s);
     if (s.name == "scaled")

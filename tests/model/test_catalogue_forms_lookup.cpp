@@ -79,31 +79,40 @@ TEST_CASE("compiled forms: the form that serves a law") {
 }
 
 TEST_CASE("compiled forms: a form that is not compiled") {
-  const std::string by_macro = " with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)";
-  const auto name_unit = [&](const std::string& unit) {
-    return ". Name the unit `" + unit + "` in LAPLACE_LAW_UNITS and build again, or compile it" + by_macro;
-  };
   check_refused(code::not_compiled, "",
                 "`weibull` has no compiled form in this program; the laws that have one are `bernoulli`, `copula`, "
-                "`negbin2`, `poisson`, `binomial`, `gamma1`, `gaussian1`, `mvgaussian`, `student_t1`" + name_unit("weibull-plain"),
+                "`negbin2`, `poisson`, `binomial`, `gamma1`, `gaussian1`, `mvgaussian`, `student_t1`",
                 [&] { lm::find_compiled_form(law("weibull")); });
   check_refused(code::not_compiled, "",
                 "`negbin2` in the form `plain` is not compiled for a score-driven recursion; it is compiled for plain "
-                "rows, a third cumulant; the laws compiled in that form for a score-driven recursion are `poisson`" +
-                    name_unit("negbin2-recursion"),
+                "rows, a third cumulant; the laws compiled in that form for a score-driven recursion are `poisson`",
                 [&] { lm::find_compiled_form(law("negbin2"), {.capabilities = {.rows = true, .score_recursion = true}}); });
   check_refused(code::not_compiled, "",
-                "`gamma1` in the form `inflated, adjusted` is not compiled; its compiled forms are `adjusted`, `plain`. "
-                "Compile it" + by_macro,
+                "`gamma1` in the form `inflated, adjusted` is not compiled; its compiled forms are `adjusted`, `plain`",
                 [&] { lm::find_compiled_form(law("gamma1").inflated_at(2.0).adjusted_at(0)); });
   check_refused(code::not_compiled, "",
                 "`poisson` in the form `3 components` is not compiled; its compiled forms are `2 components`, `plain`, "
-                "`windowed`, `inflated`" + name_unit("poisson-latent3"),
+                "`windowed`, `inflated`",
                 [&] { lm::find_compiled_form(law("poisson").latent_classes(3, {.by = "g"})); });
   check_refused(code::not_compiled, "",
                 "`mvgaussian` in the form `unstructured` is not compiled; its compiled forms are "
-                "`scaled(unstructured_correlation)`" + name_unit("mvgaussian-unstructured"),
+                "`scaled(unstructured_correlation)`",
                 [&] { lm::find_compiled_form(lm::mvgaussian_distrib(lm::unstructured_structure())); });
+
+  // the unit to compile is data of the error, and empty where there is none
+  const auto unit = [](const lm::distrib_description& d, const lm::compiled_form_request& request = {}) {
+    try {
+      lm::find_compiled_form(d, request);
+    } catch (const lm::model_error& e) {
+      return e.place().unit;
+    }
+    return std::string("nothing was refused");
+  };
+  CHECK(unit(law("weibull")) == "weibull-plain");
+  CHECK(unit(law("negbin2"), {.capabilities = {.rows = true, .score_recursion = true}}) == "negbin2-recursion");
+  CHECK(unit(law("gamma1").inflated_at(2.0).adjusted_at(0)).empty());
+  CHECK(unit(law("poisson").latent_classes(3, {.by = "g"})) == "poisson-latent3");
+  CHECK(unit(lm::mvgaussian_distrib(lm::unstructured_structure())) == "mvgaussian-unstructured");
 }
 #endif
 
@@ -117,7 +126,7 @@ TEST_CASE("compiled forms: what no test has compared is refused") {
   lm::distrib_catalogue().add(e);
   check_refused(code::unsupported_combination, "",
                 "`lookup_law` in the form `plain` is not compiled, and its form `windowed` in its place: not verified in "
-                "this version. Name the unit `lookup_law-plain` in LAPLACE_LAW_UNITS and build again",
+                "this version",
                 [&] { lm::find_compiled_form(law("lookup_law")); });
 #ifdef LAPLACE_TEST_DEFAULT_LAW_UNITS
   const std::string remedy =

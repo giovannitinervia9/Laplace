@@ -13,14 +13,15 @@ TEST_CASE("validate law: names of laws, data and parameters") {
               "response: the catalogue has no law `gausian1`; its laws are `gaussian1`, `gaussian2`, `gaussian3`, "
               "`gamma1`, `mvgaussian`, `gamma2`, `negbin1`, `cauchy`, `gumbel`, `laplace1` and 30 more");
   check_error(with_law("count", named_distrib("binomial")), code::missing_statement,
-              "response: `binomial` needs `size`, the number of trials, an integer >= y. Give its column with `field(\"size\", ...)`");
+              "response: `binomial` needs `size`, the number of trials, an integer >= y. Name the column of the data that has "
+              "it");
   check_error(with_law(lm::column_response("y").field("size", "size"), named_distrib("gaussian1")), code::unknown_name,
               "response: `gaussian1` asks for no datum `size`");
   check_error(with_law("g", named_distrib("gaussian1")), code::wrong_kind,
               "response: column `g` is a factor, not a numeric column");
   check_error(with_law({"y", "y2"}, named_distrib("gaussian1")), code::length_mismatch,
-              "response: `gaussian1` is the law of one number, and the response has 2 columns. Use the law of a vector, "
-              "such as `copula_distrib()`");
+              "response: `gaussian1` is the law of one number, and the response has 2 columns. Use the law of a vector, such "
+              "as `copula`");
   check_valid(with_law(counts(), named_distrib("binomial")));
 }
 
@@ -48,8 +49,8 @@ TEST_CASE("validate law: properties that a kind of law does not take") {
   check_error(with_law("count", named_distrib("poisson").transformed(lm::log_map())), code::not_applicable,
               "response: `poisson` is a discrete law and takes no transformation");
   check_error(with_law("y", named_distrib("gaussian1").inflated_at(0.0)), code::not_applicable,
-              "response: `gaussian1` is a continuous law and gives no mass to 0 that could be inflated. Use "
-              "`adjusted_at()`, which adds a point of mass to a continuous law");
+              "response: `gaussian1` is a continuous law and gives no mass to 0 that could be inflated. Use an adjusted law, "
+              "which adds a point of mass to a continuous one");
   check_error(with_law("count", named_distrib("poisson").inflated_at(0.5)), code::invalid_number,
               "response: `poisson` takes integers, and the point of mass 0.5 is not one");
   check_error(with_law("y", named_distrib("vonmises").truncated({.above = 0.0})), code::not_applicable,

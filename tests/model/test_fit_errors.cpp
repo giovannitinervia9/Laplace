@@ -40,7 +40,7 @@ TEST_CASE("fit: an equation of a hyperparameter is refused by name") {
   m.parameter("mu") = lm::intercept_term() + u["level"] + u["slope"] * lm::column("x");
   const auto e = error_of([&] { lm::fit(m, t); });
   CHECK(e.code() == code::unsupported_combination);
-  CHECK(std::string(e.what()).find("has an equation, which fit() does not take") != std::string::npos);
+  CHECK(std::string(e.what()).find("has an equation, which the fit does not take") != std::string::npos);
 }
 
 TEST_CASE("fit: a refusal of the engine names the coefficient and the row of the user") {

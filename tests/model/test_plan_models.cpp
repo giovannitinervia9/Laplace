@@ -67,8 +67,9 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
     CAPTURE(name);
     CHECK(refusals(model_of(name), model_tables::table_of(name)) == expected);
   };
-  check_model("lasso_candidates", {"108: option `selection`: the default rule, `information_criterion(\"conditional_bic\")`, is not "
-                                   "in this version. Use `marginal_criterion_rule()` or `cross_validation()`"});
+  check_model("lasso_candidates", {"108: option `selection`: the default rule, the information criterion "
+                                   "`conditional_bic`, is not "
+                                   "in this version. Choose by the marginal criterion or by cross-validation"});
   check_model("hidden_states", {"107: the model needs 5 linear predictors and a chain of 2 states holds 4: 2 for `mu`, 2 for "
                                 "`sigma`, 1 for the states. Share a parameter between the components, or use fewer of them"});
   check_model("latent_classes", {"107: the model needs 5 linear predictors and latent classes hold 4: 3 for `mu`, 2 for the "

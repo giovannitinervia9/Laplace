@@ -310,8 +310,8 @@ TEST_CASE("recursion lowering: refusals") {
   auto two = gaussian(with_state());
   two.parameter("sigma") = with_state();
   check_refused(two, code::unsupported_combination,
-                "the model has 2 score-driven recursions and the engine holds one. Declare one with `score_driven()` and give it a "
-                "level in each parameter");
+                "the model has 2 score-driven recursions and the engine holds one. Declare one recursion, with a level in "
+                "each parameter");
 
   auto nu = gaussian(lm::intercept_term());
   nu.response("y", lm::named_distrib("student_t1").hold("nu", 5.0));
@@ -325,8 +325,8 @@ TEST_CASE("recursion lowering: refusals") {
                 "recursion of `sigma`, start: it is not of the same kind as that of the level of `mu`, and the engine has one kind "
                 "for all the levels. Give all the levels a stationary start, or all a given one, or all a free one");
   check_refused(declared([](auto& f) { f.level("sigma").score_of("sigma", {}).level_of("sigma", {}); }), code::not_applicable,
-                "recursion of `sigma`: nothing moves the level: it has no lag of a score and none of a level. Give it a lag in "
-                "`score_of()` or in `level_of()`");
+                "recursion of `sigma`: nothing moves the level: it has no lag of a score and none of a level. Give it a lag "
+                "of a score or of a level");
   check_refused(declared([](auto& f) { f.level("sigma").coefficient("kappa[2]", lm::intercept_term()); }), code::unknown_name,
                 "recursion of `sigma`: the recursion has no coefficient `kappa[2]`; its coefficients are `kappa[1]`, `xi[1]`");
   check_refused(declared([](auto& f) { f.level("sigma").level_of("sigma", {8}); }), code::capacity_exceeded,
@@ -337,8 +337,8 @@ TEST_CASE("recursion lowering: refusals") {
                 }),
                 code::capacity_exceeded, "the recursion has 17 coefficients and the engine holds 16");
   check_refused(driven_mean(state().hold(0.5)), code::not_applicable,
-                "recursion of `mu`: its coefficients are held in their own equations. Write `coefficient(\"kappa[1]\", "
-                "intercept_term().hold(...))`");
+                "recursion of `mu`: its coefficients are held in their own equations. Hold a coefficient in the recursion: "
+                "give `kappa[1]`, for example, an equation whose constant is held");
   check_refused(driven_mean(state().coefficient("kappa[1]", lm::term_sum{})), code::missing_statement,
                 "recursion of `mu`, coefficient `kappa[1]`: its equation has no terms. Write `intercept_term()` for a constant");
 

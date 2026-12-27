@@ -114,7 +114,7 @@ TEST_CASE("compiled forms: what a compiled copula does not serve") {
     check_refused(code::not_compiled, "",
                   "`copula` in the form `" + text +
                       "` is not compiled; its compiled forms are `student(unstructured_correlation) of gaussian1, "
-                      "gamma1`. Compile it with enter_copula_form() (laplace/model/register_copula.hpp)",
+                      "gamma1`",
                   [&] { lm::find_compiled_form(law); });
   };
   refused(described(lm::gaussian_coupling(lm::unstructured_correlation())),

@@ -59,8 +59,9 @@ const lowered_term& find_term(const lowered_model& low, const std::string& equat
                     "the term " + quoted(term) + " of " + quoted(equation) +
                         (nonlinear ? " has equations of its own and no coefficients"
                                    : " is not a sum over functions of explanatory variables"),
-                    nonlinear ? "`predict()` has the values of the parameter, and the terms of its equations have tables of their own"
-                              : "`coefficient_table()` has its coefficients");
+                    nonlinear ? "The predictions have the values of the parameter, and the terms of its equations have tables "
+                                "of their own"
+                              : "Its coefficients are in the table of the coefficients");
 }
 
 struct term_rows_builder {
@@ -83,7 +84,7 @@ struct term_rows_builder {
       if (c.kind != column_kind::numeric && c.kind != column_kind::factor)
         throw model_error(model_error_code::not_applicable, {.parameter = term.equation, .term = term.term, .column = c.name},
                           "the column " + quoted(c.name) + " of the term " + quoted(term.term) + " is a matrix, along which there is no curve",
-                          "`coefficient_table()` has its coefficients");
+                          "Its coefficients are in the table of the coefficients");
     detail_lowering::check_new_columns(read, grid, all);
   }
 

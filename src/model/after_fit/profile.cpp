@@ -98,9 +98,10 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
 std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const data_table& data) {
   const fitted_model_data& d = fit.data();
   if (!Kokkos::is_initialized())
-    throw model_error(code::missing_statement, {}, "the library is not started", "Call `Kokkos::initialize()` first");
+    throw model_error(code::missing_statement, {}, "the library is not started", "Start it before the first fit");
   const auto other_data = [] {
-    return model_error(code::not_applicable, {}, "these are not the data of the fit", "Give the table that fit() was given");
+    return model_error(code::not_applicable, {}, "these are not the data of the fit",
+                       "Give the data that the model was fitted to");
   };
   if (data.rows() != d.data_rows) throw other_data();
 
@@ -167,7 +168,7 @@ fitted_profile write_profile(const profile_search& s, const moved_number& number
 fitted_profile profile(const fitted_model& fit, const data_table& data, const fitted_quantity& coordinate,
                        const profile_request& request, const fit_progress_callback& progress) {
   const fitted_model_data& d = fit.data();
-  refuse_break_points(d, "a profile", "`break_point_table()` has the intervals of the average positions");
+  refuse_break_points(d, "a profile", "The table of the break-points has the intervals of the average positions");
   if (!(request.level > 0.0 && request.level < 1.0))
     throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
   if (request.points < 0 || request.iteration_budget < 1)

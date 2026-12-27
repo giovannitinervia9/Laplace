@@ -103,7 +103,7 @@ TEST_CASE("law catalogue: refusals of a name") {
   // a registry of its own, so that the catalogue of the program stays as it is
   lm::distrib_registry registry;
   check_refused(code::unknown_name, "",
-                "the catalogue has no law `b`; it is empty. Link the CMake target Laplace::catalogue",
+                "the catalogue has no law `b`; it is empty. Link the program with the CMake target laplace_catalogue",
                 [&] { registry.entry("b"); });
   registry.add(entry_named("b"));
   registry.add(entry_named("a"));

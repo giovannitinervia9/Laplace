@@ -26,8 +26,7 @@ TEST_CASE("validate: the models without a response are refused for that alone") 
     for (const auto& [other, make] : model_description_test::all_models())
       if (other == name)
         validate_test::check_error(make(), table_of(name), code::missing_statement,
-                                   "response: the model has no response. Call `response()` with what is observed and its "
-                                   "law");
+                                   "response: the model has no response. Say what is observed and its law");
   }
 }
 
@@ -50,7 +49,7 @@ TEST_CASE("validate: all the errors are collected, in one text") {
     CHECK(error.sentence() == error.errors()[0].sentence());
     CHECK(std::string(error.what()) ==
           "the model has 3 errors:\n"
-          "- parameter `mu`, term `linear(w)`: the table has no column `w`; its columns are `y`, `x`, `z`, `g`, `h`, `X`, "
+          "- parameter `mu`, term `linear(w)`: the data have no column `w`; their columns are `y`, `x`, `z`, `g`, `h`, `X`, "
           "`y2`, `one`, `day`, `size` and 3 more\n"
           "- parameter `mu`, term `random(x)`: column `x` is a numeric column, not a factor\n"
           "- `gaussian1` has no parameter `shape`; its parameters are `sigma`, `mu`");
@@ -86,6 +85,6 @@ TEST_CASE("validate: the example of the manual") {
   }
   CHECK(text ==
         "the model has 2 errors:\n"
-        "- parameter `mu`, term `linear(z)`: the table has no column `z`; its columns are `y`, `x`\n"
+        "- parameter `mu`, term `linear(z)`: the data have no column `z`; their columns are `y`, `x`\n"
         "- `gamma1` has no parameter `shape`; its parameters are `phi`, `mu`");
 }

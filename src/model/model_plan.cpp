@@ -23,9 +23,7 @@ model_plan check(const model_description& model, const data_table& data, const f
       for (std::size_t i = 0; i < laws.size(); ++i) text += (i ? ", " : "") + detail_names::quoted(laws[i]);
     }
     throw model_validation_error({model_error(
-        model_error_code::not_compiled, {}, std::move(text),
-        "Name the unit `" + plan.law.law + "-breakpoint` in LAPLACE_LAW_UNITS and build again, or compile it with "
-        "LAPLACE_REGISTER_BREAK_POINT_LAW (laplace/model/register_break_point.hpp)")});
+        model_error_code::not_compiled, {.unit = plan.law.law + "-breakpoint"}, std::move(text))});
   }
   return plan;
 }
@@ -247,7 +245,7 @@ void plan_check::refuse_combinations() {
              "Hold every hyperparameter and use `method = penalized_likelihood`");
     if (b.across_levels && with_break_point_)
       refuse(code::unsupported_combination, at, "its law ties the subjects, and with a break-point term they are independent in this version",
-             "Give it a law without `across_levels()`");
+             "Give it a law whose levels are independent");
   }
 
   if (!vector_) return;
@@ -261,8 +259,8 @@ void plan_check::refuse_combinations() {
       if (std::isnan(numbers(column)[static_cast<std::size_t>(row)]))
         return refuse(code::unsupported_combination, {"response"},
                       "row " + std::to_string(row + 1) + " has a missing value in " + quoted(column) + ", and " +
-                          quoted(m_.distrib->name) + " takes one only with `unstructured_structure()`",
-                      "Use that structure, or drop the incomplete rows from the table", {.column = column, .row = row + 1});
+                          quoted(m_.distrib->name) + " takes one only with the structure `unstructured`",
+                      "Use that structure, or drop the incomplete rows from the data", {.column = column, .row = row + 1});
 }
 
 // A recursion or a chain takes the rows of a series as neighbours. Rows left out before the call cannot be seen, but they

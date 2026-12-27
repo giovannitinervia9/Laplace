@@ -47,9 +47,9 @@ const table_entry& find_entry(const table_entries& list, std::string_view name, 
   if (at != list.index.end()) return list.entries[at->second];
   const std::string plural = list.auxiliary ? "auxiliary matrices" : "columns";
   refuse(model_error_code::unknown_name, name,
-         std::string("the table has no ") + noun_of(list.auxiliary) + " " + quoted(name) + "; " +
-             (list.entries.empty() ? "it has no " + plural
-                                   : "its " + plural + " are " + listed_names(names_of(list), name)),
+         std::string("the data have no ") + noun_of(list.auxiliary) + " " + quoted(name) + "; " +
+             (list.entries.empty() ? "they have no " + plural
+                                   : "their " + plural + " are " + listed_names(names_of(list), name)),
          0, {}, remedy);
 }
 
@@ -178,7 +178,7 @@ void check_name(const table_entries& list, const std::string& name) {
   if (name.empty())
     refuse(model_error_code::empty_name, name, article + noun + " needs a name: the name given is empty");
   if (list.index.contains(name))
-    refuse(model_error_code::duplicate_name, name, "the table already has " + article + noun + " " + quoted(name));
+    refuse(model_error_code::duplicate_name, name, "the data already have " + article + noun + " " + quoted(name));
 }
 
 void check_memory(const std::string& subject, const std::string& name, const void* data, bool empty) {
@@ -406,8 +406,8 @@ dense_matrix::dense_matrix(const numeric_array& values, std::int64_t n_rows, std
 void data_table::add_entry(table_entry entry, std::int64_t entry_rows) {
   if (!columns_.entries.empty() && entry_rows != rows_)
     refuse(model_error_code::length_mismatch, entry.name,
-           "column " + quoted(entry.name) + " has " + counted(entry_rows, "row") + " and the table has " +
-               std::to_string(rows_) + ", fixed by its first column " + quoted(columns_.entries.front().name));
+           quoted(entry.name) + " has " + counted(entry_rows, "row") + " and " + quoted(columns_.entries.front().name) +
+               " has " + std::to_string(rows_));
   insert_entry(columns_, std::move(entry));
   rows_ = entry_rows;
 }

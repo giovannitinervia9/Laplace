@@ -24,7 +24,7 @@ prints
 
 \code{.unparsed}
 the model has 2 errors:
-- parameter `mu`, term `linear(z)`: the table has no column `z`; its columns are `y`, `x`
+- parameter `mu`, term `linear(z)`: the data have no column `z`; their columns are `y`, `x`
 - `gamma1` has no parameter `shape`; its parameters are `phi`, `mu`
 \endcode
 

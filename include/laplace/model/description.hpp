@@ -698,11 +698,12 @@ inline selection_rule information_criterion(std::string name) {
 inline selection_rule marginal_criterion_rule() { return {selection_kind::marginal_criterion}; }
 
 /// \ingroup model_whole
-/// \brief The starting value of one coefficient, on the natural scale.
+/// \brief The starting value of one coefficient, on the scale of its equation, or of one estimated hyperparameter of a block,
+/// on its natural scale.
 struct start_value {
   std::string parameter;  ///< the parameter in whose equation it is
   std::string term;       ///< the identifier of its term
-  std::string label;      ///< its label in the term
+  std::string label;      ///< the label of the coefficient in the term, or the name of the hyperparameter
   double value = 0.0;     ///< the starting value
   bool operator==(const start_value&) const = default;
 };

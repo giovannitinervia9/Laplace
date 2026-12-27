@@ -513,7 +513,7 @@ void check_same_integral(const std::vector<std::pair<std::string, planned_option
                             used.front().first + " used " + text(used.front().second) + " and the candidate " +
                             name + " used " +
                             text(options),
-                        "Set `kink_integral` and `kink_correction`, or use `cross_validation()`");
+                        "Set `kink_integral` and `kink_correction`, or choose by cross-validation");
 }
 
 selection_outcome choose_candidate(fit_setup& s, const data_table& data, const model_plan& plan, const fit_options& options,

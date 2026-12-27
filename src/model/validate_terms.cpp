@@ -715,13 +715,15 @@ void model_check::check(const penalized_content& c, const model_term&, const che
     refuse(model_error_code::invalid_number, at, "the order of the differences must be at least 1");
   else if (o.difference_order && width && *o.difference_order >= *width)
     refuse(model_error_code::invalid_number, at,
-           std::to_string(*width) + " coefficients have no differences of order " + std::to_string(*o.difference_order));
+           std::to_string(*width) + (*width == 1 ? " coefficient has" : " coefficients have") + " no differences of order " +
+               std::to_string(*o.difference_order));
   if (c.law.name == "quadratic" && data_ && width && data_->has_auxiliary_matrix(c.law.matrix) &&
       data_->auxiliary_rows(c.law.matrix) == data_->auxiliary_columns(c.law.matrix) &&
       data_->auxiliary_rows(c.law.matrix) != *width)
     refuse(model_error_code::length_mismatch, at,
            "the matrix " + quoted(c.law.matrix) + " has " + std::to_string(data_->auxiliary_rows(c.law.matrix)) +
-               " rows for " + std::to_string(*width) + " coefficients",
+               (data_->auxiliary_rows(c.law.matrix) == 1 ? " row for " : " rows for ") + std::to_string(*width) +
+               (*width == 1 ? " coefficient" : " coefficients"),
            {}, {.column = c.law.matrix});
 
   if (c.joined_name.empty()) return;

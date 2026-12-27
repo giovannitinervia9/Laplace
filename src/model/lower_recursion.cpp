@@ -122,7 +122,7 @@ class recursion_reader {
     if (predictor < 0)
       refuse_recursion(model_error_code::unsupported_combination, of, {},
                        "it needs the score of " + quoted(name) + ", whose equation has no term linear in its coefficients",
-                       "Add `intercept_term()` to the equation of " + quoted(name));
+                       "Add a constant to the equation of " + quoted(name));
     for (std::size_t p = 0; p < parameters_.size(); ++p)
       if (static_cast<int>(p) != parameter && r_.predictors[p] == predictor)
         refuse_recursion(model_error_code::unsupported_combination, of, {},
@@ -161,7 +161,7 @@ class recursion_reader {
       if (names.empty())
         refuse_recursion(model_error_code::not_applicable, r_.levels[k].name, {},
                          "nothing moves the level: it has no lag of a score and none of a level",
-                         "Give it a lag in `score_of()` or in `level_of()`");
+                         "Give it a lag of a score or of a level");
       for (const auto& [name, equation] : *equations[k]) {
         if (std::ranges::find(names, name) == names.end())
           refuse_recursion(model_error_code::unknown_name, r_.levels[k].name, {},
@@ -294,7 +294,7 @@ std::optional<recursion_plan> plan_recursion(const model_content& m, const std::
   if (recursions > 1)
     refuse_recursion(model_error_code::unsupported_combination, {}, {},
                      "the model has " + std::to_string(recursions) + " score-driven recursions and the engine holds one",
-                     "Declare one with `score_driven()` and give it a level in each parameter");
+                     "Declare one recursion, with a level in each parameter");
   if (!m.recursions.empty()) reader.read(m.recursions.begin()->second);
   for (std::size_t p = 0; p < equations.size(); ++p)
     for (const model_term* t : equations[p])
@@ -303,7 +303,8 @@ std::optional<recursion_plan> plan_recursion(const model_content& m, const std::
         if (!t->held_values.empty() || !t->held_coefficients.empty())
           refuse_recursion(model_error_code::not_applicable, parameters[static_cast<std::size_t>(parameter)].name, {},
                            "its coefficients are held in their own equations",
-                           "Write `coefficient(\"kappa[1]\", intercept_term().hold(...))`");
+                           "Hold a coefficient in the recursion: give `kappa[1]`, for example, an equation whose constant is "
+                           "held");
         reader.read(*c, static_cast<int>(parameter));
       }
   return reader.finish(s.n_predictors);

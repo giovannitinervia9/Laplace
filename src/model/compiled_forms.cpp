@@ -39,11 +39,6 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
 
 [[noreturn]] void refuse(const distrib_catalogue_entry& entry, const distrib_form& form,
                          const engine::law_capabilities& needed) {
-  const std::string unit = law_unit_name(entry.name, form, needed);
-  const std::string remedy = entry.takes_margins ? std::string("Compile it with enter_copula_form() "
-                                                               "(laplace/model/register_copula.hpp)") :
-      (unit.empty() ? "Compile" : "Name the unit " + quoted(unit) + " in LAPLACE_LAW_UNITS and build again, or compile") +
-      " it with LAPLACE_REGISTER_LAW_FORM (laplace/model/register_law.hpp)";
   std::vector<std::string> own, same_form, any;  // the forms of this law; the laws that serve the request; those with a form
   engine::law_capabilities here;                 // what the asked form of this law does
   bool form_exists = false;
@@ -56,13 +51,14 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
       else if (law_capabilities_cover(f.capabilities, needed)) add_once(same_form, name);
     }
   }
-  const auto fail = [&](const std::string& sentence, const std::string& what_to_do) {
-    throw model_error(model_error_code::not_compiled, {}, sentence, what_to_do);
+  const auto fail = [&](const std::string& sentence) {
+    const std::string unit = entry.takes_margins ? "" : law_unit_name(entry.name, form, needed);
+    throw model_error(model_error_code::not_compiled, {.unit = unit}, sentence);
   };
-  if (any.empty()) fail("no law has a compiled form in this program", "Link the CMake target Laplace::compiled_laws");
+  if (any.empty()) fail("no law has a compiled form in this program");
   if (own.empty())
     fail(quoted(entry.name) + " has no compiled form in this program; the laws that have one are " +
-             listed_names(any, entry.name), remedy);
+             listed_names(any, entry.name));
   std::string sentence = quoted(entry.name) + " in the form " + quoted(form_text(form));
   if (form_exists)
     sentence += " is not compiled for " + asked_text(needed) + "; it is compiled for " +
@@ -71,13 +67,13 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
     sentence += " is not compiled; its compiled forms are " + listed_names(own, form_text(form));
   if (!same_form.empty())
     sentence += "; the laws compiled in that form for " + asked_text(needed) + " are " + listed_names(same_form, entry.name);
-  fail(sentence, remedy);
+  fail(sentence);
   std::abort();  // not reached
 }
 
-[[noreturn]] void not_verified(const std::string& sentence, std::string remedy) {
-  throw model_error(model_error_code::unsupported_combination, {}, sentence + ": not verified in this version",
-                    std::move(remedy));
+[[noreturn]] void not_verified(const std::string& sentence, std::string remedy, std::string unit = {}) {
+  throw model_error(model_error_code::unsupported_combination, {.unit = std::move(unit)},
+                    sentence + ": not verified in this version", std::move(remedy));
 }
 
 const distrib_compiled_form* compiled(const distrib_catalogue_entry& entry, const distrib_form& form,
@@ -182,8 +178,7 @@ compiled_form_choice find_compiled_form(const distrib_description& law, const co
     if (found && std::ranges::find(window_verified, entry.name) == std::end(window_verified))
       not_verified(quoted(entry.name) + " in the form " + quoted(form_text(form)) +
                        " is not compiled, and its form `windowed` in its place",
-                   "Name the unit " + quoted(law_unit_name(entry.name, form, needed)) +
-                       " in LAPLACE_LAW_UNITS and build again");
+                   {}, law_unit_name(entry.name, form, needed));
     if (found)
       choice.cost = "the form `windowed` in place of " + quoted(form_text(form)) +
                     " has no expected information and is slower";
