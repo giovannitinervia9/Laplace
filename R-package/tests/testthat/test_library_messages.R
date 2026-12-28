@@ -52,3 +52,28 @@ test_that("no sentence met in a fit has the inner words of the library", {
   expect_identical(grep(inner, said, value = TRUE, perl = TRUE), character(0))
   expect_no_match(laplace:::event_words, inner, perl = TRUE)
 })
+
+test_that("the facts of an error say what cannot be used together, and count what is too much", {
+  sentence_of <- function(...) {
+    errors <- lapply(list(...), function(e) c(list(code = e[[1L]], sentence = e[[2L]], data = e[[3L]])))
+    conditionMessage(error_of(laplace:::stop_library(errors)))
+  }
+  form <- list("not_compiled", "response: `student_t1` in the form `truncated` is not compiled", '{"missing_parts": ["truncated", "score_recursion"]}')
+  expect_match(
+    sentence_of(form),
+    "`student_t1_distrib()` cannot be used in `truncated_distrib()` and with `gas()` at the same time in this version of the package.", fixed = TRUE
+  )
+  equations <- list(
+    "capacity_exceeded", "the model needs 11 linear predictors and a chain of 4 states holds 8: 4 for `mu`, 4 for `sigma`, 3 for the states",
+    '{"counted": "linear_predictors", "needed": 11, "limit": 8}'
+  )
+  parameters <- list(
+    "capacity_exceeded", "the law of the response has 11 parameters, the weights of the components included, and a chain of 4 states holds 8",
+    '{"counted": "law_parameters", "needed": 11, "limit": 8}'
+  )
+  expect_identical(
+    sentence_of(parameters),
+    "the distrib of the response has 11 parameters, the probabilities of the states included, and at most 8 are possible with `hidden_markov_distrib()`."
+  )
+  expect_no_match(sentence_of(equations, parameters), "errors|11 parameters")
+})

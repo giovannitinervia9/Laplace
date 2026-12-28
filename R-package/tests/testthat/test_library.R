@@ -148,7 +148,7 @@ test_that("available_distribs() has a row for each distrib and says what is comp
     expect_message(d <- available_distribs(), "The column `compiled` is left out", fixed = TRUE)
   })
   expect_identical(names(d), c("distrib", "response", "parameters"))
-  built <- c("adjusted", "fixed", "hidden_markov", "inflated", "mixture", "transformed", "truncated")
+  built <- c("adjusted", "compile", "fixed", "hidden_markov", "inflated", "mixture", "transformed", "truncated")
   exported <- sub("_distrib$", "", grep("_distrib$", getNamespaceExports("laplace"), value = TRUE))
   expect_identical(d$distrib, sort(setdiff(exported, built), method = "radix"))
   expect_identical(d$parameters[d$distrib == "gamma1"], "mu, phi")

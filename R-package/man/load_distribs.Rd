@@ -18,6 +18,7 @@ Adds the distribs in a compiled library file to those that a model can be fitted
 \details{
 The compiled library of the package holds the forms that \code{\link{available_distribs}} lists.
 Other forms can be compiled into a separate file, which this function loads.
+Files that \code{\link{compile_distrib}} writes in its own folder are loaded without calling \code{load_distribs()}.
 Call \code{load_distribs()} in each R session before fitting a model that uses those distribs and before using a saved fit
 that uses them.
 
@@ -35,6 +36,6 @@ load_distribs(file = "laplace_laws.dll")
 }
 }
 \seealso{
-\code{\link{available_distribs}}, \code{\link{laplace}}, \code{\link{check_model}},
-\code{\link{laplace_model}}
+\code{\link{compile_distrib}}, \code{\link{available_distribs}}, \code{\link{laplace}},
+\code{\link{check_model}}, \code{\link{laplace_model}}
 }

@@ -10,7 +10,7 @@ in_words_of_r <- function(e) {
     e$sentence <- sub("a Box-Cox transform takes numbers above 0", "the Box-Cox transform exists only for numbers above 0", e$sentence)
     e$remedy <- "Leave out `box_cox_response()`, or add a constant to the column in the data, so that all its values are above 0"
   }
-  e <- fewer_equations(other_threads(unknown_in_library(e)))
+  e <- fewer_parameters(fewer_equations(other_threads(unknown_in_library(e))))
   for (part in intersect(c("sentence", "remedy"), names(e))) e[[part]] <- plain_words(e[[part]])
   e
 }
@@ -33,8 +33,13 @@ uses_of_forms <- c(
 not_available <- function(e) {
   e[c("parameter", "term")] <- NULL
   version <- " in this version of the package"
-  listed <- "`available_distribs()` lists what each distrib can be used for, and `load_distribs()` adds the distribs of a file"
   unit <- if (is.null(e$unit)) "" else e$unit
+  listed <- "`available_distribs()` lists what each distrib can be used for"
+  listed <- if (unit == "" || endsWith(unit, "-breakpoint") || !has_law_kit()) {
+    paste0(listed, ", and `load_distribs()` adds the distribs of a file")
+  } else {
+    paste0("`compile_distrib()` can make what is missing on this computer, from the same `model` and `data`. ", listed)
+  }
   if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
     e$sentence <- paste0(
       "a copula of ", paste0("`", strsplit(unit, "-", fixed = TRUE)[[1L]][-(1:2)], "_distrib()`", collapse = " and "),
@@ -47,7 +52,16 @@ not_available <- function(e) {
   count <- sub("^[a-z]*", "", kind)
   base <- if (kind %in% names(uses_of_forms)) kind else sub("[0-9]+$", "", kind)
   if (!base %in% names(uses_of_forms)) {
-    e$sentence <- paste0("the distrib of this model, with all that the model asks of it, cannot be fitted", version)
+    # no unit makes it, so what is missing is told from the facts of the error
+    asked <- uses_together[intersect(names(uses_together), unlist(error_facts(e)$missing_parts))]
+    law <- regmatches(e$sentence, regexec("^response: `([^`]+)`", e$sentence))[[1L]][2L]
+    e$sentence <- if (length(asked) > 0L && !is.na(law)) {
+      paste0(
+        function_of_law(law), " cannot be used ", paste(asked, collapse = " and "), if (length(asked) > 1L) " at the same time", version
+      )
+    } else {
+      paste0("the distrib of this model, with all that the model asks of it, cannot be fitted", version)
+    }
     e$remedy <- listed
     return(e)
   }
@@ -71,6 +85,18 @@ not_available <- function(e) {
   )
   e
 }
+
+# The parts that a form of the library lacks, by their codes: `missing_parts` of the facts of an error.
+uses_together <- c(
+  transformed = "in `transformed_distrib()`", truncated = "in `truncated_distrib()`", inflated = "in `inflated_distrib()`",
+  adjusted = "in `adjusted_distrib()`", windowed = "with a censored response, or with `entry` or `exit`", components = "in `mixture_distrib()`",
+  latent_classes = "in `mixture_distrib(by = ...)`", hidden_states = "in `hidden_markov_distrib()`", score_recursion = "with `gas()`",
+  smooth_of_value = "with `s(predictor_of(...))`", response_through_node = "with `box_cox_response()`",
+  break_points = "with break-points that change from group to group"
+)
+
+# The facts of an error, which the library gives as JSON.
+error_facts <- function(e) if (is.null(e$data)) list() else jsonlite::fromJSON(e$data)
 
 function_of_law <- function(law) {
   in_r <- ifelse(law %in% names(library_law_names), library_law_names[law], law)
@@ -124,13 +150,27 @@ fewer_equations <- function(e) {
     "break-points"
   }
   e$sentence <- paste0("the model has ", found[2L], " equations, and a model with ", model, " can have at most ", found[4L], ": ", found[5L])
-  if (grepl("between the components", paste(e$remedy))) {
+  if (grepl("between the components", toString(e$remedy))) {
     parameter <- regmatches(found[5L], gregexpr("(?<=for `)[a-z]+", found[5L], perl = TRUE))[[1L]]
     parameter <- parameter[length(parameter)]
     e$remedy <- paste0(
       "Give two components the same equation, for example `shared = list(c(\"", parameter, "[1]\", \"", parameter, "[2]\"))` in `laplace_model()`"
     )
   }
+  e
+}
+
+# "the law of the response has 11 parameters, the weights of the components included, and a chain of 4 states holds 8".
+fewer_parameters <- function(e) {
+  facts <- error_facts(e)
+  if (!identical(facts$counted, "law_parameters") || is.null(facts$needed) || is.null(facts$limit)) return(e)
+  states <- grepl("a chain of", e$sentence, fixed = TRUE)
+  mixture <- grepl("weights of the components", e$sentence, fixed = TRUE)
+  e$sentence <- paste0(
+    "the distrib of the response has ", facts$needed, " parameters",
+    if (states) ", the probabilities of the states included" else if (mixture) ", the probabilities of the components included",
+    ", and at most ", facts$limit, " are possible", if (states) " with `hidden_markov_distrib()`"
+  )
   e
 }
 

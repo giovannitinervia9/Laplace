@@ -101,7 +101,7 @@ test_that("univariate_laws and *_distrib() match distrib_catalogue.txt", {
 
 test_that("exported *_distrib functions match the catalogue", {
   cat_laws <- parse_catalogue(test_path("distrib_catalogue.txt"))
-  exported <- grep("_distrib$", getNamespaceExports("laplace"), value = TRUE)
+  exported <- setdiff(grep("_distrib$", getNamespaceExports("laplace"), value = TRUE), "compile_distrib")
   expected <- c(paste0(names(cat_laws), "_distrib"), "fixed_distrib", "transformed_distrib", "truncated_distrib",
                 "inflated_distrib", "adjusted_distrib", "mixture_distrib", "hidden_markov_distrib",
                 "mvgaussian1_distrib", "mvgaussian2_distrib", "mvstudent_t1_distrib", "mvstudent_t2_distrib",

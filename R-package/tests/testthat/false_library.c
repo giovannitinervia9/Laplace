@@ -33,6 +33,7 @@ int laplace_error_count(void) { return 0; }
 int laplace_error_at(int i, laplace_error* e) { (void)i, (void)e; return LAPLACE_INVALID_ARGUMENT; }
 const char* laplace_error_name(int code) { return code == LAPLACE_INTERNAL_ERROR ? "internal_error" : ""; }
 const char* laplace_error_unit(int i) { (void)i; return ""; }
+const char* laplace_error_data(int i) { (void)i; return "{}"; }
 int laplace_start(int n) { (void)n; return 0; }
 int laplace_threads(void) { return 1; }
 int laplace_tables_count(const laplace_tables* t) { (void)t; return 0; }
@@ -41,6 +42,8 @@ int laplace_table_column(const laplace_tables* t, int i, int64_t j, laplace_colu
 void laplace_tables_free(laplace_tables* t) { (void)t; }
 int laplace_catalogue(laplace_tables** o) { *o = NULL; return 0; }
 int laplace_load_laws(const char* f, laplace_tables** o) { (void)f; *o = NULL; return 0; }
+int laplace_read_law_library(const char* f, laplace_tables** o) { (void)f; *o = NULL; return 0; }
+int laplace_law_unit_source(const char* u, laplace_tables** o) { (void)u; *o = NULL; return 0; }
 
 int laplace_data_create(laplace_data** o) { *o = calloc(1, sizeof **o); ++live_data; return 0; }
 int laplace_data_add_column(laplace_data* d, const char* n, const laplace_array* v) { (void)n, (void)v; ++d->columns; return 0; }

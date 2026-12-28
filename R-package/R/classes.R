@@ -202,6 +202,12 @@ summary_class <- S7::new_class(
   )
 )
 
+linear_combination_class <- S7::new_class(
+  "laplace_linear_combination",
+  package = NULL,
+  properties = list(table = S7::class_data.frame, joint = S7::class_data.frame)
+)
+
 device_class <- S7::new_class("laplace_device", parent = option_class, package = NULL)
 covariance_class <- S7::new_class("laplace_covariance", parent = option_class, package = NULL)
 test_class <- S7::new_class("laplace_test", parent = option_class, package = NULL)

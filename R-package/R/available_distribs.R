@@ -24,8 +24,8 @@
 #'   parameter names separated by commas. The column `compiled` lists the compiled CPU forms separated by commas, or
 #'   `""` when no form is compiled. When the compiled library cannot be found, the `compiled` column is omitted and a
 #'   message is shown.
-#' @seealso \code{\link{load_distribs}}, \code{\link{laplace_model}}, \code{\link{laplace}},
-#'   \code{\link{gaussian1_distrib}}
+#' @seealso \code{\link{compile_distrib}}, \code{\link{load_distribs}}, \code{\link{laplace_model}},
+#'   \code{\link{laplace}}, \code{\link{gaussian1_distrib}}
 #' @examples
 #' available_distribs()
 #' @export

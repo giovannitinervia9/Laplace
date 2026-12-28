@@ -4,6 +4,7 @@
 #'
 #' The compiled library of the package holds the forms that \code{\link{available_distribs}} lists.
 #' Other forms can be compiled into a separate file, which this function loads.
+#' Files that \code{\link{compile_distrib}} writes in its own folder are loaded without calling `load_distribs()`.
 #' Call `load_distribs()` in each R session before fitting a model that uses those distribs and before using a saved fit
 #' that uses them.
 #'
@@ -18,8 +19,8 @@
 #' @param file Path to the compiled library file. Directories and paths that do not exist are refused.
 #'
 #' @return The normalized path of the file, invisibly.
-#' @seealso \code{\link{available_distribs}}, \code{\link{laplace}}, \code{\link{check_model}},
-#'   \code{\link{laplace_model}}
+#' @seealso \code{\link{compile_distrib}}, \code{\link{available_distribs}}, \code{\link{laplace}},
+#'   \code{\link{check_model}}, \code{\link{laplace_model}}
 #' @examples
 #' \dontrun{
 #' load_distribs(file = "laplace_laws.dll")

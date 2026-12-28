@@ -19,7 +19,7 @@
 
 #define FUNCTIONS(X) \
   X(laplace_interface_version) X(laplace_library_version) X(laplace_device) X(laplace_last_error) X(laplace_error_count) \
-  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_start) X(laplace_load_laws) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
+  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_error_data) X(laplace_start) X(laplace_load_laws) X(laplace_read_law_library) X(laplace_law_unit_source) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
   X(laplace_table_column) X(laplace_tables_free) X(laplace_catalogue) X(laplace_data_create) \
   X(laplace_data_add_column) X(laplace_data_add_factor) X(laplace_data_add_matrix) X(laplace_data_add_sparse_matrix) \
   X(laplace_data_add_auxiliary_matrix) X(laplace_data_free) X(laplace_check) X(laplace_simulate) X(laplace_fit) X(laplace_query) \
@@ -109,22 +109,23 @@ static SEXP named_list(int count, const char* const* names) {
 /* The errors that the last function of the library left, as a list of class `library_errors`; `code` is a name. To be called before any other
  * function of the library that returns a code. */
 static SEXP library_errors(int code) {
-  static const char* const names[] = {"code", "sentence", "remedy", "parameter", "term", "column", "level", "unit", "row"};
+  static const char* const names[] = {"code", "sentence", "remedy", "parameter", "term", "column", "level", "unit", "data", "row"};
   const int count = lib.laplace_error_count();
   SEXP out = PROTECT(Rf_allocVector(VECSXP, count ? count : 1));
   Rf_setAttrib(out, R_ClassSymbol, Rf_mkString("library_errors"));
   for (int i = 0; i < LENGTH(out); ++i) {
     laplace_error e = {code, "", lib.laplace_last_error(), "", "", "", "", "", 0};
     if (count) lib.laplace_error_at(i, &e);
-    SEXP one = named_list(9, names);
+    SEXP one = named_list(10, names);
     SET_VECTOR_ELT(out, i, one);
     char number[24];
     snprintf(number, sizeof number, "number_%d", e.code);
     const char* const name = lib.laplace_error_name(e.code); /* empty for a code that this library does not know */
     SET_VECTOR_ELT(one, 0, Rf_mkString(*name ? name : number));
-    const char* const parts[] = {e.sentence, e.remedy, e.parameter, e.term, e.column, e.level, count ? lib.laplace_error_unit(i) : ""};
-    for (int k = 0; k < 7; ++k) SET_VECTOR_ELT(one, k + 1, texts(1, parts + k));
-    SET_VECTOR_ELT(one, 8, Rf_ScalarReal((double)e.row));
+    const char* const parts[] = {e.sentence, e.remedy, e.parameter, e.term, e.column, e.level, count ? lib.laplace_error_unit(i) : "",
+                                 count ? lib.laplace_error_data(i) : "{}"};
+    for (int k = 0; k < 8; ++k) SET_VECTOR_ELT(one, k + 1, texts(1, parts + k));
+    SET_VECTOR_ELT(one, 9, Rf_ScalarReal((double)e.row));
   }
   UNPROTECT(1);
   return out;
@@ -502,16 +503,33 @@ SEXP start_library(SEXP threads) {
   return code ? library_errors(code) : Rf_ScalarInteger(lib.laplace_threads());
 }
 
-/* Adds the forms of a library of compiled laws: a list of data frames, with a sentence for each form. */
-SEXP load_laws(SEXP file) {
-  need_library();
+/* The tables that a function of the library makes from one text. */
+static SEXP tables_from(int (*make)(const char*, laplace_tables**), SEXP text) {
   SEXP pointer = PROTECT(pointer_with(free_tables));
   laplace_tables* tables = NULL;
-  const int code = lib.laplace_load_laws(Rf_translateCharUTF8(STRING_ELT(file, 0)), &tables);
+  const int code = make(Rf_translateCharUTF8(STRING_ELT(text, 0)), &tables);
   R_SetExternalPtrAddr(pointer, tables);
   SEXP out = code ? library_errors(code) : data_frames(pointer);
   UNPROTECT(1);
   return out;
+}
+
+/* Adds the forms of a library of compiled laws: a list of data frames, with a sentence for each form. */
+SEXP load_laws(SEXP file) {
+  need_library();
+  return tables_from(lib.laplace_load_laws, file);
+}
+
+/* What such a library holds, without loading it. */
+SEXP read_law_library(SEXP file) {
+  need_library();
+  return tables_from(lib.laplace_read_law_library, file);
+}
+
+/* The C++ source of a unit of compiled laws. */
+SEXP law_unit_source(SEXP unit) {
+  need_library();
+  return tables_from(lib.laplace_law_unit_source, unit);
 }
 
 /* ---------------------------------------------------------------- registration */
@@ -526,6 +544,8 @@ static const R_CallMethodDef entries[] = {{"open_library", (DL_FUNC)&open_librar
                                           {"read_fit", (DL_FUNC)&read_fit, 1},
                                           {"start_library", (DL_FUNC)&start_library, 1},
                                           {"load_laws", (DL_FUNC)&load_laws, 1},
+                                          {"read_law_library", (DL_FUNC)&read_law_library, 1},
+                                          {"law_unit_source", (DL_FUNC)&law_unit_source, 1},
                                           {NULL, NULL, 0}};
 
 void R_init_laplace(DllInfo* dll) {

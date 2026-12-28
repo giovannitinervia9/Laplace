@@ -39,6 +39,6 @@ reports that the form is not compiled and \code{\link{laplace}} cannot fit it.
 available_distribs()
 }
 \seealso{
-\code{\link{load_distribs}}, \code{\link{laplace_model}}, \code{\link{laplace}},
-\code{\link{gaussian1_distrib}}
+\code{\link{compile_distrib}}, \code{\link{load_distribs}}, \code{\link{laplace_model}},
+\code{\link{laplace}}, \code{\link{gaussian1_distrib}}
 }

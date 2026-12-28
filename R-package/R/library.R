@@ -65,7 +65,10 @@ from_library <- function(answer, where = NULL) {
 }
 
 stop_library <- function(errors, where = NULL) {
-  errors <- lapply(errors, function(e) e[!vapply(e, function(v) identical(v, "") || identical(v, 0), logical(1L))])
+  # too many equations and too many parameters are one fault, told once
+  counted <- vapply(errors, function(e) toString(error_facts(e)$counted), "")
+  if ("linear_predictors" %in% counted) errors <- errors[counted != "law_parameters"]
+  errors <- lapply(errors, function(e) e[!vapply(e, function(v) identical(v, "") || identical(v, "{}") || identical(v, 0), logical(1L))])
   shown <- vapply(errors[seq_len(min(length(errors), 10L))], library_sentence, "")
   if (length(errors) > 1L) {
     shown <- paste0(seq_along(shown), ". ", gsub("\n", "\n   ", shown, fixed = TRUE))
@@ -124,6 +127,7 @@ stored_as_double <- function(x) {
 start_library <- function(threads = 0L) {
   need_library()
   threads <- from_library(.Call(C_start_library, as.integer(threads)))
+  if (!isTRUE(library_state$started)) load_compiled_laws()
   library_state$started <- TRUE
   load_waiting_laws()
   threads
