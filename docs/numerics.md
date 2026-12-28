@@ -25030,3 +25030,24 @@ V_ab = M[m_a, m_b] + 1/2 sum_k M[m_a, m_b, r_k, r_k] - 1/2 sum_kl M[m_a, r_k, r_
 **Time**, rough, because the machine was in use: 40 subjects of 18 rows, two changes of slope, five searched entries and five integrated coefficients, 4 threads: 1.6 s, 4 times one gradient of the criterion; the differences took ten gradients, and one more to come back. The fit takes 130 s, against 149 s, and ends at the same value, -506.9554.
 
 **Chosen.** The covariance matrix of the estimates, and the curvature that decides whether an entry is at a limit, take these derivatives. The differences are gone from the code.
+
+## Second derivatives of the log-density of a subject with random break-points by weighted points (2026-12-28)
+
+**What.** `break_point_points_log_density_second()` gives the second derivatives of the log-density of a subject, by weighted points, along pairs of directions: a direction is a change of the offset of the predictors, of the constant part of the effects and of the parameters of their law. `break_point_subjects::second_derivatives()` has now both routes, and the fit takes no differences of the gradient any more. Any law of the effects, response and number of break-points that the route takes.
+
+**How.** The points stay where they are, in the units of the effects, so the point where a slope changes and the step of a jump do not move and every second derivative exists. With q_r the logarithm of the term of point r and w_r its weight, the derivative in a and b is the covariance under w of the first derivatives of q plus the mean of its second derivatives. One pass gives the weights and one the averages. The second derivatives of the rows are averaged row by row before they meet the directions, and products of pairs of directions are made at a point only for the covariance. For an effect that hardly varies, whose first derivative is averaged through the rows, one derivative goes through the rows and the other through the law, and the matrix is made symmetric: this is the matrix that the differences gave, so the reliability of the standard errors by points is what it was.
+
+**Against mpmath, 60 digits** (`tools/reference/engine_break_point_points_second.py`; central differences with a step of 1e-15 of the logarithm of the mean over seven given points, four directions; changes of slope, jumps, both, two sets, changes without a law; Poisson rows, and Gaussian rows with two predictors), relative to the largest: within 6.4e-16.
+
+**The whole matrix against differences of the gradient, the points held**, of the fourth order with a step of 1e-3, relative to the largest entry: within 4.2e-10, for changes of slope and jumps, one and two break-points, random and common changes, one covariance matrix for all the effects, effects that hardly vary, and two terms with gamma effects coupled to the level. The parameters are those of the choice of the points and others 0.05 away.
+
+**Time**, 40 subjects with 18 rows, Gaussian rows and effects, 10 entries, 4 threads, rough, because the machine was in use; central differences take 20 gradients:
+
+| break-points | points | gradient, s | second derivatives, s | in gradients, two runs |
+| --- | --- | --- | --- | --- |
+| 1 | 1024 | 0.012 | 0.021 | 1.7, 1.6 |
+| 1 | 4096 | 0.051 | 0.085 | 1.7, 1.5 |
+| 2 | 1024 | 0.021 | 0.035 | 1.7, 1.7 |
+| 2 | 4096 | 0.091 | 0.149 | 1.6, 1.7 |
+
+**Open.** Two choices of the points still give two matrices, and by points these are not reliable where a position hardly varies among the subjects. The restricted likelihood stays refused by weighted points.

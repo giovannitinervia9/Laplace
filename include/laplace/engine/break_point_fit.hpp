@@ -459,24 +459,9 @@ class search {
     for (std::size_t a = 0; a < A; ++a) M_[a * A + a] = held_[a] == 0.0 && !fixed_[a] ? 1.0 : 0.0;
   }
 
-  // Exact by merged histories, central differences of the gradient by points.
   vec second_derivatives(const vec& u) {
-    const std::size_t A = u.size();
-    vec H(A * A);
-    if (c_.second_derivatives(view(u), H.data())) return H;
-    c_.hold_points(true);
-    for (std::size_t a = 0; a < A; ++a) {
-      if (fixed_[a]) continue;
-      const double h = 1e-4 * std::max(1.0, std::abs(u[a]));
-      optimizers::optimizer_vector up("g", A), down("g", A);
-      vec w = u;
-      w[a] = u[a] + h;
-      (void)c_.value_gradient(view(w), up);
-      w[a] = u[a] - h;
-      (void)c_.value_gradient(view(w), down);
-      for (std::size_t b = 0; b < A; ++b) H[a * A + b] = (up(b) - down(b)) / (2.0 * h);
-    }
-    c_.hold_points(false);
+    vec H(u.size() * u.size());
+    c_.second_derivatives(view(u), H.data());
     return H;
   }
 

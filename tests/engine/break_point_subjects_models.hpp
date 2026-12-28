@@ -14,6 +14,7 @@
 #include <laplace/pdmat/diagonal.hpp>
 #include <laplace/pdmat/unstructured.hpp>
 #include <laplace/penalty/distrib_penalty.hpp>
+#include <laplace/penalty/normal_score_penalty.hpp>
 
 #include <Kokkos_Core.hpp>
 
@@ -164,6 +165,37 @@ inline fixture one_covariance(le::break_point_kind kind) {
   const host_vector c(f.u.begin() + 4, f.u.end());
   f.u = {-0.5, 0.2, -0.4, 0.15, -0.1, -0.7, 0.05, 0.03, -0.02, -1.6};
   f.u.insert(f.u.end(), c.begin(), c.end());
+  return f;
+}
+
+// Two terms: a change of slope in the mean with gamma effects coupled to the level of the subject, and a jump in
+// the logarithm of the standard deviation whose size is the same for every subject.
+inline fixture two_terms() {
+  fixture f = make_units(5, 4, 5, 2);
+  le::row_model_spec& s = f.spec;
+  const host_vector one(s.group.size(), 1.0);
+  s.design = {le::design_column(0, one, 0), le::design_column(0, f.z, 1), le::design_column(1, one, 2),
+              le::design_group_effect(s, 0, one, 2)};
+  s.nodes = {log_link(1)};
+  s.param_value = {0, 2};
+  s.weight.assign(one.size(), 1.0);
+  for (std::size_t i = 0; i < one.size(); ++i) s.weight[i] = 0.5 + 0.1 * static_cast<double>(i % 7);
+  le::break_point_term slope, jump;
+  slope.z = jump.z = f.z;
+  slope.group_effect = {0, 3};
+  jump.kind = le::break_point_kind::jump;
+  jump.predictor = 1;
+  jump.group_effect = {-1, 1};
+  jump.constants = {{0, 3, f.w}, {0, 3, {}}, {1, 4, {}}};
+  f.terms = {slope, jump};
+  const lpen::normal_score_penalty<coupling, g1, ga, ga> law(coupling(lpd::ar1_pdmat(3)), g1{0, 1}, ga{1, 1}, ga{1, 1});
+  const lpen::distrib_penalty<independent> position{independent(lpd::diagonal_pdmat(1))};
+  f.laws = {le::make_penalty_term(law, replicates(s, {2, 0, 3}), {-1, 0, 1, 2, 3, 4, 5}, {0, 0, 0, 0, 0, 0, 0}),
+            le::make_penalty_term(position, replicates(s, {1}), {6})};
+  const le::penalty_hyperparameter free{}, positive{lb::scalar_bijector{lb::scalar_bijector_map::log}};
+  f.hyper = {positive, positive, positive, positive, positive, free, free};
+  f.u = {std::log(0.6), std::log(0.6), std::log(0.3), std::log(4.0), std::log(0.05), 0.4, std::log(0.8),
+         1.0, 0.1, -0.1, 0.5, 5.5};
   return f;
 }
 

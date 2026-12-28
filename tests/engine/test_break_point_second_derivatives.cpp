@@ -31,7 +31,7 @@ comparison compare(const fixture& f) {
   c.place_points(to_view(f.u));
   const std::size_t A = f.u.size();
   host_vector H(A * A);
-  REQUIRE(c.second_derivatives(to_view(f.u), H.data()));
+  c.second_derivatives(to_view(f.u), H.data());
   comparison out;
   for (const double v : H) out.largest = std::max(out.largest, std::abs(v));
   constexpr double h = 1e-3;
@@ -103,16 +103,4 @@ TEST_CASE("break_point_subjects: exact second derivatives with two break-points"
     MESSAGE("MEASURE two kind " << static_cast<int>(kind) << " error " << d.error << " of " << d.largest);
     CHECK(d.error < bound);
   }
-}
-
-TEST_CASE("break_point_subjects: by weighted points there are no exact second derivatives" * doctest::skip(on_device)) {
-  const fixture f = gaussian_model(le::break_point_kind::slope, 1);
-  const le::row_model m = le::build_row_model(f.spec, 2, 4);
-  le::break_point_subjects_options o;
-  o.route = le::break_point_route::weighted_points;
-  o.n_points = 64;
-  le::break_point_subjects<distribs> c(m, f.terms, f.laws, f.hyper, o);
-  host_vector H(f.u.size() * f.u.size(), 7.0);
-  CHECK_FALSE(c.second_derivatives(to_view(f.u), H.data()));
-  CHECK(H[0] == 7.0);
 }

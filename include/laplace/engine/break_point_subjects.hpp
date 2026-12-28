@@ -9,6 +9,7 @@
 #include <laplace/engine/break_point_positions_third.hpp>
 #include <laplace/engine/break_point_nodes.hpp>
 #include <laplace/engine/break_point_weighted_points.hpp>
+#include <laplace/engine/break_point_weighted_points_second.hpp>
 #include <laplace/engine/penalty_term.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/row_model.hpp>
@@ -503,23 +504,30 @@ class break_point_subjects {
   }
 
   /**
-   * \brief Second derivatives of the value at `u`, exact, for the route `merged_histories`; the nodes are held.
+   * \brief Second derivatives of the value at `u`, exact; the nodes or the points are held.
    *
    * The change of the prior law and of the rows of each subject along every entry of `u` is a direction of
-   * break_point_positions_log_density_second(); to the pairs of directions it adds the gradient times the second
-   * derivatives of the law and of the variances of the rows in the two entries.
+   * break_point_positions_log_density_second() by merged histories, and of break_point_points_log_density_second() by
+   * weighted points; to the pairs of directions it adds the gradient times the second derivatives of what moves in a
+   * curved way. By points the derivative of an effect of carried() goes first through the rows and then through the law:
+   * the matrix is the one of the differences of the gradient after `hold_points(true)`, made symmetric.
    * \param u Outer vector.
    * \param H Output, n_outer() by n_outer(), symmetric; quiet NaN where the value is not finite.
-   * \return Whether the route has them; by weighted points `H` is not written.
    */
-  bool second_derivatives(const optimizers::optimizer_point& u, double* H) {
-    if (options_.route != break_point_route::merged_histories) return false;
+  void second_derivatives(const optimizers::optimizer_point& u, double* H) {
+    const bool points = options_.route == break_point_route::weighted_points;
     if (!placed_) detail_break_point_subjects::refuse("place_points() comes before the second derivatives");
     vec d1(hyper_.size()), d2(hyper_.size());
     for (std::size_t a = 0; a < d1.size(); ++a) d1[a] = hyper_[a].map.inverse_d1(u(a)), d2[a] = hyper_[a].map.inverse_d2(u(a));
     seconds_.assign(subjects_.size(), {});
     second_at_.assign(u.data(), u.data() + n_outer());
-    run(u, [&](worker& w, int g) { subject_second_derivatives(w, g, d1.data(), d2.data(), seconds_[static_cast<std::size_t>(g)]); });
+    run(u, [&](worker& w, int g) {
+      subject_second& out = seconds_[static_cast<std::size_t>(g)];
+      if (points)
+        subject_second_by_points(w, g, d1.data(), d2.data(), out);
+      else
+        subject_second_derivatives(w, g, d1.data(), d2.data(), out);
+    });
     const std::size_t A = static_cast<std::size_t>(n_outer());
     std::fill(H, H + A * A, 0.0);
     bool finite = true;
@@ -531,7 +539,6 @@ class break_point_subjects {
     for (std::size_t a = 0; a < A; ++a)
       for (std::size_t b = 0; b <= a; ++b)
         H[b * A + a] = H[a * A + b] = finite ? H[a * A + b] : std::numeric_limits<double>::quiet_NaN();
-    return true;
   }
 
   /**
@@ -1758,6 +1765,81 @@ class break_point_subjects {
         }
         out.finite = std::isfinite(v);
       }
+    });
+  }
+
+  // The same by weighted points, held where they are.
+  void subject_second_by_points(worker& w, int g, const double* map_d1, const double* map_d2, subject_second& out) {
+    const row_model_view& M = view();
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    if (s.n_rows == 0) return;
+    const law_type law = law_of(s, w);
+    const std::size_t A = static_cast<std::size_t>(n_outer()), H0 = hyper_.size(), R = static_cast<std::size_t>(M.R);
+    const std::size_t n = static_cast<std::size_t>(s.n_rows), D = static_cast<std::size_t>(dim_), T = static_cast<std::size_t>(s.n_theta);
+    vec eta(A * n * R, 0.0), move(A * D, 0.0), theta(A * T, 0.0);
+    std::vector<char> reads(A, 0);
+    for (std::size_t k = 0; k < s.pieces.size(); ++k) {
+      const auto& source = penalties_[static_cast<std::size_t>(s.term[k])].theta_source;
+      for (std::size_t j = 0; j < source.size(); ++j)
+        if (source[j] >= 0) {
+          const std::size_t a = static_cast<std::size_t>(source[j]);
+          theta[a * T + static_cast<std::size_t>(s.pieces[k].theta) + j] = map_d1[a];
+          reads[a] = 1;
+        }
+    }
+    const auto shift = [&](int coefficient, int effect, double value) {
+      const std::size_t a = H0 + static_cast<std::size_t>(coefficient);
+      move[a * D + static_cast<std::size_t>(effect)] += value;
+      if (value != 0.0) reads[a] = 1;
+    };
+    for (int e = 0; e < M.width; ++e) {
+      const shared_part& p = shared_part_of(g, e);
+      if (p.effect >= 0) {
+        shift(p.coefficient, p.effect, p.value);
+        continue;
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        const int row = s.first + static_cast<int>(k), q = M.design_slot(row, e);
+        if (q < 0 || q >= M.n_global) continue;
+        const std::size_t a = H0 + static_cast<std::size_t>(q);
+        eta[(a * n + k) * R + static_cast<std::size_t>(M.entry_predictor(e))] += M.design_value(row, e);
+        reads[a] = 1;
+      }
+    }
+    int at = n_effects_;
+    for (const auto& t : terms_) {
+      for (const auto& k : t.constants)
+        shift(k.coefficient, at + k.effect, k.value.empty() ? 1.0 : k.value[static_cast<std::size_t>(g)]);
+      at += static_cast<int>(t.group_effect.size());
+    }
+    for (std::size_t a = 0; a < A; ++a)
+      if (reads[a] != 0) out.entry.push_back(a);
+    const std::size_t m = out.entry.size(), N = static_cast<std::size_t>(options_.n_points);
+    for (std::size_t i = 0; i < m; ++i)  // the entries that the subject reads, one after another
+      for (const auto& [v, size] : {std::pair<vec*, std::size_t>{&eta, n * R}, {&move, D}, {&theta, T}})
+        std::copy_n(v->begin() + static_cast<std::ptrdiff_t>(out.entry[i] * size), size, v->begin() + static_cast<std::ptrdiff_t>(i * size));
+    out.value.assign(m * (m + 1) / 2, 0.0);
+    const break_point_points_directions along{static_cast<int>(m), eta.data(), move.data(), theta.data()};
+    std::fill(w.carry.begin(), w.carry.end(), 0.0);
+    with_rows(s, [&](const auto& rows) {
+      vec work(break_point_points_second_work_size(design(s, w, true), law, options_.n_points, static_cast<int>(m)));
+      vec d_theta(T), second(out.value.size());
+      const auto add = [&](double sign, const break_point_design& d, const vec& points, const vec& log_g) {
+        const std::size_t first = static_cast<std::size_t>(g) * N;
+        const break_point_points_result r =
+            break_point_points_log_density_second(d, rows, law, typename law_type::state_type{}, options_.n_points, &points[first * D], &log_g[first],
+                                                  along, d_theta.data(), second.data(), work.data());
+        out.finite = out.finite && std::isfinite(r.log_density);
+        for (std::size_t i = 0, q = 0; i < m; ++i)
+          for (std::size_t j = 0; j <= i; ++j, ++q) out.value[q] += sign * second[q];
+        for (std::size_t i = 0; i < m && out.entry[i] < H0; ++i) {
+          const std::size_t a = out.entry[i];
+          for (std::size_t t = 0; t < T; ++t)
+            if (theta[i * T + t] != 0.0) out.value[i * (i + 1) / 2 + i] += sign * map_d2[a] * d_theta[t];
+        }
+      };
+      add(1.0, design(s, w, true), points_, log_g_);
+      if (ordered_) add(-1.0, design(s, w, false), order_points_, order_log_g_);
     });
   }
 

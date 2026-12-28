@@ -299,7 +299,7 @@ LAPLACE_HD std::size_t break_point_points_work_size(const break_point_design& s,
  * has a kink where a point crosses a row, and a step of the weight of one point where two positions change order; the
  * gradient has the average of these steps, from the weight of the points within `s.gap` of the edge. With `s.carry`
  * zero the points stay, and the differences of the gradient are the second derivatives of the integral, kinks
- * included.
+ * included, which break_point_points_log_density_second() gives exactly.
  *
  * The value is the integral over the ordered break-points; subtract the log-probability of the order, the same
  * function with `n_rows` 0, for a law restricted to it.

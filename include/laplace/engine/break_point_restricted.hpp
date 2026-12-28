@@ -75,7 +75,7 @@ class restricted_likelihood {
     if (!std::isfinite(f0)) return false;
 
     vec all(A * A), H(p * p);
-    if (!c_.second_derivatives(as_view(u_), all.data())) return false;
+    c_.second_derivatives(as_view(u_), all.data());
     for (std::size_t i = 0; i < p; ++i)
       for (std::size_t j = 0; j < p; ++j) H[i * p + j] = all[static_cast<std::size_t>(integrated_[i]) * A + static_cast<std::size_t>(integrated_[j])];
 
@@ -412,7 +412,7 @@ class restricted_likelihood {
     const std::size_t p = integrated_.size();
     H_.resize(A * A);
     const vec& H = H_;
-    if (!c_.second_derivatives(as_view(x), H_.data())) return false;
+    c_.second_derivatives(as_view(x), H_.data());
     J.assign(p * A, 0.0);
     for (std::size_t k = 0; k < p; ++k)
       for (std::size_t i = 0; i < p; ++i)

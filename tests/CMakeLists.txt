@@ -777,6 +777,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_positions_third.cpp
   engine/test_break_point_positions_fourth.cpp
   engine/test_break_point_second_derivatives.cpp
+  engine/test_break_point_second_derivatives_points.cpp
+  engine/test_break_point_points_second.cpp
   engine/test_break_point_interval_statistics.cpp
   engine/test_break_point_moments.cpp
   engine/test_break_point_scan.cpp
