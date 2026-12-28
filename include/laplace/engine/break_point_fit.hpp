@@ -1366,6 +1366,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     double inside = at, r_inside = 0.0, outside = std::numeric_limits<double>::quiet_NaN(), r_outside = 0.0;
     bool compared = false, beyond = false, found = false;
     double again = std::numeric_limits<double>::quiet_NaN();  // the loss of a search at t that did not settle
+    double reached = std::numeric_limits<double>::quiet_NaN();  // the likelihood ratio at the limit
     bool open = false;
     vec along = v;
     bool doubtful = false;  // whether the search at `outside` did not settle: its loss may be too large
@@ -1433,7 +1434,10 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
         for (std::size_t a = 0; a < A; ++a) slope += sign * v[a] * g(a);
         const double step = slope > 0.0 && r > 4.0 * close ? (target - r) * r / slope : std::numeric_limits<double>::quiet_NaN();
         if (near) {
-          L.value = std::isfinite(step) ? t + sign * step : t;
+          // The last bit by the slope, unless it is long: the profile is then flat here and rises in a step elsewhere.
+          const bool short_step = std::abs(step) < 0.25 * std::abs(t - out.estimate);
+          L.value = short_step ? t + sign * step : t;
+          reached = short_step ? target * target : 2.0 * L.loss;
           found = best.settled || std::abs(L.loss - again) < noise;  // with points a second search from there may only agree
           again = L.loss;
           if (!found) L.value = std::numeric_limits<double>::quiet_NaN();
@@ -1474,7 +1478,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     }
     L.state = open ? break_point_limit_state::open : found ? break_point_limit_state::found
               : L.searches < 12 ? break_point_limit_state::failed : break_point_limit_state::searches_ran_out;
-    L.likelihood_ratio = found ? target * target : open ? 2.0 * L.loss : std::numeric_limits<double>::quiet_NaN();
+    L.likelihood_ratio = found ? reached : open ? 2.0 * L.loss : std::numeric_limits<double>::quiet_NaN();
     if (lrt) {
       if (open)
         out.message += " The data give no " + where + " limit: at " + number(end) + ", the end of the range, the log-likelihood is only " +

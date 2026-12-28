@@ -227,3 +227,18 @@ TEST_CASE("fit: after-fit functions refused for a model with a break-point term"
   refused([&] { (void)f.degrees_of_freedom_table(); });
   refused([&] { (void)lm::profile(f, d.table, {"sigma"}); });
 }
+
+TEST_CASE("fit: the limits of a position lie on their sides where the log-likelihood is almost flat between the rows") {
+  // The standard deviation of the position goes to 0, so the profile of its average is nearly a step function.
+  const jump_data d = simulate_jumps(
+      8, 8, 1007, [](et::rng& r, double eta) { return eta + 0.6 * r.norm(); }, 1.0, 1.0, 5.0, 1.0);
+  const lm::fitted_model f = lm::fit(jump_model(lm::named_distrib("gaussian1")), table_of(d));
+  const lm::result_table& t = f.break_point_table();
+  const auto value = [&](const char* name) { return t.numbers(name)[0]; };
+  MESSAGE("MEASURE flat profile: " << value("lower") << " " << value("position") << " " << value("upper"));
+  CHECK(value("position") == doctest::Approx(5.49).epsilon(0.01));
+  CHECK((value("lower") < value("position") || std::isnan(value("lower"))));
+  CHECK((value("upper") > value("position") || std::isnan(value("upper"))));
+  CHECK((value("lower") >= 0.0 || std::isinf(value("lower")) || std::isnan(value("lower"))));
+  CHECK((value("upper") <= 10.0 || std::isinf(value("upper")) || std::isnan(value("upper"))));
+}

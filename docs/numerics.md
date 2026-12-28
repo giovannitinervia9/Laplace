@@ -24942,3 +24942,9 @@ No fit failed. Over all the 28 lines together the time is 1.38 times that of bef
 **Chosen.** The restricted likelihood is no longer refused with two break-points by merged histories, and is the default there, as with one. It stays refused by weighted points.
 
 **Open.** The covariance matrix of the estimates still takes differences of this gradient in the entries that are searched.
+
+## The last step of the limit of a break-point's position (2026-12-28)
+
+**What.** The search of a likelihood ratio limit holds the average position at trial values. Where the root of the ratio is within 0.05 of its target it added a last step, (target - r) r / slope, with the slope of the profile at that value. With a jump whose position hardly varies among the subjects the profile is nearly flat between the rows and rises in steps at them, so the slope can be almost 0 and the step of any length and sign.
+
+**The case.** 8 subjects of 8 rows, one jump, seed 1007, the standard deviation of the position going to 0, estimate 5.49: the lower limit came back as 1.9e6, with the state `found`. **Now** the step is taken only when it is shorter than a quarter of the distance from the estimate; where it is longer the limit is the fitted value itself, and `likelihood_ratio` is the one measured there. The lower limit of the case is 4.496, the upper one 5.657 as before. A quarter is ten times the length of the step where the root of the ratio grows in proportion to the distance, so an ordinary limit does not change.
