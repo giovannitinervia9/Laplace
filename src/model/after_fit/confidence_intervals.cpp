@@ -3,13 +3,16 @@
 
 #include "coefficient_curvature.hpp"
 #include "coefficient_restricted_fit.hpp"
+#include "common_places.hpp"
 #include "criterion_profile.hpp"
 
 #include <laplace/math/incomplete_inverse.hpp>
 #include <laplace/math/normal.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,30 +31,32 @@ using code = model_error_code;
 using texts = std::vector<std::string>;
 
 struct interval_rows {
-  texts equation, term, name, lower_state, upper_state;
+  texts equation, term, name, covariance, lower_state, upper_state, note;
   numbers estimate, lower, upper, lower_lr, upper_lr;
 
   void push(const std::string& eq, const std::string& tm, const std::string& nm, double est, double lo, double hi,
             const std::string& lo_st, const std::string& hi_st, double lo_lr = nan, double hi_lr = nan) {
     equation.push_back(eq), term.push_back(tm), name.push_back(nm);
     estimate.push_back(est), lower.push_back(lo), upper.push_back(hi);
+    covariance.emplace_back();
     lower_state.push_back(lo_st), upper_state.push_back(hi_st);
     lower_lr.push_back(lo_lr), upper_lr.push_back(hi_lr);
+    note.emplace_back();
   }
 
-  // `covariance`: that of a Wald interval, empty for the other statistics
-  result_table table(const std::string& covariance = {}) const {
+  result_table table() const {
     return result_table({{"equation", equation},
                          {"term", term},
                          {"name", name},
                          {"estimate", estimate},
                          {"lower", lower},
                          {"upper", upper},
-                         {"covariance", texts(name.size(), covariance)},
+                         {"covariance", covariance},
                          {"lower_state", lower_state},
                          {"upper_state", upper_state},
                          {"lower_likelihood_ratio", lower_lr},
-                         {"upper_likelihood_ratio", upper_lr}});
+                         {"upper_likelihood_ratio", upper_lr},
+                         {"note", note}});
   }
 };
 
@@ -310,14 +315,16 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
     else  // a probability of several coefficients
       out.push(parameter[i], "", "", estimate, estimate - z * error, estimate + z * error, "found", "found");
   }
-  return out.table(covariance_name(kind));
+  out.covariance.assign(out.name.size(), covariance_name(kind));
+  return out.table();
 }
 
-result_table confidence_intervals(const fitted_model& fit, const data_table& data,
-                                  const std::vector<fitted_quantity>& quantities, const interval_request& request,
-                                  const fit_progress_callback& progress) {
+namespace {
+
+interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& data,
+                                   const std::vector<fitted_quantity>& quantities, const interval_request& request,
+                                   const fit_progress_callback& progress) {
   const fitted_model_data& d = fit.data();
-  check_request(d, request);
   const double z = math::Phi_inv(0.5 * (1.0 + request.level));
 
   const auto* wald = std::get_if<wald_statistic>(&request.statistic);
@@ -354,7 +361,7 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
         if (resolved[i].coordinate < 0 || quantities[i].term.empty())
           throw model_error(code::not_applicable, {.parameter = quantities[i].equation, .term = quantities[i].term},
                             "Satterthwaite degrees of freedom apply only to integrated coefficients");
-      if (quantities.empty()) return out.table(covariance_name(kind));
+      if (quantities.empty()) return out;
       const std::unique_ptr<opened_criterion> opened = open_criterion(fit, data);
       try {
         engine::law_criterion& criterion = *opened->criterion;
@@ -388,7 +395,8 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
           out.push(quantities[i].equation, quantities[i].term, quantities[i].name, est, est - quantile * se,
                    est + quantile * se, "found", "found");
         }
-        return out.table(covariance_name(kind));
+        out.covariance.assign(out.name.size(), covariance_name(kind));
+        return out;
       } catch (const std::logic_error& e) {
         throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
       }
@@ -405,11 +413,12 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
       const char* const state = error > 0.0 ? "found" : "no_estimate";
       out.push(q.equation, q.term, q.name, estimate, estimate - z * error, estimate + z * error, state, state);
     }
-    return out.table(covariance_name(kind));
+    out.covariance.assign(out.name.size(), covariance_name(kind));
+    return out;
   }
 
   // Restricted-fit statistics: likelihood ratio, score, gradient
-  if (quantities.empty()) return out.table();
+  if (quantities.empty()) return out;
   for (std::size_t i = 0; i < quantities.size(); ++i) {
     if (resolved[i].coordinate < 0 && std::holds_alternative<gradient_statistic>(request.statistic) &&
         at_criterion_boundary(d, resolved[i].index))
@@ -442,10 +451,110 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
                                request, z);
       }
     }
-    return out.table();
+    return out;
   } catch (const std::logic_error& e) {
     throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
   }
+}
+
+}  // namespace
+
+static result_table intervals_of(const fitted_model& fit, const data_table& data,
+                                 const std::vector<fitted_quantity>& quantities, const interval_request& request,
+                                 const interval_statistic& of_places, const fit_progress_callback& progress) {
+  const fitted_model_data& d = fit.data();
+  check_request(d, request);
+
+  const bool place_is_wald = std::holds_alternative<wald_statistic>(of_places);
+  std::vector<std::optional<place_of_break_point>> places(quantities.size());
+  std::vector<char> is_new(quantities.size(), 0);
+  std::vector<fitted_quantity> other_quantities;
+  bool any_new = false;
+  for (std::size_t i = 0; i < quantities.size(); ++i) {
+    places[i] = find_place(d, quantities[i]);
+    if (places[i]) {
+      const break_point_change kind = d.lowered.break_points[static_cast<std::size_t>(places[i]->term)].kind;
+      if (!place_is_wald || kind != break_point_change::slope) {
+        is_new[i] = 1;
+        any_new = true;
+        continue;
+      }
+    }
+    other_quantities.push_back(quantities[i]);
+  }
+
+  interval_request place_request = request;
+  place_request.statistic = of_places;
+  for (std::size_t i = 0; i < quantities.size(); ++i)
+    if (is_new[i]) check_place_request(d, *places[i], quantities[i], place_request);
+
+  interval_rows others;
+  if (!other_quantities.empty() || quantities.empty())
+    others = intervals_of_numbers(fit, data, other_quantities, request, progress);
+
+  std::vector<place_set> sets(quantities.size());
+  if (any_new) {
+    const auto began = std::chrono::steady_clock::now();
+    bool stopped = false;
+    std::exception_ptr thrown;
+    common_place_trace trace;
+    if (progress) {
+      trace = [&](const engine::common_break_point_progress& p) {
+        if (stopped) return optimizers::optimizer_request::stop;
+        try {
+          const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+          stopped = progress({.phase = fit_phase::break_point_places, .iteration = p.round, .value = p.value,
+                              .elapsed_seconds = elapsed}) == fit_request::stop;
+        } catch (...) {
+          thrown = std::current_exception();
+          throw;
+        }
+        return stopped ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
+      };
+    }
+    const std::unique_ptr<opened_places> opened = open_common_places(fit, data, std::move(trace));
+    try {
+      for (std::size_t i = 0; i < quantities.size(); ++i)
+        if (is_new[i]) sets[i] = confidence_set_of(*opened, *places[i], place_request);
+    } catch (const std::logic_error& e) {
+      if (thrown) std::rethrow_exception(thrown);
+      throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
+    }
+  }
+
+  interval_rows out;
+  std::size_t other_row = 0;
+  for (std::size_t i = 0; i < quantities.size(); ++i) {
+    const fitted_quantity& q = quantities[i];
+    if (is_new[i]) {
+      const place_set& s = sets[i];
+      for (const place_piece& p : s.pieces) {
+        out.push(q.equation, q.term, q.name, s.estimate, p.lower, p.upper, p.lower_state, p.upper_state);
+        out.note.back() = s.note;
+      }
+    } else {
+      out.push(others.equation[other_row], others.term[other_row], others.name[other_row], others.estimate[other_row],
+               others.lower[other_row], others.upper[other_row], others.lower_state[other_row],
+               others.upper_state[other_row], others.lower_lr[other_row], others.upper_lr[other_row]);
+      out.covariance.back() = others.covariance[other_row];
+      out.note.back() = others.note[other_row];
+      ++other_row;
+    }
+  }
+  return out.table();
+}
+
+result_table confidence_intervals(const fitted_model& fit, const data_table& data,
+                                  const std::vector<fitted_quantity>& quantities, const interval_request& request,
+                                  const fit_progress_callback& progress) {
+  return intervals_of(fit, data, quantities, request, request.statistic, progress);
+}
+
+result_table confidence_intervals(const fitted_model& fit, const data_table& data,
+                                  const std::vector<fitted_quantity>& quantities, const usual_statistics& statistics,
+                                  const fit_progress_callback& progress) {
+  const interval_request request{wald_statistic{}, statistics.level, statistics.iteration_budget};
+  return intervals_of(fit, data, quantities, request, lrt_statistic{}, progress);
 }
 
 }  // namespace laplace::model

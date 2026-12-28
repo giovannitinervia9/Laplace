@@ -384,8 +384,19 @@ tables confidence_intervals(json_object& request, const question_context& c) {
     of.push_back({text_or_empty(quantity, "equation"), text_or_empty(quantity, "term"), text_or_empty(quantity, "name")});
     quantity.finish();
   }
-  const lm::interval_request r = interval_of(request);
+  const auto interval = request.find("interval");
+  const lm::interval_request r = interval ? lm::detail_parts::interval_request_from(*interval) : lm::interval_request{};
+  bool usual = !interval;
+  if (interval) {
+    usual = true;
+    for (const auto& [key, node] : read_members(*interval))
+      if (key == "statistic" || key == "covariance" || key == "reference") usual = false;
+  }
   request.finish();
+  if (usual)
+    return one_table(
+        "intervals",
+        lm::confidence_intervals(c.fit(), *c.new_data, of, lm::usual_statistics(r.level, r.iteration_budget), c.progress));
   return one_table("intervals", lm::confidence_intervals(c.fit(), *c.new_data, of, r, c.progress));
 }
 

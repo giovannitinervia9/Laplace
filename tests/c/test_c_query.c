@@ -223,6 +223,49 @@ int main(void) {
   laplace_tables_free(t);
   laplace_tables_free(u);
 
+  /* a common break of slope: confidence_intervals without `interval` uses the likelihood ratio */
+  {
+    double bp_y[80], bp_t[80];
+    laplace_data* bp_d = NULL;
+    laplace_array v = {NULL, LAPLACE_FLOAT64, 80, 8};
+    laplace_fitted* bp_fit = NULL;
+    const char* const bp_model =
+        RESPONSE("y", "gaussian1")
+        MU(LINEAR("\"t\"") ", {\"kind\": \"break_point\", \"column\": \"t\", \"change\": \"slope\", \"count\": 1, "
+           "\"positions\": {\"all\": [{\"kind\": \"intercept\"}]}, \"changes\": {\"all\": [{\"kind\": \"intercept\"}]}}");
+    for (i = 0; i < 80; ++i) {
+      const double tv = 20.0 * (i + 0.5) / 80.0;
+      const double noise = 0.25 * (((i * 37 + 13) % 19) - 9.0) / 9.0;
+      bp_t[i] = tv;
+      bp_y[i] = 1.0 + 0.5 * tv - 1.2 * (tv > 10.0 ? tv - 10.0 : 0.0) + noise;
+    }
+    CHECK_CODE(laplace_data_create(&bp_d), LAPLACE_OK);
+    v.data = bp_y;
+    CHECK_CODE(laplace_data_add_column(bp_d, "y", &v), LAPLACE_OK);
+    v.data = bp_t;
+    CHECK_CODE(laplace_data_add_column(bp_d, "t", &v), LAPLACE_OK);
+    bp_fit = fit_of(bp_model, bp_d);
+    if (bp_fit) {
+      const laplace_fitted* bp_one[1];
+      bp_one[0] = bp_fit;
+      t = NULL;
+      CHECK_CODE(laplace_query(
+                     bp_one, 1,
+                     ASK_WITH("confidence_intervals",
+                              "\"of\": [{\"equation\": \"mu.position[1]\", \"term\": \"intercept\", \"name\": \"intercept\"}]"),
+                     bp_d, NULL, NULL, &t),
+                 LAPLACE_OK);
+      CHECK(rows_of(t, "intervals") == 1);
+      if (rows_of(t, "intervals") == 1) {
+        CHECK(strcmp(column_of(t, "intervals", "lower_state").texts[0], "found") == 0);
+        CHECK(column_of(t, "intervals", "note").texts != NULL);
+      }
+      laplace_tables_free(t);
+      laplace_fitted_free(bp_fit);
+    }
+    laplace_data_free(bp_d);
+  }
+
   /* refusals */
   refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"category_probabilities\"]"), NULL,
           LAPLACE_NOT_APPLICABLE, "`gaussian1` has no categories");

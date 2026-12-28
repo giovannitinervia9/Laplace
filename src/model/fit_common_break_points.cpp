@@ -151,7 +151,8 @@ std::vector<int> counted_places(const lowered_model& low, const std::vector<std:
   return out;
 }
 
-void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_options& options, common_place_trace trace) {
+common_place_problem common_place_problem_of(fit_setup& s, const model_plan& plan, const fit_options& options,
+                                             common_place_trace trace) {
   using list = engine::law_table;
   lowered_model& low = s.lowered;
   const compiled_form_choice form = find_compiled_form(low.law, s.form_request);
@@ -185,12 +186,18 @@ void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_o
   o.outer.stop_rule.tolerance = options.outer_tolerance.value_or(tolerances.outer_tolerance);
   o.outer.modified_step_growth = 1.0;  // as in maximize_marginal()
   if (options.iteration_budget) o.inner.max_iterations = o.outer.max_iterations = o.round_limit = *options.iteration_budget;
-  o.configure = [&](engine::law_criterion& c) {
-    if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
-    set_criterion_options(c, plan.options);
+  o.configure = [budget = options.iteration_budget, planned = plan.options](engine::law_criterion& c) {
+    if (budget) c.set_inner_iteration_budget(*budget);
+    set_criterion_options(c, planned);
   };
   o.trace = std::move(trace);
-  engine::common_break_points r = engine::find_common_break_points<list>(p, o);
+  return {std::move(p), std::move(o)};
+}
+
+void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_options& options, common_place_trace trace) {
+  auto [p, o] = common_place_problem_of(s, plan, options, std::move(trace));
+  lowered_model& low = s.lowered;
+  engine::common_break_points r = engine::find_common_break_points<engine::law_table>(p, o);
 
   common_place_search found;
   found.summary = {.status = text_of(r.status), .rounds = r.rounds, .fits = r.fits, .criterion_fits = r.criterion_fits,

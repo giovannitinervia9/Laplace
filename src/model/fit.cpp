@@ -569,7 +569,6 @@ void set_criterion_options(engine::law_criterion& c, const planned_options& opti
 
 double conditional_log_likelihood(const engine::row_model& model, const numbers& x) { return log_likelihood_at(model, x); }
 
-namespace {
 // A number made from the bytes of the values, by the 64-bit hash FNV-1a: two fits compare it, since they keep no response.
 std::int64_t mark_of(std::initializer_list<const numbers*> values) {
   std::uint64_t h = 14695981039346656037u;
@@ -580,7 +579,6 @@ std::int64_t mark_of(std::initializer_list<const numbers*> values) {
   }
   return std::bit_cast<std::int64_t>(h);
 }
-}  // namespace
 
 void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, const criterion_covariance& w,
                     std::size_t rows) {

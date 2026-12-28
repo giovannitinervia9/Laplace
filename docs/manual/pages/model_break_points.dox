@@ -177,9 +177,31 @@ It is `not_converged` too when the last fit moves a place by more than a hundred
 
 The information criteria count one number for each place, that of a jump too, although its row of `degrees_of_freedom_table()` counts no coefficient. What is said above of comparing models with different numbers of break-points holds here as well. `likelihood_ratio_test()` compares fits with the same break-points, each at the places of its own search. When only the larger model has a break-point, or another kind of change at one, the table has the statistic without a p-value: without its change the smaller model does not have the place, and the law of the statistic is not a chi-squared.
 
-`predict()` and the curve of the term use the places of the fit. Their standard errors contain the uncertainty of the place of a slope, and take that of a jump as known. The intervals of `break_point_table()` are not computed in this version: `lower_state` and `upper_state` are `not_computed`. `profile()` and the intervals that need other fits are refused, because each of those fits would need a search of its own; Wald intervals of the coefficients are available.
+`predict()` and the curve of the term use the places of the fit. Their standard errors contain the uncertainty of the place of a slope, and take that of a jump as known. The interval of a place is computed by \ref laplace::model::confidence_intervals "confidence_intervals()" on request, since it needs many fits, so `lower_state` and `upper_state` of `break_point_table()` are `not_computed`. `profile()` and the intervals of other numbers by a statistic other than Wald are refused, because each of their fits would need a search of the places of its own.
 
 In this version the following are refused with places common to all the rows: a term with places of each subject in the same model; an explanatory variable, a declared value, a held value or a role in the equation of a position; a smooth, a penalized term or an offset in the equation of a change; a coefficient or an effect that the equation of a change shares with another equation; two roles among the coefficients of one change; more than 5 break-points in a term; candidate values of a hyperparameter; a smooth of a value of the model; a law of the response without two continuous derivatives in its parameters; and what every break-point term refuses, a recursion, hidden states, latent classes, the law of a vector and a Box-Cox response.
+
+### The confidence set of a place
+
+\ref laplace::model::confidence_intervals "confidence_intervals()" computes the confidence set of a common break-point place on request, returning the places that a test does not reject at the requested level. The call takes the data of the fit and names the quantity as `coefficient_table()` does:
+
+\code{.cpp}
+const lm::result_table set = lm::confidence_intervals(f, data, {{"mu.position[1]", "intercept", "intercept"}});
+\endcode
+
+Let \f$\hat c\f$ be the estimate of the place. With this place held at \f$c\f$, let \f$F(c)\f$ be the minimum of the function that the fit minimized, over all other numbers and places. The confidence set by likelihood ratio is \f$\{c : 2(F(c) - F(\hat c)) \le q\}\f$, where \f$q\f$ is the limit of the test at the level.
+
+| Kind of change | Statistics | Limit \f$q\f$ at level \f$0.95\f$ |
+|---|---|---|
+| `slope` | all four | \f$3.841\f$, from a chi-squared law with one degree of freedom |
+| `jump` | likelihood ratio only | \f$7.352\f$, from \f$q = -2\log(1 - \sqrt{0.95})\f$, the law of the place of a jump that shrinks as the rows grow (Hansen, 2000) |
+| `slope_and_jump` | likelihood ratio only | \f$7.352\f$, that of a jump; `note` says that the law of the statistic is not known |
+
+For `jump` and `slope_and_jump`, `wald_statistic`, `score_statistic` and `gradient_statistic` are refused with `not_applicable`, because the likelihood changes by steps with the place and has no derivative there.
+
+The result has one row for each separate piece of the set, in increasing order, or one row with NaN ends when no piece is found. An end has state `found` where the test begins to reject, which for a jump is a value of the column. For a slope the set by `score_statistic` or `gradient_statistic` can have a second piece that the likelihood ratio rejects: the derivative of \f$F\f$ jumps at a value of the column, so the statistic can fall below the limit again just after one. It has state `domain_end` when the last place that the search may reach is not rejected. When no set is found, both ends are NaN with state `stopped`, `not_found` or `no_estimate`, and `note` says why. The column `note` also records when a place in the set has a higher likelihood than the estimate, and, for a jump, when only some of the places were tried.
+
+Without a statistic, or with \ref laplace::model::usual_statistics "usual_statistics" for the level and budget, a place uses the likelihood ratio and every other number uses Wald in the same call. The search across the places is described on \ref engine_common_break_points "the engine's page".
 
 ## Refusals
 
@@ -192,5 +214,9 @@ What \ref model_plans refuses is refused with the same codes. In addition:
 | `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a break-point fit; a table with `covariance_kind::with_criterion_uncertainty`; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
 | `invalid_number` | a member of `break_point_fit_settings` outside its range |
 | `capacity_exceeded` | the points of the subjects require more memory than `fit_options::memory_limit` allows |
+
+## References
+
+- Hansen, B. E. (2000), Sample splitting and threshold estimation, Econometrica 68, 575-603.
 
 */

@@ -25287,3 +25287,29 @@ The errors of the estimates are those of the tolerance of the search. The column
 A restricted likelihood whose smooths are all in the mean changes by a number that does not depend on the hyperparameters, so its estimates do not change.
 
 **Limits.** The knots of a periodic smooth start at the smallest value of the column unless `origin` is given, so mirroring the variable moves them and the log-likelihood changes (-92.913 and -93.161 in the same data); with an origin the two agree. The constant is not computed for a smooth of a value of the model, nor for a smooth with a coefficient held. CUDA was not run.
+
+## The confidence set of the place of a common break-point, from a fit (2026-12-28)
+
+**What.** `confidence_intervals()` takes the place of a break-point common to all the rows, by the name it has in `coefficient_table()`, and gives one row for each piece of its confidence set, with whether each end was found. The fits with the place held are those of the engine's `common_break_point_interval_of()`; the model layer builds the same problem that the search of the fit read, puts the places and the coefficients of the fit in it, and refuses other data than those of the fit.
+
+**Choices.** Without a statistic the place uses the likelihood ratio, every other number Wald. For a jump the limit is that of Hansen, 7.352 at level 0.95, and the other statistics are refused, because the likelihood has no derivative in the place. For a slope and a jump together the law is not known: the limit of a jump is used, and the column `note` says so.
+
+**Reference.** Least squares written in the test, for a Gaussian law with its standard deviation estimated by maximum likelihood: with r(c) the residual sum of squares with the place held at c, twice the increase of minus the log-likelihood is n log(r(c) / min r). For a slope r is minimized exactly between each two values of the column; for a jump every interval between two values is tried.
+
+**Accuracy** (gcc).
+
+| quantity | error |
+|---|---|
+| place of a slope | 6.6e-15 relative |
+| likelihood ratio at the ends of the set of a slope, against 3.841459 | 3.9e-5 absolute |
+| the same at level 0.9, against 2.705543 | 4.1e-5 absolute |
+| the same with two changes, the other place minimized at each end | 1.2e-5 absolute, one end |
+| ends of the pieces of a jump, 8 samples of 60 rows | 0 |
+
+One of the 8 samples has a set of two pieces or more; the pieces are those of the exhaustive search in all of them.
+
+**A score set in two pieces.** On 80 rows in 10 groups with a random intercept, fitted by restricted likelihood, the sets by the score and by the gradient of a change of slope have two pieces. Their definitions give them too. With the standard deviations held at their estimates, data and columns whitened by the covariance matrix of the rows turn the model into least squares, and the statistic at c is the fall of the residual sum of squares when the column 1(z > c) is added to those of the model with the place at c. On a grid of 40001 places it is below 3.841 on (5.8528, 6.3663) and on (6.4300, 6.5134); 6.4300 is a value of z, where the derivative of the profile jumps. The likelihood ratio in the middle of the second piece is 6.43, so its set has one piece, (5.822, 6.365). The test repeats this in every interval between two values of z, for the score and for the gradient, whose statistic at c is c less the estimate times the derivative of half the residual sum of squares, and finds each end by bisection: the eight ends agree within 3.1e-7 relative, and the second pieces of both start at the value of z exactly.
+
+**Time.** The sets of both places of a model with two changes of slope, 120 rows, took 45 seconds at 4 threads, one run on a machine in use: every place tried searches the other one again. On 60 rows it took 23 and 38 seconds at 4 threads, and 4.5 at one: with so few rows the threads cost more than they give.
+
+**Limits.** The size of the set for a jump is that of a jump that shrinks as the rows grow, measured in the entry of the engine. CUDA was not run.

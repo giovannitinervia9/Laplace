@@ -10,7 +10,9 @@
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
 
+#include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
@@ -37,6 +39,12 @@ struct common_place_search {
   std::vector<place> places;
 };
 using common_place_trace = std::function<optimizers::optimizer_request(const engine::common_break_point_progress&)>;
+
+// What the engine's search for the places reads, for a fit and for what follows it.
+struct common_place_problem {
+  engine::common_break_point_problem problem;
+  engine::common_break_point_options<engine::law_table> options;
+};
 
 struct fit_setup {
   lowered_model lowered;
@@ -175,6 +183,7 @@ double places_without_coefficient(const fitted_model_data& d);
 // Moves into the result what the functions after a fit read. Call it once, after write_tables().
 void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,
                     std::int64_t data_rows);
+std::int64_t mark_of(std::initializer_list<const numbers*> values);  // equal for equal numbers
 
 // Break-points at places common to all the rows. Moves the starts of their places out of `starts` and writes their columns
 // at the start; without starts the places are spread over the values of the column.
@@ -183,6 +192,10 @@ void start_places(fit_setup& s, std::vector<start_value>& starts);
 void set_roles_of_places(const lowered_model& low, std::vector<std::optional<coordinate_role>>& roles);
 // The coordinates of the places of jumps with coefficients that the marginal criterion integrates.
 std::vector<int> counted_places(const lowered_model& low, const std::vector<std::optional<coordinate_role>>& roles);
+// The problem and the options of the search. It moves `change_equations` out of `s`, whose design must have the columns of
+// start_places().
+common_place_problem common_place_problem_of(fit_setup& s, const model_plan& plan, const fit_options& options,
+                                             common_place_trace trace);
 // Finds the places, writes their columns and leaves the model, the start and the roles for the last fit.
 void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_options& options, common_place_trace trace);
 void certify_common_places(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fit_certificate& c);

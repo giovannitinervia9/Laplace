@@ -348,7 +348,7 @@ set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/mode
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp
   src/model/after_fit/degrees_of_freedom.cpp src/model/after_fit/profile.cpp src/model/after_fit/fit_comparison.cpp src/model/after_fit/effect_spread.cpp
   src/model/after_fit/component_probabilities.cpp src/model/after_fit/transition_probabilities.cpp
-  src/model/after_fit/confidence_intervals.cpp
+  src/model/after_fit/common_places.cpp src/model/after_fit/confidence_intervals.cpp
   src/model/save/save_fit.cpp src/model/save/check_fitted_data.cpp)
 laplace_kokkos_sources(${laplace_fit_sources})
 add_library(laplace_fit STATIC ${laplace_fit_sources})

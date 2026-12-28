@@ -169,7 +169,7 @@ The others compute, and need laplace_start(). The questions marked with a star n
 | `likelihood_ratio_test` | | `likelihood_ratio_test`, of \ref laplace::model::likelihood_ratio_test "likelihood_ratio_test()", for two fitted models, the smaller one first |
 | `profile` * | `equation`, `term` and `name`: the number to move; `level`, `points`, `iteration_budget` | `points` and `interval`, of \ref laplace::model::profile "profile()" |
 | `wald_intervals` | `interval`, with `level`, `covariance` | `intervals`, of every estimate, as \ref laplace::model::confidence_intervals "confidence_intervals()" without data |
-| `confidence_intervals` * | `of`, needed: an array of objects with `equation`, `term` and `name`; `interval`, with `statistic`: `wald` (default), `lrt`, `score` or `gradient`, `level`, `iteration_budget`, and for `wald` also `covariance` and `reference` | `intervals`, of \ref laplace::model::confidence_intervals "confidence_intervals()" |
+| `confidence_intervals` * | `of`, needed: an array of objects with `equation`, `term` and `name`; `interval`, with `statistic`: `wald`, `lrt`, `score` or `gradient` (default `wald`, but `lrt` for the place of a common break-point when none is given), `level`, `iteration_budget`, and for `wald` also `covariance` and `reference` | `intervals`, of \ref laplace::model::confidence_intervals "confidence_intervals()" |
 
 The table `values` of a covariance is the matrix: column j belongs to row j of `names`. `information_criteria` and `information_criterion_comparison` take one or more fitted models, `likelihood_ratio_test` two, the others exactly one. `new_data` of `profile` and `confidence_intervals` are the data of the fit, and those of `term_curve` the grid on which the curve is computed.
 
