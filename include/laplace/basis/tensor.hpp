@@ -126,6 +126,25 @@ void host_each(const TB& b, F&& f) {
   host_each(b, f, std::make_index_sequence<TB::margin_count>{});
 }
 
+// A named function object, not a lambda: the kernel may run on the host in a CUDA build (core/config.hpp).
+template <class TB, class XView, class FirstView, class ValuesView, class ScratchView>
+struct fill_rows_kernel {
+  static constexpr int D = TB::margin_count;
+  TB b;
+  Kokkos::Array<int, D> k;
+  XView x;
+  FirstView first;
+  ValuesView values;
+  ScratchView scratch;
+  LAPLACE_HD void operator()(int i) const {
+    double xi[D];
+    int fi[D];
+    for (int j = 0; j < D; ++j) xi[j] = x(i, j);
+    b.row_partial(xi, k.data(), fi, &values(i, 0), &scratch(i, 0));
+    for (int j = 0; j < D; ++j) first(i, j) = fi[j];
+  }
+};
+
 }  // namespace detail_tensor
 
 /**
@@ -805,13 +824,9 @@ void fill_tensor_basis_rows(const TB& b, const std::array<int, TB::margin_count>
   Kokkos::View<double**, Kokkos::LayoutRight, typename XView::memory_space> scratch(
       Kokkos::view_alloc(Kokkos::WithoutInitializing, "laplace::basis::tensor_scratch"), x.extent(0), S);
   Kokkos::parallel_for(
-      "laplace::basis::fill_tensor_basis_rows", Kokkos::RangePolicy<exec>(0, x.extent(0)), KOKKOS_LAMBDA(int i) {
-        double xi[D];
-        int fi[D];
-        for (int j = 0; j < D; ++j) xi[j] = x(i, j);
-        b.row_partial(xi, kk.data(), fi, &values(i, 0), &scratch(i, 0));
-        for (int j = 0; j < D; ++j) first(i, j) = fi[j];
-      });
+      "laplace::basis::fill_tensor_basis_rows", Kokkos::RangePolicy<exec>(0, x.extent(0)),
+      detail_tensor::fill_rows_kernel<TB, XView, FirstView, ValuesView, decltype(scratch)>{b, kk, x, first, values,
+                                                                                           scratch});
 }
 
 }  // namespace laplace::basis

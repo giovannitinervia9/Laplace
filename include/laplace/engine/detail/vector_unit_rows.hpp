@@ -52,7 +52,7 @@ LAPLACE_HD int unit_data_size(const D& law) {
 inline void clear_slot_numbers(const row_model_view::dview& buf, int slots, std::size_t stride, std::size_t offset) {
   Kokkos::parallel_for(
       "laplace::engine::clear_slot_numbers", Kokkos::RangePolicy<row_model_view::exec>(0, slots),
-      KOKKOS_LAMBDA(const int s) { buf(static_cast<std::size_t>(s) * stride + offset) = 0.0; });
+      LAPLACE_KERNEL_LAMBDA(const int s) { buf(static_cast<std::size_t>(s) * stride + offset) = 0.0; });
 }
 
 // The size of the unit, for the message of a pass that does not fit in memory.
@@ -325,7 +325,7 @@ void assemble_vector_rows(const row_model_view& M, const D& law,
 
     SV sv(acc);
     Kokkos::parallel_for(
-        "laplace::engine::assemble_vector_rows", pol, KOKKOS_LAMBDA(const member& t) {
+        "laplace::engine::assemble_vector_rows", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();

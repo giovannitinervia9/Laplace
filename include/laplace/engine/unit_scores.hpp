@@ -7,6 +7,7 @@
 // The kernels are few on purpose: one per scalar law (two if its list compiles a response through a node), one per
 // vector law, and for a recursion the gradient pass that exists plus kernels that do not name the law.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/unit_values.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -92,7 +93,7 @@ void scalar_scores(const row_model_view& M, const latent_data& lat, const D& ins
       (M.smooths ? detail_smooths::list_rows_ws_doubles(*M.host_smooths, M.R, M.width, 1) : 0);
   detail_unit_values::for_each_block(
       "laplace::engine::unit_scores", M, doubles,
-      KOKKOS_LAMBDA(const int b, double* xl) {
+      LAPLACE_KERNEL_LAMBDA(const int b, double* xl) {
         const int Lb = M.n_local();
         double* const ws = xl + Lb;
         for (int s = 0; s < Lb; ++s) xl[s] = x(M.global_index(s, b));
@@ -120,7 +121,7 @@ void vector_scores(const row_model_view& M, const D& law, const xview& x, const 
   const int doubles = L + 2 * P + Y.NB + Y.n_values + Y.table_doubles + Y.work_doubles + 2 * Y.n_leaves + kws_doubles;
   detail_unit_values::for_each_block(
       "laplace::engine::unit_scores_vector", M, doubles,
-      KOKKOS_LAMBDA(const int b, double* cur) {
+      LAPLACE_KERNEL_LAMBDA(const int b, double* cur) {
         const int Lb = M.n_local();
         double* const xl = cur;
         cur += Lb;
@@ -162,7 +163,7 @@ inline row_model_view offset_with_states(const row_model& m) {
   table off("laplace::engine::unit_scores_offset", M.n, M.R);
   Kokkos::parallel_for(
       "laplace::engine::unit_scores_offset", Kokkos::RangePolicy<row_model_view::exec>(0, M.n),
-      KOKKOS_LAMBDA(const int i) {
+      LAPLACE_KERNEL_LAMBDA(const int i) {
         for (int r = 0; r < M.R; ++r) off(i, r) = M.has_offset ? M.offset(i, r) : 0.0;
         if (rv.step == 2 || rv.step == 4) {
           for (int k = 0; k < rv.n_levels; ++k) off(i, rv.score_predictor[k]) += rv.store(i, rv.level_offset[k]);
@@ -182,7 +183,7 @@ inline void add_nested_state_scores(const row_model& m, const table& value) {
   const detail_recursion::recursion_store_columns cols(M.R, rv.n_states, rv.n_terms, L, rv.n_levels);
   Kokkos::parallel_for(
       "laplace::engine::unit_scores_nested", Kokkos::RangePolicy<row_model_view::exec>(0, M.n),
-      KOKKOS_LAMBDA(const int i) {
+      LAPLACE_KERNEL_LAMBDA(const int i) {
         for (int l = 0; l < L; ++l) {
           double s = 0.0;
           for (int k = 0; k < rv.n_levels; ++k)
@@ -231,7 +232,7 @@ inline row_model_view::dview carried_scores(const row_model& m, std::vector<std:
   row_model_view::dview Zbuf("laplace::engine::unit_scores_Z", total_Z);
   Kokkos::parallel_for(
       "laplace::engine::unit_scores_carried", Kokkos::RangePolicy<row_model_view::exec>(0, rv.n_series),
-      KOKKOS_LAMBDA(const int s) {
+      LAPLACE_KERNEL_LAMBDA(const int s) {
         const int E = M.R;
         const int S = rv.n_states, n_theta = rv.n_terms, NQ = E + S + n_theta;
         const detail_recursion::recursion_store_columns cols(E, S, n_theta, M.n_local(), rv.n_levels);
@@ -299,7 +300,7 @@ inline void block_metadata(const row_model_view& M, const Kokkos::View<int**, Ko
                            const Kokkos::View<int*, mem>& group) {
   Kokkos::parallel_for(
       "laplace::engine::unit_scores_metadata", Kokkos::RangePolicy<row_model_view::exec>(0, M.n_blocks),
-      KOKKOS_LAMBDA(const int b) {
+      LAPLACE_KERNEL_LAMBDA(const int b) {
         const int L = M.n_local();
         const int g = M.n_groupings > 0 ? M.block_groups(b, 0) : -1;
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {

@@ -20,6 +20,7 @@
 // scratch route (a slot of M.scratch_buffer sized at the model's actual widths). Devices are supported on both routes.
 // A gas_pq recursion (a vector state) takes the passes of recursion_vector_outer.hpp.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/recursion_score.hpp>
 
@@ -92,7 +93,7 @@ template <int E>
 row_accumulator_route outer_state_rows_pass(const outer_slot_map& map) {
   constexpr int LC = row_stack_local_capacity;
   const int Lw = map.rv.crossed ? map.rv.max_slots : map.M.n_local();
-  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int s, double* ws) {
     const int m = map.rv.slot_begin(s + 1) - map.rv.slot_begin(s);
     double* const Z = ws;
     for (int l = 0; l < m; ++l) Z[l] = 0.0;
@@ -299,7 +300,7 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
   constexpr int LC = row_stack_local_capacity;
   constexpr int AC = row_outer_stack_direction_capacity;
   const int Lw = map.rv.crossed ? map.rv.max_slots : map.M.n_local();
-  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int i, double* ws) {
     (void)V, (void)A;
     const row_model_view& M = map.M;
     const recursion_view& rv = map.rv;
@@ -573,7 +574,7 @@ row_accumulator_route outer_series_pass(const outer_slot_map& map, const outer_m
   constexpr int LC = row_stack_local_capacity;
   constexpr int AC = row_outer_stack_direction_capacity;
   const int Lw = map.rv.crossed ? map.rv.max_slots : map.M.n_local();
-  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int s, double* ws) {
     const row_model_view& M = map.M;
     const recursion_view& rv = map.rv;
     const int k0 = rv.series_begin(s);
@@ -720,7 +721,7 @@ row_accumulator_route outer_final_pass(const outer_slot_map& map,
   constexpr int LC = row_stack_local_capacity;
   constexpr int AC = row_outer_stack_direction_capacity;
   const int Lw = map.rv.crossed ? map.rv.max_slots : map.M.n_local();
-  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int i, double* ws) {
     auto acc = sv.access();
     const row_model_view& M = map.M;
     const int L = map.width(i);

@@ -20,6 +20,7 @@
 // CUDA, the kernel's frame fits row_model_spec::device_stack_memory_share of the device; otherwise it runs on the
 // scratch route (a slot of M.scratch_buffer sized at the model's actual widths). Devices are supported on both routes.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/detail/recursion_outer.hpp>
 #include <laplace/engine/detail/recursion_regime_outer.hpp>
 #include <laplace/engine/detail/recursion_vector_passes.hpp>
@@ -578,7 +579,7 @@ row_accumulator_route vector_outer_state_rows_pass(const vector_outer_slot_map& 
   const int Ll = map.base.M.n_local();
   const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
   const recursion_store_columns rc(E, S, map.base.rv.n_terms, Ll, map.base.rv.n_levels);
-  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int s, double* ws) {
     const row_model_view& M = map.base.M;
     const recursion_view& rv = map.base.rv;
     const int n_theta = rv.n_terms;
@@ -675,7 +676,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
   const recursion_store_columns rc(E, S, n_theta, Ll, map.base.rv.n_levels);
   constexpr int KC = regime_outer_v<D, Joint> ? regime_work_states<D>() : 0;
   const int K_chain = map.base.rv.step == 4 ? S + 1 : 0;
-  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int i, double* ws) {
     (void)V, (void)A;
     const row_model_view& M = map.base.M;
     const recursion_view& rv = map.base.rv;
@@ -1125,7 +1126,7 @@ row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map,
   const int Ll = map.base.M.n_local();
   const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
   const recursion_store_columns rc(E, S, n_theta, Ll, map.base.rv.n_levels);
-  const auto body = KOKKOS_LAMBDA(const int s, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int s, double* ws) {
     const row_model_view& M = map.base.M;
     const recursion_view& rv = map.base.rv;
     const int k0 = rv.series_begin(s);
@@ -1365,7 +1366,7 @@ row_accumulator_route vector_outer_final_pass(const vector_outer_slot_map& map,
   const int NQP = cols.NQP;
   const int Ll = map.base.M.n_local();
   const int Lw = map.base.rv.crossed ? map.base.rv.max_slots : Ll;
-  const auto body = KOKKOS_LAMBDA(const int i, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int i, double* ws) {
     auto acc = sv.access();
     const row_model_view& M = map.base.M;
     const recursion_view& rv = map.base.rv;

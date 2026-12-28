@@ -964,7 +964,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #define LAPLACE_ENGINE_ROWS_RT 0
     detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
-        "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), KOKKOS_LAMBDA(const int b) {
+        "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), LAPLACE_KERNEL_LAMBDA(const int b) {
           auto a = sv.access();
           (void)N, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
           const int L = M.n_local();
@@ -994,7 +994,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #define LAPLACE_ENGINE_ROWS_RT 1
     detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
-        "laplace::engine::assemble_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+        "laplace::engine::assemble_rows_scratch", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();

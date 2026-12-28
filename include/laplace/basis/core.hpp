@@ -133,6 +133,21 @@ LAPLACE_HD int basis_row_of_order(const B& b, int k, T x, T* out) {
   }
 }
 
+namespace detail_basis {
+
+// A named function object, not a lambda: the kernel may run on the host in a CUDA build (core/config.hpp).
+template <class B, class XView, class FirstView, class ValuesView>
+struct fill_rows_kernel {
+  B b;
+  int k;
+  XView x;
+  FirstView first;
+  ValuesView values;
+  LAPLACE_HD void operator()(int i) const { first(i) = basis_row_of_order(b, k, x(i), &values(i, 0)); }
+};
+
+}  // namespace detail_basis
+
 /**
  * \ingroup basis
  * \brief Evaluates basis rows of order \f$k\f$ across a 1D View in a parallel kernel.
@@ -168,7 +183,7 @@ void fill_basis_rows(const B& b, int k, const XView& x, const FirstView& first, 
   using exec = typename XView::execution_space;
   Kokkos::parallel_for(
       "laplace::basis::fill_basis_rows", Kokkos::RangePolicy<exec>(0, x.extent(0)),
-      KOKKOS_LAMBDA(int i) { first(i) = basis_row_of_order(b, k, x(i), &values(i, 0)); });
+      detail_basis::fill_rows_kernel<B, XView, FirstView, ValuesView>{b, k, x, first, values});
 }
 
 }  // namespace laplace::basis

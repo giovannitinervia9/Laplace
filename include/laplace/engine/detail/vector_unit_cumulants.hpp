@@ -207,7 +207,7 @@ void assemble_vector_cumulant_rows(const row_model_view& M, const D& law,
 
   SV sv(acc);
   Kokkos::parallel_for(
-      "laplace::engine::assemble_vector_cumulant_rows", pol, KOKKOS_LAMBDA(const member& t) {
+      "laplace::engine::assemble_vector_cumulant_rows", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
         const int b = t.league_rank() * t.team_size() + t.team_rank();
         if (b >= M.n_blocks) return;
         auto a = sv.access();

@@ -21,6 +21,7 @@
 // (sweep 1), then everything else; the per-group workspace lives on the thread's stack up to
 // latent_direction_capacity, row_stack_local_capacity and latent_entry_capacity, and in scratch memory above.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/detail/latent_class_passes.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
@@ -316,7 +317,7 @@ void outer_latent_rows(const row_model& m, const D& instance,
   const int U = m.latent.n_directions;
   const outer_pass_layout out{M.n_coordinates(), nA, M.information_size};
   SV sv(acc);
-  const auto body = KOKKOS_LAMBDA(const int g, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int g, double* ws) {
     const int b0 = gb(g), b1 = gb(g + 1);
     if (b0 == b1) return;
     auto a = sv.access();

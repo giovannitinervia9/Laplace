@@ -97,6 +97,7 @@
 // model (outer_unit_ws_doubles), so that a thread's stack holds no array whose
 // size grows with the model. On a host they stay on the thread's stack.
 
+#include <laplace/core/config.hpp>
 #include <laplace/core/device_stack.hpp>
 #include <laplace/engine/detail/expected_info_core.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -763,7 +764,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
       // the frame fits row_model_spec::device_stack_memory_share of its memory)
 #define LAPLACE_ENGINE_OUTER_XI_BUF nullptr
 #define LAPLACE_ENGINE_OUTER_RT 0
-      const auto body = KOKKOS_LAMBDA(const int b) {
+      const auto body = LAPLACE_KERNEL_LAMBDA(const int b) {
             auto a = sv.access();
             (void)out, (void)nA, (void)V, (void)Hi, (void)instance, (void)nJ, (void)third_cumulant, (void)up;  // captured here: nvcc refuses a first capture inside if constexpr
             // the unit's working arrays on the thread's stack
@@ -834,7 +835,7 @@ void assemble_outer_rows(const row_model_view& M, const D& instance,
 #define LAPLACE_ENGINE_OUTER_RT 1
     detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
-        "laplace::engine::assemble_outer_rows_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+        "laplace::engine::assemble_outer_rows_scratch", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();

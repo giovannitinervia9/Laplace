@@ -11,6 +11,7 @@
 //
 // and d theta_p / d c_s = (d theta_p / d zeta_s) r(u_s).
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/engine/unit_values.hpp>
@@ -65,7 +66,7 @@ inline void evaluate_value_derivatives(const row_model& m, const xview& x, int w
   const int ws_doubles = detail_runtime::rt_forward_ws_doubles(E, M.n_nodes, 1, P + 1);
   for_each_block(
       "laplace::engine::unit_value_derivatives", M, M.n_local() + P + 1 + ws_doubles,
-      KOKKOS_LAMBDA(const int b, double* xl) {
+      LAPLACE_KERNEL_LAMBDA(const int b, double* xl) {
         const int L = M.n_local(), S = detail_runtime::rt_value_stride(E, 1);
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
         double* const th = xl + L;

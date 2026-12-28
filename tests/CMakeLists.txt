@@ -10,6 +10,7 @@ target_include_directories(laplace_doctest SYSTEM INTERFACE ${PROJECT_SOURCE_DIR
 # own options (laplace_tests_engine -tc="<name>").
 set(LAPLACE_TEST_SOURCES
   core/test_config.cpp
+  core/test_kernel_lambda.cpp
   math/test_special.cpp
   math/test_ibeta.cpp
   math/test_inverse.cpp

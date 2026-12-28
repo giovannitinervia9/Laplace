@@ -12,6 +12,7 @@
 // sum_k p_k (-hess A_k) in the same way. The posterior comes from the A_k shifted by the largest one, so a nearly
 // certain class loses nothing.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/math/log_sum_exp_tensor.hpp>
@@ -186,7 +187,7 @@ void assemble_latent_rows(const row_model& m, const D& instance,
   const int U = m.latent.n_directions;
   const int N = M.n_coordinates();
   SV sv(acc);
-  const auto body = KOKKOS_LAMBDA(const int g, double* ws) {
+  const auto body = LAPLACE_KERNEL_LAMBDA(const int g, double* ws) {
     const int b0 = gb(g), b1 = gb(g + 1);
     if (b0 == b1) return;
     auto a = sv.access();

@@ -25,6 +25,18 @@
 #define LAPLACE_HD_NOINLINE __attribute__((noinline))
 #endif
 
+// The lambda of a kernel written in a header, for the default execution space. With CUDA it runs on the device
+// only. nvcc wraps a host and device lambda, such as KOKKOS_LAMBDA, in a type whose copy and destructor go
+// through function pointers that every translation unit keeps for itself. The linker joins the copies of one
+// kernel compiled in several units, so a unit can end up calling a pointer that only another unit has set, and
+// the process stops. A lambda for the device alone is stored by value, without pointers. A kernel that may also
+// run on the host in a CUDA build is a named function object.
+#if defined(KOKKOS_ENABLE_CUDA)
+#define LAPLACE_KERNEL_LAMBDA [=] __device__
+#else
+#define LAPLACE_KERNEL_LAMBDA KOKKOS_LAMBDA
+#endif
+
 // A table in device constant memory. With relocatable device code (-rdc) all
 // units form one device program with one 64 KB constant bank, so the table is
 // inline: one copy per program. Without it nvcc rejects an inline __constant__

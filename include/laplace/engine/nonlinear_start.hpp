@@ -335,7 +335,7 @@ inline void eval_formula_batch_kernel(
   const int n_use = static_cast<int>(d_out.extent(0));
   const int n_out = static_cast<int>(d_out.extent(1));
   Kokkos::parallel_for(
-      "laplace::engine::nonlinear_start_eval", Kokkos::RangePolicy<>(0, n_use), KOKKOS_LAMBDA(const int i) {
+      "laplace::engine::nonlinear_start_eval", Kokkos::RangePolicy<>(0, n_use), LAPLACE_KERNEL_LAMBDA(const int i) {
         double* row_slots = d_slots.extent(1) > 0 ? &d_slots(i, 0) : nullptr;
         formula::load_formula_constants(view, row_slots);
         for (int q = 0; q < view.n_data; ++q) row_slots[view.data_slot(q)] = d_data(i, q);

@@ -25105,3 +25105,11 @@ On the model itself (12 slots) the scratch route gives the numbers of the stack 
 **Open.** The time of the scan and of the search was not measured. The size of a bootstrap was not measured.
 
 **Tests.** `tests/engine/test_common_break_point_one_more.cpp`; the two shares on 500 samples are slow. CUDA was not run.
+
+## Header kernels: a lambda for the device only (2026-12-28)
+
+In the CUDA build of 3d83fc1 five test cases with a formula stopped the process with a call to address 0. The kernel is the one that looks for a formula without a finite value at the starting point (first_nonfinite_formula() in engine/inner_fit.hpp), whose lambda was a KOKKOS_LAMBDA in an inline function.
+
+nvcc puts a host and device lambda in a wrapper type. The copy, the call on the host and the destructor of the wrapper go through function pointers, and every translation unit has its own set of them, which the constructor of the wrapper fills. The type itself has one name in all the units, so the linker keeps one copy of each function that uses it. In that program the function kept was the one of test_discrete.cpp, which fills the pointers of its unit, and the destructor kept was the one of test_row_kernels.cpp, which reads the pointers of its own unit. No kernel of that unit had run, so the pointer was 0. Writing the address of the right function in that pointer, under a debugger, made the five cases pass. The wrong pointer can only be 0 and never another function, so the defect stops the process and cannot change a number. Of the 143 host and device lambdas of that program, 65 are compiled in more than one unit. Whether one of them fails depends on what the compiler inlines and on the order of the units.
+
+The kernels of the engine's headers now use LAPLACE_KERNEL_LAMBDA (core/config.hpp). With CUDA it is a lambda for the device only, which nvcc stores by value, without pointers. Elsewhere it is KOKKOS_LAMBDA, and gcc reads the same code as before. Four kernels of the bases take the execution space from their Views and may run on the host in a CUDA build: they are named function objects. A test reads the headers and refuses KOKKOS_LAMBDA in them, on every compiler. The defect does not touch a lambda written in a source file, which only one unit compiles.

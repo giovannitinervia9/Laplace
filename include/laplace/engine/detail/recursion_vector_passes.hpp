@@ -27,6 +27,7 @@
 //   + sum_s lam_{t+1}[s] Hphi_s[a][b] (observed) or the expected information on the predictor leaves (expected
 //   given the past), then gl += K_t' g_t and Hl += K_t' Mt K_t over the NQ rows of K_t = (X_t; Z_t; theta rows).
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/detail/recursion_regime_terms.hpp>
 
@@ -400,7 +401,7 @@ double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& 
   const recursion_store_columns cols(E, rv.n_states, rv.n_step_slots, M.n_local());
   return recursion_reduce_with_xl(
       M, "laplace::engine::recursion_pq_path", rv.n_series,
-      KOKKOS_LAMBDA(const int s, double* xl, double& fs) {
+      LAPLACE_KERNEL_LAMBDA(const int s, double* xl, double& fs) {
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
@@ -446,7 +447,7 @@ void pq_step_gradient_pass(const row_model_view& M, const recursion_view& rv, co
   constexpr int NQC = vector_caps<E>::NQC, INC = vector_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_step_slots, M.n_local());
   recursion_for_with_xl(
-      M, "laplace::engine::recursion_pq_step_gradient", M.n, KOKKOS_LAMBDA(const int i, double* xl) {
+      M, "laplace::engine::recursion_pq_step_gradient", M.n, LAPLACE_KERNEL_LAMBDA(const int i, double* xl) {
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 2> val[E + row_node_capacity];
         leaf_value<E, 2> out;
@@ -550,7 +551,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
   const recursion_store_columns cols(E, rv.n_states, rv.n_terms, M.n_local(), rv.n_levels);
   return recursion_reduce_with_xl(
       M, "laplace::engine::recursion_vector_path", rv.n_series,
-      KOKKOS_LAMBDA(const int s, double* xl, double& fs) {
+      LAPLACE_KERNEL_LAMBDA(const int s, double* xl, double& fs) {
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
@@ -617,7 +618,7 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
   constexpr int NQC = joint_caps<E>::NQC, INC = joint_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_terms, M.n_local(), rv.n_levels);
   recursion_for_with_xl(
-      M, "laplace::engine::recursion_vector_step_gradient", M.n, KOKKOS_LAMBDA(const int i, double* xl) {
+      M, "laplace::engine::recursion_vector_step_gradient", M.n, LAPLACE_KERNEL_LAMBDA(const int i, double* xl) {
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 2> val[E + row_node_capacity];
         leaf_value<E, 2> out;
@@ -655,7 +656,7 @@ void vector_forward_backward_pass(const row_model_view& M, const recursion_view&
   constexpr int SC = joint_caps<E>::SC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_terms, M.n_local(), rv.n_levels);
   Kokkos::parallel_for(
-      "laplace::engine::recursion_vector_rows", Kokkos::RangePolicy<exec>(0, rv.n_series), KOKKOS_LAMBDA(const int s) {
+      "laplace::engine::recursion_vector_rows", Kokkos::RangePolicy<exec>(0, rv.n_series), LAPLACE_KERNEL_LAMBDA(const int s) {
         const int S = rv.n_states, n_theta = rv.n_terms, NQ = cols.NQ;
         if (forward) {
           const int L = M.n_local();
@@ -1003,7 +1004,7 @@ void vector_accumulate_series_pass(const row_model_view& M, const recursion_view
   if (recursion_stack_route(M, rv.max_slots, frame)) {
     Kokkos::parallel_for(
         "laplace::engine::recursion_vector_accumulate_series", Kokkos::RangePolicy<exec>(0, rv.n_series),
-        KOKKOS_LAMBDA(const int s) {
+        LAPLACE_KERNEL_LAMBDA(const int s) {
           auto a = sv.access();
           double xl[LC], gl[LC], Hl[want_h ? LC * (LC + 1) / 2 : 1], Kt[(E + TC) * LC], T[LC], Z[SC * LC];
           vector_accumulate_series<D, E, Q>(M, rv, instance, x, s, a, xl, gl, Hl, Kt, T, Z);
@@ -1025,7 +1026,7 @@ void vector_accumulate_series_pass(const row_model_view& M, const recursion_view
     const std::size_t stride = detail_scratch::slot_doubles(bytes);
     const bool by_token = slots < n_ser;
     Kokkos::parallel_for(
-        "laplace::engine::recursion_vector_accumulate_series_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+        "laplace::engine::recursion_vector_accumulate_series_scratch", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
           const int s = t.league_rank() * t.team_size() + t.team_rank();
           if (s >= n_ser) return;
           auto a = sv.access();
@@ -1065,7 +1066,7 @@ void vector_accumulate_pass(const row_model_view& M, const recursion_view& rv, c
   if (recursion_stack_route(M, M.n_local(), frame)) {
     Kokkos::parallel_for(
         "laplace::engine::recursion_vector_accumulate", Kokkos::RangePolicy<exec>(0, M.n_blocks),
-        KOKKOS_LAMBDA(const int b) {
+        LAPLACE_KERNEL_LAMBDA(const int b) {
           auto a = sv.access();
           double xl[LC], gl[LC], Hl[want_h ? LC * (LC + 1) / 2 : 1], Kt[NQC * LC], T[LC];
           vector_accumulate_block<D, E, Q>(M, rv, instance, x, b, a, xl, gl, Hl, Kt, T);
@@ -1086,7 +1087,7 @@ void vector_accumulate_pass(const row_model_view& M, const recursion_view& rv, c
     const std::size_t stride = detail_scratch::slot_doubles(bytes);
     const bool by_token = slots < M.n_blocks;
     Kokkos::parallel_for(
-        "laplace::engine::recursion_vector_accumulate_scratch", pol, KOKKOS_LAMBDA(const member& t) {
+        "laplace::engine::recursion_vector_accumulate_scratch", pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
           const int b = t.league_rank() * t.team_size() + t.team_rank();
           if (b >= M.n_blocks) return;
           auto a = sv.access();
@@ -1112,7 +1113,7 @@ void assemble_recursive_vector_at(const row_model& m, const D& instance, const x
   const double F = vector_path_pass<D, E>(M, rv, instance, x);
   if (q == row_quantity::value) {
     Kokkos::parallel_for("laplace::engine::recursion_vector_value", Kokkos::RangePolicy<exec>(0, 1),
-                         KOKKOS_LAMBDA(const int) { acc(0) += F; });
+                         LAPLACE_KERNEL_LAMBDA(const int) { acc(0) += F; });
     return;
   }
   vector_step_gradient_pass<D, E>(M, rv, instance, x);

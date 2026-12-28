@@ -33,6 +33,7 @@
 // one that needs no more than it computed runs no kernel (plan, 7.9 point 6).
 // It counts the kernels it runs and the time spent in them.
 
+#include <laplace/core/config.hpp>
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/engine/penalty_term.hpp>
@@ -1269,7 +1270,7 @@ inline long long first_nonfinite_formula(const row_model_view& M,
       "laplace::engine::check_formula_wide", M.has_wide_layer ? M.n_blocks : 0, M.R + M.n_nodes);
   Kokkos::parallel_reduce(
       "laplace::engine::check_formula_values", Kokkos::RangePolicy<row_model_view::exec>(0, M.n_blocks),
-      KOKKOS_LAMBDA(const int b, long long& cur) {
+      LAPLACE_KERNEL_LAMBDA(const int b, long long& cur) {
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
           double own[row_value_capacity];
           double* const v = M.has_wide_layer ? &wide(b, 0) : own;

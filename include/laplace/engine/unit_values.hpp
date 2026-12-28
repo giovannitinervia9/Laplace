@@ -12,6 +12,7 @@
 // Every kind of model takes the same kernel, so a list needs to be of a particular kind for a recursion alone, whose
 // path pass is compiled only for a recursive_distrib_list or a hidden_chain_distrib_list.
 
+#include <laplace/core/config.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/math/log_sum_exp_tensor.hpp>
@@ -115,7 +116,7 @@ void for_each_block(const char* name, const row_model_view& M, int doubles, cons
   const std::size_t stride = detail_scratch::slot_doubles(bytes);
   const bool by_token = slots < n_blocks;
   detail_device_stack::clear_device_launch_error();
-  Kokkos::parallel_for(name, pol, KOKKOS_LAMBDA(const member& t) {
+  Kokkos::parallel_for(name, pol, LAPLACE_KERNEL_LAMBDA(const member& t) {
     const int b = t.league_rank() * t.team_size() + t.team_rank();
     if (b >= n_blocks) return;
     const int slot = by_token ? token.acquire() : b;
@@ -215,7 +216,7 @@ void evaluate_units(const row_model& m, const D& instance, const xview& x, const
   const row_model_view M = m.view;
   const detail_recursion::recursion_view rv = m.rec;
   for_each_block(
-      "laplace::engine::unit_law_values", M, M.n_local(), KOKKOS_LAMBDA(const int b, double* xl) {
+      "laplace::engine::unit_law_values", M, M.n_local(), LAPLACE_KERNEL_LAMBDA(const int b, double* xl) {
         constexpr int P = D::n_params;
         const int L = M.n_local();
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
@@ -251,7 +252,7 @@ void evaluate_units(const row_model& m, const D& law, const xview& x, const devi
   for_each_block(
       "laplace::engine::unit_law_values_vector", M,
       M.n_local() + M.R + M.n_nodes + M.P + static_cast<int>(kernel.scratch_size(0, 0)),
-      KOKKOS_LAMBDA(const int b, double* xl) {
+      LAPLACE_KERNEL_LAMBDA(const int b, double* xl) {
         const int L = M.n_local();
         for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
         double* const v = xl + L;
@@ -273,7 +274,7 @@ void evaluate_groups(const row_model& m, const D& instance, const device_tables&
   const Kokkos::View<int*, mem> gb = m.latent.group_block;
   Kokkos::parallel_for(
       "laplace::engine::group_law_values", Kokkos::RangePolicy<row_model_view::exec>(0, m.latent.n_groups),
-      KOKKOS_LAMBDA(const int g) {
+      LAPLACE_KERNEL_LAMBDA(const int g) {
         constexpr int K = D::n_components;
         const int b0 = gb(g), b1 = gb(g + 1);
         for (int k = 0; k < K; ++k) prob(g, k) = Kokkos::Experimental::quiet_NaN_v<double>;
@@ -299,7 +300,7 @@ inline void smooth_states(const row_model& m, int K, const device_tables& o, con
   const detail_recursion::recursion_view rv = m.rec;
   Kokkos::parallel_for(
       "laplace::engine::smoothed_states", Kokkos::RangePolicy<row_model_view::exec>(0, rv.n_series),
-      KOKKOS_LAMBDA(const int s) {
+      LAPLACE_KERNEL_LAMBDA(const int s) {
         const int first = rv.series_begin(s), end = rv.series_begin(s + 1);
         double next[4];
         bool defined = true;
@@ -326,7 +327,7 @@ inline void clear_states(const row_model& m) {
   const int S = m.rec.n_states;
   Kokkos::parallel_for(
       "laplace::engine::clear_states", Kokkos::RangePolicy<row_model_view::exec>(0, m.view.n),
-      KOKKOS_LAMBDA(const int i) {
+      LAPLACE_KERNEL_LAMBDA(const int i) {
         for (int j = 0; j < S; ++j) store(i, j) = Kokkos::Experimental::quiet_NaN_v<double>;
       });
 }

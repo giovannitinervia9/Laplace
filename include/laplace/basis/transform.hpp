@@ -160,17 +160,41 @@ constexpr void require_host_matrix() {
                 "laplace::basis: a matrix must be a rank-2 View of double that the host can read");
 }
 
+// Named function objects, not lambdas: these kernels may run on the host in a CUDA build (core/config.hpp).
+template <class TView, class GammaView, class BetaView>
+struct expand_kernel {
+  TView t;
+  GammaView gamma;
+  BetaView beta;
+  int q;
+  LAPLACE_HD void operator()(int i) const {
+    double s = 0.0;
+    for (int j = 0; j < q; ++j) s += t(i, j) * gamma(j);
+    beta(i) = s;
+  }
+};
+
+template <class TView, class GView, class OutView>
+struct reduce_kernel {
+  TView t;
+  GView g;
+  OutView out;
+  int K;
+  LAPLACE_HD void operator()(int j) const {
+    double s = 0.0;
+    for (int i = 0; i < K; ++i) s += t(i, j) * g(i);
+    out(j) = s;
+  }
+};
+
 // rows of t (K x q) times gamma (q) into beta (K), in the execution space of beta
 template <class TView, class GammaView, class BetaView>
 void expand(const TView& t, const GammaView& gamma, const BetaView& beta) {
   using exec = typename BetaView::execution_space;
   const int q = t.extent(1);
   Kokkos::parallel_for(
-      "laplace::basis::expand_coefficients", Kokkos::RangePolicy<exec>(0, t.extent(0)), KOKKOS_LAMBDA(int i) {
-        double s = 0.0;
-        for (int j = 0; j < q; ++j) s += t(i, j) * gamma(j);
-        beta(i) = s;
-      });
+      "laplace::basis::expand_coefficients", Kokkos::RangePolicy<exec>(0, t.extent(0)),
+      expand_kernel<TView, GammaView, BetaView>{t, gamma, beta, q});
 }
 
 // t' g_beta into g_gamma, in the execution space of g_gamma
@@ -179,11 +203,8 @@ void reduce(const TView& t, const GView& g, const OutView& out) {
   using exec = typename OutView::execution_space;
   const int K = t.extent(0);
   Kokkos::parallel_for(
-      "laplace::basis::reduce_gradient", Kokkos::RangePolicy<exec>(0, t.extent(1)), KOKKOS_LAMBDA(int j) {
-        double s = 0.0;
-        for (int i = 0; i < K; ++i) s += t(i, j) * g(i);
-        out(j) = s;
-      });
+      "laplace::basis::reduce_gradient", Kokkos::RangePolicy<exec>(0, t.extent(1)),
+      reduce_kernel<TView, GView, OutView>{t, g, out, K});
 }
 
 }  // namespace detail_transform

@@ -118,6 +118,7 @@
 // 10 max(tolerance, eps |F(x^)|) (or is NaN) is also refused (+inf, counted in
 // kink_mode_not_resolved).
 
+#include <laplace/core/config.hpp>
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/inner_curvature.hpp>
 #include <laplace/engine/inner_fit.hpp>
@@ -166,7 +167,7 @@ inline void trace_products(const Kokkos::View<double**, Kokkos::LayoutLeft, row_
   Kokkos::View<double***, Kokkos::LayoutLeft, mem> X("laplace::engine::X", N, N, A);
   Kokkos::parallel_for(
       "laplace::engine::hi_times_dH", Kokkos::MDRangePolicy<exec, Kokkos::Rank<3>>({0, 0, 0}, {N, N, A}),
-      KOKKOS_LAMBDA(const int i, const int j, const int a) {
+      LAPLACE_KERNEL_LAMBDA(const int i, const int j, const int a) {
         const int* c = &dcp(a * (N + 1));
         double s = 0.0;
         for (int q = c[j]; q < c[j + 1]; ++q) s += Hi(i, drow(q)) * dval(q);
@@ -179,7 +180,7 @@ inline void trace_products(const Kokkos::View<double**, Kokkos::LayoutLeft, row_
       double t = 0.0;
       Kokkos::parallel_reduce(
           "laplace::engine::trace_XX", Kokkos::MDRangePolicy<exec, Kokkos::Rank<2>>({0, 0}, {N, N}),
-          KOKKOS_LAMBDA(const int i, const int j, double& acc) { acc += X(i, j, a) * X(j, i, b); }, t);
+          LAPLACE_KERNEL_LAMBDA(const int i, const int j, double& acc) { acc += X(i, j, a) * X(j, i, b); }, t);
       out[ab] = t;
     }
 }
