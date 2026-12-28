@@ -56,4 +56,17 @@ unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& r
 // The means and then the variances of the numbers of the response, by rows; refused for a law without them.
 numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws);
 
+// The trials of a multinomial on new rows, which its lowering leaves out: the column of `size`, or one for a response that is
+// a factor. Not set: no such column. Another law has none.
+std::optional<std::vector<numbers>> trials_of(const fitted_model_data& f, const data_table& data,
+                                              const std::vector<std::int64_t>& rows);
+
+// The compiled kernels that new rows ask for, and the number of parameters of their law.
+struct law_of_new_rows {
+  compiled_form_choice form;
+  int parameters = 0;
+};
+// Writes the law in `low`, of lower_new_rows(), for a row alone: engine::build_row_model() can then be called.
+law_of_new_rows write_law_of_new_rows(const fitted_model_data& f, lowered_model& low);
+
 }  // namespace laplace::model::detail_fit

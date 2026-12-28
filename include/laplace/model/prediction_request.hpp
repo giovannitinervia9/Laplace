@@ -104,6 +104,21 @@ struct prediction_request {
 };
 
 /// \ingroup model_after_fit
+/// \brief Which effects of the levels of the groupings a simulation has.
+enum class simulated_effects {
+  drawn,  ///< new ones at each draw, from their law at the estimates of its hyperparameters; it must be Gaussian
+  fitted  ///< those of the fit, at every draw
+};
+
+/// \ingroup model_after_fit
+/// \brief How fitted_model::simulate() draws.
+struct simulation_request {
+  simulated_effects effects = simulated_effects::drawn;  ///< the effects of the levels
+  new_level_rule new_levels = new_level_rule::refuse;    ///< a level that the fit does not have; read only with the effects of the fit
+  missing_rule missing = missing_rule::refuse;           ///< as prediction_request::missing
+};
+
+/// \ingroup model_after_fit
 /// \brief What a covariance of the coefficients takes as known.
 using engine::covariance_kind;
 

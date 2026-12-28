@@ -198,20 +198,6 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
 
 constexpr int averaging_draws = 4000;
 
-// A factor of a covariance matrix by rows, below the diagonal: a direction without variance has a column of zeros.
-numbers factor_of(numbers v, std::size_t n) {
-  for (std::size_t j = 0; j < n; ++j) {
-    const double before = v[j * n + j];
-    for (std::size_t k = 0; k < j; ++k) v[j * n + j] -= v[j * n + k] * v[j * n + k];
-    v[j * n + j] = v[j * n + j] > 1e-12 * before ? std::sqrt(v[j * n + j]) : 0.0;
-    for (std::size_t i = j + 1; i < n; ++i) {
-      for (std::size_t k = 0; k < j; ++k) v[i * n + j] -= v[i * n + k] * v[j * n + k];
-      v[i * n + j] = v[j * n + j] > 0.0 ? v[i * n + j] / v[j * n + j] : 0.0;
-    }
-  }
-  return v;
-}
-
 // The means of the columns over the Gaussian law of the effects. `at` gives the columns with numbers added to the linear
 // predictors, by predictor and row, with their gradients or without. A column that reads one linear predictor with effects is
 // an integral over one number; the others are means over draws, with `<column>.simulation_error`.
@@ -262,7 +248,7 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
   if (std::ranges::count(drawn, 1) == 0) return out;
 
   std::vector<numbers> factor, squares(count, numbers(rows, 0.0));
-  for (const numbers& v : spread.covariance) factor.push_back(factor_of(v, R));
+  for (const numbers& v : spread.covariance) factor.push_back(detail_fit::factor_of(v, R));
   std::mt19937_64 bits(20261227);  // the same draws at every call and for every row
   const auto uniform = [&] { return (static_cast<double>(bits() >> 11) + 0.5) * 0x1p-53; };
   numbers z(R);
@@ -299,21 +285,6 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
   return out;
 }
 
-// The trials of a multinomial on new rows, which its lowering leaves out: the column of `size`, or one for a response that is
-// a factor. Not set: no such column. Another law has none.
-std::optional<std::vector<numbers>> trials_of(const fitted_model_data& f, const data_table& data,
-                                              const std::vector<std::int64_t>& rows) {
-  if (f.lowered.law.name != "multinomial") return std::vector<numbers>{};
-  const response_description& r = *f.description.content().response;
-  const auto field = r.fields.find("size");
-  if (field == r.fields.end()) return std::vector<numbers>{numbers(rows.size(), 1.0)};
-  if (!data.has_column(field->second)) return {};
-  numbers all(static_cast<std::size_t>(data.rows())), out;
-  data.read_column(field->second, all);
-  for (const std::int64_t i : rows) out.push_back(all[static_cast<std::size_t>(i)]);
-  return std::vector<numbers>{std::move(out)};
-}
-
 }  // namespace
 
 result_table fitted_model::fitted_value_table(const std::vector<predicted_quantity>& quantities) const {
@@ -345,8 +316,8 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
       if (q.kind == predicted_quantity_kind::variance || q.kind == predicted_quantity_kind::quantile)
         throw model_error(model_error_code::not_applicable, {},
                           "the mean of a variance or of a quantile over the law of the effects is not that of the response",
-                          "Ask for the mean and for probabilities of bounds");
-  std::optional<std::vector<numbers>> of_law = trials_of(f, data, rows);
+                          "Ask for the mean and for probabilities of bounds, or simulate the response with new effects");
+  std::optional<std::vector<numbers>> of_law = detail_fit::trials_of(f, data, rows);
   if (rows.empty()) {
     if (of_law) of_law->resize(f.observed.data.size());
     return quantity_table(f, quantities_of(f, request.quantities, read, link, of_law), data.rows(), rows, kind);
@@ -369,16 +340,10 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
     if (averages) spread = detail_fit::spread_of_effects(f, low, rows.size());
     const std::vector<int> subjects = low.spec.group;
     detail_fit::add_break_points(low, x, true);
-    // the fit may have written its response in the windowed form, which is then the one to ask for
-    const compiled_form_choice form =
-        find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
-    // the law of a row alone: a class is drawn for each level, but its probabilities are those of the row's own weights
-    low.spec.reduction = {}, low.spec.latent_classes = 0;
-    if (low.spec.group_width == 0) low.spec.group.clear(), low.spec.n_groups = 0;  // levels without effects
-    const int parameters = form.form.write_instance(low.law, low.spec.response_dimension, low.spec);
+    const detail_fit::law_of_new_rows law = detail_fit::write_law_of_new_rows(f, low);
     const auto at = [&](bool gradients) {
-      engine::row_model model = engine::build_row_model(low.spec, parameters);
-      engine::attach_law(model, *form.form.operations);
+      engine::row_model model = engine::build_row_model(low.spec, law.parameters);
+      engine::attach_law(model, *law.form.form.operations);
       const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(model, x);
       for (numbers& of_parameter : read) of_parameter.clear();
       for (std::size_t i = 0; i < v.parameters.size(); ++i) read[i % count].push_back(v.parameters[i]);

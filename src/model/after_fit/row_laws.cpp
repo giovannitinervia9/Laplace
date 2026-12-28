@@ -205,4 +205,28 @@ numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws) {
   return laws.operations->unit_means_and_variances(laws.law, laws.units);
 }
 
+std::optional<std::vector<numbers>> trials_of(const fitted_model_data& f, const data_table& data,
+                                              const std::vector<std::int64_t>& rows) {
+  if (f.lowered.law.name != "multinomial") return std::vector<numbers>{};
+  const response_description& r = *f.description.content().response;
+  const auto field = r.fields.find("size");
+  if (field == r.fields.end()) return std::vector<numbers>{numbers(rows.size(), 1.0)};
+  if (!data.has_column(field->second)) return {};
+  numbers all(static_cast<std::size_t>(data.rows())), out;
+  data.read_column(field->second, all);
+  for (const std::int64_t i : rows) out.push_back(all[static_cast<std::size_t>(i)]);
+  return std::vector<numbers>{std::move(out)};
+}
+
+law_of_new_rows write_law_of_new_rows(const fitted_model_data& f, lowered_model& low) {
+  // the fit may have written its response in the windowed form, which is then the one to ask for
+  const compiled_form_choice form =
+      find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
+  // the law of a row alone: a class is drawn for each level, but its probabilities are those of the row's own weights
+  low.spec.reduction = {}, low.spec.latent_classes = 0;
+  if (low.spec.group_width == 0) low.spec.group.clear(), low.spec.n_groups = 0;  // levels without effects
+  const int parameters = form.form.write_instance(low.law, low.spec.response_dimension, low.spec);
+  return {form, parameters};
+}
+
 }  // namespace laplace::model::detail_fit

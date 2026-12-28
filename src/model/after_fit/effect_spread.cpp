@@ -14,15 +14,30 @@
 
 namespace laplace::model::detail_fit {
 
-namespace {
+numbers factor_of(numbers v, std::size_t n) {
+  for (std::size_t j = 0; j < n; ++j) {
+    const double before = v[j * n + j];
+    for (std::size_t k = 0; k < j; ++k) v[j * n + j] -= v[j * n + k] * v[j * n + k];
+    v[j * n + j] = v[j * n + j] > 1e-12 * before ? std::sqrt(v[j * n + j]) : 0.0;
+    for (std::size_t i = j + 1; i < n; ++i) {
+      for (std::size_t k = 0; k < j; ++k) v[i * n + j] -= v[i * n + k] * v[j * n + k];
+      v[i * n + j] = v[j * n + j] > 0.0 ? v[i * n + j] / v[j * n + j] : 0.0;
+    }
+  }
+  return v;
+}
 
-// of the effects of one level, by rows
-numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b) {
+bool is_effect_of_level(const lowered_model& low, int coordinate) {
+  return std::ranges::any_of(low.groupings, [&](const lowered_grouping& g) {
+    return coordinate >= g.first_coordinate && coordinate < g.first_coordinate + static_cast<int>(g.levels.size()) * g.width;
+  });
+}
+
+numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy) {
   const block_law_table& t = b.table;
   const auto refuse = [&](const std::string& why) {
     throw model_error(model_error_code::not_applicable, {.parameter = b.equation, .term = b.term},
-                      "the effects cannot be averaged over their law, because " + why + ", which is not in this version",
-                      "Use `effects = at_zero` for the centre of the law");
+                      "the effects cannot be " + asked + ", because " + why + ", which is not in this version", remedy);
   };
   if (t.matrices > 0 || t.difference_order > 0) refuse("the effects of different levels depend on each other");
   if (!t.weights.empty()) refuse("the law is that of the effects times given numbers");
@@ -56,8 +71,6 @@ numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b
   return v;
 }
 
-}  // namespace
-
 effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, std::size_t rows) {
   for (const lowered_break_point& b : low.break_points)
     if (std::ranges::any_of(b.group_effect, [](int e) { return e >= 0; }))
@@ -69,18 +82,14 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
     const numbers* covariance = nullptr;
     std::size_t size = 0;
   };
-  const auto is_effect = [&](int j) {
-    return std::ranges::any_of(low.groupings, [&](const lowered_grouping& g) {
-      return j >= g.first_coordinate && j < g.first_coordinate + static_cast<int>(g.levels.size()) * g.width;
-    });
-  };
+  const auto is_effect = [&](int j) { return is_effect_of_level(low, j); };
   std::map<int, place> places;
   std::vector<numbers> covariances(f.penalties.blocks.size());
   std::size_t copies = 0;
   for (std::size_t k = 0; k < covariances.size(); ++k) {
     const penalized_block& b = f.penalties.blocks[k];
     if (b.replicates.empty() || b.replicates.front().empty() || !is_effect(b.replicates.front().front())) continue;
-    covariances[k] = covariance_of_level(f, b);
+    covariances[k] = covariance_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
     for (const std::vector<int>& copy : b.replicates) {
       for (std::size_t i = 0; i < copy.size(); ++i) places[copy[i]] = {copies, i, &covariances[k], copy.size()};
       ++copies;

@@ -277,6 +277,23 @@ With `effects = at_zero` or `averaged_over_law` the effects of the levels are nu
 
 A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, if it reads the break-points of one subject, or if it is a mean, a variance, a quantile or a probability of a bound. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
 
+\anchor model_after_fit_simulation
+## Simulation
+
+`simulate(data, draws, seed, request)` draws responses on the rows of `data`.
+
+\code{.cpp}
+const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], draw[2], ..., and draw[1](y1) for a vector response
+\endcode
+
+- By default (`simulated_effects::drawn`), each draw has new effects of the levels from their Gaussian law at the estimates of its standard deviations and correlations; rows of the same level share them. `simulated_effects::fitted` keeps the effects of the fit. In both, the other coefficients, including smooths and penalized terms without a grouping, stay at their estimates, so the draws do not contain the uncertainty of the estimates.
+- With latent classes, each level has one class in a draw.
+- The response is that before censoring. It stays within the limits of a row when `data` has the columns of `entry` and `exit`.
+- A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
+- With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
+
+Refusals include new effects whose law is not Gaussian with mean zero or has explanatory variables, a law without draws, and a Box-Cox response. What `predict()` refuses, such as recursions and hidden states, is refused as well.
+
 ## The curve of a term
 
 `term_table()` gives what one term adds to the value of its equation, on a grid of the columns that the term reads. The grid is a data table, so a smooth along one column, a surface, a curve for each level of a factor and a factor in a linear term are asked for in the same way.
@@ -317,7 +334,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row or a \ref model_after_fit_residuals "residual" that the model or the law does not support |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row, \ref model_after_fit_residuals "residual" or \ref model_after_fit_simulation "simulation" that the model or the law does not support |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
