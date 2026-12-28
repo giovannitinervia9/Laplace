@@ -27,9 +27,9 @@ constexpr bmap link_vals[5] = {bmap::logit, bmap::probit, bmap::cauchit, bmap::c
 
 // Bounds in units of 2^-52 by comparison (0..2) and output (value, d1, d2, c3, C, n).
 constexpr double bound_ordinal[3][6] = {
-    {3.0, 9.0, 8.0, 7.0, 10.0, 12.0},
-    {3.0, 28.0, 10.0, 24.0, 28.0, 20.0},
-    {3.0, 5.0, 5.0, 12.0, 20.0, 16.0},
+    {3.0, 9.0, 8.0, 14.0, 10.0, 12.0},
+    {3.0, 28.0, 10.0, 65.0, 28.0, 20.0},
+    {3.0, 5.0, 5.0, 21.0, 37.0, 16.0},
 };
 
 }  // namespace ordinal_unit_test

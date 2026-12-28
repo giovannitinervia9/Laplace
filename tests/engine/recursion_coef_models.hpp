@@ -215,7 +215,9 @@ inline double worst_relative(const std::vector<double>& a, const std::vector<dou
 }
 
 // The outer passes of order 4 with a covariate equal to zero: tau, T[v_a], T[v_a, v_b] and q_ab of the model without
-// terms bit for bit on its coordinates, whatever W and the directions hold on the added ones.
+// terms on its coordinates, whatever W and the directions hold on the added ones. Bit for bit on the host. On the device
+// the rows are added with atomics, in an order that changes from one launch to the next, so each of these quantities is
+// compared within rounding, relative to its largest entry.
 template <class List>
 void check_zero_covariate_outer(const std::string& label, const le::row_model_spec& s, int P,
                                 const std::vector<double>& x) {
@@ -237,19 +239,39 @@ void check_zero_covariate_outer(const std::string& label, const le::row_model_sp
   for (std::size_t q = 0; q < b.information_row.size(); ++q)
     at[ordered(b.information_row[q], b.information_column[q])] = static_cast<int>(q);
   int differ = 0;
-  auto same = [&](int ia, int ib) { differ += oa[static_cast<std::size_t>(ia)] != ob[static_cast<std::size_t>(ib)]; };
+  double gap = 0.0, scale = 0.0, worst = 0.0;
+  auto same = [&](int ia, int ib) {
+    const double u = oa[static_cast<std::size_t>(ia)], v = ob[static_cast<std::size_t>(ib)];
+    differ += u != v;
+    const double d = std::fabs(u - v);
+    gap = d <= gap ? gap : d;  // keeps a NaN
+    scale = std::max(scale, std::fabs(u));
+  };
+  auto close_quantity = [&] {
+    if (gap != 0.0) worst = gap / scale <= worst ? worst : gap / scale;
+    gap = scale = 0.0;
+  };
   for (int c = 0; c < N; ++c) same(la.tau() + c, lb.tau() + to_b(c));
-  for (int d = 0; d < 2; ++d)
+  close_quantity();
+  for (int d = 0; d < 2; ++d) {
     for (std::size_t q = 0; q < a.information_row.size(); ++q) {
       const int r = to_b(a.information_row[q]), c = to_b(a.information_column[q]);
       same(la.third_direction(d) + static_cast<int>(q), lb.third_direction(d) + at.at(ordered(r, c)));
     }
+    close_quantity();
+  }
   for (int ab = 0; ab < 3; ++ab) {
     for (int c = 0; c < N; ++c) same(la.third_pair(ab) + c, lb.third_pair(ab) + to_b(c));
+    close_quantity();
     same(la.fourth_pair(ab), lb.fourth_pair(ab));
+    close_quantity();
   }
-  INFO(label);
+  INFO(label, ": ", differ, " entries differ, the largest difference ", worst);
+#ifdef KOKKOS_ENABLE_CUDA
+  CHECK(worst <= 1e-14);
+#else
   CHECK(differ == 0);
+#endif
 }
 
 }  // namespace recursion_coef_test

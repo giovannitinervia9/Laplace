@@ -24,9 +24,9 @@ const count_one one_law(corr(2), {0, 1});
 const count_two two_law(corr(3), {0, 1, 2});
 const count_three three_law(corr(3), {0, 0, 0});
 
-// bounds: twice the errors measured with gcc
+// bounds: twice the errors measured with gcc; 1.5 times the ones of the CUDA build where those are the larger
 constexpr double bound_one[6] = {6, 12, 40, 70, 30, 60};
-constexpr double bound_two[6] = {11, 60, 30, 150, 110, 400};
+constexpr double bound_two[6] = {11, 60, 140, 390, 330, 1200};
 constexpr double bound_three[6] = {11, 18, 40, 30, 40, 140};
 
 const double nan_ = std::numeric_limits<double>::quiet_NaN();

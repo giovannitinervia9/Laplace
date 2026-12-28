@@ -17,9 +17,10 @@ using Prec = ld::mv_censored_distrib<ld::mvgaussian2_distrib<log_chol>>;
 const double inf = std::numeric_limits<double>::infinity();
 const double nan_ = std::numeric_limits<double>::quiet_NaN();
 
+// Where the errors on the card are larger, 1.5 times those.
 // value, gradient, Hessian, c3, C, n in units of 2^-52 of the largest entry: 3 times the largest errors measured with gcc
-constexpr double bound_cov[6] = {4.2, 130, 2500, 45000, 44000, 5.5e5};
-constexpr double bound_prec[6] = {8.1, 240, 3500, 5.1e5, 1.5e6, 7.0e7};
+constexpr double bound_cov[6] = {4.2, 130, 2500, 45000, 44000, 9.2e5};
+constexpr double bound_prec[6] = {8.1, 240, 3500, 5.1e5, 1.5e6, 1.3e8};
 constexpr double bound_cov_near[6] = {15, 91, 6500, 5.6e5, 7.7e5, 1.6e8};
 constexpr double bound_prec_near[6] = {17, 180, 50000, 7.3e6, 2.0e7, 9.1e9};
 constexpr double bound_cov_far[6] = {1.9, 140, 2100, 7.3e4, 7.0e4, 4.4e6};
@@ -164,7 +165,7 @@ TEST_CASE("mv_unit censored: orders 4 and 5 along triples, with links, against m
   check_triples<Cov>("gaussian", "cov", "censored cov", 4.6e6, 8.4e7);
   check_triples<Prec>("gaussian", "prec", "censored prec", 6.2e5, 7.8e6);
   check_triples<Cov>("near_singular", "cov", "near-singular cov", 8100, 1.5e7);
-  check_triples<Prec>("near_singular", "prec", "near-singular prec", 2.1e6, 5.1e7);
+  check_triples<Prec>("near_singular", "prec", "near-singular prec", 2.1e6, 2.5e8);
   check_triples<Cov>("far_tail", "cov", "far-tail cov", 6.1e6, 2.6e8);
   check_triples<Prec>("far_tail", "prec", "far-tail prec", 4.9e6, 3.0e8);
 }

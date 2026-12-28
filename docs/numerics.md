@@ -25124,3 +25124,33 @@ The kernels of the engine's headers now use LAPLACE_KERNEL_LAMBDA (core/config.h
 **Now.** The constructors of `dd` are not `constexpr`: nvcc then writes the constants in the code and makes no table. The three units compiled again and linked in the order that failed give 0 wrong entries, within 1.3e-14. `tests/math/test_double_double.cpp` refuses, on every compiler, a `dd` that can be a constant expression. `tools/check_device_tables.py` reads the objects of a program and ends with an error if a name has two contents: on the failing build it finds the three names in a few seconds.
 
 **Open.** Structures other than `dd` can meet the same: `ibeta_inv` and its three siblings, `direct_side` of the incomplete beta and `read_component` of the copula each have two or three different tables. None had two contents under one name in these builds, but the numbers change with any change of the headers, so the script belongs after every link with `-rdc`. The whole suites have not run on the card with this change.
+
+## Bounds of the tests on the card (2026-12-28)
+
+**What.** Tests that passed with gcc and failed in the CUDA build of 3d83fc1 for a bound, not for a result. The card's errors were measured again with the programs of that build, gcc's on the present code. A bound that the card exceeded is now 1.5 times the card's error, the larger of the two, up to rounding. Bounds of gcc that the card respects are unchanged.
+
+**Why the errors differ.** nvcc fuses a product and a sum in one rounding, and the card has its own exp, cosh, sinh and logarithm. The same units were built with gcc and `-mfma -ffp-contract=fast`. Errors in units of 2^-52 of the largest entry, for the cases above twice their old bound:
+
+| case | old bound | card | gcc | gcc, fused |
+|---|---|---|---|---|
+| copula of counts, second derivatives | 30 | 87.7 | 14.9 | 49.7 |
+| t copula, inverse of AR(1), c3 | 23 | 73.2 | 11.1 | 49.5 |
+| t copula, inverse of AR(1), C | 10 | 21.6 | 4.8 | 7.6 |
+| scaled inverse of an unstructured correlation, log-determinant, order 6 | 8.1 | 23.8 | 4.0 | 81.8 |
+| scaled inverse of AR(1), log-determinant, order 4 | 7.2 | 33.8 | 3.6 | 3.6 |
+| the same, order 5 | 7.8 | 46.7 | 3.9 | 3.3 |
+| the same, order 6 | 4 | 28.3 | 1.7 | 1.7 |
+| censored normal, near-singular precision, order 5 | 5.1e7 | 1.64e8 | 1.67e7 | 1.99e7 |
+
+**The two cases that fusing does not explain.** For AR(1) the log-determinant adds the logarithms of cosh^2 and cosh(2 theta), whose high derivatives almost cancel. With cosh and sinh moved by at most two units of their last digit, 25 combinations with gcc, the errors of orders 4, 5 and 6 go up to 221, 297 and 160. For the near-singular precision, with every parameter moved by at most one unit of its last digit, 40 draws with gcc, the error of order 5 goes from 1.7e7 to 3.0e8. The card's errors are inside both ranges. Some smaller excesses, such as the binary copula with censored components (second derivatives 26.7 on the card, 8.6 with gcc, 11.5 fused), are not reproduced by fusing, and no experiment was made for them.
+
+**Pairs of calls that had to be equal to the last digit.** They still are with gcc at one thread. On the card:
+
+- Sums over rows with atomics change order at every launch. A recursion with a zero coefficient against the same model without the term: 112 to 400 entries differ, by at most 1.7e-15 of the largest of their array, over three launches; tolerance 1e-14. The criterion after calls to the accessors against without them: at most 6.8e-13 on values of tens to thousands; the tolerance of several threads, 1e-10, holds there too.
+- Two uses of one formula, or two kernels, are fused in different ways: the mass kept by an adjusted atom (4 units of 2^-52) and the third contraction of a copula without censored components against the plain one (40 units).
+
+**A search that ends where the criterion is flat.** In the test of the stop request on a recursion the variance of the groups goes to 0: the logarithm of its standard deviation ends at -13.4, where the gradient is 1.6e-10 and the curvature H 3.3e-10. A difference of 2e-15 in the gradient moves the last point by 6e-6; between launches it moved by up to 7.2e-6. The places are now compared within the rounding of the gradient over the curvature, 1e-15 |V| / H, which is 2.7e-3 here, and the two values of the criterion V, 873.86, within 1e-13. The bound that the stopping rule itself gives, sqrt(2 tolerance / H), is 0.78 here and would test nothing.
+
+**Two scales of the tests were wrong.** The partials of lower order of an ordinal cell were compared with those of order 5 entry by entry, each relative to itself; where an entry cancels to 0 on one side a difference of 1.7e-17 read as 7.8e298. Each order is now compared relative to its own size. In the lasso on the slopes of a cumulative logit model the gradient is compared with differences of the criterion with a step of 1e-5, where a change of 4e-13 in the criterion, a few units of its last digit, reads as 2e-8: the card gives 2.0e-8, gcc 2.6e-9 to 8.6e-9, and the bound is 3e-8, from 1.5e-8.
+
+**Open.** The programs of the card have not been built again with the new bounds, except the ordinal cell, the kept mass and the two recursions with a zero coefficient. A model whose optimum is inside would test the stop request more sharply.

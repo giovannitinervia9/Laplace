@@ -40,6 +40,13 @@ TEST_CASE("stop request: a marginal fit of a recursion, before and during the ch
   const auto optimum = le::fit_marginal(alone, vec(u0), outer_newton());
   REQUIRE(lo::optimizer_succeeded(optimum.optimizer.status));
   REQUIRE(first.calls >= 2);
+  // The variance of the groups goes to 0 here, the criterion is almost flat at its end and the last point is known only
+  // to the rounding of the gradient over the curvature H. On the device the sums change order at every launch.
+  REQUIRE(optimum.outer_hessian_available);
+  const double H = optimum.outer_hessian[0], V = std::abs(optimum.optimizer.value);
+  REQUIRE(H > 0.0);
+  const double rounding = std::max(1e-8, 1e-15 * V / H);
+  MESSAGE("first fit: point ", optimum.optimizer.point(0), ", V ", V, ", H ", H, ", places compared within ", rounding);
   // the calls of the whole fit
   call_counter whole;
   auto complete = gm.make(whole);
@@ -60,7 +67,8 @@ TEST_CASE("stop request: a marginal fit of a recursion, before and during the ch
     CHECK(crit.recursion_starts());
     CHECK_FALSE(crit.stop_requested());
     if (at > first.calls) {  // the first fit had ended: its optimum is reported
-      CHECK(std::abs(r.optimizer.point(0) - optimum.optimizer.point(0)) <= 1e-8);
+      CHECK(std::abs(r.optimizer.point(0) - optimum.optimizer.point(0)) <= rounding);
+      CHECK(std::abs(r.optimizer.value - optimum.optimizer.value) <= 1e-13 * V);
       CHECK(r.outer_hessian_available);
     }
   }

@@ -118,8 +118,8 @@ void check_model(const std::string& what, const le::row_model_spec& s, const std
   };
   auto u1 = u0;
   u1[0] += 0.1;
-  // sums change order with several threads
-  const double rounding = Kokkos::DefaultHostExecutionSpace().concurrency() == 1 ? 0.0 : 1e-10;
+  // sums change order with several threads, and on the device from one launch to the next
+  const double rounding = Kokkos::DefaultExecutionSpace().concurrency() == 1 ? 0.0 : 1e-10;
   for (const auto& u : {u0, u1}) {
     const auto a = step(*asked, u, true), b = step(*silent, u, false);
     MESSAGE(what, ": after the accessors against without ", difference(a, b));

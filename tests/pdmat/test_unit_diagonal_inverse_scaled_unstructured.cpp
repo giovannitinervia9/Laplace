@@ -11,12 +11,13 @@ namespace sit = scaled_inverse_test;
 
 namespace {
 
+// Where the errors on the card are larger, 1.5 times those.
 // About twice the errors measured with gcc, in units of 2^-52 of the largest entry with the scales taken out;
 // rows M, M^-1, L, log det, columns orders 0 to 6.
 constexpr double bound_inv_scaled_corr[4][7] = {{4, 4, 4, 5.6, 11, 23, 38},
     {4, 4, 4, 21, 56, 58, 250},
     {4, 4, 4, 4.3, 36, 160, 520},
-    {15, 4, 4, 25, 79, 59, 8.1}};
+    {15, 4, 4, 25, 79, 59, 36}};
 
 }  // namespace
 

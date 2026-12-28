@@ -19,9 +19,9 @@ using gauss_gamma = ld::elliptical_copula_distrib<ld::mvstudent_t1_distrib<corr>
 
 // Units of 2^-52 of the largest entry of the output: value, d1, d2, c3, C, n.
 constexpr double bound_two[6] = {9, 35, 4, 11, 10, 150};
-constexpr double bound_three[6] = {4, 90, 13, 26, 56, 440};
+constexpr double bound_three[6] = {4, 90, 13, 52, 56, 440};
 // far scores: terms of size (|d log|z| / d nu|)^k cancel at order k
-constexpr double bound_extreme[6] = {4, 8500, 4400, 1.4e7, 7.1e6, 1.8e10};
+constexpr double bound_extreme[6] = {4, 8500, 4400, 1.4e7, 7.1e6, 4.7e10};
 constexpr double bound_large_nu[6] = {4, 6, 8, 9, 7, 7};
 
 }  // namespace

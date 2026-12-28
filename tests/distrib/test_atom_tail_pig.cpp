@@ -9,7 +9,7 @@
 TEST_CASE("atom_mixture: the mass a Poisson-inverse Gaussian keeps off one adjusted point") {
   namespace ld = laplace::distrib;
   const double mean_bound[7] = {1.2, 1.4, 3.8, 5.2, 6.8, 7.7, 7.2};
-  const double other_bound[7] = {0, 1, 2.2, 4.1, 5, 6.5, 13};
+  const double other_bound[7] = {0, 3.1, 6.5, 9.4, 14, 17, 13};
   const auto make = [](double a, double b, double) { return ld::zero_adjusted(ld::pig_distrib{a, b}, 0.0); };
   atom_tail_test::check("pig", "one", make, mean_bound, other_bound);
 }
@@ -17,7 +17,7 @@ TEST_CASE("atom_mixture: the mass a Poisson-inverse Gaussian keeps off one adjus
 TEST_CASE("atom_mixture: the mass a Poisson-inverse Gaussian keeps off two adjusted points") {
   namespace ld = laplace::distrib;
   const double mean_bound[7] = {2.9, 4.9, 9.8, 16, 25, 36, 42};
-  const double other_bound[7] = {0, 3.9, 9.3, 14, 16, 18, 27};
+  const double other_bound[7] = {0, 3.9, 9.3, 14, 16, 32, 27};
   const auto make = [](double a, double b, double) {
     return ld::zero_one_adjusted(ld::pig_distrib{a, b}, 0.0, 0.0);
   };

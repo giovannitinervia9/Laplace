@@ -11,16 +11,17 @@ namespace sit = scaled_inverse_test;
 
 namespace {
 
+// Where the errors on the card are larger, 1.5 times those.
 // About twice the errors measured with gcc, in units of 2^-52 of the largest entry with the scales taken out;
 // rows M, M^-1, L, log det, columns orders 0 to 6.
 constexpr double bound_inv_scaled_ar1[4][7] = {{4, 4, 4, 4, 4, 10, 17},
-    {4, 4, 5, 18, 86, 110, 130},
-    {4, 4, 4, 5.1, 9.4, 19, 36},
-    {4.4, 4, 4, 4, 7.2, 7.8, 4}};
+    {4, 4, 9, 31, 86, 110, 230},
+    {4, 4, 4, 5.1, 18, 42, 36},
+    {4.4, 4, 4, 16, 51, 71, 43}};
 constexpr double bound_inv_scaled_ar1_common[4][7] = {{4, 4, 4, 4.4, 4.4, 10, 17},
-    {4, 4, 5, 17, 89, 110, 130},
-    {4, 4, 4, 6.1, 9.4, 18, 36},
-    {4, 4, 4, 4, 7.2, 6.4, 4}};
+    {4, 4, 9, 30, 89, 110, 230},
+    {4, 4, 4, 6.1, 19, 41, 36},
+    {4, 4, 4, 4, 7.2, 20, 43}};
 
 }  // namespace
 

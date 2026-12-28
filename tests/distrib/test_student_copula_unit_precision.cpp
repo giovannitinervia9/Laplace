@@ -19,7 +19,7 @@ using precision_law = ld::elliptical_copula_distrib<ld::mvstudent_t2_distrib<inv
 
 // Units of 2^-52 of the largest entry of the output: value, d1, d2, c3, C, n.
 constexpr double bound_ar1[6] = {13, 370, 24, 49, 38, 210};
-constexpr double bound_precision[6] = {2, 5, 5, 23, 10, 530};
+constexpr double bound_precision[6] = {2, 5, 5, 110, 33, 530};
 // far scores: terms of size (|d log|z| / d nu|)^k cancel at order k
 constexpr double bound_extreme[6] = {3, 5, 4400, 1.6e7, 9.1e6, 9.2e10};
 

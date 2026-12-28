@@ -29,12 +29,13 @@ using bmap = lb::scalar_bijector_map;
 constexpr const char* link_names[5] = {"logit", "probit", "cauchit", "cloglog", "loglog"};
 constexpr bmap link_maps[5] = {bmap::logit, bmap::probit, bmap::cauchit, bmap::cloglog, bmap::loglog};
 
+// Where the errors on the card are larger, 1.5 times those.
 // Bounds in units of 2^-52, by link (0..4) and order m (0..5): about 1.5 times the largest error measured with gcc, at
 // least 3.
 constexpr double bound_scaled[5][6] = {
     {3.0, 3.0, 4.0, 4.0, 6.0, 6.0},
     {50.0, 5.0, 6.0, 12.0, 16.0, 20.0},
-    {15.0, 4.0, 6.0, 9.0, 12.0, 16.0},
+    {15.0, 4.0, 6.0, 15.0, 20.0, 25.0},
     {3.0, 3.0, 5.0, 5.0, 7.0, 9.0},
     {6.0, 3.0, 4.0, 5.0, 7.0, 12.0},
 };
@@ -135,15 +136,23 @@ void eval_cell_all(const std::vector<CellPoint>& pts, std::vector<double>& out_f
   }
 }
 
-LAPLACE_HD double worst_order_ulp(const double* hn, const double* h5, int cnt) {
+// The largest difference between the partials of orders 0..n of two calls, each order m relative to its own size, as in
+// the test against mpmath: the largest |h_mj| min(w, 1)^j, at least 1 for m > 0. Entries of one order can cancel to 0.
+LAPLACE_HD double worst_order_ulp(const double* hn, const double* h5, int n, double w) {
   constexpr double eps = 0x1p-52;
+  const double wt = Kokkos::fmin(w, 1.0);
   double worst = 0.0;
-  for (int k = 0; k < cnt; ++k) {
-    const double d = Kokkos::fabs(hn[k] - h5[k]);
-    const double sc = Kokkos::fmax(Kokkos::fabs(h5[k]), 1e-300);
-    const double u = (d == 0.0) ? 0.0 : (d / sc) / eps;
-    if (!(u >= 0.0)) return 1e300;
-    if (u > worst) worst = u;
+  for (int m = 0; m <= n; ++m) {
+    double gap = 0.0, scale = m == 0 ? 1e-300 : 1.0, pw = 1.0;
+    for (int j = 0; j <= m; ++j) {
+      const int k = lo::cell_index(m, j);
+      const double d = hn[k] == h5[k] ? 0.0 : Kokkos::fabs(hn[k] - h5[k]);
+      if (!(d >= 0.0)) return 1e300;
+      gap = Kokkos::fmax(gap, d * pw);
+      scale = Kokkos::fmax(scale, Kokkos::fabs(h5[k]) * pw);
+      pw *= wt;
+    }
+    worst = Kokkos::fmax(worst, (gap / scale) / eps);
   }
   return worst;
 }
@@ -183,11 +192,11 @@ void eval_cell_orders(const std::vector<CellPoint>& pts, std::vector<double>& ma
         lo::cell_partials<3>(l, c, w, h3);
         lo::cell_partials<4>(l, c, w, h4);
 
-        err_v(i, 0) = worst_order_ulp(h0, h5, 1);
-        err_v(i, 1) = worst_order_ulp(h1, h5, 3);
-        err_v(i, 2) = worst_order_ulp(h2, h5, 6);
-        err_v(i, 3) = worst_order_ulp(h3, h5, 10);
-        err_v(i, 4) = worst_order_ulp(h4, h5, 15);
+        err_v(i, 0) = worst_order_ulp(h0, h5, 0, w);
+        err_v(i, 1) = worst_order_ulp(h1, h5, 1, w);
+        err_v(i, 2) = worst_order_ulp(h2, h5, 2, w);
+        err_v(i, 3) = worst_order_ulp(h3, h5, 3, w);
+        err_v(i, 4) = worst_order_ulp(h4, h5, 4, w);
       });
   Kokkos::fence();
 

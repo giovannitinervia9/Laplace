@@ -17,7 +17,7 @@ const prec_three prec_law(ar1_inverse(lp::ar1_pdmat(3)), {0, 1, 2});
 
 // Units of 2^-52 of the largest entry of the output: value, d1, d2, c3, C, n.
 constexpr double bound_cov[6] = {4, 6, 7, 36, 10, 52};
-constexpr double bound_prec[6] = {2, 6, 12, 15, 6, 36};
+constexpr double bound_prec[6] = {2, 6, 12, 15, 9.2, 36};
 constexpr double bound_four[6] = {2, 6, 7, 9, 6, 27};
 
 }  // namespace

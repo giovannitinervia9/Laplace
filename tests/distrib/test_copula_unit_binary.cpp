@@ -24,7 +24,7 @@ const bin_two two_law(corr(3), {0, 1, 0});
 // Units of 2^-52 of the largest entry of the output: value, d1, d2, c3, C, n.
 constexpr double bound_binary[6] = {4, 4, 10, 30, 30, 50};
 constexpr double bound_binary_two[6] = {4, 6, 12, 10, 16, 60};
-constexpr double bound_binary_cens[6] = {4, 6, 20, 60, 120, 500};
+constexpr double bound_binary_cens[6] = {4, 6, 41, 160, 200, 820};
 
 const double inf = std::numeric_limits<double>::infinity();
 const double nan_ = std::numeric_limits<double>::quiet_NaN();

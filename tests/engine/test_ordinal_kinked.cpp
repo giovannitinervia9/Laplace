@@ -49,5 +49,5 @@ TEST_CASE("engine ordinal kinked: a lasso on the separate slopes of a cumulative
 
   const std::vector<double> x0 = {-0.8, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0};
   check_kinked_model<ord_distribs>("cumulative logit", le::build_row_model(s, 2, 8), lasso_and_ridge(1.0 / 25.0, 6), x0,
-                                   {std::log(0.5), 0.2}, 1.5e-8, 7.5e-9);
+                                   {std::log(0.5), 0.2}, 3e-8, 7.5e-9);
 }

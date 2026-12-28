@@ -54,7 +54,8 @@ void evaluate(const D& d, const Kokkos::View<double*>& out) {
       });
 }
 
-inline void check_derivative(double got, double ref) {
+// Equal on the host. On the device nvcc fuses the products and the sums of two uses of one function in different ways.
+inline void check_same(double got, double ref) {
 #ifdef KOKKOS_ENABLE_CUDA
   CHECK(std::fabs(got - ref) <= 4.0 * 0x1p-52 * std::fabs(ref));
 #else
@@ -71,7 +72,7 @@ void check_branch_a(const Parent& parent) {
   const auto ho = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
   CHECK(ho(0) == ho(2));
   CHECK(ho(1) == ho(2));
-  for (int i = 0; i < P; ++i) check_derivative(ho(5 + i), ho(5 + P + i));
+  for (int i = 0; i < P; ++i) check_same(ho(5 + i), ho(5 + P + i));
 }
 
 }  // namespace atom_kept_mass_test
@@ -98,7 +99,7 @@ TEST_CASE("atom_mixture: a tail too long to sum sends the value and the derivati
   CHECK(std::isnan(ho(4)));
   CHECK(ho(0) == ho(3));
   CHECK(ho(1) == ho(3));
-  for (int i = 0; i < P; ++i) atom_kept_mass_test::check_derivative(ho(5 + i), ho(5 + 2 * P + i));
+  for (int i = 0; i < P; ++i) atom_kept_mass_test::check_same(ho(5 + i), ho(5 + 2 * P + i));
 }
 
 TEST_CASE("atom_mixture: the sum of the masses beyond a point stops at its bound") {
@@ -120,6 +121,6 @@ TEST_CASE("atom_mixture: the sum of the masses beyond a point stops at its bound
     atom_kept_mass_test::evaluate(d, out);
     const auto ho = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), out);
     CHECK(std::isfinite(ho(4)));
-    CHECK(ho(4) == ho(0));
+    atom_kept_mass_test::check_same(ho(4), ho(0));
   }
 }

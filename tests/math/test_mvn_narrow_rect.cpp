@@ -180,6 +180,7 @@ TEST_CASE("mvn narrow rect: against the references" * doctest::test_suite("slow"
     want.insert(want.end(), x.begin() + 12, x.end());
     for (int n = 1; n <= max_order; ++n) raise(w, n, block_error(k, n, &d.y(i, 5), want.data()));
   }
+  // Where the errors on the card are larger, 1.5 times those.
   // bounds: twice the errors measured with gcc
   const std::vector<std::pair<key_t, std::vector<double>>> bounds = {
       {{1, false, false}, {5e-16, 5e-16, 5e-16, 4e-11, 9e-15, 4e-11, 1e-14, 5e-11, 2e-13}},
@@ -189,7 +190,7 @@ TEST_CASE("mvn narrow rect: against the references" * doctest::test_suite("slow"
       {{2, true, true}, {6e-16, 3e-14, 3e-14, 6e-14, 8e-13, 3e-13, 3e-12, 5e-13, 2e-11}},
       {{3, false, false}, {2e-15, 2e-14, 1e-14, 8e-12, 2e-13, 3e-11, 6e-13, 7e-11, 2e-12}},
       {{3, false, true}, {8e-16, 3e-15, 6e-15, 2e-12, 1e-12, 2e-12, 3e-12, 5e-12, 2e-11}},
-      {{3, true, false}, {5e-15, 8e-15, 8e-15, 8e-12, 2e-13, 2e-11, 2e-12, 3e-11, 4e-12}},
+      {{3, true, false}, {1.4e-14, 8e-15, 8e-15, 8e-12, 2e-13, 2e-11, 2e-12, 3e-11, 4e-12}},
       {{3, true, true}, {4e-14, 5e-14, 5e-14, 2e-13, 3e-13, 9e-13, 2e-12, 8e-13, 2e-12}}};
   CHECK(worst.size() == bounds.size());
   for (const auto& [key, b] : bounds) {
@@ -230,9 +231,10 @@ TEST_CASE("mvn narrow rect: the switch") {
   std::ostringstream g;
   for (double e : general) g << " " << e;
   MESSAGE("log_mvn_rect_log_derivs against the references:", g.str());
+  // Where the errors on the card are larger, 1.5 times those.
   // bounds: twice the errors measured with gcc
   const std::vector<std::pair<double, std::vector<double>>> bounds = {
-      {0.0, {3e-16, 6e-16, 2e-15, 2e-14, 5e-14, 2e-14, 4e-14, 3e-13, 5e-13}},
+      {0.0, {3e-16, 6e-16, 2e-15, 2e-14, 1.4e-13, 2e-14, 4e-14, 3e-13, 5e-13}},
       {0.4, {9e-15, 2e-14, 2e-14, 2e-13, 4e-13, 7e-13, 6e-12, 8e-13, 2e-12}},
       {0.6, {6e-15, 9e-15, 3e-14, 8e-12, 2e-11, 1e-10, 8e-10, 6e-9, 3e-8}},
       {0.95, {2e-14, 5e-14, 4e-14, 7e-13, 7e-13, 2e-12, 5e-12, 7e-12, 7e-12}},

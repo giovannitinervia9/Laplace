@@ -16,9 +16,10 @@ namespace sut = structured_unit_test;
 template <class C>
 using scaled_inverse = sut::scaled<lp::unit_diagonal_inverse_pdmat<C>>;
 
+// Where the errors on the card are larger, 1.5 times those.
 // Three times the errors measured with gcc, at least 4, in units of 2^-52 of the largest entry of the output:
 // value, d1, d2, c3, C, n.
-constexpr double bound_blocks[6] = {6, 15, 12, 34, 20, 140};
+constexpr double bound_blocks[6] = {6, 15, 12, 34, 20, 270};
 
 // 3 x 3 determinant and inverse by cofactors.
 double invert_3x3(const double a[3][3], double inv[3][3]) {

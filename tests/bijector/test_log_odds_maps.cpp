@@ -77,12 +77,13 @@ const char* link_name[4] = {"probit", "cauchit", "cloglog", "loglog"};
 const bmap log_odds_map[4] = {bmap::probit_log_odds, bmap::cauchit_log_odds, bmap::cloglog_log_odds,
                               bmap::loglog_log_odds};
 
+// Where the errors on the card are larger, 1.5 times those.
 // Bounds by link (probit, cauchit, cloglog, loglog), by which (0..3) and by order (0..4, then 5 and 6), in units of
 // 2^-52 on the scale of measure_link(): about 1.5 times the largest error measured with gcc.
 constexpr double bound[4][4][2] = {
     {{4.0, 4.0}, {2.0, 2.0}, {4.0, 4.0}, {2.0, 2.0}},
-    {{20.0, 85.0}, {8.0, 60.0}, {6.0, 10.0}, {7.0, 70.0}},
-    {{2.0, 2.0}, {2.0, 6.0}, {2.0, 2.0}, {3.0, 9.0}},
+    {{20.0, 85.0}, {8.0, 91.0}, {6.0, 10.0}, {7.0, 70.0}},
+    {{2.0, 2.0}, {2.0, 6.0}, {2.0, 2.0}, {3.0, 23.0}},
     {{2.0, 2.0}, {2.0, 8.0}, {2.0, 2.0}, {3.0, 9.0}},
 };
 

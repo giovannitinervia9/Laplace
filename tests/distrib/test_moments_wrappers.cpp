@@ -21,12 +21,12 @@ using namespace moments_test;
 
 TEST_CASE("distrib moments: finite mixtures") {
   check_law<ld::finite_mixture_distrib<ld::gaussian1_distrib, 2>>("mix_gaussian2", 2.0, 2.0);
-  check_law<ld::finite_mixture_distrib<ld::poisson_distrib, 3>>("mix_poisson3", 2.0, 2.0);
+  check_law<ld::finite_mixture_distrib<ld::poisson_distrib, 3>>("mix_poisson3", 2.0, 3.1);
 }
 
 TEST_CASE("distrib moments: atoms") {
   check_law("adj_gamma1", 2.0, 2.0, ld::zero_adjusted(ld::gamma1_distrib{1.0, 1.0}, 0.0));
-  check_law("adj_poisson", 2.0, 7.0, ld::zero_adjusted(ld::poisson_distrib{1.0}, 0.0));
+  check_law("adj_poisson", 2.0, 16.0, ld::zero_adjusted(ld::poisson_distrib{1.0}, 0.0));
   check_law("adj_negbin2", 2.0, 4.0, ld::zero_adjusted(ld::negbin2_distrib{1.0, 1.0}, 0.0));
   check_law("adj01_betabinom", 2.0, 2.0, ld::zero_one_adjusted(ld::betabinom_distrib{0.5, 1.0, 10.0}, 0.0, 0.0));
   check_law("inf_poisson", 2.0, 2.0,
