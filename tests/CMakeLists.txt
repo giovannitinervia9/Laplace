@@ -857,6 +857,13 @@ list(APPEND laplace_tests_recursion_sources engine/test_engine_inst_gaussian1.cp
   engine/test_engine_inst_gamma1_outer45.cpp engine/test_engine_inst_poisson.cpp
   engine/test_engine_inst_poisson_outer45.cpp engine/test_engine_inst_student_t1.cpp
   engine/test_engine_inst_student_t1_outer45.cpp engine/test_engine_inst_negbin2.cpp)
+# the kernels of poisson and of its two-state chain, compiled once for laplace_tests_recursion and laplace_tests_laws
+set(laplace_recursion_instances_sources ${laplace_tests_recursion_sources})
+list(FILTER laplace_recursion_instances_sources INCLUDE REGEX "test_(engine_inst_poisson|recursion_inst_(poisson|regime2))[_.]")
+list(REMOVE_ITEM laplace_tests_recursion_sources ${laplace_recursion_instances_sources})
+add_library(laplace_recursion_instances OBJECT ${laplace_recursion_instances_sources})
+target_link_libraries(laplace_recursion_instances PRIVATE Laplace::laplace laplace_doctest)
+target_compile_definitions(laplace_recursion_instances PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
 set(laplace_tests_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_sources EXCLUDE REGEX "^engine/")
 # The per-thread stack the CUDA build asks the driver for before the first kernel
@@ -883,7 +890,7 @@ endif()
 
 # the criterion on the table of operations per law
 target_link_libraries(laplace_tests_engine PRIVATE Laplace::engine)
-target_link_libraries(laplace_tests_recursion PRIVATE Laplace::engine)
+target_link_libraries(laplace_tests_recursion PRIVATE Laplace::engine laplace_recursion_instances)
 
 # The kernel of the scalar-bijector check, one translation unit per total order
 # K = 0..6 (bijector/param_order.cpp compiled seven times), so that nvcc
@@ -988,10 +995,13 @@ add_test(NAME laplace_tests_model COMMAND laplace_tests_model)
 # is left out without them; the test of the lookup is always there.
 set(laplace_tests_laws_sources model/test_catalogue_forms_lookup.cpp)
 foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:poisson-plain,negbin2-plain"
-    "plain_shares:bernoulli-plain,binomial-plain" "gaussian1:gaussian1-plain,gaussian1-smooth,gaussian1-response"
+    "plain_shares:bernoulli-plain,binomial-plain" "gaussian1:gaussian1-plain"
+    "gaussian1_smooth:gaussian1-smooth" "gaussian1_response:gaussian1-response"
     "atoms:poisson-inflated,gamma1-adjusted" "mixture:poisson-mixture2,poisson-latent2" "recursion:poisson-recursion"
     "regime:poisson-regime2" "vector:mvgaussian-scaled" "window_gaussian1:gaussian1-windowed"
-    "window_poisson:poisson-windowed" "held_gaussian1:gaussian1-plain,gaussian1-windowed" "held_gamma1:gamma1-adjusted")
+    "window_gaussian1_open:gaussian1-windowed" "window_gaussian1_truncated:gaussian1-windowed"
+    "window_poisson:poisson-windowed" "window_poisson_open:poisson-windowed" "window_poisson_truncated:poisson-windowed"
+    "held_gaussian1:gaussian1-plain,gaussian1-windowed" "held_gamma1:gamma1-adjusted")
   string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
   set(name ${CMAKE_MATCH_1})
   string(REPLACE "," ";" units ${CMAKE_MATCH_2})
@@ -1011,7 +1021,11 @@ set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COM
 add_executable(laplace_tests_laws main.cpp ${laplace_tests_laws_sources})
 target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
   Laplace::model Laplace::lowering Laplace::catalogue Laplace::compiled_laws laplace_doctest)
-# the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here instead
+if(laplace_tests_laws_sources MATCHES "test_catalogue_forms_(recursion|regime)")
+  target_link_libraries(laplace_tests_laws PRIVATE laplace_recursion_instances)
+endif()
+# the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here
+# instead, except in the units that read laplace_recursion_instances
 target_compile_definitions(laplace_tests_laws PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
   LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
 add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)

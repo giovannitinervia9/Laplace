@@ -1,4 +1,6 @@
 // poisson with a score-driven recursion against its list.
+// Its kernels are those of laplace_recursion_instances (tests/CMakeLists.txt).
+#undef LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../engine/recursion_models.hpp"
 #include "catalogue_form_common.hpp"
 

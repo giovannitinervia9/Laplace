@@ -1,4 +1,6 @@
 // poisson with a hidden chain of two states against its list.
+// Its kernels are those of laplace_recursion_instances (tests/CMakeLists.txt).
+#undef LAPLACE_TEST_NO_EXTERN_INSTANCES
 #include "../engine/regime_common.hpp"
 #include "catalogue_form_common.hpp"
 
