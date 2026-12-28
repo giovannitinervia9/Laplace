@@ -3,7 +3,7 @@
 // The outer passes of orders 3 and 4 of a latent class per group (row_reduction_kind::log_sum_exp; inner passes in
 // detail/latent_class_passes.hpp, outputs as in outer_rows.hpp). Group g contributes f_g = -F_g, F_g = LSE_k A_k.
 // The derivatives of F_g are the joint cumulants, under the posterior p over the classes, of the derivatives of the
-// A_k, summed over the partitions of the indices (piece 8a's formula). With g_k, H_k, T_k, Q_k the derivatives of A_k
+// A_k, summed over the partitions of the indices. With g_k, H_k, T_k, Q_k the derivatives of A_k
 // over the group's local slots, delta_k = g_k - sum_j p_j g_j, Hi the inverse Hessian on the group's slots,
 // w_k = Hi delta_k, s_k = delta_k' w_k, d_ka = delta_k' v_a, e_ka = H_k v_a, tr_k = tr(Hi H_k),
 // h_kab = v_a' H_k v_b, t_ka = sum_rs Hi_rs T_k[v_a]_rs, u_kab = T_k[v_a, v_b]' w_k, C = sum_k p_k delta_k delta_k'
@@ -16,16 +16,19 @@
 //               + (h_kab - hbar_ab) s_k + s_k d_ka d_kb) - (sum_k p_k s_k) C_ab - 2 (C v_a)' Hi (C v_b)
 //
 // and the pass returns those of f, their negatives. The terms in T_k, Q_k and H_k (bar the dense outer products)
-// are sums over the group's units, taken from each class's derivatives in the linear predictors (the chain rule of
-// the class's tensors: component k's log-density times w_i, and at the group's first unit the derivatives of
-// log pi_k in the weights). One thread per group, two sweeps: g_k (sweep 1), then everything else.
+// are sums over the group's units, differentiated one class at a time in the predictors that class's own parameters
+// reach, with the weights contracted once per group as a block of their own. One thread per group, two sweeps: g_k
+// (sweep 1), then everything else; arrays sized by the outer directions live on the thread's stack up to
+// latent_direction_capacity and in scratch memory above.
 
 #include <laplace/engine/detail/latent_class_passes.hpp>
 #include <laplace/engine/outer_rows.hpp>
 
+#include <algorithm>
+
 namespace laplace::engine::detail_latent {
 
-/// Largest number of outer directions of a latent-class outer pass.
+/// Largest number of outer directions whose sums stay on the thread's stack; more go to scratch memory.
 inline constexpr int latent_direction_capacity = 8;
 
 // the moment of the one-hot vector of a categorical law (probabilities pi) over the positions of mask in idx
@@ -67,300 +70,452 @@ LAPLACE_HD bool next_sorted(int* idx, int m, int n) {
   return true;
 }
 
-// The tensor of order m (1 to 4) in the P parameters of class k's term at a unit: w times component k's
-// log-density derivative c (packed over its Q parameters), and at the group's first unit the derivatives of log pi_k
-// in the weights. f holds sym_tensor_size(P, m) numbers.
-template <int P, int Q, int KC, class T>
-LAPLACE_HD void class_tensor(int m, int k, const T& c, double w, bool first, const double* pi, double* f) {
-  const int size = distrib::sym_tensor_size(P, m);
-  for (int j = 0; j < size; ++j) f[j] = 0.0;
-  int idx[4] = {0, 0, 0, 0}, big[4];
-  int pos = 0;
-  do {
-    for (int t = 0; t < m; ++t) big[t] = k * Q + idx[t];
-    f[detail_runtime::rt_packed_position(big, m, P)] = w * c[pos++];
-  } while (next_sorted(idx, m, Q));
-  if (!first) return;
-  for (int t = 0; t < 4; ++t) idx[t] = 0;
-  do {
-    for (int t = 0; t < m; ++t) big[t] = KC * Q + idx[t];
-    double v;
-    if (m == 1) v = (idx[0] == k ? 1.0 : 0.0) - pi[idx[0]];
-    else v = -onehot_cumulant(idx, m, pi);
-    f[detail_runtime::rt_packed_position(big, m, P)] += v;
-  } while (next_sorted(idx, m, KC - 1));
+// Doubles of the direction-sized workspace of one group for KC classes and A outer directions.
+LAPLACE_HD constexpr int latent_outer_doubles(int KC, int A) {
+  constexpr int LC = row_stack_local_capacity, NL = LC * (LC + 1) / 2;
+  const int AA = A * (A + 1) / 2;
+  return LC * A + KC * A + KC * A * LC + KC * A + 2 * KC * AA + AA + A * NL + A * LC + A + AA + 2 * A * 5;
 }
 
-template <class D, int E>
-void outer_latent_at(const row_model& m, const D& instance, const Kokkos::View<const double*, row_model_view::mem>& x,
-                     const outer_information_view& Hi, const outer_matrix_view& V, int nA,
-                     const row_model_view::dview& acc) {
+// what the units' terms are contracted with: Hi and V on the group's local slots
+struct outer_group_inputs {
+  const double (*Hl)[row_stack_local_capacity];
+  const double* vl;  // vl[s * nA + c]
+  int L;
+  int nA;
+  double* work;  // 10 * nA doubles
+};
+
+// the sums over the units of one class (or of the weights)
+struct outer_class_sums {
+  double* rtau;  // [LC], weighted by p
+  double* tr;    // tr(Hi H_k)
+  double* e;     // [nA][LC]: H_k v_a
+  double* t;     // [nA]: Hi : T_k[v_a]
+  double* h;     // [pairs]: v_a' H_k v_b
+  double* u;     // [pairs]: T_k[v_a, v_b]' w_k; null for the weights
+  double* q;     // [pairs], weighted by p
+  double* T;     // [nA][NL]: the row part of T[v_a], packed lower, weighted by p
+};
+
+// d2, d3, d4: packed derivatives of a unit's term in U directions; the ne design entries: slot es, direction ea, value ev;
+// p: the weight; w: w_k on the slots (null: zero); dk[a] = delta_k' v_a (null: zero)
+template <int U>
+LAPLACE_HD_NOINLINE void contract_outer_terms(const double* d2, const double* d3, const double* d4, int ne,
+                                              const int* es, const int* ea, const double* ev, double p,
+                                              const double* w, const double* dk, const outer_group_inputs& G,
+                                              const outer_class_sums& S) {
+  constexpr int LC = row_stack_local_capacity, NL = LC * (LC + 1) / 2;
+  const int nA = G.nA;
+  double L2[U][U], L3[U][U][U];
+  detail_tensor::unpack2<U>(d2, L2);
+  detail_tensor::unpack3<U>(d3, L3);
+
+  double M[U][U], zeta[U];
+  for (int a = 0; a < U; ++a) {
+    zeta[a] = 0.0;
+    for (int b = 0; b < U; ++b) M[a][b] = 0.0;
+  }
+  double* const xi = G.work;
+  double* const l2xi = G.work + nA * U;
+  for (int c = 0; c < nA; ++c)
+    for (int a = 0; a < U; ++a) xi[c * U + a] = 0.0;
+
+  for (int e1 = 0; e1 < ne; ++e1) {
+    const int s1 = es[e1], a1 = ea[e1];
+    const double v1 = ev[e1];
+    if (w) zeta[a1] += v1 * w[s1];
+    for (int c = 0; c < nA; ++c) xi[c * U + a1] += v1 * G.vl[s1 * nA + c];
+    for (int e2 = 0; e2 < ne; ++e2) M[a1][ea[e2]] += v1 * ev[e2] * G.Hl[s1][es[e2]];
+  }
+
+  double b3[U], tr = 0.0;
+  for (int t = 0; t < U; ++t) {
+    double s = 0.0;
+    for (int a = 0; a < U; ++a) {
+      tr += L2[a][t] * M[a][t];
+      for (int r = 0; r < U; ++r) s += L3[a][r][t] * M[a][r];
+    }
+    b3[t] = s;
+  }
+  *S.tr += tr;
+
+  double z[U];
+  for (int t = 0; t < U; ++t) {
+    double s = b3[t];
+    if (w) {
+      for (int a = 0; a < U; ++a) s += 2.0 * L2[t][a] * zeta[a];
+    }
+    z[t] = s;
+  }
+  for (int e = 0; e < ne; ++e) S.rtau[es[e]] += p * ev[e] * z[ea[e]];
+
+  if (nA == 0) return;
+
+  double L4[U][U][U][U];
+  detail_tensor::unpack4<U>(d4, L4);
+  double B[U][U];
+  for (int r = 0; r < U; ++r)
+    for (int q = 0; q < U; ++q) {
+      double s = 0.0;
+      for (int a = 0; a < U; ++a)
+        for (int t = 0; t < U; ++t) s += L4[a][t][r][q] * M[a][t];
+      B[r][q] = s;
+    }
+
+  double Z[U][U];
+  if (w) {
+    for (int a = 0; a < U; ++a)
+      for (int t = 0; t < U; ++t) {
+        double s = 0.0;
+        for (int r = 0; r < U; ++r) s += L3[a][t][r] * zeta[r];
+        Z[a][t] = s;
+      }
+  }
+
+  for (int c = 0; c < nA; ++c) {
+    double tc = 0.0;
+    for (int t = 0; t < U; ++t) {
+      double s = 0.0;
+      for (int a = 0; a < U; ++a) s += L2[t][a] * xi[c * U + a];
+      l2xi[c * U + t] = s;
+      tc += b3[t] * xi[c * U + t];
+    }
+    S.t[c] += tc;
+    for (int e = 0; e < ne; ++e) S.e[c * LC + es[e]] += ev[e] * l2xi[c * U + ea[e]];
+
+    double R[U][U];
+    const double dkc = dk ? dk[c] : 0.0;
+    for (int a = 0; a < U; ++a)
+      for (int t = 0; t < U; ++t) {
+        double s = dkc * L2[a][t];
+        for (int r = 0; r < U; ++r) s += L3[a][t][r] * xi[c * U + r];
+        R[a][t] = s;
+      }
+    for (int e1 = 0; e1 < ne; ++e1)
+      for (int e2 = 0; e2 < ne; ++e2)
+        if (es[e1] >= es[e2])
+          S.T[c * NL + detail_rows::lower_index(es[e1], es[e2])] += p * ev[e1] * ev[e2] * R[ea[e1]][ea[e2]];
+  }
+
+  for (int c = 0; c < nA; ++c)
+    for (int c2 = c; c2 < nA; ++c2) {
+      const int ab = packed_pair(c, c2, nA);
+      double h = 0.0, u = 0.0, q = 0.0;
+      for (int t = 0; t < U; ++t) h += l2xi[c * U + t] * xi[c2 * U + t];
+      if (S.u && w) {
+        for (int a = 0; a < U; ++a)
+          for (int t = 0; t < U; ++t) u += xi[c * U + a] * Z[a][t] * xi[c2 * U + t];
+      }
+      for (int r = 0; r < U; ++r)
+        for (int q_idx = 0; q_idx < U; ++q_idx) q += B[r][q_idx] * xi[c * U + r] * xi[c2 * U + q_idx];
+      S.h[ab] += h;
+      if (S.u) S.u[ab] += u;
+      S.q[ab] += p * q;
+    }
+}
+
+template <int U, int Q>
+LAPLACE_HD void add_class_outer_at(const row_model_view& M, int i, int k, const int* dir, unsigned mask,
+                                   const double* v, const double* f1, const double* f2, const double* f3,
+                                   const double* f4, double p, const double* w, const double* dk,
+                                   const outer_group_inputs& G, const outer_class_sums& S) {
+  using V4 = predictor_value<U, detail_rows::value_order<4>>;
+  alignas(double) unsigned char vb[row_value_capacity * sizeof(V4)];
+  V4* const val = reinterpret_cast<V4*>(vb);
+  class_values<U, 4>(M, i, dir, mask, v, val);
+  const V4* pin[Q];
+  for (int j = 0; j < Q; ++j) pin[j] = &val[M.param_value[k * Q + j]];
+  V4 o;
+  chain_rule_d1<U, Q>(pin, f1, o);
+  chain_rule_d2<U, Q>(pin, f1, f2, o);
+  chain_rule_d3<U, Q>(pin, f1, f2, f3, o);
+  if (G.nA > 0) chain_rule_d4<U, Q>(pin, f1, f2, f3, f4, o);
+  int es[latent_entry_capacity], ea[latent_entry_capacity];
+  double ev[latent_entry_capacity];
+  int ne = 0;
+  for (int e = 0; e < M.width; ++e) {
+    const int s = M.design_slot(i, e);
+    if (s < 0) continue;
+    const int a = dir[M.entry_predictor(e)];
+    if (a < 0) continue;
+    es[ne] = s, ea[ne] = a, ev[ne] = M.design_value(i, e), ++ne;
+  }
+  contract_outer_terms<U>(o.d2, o.d3, G.nA > 0 ? o.d4 : nullptr, ne, es, ea, ev, p, w, dk, G, S);
+}
+
+template <int Q>
+LAPLACE_HD_NOINLINE void add_class_outer(const row_model_view& M, int i, int k, int U, const int* dir, unsigned mask,
+                                         const double* v, const double* f1, const double* f2, const double* f3,
+                                         const double* f4, double p, const double* w, const double* dk,
+                                         const outer_group_inputs& G, const outer_class_sums& S) {
+  switch (U) {
+    case 1: add_class_outer_at<1, Q>(M, i, k, dir, mask, v, f1, f2, f3, f4, p, w, dk, G, S); break;
+    case 2: add_class_outer_at<2, Q>(M, i, k, dir, mask, v, f1, f2, f3, f4, p, w, dk, G, S); break;
+    case 3: add_class_outer_at<3, Q>(M, i, k, dir, mask, v, f1, f2, f3, f4, p, w, dk, G, S); break;
+    default: add_class_outer_at<4, Q>(M, i, k, dir, mask, v, f1, f2, f3, f4, p, w, dk, G, S); break;
+  }
+}
+
+// The derivatives of log pi_k of orders 2 to 4 are the same for every class, and sum_k p_k delta_k = 0 makes the
+// terms in w_k and d_ka vanish when summed over k; so the weights are contracted once per group with p = 1, w = 0
+// and dk = 0, and their tr, e, t and h are added afterwards to those of every class.
+template <int KC>
+LAPLACE_HD_NOINLINE void add_weight_outer(const row_model_view& M, int i, int A0, const double* pi,
+                                          const outer_group_inputs& G, const outer_class_sums& S) {
+  constexpr int W = KC - 1;
+  double d2[distrib::sym_tensor_size(W, 2)], d3[distrib::sym_tensor_size(W, 3)], d4[distrib::sym_tensor_size(W, 4)];
+  int idx[4] = {0, 0, 0, 0};
+  int pos = 0;
+  do { d2[pos++] = -onehot_cumulant(idx, 2, pi); } while (next_sorted(idx, 2, W));
+  for (int t = 0; t < 4; ++t) idx[t] = 0;
+  pos = 0;
+  do { d3[pos++] = -onehot_cumulant(idx, 3, pi); } while (next_sorted(idx, 3, W));
+  if (G.nA > 0) {
+    for (int t = 0; t < 4; ++t) idx[t] = 0;
+    pos = 0;
+    do { d4[pos++] = -onehot_cumulant(idx, 4, pi); } while (next_sorted(idx, 4, W));
+  }
+  int es[latent_entry_capacity * W], ea[latent_entry_capacity * W];
+  double ev[latent_entry_capacity * W];
+  int ne = 0;
+  for (int e = 0; e < M.width; ++e) {
+    const int s = M.design_slot(i, e);
+    if (s < 0) continue;
+    const int r = M.entry_predictor(e);
+    const double val = M.design_value(i, e);
+    for (int j = 0; j < W; ++j)
+      if (M.param_value[A0 + j] == r) es[ne] = s, ea[ne] = j, ev[ne] = val, ++ne;
+  }
+  contract_outer_terms<W>(d2, d3, G.nA > 0 ? d4 : nullptr, ne, es, ea, ev, 1.0, nullptr, nullptr, G, S);
+}
+
+template <class D>
+void outer_latent_rows(const row_model& m, const D& instance,
+                       const Kokkos::View<const double*, row_model_view::mem>& x,
+                       const outer_information_view& Hi, const outer_matrix_view& V, int nA,
+                       const row_model_view::dview& acc) {
   using exec = row_model_view::exec;
   using SV = Kokkos::Experimental::ScatterView<double*, typename row_model_view::dview::array_layout, exec>;
   using S = latent_sizes<D, row_quantity::observed_information>;
-  constexpr int AC = latent_direction_capacity, NAC = AC * (AC + 1) / 2;
   const row_model_view M = m.view;
   const Kokkos::View<int*, mem> gb = m.latent.group_block;
+  const Kokkos::View<int**, Kokkos::LayoutRight, mem> direction = m.latent.direction;
+  const Kokkos::View<unsigned*, mem> node_mask = m.latent.node_mask;
+  const int U = m.latent.n_directions;
   const outer_pass_layout out{M.n_coordinates(), nA, M.information_size};
   SV sv(acc);
-  Kokkos::parallel_for(
-      "laplace::engine::outer_latent", Kokkos::RangePolicy<exec>(0, m.latent.n_groups), KOKKOS_LAMBDA(const int g) {
-        const int b0 = gb(g), b1 = gb(g + 1);
-        if (b0 == b1) return;
-        auto a = sv.access();
-        (void)instance, (void)out, (void)V;
-        constexpr int P = S::P, QC = S::QC, KC = S::KC, LC = S::LC;
-        using C = latent_component_t<D>;
-        const int L = M.n_local();
-        const int first = M.block_begin(b0);
-        const int nAA = nA * (nA + 1) / 2;
-        double xl[LC], Hl[LC][LC], vl[LC][AC];
-        for (int s = 0; s < L; ++s) {
-          xl[s] = x(M.global_index(s, b0));
-          for (int c = 0; c < nA; ++c) vl[s][c] = V(M.global_index(s, b0), c);
-        }
-        for (int r = 0; r < L; ++r)
-          for (int s = 0; s <= r; ++s) {
-            const int pos = M.information_position(b0, r, s);
-            Hl[r][s] = Hl[s][r] = pos >= 0 ? Hi(pos) : 0.0;
-          }
-        double A[KC], pi[KC], p[KC], gk[KC][LC];
-        for (int k = 0; k < KC; ++k)
-          for (int s = 0; s < L; ++s) gk[k][s] = 0.0;
-        // sweep 1: A_k and g_k
-        for (int b = b0; b < b1; ++b)
-          for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-            const double* rec = &M.unit_record(i, 0);
-            const double wi = M.has_weight ? M.weight(i) : 1.0;
-            using V1 = predictor_value<E, detail_rows::value_order<1>>;
-            alignas(double) unsigned char vb[(E + row_node_capacity) * sizeof(V1)];
-            double th[P + 1];
-            detail_layer::forward_at<E, P, 1, false>(M, i, xl, vb, th);
-            const V1* const val = reinterpret_cast<const V1*>(vb);
-            const V1* pin[P];
-            for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-            const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-            const double y = rec[0];
-            if (i == first) {
-              d.log_weights(A);
-              for (int k = 0; k < KC; ++k) pi[k] = Kokkos::exp(A[k]);
-            }
-            for (int k = 0; k < KC; ++k) {
-              const C& ck = d.component[k];
-              A[k] += wi * detail_rows::log_density(ck, y);
-              double f1[P];
-              class_tensor<P, QC, KC>(1, k, detail_rows::log_density_d1(ck, y), wi, i == first, pi, f1);
-              V1 o;
-              chain_rule_d1<E, P>(pin, f1, o);
-              for (int e = 0; e < M.width; ++e) {
-                const int s = M.design_slot(i, e);
-                if (s >= 0) gk[k][s] += M.design_value(i, e) * o.d1[M.entry_predictor(e)];
-              }
-            }
-          }
-        int cmax;
-        math::log_sum_exp_value(KC, A, cmax, p);
-        // the class terms that need g_k only
-        double del[KC][LC], wk[KC][LC], sk[KC], dka[KC][AC];
-        for (int s = 0; s < L; ++s) {
-          double gbar = 0.0;
-          for (int k = 0; k < KC; ++k) gbar += p[k] * gk[k][s];
-          for (int k = 0; k < KC; ++k) del[k][s] = gk[k][s] - gbar;
+  const auto body = KOKKOS_LAMBDA(const int g, double* ws) {
+    const int b0 = gb(g), b1 = gb(g + 1);
+    if (b0 == b1) return;
+    auto a = sv.access();
+    (void)instance, (void)out, (void)V, (void)direction, (void)node_mask, (void)U;
+    constexpr int P = S::P, QC = S::QC, KC = S::KC, A0 = S::A0, LC = S::LC, NL = LC * (LC + 1) / 2;
+    using C = latent_component_t<D>;
+    const int L = M.n_local();
+    const int first = M.block_begin(b0);
+    const int nAA = nA * (nA + 1) / 2;
+
+    double* p_ws = ws;
+    double* const vl = p_ws; p_ws += LC * nA;
+    double* const dka = p_ws; p_ws += KC * nA;
+    double* const eka = p_ws; p_ws += KC * nA * LC;
+    double* const tka = p_ws; p_ws += KC * nA;
+    double* const hkab = p_ws; p_ws += KC * nAA;
+    double* const ukab = p_ws; p_ws += KC * nAA;
+    double* const qrow = p_ws; p_ws += nAA;
+    double* const Tl = p_ws; p_ws += nA * NL;
+    double* const ew = p_ws; p_ws += nA * LC;
+    double* const tw = p_ws; p_ws += nA;
+    double* const hw = p_ws; p_ws += nAA;
+    double* const work = p_ws;
+
+    double xl[LC], Hl[LC][LC];
+    for (int s = 0; s < L; ++s) {
+      xl[s] = x(M.global_index(s, b0));
+      for (int c = 0; c < nA; ++c) vl[s * nA + c] = V(M.global_index(s, b0), c);
+    }
+    for (int r = 0; r < L; ++r)
+      for (int s = 0; s <= r; ++s) {
+        const int pos = M.information_position(b0, r, s);
+        Hl[r][s] = Hl[s][r] = pos >= 0 ? Hi(pos) : 0.0;
+      }
+    double A[KC], pi[KC], p[KC], gk[KC][LC];
+    for (int k = 0; k < KC; ++k)
+      for (int s = 0; s < L; ++s) gk[k][s] = 0.0;
+    // sweep 1: A_k and g_k
+    for (int b = b0; b < b1; ++b)
+      for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
+        const double* rec = &M.unit_record(i, 0);
+        const double wi = M.has_weight ? M.weight(i) : 1.0;
+        double v[row_value_capacity];
+        detail_layer::forward_all_values<false>(M, i, xl, v);
+        double th[P];
+        for (int j = 0; j < P; ++j) th[j] = v[M.param_value[j]];
+        const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+        const double y = rec[0];
+        if (i == first) {
+          d.log_weights(A);
+          for (int k = 0; k < KC; ++k) pi[k] = Kokkos::exp(A[k]);
         }
         for (int k = 0; k < KC; ++k) {
+          const C& ck = d.component[k];
+          A[k] += wi * detail_rows::log_density(ck, y);
+          const auto c1 = detail_rows::log_density_d1(ck, y);
+          double f1[QC];
+          for (int j = 0; j < QC; ++j) f1[j] = c1.v[j];
+          add_class_gradient<QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, wi, gk[k]);
+          if (i == first) add_weight_gradient<KC>(M, i, A0, k, pi, 1.0, gk[k]);
+        }
+      }
+    int cmax;
+    math::log_sum_exp_value(KC, A, cmax, p);
+    // the class terms that need g_k only
+    double del[KC][LC], wk[KC][LC], sk[KC];
+    for (int s = 0; s < L; ++s) {
+      double gbar = 0.0;
+      for (int k = 0; k < KC; ++k) gbar += p[k] * gk[k][s];
+      for (int k = 0; k < KC; ++k) del[k][s] = gk[k][s] - gbar;
+    }
+    for (int k = 0; k < KC; ++k) {
+      double t = 0.0;
+      for (int r = 0; r < L; ++r) {
+        double u = 0.0;
+        for (int s = 0; s < L; ++s) u += Hl[r][s] * del[k][s];
+        wk[k][r] = u;
+        t += del[k][r] * u;
+      }
+      sk[k] = t;
+      for (int c = 0; c < nA; ++c) {
+        double v = 0.0;
+        for (int s = 0; s < L; ++s) v += del[k][s] * vl[s * nA + c];
+        dka[k * nA + c] = v;
+      }
+    }
+    // sweep 2: the sums over the units
+    double rtau[LC], trk[KC];
+    for (int s = 0; s < L; ++s) rtau[s] = 0.0;
+    for (int k = 0; k < KC; ++k) {
+      trk[k] = 0.0;
+      for (int c = 0; c < nA; ++c) {
+        tka[k * nA + c] = 0.0;
+        for (int s = 0; s < L; ++s) eka[(k * nA + c) * LC + s] = 0.0;
+      }
+      for (int ab = 0; ab < nAA; ++ab) hkab[k * nAA + ab] = ukab[k * nAA + ab] = 0.0;
+    }
+    for (int ab = 0; ab < nAA; ++ab) qrow[ab] = 0.0;
+    for (int c = 0; c < nA; ++c)
+      for (int r = 0; r < L; ++r)
+        for (int s = 0; s <= r; ++s) Tl[c * NL + detail_rows::lower_index(r, s)] = 0.0;
+
+    const outer_group_inputs G_in{Hl, vl, L, nA, work};
+    for (int b = b0; b < b1; ++b)
+      for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
+        const double* rec = &M.unit_record(i, 0);
+        const double wi = M.has_weight ? M.weight(i) : 1.0;
+        double v[row_value_capacity];
+        detail_layer::forward_all_values<false>(M, i, xl, v);
+        double th[P];
+        for (int j = 0; j < P; ++j) th[j] = v[M.param_value[j]];
+        const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+        const double y = rec[0];
+        for (int k = 0; k < KC; ++k) {
+          const C& ck = d.component[k];
+          const auto c1 = detail_rows::log_density_d1(ck, y);
+          const auto c2 = detail_rows::log_density_d2(ck, y);
+          const auto c3 = detail_rows::log_density_d3(ck, y);
+          double f1[QC], f2[distrib::sym_tensor_size(QC, 2)], f3[distrib::sym_tensor_size(QC, 3)],
+              f4[distrib::sym_tensor_size(QC, 4)];
+          for (int j = 0; j < QC; ++j) f1[j] = wi * c1.v[j];
+          for (int j = 0; j < distrib::sym_tensor_size(QC, 2); ++j) f2[j] = wi * c2.v[j];
+          for (int j = 0; j < distrib::sym_tensor_size(QC, 3); ++j) f3[j] = wi * c3.v[j];
+          if (nA > 0) {
+            const auto c4 = detail_rows::log_density_d4(ck, y);
+            for (int j = 0; j < distrib::sym_tensor_size(QC, 4); ++j) f4[j] = wi * c4.v[j];
+          }
+          const outer_class_sums S_k{rtau, &trk[k], eka + k * nA * LC, tka + k * nA, hkab + k * nAA, ukab + k * nAA,
+                                     qrow, Tl};
+          add_class_outer<QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, f2, f3, nA > 0 ? f4 : nullptr, p[k],
+                              wk[k], dka + k * nA, G_in, S_k);
+        }
+        if (i == first) {
+          double trw = 0.0;
+          for (int c = 0; c < nA; ++c) {
+            tw[c] = 0.0;
+            for (int s = 0; s < L; ++s) ew[c * LC + s] = 0.0;
+          }
+          for (int ab = 0; ab < nAA; ++ab) hw[ab] = 0.0;
+          const outer_class_sums S_w{rtau, &trw, ew, tw, hw, nullptr, qrow, Tl};
+          add_weight_outer<KC>(M, i, A0, pi, G_in, S_w);
+          for (int k = 0; k < KC; ++k) {
+            trk[k] += trw;
+            for (int c = 0; c < nA; ++c) {
+              tka[k * nA + c] += tw[c];
+              for (int s = 0; s < L; ++s) eka[(k * nA + c) * LC + s] += ew[c * LC + s];
+            }
+            for (int ab = 0; ab < nAA; ++ab) hkab[k * nAA + ab] += hw[ab];
+          }
+        }
+      }
+    // the dense terms, and the outputs of f = -F
+    for (int s = 0; s < L; ++s) {
+      double t = rtau[s];
+      for (int k = 0; k < KC; ++k) t += p[k] * (trk[k] + sk[k]) * del[k][s];
+      a(out.tau() + M.global_index(s, b0)) += -t;
+    }
+    if (nA == 0) return;
+    for (int c = 0; c < nA; ++c)
+      for (int r = 0; r < L; ++r)
+        for (int s = 0; s <= r; ++s) {
           double t = 0.0;
-          for (int r = 0; r < L; ++r) {
-            double u = 0.0;
-            for (int s = 0; s < L; ++s) u += Hl[r][s] * del[k][s];
-            wk[k][r] = u;
-            t += del[k][r] * u;
-          }
-          sk[k] = t;
-          for (int c = 0; c < nA; ++c) {
-            double v = 0.0;
-            for (int s = 0; s < L; ++s) v += del[k][s] * vl[s][c];
-            dka[k][c] = v;
-          }
+          for (int k = 0; k < KC; ++k)
+            t += p[k] * (eka[(k * nA + c) * LC + r] * del[k][s] + del[k][r] * eka[(k * nA + c) * LC + s] +
+                         dka[k * nA + c] * del[k][r] * del[k][s]);
+          const int pos = M.information_position(b0, r, s);
+          if (pos >= 0) a(out.third_direction(c) + pos) += -(t + Tl[c * NL + detail_rows::lower_index(r, s)]);
         }
-        // sweep 2: the sums over the units
-        double rtau[LC], trk[KC], eka[KC][AC][LC], tka[KC][AC], hkab[KC][NAC], ukab[KC][NAC], qrow[NAC];
-        for (int s = 0; s < L; ++s) rtau[s] = 0.0;
+    double trbar = 0.0, sbar = 0.0;
+    for (int k = 0; k < KC; ++k) trbar += p[k] * trk[k], sbar += p[k] * sk[k];
+    for (int c = 0; c < nA; ++c)
+      for (int c2 = c; c2 < nA; ++c2) {
+        const int ab = packed_pair(c, c2, nA);
+        double hbar = 0.0, Cab = 0.0;
+        double ebar_a[LC], ebar_b[LC], Ca[LC], Cb[LC];
+        for (int s = 0; s < L; ++s) ebar_a[s] = ebar_b[s] = Ca[s] = Cb[s] = 0.0;
         for (int k = 0; k < KC; ++k) {
-          trk[k] = 0.0;
-          for (int c = 0; c < nA; ++c) {
-            tka[k][c] = 0.0;
-            for (int s = 0; s < L; ++s) eka[k][c][s] = 0.0;
+          hbar += p[k] * hkab[k * nAA + ab];
+          Cab += p[k] * dka[k * nA + c] * dka[k * nA + c2];
+          for (int s = 0; s < L; ++s) {
+            ebar_a[s] += p[k] * eka[(k * nA + c) * LC + s], ebar_b[s] += p[k] * eka[(k * nA + c2) * LC + s];
+            Ca[s] += p[k] * del[k][s] * dka[k * nA + c], Cb[s] += p[k] * del[k][s] * dka[k * nA + c2];
           }
-          for (int ab = 0; ab < nAA; ++ab) hkab[k][ab] = ukab[k][ab] = 0.0;
         }
-        for (int ab = 0; ab < nAA; ++ab) qrow[ab] = 0.0;
-        for (int b = b0; b < b1; ++b)
-          for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-            const double* rec = &M.unit_record(i, 0);
-            const double wi = M.has_weight ? M.weight(i) : 1.0;
-            using V4 = predictor_value<E, detail_rows::value_order<4>>;
-            alignas(double) unsigned char vb[(E + row_node_capacity) * sizeof(V4)];
-            double th[P + 1];
-            detail_layer::forward_at<E, P, 4, false>(M, i, xl, vb, th);
-            const V4* const val = reinterpret_cast<const V4*>(vb);
-            const V4* pin[P];
-            for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
-            const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-            const double y = rec[0];
-            // the unit's design entries, M_pq = X Hi X' and xi_a = X v_a
-            int es[latent_entry_capacity], ep[latent_entry_capacity];
-            double ev[latent_entry_capacity];
-            int ne = 0;
-            for (int e = 0; e < M.width; ++e) {
-              const int s = M.design_slot(i, e);
-              if (s < 0) continue;
-              es[ne] = s, ep[ne] = M.entry_predictor(e), ev[ne] = M.design_value(i, e), ++ne;
-            }
-            double Mpq[E][E], xi[AC][E];
-            for (int u = 0; u < E; ++u) {
-              for (int t = 0; t < E; ++t) Mpq[u][t] = 0.0;
-              for (int c = 0; c < nA; ++c) xi[c][u] = 0.0;
-            }
-            for (int e1 = 0; e1 < ne; ++e1) {
-              for (int c = 0; c < nA; ++c) xi[c][ep[e1]] += ev[e1] * vl[es[e1]][c];
-              for (int e2 = 0; e2 < ne; ++e2) Mpq[ep[e1]][ep[e2]] += ev[e1] * ev[e2] * Hl[es[e1]][es[e2]];
-            }
-            double Ra[AC][E][E];  // the row part of T[v_a] in the predictors: sum_k p_k (L3k[xi_a] + d_ka L2k)
-            for (int c = 0; c < nA; ++c)
-              for (int u = 0; u < E; ++u)
-                for (int t = 0; t < E; ++t) Ra[c][u][t] = 0.0;
-            for (int k = 0; k < KC; ++k) {
-              const C& ck = d.component[k];
-              const bool fu = i == first;
-              double f1[P], f2[distrib::sym_tensor_size(P, 2)], f3[distrib::sym_tensor_size(P, 3)],
-                  f4[distrib::sym_tensor_size(P, 4)];
-              class_tensor<P, QC, KC>(1, k, detail_rows::log_density_d1(ck, y), wi, fu, pi, f1);
-              class_tensor<P, QC, KC>(2, k, detail_rows::log_density_d2(ck, y), wi, fu, pi, f2);
-              class_tensor<P, QC, KC>(3, k, detail_rows::log_density_d3(ck, y), wi, fu, pi, f3);
-              if (nA > 0) class_tensor<P, QC, KC>(4, k, detail_rows::log_density_d4(ck, y), wi, fu, pi, f4);
-              V4 o;
-              chain_rule_d1<E, P>(pin, f1, o);
-              chain_rule_d2<E, P>(pin, f1, f2, o);
-              chain_rule_d3<E, P>(pin, f1, f2, f3, o);
-              if (nA > 0) chain_rule_d4<E, P>(pin, f1, f2, f3, f4, o);
-              auto L2 = [&](int u, int t) { const int z[2] = {u, t}; return o.d2[detail_runtime::rt_any_position(z, 2, E)]; };
-              auto L3 = [&](int u, int t, int r) {
-                const int z[3] = {u, t, r};
-                return o.d3[detail_runtime::rt_any_position(z, 3, E)];
-              };
-              auto L4 = [&](int u, int t, int r, int q) {
-                const int z[4] = {u, t, r, q};
-                return o.d4[detail_runtime::rt_any_position(z, 4, E)];
-              };
-              double zeta[E];  // X w_k
-              for (int u = 0; u < E; ++u) zeta[u] = 0.0;
-              for (int e = 0; e < ne; ++e) zeta[ep[e]] += ev[e] * wk[k][es[e]];
-              // tau_k + 2 H_k w_k, and tr_k
-              for (int t = 0; t < E; ++t) {
-                double z = 0.0;
-                for (int u = 0; u < E; ++u) {
-                  z += 2.0 * L2(t, u) * zeta[u];
-                  for (int r = 0; r < E; ++r) z += L3(u, r, t) * Mpq[u][r];
-                  trk[k] += L2(t, u) * Mpq[t][u];
-                }
-                for (int e = 0; e < ne; ++e)
-                  if (ep[e] == t) rtau[es[e]] += p[k] * ev[e] * z;
-              }
-              for (int c = 0; c < nA; ++c) {
-                // e_ka = H_k v_a, t_ka, and the row part of T[v_a]
-                for (int t = 0; t < E; ++t) {
-                  double z = 0.0;
-                  for (int u = 0; u < E; ++u) {
-                    z += L2(t, u) * xi[c][u];
-                    double r3 = 0.0;
-                    for (int r = 0; r < E; ++r) {
-                      r3 += L3(t, u, r) * xi[c][r];
-                      tka[k][c] += L3(t, u, r) * Mpq[t][u] * xi[c][r];
-                    }
-                    Ra[c][t][u] += p[k] * (r3 + dka[k][c] * L2(t, u));
-                  }
-                  for (int e = 0; e < ne; ++e)
-                    if (ep[e] == t) eka[k][c][es[e]] += ev[e] * z;
-                }
-                for (int c2 = c; c2 < nA; ++c2) {
-                  const int ab = packed_pair(c, c2, nA);
-                  double h = 0.0, uu = 0.0, qq = 0.0;
-                  for (int t = 0; t < E; ++t)
-                    for (int u = 0; u < E; ++u) {
-                      h += xi[c][t] * L2(t, u) * xi[c2][u];
-                      for (int r = 0; r < E; ++r) {
-                        uu += L3(t, u, r) * xi[c][t] * xi[c2][u] * zeta[r];
-                        for (int q = 0; q < E; ++q) qq += L4(t, u, r, q) * Mpq[t][u] * xi[c][r] * xi[c2][q];
-                      }
-                    }
-                  hkab[k][ab] += h, ukab[k][ab] += uu, qrow[ab] += p[k] * qq;
-                }
-              }
-            }
-            // the row part of T[v_a] spread over the unit's slot pairs (negated: f = -F)
-            for (int c = 0; c < nA; ++c)
-              for (int e1 = 0; e1 < ne; ++e1)
-                for (int e2 = 0; e2 <= e1; ++e2) {
-                  double v = ev[e1] * ev[e2] * Ra[c][ep[e1]][ep[e2]];
-                  if (e1 != e2 && es[e1] == es[e2]) v *= 2.0;
-                  const int r = es[e1] > es[e2] ? es[e1] : es[e2], s = es[e1] > es[e2] ? es[e2] : es[e1];
-                  const int pos = M.information_position(b0, r, s);
-                  if (pos >= 0) a(out.third_direction(c) + pos) += -v;
-                }
+        double q = qrow[ab];
+        for (int k = 0; k < KC; ++k) {
+          double ehe = 0.0, eaw = 0.0, ebw = 0.0;
+          for (int r = 0; r < L; ++r) {
+            const double ea = eka[(k * nA + c) * LC + r] - ebar_a[r];
+            eaw += ea * wk[k][r];
+            ebw += (eka[(k * nA + c2) * LC + r] - ebar_b[r]) * wk[k][r];
+            for (int s = 0; s < L; ++s) ehe += ea * Hl[r][s] * (eka[(k * nA + c2) * LC + s] - ebar_b[s]);
           }
-        // the dense terms, and the outputs of f = -F
-        for (int s = 0; s < L; ++s) {
-          double t = rtau[s];
-          for (int k = 0; k < KC; ++k) t += p[k] * (trk[k] + sk[k]) * del[k][s];
-          a(out.tau() + M.global_index(s, b0)) += -t;
+          const double da = dka[k * nA + c], db = dka[k * nA + c2];
+          q += p[k] * (tka[k * nA + c] * db + tka[k * nA + c2] * da + 2.0 * ukab[k * nAA + ab] +
+                       (trk[k] - trbar) * (hkab[k * nAA + ab] - hbar + da * db) + 2.0 * ehe + 2.0 * db * eaw +
+                       2.0 * da * ebw + (hkab[k * nAA + ab] - hbar) * sk[k] + sk[k] * da * db);
         }
-        if (nA == 0) return;
-        for (int c = 0; c < nA; ++c)
-          for (int r = 0; r < L; ++r)
-            for (int s = 0; s <= r; ++s) {
-              double t = 0.0;
-              for (int k = 0; k < KC; ++k)
-                t += p[k] * (eka[k][c][r] * del[k][s] + del[k][r] * eka[k][c][s] + dka[k][c] * del[k][r] * del[k][s]);
-              const int pos = M.information_position(b0, r, s);
-              if (pos >= 0) a(out.third_direction(c) + pos) += -t;
-            }
-        double trbar = 0.0, sbar = 0.0;
-        for (int k = 0; k < KC; ++k) trbar += p[k] * trk[k], sbar += p[k] * sk[k];
-        for (int c = 0; c < nA; ++c)
-          for (int c2 = c; c2 < nA; ++c2) {
-            const int ab = packed_pair(c, c2, nA);
-            double hbar = 0.0, Cab = 0.0;
-            double ebar_a[LC], ebar_b[LC], Ca[LC], Cb[LC];
-            for (int s = 0; s < L; ++s) ebar_a[s] = ebar_b[s] = Ca[s] = Cb[s] = 0.0;
-            for (int k = 0; k < KC; ++k) {
-              hbar += p[k] * hkab[k][ab];
-              Cab += p[k] * dka[k][c] * dka[k][c2];
-              for (int s = 0; s < L; ++s) {
-                ebar_a[s] += p[k] * eka[k][c][s], ebar_b[s] += p[k] * eka[k][c2][s];
-                Ca[s] += p[k] * del[k][s] * dka[k][c], Cb[s] += p[k] * del[k][s] * dka[k][c2];
-              }
-            }
-            double q = qrow[ab];
-            for (int k = 0; k < KC; ++k) {
-              double ehe = 0.0, eaw = 0.0, ebw = 0.0;
-              for (int r = 0; r < L; ++r) {
-                const double ea = eka[k][c][r] - ebar_a[r];
-                eaw += ea * wk[k][r];
-                ebw += (eka[k][c2][r] - ebar_b[r]) * wk[k][r];
-                for (int s = 0; s < L; ++s) ehe += ea * Hl[r][s] * (eka[k][c2][s] - ebar_b[s]);
-              }
-              const double da = dka[k][c], db = dka[k][c2];
-              q += p[k] * (tka[k][c] * db + tka[k][c2] * da + 2.0 * ukab[k][ab] +
-                           (trk[k] - trbar) * (hkab[k][ab] - hbar + da * db) + 2.0 * ehe + 2.0 * db * eaw +
-                           2.0 * da * ebw + (hkab[k][ab] - hbar) * sk[k] + sk[k] * da * db);
-            }
-            double cc = 0.0;
-            for (int r = 0; r < L; ++r)
-              for (int s = 0; s < L; ++s) cc += Ca[r] * Hl[r][s] * Cb[s];
-            q += -sbar * Cab - 2.0 * cc;
-            a(out.fourth_pair(ab)) += -q;
-          }
-      });
+        double cc = 0.0;
+        for (int r = 0; r < L; ++r)
+          for (int s = 0; s < L; ++s) cc += Ca[r] * Hl[r][s] * Cb[s];
+        q += -sbar * Cab - 2.0 * cc;
+        a(out.fourth_pair(ab)) += -q;
+      }
+  };
+  constexpr int StackDoubles = latent_outer_doubles(S::KC, latent_direction_capacity);
+  const int doubles = std::max(1, latent_outer_doubles(S::KC, nA));
+  m.view.outer_route_taken = detail_recursion::recursion_outer_launch<StackDoubles>(
+      "laplace::engine::outer_latent", M, m.latent.n_groups, doubles, nA <= latent_direction_capacity,
+      m.n_coordinates(), body);
   Kokkos::Experimental::contribute(acc, sv);
 }
 
@@ -375,15 +530,7 @@ void outer_latent(const row_model& m, const D& instance, const Kokkos::View<cons
   } else {
     if (D::n_components != m.latent.n_classes)
       throw std::invalid_argument("assemble_outer_row_model: the mixture's components are not the model's latent_classes");
-    if (nA > latent_direction_capacity)
-      throw std::invalid_argument("assemble_outer_row_model: a latent class per group takes at most " +
-                                  std::to_string(latent_direction_capacity) + " outer directions in this version");
-    switch (detail_layer::layer_directions(m.view)) {
-      case 1: outer_latent_at<D, 1>(m, instance, x, Hi, V, nA, acc); break;
-      case 2: outer_latent_at<D, 2>(m, instance, x, Hi, V, nA, acc); break;
-      case 3: outer_latent_at<D, 3>(m, instance, x, Hi, V, nA, acc); break;
-      default: outer_latent_at<D, 4>(m, instance, x, Hi, V, nA, acc); break;
-    }
+    outer_latent_rows<D>(m, instance, x, Hi, V, nA, acc);
   }
 }
 

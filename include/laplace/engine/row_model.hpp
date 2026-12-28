@@ -1468,7 +1468,7 @@ inline row_model build_units(const row_model_spec& s, int P, int rows_per_block,
   v.scratch_memory_limit = s.scratch_memory_limit;
   // the largest row kernel (the information) on the scratch route must fit the device
   // (a model with a wide layer runs none of them: the passes of a vector response check their own memory)
-  if (!wide && (v.n_local() > row_stack_local_capacity || row_runtime_layer(v)))
+  if (!wide && m.latent.n_classes == 0 && (v.n_local() > row_stack_local_capacity || row_runtime_layer(v)))
     detail_scratch::check_scratch("build_row_model", "information kernel of this model (" + std::to_string(v.n_local()) +
                                   " local slots)", row_block_scratch_bytes(v, row_quantity::observed_information),
                                   v.n_blocks, v.n_coordinates(), s.scratch_memory_limit);
@@ -1480,9 +1480,9 @@ inline row_model build_units(const row_model_spec& s, int P, int rows_per_block,
   if (m.latent.n_classes > 0 && v.width > detail_latent::latent_entry_capacity)
     detail_latent::refuse_latent("more than " + std::to_string(detail_latent::latent_entry_capacity) +
                                  " design entries per unit are not in this version");
-  if (m.latent.n_classes > 0 && (row_runtime_layer(v) || v.n_local() > row_stack_local_capacity))
-    detail_latent::refuse_latent("the node layer's run-time form (more than 4 predictors or 8 distrib inputs) and more than " +
-                                 std::to_string(row_stack_local_capacity) + " local slots are not in this version");
+  if (m.latent.n_classes > 0 && (wide || v.n_local() > row_stack_local_capacity))
+    detail_latent::refuse_latent("more than " + std::to_string(row_stack_local_capacity) +
+                                 " local slots are not in this version");
   // the vector route (gas_pq, gas_joint, regime) compiles its passes at R <= 8 and reads no run-time layer
   const bool vector_route = m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4;
   if (m.rec.n_series > 0 && row_runtime_layer(v) && !(vector_route && v.n_inputs() <= 8 && v.smooth_node < 0))

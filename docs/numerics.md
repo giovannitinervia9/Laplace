@@ -24799,3 +24799,41 @@ No fit failed. The jumps in a Gaussian mean, one or two, end at the lowest place
 **The standard error of a place.** It is that of the working column. For constant changes it is that of the second derivatives of the likelihood. For a change that depends on an explanatory variable the two differ: 0.1515 against 0.1500 in one model of 40 rows.
 
 **Open.** The place of a jump has no standard error, and the errors of the other coefficients take it as known. The likelihood ratio of a model with one more break-point has no known law here.
+
+## Latent class per group: each class differentiated in its own predictors (2026-12-28)
+
+**What.** The passes of a latent class per group (`detail/latent_class_passes.hpp`, `detail/latent_class_outer.hpp`) take up to 6 classes, each with up to 4 linear predictors of its own, reached directly or through `link` and `formula` nodes. The model was limited to 4 linear predictors and 8 distribution parameters in all, and to 8 outer directions; those three limits are gone.
+
+**How.** With A_gk the log joint density of group g in class k and p_gk its posterior, class k is differentiated only in the linear predictors that its own parameters read. The coordinates of the weights are a block of their own, read at the first unit of the group. In the outer passes of orders 3 and 4 the terms in pairs of outer directions are products of numbers kept for each class and direction. The arrays sit on the stack up to 8 directions and in scratch memory above.
+
+**Accuracy**, gcc, 1 and 4 threads, against mpmath from the definition (`tools/reference/engine_latent_class_outer.py`, by differentiation at 40 and 60 digits, which agree within 2.9e-40). Largest relative errors; K = 3 Gaussian and K = 5 Poisson at three points each (ordinary, two classes that nearly coincide, a weight near 0), the others at one:
+
+| model | value | gradient | observed information | complete-data information | tau | T[v] | q |
+|---|---|---|---|---|---|---|---|
+| Poisson, K = 2 | 0 | 1.5e-16 | 5.7e-16 | 1.2e-16 | 1.9e-15 | 2.1e-15 | 1.7e-15 |
+| Poisson, K = 3 | 0 | 3.0e-16 | 8.2e-17 | 1.6e-16 | 1.0e-15 | 1.6e-15 | 2.3e-15 |
+| Gaussian, K = 2, one scale | 1.7e-16 | 4.7e-16 | 7.0e-16 | 2.6e-16 | 3.5e-15 | 4.8e-15 | 2.0e-14 |
+| Gaussian, K = 3, a mean and a scale per class | 0 | 8.4e-16 | 5.4e-16 | 3.6e-16 | 4.6e-16 | 6.9e-16 | 8.5e-16 |
+| Poisson, K = 5 | 1.6e-16 | 1.4e-15 | 1.8e-15 | 5.5e-16 | 1.5e-15 | 1.0e-15 | 1.6e-14 |
+| Gaussian, K = 2, a curve per class by formula nodes | 3.6e-16 | 5.0e-16 | 8.1e-16 | 3.0e-16 | 2.0e-15 | 1.6e-15 | 7.5e-15 |
+
+The criterion of the K = 3 Gaussian model with its 9 means, slopes and scales and its 2 weights on the criterion beside the variance (12 outer directions): gradient against central differences 2.1e-10, Hessian 5.8e-10. Test bounds: 1e-14 for the inner passes, 5e-14 for the outer ones, 1e-9 and 3e-9 for the differences.
+
+**Against the previous passes** (which differentiated every class in all the predictors), the same models and points, 20 points a model, 480 outputs: value and gradient equal bit for bit, everything else within 7.5e-16 of the largest entry.
+
+**Time, rough** (the machine was in use), benchmark `engine_latent_class`, gcc, one thread, 2000 groups of 10 units, milliseconds, minimum over 4 rounds of 3 passes with the two programs alternated; two runs of the same program differ by at most 3.8 per cent:
+
+| pass | Poisson K = 2, before, after | Poisson K = 3, before, after | Gaussian K = 2, before, after | Gaussian K = 3, after | Poisson K = 5, after |
+|---|---|---|---|---|---|
+| value | 4.38, 4.33 | 5.58, 5.51 | 0.84, 0.87 | 1.32 | 9.80 |
+| gradient alone | 5.17, 5.66 | 7.34, 7.28 | 1.65, 2.34 | 3.92 | 13.4 |
+| observed information | 8.47, 8.19 | 12.2, 10.5 | 6.16, 5.38 | 8.94 | 18.9 |
+| outer, order 3 | 22.3, 10.2 | 74.5, 12.8 | 44.1, 9.18 | 14.5 | 23.4 |
+| outer, order 4, 2 directions | 235, 12.8 | 1118, 17.2 | 719, 18.7 | 30.9 | 33.3 |
+| outer, order 4, 4 directions | 595, 15.9 | 2748, 21.3 | 1822, 22.7 | 40.1 | 41.2 |
+
+The two models of the last columns were refused before. The Newton fits ask for the observed information, never for the gradient alone. The gradient alone costs 9 per cent more for Poisson K = 2 and 42 per cent more for the Gaussian model with one scale (35 ns a unit): a link node that several classes share is evaluated once for each class.
+
+**Limits.** 4 linear predictors a class, 32 local slots, 64 design entries a unit, 8 nodes.
+
+**Open.** CUDA was not run.

@@ -162,11 +162,13 @@ LAPLACE_HD void walk_formula_node(const row_model_view& M, int i, const pointwis
   static_assert(offsetof(V, d2) == offsetof(V, d1) + R * sizeof(double),
                 "predictor_value::d2 must follow d1 directly");
   const auto& fd = M.formulas->formula[nd.formula];
+  // a direct program is laid out over the directions it was compiled for; a latent class walks over its own
+  const bool direct = fd.direct && R == fd.program[K].directions;
   const double* in[formula_node_input_capacity];
   unsigned sup = 0u;
   for (int j = 0; j < fd.n_inputs; ++j) {
     const V& vj = val[fd.input[j]];
-    if (!fd.direct) in[j] = reinterpret_cast<const double*>(&vj) + 1;
+    if (!direct) in[j] = reinterpret_cast<const double*>(&vj) + 1;
     sup |= vj.support;
   }
   o.support = sup;
@@ -174,7 +176,7 @@ LAPLACE_HD void walk_formula_node(const row_model_view& M, int i, const pointwis
   constexpr int n_doubles = static_cast<int>((sizeof(V) - offsetof(V, d1)) / sizeof(double));
   for (int q = 1; q <= n_doubles; ++q) od[q] = 0.0;
   o.v = formula_unit(M, i, fd, reinterpret_cast<const double*>(val), sizeof(V) / sizeof(double),
-                     fd.direct ? nullptr : in, R, K, od);
+                     direct ? nullptr : in, R, K, od);
 }
 
 LAPLACE_HD double formula_node_value(const row_model_view& M, int i, const pointwise_node& nd, const double* v) {

@@ -419,8 +419,12 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_unit.cpp
   engine/test_latent_class_outer.cpp
   engine/test_latent_class_criterion.cpp
+  engine/test_latent_class_free_coefficients.cpp
   engine/test_latent_class_complete.cpp
   engine/test_latent_class_no_effects.cpp
+  engine/test_latent_class_wide_inner.cpp
+  engine/test_latent_class_wide_outer.cpp
+  engine/test_latent_class_limits.cpp
   engine/test_unit_record.cpp
   engine/test_unit_law_continuous.cpp
   engine/test_unit_law_heavy_tails.cpp
@@ -703,9 +707,13 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_inst_p2.cpp
   engine/test_latent_class_inst_p3.cpp
   engine/test_latent_class_inst_g2.cpp
+  engine/test_latent_class_inst_g3.cpp
+  engine/test_latent_class_inst_k5.cpp
   engine/test_latent_class_inst_outer_p2.cpp
   engine/test_latent_class_inst_outer_p3.cpp
   engine/test_latent_class_inst_outer_g2.cpp
+  engine/test_latent_class_inst_outer_g3.cpp
+  engine/test_latent_class_inst_outer_k5.cpp
   engine/test_latent_class_inst_list_outer5_p2.cpp
   engine/test_recursion_score_d34.cpp
   engine/test_recursion_outer.cpp
@@ -833,6 +841,7 @@ if(TARGET laplace_formula)
   list(APPEND LAPLACE_TEST_SOURCES formula/test_program.cpp formula/test_compile_formula.cpp
   formula/test_substitute.cpp
     engine/test_formula_node.cpp engine/test_formula_node_outer.cpp engine/test_formula_node_criterion.cpp
+    engine/test_latent_class_formula.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
     engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp engine/test_unit_value_derivatives.cpp

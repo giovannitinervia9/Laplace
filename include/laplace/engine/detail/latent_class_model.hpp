@@ -18,12 +18,20 @@ using mem = Kokkos::DefaultExecutionSpace::memory_space;
 // the most design entries of a unit the outer passes take (their per-unit list lives on the stack)
 inline constexpr int latent_entry_capacity = 64;
 
+inline constexpr int latent_class_predictor_capacity = 4;  // the most linear predictors one class may reach
+
 // n_classes: K (0 without a latent class); group_block: n_groups + 1 offsets, the blocks of group g are
 // [group_block(g), group_block(g + 1)) (the units are sorted by group and a block never spans two groups).
 struct latent_view {
   int n_classes = 0;
   int n_groups = 0;
   Kokkos::View<int*, mem> group_block;
+  // what class k reads: direction(k, r) is the direction (0 .. n_directions - 1) of linear predictor r among those of class k, -1 when no
+  // parameter of the class reaches it; bit j of node_mask(k): node j is on the way from the class's parameters to its predictors.
+  // n_directions: the largest number of predictors of a class, the size the passes run at.
+  int n_directions = 0;
+  Kokkos::View<int**, Kokkos::LayoutRight, mem> direction;
+  Kokkos::View<unsigned*, mem> node_mask;
 };
 
 [[noreturn]] inline void refuse_latent(const std::string& why) {
@@ -68,6 +76,55 @@ latent_view build_latent_view(const Spec& s, const std::vector<int>& order, cons
   }
   latent_view lv;
   lv.n_classes = K, lv.n_groups = s.n_groups;
+  const int Q = A0 / K;
+  const int nn = static_cast<int>(s.nodes.size());
+  Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace> hdir("latent_direction", K, R);
+  Kokkos::View<unsigned*, Kokkos::HostSpace> hmask("latent_node_mask", K);
+  int max_dir = 0;
+  for (int k = 0; k < K; ++k) {
+    std::vector<bool> pred(static_cast<std::size_t>(R), false);
+    unsigned mask = 0u;
+    for (int j = 0; j < Q; ++j) {
+      const int v = s.param_value[k * Q + j];
+      if (v < R) pred[static_cast<std::size_t>(v)] = true;
+      else mask |= 1u << (v - R);
+    }
+    // every node input has a smaller value index, so one pass from the last node to the first closes the set
+    for (int j = nn - 1; j >= 0; --j) {
+      if (!((mask >> j) & 1u)) continue;
+      const auto& nd = s.nodes[static_cast<std::size_t>(j)];
+      if (nd.kind == pointwise_node_kind::formula) {
+        for (int inp : s.formulas[static_cast<std::size_t>(nd.formula)].input) {
+          if (inp < R) pred[static_cast<std::size_t>(inp)] = true;
+          else mask |= 1u << (inp - R);
+        }
+      } else {
+        for (int p = 0; p < nd.n_inputs(); ++p) {
+          const int inp = nd.input[p];
+          if (inp < R) pred[static_cast<std::size_t>(inp)] = true;
+          else mask |= 1u << (inp - R);
+        }
+      }
+    }
+    int count = 0;
+    for (int r = 0; r < R; ++r) hdir(k, r) = pred[static_cast<std::size_t>(r)] ? count++ : -1;
+    if (count > latent_class_predictor_capacity)
+      refuse_latent("class " + std::to_string(k) + " reads " + std::to_string(count) +
+                    " linear predictors: at most " + std::to_string(latent_class_predictor_capacity) +
+                    " in this version");
+    if (count > max_dir) max_dir = count;
+    hmask(k) = mask;
+  }
+  lv.n_directions = max_dir > 0 ? max_dir : 1;
+  // a formula compiled directly over the R predictors is then read in its own layout
+  if (lv.n_directions == R) {
+    for (int k = 0; k < K; ++k)
+      for (int r = 0; r < R; ++r)
+        if (hdir(k, r) >= 0) hdir(k, r) = r;
+  }
+  lv.direction = Kokkos::create_mirror_view_and_copy(mem(), hdir);
+  lv.node_mask = Kokkos::create_mirror_view_and_copy(mem(), hmask);
+
   Kokkos::View<int*, Kokkos::HostSpace> h("latent_group_block", s.n_groups + 1);
   const int nb = static_cast<int>(bb.size());
   int b = 0;

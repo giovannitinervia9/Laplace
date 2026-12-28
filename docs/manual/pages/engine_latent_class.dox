@@ -48,13 +48,16 @@ cumulant of order \f$m\f$ of the one-hot vector of the categorical law \f$\pi\f$
 \f$\delta_k\f$ fill the group's block densely, on positions the information layout already holds for the group.
 The posterior comes from the \f$A_{gk}\f$ shifted by the largest, so a class that is nearly certain costs no accuracy.
 
-One thread takes one group and walks its units twice: the first sweep gives the \f$A_{gk}\f$ and \f$g_k\f$, the second
-the sums that need the posterior. For the observed information the second sweep is one ordinary unit call: the chain
-rule from the parameters to the linear predictors is linear in the distrib's derivative tensors, and component
-\f$k\f$'s tensors sit on its own parameters, so they enter scaled by \f$p_k\f$. The outer passes of orders 3 and 4
-(\ref engine_outer_passes) apply the same expansion to \f$\tau\f$, \f$T[v_a]\f$ and \f$q_{ab}\f$; the class terms that
-need the inverse Hessian on the group's slots (\f$\mathrm{tr}(H^{-1} H_k)\f$, \f$H^{-1}\delta_k\f$, \f$H_k v_a\f$)
-are formed per group.
+One thread takes one group and walks its units twice: the first sweep gives \f$A_{gk}\f$ and \f$g_k\f$, the second
+the sums that need the posterior, class by class with factor \f$p_{gk}\f$. Each class \f$k\f$ is differentiated only in
+the \f$U \le 4\f$ linear predictors that its own parameters reach, directly or through `link` and `formula` nodes (chains
+included). The weights' coordinates form a separate block, read at the group's first unit, so the model is not limited
+to 4 linear predictors or 8 distribution parameters. The outer passes of orders 3 and 4 (\ref engine_outer_passes) run
+the same two sweeps for \f$\tau\f$, \f$T[v_a]\f$ and \f$q_{ab}\f$, forming the class terms in \f$\delta_k\f$ and
+\f$H^{-1}\f$ per group. An outer direction is an estimated hyperparameter or a coefficient on the criterion. The terms
+in pairs of directions are products of numbers kept for each class and direction, and no tensor in all the predictors
+is formed. The arrays sit on the thread's stack up to 8 directions and in scratch memory above; their number has no
+limit.
 
 ### Complete-data information
 
@@ -90,12 +93,16 @@ unit away from \f$r = 0\f$; a Student
 
 ### Limits of this version
 
-Refused with `std::invalid_argument`: more than one grouping (`row_model_spec::crossed` not empty); the run-time form
-of the node layer (more than 4 linear predictors or 8 distrib parameters) and more than `row_stack_local_capacity`
-local slots; more than 64 design entries per unit; a smooth_of_value node; a response through a node; the expected
-information (the inner fit keeps the observed one under `row_curvature::observed_else_expected`, and the criterion
-refuses it in the determinant); the outer pass of order 5, and with it the cubic correction of a penalty with kinks;
-more than 8 outer directions. A finite mixture declares no start, so the inner fit needs `x0`.
+Refused with `std::invalid_argument` by `build_row_model()`: a class that reads more than 4 linear predictors (the
+message names the class and the count); more than `row_stack_local_capacity` (32) local slots (the global coordinates
+plus those of one group); more than 64 design entries per unit; more than one grouping (`row_model_spec::crossed` not
+empty); a `smooth_of_value` node; a response through a node; a weight that is not constant within the group or not fed
+by a linear predictor; and the general limits of 32 linear predictors, 32 distribution parameters and 8 nodes. Thus
+\f$K\f$ components with a scale each through a `link` node, and a mean through a `link` or `formula` node too, take
+\f$2K\f$ nodes and allow at most 4 classes. Refused at the call: the expected information (the inner fit keeps the
+observed one under `row_curvature::observed_else_expected`, and the criterion refuses it in the determinant); and the
+outer pass of order 5, and with it the cubic correction of a penalty with kinks. A finite mixture declares no start,
+so the inner fit needs `x0`.
 
 ### Accuracy
 
@@ -120,6 +127,29 @@ and the inner fit reaches the one of its own start's basin. With one unit per gr
 the units' mixture log-densities; the two agree to 2.3e-15 in the gradient and 8.8e-15 in the outer pass of order 4.
 The outer passes match central differences of the lower orders: \f$T[v]\f$ to 8.8e-10, \f$q_{ab}\f$ to 1.1e-9 and
 \f$\tau\f$ to 4.7e-9, relative to their scale.
+
+The inner passes and the outer passes of orders 3 and 4 are also compared against references from the definition in
+mpmath 1.3.0, differentiated group by group at 40 and 60 digits, which agree to \f$2.9 \times 10^{-40}\f$
+(`tools/reference/engine_latent_class_outer.py`). For the unpenalized objective \f$f = -\sum_g F_g\f$, a symmetric
+matrix \f$H_I\f$ on the information layout and outer directions \f$v_a\f$, the outer quantities are
+\f$\tau_c = \sum_{r,s} (H_I)_{rs}\, \partial^3_{rsc} f\f$, \f$T[v_a]_{rs} = \sum_c (\partial^3_{rsc} f)\, v_{a,c}\f$
+and \f$q_{ab} = \sum_{r,s,c,d} (H_I)_{rs}\, (\partial^4_{rscd} f)\, v_{a,c}\, v_{b,d}\f$. Three points are used:
+"ordinary", "close" (two classes that nearly coincide) and "rare" (a weight near 0). The \f$K = 3\f$ Gaussian model
+with a mean and a scale per class and the \f$K = 5\f$ Poisson model are measured at all three points, and the other four
+models at the ordinary point. The largest relative errors on gcc with 1 and 4 threads are:
+
+| model | value | gradient | observed information | complete-data information | \f$\tau\f$ | \f$T[v_a]\f$ | \f$q_{ab}\f$ |
+|---|---|---|---|---|---|---|---|
+| Poisson \f$K = 2\f$ | 0 | 1.5e-16 | 5.7e-16 | 1.2e-16 | 1.9e-15 | 2.1e-15 | 1.7e-15 |
+| Poisson \f$K = 3\f$ | 0 | 3.0e-16 | 8.2e-17 | 1.6e-16 | 1.0e-15 | 1.6e-15 | 2.3e-15 |
+| Gaussian \f$K = 2\f$, one scale | 1.7e-16 | 4.7e-16 | 7.0e-16 | 2.6e-16 | 3.5e-15 | 4.8e-15 | 2.0e-14 |
+| Gaussian \f$K = 3\f$, a mean and a scale per class | 0 | 8.4e-16 | 5.4e-16 | 3.6e-16 | 4.6e-16 | 6.9e-16 | 8.5e-16 |
+| Poisson \f$K = 5\f$ | 1.6e-16 | 1.4e-15 | 1.8e-15 | 5.5e-16 | 1.5e-15 | 1.0e-15 | 1.6e-14 |
+| Gaussian \f$K = 2\f$, a nonlinear curve per class (`formula` nodes) | 3.6e-16 | 5.0e-16 | 8.1e-16 | 3.0e-16 | 2.0e-15 | 1.6e-15 | 7.5e-15 |
+
+With the nine means, slopes and scales and the two weights of the \f$K = 3\f$ Gaussian model on the criterion beside
+the variance, giving 12 outer directions, the gradient of the criterion agrees with central differences within
+\f$2.1 \times 10^{-10}\f$ and the Hessian within \f$5.8 \times 10^{-10}\f$ on gcc with 1 and 4 threads.
 
 \see \ref distrib_finite_mixture, \ref engine_outer_passes, \ref engine_marginal_laplace
 */
