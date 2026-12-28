@@ -294,6 +294,27 @@ const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], dr
 
 Refusals include new effects whose law is not Gaussian with mean zero or has explanatory variables, a law without draws, and a Box-Cox response. What `predict()` refuses, such as recursions and hidden states, is refused as well.
 
+### Without a fit
+
+\ref laplace::model::simulate "simulate(model, data, values, draws, seed, request)" of `<laplace/model/simulation.hpp>` draws responses from a description and the values of its numbers.
+
+\code{.cpp}
+const lm::result_table s = lm::simulate(
+    m, data,
+    {{"mu", "intercept", "intercept", 1.0}, {"mu", "linear(x)", "x", 0.5}, {"mu", "random(g)", "sd[1]", 0.8},
+     {"sigma", "intercept", "intercept", -0.7}},
+    100, 1);
+\endcode
+
+- The names and scales of `values` are those of \ref laplace::model::start_from "start_from()": a coefficient is on the scale of its equation, so here the standard deviation is \f$\exp(-0.7)\f$, and a hyperparameter is on its natural scale.
+- Every number without a value is named in one error.
+- With the default `simulated_effects::drawn`, new effects of the levels are drawn and need no value, while their law needs all of its hyperparameters; with `simulated_effects::fitted`, the effects are those given in `values`.
+- `data` needs no response, except the factor whose labels are the categories, and the columns of `entry` and `exit` are read when they are there.
+- The draws are before censoring.
+- A smooth of a value needs its `range`.
+- `data` has at least as many rows, or trials in all, as categories.
+- Break-points and hyperparameters with candidate values are refused.
+
 ## The curve of a term
 
 `term_table()` gives what one term adds to the value of its equation, on a grid of the columns that the term reads. The grid is a data table, so a smooth along one column, a surface, a curve for each level of a factor and a factor in a linear term are asked for in the same way.

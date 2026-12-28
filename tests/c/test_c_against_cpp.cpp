@@ -5,9 +5,11 @@
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
+#include <laplace/model/simulation.hpp>
 
 #include <Kokkos_Core.hpp>
 
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -77,6 +79,31 @@ void compare_responses(const laplace_fitted* fit, const lm::fitted_model& expect
     return expected.simulate(table, 2, 6, {.effects = lm::simulated_effects::fitted, .new_levels = lm::new_level_rule::at_zero,
                                            .missing = lm::missing_rule::drop_rows});
   });
+
+  const std::vector<lm::start_value> starts = lm::start_from(expected);
+  std::string request = "{\"format\": 1, \"draws\": 2, \"seed\": 5, \"effects\": \"fitted\", \"values\": [";
+  for (std::size_t i = 0; i < starts.size(); ++i) {
+    char number[64];
+    std::snprintf(number, sizeof number, "%.17g", starts[i].value);
+    if (i > 0) request += ", ";
+    request += "{\"parameter\": \"" + starts[i].parameter + "\", \"term\": \"" + starts[i].term + "\", \"label\": \"" +
+               starts[i].label + "\", \"value\": " + number + "}";
+  }
+  request += "]}";
+  const std::string description = lm::description_text(expected.description());
+  laplace_tables* t = nullptr;
+  const int code = laplace_simulate(description.c_str(), data, request.c_str(), &t);
+  try {
+    const lm::result_table simulated =
+        lm::simulate(expected.description(), table, starts, 2, 5, {.effects = lm::simulated_effects::fitted});
+    CHECK_CODE(code, LAPLACE_OK);
+    if (t) same_table(t, "simulation", simulated);
+    ++answered;
+  } catch (const lm::model_error& e) {
+    CHECK(code != LAPLACE_OK && t == nullptr);
+    CHECK_TEXT(laplace_last_error(), e.what());
+  }
+  laplace_tables_free(t);
 }
 
 void compare(const char* text, const laplace_data* data, const lm::data_table& table, const char* options = nullptr) {

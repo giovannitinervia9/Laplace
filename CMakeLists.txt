@@ -338,7 +338,7 @@ include(cmake/law_kit.cmake)
 # operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such
 # as Laplace::compiled_laws.
 set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/model/fit_common_break_points.cpp
-  src/model/fit_setup.cpp
+  src/model/fit_setup.cpp src/model/simulate_model.cpp
   src/model/component_starts.cpp src/model/component_ends.cpp
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/selection.cpp
   src/model/plan_tables.cpp

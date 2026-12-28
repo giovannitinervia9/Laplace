@@ -12,6 +12,7 @@
 #include <laplace/model/fit.hpp>
 #include <laplace/model/fit_comparison.hpp>
 #include <laplace/model/profile.hpp>
+#include <laplace/model/simulation.hpp>
 
 #include <boost/json/value.hpp>
 
@@ -245,17 +246,26 @@ tables residuals(json_object& request, const question_context& c) {
   return one_table("residuals", c.fit().residual_table(kind, seed));
 }
 
-tables simulation(json_object& request, const question_context& c) {
+// what the simulations with a fit and without one have in common
+struct simulation_members {
+  int draws;
+  std::uint64_t seed;
+  lm::simulation_request request;
+};
+simulation_members simulation_members_of(json_object& request) {
   using enum lm::simulated_effects;
-  const int draws = int(read_integer(request.at("draws"), 1, 1000000));
-  const std::uint64_t seed = seed_of(request.at("seed"));
-  lm::simulation_request r;
+  simulation_members out{int(read_integer(request.at("draws"), 1, 1000000)), seed_of(request.at("seed")), {}};
   if (const auto at = request.find("effects"))
-    r.effects = read_choice<lm::simulated_effects>(*at, {{"drawn", drawn}, {"fitted", fitted}});
-  r.new_levels = new_levels_of(request);
-  r.missing = missing_of(request);
+    out.request.effects = read_choice<lm::simulated_effects>(*at, {{"drawn", drawn}, {"fitted", fitted}});
+  out.request.missing = missing_of(request);
+  return out;
+}
+
+tables simulation(json_object& request, const question_context& c) {
+  simulation_members of = simulation_members_of(request);
+  of.request.new_levels = new_levels_of(request);
   request.finish();
-  return one_table("simulation", c.fit().simulate(*c.new_data, draws, seed, r));
+  return one_table("simulation", c.fit().simulate(*c.new_data, of.draws, of.seed, of.request));
 }
 
 tables state_probabilities(json_object& request, const question_context& c) {
@@ -473,5 +483,29 @@ int laplace_query(const laplace_fitted* const* fits, int count, const char* requ
     std::optional<computing> hold;
     if (q.computes) hold.emplace(f);
     answer = finish_tables(q.answer(object, c));
+  });
+}
+
+int laplace_simulate(const char* description, const laplace_data* data, const char* request, laplace_tables** out) {
+  static constexpr const char* f = "laplace_simulate";
+  if (out) *out = nullptr;
+  return guarded([&] {
+    laplace_tables*& answer = required(out, f, "out");
+    const lm::model_description model = lm::description_from_text(&required(description, f, "description"));
+    const lm::data_table& table = required(data, f, "data").table;
+    const boost::json::value root = parse_json(&required(request, f, "request"));
+    json_object object(json_node{&root, {}});
+    read_integer(object.at("format"), 1, lm::description_format);
+    std::vector<lm::start_value> values;
+    for (const json_node& one : read_elements(object.at("values"))) {
+      json_object value(one);
+      values.push_back({read_text(value.at("parameter")), read_text(value.at("term")), read_text(value.at("label")),
+                        read_number(value.at("value"))});
+      value.finish();
+    }
+    const simulation_members of = simulation_members_of(object);
+    object.finish();
+    const computing hold(f);
+    answer = finish_tables(one_table("simulation", lm::simulate(model, table, values, of.draws, of.seed, of.request)));
   });
 }

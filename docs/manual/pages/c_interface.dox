@@ -184,6 +184,16 @@ The columns that each of the `quantities` gives are in the table of \ref model_a
 laplace_query(&fit, 1, "{\"format\": 1, \"ask\": \"prediction\", \"new_levels\": \"at_zero\"}", new_data, NULL, NULL, &tables);
 \endcode
 
+## Simulation without a fit
+
+laplace_simulate() draws the response of a model whose numbers are given, without a fit, as \ref laplace::model::simulate "laplace::model::simulate()". It needs laplace_start(). The request is an object of JSON with `format`, which is 1; `values`, an array of objects with the members `parameter`, `term`, `label` and `value`; and the members `draws`, `seed`, `effects` and `missing` of the question `simulation` above. The answer is the table `simulation`.
+
+\code{.json}
+{"format": 1, "draws": 100, "seed": 1,
+ "values": [{"parameter": "mu", "term": "intercept", "label": "intercept", "value": 1.0},
+            {"parameter": "sigma", "term": "intercept", "label": "intercept", "value": -0.7}]}
+\endcode
+
 ## Saving
 
 laplace_fitted_to_bytes() gives a fitted model as bytes, which a program can keep where it wants, and laplace_fitted_from_bytes() makes the fitted model again. It is called twice, first without a buffer for the size:
@@ -201,5 +211,5 @@ laplace_fitted_save() and laplace_fitted_load() do the same with a file, whose p
 
 Every function may be called from any thread, but no other function may run while laplace_load_laws() does. Different handles can be used at the same time in different threads, and tables and fitted models can be read by several threads at once. Data that one thread is changing must not be used by another.
 
-The functions that compute run one at a time: laplace_fit(), laplace_check() with data and the questions that need the start wait for the one that is running in another thread. The others do not wait, and laplace_fitted_free() may be called at any time on a fitted model that no thread is using.
+The functions that compute run one at a time: laplace_fit(), laplace_check() with data, laplace_simulate() and the questions that need the start wait for the one that is running in another thread. The others do not wait, and laplace_fitted_free() may be called at any time on a fitted model that no thread is using.
 */

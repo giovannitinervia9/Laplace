@@ -412,6 +412,15 @@ void data_table::add_entry(table_entry entry, std::int64_t entry_rows) {
   rows_ = entry_rows;
 }
 
+void data_table::remove_column(std::string_view name) {
+  const auto at = columns_.index.find(name);
+  if (at == columns_.index.end()) return;
+  columns_.entries.erase(columns_.entries.begin() + static_cast<std::ptrdiff_t>(at->second));
+  columns_.index.clear();
+  for (std::size_t i = 0; i < columns_.entries.size(); ++i) columns_.index.emplace(columns_.entries[i].name, i);
+  if (columns_.entries.empty()) rows_ = 0;
+}
+
 void data_table::add_column(std::string name, numeric_array values) {
   check_name(columns_, name);
   check_array("column " + quoted(name), name, values);

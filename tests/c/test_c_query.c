@@ -57,6 +57,13 @@ static void refused(const laplace_fitted* const* fits, int count, const char* re
   CHECK_TEXT(laplace_last_error(), part);
 }
 
+static void simulate_refused(const char* description, const laplace_data* d, const char* request, int code, const char* part) {
+  laplace_tables* t = NULL;
+  CHECK_CODE(laplace_simulate(description, d, request, &t), code);
+  CHECK(t == NULL);
+  CHECK_TEXT(laplace_last_error(), part);
+}
+
 /* the numbers of two columns, bit by bit */
 static void same_numbers(laplace_column a, const double* b, int64_t rows) {
   CHECK(a.numbers && b && memcmp(a.numbers, b, (size_t)rows * sizeof(double)) == 0);
@@ -255,6 +262,31 @@ int main(void) {
   refused(other_way, 2, ASK("likelihood_ratio_test"), NULL, LAPLACE_NOT_APPLICABLE, "the larger one does not have");
   refused(two, 0, ASK("coefficients"), NULL, LAPLACE_INVALID_ARGUMENT, "`count` is 0");
   refused(hole, 2, ASK("information_criteria"), NULL, LAPLACE_INVALID_ARGUMENT, "fit 2 is null");
+
+  /* simulation without a fit */
+  t = NULL;
+  CHECK_CODE(laplace_simulate(
+                 REGRESSION, d,
+                 "{\"format\": 1, \"draws\": 2, \"seed\": 1, \"values\": ["
+                 "{\"parameter\": \"mu\", \"term\": \"intercept\", \"label\": \"intercept\", \"value\": 1}, "
+                 "{\"parameter\": \"mu\", \"term\": \"linear(x)\", \"label\": \"x\", \"value\": 2}, "
+                 "{\"parameter\": \"sigma\", \"term\": \"intercept\", \"label\": \"intercept\", \"value\": 0.5}]}",
+                 &t),
+             LAPLACE_OK);
+  CHECK(rows_of(t, "simulation") == ROWS);
+  CHECK(column_of(t, "simulation", "draw[2]").numbers != NULL);
+  laplace_tables_free(t);
+  simulate_refused(REGRESSION, d,
+                   "{\"format\": 1, \"draws\": 2, \"seed\": 1, \"values\": ["
+                   "{\"parameter\": \"mu\", \"term\": \"intercept\", \"label\": \"intercept\", \"value\": 1}, "
+                   "{\"parameter\": \"mu\", \"term\": \"linear(x)\", \"label\": \"x\", \"value\": 2}]}",
+                   LAPLACE_MISSING_STATEMENT, "sigma");
+  simulate_refused(REGRESSION, d, "{\"format\": 1, \"draws\": 2, \"seed\": 1}", LAPLACE_INVALID_TEXT, "values");
+  simulate_refused(REGRESSION, d,
+                   "{\"format\": 1, \"draws\": 2, \"seed\": 1, \"new_levels\": \"at_zero\", \"values\": []}",
+                   LAPLACE_INVALID_TEXT, "new_levels");
+  simulate_refused(REGRESSION, NULL, "{\"format\": 1, \"draws\": 2, \"seed\": 1, \"values\": []}", LAPLACE_INVALID_ARGUMENT,
+                   "data");
 
   laplace_fitted_free(groups);
   laplace_fitted_free(regression);

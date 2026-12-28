@@ -377,6 +377,68 @@ void refuse_equal_components(const lowered_model& low, const numbers& x) {
                       "Give them different starts, in the option `starts`");
 }
 
+// The numbers that the user gives by the names that the tables of a fit print.
+struct named_numbers {
+  std::map<int, double> coefficient;     // by coordinate
+  std::map<int, double> hyperparameter;  // by estimated hyperparameter, on its free scale
+};
+
+// `what` a number is, in the messages: a start or a value.
+named_numbers read_named_numbers(const fit_setup& s, const std::vector<start_value>& numbers_given, const std::string& what) {
+  const lowered_model& low = s.lowered;
+  std::map<coordinate_key, int> coefficient;
+  for (std::size_t c = 0; c < low.coordinates.size(); ++c)
+    coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
+  std::map<coordinate_key, std::pair<std::size_t, std::size_t>> hyper;  // block, number in it
+  for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b)
+    for (std::size_t k = 0; k < s.penalties.blocks[b].table.hyperparameters.size(); ++k)
+      hyper[{s.penalties.blocks[b].equation, s.penalties.blocks[b].term, hyperparameter_label(s.penalties.blocks[b], k)}] = {b, k};
+  named_numbers out;
+  for (const start_value& v : numbers_given) {
+    const coordinate_key key{v.parameter, v.term, v.label};
+    const model_error_place place{.parameter = v.parameter, .term = v.term};
+    const std::string where = what + " of " + owner_text(v.parameter, v.term) + ", " + quoted(v.label);
+    const auto c = coefficient.find(key);
+    const auto h = hyper.find(key);
+    if (c != coefficient.end() && h != hyper.end())
+      throw model_error(code::contradictory_statement, place,
+                        where + ": the term has a coefficient and a hyperparameter of this name", "Rename the column");
+    if (c != coefficient.end()) {
+      if (!s.roles[static_cast<std::size_t>(c->second)])
+        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no " + what);
+      out.coefficient[c->second] = low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
+    } else if (h != hyper.end()) {
+      const auto [b, k] = h->second;
+      const penalized_block& block = s.penalties.blocks[b];
+      if (block.sources[k].coordinate < 0)
+        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no " + what);
+      const double free = hyperparameter_free_value(block.table.hyperparameters[k], v.value);
+      if (!std::isfinite(free))
+        throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is outside its domain");
+      out.hyperparameter[block.sources[k].coordinate] = free;
+    } else {
+      std::vector<std::string> names;
+      for (const auto& [other, at] : coefficient)
+        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
+      for (const auto& [other, at] : hyper)
+        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
+      throw model_error(code::unknown_name, place,
+                        where + ": the term has no coefficient or hyperparameter of this name; it has " + listed_names(names, v.label));
+    }
+  }
+  return out;
+}
+
+// Writes them in `x`, after the numbers that are held.
+void place_named_numbers(const fit_setup& s, const std::map<int, double>& given, numbers& x) {
+  for (const std::vector<held_coordinate>* list : {&s.lowered.held, &s.penalties.held})
+    for (const held_coordinate& h : *list) x[static_cast<std::size_t>(h.coordinate)] = h.value;
+  for (const auto& [c, value] : given) x[static_cast<std::size_t>(c)] = value;
+  for (const centred_intercept& m : s.centred)  // the constant is given as it is shown
+    if (given.contains(m.coordinate))
+      for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
+}
+
 void find_starts(fit_setup& s, const model_description& model, const data_table& data, const model_plan& plan,
                  const fit_options& options, const row_model_builder& build) {
   const lowered_model& low = s.lowered;
@@ -393,60 +455,13 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
     s.starts = starts_of_law(s, build, !options.starts.empty());
   }
 
-  // the user's, by the names that the tables of a fit print
-  std::map<coordinate_key, int> coefficient;
-  for (std::size_t c = 0; c < low.coordinates.size(); ++c)
-    coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
-  std::map<coordinate_key, std::pair<std::size_t, std::size_t>> hyper;  // block, number in it
-  for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b)
-    for (std::size_t k = 0; k < s.penalties.blocks[b].table.hyperparameters.size(); ++k)
-      hyper[{s.penalties.blocks[b].equation, s.penalties.blocks[b].term, hyperparameter_label(s.penalties.blocks[b], k)}] = {b, k};
-  std::map<int, double> given;        // by coordinate
-  std::map<int, double> given_hyper;  // by estimated hyperparameter, on its free scale
-  for (const start_value& v : options.starts) {
-    const coordinate_key key{v.parameter, v.term, v.label};
-    const model_error_place place{.parameter = v.parameter, .term = v.term};
-    const std::string where = "start of " + owner_text(v.parameter, v.term) + ", " + quoted(v.label);
-    const auto c = coefficient.find(key);
-    const auto h = hyper.find(key);
-    if (c != coefficient.end() && h != hyper.end())
-      throw model_error(code::contradictory_statement, place,
-                        where + ": the term has a coefficient and a hyperparameter of this name", "Rename the column");
-    if (c != coefficient.end()) {
-      if (!s.roles[static_cast<std::size_t>(c->second)])
-        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no start");
-      given[c->second] = low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
-    } else if (h != hyper.end()) {
-      const auto [b, k] = h->second;
-      const penalized_block& block = s.penalties.blocks[b];
-      if (block.sources[k].coordinate < 0)
-        throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no start");
-      const double free = hyperparameter_free_value(block.table.hyperparameters[k], v.value);
-      if (!std::isfinite(free))
-        throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is outside its domain");
-      given_hyper[block.sources[k].coordinate] = free;
-    } else {
-      std::vector<std::string> names;
-      for (const auto& [other, at] : coefficient)
-        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
-      for (const auto& [other, at] : hyper)
-        if (std::get<0>(other) == v.parameter && std::get<1>(other) == v.term) names.push_back(std::get<2>(other));
-      throw model_error(code::unknown_name, place,
-                        where + ": the term has no coefficient or hyperparameter of this name; it has " + listed_names(names, v.label));
-    }
-  }
+  const named_numbers user = read_named_numbers(s, options.starts, "start");
+  const std::map<int, double>&given = user.coefficient, &given_hyper = user.hyperparameter;
   std::set<int> keep;
   for (const auto& [c, value] : given) keep.insert(c);
   for (const std::vector<held_coordinate>* list : {&low.held, &std::as_const(s.penalties).held})
     for (const held_coordinate& h : *list) keep.insert(h.coordinate);
-  for (numbers& x : s.starts) {
-    for (const std::vector<held_coordinate>* list : {&low.held, &std::as_const(s.penalties).held})
-      for (const held_coordinate& h : *list) x[static_cast<std::size_t>(h.coordinate)] = h.value;
-    for (const auto& [c, value] : given) x[static_cast<std::size_t>(c)] = value;
-    for (const centred_intercept& m : s.centred)  // the constant is given as it is shown
-      if (given.contains(m.coordinate))
-        for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
-  }
+  for (numbers& x : s.starts) place_named_numbers(s, given, x);
   if (!has_common_break_points(low)) {
     for (const lowered_break_point& b : low.break_points) {
       if (b.z.empty()) continue;
@@ -494,9 +509,9 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
     for (std::size_t k = 0; k < block.sources.size(); ++k)
       if (first_reader(block.sources[k])) {
         const auto a = static_cast<std::size_t>(block.sources[k].coordinate);
-        const auto user = given_hyper.find(static_cast<int>(a));
-        s.hyper_start[a] = user == given_hyper.end() ? first[k] : user->second;
-        s.second_hyper_start[a] = user == given_hyper.end() ? second[k] : user->second;
+        const auto said = given_hyper.find(static_cast<int>(a));
+        s.hyper_start[a] = said == given_hyper.end() ? first[k] : said->second;
+        s.second_hyper_start[a] = said == given_hyper.end() ? second[k] : said->second;
         const block_hyperparameter& h = block.table.hyperparameters[k];
         engine_values[a] = hyperparameter_engine_value(h, hyperparameter_natural_value(h, s.hyper_start[a]));
       }
@@ -628,6 +643,62 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   s.centred = centred_intercepts(s, data, plan.rows);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
   find_starts(s, model, data, plan, coefficients, build);
+  return s;
+}
+
+fit_setup prepare_simulation(const model_description& model, const data_table& data, const model_plan& plan,
+                             const std::vector<start_value>& values, bool drawn_effects) {
+  fit_setup s;
+  s.lowered = lower_plain_model(model, data, plan.rows);
+  if (!s.lowered.break_points.empty())
+    throw model_error(code::not_applicable, {.parameter = s.lowered.break_points.front().equation, .term = s.lowered.break_points.front().term},
+                      "a model with break-points is simulated only from a fit in this version");
+  s.form_request = {.capabilities = plan.law.needed, .windowed = s.lowered.windowed};
+  if (find_compiled_form(s.lowered.law, s.form_request).form.form.windowed && !s.lowered.windowed) window_exact_response(s.lowered);
+  s.penalties = lower_penalties(model, data, s.lowered);
+  for (const penalized_block& b : s.penalties.blocks)
+    for (std::size_t k = 0; k < b.sources.size(); ++k)
+      if (b.sources[k].coordinate < 0 && !b.sources[k].value && b.sources[k].equation.empty())
+        throw model_error(code::missing_statement, {.parameter = b.equation, .term = b.term},
+                          "the hyperparameter " + quoted(hyperparameter_label(b, k)) + " of " + quoted(b.term) +
+                              " has candidate values, and a simulation needs one",
+                          "Hold it at one value in the description");
+  s.roles = coordinate_roles(model, s.lowered, s.penalties, false);
+  s.centred = centred_intercepts(s, data, plan.rows);
+
+  const named_numbers user = read_named_numbers(s, values, "value");
+  std::vector<std::string> missing;
+  const auto is_effect = [&](int j) {
+    return std::ranges::any_of(s.lowered.groupings, [&](const lowered_grouping& g) {
+      return j >= g.first_coordinate && j < g.first_coordinate + static_cast<int>(g.levels.size()) * g.width;
+    });
+  };
+  const int count = static_cast<int>(s.lowered.coordinates.size());
+  for (int c = 0; c < count; ++c)
+    if (s.roles[static_cast<std::size_t>(c)] && !user.coefficient.contains(c) && !(drawn_effects && is_effect(c)))
+      missing.push_back(coordinate_text(s.lowered.coordinates[static_cast<std::size_t>(c)]));
+  s.hyper_start.assign(s.penalties.coordinates.size(), 0.0);
+  for (const auto& [a, value] : user.hyperparameter) s.hyper_start[static_cast<std::size_t>(a)] = value;
+  std::set<int> named;
+  for (const penalized_block& b : s.penalties.blocks) {
+    if (!drawn_effects || b.replicates.empty() || b.replicates.front().empty() || !is_effect(b.replicates.front().front())) continue;
+    for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const int a = b.sources[k].coordinate;
+      if (a >= 0 && !user.hyperparameter.contains(a) && named.insert(a).second)
+        missing.push_back((b.equation.empty() ? "" : b.equation + ", ") + b.term + ", " + hyperparameter_label(b, k));
+    }
+  }
+  if (!missing.empty()) {
+    constexpr std::size_t shown = 10;
+    std::string text;
+    for (std::size_t i = 0; i < std::min(missing.size(), shown); ++i) text += (i ? "; " : "") + quoted(missing[i]);
+    if (missing.size() > shown) text += "; and " + std::to_string(missing.size() - shown) + " more";
+    throw model_error(code::missing_statement, {},
+                      "a simulation without a fit needs a value for every number of the model, and these have none: " + text,
+                      "Give each one by its equation, term and label");
+  }
+  s.starts.assign(1, numbers(s.lowered.coordinates.size(), 0.0));
+  place_named_numbers(s, user.coefficient, s.starts.front());
   return s;
 }
 

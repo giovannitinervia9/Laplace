@@ -195,7 +195,7 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   try {
     const lowered_model low = lower_new_rows(f.description, fitted, data, rows, request.new_levels);
     const std::vector<numbers> of_law = counts_categories(f.lowered.law) ? *trials : law_data(low);
-    const std::size_t count = f.link_values.size(), n = rows.size(), d = engine.size();
+    const std::size_t n = rows.size(), d = engine.size();
     std::vector<numbers> read;
     std::optional<engine::row_model> model;
     numbers x = f.x;
@@ -210,6 +210,7 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
           engine::attach_law(*model, *law.form.form.operations);
         }
         const numbers v = engine::row_model_unit_law_values<engine::law_table>(*model, x).parameters;
+        const std::size_t count = v.size() / n;
         read.assign(count, numbers(n));
         for (std::size_t i = 0; i < v.size(); ++i) read[i % count][i / count] = v[i];
       }

@@ -494,6 +494,21 @@ LAPLACE_C_API int laplace_query(const laplace_fitted* const* fits, int count, co
                                 laplace_tables** out);
 
 /** \ingroup c_interface
+ * \brief Draws the response of a model whose numbers are given, without a fit.
+ *
+ * As laplace::model::simulate().
+ * \param description The model, as in laplace_check().
+ * \param data The explanatory variables, the factors and the data fields of the law. It needs no column of the response,
+ * except a factor that gives the categories.
+ * \param request An object of JSON with `format`, which is 1; `values`, an array of objects with the members `parameter`,
+ * `term`, `label` and `value`; and the members `draws`, `seed`, `effects` and `missing` of the question `simulation` of
+ * laplace_query().
+ * \param out The table `simulation`; null after an error. To be freed with laplace_tables_free().
+ * \return 0 or a code. */
+LAPLACE_C_API int laplace_simulate(const char* description, const laplace_data* data, const char* request,
+                                   laplace_tables** out);
+
+/** \ingroup c_interface
  * \brief The bytes of a fitted model, from which laplace_fitted_from_bytes() makes it again.
  *
  * With `bytes` null it only gives the size. The same fitted model has the same bytes. It needs no start.

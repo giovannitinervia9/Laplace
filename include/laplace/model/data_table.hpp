@@ -245,6 +245,9 @@ class data_table {
   /// Adds a sparse matrix that is not made of rows of the table. With labels, one per row, it must be square.
   void add_auxiliary_matrix(std::string name, sparse_matrix matrix, std::vector<std::string> labels = {});
 
+  /// Takes a column out of this table; a copy made before keeps it. A name that no column has changes nothing.
+  void remove_column(std::string_view name);
+
   /// The number of rows; 0 for a table without columns.
   std::int64_t rows() const noexcept { return rows_; }
   /// The names of the columns, in the order they were added.

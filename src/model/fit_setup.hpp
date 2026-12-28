@@ -63,6 +63,12 @@ struct fit_setup {
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
                       const fit_options& options);
 
+// From a model that check() accepts and `values`, by the names of the tables of a fit, to what simulate() reads: the lowering,
+// the penalties, the coordinates in `starts` and the free hyperparameters in `hyper_start`. `model` is not built. Refuses a
+// model with a number that has no value. With `drawn_effects` those of the levels need none, and their law needs all of its.
+fit_setup prepare_simulation(const model_description& model, const data_table& data, const model_plan& plan,
+                             const std::vector<start_value>& values, bool drawn_effects);
+
 // The derivatives of the log-likelihood in the coordinates.
 numbers log_likelihood_gradient(const engine::row_model& m, const numbers& x);
 

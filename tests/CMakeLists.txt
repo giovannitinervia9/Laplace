@@ -1162,7 +1162,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
   if(NOT units)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_quantities.cpp model/test_after_fit_residuals.cpp
-      model/test_after_fit_simulation.cpp model/test_after_fit_kinds.cpp)
+      model/test_after_fit_simulation.cpp model/test_after_fit_kinds.cpp model/test_made_up_response.cpp
+      model/test_simulate_model.cpp)
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
