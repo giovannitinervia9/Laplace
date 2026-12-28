@@ -137,7 +137,10 @@ TEST_CASE("message words: no message names a function of C++") {
     REQUIRE(in.good());
     const std::string source{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     ++files;
+    // the texts of this file that name laplace:: are the source that it writes
+    const bool writes_code = path.filename() == "law_unit_source.cpp";
     for (const auto& text : literals_of(source)) {
+      if (writes_code && text.find("laplace::") != std::string::npos) continue;
       if (names_cpp(text)) FAIL_CHECK(path.filename().string() << ": " << text);
     }
   }

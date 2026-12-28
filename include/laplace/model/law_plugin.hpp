@@ -63,4 +63,15 @@ law_library_description read_law_library(const std::filesystem::path& file);
 /// distrib_registry::add_form() when the program has already one of its forms.
 loaded_law_plugin load_law_plugin(const std::filesystem::path& file);
 
+/// \ingroup model_law_plugins
+/// \brief The C++ source file of a unit, to be compiled in a library that load_law_plugin() loads.
+///
+/// It writes the units that `LAPLACE_LAW_UNITS` accepts, but for the kind `breakpoint`, which no library adds. The unit of a
+/// hidden chain is one file here, and several in a build of Laplace.
+/// \param unit The name, as law_unit_name() gives it.
+/// \return The text of the file.
+/// \throw laplace::model::model_error With code `unknown_name` when there is no such unit, `not_applicable` for the kind
+/// `breakpoint`.
+std::string law_unit_source(const std::string& unit);
+
 }  // namespace laplace::model

@@ -32,6 +32,25 @@ int main(void) {
   laplace_tables* t = NULL;
   int i, held;
 
+  /* the file read, and the source of a unit written, before the start */
+  CHECK_CODE(laplace_read_law_library(FILE_OF("test_same_law"), &t), LAPLACE_OK);
+  CHECK(column_of(t, "library", "matches").numbers[0] == 1);
+  CHECK(rows_of(t, "build") == 7);
+  CHECK(rows_of(t, "forms") == 1 && strcmp(column_of(t, "forms", "form").texts[0], UNIT) == 0);
+  laplace_tables_free(t);
+  CHECK_CODE(laplace_read_law_library(FILE_OF("test_other_build"), &t), LAPLACE_OK);
+  CHECK(column_of(t, "library", "matches").numbers[0] == 0);
+  CHECK(rows_of(t, "forms") == 0);
+  laplace_tables_free(t);
+  CHECK_CODE(laplace_read_law_library(FILE_OF("test_no_plugin"), &t), LAPLACE_LIBRARY_NOT_LOADED);
+  CHECK(t == NULL);
+  CHECK_CODE(laplace_law_unit_source(UNIT, &t), LAPLACE_OK);
+  CHECK_TEXT(column_of(t, "source", "text").texts[0], "LAPLACE_REGISTER_LAW_AS(\"exponential-plain\"");
+  laplace_tables_free(t);
+  CHECK_CODE(laplace_law_unit_source("exponential", &t), LAPLACE_UNKNOWN_NAME);
+  CHECK(t == NULL);
+  CHECK_CODE(laplace_law_unit_source("poisson-breakpoint", &t), LAPLACE_NOT_APPLICABLE);
+
   refused(NULL, LAPLACE_INVALID_ARGUMENT, "`file` is null");
   refused(FILE_OF("test_same_law"), LAPLACE_NOT_STARTED, "laplace_start()");
   CHECK_CODE(laplace_start(2), LAPLACE_OK);

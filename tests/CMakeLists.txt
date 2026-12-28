@@ -942,6 +942,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
   model/test_description_reader.cpp model/test_description_reader_refusals.cpp model/test_coefficient_names.cpp
   model/test_catalogue_registry.cpp model/test_catalogue_forms_registry.cpp model/test_break_point_laws.cpp
+  model/test_law_unit_source.cpp
   model/test_catalogue_types.cpp
   model/test_catalogue_links.cpp model/test_catalogue_described.cpp
   model/test_catalogue_vector.cpp model/test_catalogue_vector_types.cpp
@@ -989,6 +990,30 @@ if(TARGET laplace_formula)
   target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_HAS_FORMULA)
 endif()
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)
+# the units whose source test_law_unit_source.cpp compares: none of these files is compiled
+set(laplace_compared_units ${LAPLACE_LAW_UNITS_broad} bernoulli-inflated poisson-mixture6 poisson-latent6 poisson-regime4)
+list(FILTER laplace_compared_units EXCLUDE REGEX "-breakpoint$")
+foreach(law IN LISTS LAPLACE_LAWS_CONTINUOUS)
+  if(NOT law STREQUAL "vonmises")
+    list(APPEND laplace_compared_units ${law}-truncated ${law}-transformed)
+  endif()
+endforeach()
+foreach(law IN LISTS LAPLACE_LAWS_WITH_STRUCTURE)
+  foreach(kind IN ITEMS unstructured scaled scaledidentity diagonal factor scaledar1 scaledcompound scaledtoeplitz scaledgraph)
+    list(APPEND laplace_compared_units ${law}-${kind})
+  endforeach()
+endforeach()
+foreach(correlation IN ITEMS unstructured ar1 compound_symmetry toeplitz)
+  list(APPEND laplace_compared_units gaussian_copula-${correlation}-gaussian1-gamma1 student_copula-${correlation}-beta)
+endforeach()
+list(REMOVE_DUPLICATES laplace_compared_units)
+foreach(unit IN LISTS laplace_compared_units)
+  laplace_law_unit_source(${unit} written)
+endforeach()
+list(JOIN laplace_compared_units "\n" names)
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/law_units/names.txt CONTENT "${names}\n" @ONLY)
+target_link_libraries(laplace_tests_model PRIVATE Laplace::law_plugins)
+target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_LAW_UNITS="${CMAKE_CURRENT_BINARY_DIR}/law_units")
 
 # laplace_tests_laws: the compiled forms of the catalogue of laws, against the direct lists of the engine. An executable of
 # its own, since it needs the units of LAPLACE_LAW_UNITS, which take minutes. A test is named with the units that it fits and
@@ -1223,6 +1248,18 @@ target_compile_definitions(laplace_test_endless_program PRIVATE
 set_target_properties(laplace_test_endless_program PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME laplace_test_law_plugin_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:laplace_test_endless_program>
   -P ${CMAKE_CURRENT_SOURCE_DIR}/c/check_exit.cmake)
+
+# A library made from the kit alone, by one command of the compiler, and a fit with it.
+if(TARGET laplace_law_kit)
+  add_executable(laplace_test_write_unit model/law_plugins/write_unit.cpp)
+  target_link_libraries(laplace_test_write_unit PRIVATE Laplace::law_plugins)
+  add_dependencies(laplace_test_write_unit laplace_law_kit)
+  add_test(NAME laplace_test_law_kit COMMAND ${CMAKE_COMMAND} -DKIT=${PROJECT_BINARY_DIR}/law_kit
+    -DCOMPILER=${CMAKE_CXX_COMPILER} -DWRITE_UNIT=$<TARGET_FILE:laplace_test_write_unit>
+    -DPROGRAM=$<TARGET_FILE:laplace_test_endless_program> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/law_kit_test
+    -DSUFFIX=${CMAKE_SHARED_MODULE_SUFFIX} -P ${CMAKE_CURRENT_SOURCE_DIR}/model/law_plugins/check_law_kit.cmake)
+  set_tests_properties(laplace_test_law_kit PROPERTIES LABELS slow)  # it compiles a law, about a minute
+endif()
 
 if(LAPLACE_BUILD_SHARED)
   add_subdirectory(c)

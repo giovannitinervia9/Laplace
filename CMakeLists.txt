@@ -331,6 +331,8 @@ add_library(Laplace::compiled_laws ALIAS laplace_compiled_laws)
 
 # Compiled laws from a library that the program loads while it runs, and the target that makes one.
 include(cmake/law_plugin.cmake)
+# What compiles such a library without this source tree.
+include(cmake/law_kit.cmake)
 
 # From a description and its data to a fitted model (include/laplace/model/fit.hpp). It runs the engine on the table of
 # operations per law and names no law: a program links also Laplace::catalogue and the units of the laws that it fits, such

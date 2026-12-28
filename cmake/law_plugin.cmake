@@ -21,7 +21,8 @@ add_custom_target(laplace_headers_hash DEPENDS ${laplace_headers_hash}.stamp)
 # The side of the program.
 laplace_kokkos_sources(src/model/law_plugin.cpp src/model/read_law_library.cpp src/model/law_plugin_entry.cpp
   src/process_end.cpp)
-add_library(laplace_law_plugins STATIC src/model/law_plugin.cpp src/model/read_law_library.cpp src/model/open_library.cpp)
+add_library(laplace_law_plugins STATIC src/model/law_plugin.cpp src/model/read_law_library.cpp src/model/open_library.cpp
+  src/model/law_unit_source.cpp)
 add_library(Laplace::law_plugins ALIAS laplace_law_plugins)
 target_include_directories(laplace_law_plugins PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(laplace_law_plugins PUBLIC laplace laplace_model PRIVATE ${CMAKE_DL_LIBS})

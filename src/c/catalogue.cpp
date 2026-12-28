@@ -143,3 +143,31 @@ int laplace_load_laws(const char* file, laplace_tables** out) {
     *out = laplace::c_interface::finish_tables({std::move(forms.table)});
   });
 }
+
+int laplace_read_law_library(const char* file, laplace_tables** out) {
+  if (out) *out = nullptr;
+  return laplace::c_interface::guarded([&] {
+    const char& path = laplace::c_interface::required(file, "laplace_read_law_library", "file");
+    laplace_tables*& result = laplace::c_interface::required(out, "laplace_read_law_library", "out");
+    const lm::law_library_description laws = lm::read_law_library(reinterpret_cast<const char8_t*>(&path));
+    writer library("library", {"file", "matches"}), build("build", {"name", "in_library", "in_program"});
+    writer forms("forms", {"form"});
+    const std::u8string absolute = laws.file.u8string();
+    library << std::string(absolute.begin(), absolute.end()) << laws.matches_this_program;
+    for (const lm::law_library_property& p : laws.build) build << p.name << p.in_library << p.in_program;
+    forms.table.columns[0].is_text = true;  // a library may have none
+    for (const std::string& form : laws.forms) forms << form;
+    result = laplace::c_interface::finish_tables({std::move(library.table), std::move(build.table), std::move(forms.table)});
+  });
+}
+
+int laplace_law_unit_source(const char* unit, laplace_tables** out) {
+  if (out) *out = nullptr;
+  return laplace::c_interface::guarded([&] {
+    const std::string name = &laplace::c_interface::required(unit, "laplace_law_unit_source", "unit");
+    laplace_tables*& result = laplace::c_interface::required(out, "laplace_law_unit_source", "out");
+    writer source("source", {"unit", "text"});
+    source << name << lm::law_unit_source(name);
+    result = laplace::c_interface::finish_tables({std::move(source.table)});
+  });
+}

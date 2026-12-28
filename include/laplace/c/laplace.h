@@ -384,6 +384,28 @@ LAPLACE_C_API int laplace_catalogue(laplace_tables** out);
  * `LAPLACE_DUPLICATE_NAME` when the catalogue has one of its forms already. */
 LAPLACE_C_API int laplace_load_laws(const char* file, laplace_tables** out);
 
+/** \ingroup c_interface
+ * \brief Reads what a library of compiled laws holds, without loading it: none of its code runs.
+ *
+ * It needs no start. A library that was built for another version of Laplace is an answer, not an error.
+ * \param file The path of the library, as for laplace_load_laws().
+ * \param out Three tables. `library` has one row: `file`, the absolute path, and `matches`, whether laplace_load_laws()
+ * accepts its build. `build` has the columns `name`, `in_library` and `in_program`: how it was built, beside this library.
+ * `forms` has the column `form`: the name of each unit that it holds, or what a source file of the user gave to a macro.
+ * \return 0 or a code: `LAPLACE_LIBRARY_NOT_LOADED` when there is no such file or it is not a library of compiled laws. */
+LAPLACE_C_API int laplace_read_law_library(const char* file, laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief The C++ source file of a unit of compiled laws, to be compiled with the kit that the CMake target `laplace_law_kit`
+ * makes, and loaded by laplace_load_laws().
+ *
+ * It needs no start, and compiles nothing.
+ * \param unit The name of the unit, as laplace_error_unit() gives it.
+ * \param out A table `source` with the columns `unit` and `text`, and one row.
+ * \return 0 or a code: `LAPLACE_UNKNOWN_NAME` when there is no such unit, `LAPLACE_NOT_APPLICABLE` for the kind
+ * `breakpoint`, which no library adds. */
+LAPLACE_C_API int laplace_law_unit_source(const char* unit, laplace_tables** out);
+
 /* ---------------------------------------------------------------- fits */
 
 /** \ingroup c_interface

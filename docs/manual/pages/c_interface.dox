@@ -109,6 +109,8 @@ if (laplace_load_laws("build/laplace_laws.dll", NULL)) printf("%s\n", laplace_la
 
 The two libraries must come from the same version of Laplace, the same compiler and the same Kokkos; another library is refused with `LAPLACE_INCOMPATIBLE_LIBRARY`, and the text of the error says what differs. After the load the table `forms` of laplace_catalogue() has the new forms too. Loading a library runs its code, so load only files that you trust.
 
+Two functions need no start and run nothing of the library. laplace_read_law_library() tells how a library was built, which forms it holds, and whether laplace_load_laws() would accept its build. laplace_law_unit_source() gives the C++ source file of a unit, which the compiler and the kit described in \ref model_law_plugins make into a library without the source of Laplace.
+
 ## Check and fit
 
 A model is a text of JSON, the one that laplace::model::description_text() writes and laplace::model::description_from_text() reads, and the options of a fit are the text of laplace::model::fit_options_text(). Without options the fit has the defaults of laplace::model::fit_options.

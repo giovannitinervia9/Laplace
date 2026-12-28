@@ -25,6 +25,24 @@ cmake -S <Laplace> -B build -DLAPLACE_LAW_UNITS=none -DLAPLACE_LAW_PLUGIN_SOURCE
 
 A project that contains Laplace as a subdirectory can make such libraries with the CMake function `laplace_add_law_plugin(<target> <sources>...)`.
 
+## Building it without the source of Laplace
+
+The CMake target `laplace_law_kit` writes in `build/law_kit` all that a compiler needs to make such a library on another computer, which then needs neither the source of Laplace nor CMake, but only the compiler:
+
+- `include`, with the headers of Laplace, and those of Kokkos and Boost that they include;
+- `lib`, with the compiled code that every library of laws contains;
+- `compile_arguments`, with the arguments of the compiler, one per line;
+- `compiler_version`, with the major version that the compiler must have, that of the compiler which built the program;
+- `licenses`, with the licence of Laplace and the files named by the option `LAPLACE_LAW_KIT_LICENSES`, which are to be those of Kokkos and Boost.
+
+The arguments contain `{kit}`, `{source}` and `{output}`, in whose place go the directory of the kit, the source file and the library to write. On Windows the paths are best given relative to the folder in which the compiler runs: the assembler and the linker cannot open a path with a letter that the code page of Windows does not have, and this holds for the folder of temporary files too. \ref laplace::model::law_unit_source "law_unit_source()" gives the text of the source file of a unit:
+
+\code{.cpp}
+std::ofstream("law.cpp") << lm::law_unit_source("negbin2-mixture4");
+\endcode
+
+A law that has no unit is compiled in the same way, from a source file with the macros. A library made by a compiler of another major version is refused when it is loaded, so a program that runs the compiler compares the answer of `g++ -dumpversion` with `compiler_version` before it compiles. The target exists for gcc without CUDA. The kit has been tested on Windows and not on Linux.
+
 ## Loading it
 
 \code{.cpp}
