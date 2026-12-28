@@ -206,6 +206,7 @@ device_class <- S7::new_class("laplace_device", parent = option_class, package =
 covariance_class <- S7::new_class("laplace_covariance", parent = option_class, package = NULL)
 test_class <- S7::new_class("laplace_test", parent = option_class, package = NULL)
 df_class <- S7::new_class("laplace_df", parent = option_class, package = NULL)
+break_point_method_class <- S7::new_class("laplace_break_point_test", parent = option_class, package = NULL)
 quantity_class <- S7::new_class("laplace_quantity", parent = option_class, package = NULL)
 residual_class <- S7::new_class("laplace_residual_type", parent = option_class, package = NULL)
 effects_class <- S7::new_class("laplace_effects", parent = option_class, package = NULL)

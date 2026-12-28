@@ -64,7 +64,10 @@ test_that("a jump at one place", {
   f <- laplace(model = one("j", list(mu ~ 1 + jump(t, npsi = 1))), data = d)
   at <- vapply(sort(d$t)[3:297] + 1e-9, function(k) as.numeric(logLik(stats::lm(j ~ I(t > k), data = d))), 0)
   expect_equal(as.numeric(logLik(f)), max(at), tolerance = 1e-8)
-  expect_identical(confint(f)$state[2L], "no standard error")
+  # the default is the likelihood ratio, since a jump has no standard error
+  expect_warning(i <- confint(f), NA)
+  expect_true(i$lower[2L] <= coef(f)[["mu:jump(t):psi[1]:(Intercept)"]] && coef(f)[["mu:jump(t):psi[1]:(Intercept)"]] <= i$upper[2L])
+  expect_identical(i$state[2L], "found")
 })
 
 test_that("anova() against a model without effects or without the break-point", {

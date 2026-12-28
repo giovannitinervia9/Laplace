@@ -219,14 +219,27 @@ satterthwaite_df <- function() {
 #' When break-point positions have random effects of a grouping (Muggeo et al., 2014) and a position equation has no
 #' explanatory variables, the intercept of that position uses a pre-computed likelihood ratio interval at `level = 0.95`
 #' by default, while other estimates use Wald intervals.
-#' When break-point positions are common to all rows, every estimate uses the Wald interval, and jump positions of
-#' \code{\link{jump}} have no interval because the fit is constant between adjacent values of the variable.
+#' When break-point positions are common to all rows, the position of a \code{\link{seg}} has by default a Wald interval.
+#' The position of a \code{\link{jump}} or \code{\link{jseg}} has no standard error and has by default the likelihood ratio
+#' interval; it is `NA` in a fit made with `laplace_control(keep_data = FALSE)`.
+#' Name a position in `parm` to compute it with another test.
+#' \code{\link{lr_test}} gives the positions that the likelihood ratio test accepts, with the other positions estimated
+#' again.
+#' For a `seg()` the statistic is compared with the \eqn{\chi^2_1} quantile, for a `jump()` with the quantile of the
+#' distribution found by Hansen (2000), 7.352 at `level = 0.95`.
+#' For a `jseg()` that distribution is not known: the quantile of a `jump()` is used, with a warning.
+#' \code{\link{score_test}} and \code{\link{gradient_test}} are only for the positions of `seg()`.
+#' The accepted positions can form separate intervals: each is a row of the result, numbered in `piece`.
+#' For a jump, at most 200 positions, evenly chosen among the values of the variable, are tried first, so with more values
+#' a very short separate interval can be missed.
+#' The other estimates of these models have only Wald intervals.
 #' With \code{\link{lr_test}}, \code{\link{score_test}}, and \code{\link{gradient_test}}, the model is refitted at several
-#' values for each interval; name specific parameters in `parm`, and press Esc to stop the search.
+#' values for each interval. With two or more break-points in a model this can take minutes; press Esc to stop it.
 #'
 #' The `state` column reports how the endpoints were obtained: `"found"`, `"end of the domain"` (the statistic stays
 #' below the quantile up to the boundary, which becomes the endpoint), `"not found"`, `"no fit further on"`, `"no standard
-#' error"` (no standard error exists, for instance for a coefficient that a sparse penalty sets to 0; endpoints are `NA`), `"a better fit was found"`
+#' error"` (no standard error exists, for instance for a coefficient that a sparse penalty sets to 0; endpoints are
+#' `NA`), `"a better fit was found"`
 #' (a restricted fit beat the fit; endpoints are `NA`), `"inflection"` (a score interval that ends where the second
 #' derivative of the profile becomes zero), `"not computed"`, or `"open"` (a break-point
 #' position likelihood does not drop enough within the range of the variable).
@@ -243,18 +256,20 @@ satterthwaite_df <- function() {
 #' @param parm A character vector of estimate names as returned by \code{\link{coef.laplace_fit}} or hyperparameter
 #'   names, or `NULL`. If `NULL` (the default), selects all unpenalized coefficients and estimated hyperparameters (or only
 #'   coefficients integrated out by Laplace's approximation with \code{\link{satterthwaite_df}}, or only break-point
-#'   positions without explanatory variables when using \code{\link{lr_test}} on a break-point model). Estimates that are
-#'   held, left out, or chosen among candidates are refused.
+#'   positions without explanatory variables when `test` is not \code{\link{wald_test}} and the model has
+#'   break-points). Estimates that are held, left out, or chosen among candidates are refused.
 #' @param level A finite number strictly between `0` and `1` for the confidence level. The default is `0.95`. For
-#'   pre-computed break-point position intervals, only `0.95` is accepted.
+#'   the likelihood ratio intervals of break-point positions with random effects, only `0.95` is accepted.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
 #' @param test An object from \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, or
 #'   \code{\link{gradient_test}}, or `NULL`. If `NULL` (the default), uses `wald_test()` (and pre-computed likelihood
-#'   ratio intervals for break-point positions with random effects and no explanatory variables).
+#'   ratio intervals for the positions of `jump()` and `jseg()`, and for positions with random effects and no
+#'   explanatory variables).
 #'   `conditional_covariance()` is refused when break-point positions have random effects, and `satterthwaite_df()` is
 #'   refused for hyperparameters and coefficients not integrated out by Laplace's approximation.
 #'
-#' @return A data frame with columns `parameter`, `estimate`, `piece` (`piece` is `1`), `lower`, `upper`, and `state`.
+#' @return A data frame with columns `parameter`, `estimate`, `piece`, `lower`, `upper`, and `state`. `piece` is `1`, except
+#'   for a break-point position whose accepted values form more than one interval: these rows are numbered from `1`.
 #' @references
 #' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
 #'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
@@ -277,6 +292,9 @@ satterthwaite_df <- function() {
 #' Muggeo, V. M. R., Atkins, D. C., Gallop, R. J. and Dimidjian, S. (2014). Segmented mixed models with random
 #'   changepoints: a maximum likelihood approach with application to treatment for depression study. *Statistical
 #'   Modelling*, 14(4), 293--313. \doi{10.1177/1471082x13504721}
+#'
+#' Hansen, B. E. (2000). Sample splitting and threshold estimation. *Econometrica*, 68(3), 575--603.
+#'   \doi{10.1111/1468-0262.00124}
 #' @seealso \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, \code{\link{gradient_test}},
 #'   \code{\link{profile.laplace_fit}}
 #' @examples
@@ -303,11 +321,14 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
   if (!is.null(test)) check_object(test, test_class, "test", where, "lr_test()")
   check_converged(object, where)
   positions <- if (is.null(test) || test@name == "lr_test") position_intervals(object, where)
-  if (!is.null(test) && !is.null(positions) && is.null(parm)) parm <- positions$name
-  if (is.null(test)) test <- wald_test()
+  by_default <- is.null(test)
+  if (by_default) test <- wald_test()
   by_t <- test@name == "wald_test" && test@values$df@name == "satterthwaite_df"
   covariance <- if (test@name == "wald_test") test@values$covariance else full_covariance()
   rows <- estimate_rows(object, level, covariance, where)
+  common <- common_positions(object, rows$name)
+  by_fits <- test@name != "wald_test"
+  if (is.null(parm) && by_fits && length(c(positions$name, common)) > 0L) parm <- c(positions$name, common)
   if (is.null(parm)) {
     rows <- rows[rows$written & rows$estimated & (rows$integrated | !by_t), ]
     if (by_t && nrow(rows) == 0L) {
@@ -327,10 +348,52 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
     )
   }
   ends <- c("lower", "upper", "lower_state", "upper_state")
-  search <- is.na(known) & (test@name != "wald_test" || by_t)
-  if (any(search)) rows[search, ends] <- searched_ends(object, rows[search, ], level, test, by_t, where)
+  search <- is.na(known) & (by_fits || by_t)
+  if (by_fits) check_common_positions(object, rows$name[search], common, test, where)
+  if (by_default && !isTRUE(object@data$without_rows)) {
+    # a position with a jump has no Wald interval
+    search <- rows$name %in% common & is.na(rows$lower)
+    test <- lr_test()
+  }
   rows[!is.na(known), ends] <- positions[known[!is.na(known)], ends]
+  if (any(search)) {
+    found <- searched_ends(object, rows[search, ], level, test, by_t, where)
+    # the set of a break-point can be made of pieces, one row each
+    at <- c(which(!search), which(search)[found$row])
+    rows <- rows[at, ]
+    rows[seq_along(at) > sum(!search), ends] <- found[ends]
+    rows <- rows[order(at), ]
+  }
   interval_table(rows, rows[ends])
+}
+
+# The positions of break-points that are one number for all the rows, by their names.
+common_positions <- function(f, names) {
+  bends <- names(Filter(function(b) length(b$groupings) == 0L, f@names$bends))
+  owner <- sub("(:psi\\[[0-9]+\\]):.*$", "\\1", names)
+  names[sub(":psi\\[[0-9]+\\]$", "", owner) %in% bends & endsWith(names, "]:(Intercept)") & grepl("psi\\[[0-9]+\\]$", owner) &
+    !(owner %in% owner[duplicated(owner)])]
+}
+
+check_common_positions <- function(f, names, common, test, where) {
+  if (!any(vapply(f@names$bends, function(b) length(b$groupings) == 0L, TRUE))) return(invisible())
+  other <- setdiff(names, common)
+  if (length(other) > 0L) {
+    stop_laplace(
+      "not_available", paste0("`", other[1L], "` has only the Wald interval in a model with `seg()`, `jump()` or `jseg()`."),
+      "Write `test = wald_test()`.", where, "test"
+    )
+  }
+  if (test@name == "lr_test") return(invisible())
+  for (name in names) {
+    fn <- break_point_term(f@model, sub(":psi\\[.*$", "", name))$fn
+    if (fn != "seg") {
+      stop_laplace(
+        "not_applicable", paste0("`", test@name, "()` gives no interval for `", name, "`: the likelihood has no derivative in the position of a jump."),
+        "Use `lr_test()`.", where, "test"
+      )
+    }
+  }
 }
 
 # The likelihood ratio intervals of the positions of the break-points, which the library has at the level 0.95: those of a
@@ -370,7 +433,7 @@ interval_table <- function(rows, ends) {
   rows[p, c("estimate", "lower", "upper")] <- 1 / rows[p, c("estimate", "upper", "lower")]^2
   rows[p, c("lower_state", "upper_state")] <- rows[p, c("upper_state", "lower_state")]
   data.frame(
-    parameter = rows$name, estimate = rows$estimate, piece = rep(1L, nrow(rows)), lower = rows$lower, upper = rows$upper,
+    parameter = rows$name, estimate = rows$estimate, piece = stats::ave(seq_along(rows$name), rows$name, FUN = seq_along), lower = rows$lower, upper = rows$upper,
     state = state_of_ends(rows$lower_state, rows$upper_state)
   )
 }
@@ -443,7 +506,6 @@ check_estimates <- function(parm, rows, where, argument = "parm") {
 
 # The ends that need the data: fits with the value held, or the degrees of freedom of Satterthwaite.
 searched_ends <- function(f, rows, level, test, by_t, where) {
-  if (nrow(rows) == 0L) return(rows[c("lower", "upper", "lower_state", "upper_state")])
   check_rows_kept(f, where)
   if (by_t && !all(rows$integrated)) {
     stop_laplace(
@@ -461,7 +523,17 @@ searched_ends <- function(f, rows, level, test, by_t, where) {
   }
   of <- lapply(seq_len(nrow(rows)), function(i) list(equation = rows$equation[i], term = rows$term[i], name = rows$label[i]))
   t <- ask_fit(f, "confidence_intervals", of = of, interval = interval, data = f@data, where = where)$intervals
-  t[c("lower", "upper", "lower_state", "upper_state")]
+  # what the help page says of the position of a jump is not a warning
+  t$note <- trimws(gsub("The limit is [0-9.]+, that of the place of a small jump[.]|[0-9]+ of the [0-9]+ places were tried first: a narrow piece may be missing[.]", "", t$note))
+  t$note <- sub("^The law of the statistic", "the distribution of the statistic", t$note)
+  t$row <- match(paste(t$equation, t$term, t$name, sep = "\r"), paste(rows$equation, rows$term, rows$label, sep = "\r"))
+  for (i in which(nzchar(t$note) & !duplicated(t[c("row", "note")]))) {
+    warning(warningCondition(
+      paste0(where, ": `", rows$name[t$row[i]], "`: ", plain_words(t$note[i])),
+      class = c("laplace_warning_interval", "laplace_warning"), call = NULL
+    ))
+  }
+  t[c("row", "lower", "upper", "lower_state", "upper_state")]
 }
 
 check_rows_kept <- function(f, where) {

@@ -87,6 +87,7 @@ changepoints: a maximum likelihood approach with application to treatment for de
 14(4), 293--313. \doi{10.1177/1471082x13504721}
 }
 \seealso{
-\code{\link{jseg}}, \code{\link{jump}}, \code{\link{term_curve}}, \code{\link{random}},
+\code{\link{jseg}}, \code{\link{jump}}, \code{\link{break_point_test}},
+\code{\link{term_curve}}, \code{\link{random}},
 \code{\link{laplace_model}}
 }

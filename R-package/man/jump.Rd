@@ -72,6 +72,7 @@ Quandt, R. E. (1958). The estimation of the parameters of a linear regression sy
 \emph{Journal of the American Statistical Association}, 53(284), 873--880. \doi{10.1080/01621459.1958.10501484}
 }
 \seealso{
-\code{\link{jseg}}, \code{\link{seg}}, \code{\link{term_curve}}, \code{\link{random}},
+\code{\link{jseg}}, \code{\link{seg}}, \code{\link{break_point_test}},
+\code{\link{term_curve}}, \code{\link{random}},
 \code{\link{laplace_model}}
 }

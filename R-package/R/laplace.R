@@ -328,9 +328,9 @@ value_of_row <- function(table, name) {
 
 # What the library is given for a fit: `data`, by model_data(); `description` and `options`, two texts; and what R keeps:
 # `start`, by the names of the model, `control`, and `criterion`, whether the fit searches over the numbers of a criterion.
-# `weights` is the name of a column.
+# `weights` is the name of a column. `made` is what model_data() gave already, in place of `data`.
 fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), sparse_criterion = bic(), start = NULL,
-                        control = laplace_control(), device = cpu_device(), seed = NULL, where) {
+                        control = laplace_control(), device = cpu_device(), seed = NULL, where, made = NULL) {
   if (S7::S7_inherits(outer_criterion, sparse_criterion_class)) {
     stop_laplace(
       "invalid_value", paste0("`", outer_criterion@name, "()` is not an `outer_criterion`: it chooses the `lambda` of `lasso()` and of the similar terms."),
@@ -376,7 +376,7 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
   if (!is.null(rule)) check_rule(rule, model, where)
 
   by_cv <- !is.null(rule) && rule@name == "cv"
-  data <- model_data(model, data, where, weights = weights, by = if (by_cv) column_text(rule@values$by))
+  data <- if (is.null(made)) model_data(model, data, where, weights = weights, by = if (by_cv) column_text(rule@values$by)) else made
   start <- check_start(start, data, where)
   # after every check, so that an error leaves the generator of R where it was
   if (is.null(seed) && (by_cv || traits$components)) {

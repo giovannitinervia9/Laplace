@@ -1379,7 +1379,8 @@ NULL
 #' Muggeo, V. M. R., Atkins, D. C., Gallop, R. J. and Dimidjian, S. (2014). Segmented mixed models with random
 #' changepoints: a maximum likelihood approach with application to treatment for depression study. *Statistical Modelling*,
 #' 14(4), 293--313. \doi{10.1177/1471082x13504721}
-#' @seealso \code{\link{jseg}}, \code{\link{jump}}, \code{\link{term_curve}}, \code{\link{random}},
+#' @seealso \code{\link{jseg}}, \code{\link{jump}}, \code{\link{break_point_test}},
+#'   \code{\link{term_curve}}, \code{\link{random}},
 #'   \code{\link{laplace_model}}
 #' @examples
 #' laplace_model(
@@ -1448,7 +1449,8 @@ NULL
 #'
 #' Quandt, R. E. (1958). The estimation of the parameters of a linear regression system obeying two separate regimes.
 #' *Journal of the American Statistical Association*, 53(284), 873--880. \doi{10.1080/01621459.1958.10501484}
-#' @seealso \code{\link{jseg}}, \code{\link{seg}}, \code{\link{term_curve}}, \code{\link{random}},
+#' @seealso \code{\link{jseg}}, \code{\link{seg}}, \code{\link{break_point_test}},
+#'   \code{\link{term_curve}}, \code{\link{random}},
 #'   \code{\link{laplace_model}}
 #' @examples
 #' laplace_model(
@@ -1520,7 +1522,8 @@ NULL
 #'
 #' Quandt, R. E. (1958). The estimation of the parameters of a linear regression system obeying two separate regimes.
 #' *Journal of the American Statistical Association*, 53(284), 873--880. \doi{10.1080/01621459.1958.10501484}
-#' @seealso \code{\link{seg}}, \code{\link{jump}}, \code{\link{term_curve}}, \code{\link{random}},
+#' @seealso \code{\link{seg}}, \code{\link{jump}}, \code{\link{break_point_test}},
+#'   \code{\link{term_curve}}, \code{\link{random}},
 #'   \code{\link{laplace_model}}
 #' @examples
 #' laplace_model(

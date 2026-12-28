@@ -11,22 +11,24 @@
 \item{parm}{A character vector of estimate names as returned by \code{\link{coef.laplace_fit}} or hyperparameter
 names, or \code{NULL}. If \code{NULL} (the default), selects all unpenalized coefficients and estimated hyperparameters (or only
 coefficients integrated out by Laplace's approximation with \code{\link{satterthwaite_df}}, or only break-point
-positions without explanatory variables when using \code{\link{lr_test}} on a break-point model). Estimates that are
-held, left out, or chosen among candidates are refused.}
+positions without explanatory variables when \code{test} is not \code{\link{wald_test}} and the model has
+break-points). Estimates that are held, left out, or chosen among candidates are refused.}
 
 \item{level}{A finite number strictly between \code{0} and \code{1} for the confidence level. The default is \code{0.95}. For
-pre-computed break-point position intervals, only \code{0.95} is accepted.}
+the likelihood ratio intervals of break-point positions with random effects, only \code{0.95} is accepted.}
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
 \item{test}{An object from \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, or
 \code{\link{gradient_test}}, or \code{NULL}. If \code{NULL} (the default), uses \code{wald_test()} (and pre-computed likelihood
-ratio intervals for break-point positions with random effects and no explanatory variables).
+ratio intervals for the positions of \code{jump()} and \code{jseg()}, and for positions with random effects and no
+explanatory variables).
 \code{conditional_covariance()} is refused when break-point positions have random effects, and \code{satterthwaite_df()} is
 refused for hyperparameters and coefficients not integrated out by Laplace's approximation.}
 }
 \value{
-A data frame with columns \code{parameter}, \code{estimate}, \code{piece} (\code{piece} is \code{1}), \code{lower}, \code{upper}, and \code{state}.
+A data frame with columns \code{parameter}, \code{estimate}, \code{piece}, \code{lower}, \code{upper}, and \code{state}. \code{piece} is \code{1}, except
+for a break-point position whose accepted values form more than one interval: these rows are numbered from \code{1}.
 }
 \description{
 Computes confidence intervals for estimates of a model fitted by \code{\link{laplace}}.
@@ -52,13 +54,26 @@ search-based intervals locate crossings by root-finding along the profile (Venzo
 When break-point positions have random effects of a grouping (Muggeo et al., 2014) and a position equation has no
 explanatory variables, the intercept of that position uses a pre-computed likelihood ratio interval at \code{level = 0.95}
 by default, while other estimates use Wald intervals.
-When break-point positions are common to all rows, every estimate uses the Wald interval, and jump positions of
-\code{\link{jump}} have no interval because the fit is constant between adjacent values of the variable.
+When break-point positions are common to all rows, the position of a \code{\link{seg}} has by default a Wald interval.
+The position of a \code{\link{jump}} or \code{\link{jseg}} has no standard error and has by default the likelihood ratio
+interval; it is \code{NA} in a fit made with \code{laplace_control(keep_data = FALSE)}.
+Name a position in \code{parm} to compute it with another test.
+\code{\link{lr_test}} gives the positions that the likelihood ratio test accepts, with the other positions estimated
+again.
+For a \code{seg()} the statistic is compared with the \eqn{\chi^2_1} quantile, for a \code{jump()} with the quantile of the
+distribution found by Hansen (2000), 7.352 at \code{level = 0.95}.
+For a \code{jseg()} that distribution is not known: the quantile of a \code{jump()} is used, with a warning.
+\code{\link{score_test}} and \code{\link{gradient_test}} are only for the positions of \code{seg()}.
+The accepted positions can form separate intervals: each is a row of the result, numbered in \code{piece}.
+For a jump, at most 200 positions, evenly chosen among the values of the variable, are tried first, so with more values
+a very short separate interval can be missed.
+The other estimates of these models have only Wald intervals.
 With \code{\link{lr_test}}, \code{\link{score_test}}, and \code{\link{gradient_test}}, the model is refitted at several
-values for each interval; name specific parameters in \code{parm}, and press Esc to stop the search.
+values for each interval. With two or more break-points in a model this can take minutes; press Esc to stop it.
 
 The \code{state} column reports how the endpoints were obtained: \code{"found"}, \code{"end of the domain"} (the statistic stays
-below the quantile up to the boundary, which becomes the endpoint), \code{"not found"}, \code{"no fit further on"}, \code{"no standard error"} (no standard error exists, for instance for a coefficient that a sparse penalty sets to 0; endpoints are \code{NA}), \code{"a better fit was found"}
+below the quantile up to the boundary, which becomes the endpoint), \code{"not found"}, \code{"no fit further on"}, \code{"no standard error"} (no standard error exists, for instance for a coefficient that a sparse penalty sets to 0; endpoints are
+\code{NA}), \code{"a better fit was found"}
 (a restricted fit beat the fit; endpoints are \code{NA}), \code{"inflection"} (a score interval that ends where the second
 derivative of the profile becomes zero), \code{"not computed"}, or \code{"open"} (a break-point
 position likelihood does not drop enough within the range of the variable).
@@ -109,6 +124,9 @@ Satterthwaite, F. E. (1946). An approximate distribution of estimates of varianc
 Muggeo, V. M. R., Atkins, D. C., Gallop, R. J. and Dimidjian, S. (2014). Segmented mixed models with random
 changepoints: a maximum likelihood approach with application to treatment for depression study. \emph{Statistical
 Modelling}, 14(4), 293--313. \doi{10.1177/1471082x13504721}
+
+Hansen, B. E. (2000). Sample splitting and threshold estimation. \emph{Econometrica}, 68(3), 575--603.
+\doi{10.1111/1468-0262.00124}
 }
 \seealso{
 \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, \code{\link{gradient_test}},

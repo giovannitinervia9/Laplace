@@ -36,7 +36,7 @@ the boundary of its domain, so the reference distribution is a mixture of chi-sq
 For other additions, such as a smooth term, the reference distribution is not known, so \code{p} is \code{NA} and a warning of
 class \code{laplace_warning_no_test} is raised.
 When models differ in the number of break-points, the position is not identified under a zero change and the usual
-chi-squared reference distribution does not hold.
+chi-squared reference distribution does not hold: use \code{\link{break_point_test}}.
 
 Models must all use the restricted marginal likelihood (fitted with \code{\link{reml}} when random effects or smooth
 terms are present), or none of them may.
