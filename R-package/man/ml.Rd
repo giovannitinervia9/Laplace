@@ -27,12 +27,17 @@ log-likelihood, and \eqn{\mathrm{pen}_t} is the penalty of term \eqn{t}, which i
 coefficients, \code{ml()} minimizes the Laplace approximation to minus the log
 marginal likelihood (Tierney and Kadane, 1986; Skaug and Fournier, 2006; Kristensen et al., 2016),
 \deqn{V(u) = F(\hat x; u) + \frac{1}{2}\log|H| - \frac{q}{2}\log(2\pi),}
-over the vector \eqn{u}, which holds the hyperparameters and the unpenalized coefficients. Here \eqn{\hat x}
-minimizes \eqn{F} over the \eqn{q} penalized coefficients, and \eqn{H} is the matrix of second derivatives of
+over the vector \eqn{u}, which holds the hyperparameters, the unpenalized coefficients, and the unpenalized part of
+each smooth: the straight line, for a smooth whose penalty acts on the second derivatives. Here \eqn{\hat x}
+minimizes \eqn{F} over the other \eqn{q} coefficients, and \eqn{H} is the matrix of second derivatives of
 \eqn{F} in those coefficients at \eqn{\hat x} (replaced
 by the expected information \eqn{I_E} when \code{information = expected_info()}). In a linear regression with \eqn{n} rows,
 \eqn{p} unpenalized coefficients, and residual sum of squares \eqn{\mathrm{RSS}}, \code{ml()} gives the variance
 estimate \eqn{\mathrm{RSS} / n}.
+
+The unpenalized part of a smooth is estimated apart from the rest of the curve, which is orthogonal to it over the rows
+of the data. The log-likelihood is therefore the same for a smooth of \code{x} and for a smooth of \code{1 - x}. Other packages
+can separate the two parts in another way, and then give a slightly different log-likelihood.
 }
 \examples{
 ml(information = observed_info())

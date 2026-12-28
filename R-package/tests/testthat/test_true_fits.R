@@ -83,6 +83,41 @@ test_that("a balanced random intercept has its closed form", {
   }
 })
 
+test_that("the likelihood of a smooth is that of the Gaussian law of the response, by ml() and with either direction of the column", {
+  skip_without_library()
+  set.seed(1)
+  n <- 150
+  b <- data.frame(x = stats::runif(n))
+  b$y <- sin(5 * b$x) + stats::rnorm(n, sd = 0.5)
+  b$r <- 1 - b$x
+  of <- function(formula, by = ml()) {
+    laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(formula)), data = b, outer_criterion = by)
+  }
+  f <- of(mu ~ 1 + s(x))
+  expect_identical(attr(logLik(f), "df"), 4)
+  expect_identical(names(coef(f, all = TRUE))[2:3], c("mu:s(x):unpenalized[1]", "mu:s(x):basis[1]"))
+  for (by in list(ml(), reml())) {
+    expect_equal(as.numeric(logLik(of(mu ~ 1 + s(r), by))), as.numeric(logLik(of(mu ~ 1 + s(x), by))), tolerance = 1e-8)
+  }
+  # cubic B-splines on 7 equal intervals, the penalty on the second derivatives, the curves orthogonal to the straight lines
+  h <- diff(range(b$x)) / 7
+  knots <- min(b$x) + h * (-3:10)
+  points <- min(b$x) + h * (rep(0:6, each = 2) + c(0.5 - 1 / sqrt(12), 0.5 + 1 / sqrt(12)))
+  e <- eigen(crossprod(splines::splineDesign(knots, points, derivs = 2)), symmetric = TRUE)
+  lines <- cbind(1, b$x)
+  z <- splines::splineDesign(knots, b$x, outer.ok = TRUE) %*% e$vectors[, 1:8] %*% diag(1 / sqrt(e$values[1:8]))
+  z <- stats::lm.fit(lines, z)$residuals
+  minus <- function(p) {
+    root <- chol(exp(2 * p[1]) * diag(n) + exp(2 * p[2]) * tcrossprod(z))
+    scaled <- function(x) backsolve(root, x, transpose = TRUE)
+    sum(log(diag(root))) + sum(stats::lm.fit(scaled(lines), scaled(b$y))$residuals^2) / 2 + n / 2 * log(2 * pi)
+  }
+  best <- stats::optim(c(coef(f)[["sigma:(Intercept)"]], 3), minus, control = list(reltol = 1e-13, maxit = 1000))
+  expect_equal(as.numeric(logLik(f)), -best$value, tolerance = 1e-7)
+  expect_equal(coef(f)[["sigma:(Intercept)"]], best$par[1], tolerance = 1e-4)
+  expect_false(anyNA(term_curve(of(mu ~ 1 + s(x)))$se))
+})
+
 test_that("starting values, the names of every quantity, and check_model()", {
   skip_without_library()
   m <- laplace_model(
@@ -96,10 +131,10 @@ test_that("starting values, the names of every quantity, and check_model()", {
   hyper <- summary(f)@hyperparameters$name
   expect_setequal(plan@hyperparameters$name, hyper)
   expect_true(all(hyper %in% coefficient_names(model = m, data = d)))
-  # 3 coefficients, 9 of the smooth, 2 effects for each level
+  # 3 coefficients, 9 of the smooth, one of them its straight line, 2 effects for each level
   levels <- nlevels(factor(d$id))
   expect_identical(utils::capture.output(print(plan))[-1L], c(
-    "rows: 200", paste0("coefficients: ", 12 + 2 * levels, " (3 estimated with the hyperparameters)"), "  without a penalty: 3", "  of smooths: 9",
+    "rows: 200", paste0("coefficients: ", 12 + 2 * levels, " (4 estimated with the hyperparameters)"), "  without a penalty: 3", "  of smooths: 9",
     paste0("  random effects: ", 2 * levels), "hyperparameters: 4"
   ))
   other <- laplace_model(

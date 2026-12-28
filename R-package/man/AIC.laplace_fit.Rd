@@ -34,8 +34,9 @@ where \eqn{k} is the penalty weight per degree of freedom, \eqn{\mathrm{df}} is 
 is the log-likelihood (Akaike, 1974).
 With \code{marginal = TRUE}, \eqn{\ell = -V(\hat{u})} is the Laplace marginal log-likelihood (restricted marginal
 log-likelihood after \code{\link{reml}}) and \eqn{\mathrm{df} = A} is the number of estimated hyperparameters
-(including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is not
-counted.
+(including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is
+counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+\code{\link{reml}} for the smooths of the parameters other than the mean.
 
 With \code{marginal = FALSE}, \eqn{\ell} is the conditional log-likelihood given the estimated coefficients (Vaida and
 Blanchard, 2005; Hodges and Sargent, 2001).

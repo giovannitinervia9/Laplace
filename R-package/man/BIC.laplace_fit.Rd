@@ -30,8 +30,9 @@ where \eqn{n} is the number of observations, \eqn{\mathrm{df}} is the degrees of
 log-likelihood (Schwarz, 1978; Delattre, Lavielle and Poursat, 2014).
 With \code{marginal = TRUE}, \eqn{\ell = -V(\hat{u})} is the Laplace marginal log-likelihood (restricted marginal
 log-likelihood after \code{\link{reml}}) and \eqn{\mathrm{df} = A} is the number of estimated hyperparameters
-(including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is not
-counted.
+(including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is
+counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+\code{\link{reml}} for the smooths of the parameters other than the mean.
 
 With \code{marginal = FALSE}, \eqn{\ell} is the conditional log-likelihood given the estimated coefficients and
 \deqn{\mathrm{df} = \tau = \sum_{j \in \mathcal{A}} (P \mathcal{I})_{jj}

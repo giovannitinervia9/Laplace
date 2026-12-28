@@ -300,7 +300,9 @@ named_draws <- function(out, labels, nsim) {
 #'   When a response column is present, its values are not used, except the levels of a factor.
 #' @param coefficients A named numeric vector with one value for each coefficient, including those of smooths, and for
 #'   each hyperparameter of the random effects, named as in \code{\link{coefficient_names}}. The
-#'   coefficients of a smooth are named as `mu:s(x):basis[1]`, `mu:s(x):basis[2]`, and so on. Coefficients are on the
+#'   coefficients of a smooth are named as `mu:s(x):unpenalized[1]`, `mu:s(x):basis[1]`, `mu:s(x):basis[2]`, and so on, as
+#'   in `coef()` with `all = TRUE`. They multiply functions that depend on the rows of `data`, so the numbers of a fit give
+#'   the same curve only with the rows of that fit. Coefficients are on the
 #'   link scale of their equation, as in `coef()`: when a standard deviation parameter such as `sigma` has a log link,
 #'   a value of `0.5` is given as `log(0.5)`. Hyperparameters of the random effects are on their natural scale.
 #'   Quantities that are held by `fixed` in \code{\link{laplace_model}} must not be given; supplying them is an error.

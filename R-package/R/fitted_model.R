@@ -111,7 +111,8 @@ is_smooth_or_effect <- function(rows, f) {
 #' A coefficient whose column is a linear combination of earlier columns is left out of the fit and has estimate `NA`.
 #' A coefficient that is shared across parameters appears once under its first name.
 #' Coefficients of penalized terms, such as `mu:lasso(X):X1`, are included by default.
-#' With `all = TRUE`, the returned vector also includes smooth basis coefficients, such as `mu:s(age):basis[1]`, and
+#' With `all = TRUE`, the returned vector also includes smooth basis coefficients, `mu:s(age):unpenalized[1]` for its
+#' unpenalized part and `mu:s(age):basis[1]` for the others, and
 #' random effects of groups, such as `mu:random(1 | id):(Intercept)[a]` for level `a`.
 #'
 #' @section Usage:

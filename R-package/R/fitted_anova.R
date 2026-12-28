@@ -3,9 +3,10 @@
 #' Likelihood ratio test between fitted models
 #'
 #' Compares two or more nested models fitted by \code{\link{laplace}} using likelihood ratio tests.
-#' The models are ordered by `df` (the number of estimated hyperparameters plus the number of unpenalized
-#' coefficients, without the unpenalized part of each smooth), and each model is
-#' tested against the preceding one.
+#' The models are ordered by `df`, the number of estimated hyperparameters plus the number of unpenalized
+#' coefficients, and each model is tested against the preceding one. The unpenalized part of a smooth is
+#' counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+#' \code{\link{reml}} for the smooths of the parameters other than the mean.
 #'
 #' For consecutive models with log-likelihoods \eqn{\ell_0} and \eqn{\ell_1} (marginal log-likelihoods when random
 #' effects or smooth terms are present, or restricted marginal log-likelihoods after \code{\link{reml}}), the test

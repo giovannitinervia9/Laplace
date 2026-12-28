@@ -33,7 +33,9 @@ approximation (or the expected information \eqn{I_E} when selected with \code{\l
 is the observed information of the log-likelihood, \eqn{H_S} is the Hessian of the penalties, and \eqn{u} holds the
 estimated hyperparameters and any unpenalized coefficients estimated together with the hyperparameters.
 Its \code{df} is \eqn{A}, the number of estimated hyperparameters (including any at a boundary) plus the number of
-unpenalized coefficients. The unpenalized part of a smooth is not counted.
+unpenalized coefficients. The unpenalized part of a smooth is
+counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+\code{\link{reml}} for the smooths of the parameters other than the mean.
 
 With \code{marginal = FALSE}, \code{logLik()} returns the conditional log-likelihood given the estimated random effects and smooth
 coefficients, and \code{df} is the effective degrees of freedom \eqn{\tau} treating estimated hyperparameters as fixed.

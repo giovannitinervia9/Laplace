@@ -23,8 +23,8 @@
 #'   \code{\link{hidden_markov_distrib}} are refused.
 #' @param outer_criterion An object from \code{\link{ml}} or \code{\link{reml}}, or `NULL`: the likelihood that
 #'   estimates the
-#'   hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
-#'   with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
+#'   hyperparameters. With \code{\link{ml}}, the unpenalized coefficients and the unpenalized part of each smooth are
+#'   estimated together with the hyperparameters; with \code{\link{reml}}, those of the mean are integrated out as well. When the positions
 #'   of
 #'   break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
 #'   \code{\link{gaussian1_distrib}}, and no `weights`, and `NULL` is not accepted. In the other models, `NULL` is
@@ -164,8 +164,8 @@ without_rows <- function(d) {
 #'   \code{\link{hidden_markov_distrib}} are refused.
 #' @param outer_criterion An object from \code{\link{ml}} or \code{\link{reml}}, or `NULL`: the likelihood that
 #'   estimates the
-#'   hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
-#'   with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
+#'   hyperparameters. With \code{\link{ml}}, the unpenalized coefficients and the unpenalized part of each smooth are
+#'   estimated together with the hyperparameters; with \code{\link{reml}}, those of the mean are integrated out as well. When the positions
 #'   of
 #'   break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
 #'   \code{\link{gaussian1_distrib}}, and no `weights`, and `NULL` is not accepted. In the other models, `NULL` is

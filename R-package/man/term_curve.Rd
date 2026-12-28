@@ -60,13 +60,8 @@ group effects (the average subject), which differs from the average of the group
 nonlinearly.
 Including the grouping column evaluates each group's curve without a standard error.
 
-A smooth has \code{NA} for \code{se}, \code{lower}, and \code{upper} (with warning \code{laplace_warning_no_interval}) whenever an unpenalized
-coefficient that shares the smooth's unpenalized space, such as the intercept or a linear term in the smooth's
-variable, is estimated together with the hyperparameters.
-This happens under \code{outer_criterion = ml()} for models with smooths or random effects (without random break-points).
-Under \code{outer_criterion = reml()}, unpenalized coefficients of the location equation are integrated out, so location
-smooths have standard errors.
-Smooths of another parameter are refused in this version.
+When the standard error of a curve cannot be computed, \code{se}, \code{lower}, and \code{upper} are \code{NA}, and the warning
+\code{laplace_warning_no_interval} gives the reason.
 }
 \examples{
 \dontrun{

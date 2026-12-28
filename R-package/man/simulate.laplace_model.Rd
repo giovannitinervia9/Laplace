@@ -19,7 +19,9 @@ When a response column is present, its values are not used, except the levels of
 
 \item{coefficients}{A named numeric vector with one value for each coefficient, including those of smooths, and for
 each hyperparameter of the random effects, named as in \code{\link{coefficient_names}}. The
-coefficients of a smooth are named as \code{mu:s(x):basis[1]}, \code{mu:s(x):basis[2]}, and so on. Coefficients are on the
+coefficients of a smooth are named as \code{mu:s(x):unpenalized[1]}, \code{mu:s(x):basis[1]}, \code{mu:s(x):basis[2]}, and so on, as
+in \code{coef()} with \code{all = TRUE}. They multiply functions that depend on the rows of \code{data}, so the numbers of a fit give
+the same curve only with the rows of that fit. Coefficients are on the
 link scale of their equation, as in \code{coef()}: when a standard deviation parameter such as \code{sigma} has a log link,
 a value of \code{0.5} is given as \code{log(0.5)}. Hyperparameters of the random effects are on their natural scale.
 Quantities that are held by \code{fixed} in \code{\link{laplace_model}} must not be given; supplying them is an error.}

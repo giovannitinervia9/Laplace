@@ -83,12 +83,13 @@ paths_of_term <- function(equation, term, label, book) {
       return(paths_of_effects(label, book$effects[[own]], in_block = FALSE))
     }
     if (!is.null(book$smooths[[own]])) {
-      # `basis[1]`, or `sex[F], basis[1]` for the curve of a level
+      # `basis[1]`, or `sex[F], basis[1]` for the curve of a level; `free[1]` in its part without a penalty
       by <- book$smooths[[own]]$by
-      place <- regexpr("basis\\[[0-9]+\\]$", label)
-      number <- substring(label, place + 6L, nchar(label) - 1L)
+      place <- regexpr("(basis|free)\\[[0-9]+\\]$", label)
+      kind <- ifelse(startsWith(substring(label, place), "free"), "unpenalized", "basis")
+      number <- sub("^.*\\[([0-9]+)\\]$", "\\1", label)
       level <- if (is.null(by)) "" else substring(label, nchar(by) + 2L, place - 4L)
-      return(ifelse(place < 0L, NA_character_, paste0(own, ":basis[", number, ifelse(place > 1L, paste0(", ", level), ""), "]")))
+      return(ifelse(place < 0L, NA_character_, paste0(own, ":", kind, "[", number, ifelse(place > 1L, paste0(", ", level), ""), "]")))
     }
     return(paste0(own, ":", label))
   }

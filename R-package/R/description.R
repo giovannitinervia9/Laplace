@@ -2,7 +2,8 @@
 # What needs the data is not here but in model_data(), whose `model` has the names of the columns of the table. Of a model
 # without data the columns have the names of the formula.
 
-# `weights` is the name of a column of the table. `on_criterion`: the coefficients without a law have that role, by which
+# `weights` is the name of a column of the table. `on_criterion`: the coefficients without a law, and the part of a smooth
+# without a penalty, have that role, by which
 # the library maximizes over them instead of integrating them. `book` keeps how the library names what R names, for
 # library_names.R.
 description_text <- function(m, weights = NULL, on_criterion = FALSE, book = new.env(parent = emptyenv())) {
@@ -497,7 +498,8 @@ describe_term <- function(tm, name, root, book) {
     te = list(c(
       list(kind = "tensor_smooth", columns = array_of(v$variables), margins = unname(lapply(v$smooths, describe_basis))),
       smooth_options(v, name, book),
-      if (!v$anisotropic) list(common_to_margins = TRUE)
+      if (!v$anisotropic) list(common_to_margins = TRUE),
+      members(role = book$role)
     )),
     random = describe_random_term(tm, name, root, book),
     penalized = list(describe_penalized_term(tm, name, book)),
@@ -671,7 +673,7 @@ describe_smooth <- function(tm, name, root, book) {
   v <- tm@values
   basis <- describe_basis(v$smooths[[1L]])
   if (length(v$references) == 0L) {
-    return(c(list(kind = "smooth", column = v$variables), basis, smooth_options(v, name, book)))
+    return(c(list(kind = "smooth", column = v$variables), basis, smooth_options(v, name, book), members(role = book$role)))
   }
   if (!is.null(v$by)) {
     no_description(paste0("`", tm@text, "`, a curve of a parameter with `by`,"), name)

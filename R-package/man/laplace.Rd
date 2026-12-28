@@ -28,8 +28,8 @@ row \eqn{i} is multiplied by \eqn{w_i}. With \code{NULL}, every weight is 1. Wei
 
 \item{outer_criterion}{An object from \code{\link{ml}} or \code{\link{reml}}, or \code{NULL}: the likelihood that
 estimates the
-hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
-with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
+hyperparameters. With \code{\link{ml}}, the unpenalized coefficients and the unpenalized part of each smooth are
+estimated together with the hyperparameters; with \code{\link{reml}}, those of the mean are integrated out as well. When the positions
 of
 break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
 \code{\link{gaussian1_distrib}}, and no \code{weights}, and \code{NULL} is not accepted. In the other models, \code{NULL} is

@@ -27,9 +27,10 @@ log-likelihood, and \eqn{\mathrm{pen}_t} is the penalty of term \eqn{t}, which i
 coefficients, \code{reml()} minimizes the Laplace approximation to minus the
 restricted log marginal likelihood (Patterson and Thompson, 1971; Harville, 1974; Wood, 2011),
 \deqn{V(u) = F(\hat x; u) + \frac{1}{2}\log|H| - \frac{q}{2}\log(2\pi),}
-over the vector \eqn{u}, which holds the hyperparameters and the unpenalized coefficients of the parameters other
-than the mean. The \eqn{q} coefficients that are integrated out are the penalized ones and, unlike in
-\code{\link{ml}}, also the unpenalized coefficients of the mean. In small samples this reduces the downward bias of
+over the vector \eqn{u}, which holds the hyperparameters and, for the parameters other than the mean, the unpenalized
+coefficients and the unpenalized part of each smooth. The \eqn{q} coefficients that are integrated out are the
+penalized ones and, unlike in \code{\link{ml}}, also the unpenalized coefficients of the mean and the unpenalized part
+of its smooths. In small samples this reduces the downward bias of
 the estimated standard deviations. Here \eqn{\hat x} minimizes \eqn{F} over those \eqn{q} coefficients, and \eqn{H}
 is the matrix of second derivatives of \eqn{F} in them at \eqn{\hat x} (replaced by the expected information
 \eqn{I_E} when \code{information = expected_info()}).

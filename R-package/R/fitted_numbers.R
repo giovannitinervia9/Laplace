@@ -209,7 +209,9 @@ has_criterion <- function(f) {
 #' is the observed information of the log-likelihood, \eqn{H_S} is the Hessian of the penalties, and \eqn{u} holds the
 #' estimated hyperparameters and any unpenalized coefficients estimated together with the hyperparameters.
 #' Its `df` is \eqn{A}, the number of estimated hyperparameters (including any at a boundary) plus the number of
-#' unpenalized coefficients. The unpenalized part of a smooth is not counted.
+#' unpenalized coefficients. The unpenalized part of a smooth is
+#' counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+#' \code{\link{reml}} for the smooths of the parameters other than the mean.
 #'
 #' With `marginal = FALSE`, `logLik()` returns the conditional log-likelihood given the estimated random effects and smooth
 #' coefficients, and `df` is the effective degrees of freedom \eqn{\tau} treating estimated hyperparameters as fixed.
@@ -290,8 +292,9 @@ print.laplace_logLik <- function(x, ...) {
 #' is the log-likelihood (Akaike, 1974).
 #' With `marginal = TRUE`, \eqn{\ell = -V(\hat{u})} is the Laplace marginal log-likelihood (restricted marginal
 #' log-likelihood after \code{\link{reml}}) and \eqn{\mathrm{df} = A} is the number of estimated hyperparameters
-#' (including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is not
-#' counted.
+#' (including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is
+#' counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+#' \code{\link{reml}} for the smooths of the parameters other than the mean.
 #'
 #' With `marginal = FALSE`, \eqn{\ell} is the conditional log-likelihood given the estimated coefficients (Vaida and
 #' Blanchard, 2005; Hodges and Sargent, 2001).
@@ -380,8 +383,9 @@ S7::method(AIC, fit_class) <- function(object, ..., k = 2, marginal = TRUE, corr
 #' log-likelihood (Schwarz, 1978; Delattre, Lavielle and Poursat, 2014).
 #' With `marginal = TRUE`, \eqn{\ell = -V(\hat{u})} is the Laplace marginal log-likelihood (restricted marginal
 #' log-likelihood after \code{\link{reml}}) and \eqn{\mathrm{df} = A} is the number of estimated hyperparameters
-#' (including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is not
-#' counted.
+#' (including any at a boundary) plus the number of unpenalized coefficients. The unpenalized part of a smooth is
+#' counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
+#' \code{\link{reml}} for the smooths of the parameters other than the mean.
 #'
 #' With `marginal = FALSE`, \eqn{\ell} is the conditional log-likelihood given the estimated coefficients and
 #' \deqn{\mathrm{df} = \tau = \sum_{j \in \mathcal{A}} (P \mathcal{I})_{jj}

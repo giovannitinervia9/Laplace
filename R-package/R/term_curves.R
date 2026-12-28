@@ -30,13 +30,8 @@
 #' nonlinearly.
 #' Including the grouping column evaluates each group's curve without a standard error.
 #'
-#' A smooth has `NA` for `se`, `lower`, and `upper` (with warning `laplace_warning_no_interval`) whenever an unpenalized
-#' coefficient that shares the smooth's unpenalized space, such as the intercept or a linear term in the smooth's
-#' variable, is estimated together with the hyperparameters.
-#' This happens under `outer_criterion = ml()` for models with smooths or random effects (without random break-points).
-#' Under `outer_criterion = reml()`, unpenalized coefficients of the location equation are integrated out, so location
-#' smooths have standard errors.
-#' Smooths of another parameter are refused in this version.
+#' When the standard error of a curve cannot be computed, `se`, `lower`, and `upper` are `NA`, and the warning
+#' `laplace_warning_no_interval` gives the reason.
 #'
 #' @param object A model fitted by \code{\link{laplace}}. Models without an `s()`, `te()`, `seg()`, `jump()`, or
 #'   `jseg()` term are refused.
