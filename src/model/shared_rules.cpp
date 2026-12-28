@@ -93,8 +93,11 @@ chosen_basis choose_value_basis(const smooth_of_term_options& said) {
                       "a smooth of a value of the model has a B-spline or a Legendre basis, not a periodic one, in this version");
   const chosen_basis m = choose_basis({said.basis, said.dimension, said.degree, said.penalty}, false);
   if (m.degree >= detail_validate::active_function_limit)
-    throw model_error(model_error_code::capacity_exceeded, {},
-                      "the basis has " + std::to_string(m.degree + 1) + " functions that are not zero at a point, and the engine holds " +
+    throw model_error(model_error_code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("basis_functions", m.degree + 1,
+                                                     detail_validate::active_function_limit)},
+                      "the basis has " + std::to_string(m.degree + 1) +
+                          " functions that are not zero at a point, and the engine holds " +
                           std::to_string(detail_validate::active_function_limit),
                       "Use a B-spline, or a smaller dimension");
   return m;
@@ -326,10 +329,12 @@ class break_point_rules {
     report_(model_error(model_error_code::unsupported_combination, {}, what, std::move(remedy)));
   }
   void refuse(const placed_term& t, const std::string& what, std::string remedy = {},
-              model_error_code code = model_error_code::unsupported_combination) const {
+              model_error_code code = model_error_code::unsupported_combination,
+              exceeded_capacity capacity = {}) const {
     const std::string term = term_identifier(*t.term);
-    report_(model_error(code, {.parameter = t.equation, .term = term},
-                        "equation of " + quoted(t.equation) + ", term " + quoted(term) + ": " + what, std::move(remedy)));
+    report_(model_error(code, {.parameter = t.equation, .term = term, .capacity = std::move(capacity)},
+                        "equation of " + quoted(t.equation) + ", term " + quoted(term) + ": " + what,
+                        std::move(remedy)));
   }
 
   // the terms of a linear predictor, and of those that its nodes read
@@ -388,9 +393,11 @@ class break_point_rules {
                     "Write a term in each equation");
     const auto& c = std::get<break_point_content>(t.term->content);
     if (c.options.count > common_break_point_limit)
-      refuse(t, "it has " + std::to_string(c.options.count) + " break-points at places common to all the rows, and the search holds " +
+      refuse(t, "it has " + std::to_string(c.options.count) +
+                    " break-points at places common to all the rows, and the search holds " +
                     std::to_string(common_break_point_limit),
-             "Ask for fewer break-points", model_error_code::capacity_exceeded);
+             "Ask for fewer break-points", model_error_code::capacity_exceeded,
+             exceeded_capacity("break_points", c.options.count, common_break_point_limit));
     std::vector<double> all(static_cast<std::size_t>(data_.rows()));
     data_.read_column(c.column, all);
     std::set<double> values;

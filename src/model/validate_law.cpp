@@ -171,7 +171,8 @@ void model_check::check_structure(const structure_description& s, const std::vec
   if (correlation.name == "graph_correlation" && coordinates.size() > graph_limit)
     refuse(model_error_code::capacity_exceeded, at,
            "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
-               std::to_string(coordinates.size()));
+               std::to_string(coordinates.size()),
+           {}, {.capacity = exceeded_capacity("graph_coordinates", coordinates.size(), graph_limit)});
   attempt(at, [&] { described_parameters(mvgaussian_distrib(s), coordinates); });
 }
 
@@ -261,7 +262,8 @@ bool model_check::check_law_properties(const distrib_description& law, const che
   if (law.atoms.size() > atom_limit)
     refuse(model_error_code::capacity_exceeded, at,
            "the law has " + std::to_string(law.atoms.size()) + " points of mass and the engine holds " +
-               std::to_string(atom_limit));
+               std::to_string(atom_limit),
+           {}, {.capacity = exceeded_capacity("mass_points", law.atoms.size(), atom_limit)});
   for (const atom_description& atom : law.atoms) {
     if (!discrete && atom.kind == atom_kind::inflated)
       refuse(model_error_code::not_applicable, at,
@@ -284,7 +286,8 @@ void model_check::check_components(const component_description& c) {
   if (c.count > limit)
     refuse(model_error_code::capacity_exceeded, at,
            "the law has " + std::to_string(c.count) + (chain ? " hidden states" : " components") +
-               " and the engine holds " + std::to_string(limit));
+               " and the engine holds " + std::to_string(limit),
+           {}, {.capacity = exceeded_capacity(chain ? "hidden_states" : "components", c.count, limit)});
   if (chain) check_order(c.order, c.series, at);
   if (c.kind != component_kind::latent_classes) return;
   if (c.by.empty())
@@ -324,7 +327,10 @@ void model_check::check_law() {
     if (static_cast<int>(coordinates_.size()) > limit)
       refuse(model_error_code::capacity_exceeded, at,
              "the response has " + std::to_string(coordinates_.size()) + (choices_ ? " categories" : " columns") +
-                 ", and " + quoted(law.name) + " takes at most " + std::to_string(limit));
+                 ", and " + quoted(law.name) + " takes at most " + std::to_string(limit),
+             {},
+             {.capacity = exceeded_capacity(choices_ ? "response_categories" : "response_columns",
+                                            coordinates_.size(), limit)});
     const auto graph = [](const structure_description& s) {
       return s.name == "graph_correlation" ||
              (!s.correlation.empty() && s.correlation.front().name == "graph_correlation");
@@ -332,7 +338,8 @@ void model_check::check_law() {
     if (columns.size() > graph_limit && !entry_->takes_margins && law.structure && graph(*law.structure))
       refuse(model_error_code::capacity_exceeded, at,
              "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
-                 std::to_string(columns.size()));
+                 std::to_string(columns.size()),
+             {}, {.capacity = exceeded_capacity("graph_coordinates", columns.size(), graph_limit)});
   }
   if (one_of_counts && !data_) return;
 

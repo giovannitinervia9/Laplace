@@ -36,7 +36,9 @@ numbers square(std::size_t n) {
   try {
     return numbers(n * n, nan);
   } catch (const std::bad_alloc&) {
-    throw model_error(model_error_code::capacity_exceeded, {},
+    throw model_error(model_error_code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("memory_bytes",
+                                                     8.0 * static_cast<double>(n) * static_cast<double>(n), nan)},
                       "the covariance of " + std::to_string(n) + " coefficients takes " + std::to_string(8 * n * n) +
                           " bytes, more than there are",
                       "Name the terms that you want");

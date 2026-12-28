@@ -155,6 +155,7 @@ struct model_plan {
   std::int64_t candidate_count = 0;                          ///< the combinations of candidate values; 0: there are none
   std::int64_t fit_count = 1;                                ///< the fits that fit() makes
   std::vector<std::string> remarks;                          ///< what the user should know and did not ask for
+  std::vector<std::string> remark_codes;                     ///< a code for each of `remarks` (\ref model_error_codes)
   std::vector<std::int64_t> rows;                            ///< the rows used, from zero, as validate() returns them
   bool operator==(const model_plan&) const = default;
 };

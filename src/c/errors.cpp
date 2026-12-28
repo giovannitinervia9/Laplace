@@ -4,7 +4,9 @@
 #include <laplace/model/model_error.hpp>
 #include <laplace/model/validate.hpp>
 
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <new>
 #include <utility>
@@ -67,6 +69,7 @@ struct stored_error {
   int code = 0;
   std::string text, sentence, remedy;
   model::model_error_place place{};
+  std::string data = "{}";
 };
 
 struct thread_errors {
@@ -109,8 +112,37 @@ thread_errors& last() noexcept {
 
 constexpr const char* no_memory = "the memory is not enough";
 
+std::string data_text(const model::model_error_place& p) {
+  const auto number = [](double v) -> std::string {
+    if (!std::isfinite(v)) return "null";
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.17g", v);
+    return buf;
+  };
+  std::string out = "{";
+  const auto add_comma = [&] {
+    if (out.size() > 1) out += ", ";
+  };
+  if (!p.missing_parts.empty()) {
+    add_comma();
+    out += "\"missing_parts\": [";
+    for (std::size_t i = 0; i < p.missing_parts.size(); ++i) {
+      if (i > 0) out += ", ";
+      out += "\"" + p.missing_parts[i] + "\"";
+    }
+    out += "]";
+  }
+  if (!p.capacity.counted.empty()) {
+    add_comma();
+    out += "\"counted\": \"" + p.capacity.counted + "\", \"needed\": " + number(p.capacity.needed) +
+           ", \"limit\": " + number(p.capacity.limit);
+  }
+  out += "}";
+  return out;
+}
+
 stored_error stored(const model::model_error& e) {
-  return {int(e.code()), e.what(), e.sentence(), e.remedy(), e.place()};
+  return {int(e.code()), e.what(), e.sentence(), e.remedy(), e.place(), data_text(e.place())};
 }
 
 void store_one(int code, const std::string& text) {
@@ -190,6 +222,11 @@ int laplace_error_at(int index, laplace_error* out) {
 const char* laplace_error_unit(int index) {
   const std::vector<stored_error>& errors = last().errors;
   return index < 0 || std::size_t(index) >= errors.size() ? "" : errors[std::size_t(index)].place.unit.c_str();
+}
+
+const char* laplace_error_data(int index) {
+  const std::vector<stored_error>& errors = last().errors;
+  return index < 0 || std::size_t(index) >= errors.size() ? "{}" : errors[std::size_t(index)].data.c_str();
 }
 
 const char* laplace_error_name(int code) {

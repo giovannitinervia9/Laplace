@@ -60,7 +60,9 @@ int add_curve(engine::row_model_spec& s, const std::string& name, const std::vec
 
 int add_sum(engine::row_model_spec& s, const std::vector<int>& values) {
   if (values.size() > static_cast<std::size_t>(engine::formula_node_input_capacity))
-    throw model_error(model_error_code::capacity_exceeded, {},
+    throw model_error(model_error_code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("formula_inputs", values.size(),
+                                                     engine::formula_node_input_capacity)},
                       "the sum has " + std::to_string(values.size()) + " parts that are not linear in the coefficients, "
                       "the linear ones together counting as one, and the engine holds " +
                           std::to_string(engine::formula_node_input_capacity));

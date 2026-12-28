@@ -79,6 +79,10 @@ class plan_check : public detail_validate::model_check {
   using value_key = std::set<std::pair<std::string, const model_term*>>;
   struct counted_value { value_key key; std::set<value_key> predictors; };  // and the linear predictors it depends on
 
+  void remark(const char* code, std::string text) {
+    plan_.remarks.push_back(std::move(text)), plan_.remark_codes.push_back(code);
+  }
+
   // ---- model_plan.cpp
   void find_parts();
   void choose_form();

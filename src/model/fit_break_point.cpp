@@ -280,41 +280,47 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
       !c.break_points->merged_histories && std::isfinite(r.fit.numerical_error) && r.fit.numerical_error > used.tolerance;
 
   using enum certificate_state;
-  const auto say = [&](certificate_state state, std::string reason) {
+  const auto say = [&](certificate_state state, const char* code, std::string reason) {
     c.state = state;
+    c.reason_code = code;
     c.reason = std::move(reason);
   };
   if (r.fit.stopped && !r.fit.converged) {
-    say(not_converged,
+    say(not_converged, "stopped_by_request",
         "The progress function asked to stop the fit. The estimates are the best found so far, and nothing was checked.");
   } else if (!std::isfinite(r.fit.log_likelihood)) {
     std::string who;
     if (r.fit.not_finite >= 0 && static_cast<std::size_t>(r.fit.not_finite) < subjects.levels.size())
       who = " for the subject " + quoted(subjects.levels[static_cast<std::size_t>(r.fit.not_finite)]) + " of " +
             quoted(subjects.factor);
-    say(not_converged,
+    say(not_converged, "likelihood_not_finite",
         "The likelihood is zero or not a number" + who +
             ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
             "at its rows.");
   } else if (given_up && std::fabs(r.fit.laplace_error) > 0.5) {
-    say(not_converged, "The search of the restricted likelihood has an end that is not used. " + off +
-                           ", above the limit of 0.5: the estimates are those of maximum likelihood." + where + ".");
+    say(not_converged, "laplace_approximation_inexact",
+        "The search of the restricted likelihood has an end that is not used. " + off +
+            ", above the limit of 0.5: the estimates are those of maximum likelihood." + where + ".");
   } else if (given_up && !r.fit.search_ends.empty()) {
-    say(not_converged, "The search of the restricted likelihood ended where it cannot be computed." + by_likelihood);
+    say(not_converged, "restricted_likelihood_not_computed",
+        "The search of the restricted likelihood ended where it cannot be computed." + by_likelihood);
   } else if (restricted && !r.fit.settled) {
-    say(not_converged, "The search of the restricted likelihood did not settle." + by_likelihood);
+    say(not_converged, "search_not_settled", "The search of the restricted likelihood did not settle." + by_likelihood);
   } else if (!r.fit.settled && !too_few_points) {
-    say(not_converged, "The search did not settle after " + std::to_string(r.fit.rounds) +
-                           " choices of the points. Raise the option `iteration_budget`, or use fewer effects by subject.");
+    say(not_converged, "search_not_settled",
+        "The search did not settle after " + std::to_string(r.fit.rounds) +
+            " choices of the points. Raise the option `iteration_budget`, or use fewer effects by subject.");
   } else if (no_standard_errors() && r.fit.at_limit.empty() && !std::isinf(r.fit.standard_error_change)) {
-    say(not_converged, "The second derivatives at the estimate are not those of a maximum, so there are no standard errors. "
-                       "Use fewer effects by subject, or a simpler law of the effects.");
+    say(not_converged, "not_a_maximum",
+        "The second derivatives at the estimate are not those of a maximum, so there are no standard errors. "
+        "Use fewer effects by subject, or a simpler law of the effects.");
   } else if (r.fit.numerical_error > used.tolerance) {
     if (c.break_points->merged_histories) {
-      say(not_converged, "Estimated again with twice the normals, " + std::to_string(r.fit.n_points) +
-                             " in a history, an estimate still moves by " + number_text(r.fit.numerical_error) +
-                             " standard errors, above the limit of " + number_text(used.tolerance) +
-                             ". Use fewer effects by subject, or a simpler law of the effects.");
+      say(not_converged, "integral_inexact",
+          "Estimated again with twice the normals, " + std::to_string(r.fit.n_points) +
+              " in a history, an estimate still moves by " + number_text(r.fit.numerical_error) +
+              " standard errors, above the limit of " + number_text(used.tolerance) +
+              ". Use fewer effects by subject, or a simpler law of the effects.");
     } else {
       std::vector<int> worst = r.fit.doubtful;
       if (worst.empty() && !r.fit.subjects.empty()) {
@@ -325,13 +331,15 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         order.resize(std::min<std::size_t>(order.size(), 3));
         worst = std::move(order);
       }
-      say(not_converged, "Estimated again with other points, " + std::to_string(r.fit.n_points) +
-                             " for each subject, an estimate still moves by " + number_text(r.fit.numerical_error) +
-                             " standard errors, above the limit of " + number_text(used.tolerance) +
-                             ". The points serve worst " + names(worst) + "." +
-                             (r.fit.settled ? "" : " The search did not settle either, after " + std::to_string(r.fit.rounds) +
-                                                       " choices of the points.") +
-                             " Use fewer effects by subject, or a simpler law of the effects.");
+      say(not_converged, "integral_inexact",
+          "Estimated again with other points, " + std::to_string(r.fit.n_points) +
+              " for each subject, an estimate still moves by " + number_text(r.fit.numerical_error) +
+              " standard errors, above the limit of " + number_text(used.tolerance) +
+              ". The points serve worst " + names(worst) + "." +
+              (r.fit.settled ? ""
+                             : " The search did not settle either, after " + std::to_string(r.fit.rounds) +
+                                   " choices of the points.") +
+              " Use fewer effects by subject, or a simpler law of the effects.");
     }
   } else if (!r.fit.undetermined.empty()) {
     const std::size_t H = s.penalties.coordinates.size();
@@ -346,18 +354,21 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         what.push_back(coordinate_text(s.lowered.coordinates[static_cast<std::size_t>(entry) - H]));
       }
     }
-    say(unknown, "The data do not determine these numbers: " + listed(what) + ".");
+    say(unknown, "estimates_not_determined", "The data do not determine these numbers: " + listed(what) + ".");
   } else if (given_up) {
-    say(not_converged, "The restricted likelihood cannot be computed at the estimates of maximum likelihood." + by_likelihood);
+    say(not_converged, "restricted_likelihood_not_computed",
+        "The restricted likelihood cannot be computed at the estimates of maximum likelihood." + by_likelihood);
   } else if (!r.fit.converged) {
-    say(not_converged,
+    say(not_converged, "higher_maximum_found",
         "The search of an interval found a higher maximum again. Give more `places` in the option `break_points`.");
   } else if (!r.fit.at_limit.empty()) {
     texts what;
     for (const boundary_coordinate& b : o.boundary) what.push_back(b.owner + ", " + quoted(b.name));
-    say(boundary, std::string(restricted ? "The restricted likelihood" : "The likelihood") + " no longer changes along: " + listed(what) + ".");
+    say(boundary, "at_boundary",
+        std::string(restricted ? "The restricted likelihood" : "The likelihood") + " no longer changes along: " + listed(what) + ".");
   } else {
-    say(converged, std::string(restricted ? "The restricted likelihood" : "The likelihood") + " has a maximum at the estimate.");
+    say(converged, "converged",
+        std::string(restricted ? "The restricted likelihood" : "The likelihood") + " has a maximum at the estimate.");
   }
   return c;
 }
@@ -644,7 +655,8 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     if (thrown) std::rethrow_exception(thrown);
     const std::string text = e.what();
     if (text.find("memory_limit") != std::string::npos)
-      throw model_error(model_error_code::capacity_exceeded, {},
+      throw model_error(model_error_code::capacity_exceeded,
+                        {.capacity = exceeded_capacity("memory_bytes", nan, nan)},
                         "the points of the subjects take more than the option `memory_limit` allows",
                         "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
     if (text.find("restricted likelihood") != std::string::npos) {  // the engine's reason is between brackets

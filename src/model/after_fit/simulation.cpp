@@ -150,8 +150,14 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
     if (!limit.empty() && data.has_column(limit)) names.push_back(limit);
   const std::vector<std::int64_t> rows = data.complete_rows(request.missing == missing_rule::drop_rows ? names : std::vector<std::string>{});
   if (static_cast<std::uint64_t>(draws) * std::max<std::uint64_t>(rows.size(), 1) > (std::uint64_t{1} << 32))
-    throw model_error(code::capacity_exceeded, {}, "the draws times the rows are more than 2^32, the numbers of a seed",
-                      "Ask for fewer draws, and for the others with another seed");
+    throw model_error(
+        code::capacity_exceeded,
+        {.capacity = exceeded_capacity("simulated_values",
+                                       static_cast<double>(draws) *
+                                           std::max<double>(static_cast<double>(rows.size()), 1.0),
+                                       4294967296.0)},
+        "the draws times the rows are more than 2^32, the numbers of a seed",
+        "Ask for fewer draws, and for the others with another seed");
 
   const std::vector<std::string> engine = engine_coordinates(f.lowered);
   const std::vector<std::string>& shown = f.lowered.response_coordinates.empty() ? engine : f.lowered.response_coordinates;

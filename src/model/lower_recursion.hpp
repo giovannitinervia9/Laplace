@@ -74,6 +74,7 @@ void write_recursion(const recursion_plan& r, std::vector<int> series, std::vect
 std::vector<std::string> recursion_sentences(const recursion_plan& r, const step_level& level, bool with_constant);
 
 [[noreturn]] void refuse_recursion(model_error_code code, const std::string& parameter, const std::string& part,
-                                   const std::string& sentence, std::string remedy = {});
+                                   const std::string& sentence, std::string remedy = {},
+                                   exceeded_capacity capacity = {});
 
 }  // namespace laplace::model::detail_lowering

@@ -99,6 +99,7 @@ TEST_CASE("plan_tables: every member of a filled model_plan") {
   plan.candidate_count = 7;
   plan.fit_count = 36;
   plan.remarks = {"first remark", "second remark"};
+  plan.remark_codes = {"first_code", "second_code"};
   plan.rows = {0, 2, 5};
 
   const std::vector<lt::named_result_table> tables = lt::plan_tables(plan);
@@ -178,8 +179,9 @@ TEST_CASE("plan_tables: every member of a filled model_plan") {
 
   {
     const lm::result_table& remarks = tables[6].table;
-    CHECK(column_names(remarks) == texts{"text"});
+    CHECK(column_names(remarks) == texts{"text", "code"});
     CHECK(remarks.text("text") == texts{"first remark", "second remark"});
+    CHECK(remarks.text("code") == texts{"first_code", "second_code"});
   }
 
   {
@@ -220,9 +222,10 @@ TEST_CASE("plan_tables: default model_plan") {
   CHECK(tables[5].table.row_count() == 0);
   CHECK(tables[5].table.text("origin").empty());
 
-  CHECK(column_names(tables[6].table) == texts{"text"});
+  CHECK(column_names(tables[6].table) == texts{"text", "code"});
   CHECK(tables[6].table.row_count() == 0);
   CHECK(tables[6].table.text("text").empty());
+  CHECK(tables[6].table.text("code").empty());
 
   CHECK(column_names(tables[7].table) == texts{"row"});
   CHECK(tables[7].table.row_count() == 0);
@@ -233,6 +236,7 @@ TEST_CASE("certificate_tables: every member of a filled fit_certificate") {
   lm::fit_certificate cert;
   cert.state = lm::certificate_state::boundary;
   cert.reason = "reached domain boundary";
+  cert.reason_code = "at_boundary";
   cert.stopped_by_request = true;
   cert.route = lm::fit_route::penalized_likelihood;
   cert.criterion_search = lm::search_summary{"converged", 12.5, 1e-9, 1e-6, 7, 15, 8, 4};
@@ -272,9 +276,10 @@ TEST_CASE("certificate_tables: every member of a filled fit_certificate") {
     const lm::result_table& summary = tables[0].table;
     CHECK(column_names(summary) == texts{"name", "text", "number"});
     CHECK(summary.text("name") ==
-          texts{"state", "reason", "stopped_by_request", "route", "starts_tried", "elapsed_seconds"});
-    CHECK(summary.text("text") == texts{"boundary", "reached domain boundary", "", "penalized_likelihood", "", ""});
-    check_numbers(summary.numbers("number"), numbers{missing, missing, 1.0, missing, 4.0, 1.75});
+          texts{"state", "reason", "reason_code", "stopped_by_request", "route", "starts_tried", "elapsed_seconds"});
+    CHECK(summary.text("text") ==
+          texts{"boundary", "reached domain boundary", "at_boundary", "", "penalized_likelihood", "", ""});
+    check_numbers(summary.numbers("number"), numbers{missing, missing, missing, 1.0, missing, 4.0, 1.75});
   }
 
   {
@@ -335,9 +340,9 @@ TEST_CASE("certificate_tables: default fit_certificate") {
     const lm::result_table& summary = tables[0].table;
     CHECK(column_names(summary) == texts{"name", "text", "number"});
     CHECK(summary.text("name") ==
-          texts{"state", "reason", "stopped_by_request", "route", "starts_tried", "elapsed_seconds"});
-    CHECK(summary.text("text") == texts{"unknown", "", "", "marginal_criterion", "", ""});
-    check_numbers(summary.numbers("number"), numbers{missing, missing, 0.0, missing, 1.0, 0.0});
+          texts{"state", "reason", "reason_code", "stopped_by_request", "route", "starts_tried", "elapsed_seconds"});
+    CHECK(summary.text("text") == texts{"unknown", "", "", "", "marginal_criterion", "", ""});
+    check_numbers(summary.numbers("number"), numbers{missing, missing, missing, 0.0, missing, 1.0, 0.0});
   }
 
   {

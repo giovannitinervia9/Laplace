@@ -244,11 +244,12 @@ void certify_common_places(const fit_setup& s, const fit_outcome& o, const crite
   } else if (status == "at_limit") {
     say("The search for the places ended at the last one that it may reach for " + listed([](const auto& p) { return p.at_limit; }) +
         ": the data support fewer changes.");
-    if (c.state == converged) c.state = boundary;
+    if (c.state == converged) c.state = boundary, c.reason_code = "place_at_limit";
   } else if (status == "not_located") {
     say("The data do not locate " + listed([](const auto& p) { return !p.located; }) + ".");
-    if (c.state != not_converged) c.state = unknown;
+    if (c.state != not_converged) c.state = unknown, c.reason_code = "place_not_located";
   } else {
+    if (c.state != not_converged || c.reason_code.empty()) c.reason_code = "place_search_not_converged";
     c.state = not_converged;
     say("The search for the places ended with the status " + detail_names::quoted(status) + " after " + std::to_string(found.summary.rounds) +
         (found.summary.rounds == 1 ? " round" : " rounds") +
@@ -269,6 +270,7 @@ void certify_common_places(const fit_setup& s, const fit_outcome& o, const crite
   }
   if (!moved.empty() && c.state != not_converged) {
     c.state = not_converged;
+    c.reason_code = "place_moved";
     say("The last fit moves " + moved + " by more than a hundredth of its standard error: the search for the places ended too early.");
   }
 }

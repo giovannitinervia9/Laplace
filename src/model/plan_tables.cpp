@@ -352,7 +352,7 @@ result_table certificate_events_table(const std::vector<certificate_event>& even
 
 std::vector<named_result_table> plan_tables(const model_plan& plan) {
   const auto& [route, route_reason, law, step, links, terms, hyperparameters, counts, starts, options, candidate_count,
-               fit_count, remarks, rows] = plan;
+               fit_count, remarks, remark_codes, rows] = plan;
   std::vector<named_result_table> out;
   out.push_back({"summary", plan_summary_table(route, route_reason, law, step, candidate_count, fit_count, options)});
   out.push_back({"links", plan_links_table(links)});
@@ -360,19 +360,20 @@ std::vector<named_result_table> plan_tables(const model_plan& plan) {
   out.push_back({"hyperparameters", plan_hyperparameters_table(hyperparameters)});
   out.push_back({"counts", plan_counts_table(counts)});
   out.push_back({"starts", plan_starts_table(starts)});
-  out.push_back({"remarks", result_table({{"text", remarks}})});
+  out.push_back({"remarks", result_table({{"text", remarks}, {"code", remark_codes}})});
   out.push_back({"rows", plan_rows_table(rows)});
   return out;
 }
 
 std::vector<named_result_table> certificate_tables(const fit_certificate& certificate) {
-  const auto& [state, reason, stopped_by_request, route, criterion_search, coefficient_search, coefficient_curvature,
-               determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, common_break_points, events,
-               starts_tried, elapsed_seconds] = certificate;
+  const auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
+               coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
+               break_points, common_break_points, events, starts_tried, elapsed_seconds] = certificate;
 
   summary_builder summary;
   summary.add_text("state", enum_name(state));
   summary.add_text("reason", reason);
+  summary.add_text("reason_code", reason_code);
   summary.add_number("stopped_by_request", flag(stopped_by_request));
   summary.add_text("route", enum_name(route));
   summary.add_number("starts_tried", static_cast<double>(starts_tried));

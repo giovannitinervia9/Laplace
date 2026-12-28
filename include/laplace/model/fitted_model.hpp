@@ -122,6 +122,7 @@ struct common_break_point_search {
 struct fit_certificate {
   certificate_state state = certificate_state::unknown;  ///< what the fit reached
   std::string reason;                                    ///< why, in a sentence
+  std::string reason_code;                               ///< the cause that decides the state, a code (\ref model_error_codes)
   bool stopped_by_request = false;                       ///< the callback of fit() asked to stop
   fit_route route = fit_route::marginal_criterion;       ///< what the fit maximized
   std::optional<search_summary> criterion_search;        ///< the search over the criterion; not set: nothing is on it

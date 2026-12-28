@@ -1110,7 +1110,8 @@ void model_check::check(const score_driven_content& c, const model_term&, const 
     if (lags > term_lag_limit)
       refuse(model_error_code::capacity_exceeded, at,
              "it has " + std::to_string(lags) + " lags of the " + what + " and the engine holds " +
-                 std::to_string(term_lag_limit));
+                 std::to_string(term_lag_limit),
+             {}, {.capacity = exceeded_capacity("recursion_lags", lags, term_lag_limit)});
   }
   if (o.scaling && !std::isfinite(*o.scaling))
     refuse(model_error_code::invalid_number, at, "the power of the scaling is not a finite number");
@@ -1374,7 +1375,8 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
   if (static_cast<int>(r.levels.size()) > recursion_level_limit)
     refuse(model_error_code::capacity_exceeded, at,
            "it has " + std::to_string(r.levels.size()) + " levels and the engine holds " +
-               std::to_string(recursion_level_limit));
+               std::to_string(recursion_level_limit),
+           {}, {.capacity = exceeded_capacity("recursion_levels", r.levels.size(), recursion_level_limit)});
   const std::vector<std::string> names = parameter_names();
   const auto check_name = [&](const std::string& parameter, const check_place& where) {
     if (!has_parameter_table()) return;
@@ -1408,7 +1410,8 @@ void model_check::check_recursion(const std::string& name, const score_driven_re
         if (!lags.empty() && *distinct.rbegin() > recursion_lag_limit)
           refuse(model_error_code::capacity_exceeded, one,
                  "it reads " + quoted(from) + " at lag " + std::to_string(*distinct.rbegin()) + " and the engine holds " +
-                     std::to_string(recursion_lag_limit) + " lags");
+                     std::to_string(recursion_lag_limit) + " lags",
+                 {}, {.capacity = exceeded_capacity("recursion_lags", *distinct.rbegin(), recursion_lag_limit)});
       }
     const check_place step = inside(one, "terms inside the step");
     check_sum(level.inside, step);
@@ -1566,23 +1569,23 @@ void model_check::check_combinations() {
 // The counts of parameters, linear predictors, nodes, groupings and inputs of a formula. Those of predictors and nodes are
 // lower bounds: a model that is refused has no smaller form, and one that passes here may still need more.
 void model_check::check_counts() {
-  const auto beyond = [&](const std::string& what, int count, int limit, const std::string& detail = {},
-                          std::string remedy = {}) {
+  const auto beyond = [&](const char* counted, const std::string& what, int count, int limit,
+                          const std::string& detail = {}, std::string remedy = {}) {
     if (count > limit)
       refuse(model_error_code::capacity_exceeded, {},
              "the model needs " + std::to_string(count) + " " + what + " and the engine holds " + std::to_string(limit) +
                  detail,
-             std::move(remedy));
+             std::move(remedy), {.capacity = exceeded_capacity(counted, count, limit)});
     return count > limit;
   };
-  beyond("groupings", static_cast<int>(groupings_.size()), grouping_limit,
+  beyond("groupings", "groupings", static_cast<int>(groupings_.size()), grouping_limit,
          ": " + all_quoted({groupings_.begin(), groupings_.end()}));
 
   const bool vector = entry_ && entry_->vector;
   const auto of_the_law = [](const described_parameter& p) {
     return p.role != described_parameter_role::transition && p.role != described_parameter_role::initial_state;
   };
-  const bool too_many = beyond("parameters of the law of the response",
+  const bool too_many = beyond("law_parameters", "parameters of the law of the response",
                                static_cast<int>(std::ranges::count_if(free_, of_the_law)),
                                vector ? vector_predictor_limit : law_parameter_limit, {},
                                entry_ && entry_->takes_structure
@@ -1603,7 +1606,7 @@ void model_check::check_counts() {
           refuse(model_error_code::capacity_exceeded, {},
                  quoted(term_identifier(t)) + " has " + std::to_string(inputs) + " parameters and the engine holds " +
                      std::to_string(formula_input_limit) + " in a formula",
-                 {}, {.term = term_identifier(t)});
+                 {}, {.term = term_identifier(t), .capacity = exceeded_capacity("formula_inputs", inputs, formula_input_limit)});
         for_each_inner_sum(t, count_sum);
       } else if (is<smooth_of_content>(t)) {
         ++smooths;
@@ -1638,13 +1641,13 @@ void model_check::check_counts() {
     if (values_read_.contains(name))
       for (const model_term& t : terms.terms)
         if (is_formula(t) || is<smooth_of_content>(t)) count_sum(term_sum(t));
-  if (!too_many) beyond("linear predictors", predictors, vector ? vector_predictor_limit : predictor_limit);
+  if (!too_many) beyond("linear_predictors", "linear predictors", predictors, vector ? vector_predictor_limit : predictor_limit);
   if (vector) return;
   std::string detail;
   if (!links.empty()) detail += ": " + std::to_string(links.size()) + " for the links of " + all_quoted(links);
   for (const auto& [n, what] : {std::pair(formulas, "formulas and curves"), std::pair(smooths, "smooths of a value")})
     if (n > 0) detail += (detail.empty() ? ": " : ", ") + std::to_string(n) + " for " + what;
-  beyond("nodes", static_cast<int>(links.size()) + formulas + smooths, node_limit, detail,
+  beyond("nodes", "nodes", static_cast<int>(links.size()) + formulas + smooths, node_limit, detail,
          "Hold a parameter, or give one the link `identity`, which needs no node");
 }
 

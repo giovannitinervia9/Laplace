@@ -973,6 +973,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
   model/test_description_models.cpp model/test_description_laws.cpp model/test_message_words.cpp
+  model/test_error_data.cpp
   model/test_saved_members.cpp
   model/test_description_terms.cpp model/test_description_blocks.cpp
   model/test_description_reader.cpp model/test_description_reader_refusals.cpp model/test_coefficient_names.cpp

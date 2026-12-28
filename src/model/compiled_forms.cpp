@@ -37,6 +37,46 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
   if (std::ranges::find(list, item) == list.end()) list.push_back(item);
 }
 
+// The parts of `asked` that `compiled` lacks, as codes.
+std::vector<std::string> missing_parts(const distrib_compiled_form& compiled, const distrib_form& asked,
+                                       const engine::law_capabilities& needed) {
+  const distrib_form& have = compiled.form;
+  std::vector<std::string> parts;
+  if (!asked.structure.empty() && asked.structure != have.structure) parts.push_back("structure");
+  if (std::ranges::any_of(asked.margins, [&](const std::string& m) {
+        return std::ranges::find(have.margins, m) == have.margins.end();
+      }))
+    parts.push_back("margins");
+  if (asked.transformed && !have.transformed) parts.push_back("transformed");
+  if (asked.truncated && !have.truncated) parts.push_back("truncated");
+  if (asked.atoms != have.atoms) {
+    const auto asked_inflated = std::ranges::count(asked.atoms, atom_kind::inflated);
+    const auto have_inflated = std::ranges::count(have.atoms, atom_kind::inflated);
+    const auto asked_adjusted = std::ranges::count(asked.atoms, atom_kind::adjusted);
+    const auto have_adjusted = std::ranges::count(have.atoms, atom_kind::adjusted);
+    if (asked_inflated == have_inflated && asked_adjusted == have_adjusted) {
+      if (asked_inflated > 0) parts.push_back("inflated");
+      if (asked_adjusted > 0) parts.push_back("adjusted");
+    } else {
+      if (asked_inflated > have_inflated) parts.push_back("inflated");
+      if (asked_adjusted > have_adjusted) parts.push_back("adjusted");
+    }
+  }
+  if (asked.components > 1 && asked.components != have.components) parts.push_back("components");
+  if (asked.windowed && !have.windowed) parts.push_back("windowed");
+  if (parts.empty() && !form_serves(have, asked)) parts.push_back("plain");
+
+  const engine::law_capabilities& cap = compiled.capabilities;
+  if (needed.rows && !special(needed) && !cap.rows) parts.push_back("rows");
+  if (needed.smooth_of_value && !cap.smooth_of_value) parts.push_back("smooth_of_value");
+  if (needed.response_through_node && !cap.response_through_node) parts.push_back("response_through_node");
+  if (needed.score_recursion && !cap.score_recursion) parts.push_back("score_recursion");
+  if (needed.hidden_states != 0 && needed.hidden_states != cap.hidden_states) parts.push_back("hidden_states");
+  if (needed.latent_classes != 0 && needed.latent_classes != cap.latent_classes) parts.push_back("latent_classes");
+  if (needed.third_cumulant && !cap.third_cumulant) parts.push_back("third_cumulant");
+  return parts;
+}
+
 [[noreturn]] void refuse(const distrib_catalogue_entry& entry, const distrib_form& form,
                          const engine::law_capabilities& needed) {
   std::vector<std::string> own, same_form, any;  // the forms of this law; the laws that serve the request; those with a form
@@ -51,9 +91,16 @@ void add_once(std::vector<std::string>& list, const std::string& item) {
       else if (law_capabilities_cover(f.capabilities, needed)) add_once(same_form, name);
     }
   }
+  std::vector<std::string> parts = {"law"};
+  if (!entry.forms.empty()) {
+    parts = missing_parts(entry.forms.front(), form, needed);
+    for (std::size_t i = 1; i < entry.forms.size(); ++i)
+      if (std::vector<std::string> one = missing_parts(entry.forms[i], form, needed); one.size() < parts.size())
+        parts = std::move(one);
+  }
   const auto fail = [&](const std::string& sentence) {
     const std::string unit = law_unit_name(entry.name, form, needed);
-    throw model_error(model_error_code::not_compiled, {.unit = unit}, sentence);
+    throw model_error(model_error_code::not_compiled, {.unit = unit, .missing_parts = parts}, sentence);
   };
   if (any.empty()) fail("no law has a compiled form in this program");
   if (own.empty())

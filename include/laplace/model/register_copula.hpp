@@ -70,7 +70,8 @@ bool enter_copula_form(std::vector<std::string> margins) {
       std::size_t code = 0;
       while (code < margins.size() && margins[code] != margin.name) ++code;
       if (code == margins.size())
-        throw model_error(model_error_code::not_compiled, {}, "the compiled copula has no margin `" + margin.name + "`");
+        throw model_error(model_error_code::not_compiled, {.missing_parts = {"margins"}},
+                          "the compiled copula has no margin `" + margin.name + "`");
       std::vector<std::string> names;
       for (const distrib_parameter& p : distrib_catalogue().entry(margin.name).parameters) names.push_back(p.name);
       if (names != read::parameters()[code])

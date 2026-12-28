@@ -212,49 +212,67 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   }
 
   using enum certificate_state;
-  const auto say = [&](certificate_state state, std::string reason) {
+  const auto say = [&](certificate_state state, const char* code, std::string reason) {
     c.state = state;
+    c.reason_code = code;
     c.reason = std::move(reason) + ".";
   };
   const bool search_ended_well =
       marginal ? optimizers::optimizer_succeeded(o.criterion_search->status) : o.coefficient_search_ended_well;
   if (o.stopped || !search_ended_well) {
-    say(not_converged, (o.stopped ? "The progress function asked to stop the fit. " : "") +
-                           (marginal ? ending_text(*c.criterion_search, "the criterion")
-                                     : ending_text(c.coefficient_search, "the coefficients")));
+    say(not_converged,
+        o.stopped ? "stopped_by_request"
+        : marginal ? "criterion_search_not_converged"
+                   : "coefficient_search_not_converged",
+        (o.stopped ? "The progress function asked to stop the fit. " : "") +
+            (marginal ? ending_text(*c.criterion_search, "the criterion")
+                      : ending_text(c.coefficient_search, "the coefficients")));
   } else if (!std::isfinite(o.value) || !std::isfinite(c.coefficient_search.value)) {
-    say(unknown, "The function minimized has no finite value when it is computed again at the estimate");
+    say(unknown, "value_not_finite",
+        "The function minimized has no finite value when it is computed again at the estimate");
   } else if (std::isnan(c.coefficient_search.decrement) || (marginal && std::isnan(c.criterion_search->decrement))) {
-    say(unknown, "A decrement could not be computed at the estimate");
+    say(unknown, "decrement_not_computed", "A decrement could not be computed at the estimate");
   } else if (!c.coefficient_curvature.positive_definite && o.curvature_has_factor_by_design) {
-    say(unknown, "The curvature in the coefficients is not positive definite at the estimate");
+    say(unknown, "coefficient_curvature_not_positive_definite",
+        "The curvature in the coefficients is not positive definite at the estimate");
   } else if (!o.coefficient_search_ended_well) {
-    say(not_converged, ending_text(c.coefficient_search, "the coefficients at the estimate"));
+    say(not_converged, "coefficient_search_not_converged",
+        ending_text(c.coefficient_search, "the coefficients at the estimate"));
   } else if (!o.undetermined.empty()) {
     std::vector<std::string> names;
     for (const int j : o.undetermined) names.push_back(coordinate_text(s.lowered.coordinates[static_cast<std::size_t>(j)]));
-    say(unknown, "The data and the penalties do not determine these coefficients apart: " + listed(names));
+    say(unknown, "estimates_not_determined",
+        "The data and the penalties do not determine these coefficients apart: " + listed(names));
   } else if (marginal && !w.curvature.positive_definite) {
-    say(unknown, o.criterion_hessian.empty() ? "The second derivative of the criterion was not computed at the estimate"
-                                             : "The second derivative of the criterion is not positive definite at the estimate");
+    say(unknown,
+        o.criterion_hessian.empty() ? "criterion_curvature_not_computed" : "criterion_curvature_not_positive_definite",
+        o.criterion_hessian.empty() ? "The second derivative of the criterion was not computed at the estimate"
+                                    : "The second derivative of the criterion is not positive definite at the estimate");
   } else if (!o.boundary.empty()) {
     std::vector<std::string> names;
     for (const boundary_coordinate& b : o.boundary) names.push_back(b.owner + ", " + quoted(b.name));
-    say(boundary, "The criterion no longer changes along: " + listed(names));
+    say(boundary, "at_boundary", "The criterion no longer changes along: " + listed(names));
   } else if (!o.curvature_has_factor_by_design) {
-    say(converged, "The search over the coefficients converged. A penalty has kinks at which the curvature does not exist, "
-                   "so there are no standard errors");
+    say(converged, "converged_with_kinks",
+        "The search over the coefficients converged. A penalty has kinks at which the curvature does not exist, "
+        "so there are no standard errors");
   } else {
-    say(converged, marginal && o.u.empty() ? "The search over the coefficients converged, and the criterion has nothing else "
-                                             "to search"
-                   : marginal ? "The criterion has a minimum at the estimate"
-                              : "The penalized likelihood has a maximum at the estimate");
+    say(converged, marginal && o.u.empty() ? "nothing_on_criterion" : "converged",
+        marginal && o.u.empty() ? "The search over the coefficients converged, and the criterion has nothing else "
+                                  "to search"
+        : marginal              ? "The criterion has a minimum at the estimate"
+                                : "The penalized likelihood has a maximum at the estimate");
   }
   if (!o.closed.empty()) {
     c.reason.pop_back();  // the full stop
     c.reason += closed_text(o.closed, kind) + ".";
-    if (std::ranges::any_of(o.closed, &closed_component::unbounded)) c.state = not_converged;
-    else if (c.state == converged) c.state = boundary;
+    if (std::ranges::any_of(o.closed, &closed_component::unbounded)) {
+      c.state = not_converged;
+      c.reason_code = "component_unbounded";
+    } else if (c.state == converged) {
+      c.state = boundary;
+      c.reason_code = "component_at_boundary";
+    }
   }
   if (s.common_places) certify_common_places(s, o, w, c);
   return c;

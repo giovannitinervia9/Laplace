@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -153,11 +154,12 @@ class plain_lowering {
   // ---- what is refused, and what is reported
 
   [[noreturn]] static void refuse(model_error_code code, const std::string& equation, const std::string& term,
-                                  const std::string& sentence, std::string remedy = {}) {
+                                  const std::string& sentence, std::string remedy = {},
+                                  model_error_place at = {}) {
     std::string where = equation.empty() ? "" : "equation of " + quoted(equation);
     if (!term.empty()) where += (where.empty() ? "" : ", ") + ("term " + quoted(term));
-    throw model_error(code, {.parameter = equation, .term = term}, where.empty() ? sentence : where + ": " + sentence,
-                      std::move(remedy));
+    at.parameter = equation, at.term = term;
+    throw model_error(code, std::move(at), where.empty() ? sentence : where + ": " + sentence, std::move(remedy));
   }
   [[noreturn]] static void not_plain(const std::string& what, const std::string& equation = {},
                                      const std::string& term = {}) {
@@ -354,7 +356,8 @@ class plain_lowering {
     // a parameter takes a predictor of its own, so the parameters of the law of a vector are at most the predictors
     const int parameter_limit = vector ? predictor_limit_ : std::min(predictor_limit_, engine::row_param_capacity);
     if (table.size() > static_cast<std::size_t>(parameter_limit))
-      throw model_error(model_error_code::capacity_exceeded, {},
+      throw model_error(model_error_code::capacity_exceeded,
+                        {.capacity = exceeded_capacity("law_parameters", table.size(), parameter_limit)},
                         "the law has " + std::to_string(table.size()) + " parameters, those held included, and the "
                         "engine holds " + std::to_string(parameter_limit));
 
@@ -474,7 +477,9 @@ class plain_lowering {
 
   int new_predictor(std::vector<placed_term> terms) {
     if (equations_.size() == static_cast<std::size_t>(predictor_limit_))
-      throw model_error(model_error_code::capacity_exceeded, {},
+      throw model_error(model_error_code::capacity_exceeded,
+                        {.capacity = exceeded_capacity("linear_predictors",
+                                                       std::numeric_limits<double>::quiet_NaN(), predictor_limit_)},
                         "the model needs more than " + std::to_string(predictor_limit_) +
                             " linear predictors, which is what the engine holds");
     equations_.push_back(std::move(terms));
@@ -551,7 +556,7 @@ class plain_lowering {
       return f();
     } catch (const model_error& e) {
       if (!e.place().term.empty()) throw;
-      refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
+      refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy(), e.place());
     } catch (const std::invalid_argument& e) {
       refuse(model_error_code::invalid_number, t.equation, identifier(t), e.what());
     }
@@ -685,7 +690,8 @@ class plain_lowering {
     const auto count = [&](engine::pointwise_node_kind kind) {
       return std::to_string(std::ranges::count(s.nodes, kind, &engine::pointwise_node::kind));
     };
-    throw model_error(model_error_code::capacity_exceeded, {},
+    throw model_error(model_error_code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("nodes", s.nodes.size(), engine::row_node_capacity)},
                       "the model needs " + std::to_string(s.nodes.size()) + " nodes and the engine holds " +
                           std::to_string(engine::row_node_capacity) + ": " + count(engine::pointwise_node_kind::link) +
                           " for links, " + count(engine::pointwise_node_kind::formula) +
@@ -1003,7 +1009,7 @@ class plain_lowering {
         r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t), common_to_margins,
                                               by_factor || apart);
       } catch (const model_error& e) {
-        refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
+        refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy(), e.place());
       } catch (const std::invalid_argument& e) {
         refuse(model_error_code::invalid_number, t.equation, identifier(t), e.what());
       }
@@ -1248,7 +1254,8 @@ class plain_lowering {
       }
     const int count = static_cast<int>(out_.groupings.size());
     if (count > engine::row_grouping_capacity)
-      throw model_error(model_error_code::capacity_exceeded, {},
+      throw model_error(model_error_code::capacity_exceeded,
+                        {.capacity = exceeded_capacity("groupings", count, engine::row_grouping_capacity)},
                         "the model needs " + std::to_string(count) + " groupings, one for each column that gives the "
                         "level of a row, and the engine holds " + std::to_string(engine::row_grouping_capacity));
     if (owners > 1)
@@ -1393,9 +1400,11 @@ class plain_lowering {
                                           "Give the factor the coding `treatment` or `sum`");
       const term_rows& rows = rows_of(t);
       if (recursion_->inside.size() + static_cast<std::size_t>(rows.count) > limit)
-        detail_lowering::refuse_recursion(model_error_code::capacity_exceeded, l.name, "step",
-                                          "there are more than " + std::to_string(limit) + " coefficients, all the levels "
-                                          "included, and the engine holds " + std::to_string(limit));
+        detail_lowering::refuse_recursion(
+            model_error_code::capacity_exceeded, l.name, "step",
+            "there are more than " + std::to_string(limit) + " coefficients, all the levels included, and the engine holds " +
+                std::to_string(limit),
+            {}, exceeded_capacity("recursion_columns", std::numeric_limits<double>::quiet_NaN(), limit));
       read.emplace_back(l.predictor, &rows);
       const std::size_t before = recursion_->inside.size();
       for (int k = 0; k < rows.count; ++k) recursion_->inside.push_back({level, numbers(rows_.size(), 0.0), rows.first + k});
@@ -1536,8 +1545,11 @@ class plain_lowering {
         out_.break_points.push_back(std::move(b));
       }
     if (by_subject_ && out_.spec.n_predictors > detail_shared::break_point_predictor_limit)
-      throw model_error(model_error_code::capacity_exceeded, {},
-                        "the model needs " + std::to_string(out_.spec.n_predictors) + " linear predictors and one with a break-point term holds " +
+      throw model_error(model_error_code::capacity_exceeded,
+                        {.capacity = exceeded_capacity("linear_predictors", out_.spec.n_predictors,
+                                                       detail_shared::break_point_predictor_limit)},
+                        "the model needs " + std::to_string(out_.spec.n_predictors) +
+                            " linear predictors and one with a break-point term holds " +
                             std::to_string(detail_shared::break_point_predictor_limit));
   }
 

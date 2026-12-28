@@ -513,10 +513,10 @@ void plan_check::choose_likelihood() {
   for (planned_term& t : plan_.terms)
     if (t.role == on_criterion) t.role = integrated, t.reason = "a law with components is fitted by maximum likelihood";
   on_criterion_ = 0;
-  plan_.remarks.push_back(
-      "The law has components and no hyperparameter is estimated: every coefficient is fitted by maximum likelihood. A "
-      "standard deviation is then the root of the mean of the squared residuals, without the correction for the coefficients "
-      "of the mean that the marginal criterion gives.");
+  remark("components_by_maximum_likelihood",
+         "The law has components and no hyperparameter is estimated: every coefficient is fitted by maximum likelihood. A "
+         "standard deviation is then the root of the mean of the squared residuals, without the correction for the coefficients "
+         "of the mean that the marginal criterion gives.");
 }
 
 void plan_check::choose_route() {
@@ -573,13 +573,16 @@ void plan_check::choose_route() {
                " numbers on the criterion in this version, and here " + criterion,
            estimated_ == 0 ? "Leave `method` and the roles out: the model is then fitted by maximum likelihood"
                            : "Hold the hyperparameters, and the model is fitted by maximum likelihood; or use fewer hidden "
-                             "states; or give the coefficients the role `integrated`, and starts by hand");
+                             "states; or give the coefficients the role `integrated`, and starts by hand",
+           {.capacity = exceeded_capacity("criterion_numbers", estimated_ + on_criterion_,
+                                          long_chain_criterion_limit)});
   if (component_count() > 0)
-    plan_.remarks.push_back("The marginal criterion of a law with components has no minimum: it falls without end as a component "
-                            "empties, and the fit looks for a minimum with every component in use.");
+    remark("components_without_minimum",
+           "The marginal criterion of a law with components has no minimum: it falls without end as a component "
+           "empties, and the fit looks for a minimum with every component in use.");
   if (estimated_ + on_criterion_ > 10)
-    plan_.remarks.push_back("The criterion is maximized over " + std::to_string(estimated_ + on_criterion_) +
-                            " numbers, which takes many evaluations.");
+    remark("many_criterion_numbers", "The criterion is maximized over " + std::to_string(estimated_ + on_criterion_) +
+                                         " numbers, which takes many evaluations.");
 }
 
 void plan_check::remark_slopes_without_line() {
@@ -595,8 +598,9 @@ void plan_check::remark_slopes_without_line() {
             const auto* l = std::get_if<linear_content>(&other.term->content);
             return l && std::ranges::find(l->columns, c->column) != l->columns.end();
           }))
-        plan_.remarks.push_back("The equation of " + quoted(t.equation) + " has a change of slope in " + quoted(c->column) +
-                                " and no linear term of it: the slope before the first break-point is then zero on average.");
+        remark("slope_without_linear_term",
+               "The equation of " + quoted(t.equation) + " has a change of slope in " + quoted(c->column) +
+                   " and no linear term of it: the slope before the first break-point is then zero on average.");
     }
   };
   for (const law_row& row : rows_)
@@ -609,10 +613,12 @@ void plan_check::remark_common_break_points() {
     return std::get<break_point_content>(t.term->content).options.kind != break_point_change::slope;
   });
   if (jump)
-    plan_.remarks.push_back("The place of a jump is taken as known in the standard errors: the likelihood does not change while the place "
-                            "moves between two values of its column, and jumps when it passes one.");
-  plan_.remarks.push_back("The information criteria count one number for each place of a break-point common to all the rows. A model with "
-                          "one break-point more is not compared by a likelihood ratio with its usual law.");
+    remark("jump_place_taken_as_known",
+           "The place of a jump is taken as known in the standard errors: the likelihood does not change while the place "
+           "moves between two values of its column, and jumps when it passes one.");
+  remark("places_counted_in_criteria",
+         "The information criteria count one number for each place of a break-point common to all the rows. A model with "
+         "one break-point more is not compared by a likelihood ratio with its usual law.");
 }
 
 // The engine computes it by merged histories only, and says so itself of the law of the effects. It takes two break-points too;
@@ -635,29 +641,34 @@ void plan_check::check_restricted_likelihood() {
 
 void plan_check::remark_break_points() {
   if (restricted()) {
-    plan_.remarks.push_back("The fit is by restricted likelihood: after a fit by maximum likelihood the coefficients that feed the location "
-                            "are integrated too, by the Laplace approximation. Its log-likelihood is comparable only with that of a "
-                            "model that integrates the same coefficients.");
+    remark("restricted_likelihood",
+           "The fit is by restricted likelihood: after a fit by maximum likelihood the coefficients that feed the location "
+           "are integrated too, by the Laplace approximation. Its log-likelihood is comparable only with that of a "
+           "model that integrates the same coefficients.");
     const break_point_fit_settings used = options_.break_points.value_or(break_point_fit_settings{});
     if (used.intervals && !std::holds_alternative<engine::wald_statistic>(used.interval.statistic))
-      plan_.remarks.push_back("The intervals of the average positions are by maximum likelihood; those of `wald_statistic` are by "
-                              "restricted likelihood.");
+      remark("intervals_by_maximum_likelihood",
+             "The intervals of the average positions are by maximum likelihood; those of `wald_statistic` are by "
+             "restricted likelihood.");
   } else {
-    plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
-                            "comparable with the marginal criterion of a model without break-points.");
+    remark("subjects_by_maximum_likelihood",
+           "The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
+           "comparable with the marginal criterion of a model without break-points.");
   }
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
   // what the engine's exact route does not take, or takes more slowly than the points
   if (entry_->name != "gaussian1" || weights_ || break_points_.size() > 1 || count > 2) {
-    plan_.remarks.push_back("The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
-                            "faster route is for one term with one or two break-points and the law `gaussian1` without weights.");
+    remark("integral_by_points",
+           "The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the "
+           "faster route is for one term with one or two break-points and the law `gaussian1` without weights.");
     const int points = options_.break_points.value_or(break_point_fit_settings{}).points;
     if (points < break_point_fit_settings{}.points)
-      plan_.remarks.push_back("The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +
-                              std::to_string(break_point_fit_settings{}.points) +
-                              " of the default. The estimates hold well before the standard errors do: in a Poisson model of 40 "
-                              "subjects a standard error was 12 per cent off with 1024 points, and none more than 1.4 per cent with 4096.");
+      remark("few_points",
+             "The option `points` asks for " + std::to_string(points) + " points of each subject, fewer than the " +
+                 std::to_string(break_point_fit_settings{}.points) +
+                 " of the default. The estimates hold well before the standard errors do: in a Poisson model of 40 "
+                 "subjects a standard error was 12 per cent off with 1024 points, and none more than 1.4 per cent with 4096.");
   }
   remark_slopes_without_line();
   if (groupings_.empty()) return;
@@ -672,8 +683,9 @@ void plan_check::remark_break_points() {
       subjects.insert(subject[i]), values.emplace(subject[i], z[i]);
     }
     if (values.size() < 3 * subjects.size())
-      plan_.remarks.push_back("The subjects have fewer than 3 different values of " + quoted(column) +
-                              " on average, which say little of where a change happens.");
+      remark("few_values_by_subject",
+             "The subjects have fewer than 3 different values of " + quoted(column) +
+                 " on average, which say little of where a change happens.");
   }
 }
 
@@ -806,8 +818,8 @@ void plan_check::choose_options() {
       not_available("kink_correction = cubic", with);
     } else if (!with.empty() && !p.kink_correction) {
       p.kink_correction = kink_correction_kind::none;
-      plan_.remarks.push_back("The criterion has no cubic correction for the penalty with kinks: it is not available with " +
-                              with + ".");
+      remark("no_cubic_correction",
+             "The criterion has no cubic correction for the penalty with kinks: it is not available with " + with + ".");
     } else if (!p.kink_correction && p.kink_integral == kink_integral_kind::expectation_propagation) {
       p.kink_correction = kink_correction_kind::none;
     }
@@ -841,15 +853,17 @@ void plan_check::choose_options() {
              "Use a law that has them, or leave the term out");
     else if (radial) {
       if (!remarked)
-        plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth at a row whose response equals " +
-                                "the location in every coordinate: there its gradient in the location is not finite with " +
-                                "`beta` at 1/2 or less, and its Hessian with `beta` below 1.");
+        remark("density_not_smooth",
+               "The log-density of " + quoted(entry_->name) + " is not smooth at a row whose response equals " +
+                   "the location in every coordinate: there its gradient in the location is not finite with " +
+                   "`beta` at 1/2 or less, and its Hessian with `beta` below 1.");
       remarked = true;
     } else
-      plan_.remarks.push_back("The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
-                              ", and the steps of the fit and the Laplace approximation assume that it is.");
+      remark("density_not_smooth",
+             "The log-density of " + quoted(entry_->name) + " is not smooth in " + quoted(row.name) +
+                 ", and the steps of the fit and the Laplace approximation assume that it is.");
   }
-  if (const auto remark = detail_ordinal::separate_coefficients_remark(m_, table_)) plan_.remarks.push_back(*remark);
+  if (const auto text = detail_ordinal::separate_coefficients_remark(m_, table_)) remark("thresholds_can_cross", *text);
 }
 
 // ---------------------------------------------------------------- starts
@@ -985,8 +999,8 @@ void plan_check::choose_starts() {
                                                       : chain_ && component_count() >= 3 ? 10
                                                                                           : 5);
   if (plan_.options.restarts > 1)
-    plan_.remarks.push_back("The search runs from " + std::to_string(plan_.options.restarts) +
-                            " automatic starts, and the best end is kept.");
+    remark("several_starts", "The search runs from " + std::to_string(plan_.options.restarts) +
+                                 " automatic starts, and the best end is kept.");
 }
 
 }  // namespace laplace::model::detail_plan

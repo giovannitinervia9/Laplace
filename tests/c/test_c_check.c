@@ -67,6 +67,7 @@ int main(void) {
     CHECK_CODE(laplace_error_at(0, &e), LAPLACE_OK);
     CHECK_CODE(e.code, LAPLACE_NOT_COMPILED);
     CHECK(strcmp(laplace_error_unit(0), "gumbel-plain") == 0);
+    CHECK(strcmp(laplace_error_data(0), "{\"missing_parts\": [\"law\"]}") == 0);
   }
   laplace_data_free(d);
   return TEST_RESULT;

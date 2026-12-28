@@ -109,4 +109,6 @@ These parts of a model are refused together: a score-driven recursion with hidde
 The numbers of linear predictors and of nodes are computed from the description and are the fewest that it needs.
 
 The law of penalized coefficients and that of a block are not looked up in the catalogue. The text of a formula is read for its names only, and the labels of single coefficients are not checked.
+
+An error of code `capacity_exceeded` has what was counted, the number needed and the limit in `place().capacity`; see \ref model_error_codes "Codes of errors, certificates and remarks".
 */

@@ -61,7 +61,8 @@ void plan_check::check_selection() {
   const selection_rule rule = options_.selection.value_or(default_rule(chosen));
   plan_.options.selection = rule;
   if (!options_.selection)
-    plan_.remarks.push_back("The options name no rule for the candidate values, and the default is " + rule_text(rule) + ".");
+    remark("default_selection_rule",
+           "The options name no rule for the candidate values, and the default is " + rule_text(rule) + ".");
   const bool marginal = plan_.route == fit_route::marginal_criterion;
   if (rule.kind == selection_kind::marginal_criterion) {
     // on the marginal route check_kinks() has refused these laws
@@ -122,21 +123,26 @@ void plan_check::check_selection() {
 
   plan_.candidate_count = 1;
   for (const planned_hyperparameter* h : chosen)
-    if ((plan_.candidate_count *= h->candidates) > 1'000'000)
+    if ((plan_.candidate_count *= h->candidates) > 1'000'000) {
+      double needed = 1.0;
+      for (const planned_hyperparameter* c : chosen) needed *= static_cast<double>(c->candidates);
       return refuse(code::capacity_exceeded, at,
                     "every combination of the candidates of " + std::to_string(chosen.size()) +
                         " hyperparameters is fitted, and there are more than a million",
-                    "Give fewer candidates, or the same name to hyperparameters that can be one");
+                    "Give fewer candidates, or the same name to hyperparameters that can be one",
+                    {.capacity = exceeded_capacity("candidates", needed, 1'000'000)});
+    }
   // at every candidate, without each part of the data, at the value chosen, and without the block of a grid from the data
   const bool parts = rule.kind == selection_kind::cross_validation;
   plan_.fit_count = plan_.candidate_count * (parts ? 1 + rule.folds : 1) + 1 + data_grid_;
   if (plan_.fit_count > 1000)
-    plan_.remarks.push_back("The choice among " + std::to_string(plan_.candidate_count) + " candidates takes " +
+    remark("many_fits", "The choice among " + std::to_string(plan_.candidate_count) + " candidates takes " +
                             std::to_string(plan_.fit_count) + " fits.");
   if (parts && rule.by.empty() && !in_level_.empty())
-    plan_.remarks.push_back("The model has effects by group, and the parts of the cross-validation divide the rows of a group: "
-                            "weak penalties look better than they are for a new group. The option `by` keeps a "
-                            "group together.");
+    remark("parts_divide_groups",
+           "The model has effects by group, and the parts of the cross-validation divide the rows of a group: "
+           "weak penalties look better than they are for a new group. The option `by` keeps a "
+           "group together.");
 }
 
 }  // namespace laplace::model::detail_plan

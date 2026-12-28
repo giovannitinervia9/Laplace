@@ -5,9 +5,11 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace laplace::model {
 
@@ -53,7 +55,19 @@ enum class model_error_code : int {
 
 /**
  * \ingroup model_data_table
- * \brief Where an error is, in the user's terms. An empty string or a zero means that the member does not apply.
+ * \brief What was counted against a limit, for the code `capacity_exceeded`. The codes of `counted` are listed in
+ * \ref model_error_codes.
+ */
+struct exceeded_capacity {
+  std::string counted{};  ///< What is counted, a code such as `linear_predictors`; empty: nothing.
+  double needed = std::numeric_limits<double>::quiet_NaN();  ///< The number needed; NaN when it is not known.
+  double limit = std::numeric_limits<double>::quiet_NaN();   ///< The most that there can be; NaN when it is not known.
+};
+
+/**
+ * \ingroup model_data_table
+ * \brief Where an error is, in the user's terms, and the facts that a program would otherwise read from its text.
+ * An empty string or list, or a zero, means that the member does not apply.
  */
 struct model_error_place {
   std::string parameter{};  ///< Parameter of the law.
@@ -62,6 +76,9 @@ struct model_error_place {
   std::string level{};      ///< Label of a level.
   std::int64_t row = 0;     ///< The user's row number, counted from one.
   std::string unit{};       ///< Unit to compile for a law that is not compiled in this form, as law_unit_name() gives it.
+  /// For a law that is not compiled: what the nearest compiled form of the law lacks, as codes (\ref model_error_codes).
+  std::vector<std::string> missing_parts{};
+  exceeded_capacity capacity{};  ///< For the code `capacity_exceeded`: what was counted, the number needed and the limit.
 };
 
 /**

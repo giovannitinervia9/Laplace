@@ -23,7 +23,8 @@ model_plan check(const model_description& model, const data_table& data, const f
       for (std::size_t i = 0; i < laws.size(); ++i) text += (i ? ", " : "") + detail_names::quoted(laws[i]);
     }
     throw model_validation_error({model_error(
-        model_error_code::not_compiled, {.unit = plan.law.law + "-breakpoint"}, std::move(text))});
+        model_error_code::not_compiled,
+        {.unit = plan.law.law + "-breakpoint", .missing_parts = {"break_points"}}, std::move(text))});
   }
   return plan;
 }
@@ -45,9 +46,9 @@ model_plan plan_check::make() {
   kept_ = plan_.rows;  // run() gave it away, and numbers of rows are read again below
   if (missing_ == missing_rule::keep_observed)
     if (const std::int64_t dropped = data_->rows() - static_cast<std::int64_t>(plan_.rows.size()); dropped > 0)
-      plan_.remarks.push_back(std::to_string(dropped) +
-                              (dropped == 1 ? " row has no observed component and is dropped."
-                                            : " rows have no observed component and are dropped."));
+      remark("rows_dropped", std::to_string(dropped) +
+                                 (dropped == 1 ? " row has no observed component and is dropped."
+                                               : " rows have no observed component and are dropped."));
   find_parts();
   find_rows();
   choose_step();
@@ -139,8 +140,8 @@ void plan_check::choose_form() {
       found = find();
       if (!kinks_.empty() && !law.needed.third_cumulant && !plan_.options.kink_correction) {
         plan_.options.kink_correction = kink_correction_kind::none;
-        plan_.remarks.push_back("The criterion has no cubic correction for the penalty with kinks: the law " +
-                                quoted(law.law) + " is not compiled for it.");
+        remark("no_cubic_correction", "The criterion has no cubic correction for the penalty with kinks: the law " +
+                                          quoted(law.law) + " is not compiled for it.");
       }
     }
     const compiled_form_choice& choice = *found;
@@ -156,8 +157,8 @@ void plan_check::choose_form() {
              "the expected information is asked for, and " + quoted(law.law) + " in the form " + quoted(law.form) + " has none",
              "Leave the option out");
     if (!form_serves(choice.form.form, described_form(*m_.distrib, windowed_)))
-      plan_.remarks.push_back("The law " + quoted(law.law) + " is fitted in the form " + quoted(law.form) + ": " + law.cost +
-                              ".");
+      remark("form_replaced", "The law " + quoted(law.law) + " is fitted in the form " + quoted(law.form) + ": " + law.cost +
+                                  ".");
   });
 }
 
@@ -271,10 +272,10 @@ void plan_check::remark_unequal_steps() {
               number_text(t[k]) + " to " + number_text(t[k + 1]);
     }
     if (!whole || unequal == 0) continue;
-    plan_.remarks.push_back((series.empty() ? "The steps of " + quoted(order) + " are unequal"
+    remark("unequal_steps", (series.empty() ? "The steps of " + quoted(order) + " are unequal"
                                             : std::to_string(unequal) + " series ordered by " + quoted(order) +
                                                   (unequal == 1 ? " has" : " have") + " unequal steps") +
-                            ", first " + first + ": rows are taken as neighbours in their order, whatever the time between them.");
+                                ", first " + first + ": rows are taken as neighbours in their order, whatever the time between them.");
   }
 }
 

@@ -152,6 +152,16 @@ LAPLACE_C_API int laplace_error_at(int index, laplace_error* out);
 LAPLACE_C_API const char* laplace_error_unit(int index);
 
 /** \ingroup c_interface
+ * \brief The facts of one of the errors of the calling thread as a JSON object, for a program that would otherwise read
+ * them from its text. For `LAPLACE_NOT_COMPILED`: `missing_parts`, a list of codes. For `LAPLACE_CAPACITY_EXCEEDED`:
+ * `counted`, a code, `needed` and `limit`, numbers, null when not known. The codes are in \ref model_error_codes. This
+ * function leaves the errors as they are.
+ * \param index From 0 to laplace_error_count() - 1.
+ * \return The object, valid as long as the text of laplace_last_error(); `{}` for an error without facts and for an index
+ * that is not one of an error. */
+LAPLACE_C_API const char* laplace_error_data(int index);
+
+/** \ingroup c_interface
  * \brief The name of a code, such as `unknown_name`. The names are stable, like the numbers.
  * \param code A \ref laplace_error_code.
  * \return The name; `ok` for 0, and an empty text for a number that is not a code. It is valid for the whole process. */

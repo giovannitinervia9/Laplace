@@ -170,6 +170,7 @@ int main(void) {
 
   /* only a law that is not compiled has a unit */
   CHECK(strcmp(laplace_error_unit(0), "") == 0 && strcmp(laplace_error_unit(1), "") == 0 && strcmp(laplace_error_unit(-1), "") == 0);
+  CHECK(strcmp(laplace_error_data(0), "{}") == 0 && strcmp(laplace_error_data(1), "{}") == 0 && strcmp(laplace_error_data(-1), "{}") == 0);
 
   /* reading an error badly leaves it there */
   CHECK_CODE(laplace_error_at(1, &e), LAPLACE_INVALID_ARGUMENT);

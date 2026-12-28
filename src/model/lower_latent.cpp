@@ -11,7 +11,7 @@ namespace laplace::model::detail_lowering {
 
 namespace {
 
-std::string counted(const component_description& c) {
+std::string state_count(const component_description& c) {
   return std::to_string(c.count) + (c.kind == component_kind::hidden_states ? " hidden states" : " latent classes");
 }
 
@@ -63,7 +63,7 @@ chain_plan plan_chain(const model_content& m) {
     if (m.distrib->components->count == 2) continue;
     const std::string name = "transition[" + std::to_string(move.first) + ", " + std::to_string(move.second) + "]";
     throw model_error(model_error_code::unsupported_combination, {.parameter = name},
-                      "equation of " + detail_names::quoted(name) + ": with " + counted(*m.distrib->components) +
+                      "equation of " + detail_names::quoted(name) + ": with " + state_count(*m.distrib->components) +
                           " each move is a constant in this version",
                       "Leave the equation out, or use 2 hidden states");
   }
@@ -72,12 +72,12 @@ chain_plan plan_chain(const model_content& m) {
 
 namespace {
 
-void check_limit(const component_description& c, const std::string& what, int needed, const std::string& things, int limit,
-                 const char* remedy) {
+void check_limit(const component_description& c, const char* counted, const std::string& what, int needed,
+                 const std::string& things, int limit, const char* remedy) {
   if (needed <= limit) return;
-  throw model_error(model_error_code::capacity_exceeded, {},
+  throw model_error(model_error_code::capacity_exceeded, {.capacity = exceeded_capacity(counted, needed, limit)},
                     what + " " + std::to_string(needed) + " " + things + ", " + std::to_string(c.count - 1) +
-                        " of them for the probabilities of the states, and with " + counted(c) +
+                        " of them for the probabilities of the states, and with " + state_count(c) +
                         " the engine holds " + std::to_string(limit) + " in this version",
                     remedy);
 }
@@ -85,11 +85,13 @@ void check_limit(const component_description& c, const std::string& what, int ne
 }  // namespace
 
 void check_chain_law(const component_description& c, int law) {
-  check_limit(c, "the law has", law, "parameters", 8, "Use fewer components, or a law with fewer parameters");
+  check_limit(c, "law_parameters", "the law has", law, "parameters", 8,
+              "Use fewer components, or a law with fewer parameters");
 }
 
 void check_chain_predictors(const component_description& c, int predictors) {
-  check_limit(c, "the model needs", predictors, "linear predictors", c.count > 2 ? 8 : 4,  // as in build_row_model()
+  check_limit(c, "linear_predictors", "the model needs", predictors, "linear predictors",
+              c.count > 2 ? 8 : 4,  // as in build_row_model()
               "Share a parameter between the components, or use fewer of them");
 }
 

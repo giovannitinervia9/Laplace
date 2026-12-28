@@ -115,10 +115,11 @@ void fields(A& a, common_break_point_search& v) {
 
 template <class A>
 void fields(A& a, fit_certificate& v) {
-  auto& [state, reason, stopped_by_request, route, criterion_search, coefficient_search, coefficient_curvature,
-         determinant_curvature, criterion_curvature, boundary, coefficients_at_kink, break_points, common_break_points, events,
-         starts_tried, elapsed_seconds] = v;
-  a("state", state), a("reason", reason), a("stopped_by_request", stopped_by_request), a("route", route);
+  auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
+         coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
+         break_points, common_break_points, events, starts_tried, elapsed_seconds] = v;
+  a("state", state), a("reason", reason), a("reason_code", reason_code);
+  a("stopped_by_request", stopped_by_request), a("route", route);
   a("criterion_search", criterion_search), a("coefficient_search", coefficient_search);
   a("coefficient_curvature", coefficient_curvature), a("determinant_curvature", determinant_curvature);
   a("criterion_curvature", criterion_curvature), a("boundary", boundary);
@@ -201,11 +202,11 @@ void fields(A& a, planned_options& v) {
 template <class A>
 void fields(A& a, model_plan& v) {
   auto& [route, route_reason, law, step, links, terms, hyperparameters, counts, starts, options, candidate_count,
-         fit_count, remarks, rows] = v;
+         fit_count, remarks, remark_codes, rows] = v;
   a("route", route), a("route_reason", route_reason), a("law", law), a("step", step);
   a("links", links), a("terms", terms), a("hyperparameters", hyperparameters), a("counts", counts);
   a("starts", starts), a("options", options), a("candidate_count", candidate_count), a("fit_count", fit_count);
-  a("remarks", remarks), a("rows", rows);
+  a("remarks", remarks), a("remark_codes", remark_codes), a("rows", rows);
 }
 
 // ---------------------------------------------------------------- lowering_decision.hpp

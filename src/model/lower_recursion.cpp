@@ -108,7 +108,8 @@ class recursion_reader {
                        "recursion holds " + std::to_string(predictor_limit) + ": " + std::to_string(predictors) +
                            " for the equations of the model and the parameters held" +
                            (more ? ", and 2 for the coefficients of the recursion, because one of them has an equation" : ""),
-                       more && predictors <= predictor_limit ? "Leave the coefficients constant" : "");
+                       more && predictors <= predictor_limit ? "Leave the coefficients constant" : "",
+                       exceeded_capacity("linear_predictors", predictors + more, predictor_limit));
     choose_scales();
     return std::move(r_);
   }
@@ -213,13 +214,15 @@ class recursion_reader {
     if (r_.coefficients.size() > coefficient_limit)
       refuse_recursion(model_error_code::capacity_exceeded, {}, {},
                        "the recursion has " + std::to_string(r_.coefficients.size()) + " coefficients and the engine holds " +
-                           std::to_string(coefficient_limit));
+                           std::to_string(coefficient_limit),
+                       {}, exceeded_capacity("recursion_coefficients", r_.coefficients.size(), coefficient_limit));
     std::vector<int> largest(r_.levels.size(), 0);
     for (const step_coefficient& c : r_.coefficients) largest[c.level] = std::max(largest[c.level], c.lag);
     if (const int states = std::accumulate(largest.begin(), largest.end(), 0); states > state_limit)
       refuse_recursion(model_error_code::capacity_exceeded, {}, {},
                        "the largest lags of the levels of the recursion sum to " + std::to_string(states) +
-                           " and the engine holds " + std::to_string(state_limit));
+                           " and the engine holds " + std::to_string(state_limit),
+                       {}, exceeded_capacity("recursion_states", states, state_limit));
   }
 
   // whether level `from` is moved by level `to`, directly or through others
@@ -271,10 +274,11 @@ class recursion_reader {
 }  // namespace
 
 void refuse_recursion(model_error_code code, const std::string& parameter, const std::string& part,
-                      const std::string& sentence, std::string remedy) {
+                      const std::string& sentence, std::string remedy, exceeded_capacity capacity) {
   std::string where = parameter.empty() ? "" : "recursion of " + quoted(parameter);
   if (!part.empty()) where += part == "start" ? ", start" : part == "step" ? ", terms inside the step" : ", coefficient " + quoted(part);
-  throw model_error(code, {.parameter = parameter}, where.empty() ? sentence : where + ": " + sentence, std::move(remedy));
+  throw model_error(code, {.parameter = parameter, .capacity = std::move(capacity)},
+                    where.empty() ? sentence : where + ": " + sentence, std::move(remedy));
 }
 
 std::optional<recursion_plan> plan_recursion(const model_content& m, const std::vector<lowered_parameter>& parameters,

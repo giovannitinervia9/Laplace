@@ -45,7 +45,8 @@ lowered_model lower_small_model(const model_content& model, const data_table& da
     const std::string of_mean = "equation of `mu`";
     std::string sentence = e.sentence();
     sentence = sentence.starts_with(of_mean) ? sentence.substr(of_mean.size()) : ": " + sentence;
-    throw model_error(e.code(), {.column = e.place().column}, "the equation of " + quoted(name) + sentence, e.remedy());
+    throw model_error(e.code(), {.column = e.place().column, .capacity = e.place().capacity},
+                      "the equation of " + quoted(name) + sentence, e.remedy());
   }
 }
 

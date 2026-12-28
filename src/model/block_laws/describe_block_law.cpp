@@ -105,7 +105,9 @@ structure_description lowered_correlation(const structure_description& s, std::s
 void add_block_correlation(std::vector<described_parameter>& table, structure_description& s,
                            const std::vector<std::string>& coordinates) {
   if (s.name == "graph_correlation" && coordinates.size() > static_cast<std::size_t>(detail_validate::graph_limit))
-    throw model_error(code::capacity_exceeded, {},
+    throw model_error(code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("graph_coordinates", coordinates.size(),
+                                                     detail_validate::graph_limit)},
                       "a graph correlation has at most " + std::to_string(detail_validate::graph_limit) +
                           " coordinates, and here there are " + std::to_string(coordinates.size()));
   // the parameters of the logarithm are named like those of the unrestricted correlation

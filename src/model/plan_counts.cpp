@@ -198,13 +198,14 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
   }
   plan_.step = simple ? recursion_step_choice::several_lags : recursion_step_choice::joint_levels;
   if (simple) return;
-  const auto beyond = [&](std::int64_t count, int limit, const std::string& has) {
+  const auto beyond = [&](const char* counted, std::int64_t count, int limit, const std::string& has) {
     if (count > limit)
-      refuse(code::capacity_exceeded, at, has + " " + text(count) + " and the engine holds " + text(limit));
+      refuse(code::capacity_exceeded, at, has + " " + text(count) + " and the engine holds " + text(limit), {},
+             {.capacity = exceeded_capacity(counted, count, limit)});
   };
-  beyond(coefficients, joint_coefficient_limit, "the number of its coefficients is");
-  beyond(columns, joint_coefficient_limit, "the number of columns inside its steps is");
-  beyond(states, joint_state_limit, "the sum of the largest lags of its levels is");
+  beyond("recursion_coefficients", coefficients, joint_coefficient_limit, "the number of its coefficients is");
+  beyond("recursion_columns", columns, joint_coefficient_limit, "the number of columns inside its steps is");
+  beyond("recursion_states", states, joint_state_limit, "the sum of the largest lags of its levels is");
 }
 
 // A score is the derivative in a linear predictor, which must be there and be that of one parameter.
@@ -437,7 +438,8 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
   if (parts > static_cast<std::size_t>(detail_validate::formula_input_limit))
     refuse(code::capacity_exceeded, {"equation of " + quoted(equation), equation},
            "the sum has " + text(static_cast<std::int64_t>(parts)) + " parts that are not linear in the coefficients, the linear "
-           "ones together counting as one, and the engine holds " + text(detail_validate::formula_input_limit));
+           "ones together counting as one, and the engine holds " + text(detail_validate::formula_input_limit),
+           {}, {.capacity = exceeded_capacity("formula_inputs", parts, detail_validate::formula_input_limit)});
   return v;
 }
 
@@ -598,7 +600,8 @@ void plan_check::count() {
     if (vector_ && read > vector_value_limit)
       refuse(code::capacity_exceeded, {"parameter " + quoted(rows_[k].name), rows_[k].name},
              "it reads " + text(read) + " linear predictors, and the engine holds " + text(vector_value_limit) +
-                 " for a parameter of the law of a vector");
+                 " for a parameter of the law of a vector",
+             {}, {.capacity = exceeded_capacity("parameter_predictors", read, vector_value_limit)});
   }
   using enum recursion_step_choice;
   if (chain_) {
@@ -695,7 +698,8 @@ void plan_check::count() {
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(predictors) + " linear predictors and " + holder + text(limit) + ": " + detail,
            component_count() ? "Share a parameter between the components, or use fewer of them"
-           : recursion_ && plan_.step == one_lag ? "Leave the coefficients of the recursion constant" : "");
+           : recursion_ && plan_.step == one_lag ? "Leave the coefficients of the recursion constant" : "",
+           {.capacity = exceeded_capacity("linear_predictors", predictors, limit)});
 
   // ---- nodes
   std::int64_t formulas = static_cast<std::int64_t>(sums_.size()), smooths = 0;
@@ -713,7 +717,8 @@ void plan_check::count() {
   if (!vector_ && nodes > detail_validate::node_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(nodes) + " nodes and the engine holds " + text(detail_validate::node_limit) + ": " + detail,
-           "Write a formula that is read by another inside it, or give a parameter the link `identity`");
+           "Write a formula that is read by another inside it, or give a parameter the link `identity`",
+           {.capacity = exceeded_capacity("nodes", nodes, detail_validate::node_limit)});
 
   // ---- the parameters of the law, the weights of the components included
   std::int64_t parameters = std::max(component_count() - 1, 0);
@@ -727,7 +732,8 @@ void plan_check::count() {
     refuse(code::capacity_exceeded, {},
            "the law of the response has " + text(parameters) + " parameters" +
                (component_count() ? ", the weights of the components included" : "") + ", and " +
-               (structured ? holder : "the engine holds ") + text(limit));
+               (structured ? holder : "the engine holds ") + text(limit),
+           {}, {.capacity = exceeded_capacity("law_parameters", parameters, limit)});
 
   // ---- groupings and coefficients
   std::int64_t groupings = 0;
@@ -736,7 +742,8 @@ void plan_check::count() {
   if (groupings > detail_validate::grouping_limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(groupings) + " groupings, one for each column that gives the level of a row, and the engine "
-           "holds " + text(detail_validate::grouping_limit));
+           "holds " + text(detail_validate::grouping_limit),
+           {}, {.capacity = exceeded_capacity("groupings", groupings, detail_validate::grouping_limit)});
   add_count("coefficients outside groupings", ordinary_, {});
   if (by_subject_) count_starts();
 }
@@ -769,7 +776,8 @@ void plan_check::count_starts() {
   if (starts > break_point_start_limit)
     refuse(code::capacity_exceeded, {},
            "the break-points are searched from " + text(starts) + " starts, and the limit is " + text(break_point_start_limit),
-           "Give a start for the constant of each position");
+           "Give a start for the constant of each position",
+           {.capacity = exceeded_capacity("starts", starts, break_point_start_limit)});
 }
 
 void plan_check::check_memory() {
@@ -788,7 +796,8 @@ void plan_check::check_memory() {
                "; it takes " + bytes_text(bytes) + " per thread and " + bytes_text(bytes * threads) + " on " +
                text(threads) + (threads == 1 ? " thread" : " threads") + ", above the limit of " +
                bytes_text(static_cast<double>(limit)),
-           "Declare them as effects of a grouping, reduce them, or raise `memory_limit`");
+           "Declare them as effects of a grouping, reduce them, or raise `memory_limit`",
+           {.capacity = exceeded_capacity("memory_bytes", bytes * threads, limit)});
 }
 
 }  // namespace laplace::model::detail_plan

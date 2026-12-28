@@ -1,0 +1,123 @@
+/**
+\page model_error_codes Codes of errors, certificates and remarks
+
+Some facts that a text states are also given as data, so that a program does not have to read them from the text. A code is a word of lower-case letters, with underscores. The numbers of the errors themselves are those of \ref laplace::model::model_error_code "model_error_code".
+
+## A law that is not compiled
+
+An error of code `not_compiled` has in `place().missing_parts` what the compiled form of the law that is nearest to the one asked lacks: the form with the fewest parts missing. In C the same list is the member `missing_parts` of laplace_error_data().
+
+| Code | Part |
+|---|---|
+| `law` | no form of the law is compiled |
+| `plain` | the law alone: only forms with something more are compiled |
+| `structure` | the structure of the matrix of a vector law, or of the correlation of a copula |
+| `margins` | the law of a margin of a copula |
+| `transformed` | the transformation of the variable |
+| `truncated` | constant bounds |
+| `inflated` | a point of mass added to a law |
+| `adjusted` | a point of mass in place of the probability that the law gives it |
+| `components` | the number of components |
+| `windowed` | an interval or a window for each row, as with a censored response |
+| `rows` | the passes of a model without any of the parts below |
+| `smooth_of_value` | a smooth of a value of the model |
+| `response_through_node` | a transformed response |
+| `score_recursion` | a score-driven recursion |
+| `hidden_states` | a hidden chain with this number of states |
+| `latent_classes` | this number of latent classes |
+| `third_cumulant` | the cubic correction of the criterion of a penalty with kinks |
+| `break_points` | break-points of each subject |
+
+## A limit that is exceeded
+
+An error of code `capacity_exceeded` has in `place().capacity` what was counted, the number needed and the limit. A number that is not known is NaN, and `null` in the object that laplace_error_data() gives, whose members are `counted`, `needed` and `limit`.
+
+| Code | What is counted |
+|---|---|
+| `linear_predictors` | the linear predictors of the model |
+| `parameter_predictors` | the linear predictors that one parameter of the law of a vector reads |
+| `nodes` | the nodes: links, formulas, curves and smooths of a value |
+| `law_parameters` | the parameters of the law of the response |
+| `groupings` | the columns that give the level of a row |
+| `formula_inputs` | the parameters of a formula, or the parts of a sum that are not linear in the coefficients, the linear ones together counting as one |
+| `criterion_numbers` | the hyperparameters and coefficients on the criterion |
+| `starts` | the starts of the search for break-points |
+| `candidates` | the combinations of candidate values |
+| `mass_points` | the points of mass of the law |
+| `components` | the components of the law |
+| `hidden_states` | the states of a hidden chain |
+| `response_columns` | the columns of a vector response |
+| `response_categories` | the categories of a response |
+| `graph_coordinates` | the coordinates of a graph correlation |
+| `recursion_levels` | the levels of a recursion |
+| `recursion_lags` | the largest lag of a level |
+| `recursion_states` | the sum of the largest lags of the levels |
+| `recursion_coefficients` | the coefficients of a recursion |
+| `recursion_columns` | the columns inside the steps of a recursion |
+| `basis_functions` | the functions of a basis that are not zero at one point |
+| `break_points` | the break-points at places common to all the rows |
+| `memory_bytes` | bytes of memory |
+| `simulated_values` | the draws times the rows |
+
+## The certificate of a fit
+
+`reason_code` of \ref laplace::model::fit_certificate "fit_certificate" is the cause that decides `state`; `reason` can say more. The table `summary` of the certificate has it in the row of the same name.
+
+| Code | State | Cause |
+|---|---|---|
+| `converged` | `converged` | the estimate is a maximum of what the fit maximizes |
+| `converged_with_kinks` | `converged` | the same, with a penalty whose kinks leave no standard errors |
+| `nothing_on_criterion` | `converged` | the search over the coefficients converged, and the criterion has nothing else to search |
+| `at_boundary` | `boundary` | the criterion no longer changes along a hyperparameter or a coefficient |
+| `component_at_boundary` | `boundary` | a component is empty, or a move between two states never happens |
+| `place_at_limit` | `boundary` | the place of a common break-point is the last that the search may reach |
+| `value_not_finite` | `unknown` | the function minimized has no finite value at the estimate |
+| `decrement_not_computed` | `unknown` | a decrement could not be computed at the estimate |
+| `coefficient_curvature_not_positive_definite` | `unknown` | the curvature in the coefficients is not that of a maximum |
+| `criterion_curvature_not_computed` | `unknown` | the second derivative of the criterion was not computed |
+| `criterion_curvature_not_positive_definite` | `unknown` | the second derivative of the criterion is not that of a maximum |
+| `estimates_not_determined` | `unknown` | the data do not determine some of the numbers |
+| `place_not_located` | `unknown` | the data do not locate a common break-point |
+| `stopped_by_request` | `not_converged` | the progress function asked to stop |
+| `criterion_search_not_converged` | `not_converged` | the search over the criterion |
+| `coefficient_search_not_converged` | `not_converged` | the search over the coefficients |
+| `component_unbounded` | `not_converged` | the likelihood grows without end as a component closes on one value |
+| `place_search_not_converged` | `not_converged` | the search for the places of common break-points |
+| `place_moved` | `not_converged` | the last fit moves a common break-point: the search for the places ended too early |
+| `likelihood_not_finite` | `not_converged` | break-points of each subject: the likelihood is zero or not a number |
+| `restricted_likelihood_not_computed` | `not_converged` | break-points of each subject: the restricted likelihood cannot be computed there |
+| `laplace_approximation_inexact` | `not_converged` | break-points of each subject: the approximation of the restricted likelihood is too far from it |
+| `search_not_settled` | `not_converged` | break-points of each subject: the search did not settle |
+| `not_a_maximum` | `not_converged` | break-points of each subject: the second derivatives are not those of a maximum |
+| `integral_inexact` | `not_converged` | break-points of each subject: an estimate moves when the integral is computed with more or with other points |
+| `higher_maximum_found` | `not_converged` | break-points of each subject: the search of an interval found a higher maximum again |
+
+## The remarks of a plan
+
+`remark_codes` of \ref laplace::model::model_plan "model_plan" has one code for each of `remarks`. The table `remarks` has them in the column `code`.
+
+| Code | Remark |
+|---|---|
+| `rows_dropped` | rows without any observed component are dropped |
+| `no_cubic_correction` | the criterion has no cubic correction for the penalty with kinks |
+| `form_replaced` | the law is fitted in another form than the one described |
+| `unequal_steps` | the steps of the order of a recursion are unequal |
+| `components_by_maximum_likelihood` | a law with components and nothing estimated on the criterion is fitted by maximum likelihood |
+| `components_without_minimum` | the marginal criterion of a law with components has no minimum |
+| `many_criterion_numbers` | the criterion is maximized over many numbers |
+| `slope_without_linear_term` | a change of slope in a column without a linear term |
+| `jump_place_taken_as_known` | the standard errors take the place of a jump as known |
+| `places_counted_in_criteria` | the information criteria count each place of a common break-point |
+| `restricted_likelihood` | a model with break-points of each subject is fitted by restricted likelihood |
+| `intervals_by_maximum_likelihood` | the intervals of the average positions are by maximum likelihood |
+| `subjects_by_maximum_likelihood` | a model with break-points of each subject is fitted by maximum likelihood |
+| `integral_by_points` | the integral over the effects of a subject is computed by weighted points |
+| `few_points` | the option `points` asks for fewer points than the default |
+| `few_values_by_subject` | the subjects have few different values of the column of the break-points |
+| `density_not_smooth` | the log-density is not smooth in a parameter |
+| `thresholds_can_cross` | the thresholds of an ordinal law can cross in new rows |
+| `several_starts` | the search runs from several automatic starts |
+| `default_selection_rule` | the rule that chooses among candidate values is the default one |
+| `many_fits` | the choice among candidate values takes many fits |
+| `parts_divide_groups` | the parts of the cross-validation divide the rows of a group |
+*/
