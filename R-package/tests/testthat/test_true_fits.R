@@ -612,3 +612,28 @@ test_that("effects of two equations are joined by their block alone, and laws wi
   expect_identical(h$name, c("b:sd[mu]", "b:sd[sigma]", "b:correlation"))
   expect_equal(h$estimate[2L], 0.2)
 })
+
+test_that("summary() gives the correlations of three effects two by two", {
+  skip_without_library()
+  set.seed(16)
+  e <- data.frame(x = runif(900), g = gl(45, 20))
+  u <- rnorm(45, sd = 0.5)
+  v <- 0.5 * u + rnorm(45, sd = 0.4)
+  w <- 0.6 * u + rnorm(45, sd = 0.3)
+  e$y <- rnorm(900, 1 + 2 * e$x + u[e$g] + v[e$g] * e$x, exp(-1 + w[e$g]))
+  m <- laplace_model(
+    response = y, distrib = gaussian1_distrib(),
+    formula = list(mu ~ 1 + x + random(1 + x | g, block = "u"), sigma ~ 1 + random(1 | g, block = "u"))
+  )
+  s <- summary(laplace(model = m, data = e), level = 0.9)
+  at <- match("correlations of the effects of `u`", s@lines)
+  shown <- utils::read.table(text = gsub(", ", ",", s@lines[at + 2:4], fixed = TRUE))
+  expect_identical(shown$V1, c("mu:(Intercept),mu:x", "mu:(Intercept),sigma:(Intercept)", "mu:x,sigma:(Intercept)"))
+  h <- s@hyperparameters[match(paste0("u:correlation[", 1:3, "]"), s@hyperparameters$name), ]
+  r <- tanh(h$estimate)
+  # the last one from the partial correlation given the first effect
+  expect_equal(shown$V2, c(r[1:2], r[3] * sqrt((1 - r[1]^2) * (1 - r[2]^2)) + r[1] * r[2]), tolerance = 1e-3)
+  expect_equal(shown$V3[1:2], h$se[1:2] * (1 - r[1:2]^2), tolerance = 1e-3)
+  expect_equal(shown$V4[1:2], tanh(h$estimate - qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
+  expect_equal(shown$V5[1:2], tanh(h$estimate + qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
+})

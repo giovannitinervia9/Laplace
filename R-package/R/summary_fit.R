@@ -28,7 +28,8 @@
 #' Break-point models omit `edf`.
 #' For a stationary \code{\link{hidden_markov_distrib}} model, printed output also shows the transition probability matrix.
 #' For a vector response whose correlations are the same at every row, printed output also shows the correlation of each
-#' pair of responses, with its standard error and interval.
+#' pair of responses, with its standard error and interval; so it does for the random effects of a term or of a block with
+#' three columns or more.
 #' A correlation matrix of three columns or more is estimated through numbers such as `correlation[1]`: beside each one is
 #' the pair of columns that it joins. From the third column on it is the partial correlation of the pair, given the columns
 #' named after `given`.
@@ -98,7 +99,9 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
     coefficients = written, hyperparameters = values$hyper[columns], level = level,
     lines = c(
       fit_head(object, ended), fit_blocks(object, values, function(rows) format_table_rows(rows, values)),
-      transition_lines(object), if (ended@state != "not_converged") correlation_lines(object, level, covariance), "",
+      transition_lines(object), if (ended@state != "not_converged") {
+        c(effect_correlation_lines(object, level), correlation_lines(object, level, covariance))
+      }, "",
       if (!is.null(likelihood)) utils::capture.output(print(likelihood)),
       paste("fitted in", seconds_text(ended@seconds))
     )
@@ -124,9 +127,35 @@ correlation_lines <- function(f, level, covariance) {
   }
   t <- suppressWarnings(predict(f, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
   cells <- lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names(every), end)]))
-  cells <- Map(function(x, nm) format(c(nm, trimws(format(x, digits = 4L))), justify = "right"), cells, names(cells))
-  pairs <- format(c("", sub("^correlation\\((.*)\\)$", "\\1", names(every))))
-  c("", "correlations of the responses", paste0("  ", do.call(paste, c(list(pairs), cells, sep = "  "))))
+  pair_table("correlations of the responses", sub("^correlation\\((.*)\\)$", "\\1", names(every)), cells)
+}
+
+# The correlations of the effects two by two, for each term or block with three columns or more: the rows above have the
+# numbers through which they are estimated.
+effect_correlation_lines <- function(f, level) {
+  t <- tryCatch(ask_fit(f, "correlations")$correlations, laplace_error = function(e) NULL)
+  t <- t[nzchar(t$term), ]
+  if (NROW(t) == 0L) return(NULL)
+  path <- unname(f@names$terms[term_key(t$equation, t$term)])
+  path[is.na(path)] <- t$term[is.na(path)]
+  z <- stats::qnorm((1 + level) / 2) * t$standard_error / (1 - t$estimate^2)
+  pairs <- paste0(sub("^1$", "(Intercept)", t$first), ", ", sub("^1$", "(Intercept)", t$second))
+  unlist(lapply(split(seq_along(path), factor(path, unique(path))), function(i) {
+    if (length(i) < 3L) return(NULL)
+    r <- t$estimate[i]
+    cells <- list(estimate = r, se = t$standard_error[i], lower = tanh(atanh(r) - z[i]), upper = tanh(atanh(r) + z[i]))
+    pair_table(paste0("correlations of the effects of `", path[i[1L]], "`"), pairs[i], cells, trimws(said_of_state(t$state[i])))
+  }), use.names = FALSE)
+}
+
+# A title and a line for each pair of columns.
+pair_table <- function(title, pairs, cells, said = "") {
+  cells <- Map(function(x, nm) {
+    text <- trimws(format(x, digits = 4L))
+    text[is.na(x)] <- ""
+    format(c(nm, text), justify = "right")
+  }, cells, names(cells))
+  c("", title, sub(" +$", "", paste0("  ", do.call(paste, c(list(format(c("", pairs))), cells, list(c("", said)), sep = "  ")))))
 }
 
 S7::method(print, summary_class) <- function(x, ...) {
