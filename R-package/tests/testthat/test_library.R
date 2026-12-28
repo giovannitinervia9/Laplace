@@ -101,9 +101,8 @@ test_that("an error of the library itself is caught by its class", {
   expect_match(conditionMessage(e), "`threads` is -1", fixed = TRUE)
   expect_identical(laplace:::start_library(threads = 2L), 2L)
   expect_identical(laplace:::start_library(), 2L)
-  e <- error_of(laplace:::start_library(threads = 3L))
-  expect_s3_class(e, "laplace_error_other_start")
-  expect_match(conditionMessage(e), "it is 2, and 3 are asked", fixed = TRUE)
+  expect_warning(now <- laplace:::start_library(threads = 3L), "goes on with 2 threads and not with 3", fixed = TRUE)
+  expect_identical(now, 2L)
 })
 
 test_that("the laws of the package are those of the library", {

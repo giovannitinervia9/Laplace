@@ -15,9 +15,9 @@ mu ~ 1 + time + random(1 + time + dose | patient), identity link
     sd[(Intercept)] ~ 1, log link
     sd[time] = 2
     sd[dose] ~ 1, log link
-    correlation[1] ~ 1, free coordinate
-    correlation[2] ~ 1, free coordinate
-    correlation[3] ~ 1, free coordinate
+    correlation[1] ~ 1, rhobit link, between (Intercept) and time
+    correlation[2] ~ 1, rhobit link, between (Intercept) and dose
+    correlation[3] ~ 1, rhobit link, between time and dose given (Intercept)
     nu = 4
 
 sigma ~ 1, log link

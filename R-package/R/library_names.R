@@ -124,7 +124,7 @@ paths_of_effects <- function(label, effects, in_block) {
 }
 
 # By row of the table of the hyperparameters of the library: the path in R, whether it has an equation, and whether R has
-# the precision where the library has the standard deviation.
+# the precision where the library has the standard deviation. The tables leave out the rows with `equation`.
 hyperparameter_paths <- function(table, book) {
   owner <- ifelse(nzchar(table$equation), book$terms[term_key(table$equation, table$term)], table$term)
   out <- data.frame(path = character(nrow(table)), equation = logical(nrow(table)), precision = logical(nrow(table)))
@@ -141,6 +141,11 @@ hyperparameter_paths <- function(table, book) {
       bare <- function(x) sub("^.*\\.", "", without_index(x))
       at <- which(bare(known$library) == bare(table$name[i]))
       if (length(at) != 1L) at <- NA_integer_
+    }
+    if (is.na(at) && identical(table$state[i], "held")) {
+      # one held by `fixed_distrib()`: it is part of the distrib, and the tables leave it out
+      out$equation[i] <- TRUE
+      next
     }
     if (length(at) == 0L || is.na(at)) {
       no_name("the hyperparameter `", table$name[i], "`, term `", table$term[i], "`, equation `", table$equation[i], "`,")

@@ -59,7 +59,7 @@ test_that("a block of terms, and a term that the library needs as a block", {
     c("mu:random(1 + x | g):(Intercept)[a]", "mu:random(1 + x | g):x[b]]", "sigma:random(1 | g):(Intercept)[a]")
   )
   expect_identical(
-    hyper(b, "", "u", c("mu:(Intercept).sigma", "mu:x.sigma", "sigma:(Intercept).sigma", "correlation[2]"))$name,
+    hyper(b, "", "u", c("sd[mu:(Intercept)]", "sd[mu:x]", "sd[sigma:(Intercept)]", "correlation[2]"))$name,
     c("mu:random(1 + x | g):sigma[(Intercept)]", "mu:random(1 + x | g):sigma[x]", "sigma:random(1 | g):sigma", "u:correlation[2]")
   )
   b <- names_of(mu ~ 1 + random(1 | g, subformulas = list(sigma ~ 1)))
@@ -115,7 +115,7 @@ test_that("a precision is the inverse of a squared standard deviation", {
   expect_equal(c(r$estimate, r$se, r$free_estimate, r$free_se), c(1 / 4, 2 * 0.5 / 8, -2 * log(2), 2 * 0.5 / 2))
 })
 
-test_that("a scale of `joint_penalized()` is counted in the library, and has the name of its equation in R", {
+test_that("a scale of `joint_penalized()` has the name of its equation, in the library and in R", {
   m <- laplace_model(
     response = y, distrib = gamma1_distrib(),
     formula = list(mu ~ 1 + penalized(X, block = "b"), phi ~ 1 + penalized(X, block = "b")),
@@ -123,5 +123,5 @@ test_that("a scale of `joint_penalized()` is counted in the library, and has the
   )
 
   text <- description_text(model_data(m, d, "`test()`")$model)
-  expect_match(gsub("[ \n]", "", text), '"sd[2]":{"state":"hold","value":1}', fixed = TRUE)
+  expect_match(gsub("[ \n]", "", text), '"sd[phi]":{"state":"hold","value":1}', fixed = TRUE)
 })

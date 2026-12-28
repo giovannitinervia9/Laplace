@@ -22,7 +22,8 @@ block `u`, effects of `patient`: mvstudent_t1 distrib, unstructured_matrix(),
   sd[mu:(Intercept)] ~ 1, log link
   sd[mu:time] ~ 1, log link
   sd[sigma:(Intercept)] ~ 1, log link
-  correlation[1] ~ 1, free coordinate
-  correlation[2] ~ 1, free coordinate
-  correlation[3] ~ 1, free coordinate
+  correlation[1] ~ 1, rhobit link, between mu:(Intercept) and mu:time
+  correlation[2] ~ 1, rhobit link, between mu:(Intercept) and sigma:(Intercept)
+  correlation[3] ~ 1, rhobit link, between mu:time and sigma:(Intercept) given
+      mu:(Intercept)
   nu = 4

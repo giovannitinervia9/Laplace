@@ -122,7 +122,7 @@ test_that("print() goes inside the terms, the blocks and the shared quantities",
       c(rep("intercept", 3), "x", paste0("g[", rep(c("a", "b", "c"), each = 2), "], ", c(block, "sigma:(Intercept)"))),
       c(3, 0.25, -1, 0.5, 1:6 / 10)
     ),
-    hyperparameters = hypers("", "u", c(paste0(block, ".sigma"), "sigma:(Intercept).sigma", "correlation"), c(0.3, 0.2, 0.7)),
+    hyperparameters = hypers("", "u", c(paste0("sd[", block, "]"), "sd[sigma:(Intercept)]", "correlation"), c(0.3, 0.2, 0.7)),
     certificate = ended("not_converged", "The budget of 3 iterations is spent."), plan = plan()
   ))
   expect_identical(utils::capture.output(print(f)), c(

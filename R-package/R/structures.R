@@ -446,7 +446,7 @@ correlation_parameters <- function(struct, columns) {
     if (d <= 2L) {
       c(correlation = "rhobit link")
     } else {
-      numbered_coordinates("correlation", choose(d, 2))
+      stats::setNames(pair_texts(columns), paste0("correlation[", seq_len(choose(d, 2)), "]"))
     }
   } else if (nm == "ar1_matrix") {
     c(correlation = "rhobit link")
@@ -461,6 +461,21 @@ correlation_parameters <- function(struct, columns) {
     }
   }
 }
+
+# What each number of an unstructured correlation is, in their order: the correlation of a pair of columns, and from the
+# third column on the partial correlation given the columns before the pair.
+pair_texts <- function(columns) {
+  texts <- character(0)
+  for (j in seq_along(columns)[-1L]) {
+    for (i in seq_len(j - 1L)) {
+      given <- if (i > 1L) paste0(" given ", paste(columns[seq_len(i - 1L)], collapse = ", "))
+      texts <- c(texts, paste0("rhobit link, between ", columns[i], " and ", columns[j], given))
+    }
+  }
+  texts
+}
+
+is_pair_text <- function(text) startsWith(text, "rhobit link, between ")
 
 numbered_coordinates <- function(base, n) {
   stats::setNames(rep("free coordinate", n), paste0(rep(base, n), "[", seq_len(n), "]", recycle0 = TRUE))

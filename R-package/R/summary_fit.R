@@ -27,6 +27,11 @@
 #' coefficients with respect to them.
 #' Break-point models omit `edf`.
 #' For a stationary \code{\link{hidden_markov_distrib}} model, printed output also shows the transition probability matrix.
+#' For a vector response whose correlations are the same at every row, printed output also shows the correlation of each
+#' pair of responses, with its standard error and interval.
+#' A correlation matrix of three columns or more is estimated through numbers such as `correlation[1]`: beside each one is
+#' the pair of columns that it joins. From the third column on it is the partial correlation of the pair, given the columns
+#' named after `given`.
 #'
 #' @section Usage:
 #' ```r
@@ -93,7 +98,7 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
     coefficients = written, hyperparameters = values$hyper[columns], level = level,
     lines = c(
       fit_head(object, ended), fit_blocks(object, values, function(rows) format_table_rows(rows, values)),
-      transition_lines(object), "",
+      transition_lines(object), if (ended@state != "not_converged") correlation_lines(object, level, covariance), "",
       if (!is.null(likelihood)) utils::capture.output(print(likelihood)),
       paste("fitted in", seconds_text(ended@seconds))
     )
@@ -107,6 +112,21 @@ transition_lines <- function(f) {
   names(dimnames(p)) <- NULL
   c("", "transition probabilities (row: state now, column: next state)",
     paste0("  ", utils::capture.output(print(p, digits = 4))))
+}
+
+# The correlations of the responses two by two, when they are the same at every row.
+correlation_lines <- function(f, level, covariance) {
+  if (length(response_columns(f@data$model@response)) < 2L) return(NULL)
+  what <- correlation_values()
+  every <- tryCatch(fitted(f, what = what), laplace_error = function(e) NULL)
+  if (is.null(every) || ncol(every) == 0L || any(vapply(every, function(x) anyNA(x) || diff(range(x)) > 1e-12, TRUE))) {
+    return(NULL)
+  }
+  t <- suppressWarnings(predict(f, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
+  cells <- lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names(every), end)]))
+  cells <- Map(function(x, nm) format(c(nm, trimws(format(x, digits = 4L))), justify = "right"), cells, names(cells))
+  pairs <- format(c("", sub("^correlation\\((.*)\\)$", "\\1", names(every))))
+  c("", "correlations of the responses", paste0("  ", do.call(paste, c(list(pairs), cells, sep = "  "))))
 }
 
 S7::method(print, summary_class) <- function(x, ...) {

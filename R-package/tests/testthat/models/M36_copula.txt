@@ -19,6 +19,6 @@ phi[stay] ~ 1, log link
 m[time] ~ 1 + age, log link
 
 copula: gaussian_copula, unstructured_matrix(), for cost, stay, time
-  correlation[1] ~ 1 + severity, free coordinate
-  correlation[2] ~ 1 + severity, free coordinate
-  correlation[3] ~ 1 + severity, free coordinate
+  correlation[1] ~ 1 + severity, rhobit link, between cost and stay
+  correlation[2] ~ 1 + severity, rhobit link, between cost and time
+  correlation[3] ~ 1 + severity, rhobit link, between stay and time given cost

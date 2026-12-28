@@ -319,7 +319,8 @@ auto_info <- function() {
 #' CPU execution device
 #'
 #' Builds a CPU device specification that is passed to `device` of \code{\link{laplace}} and \code{\link{check_model}}.
-#' The first fit of an R session fixes the number of threads that the package uses.
+#' The first fit of an R session fixes the number of threads. A later fit that asks for another number goes on with that
+#' of the first one, and a warning says so: restart R to change it. The estimates do not depend on the number of threads.
 #'
 #' @param threads An integer of at least `1` for the number of CPU threads, or `NULL`. If `NULL`,
 #'   `getOption("laplace.threads")` is used when set, and otherwise the session's active thread count (or the default

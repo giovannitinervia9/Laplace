@@ -228,3 +228,25 @@ test_that("the intervals of moments and quantiles", {
   expect_warning(q <- predict(counts, what = quantile_values(probabilities = 0.5), interval = confidence_interval()), "no interval for 120 rows")
   expect_true(all(is.na(q[["quantile(0.5).se"]])) && !anyNA(q[["quantile(0.5)"]]))
 })
+
+test_that("summary() names the pair of each number of a correlation, and gives the correlations two by two", {
+  e <- stats::setNames(iris, c("a", "b", "c", "d", "sp"))
+  m <- laplace_model(response = c(a, b, c, d), distrib = mvgaussian1_distrib(correlation = unstructured_matrix()), formula = list(mu ~ 1))
+  f <- laplace(model = m, data = e)
+  free <- tanh(coef(f)[paste0("correlation[", 1:6, "]:(Intercept)")])
+  r <- cor(e[1:4])
+  # each number against the partial correlation from the inverse of the matrix of its columns
+  partial <- function(...) -cov2cor(solve(r[c(...), c(...)]))[1, 2]
+  expect_equal(unname(free), c(r[1, 2], r[1, 3], partial(2, 3, 1), r[1, 4], partial(2, 4, 1), partial(3, 4, 1, 2)), tolerance = 1e-5)
+  lines <- summary(f)@lines
+  expect_true(all(c(
+    "correlation[2], rhobit link, between a and c", "correlation[6], rhobit link, between c and d given a, b"
+  ) %in% lines))
+  at <- match("correlations of the responses", lines)
+  shown <- utils::read.table(text = sub("^ *(.), (.)", "\\1\\2", lines[at + 2:7]))
+  expect_identical(shown$V1, c("ab", "ac", "bc", "ad", "bd", "cd"))
+  expect_equal(shown$V2, r[upper.tri(r)], tolerance = 1e-3)
+  expect_equal(shown$V3[1L], (1 - r[1, 2]^2) / sqrt(150), tolerance = 1e-3)
+  varying <- laplace(model = update(m, formula = list(correlation[1] ~ 1 + sp)), data = e)
+  expect_false("correlations of the responses" %in% summary(varying)@lines)
+})

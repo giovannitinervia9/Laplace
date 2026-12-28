@@ -423,10 +423,11 @@ hyper_print_rows <- function(v, path, values, indent) {
   if (length(at) == 0L) {
     return(NULL)
   }
-  state <- trimws(said_of_state(values$hyper$state[at]))
-  print_row(
-    indent, substring(values$hyper$name[at], nchar(path) + 2L), values$hyper$estimate[at], ifelse(nzchar(state), state, NA), at, "hyper"
-  )
+  names <- substring(values$hyper$name[at], nchar(path) + 2L)
+  # the two columns of each number of a correlation matrix
+  links <- vapply(names, function(nm) as.character(v$params[[nm]] %||% ""), "")
+  said <- trimws(paste(said_of_state(values$hyper$state[at]), ifelse(is_pair_text(links), links, "")))
+  print_row(indent, names, values$hyper$estimate[at], ifelse(nzchar(said), said, NA), at, "hyper")
 }
 
 coefficient_print_rows <- function(at, prefix, values, indent) {

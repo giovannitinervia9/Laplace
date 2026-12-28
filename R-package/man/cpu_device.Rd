@@ -16,7 +16,8 @@ A \code{laplace_device} object.
 }
 \description{
 Builds a CPU device specification that is passed to \code{device} of \code{\link{laplace}} and \code{\link{check_model}}.
-The first fit of an R session fixes the number of threads that the package uses.
+The first fit of an R session fixes the number of threads. A later fit that asks for another number goes on with that
+of the first one, and a warning says so: restart R to change it. The estimates do not depend on the number of threads.
 }
 \examples{
 cpu_device(threads = 4)

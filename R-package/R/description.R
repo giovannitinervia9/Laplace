@@ -755,13 +755,13 @@ coordinates_with_laws <- function(tm, coordinates, where) {
 }
 
 # With a law for each coordinate, `sigma[time]` of a term is `time.sigma` in its block.
-coordinate_hyper <- function(tm, name, root, coordinates, book, block) {
+coordinate_hyper <- function(tm, name, root, coordinates, book, block, joined = function(nm, base) paste0(nm, ".", base)) {
   columns <- tm@values$columns
   rename <- function(nm) {
     base <- without_index(nm)
     index <- if (nm == base) columns[1L] else substr(nm, nchar(base) + 2L, nchar(nm) - 1L)
     at <- match(index, columns)
-    paste0(if (is.na(at)) index else coordinates[at], ".", base)
+    joined(if (is.na(at)) index else coordinates[at], base)
   }
   c(hyper_settings(tm@values, name, book, rename, block), hyper_equations(tm@values, name, root, book, rename, block))
 }
@@ -785,6 +785,24 @@ describe_block <- function(b, book) {
   d <- b$distrib
   if (!is.null(d@values$link_nu) && !identical(d@values$link_nu, log_link())) {
     no_description(paste0("the ", link_text(d@values$link_nu), " of `nu`"), paste0("block `", b$block, "`"))
+  }
+  laws <- lapply(joined, function(j) j$term@values)
+  gaussian <- vapply(laws, function(v) {
+    v$distrib_mode == "univariate" && is_standard_gaussian(v$distrib) && length(other_links(v$distrib)) == 0L
+  }, TRUE)
+  if (d@name == "gaussian_copula" && all(gaussian)) {
+    # Gaussian effects joined by a Gaussian copula are a Gaussian vector, which the library has
+    hyper <- lapply(joined, function(j) {
+      coordinate_hyper(j$term, j$name, j$root, j$coordinates, book, b$block, function(nm, base) paste0("sd[", nm, "]"))
+    })
+    return(members(
+      by = b$grouping,
+      coordinates = lapply(unlist(lapply(joined, function(j) j$coordinates)), function(nm) list(name = nm)),
+      law = list(
+        name = "mvgaussian", structure = list(name = "scaled", correlation = describe_correlation(d@values$correlation, NULL))
+      ),
+      hyper = c(unlist(hyper, recursive = FALSE), held_settings(d@held), own)
+    ))
   }
   members(
     by = b$grouping,
@@ -819,10 +837,10 @@ describe_penalized_term <- function(tm, name, book) {
   settings <- if (is.null(joint)) {
     hyper_settings(v, name, book)
   } else {
-    # the library counts the coefficients that a block joins, and R names them by their equations
+    # both name them by the equations that the block joins, each with its own name of an equation
     hyper_settings(joint, joint$block, book, function(x) {
-      at <- match(sub("^[a-z]+\\[(.*)\\]$", "\\1", x), joint$equations)
-      if (is.na(at)) x else sub("\\[.*", paste0("[", at, "]"), x)
+      inside <- sub("^[a-z]+\\[(.*)\\]$", "\\1", x)
+      if (inside %in% names(book$equations)) sub("\\[.*", paste0("[", equation_in_library(inside, book), "]"), x) else x
     })
   }
   d <- if (is.null(joint)) v$distrib else joint$distrib

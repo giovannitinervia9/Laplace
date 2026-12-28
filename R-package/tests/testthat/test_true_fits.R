@@ -575,3 +575,40 @@ test_that("a distrib that cannot be used says so without the words of the librar
   expect_error(laplace(model = m, data = transform(d, y = y - 1)), "exists only for numbers above 0.\n  Leave out `box_cox_response()`", fixed = TRUE)
   expect_identical(convergence(laplace(model = m, data = d))@reason, "The likelihood has its maximum at the estimates.")
 })
+
+test_that("effects of two equations are joined by their block alone, and laws with held parameters print", {
+  skip_without_library()
+  set.seed(16)
+  e <- data.frame(x = runif(600), g = gl(30, 20))
+  u <- rnorm(30, sd = 0.5)
+  e$y <- rnorm(600, 1 + 2 * e$x + u[e$g], exp(-1 + (0.6 * u + rnorm(30, sd = 0.3))[e$g]))
+  m <- laplace_model(
+    response = y, distrib = gaussian1_distrib(),
+    formula = list(mu ~ 1 + x + random(1 | g, block = "u"), sigma ~ 1 + random(1 | g, block = "u"))
+  )
+  f <- laplace(model = m, data = e)
+  v <- laplace(model = update(m, blocks = joint_random(block = "u", distrib = mvgaussian1_distrib(correlation = unstructured_matrix()))), data = e)
+  expect_equal(coef(f), coef(v))
+  expect_equal(summary(f)@hyperparameters$estimate, summary(v)@hyperparameters$estimate)
+  expect_true(all(c("mu:random(1 | g):sigma", "sigma:random(1 | g):sigma", "u:correlation") %in% confint(f)$parameter))
+  held <- laplace(
+    model = laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + x + random(1 | g, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5))))
+    ),
+    data = e
+  )
+  expect_identical(summary(held)@hyperparameters$name, "mu:random(1 | g):sigma")
+  e$X <- matrix(rnorm(2400), 600, dimnames = list(NULL, letters[1:4]))
+  joined <- laplace(
+    model = laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + penalized(X, block = "b"), sigma ~ 1 + penalized(X, block = "b")),
+      blocks = joint_penalized(block = "b", distrib = mvgaussian1_distrib(correlation = unstructured_matrix()), hyper = c("sd[sigma]" = 0.2))
+    ),
+    data = e
+  )
+  h <- summary(joined)@hyperparameters
+  expect_identical(h$name, c("b:sd[mu]", "b:sd[sigma]", "b:correlation"))
+  expect_equal(h$estimate[2L], 0.2)
+})

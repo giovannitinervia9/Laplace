@@ -126,7 +126,20 @@ stored_as_double <- function(x) {
 # Starts the library, once in a session, and gives its number of threads; 0 leaves the choice to the library.
 start_library <- function(threads = 0L) {
   need_library()
-  threads <- from_library(.Call(C_start_library, as.integer(threads)))
+  asked <- as.integer(threads)
+  threads <- tryCatch(from_library(.Call(C_start_library, asked)), laplace_error_other_start = function(e) {
+    # ponytail: the library cannot change it yet; the warning goes away by itself when it can
+    running <- if (asked > 0L) tryCatch(from_library(.Call(C_start_library, 0L)), laplace_error = function(e) NULL)
+    if (is.null(running)) stop(e)
+    warning(warningCondition(
+      paste0(
+        "the fit goes on with ", running, " threads and not with ", asked,
+        ": in this version the number of the first fit holds until R is restarted. The estimates do not depend on it."
+      ),
+      class = "laplace_warning"
+    ))
+    running
+  })
   if (!isTRUE(library_state$started)) load_compiled_laws()
   library_state$started <- TRUE
   load_waiting_laws()

@@ -16,6 +16,6 @@ sd[sbp] ~ 1, log link
 sd[dbp] ~ 1, log link
 sd[chol] ~ 1, log link
 
-correlation[1] ~ 1 + sex, free coordinate
-correlation[2] ~ 1, free coordinate
-correlation[3] ~ 1 + sex, free coordinate
+correlation[1] ~ 1 + sex, rhobit link, between sbp and dbp
+correlation[2] ~ 1, rhobit link, between sbp and chol
+correlation[3] ~ 1 + sex, rhobit link, between dbp and chol given sbp

@@ -51,6 +51,11 @@ hyperparameters and of the coefficients estimated together with them, and \eqn{J
 coefficients with respect to them.
 Break-point models omit \code{edf}.
 For a stationary \code{\link{hidden_markov_distrib}} model, printed output also shows the transition probability matrix.
+For a vector response whose correlations are the same at every row, printed output also shows the correlation of each
+pair of responses, with its standard error and interval.
+A correlation matrix of three columns or more is estimated through numbers such as \code{correlation[1]}: beside each one is
+the pair of columns that it joins. From the third column on it is the partial correlation of the pair, given the columns
+named after \code{given}.
 }
 \section{Usage}{
 

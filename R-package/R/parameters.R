@@ -271,7 +271,7 @@ matrix_entries <- function(texts) {
       } else {
         inside
       }
-      free <- texts[[nm]] == "free coordinate"
+      free <- texts[[nm]] == "free coordinate" || is_pair_text(texts[[nm]])
       positive <- base %in% c("sd", "unique_sd", "precision") || (base == "loading" && texts[[nm]] == "log link")
       described_parameter(
         base, texts[[nm]],

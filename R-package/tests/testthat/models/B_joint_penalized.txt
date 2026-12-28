@@ -16,7 +16,7 @@ phi ~ 1 + penalized(X) + penalized(Z), log link
   penalized(Z): mvgaussian1 distrib, unstructured_matrix()
     mu = 0
     sd[...] ~ 1, log link
-    correlation[...] ~ 1, free coordinate
+    correlation[...] ~ 1, rhobit link, between 1 and 2
 
 block `b`, coefficients of `X`: mvgaussian1 distrib, unstructured_matrix(), for
     mu, phi
