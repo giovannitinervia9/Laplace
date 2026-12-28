@@ -585,13 +585,13 @@ struct normal_score_penalty_body {
   }
 
   /**
-   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$).
+   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$, and orders \f$(3, 0)\f$ and \f$(2, 1)\f$).
    *
    * Because \f$C\f$ is a sum over coordinates, mixed \f$\beta\f$-derivatives vanish: `J = 0` writes one scalar,
    * and `J >= 1` writes `dim()` values (the diagonal \f$\partial^J C / \partial b_k^J\f$ for \f$k = 0 \dots d - 1\f$).
    *
    * \tparam J Derivative order in \f$\beta\f$.
-   * \tparam K Derivative order in \f$\theta\f$ (\f$1 \le J + K \le 2\f$).
+   * \tparam K Derivative order in \f$\theta\f$.
    * \param st State from `theta_state()`.
    * \param beta Coefficients \f$b\f$, length `dim()`.
    * \param idx Sorted tuple of `K` hyperparameter indices (unused when `K == 0`).
@@ -602,8 +602,8 @@ struct normal_score_penalty_body {
   template <int J, int K>
   LAPLACE_HD bool criterion_term_dbeta_dk(const state_type& st, const double* beta, const int* idx, double* out,
                                           double* w) const {
-    static_assert(J >= 0 && K >= 0 && J + K >= 1 && J + K <= 2,
-                  "normal_score_penalty::criterion_term_dbeta_dk requires 1 <= J + K <= 2");
+    static_assert(J >= 0 && K >= 0 && J + K >= 1 && J + K <= (J >= 2 ? 3 : 2),
+                  "normal_score_penalty::criterion_term_dbeta_dk requires 1 <= J + K <= 2, or <3, 0> or <2, 1>");
     (void)w;
     if constexpr (K == 0) {
       need_b<J + 1>(st, beta);

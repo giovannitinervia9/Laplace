@@ -357,7 +357,7 @@ class restricted_likelihood {
     vec T(A, 0.0);
     std::vector<int> coefficients;
     for (const int a : integrated_) coefficients.push_back(a - c_.n_hyperparameters());
-    if (!c_.third_derivatives(as_view(x), coefficients, root_, T.data())) return fail();
+    c_.third_derivatives(as_view(x), coefficients, root_, T.data());
     T_ = T;
 
     vec U(p * n, 0.0);

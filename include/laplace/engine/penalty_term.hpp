@@ -319,12 +319,13 @@ class penalty_evaluator {
   }
   /**
    * \ingroup engine_inner_objective
-   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$).
+   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$,
+   * and orders \f$(3, 0)\f$ and \f$(2, 1)\f$).
    *
    * Output layout: `J = 0` writes one scalar; `J >= 1` writes `dim()` values (the diagonal).
    *
    * \param J Order in \f$\beta\f$.
-   * \param K Order in \f$\theta\f$ (\f$1 \le J + K \le 2\f$).
+   * \param K Order in \f$\theta\f$.
    * \param idx Sorted tuple of `K` indices of \f$\theta\f$.
    * \param beta `dim()` coefficients.
    * \param out Output buffer of length `1` (`J == 0`) or `dim()` (`J >= 1`).
@@ -511,7 +512,9 @@ class penalty_evaluator_of final : public penalty_evaluator {
       if (J == 0 && K == 2) return p_.template criterion_term_dbeta_dk<0, 2>(st_, beta, idx, out, scratch());
       if (J == 1 && K == 1) return p_.template criterion_term_dbeta_dk<1, 1>(st_, beta, idx, out, scratch());
       if (J == 2 && K == 0) return p_.template criterion_term_dbeta_dk<2, 0>(st_, beta, idx, out, scratch());
-      throw std::invalid_argument("penalty_evaluator: criterion_term_derivative requires 1 <= J + K <= 2");
+      if (J == 2 && K == 1) return p_.template criterion_term_dbeta_dk<2, 1>(st_, beta, idx, out, scratch());
+      if (J == 3 && K == 0) return p_.template criterion_term_dbeta_dk<3, 0>(st_, beta, idx, out, scratch());
+      throw std::invalid_argument("penalty_evaluator: criterion_term_derivative requires 1 <= J + K <= 2, or (3, 0) or (2, 1)");
     } else {
       (void)J;
       (void)K;

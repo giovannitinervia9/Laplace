@@ -1,5 +1,5 @@
-"""Second derivatives, along straight directions, of the log-density of one subject with random break-points from points
-held fixed, with mpmath at 60 digits.
+"""Second and third derivatives, along straight directions, of the log-density of one subject with random break-points from points
+held fixed, with mpmath at 80 digits.
 
 Usage (from the repository root):  python -I tools/reference/engine_break_point_points_second.py
 
@@ -78,15 +78,20 @@ def case(name, R, sets, fixed, n=6, N=7, m=4):
         for b in range(a + 1):
             s = mp.fsum(p * q * value([(p * H, along[a]), (q * H, along[b])]) for p in (1, -1) for q in (1, -1))
             second.append(s / (4 * H * H))
+    # sum over two directions r_k without theta of the third derivative along r_k twice and along each of the others
+    twice = [(uniform(n * R, 1.0), uniform(D, 1.0), [0.0] * len(law)) for _ in range(2)]
+    third = [mp.fsum(p * weight * value([(p * H, d), (q * H, r)]) for r in twice for p in (1, -1) for q, weight in ((1, 1), (0, -2), (-1, 1)))
+             / (2 * H**3) for d in along]
     fields = {"kinds": [k for k, _ in sets], "counts": [c for _, c in sets], "fixed": [float(i in fixed) for i in range(D)], "z": z, "x": x,
               "y": y, "offset": offset, "shift": shift, "log_sd": [log_sd[i] for i in law], "points": sum(points, []), "log_g": log_g,
               "along_offset": sum((d[0] for d in along), []), "along_shift": sum((d[1] for d in along), []),
-              "along_theta": sum((d[2] for d in along), []), "value": [value([])], "second": second}
+              "along_theta": sum((d[2] for d in along), []), "value": [value([])], "second": second,
+              "twice_offset": sum((d[0] for d in twice), []), "twice_shift": sum((d[1] for d in twice), []), "third": third}
     return [name + "," + f + "," + ",".join(float(v).hex() for v in values) for f, values in fields.items()]
 
 
 if __name__ == "__main__":
-    mp.mp.dps = 60
+    mp.mp.dps = 80
     lines = case("slope", 1, [(SLOPE, 1)], []) + case("jump_scale", 2, [(JUMP, 1)], []) + case("both", 1, [(BOTH, 1)], [2])
     lines += case("two_slopes_fixed", 2, [(SLOPE, 2)], [1, 3]) + case("two_sets", 2, [(SLOPE, 2), (JUMP, 1)], [0, 5])
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

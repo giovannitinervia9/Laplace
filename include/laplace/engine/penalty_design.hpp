@@ -136,8 +136,8 @@ class design_evaluator final : public penalty_evaluator {
 
   bool criterion_term_derivative(int J, int K, const int* idx, const double* beta, double* out) override {
     if (!e_->has_criterion_term()) return false;
-    if (J < 0 || K < 0 || J + K < 1 || J + K > 2)
-      throw std::invalid_argument("penalty_evaluator: criterion_term_derivative requires 1 <= J + K <= 2");
+    if (J < 0 || K < 0 || J + K < 1 || J + K > (J >= 2 ? 3 : 2))
+      throw std::invalid_argument("penalty_evaluator: criterion_term_derivative requires 1 <= J + K <= 2, or (3, 0) or (2, 1)");
     const int sz = (J == 0) ? 1 : e_->dim();
     return apply_chain(K, idx, sz, out,
                        [&](int k, const int* i, double* o) { return e_->criterion_term_derivative(J, k, i, beta, o); });

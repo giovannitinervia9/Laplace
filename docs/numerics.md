@@ -25154,3 +25154,28 @@ The kernels of the engine's headers now use LAPLACE_KERNEL_LAMBDA (core/config.h
 **Two scales of the tests were wrong.** The partials of lower order of an ordinal cell were compared with those of order 5 entry by entry, each relative to itself; where an entry cancels to 0 on one side a difference of 1.7e-17 read as 7.8e298. Each order is now compared relative to its own size. In the lasso on the slopes of a cumulative logit model the gradient is compared with differences of the criterion with a step of 1e-5, where a change of 4e-13 in the criterion, a few units of its last digit, reads as 2e-8: the card gives 2.0e-8, gcc 2.6e-9 to 8.6e-9, and the bound is 3e-8, from 1.5e-8.
 
 **Open.** The programs of the card have not been built again with the new bounds, except the ordinal cell, the kept mass and the two recursions with a zero coefficient. A model whose optimum is inside would test the stop request more sharply.
+## Third derivatives of the log-density of a subject with random break-points by weighted points (2026-12-28)
+
+**What.** `break_point_points_log_density_third()` differentiates the sum over k of the second derivatives along directions r_k, those of `break_point_points_log_density_second()`, in the offset of the predictors, in the constant part of the effects and in the parameters of their law, with the points held. `break_point_subjects::third_derivatives()` has now both routes: it is what the gradient of the restricted likelihood needs from a subject. The r_k move the coefficients of the predictor of the break-points and of their positions, and these are linear. For laws coupled by their normal scores, `criterion_term_dbeta_dk()` of the penalty has the two new orders (3, 0) and (2, 1), read from derivatives that it already kept.
+
+**How.** Two passes over the points after the weights. With q_k and phi_k the two first derivatives along r_k at a point (they differ only for an effect that hardly varies, see the second derivatives), the first pass gives their means and, at each point, c, the sum over k of the product of the two centred numbers plus the second derivative of the term. The second pass is a gradient: in every entry, the mean of the centred c times the first derivative, plus the products of the centred first derivatives with the mixed second ones, plus the third derivatives of the rows and of the law contracted with r_k twice. Its cost does not depend on the number of entries.
+
+**Against mpmath, 80 digits** (`tools/reference/engine_break_point_points_second.py`, the five designs of the second derivatives, two directions r_k, four directions of the free derivative), relative to the largest: within 1.7e-14, and within 5.5e-16 in four of the five.
+
+**Against differences of the second derivatives**, of the fourth order with a step of 1e-3, relative to the largest entry, two directions r_k: within 3.9e-9, for changes of slope and jumps, one and two break-points, random and common changes, an effect that hardly varies, and two terms with gamma effects, one of them in the logarithm of the standard deviation of the units. The new orders of the criterion term, on the penalty of three laws of its test, are within 1.3e-12 of differences of the order (2, 0), relative to the largest.
+
+**Time**, 40 subjects with 18 rows, 5 directions r_k, 4 threads, rough, because the machine was in use: 2.8 to 3.8 gradients, with 1024 and 4096 points and one or two break-points (0.05 to 0.31 s).
+
+**What it is for.** The restricted likelihood by weighted points, which stays refused for now. Its gradient was measured before these derivatives were written, with differences of the exact second derivatives, against merged histories, which give the exact criterion with one break-point (40 subjects, 18 rows about 0.56 apart, two samples, three choices of the points). Largest error of the part that the integrated coefficients add to the gradient, in standard deviations of the estimates, each taken as at most 1:
+
+| standard deviation of the position | slope, 4096 points | slope, 16384 | jump, 4096 | jump, 16384 |
+| --- | --- | --- | --- | --- |
+| 1.00 | 0.006 | 0.004 | 0.002 | 0.001 |
+| 0.50 | 0.016 | 0.003 | 0.002 | 0.001 |
+| 0.25 | 0.018 | 0.015 | 0.002 | 0.001 |
+| 0.10 | 0.082 | 0.061 | 0.019 | 0.010 |
+| 0.05 | 0.209 | 0.081 | 0.465 | 0.200 |
+
+Whole searches, two choices of the points for each number of points, against the same search by merged histories: the 24 with jumps, simulated with 0.5, 0.25 and 0.1, settle within 0.035 standard deviations; of those with a change of slope, the 16 on samples whose estimated standard deviation of the position is 0.17 or more settle within 0.21 (4096 points) and 0.08 (16384); on two samples with 0.11 and 0.06, where the criterion is nearly flat in it, 6 of 8 settle, up to 0.67 away in that entry and within 0.05 in the others.
+
+**Open.** The covariance matrix of the estimates needs the fourth derivatives. Two break-points and other laws were not in the measurement above.
