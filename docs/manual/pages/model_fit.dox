@@ -37,7 +37,7 @@ The CMake target is `Laplace::fit`. The program also links `Laplace::catalogue` 
 |---|---|
 | `marginal_criterion` | minimizes the \ref engine_marginal_laplace "Laplace marginal criterion" over the hyperparameters and the coefficients on the criterion; the other coefficients are those that minimize the penalized log-likelihood for these values |
 | `penalized_likelihood` | minimizes minus the log-likelihood plus the penalties over all the coefficients that are not held |
-| `break_points` | maximizes the likelihood with the effects of the subjects integrated numerically, over the hyperparameters and all shared coefficients (\ref model_break_points "Fitting a model with break-points") |
+| `break_points` | maximizes the likelihood with the effects of the subjects integrated numerically, over the hyperparameters and all shared coefficients; with the method `marginal_laplace` it integrates the coefficients of the location too (\ref model_break_points "Fitting a model with break-points") |
 
 With break-points at places common to all the rows the route is one of the first two, and the places are found before the fit described here (\ref model_break_points).
 

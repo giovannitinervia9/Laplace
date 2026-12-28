@@ -33,7 +33,7 @@ namespace {
 constexpr char file_magic[8] = {'L', 'A', 'P', 'L', 'F', 'I', 'T', '\0'};
 // To raise when a member of fitted_model_data, or of what it holds, is added, removed or changes its meaning. Only this
 // format is read.
-constexpr std::uint32_t file_format = 5;
+constexpr std::uint32_t file_format = 6;
 constexpr std::size_t preamble_bytes = 24;
 
 std::string utf8_path(const std::filesystem::path& path) {

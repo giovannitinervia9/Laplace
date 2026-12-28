@@ -318,7 +318,7 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   for (const fitted_model_data* d : {&s, &l}) {
     if (d->certificate.state == certificate_state::not_converged)
       throw not_comparable(std::string("the fit of the ") + (d == &s ? "smaller" : "larger") + " model has not converged");
-    if (d->criterion.kind == criterion_kind::marginal_likelihood)
+    if (d->plan.route == fit_route::break_points)
       throw not_comparable("a likelihood ratio test of models with break-points of each subject is not in this version");
   }
   need_same_rows(s, l, "the two models");

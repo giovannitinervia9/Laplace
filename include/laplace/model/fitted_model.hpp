@@ -92,6 +92,11 @@ struct break_point_integration {
   /// The standard error of the log-likelihood that comes from the points.
   double log_likelihood_error = std::numeric_limits<double>::quiet_NaN();
   std::vector<std::string> few_points;  ///< the subjects with too few effective points, whose log-likelihood may be wrong
+  /// The error of the Laplace approximation of the restricted log-likelihood, estimated by random draws of the integrated
+  /// coefficients; NaN by maximum likelihood, as the two numbers below.
+  double laplace_error = std::numeric_limits<double>::quiet_NaN();
+  double laplace_error_deviation = std::numeric_limits<double>::quiet_NaN();  ///< the standard error of `laplace_error`
+  double laplace_effective_share = std::numeric_limits<double>::quiet_NaN();  ///< the effective share of those draws
 };
 
 /// \ingroup model_fits
@@ -154,7 +159,9 @@ struct fitted_likelihood {
 enum class criterion_kind {
   penalized_likelihood,  ///< minus the log-likelihood plus the penalties
   laplace_marginal,      ///< minus the logarithm of the marginal likelihood by the Laplace approximation
-  marginal_likelihood    ///< minus the logarithm of the likelihood with the effects of the subjects integrated out numerically
+  marginal_likelihood,   ///< minus the logarithm of the likelihood with the effects of the subjects integrated out numerically
+  /// `marginal_likelihood` with the coefficients that feed the location integrated too, by the Laplace approximation
+  restricted_likelihood
 };
 
 /// \ingroup model_fits

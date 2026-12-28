@@ -608,7 +608,8 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   s.model = build(s.lowered);
 
   s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
-  if (plan.route == fit_route::break_points)
+  const bool by_subject = plan.route == fit_route::break_points;
+  if (by_subject && options.method != fit_method::marginal_laplace)
     for (int c = 0; c < s.lowered.spec.n_global; ++c)
       if (s.roles[static_cast<std::size_t>(c)]) s.roles[static_cast<std::size_t>(c)] = on_criterion;
   if (common) {
@@ -617,7 +618,8 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   }
   for (std::size_t c = 0; c < s.roles.size(); ++c) {
     if (!s.roles[c]) s.fixed.push_back(static_cast<int>(c));
-    if (s.roles[c] == on_criterion) s.on_criterion.push_back(static_cast<int>(c));
+    const bool shared = by_subject && static_cast<int>(c) < s.lowered.spec.n_global;
+    if (s.roles[c] == on_criterion || (shared && s.roles[c])) s.on_criterion.push_back(static_cast<int>(c));
   }
   const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty() ||
                          (plan.options.selection && plan.options.selection->kind == selection_kind::marginal_criterion);

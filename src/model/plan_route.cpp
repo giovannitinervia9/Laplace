@@ -105,12 +105,14 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     refuse(code::contradictory_statement, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
            "its coefficients are put on the criterion, and the options ask for the penalized likelihood, which has none");
 
-  if (by_subject_ && !penalized &&
+  if (by_subject_ && !penalized && !(restricted() && location) &&
       (term.assigned_role == integrated ||
        std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == integrated; })))
     refuse(code::not_applicable, {"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name},
-           "with a break-point term the effects of the subjects are integrated and every other coefficient is estimated by maximum "
-           "likelihood",
+           restricted() ? "the restricted likelihood of a model with a break-point term integrates only the coefficients that feed the "
+                          "location"
+                        : "with a break-point term the effects of the subjects are integrated and every other coefficient is estimated by "
+                          "maximum likelihood",
            "Leave the role out");
 
   // single coefficients first, those with one role together
@@ -147,7 +149,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
   if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);
   if (penalized) return add_role(t.equation, name, integrated, has_law, others);
-  if (by_subject_) return add_role(t.equation, name, on_criterion, of_likelihood, others);
+  if (by_subject_ && !restricted()) return add_role(t.equation, name, on_criterion, of_likelihood, others);
   if (likelihood) return add_role(t.equation, name, integrated, "the penalized likelihood has no criterion", others);
   if (location) return add_role(t.equation, name, integrated, "it feeds a location", others);
   add_role(t.equation, name, on_criterion, why, others);
@@ -501,8 +503,11 @@ void plan_check::choose_route() {
   if (by_subject_) {
     plan_.route = fit_route::break_points;
     plan_.route_reason = "a break-point term" + (groupings_.empty() ? "" : " with effects of " + quoted(*groupings_.begin()));
-    if (options_.method)
-      refuse(code::not_applicable, {"option `method`"}, "a model with a break-point term is fitted by maximum likelihood", "Leave it out");
+    if (options_.method == fit_method::penalized_likelihood)
+      refuse(code::not_applicable, {"option `method`"},
+             "a model with a break-point term is fitted by maximum likelihood, or by restricted likelihood with `marginal_laplace`",
+             "Leave it out");
+    if (restricted()) check_restricted_likelihood();
     add_count("numbers on the criterion", estimated_ + on_criterion_, {});
     return remark_break_points();
   }
@@ -592,9 +597,37 @@ void plan_check::remark_common_break_points() {
                           "one break-point more is not compared by a likelihood ratio with its usual law.");
 }
 
+// The engine computes it by merged histories only, and says so itself of the law of the effects. It takes two break-points too;
+// the model layer does not yet.
+void plan_check::check_restricted_likelihood() {
+  int count = 0;
+  for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
+  std::string why;
+  if (count > 1)
+    why = "with " + std::to_string(count) + " break-points it is not in this version";
+  else if (entry_->name != "gaussian1" || weights_)
+    why = std::string("with ") + (weights_ ? "weights" : "the law " + quoted(entry_->name)) +
+          " the effects of a subject are integrated by weighted points, and by points it is not reliable where the standard deviation "
+          "of a position is small";
+  if (!why.empty())
+    refuse(code::unsupported_combination, {"option `method`"},
+           "the restricted likelihood takes one break-point of each subject, the law `gaussian1` and no weights: " + why,
+           "Leave `method` out: the model is then fitted by maximum likelihood");
+}
+
 void plan_check::remark_break_points() {
-  plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
-                          "comparable with the marginal criterion of a model without break-points.");
+  if (restricted()) {
+    plan_.remarks.push_back("The fit is by restricted likelihood: after a fit by maximum likelihood the coefficients that feed the location "
+                            "are integrated too, by the Laplace approximation. Its log-likelihood is comparable only with that of a "
+                            "model that integrates the same coefficients.");
+    const break_point_fit_settings used = options_.break_points.value_or(break_point_fit_settings{});
+    if (used.intervals && !std::holds_alternative<engine::wald_statistic>(used.interval.statistic))
+      plan_.remarks.push_back("The intervals of the average positions are by maximum likelihood; those of `wald_statistic` are by "
+                              "restricted likelihood.");
+  } else {
+    plan_.remarks.push_back("The fit is by maximum likelihood in the coefficients that the subjects share: its log-likelihood is not "
+                            "comparable with the marginal criterion of a model without break-points.");
+  }
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
   // what the engine's exact route does not take, or takes more slowly than the points

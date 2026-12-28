@@ -60,7 +60,9 @@ struct fitted_model_data {
   std::vector<double> x;                              // the coordinates
   std::vector<double> u;                              // the numbers on the criterion: hyperparameters, then coordinates
   std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
-  std::vector<int> on_criterion;                      // the coordinates in `u`
+  // The coordinates in `u`, in increasing order. With break-points of each subject they are those that the subjects share,
+  // also where the restricted likelihood integrates them: their covariance is then joint with the hyperparameters.
+  std::vector<int> on_criterion;
   std::vector<char> at_kink;                          // by coordinate
   std::vector<char> closed;                           // by coordinate: those of a component that has closed
   std::vector<double> criterion_hessian;              // in `u`, by columns; empty when it was not computed

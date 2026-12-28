@@ -68,7 +68,8 @@ constexpr auto names_of(likelihood_kind) {
 constexpr auto names_of(criterion_kind) {
   return std::array{LAPLACE_ENUM_NAME(criterion_kind, penalized_likelihood),
                     LAPLACE_ENUM_NAME(criterion_kind, laplace_marginal),
-                    LAPLACE_ENUM_NAME(criterion_kind, marginal_likelihood)};
+                    LAPLACE_ENUM_NAME(criterion_kind, marginal_likelihood),
+                    LAPLACE_ENUM_NAME(criterion_kind, restricted_likelihood)};
 }
 
 #undef LAPLACE_ENUM_NAME
@@ -386,13 +387,17 @@ std::vector<named_result_table> certificate_tables(const fit_certificate& certif
   out.push_back({"at_kink", result_table({{"coefficient", coefficients_at_kink}})});
   out.push_back({"events", certificate_events_table(events)});
   if (break_points) {
-    const auto& [merged_histories, no_histories, points, numerical_error, log_likelihood_error, few_points] = *break_points;
+    const auto& [merged_histories, no_histories, points, numerical_error, log_likelihood_error, few_points, laplace_error,
+                 laplace_error_deviation, laplace_effective_share] = *break_points;
     summary_builder integration;
     integration.add_number("merged_histories", flag(merged_histories));
     integration.add_text("no_histories", no_histories);
     integration.add_number("points", static_cast<double>(points));
     integration.add_number("numerical_error", numerical_error);
     integration.add_number("log_likelihood_error", log_likelihood_error);
+    integration.add_number("laplace_error", laplace_error);
+    integration.add_number("laplace_error_deviation", laplace_error_deviation);
+    integration.add_number("laplace_effective_share", laplace_effective_share);
     out.push_back({"integration", integration.finish()});
     out.push_back({"few_points", result_table({{"subject", few_points}})});
   }

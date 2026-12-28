@@ -288,3 +288,29 @@ TEST_CASE("validation of break-points: the equations are constant within a subje
   CHECK_THROWS_WITH_AS(validate(m, same_table()), doctest::Contains("column `h` must have one value in each level of `g`"),
                        model_validation_error);
 }
+
+TEST_CASE("plan of break-points: the restricted likelihood asked for by name") {
+  fit_options asked{.method = fit_method::marginal_laplace};
+  const model_plan p = plan_before_units(gaussian(one() + breaks()), asked);
+  CHECK(p.route == fit_route::break_points);
+  CHECK(roles(p) == std::vector<std::string>{"mu: intercept -> integrated", "mu.change[1]: intercept -> integrated",
+                                             "mu.position[1]: intercept -> integrated", "mu.position[1]: random(g) -> integrated",
+                                             "sigma: intercept -> criterion"});
+  CHECK(count_of(p, "numbers on the criterion") == 2);
+  CHECK(p.remarks.at(0).starts_with("The fit is by restricted likelihood"));
+  CHECK(p.remarks.at(1).starts_with("The intervals of the average positions are by maximum likelihood"));
+  CHECK_NOTHROW(plan_before_units(gaussian(one() + linear_term("z").role(integrated) + breaks()), asked));
+
+  model_description other = with_law("count", named_distrib("poisson"));
+  other.parameter("mu") = one() + linear_term("x") + breaks();
+  check_refused(gaussian(one() + breaks(2)), code::unsupported_combination, "with 2 break-points it is not in this version", asked);
+  check_refused(other, code::unsupported_combination,
+                "with the law `poisson` the effects of a subject are integrated by weighted points", asked);
+  model_description scale = gaussian(one() + breaks());
+  scale.parameter("sigma") = intercept_term().role(integrated);
+  check_refused(scale, code::not_applicable, "integrates only the coefficients that feed the location", asked);
+
+  asked.break_points = break_point_fit_settings{.interval = {laplace::engine::wald_statistic{}, 0.95, 30}};
+  CHECK(std::ranges::none_of(plan_before_units(gaussian(one() + breaks()), asked).remarks,
+                             [](const std::string& r) { return r.starts_with("The intervals of"); }));
+}

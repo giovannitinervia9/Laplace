@@ -71,7 +71,10 @@ struct full_data {
   }
 };
 
-lm::model_description full_model() {
+// `on_criterion`: the slope of the position does not enter the integral of the restricted likelihood
+lm::model_description full_model(bool on_criterion = false) {
+  auto slope = lm::linear_term("w");
+  if (on_criterion) slope.role(lm::coordinate_role::on_criterion);
   lm::model_description m;
   auto u = m.effects("u", {.by = "id", .size = 3});
   u.law(lm::mvgaussian_distrib(lm::diagonal_structure()));
@@ -80,7 +83,7 @@ lm::model_description full_model() {
                       lm::break_point_term("z", {.kind = lm::slope_and_jump_change})
                           .change(lm::intercept_term())
                           .jump(lm::intercept_term() + u[2])
-                          .position(lm::intercept_term() + lm::linear_term("w") + u[3]);
+                          .position(lm::intercept_term() + slope + u[3]);
   return m;
 }
 
@@ -232,6 +235,26 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
     const double mu_hand = b0 + b1 * d.z[i] + u1 + chg * std::max(d.z[i] - psi, 0.0) + (d.z[i] > psi ? jmp : 0.0);
     check_close("row mu " + std::to_string(i), rows.numbers("mu")[i], mu_hand, 1e-14);
   }
+
+  // by restricted likelihood, with the slope of the position on the criterion
+  lm::fit_options asked = opt;
+  asked.method = lm::fit_method::marginal_laplace;
+  const lm::fitted_model r = lm::fit(full_model(true), d.table(), asked);
+  CAPTURE(r.certificate().reason);
+  REQUIRE(r.certificate().state == lm::certificate_state::converged);
+  p.fit.criterion = le::break_point_criterion::restricted_likelihood;
+  p.fit.on_criterion = {6};
+  const lm::break_point_solution by_hand = solver(p);
+  REQUIRE(by_hand.fit.converged);
+  REQUIRE(by_hand.fit.integrated == std::vector<int>{0, 1, 3, 4, 5});
+  check_close("restricted log-likelihood", r.log_likelihood().value, by_hand.fit.criterion_value, 1e-12);
+  for (std::size_t c = 0; c < 7; ++c) {
+    check_close("restricted coef " + std::to_string(c), r.coefficient_table().numbers("estimate")[c], by_hand.fit.estimate[3 + c], 1e-12);
+    check_close("restricted coef se " + std::to_string(c), r.coefficient_table().numbers("standard_error")[c],
+                by_hand.fit.standard_error[3 + c], 1e-12);
+    CHECK(r.coefficient_table().text("role")[c] == (c == 2 || c == 6 ? "on_criterion" : "integrated"));
+  }
+  check_close("its error", r.certificate().break_points->laplace_error, by_hand.fit.laplace_error, 1e-12);
 }
 
 TEST_CASE("fit: break-point model drops an unused level of the grouping") {

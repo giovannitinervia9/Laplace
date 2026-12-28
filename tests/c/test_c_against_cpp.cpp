@@ -103,7 +103,7 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
   if (expected.selection()) CHECK(number_named(t, "summary", "chosen_row") == expected.selection()->chosen_row + 1);
   laplace_tables_free(t);
   t = ask(fit, "{\"format\": 1, \"ask\": \"certificate\"}", nullptr);
-  CHECK(rows_of(t, "integration") == (expected.certificate().break_points ? 5 : 0));
+  CHECK(rows_of(t, "integration") == (expected.certificate().break_points ? 8 : 0));
   laplace_tables_free(t);
   t = ask(fit, "{\"format\": 1, \"ask\": \"likelihood\"}", nullptr);
   const double value = column_of(t, "likelihood", "value").numbers[0];

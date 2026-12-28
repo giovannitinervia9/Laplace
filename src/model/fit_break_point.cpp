@@ -10,10 +10,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <iterator>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -104,7 +106,7 @@ void place_estimates(const fit_setup& s, const break_point_solution& r, fit_outc
 
   o.at_kink.assign(C + G * W, 0);
   o.starts_tried = static_cast<int>(r.fit.maxima.size());
-  o.value = -r.fit.log_likelihood;
+  o.value = -r.fit.criterion_value;
   for (const int entry : r.fit.undetermined)
     if (entry >= static_cast<int>(H)) o.undetermined.push_back(entry - static_cast<int>(H));
 
@@ -159,8 +161,40 @@ void add_changes(fit_setup& s, const break_point_solution& r, const numbers& x) 
   engine::attach_law(s.model, *form.form.operations);
 }
 
+std::string two_digits(double v) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%.2g", v);
+  return text;
+}
+
+bool is_restricted(const break_point_solution& r) {
+  return r.fit.criterion == engine::break_point_criterion::restricted_likelihood && !r.fit.integrated.empty();
+}
+
+// Whether the engine integrates the coefficients that the plan says; the roles are of the description, and the engine reads
+// the columns.
+void check_integrated(const fit_setup& s) {
+  const lowered_model& low = s.lowered;
+  std::set<int> read;  // by the predictor of a term, or by a constant of a break-point
+  std::set<int> predictors;
+  for (const lowered_break_point& b : low.break_points) {
+    predictors.insert(b.predictor);
+    for (const lowered_break_point_constant& c : b.constants) read.insert(c.coordinate);
+  }
+  for (const engine::design_entries& e : low.spec.design)
+    if (predictors.contains(e.predictor)) read.insert(e.coefficient.begin(), e.coefficient.end());
+  for (const int c : s.on_criterion)
+    if (s.roles[static_cast<std::size_t>(c)] == integrated && !read.contains(c)) {
+      const lowered_coordinate& at = low.coordinates[static_cast<std::size_t>(c)];
+      throw model_error(model_error_code::unsupported_combination, {.parameter = at.equation, .term = at.term},
+                        "the restricted likelihood integrates only the coefficients of the equation of the break-point, and not " +
+                            coordinate_text(at),
+                        "Give it the role `on_criterion`");
+    }
+}
+
 fit_certificate break_point_certificate(const fit_setup& s, const break_point_solution& r, const fit_outcome& o,
-                                        const criterion_covariance& w, const break_point_fit_settings& used) {
+                                        const criterion_covariance& w, const break_point_fit_settings& used, bool asked_restricted) {
   const lowered_grouping& subjects = s.lowered.groupings.front();
   const auto names = [&](const std::vector<int>& list) {
     std::string text = "the subjects ";
@@ -188,6 +222,13 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
   bp.points = r.fit.n_points;
   bp.numerical_error = r.fit.numerical_error;
   bp.log_likelihood_error = r.fit.log_likelihood_error;
+  const bool restricted = is_restricted(r);
+  const bool checked = restricted && !(r.fit.stopped && !r.fit.converged);
+  if (checked) {
+    bp.laplace_error = r.fit.laplace_error;
+    bp.laplace_error_deviation = r.fit.laplace_error_se;
+    bp.laplace_effective_share = r.fit.laplace_effective_share;
+  }
   for (const int g : r.fit.doubtful) bp.few_points.push_back(subjects.levels[static_cast<std::size_t>(g)]);
   c.break_points = std::move(bp);
 
@@ -207,6 +248,25 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
   if (r.fit.sent_on > 0)
     c.events.push_back({certificate_event_kind::fallback, "interval_found_higher_maximum", 1,
                         "The search of an interval found a higher maximum than the starts, and the fit went on from it."});
+
+  const std::string off = "By " + std::to_string(r.fit.laplace_draws) + " random draws the Laplace approximation of the restricted "
+                          "log-likelihood is off by " + two_digits(r.fit.laplace_error) + " (standard error " +
+                          two_digits(r.fit.laplace_error_se) + ")";
+  const std::string by_likelihood = " This happens where the data hardly determine the standard deviation of a position: compare with "
+                                    "the fit by maximum likelihood, without the option `method`.";
+  const bool too_far = checked && !(std::fabs(r.fit.laplace_error) <= 0.5);
+  if (checked && !too_far && std::fabs(r.fit.laplace_error) > 0.1)
+    c.events.push_back({certificate_event_kind::inexact_integral, "restricted_likelihood_inexact", 1,
+                        off + ", above 0.1." + by_likelihood});
+  else if (checked && !too_far && r.fit.laplace_effective_share < 0.1)
+    c.events.push_back({certificate_event_kind::inexact_integral, "restricted_likelihood_inexact", 1,
+                        "The check of the restricted likelihood is not reliable: only " + two_digits(r.fit.laplace_effective_share) +
+                            " of its random draws carry the value." + by_likelihood});
+  // the search by maximum likelihood comes first, and what it says stands when it did not end well
+  const bool given_up = asked_restricted && r.fit.criterion != engine::break_point_criterion::restricted_likelihood;
+  if (given_up)
+    c.events.push_back({certificate_event_kind::fallback, "restricted_likelihood_not_computed", 1,
+                        "The restricted likelihood was not maximized: the estimates and the criterion are those of maximum likelihood."});
 
   const auto no_standard_errors = [&] {
     for (std::size_t a = 0; a < r.fit.standard_error.size(); ++a) {
@@ -237,6 +297,12 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         "The likelihood is zero or not a number" + who +
             ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
             "at its rows.");
+  } else if (given_up && !r.fit.search_ends.empty()) {
+    say(not_converged, "The search of the restricted likelihood ended where it cannot be computed." + by_likelihood);
+  } else if (too_far) {
+    say(not_converged, off + ", above the limit of 0.5." + by_likelihood);
+  } else if (restricted && !r.fit.settled) {
+    say(not_converged, "The search of the restricted likelihood did not settle." + by_likelihood);
   } else if (!r.fit.settled && !too_few_points) {
     say(not_converged, "The search did not settle after " + std::to_string(r.fit.rounds) +
                            " choices of the points. Raise the option `iteration_budget`, or use fewer effects by subject.");
@@ -281,15 +347,17 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
       }
     }
     say(unknown, "The data do not determine these numbers: " + listed(what) + ".");
+  } else if (given_up) {
+    say(not_converged, "The restricted likelihood cannot be computed at the estimates of maximum likelihood." + by_likelihood);
   } else if (!r.fit.converged) {
     say(not_converged,
         "The search of an interval found a higher maximum again. Give more `places` in the option `break_points`.");
   } else if (!r.fit.at_limit.empty()) {
     texts what;
     for (const boundary_coordinate& b : o.boundary) what.push_back(b.owner + ", " + quoted(b.name));
-    say(boundary, "The likelihood no longer changes along: " + listed(what) + ".");
+    say(boundary, std::string(restricted ? "The restricted likelihood" : "The likelihood") + " no longer changes along: " + listed(what) + ".");
   } else {
-    say(converged, "The likelihood has a maximum at the estimate.");
+    say(converged, std::string(restricted ? "The restricted likelihood" : "The likelihood") + " has a maximum at the estimate.");
   }
   return c;
 }
@@ -366,11 +434,13 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
       double se = nan, lo = nan, hi = nan;
       std::string lo_state = "not_computed", hi_state = "not_computed";
       if (iv != r.fit.levels.end()) {
-        se = trusted ? iv->standard_error : nan;
         lo = iv->lower.value;
         hi = iv->upper.value;
         lo_state = limit_state_text(iv->lower.state);
         hi_state = limit_state_text(iv->upper.state);
+      }
+      if (iv != r.fit.levels.end() && iv->criterion == r.fit.criterion) {
+        se = trusted ? iv->standard_error : nan;
       } else if (trusted && r.fit.covariance_root.size() == A * A) {
         const bool any_undetermined = std::ranges::any_of(r.fit.undetermined, [&](int a) {
           return a >= 0 && static_cast<std::size_t>(a) < A && w[static_cast<std::size_t>(a)] != 0.0;
@@ -396,6 +466,9 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
                "the equation.";
       if (iv != r.fit.levels.end() && (iv->lower.from_inflection || iv->upper.from_inflection))
         note += (note.empty() ? "" : " ") + std::string("The score interval ends where the profile stops being convex.");
+      if (iv != r.fit.levels.end() && iv->criterion != r.fit.criterion)
+        note += (note.empty() ? "" : " ") + std::string("The interval is by maximum likelihood") +
+                (avg < lo || avg > hi ? ", and the estimate by restricted likelihood is outside it." : ".");
 
       b_eq.push_back(b.equation);
       b_term.push_back(b.term);
@@ -504,7 +577,14 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
       }
     }
 
+    const bool restricted = options.method == fit_method::marginal_laplace;
     p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one by merged histories
+    if (restricted) {
+      check_integrated(*s);
+      p.fit.criterion = engine::break_point_criterion::restricted_likelihood;
+      for (const int c : s->on_criterion)
+        if (s->roles[static_cast<std::size_t>(c)] == on_criterion) p.fit.on_criterion.push_back(c);
+    }
     p.fit.last_points = used.points;
     p.fit.first_points = std::min(p.fit.first_points, used.points);
     p.fit.search_points = std::min(p.fit.search_points, used.points);
@@ -528,6 +608,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
           case engine::break_point_stage::check: phase = fit_phase::break_point_check; break;
           case engine::break_point_stage::limits: phase = fit_phase::break_point_limits; break;
           case engine::break_point_stage::intervals: phase = fit_phase::break_point_intervals; break;
+          case engine::break_point_stage::restricted: phase = fit_phase::break_point_search; break;
         }
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         try {
@@ -552,10 +633,10 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     o.conditional = conditional_log_likelihood(s->model, o.x);
     const criterion_covariance w = covariance_of(*s, solution, o);
     d.criterion.options = d.plan.options;
-    d.criterion.kind = criterion_kind::marginal_likelihood;
+    d.criterion.kind = is_restricted(solution) ? criterion_kind::restricted_likelihood : criterion_kind::marginal_likelihood;
     d.criterion.value = o.value;
     d.conditional_log_likelihood = o.conditional;
-    d.certificate = break_point_certificate(*s, solution, o, w, used);
+    d.certificate = break_point_certificate(*s, solution, o, w, used, restricted);
     write_tables(*s, o, w, d);
     write_break_points(*s, p.terms, solution, d.certificate.state != certificate_state::not_converged, d);
     keep_for_later(d, *s, o, w, data.rows());
@@ -566,6 +647,12 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
       throw model_error(model_error_code::capacity_exceeded, {},
                         "the points of the subjects take more than the option `memory_limit` allows",
                         "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
+    if (text.find("restricted likelihood") != std::string::npos) {  // the engine's reason is between brackets
+      const std::size_t from = text.find("(") + 1, to = text.find(")", from);
+      throw model_error(model_error_code::unsupported_combination, {},
+                        "the restricted likelihood is computed by merged histories only, which do not take " + text.substr(from, to - from),
+                        "Leave `method` out: the model is then fitted by maximum likelihood");
+    }
     throw_engine_refusal(text, s ? &s->lowered : nullptr, d.plan.rows);
   } catch (const std::logic_error& e) {
     if (thrown) std::rethrow_exception(thrown);
@@ -576,7 +663,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
 }  // namespace detail_fit
 
 void refuse_break_points(const fitted_model_data& f, const std::string& what, const std::string& remedy) {
-  if (f.criterion.kind == criterion_kind::marginal_likelihood)
+  if (f.plan.route == fit_route::break_points)
     throw model_error(model_error_code::not_applicable, {},
                       what + " is not available for a model with a break-point term in this version", remedy);
 }

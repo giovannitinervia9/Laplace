@@ -44,7 +44,7 @@ struct fit_setup {
   compiled_form_request form_request;
   engine::row_model model;
   std::vector<std::optional<coordinate_role>> roles;  // by coordinate; none: held
-  std::vector<int> on_criterion;                      // the coordinates on the criterion, in increasing order
+  std::vector<int> on_criterion;                      // as in fitted_model_data
   std::vector<int> fixed;                             // the coordinates held
   std::vector<int> counted;                           // of those, the places of jumps that the determinant of the criterion counts
   std::vector<numbers> starts;                        // of the coordinates: one, or several for a recursion

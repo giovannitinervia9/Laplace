@@ -271,10 +271,11 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
     bool exists = true, with_u = joint, integrated = false;
     for (const auto& [j, a] : rows[i]) {
       const auto& role = f.roles[static_cast<std::size_t>(j)];
-      if (role == coordinate_role::on_criterion) with_u = true;  // where its weight is zero too: one kind for all the rows
+      const bool in_u = std::ranges::binary_search(f.on_criterion, j);
+      if (in_u) with_u = true;  // where its weight is zero too: one kind for all the rows
       if (a == 0.0 || !role) continue;
       exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
-      if (role == coordinate_role::integrated) integrated = true;
+      if (!in_u) integrated = true;
     }
     if (!exists || (with_u && f.mode_derivative.empty())) continue;
     if (integrated && !curvature && !no_curvature) try {
@@ -300,8 +301,8 @@ covariance_kind error_kind(const fitted_model_data& f, std::optional<covariance_
   if (asked == covariance_kind::with_criterion_uncertainty)
     refuse_break_points(f, "a standard error with the uncertainty of the numbers on the criterion",
                         "Ask for the covariance of kind `conditional`");
-  return asked.value_or(f.criterion.kind == criterion_kind::marginal_likelihood ? covariance_kind::conditional
-                                                                                : covariance_kind::with_criterion_uncertainty);
+  return asked.value_or(f.plan.route == fit_route::break_points ? covariance_kind::conditional
+                                                                : covariance_kind::with_criterion_uncertainty);
 }
 
 }  // namespace detail_fit

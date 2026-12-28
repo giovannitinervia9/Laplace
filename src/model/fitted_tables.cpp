@@ -392,8 +392,8 @@ std::vector<result_table> probability_tables(const lowered_model& lowered, const
 }  // namespace
 
 void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_covariance& w, fitted_model_data& d) {
-  const covariance_kind kind = d.criterion.kind == criterion_kind::marginal_likelihood
-                                   ? covariance_kind::conditional : covariance_kind::with_criterion_uncertainty;
+  const covariance_kind kind = d.plan.route == fit_route::break_points ? covariance_kind::conditional
+                                                                       : covariance_kind::with_criterion_uncertainty;
   table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged, kind};
   t.read_coordinates();
   d.decisions = s.lowered.decisions;
@@ -476,7 +476,7 @@ const std::vector<lowering_decision>& fitted_model::lowering_decisions() const {
 
 fitted_likelihood fitted_model::log_likelihood() const {
   if (data_->criterion.kind == criterion_kind::laplace_marginal) return {likelihood_kind::marginal, -data_->criterion.value};
-  if (data_->criterion.kind == criterion_kind::marginal_likelihood)
+  if (data_->plan.route == fit_route::break_points)
     return {likelihood_kind::marginal_numerical, -data_->criterion.value};
   return {likelihood_kind::conditional, data_->conditional_log_likelihood};
 }

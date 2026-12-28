@@ -245,7 +245,7 @@ TEST_CASE("certificate_tables: every member of a filled fit_certificate") {
       {"u", "sd[1]", 0.0, 1},
   };
   cert.coefficients_at_kink = {"x1", "x2"};
-  cert.break_points = lm::break_point_integration{false, "two break-points", 512, 0.25, 0.125, {"s3", "s9"}};
+  cert.break_points = lm::break_point_integration{false, "two break-points", 512, 0.25, 0.125, {"s3", "s9"}, 0.0625, 0.03125, 0.75};
   cert.events = {
       {lm::certificate_event_kind::fallback, "expected_step", 2, "used expected curvature"},
       {lm::certificate_event_kind::inexact_integral, "ep_kink", 1, "used expectation propagation"},
@@ -261,9 +261,10 @@ TEST_CASE("certificate_tables: every member of a filled fit_certificate") {
   {
     const lm::result_table& integration = tables[6].table;
     CHECK(integration.text("name") ==
-          texts{"merged_histories", "no_histories", "points", "numerical_error", "log_likelihood_error"});
-    CHECK(integration.text("text") == texts{"", "two break-points", "", "", ""});
-    check_numbers(integration.numbers("number"), numbers{0.0, missing, 512.0, 0.25, 0.125});
+          texts{"merged_histories", "no_histories", "points", "numerical_error", "log_likelihood_error", "laplace_error",
+                "laplace_error_deviation", "laplace_effective_share"});
+    CHECK(integration.text("text") == texts{"", "two break-points", "", "", "", "", "", ""});
+    check_numbers(integration.numbers("number"), numbers{0.0, missing, 512.0, 0.25, 0.125, 0.0625, 0.03125, 0.75});
     CHECK(tables[7].table.text("subject") == texts{"s3", "s9"});
   }
 

@@ -139,6 +139,7 @@ class plan_check : public detail_validate::model_check {
   void choose_likelihood();
   void choose_route();
   void check_kinks();
+  void check_restricted_likelihood();
   void remark_break_points();
   void remark_common_break_points();
   void remark_slopes_without_line();
@@ -162,6 +163,8 @@ class plan_check : public detail_validate::model_check {
   bool recursion_ = false, chain_ = false, classes_ = false, vector_ = false, box_cox_ = false, weights_ = false;
   bool windowed_ = false;                      // the response is censored or has limits by row
   bool by_subject_ = false;                    // a break-point term has a place for each subject
+  // with break-points of each subject: the coefficients that feed the location are integrated too
+  bool restricted() const { return by_subject_ && options_.method == fit_method::marginal_laplace; }
   bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
   int formulas_ = 0, value_smooths_ = 0;
 

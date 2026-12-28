@@ -74,6 +74,7 @@ double marginal_count(const fitted_model_data& d) {
   for (const penalized_block& b : d.penalties.blocks)
     for (const std::vector<int>& copy : b.replicates)
       for (const int j : copy) counted[static_cast<std::size_t>(j)] = 0;
+  for (const int j : d.on_criterion) counted[static_cast<std::size_t>(j)] = 0;  // in `u`
   return static_cast<double>(d.u.size()) + static_cast<double>(std::ranges::count(counted, 1));
 }
 
@@ -141,7 +142,7 @@ result_table detail_fit::information_criteria(const fitted_model_data& d, std::o
     name.push_back(criterion), likelihood.push_back(l), count.push_back(degrees), value.push_back(price * degrees - 2.0 * l);
   };
   const double bic = std::log(m), places = detail_fit::places_without_coefficient(d);
-  if (d.criterion.kind != criterion_kind::marginal_likelihood) {
+  if (d.plan.route != fit_route::break_points) {
     const coefficient_counts k = counts_of(d);
     const double l = d.conditional_log_likelihood;
     add("conditional_aic", l, total(k.given_u) + places, 2.0);

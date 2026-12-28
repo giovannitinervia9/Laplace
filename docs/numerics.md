@@ -24995,3 +24995,23 @@ No fit failed. Over all the 28 lines together the time is 1.38 times that of bef
 **What.** The search of a likelihood ratio limit holds the average position at trial values. Where the root of the ratio is within 0.05 of its target it added a last step, (target - r) r / slope, with the slope of the profile at that value. With a jump whose position hardly varies among the subjects the profile is nearly flat between the rows and rises in steps at them, so the slope can be almost 0 and the step of any length and sign.
 
 **The case.** 8 subjects of 8 rows, one jump, seed 1007, the standard deviation of the position going to 0, estimate 5.49: the lower limit came back as 1.9e6, with the state `found`. **Now** the step is taken only when it is shorter than a quarter of the distance from the estimate; where it is longer the limit is the fitted value itself, and `likelihood_ratio` is the one measured there. The lower limit of the case is 4.496, the upper one 5.657 as before. A quarter is ten times the length of the step where the root of the ratio grows in proportion to the distance, so an ordinary limit does not change.
+
+## The restricted likelihood of a break-point of each subject in a fitted model (2026-12-27)
+
+**What.** `src/model/fit_break_point.cpp`: with the method `marginal_laplace` a model with one break-point of each subject is fitted by the restricted likelihood of `fit_break_points()`.
+
+**How it is checked.** 24 subjects of 10 rows with one jump at a random position. The likelihood is a sum of normal probabilities. Its maximum and its second derivatives in base, change and position, by central differences, give the Laplace approximation without the engine. The standard errors are the inverse of those second derivatives plus the movement of the three coefficients with the two numbers on the criterion. A second model, with three random effects and a slope of the position on the criterion, is compared with the engine's solver called by hand.
+
+**What it says** (gcc, 4 threads and 1). Restricted log-likelihood within 1.5e-9 relative, coefficients within 7.0e-9, standard errors within 3.7e-6 for the integrated coefficients and 7.7e-5 for the two on the criterion, where the differences have a step of 0.02. The estimate is within 0.003 standard errors of the maximum. By hand and by the model the numbers are equal.
+
+**Where it does not hold.** Three groups of 12 samples, with random positions of standard deviation 1:
+
+| Subjects, rows of each | Mean change | Converged | of them with an error above 0.1 | Boundary | Not converged |
+|---|---|---|---|---|---|
+| 24, 10 | 0.35 | 8 | 2 | 1 | 3 |
+| 24, 10 | 0.6 | 11 | 0 | 0 | 1 |
+| 8, 8 | 1 | 10 | 2 | 0 | 2 |
+
+Of the six that did not converge, three did not settle and three had an error of the approximation of -0.53, -4.8 and -5.4. When the engine took these derivatives by differences the counts were the same; the last two samples ended where the criterion cannot be computed, and the values of the others moved by less than 1e-3.
+
+**Open.** Two break-points are refused, although the engine takes them by merged histories; the effects integrated by weighted points are refused, as in the engine. The intervals by likelihood ratio stay those of maximum likelihood.

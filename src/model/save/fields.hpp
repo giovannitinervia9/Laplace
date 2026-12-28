@@ -47,7 +47,7 @@ namespace laplace::model {
 constexpr certificate_state last_of(certificate_state) { return certificate_state::unknown; }
 constexpr certificate_event_kind last_of(certificate_event_kind) { return certificate_event_kind::flat_start; }
 constexpr fit_route last_of(fit_route) { return fit_route::break_points; }
-constexpr criterion_kind last_of(criterion_kind) { return criterion_kind::marginal_likelihood; }
+constexpr criterion_kind last_of(criterion_kind) { return criterion_kind::restricted_likelihood; }
 constexpr coordinate_role last_of(coordinate_role) { return coordinate_role::on_criterion; }
 constexpr hyper_state last_of(hyper_state) { return hyper_state::candidates; }
 constexpr recursion_step_choice last_of(recursion_step_choice) { return recursion_step_choice::several_states; }
@@ -98,9 +98,12 @@ void fields(A& a, boundary_coordinate& v) {
 
 template <class A>
 void fields(A& a, break_point_integration& v) {
-  auto& [merged_histories, no_histories, points, numerical_error, log_likelihood_error, few_points] = v;
+  auto& [merged_histories, no_histories, points, numerical_error, log_likelihood_error, few_points, laplace_error,
+         laplace_error_deviation, laplace_effective_share] = v;
   a("merged_histories", merged_histories), a("no_histories", no_histories), a("points", points);
   a("numerical_error", numerical_error), a("log_likelihood_error", log_likelihood_error), a("few_points", few_points);
+  a("laplace_error", laplace_error), a("laplace_error_deviation", laplace_error_deviation);
+  a("laplace_effective_share", laplace_effective_share);
 }
 
 template <class A>
