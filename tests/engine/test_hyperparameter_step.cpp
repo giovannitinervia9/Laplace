@@ -88,9 +88,11 @@ TEST_CASE("outer step: a coefficient of an explanatory variable has no bound, wh
   CHECK(std::abs(a.point(1)) > 500.0);
   CHECK(std::abs(a.point(1) / b.point(1) - 1000.0) <= 0.01);
 
-  // with a bound of 5 on that coefficient the search uses its whole budget on the way
+  // with a bound of 5 on that coefficient, and of 1 on every modified step, the search uses its whole budget on the way
   criterion bounded = g.with_design(1.0, 5.0);
-  const auto c = le::fit_marginal(bounded, vec({0.0, 0.0, 0.0, 0.0})).optimizer;
+  lo::newton_optimizer<> fixed;
+  fixed.modified_step_growth = 1.0;
+  const auto c = le::fit_marginal(bounded, vec({0.0, 0.0, 0.0, 0.0}), fixed).optimizer;
   CHECK(c.status == lo::optimizer_status::iteration_budget);
   CHECK(c.value > a.value + 1.0);
 }

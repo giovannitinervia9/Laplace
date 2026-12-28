@@ -250,6 +250,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   optimizers::newton_optimizer<> inner, outer;
   inner.stop_rule.tolerance = o.inner_tolerance;
   outer.stop_rule.tolerance = o.outer_tolerance;
+  outer.modified_step_growth = 1.0;  // hyperparameters are logarithms: a longer step on a flat criterion ends at another boundary
   if (options.iteration_budget) outer.max_iterations = *options.iteration_budget;
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = progress.trace(fit_phase::criterion_search);

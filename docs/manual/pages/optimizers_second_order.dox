@@ -21,7 +21,7 @@ The trust-region method minimizes a \ref laplace::optimizers::curvature_objectiv
 
 ## Choosing between them
 
-On quadratics of condition number up to \f$10^{12}\f$, Newton's method takes one iteration because the full Newton step reaches the minimizer at once, whereas the trust region takes 5 trials from the default radius \f$1\f$ while expanding to reach it. On Brown badly scaled, where the Hessian turns indefinite after the first step, the trust region adapts its radius and converges in 31 trials, whereas Newton's method takes 184 iterations under its default cap on the modified direction. Both methods leave a saddle point and reach a local minimum even when started with zero gradient.
+On quadratics of condition number up to \f$10^{12}\f$, Newton's method takes one iteration because the full Newton step reaches the minimizer at once, whereas the trust region takes 5 trials from the default radius \f$1\f$ while expanding to reach it. On Brown badly scaled, where the Hessian turns indefinite after the first step, the trust region adapts its radius and converges in 31 trials, whereas Newton's method takes 12 iterations as its bound on the modified direction grows (184 with the bound fixed at \f$1\f$). Both methods leave a saddle point and reach a local minimum even when started with zero gradient.
 
 ## Accuracy and cost
 
@@ -33,8 +33,8 @@ The figures below were measured with gcc on one thread and the default decrement
 | extended Rosenbrock, \f$n = 100\f$ | 23 | 55 | 23 | 45 |
 | Powell singular | 12 | 25 | 12 | 25 |
 | Beale | 6 | 15 | 6 | 12 |
-| Brown badly scaled | 184 | 375 | 31 | 63 |
-| helical valley | 14 | 31 | 8 | 16 |
+| Brown badly scaled | 12 | 25 | 31 | 63 |
+| helical valley | 14 | 34 | 8 | 16 |
 | Wood | 41 | 102 | 44 | 83 |
 | quadratic, \f$n = 10\f$, condition number \f$\kappa = 10^2\f$ | 1 | 3 | 5 | 11 |
 | quadratic, \f$\kappa = 10^6\f$ | 1 | 3 | 5 | 11 |

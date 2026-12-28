@@ -183,6 +183,7 @@ void place_common_break_points(fit_setup& s, const model_plan& plan, const fit_o
   const fit_outcome tolerances;
   o.inner.stop_rule.tolerance = options.inner_tolerance.value_or(tolerances.inner_tolerance);
   o.outer.stop_rule.tolerance = options.outer_tolerance.value_or(tolerances.outer_tolerance);
+  o.outer.modified_step_growth = 1.0;  // as in maximize_marginal()
   if (options.iteration_budget) o.inner.max_iterations = o.outer.max_iterations = o.round_limit = *options.iteration_budget;
   o.configure = [&](engine::law_criterion& c) {
     if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);

@@ -16,11 +16,16 @@
 // v_1 with the sign that makes g' v_1 <= 0 (a direction of negative
 // curvature, which leaves a saddle where g' v_1 = 0). The length of this
 // direction is set by the floor, not by the curvature of the objective, so
-// it is scaled down to a largest component of max_modified_step (default 1;
-// without such a cap a line search spent 15 to 23 backtracks per iteration
-// on an indefinite criterion, and on the test battery the cap of 1 saves
-// iterations on Beale, helical valley, Wood and Rosenbrock from (0, 1) but
-// costs 184 iterations against 5 on Brown badly scaled). Where g' d
+// it is scaled down to a largest component of at most a bound, which starts
+// at max_modified_step (default 1; without a bound a line search spent 15 to
+// 23 backtracks per iteration on an indefinite criterion, and Beale, helical
+// valley, Wood and Rosenbrock from (0, 1) take more iterations). The bound is
+// multiplied by modified_step_growth (default 4) after a step cut to it and
+// accepted whole, and by the step length after a step of this branch that the
+// line search shortened, never below max_modified_step: with the bound fixed
+// at 1 (growth 1) a minimum far away in the units of x cost one iteration per
+// unit (Brown badly scaled 184 iterations, 12 now). A Newton step, taken where H
+// has a Cholesky factor, is never cut by this bound. Where g' d
 // is not negative (g = 0 at a saddle) the step along the negative curvature
 // is accepted on f(x + s d) - f(x) <= c1 s^2 d' H d / 2, halving s.
 //
@@ -259,7 +264,11 @@ concept factorized_curvature_objective = curvature_objective<O> && requires(O& o
  * curvature (Moré and Sorensen, 1979), which moves the point off a saddle even
  * when \f$g^\top v_1 = 0\f$. Because \f$\omega\f$, not the objective curvature,
  * sets the length of this modified direction, \f$d\f$ is scaled down so that
- * \f$\max_i |d_i|\f$ is at most `max_modified_step`. If the eigendecomposition
+ * \f$\max_i |d_i|\f$ is at most a bound that starts at `max_modified_step` in
+ * every run. A step cut to the bound and accepted at \f$s = 1\f$ multiplies the
+ * bound by `modified_step_growth`; a modified step accepted at \f$s < 1\f$
+ * multiplies it by \f$s\f$, never below `max_modified_step`. A Newton step is
+ * not subject to this bound. If the eigendecomposition
  * fails, the direction falls back to \f$-g\f$ scaled down so that
  * \f$\max_i |d_i|\f$ is at most \f$1\f$.
  *
@@ -304,18 +313,19 @@ concept factorized_curvature_objective = curvature_objective<O> && requires(O& o
  * | `max_value_evaluations` | \f$10^5\f$ | Value-evaluation budget checked before each step |
  * | `max_step` | \f$+\infty\f$ | Upper bound on \f$\max_i \lvert d_i \rvert\f$ for any search direction |
  * | `eigen_floor` | \f$10^{-8}\f$ | Relative eigenvalue floor \f$\eta\f$ when \f$H\f$ has no Cholesky factor |
- * | `max_modified_step` | \f$1\f$ | Upper bound on \f$\max_i \lvert d_i \rvert\f$ for an eigenvalue-modified direction |
+ * | `max_modified_step` | \f$1\f$ | Starting and smallest bound on \f$\max_i \lvert d_i \rvert\f$ for an eigenvalue-modified direction |
+ * | `modified_step_growth` | \f$4\f$ | Factor of that bound after a step cut to it and accepted whole; \f$1\f$ keeps the bound fixed |
  * | `trace` | empty | Optional `optimizer_trace` callback called at every new point with value, gradient, decrement, and accepted step length |
  *
  * Measured with gcc on one thread and the default decrement tolerance
  * \f$10^{-6}\f$, setting `max_step` to \f$5\f$ or to
  * \f$10^3 \max(1, \max_i |x_{0,i}|)\f$ ends Brown badly scaled on the budget
  * of 200 iterations, and \f$5\f$ costs Wood 58 iterations instead of 41. With
- * `max_modified_step` equal to \f$1\f$ against no cap, Beale takes 6 iterations
+ * the default bound against no bound, Beale takes 6 iterations
  * against 14, helical valley 14 against 21, Wood 41 against 57, Rosenbrock from
- * \f$(0, 1)\f$ 2 against 22, and Brown badly scaled 184 against 5. On Brown
+ * \f$(0, 1)\f$ 2 against 22, and Brown badly scaled 12 against 5. On Brown
  * badly scaled, the first step reaches a point where \f$H\f$ is indefinite, and
- * the capped direction then moves \f$x_2\f$ by \f$0.0025\f$ per iteration.
+ * with the bound fixed at \f$1\f$ (`modified_step_growth` equal to \f$1\f$) the run takes 184 iterations.
  *
  * ### Report and statuses
  *
@@ -358,8 +368,8 @@ concept factorized_curvature_objective = curvature_objective<O> && requires(O& o
  * from \f$(1, 0)\f$ by the negative-curvature step, and also reaches a minimum
  * from the saddle \f$(0, 0)\f$ itself by the second-order search. Rosenbrock
  * from \f$(0, 1)\f$, where \f$H\f$ is indefinite, converges in 2 iterations,
- * and Brown badly scaled converges in 184 iterations under the default cap of
- * \f$1\f$. A refused trial value is backtracked and the run converges: on
+ * and Brown badly scaled converges in 12 iterations under the default growing
+ * bound. A refused trial value is backtracked and the run converges: on
  * \f$x - \log x\f$ from \f$10\f$, the first Newton step goes to \f$-80\f$ and
  * is shortened by the line search.
  *
@@ -432,11 +442,19 @@ struct newton_optimizer {
   double eigen_floor = 1e-8;
   /**
    * \ingroup optimizers_second_order
-   * \brief Maximum component magnitude allowed for an eigenvalue-modified direction (default \f$1\f$).
+   * \brief Maximum component magnitude allowed for an eigenvalue-modified direction at the start of a run, and the smallest value of that bound (default \f$1\f$).
    */
-  // largest component of a direction from the eigen route, whose length is set
-  // by the floor and not by the curvature
+  // starting bound on the largest component of a direction from the eigen
+  // route, whose length is set by the floor and not by the curvature
   double max_modified_step = 1.0;
+  /**
+   * \ingroup optimizers_second_order
+   * \brief Factor of the bound on an eigenvalue-modified direction after a bounded step accepted whole (default \f$4\f$; \f$1\f$ keeps the bound at `max_modified_step`).
+   */
+  // the bound in use starts at max_modified_step in every run, is multiplied by
+  // this factor after a step cut to it and accepted at s = 1, and by s after a
+  // step of the eigen route accepted at s < 1, never below max_modified_step
+  double modified_step_growth = 4.0;
   /**
    * \ingroup optimizers_second_order
    * \brief Sparse curvature: relative lower bound \f$\delta / \gamma\f$, \f$\gamma = \max_j |H_{jj}|\f$, of the scale \f$D = \operatorname{diag}(\max(|H_{jj}|, \delta))\f$ of the shift, and the floor \f$H + \delta I\f$ through which the decrement is read after the shift (never a step) (default \f$10^{-8}\f$).
@@ -511,6 +529,7 @@ struct newton_optimizer {
       return report;
     }
 
+    double modified_cap = max_modified_step;  // the bound in use on a direction of the eigen route
     for (int k = 0;; ++k) {
       // the Newton step and the decrement at x
       // the factor of H: the objective's own when it hands one over (factorized_curvature_objective)
@@ -576,7 +595,7 @@ struct newton_optimizer {
       }
 
       bool eigen_step = false;
-      if constexpr (dense) eigen_step = !newton_step && eigen.compute(H, g, eigen_floor, max_modified_step, d);
+      if constexpr (dense) eigen_step = !newton_step && eigen.compute(H, g, eigen_floor, modified_cap, d);
       if (!newton_step && !eigen_step) {
         // no usable curvature: steepest descent with a largest component of 1
         for (int i = 0; i < n; ++i) d(i) = -g(i);
@@ -586,6 +605,8 @@ struct newton_optimizer {
       if constexpr (component_step_objective<O>) {
         detail::cap_components(objective, d);
       }
+      // cut to the bound of the eigen route, and not further by another one
+      const bool at_modified_cap = eigen_step && detail::max_abs(d) >= modified_cap * (1.0 - 1e-12);
 
       line_search_result s = line_search.search(objective, x, f, g, d, 1.0, x_trial);
       if constexpr (dense) {
@@ -628,6 +649,8 @@ struct newton_optimizer {
       }
       report.iterations = k + 1;
       last_step = s.step;
+      if (at_modified_cap && s.step >= 1.0) modified_cap *= modified_step_growth;
+      if (eigen_step && s.step < 1.0) modified_cap = std::max(max_modified_step, modified_cap * s.step);
     }
 
     report.point = x, report.value = f, report.gradient = g;

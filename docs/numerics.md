@@ -6256,7 +6256,9 @@ with floor = 1e-8 max|w_i| (an eigenvalue modification, Nocedal and Wright
 2006, section 3.4), plus a unit step along v_1 with g' v_1 <= 0 when
 w_1 < -floor (a direction of negative curvature, More and Sorensen 1979); that
 direction is scaled down to a largest component of `max_modified_step` = 1,
-because its length is set by the floor and not by the curvature. Where
+because its length is set by the floor and not by the curvature (since
+2026-12-27 the bound starts there and grows: "The bound on a modified Newton
+step grows"). Where
 g' d = 0 (g = 0 at a saddle) the step is accepted on the second-order decrease
 f(x + s d) - f(x) <= c1 s^2 d' H d / 2, halving s. Every direction is then
 scaled down to a largest component of `max_step` (Dennis and Schnabel's
@@ -6346,13 +6348,13 @@ exploded start (gamma about 5e303); now scaled. At an exact stationary point
 <= 0.
 
 **Chosen** (Giovanni, 2026-11-15): the defaults above (max_step unbounded,
-max_modified_step 1, floor 1e-8, the negative-curvature step, decrement NaN
+max_modified_step 1 (fixed until 2026-12-27, when it became the start of a
+growing bound), floor 1e-8, the negative-curvature step, decrement NaN
 without a Cholesky factor, subproblem in the eigenbasis, initial radius 1,
 max_iterations 200 for Newton and 1000 trial steps for the trust region,
 1e5 value evaluations).
 
-**Open.** The cap of 1 on the modified direction is in the units of x and
-costs Brown badly scaled 37 times its iterations. The trust region takes an
+**Open.** The trust region takes an
 eigendecomposition at every accepted point where the Newton step does not
 fit; at n = 100 it is 1.3 times slower than Newton for the same iterations.
 
@@ -25179,3 +25181,54 @@ The kernels of the engine's headers now use LAPLACE_KERNEL_LAMBDA (core/config.h
 Whole searches, two choices of the points for each number of points, against the same search by merged histories: the 24 with jumps, simulated with 0.5, 0.25 and 0.1, settle within 0.035 standard deviations; of those with a change of slope, the 16 on samples whose estimated standard deviation of the position is 0.17 or more settle within 0.21 (4096 points) and 0.08 (16384); on two samples with 0.11 and 0.06, where the criterion is nearly flat in it, 6 of 8 settle, up to 0.67 away in that entry and within 0.05 in the others.
 
 **Open.** The covariance matrix of the estimates needs the fourth derivatives. Two break-points and other laws were not in the measurement above.
+
+## The bound on a modified Newton step grows (2026-12-27)
+
+**What.** Where H has no Cholesky factor, `newton_optimizer` takes a direction from the eigendecomposition of H and scales it down to a largest component of at most a bound. The bound was `max_modified_step` = 1 for the whole run. Now it starts at `max_modified_step` in every run; a step cut to it and accepted at step length 1 multiplies it by `modified_step_growth` (default 4), and a modified step that the line search shortened to s < 1 multiplies it by s, never below `max_modified_step`. `modified_step_growth` = 1 gives the fixed bound. A Newton step, taken where H has a Cholesky factor, was never cut by this bound and still is not; a sparse H, which has no eigendecomposition here, is not concerned.
+
+**Why.** A bound of 1 is in the units of the coordinates. Where the minimum is thousands of units away and H is indefinite on the way, a run moves by one unit per iteration and ends on its budget of 200.
+
+**The factor on the fits where the problem was found.** Gaussian with one factor, 3, 4 and 6 variables, 200 units, one explanatory variable in each mean, 12 samples, 11 configurations of the units and of the unique variances: 396 fits, at most 200 iterations. Under the bound of 1, 62 do not converge.
+
+| growth | 1 (fixed) | 2 | 4 | 10 |
+|---|---|---|---|---|
+| fits that converge, of 396 | 334 | 392 | 392 | 393 |
+| evaluations of f per fit | 121 | 29 | 27 | 25 |
+| the same, over the 334 fits that converge with every factor | 69.0 | 23.5 | 22.3 | 22.4 |
+| of these 334, fits with more evaluations than under the bound of 1 | - | 14 | 12 | 16 |
+| largest ratio of evaluations (from 18) | - | 2.06 (37) | 2.11 (38) | 2.33 (42) |
+
+No fit that converges is lost, and none ends at a larger objective. Example: 6 variables whose units grow up to a ratio of 1e4. The bound of 1 stops at 200 iterations and 401 evaluations with an objective of 7125.31; growth 4 converges in 12 iterations and 26 evaluations at 6935.04.
+
+**The factor on fits that did not choose it**, from random starts far from the solution, at most 200 iterations for the first three: the Student t with location, scale and shape estimated, a mixture of two Gaussians, a logistic curve with 4 parameters (40 fits each), and the marginal criterion of a Poisson and of a negative binomial model with random effects (20 fits each).
+
+| growth | 1 (fixed) | 2 | 4 | 10 |
+|---|---|---|---|---|
+| Student t: converge; evaluations per fit | 22; 238 | 40; 37 | 40; 32 | 40; 33 |
+| mixture | 17; 274 | 28; 145 | 25; 169 | 26; 159 |
+| logistic curve | 23; 219 | 35; 81 | 36; 65 | 36; 64 |
+| Poisson, outer search | 20; 13.4 | 20; 12.3 | 20; 12.5 | 20; 12.8 |
+| negative binomial, outer search | 20; 18.4 | 20; 16.9 | 20; 17.9 | 20; 17.9 |
+| all 160: converge | 102 | 143 | 141 | 142 |
+| converge under the bound of 1 and not here | - | 4 | 4 | 2 |
+| converge at a larger objective than another factor finds | 0 | 0 | 0 | 1 |
+| largest ratio of evaluations | - | 1.71 | 1.89 | 2.11 |
+
+The four fits lost with 4 are three mixtures (two of them also with 2 and 10) and one curve (also with 2). In all four a long step ends where the objective is flat and the search cannot come back. In two mixtures one component leaves the data and its weight goes to 0, so that the fit is that of one Gaussian (552.39 against 499.10, 1931.69 against 1928.42). In the third one component closes on a single observation, where the likelihood has no maximum. In the curve the midpoint of the logistic goes to 13.9, beyond the last point at 10, and the curve is constant over the data. With growth 4, 14 of the 15 mixtures that do not converge end at the fit of one Gaussian; 8 do so under the bound of 1.
+
+Variants of the rule, tried on the 80 mixtures and curves in a Python copy of the search, which gives the outcome, the iterations and the objective of 316 of their 320 runs: growth only where the decrease reaches half or three quarters of the predicted one repairs none of the four; a largest bound of 16 repairs two, but 58 of the 80 converge instead of 61; growth from the second whole step in a row on repairs one and brings another to a worse optimum, with 63 that converge, and on the 396 fits and Brown it does as growth from the first step (392 converge with 27 evaluations; 13 iterations), while helical valley takes 9 iterations instead of 14. None repairs the four at no cost. The last variant was not tried on the Student t and on the outer searches.
+
+**The battery of the second-order methods** (iterations, evaluations of f of Newton; the other default rows keep their counts):
+
+| growth | 1 (fixed) | 2 | 4 | 10 |
+|---|---|---|---|---|
+| Brown badly scaled | 184, 375 | 15, 32 | 12, 25 | 8, 17 |
+| helical valley | 14, 31 | 17, 40 | 14, 34 | 14, 34 |
+
+With growth 1 the 160 fits and the battery print the same results as the code before the change, to every digit printed.
+
+**Chosen.** Growth 4: over the two sets it converges as often as 10 within one fit each (392 against 393, 141 against 142), it does not end at a worse optimum, and its largest step after k whole steps is smaller.
+
+**Where the bound stays fixed.** The searches of the marginal criterion in `fit()`, in its profiles and in the fits with common break-points keep growth 1. Their coordinates are mostly logarithms of standard deviations and of penalty weights, for which 1 is already a long step. With growth 4 a Gaussian model with a random slope and a smooth whose curve is a straight line, started from a standard deviation of 0.3, left the end that the other starts reach: with one thread the search ended with three hyperparameters at a boundary instead of one, and with 4 threads its end was not a boundary (`test_fit_plateau.cpp`, sample 42). The searches of the coefficients keep growth 4, and so does `fit_marginal()` of the engine unless its caller says otherwise.
+
+**Open.** Four of the 396 fits still end on the budget, all with 6 variables whose units are 1e6 apart; three of them also with growth 10, where they end 85 to 95 above the best objective known. A change of units inside the fit, so that every coordinate moves on a scale of 1, would cure them and is not written. CUDA was not run.

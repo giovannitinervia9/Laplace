@@ -361,6 +361,7 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_optimizers.cpp
   optimizers/test_quasi_newton.cpp
   optimizers/test_newton_component_step.cpp
+  optimizers/test_newton_modified_step.cpp
   optimizers/test_conjugate_gradient.cpp
   optimizers/test_multistart.cpp
   optimizers/test_fit_distrib.cpp
@@ -522,6 +523,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_start_scales.cpp
   engine/test_vector_start_scales_corr.cpp
   engine/test_vector_start_scales_factor.cpp
+  engine/test_vector_modified_step.cpp
   engine/test_vector_smooth.cpp
   engine/test_engine_inst_censored_weibull.cpp
   engine/test_engine_inst_censored_weibull_outer4.cpp
