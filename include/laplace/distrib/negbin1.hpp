@@ -366,6 +366,8 @@ struct negbin1_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 + theta)}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const { return {{1.0, 0.0}, {1.0 + theta, mu}}; }
   /// \ingroup distrib_negbin1
   /// \brief Non-smooth points in the parameters (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

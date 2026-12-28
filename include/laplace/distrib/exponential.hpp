@@ -426,6 +426,8 @@ struct exponential_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * mu}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<1> mean_and_variance_d1() const { return {{1.0}, {2.0 * mu}}; }
   /// Kinks in parameter \f$\theta_j\f$ for observation \f$y\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }
   /// Kinks in observation \f$y\f$ (none).

@@ -101,6 +101,7 @@ struct prediction_request {
   missing_rule missing = missing_rule::refuse;          ///< a row with a missing value; `drop_rows` gives a row of NaN in its place, the other two refuse it
   bool standard_errors = false;                         ///< whether every quantity also has a standard error
   std::optional<engine::covariance_kind> covariance{};  ///< what the standard errors take as known, and asks for them; empty: as fitted_model::coefficient_table()
+  bool link_covariances = false;  ///< whether the covariances of the link values of each row, two by two, are given; asks for the standard errors
 };
 
 /// \ingroup model_after_fit

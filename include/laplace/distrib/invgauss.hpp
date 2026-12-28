@@ -727,6 +727,10 @@ struct invgauss_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, phi * mu * mu * mu}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{1.0, 0.0}, {3.0 * phi * mu * mu, mu * mu * mu}};
+  }
   /// No non-smooth points in either parameter.
   LAPLACE_HD distrib_kinks param_kinks(int /*j*/, double /*y*/) const { return distrib_kinks{}; }
   /// No non-smooth points in y.

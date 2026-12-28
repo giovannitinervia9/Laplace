@@ -39,28 +39,44 @@ struct quantity_columns {
   std::vector<std::vector<char>> reads;   // the parameters that the column is a function of; none for a simulation error
   std::vector<weights_of_rows> gradient;  // by row, in the coefficients; empty when it was not asked
   std::vector<std::string> no_error_because;  // by row: why a gradient is NaN
+  std::vector<weights_of_rows> link;      // by parameter and then by row, when link_covariances is asked
+  texts link_name;                        // parameter names for link_covariance(<a>, <b>)
 };
 
 void refuse_quantity(const std::string& text, const std::string& remedy = {}) {
   throw model_error(model_error_code::not_applicable, {}, text, remedy);
 }
 
-// The columns of a mean, a variance, a quantile or a probability; `add` takes a name and the numbers.
+// The columns of a mean, a variance, a quantile or a probability; `add` takes a name, the numbers, and (when `slopes` is
+// true) the derivatives of the column in the parameters as the law reads them, n x P by rows.
 template <class Add>
 void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q, const detail_fit::unit_laws& laws,
-                         const Add& add) {
+                         const Add& add, bool slopes) {
   using enum predicted_quantity_kind;
   const auto n = static_cast<std::size_t>(laws.units.n_units);
+  const std::size_t P = n > 0 ? laws.units.parameters.size() / n : 0;
+  const engine::unit_law_abilities can = laws.operations->abilities();
   if (q.kind == mean || q.kind == variance) {
     const numbers m = detail_fit::means_and_variances(f, laws);
+    const numbers dm =
+        slopes && can.moment_derivatives ? laws.operations->unit_mean_and_variance_derivatives(laws.law, laws.units) : numbers{};
     const std::vector<std::string> engine = detail_fit::engine_coordinates(f.lowered);
     const std::size_t d = engine.size();
     const std::string what = q.kind == mean ? "mean" : "variance";
     for (const std::string& name : f.lowered.response_coordinates.empty() ? engine : f.lowered.response_coordinates) {
       const auto k = static_cast<std::size_t>(std::ranges::find(engine, name) - engine.begin()) + (q.kind == mean ? 0 : d);
-      numbers one(n);
+      numbers one(n), slope;
       for (std::size_t i = 0; i < n; ++i) one[i] = m[2 * d * i + k];
-      add(name.empty() ? what : what + "(" + name + ")", one);
+      if (slopes) {
+        if (can.moment_derivatives) {
+          slope.resize(n * P);
+          for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < P; ++j) slope[i * P + j] = dm[i * 2 * d * P + k * P + j];
+        } else {
+          slope.assign(n * P, detail_fit::nan);
+        }
+      }
+      add(name.empty() ? what : what + "(" + name + ")", one, slope);
     }
     return;
   }
@@ -68,12 +84,14 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
   if (f.description.content().response->kind == response_kind::box_cox)
     refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
                     "Ask for the parameters, which are those of the transformed response");
-  const engine::unit_law_abilities can = laws.operations->abilities();
   if (q.kind == quantile) {
     if (!(q.argument >= 0.0 && q.argument <= 1.0))
       throw model_error(model_error_code::invalid_number, {}, "a quantile needs a probability from 0 to 1, and this is " + value);
     if (!can.quantiles) refuse_quantity(law + " is a law of several numbers, and has no quantiles");
-    add("quantile(" + value + ")", laws.operations->unit_quantiles(laws.law, laws.units, numbers(n, q.argument)));
+    const numbers values = laws.operations->unit_quantiles(laws.law, laws.units, numbers(n, q.argument));
+    const numbers slope =
+        slopes ? laws.operations->unit_quantile_derivatives(laws.law, laws.units, numbers(n, q.argument)) : numbers{};
+    add("quantile(" + value + ")", values, slope);
     return;
   }
   if (std::isnan(q.argument))
@@ -82,7 +100,9 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
   const numbers p = laws.operations->unit_log_probabilities(laws.law, laws.units, numbers(n, q.argument));
   numbers one(n);
   for (std::size_t i = 0; i < n; ++i) one[i] = std::exp(p[4 * i + 1]);
-  add("probability(<=" + value + ")", one);
+  const numbers slope =
+      slopes ? laws.operations->unit_probability_derivatives(laws.law, laws.units, numbers(n, q.argument)) : numbers{};
+  add("probability(<=" + value + ")", one, slope);
 }
 
 // `read` and `link` by parameter of `f.lowered`. `data`: as laws_of_rows() takes it; not set: the trials of a multinomial are
@@ -90,12 +110,18 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
 quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted_quantity> quantities,
                                const std::vector<numbers>& read, const std::vector<numbers>& link,
                                const std::optional<std::vector<numbers>>& data,
-                               const std::optional<detail_fit::row_gradients>& of = {}) {
+                               const std::optional<detail_fit::row_gradients>& of = {}, bool link_covariances = false) {
   if (quantities.empty()) quantities = {predicted_parameters()};
   const lowered_model& fitted = f.lowered;
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(fitted);
   quantity_columns out;
   if (of) out.no_error_because = of->no_error_because;
+  if (link_covariances) {
+    for (std::size_t p = 0; p < parameters.size(); ++p) {
+      out.link_name.push_back(detail_fit::column_name(parameters[p]));
+      if (of) out.link.push_back(of->link[p].empty() ? of->read[p] : of->link[p]);
+    }
+  }
   const auto add = [&](std::string name, const numbers& v, std::vector<char> reads) {
     out.name.push_back(std::move(name)), out.value.push_back(v), out.reads.push_back(std::move(reads));
   };
@@ -111,14 +137,33 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
                           "the mean of the counts needs the number of trials of each row, the data field `size` of the law",
                           "Add its column to the new data, or ask for the probabilities of the categories");
       if (!laws) laws = detail_fit::laws_of_rows(f, read, *data);
-      add_quantity_of_law(f, q, *laws, [&](std::string name, const numbers& v) {
-        add(std::move(name), v, all);
-        if (!of) return;
-        // ponytail: no standard error; it needs the derivatives of the moments and of the probabilities in the parameters
-        out.gradient.push_back(weights_of_rows(v.size(), {{0, detail_fit::nan}}));
-        for (std::string& why : out.no_error_because)
-          if (why.empty()) why = "a mean, a variance, a quantile and a probability of a bound have no standard error in this version";
-      });
+      add_quantity_of_law(
+          f, q, *laws,
+          [&](std::string name, const numbers& v, const numbers& slope) {
+            add(std::move(name), v, all);
+            if (!of) return;
+            const std::size_t P = read.size();
+            differentiate(1, [&](std::size_t i) {
+              return numbers(slope.begin() + static_cast<std::ptrdiff_t>(i * P),
+                             slope.begin() + static_cast<std::ptrdiff_t>((i + 1) * P));
+            });
+            weights_of_rows& col = out.gradient.back();
+            const char* reason =
+                q.kind == predicted_quantity_kind::quantile
+                    ? "the quantile does not change smoothly with the parameters: a law of counts, a point of mass there, or an end of the range"
+                    : q.kind == predicted_quantity_kind::probability_at_most
+                          ? "the derivative of the probability has not converged"
+                          : "the mean or the variance is infinite, does not exist, or its derivative has not converged";
+            for (std::size_t i = 0; i < v.size(); ++i) {
+              bool has_nan = false;
+              for (std::size_t j = 0; j < P; ++j)
+                if (std::isnan(slope[i * P + j])) has_nan = true;
+              if (!has_nan) continue;
+              col[i] = {{0, detail_fit::nan}};
+              if (out.no_error_because[i].empty()) out.no_error_because[i] = reason;
+            }
+          },
+          of.has_value());
       continue;
     }
     if (q.kind == predicted_quantity_kind::category_probabilities) {
@@ -173,22 +218,62 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
   const std::size_t used = rows.size();
   weights_of_rows all_rows;
   for (const weights_of_rows& of_column : q.gradient) std::ranges::copy(of_column, std::back_inserter(all_rows));
+  const std::size_t grad_rows = all_rows.size();
+  const auto combine = [](const detail_fit::coefficient_weights& a, const detail_fit::coefficient_weights& b, double sign) {
+    detail_fit::coefficient_weights out = a;
+    for (const auto& [k, v] : b) out[k] += sign * v;
+    return out;
+  };
+  if (used > 0) {
+    for (std::size_t a = 0; a < q.link.size(); ++a) {
+      for (std::size_t b = a + 1; b < q.link.size(); ++b) {
+        for (std::size_t i = 0; i < used; ++i) all_rows.push_back(combine(q.link[a][i], q.link[b][i], 1.0));
+        for (std::size_t i = 0; i < used; ++i) all_rows.push_back(combine(q.link[a][i], q.link[b][i], -1.0));
+      }
+    }
+  }
   numbers error = detail_fit::standard_errors(f, all_rows, *kind);
   const bool joint = *kind == covariance_kind::with_criterion_uncertainty;
+  const auto missing_reason = [&] {
+    return f.certificate.state == certificate_state::not_converged ? "the fit has not converged"
+           : joint && !detail_fit::has_criterion_uncertainty(f)
+               ? "the fit lacks the uncertainty of the numbers on the criterion"
+               : "a coefficient that the row reads has no standard error";
+  };
   texts because(used);
-  for (std::size_t e = 0; e < error.size(); ++e) {
+  for (std::size_t e = 0; e < grad_rows; ++e) {
     std::string why;
     if (std::ranges::any_of(all_rows[e], [](const auto& w) { return std::isnan(w.second); })) why = q.no_error_because[e % used];
     if (!why.empty()) error[e] = detail_fit::nan;
-    else if (std::isnan(error[e]) && !std::isnan(q.value[e / used][e % used]))
-      why = f.certificate.state == certificate_state::not_converged ? "the fit has not converged"
-            : joint && !detail_fit::has_criterion_uncertainty(f)
-                ? "the fit lacks the uncertainty of the numbers on the criterion"
-                : "a coefficient that the row reads has no standard error";
+    else if (std::isnan(error[e]) && !std::isnan(q.value[e / used][e % used])) why = missing_reason();
     if (because[e % used].empty()) because[e % used] = std::move(why);
   }
   for (std::size_t c = 0; c < q.reads.size(); ++c)
     columns.push_back({q.name[c] + ".standard_error", on_all_rows(error.data() + c * used, error.empty() ? 0 : used)});
+  std::size_t pair = 0;
+  for (std::size_t a = 0; a < q.link_name.size(); ++a) {
+    for (std::size_t b = a + 1; b < q.link_name.size(); ++b, ++pair) {
+      numbers cov(used, detail_fit::nan);
+      const std::size_t sum_at = grad_rows + (2 * pair) * used;
+      const std::size_t diff_at = sum_at + used;
+      for (std::size_t i = 0; i < used; ++i) {
+        const bool nan_w = std::ranges::any_of(all_rows[sum_at + i], [](const auto& w) { return std::isnan(w.second); }) ||
+                           std::ranges::any_of(all_rows[diff_at + i], [](const auto& w) { return std::isnan(w.second); });
+        if (nan_w) {
+          if (because[i].empty() && !q.no_error_because.empty()) because[i] = q.no_error_because[i];
+          continue;
+        }
+        const double sp = error[sum_at + i], sm = error[diff_at + i];
+        if (std::isnan(sp) || std::isnan(sm)) {
+          if (because[i].empty()) because[i] = missing_reason();
+          continue;
+        }
+        cov[i] = (sp * sp - sm * sm) / 4.0;
+      }
+      columns.push_back(
+          {"link_covariance(" + q.link_name[a] + ", " + q.link_name[b] + ")", on_all_rows(cov.data(), cov.size())});
+    }
+  }
   texts text(static_cast<std::size_t>(count));
   for (std::size_t i = 0; i < used; ++i) text[static_cast<std::size_t>(rows[i])] = std::move(because[i]);
   columns.push_back({"covariance", texts(static_cast<std::size_t>(count), covariance_name(*kind))});
@@ -303,7 +388,12 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   std::vector<numbers> read(count), link(count);
   const bool averages = request.effects == effect_reading::averaged_over_law;
   std::optional<covariance_kind> kind;
-  if (request.standard_errors || request.covariance) kind = detail_fit::error_kind(f, request.covariance);
+  if (request.standard_errors || request.covariance || request.link_covariances)
+    kind = detail_fit::error_kind(f, request.covariance);
+  if (request.link_covariances && averages)
+    throw model_error(model_error_code::not_applicable, {},
+                      "the link values averaged over the law of the effects have no covariance matrix here",
+                      "Ask for it with the effects at zero or at their estimates");
   if (kind && averages) {
     if (request.covariance == covariance_kind::with_criterion_uncertainty)
       throw model_error(model_error_code::not_applicable, {},
@@ -320,7 +410,8 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   std::optional<std::vector<numbers>> of_law = detail_fit::trials_of(f, data, rows);
   if (rows.empty()) {
     if (of_law) of_law->resize(f.observed.data.size());
-    return quantity_table(f, quantities_of(f, request.quantities, read, link, of_law), data.rows(), rows, kind);
+    return quantity_table(f, quantities_of(f, request.quantities, read, link, of_law, {}, request.link_covariances), data.rows(),
+                          rows, kind);
   }
 
   const bool no_effects = request.effects != effect_reading::conditional;
@@ -350,7 +441,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
       link = detail_fit::link_values_of_rows(low, x, v.parameters);
       std::optional<detail_fit::row_gradients> of;
       if (gradients) of = detail_fit::gradients_of_rows(low, model, x, v.parameters, link, subjects, no_effects);
-      return quantities_of(f, request.quantities, read, link, of_law, of);
+      return quantities_of(f, request.quantities, read, link, of_law, of, request.link_covariances);
     };
     if (!averages) {
       columns = at(kind.has_value());

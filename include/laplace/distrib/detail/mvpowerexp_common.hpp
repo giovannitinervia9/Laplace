@@ -504,6 +504,13 @@ LAPLACE_HD double covariance_factor(int d, double beta) {
                    math::lgamma(d * a));
 }
 
+// Derivative of covariance_factor(d, beta) in beta.
+LAPLACE_HD double covariance_factor_d1(int d, double beta) {
+  const double a = 0.5 / beta;
+  return -(covariance_factor(d, beta) / beta) *
+         (log_two / beta + a * (d + 2.0) * math::digamma(a * (d + 2.0)) - a * d * math::digamma(a * d));
+}
+
 // x = L v or L^-T v, with v the radial draw times a uniform direction, so that
 // the caller's y = mu + x has delta = v' v
 template <bool Prec, class St, class S>

@@ -115,4 +115,62 @@ LAPLACE_HD distrib_mean_variance distrib_mean_and_variance(const D& d) {
   }
 }
 
+/**
+ * \ingroup distrib_generic
+ * \brief Derivatives of the mean and the variance of a distribution in its parameters.
+ *
+ * Uses `d.mean_and_variance_d1()` when the law declares it (declares_mean_and_variance_d1); otherwise integrates the
+ * centred moments against the score through expectation_by_integral(). The derivative of the density is the density
+ * times the score, and the score has mean zero, so subtracting the mean and the variance changes nothing and removes
+ * a cancellation.
+ *
+ * \tparam D Distribution type of one number, not censored and not the law of an angle.
+ * \param d The law.
+ * \return The derivatives of the mean and the variance; every derivative of a non-finite moment is NaN, and so is an
+ *         integral that does not converge.
+ *
+ * \see distrib_mean_and_variance(), expectation_by_integral()
+ */
+template <class D>
+LAPLACE_HD distrib_mean_variance_d1<D::n_params> distrib_mean_and_variance_d1(const D& d) {
+  static_assert(!distrib_is_censored<D>(),
+                "distrib_mean_and_variance_d1: a censored law is not a density over the response");
+  static_assert(!detail_generic::wraps_an_angle<D>(),
+                "distrib_mean_and_variance_d1: an angle has no mean on the line");
+  constexpr int P = D::n_params;
+  const double nan = math::detail::quiet_nan();
+  const distrib_mean_variance m = distrib_mean_and_variance(d);
+  const bool mean_fin = Kokkos::fabs(m.mean) < distrib_infinity;
+  const bool var_fin = Kokkos::fabs(m.variance) < distrib_infinity;
+  distrib_mean_variance_d1<P> r;
+  if constexpr (declares_mean_and_variance_d1<D>) {
+    r = d.mean_and_variance_d1();
+  } else {
+    for (int j = 0; j < P; ++j) {
+      r.mean[j] = nan;
+      r.variance[j] = nan;
+      if (mean_fin) {
+        const auto q = expectation_by_integral(d, [&](double y) {
+          return (y - m.mean) * detail_generic::log_density_dk<1>(d, y)[j];
+        });
+        if (q.converged && Kokkos::fabs(q.value) < distrib_infinity) r.mean[j] = q.value;
+      }
+      if (var_fin) {
+        const auto q = expectation_by_integral(d, [&](double y) {
+          const double e = y - m.mean;
+          return (e * e - m.variance) * detail_generic::log_density_dk<1>(d, y)[j];
+        });
+        if (q.converged && Kokkos::fabs(q.value) < distrib_infinity) r.variance[j] = q.value;
+      }
+    }
+  }
+  if (!mean_fin) {
+    for (int j = 0; j < P; ++j) r.mean[j] = nan;
+  }
+  if (!var_fin) {
+    for (int j = 0; j < P; ++j) r.variance[j] = nan;
+  }
+  return r;
+}
+
 }  // namespace laplace::distrib

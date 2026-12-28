@@ -43,6 +43,7 @@ struct unit_law_abilities {
   bool means_and_variances = false;   ///< unit_law_operations::unit_means_and_variances()
   bool draws = false;                 ///< unit_law_operations::unit_draws()
   bool window = false;                ///< a window per unit is admitted
+  bool moment_derivatives = false;    ///< unit_law_operations::unit_mean_and_variance_derivatives()
 };
 
 /**
@@ -107,6 +108,38 @@ class unit_law_operations {
    */
   virtual std::vector<double> unit_draws(const row_distrib_instance& law, const unit_law_rows& rows, std::uint64_t seed,
                                          std::uint64_t first_index) const = 0;
+
+  /**
+   * \brief Parameter derivatives of the mean and the variance of the law of each unit.
+   * \param law The instance of the law.
+   * \param rows The units.
+   * \return \f$n \times 2d \times P\f$ by rows: the \f$P\f$ derivatives of each of the \f$d\f$ means, then of each of
+   *         the \f$d\f$ variances. Every derivative of a non-finite moment, or of an integral that does not converge, is NaN.
+   */
+  virtual std::vector<double> unit_mean_and_variance_derivatives(const row_distrib_instance& law,
+                                                                 const unit_law_rows& rows) const = 0;
+
+  /**
+   * \brief Parameter derivatives of the quantile of the law of each unit.
+   * \param law The instance of the law.
+   * \param rows The units.
+   * \param probability The probability of each unit.
+   * \return \f$n \times P\f$ by rows; NaN for a discrete law, a probability outside \f$[0, 1]\f$, an atom point, a
+   *         non-finite quantile or log-density, or a tail that does not converge; 0 at a finite support end.
+   */
+  virtual std::vector<double> unit_quantile_derivatives(const row_distrib_instance& law, const unit_law_rows& rows,
+                                                        const std::vector<double>& probability) const = 0;
+
+  /**
+   * \brief Parameter derivatives of the distribution function \f$F(y)\f$ of the law of each unit.
+   * \param law The instance of the law.
+   * \param rows The units.
+   * \param response The value of each unit, \f$y_i\f$.
+   * \return \f$n \times P\f$ by rows; NaN when \f$y_i\f$ is NaN or the tail does not converge, 0 where the tail has
+   *         probability 0.
+   */
+  virtual std::vector<double> unit_probability_derivatives(const row_distrib_instance& law, const unit_law_rows& rows,
+                                                           const std::vector<double>& response) const = 0;
 };
 
 /**
@@ -135,6 +168,7 @@ class unit_law_operations_of final : public unit_law_operations {
     if constexpr (is_vector) a.draws = detail_unit_law::vector_draws<D>;
     else a.draws = true;
     a.window = detail_unit_law::admits_window<D>();
+    a.moment_derivatives = detail_unit_law::admits_moment_derivatives<D>();
     return a;
   }
 
@@ -212,6 +246,66 @@ class unit_law_operations_of final : public unit_law_operations {
                                                  output(rows.n_units, instance.dim())});
     } else {
       refuse(who, "this law of several numbers has no generator");
+    }
+  }
+
+  std::vector<double> unit_mean_and_variance_derivatives(const row_distrib_instance& law,
+                                                         const unit_law_rows& rows) const override {
+    const std::string who = "unit_mean_and_variance_derivatives";
+    if constexpr (!detail_unit_law::admits_moment_derivatives<D>()) {
+      if constexpr (is_vector) {
+        if constexpr (detail_unit_law::admits_moments<D>())
+          refuse(who, "this law of several numbers has no derivatives of its mean and covariance");
+        else
+          refuse(who, "this law of several numbers has no mean and covariance in closed form");
+      } else if constexpr (distrib::detail_generic::wraps_an_angle<D>()) {
+        refuse(who, "the law of an angle has no mean and no variance on the line");
+      } else {
+        refuse(who, "a transformed law has none here: the transformation can make them infinite, and nothing says when");
+      }
+    } else if constexpr (is_vector) {
+      const D instance = checked_instance(who, law);
+      check_vector(who, instance, rows);
+      const int P = distrib::mv_unit_kernel<D>(instance).param_size();
+      return detail_unit_law::run_vector_units(
+          "laplace::engine::unit_mean_and_variance_derivatives", rows.n_units,
+          detail_unit_law::vector_moment_d1_kernel<D>{instance, parameters(rows),
+                                                      detail_unit_law::copy_rows("data", rows.data, 1),
+                                                      output(rows.n_units, 2 * instance.dim() * P)});
+    } else {
+      const auto units = check(who, law, rows);
+      return detail_unit_law::run_units("laplace::engine::unit_mean_and_variance_derivatives", rows.n_units,
+                                        detail_unit_law::moment_d1_kernel<D>{units, output(rows.n_units, 2 * D::n_params)});
+    }
+  }
+
+  std::vector<double> unit_quantile_derivatives(const row_distrib_instance& law, const unit_law_rows& rows,
+                                                const std::vector<double>& probability) const override {
+    const std::string who = "unit_quantile_derivatives";
+    if constexpr (is_vector) {
+      refuse(who, "a law of several numbers has no quantiles here: only means, variances and draws");
+    } else {
+      const auto units = check(who, law, rows);
+      check_length(who, "probability", probability.size(), rows.n_units, 1);
+      return detail_unit_law::run_units(
+          "laplace::engine::unit_quantile_derivatives", rows.n_units,
+          detail_unit_law::quantile_d1_kernel<D>{units, detail_unit_law::copy_rows("probability", probability, 1),
+                                                 output(rows.n_units, D::n_params)});
+    }
+  }
+
+  std::vector<double> unit_probability_derivatives(const row_distrib_instance& law, const unit_law_rows& rows,
+                                                   const std::vector<double>& response) const override {
+    const std::string who = "unit_probability_derivatives";
+    if constexpr (is_vector) {
+      refuse(who, "a law of several numbers has no distribution function here: only means, variances and draws");
+    } else {
+      const auto units = check(who, law, rows);
+      check_length(who, "response", response.size(), rows.n_units, 1);
+      return detail_unit_law::run_units(
+          "laplace::engine::unit_probability_derivatives", rows.n_units,
+          detail_unit_law::probability_d1_kernel<D>{units, detail_unit_law::copy_rows("response", response, 1),
+                                                    output(rows.n_units, D::n_params)});
     }
   }
 

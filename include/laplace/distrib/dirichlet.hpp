@@ -874,6 +874,22 @@ struct dirichlet_distrib {
     for (int i = 0; i < categories; ++i)
       for (int j = 0; j <= i; ++j) out[i * (i + 1) / 2 + j] = f * ((i == j ? w[i] : 0.0) - w[i] * w[j]);
   }
+  /// Derivatives of the means and of the variances in the coordinates x and then in phi: `dm` and `dv` are dim() x dim() by rows.
+  LAPLACE_HD void mean_and_variance_d1(const double* theta, const double* x, double* dm, double* dv) const {
+    const int d = categories;
+    const double f = 1.0 / (theta[0] + 1.0);
+    for (int a = 0; a < d; ++a) {
+      const double ma = math::exp(log_mu(x, a));
+      for (int b = 0; b + 1 < d; ++b) {
+        const double mb = math::exp(log_mu(x, b));
+        const double g = ma * ((a == b ? 1.0 : 0.0) - mb);
+        dm[a * d + b] = g;
+        dv[a * d + b] = f * (1.0 - 2.0 * ma) * g;
+      }
+      dm[a * d + d - 1] = 0.0;
+      dv[a * d + d - 1] = -f * f * ma * (1.0 - ma);
+    }
+  }
 
   /**
    * \ingroup distrib_dirichlet

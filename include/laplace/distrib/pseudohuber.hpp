@@ -639,6 +639,8 @@ struct pseudohuber_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, sigma * sigma}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<3> mean_and_variance_d1() const { return {{1.0, 0.0, 0.0}, {0.0, 2.0 * sigma, 0.0}}; }
   /// \ingroup distrib_pseudohuber
   /// \brief Non-smooth points in any parameter (none).
   /// \return Empty \c distrib_kinks.

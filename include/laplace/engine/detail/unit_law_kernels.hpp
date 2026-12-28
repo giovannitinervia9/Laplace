@@ -12,6 +12,7 @@
 #include <laplace/distrib/generic_cdf.hpp>
 #include <laplace/distrib/generic_moments.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/generic_quantile_d1.hpp>
 #include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/multivariate_core.hpp>
 #include <laplace/distrib/multivariate_unit.hpp>
@@ -69,12 +70,19 @@ template <class D>
 concept covariance_of_theta = requires(const D d, const double* p, double* o) { d.covariance(p, o, o); };
 template <class D>
 concept covariance_of_both = requires(const D d, const double* p, double* o) { d.covariance(p, p, o, o); };
+template <class D>
+concept covariance_d1_of_theta = requires(const D d, const double* p, double* o) { d.covariance_d1(p, 0, o, o); };
+template <class D>
+concept moments_d1_of_both = requires(const D d, const double* p, double* o) { d.mean_and_variance_d1(p, p, o, o); };
 
 template <class D>
 inline constexpr bool vector_draws = draws_with_state<D> || draws_with_scratch<D>;
 template <class D>
 inline constexpr bool vector_moments =
     (mean_of_theta<D> || mean_of_location<D>) && (covariance_of_theta<D> || covariance_of_both<D>);
+template <class D>
+inline constexpr bool vector_moments_d1 =
+    vector_moments<D> && (covariance_d1_of_theta<D> || moments_d1_of_both<D> || distrib::mv_unit_counts_trials<D>);
 
 template <class D>
 constexpr bool admits_window() {
@@ -85,6 +93,11 @@ template <class D>
 constexpr bool admits_moments() {
   if constexpr (distrib::multivariate_distrib<D>) return vector_moments<D>;
   else return !wraps_a_transform<D>() && !distrib::detail_generic::wraps_an_angle<D>();
+}
+template <class D>
+constexpr bool admits_moment_derivatives() {
+  if constexpr (distrib::multivariate_distrib<D>) return vector_moments_d1<D>;
+  else return admits_moments<D>();
 }
 
 // ---- the law of a unit
@@ -101,6 +114,12 @@ struct truncated_with_norm : distrib::truncated_distrib<D> {
   }
   LAPLACE_HD double logpdf(double y) const { return normalized(distrib::detail_generic::log_density(this->parent, y), y); }
   LAPLACE_HD double logpmf(double y) const { return logpdf(y); }
+  // The score of the parent; it differs from that of the window by a constant, which the centred integrals of
+  // distrib_mean_and_variance_d1() remove.
+  LAPLACE_HD distrib::sym_tensor<D::n_params, 1> logpdf_d1(double y) const {
+    return distrib::detail_generic::log_density_dk<1>(this->parent, y);
+  }
+  LAPLACE_HD distrib::sym_tensor<D::n_params, 1> logpmf_d1(double y) const { return logpdf_d1(y); }
   LAPLACE_HD double atom_point(int i) const { return distrib::distrib_atom_point(this->parent, i); }
   LAPLACE_HD double atom_log_mass(int i) const {
     return normalized(distrib::distrib_atom_log_mass(this->parent, i), atom_point(i));
@@ -114,6 +133,14 @@ LAPLACE_HD distrib::distrib_mean_variance unit_moments(const L& law) {
 template <class D>
 LAPLACE_HD distrib::distrib_mean_variance unit_moments(const distrib::truncated_distrib<D>& law) {
   return distrib::distrib_mean_and_variance(truncated_with_norm<D>{law, law.log_norm()});
+}
+template <class L>
+LAPLACE_HD distrib::distrib_mean_variance_d1<L::n_params> unit_moments_d1(const L& law) {
+  return distrib::distrib_mean_and_variance_d1(law);
+}
+template <class D>
+LAPLACE_HD distrib::distrib_mean_variance_d1<D::n_params> unit_moments_d1(const distrib::truncated_distrib<D>& law) {
+  return distrib::distrib_mean_and_variance_d1(truncated_with_norm<D>{law, law.log_norm()});
 }
 
 // the largest value whose distribution function does not count y
@@ -204,6 +231,60 @@ struct moment_kernel {
       out(i, 1) = m.variance;
     });
     if (!ok) out(i, 0) = out(i, 1) = math::detail::quiet_nan();
+  }
+};
+
+template <class D>
+struct moment_d1_kernel {
+  unit_law_view<D> units;
+  rows_view out;  // n x 2P
+  LAPLACE_HD void operator()(int i) const {
+    constexpr int P = D::n_params;
+    const bool ok = units.visit(i, [&](const auto& law) {
+      const distrib::distrib_mean_variance_d1<P> dm = unit_moments_d1(law);
+      for (int j = 0; j < P; ++j) {
+        out(i, j) = dm.mean[j];
+        out(i, P + j) = dm.variance[j];
+      }
+    });
+    if (!ok) {
+      for (int j = 0; j < 2 * P; ++j) out(i, j) = math::detail::quiet_nan();
+    }
+  }
+};
+
+template <class D>
+struct quantile_d1_kernel {
+  unit_law_view<D> units;
+  rows_view p, out;  // n x 1, n x P
+  LAPLACE_HD void operator()(int i) const {
+    constexpr int P = D::n_params;
+    const double v = p(i, 0);
+    const bool ok = v >= 0.0 && v <= 1.0 && units.visit(i, [&](const auto& law) {
+      const double q = distrib::distrib_quantile(law, v);
+      const distrib::sym_tensor<P, 1> dq = distrib::distrib_quantile_d1(law, q);
+      for (int j = 0; j < P; ++j) out(i, j) = dq[j];
+    });
+    if (!ok) {
+      for (int j = 0; j < P; ++j) out(i, j) = math::detail::quiet_nan();
+    }
+  }
+};
+
+template <class D>
+struct probability_d1_kernel {
+  unit_law_view<D> units;
+  rows_view y, out;  // n x 1, n x P
+  LAPLACE_HD void operator()(int i) const {
+    constexpr int P = D::n_params;
+    const double v = y(i, 0);
+    const bool ok = v == v && units.visit(i, [&](const auto& law) {
+      const distrib::sym_tensor<P, 1> df = distrib::distrib_cdf_d1(law, v);
+      for (int j = 0; j < P; ++j) out(i, j) = df[j];
+    });
+    if (!ok) {
+      for (int j = 0; j < P; ++j) out(i, j) = math::detail::quiet_nan();
+    }
   }
 };
 
@@ -320,6 +401,92 @@ struct vector_moment_kernel {
     }
     if (trials != 1.0)
       for (int k = 0; k < 2 * d; ++k) m[k] *= trials;
+  }
+};
+
+template <class D>
+struct vector_moment_d1_kernel {
+  D law;
+  rows_view theta, data, out;  // n x P, n x 1 or no rows, n x (2 d P)
+  using team = Kokkos::TeamPolicy<exec>::member_type;
+
+  LAPLACE_HD static int covariance_doubles(const D& law) { return law.dim() * (law.dim() + 1) / 2; }
+  LAPLACE_HD static int scratch_doubles(const D& law) {
+    int n = covariance_doubles(law) + law.dim() + vector_state_doubles(law);
+    if constexpr (distrib::mv_unit_counts_trials<D>) {
+      D one = law;
+      one.size = 1.0;
+      const distrib::mv_unit_kernel<D> unit{one};
+      n += 2 * law.dim() + unit.param_size() + unit.scratch_size(1, 0);
+    }
+    return n;
+  }
+  LAPLACE_HD void operator()(const team& t) const {
+    const int i = t.league_rank(), P = static_cast<int>(theta.extent(1)), d = law.dim();
+    const int nt = law.theta_size(), dx = P - nt;
+    const double* const par = theta.data() + static_cast<std::size_t>(i) * P;
+    const double* const indexed = par + dx;
+    double* const row = out.data() + static_cast<std::size_t>(i) * 2 * d * P;
+    const double nan = math::detail::quiet_nan();
+    for (int j = 0; j < P; ++j)
+      if (par[j] != par[j]) {
+        for (int k = 0; k < 2 * d * P; ++k) row[k] = nan;
+        return;
+      }
+    if constexpr (distrib::mv_unit_counts_trials<D>) {
+      if (trials_per_unit(law) && data(i, 0) != data(i, 0)) {
+        for (int k = 0; k < 2 * d * P; ++k) row[k] = nan;
+        return;
+      }
+    }
+    double* const c =
+        static_cast<double*>(t.thread_scratch(1).get_shmem_aligned(sizeof(double) * (scratch_doubles(law) + 1), 8));
+    double* const m_buf = c + covariance_doubles(law);
+    double* const w = m_buf + d;
+    if constexpr (covariance_d1_of_theta<D>) {
+      for (int k = 0; k < 2 * d * P; ++k) row[k] = 0.0;
+      for (int k = 0; k < d; ++k) row[k * P + k] = 1.0;
+      if constexpr (mean_of_theta<D>) {
+        law.mean(indexed, par, m_buf);
+        for (int k = 0; k < d; ++k)
+          if (m_buf[k] != m_buf[k])
+            for (int j = 0; j < P; ++j) row[k * P + j] = nan;
+      }
+      for (int tt = 0; tt < nt; ++tt) {
+        law.covariance_d1(indexed, tt, c, w);
+        for (int k = 0; k < d; ++k) row[(d + k) * P + (dx + tt)] = c[k * (k + 1) / 2 + k];
+      }
+    } else if constexpr (moments_d1_of_both<D>) {
+      law.mean_and_variance_d1(indexed, par, row, row + d * P);
+    } else if constexpr (distrib::mv_unit_counts_trials<D>) {
+      const double n = trials_per_unit(law) ? data(i, 0) : law.size;
+      D one = law;
+      one.size = 1.0;
+      double* const p = w;
+      double* const y = p + d;
+      double* const g = y + d;
+      double* const uw = g + P;
+      if constexpr (mean_of_theta<D>) one.mean(indexed, par, p);
+      else one.mean(par, p);
+      const distrib::mv_unit_kernel<D> unit{one};
+      for (int k = 0; k < d; ++k) y[k] = 0.0;
+      for (int k = 0; k < d; ++k) {
+        const double pk = p[k];
+        if (pk == 0.0) {
+          for (int j = 0; j < P; ++j) row[k * P + j] = row[(d + k) * P + j] = 0.0;
+          continue;
+        }
+        y[k] = 1.0;
+        const auto u = unit.prepare(y, par, 1, 0, uw);
+        unit.d1(u, g);
+        y[k] = 0.0;
+        const double fm = n * pk, fv = n * (1.0 - 2.0 * pk) * pk;
+        for (int j = 0; j < P; ++j) {
+          row[k * P + j] = fm * g[j];
+          row[(d + k) * P + j] = fv * g[j];
+        }
+      }
+    }
   }
 };
 

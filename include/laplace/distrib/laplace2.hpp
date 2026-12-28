@@ -435,6 +435,10 @@ struct laplace2_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, 2.0 / lambda / lambda}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{1.0, 0.0}, {0.0, -4.0 / lambda / lambda / lambda}};
+  }
 
   /**
    * \ingroup distrib_laplace2

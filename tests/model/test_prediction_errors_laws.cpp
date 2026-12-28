@@ -1,5 +1,5 @@
-// The standard errors of predict() for what is a function of several parameters: correlations, weights of components and the
-// probabilities of categories, against differences.
+// The standard errors of predict() for what is a function of several parameters: correlations, weights of components, the
+// probabilities of categories, and the mean and the variance of a response of several numbers, against differences.
 #include "ordinal_common.hpp"
 #include "prediction_error_reference.hpp"
 
@@ -33,7 +33,7 @@ TEST_CASE("prediction errors: correlations of a vector response") {
   lm::model_description three;
   three.response(lm::column_response({"y1", "y2", "y3"}), lm::mvgaussian_distrib());
   const std::vector<lm::predicted_quantity> all{lm::predicted_parameters(), lm::predicted_link_values(),
-                                                lm::predicted_correlations()};
+                                                lm::predicted_correlations(), lm::predicted_mean(), lm::predicted_variance()};
   for (const auto* m : {&two, &three}) {
     const lm::fitted_model f = lm::fit(*m, t, tight);
     REQUIRE(f.certificate().state == lm::certificate_state::converged);
@@ -71,7 +71,8 @@ TEST_CASE("prediction errors: the probabilities of ordered categories") {
     const lm::fitted_model f = lm::fit(m, data, tight);
     REQUIRE(f.certificate().state == lm::certificate_state::converged);
     const auto p = check_errors("ordinal", f, at_x(),
-                                {.quantities = {lm::predicted_category_probabilities(), lm::predicted_link_values()}}, joint, 1e-9);
+                                {.quantities = {lm::predicted_category_probabilities(), lm::predicted_link_values(), lm::predicted_mean(),
+                                                lm::predicted_variance()}}, joint, 1e-9);
     // the first cumulative probability is that of the first category
     if (type != lm::ordinal_comparison::cumulative) continue;
     const auto mu = f.predict(at_x(), {.covariance = joint});

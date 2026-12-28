@@ -334,6 +334,28 @@ struct mvstudent_t2_distrib<S> {
     structure.inverse(theta, out, w);
     detail_mvstudent_t::scale_to_covariance(theta[structure.n_params()], structure.dim, out, nullptr);
   }
+  /// Derivative of covariance() in `theta[k]`, packed as it; `w` as there.
+  LAPLACE_HD void covariance_d1(const double* theta, int k, double* out, double* w) const {
+    const int n = pdmat::packed_size(structure.dim);
+    const double nu = theta[structure.n_params()];
+    if (!(nu > 2.0)) {
+      const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
+      for (int i = 0; i < n; ++i) out[i] = nan;
+      return;
+    }
+    if (k < structure.n_params()) {
+      if (!structure.inverse_d1(theta, {k}, out, w)) {
+        for (int i = 0; i < n; ++i) out[i] = 0.0;
+      } else {
+        const double f = nu / (nu - 2.0);
+        for (int i = 0; i < n; ++i) out[i] *= f;
+      }
+    } else {
+      structure.inverse(theta, out, w);
+      const double f = -2.0 / ((nu - 2.0) * (nu - 2.0));
+      for (int i = 0; i < n; ++i) out[i] *= f;
+    }
+  }
 };
 
 /**

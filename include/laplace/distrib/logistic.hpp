@@ -412,6 +412,10 @@ struct logistic_distrib {
   LAPLACE_HD distrib_mean_variance mean_and_variance() const {
     return {mu, 3.2898681336964528729 * (sigma * sigma)};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{1.0, 0.0}, {0.0, 2.0 * 3.2898681336964528729 * sigma}};
+  }
   /**
    * \ingroup distrib_logistic
    * \brief Non-smooth points in parameter \f$\theta_j\f$ for observation \f$y\f$: none, for both parameters.

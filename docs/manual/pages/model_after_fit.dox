@@ -272,13 +272,25 @@ Let \f$q(x)\f$ be a quantity of a row, a function of the coefficients \f$x\f$ of
 \sqrt{g^\top C g} .
 \f]
 
-It is that of the quantity itself when \f$q\f$ is the value of an equation with terms that add up, and an approximation of first order (delta method) for the other quantities: a parameter, a correlation, the probability of a category, and a value with a formula, a named curve, a smooth of a value or a break-point in it. The derivative is exact.
+It is that of the quantity itself when \f$q\f$ is the value of an equation with terms that add up, and an approximation of first order (delta method) for the other quantities: a parameter, a correlation, the probability of a category, the mean and the variance of the response, a quantile, the probability of a bound, and a value with a formula, a named curve, a smooth of a value or a break-point in it. The derivative is exact.
+
+Let \f$\theta\f$ be the parameters of the law of the row, \f$f\f$ and \f$F\f$ its density and distribution function, and \f$m\f$ and \f$v\f$ its mean and variance. With \f$Y\f$ the response, \f$Q\f$ a quantile and \f$s_j = \partial \log f / \partial \theta_j\f$ the score, the derivatives in \f$\theta_j\f$ are
+
+\f[
+\frac{\partial m}{\partial \theta_j} = \mathrm{E}[(Y - m)\,s_j], \qquad
+\frac{\partial v}{\partial \theta_j} = \mathrm{E}[((Y - m)^2 - v)\,s_j], \qquad
+\frac{\partial Q}{\partial \theta_j} = -\frac{\partial F(Q) / \partial \theta_j}{f(Q)} .
+\f]
+
+The parameters of a row are estimated together, and the formula has their covariances: \f$C\f$ is the whole matrix.
 
 The member `covariance` of the request says what is taken as known, as for the tables of the coefficients, and asks for the standard errors by itself; when it is empty they contain the uncertainty of the numbers on the criterion, except after a fit with break-points of each subject, which has the kind `conditional` only. A quantity that reads a coefficient on the criterion has the same standard error under both kinds.
 
 With `effects = at_zero` or `averaged_over_law` the effects of the levels are numbers and not estimates, so the standard error is that of the centre of their law; the same holds for a new level under `new_levels = at_zero`. For a level of the fit the uncertainty of its effects is included.
 
-A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, if it reads the break-points of one subject, or if it is a mean, a variance, a quantile or a probability of a bound. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
+A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, or if it reads the break-points of one subject. A quantile also has no standard error when it belongs to a law of counts (which jumps when a parameter moves), lies at a point of mass such as the zero of `adjusted_at(0)`, or sits at an infinite end of the range at probability 0 or 1. A mean or a variance has none when it is infinite or does not exist, or when its integral has not converged. The probability of a bound has a standard error for counts and points of mass too. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
+
+With `link_covariances = true`, the table also has a column `link_covariance(mu, sigma)` for each pair of parameters: the covariance of `link(mu)` and `link(sigma)` in that row, on the scale of their links. Their variances are the squares of `link(mu).standard_error` and `link(sigma).standard_error`, which are included when `predicted_link_values()` is asked for. With them a program can form \f$g^\top C g\f$ for a function of the parameters that is not in the list. Setting `link_covariances = true` asks for the standard errors by itself, and with `effects = averaged_over_law` it is refused. A covariance is NaN where one of the two standard errors is.
 
 \anchor model_after_fit_simulation
 ## Simulation

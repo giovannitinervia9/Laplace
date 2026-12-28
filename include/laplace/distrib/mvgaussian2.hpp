@@ -355,6 +355,12 @@ struct mvgaussian2_distrib<S> {
    */
   // Q^-1, packed; w has structure.scratch_size() doubles
   LAPLACE_HD void covariance(const double* theta, double* out, double* w) const { structure.inverse(theta, out, w); }
+  /// Derivative of covariance() in `theta[k]`, packed as it; `w` as there.
+  LAPLACE_HD void covariance_d1(const double* theta, int k, double* out, double* w) const {
+    if (!structure.inverse_d1(theta, {k}, out, w)) {
+      for (int i = 0; i < pdmat::packed_size(structure.dim); ++i) out[i] = 0.0;
+    }
+  }
 
   /// \name Distribution function (optional members, detected by `mv_has_cdf`)
   ///@{

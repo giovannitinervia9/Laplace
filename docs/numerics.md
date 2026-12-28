@@ -25333,3 +25333,31 @@ One of the 8 samples has a set of two pieces or more; the pieces are those of th
 | p-value of the bootstrap, k = 1, jump, 99 samples | 0 |
 
 **Limits.** With k = 0 the size of the tested change is constant. A penalty with a kink is refused. The size of the test by the score is measured in the entry of the engine; that of the bootstrap was not measured. Speed was not measured. CUDA was not run.
+
+## The derivatives of the mean, the variance, a quantile and the distribution function in the parameters (2026-12-28)
+
+**What.** `distrib_mean_and_variance_d1()`, `distrib_quantile_d1()` and `distrib_cdf_d1()`, for every law of one number and every wrapper, with a window too; the means and the variances of a vector law. The standard errors of `predict()` for these quantities read them.
+
+**How.** With m and v the mean and the variance and s the score, dm = E[(Y - m) s] and dv = E[((Y - m)^2 - v) s], by the quadrature or the sum of the moments themselves. The score has mean zero, so subtracting m and v changes nothing and removes a cancellation; for the same reason the score of the law without the window serves under a window. 28 laws have the closed form as a member. A quantile has dQ = -dF/f. F and Q read the tail with the smaller probability.
+
+**Skew t.** The quadrature of dv does not converge for the skew t with 2.05 degrees of freedom, so its derivatives are closed too, with digamma((nu - 1)/2) written as digamma((nu + 1)/2) - 2/(nu - 1).
+
+**Reference.** mpmath with 40 digits, from the definition of each law: differences with step 1e-9 of the moments, of F and of the root F(q) = p (`tools/reference/engine_unit_law_derivatives.py`; 11 laws and windows). For all 14 laws of `engine_unit_law.csv` also differences of fourth order of the quantities in double precision.
+
+**Accuracy** (gcc), largest relative error over the derivatives of a law.
+
+| law | against mpmath | against differences |
+|---|---|---|
+| Gaussian, with a window too | 3.4e-15 | 4.2e-12 |
+| gamma, with a window too | 2.3e-13 | below their rounding |
+| Student t (nu = 2.5; nu = 5 with a window) | 2.7e-15 | 4.0e-8 (nu = 2.05) |
+| skew t (nu = 6) | 2.8e-15 | 4.0e-8 (nu = 2.05) |
+| Poisson, negative binomial with a window | 2.4e-15 | below their rounding |
+| gamma with a point of mass at zero | 3.4e-13 | below their rounding |
+| mixture of two Gaussian laws | 7.8e-13 | below their rounding |
+
+The 4.0e-8 is the error of the difference, whose step is a hundredth of the distance of nu from 2. The derivatives of the vector laws agree with differences within 1e-8, the bound of the test.
+
+**A defect found on the way.** The derivatives of log F of a law with a point of mass at the end of the support of its parent, as zeros added to a gamma, were NaN at that point, because the parent has log F = -infinity there. They are now those of the mass alone.
+
+**Limits.** An integral that does not converge gives NaN, never a number: this can happen for a heavy tail that a window leaves open, close to the index where the moment is infinite, and for a mixture or a window over counts whose standard deviation is above about 5e5. Speed was not measured. CUDA was not run.

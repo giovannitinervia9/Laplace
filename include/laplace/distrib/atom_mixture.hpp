@@ -895,8 +895,14 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     bool on_side[6];
     for (int i = 0; i < n_atom_points; ++i) on_side[i] = upper ? point[i] > y : point[i] <= y;
     detail_atom_mixture::flat_tensors<D::n_params, K> pct;
-    pct.fill(parent, y, upper);
-    return log_two_part_dk<K>(on_side, upper ? distrib_log_ccdf(parent, y) : distrib_log_cdf(parent, y), pct);
+    const double lg = upper ? distrib_log_ccdf(parent, y) : distrib_log_cdf(parent, y);
+    if (lg == -distrib_infinity || lg == 0.0) {
+      // the parent has nothing or everything on the side, as at an atom at the end of its support: that does not move
+      for (double& v : pct.v) v = 0.0;
+    } else {
+      pct.fill(parent, y, upper);
+    }
+    return log_two_part_dk<K>(on_side, lg, pct);
   }
 
   /**

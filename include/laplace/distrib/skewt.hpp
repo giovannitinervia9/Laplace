@@ -539,6 +539,18 @@ struct skewt_distrib {
     return {mu + (alpha < 0.0 ? -sigma : sigma) * bd,
             nu > 2.0 ? sigma * sigma * (nu / (nu - 2.0) - bd * bd) : distrib_infinity};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<4> mean_and_variance_d1() const {
+    // E = mu + sigma b(nu) delta(alpha), V = sigma^2 (nu/(nu - 2) - (b delta)^2), delta = alpha/sqrt(1 + alpha^2)
+    const double h = 0.5 * nu, r = 1.0 / Kokkos::sqrt(1.0 + alpha * alpha);
+    const double b = Kokkos::sqrt(nu / 3.14159265358979323846) * math::exp(math::lgamma_half_ratio(h)) * (2.0 / (nu - 1.0));
+    // digamma((nu - 1)/2) = digamma((nu + 1)/2) - 2/(nu - 1)
+    const double db = b * (0.5 / nu + 0.5 * (math::digamma(h + 0.5) - math::digamma(h)) - 1.0 / (nu - 1.0));
+    const double bd = b * alpha * r, b_da = b * r * r * r, db_d = db * alpha * r, s2 = sigma * sigma;
+    return {{1.0, bd, sigma * b_da, sigma * db_d},
+            {0.0, 2.0 * sigma * (nu / (nu - 2.0) - bd * bd), -2.0 * s2 * bd * b_da,
+             s2 * (-2.0 / ((nu - 2.0) * (nu - 2.0)) - 2.0 * bd * db_d)}};
+  }
   /// \brief Return non-smooth points in parameter \p j (empty: smooth everywhere in \f$(\mu, \sigma, \alpha, \nu)\f$).
   LAPLACE_HD distrib_kinks param_kinks(int /*j*/, double /*y*/) const { return distrib_kinks{}; }
   /// \brief Return non-smooth points in \f$y\f$ (empty: infinitely smooth on \f$\mathbb{R}\f$).

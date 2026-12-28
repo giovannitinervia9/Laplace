@@ -242,6 +242,30 @@ concept declares_mean_and_variance = requires(const D d) {
   { d.mean_and_variance() } -> std::same_as<distrib_mean_variance>;
 };
 
+/**
+ * \ingroup distrib_core
+ * \brief Derivatives of the mean and the variance of a law of one number in its parameters, returned by `mean_and_variance_d1()`.
+ * \tparam P Number of parameters.
+ */
+template <int P>
+struct distrib_mean_variance_d1 {
+  /// \f$\partial \mathbb{E}[Y] / \partial \theta_j\f$.
+  double mean[P];
+  /// \f$\partial \operatorname{Var}(Y) / \partial \theta_j\f$.
+  double variance[P];
+};
+
+/**
+ * \ingroup distrib_core
+ * \brief Whether a distribution has the derivatives of its mean and variance in closed form (a member `mean_and_variance_d1()`).
+ * \tparam D Distribution type.
+ * \see distrib_mean_variance_d1
+ */
+template <class D>
+concept declares_mean_and_variance_d1 = requires(const D d) {
+  { d.mean_and_variance_d1() } -> std::same_as<distrib_mean_variance_d1<D::n_params>>;
+};
+
 // Data fields: values a distribution needs that are data, not parameters (the size of the
 // binomial). A distribution that has them declares n_data and data_fields[] and keeps them as
 // trailing members, in that order, after its parameters, so that D{theta..., data...} builds it.

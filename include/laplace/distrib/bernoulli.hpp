@@ -331,6 +331,8 @@ struct bernoulli_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 - mu)}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<1> mean_and_variance_d1() const { return {{1.0}, {1.0 - 2.0 * mu}}; }
   /// \ingroup distrib_bernoulli
   /// \brief Non-smooth points in parameter \f$\mu\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

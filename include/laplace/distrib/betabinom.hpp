@@ -676,6 +676,12 @@ struct betabinom_distrib {
   LAPLACE_HD distrib_mean_variance mean_and_variance() const {
     return {size * mu, size * mu * (1.0 - mu) * ((1.0 + size * sigma) / (1.0 + sigma))};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{size, 0.0},
+            {size * (1.0 - 2.0 * mu) * (1.0 + size * sigma) / (1.0 + sigma),
+             size * mu * (1.0 - mu) * (size - 1.0) / ((1.0 + sigma) * (1.0 + sigma))}};
+  }
   /// \ingroup distrib_betabinom
   /// \brief Non-smooth points in the parameters (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }

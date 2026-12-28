@@ -3,7 +3,7 @@
 
 After a fit every unit has a law, with parameters of its own. This page describes the functions that ask that law for its distribution function, a quantile, its mean and variance, and a draw. They read the parameters as numbers and need no row model, so they also serve parameters read from a file.
 
-The class \ref laplace::engine::unit_law_operations "unit_law_operations" is the interface, and `unit_law_operations_on<D>()` gives the object for the laws of type `D`. Naming it with a type compiles four Kokkos kernels for that type.
+The class \ref laplace::engine::unit_law_operations "unit_law_operations" is the interface, and `unit_law_operations_on<D>()` gives the object for the laws of type `D`. Naming it with a type compiles seven Kokkos kernels for that type.
 
 ```cpp
 #include <laplace/distrib/gamma1.hpp>
@@ -40,6 +40,18 @@ A law without its own distribution function or quantile uses the routes of \ref 
 Unit \f$i\f$ draws with the index `first_index` \f$+\, i\f$ of \ref laplace::distrib::counter_uniform_source "counter_uniform_source". The draws are therefore the same for any number of threads, and the same when the units are divided among several calls.
 
 A multinomial law with `size = 0` reads the number of trials from the counts of each unit, and here there are no counts. The number of trials of every unit then goes in `unit_law_rows::data`: a whole number, and \f$0\f$ gives counts equal to \f$0\f$. A number that is negative, infinite or not whole is refused with the unit named.
+
+### Derivatives in the parameters
+
+Three functions compute the first derivatives in the parameters \f$\theta\f$ of the law of each unit, where \f$Q(p)\f$ is the quantile at probability \f$p\f$.
+
+| Function | What it gives for each unit |
+|---|---|
+| `unit_probability_derivatives()` | \f$\partial F(y) / \partial \theta\f$ |
+| `unit_quantile_derivatives()` | \f$\partial Q(p) / \partial \theta\f$ |
+| `unit_mean_and_variance_derivatives()` | the derivatives of each mean and of each variance |
+
+A law with closed moments may declare `mean_and_variance_d1()`, while for the others \ref laplace::distrib::distrib_mean_and_variance_d1 "distrib_mean_and_variance_d1()" computes the integrals (\ref model_after_fit "After a fit"). The quantile and \f$F\f$ use the tail with the smaller probability through \ref laplace::distrib::distrib_quantile_d1 "distrib_quantile_d1()" and \ref laplace::distrib::distrib_cdf_d1 "distrib_cdf_d1()". A quantile derivative is NaN for a law of counts, at a point of mass or at an infinite end, and a moment derivative is NaN when the moment is infinite, does not exist or has an integral that has not converged. A window is held fixed, and `abilities().moment_derivatives` says whether the law has the third function.
 
 ### Windows
 

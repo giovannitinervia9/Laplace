@@ -289,6 +289,7 @@ tables prediction(json_object& request, const question_context& c) {
   r.new_levels = new_levels_of(request);
   r.missing = missing_of(request);
   if (const auto at = request.find("standard_errors")) r.standard_errors = read_bool(*at);
+  if (const auto at = request.find("link_covariances")) r.link_covariances = read_bool(*at);
   r.covariance = covariance_kind_of(request);
   request.finish();
   return one_table("prediction", c.fit().predict(*c.new_data, r));

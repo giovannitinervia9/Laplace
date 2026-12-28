@@ -479,6 +479,10 @@ struct gumbel_distrib {
   LAPLACE_HD distrib_mean_variance mean_and_variance() const {
     return {mu + 0.57721566490153286061 * sigma, 1.6449340668482264365 * (sigma * sigma)};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{1.0, 0.57721566490153286061}, {0.0, 2.0 * 1.6449340668482264365 * sigma}};
+  }
 
   /**
    * \ingroup distrib_gumbel

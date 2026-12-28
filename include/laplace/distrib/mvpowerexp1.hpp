@@ -369,6 +369,23 @@ struct mvpowerexp1_distrib {
     const double f = detail_mvpowerexp::covariance_factor(structure.dim, theta[structure.n_params()]);
     for (int k = 0; k < pdmat::packed_size(structure.dim); ++k) out[k] *= f;
   }
+  /// Derivative of covariance() in `theta[k]`, packed as it; `w` as there.
+  LAPLACE_HD void covariance_d1(const double* theta, int k, double* out, double* w) const {
+    const int n = pdmat::packed_size(structure.dim);
+    const double beta = theta[structure.n_params()];
+    if (k < structure.n_params()) {
+      if (!structure.matrix_d1(theta, {k}, out, w)) {
+        for (int i = 0; i < n; ++i) out[i] = 0.0;
+      } else {
+        const double f = detail_mvpowerexp::covariance_factor(structure.dim, beta);
+        for (int i = 0; i < n; ++i) out[i] *= f;
+      }
+    } else {
+      structure.matrix(theta, out, w);
+      const double f = detail_mvpowerexp::covariance_factor_d1(structure.dim, beta);
+      for (int i = 0; i < n; ++i) out[i] *= f;
+    }
+  }
 };
 
 }  // namespace laplace::distrib

@@ -463,6 +463,8 @@ struct student_t2_distrib {
     if (!(nu > 2.0)) return {math::detail::quiet_nan(), math::detail::quiet_nan()};
     return {mu, sigma * sigma};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<3> mean_and_variance_d1() const { return {{1.0, 0.0, 0.0}, {0.0, 2.0 * sigma, 0.0}}; }
   /**
    * \ingroup distrib_student_t2
    * \brief Return parameter-domain non-smooth points (none for Student t).

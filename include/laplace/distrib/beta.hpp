@@ -697,6 +697,10 @@ struct beta_distrib {
    * \return The two moments.
    */
   LAPLACE_HD distrib_mean_variance mean_and_variance() const { return {mu, mu * (1.0 - mu) / (1.0 + phi)}; }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    return {{1.0, 0.0}, {(1.0 - 2.0 * mu) / (1.0 + phi), -mu * (1.0 - mu) / ((1.0 + phi) * (1.0 + phi))}};
+  }
   /// \ingroup distrib_beta
   /// \brief Non-smooth points in the parameters (none).
   /// \return Empty `distrib_kinks`.

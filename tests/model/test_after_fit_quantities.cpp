@@ -226,8 +226,8 @@ TEST_CASE("quantities: averaged over the law of the effects, and without a stand
       f.predict(t, {.quantities = {lm::predicted_parameters(), lm::predicted_mean()}, .standard_errors = true});
   CHECK(e.numbers("mean")[3] == e.numbers("mu")[3]);
   CHECK(e.numbers("mu.standard_error")[3] > 0.0);
-  CHECK(std::isnan(e.numbers("mean.standard_error")[3]));
-  CHECK(e.text("no_error_because")[3].find("no standard error in this version") != std::string::npos);
+  check_close("mean standard error", e.numbers("mean.standard_error")[3], e.numbers("mu.standard_error")[3], 1e-13);
+  CHECK(e.text("no_error_because")[3].empty());
 }
 
 TEST_CASE("quantities: what is refused, and new data without rows") {

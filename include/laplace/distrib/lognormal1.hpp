@@ -314,6 +314,11 @@ struct lognormal1_distrib {
     const double e = math::exp(mu + v);
     return {math::exp(mu + 0.5 * v), e * (e * -Kokkos::expm1(-v))};
   }
+  /// Derivatives of mean_and_variance() in the parameters, in their order.
+  LAPLACE_HD distrib_mean_variance_d1<2> mean_and_variance_d1() const {
+    const double m = math::exp(mu + 0.5 * v), e = math::exp(mu + v), V = e * (e * -Kokkos::expm1(-v));
+    return {{m, 0.5 * m}, {2.0 * V, V + e * e}};
+  }
   /// Kinks in parameter \f$\theta_j\f$ for observation \f$y\f$ (none).
   LAPLACE_HD distrib_kinks param_kinks(int, double) const { return {}; }
   /// Kinks in observation \f$y\f$ (none).

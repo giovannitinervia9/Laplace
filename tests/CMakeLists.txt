@@ -62,6 +62,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_moments_counts.cpp
   distrib/test_moments_student.cpp
   distrib/test_moments_wrappers.cpp
+  distrib/test_moment_derivatives.cpp
   distrib/test_gaussian2.cpp
   distrib/test_gaussian3.cpp
   distrib/test_cauchy.cpp
@@ -439,6 +440,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_law_vector.cpp
   engine/test_unit_law_copula.cpp
   engine/test_unit_law_refusals.cpp
+  engine/test_unit_law_derivatives_continuous.cpp
+  engine/test_unit_law_derivatives_quadrature.cpp
+  engine/test_unit_law_derivatives_counts.cpp
+  engine/test_unit_law_derivatives_vector.cpp
   engine/test_censored_weibull_fit.cpp
   engine/test_censored_weibull_criterion.cpp
   engine/test_censored_gauss_fit.cpp
@@ -1210,6 +1215,17 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_prediction_errors_laws.cpp)
+  endif()
+  set(units student_t1-plain gamma1-adjusted poisson-plain)
+  list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
+  if(NOT units)
+    list(APPEND laplace_tests_fit_sources model/test_prediction_errors_response.cpp)
+    if(NOT "gumbel-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GUMBEL)
+    endif()
+    if(NOT "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GAUSSIAN_MIXTURE2)
+    endif()
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
   if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
