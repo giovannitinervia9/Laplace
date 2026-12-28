@@ -431,11 +431,18 @@ void fields(A& a, centred_intercept& v) {
 }
 
 template <class A>
+void fields(A& a, observed_rows& v) {
+  auto& [response, upper, window, data] = v;
+  a("response", response), a("upper", upper), a("window", window), a("data", data);
+}
+
+template <class A>
 void fields(A& a, fitted_model_data& v) {
   auto& [description, plan, coefficients, hyperparameters, constants, rows, subject_break_points, break_points,
          probabilities, decisions, selection, candidates, candidate_coefficients, certificate, criterion, conditional_log_likelihood, lowered, penalties, form_request, response_dimension, data_rows, observation_count, response_mark,
          x, u, roles, on_criterion, at_kink, closed, criterion_hessian, mode_derivative, information, penalty_curvature,
-         centred, smooth_products, conditional_errors, constant_conditional_errors, criterion_covariance, link_values] = v;
+         centred, smooth_products, conditional_errors, constant_conditional_errors, criterion_covariance, link_values,
+         observed] = v;
   a("description", description), a("plan", plan);
   a("coefficients", coefficients), a("hyperparameters", hyperparameters);
   a("constants", constants), a("rows", rows);
@@ -454,6 +461,7 @@ void fields(A& a, fitted_model_data& v) {
   a("centred", centred), a("smooth_products", smooth_products);
   a("conditional_errors", conditional_errors), a("constant_conditional_errors", constant_conditional_errors);
   a("criterion_covariance", criterion_covariance), a("link_values", link_values);
+  a("observed", observed);
 }
 
 }  // namespace laplace::model

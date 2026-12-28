@@ -15,6 +15,8 @@
 
 namespace laplace::engine {
 class law_operations;
+class unit_law_operations;
+struct row_distrib_instance;
 struct row_model_spec;
 }  // namespace laplace::engine
 
@@ -85,10 +87,16 @@ struct distrib_compiled_form {
   /// for a form without components and for a law that computes no start.
   std::function<std::vector<double>(const distrib_description&, const std::vector<double>&, const std::vector<double>&)>
       component_start{};
+  /// The law of a row after the fit: its probabilities, quantiles, moments and draws, for the form without its window.
+  /// Null when the unit that entered the form gave none.
+  const engine::unit_law_operations* unit_operations = nullptr;
+  /// The instance that `unit_operations` reads, from a description and the dimension of the response. The constant bounds
+  /// that go in the window of a windowed form are not in it. Empty when `unit_operations` is null.
+  std::function<engine::row_distrib_instance(const distrib_description&, int)> unit_instance{};
   /// \brief Whether two are the same, the functions left out.
   bool operator==(const distrib_compiled_form& o) const {
     return form == o.form && capabilities == o.capabilities && operations == o.operations && devices == o.devices &&
-           law_parameters == o.law_parameters;
+           law_parameters == o.law_parameters && unit_operations == o.unit_operations;
   }
 };
 

@@ -178,6 +178,11 @@ void check_rows(const fitted_model_data& d) {
     const bool shown = std::ranges::find(d.rows.columns(), detail_fit::column_name(parameters[p]), &result_column::name) != d.rows.columns().end();
     need(d.link_values[p].size() == rows.size() || (shown && d.link_values[p].empty()), "the parameters of the rows");
   }
+  const observed_rows& o = d.observed;
+  need(o.response.size() == rows.size() * static_cast<std::size_t>(d.response_dimension), "the response of the rows");
+  need(o.upper.empty() || o.upper.size() == o.response.size(), "the censored rows");
+  need(o.window.empty() || o.window.size() == 2 * rows.size(), "the windows of the rows");
+  for (const std::vector<double>& field : o.data) need(field.size() == rows.size(), "the data of the law");
 }
 
 }  // namespace

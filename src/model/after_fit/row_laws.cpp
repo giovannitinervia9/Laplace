@@ -2,7 +2,9 @@
 #include "row_laws.hpp"
 
 #include "../engine_map.hpp"
+#include "../name_list.hpp"
 
+#include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/link_value.hpp>
 
 #include <algorithm>
@@ -107,6 +109,100 @@ numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, co
       if (of_one_set(parameters[p], parameters[q])) d[p * n + q] -= natural[p][i] * natural[q][i];
   }
   return d;
+}
+
+std::vector<numbers> law_data(const lowered_model& model) {
+  const engine::row_model_spec& s = model.spec;
+  std::vector<numbers> out;
+  for (std::size_t q = 0; q + (model.windowed ? 3 : 0) < s.distrib_data.size(); ++q)  // the window is the last three
+    out.push_back(s.data_column[static_cast<std::size_t>(s.distrib_data[q])]);
+  return out;
+}
+
+observed_rows observed_of(const lowered_model& model, const numbers& transformed) {
+  const engine::row_model_spec& s = model.spec;
+  observed_rows out;
+  out.response = transformed.empty() ? s.y : transformed;
+  out.data = law_data(model);
+  if (model.windowed) {
+    const auto last = [&](std::size_t k) -> const numbers& {
+      return s.data_column[static_cast<std::size_t>(s.distrib_data[s.distrib_data.size() - k])];
+    };
+    const numbers &entry = last(3), &exit = last(2), &upper = last(1);
+    if (upper != s.y) out.upper = upper;
+    const auto finite = [](double v) { return std::isfinite(v); };
+    if (std::ranges::any_of(entry, finite) || std::ranges::any_of(exit, finite))
+      for (std::size_t i = 0; i < entry.size(); ++i) out.window.push_back(entry[i]), out.window.push_back(exit[i]);
+  }
+  if (model.law.name == "multinomial") {
+    const auto d = static_cast<std::size_t>(s.response_dimension);
+    out.data.assign(1, numbers(s.y.size() / d, 0.0));
+    for (std::size_t j = 0; j < s.y.size(); ++j) out.data[0][j / d] += s.y[j];
+  }
+  return out;
+}
+
+std::vector<numbers> parameters_of_fit(const fitted_model_data& f) {
+  std::vector<numbers> read;
+  const std::vector<lowered_parameter> parameters = row_parameters(f.lowered);
+  for (std::size_t p = 0; p < f.link_values.size(); ++p) {
+    const std::string name = column_name(parameters[p]);
+    const bool there = std::ranges::find(f.rows.columns(), name, &result_column::name) != f.rows.columns().end();
+    read.push_back(there ? f.rows.numbers(name) : f.link_values[p]);
+  }
+  return read;
+}
+
+std::vector<std::string> engine_coordinates(const lowered_model& model) {
+  std::vector<std::string> names = model.response_coordinates;
+  if (names.empty()) return {""};
+  if (!model.law.reference.empty())
+    std::ranges::stable_partition(names, [&](const std::string& name) { return name != model.law.reference; });
+  return names;
+}
+
+unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& read, const std::vector<numbers>& data,
+                       const std::optional<numbers>& window) {
+  const lowered_model& low = f.lowered;
+  const compiled_form_choice choice =
+      find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
+  if (!choice.form.unit_operations)
+    throw model_error(model_error_code::not_applicable, {},
+                      "the kernels compiled for " + detail_names::quoted(low.law.name) +
+                          " do not give the moments, the quantiles and the probabilities of the response",
+                      "Ask for the parameters");
+  unit_laws out{.operations = choice.form.unit_operations,
+                .law = choice.form.unit_instance(low.law, f.response_dimension),
+                .units = {}};
+  const std::size_t n = read.empty() ? 0 : read.front().size();
+  out.units.n_units = static_cast<int>(n);
+  const auto by_rows = [n](const std::vector<numbers>& columns) {
+    numbers all;
+    all.reserve(n * columns.size());
+    for (std::size_t i = 0; i < n; ++i)
+      for (const numbers& c : columns) all.push_back(c.at(i));
+    return all;
+  };
+  out.units.parameters = by_rows(read), out.units.data = by_rows(data);
+  if (window) {
+    out.units.window = *window;
+  } else if (const auto& bounds = f.description.content().distrib->truncation; bounds && !low.law.truncation) {
+    const constant_window w = truncation_window(*bounds);  // the fit moved them into the window of each row
+    for (std::size_t i = 0; i < n; ++i) out.units.window.push_back(w.after), out.units.window.push_back(w.up_to);
+  }
+  return out;
+}
+
+numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws) {
+  if (f.description.content().response->kind == response_kind::box_cox)
+    throw model_error(model_error_code::not_applicable, {},
+                      "a response with a Box-Cox transform has no mean and no variance in this version",
+                      "Ask for the parameters, which are those of the transformed response");
+  if (!laws.operations->abilities().means_and_variances)
+    throw model_error(model_error_code::not_applicable, {},
+                      detail_names::quoted(f.lowered.law.name) + " has no mean and no variance here",
+                      "Ask for the parameters");
+  return laws.operations->unit_means_and_variances(laws.law, laws.units);
 }
 
 }  // namespace laplace::model::detail_fit

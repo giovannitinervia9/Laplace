@@ -367,9 +367,24 @@ class fitted_model {
   /// It has no standard errors, which need the explanatory variables, and a fit does not keep them: predict() on the data of
   /// the fit has them.
   /// \param quantities What to give; empty: predicted_parameters().
-  /// \throw laplace::model::model_error If predicted_correlations() is asked for and the law of the response has no
-  ///   correlations (code `not_applicable`).
+  /// \throw laplace::model::model_error If the law of the response does not have a quantity asked for (code `not_applicable`),
+  ///   or for a probability outside \f$[0, 1]\f$ or a bound that is NaN (`invalid_number`).
   result_table fitted_value_table(const std::vector<predicted_quantity>& quantities = {}) const;
+  /// \brief The residuals of the rows of the fit, one row for each row of its data, in their order.
+  ///
+  /// `quantile` gives `residual`, \f$\Phi^{-1}(u)\f$ with \f$u = (1 - v) F(y^-) + v F(y)\f$, and the two probabilities as
+  /// `probability_below` and `probability_at_most`; \f$F\f$ is the distribution function of the row's law, within its window, and
+  /// \f$v\f$ a uniform number. A row censored to \f$[l, r]\f$ has \f$F(l^-)\f$ and \f$F(r)\f$. Under the model the residuals are
+  /// standard Gaussian, apart from the estimation. The other kinds give `residual`, or `residual(<column>)` for each column of a
+  /// vector response, from the mean and the variance within the row's window. They are not multiplied by the weights.
+  ///
+  /// A row that the fit did not use is NaN; a censored row is NaN in the other two kinds.
+  /// \param kind What to compute.
+  /// \param seed Of the uniform numbers, one for each row of the data; read only by `quantile`, and only where the two
+  ///   probabilities differ.
+  /// \throw laplace::model::model_error If the law does not have what the residual reads, or for a latent class (code
+  ///   `not_applicable`).
+  result_table residual_table(residual_kind kind = residual_kind::quantile, std::uint64_t seed = 1) const;
   /// \brief The law of each row of new data, one row for each of them, in their order.
   ///
   /// The new data need the explanatory variables, the groupings and the data of the law, not the response.
@@ -381,12 +396,15 @@ class fitted_model {
   /// \f$C\f$ the covariance() of the kind: exact for a linear predictor, of first order for the others. An effect read at zero
   /// has no uncertainty, so the standard error is that of the centre of its law. What reads a
   /// coefficient on the criterion has the error of `with_criterion_uncertainty` under both kinds. There is none for what reads
-  /// the break-points of a subject.
+  /// the break-points of a subject, nor in this version for the mean, the variance, a quantile and a probability of a bound.
+  ///
+  /// Averaged over the law of the effects, the mean and the probability of a bound are those of a response whose level is drawn
+  /// from that law. The averages of a variance and of a quantile are not, and are refused.
   /// \param data The new data.
   /// \param request What to compute.
   /// \throw laplace::model::model_error What lower_new_rows() refuses: a column that is missing or of another kind, a
-  ///   missing value, a new level, a model with a recursion or with hidden states; or if predicted_correlations() is
-  ///   asked for and the law of the response has no correlations (code `not_applicable`), or if the uncertainty of the
+  ///   missing value, a new level, a model with a recursion or with hidden states; what fitted_value_table() refuses; the
+  ///   variance or a quantile averaged over the law of the effects (`not_applicable`); or if the uncertainty of the
   ///   numbers on the criterion is asked for by name after a fit with break-points of each subject (`not_applicable`).
   result_table predict(const data_table& data, const prediction_request& request = {}) const;
   /// \brief What one term adds to the value of its equation, a row for each row of a grid, in their order.

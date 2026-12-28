@@ -129,6 +129,14 @@ inline void check_saved(const lm::fitted_model& fit, const lm::data_table* new_r
                     [](const lm::fitted_model& m) { return m.fitted_value_table({lm::predicted_link_values()}); });
   check_same_answer("fitted_value_table(correlations)", fit, back,
                     [](const lm::fitted_model& m) { return m.fitted_value_table({lm::predicted_correlations()}); });
+  check_same_answer("fitted_value_table(mean, variance)", fit, back, [](const lm::fitted_model& m) {
+    return m.fitted_value_table({lm::predicted_mean(), lm::predicted_variance()});
+  });
+  check_same_answer("fitted_value_table(quantile, probability)", fit, back, [](const lm::fitted_model& m) {
+    return m.fitted_value_table({lm::predicted_quantile(0.3), lm::predicted_probability_at_most(1.0)});
+  });
+  for (const auto kind : {lm::residual_kind::quantile, lm::residual_kind::response, lm::residual_kind::pearson})
+    check_same_answer("residual_table", fit, back, [kind](const lm::fitted_model& m) { return m.residual_table(kind); });
   check_same_answer("degrees_of_freedom_table", fit, back,
                     [](const lm::fitted_model& m) { return m.degrees_of_freedom_table(); });
   check_same_answer("information_criterion_table", fit, back,

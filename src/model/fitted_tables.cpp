@@ -420,6 +420,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
   d.probabilities = probability_tables(s.lowered, columns[0], v);
   d.rows = result_table(std::move(columns));
   d.link_values = link_values_of_rows(s.lowered, o.x, v.parameters);
+  d.observed = observed_of(s.lowered, v.transformed_response);
 }
 
 }  // namespace detail_fit

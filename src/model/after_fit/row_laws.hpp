@@ -3,6 +3,8 @@
 
 #include "../fit_setup.hpp"
 
+#include <laplace/engine/unit_law_operations.hpp>
+
 namespace laplace::model::detail_fit {
 
 // What the law reads in each row, in its order: the parameters of the lowering, and in a chain of hidden states the
@@ -25,5 +27,33 @@ std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parame
 // The derivatives of the natural parameters of row i, `natural`, in what the law reads, `read`: a square matrix by rows.
 numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, const std::vector<numbers>& read,
                             const std::vector<numbers>& natural, std::size_t i);
+
+// The data fields of the law on the rows of a lowering, by field; none for a vector law.
+std::vector<numbers> law_data(const lowered_model& model);
+
+// What the fit keeps of its rows; `transformed` is the response of a Box-Cox model, and empty in the others.
+observed_rows observed_of(const lowered_model& model, const numbers& transformed);
+
+// The parameters on the rows of the fit as the law reads them, by parameter.
+std::vector<numbers> parameters_of_fit(const fitted_model_data& f);
+
+// The names of the numbers of the response, in the order of the engine: the reference of the shares is the last. One
+// number has the empty name.
+std::vector<std::string> engine_coordinates(const lowered_model& model);
+
+// The law of each row, before censoring, for the functions of engine::unit_law_operations.
+struct unit_laws {
+  const engine::unit_law_operations* operations = nullptr;
+  engine::row_distrib_instance law;
+  engine::unit_law_rows units;
+};
+
+// `read` as parameters_of_fit(), `data` as law_data(), or the trials of a multinomial. `window`: by rows, the bounds of the
+// law included; not set: those bounds alone.
+unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& read, const std::vector<numbers>& data,
+                       const std::optional<numbers>& window = {});
+
+// The means and then the variances of the numbers of the response, by rows; refused for a law without them.
+numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws);
 
 }  // namespace laplace::model::detail_fit

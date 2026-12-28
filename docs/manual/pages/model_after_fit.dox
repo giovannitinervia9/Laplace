@@ -120,6 +120,17 @@ const lm::result_table correlations = fit.correlation_table();
 | `predicted_parameters()` | `mu`, `sigma`, ... | the parameters of the law, on their natural scale |
 | `predicted_link_values()` | `link(mu)`, `link(sigma)`, ... | the values of the equations |
 | `predicted_category_probabilities()` | `probability[none]`, `probability[mild]`, ... | the probabilities of the categories of the response, for the ordinal law and the multinomial |
+| `predicted_mean()` | `mean`, or `mean(y1)`, ... | the mean of the response, for each column of a vector response |
+| `predicted_variance()` | `variance`, or `variance(y1)`, ... | the variance of the response, for each column of a vector response |
+| `predicted_quantile(0.9)` | `quantile(0.9)` | the quantile at that probability |
+| `predicted_probability_at_most(3)` | `probability(<=3)` | the probability that the response is at most that bound |
+
+These four quantities belong to the law with its bounds, points of mass and components, before censoring.
+
+- They do not include the limits of a row (`entry` and `exit`), and when the law has bounds, components or points of mass, the mean is not the parameter `mu`.
+- An infinite moment is infinite, and a moment that does not exist is NaN.
+- For new rows of a multinomial law, the mean needs the number of trials in the column of its field `size`; a response that is a factor has one trial.
+- A vector response has no quantiles and no probability of a bound, and a response with a Box-Cox transform has none of the four. An angle, a transformed law and a Gaussian copula may lack the mean and the variance. Each refusal has the code `not_applicable`.
 
 With separate coefficients, the thresholds of a cumulative ordinal law are in order in the rows of the fit, and can cross in new rows. The \f$K\f$ probabilities of such a row do not exist and are NaN, while `mu[k]` and `link(mu[k])` are given as computed; the other rows are not touched. The plan has a remark when a model can do this. A fit that ends without converging where two thresholds almost meet, with a difference below \f$10^{-6}\f$, has the event `thresholds_meet` in its certificate, with the row and the category; the state of the certificate does not depend on it.
 
@@ -190,6 +201,25 @@ The probability of staying is \f$1 - p\f$, with the same standard error. A const
 
 A model without hidden states is refused with the code `not_applicable`. So is an equation of a move with an offset, an effect of a grouping, a formula or a curve, also when it is in a named value that the equation reads.
 
+\anchor model_after_fit_residuals
+## Residuals
+
+`residual_table(kind, seed)` gives one row for each row of the data, in their order, with NaN for a row that the fit dropped.
+
+\code{.cpp}
+const lm::result_table residuals = f.residual_table();
+const lm::result_table pearson = f.residual_table(lm::residual_kind::pearson);
+\endcode
+
+- The default kind `quantile` (Dunn and Smyth, 1996) uses the distribution function \f$F\f$ of the row's law within its limits. With \f$y\f$ the response, \f$F(y^-)\f$ the probability of the values below \f$y\f$ and \f$v\f$ a uniform number in \f$(0, 1)\f$, it computes
+  \f[
+  r = \Phi^{-1}\bigl((1 - v) F(y^-) + v F(y)\bigr).
+  \f]
+  It gives the columns `residual`, `probability_below` and `probability_at_most`. For a continuous law the two probabilities are equal and \f$v\f$ has no part. A row censored to the interval \f$[a, b]\f$ takes \f$F(a^-)\f$ and \f$F(b)\f$ in their place. If the model is right the residuals are independent standard Gaussian numbers, apart from the estimation of the coefficients. The quantile is computed from the logarithms of the two tails, so that a row far in a tail keeps a finite residual. The number \f$v\f$ depends on `seed` and on the place of the row in the data only.
+- The kind `response` is \f$y\f$ minus the mean, and `pearson` is the same divided by the standard deviation, both within the limits of the row. They give `residual`, or `residual(y1)`, ... for a vector response, and NaN for a censored row.
+
+Quantile residuals of a vector response, and all residuals of latent classes (whose rows are not independent given the class), are refused. The kinds `response` and `pearson` are refused after a Box-Cox transform, where the quantile residuals are available.
+
 ## New rows
 
 New data need the columns of the explanatory variables, the groupings and the data of the law, such as the number of trials. They need no response. Nothing is chosen again from them: the bases, the references and the levels are those of the fit (\ref model_lowering), so a row equal to one of the fit gets the same numbers. Beyond the interval of the fit, B-splines and Legendre polynomials go on as straight lines and periodic bases repeat.
@@ -213,7 +243,7 @@ With `effects = averaged_over_law` a row is that of a level drawn from the estim
 \mathrm{E}\{q(\eta^0 + Z b)\}, \qquad b \sim N(0, \Sigma) .
 \f]
 
-The value of an equation whose effects add up keeps the value \f$\eta^0\f$. With a log link and an effect of standard deviation \f$\tau\f$ the mean of the parameter is \f$e^{\eta^0 + \tau^2/2}\f$. These means are not the parameters of the law of a response averaged over the levels, which in general belongs to another family.
+The value of an equation whose effects add up keeps the value \f$\eta^0\f$. With a log link and an effect of standard deviation \f$\tau\f$ the mean of the parameter is \f$e^{\eta^0 + \tau^2/2}\f$. These means are not the parameters of the law of a response averaged over the levels, which in general belongs to another family. The mean and the probability of a bound averaged over the effects are those of the response of a level drawn from their law; the variance and the quantiles are not such averages and are refused.
 
 The level of a row has no influence, and one that the fit does not have is accepted. Smooths and penalized matrices keep their coefficients.
 
@@ -245,7 +275,7 @@ The member `covariance` of the request says what is taken as known, as for the t
 
 With `effects = at_zero` or `averaged_over_law` the effects of the levels are numbers and not estimates, so the standard error is that of the centre of their law; the same holds for a new level under `new_levels = at_zero`. For a level of the fit the uncertainty of its effects is included.
 
-A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, or if it reads the break-points of one subject. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
+A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, if it reads the break-points of one subject, or if it is a mean, a variance, a quantile or a probability of a bound. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
 
 ## The curve of a term
 
@@ -287,11 +317,15 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points") |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row or a \ref model_after_fit_residuals "residual" that the model or the law does not support |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
 | `capacity_exceeded` | a covariance that does not fit in memory |
 
 A prediction from a fit that has not converged is computed. `certificate()` says what the fit reached.
+
+## References
+
+- P. K. Dunn and G. K. Smyth (1996), Randomized quantile residuals, Journal of Computational and Graphical Statistics, 5(3), 236-244. https://doi.org/10.1080/10618600.1996.10474708
 */

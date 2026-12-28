@@ -20,6 +20,7 @@
 #include <laplace/distrib/truncated.hpp>
 #include <laplace/distrib/unit_truncated.hpp>
 #include <laplace/engine/law_operations_union.hpp>
+#include <laplace/engine/unit_law_operations.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/make_catalogue_entry.hpp>
 #include <laplace/pdmat/unit_diagonal_scaled.hpp>
@@ -188,6 +189,16 @@ struct one_component<distrib::censored_distrib<distrib::unit_truncated_distrib<D
   using type = distrib::censored_distrib<distrib::unit_truncated_distrib<typename one_component<D>::type>>;
 };
 
+// A form without its window, the law that unit_law_operations reads: the window of a row is given beside it.
+template <class T>
+struct without_window {
+  using type = T;
+};
+template <class D>
+struct without_window<distrib::censored_distrib<distrib::unit_truncated_distrib<D>>> {
+  using type = D;
+};
+
 // the parameters by which add_form() compares a law with its entry
 template <class D>
 std::vector<std::string> parameter_names() {
@@ -250,6 +261,11 @@ bool enter_law_form(const std::string& name) {
     spec.response_dimension = dimension;
     return detail_register::write_law(read::instance(law, dimension), spec);
   };
+  using unit_law = typename detail_register::without_window<T>::type;
+  f.unit_operations = &engine::unit_law_operations_on<unit_law>();
+  f.unit_instance = [](const distrib_description& law, int dimension) {
+    return engine::make_row_distrib_instance(detail_register::form_of<unit_law>::instance(law, dimension));
+  };
   using component = typename detail_register::one_component<T>::type;
   if constexpr (!std::is_void_v<component>) {
     if constexpr (engine::detail_inner_start::distrib_declares_start<typename read::law>)
@@ -281,6 +297,10 @@ bool enter_law(const std::string& name, const T& law = detail_register::inner_la
   f.write_instance = [law](const distrib_description&, int, engine::row_model_spec& spec) {
     return detail_register::write_law(law, spec);
   };
+  if constexpr (!distrib::distrib_is_censored<T>() && !distrib::detail_truncated::is_unit_truncated<T>::value) {
+    f.unit_operations = &engine::unit_law_operations_on<T>();
+    f.unit_instance = [law](const distrib_description&, int) { return engine::make_row_distrib_instance(law); };
+  }
   distrib_catalogue().add_form(name, std::move(f));
   return true;
 }

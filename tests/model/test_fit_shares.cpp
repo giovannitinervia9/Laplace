@@ -154,3 +154,43 @@ TEST_CASE("fit: the reference changes the coefficients and not the shares") {
   }
   check_close("log-likelihood", log_likelihood(f2), log_likelihood(f1), 1e-12);
 }
+
+TEST_CASE("shares: the mean of a count is its trials times its share, on the rows of the fit and on new ones") {
+  lm::data_table more;
+  more.add_column("x", numbers{0.3, -0.6});
+  lm::data_table with_trials = more;
+  with_trials.add_column("trials", numbers{4.0, 1.0});
+  // a reference that is not the last category: the engine keeps the response in another order
+  for (const bool as_factor : {true, false}) {
+    CAPTURE(as_factor);
+    const lm::fitted_model f = lm::fit(choice_model(as_factor, true, "car"), choices(), tight);
+    const std::vector<lm::predicted_quantity> asked{lm::predicted_category_probabilities(), lm::predicted_mean(),
+                                                    lm::predicted_variance()};
+    const lm::result_table fitted = f.fitted_value_table(asked);
+    const lm::result_table residuals = f.residual_table(lm::residual_kind::response);
+    const lm::result_table predicted = f.predict(as_factor ? more : with_trials, {.quantities = asked});
+    for (const std::string& name : modes) {
+      numbers seen(90);
+      choices().read_column(name, seen);
+      const auto check = [&](const lm::result_table& p, std::size_t i, double trials) {
+        const double share = p.numbers("probability[" + name + "]")[i];
+        check_close("mean", p.numbers("mean(" + name + ")")[i], trials * share, 1e-13);
+        check_close("variance", p.numbers("variance(" + name + ")")[i], trials * share * (1.0 - share), 1e-13);
+      };
+      for (std::size_t i = 0; i < 90; ++i) {
+        check(fitted, i, 1.0);
+        check_close("residual", residuals.numbers("residual(" + name + ")")[i],
+                    seen[i] - fitted.numbers("probability[" + name + "]")[i], 1e-12);
+      }
+      check(predicted, 0, as_factor ? 1.0 : 4.0);
+      check(predicted, 1, 1.0);
+    }
+    if (as_factor) continue;
+    try {
+      f.predict(more, {.quantities = {lm::predicted_mean()}});
+      FAIL("the trials are not known");
+    } catch (const lm::model_error& e) {
+      CHECK(e.code() == code::missing_statement);
+    }
+  }
+}

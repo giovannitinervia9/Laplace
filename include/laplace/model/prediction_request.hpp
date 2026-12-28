@@ -15,16 +15,21 @@ namespace laplace::model {
 /// \ingroup model_after_fit
 /// \brief The kind of a predicted_quantity.
 enum class predicted_quantity_kind {
-  parameters,             ///< the parameters of the law, on their natural scale
-  link_values,            ///< the values of their equations, before the inverse of the link
-  correlations,           ///< the correlations between the columns of the response
-  category_probabilities  ///< the probabilities of the categories of the response
+  parameters,              ///< the parameters of the law, on their natural scale
+  link_values,             ///< the values of their equations, before the inverse of the link
+  correlations,            ///< the correlations between the columns of the response
+  category_probabilities,  ///< the probabilities of the categories of the response
+  mean,                    ///< the mean of the response
+  variance,                ///< the variance of the response
+  quantile,                ///< the quantile of the response at a probability
+  probability_at_most      ///< the probability that the response is at most a number
 };
 
 /// \ingroup model_after_fit
 /// \brief Something to compute for every row.
 struct predicted_quantity {
   predicted_quantity_kind kind = predicted_quantity_kind::parameters;  ///< what
+  double argument = 0.0;                                               ///< the probability of a quantile, or the number of `probability_at_most`
   bool operator==(const predicted_quantity&) const = default;
 };
 
@@ -46,6 +51,38 @@ inline predicted_quantity predicted_correlations() { return {predicted_quantity_
 ///
 /// For the ordinal law and the multinomial. In a row where the thresholds of a cumulative ordinal law are not in order they do not exist and are NaN.
 inline predicted_quantity predicted_category_probabilities() { return {predicted_quantity_kind::category_probabilities}; }
+
+/// \ingroup model_after_fit
+/// \brief The mean of the response: a column `mean`, or `mean(<column>)` for each column of a vector response.
+///
+/// It is the mean of the law with its bounds, points of mass and components, before censoring and without the window of the
+/// row, and not the parameter `mu`. An infinite mean is infinite, and one that does not exist is NaN.
+inline predicted_quantity predicted_mean() { return {predicted_quantity_kind::mean}; }
+
+/// \ingroup model_after_fit
+/// \brief The variance of the response: a column `variance`, or `variance(<column>)` for each column of a vector response, of
+/// the law of predicted_mean().
+inline predicted_quantity predicted_variance() { return {predicted_quantity_kind::variance}; }
+
+/// \ingroup model_after_fit
+/// \brief A quantile of the response: a column `quantile(<probability>)`, of the law of predicted_mean().
+/// \param probability From 0 to 1, where the quantiles are the ends of the support.
+inline predicted_quantity predicted_quantile(double probability) { return {predicted_quantity_kind::quantile, probability}; }
+
+/// \ingroup model_after_fit
+/// \brief The probability that the response is at most `bound`: a column `probability(<=<bound>)`, of the law of predicted_mean().
+/// \param bound The number; not NaN.
+inline predicted_quantity predicted_probability_at_most(double bound) {
+  return {predicted_quantity_kind::probability_at_most, bound};
+}
+
+/// \ingroup model_after_fit
+/// \brief What fitted_model::residual_table() computes from the response \f$y\f$ of a row and its law.
+enum class residual_kind {
+  quantile,  ///< the standard Gaussian quantile of the probability that the law gives to values up to \f$y\f$
+  response,  ///< \f$y\f$ minus the mean
+  pearson    ///< the same over the standard deviation
+};
 
 /// \ingroup model_after_fit
 /// \brief How a prediction reads the effects of the levels of the groupings.

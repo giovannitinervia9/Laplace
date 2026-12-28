@@ -64,7 +64,7 @@ bool enter_copula_form(std::vector<std::string> margins) {
   const coupling_description coupling = read::coupling();
   distrib_compiled_form f = detail_register::compiled_form<T, Lists...>(
       {.structure = coupling.name + "(" + structure_text(coupling.correlation) + ")", .margins = margins});
-  f.write_instance = [margins](const distrib_description& law, int dimension, engine::row_model_spec& spec) {
+  const auto instance_of = [margins](const distrib_description& law, int dimension) {
     std::vector<int> codes;
     for (const distrib_description& margin : law.margins) {
       std::size_t code = 0;
@@ -82,11 +82,18 @@ bool enter_copula_form(std::vector<std::string> margins) {
       throw model_error(model_error_code::length_mismatch, {},
                         "`copula` has " + std::to_string(codes.size()) + " margins for a response of dimension " +
                             std::to_string(dimension));
-    const T instance = read::instance(law.coupling->correlation, codes);
+    return read::instance(law.coupling->correlation, codes);
+  };
+  f.write_instance = [instance_of](const distrib_description& law, int dimension, engine::row_model_spec& spec) {
+    const T instance = instance_of(law, dimension);
     spec.response_dimension = dimension;
     spec.distrib = 0;
     spec.distrib_instance = engine::make_row_distrib_instance(instance);
     return instance.param_size(0);
+  };
+  f.unit_operations = &engine::unit_law_operations_on<T>();
+  f.unit_instance = [instance_of](const distrib_description& law, int dimension) {
+    return engine::make_row_distrib_instance(instance_of(law, dimension));
   };
   distrib_catalogue().add_form("copula", std::move(f));
   return true;
