@@ -109,5 +109,5 @@ TEST_CASE("common break-points lowest: a slope in the log standard deviation") {
 TEST_CASE("common break-points lowest: two jumps in the log standard deviation") { check_lowest(false, 2, 2, 1.3, 60, 1, 0, 1e-6); }
 
 TEST_CASE("common break-points lowest: two jumps where the data have one") {
-  check_lowest(false, 1, 2, 1.3, 40, 1, 2, 3.2);  // measured: seeds 7 and 10, 3.11 and 1.94
+  check_lowest(false, 1, 2, 1.3, 40, 1, 1, 1.7);  // measured: one sample, 1.631; without the ranking of pairs two, 3.11
 }

@@ -1481,58 +1481,80 @@ struct search_context {
                                  other_active, po);
   }
 
-  // The places of a change with a jump by the loss that they give with every coefficient held at the fit `cs`, best first.
-  // Moved to v, change k leaves the predictor of a row without the change when z <= v and gives it delta (z - psi) + gamma
-  // when z > v: two values a row for every v, so two log-densities a row and their running sums give all the losses. The
-  // penalties of the coefficients are left out: gamma moves by delta (v - psi) with v, and the fit that follows decides.
-  std::vector<double> places_by_held_loss(int t, int k, const search_state& cs, const std::vector<double>& places,
-                                          std::size_t how_many) const {
+  // The places of one change with a jump, or of two of a term, by the loss that they give with every coefficient held at the
+  // fit `cs`, best first. A change gives a row 0 when z <= v and delta (z - psi) + gamma when z > v: with changes k (and l)
+  // moved to v (and w > v), a row has one of two (three) values of the predictor whatever the places, so as many
+  // log-densities a row and their running sums give all the losses. For two changes every w keeps its best v, which leaves
+  // `least_values` values of z between them. The penalties of the coefficients are left out: gamma moves by
+  // delta (v - psi) with v, and the fit that follows decides.
+  std::vector<std::vector<double>> places_by_held_loss(int t, const std::vector<int>& moved, const search_state& cs,
+                                                       const std::vector<double>& places, std::size_t how_many) const {
     const auto& term = problem.terms[static_cast<std::size_t>(t)];
-    const auto& ch = term.change[static_cast<std::size_t>(k)];
-    const std::size_t flat = static_cast<std::size_t>(meta.terms[static_cast<std::size_t>(t)].offset + k);
-    const double psi = cs.place[flat];
+    const std::size_t offset = static_cast<std::size_t>(meta.terms[static_cast<std::size_t>(t)].offset);
     std::vector<double> without = cs.place;
-    without[flat] = std::numeric_limits<double>::infinity();
+    for (int k : moved) without[offset + static_cast<std::size_t>(k)] = std::numeric_limits<double>::infinity();
     const std::vector<double> no_share(static_cast<std::size_t>(meta.total_K), 0.0);
-    const row_model_spec before = with_break_point_columns(problem, unflatten(meta, without), unflatten(meta, no_share), cs.x);
-    row_model_spec after = before;
+    row_model_spec spec = with_break_point_columns(problem, unflatten(meta, without), unflatten(meta, no_share), cs.x);
     const std::size_t n = static_cast<std::size_t>(meta.n);
-    for (int e : ch.jump_entries)
-      after.design[static_cast<std::size_t>(e)].value = problem.spec.design[static_cast<std::size_t>(e)].value;
-    for (int e : ch.slope_entries) {
-      const auto& own = problem.spec.design[static_cast<std::size_t>(e)];
-      auto& d = after.design[static_cast<std::size_t>(e)];
-      const std::size_t w = static_cast<std::size_t>(own.width);
-      for (std::size_t j = 0; j < n; ++j)
-        for (std::size_t c = 0; c < w; ++c) d.value[j * w + c] = own.value[j * w + c] * (term.z[j] - psi);
-    }
-
     std::vector<std::size_t> order(n);
     std::iota(order.begin(), order.end(), std::size_t{0});
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return term.z[a] < term.z[b]; });
-    std::vector<double> sorted(n), first(n + 1, 0.0), last(n + 1, 0.0);
+
+    // sum[q][i]: the loss of the first i rows with the first q of the moved changes in every row; after: that of the others
+    // with all of them
+    const std::size_t m = moved.size();
+    std::vector<std::vector<double>> sum(m + 1, std::vector<double>(n + 1, 0.0));
+    std::vector<double> after(n + 1, 0.0);
     try {
-      const unit_law_values l0 = row_model_unit_law_values<List>(problem.build(before), cs.x);
-      const unit_law_values l1 = row_model_unit_law_values<List>(problem.build(after), cs.x);
-      for (std::size_t q = 0; q < n; ++q) {
-        sorted[q] = term.z[order[q]];
-        first[q + 1] = first[q] - l0.weight[order[q]] * l0.log_density[order[q]];
+      for (std::size_t q = 0; q <= m; ++q) {
+        if (q > 0) {
+          const auto& ch = term.change[static_cast<std::size_t>(moved[q - 1])];
+          const double psi = cs.place[offset + static_cast<std::size_t>(moved[q - 1])];
+          for (int e : ch.jump_entries)
+            spec.design[static_cast<std::size_t>(e)].value = problem.spec.design[static_cast<std::size_t>(e)].value;
+          for (int e : ch.slope_entries) {
+            const auto& own = problem.spec.design[static_cast<std::size_t>(e)];
+            auto& d = spec.design[static_cast<std::size_t>(e)];
+            const std::size_t w = static_cast<std::size_t>(own.width);
+            for (std::size_t j = 0; j < n; ++j)
+              for (std::size_t c = 0; c < w; ++c) d.value[j * w + c] = own.value[j * w + c] * (term.z[j] - psi);
+          }
+        }
+        const unit_law_values law = row_model_unit_law_values<List>(problem.build(spec), cs.x);
+        for (std::size_t i = 0; i < n; ++i)
+          sum[q][i + 1] = sum[q][i] - law.weight[order[i]] * law.log_density[order[i]];
+        for (std::size_t i = n; q == m && i-- > 0;)
+          after[i] = after[i + 1] - law.weight[order[i]] * law.log_density[order[i]];
       }
-      for (std::size_t q = n; q-- > 0;) last[q] = last[q + 1] - l1.weight[order[q]] * l1.log_density[order[q]];
     } catch (const std::invalid_argument&) {
       return {};  // a law without the values of its units: the places of the scan stay
     }
 
-    std::vector<std::pair<double, double>> loss;
-    for (double v : places) {
-      const std::size_t m = static_cast<std::size_t>(std::upper_bound(sorted.begin(), sorted.end(), v) - sorted.begin());
-      const double h = first[m] + last[m];
-      if (std::isfinite(h)) loss.push_back({h, v});
+    // rows and different values of z up to every place
+    std::vector<std::size_t> rows(places.size()), values(places.size());
+    for (std::size_t c = 0, i = 0, different = 0; c < places.size(); ++c) {
+      for (; i < n && term.z[order[i]] <= places[c]; ++i) different += i == 0 || term.z[order[i]] != term.z[order[i - 1]];
+      rows[c] = i, values[c] = different;
     }
+    std::vector<std::pair<double, std::vector<double>>> loss;
+    if (m == 1) {
+      for (std::size_t c = 0; c < places.size(); ++c) loss.push_back({sum[0][rows[c]] + after[rows[c]], {places[c]}});
+    } else {
+      double best = std::numeric_limits<double>::infinity();
+      std::size_t at = 0;
+      for (std::size_t c = 0, a = 0; c < places.size(); ++c) {
+        for (; a < c && values[a] + static_cast<std::size_t>(options.places.least_values) <= values[c]; ++a) {
+          const double h = sum[0][rows[a]] - sum[1][rows[a]];
+          if (h < best) best = h, at = a;
+        }
+        loss.push_back({best + sum[1][rows[c]] + after[rows[c]], {places[at], places[c]}});
+      }
+    }
+    std::erase_if(loss, [](const auto& l) { return !std::isfinite(l.first); });
     const std::size_t kept = std::min(how_many, loss.size());
     std::partial_sort(loss.begin(), loss.begin() + static_cast<std::ptrdiff_t>(kept), loss.end());
-    std::vector<double> out;
-    for (std::size_t i = 0; i < kept; ++i) out.push_back(loss[i].second);
+    std::vector<std::vector<double>> out;
+    for (std::size_t i = 0; i < kept; ++i) out.push_back(std::move(loss[i].second));
     return out;
   }
 
@@ -1778,37 +1800,46 @@ struct search_context {
       cs.objective = fr.value;
       return true;
     };
-    if (one_by_scan && with_jump) {
-      // From the present fit and from every start: rank all the places at the fit, fit the best five, go on from the best.
-      std::map<double, search_state> fitted;  // by the place of the moved change
-      std::map<double, bool> ranked;
+    if (with_jump && trial_by_scan) {
+      // From the present fit, from every place or pair of the scan and from the quartiles: rank all the places, or all the
+      // pairs, at the fit, fit the best five, go on from the best.
+      using places_of = std::vector<double>;
+      std::map<places_of, search_state> fitted;  // by the places of the moved changes
+      std::set<places_of> ranked;
       const std::size_t offset = static_cast<std::size_t>(meta.terms[static_cast<std::size_t>(t)].offset);
-      const double here = st.place[offset + static_cast<std::size_t>(removed_k[0])];
+      places_of here;
+      for (int k : removed_k) here.push_back(st.place[offset + static_cast<std::size_t>(k)]);
       break_point_place_options po;
       std::vector<double> others;
       const std::vector<double> all =
           free_places(t, removed_k, st.place, std::max(2, places_possible[static_cast<std::size_t>(t)]), po, others).place;
-      const auto fit_new = [&](double v) {
+      const auto fit_new = [&](const places_of& v) {
         if (fitted.count(v)) return;
         search_state cs;
-        if (!fit_at({v}, st, removed_k, cs)) cs.objective = std::numeric_limits<double>::infinity();
+        if (!fit_at(v, st, removed_k, cs)) cs.objective = std::numeric_limits<double>::infinity();
         fitted.emplace(v, std::move(cs));
       };
-      std::vector<double> starts;
-      if (std::isfinite(here)) {
+      std::vector<places_of> starts;
+      if (std::all_of(here.begin(), here.end(), [](double v) { return std::isfinite(v); })) {
         fitted.emplace(here, st);
         starts.push_back(here);
       }
-      for (const auto& pr : props) starts.push_back(pr.places[0]);
-      for (double cur : starts) {
+      for (const auto& pr : props) starts.push_back(pr.places);
+      if (removed_k.size() == 2 && !all.empty()) {
+        const auto quartile = [&](std::size_t q) { return all[q * (all.size() - 1) / 4]; };
+        for (const auto& [a, b] : {std::pair{1, 2}, std::pair{1, 3}, std::pair{2, 3}}) starts.push_back({quartile(a), quartile(b)});
+      }
+      for (places_of cur : starts) {
         fit_new(cur);
-        while (std::isfinite(fitted.at(cur).objective) && !ranked[cur]) {
-          ranked[cur] = true;
+        while (std::isfinite(fitted.at(cur).objective) && ranked.insert(cur).second) {
           const search_state& cs = fitted.at(cur);
-          const auto at = std::find(cs.place.begin() + static_cast<std::ptrdiff_t>(offset), cs.place.end(), cur);
-          const int k = static_cast<int>(at - cs.place.begin()) - static_cast<int>(offset);
-          double best = cur;
-          for (double v : places_by_held_loss(t, k, cs, all, 5)) {
+          std::vector<int> moved;  // the changes at these places: a fit puts those of one equation in order
+          for (double v : cur) {
+            const auto at = std::find(cs.place.begin() + static_cast<std::ptrdiff_t>(offset), cs.place.end(), v);
+            moved.push_back(static_cast<int>(at - cs.place.begin()) - static_cast<int>(offset));
+          }
+          places_of best = cur;
+          for (const places_of& v : places_by_held_loss(t, moved, cs, all, 5)) {
             fit_new(v);
             if (fitted.at(v).objective < fitted.at(best).objective) best = v;
           }
@@ -1817,7 +1848,7 @@ struct search_context {
         }
       }
       fitted.erase(here);
-      places_tried[static_cast<std::size_t>(t)] = static_cast<int>(fitted.size());
+      if (removed_k.size() == 1) places_tried[static_cast<std::size_t>(t)] = static_cast<int>(fitted.size());
       for (auto& [v, cs] : fitted)
         if (cs.objective <= st.objective + 2.0) cands.push_back({cs.objective, std::move(cs)});
     } else {

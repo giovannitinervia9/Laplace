@@ -24837,3 +24837,37 @@ The two models of the last columns were refused before. The Newton fits ask for 
 **Limits.** 4 linear predictors a class, 32 local slots, 64 design entries a unit, 8 nodes.
 
 **Open.** CUDA was not run.
+
+## The search for common break-points tries pairs of places of jumps (2026-12-27)
+
+**What.** With two or more jumps in one equation, `find_common_break_points()` took out two at a time and fitted them at the five pairs that the score scan ranks first. Now it treats a pair as it does one place.
+
+**How.** At a fit, hold every coefficient. A row has one of three values of the predictor, with neither change, with the first or with both, so three log-densities a row and their running sums give the loss of every pair; every second place keeps its best first one, at least `least_values` values of z before it, so the cost grows with the number of places and not of pairs. The best five are fitted, and the ranking is repeated from the best of them while F falls. The rankings start from the present fit, from the five pairs of the scan and from the three pairs of quartiles of the possible places. Two slopes are still placed by the scan.
+
+**Against the fit of every pair.** Two jumps in the model; two, one or none in the data; 60 rows, z uniform within equal cells of (0, 10), 100 samples a line, the same before and after, gcc. The share of samples whose objective F ends more than 1e-6 above the lowest over all the pairs, the mean and the largest excess in F, and the ratio of the times, one thread, both programs running side by side. The lines without a sample above, before and after, are left out: every one with a Gaussian mean, and two jumps of 1.3 or 2.5 but for the gamma dispersion of 1.3.
+
+| Jumps in the data | size | Equation | above, before | after | mean excess, before | after | largest, before | after | time |
+|---|---|---|---|---|---|---|---|---|---|
+| two | 0.50 | log sigma | 28% | 21% | 0.42 | 0.36 | 8.10 | 8.10 | 1.34 |
+| two | 0.50 | log of a gamma dispersion | 33% | 23% | 0.52 | 0.37 | 8.47 | 8.47 | 1.37 |
+| two | 0.50 | log of a Poisson mean | 4% | 4% | 0.04 | 0.04 | 2.03 | 2.03 | 1.27 |
+| two | 1.30 | log of a gamma dispersion | 14% | 13% | 0.15 | 0.14 | 2.35 | 2.35 | 1.30 |
+| one | 0.50 | log sigma | 27% | 18% | 0.50 | 0.34 | 9.06 | 8.09 | 1.38 |
+| one | 0.50 | log of a gamma dispersion | 39% | 26% | 0.73 | 0.50 | 7.13 | 7.02 | 1.38 |
+| one | 0.50 | log of a Poisson mean | 6% | 5% | 0.07 | 0.07 | 2.69 | 2.69 | 1.41 |
+| one | 1.30 | log sigma | 9% | 3% | 0.10 | 0.06 | 5.34 | 5.34 | 1.43 |
+| one | 1.30 | log of a gamma dispersion | 33% | 23% | 0.60 | 0.42 | 9.56 | 7.73 | 1.43 |
+| one | 1.30 | log of a Poisson mean | 2% | 0% | 0.00 | 0.00 | 0.07 | 0.00 | 1.53 |
+| one | 2.50 | log sigma | 9% | 1% | 0.23 | 0.00 | 5.04 | 0.44 | 1.51 |
+| one | 2.50 | log of a gamma dispersion | 12% | 6% | 0.20 | 0.14 | 7.38 | 7.38 | 1.45 |
+| none |  | log sigma | 40% | 24% | 0.92 | 0.61 | 8.49 | 8.49 | 1.68 |
+| none |  | log of a gamma dispersion | 36% | 25% | 0.64 | 0.42 | 10.04 | 6.12 | 1.45 |
+| none |  | log of a Poisson mean | 5% | 4% | 0.03 | 0.01 | 1.96 | 0.74 | 1.35 |
+
+No fit failed. Over all the 28 lines together the time is 1.38 times that of before.
+
+**Starts compared.** Without the pairs of quartiles the time is 1.16 times that of before and the misses fall by 62 of 2800 samples, against 101; with the ten pairs of five quantiles it is 1.74 times, and they fall by 151. Three were chosen, for a limit of about 1.5.
+
+**Known limit.** A test of k against k + 1 jumps in the log of a scale rests on the lines with one jump or none in the data. The excess in F makes twice the log-likelihood ratio too small by twice as much: with one jump, 1 to 26 per cent of the samples, by at most 16.2; with none, 24 and 25 per cent, by at most 17.0. In a Poisson mean at most 5 per cent, in a Gaussian mean none.
+
+**Tests.** `tests/engine/test_common_break_points_lowest.cpp`, the case of two jumps where the data have one: 1 of 10 samples (40 rows) is above, by 1.63; before, 2, by at most 3.11, which its new bounds refuse. CUDA was not run.
