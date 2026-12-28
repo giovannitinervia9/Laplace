@@ -4,5 +4,5 @@
 #include <laplace/distrib/finite_mixture.hpp>
 #include <laplace/distrib/@LAW_HEADER@.hpp>
 
-using laplace_unit_chain = laplace::engine::detail_recursion::chain_law<@LAW_TYPE@>;
+using laplace_unit_law = @unit_law@;
 @LAW_PASSES@

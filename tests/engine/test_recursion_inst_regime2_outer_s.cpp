@@ -1,0 +1,6 @@
+// The outer passes, scalar route (regime2) at E = 2 to 4, of the two-state chain, instantiated once for the regime tests (regime_common.hpp).
+#include "regime_common.hpp"
+
+LAPLACE_TEST_RECURSION_OUTER_AT(, regime_test::poisson_chain, 2)
+LAPLACE_TEST_RECURSION_OUTER_AT(, regime_test::poisson_chain, 3)
+LAPLACE_TEST_RECURSION_OUTER_AT(, regime_test::poisson_chain, 4)

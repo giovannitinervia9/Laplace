@@ -631,7 +631,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_gamma_inner_s34.cpp
   engine/test_recursion_inst_gamma_inner_v12.cpp
   engine/test_recursion_inst_gamma_inner_v34.cpp
-  engine/test_recursion_inst_poisson_inner_s34.cpp
+  engine/test_recursion_inst_poisson_inner_s.cpp
   engine/test_recursion_inst_poisson_inner_v12.cpp
   engine/test_recursion_inst_poisson_inner_v34.cpp
   engine/test_recursion_inst_negbin2_inner_s34.cpp
@@ -651,7 +651,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_gamma_outer_v2.cpp
   engine/test_recursion_inst_gamma_outer_v3.cpp
   engine/test_recursion_inst_gamma_outer_v4.cpp
-  engine/test_recursion_inst_poisson_outer_s34.cpp
+  engine/test_recursion_inst_poisson_outer_s.cpp
   engine/test_recursion_inst_poisson_outer_v1.cpp
   engine/test_recursion_inst_poisson_outer_v2.cpp
   engine/test_recursion_inst_poisson_outer_v3.cpp
@@ -670,14 +670,14 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_inst_list_student_t1_outer4.cpp
   engine/test_recursion_inst_list_student_t1_outer5.cpp
   engine/test_recursion_inst_regime2_inner.cpp
-  engine/test_recursion_inst_regime2_inner_s34.cpp
-  engine/test_recursion_inst_regime2_inner_v23.cpp
-  engine/test_recursion_inst_regime2_inner_v45.cpp
+  engine/test_recursion_inst_regime2_inner_s.cpp
+  engine/test_recursion_inst_regime2_inner_v234.cpp
+  engine/test_recursion_inst_regime2_inner_v5.cpp
   engine/test_recursion_inst_regime2_list_inner.cpp
   engine/test_recursion_inst_regime2_list_outer4.cpp
   engine/test_recursion_inst_regime2_list_outer5.cpp
   engine/test_recursion_inst_regime2_outer.cpp
-  engine/test_recursion_inst_regime2_outer_s34.cpp
+  engine/test_recursion_inst_regime2_outer_s.cpp
   engine/test_recursion_inst_regime2_outer_v2.cpp
   engine/test_recursion_inst_regime2_outer_v3.cpp
   engine/test_recursion_inst_regime2_outer_v4.cpp
@@ -887,13 +887,15 @@ list(APPEND laplace_tests_recursion_sources engine/test_engine_inst_gaussian1.cp
   engine/test_engine_inst_gamma1_outer45.cpp engine/test_engine_inst_poisson.cpp
   engine/test_engine_inst_poisson_outer45.cpp engine/test_engine_inst_student_t1.cpp
   engine/test_engine_inst_student_t1_outer45.cpp engine/test_engine_inst_negbin2.cpp)
-# the kernels of poisson and of its two-state chain, compiled once for laplace_tests_recursion and laplace_tests_laws
-set(laplace_recursion_instances_sources ${laplace_tests_recursion_sources})
-list(FILTER laplace_recursion_instances_sources INCLUDE REGEX "test_(engine_inst_poisson|recursion_inst_(poisson|regime2))[_.]")
-list(REMOVE_ITEM laplace_tests_recursion_sources ${laplace_recursion_instances_sources})
-add_library(laplace_recursion_instances OBJECT ${laplace_recursion_instances_sources})
-target_link_libraries(laplace_recursion_instances PRIVATE Laplace::laplace laplace_doctest)
-target_compile_definitions(laplace_recursion_instances PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
+# the passes that a unit of LAPLACE_LAW_UNITS compiles come from it: poisson, and its two-state chain up to 4 linear predictors
+if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+  list(FILTER laplace_tests_recursion_sources EXCLUDE REGEX "inst_poisson_(inner|outer)_[sv]")
+  list(APPEND laplace_tests_recursion_sources $<FILTER:$<TARGET_OBJECTS:laplace_compiled_laws>,INCLUDE,/poisson-recursion-pass>)
+endif()
+if("poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+  list(FILTER laplace_tests_recursion_sources EXCLUDE REGEX "inst_regime2_(inner|outer)_(s|v2|v3|v4)")
+  list(APPEND laplace_tests_recursion_sources $<FILTER:$<TARGET_OBJECTS:laplace_compiled_laws>,INCLUDE,/poisson-regime2-pass>)
+endif()
 set(laplace_tests_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_sources EXCLUDE REGEX "^engine/")
 # The per-thread stack the CUDA build asks the driver for before the first kernel
@@ -920,7 +922,7 @@ endif()
 
 # the criterion on the table of operations per law
 target_link_libraries(laplace_tests_engine PRIVATE Laplace::engine)
-target_link_libraries(laplace_tests_recursion PRIVATE Laplace::engine laplace_recursion_instances)
+target_link_libraries(laplace_tests_recursion PRIVATE Laplace::engine)
 
 # The kernel of the scalar-bijector check, one translation unit per total order
 # K = 0..6 (bijector/param_order.cpp compiled seven times), so that nvcc
@@ -1076,11 +1078,7 @@ set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COM
 add_executable(laplace_tests_laws main.cpp ${laplace_tests_laws_sources})
 target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
   Laplace::model Laplace::lowering Laplace::catalogue Laplace::compiled_laws laplace_doctest)
-if(laplace_tests_laws_sources MATCHES "test_catalogue_forms_(recursion|regime)")
-  target_link_libraries(laplace_tests_laws PRIVATE laplace_recursion_instances)
-endif()
-# the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here
-# instead, except in the units that read laplace_recursion_instances
+# the shared headers of the engine's tests declare kernels that units of the other executables define: compiled here instead
 target_compile_definitions(laplace_tests_laws PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES
   LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK} LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference")
 add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)

@@ -114,14 +114,14 @@ inline std::vector<double> dense_information(const le::row_model& m, const le::r
 
 }  // namespace regime_test
 
-// regime_test::poisson_mixture compiles the vector route up to 5 linear predictors for the wide regime tests.
-template <>
-inline constexpr int laplace::engine::recursion_max_predictors<regime_test::poisson_mixture> = 5;
-
 // The recursion passes of the two-state chain and the criterion kernels of its list, compiled once in
 // test_recursion_inst_regime2_*.cpp (see recursion_instances.hpp); a program that does not link those units
 // defines LAPLACE_TEST_NO_EXTERN_INSTANCES.
 #ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
+// regime_test::poisson_mixture compiles the vector route up to 5 linear predictors for the wide regime tests.
+template <>
+inline constexpr int laplace::engine::recursion_max_predictors<regime_test::poisson_mixture> = 5;
+
 LAPLACE_TEST_RECURSION_INNER(extern, regime_test::poisson_chain)
 LAPLACE_TEST_RECURSION_OUTER(extern, regime_test::poisson_chain)
 LAPLACE_TEST_RECURSION_INNER_AT(extern, regime_test::poisson_chain, 2)

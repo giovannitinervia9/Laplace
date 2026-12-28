@@ -12,13 +12,13 @@ namespace lm = laplace::model;
 
 namespace {
 
-// The code without comments and empty lines, and without the passes of a hidden chain, which CMake puts in files of their own.
+// The code without comments and empty lines, and without the passes of a recursion, which CMake puts in files of their own.
 std::string code_lines(std::istream& text) {
   std::string all;
   for (std::string line; std::getline(text, line);) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     bool left_out = line.empty();
-    for (const char* start : {"//", "LAPLACE_RECURSION_", "using laplace_unit_chain", "#include <laplace/engine/detail/recursion_"})
+    for (const char* start : {"//", "LAPLACE_RECURSION_", "using laplace_unit_law", "#include <laplace/engine/detail/recursion_"})
       left_out = left_out || line.starts_with(start);
     if (!left_out) all += line + "\n";
   }
