@@ -778,6 +778,10 @@ correlation_values <- function() {
 #' where \eqn{z_p} is the \eqn{p}-quantile of the standard normal distribution and \eqn{\hat{\eta} = g(\hat{\theta})}.
 #' Category probabilities, mixture weights, transition probabilities, and `mu[k]` of multinomial and Dirichlet models use
 #' the logit scale; correlations use the rhobit (inverse hyperbolic tangent) scale.
+#' The variance and the standard deviation of the response use the log scale. The mean and the quantiles use the logit
+#' scale when the response lies between 0 and 1, the log scale when it cannot be negative, and their own scale otherwise.
+#' A quantile of a discrete response has no interval, because it changes by jumps when the parameters change: its columns
+#' are `NaN`, and a warning says so.
 #' When \eqn{\mathrm{se}(\hat{\eta})} is not available directly (for example under \code{\link{averaged_effects}}), it is
 #' approximated by the delta method using a central finite-difference derivative of \eqn{g^{-1}}.
 #' Standard errors come from \code{\link{full_covariance}} or \code{\link{conditional_covariance}} (Kass and Steffey, 1989;
@@ -853,14 +857,15 @@ confidence_interval <- function(level = 0.95, covariance = full_covariance()) {
 #' @param effects An object from \code{\link{estimated_effects}}, \code{\link{zero_effects}}, or
 #'   \code{\link{averaged_effects}}. The default is `estimated_effects()`.
 #' @param interval An object from \code{\link{confidence_interval}}, or `NULL`. If `NULL` (the default), omits standard
-#'   errors and interval endpoints. Refused when `what` contains \code{\link{moment_values}} or
-#'   \code{\link{quantile_values}}.
+#'   errors and interval endpoints. With
+#'   \code{\link{averaged_effects}}, the variance, the standard deviation, and the quantiles have no confidence interval,
+#'   and asking for one is an error.
 #'
 #' @return A data frame with one row per input row and one column per requested quantity, such as `mu`, `link(mu)` on the
 #'   equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or `quantile(0.95)`.
-#'   When `interval` is given, each column is followed by its standard error and interval endpoints (`mu.se`, `mu.lower`,
-#'   `mu.upper`). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is followed by
-#'   its Monte Carlo standard error (`mu.simulation_error`, `quantile(0.95).simulation_error`).
+#'   When `interval` is given, each column is followed by its standard error and interval endpoints (`mu.se`,
+#'   `mu.lower`, `mu.upper`). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is
+#'   followed by its Monte Carlo standard error (`mu.simulation_error`, `quantile(0.95).simulation_error`).
 #' @references
 #' Zeger, S. L., Liang, K.-Y. and Albert, P. S. (1988). Models for longitudinal data: a generalized estimating equation
 #'   approach. *Biometrics*, 44(4), 1049--1060. \doi{10.2307/2531734}
@@ -901,10 +906,10 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
       where, "effects"
     )
   }
-  if (!is.null(interval) && any(vapply(what, quantity_of_response, TRUE))) {
+  if (!is.null(interval) && effects@name == "averaged_effects" && any(vapply(what, needs_draws, TRUE))) {
     stop_laplace(
-      "not_available", "the moments and the quantiles of the response have no confidence interval in this version of the package.",
-      "Leave out `interval`, or ask for the interval of the parameters alone.", where, "interval"
+      "not_available", "with `averaged_effects()` the variance, the standard deviation and the quantiles have no confidence interval.",
+      "Leave out `interval`, or ask for the mean and the parameters alone.", where, "interval"
     )
   }
   if (is.null(newdata) && estimated && is.null(interval)) {
@@ -915,7 +920,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
   by_draws <- list()
   if (effects@name == "averaged_effects") {
     # the library averages parameters and means; a quantile, or a variance, is not a mean over the groups
-    drawn <- vapply(what, function(w) w@name == "quantile_values" || (w@name == "moment_values" && !identical(w@values$names, "mean")), TRUE)
+    drawn <- vapply(what, needs_draws, TRUE)
     by_draws <- do.call(c, lapply(what[drawn], function(w) averaged_columns(object, made, w, where)))
   }
   table <- ask_fit(
@@ -1072,7 +1077,10 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   }
   of_kind <- c(category_values = "^probability\\[", correlation_values = "^correlation\\(")
   picked <- unlist(lapply(what, function(w) {
-    if (quantity_of_response(w)) return(names(columns_of_response(table, w)))
+    if (quantity_of_response(w)) {
+      columns <- names(columns_of_response(table, w))
+      return(columns[!endsWith(columns, ".standard_error")])
+    }
     if (w@name %in% names(of_kind)) {
       return(setdiff(grep(of_kind[[w@name]], names(table), value = TRUE), grep("error$", names(table), value = TRUE)))
     }
@@ -1110,10 +1118,12 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
     part[[paste0(nm, ".simulation_error")]] <- table[[paste0(column, ".simulation_error")]]
     part
   })
-  why <- setdiff(table$no_error_because, "")
+  errors <- unlist(lapply(parts, function(part) part[endsWith(names(part), ".se")]), recursive = FALSE)
+  lost <- nzchar(table$no_error_because) & Reduce(`|`, lapply(errors, is.na), FALSE)
+  why <- unique(table$no_error_because[lost])
   if (!is.null(interval) && length(why) > 0L) {
     warning(warningCondition(
-      paste0(where, ": no interval for ", counted(sum(nzchar(table$no_error_because)), "row"), ": ", plain_words(why[1L]), "."),
+      paste0(where, ": no interval for ", counted(sum(lost), "row"), ": ", plain_words(why[1L]), "."),
       class = c("laplace_warning_no_interval", "laplace_warning"), call = NULL
     ))
   }
@@ -1149,6 +1159,7 @@ ends_of <- function(table, name, column, m, level, averaged) {
 # The link on whose scale the interval of a quantity is made; NULL: that of the quantity itself.
 link_of_quantity <- function(name, m) {
   law <- m@distrib@name
+  if (grepl("^(mean|variance|standard_deviation|quantile)\\b", name)) return(link_of_response_quantity(name, m))
   if (startsWith(name, "correlation(")) return(rhobit_link())
   if (startsWith(name, "probability[")) return(logit_link())
   if (law == "ordinal") return(m@distrib@values$ordlink@values$link)

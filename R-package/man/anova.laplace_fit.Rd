@@ -2,17 +2,19 @@
 % Please edit documentation in R/fitted_anova.R
 \name{anova.laplace_fit}
 \alias{anova.laplace_fit}
-\title{Likelihood ratio test between fitted models}
+\title{Tests between fitted models and of the terms of one model}
 \arguments{
 \item{object}{A model fitted by \code{\link{laplace}}.}
 
-\item{...}{One or more additional models fitted by \code{\link{laplace}} to compare with \code{object}. They must share the
-same response, and either all or none must use the restricted marginal likelihood.}
+\item{...}{Additional models fitted by \code{\link{laplace}} to compare with \code{object}. Omit \code{...} to test the terms of
+\code{object} alone. Models compared together must share the same response, and either all or none must use the restricted
+marginal likelihood.}
 }
 \value{
-A data frame with one row per model and columns \code{log_likelihood}, \code{df}, \code{statistic}, \code{p}, and \code{reference} (the
-reference distribution under the smaller model). The first row has \code{NA} for \code{statistic} and \code{p} and \code{""} for
-\code{reference}.
+With one model, a data frame with one row per term, named like \code{mu:age}, and columns \code{statistic}, \code{df}, and \code{p}.
+With two or more models, a data frame with one row per model and columns \code{log_likelihood}, \code{df}, \code{statistic}, \code{p}, and
+\code{reference}, which names the reference distribution under the smaller model. The first row has \code{NA} for \code{statistic}
+and \code{p}, and \code{""} for \code{reference}.
 }
 \description{
 Compares two or more nested models fitted by \code{\link{laplace}} using likelihood ratio tests.
@@ -26,7 +28,17 @@ For consecutive models with log-likelihoods \eqn{\ell_0} and \eqn{\ell_1} (margi
 effects or smooth terms are present, or restricted marginal log-likelihoods after \code{\link{reml}}), the test
 statistic is
 \deqn{\Lambda = 2(\ell_1 - \ell_0).}
-Calling \code{anova()} on a single model is refused.
+
+Given a single model, \code{anova()} tests each term while keeping all other terms in the model.
+This differs from \code{\link[stats]{anova.lm}}, which adds terms sequentially and tests each term against the ones
+before it.
+For an unpenalized term in an equation, let \eqn{\hat{b}} be its vector of estimated coefficients, grouping all
+coefficients of a factor together, and let \eqn{V} be their covariance matrix from \code{\link{vcov.laplace_fit}}.
+The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
+degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
+Intercepts and coefficients held by \code{fixed} in \code{\link{laplace_model}} are not tested.
+When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
+the other interacting variable is \code{0}.
 
 For nested models adding unconstrained parameters in the interior of the parameter space, \eqn{\Lambda} is compared
 against a chi-squared distribution (Wilks, 1938).
@@ -63,9 +75,13 @@ m2 <- update(object = m1, formula = list(mu ~ 1 + Time + random(1 | Chick)))
 f1 <- laplace(model = m1, data = ChickWeight)
 f2 <- laplace(model = m2, data = ChickWeight)
 anova(object = f1, f2)
+anova(object = f1)
 }
 }
 \references{
+Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
+large. \emph{Transactions of the American Mathematical Society}, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
+
 Wilks, S. S. (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. \emph{The
 Annals of Mathematical Statistics}, 9(1), 60--62. \doi{10.1214/aoms/1177732360}
 

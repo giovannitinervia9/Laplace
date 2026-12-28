@@ -93,7 +93,8 @@ test_that("simulated responses", {
   expect_error(simulate(counts, effects = zero_effects()), "`simulated_effects()`", fixed = TRUE, class = "laplace_error_invalid_value")
   expect_error(predict(counts, effects = simulated_effects()), "`averaged_effects()`", fixed = TRUE, class = "laplace_error_invalid_value")
   expect_error(
-    predict(counts, what = moment_values(), interval = confidence_interval()), "no confidence interval", class = "laplace_error_not_available"
+    predict(counts, what = moment_values(names = "variance"), effects = averaged_effects(), interval = confidence_interval()),
+    "no confidence interval", class = "laplace_error_not_available"
   )
   expect_error(moment_values(names = "skewness"), "standard_deviation", class = "laplace_error_invalid_value")
   expect_error(quantile_values(probabilities = 1), "between 0 and 1", class = "laplace_error_invalid_value")
@@ -200,4 +201,30 @@ test_that("simulated responses of a model that is not fitted", {
   refused("not_applicable", "break", coefficients = c(
     "mu:(Intercept)" = 1, "mu:z" = 1, "mu:seg(z):gamma[1]:(Intercept)" = 1, "mu:seg(z):psi[1]:(Intercept)" = 0, "sigma:(Intercept)" = 0
   ))
+})
+
+test_that("the intervals of moments and quantiles", {
+  new <- data.frame(x = c(0.2, 0.9))
+  b <- coef(plain)
+  X <- cbind(1, new$x)
+  v <- vcov(plain)
+  p <- predict(plain, newdata = new, what = list(moment_values(names = c("mean", "standard_deviation")), quantile_values(probabilities = 0.9)),
+               interval = confidence_interval(level = 0.9))
+  z <- qnorm(0.95)
+  mu <- drop(X %*% b[1:2])
+  mu_se <- sqrt(diag(X %*% v[1:2, 1:2] %*% t(X)))
+  expect_equal(p$mean.se, mu_se, tolerance = 1e-8)
+  expect_equal(p$mean.lower, mu - z * mu_se, tolerance = 1e-8)
+  # sigma is the exponential of its equation, and so are the ends of its interval
+  sigma <- exp(b[[3L]])
+  expect_equal(p$standard_deviation.se, rep(sigma * sqrt(v[3L, 3L]), 2L), tolerance = 1e-8)
+  expect_equal(p$standard_deviation.upper, rep(exp(b[[3L]] + z * sqrt(v[3L, 3L])), 2L), tolerance = 1e-7)
+  g <- cbind(X, qnorm(0.9) * sigma)
+  expect_equal(p[["quantile(0.9).se"]], sqrt(diag(g %*% v %*% t(g))), tolerance = 1e-8)
+  # a positive response has a positive interval; the mean of a Poisson law is its parameter
+  m <- predict(counts, what = list(parameter_values(), moment_values()), interval = confidence_interval())
+  expect_equal(m$mean.lower, m$mu.lower, tolerance = 1e-6)
+  # the quantiles of counts move by jumps
+  expect_warning(q <- predict(counts, what = quantile_values(probabilities = 0.5), interval = confidence_interval()), "no interval for 120 rows")
+  expect_true(all(is.na(q[["quantile(0.5).se"]])) && !anyNA(q[["quantile(0.5)"]]))
 })

@@ -423,21 +423,60 @@ new_seed <- function() sample.int(n = .Machine$integer.max, size = 1L)
 
 # The columns of the moments and of the quantiles asked for in `what`, from the answer of the library.
 columns_of_response <- function(table, w) {
+  table <- as.list(table)
   own <- function(kind) table[grep(paste0("^", kind, "(\\([^)]*\\))?$"), names(table))]
   if (w@name == "quantile_values") {
     out <- own("quantile")
     at <- as.numeric(sub("^quantile\\((.*)\\)$", "\\1", names(out)))
-    out <- out[vapply(w@values$probabilities, function(p) which.min(abs(at - p)), 1L)]
-    return(stats::setNames(out, sprintf("quantile(%s)", format_each(w@values$probabilities))))
+    in_table <- names(out)[vapply(w@values$probabilities, function(p) which.min(abs(at - p)), 1L)]
+    return(with_errors(sprintf("quantile(%s)", format_each(w@values$probabilities)), table[in_table], table[error_name(in_table)]))
   }
   do.call(c, lapply(w@values$names, function(nm) {
-    if (nm != "standard_deviation") return(own(nm))
-    out <- lapply(own("variance"), sqrt)
-    stats::setNames(out, sub("^variance", nm, names(out)))
+    out <- own(if (nm == "standard_deviation") "variance" else nm)
+    errors <- table[error_name(names(out))]
+    if (nm != "standard_deviation") return(with_errors(names(out), out, errors))
+    roots <- lapply(out, sqrt)
+    errors <- Map(function(error, root) if (!is.null(error)) error / (2 * root), errors, roots)
+    with_errors(sub("^variance", nm, names(out)), roots, errors)
   }))
 }
 
+error_name <- function(column) paste0(column, ".standard_error")
+
+# The columns with their names in R, and after them those of their standard errors, where the library gave them.
+with_errors <- function(names, values, errors) {
+  errors <- stats::setNames(errors, error_name(names))
+  c(stats::setNames(values, names), errors[!vapply(errors, is.null, TRUE)])
+}
+
+# The scale of the interval of a moment or of a quantile, so that its ends are values that the quantity can have.
+link_of_response_quantity <- function(name, m) {
+  if (grepl("^(variance|standard_deviation)", name)) return(log_link())
+  ends <- possible_values(m)
+  if (ends[1L] >= 0 && ends[2L] <= 1) logit_link() else if (ends[1L] >= 0) log_link() else NULL
+}
+
+# ponytail: the components of a copula have the whole line; give each its own law if an end below 0 is seen
+possible_values <- function(m) {
+  line <- c(-Inf, Inf)
+  if (is_vector_distrib(m@distrib)) return(if (m@distrib@name %in% c("ordinal", "multinomial", "dirichlet")) c(0, 1) else line)
+  d <- m@distrib
+  ends <- line
+  points <- NULL
+  while (!is.null(d@values$distrib)) {
+    if (d@name == "transformed") return(line)
+    if (d@name == "truncated") ends <- c(max(ends[1L], d@values$lower), min(ends[2L], d@values$upper))
+    if (d@name == "adjusted") points <- c(points, d@values$at)
+    d <- d@values$distrib
+  }
+  support <- univariate_laws[[d@name]]$support
+  range(max(ends[1L], support[1L]), min(ends[2L], support[2L]), points)
+}
+
 quantity_of_response <- function(w) w@name %in% c("moment_values", "quantile_values")
+
+# In a group taken at random, a quantile or a variance is not a mean over the groups.
+needs_draws <- function(w) w@name == "quantile_values" || (w@name == "moment_values" && !identical(w@values$names, "mean"))
 
 # The moments and the quantiles of the response of a group taken at random: a mean over the groups for the mean, 4000 draws
 # of the response for the others, a thousand rows at a time.

@@ -89,7 +89,6 @@ test_that("anova() between fitted models", {
   t <- anova(none, one)
   expect_equal(t$p[2L], stats::pchisq(t$statistic[2L], 1, lower.tail = FALSE) / 2, tolerance = 1e-8)
   expect_identical(anova(unserialize(serialize(small, NULL)), large)$p, anova(small, large)$p)
-  expect_error(anova(small), "is not in this version", class = "laplace_error_not_available")
   expect_error(anova(small, 3), "`3` is not a model", fixed = TRUE)
   expect_error(anova(large, one), "Fit both with `ml()`", fixed = TRUE)
   expect_error(anova(small, laplace(model = small@data$model, data = d[1:200, ])), "their responses are not the same", fixed = TRUE)

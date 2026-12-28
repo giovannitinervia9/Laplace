@@ -60,7 +60,7 @@ effects_plot <- function() {
 #'
 #' @param over Name of the explanatory variable on the horizontal axis, such as `"age"`.
 #' @param parameters Result of \code{\link{parameter_values}} that selects which parameters to draw and whether to use the
-#'   equation scale, or of \code{\link{moment_values}} or \code{\link{quantile_values}}, which are drawn without an
+#'   equation scale, or of \code{\link{moment_values}} or \code{\link{quantile_values}}. Quantiles are drawn without an
 #'   interval.
 #' @param at Named list of fixed values for other explanatory variables, such as `list(sex = c("F", "M"), dose = 2)`,
 #'   where variables with multiple values produce separate lines. Including `over` in `at` is refused.
@@ -220,8 +220,8 @@ predictions_along <- function(f, values, level) {
     tm
   }, function(b, paths) b)
   chosen <- any(groupings %in% c(values$over, names(values$at)))
-  # a moment or a quantile of the response has no interval
-  bare <- quantity_of_response(values$parameters)
+  # the bands of several quantiles would cover each other
+  bare <- values$parameters@name == "quantile_values"
   numbers <- predict(
     f, newdata = grid, what = values$parameters, effects = if (chosen) estimated_effects() else zero_effects(),
     interval = if (!bare) confidence_interval(level = level)
