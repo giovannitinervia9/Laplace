@@ -31,7 +31,9 @@ estimates the
 hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
 with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
 of
-break-points have random effects, only \code{\link{ml}} is accepted. In the other models, \code{NULL} is accepted only
+break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
+\code{\link{gaussian1_distrib}}, and no \code{weights}, and \code{NULL} is not accepted. In the other models, \code{NULL} is
+accepted only
 when every hyperparameter is held or chosen among candidate values and no hyperparameter has an equation.}
 
 \item{sparse_criterion}{An object from \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}} that chooses the

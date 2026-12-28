@@ -17,6 +17,10 @@ group random effects in \code{effects} of \code{\link{predict.laplace_fit}}.
 The population-averaged mean of a parameter such as \code{mu} over the groups differs from its value at zero random effects
 unless the link function is the identity (Zeger, Liang and Albert, 1988; Skrondal and Rabe-Hesketh, 2009).
 When the average is computed by simulation, \code{\link{predict.laplace_fit}} appends a \code{.simulation_error} column.
+With \code{\link{moment_values}} and \code{\link{quantile_values}}, the variance, the standard deviation, and the
+quantiles are those of the response of a group taken at random, computed from 4000 simulated responses for each row
+(the seed comes from R's random number generator), and each is followed by its Monte Carlo standard error, such as
+\verb{quantile(0.95).simulation_error}.
 With \code{averaged_effects()}, \code{newdata} in \code{\link{predict.laplace_fit}} does not need grouping columns unless another
 part of the model reads them.
 }

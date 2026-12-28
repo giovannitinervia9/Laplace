@@ -38,6 +38,9 @@ with \code{by} or whose penalty leaves more than a constant unpenalized, the sam
 basis functions \code{k}.
 In a linear regression with \eqn{n} rows, \eqn{p} unpenalized coefficients, and residual sum of squares \eqn{\mathrm{RSS}},
 \code{reml()} gives the variance estimate \eqn{\mathrm{RSS} / (n - p)}.
+
+When the position of a break-point has random effects, the average position and the change of slope are coefficients of
+the mean, and are integrated out too. \code{\link{convergence}} reports when the approximation is not accurate there.
 }
 \examples{
 reml(information = observed_info())

@@ -60,7 +60,8 @@ effects_plot <- function() {
 #'
 #' @param over Name of the explanatory variable on the horizontal axis, such as `"age"`.
 #' @param parameters Result of \code{\link{parameter_values}} that selects which parameters to draw and whether to use the
-#'   equation scale.
+#'   equation scale, or of \code{\link{moment_values}} or \code{\link{quantile_values}}, which are drawn without an
+#'   interval.
 #' @param at Named list of fixed values for other explanatory variables, such as `list(sex = c("F", "M"), dose = 2)`,
 #'   where variables with multiple values produce separate lines. Including `over` in `at` is refused.
 #'
@@ -98,8 +99,10 @@ prediction_plot <- function(over, parameters = parameter_values(), at = list()) 
 #' returns the plot invisibly.
 #'
 #' By default (`what = curve_plot()`), `plot()` draws the smooth and break-point curves of the model.
-#' Pass \code{\link{effects_plot}} to plot group random effects or \code{\link{prediction_plot}} to plot predicted
-#' parameters along one explanatory variable, and keep the returned ggplot2 object to adjust its appearance.
+#' Pass \code{\link{effects_plot}} to plot group random effects, \code{\link{prediction_plot}} to plot predicted
+#' parameters along one explanatory variable, \code{\link{residual_plot}} for quantile residuals,
+#' \code{\link{autocorrelation_plot}} for residual autocorrelations, or \code{\link{simulation_plot}} to compare observed
+#' and simulated responses, and keep the returned ggplot2 object to adjust its appearance.
 #'
 #' @section Usage:
 #' ```r
@@ -108,9 +111,11 @@ prediction_plot <- function(over, parameters = parameter_values(), at = list()) 
 #'
 #' @param x A model fitted by \code{\link{laplace}}.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
-#' @param what Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, or \code{\link{prediction_plot}}.
+#' @param what Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}},
+#'   \code{\link{residual_plot}}, \code{\link{autocorrelation_plot}}, or \code{\link{simulation_plot}}.
 #'   `curve_plot()` requires a curve of one or two variables, and `effects_plot()` requires a `random()` term.
-#' @param level Probability level of the confidence intervals, strictly between `0` and `1`.
+#' @param level Probability level of the confidence intervals, of the band in \code{\link{residual_plot}}, and of the
+#'   dotted lines in \code{\link{autocorrelation_plot}}, strictly between `0` and `1`.
 #'
 #' @return The ggplot2 plot object, returned invisibly.
 #' @seealso \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}}, \code{\link{term_curve}},
@@ -155,6 +160,12 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = curve_plot(), level = 
     show_plot(join_plots(drawn))
   } else if (what@name == "prediction_plot") {
     show_plot(draw_predictions(predictions_along(x, what@values, level), what@values$over))
+  } else if (what@name == "residual_plot") {
+    show_plot(draw_residuals(x, what@values$against, level))
+  } else if (what@name == "autocorrelation_plot") {
+    show_plot(draw_autocorrelation(x, what@values$partial, what@values$squared, level))
+  } else if (what@name == "simulation_plot") {
+    show_plot(draw_simulations(x, what@values$nsim))
   } else {
     numbers <- random_effects(x)
     half <- stats::qnorm((1 + level) / 2) * numbers$se
@@ -209,14 +220,16 @@ predictions_along <- function(f, values, level) {
     tm
   }, function(b, paths) b)
   chosen <- any(groupings %in% c(values$over, names(values$at)))
+  # a moment or a quantile of the response has no interval
+  bare <- quantity_of_response(values$parameters)
   numbers <- predict(
     f, newdata = grid, what = values$parameters, effects = if (chosen) estimated_effects() else zero_effects(),
-    interval = confidence_interval(level = level)
+    interval = if (!bare) confidence_interval(level = level)
   )
   # what the title says; a grouping whose effects are zero has no value
   told <- setdiff(others, if (!chosen) groupings)
   list(
-    numbers = cbind(grid, numbers), parameters = names(numbers)[seq(1L, length(numbers), 4L)], lines = names(values$at)[lengths(values$at) > 1L],
+    numbers = cbind(grid, numbers), parameters = names(numbers)[seq(1L, length(numbers), if (bare) 1L else 4L)], lines = names(values$at)[lengths(values$at) > 1L],
     held = c(
       sprintf("%s = %s", told, vapply(held[told], function(x) if (is.numeric(x)) format(x, digits = 3L) else as.character(x), "")),
       sprintf("%s = %s", names(values$at), vapply(values$at, function(x) paste(format(x, digits = 3L, trim = TRUE), collapse = ", "), "")),
@@ -262,7 +275,7 @@ draw_curves <- function(part, name, curve, columns) {
 draw_predictions <- function(made, over) {
   grid <- made$numbers[seq_len(match(made$parameters[1L], names(made$numbers)) - 1L)]
   long <- do.call(rbind, lapply(made$parameters, function(nm) {
-    of <- function(end) made$numbers[[paste0(nm, end)]]
+    of <- function(end) made$numbers[[paste0(nm, end)]] %||% NA_real_
     cbind(grid, parameter = nm, value = of(""), lower = of(".lower"), upper = of(".upper"))
   }))
   long$parameter <- factor(long$parameter, levels = made$parameters)
@@ -273,10 +286,13 @@ draw_predictions <- function(made, over) {
   draw <- if (is.factor(long[[over]])) {
     beside <- ggplot2::position_dodge(width = if (several) 0.4 else 0)
     function(...) list(
-      ggplot2::geom_linerange(ends, position = beside, colour = "grey50"), ggplot2::geom_point(..., size = 2, position = beside)
+      if (!all(is.na(long$lower))) ggplot2::geom_linerange(ends, position = beside, colour = "grey50"),
+      ggplot2::geom_point(..., size = 2, position = beside)
     )
   } else {
-    function(...) list(ggplot2::geom_ribbon(ends, fill = "grey50", alpha = 0.2), ggplot2::geom_line(..., linewidth = 0.9))
+    function(...) list(
+      if (!all(is.na(long$lower))) ggplot2::geom_ribbon(ends, fill = "grey50", alpha = 0.2), ggplot2::geom_line(..., linewidth = 0.9)
+    )
   }
   ggplot2::ggplot(long, ggplot2::aes(x = .data[[over]], y = .data$value)) +
     (if (several) draw(ggplot2::aes(colour = .data$line, group = .data$line)) else draw(colour = draw_blue)) +

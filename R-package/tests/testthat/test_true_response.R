@@ -1,0 +1,203 @@
+# Moments, quantiles, residuals and simulated responses, against the functions of `stats`.
+skip_if(is.null(getOption("laplace.library")), "the compiled library is not given")
+
+set.seed(11)
+n <- 120L
+d <- data.frame(x = runif(n), g = gl(12, 10))
+d$k <- rpois(n, exp(1 + d$x + rnorm(12, sd = 0.4)[d$g]))
+d$y <- 1 + d$x + rnorm(n)
+d$z <- d$y + rnorm(n)
+of <- function(y, distrib, ...) eval(substitute(laplace_model(response = y, distrib = distrib, formula = list(...))))
+counts <- laplace(model = of(k, poisson_distrib(), mu ~ 1 + x + random(1 | g)), data = d)
+plain <- laplace(model = of(y, gaussian1_distrib(), mu ~ 1 + x), data = d)
+
+test_that("moments and quantiles are those of the distrib of each row", {
+  mu <- fitted(counts)$mu
+  got <- fitted(counts, what = list(moment_values(names = c("standard_deviation", "mean", "variance")), quantile_values(probabilities = c(0.9, 1 / 3))))
+  expect_s3_class(got, "data.frame")
+  expect_identical(names(got), c("standard_deviation", "mean", "variance", "quantile(0.9)", "quantile(0.333333333333333)"))
+  expect_equal(got$mean, mu, tolerance = 1e-12)
+  expect_equal(got$standard_deviation, sqrt(mu), tolerance = 1e-12)
+  expect_equal(got[["quantile(0.9)"]], qpois(0.9, mu))
+  expect_equal(got[["quantile(0.333333333333333)"]], qpois(1 / 3, mu))
+  new <- data.frame(x = c(a = 0.2, b = 0.7), row.names = c("a", "b"))
+  p <- predict(plain, newdata = new, what = list(parameter_values(), quantile_values(probabilities = 0.95)))
+  expect_identical(rownames(p), c("a", "b"))
+  expect_equal(p[["quantile(0.95)"]], qnorm(0.95, p$mu, p$sigma), tolerance = 1e-10)
+  # the extra zeros are in the mean, and not in `mu`
+  zeros <- laplace(model = of(k, inflated_distrib(poisson_distrib(), at = 0), mu ~ 1 + x), data = transform(d, k = ifelse(g %in% 1:3, 0, k)))
+  v <- fitted(zeros, what = list(parameter_values(), moment_values()))
+  expect_true(all(v$mean < v$mu))
+})
+
+test_that("a group taken at random has the moments and the quantiles of the mixture over the groups", {
+  set.seed(4)
+  p <- predict(counts, newdata = data.frame(x = 0.5), effects = averaged_effects(),
+               what = list(moment_values(names = c("mean", "variance")), quantile_values(probabilities = 0.9)))
+  b <- coef(counts)
+  s <- summary(counts)@hyperparameters$estimate[1L]
+  node <- qnorm(stats::ppoints(20000))
+  mu <- exp(b[["mu:(Intercept)"]] + 0.5 * b[["mu:x"]] + s * node)
+  expect_equal(p$mean, mean(mu), tolerance = 1e-3)
+  expect_lt(abs(p$variance - (mean(mu) + var(mu))), 4 * p$variance.simulation_error)
+  below <- vapply(0:60, function(q) mean(ppois(q, mu)), 1)
+  expect_lte(abs(p[["quantile(0.9)"]] - (which(below >= 0.9)[1L] - 1)), 1)
+  set.seed(4)
+  again <- predict(counts, newdata = data.frame(x = 0.5), effects = averaged_effects(), what = moment_values(names = "variance"))
+  expect_identical(again$variance, p$variance)
+})
+
+test_that("residuals", {
+  v <- fitted(plain)
+  expect_identical(.Random.seed, {
+    r <- residuals(plain)
+    .Random.seed
+  })
+  expect_identical(dimnames(r), list(as.character(1:n), "residual"))
+  expect_equal(r$residual, (d$y - v$mu) / v$sigma, tolerance = 1e-10)
+  expect_equal(residuals(plain, type = response_residuals())$residual, d$y - v$mu, tolerance = 1e-12)
+  mu <- fitted(counts)$mu
+  expect_equal(residuals(counts, type = pearson_residuals())$residual, (d$k - mu) / sqrt(mu), tolerance = 1e-12)
+  below <- pnorm(residuals(counts, type = quantile_residuals(seed = 3))$residual)
+  expect_true(all(below > ppois(d$k - 1, mu) & below < ppois(d$k, mu)))
+  set.seed(1)
+  a <- residuals(counts)
+  expect_false(identical(a, residuals(counts)))
+  set.seed(1)
+  expect_identical(residuals(counts), a)
+  both <- laplace(model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1 + x)), data = d)
+  expect_identical(names(residuals(both, type = response_residuals())), c("residual(y)", "residual(z)"))
+  expect_identical(names(simulate(both, nsim = 2)), c("sim_1(y)", "sim_1(z)", "sim_2(y)", "sim_2(z)"))
+  expect_error(residuals(both), "no quantile residuals", class = "laplace_error_not_applicable")
+  expect_error(residuals(plain, type = "pearson"), "`type`", class = "laplace_error_invalid_value")
+})
+
+test_that("quantities with several values are printed as they are written", {
+  expect_output(print(moment_values(names = c("mean", "variance"))), 'moment_values(names = c("mean", "variance"))', fixed = TRUE)
+  expect_output(print(quantile_values(probabilities = c(0.1, 0.9))), "quantile_values(probabilities = c(0.1, 0.9))", fixed = TRUE)
+})
+
+test_that("simulated responses", {
+  s <- simulate(counts, nsim = 400, seed = 5)
+  expect_identical(attr(s, "seed"), 5)
+  expect_identical(names(s)[1:2], c("sim_1", "sim_2"))
+  expect_identical(unclass(simulate(counts, nsim = 2, seed = 5))[1:2], unclass(s)[1:2])
+  m <- fitted(counts)$mu
+  own <- as.matrix(simulate(counts, nsim = 400, seed = 5, effects = estimated_effects()))
+  expect_lt(max(abs(rowMeans(own) - m) / sqrt(m / 400)), 4.5)
+  # new effects: the rows of a group move together, and more than with the effects of the fit
+  expect_gt(var(colMeans(as.matrix(s)[1:10, ])), 3 * var(colMeans(own[1:10, ])))
+  new <- data.frame(x = c(0, 1), g = c("new", "1"))
+  expect_identical(dim(simulate(counts, newdata = new)), c(2L, 1L))
+  expect_error(simulate(counts, newdata = new, effects = estimated_effects()), "`new` of `g`", class = "laplace_error")
+  expect_error(simulate(counts, effects = zero_effects()), "`simulated_effects()`", fixed = TRUE, class = "laplace_error_invalid_value")
+  expect_error(predict(counts, effects = simulated_effects()), "`averaged_effects()`", fixed = TRUE, class = "laplace_error_invalid_value")
+  expect_error(
+    predict(counts, what = moment_values(), interval = confidence_interval()), "no confidence interval", class = "laplace_error_not_available"
+  )
+  expect_error(moment_values(names = "skewness"), "standard_deviation", class = "laplace_error_invalid_value")
+  expect_error(quantile_values(probabilities = 1), "between 0 and 1", class = "laplace_error_invalid_value")
+  set.seed(2)
+  a <- simulate(plain)
+  set.seed(2)
+  expect_identical(simulate(plain), a)
+})
+
+test_that("break-points of each subject by restricted likelihood", {
+  set.seed(3)
+  e <- data.frame(id = gl(15, 12), t = rep(seq(0, 1, length.out = 12), 15))
+  psi <- 0.5 + rnorm(15, sd = 0.06)[e$id]
+  e$y <- 1 + e$t + 3 * pmax(e$t - psi, 0) + rnorm(15, sd = 0.3)[e$id] + rnorm(180, sd = 0.1)
+  m <- of(y, gaussian1_distrib(), mu ~ 1 + random(1 | id) + seg(t, subformulas = list(psi[1] ~ 1 + random(1 | id))))
+  likelihood <- laplace(model = m, data = e)
+  restricted <- laplace(model = m, data = e, outer_criterion = reml())
+  expect_true(convergence(restricted)@state == "converged")
+  expect_equal(coef(restricted), coef(likelihood), tolerance = 0.02)
+  # the standard deviations are larger, since the coefficients are counted
+  expect_true(all(summary(restricted)@hyperparameters$estimate[1:2] > summary(likelihood)@hyperparameters$estimate[1:2]))
+  expect_output(print(restricted), "reml()", fixed = TRUE)
+  expect_error(anova(likelihood, restricted))
+})
+
+test_that("the plots of the residuals and of the simulated responses", {
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  q <- plot(plain, what = residual_plot(), level = 0.9)$data
+  expect_equal(q$residual, sort(residuals(plain)$residual))
+  expect_equal(mean(stats::rbeta(1e5, 3, n - 2) < pnorm(q$upper[3L])), 0.95, tolerance = 0.01)
+  expect_identical(names(plot(plain, what = residual_plot(against = "x"))$data), c("x", "residual"))
+  expect_no_error(plot(counts, what = residual_plot(against = "g")))
+  expect_error(plot(plain, what = residual_plot(against = "w")), "no variable `w`", class = "laplace_error_unknown_name")
+  r <- residuals(plain)$residual
+  a <- plot(plain, what = autocorrelation_plot())$data
+  expect_equal(a$autocorrelation, stats::acf(r, plot = FALSE, lag.max = nrow(a))$acf[-1L], tolerance = 1e-12)
+  a <- plot(plain, what = autocorrelation_plot(partial = TRUE, squared = TRUE))$data
+  expect_equal(a$autocorrelation, as.vector(stats::pacf(r^2, plot = FALSE, lag.max = nrow(a))$acf), tolerance = 1e-10)
+  set.seed(6)
+  s <- plot(counts, what = simulation_plot(nsim = 3))$data
+  set.seed(6)
+  expect_equal(s$value[seq_len(n)], simulate(counts, nsim = 3)$sim_1)
+  v <- plot(plain, what = prediction_plot(over = "x", parameters = quantile_values(probabilities = c(0.1, 0.9))))$data
+  expect_identical(levels(v$parameter), c("quantile(0.1)", "quantile(0.9)"))
+})
+
+test_that("the autocorrelation follows the series and the time of `gas()`", {
+  set.seed(8)
+  e <- data.frame(s = gl(2, 60), t = c(1:60, 1:60), y = 0)
+  e$y <- rpois(120, exp(1 + as.vector(replicate(2, stats::arima.sim(list(ar = 0.6), 60))) / 3))
+  f <- laplace(model = of(y, poisson_distrib(), mu ~ 1 + gas(time = t, by = s)), data = e[sample(120), ])
+  set.seed(9)
+  r <- residuals(f)$residual
+  at <- f@data$columns
+  r <- (r - mean(r))[order(at$s, at$t)]
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  set.seed(9)
+  a <- plot(f, what = autocorrelation_plot())$data
+  expect_equal(a$autocorrelation[1L], sum(r[-c(60, 120)] * r[-c(1, 61)]) / sum(r^2), tolerance = 1e-12)
+})
+
+test_that("simulated responses of a model that is not fitted", {
+  set.seed(8)
+  d <- data.frame(x = rep(0:9, 20), z = stats::rnorm(200), g = gl(20, 10))
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + random(1 | g)))
+  b <- c("mu:(Intercept)" = 1, "mu:x" = 0.5, "mu:random(1 | g):sigma" = 0.8, "sigma:(Intercept)" = log(0.5))
+  s <- as.matrix(simulate(m, nsim = 4000, seed = 1, data = d, coefficients = b))
+  expect_identical(dim(s), c(200L, 4000L))
+  expect_lt(max(abs(rowMeans(s) - 1 - 0.5 * d$x)), 4.5 * sqrt(0.89 / 4000))
+  expect_equal(c(stats::sd(s[1, ]), stats::cor(s[1, ], s[2, ])), c(sqrt(0.89), 0.64 / 0.89), tolerance = 0.05)
+  expect_lt(abs(stats::cor(s[1, ], s[11, ])), 0.08)
+  set.seed(3)
+  again <- simulate(m, data = d, coefficients = b)
+  set.seed(3)
+  expect_identical(simulate(m, data = d, coefficients = b), again)
+
+  # the numbers of a fit give the draws of that fit
+  d$y <- stats::rpois(200, exp(0.5 + 0.2 * d$z + stats::rnorm(20, sd = 0.5)[d$g]))
+  m <- laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + z + random(1 | g)))
+  f <- laplace(model = m, data = d)
+  b <- c(coef(f), "mu:random(1 | g):sigma" = hyperparameter_rows(ask_fit(f, "hyperparameters")$hyperparameters, f@names)$estimate)
+  expect_identical(simulate(m, nsim = 3, seed = 4, data = d[c("z", "g")], coefficients = b)[1:3], simulate(f, nsim = 3, seed = 4)[1:3])
+
+  # a smooth and a penalized term, with their coefficients
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x) + ridge(z)))
+  d$y <- sin(d$x) + d$z + stats::rnorm(200, sd = 0.3)
+  f <- laplace(model = m, data = d)
+  own <- ask_fit(f, "coefficients")$coefficients
+  all_of <- stats::setNames(own$estimate, coefficient_paths(own, f@names))
+  expect_true(all(c("mu:s(x):basis[1]", "mu:ridge(z):z") %in% names(all_of)))
+  expect_equal(simulate(m, nsim = 2, seed = 4, data = d, coefficients = all_of)[1:2], simulate(f, nsim = 2, seed = 4)[1:2], tolerance = 1e-12)
+  m <- laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + z + random(1 | g)))
+
+  refused <- function(code, ..., data = d, coefficients = b) {
+    expect_error(simulate(m, data = data, coefficients = coefficients), ..., fixed = TRUE, class = paste0("laplace_error_", code))
+  }
+  refused("missing_statement", "`coefficients` has no value for `mu:z`, `mu:random(1 | g):sigma`.", coefficients = b[1])
+  refused("unknown_name", "there is no `mu:w`", coefficients = c(b, "mu:w" = 1))
+  refused("invalid_value", "must be greater than 0", coefficients = replace(b, 3, -1))
+  refused("unknown_name", "`g` is not in `data`", data = d["z"])
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + seg(z)))
+  refused("not_applicable", "break", coefficients = c(
+    "mu:(Intercept)" = 1, "mu:z" = 1, "mu:seg(z):gamma[1]:(Intercept)" = 1, "mu:seg(z):psi[1]:(Intercept)" = 0, "sigma:(Intercept)" = 0
+  ))
+})

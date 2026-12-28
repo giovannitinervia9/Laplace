@@ -80,13 +80,8 @@ function_of_law <- function(law) {
 # ---------------------------------------------------------------- the other sentences that are written again
 
 fault_of_the_package <- function(e) {
-  if (grepl("transformed response", e$sentence, fixed = TRUE)) {
-    e$sentence <- "a model with `box_cox_response()` cannot have smooths, random effects or penalized terms in this version of the package"
-    e$remedy <- NULL
-  } else {
-    said <- sub("^the engine refused the model, which the checks should have done: ", "", e$sentence)
-    e$sentence <- paste0("the package failed on this model. This is a fault of the package, and not of the model: please report it with this text: ", said)
-  }
+  said <- sub("^the engine refused the model, which the checks should have done: ", "", e$sentence)
+  e$sentence <- paste0("the package failed on this model. This is a fault of the package, and not of the model: please report it with this text: ", said)
   e
 }
 
@@ -315,6 +310,8 @@ event_words <- c(
   expected_information_not_positive_definite = "At some points of the search the expected information could not be inverted, and the search went around them.",
   too_many_kinks = "At some points of the search too many coefficients were near 0 for the marginal likelihood to be computed.",
   mode_not_resolved = "At some points of the search the marginal likelihood had too few correct digits.",
+  restricted_likelihood_inexact = "The restricted likelihood is approximate, and a check by random draws finds that its error is large. Fit the model again with `outer_criterion = ml()`.",
+  restricted_likelihood_not_computed = "The restricted likelihood could not be maximized: the estimates are those of `outer_criterion = ml()`.",
   expectation_propagation_failed = "At some points of the search Expectation Propagation did not converge."
 )
 

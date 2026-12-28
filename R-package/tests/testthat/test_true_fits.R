@@ -526,6 +526,16 @@ test_that("a distrib that cannot be used says so without the words of the librar
     "  The response must be above 0, but its transform can be negative, and this distrib has no negative values. Here you can use `gaussian1_distrib()`. ",
     "`available_distribs()` lists what each distrib can be used for, and `load_distribs()` adds the distribs of a file."
   ))
+  # with a smooth and an effect of the groups, the exponent of exp of a Gaussian is near 0
+  set.seed(1)
+  b <- data.frame(x = stats::runif(300), g = gl(15, 20))
+  b$y <- exp(2 + sin(5 * b$x) + stats::rnorm(15, sd = 0.5)[b$g] + stats::rnorm(300, sd = 0.5))
+  for (by in list(ml(), reml())) {
+    m <- laplace_model(response = box_cox_response(y), distrib = gaussian1_distrib(), formula = list(mu ~ s(x) + random(1 | g)))
+    f <- laplace(model = m, data = b, outer_criterion = by)
+    expect_identical(convergence(f)@state, "converged")
+    expect_lt(abs(coef(f)[["exponent:(Intercept)"]]), 0.1)
+  }
   m <- laplace_model(response = box_cox_response(y), distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x))
   expect_error(laplace(model = m, data = transform(d, y = y - 1)), "exists only for numbers above 0.\n  Leave out `box_cox_response()`", fixed = TRUE)
   expect_identical(convergence(laplace(model = m, data = d))@reason, "The likelihood has its maximum at the estimates.")

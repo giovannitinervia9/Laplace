@@ -22,7 +22,7 @@
   X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_start) X(laplace_load_laws) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
   X(laplace_table_column) X(laplace_tables_free) X(laplace_catalogue) X(laplace_data_create) \
   X(laplace_data_add_column) X(laplace_data_add_factor) X(laplace_data_add_matrix) X(laplace_data_add_sparse_matrix) \
-  X(laplace_data_add_auxiliary_matrix) X(laplace_data_free) X(laplace_check) X(laplace_fit) X(laplace_query) \
+  X(laplace_data_add_auxiliary_matrix) X(laplace_data_free) X(laplace_check) X(laplace_simulate) X(laplace_fit) X(laplace_query) \
   X(laplace_fitted_free) X(laplace_fitted_to_bytes) X(laplace_fitted_from_bytes)
 
 typedef struct {
@@ -455,6 +455,22 @@ SEXP check_fit(SEXP description, SEXP columns, SEXP matrices, SEXP options) {
   return out;
 }
 
+/* Draws the response of a model whose numbers are in `request`, as a list of data frames, or the errors of the model. */
+SEXP simulate_model(SEXP description, SEXP columns, SEXP matrices, SEXP request) {
+  need_library();
+  SEXP data = PROTECT(pointer_with(free_data)), pointer = PROTECT(pointer_with(free_tables));
+  const char* model = Rf_translateCharUTF8(STRING_ELT(description, 0));
+  const char* how = Rf_translateCharUTF8(STRING_ELT(request, 0));
+  laplace_tables* tables = NULL;
+  int code = make_data(data, columns, matrices);
+  if (!code) code = lib.laplace_simulate(model, R_ExternalPtrAddr(data), how, &tables);
+  R_SetExternalPtrAddr(pointer, tables);
+  SEXP out = PROTECT(code ? library_errors(code) : data_frames(pointer));
+  free_data(data);
+  UNPROTECT(3);
+  return out;
+}
+
 /* Asks `request` of the fitted models in the list `fits`. `columns` is NULL for a question that reads no data. The answer is
  * a list of data frames, the errors of the library, or NULL when one of them is a saved one, for read_fit(). `report` is called
  * as in fit_model(), about ten times a second in a question that makes fits; FALSE is the answer when the user left. */
@@ -506,6 +522,7 @@ static const R_CallMethodDef entries[] = {{"open_library", (DL_FUNC)&open_librar
                                           {"check_fit", (DL_FUNC)&check_fit, 4},
                                           {"fit_model", (DL_FUNC)&fit_model, 6},
                                           {"query_fits", (DL_FUNC)&query_fits, 5},
+                                          {"simulate_model", (DL_FUNC)&simulate_model, 4},
                                           {"read_fit", (DL_FUNC)&read_fit, 1},
                                           {"start_library", (DL_FUNC)&start_library, 1},
                                           {"load_laws", (DL_FUNC)&load_laws, 1},

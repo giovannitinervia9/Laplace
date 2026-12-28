@@ -68,6 +68,9 @@ ml <- function(information = observed_info()) {
 #' In a linear regression with \eqn{n} rows, \eqn{p} unpenalized coefficients, and residual sum of squares \eqn{\mathrm{RSS}},
 #' `reml()` gives the variance estimate \eqn{\mathrm{RSS} / (n - p)}.
 #'
+#' When the position of a break-point has random effects, the average position and the change of slope are coefficients of
+#' the mean, and are integrated out too. \code{\link{convergence}} reports when the approximation is not accurate there.
+#'
 #' @param information Either \code{\link{observed_info}} or \code{\link{expected_info}}, which chooses the matrix in
 #'   the term \eqn{\frac{1}{2}\log|H|}: the observed second derivatives or the expected information \eqn{I_E}. It does
 #'   not change the search over the coefficients, which has its own option, `inner_information` of

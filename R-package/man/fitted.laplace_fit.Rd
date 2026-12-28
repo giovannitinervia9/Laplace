@@ -8,12 +8,14 @@
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{what}{An object from \code{\link{parameter_values}}, \code{\link{category_values}}, or
-\code{\link{correlation_values}}, or a list of them. The default is \code{parameter_values()}.}
+\item{what}{An object from \code{\link{parameter_values}}, \code{\link{category_values}},
+\code{\link{correlation_values}}, \code{\link{moment_values}}, or \code{\link{quantile_values}}, or a list of them.
+The default is \code{parameter_values()}.}
 }
 \value{
 A data frame with one row for each row of the fit data and one column for each requested quantity, such as \code{mu},
-\code{link(mu)} on the equation scale, \code{probability[mild]} for a category, or \code{correlation(a, b)}.
+\code{link(mu)} on the equation scale, \code{probability[mild]} for a category, \code{correlation(a, b)}, \code{mean}, \code{variance}, or
+\code{quantile(0.95)}.
 }
 \description{
 Returns the requested quantities of the response distrib evaluated at each row of the data passed to
@@ -40,5 +42,5 @@ fitted(object = f, what = parameter_values(names = "mu", link_scale = TRUE))
 }
 \seealso{
 \code{\link{predict.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{category_values}},
-\code{\link{correlation_values}}, \code{\link{laplace}}
+\code{\link{correlation_values}}, \code{\link{laplace}}, \code{\link{moment_values}}, \code{\link{quantile_values}}
 }

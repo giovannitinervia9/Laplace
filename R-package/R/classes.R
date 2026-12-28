@@ -207,6 +207,7 @@ covariance_class <- S7::new_class("laplace_covariance", parent = option_class, p
 test_class <- S7::new_class("laplace_test", parent = option_class, package = NULL)
 df_class <- S7::new_class("laplace_df", parent = option_class, package = NULL)
 quantity_class <- S7::new_class("laplace_quantity", parent = option_class, package = NULL)
+residual_class <- S7::new_class("laplace_residual_type", parent = option_class, package = NULL)
 effects_class <- S7::new_class("laplace_effects", parent = option_class, package = NULL)
 interval_class <- S7::new_class("laplace_interval", parent = option_class, package = NULL)
 series_class <- S7::new_class("laplace_series", parent = option_class, package = NULL)

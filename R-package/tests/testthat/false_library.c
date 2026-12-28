@@ -84,6 +84,9 @@ int laplace_fit(const char* description, const laplace_data* data, const char* o
 int laplace_check(const char* m, const laplace_data* d, const char* o, laplace_tables** out) {
   (void)m, (void)d, (void)o; *out = NULL; return LAPLACE_INTERNAL_ERROR;
 }
+int laplace_simulate(const char* m, const laplace_data* d, const char* q, laplace_tables** out) {
+  (void)m, (void)d, (void)q; *out = NULL; return LAPLACE_INTERNAL_ERROR;
+}
 int laplace_query(const laplace_fitted* const* f, int n, const char* q, const laplace_data* d, laplace_progress_function p,
                   void* u, laplace_tables** out) {
   (void)f, (void)n, (void)q, (void)d, (void)p, (void)u; *out = NULL; return LAPLACE_INTERNAL_ERROR;

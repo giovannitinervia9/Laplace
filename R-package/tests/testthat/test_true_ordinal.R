@@ -1,5 +1,7 @@
 # Ordinal responses, counts over categories and exp of a Gaussian law, whose forms are in a library of laws beside the compiled one.
 laws <- file.path(dirname(getOption("laplace.library", "")), "laplace_laws.dll")
+# not every library of laws has every law
+fitted_or_skip <- function(...) tryCatch(laplace(...), laplace_error_not_compiled = function(e) skip("the library of laws does not have this one"))
 skip_if(is.null(getOption("laplace.library")) || !file.exists(laws), "the compiled library or its laws are not given")
 
 test_that("load_distribs() refuses what is no file, and loads a file twice without harm", {
@@ -83,6 +85,22 @@ test_that("coefficients of each comparison, effects of groups and the other comp
   }
 })
 
+test_that("simulated responses, means and residuals of an ordered response", {
+  load_distribs(file = laws)
+  f <- laplace(model = model(mu ~ 1 + x), data = e)
+  p <- as.matrix(fitted(f, what = category_values()))
+  expect_equal(unname(as.matrix(fitted(f, what = moment_values()))), unname(p), tolerance = 1e-12)
+  s <- simulate(f, nsim = 200, seed = 1)
+  expect_identical(c(nrow(s), names(s)[c(1, 200)], levels(s$sim_1)), c("400", "sim_1", "sim_200", levels(e$pain)))
+  expect_true(is.ordered(s$sim_1))
+  shares <- table(unlist(lapply(s, as.integer))) / (400 * 200)
+  expect_lt(max(abs(shares - colMeans(p))), 0.01)
+  expect_identical(dim(simulate(f, newdata = data.frame(x = 0))), c(1L, 1L))
+  own <- outer(as.integer(e$pain), 1:4, "==") - p
+  expect_equal(unname(as.matrix(residuals(f, type = response_residuals()))), unname(own), tolerance = 1e-12)
+  expect_error(residuals(f), "no quantile residuals", class = "laplace_error")
+})
+
 test_that("the curve of an ordinal model has mean zero, beside its intercepts", {
   load_distribs(file = laws)
   f <- laplace(model = model(mu ~ 1 + s(x)), data = e)
@@ -92,7 +110,7 @@ test_that("the curve of an ordinal model has mean zero, beside its intercepts", 
 test_that("exp of a Gaussian law is the Gaussian law of the logarithm", {
   load_distribs(file = laws)
   e$w <- exp(e$z)
-  f <- laplace(
+  f <- fitted_or_skip(
     model = laplace_model(
       response = w, distrib = transformed_distrib(distrib = gaussian1_distrib(), transformer = exp_transform()),
       formula = list(mu ~ 1 + x + random(1 | g))
@@ -146,7 +164,7 @@ test_that("two responses with one standard deviation, and a variance at 0 with i
   two <- function(formula) {
     laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(covariance = scaled_identity_matrix()), formula = formula)
   }
-  f <- laplace(model = two(list(mu ~ 1 + x)), data = d)
+  f <- fitted_or_skip(model = two(list(mu ~ 1 + x)), data = d)
   long <- data.frame(y = c(d$a, d$b), x = d$x, k = gl(2, 400))
   expect_equal(as.numeric(logLik(f)), as.numeric(logLik(stats::lm(y ~ k * x, data = long))), tolerance = 1e-9)
   r <- laplace(model = two(list(mu ~ 1 + x + random(1 | g))), data = d)

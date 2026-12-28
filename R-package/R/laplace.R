@@ -26,7 +26,9 @@
 #'   hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
 #'   with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
 #'   of
-#'   break-points have random effects, only \code{\link{ml}} is accepted. In the other models, `NULL` is accepted only
+#'   break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
+#'   \code{\link{gaussian1_distrib}}, and no `weights`, and `NULL` is not accepted. In the other models, `NULL` is
+#'   accepted only
 #'   when every hyperparameter is held or chosen among candidate values and no hyperparameter has an equation.
 #' @param sparse_criterion An object from \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}} that chooses the
 #'   rate of a sparse penalty among its candidate values: the candidate with the smallest value is
@@ -165,7 +167,9 @@ without_rows <- function(d) {
 #'   hyperparameters. With \code{\link{ml}}, unpenalized coefficients are estimated together with the hyperparameters;
 #'   with \code{\link{reml}}, the unpenalized coefficients of the mean are integrated out as well. When the positions
 #'   of
-#'   break-points have random effects, only \code{\link{ml}} is accepted. In the other models, `NULL` is accepted only
+#'   break-points have random effects, \code{\link{reml}} is accepted only for a model with one break-point,
+#'   \code{\link{gaussian1_distrib}}, and no `weights`, and `NULL` is not accepted. In the other models, `NULL` is
+#'   accepted only
 #'   when every hyperparameter is held or chosen among candidate values and no hyperparameter has an equation.
 #' @param sparse_criterion An object from \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}} that chooses the
 #'   rate of a sparse penalty among its candidate values: the candidate with the smallest value is
@@ -279,6 +283,11 @@ options_with_start <- function(request, plan, where) {
   if (is.null(request$start)) {
     return(request$options)
   }
+  json_text(c(request$options_list, list(starts = values_at_places(request, plan, where, "start", "starting value"))))
+}
+
+# The values of `request$start`, each at the place that the library gives it.
+values_at_places <- function(request, plan, where, argument, word) {
   hyper <- plan$hyperparameters
   hyper$path <- hyperparameter_paths(hyper, request$names)$path
   places <- data.frame(
@@ -291,8 +300,8 @@ options_with_start <- function(request, plan, where) {
     rows <- which(places$path == nm)
     if (length(rows) == 0L) {
       stop_laplace(
-        "invalid_value", paste0("`", nm, "` takes no starting value: it has an equation, or its value is another quantity of the model."),
-        where = where, argument = "start"
+        "invalid_value", paste0("`", nm, "` takes no ", word, ": it has an equation, or its value is another quantity of the model."),
+        where = where, argument = argument
       )
     }
     value <- request$start[[nm]]
@@ -301,7 +310,7 @@ options_with_start <- function(request, plan, where) {
       c(as.list(places[i, c("parameter", "term", "label")]), list(value = if (precision) 1 / sqrt(value) else value))
     })
   })
-  json_text(c(request$options_list, list(starts = unlist(starts, recursive = FALSE))))
+  unlist(starts, recursive = FALSE)
 }
 
 check_request <- function(request, where) {
@@ -380,7 +389,11 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
   options <- members(
     format = 1,
     # with nothing to integrate, maximum likelihood needs no criterion
-    method = if (!traits$break_points && (is.null(outer_criterion) || (by_ml && !traits$effects))) "penalized_likelihood",
+    method = if (traits$break_points) {
+      if (!by_ml) "marginal_laplace"
+    } else if (is.null(outer_criterion) || (by_ml && !traits$effects)) {
+      "penalized_likelihood"
+    },
     determinant_information = if (expected) "expected",
     inner_curvature = if (!is.null(v$inner_information)) {
       switch(
@@ -479,11 +492,11 @@ check_outer_criterion <- function(criterion, m, traits, where) {
   refuse <- function(sentence, remedy) {
     stop_laplace("invalid_value", sentence, remedy, where = where, argument = "outer_criterion")
   }
-  if (traits$break_points && !is_ml(criterion)) {
-    refuse("a model whose break-points have random effects is fitted by maximum likelihood.", "Use `outer_criterion = ml()`.")
-  }
   if (!is.null(criterion)) {
     return(invisible(NULL))
+  }
+  if (traits$break_points) {
+    refuse("a model whose break-points have random effects needs an outer criterion.", "Use `outer_criterion = ml()` or `reml()`.")
   }
   free <- quantity_names(Filter(
     function(q) q$kind == "hyperparameter" && is.null(q$held) && is.null(q$tries), model_quantities(m)
@@ -543,23 +556,24 @@ describe_rule <- function(rule, by) {
 
 # The starting values, with the names of the coefficients and of the hyperparameters that they are for: those of `start`
 # and the positions given as `psi` in `seg()`, `jump()` and `jseg()`.
-check_start <- function(start, made, where) {
-  if (!is.null(start)) start <- check_values(start, "start", where)
+check_start <- function(start, made, where, argument = "start") {
+  word <- if (argument == "start") "starting value" else "value"
+  if (!is.null(start)) start <- check_values(start, argument, where)
   start <- c(start, positions_to_start(made$model))
   if (is.null(start)) {
     return(NULL)
   }
-  refuse <- function(code, ...) stop_laplace(code, paste0(...), where = where, argument = "start")
+  refuse <- function(code, ...) stop_laplace(code, paste0(...), where = where, argument = argument)
   quantities <- quantities_with_data(made)
   fixed <- without_spaces(names(made$model@fixed))
   out <- double(0)
   for (nm in names(start)) {
-    for (q in find_quantities(nm, quantities, made$model, where, "start")) {
+    for (q in find_quantities(nm, quantities, made$model, where, argument)) {
       if (q$kind %in% c("equation", "term")) {
-        refuse("invalid_value", "`", q$name, "` is ", kind_text(q), " and has no single starting value. Name one of its coefficients, as `coefficient_names()` lists them.")
+        refuse("invalid_value", "`", q$name, "` is ", kind_text(q), " and has no single ", word, ". Name one of its coefficients, as `coefficient_names()` lists them.")
       }
       if (!is.null(q$held) || any(c(without_spaces(q$name), q$aliases) %in% fixed)) {
-        refuse("conflict", "`", q$name, "` is held and takes no starting value.")
+        refuse("conflict", "`", q$name, "` is held and takes no ", word, ".")
       }
       if (isTRUE(q$left_out)) {
         refuse("conflict", "`", q$name, "` is not estimated: its column is a linear combination of the columns before it.")
@@ -568,7 +582,7 @@ check_start <- function(start, made, where) {
         check_domain(q$name, start[[nm]], q$domain$lower, q$domain$upper, where)
       }
       if (q$name %in% names(out)) {
-        refuse("conflict", "`", q$name, "` is given twice in `start`.")
+        refuse("conflict", "`", q$name, "` is given twice in `", argument, "`.")
       }
       out[[q$name]] <- start[[nm]]
     }

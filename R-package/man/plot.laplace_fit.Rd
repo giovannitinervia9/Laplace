@@ -8,10 +8,12 @@
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{what}{Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, or \code{\link{prediction_plot}}.
+\item{what}{Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}},
+\code{\link{residual_plot}}, \code{\link{autocorrelation_plot}}, or \code{\link{simulation_plot}}.
 \code{curve_plot()} requires a curve of one or two variables, and \code{effects_plot()} requires a \code{random()} term.}
 
-\item{level}{Probability level of the confidence intervals, strictly between \code{0} and \code{1}.}
+\item{level}{Probability level of the confidence intervals, of the band in \code{\link{residual_plot}}, and of the
+dotted lines in \code{\link{autocorrelation_plot}}, strictly between \code{0} and \code{1}.}
 }
 \value{
 The ggplot2 plot object, returned invisibly.
@@ -22,8 +24,10 @@ returns the plot invisibly.
 }
 \details{
 By default (\code{what = curve_plot()}), \code{plot()} draws the smooth and break-point curves of the model.
-Pass \code{\link{effects_plot}} to plot group random effects or \code{\link{prediction_plot}} to plot predicted
-parameters along one explanatory variable, and keep the returned ggplot2 object to adjust its appearance.
+Pass \code{\link{effects_plot}} to plot group random effects, \code{\link{prediction_plot}} to plot predicted
+parameters along one explanatory variable, \code{\link{residual_plot}} for quantile residuals,
+\code{\link{autocorrelation_plot}} for residual autocorrelations, or \code{\link{simulation_plot}} to compare observed
+and simulated responses, and keep the returned ggplot2 object to adjust its appearance.
 }
 \section{Usage}{
 

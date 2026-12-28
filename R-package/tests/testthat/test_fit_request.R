@@ -208,7 +208,7 @@ test_that("without an outer criterion every hyperparameter must be held", {
   refused(request(both, outer_criterion = NULL), "invalid_value", "`mu:s(x):lambda`")
   expect_no_error(request(path, outer_criterion = NULL))
   refused(request(break_point, outer_criterion = NULL), "invalid_value", c("break-points", "`outer_criterion = ml()`"))
-  refused(request(break_point, outer_criterion = reml()), "invalid_value", c("break-points", "`outer_criterion = ml()`"))
+  expect_identical(jsonlite::fromJSON(request(break_point, outer_criterion = reml())$options)$method, "marginal_laplace")
 })
 
 test_that("starting values are named as those of `fixed`", {

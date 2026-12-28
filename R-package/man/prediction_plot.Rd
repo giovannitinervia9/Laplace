@@ -10,7 +10,8 @@ prediction_plot(over, parameters = parameter_values(), at = list())
 \item{over}{Name of the explanatory variable on the horizontal axis, such as \code{"age"}.}
 
 \item{parameters}{Result of \code{\link{parameter_values}} that selects which parameters to draw and whether to use the
-equation scale.}
+equation scale, or of \code{\link{moment_values}} or \code{\link{quantile_values}}, which are drawn without an
+interval.}
 
 \item{at}{Named list of fixed values for other explanatory variables, such as \code{list(sex = c("F", "M"), dose = 2)},
 where variables with multiple values produce separate lines. Including \code{over} in \code{at} is refused.}

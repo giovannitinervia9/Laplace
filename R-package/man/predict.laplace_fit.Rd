@@ -13,21 +13,23 @@ uses the rows of the fit. Missing values are refused. \code{NULL} is refused whe
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{what}{An object from \code{\link{parameter_values}}, \code{\link{category_values}}, or
-\code{\link{correlation_values}}, or a list of them. The default is \code{parameter_values()}.}
+\item{what}{An object from \code{\link{parameter_values}}, \code{\link{category_values}},
+\code{\link{correlation_values}}, \code{\link{moment_values}}, or \code{\link{quantile_values}}, or a list of them.
+The default is \code{parameter_values()}.}
 
 \item{effects}{An object from \code{\link{estimated_effects}}, \code{\link{zero_effects}}, or
 \code{\link{averaged_effects}}. The default is \code{estimated_effects()}.}
 
 \item{interval}{An object from \code{\link{confidence_interval}}, or \code{NULL}. If \code{NULL} (the default), omits standard
-errors and interval endpoints.}
+errors and interval endpoints. Refused when \code{what} contains \code{\link{moment_values}} or
+\code{\link{quantile_values}}.}
 }
 \value{
 A data frame with one row per input row and one column per requested quantity, such as \code{mu}, \code{link(mu)} on the
-equation scale, \code{probability[mild]} for a category, or \code{correlation(a, b)}. When \code{interval} is given, each column is
-followed by its standard error and interval endpoints (\code{mu.se}, \code{mu.lower}, \code{mu.upper}). With
-\code{\link{averaged_effects}}, a quantity whose average is computed by simulation is followed by its Monte Carlo
-standard error (\code{mu.simulation_error}).
+equation scale, \code{probability[mild]} for a category, \code{correlation(a, b)}, \code{mean}, \code{variance}, or \code{quantile(0.95)}.
+When \code{interval} is given, each column is followed by its standard error and interval endpoints (\code{mu.se}, \code{mu.lower},
+\code{mu.upper}). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is followed by
+its Monte Carlo standard error (\code{mu.simulation_error}, \verb{quantile(0.95).simulation_error}).
 }
 \description{
 Returns predicted quantities of the response distrib for each row of \code{newdata} or for the rows of a model fitted by
@@ -86,5 +88,6 @@ Statistical Society Series A: Statistics in Society}, 172(3), 659--687. \doi{10.
 }
 \seealso{
 \code{\link{fitted.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{estimated_effects}},
-\code{\link{confidence_interval}}, \code{\link{prediction_plot}}
+\code{\link{confidence_interval}}, \code{\link{prediction_plot}}, \code{\link{moment_values}},
+\code{\link{quantile_values}}
 }

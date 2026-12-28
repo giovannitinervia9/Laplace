@@ -705,6 +705,10 @@ zero_effects <- function() {
 #' The population-averaged mean of a parameter such as `mu` over the groups differs from its value at zero random effects
 #' unless the link function is the identity (Zeger, Liang and Albert, 1988; Skrondal and Rabe-Hesketh, 2009).
 #' When the average is computed by simulation, \code{\link{predict.laplace_fit}} appends a `.simulation_error` column.
+#' With \code{\link{moment_values}} and \code{\link{quantile_values}}, the variance, the standard deviation, and the
+#' quantiles are those of the response of a group taken at random, computed from 4000 simulated responses for each row
+#' (the seed comes from R's random number generator), and each is followed by its Monte Carlo standard error, such as
+#' `quantile(0.95).simulation_error`.
 #' With `averaged_effects()`, `newdata` in \code{\link{predict.laplace_fit}} does not need grouping columns unless another
 #' part of the model reads them.
 #'
@@ -839,18 +843,20 @@ confidence_interval <- function(level = 0.95, covariance = full_covariance()) {
 #'   `laplace_control(keep_data = FALSE)` and either `interval` is supplied or `effects` is \code{\link{zero_effects}} or
 #'   \code{\link{averaged_effects}}.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
-#' @param what An object from \code{\link{parameter_values}}, \code{\link{category_values}}, or
-#'   \code{\link{correlation_values}}, or a list of them. The default is `parameter_values()`.
+#' @param what An object from \code{\link{parameter_values}}, \code{\link{category_values}},
+#'   \code{\link{correlation_values}}, \code{\link{moment_values}}, or \code{\link{quantile_values}}, or a list of them.
+#'   The default is `parameter_values()`.
 #' @param effects An object from \code{\link{estimated_effects}}, \code{\link{zero_effects}}, or
 #'   \code{\link{averaged_effects}}. The default is `estimated_effects()`.
 #' @param interval An object from \code{\link{confidence_interval}}, or `NULL`. If `NULL` (the default), omits standard
-#'   errors and interval endpoints.
+#'   errors and interval endpoints. Refused when `what` contains \code{\link{moment_values}} or
+#'   \code{\link{quantile_values}}.
 #'
 #' @return A data frame with one row per input row and one column per requested quantity, such as `mu`, `link(mu)` on the
-#'   equation scale, `probability[mild]` for a category, or `correlation(a, b)`. When `interval` is given, each column is
-#'   followed by its standard error and interval endpoints (`mu.se`, `mu.lower`, `mu.upper`). With
-#'   \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is followed by its Monte Carlo
-#'   standard error (`mu.simulation_error`).
+#'   equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or `quantile(0.95)`.
+#'   When `interval` is given, each column is followed by its standard error and interval endpoints (`mu.se`, `mu.lower`,
+#'   `mu.upper`). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is followed by
+#'   its Monte Carlo standard error (`mu.simulation_error`, `quantile(0.95).simulation_error`).
 #' @references
 #' Zeger, S. L., Liang, K.-Y. and Albert, P. S. (1988). Models for longitudinal data: a generalized estimating equation
 #'   approach. *Biometrics*, 44(4), 1049--1060. \doi{10.2307/2531734}
@@ -858,7 +864,8 @@ confidence_interval <- function(level = 0.95, covariance = full_covariance()) {
 #' Skrondal, A. and Rabe-Hesketh, S. (2009). Prediction in multilevel generalized linear models. *Journal of the Royal
 #'   Statistical Society Series A: Statistics in Society*, 172(3), 659--687. \doi{10.1111/j.1467-985x.2009.00587.x}
 #' @seealso \code{\link{fitted.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{estimated_effects}},
-#'   \code{\link{confidence_interval}}, \code{\link{prediction_plot}}
+#'   \code{\link{confidence_interval}}, \code{\link{prediction_plot}}, \code{\link{moment_values}},
+#'   \code{\link{quantile_values}}
 #' @examples
 #' \dontrun{
 #' m <- laplace_model(
@@ -884,9 +891,69 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
   check_object(effects, effects_class, "effects", where, "zero_effects()")
   if (!is.null(interval)) check_object(interval, interval_class, "interval", where, "confidence_interval()")
   estimated <- effects@name == "estimated_effects"
+  if (effects@name == "simulated_effects") {
+    stop_laplace(
+      "invalid_value", "`simulated_effects()` is for `simulate()`.", "Here use `averaged_effects()` for a group taken at random.",
+      where, "effects"
+    )
+  }
+  if (!is.null(interval) && any(vapply(what, quantity_of_response, TRUE))) {
+    stop_laplace(
+      "not_available", "the moments and the quantiles of the response have no confidence interval in this version of the package.",
+      "Leave out `interval`, or ask for the interval of the parameters alone.", where, "interval"
+    )
+  }
   if (is.null(newdata) && estimated && is.null(interval)) {
     return(fitted_rows(object, what, where))
   }
+  asked <- rows_to_predict(object, newdata, where, any_group = !estimated)
+  made <- asked$made
+  by_draws <- list()
+  if (effects@name == "averaged_effects") {
+    # the library averages parameters and means; a quantile, or a variance, is not a mean over the groups
+    drawn <- vapply(what, function(w) w@name == "quantile_values" || (w@name == "moment_values" && !identical(w@values$names, "mean")), TRUE)
+    by_draws <- do.call(c, lapply(what[drawn], function(w) averaged_columns(object, made, w, where)))
+  }
+  table <- ask_fit(
+    object, "prediction", quantities = library_quantities(what, interval, averaged = effects@name == "averaged_effects"),
+    effects = switch(effects@name, estimated_effects = "conditional", zero_effects = "at_zero", averaged_effects = "averaged_over_law"),
+    new_levels = if (!estimated || effects@values$new_levels) "at_zero" else "refuse",
+    standard_errors = if (!is.null(interval)) TRUE,
+    covariance = if (!is.null(interval) && estimated_errors(interval, effects)) "conditional",
+    data = made, where = where
+  )$prediction
+  out <- parameter_columns(c(table, by_draws), what, object, where, interval, averaged = effects@name == "averaged_effects")
+  out <- left_out_rows(out, made$undetermined, object, where)
+  if (is.character(asked$row_names)) rownames(out) <- asked$row_names
+  out
+}
+
+# `NA` where a row needs a coefficient that the fit left out: the parameter that reads it, and all that is of the response.
+left_out_rows <- function(out, undetermined, object, where) {
+  of_response <- grepl("^(mean|variance|standard_deviation|quantile|sim_[0-9]+)\\b", names(out))
+  for (path in names(undetermined)) {
+    rows <- undetermined[[path]]
+    if (any(rows)) {
+      parameter <- parameter_of_path(path, object)
+      of_parameter <- sub("^link\\((.*)\\)$", "\\1", sub("\\.(se|lower|upper|simulation_error)$", "", names(out)))
+      if (object@data$model@distrib@name %in% c("ordinal", "multinomial")) {
+        of_parameter[startsWith(of_parameter, "probability[")] <- parameter
+      }
+      if (object@data$model@distrib@name == "ordinal") of_parameter <- without_index(of_parameter)
+      out[rows, of_parameter == parameter | of_response] <- NA_real_
+      warning(warningCondition(
+        paste0(where, ": ", counted(sum(rows), "row"), " of `newdata` ", if (sum(rows) == 1L) "is" else "are", " `NA` in `",
+               parameter, "`, because they need a coefficient that the fit left out."),
+        class = c("laplace_warning_left_out", "laplace_warning"), call = NULL
+      ))
+    }
+  }
+  out
+}
+
+# The rows of a prediction: those of `newdata`, or those of the fit.
+rows_to_predict <- function(object, newdata, where, any_group = FALSE) {
+  row_names <- NULL
   if (is.null(newdata)) {
     if (isTRUE(object@data$without_rows)) {
       stop_laplace(
@@ -896,43 +963,15 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
     }
     made <- c(object@data[c("columns", "matrices", "rows")], list(undetermined = list()))
     made$columns <- made$columns[names(object@data$learned$recipes)]
-    row_names <- NULL
   } else {
-    if (!estimated) newdata <- with_any_group(newdata, object@data$learned)
+    if (any_group) newdata <- with_any_group(newdata, object@data$learned)
     made <- new_rows(object@data$learned, newdata, where)
     made$matrices <- object@data$matrices
     row_names <- if (is.data.frame(newdata)) attr(newdata, "row.names")
   }
   # the library counts the rows on a column, and a model without variables has none
   if (length(made$columns) == 0L) made$columns <- list(row = double(made$rows))
-  table <- ask_fit(
-    object, "prediction", quantities = library_quantities(what, interval),
-    effects = switch(effects@name, estimated_effects = "conditional", zero_effects = "at_zero", averaged_effects = "averaged_over_law"),
-    new_levels = if (!estimated || effects@values$new_levels) "at_zero" else "refuse",
-    standard_errors = if (!is.null(interval)) TRUE,
-    covariance = if (!is.null(interval) && estimated_errors(interval, effects)) "conditional",
-    data = made, where = where
-  )$prediction
-  out <- parameter_columns(table, what, object, where, interval, averaged = effects@name == "averaged_effects")
-  for (path in names(made$undetermined)) {
-    rows <- made$undetermined[[path]]
-    if (any(rows)) {
-      parameter <- parameter_of_path(path, object)
-      of_parameter <- sub("^link\\((.*)\\)$", "\\1", sub("\\.(se|lower|upper|simulation_error)$", "", names(out)))
-      if (object@data$model@distrib@name %in% c("ordinal", "multinomial")) {
-        of_parameter[startsWith(of_parameter, "probability[")] <- parameter
-      }
-      if (object@data$model@distrib@name == "ordinal") of_parameter <- without_index(of_parameter)
-      out[rows, of_parameter == parameter] <- NA_real_
-      warning(warningCondition(
-        paste0(where, ": ", counted(sum(rows), "row"), " of `newdata` ", if (sum(rows) == 1L) "is" else "are", " `NA` in `",
-               parameter, "`, because they need a coefficient that the fit left out."),
-        class = c("laplace_warning_left_out", "laplace_warning"), call = NULL
-      ))
-    }
-  }
-  if (is.character(row_names)) rownames(out) <- row_names
-  out
+  list(made = made, row_names = row_names)
 }
 
 #' Fitted distrib parameters for the fit rows
@@ -947,13 +986,15 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
 #'
 #' @param object A model fitted by \code{\link{laplace}}.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
-#' @param what An object from \code{\link{parameter_values}}, \code{\link{category_values}}, or
-#'   \code{\link{correlation_values}}, or a list of them. The default is `parameter_values()`.
+#' @param what An object from \code{\link{parameter_values}}, \code{\link{category_values}},
+#'   \code{\link{correlation_values}}, \code{\link{moment_values}}, or \code{\link{quantile_values}}, or a list of them.
+#'   The default is `parameter_values()`.
 #'
 #' @return A data frame with one row for each row of the fit data and one column for each requested quantity, such as `mu`,
-#'   `link(mu)` on the equation scale, `probability[mild]` for a category, or `correlation(a, b)`.
+#'   `link(mu)` on the equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or
+#'   `quantile(0.95)`.
 #' @seealso \code{\link{predict.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{category_values}},
-#'   \code{\link{correlation_values}}, \code{\link{laplace}}
+#'   \code{\link{correlation_values}}, \code{\link{laplace}}, \code{\link{moment_values}}, \code{\link{quantile_values}}
 #' @examples
 #' \dontrun{
 #' m <- laplace_model(
@@ -996,14 +1037,16 @@ check_what <- function(what, where) {
 }
 
 # With an interval, the ends of a parameter are those of its equation.
-library_quantities <- function(what, interval = NULL) {
-  as.list(unique(unlist(lapply(what, function(w) {
-    switch(
+library_quantities <- function(what, interval = NULL, averaged = FALSE) {
+  unique(do.call(c, lapply(what, function(w) {
+    as.list(switch(
       w@name,
       category_values = "category_probabilities", correlation_values = "correlations",
+      moment_values = unique(c(if ("mean" %in% w@values$names || averaged) "mean", if (!averaged && any(w@values$names != "mean")) "variance")),
+      quantile_values = if (averaged) "mean" else lapply(w@values$probabilities, function(p) list(kind = "quantile", probability = p)),
       if (w@values$link_scale) "link_values" else c("parameters", if (!is.null(interval)) "link_values")
-    )
-  }))))
+    ))
+  })))
 }
 
 # Whether the standard errors take the numbers of the criterion as known.
@@ -1025,6 +1068,7 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   }
   of_kind <- c(category_values = "^probability\\[", correlation_values = "^correlation\\(")
   picked <- unlist(lapply(what, function(w) {
+    if (quantity_of_response(w)) return(names(columns_of_response(table, w)))
     if (w@name %in% names(of_kind)) {
       return(setdiff(grep(of_kind[[w@name]], names(table), value = TRUE), grep("error$", names(table), value = TRUE)))
     }
@@ -1043,11 +1087,12 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   }))
   picked <- unique(picked)
   own <- c(in_library, stats::setNames(sprintf("link(%s)", in_library), sprintf("link(%s)", known)))
-  others <- grep(paste(of_kind, collapse = "|"), picked, value = TRUE)
+  for (w in what) if (quantity_of_response(w)) table <- c(table, columns_of_response(table, w))
+  others <- setdiff(picked, names(own))
   own <- c(own, stats::setNames(others, others))
   at <- match(own[picked], names(table))
   if (anyNA(at)) no_name("the values of `", picked[is.na(at)][1L], "`, that are not in the answer")
-  out <- table[at]
+  out <- as.data.frame(table[at], optional = TRUE)
   names(out) <- picked
   if (is.null(interval) && !averaged) {
     return(out)

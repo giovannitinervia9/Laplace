@@ -341,10 +341,9 @@ call_text <- function(object) {
         paste0("`", as.character(v$expression), "`")
       } else if (inherits(v, "formula")) {
         expr_text(v)
-      } else if (is.numeric(v)) {
-        format(v, digits = 15)
       } else {
-        as.character(v)
+        shown <- if (is.numeric(v)) vapply(v, format, "", digits = 15) else if (is.character(v) && length(v) > 1L) dQuote(v, FALSE) else as.character(v)
+        if (length(shown) > 1L) paste0("c(", paste(shown, collapse = ", "), ")") else shown
       }
     },
     character(1)
