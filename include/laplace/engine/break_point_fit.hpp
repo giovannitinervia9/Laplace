@@ -30,8 +30,8 @@ namespace laplace::engine {
  * \brief Criterion maximized by fit_break_points().
  */
 enum class break_point_criterion : int {
-  automatic,              ///< `restricted_likelihood` for a model with one break-point by merged histories, `maximum_likelihood` otherwise; `message` says why
-  restricted_likelihood,  ///< restricted likelihood (REML) by Laplace approximation, for one break-point by merged histories; refused elsewhere
+  automatic,              ///< `restricted_likelihood` for a model by merged histories, `maximum_likelihood` otherwise; `message` says why
+  restricted_likelihood,  ///< restricted likelihood (REML) by Laplace approximation, by merged histories; refused elsewhere
   maximum_likelihood      ///< marginal likelihood
 };
 
@@ -1920,7 +1920,6 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
       c.place_points(search<List>::view(found.u), true, 1);
       rl_type rl(c, I, searched, o.keep_share);
       if (!rl.begin(found.u)) return e;
-      rl.refine(true);
       vec theta(searched.size()), g;
       for (std::size_t i = 0; i < searched.size(); ++i) theta[i] = found.u[static_cast<std::size_t>(searched[i])];
       const double v = rl.value_gradient(theta, g);
@@ -1950,7 +1949,6 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     const std::size_t n = theta.size();
     vec G(n * n, 0.0);
     if (n == 0) return G;
-    rl.refine(true);
     vec g_up, g_dn;
     for (std::size_t i = 0; i < n; ++i) {
       const double h = 0.05 * S[i];
@@ -1963,7 +1961,6 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     }
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = i + 1; j < n; ++j) G[i * n + j] = G[j * n + i] = 0.5 * (G[i * n + j] + G[j * n + i]);
-    rl.refine(false);
     return G;
   };
 
@@ -2114,7 +2111,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   c.place_points(search<List>::view(out.estimate), true, 1);
   out.log_likelihood = -c.value(search<List>::view(out.estimate));
   out.log_likelihood_error = numerical_error(c);
-  out.numerical_error = 0.0;  // one break-point: the histories are not merged
+  out.numerical_error = 0.0;  // the nodes are not random
   out.subjects = c.reports();
   out.not_finite = -1;
   for (int g = c.n_subjects(); g-- > 0;)
@@ -2200,18 +2197,14 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
 // Why the restricted likelihood is not computed for a model; empty where it is, or where nothing is integrated.
 template <class List>
 std::string no_restricted_likelihood(const break_point_subjects<List>& c, const break_point_fit_options& o) {
-  if (c.route() == break_point_route::merged_histories && c.n_break_points() < 2) return {};
+  if (c.route() == break_point_route::merged_histories && c.n_break_points() < 3) return {};
   const auto kept = [&](int q) {
     return std::find(o.on_criterion.begin(), o.on_criterion.end(), q) != o.on_criterion.end() ||
            std::any_of(o.held.begin(), o.held.end(), [&](const auto& h) { return h.entry == c.n_hyperparameters() + q; });
   };
   const auto shared = c.predictor_coefficients();
   if (std::all_of(shared.begin(), shared.end(), kept)) return {};  // nothing to integrate: it is the likelihood
-  const std::string why = "the restricted likelihood is computed with one break-point and by merged histories only. ";
-  if (c.n_break_points() > 1)
-    return why + "This model has " + std::to_string(c.n_break_points()) +
-           " break-points, and the second and third derivatives that the restricted likelihood needs are differences of the "
-           "gradient, whose errors are known with one break-point only.";
+  const std::string why = "the restricted likelihood is computed by merged histories only. ";
   return why + "This model goes by weighted points" + (c.no_histories().empty() ? std::string() : " (" + c.no_histories() + ")") +
          ", and by points the criterion and its gradient are not reliable where the standard deviation of a position is small.";
 }
@@ -2220,7 +2213,7 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
 
 /**
  * \ingroup engine_break_point_subjects
- * \brief Maximizes the restricted likelihood (by default, with one break-point) or the marginal likelihood of a model with random break-points.
+ * \brief Maximizes the restricted likelihood (by default, by merged histories) or the marginal likelihood of a model with random break-points.
  *
  * One search is a sequence of rounds: the points of the subjects are chosen at the current estimates and held
  * fixed while bfgs_optimizer moves the outer vector, then they are chosen again. A trial at which a subject keeps
@@ -2240,7 +2233,7 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
  *
  * With `break_point_criterion::restricted_likelihood` the fit continues from the maximum-likelihood estimates by
  * integrating out the shared coefficients that enter the predictors of the terms (excluding `on_criterion` and `held`)
- * through the Laplace approximation, checking it by importance sampling. It takes one break-point by merged histories.
+ * through the Laplace approximation, checking it by importance sampling. It takes the models by merged histories.
  * `break_point_criterion::automatic` maximizes the marginal likelihood of any other model, and `message` says why;
  * asked for by name, the restricted likelihood of such a model is refused.
  *
@@ -2249,8 +2242,7 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
  * \param o Settings.
  * \throws std::invalid_argument without a start of the right length, for an invalid `interval` request, or for an
  *   entry of `on_criterion` outside the global coordinates.
- * \throws break_point_refusal when the restricted likelihood is asked for by name and the model goes by weighted points or
- *   has more than one break-point.
+ * \throws break_point_refusal when the restricted likelihood is asked for by name and the model goes by weighted points.
  */
 template <class List>
 break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std::vector<std::vector<double>>& starts,

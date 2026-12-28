@@ -131,7 +131,6 @@ TEST_CASE("the restricted likelihood against its definition" * doctest::skip(on_
 
     le::detail_break_point_restricted::restricted_likelihood<distribs> rl(c, I, O, 0.25);
     REQUIRE(rl.begin(u0));
-    rl.refine(true);
     host_vector g;
     const double V = rl.value_gradient(pl.theta, g);
     const double err_V = std::abs(V - pl.V);
@@ -185,7 +184,6 @@ TEST_CASE("the gradient of the restricted likelihood" * doctest::skip(on_device)
   f.c.place_points(search::view(u));
   le::detail_break_point_restricted::restricted_likelihood<distribs> rl(f.c, I, O, 0.25);
   REQUIRE(rl.begin(u));
-  rl.refine(true);
 
   host_vector g, tmp;
   const double V0 = rl.value_gradient(theta, g);

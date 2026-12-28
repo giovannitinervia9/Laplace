@@ -61,12 +61,13 @@ TEST_CASE("the restricted likelihood asked for by name of models that it does no
   CHECK(says(by_points, "Ask for break_point_criterion::maximum_likelihood."));
   for (const int K : {2, 3})
     for (const auto route : {points, histories, le::break_point_route::automatic}) {
+      if (K == 2 && route != points) continue;  // computed
       const std::string why = refusal(several_changes(K), route);
       if (K == 3 && route == histories) {  // refused before any criterion is looked at
         CHECK(says(why, "weighted_points"));
         continue;
       }
-      CHECK(says(why, "This model has " + std::to_string(K) + " break-points"));
+      CHECK(says(why, "This model goes by weighted points"));
       CHECK(says(why, "Ask for break_point_criterion::maximum_likelihood."));
     }
 }
@@ -85,22 +86,52 @@ TEST_CASE("a search of the restricted likelihood that does not settle" * doctest
   CHECK(says(f.r.message, "did not settle"));
 }
 
-TEST_CASE("two break-points without a criterion asked for: the maximum likelihood, and the message says why" * doctest::test_suite("slow") * doctest::skip(on_device)) {
-  // Without the variances, which are held near their estimates, the fit is short.
+TEST_CASE("by weighted points without a criterion asked for: the maximum likelihood, and the message says why" * doctest::test_suite("slow") * doctest::skip(on_device)) {
+  // With the variances held and few points the fit is short.
   const problem p = several_changes(2);
   le::break_point_fit_options o;
   o.level_intervals = false;
   o.held = {{0, p.start[0]}, {1, p.start[1]}};
-  const fitted f(p, le::break_point_route::automatic, o);
-  o.criterion = le::break_point_criterion::maximum_likelihood;
-  const fitted named(p, le::break_point_route::automatic, o);
-  CHECK(f.r.converged);
+  o.search_points = 64;
+  o.first_points = o.last_points = o.max_points = 256;
+  const fitted f(p, points, o);
   CHECK(f.r.criterion == le::break_point_criterion::maximum_likelihood);
-  CHECK(f.r.route == histories);
   CHECK(f.r.integrated.empty());
-  CHECK(f.r.estimate == named.r.estimate);
-  CHECK(f.r.message == named.r.message + " The criterion is the maximum likelihood: the restricted likelihood is computed with one "
-        "break-point and by merged histories only. This model has 2 break-points, and the second and third "
-        "derivatives that the restricted likelihood needs are differences of the gradient, whose errors are known with one "
-        "break-point only.");
+  CHECK(says(f.r.message, "The criterion is the maximum likelihood: the restricted likelihood is computed by merged histories only. "
+                          "This model goes by weighted points"));
+}
+
+TEST_CASE("two break-points without a criterion asked for: the restricted likelihood, and its gradient" * doctest::test_suite("slow") * doctest::skip(on_device)) {
+  const problem p = several_changes(2);
+  le::break_point_fit_options o;
+  o.level_intervals = false;
+  o.held = {{0, p.start[0]}, {1, p.start[1]}};
+  fitted f(p, le::break_point_route::automatic, o);
+  MESSAGE("MEASURE two break-points: " << f.r.criterion_value << " laplace_error=" << f.r.laplace_error << " |" << f.r.message);
+  CHECK(f.r.converged);
+  CHECK(f.r.route == histories);
+  CHECK(f.r.criterion == le::break_point_criterion::restricted_likelihood);
+  REQUIRE(!f.r.integrated.empty());
+
+  // Every entry that is not integrated, the held variances too, away from the estimate.
+  const int H0 = f.c.n_hyperparameters();
+  std::vector<int> I, O;
+  for (const int q : f.r.integrated) I.push_back(H0 + q);
+  for (int a = 0; a < f.c.n_outer(); ++a)
+    if (std::find(I.begin(), I.end(), a) == I.end()) O.push_back(a);
+  host_vector u = f.r.estimate, theta, g, other;
+  for (std::size_t i = 0; i < O.size(); ++i) theta.push_back(u[static_cast<std::size_t>(O[i])] += i % 2 == 0 ? 0.1 : -0.1);
+  f.c.place_points(search::view(u));
+  le::detail_break_point_restricted::restricted_likelihood<distribs> rl(f.c, I, O, 0.25);
+  REQUIRE(rl.begin(u));
+  REQUIRE(std::isfinite(rl.value_gradient(theta, g)));
+  constexpr double h = 1e-4;
+  for (std::size_t i = 0; i < O.size(); ++i) {
+    host_vector up = theta, down = theta;
+    up[i] += h;
+    down[i] -= h;
+    const double d = (rl.value_gradient(up, other) - rl.value_gradient(down, other)) / (2.0 * h);
+    MESSAGE("MEASURE two break-points, gradient entry " << O[i] << ": " << g[i] << " error " << std::abs(g[i] - d));
+    CHECK(std::abs(g[i] - d) < 1e-4);
+  }
 }

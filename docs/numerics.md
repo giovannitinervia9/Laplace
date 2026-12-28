@@ -24924,3 +24924,21 @@ No fit failed. Over all the 28 lines together the time is 1.38 times that of bef
 **Where they are used.** The standard errors of a fit by merged histories, the coordinates of its search, the slope and curvature of a profile, and the matrix that the restricted likelihood starts from. The maximum likelihood fit of 40 subjects with two changes of slope, 4 threads, without the intervals, takes 21 s, where it took 30 s, with the same -496.8388; part of the difference may be the load of the machine.
 
 **Open.** The restricted likelihood still takes the second derivatives of its inner search and the third derivatives by differences of the gradient, so it stays refused with two break-points.
+
+## Third derivatives of the log-density of a subject with one or two random break-points, and the restricted likelihood without differences of the gradient (2026-12-28)
+
+**What.** The gradient of the restricted likelihood needs, for every entry, the derivative of the second derivatives in the integrated coefficients b, contracted with the inverse of their matrix: the sum over k of the third derivatives along the entry and twice along r_k, with r_k the columns of a root of that inverse. The coefficients b move only the mean of the effects and the predictor of the mean, and linearly. `break_point_positions_log_density_third()` and `break_point_positions_log_order_probability_third()` give the sum as the gradient, in the prior and in the rows, of the second derivatives along the r_k held, in one more pass over the nodes, from the first and second derivatives along the r_k. `break_point_subjects::third_derivatives()` takes it to the entries by the chain of the gradient. The restricted likelihood takes its second derivatives from `second_derivatives()` and these from `third_derivatives()`; nothing in the gradient of the criterion is a difference.
+
+**Against mpmath, 80 digits** (`tools/reference/engine_break_point_positions_third.py`; central differences with a step of 1e-15 of the sum over given nodes, two directions r_k, four directions of the free derivative, ten subjects), relative to the largest: density within 7.0e-13, and within 1.9e-9 with variances of the rows of 1e-6; probability of the order within 6.8e-14.
+
+**Time**, one subject, one thread, rough, because the machine was in use: with 5 directions r_k, 1.1 to 1.6 gradients over 18 cases (three kinds of change, one and two break-points, 18 and 100 rows), after the second derivatives.
+
+**The gradient of the restricted likelihood, 40 subjects with two changes of slope** (the sample of the previous sections, at the estimates). Largest gap between the gradient and central differences of the criterion with a step of 1e-4: 4.5e-4 when the second and third derivatives were differences, 6e-6 now, in the logarithm of the standard deviation of the units; the other entries within 2e-6. With a step of 1e-3 the gap is 3.9e-4, so it falls with the square of the step: most of it is the error of the differences of the criterion. With one break-point and 6 subjects, against mpmath, the gradient is within 7.4e-7, its largest entry 2.4, where the differences gave 5.5e-6, and within 9.3e-6 at a place where the largest entry is 134; on 40 subjects it is within 2.9e-6 of its differences, its largest entry 117.
+
+**The fit of those 40 subjects**, 4 threads, without the intervals, maximum likelihood included: 149 s, against 234 s by differences. It converged; its two searches ended at the same value, -506.95, and the error of the Laplace approximation by random draws is 0.013, with a standard error of 0.022. The restricted log-likelihood is -506.9554, where the fit by differences ended at -506.9558.
+
+**A second sample**, 10 subjects with two changes of slope and the variances of the effects held (`test_break_point_restricted_cases.cpp`): the fit converges at -95.558, and away from the estimates the gradient, in the held entries too, is within 1.2e-6 of differences with a step of 1e-4, its largest entry 26.2.
+
+**Chosen.** The restricted likelihood is no longer refused with two break-points by merged histories, and is the default there, as with one. It stays refused by weighted points.
+
+**Open.** The covariance matrix of the estimates still takes differences of this gradient in the entries that are searched.

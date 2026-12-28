@@ -112,13 +112,6 @@ class restricted_likelihood {
   const vec& lowest_at() const { return kept_.u; }
   double lowest_value() const { return kept_.value; }
 
-  void refine(bool on) {
-    if (on != refine_) {
-      refine_ = on;
-      has_last_ = false;
-    }
-  }
-
   const vec& at() const { return u_; }
   const vec& root() const { return root_; }
   const vec& movement() const { return D_; }
@@ -192,9 +185,6 @@ class restricted_likelihood {
     double value = std::numeric_limits<double>::infinity();
   };
 
-  // Step of the differences of the gradient, in standard errors of the integrated coefficients.
-  static constexpr double difference_step = 0.0005;
-
   double evaluate(const vec& theta, vec& gradient, const start_place from) {
     const std::size_t A = static_cast<std::size_t>(c_.n_outer());
     const std::size_t p = integrated_.size();
@@ -235,9 +225,8 @@ class restricted_likelihood {
       fx = c_.value_gradient(as_view(x), g_at);
       if (!std::isfinite(fx)) return fail();
     }
-    vec v(p), step(p), J, S, C, K;
+    vec v(p), step(p), J, C, K;
     bool ended = false;
-    const double off_limit = refine_ ? 0.001 : 0.05;
 
     for (int iter = 0; iter < 40; ++iter) {
       double decrement = 0.0;
@@ -288,7 +277,7 @@ class restricted_likelihood {
       for (const auto& r : c_.reports())
         if (r.effective_share < keep_share_ * r.placed_share) return fail();
 
-      if (!sweep(x, g_at, J, S, C)) return fail();
+      if (!sweep(x, J, C)) return fail();
 
       K = C;
       if (!detail_weighted_points::cholesky(K.data(), static_cast<int>(p))) {
@@ -309,15 +298,7 @@ class restricted_likelihood {
         continue;
       }
 
-      double off = 0.0;
-      for (std::size_t i = 0; i < p; ++i) {
-        for (std::size_t j = 0; j <= i; ++j) {
-          const double target = i == j ? 1.0 : 0.0;
-          off = std::max(off, std::abs(C[i * (i + 1) / 2 + j] - target));
-        }
-      }
-
-      if (decrement <= 1e-11 && off <= off_limit) {
+      if (decrement <= 1e-11) {
         ended = true;
         break;
       }
@@ -338,11 +319,11 @@ class restricted_likelihood {
       }
     }
 
+    root_ = right_solve_transpose(R_, K, p);
     vec T(A, 0.0);
-    for (std::size_t k = 0; k < p; ++k) {
-      const double w = C_inv[k * p + k];
-      for (std::size_t a = 0; a < A; ++a) T[a] += w * S[k * A + a];
-    }
+    std::vector<int> coefficients;
+    for (const int a : integrated_) coefficients.push_back(a - c_.n_hyperparameters());
+    if (!c_.third_derivatives(as_view(x), coefficients, root_, T.data())) return fail();
 
     vec U(p * n, 0.0);
     for (std::size_t j = 0; j < p; ++j) {
@@ -380,7 +361,6 @@ class restricted_likelihood {
 
     u_ = x;
     D_ = std::move(D);
-    root_ = right_solve_transpose(R_, K, p);
     R_ = root_;
     log_det_R_ -= log_det_K;
     has_last_ = true;
@@ -391,30 +371,16 @@ class restricted_likelihood {
     return V;
   }
 
-  bool sweep(const vec& x, const optimizers::optimizer_vector& g_at, vec& J, vec& S, vec& C) {
+  // The second derivatives along the columns of R: J in every entry, C among the columns, packed.
+  bool sweep(const vec& x, vec& J, vec& C) {
     const std::size_t A = static_cast<std::size_t>(c_.n_outer());
     const std::size_t p = integrated_.size();
+    vec H(A * A);
+    if (!c_.second_derivatives(as_view(x), H.data())) return false;
     J.assign(p * A, 0.0);
-    S.assign(p * A, 0.0);
-    optimizers::optimizer_vector up("up", A), down("dn", A);
-    vec w_up = x, w_down = x;
-    for (std::size_t k = 0; k < p; ++k) {
-      w_up = x;
-      w_down = x;
-      for (std::size_t i = 0; i < p; ++i) {
-        const std::size_t a = static_cast<std::size_t>(integrated_[i]);
-        const double d = difference_step * R_[i * p + k];
-        w_up[a] = x[a] + d;
-        w_down[a] = x[a] - d;
-      }
-      const double f_up = c_.value_gradient(as_view(w_up), up);
-      const double f_down = c_.value_gradient(as_view(w_down), down);
-      if (!std::isfinite(f_up) || !std::isfinite(f_down)) return false;
-      for (std::size_t a = 0; a < A; ++a) {
-        J[k * A + a] = (up(a) - down(a)) / (2.0 * difference_step);
-        S[k * A + a] = (up(a) + down(a) - 2.0 * g_at(a)) / (difference_step * difference_step);
-      }
-    }
+    for (std::size_t k = 0; k < p; ++k)
+      for (std::size_t i = 0; i < p; ++i)
+        for (std::size_t a = 0; a < A; ++a) J[k * A + a] += R_[i * p + k] * H[static_cast<std::size_t>(integrated_[i]) * A + a];
 
     vec raw(p * p, 0.0);
     for (std::size_t j = 0; j < p; ++j) {
@@ -443,7 +409,6 @@ class restricted_likelihood {
   vec u_, R_, root_, D_;
   double log_det_R_ = 0.0;
   double half_log_det_ = 0.0;
-  bool refine_ = false;
   bool has_last_ = false;
   vec last_theta_, last_gradient_;
   double last_value_ = std::numeric_limits<double>::infinity();
