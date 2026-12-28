@@ -194,7 +194,7 @@ struct break_point_fit_result {
   double criterion_value = -std::numeric_limits<double>::infinity();  ///< maximized criterion: the log-likelihood, or the restricted log-likelihood
   std::vector<int> integrated;               ///< global coordinates of the integrated coefficients; empty by maximum likelihood
   std::uint64_t integrated_data = 0;         ///< hash of the columns of the integrated coefficients, from break_point_subjects::coefficient_data()
-  double laplace_error = 0.0;                ///< importance-sampling estimate of the Laplace approximation error of the restricted likelihood
+  double laplace_error = 0.0;                ///< importance-sampling estimate of the Laplace approximation error of the restricted likelihood; above 0.5 its end is not used, and the estimates are those of maximum likelihood
   double laplace_error_se = 0.0;             ///< standard error of `laplace_error`
   double laplace_effective_share = 1.0;      ///< effective share of the random draws used to check the restricted likelihood
   int laplace_draws = 0;                     ///< number of random draws used to check the restricted likelihood
@@ -1643,8 +1643,15 @@ inline double paired_standard_error(const std::vector<double>& a, const std::vec
   return std::sqrt(s) / static_cast<double>(a.size());
 }
 
-// The higher corrected value wins; between two that agree, the one with the smaller error.
+constexpr double largest_laplace_error = 0.5;  // above it the end of a search is not used
+
+// Whether the Laplace approximation is good enough for the fit to end there. False without a value.
+inline bool usable(double laplace_error) { return std::abs(laplace_error) <= largest_laplace_error; }
+
+// An end that can be used wins over one that cannot; then the higher corrected value, and between two that agree the
+// one with the smaller error.
 inline bool second_end_wins(const break_point_search_end& a, const break_point_search_end& b, double se) {
+  if (usable(a.laplace_error) != usable(b.laplace_error)) return usable(b.laplace_error);
   const bool ka = correctable(a), kb = correctable(b);
   if (ka != kb) return kb;
   if (!ka) return b.criterion_value > a.criterion_value;
@@ -1664,7 +1671,9 @@ inline std::string two_ends_sentence(const break_point_search_end& kept, const b
            (e.settled ? "" : ", from a search that did not settle");
   };
   std::string s = " The restricted likelihood was searched from two starts. The end kept has logarithm " + values(kept) + "; the other, " + values(other) + ".";
-  if (!correctable(kept))
+  if (usable(kept.laplace_error) && !usable(other.laplace_error))
+    s += " The other end is not used: the approximation there is off by more than " + number(largest_laplace_error) + ".";
+  else if (!correctable(kept))
     s += " Neither value can be corrected, so the higher one was kept: another maximum is possible.";
   else if (correctable(other) && ends_agree(kept, other, se))
     s += " The corrected values agree within two standard errors: the data hardly tell the two apart, and the one where the approximation is better was kept.";
@@ -1808,10 +1817,12 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
       const auto report = bfgs.run(obj, search<List>::view(vec(n, 0.0)));
       vec theta_end(n), g_end;
       for (std::size_t i = 0; i < n; ++i) theta_end[i] = theta0[i] + S[i] * report.point(i);
-      const double val = rl.value_gradient(theta_end, g_end);
+      double val = rl.value_gradient(theta_end, g_end);
       if (!std::isfinite(val)) return {rl.lowest_at(), rl.lowest_value(), false};
       const vec old = u;
       u = rl.at();
+      // A line search that ends against refused trials leaves out the lowest of the others: the nodes are placed again there.
+      if (!optimizers::optimizer_succeeded(report.status) && rl.lowest_value() < val) u = rl.lowest_at(), val = rl.lowest_value();
       last_val = val;
       if (val < best_val) {
         best_val = val;
@@ -1934,7 +1945,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     }
   }
 
-  // Without an end of the search the estimates stay those of maximum likelihood.
+  // Without an end that can be used the estimates stay those of maximum likelihood.
   const auto give_up = [&](const std::string& reason) {
     out = *ml;
     out.search_ends = ends;
@@ -2101,14 +2112,22 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   out.laplace_error_se = chk.standard_error;
   out.laplace_effective_share = chk.effective_share;
   out.laplace_draws = chk.draws;
-  if (!out.settled && !(std::abs(chk.error) <= 0.5))
-    return give_up("along its search the maximum of the shared coefficients gets lost. At the last place where the criterion exists the "
-                   "curvature of the shared coefficient " + std::to_string(out.weakest_entry) + " is " + number(out.smallest_curvature) +
-                   ", and by random draws the criterion is off by " + number(chk.error) + ".");
-  const bool flagged = !std::isfinite(chk.error) || std::abs(chk.error) > 0.1 || chk.effective_share < 0.1;
+  if (!usable(chk.error)) {
+    const std::string off = "by " + std::to_string(chk.draws) + " random draws the Laplace approximation is off by " + number(chk.error) +
+                            " (standard error " + number(chk.standard_error) + "), above the limit of " + number(largest_laplace_error) + ".";
+    give_up(out.settled ? "its search has an end, which is not used: " + off
+                        : "along its search the maximum of the shared coefficients gets lost. At the last place where the criterion "
+                          "exists the curvature of the shared coefficient " + std::to_string(out.weakest_entry) + " is " +
+                              number(out.smallest_curvature) + ", and " + off);
+    out.laplace_error = chk.error;
+    out.laplace_error_se = chk.standard_error;
+    out.laplace_effective_share = chk.effective_share;
+    out.laplace_draws = chk.draws;
+    return;
+  }
+  const bool flagged = std::abs(chk.error) > 0.1 || chk.effective_share < 0.1;
   const bool finite = std::isfinite(out.criterion_value) && std::isfinite(out.log_likelihood);
-  out.converged = out.settled && G_ok && out.undetermined.empty() && finite &&
-                  std::isfinite(chk.error) && std::abs(chk.error) <= 0.5;
+  out.converged = out.settled && G_ok && out.undetermined.empty() && finite;
 
   // Message.
   out.message = out.converged ? "Converged." : "NOT converged.";
@@ -2118,7 +2137,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     out.message += " The search did not settle: its last steps were refused, or the estimates still moved when the points were chosen again.";
   append_fit_notes(out.message, out, 0.01, 1.0, normals);
   if (flagged) {
-    if (chk.effective_share < 0.1 && std::isfinite(chk.error) && std::abs(chk.error) <= 0.1)
+    if (std::abs(chk.error) <= 0.1)
       out.message += " The check of the restricted likelihood is not reliable: only " + number(chk.effective_share) +
                      " of its random draws carry the value.";
     else
@@ -2128,8 +2147,6 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     out.message += " The standard deviation of a position is then hardly determined by the data. The estimates by "
                    "maximum likelihood are in maximum_likelihood; break_point_criterion::maximum_likelihood asks for them.";
   }
-  if (!std::isfinite(chk.error) || std::abs(chk.error) > 0.5)
-    out.message += " Above 0.5 the fit does not count as converged.";
 
   // Update level intervals (section 7).
   const bool wald = std::holds_alternative<wald_statistic>(o.interval.statistic);

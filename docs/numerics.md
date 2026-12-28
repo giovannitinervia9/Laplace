@@ -25232,3 +25232,29 @@ With growth 1 the 160 fits and the battery print the same results as the code be
 **Where the bound stays fixed.** The searches of the marginal criterion in `fit()`, in its profiles and in the fits with common break-points keep growth 1. Their coordinates are mostly logarithms of standard deviations and of penalty weights, for which 1 is already a long step. With growth 4 a Gaussian model with a random slope and a smooth whose curve is a straight line, started from a standard deviation of 0.3, left the end that the other starts reach: with one thread the search ended with three hyperparameters at a boundary instead of one, and with 4 threads its end was not a boundary (`test_fit_plateau.cpp`, sample 42). The searches of the coefficients keep growth 4, and so does `fit_marginal()` of the engine unless its caller says otherwise.
 
 **Open.** Four of the 396 fits still end on the budget, all with 6 variables whose units are 1e6 apart; three of them also with growth 10, where they end 85 to 95 above the best objective known. A change of units inside the fit, so that every coordinate moves on a scale of 1, would cure them and is not written. CUDA was not run.
+## The end of a search by restricted likelihood with random break-points: next round from the lowest value, and the limit of the approximation (2026-12-28)
+
+**What.** Two changes in `fit_break_points()`. A round of the search whose line search ended against refused trials now starts the next one from the lowest value found, where the nodes are placed again; it started from the last point that the optimizer had accepted, and met the same refusal with the same nodes. And an end where the random draws give the Laplace approximation an error above 0.5 in size is no longer the fit: of two ends the one within the limit is taken, and without one the estimates are those of maximum likelihood, not converged, with the error in the message and in the certificate. Before, the fit kept such an end and only said that it had not converged.
+
+**Why an end can be false.** With a jump and a small standard deviation s of its position, the likelihood does not change while the average position m stays between two rows: its second derivative in m goes to zero, and half the logarithm of the determinant, which the approximation adds, goes to minus infinity. On a sample of 8 subjects with 8 rows, m held in the middle of two rows 0.52 apart:
+
+| s | minus log-likelihood | second derivative in m |
+| --- | --- | --- |
+| 0.10 | 46.61116 | 4.9 |
+| 0.07 | 46.60494 | 4.1e-1 |
+| 0.05 | 46.60480 | 1.4e-3 |
+| 0.04 | 46.60480 | 1.4e-6 |
+| 0.03 | 46.60480 | 9.8e-10 |
+
+The restricted likelihood itself is finite there; its approximation has no maximum to find. In four samples the search gained 9 to 11 units in that direction, and the draws found errors of -16 to -61.
+
+**64 simulated samples**, 8 subjects with 8 rows, one jump of size 1 with noise 0.6, seeds 1001 to 1064, through `fit()`:
+
+| | before | after |
+| --- | --- | --- |
+| converged, restricted likelihood | 51 | 53 |
+| at a boundary, restricted likelihood | 1 | 1 |
+| not converged, estimates of the restricted likelihood | 11 | 1 |
+| not converged, estimates of maximum likelihood | 1 | 9 |
+
+Of the six searches that had not settled, two converge and four end where the approximation is off by more than 0.5. The other four that changed had ended above the limit already, two of them at -0.53 and -0.52. In the 51 that had converged the error of the approximation is the same to four digits, but for three where it moves by 1e-5.

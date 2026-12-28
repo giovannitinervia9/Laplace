@@ -252,13 +252,12 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
   const std::string off = "By " + std::to_string(r.fit.laplace_draws) + " random draws the Laplace approximation of the restricted "
                           "log-likelihood is off by " + two_digits(r.fit.laplace_error) + " (standard error " +
                           two_digits(r.fit.laplace_error_se) + ")";
-  const std::string by_likelihood = " This happens where the data hardly determine the standard deviation of a position: compare with "
-                                    "the fit by maximum likelihood, without the option `method`.";
-  const bool too_far = checked && !(std::fabs(r.fit.laplace_error) <= 0.5);
-  if (checked && !too_far && std::fabs(r.fit.laplace_error) > 0.1)
+  const std::string where = " This happens where the data hardly determine the standard deviation of a position";
+  const std::string by_likelihood = where + ": compare with the fit by maximum likelihood, without the option `method`.";
+  if (checked && std::fabs(r.fit.laplace_error) > 0.1)
     c.events.push_back({certificate_event_kind::inexact_integral, "restricted_likelihood_inexact", 1,
                         off + ", above 0.1." + by_likelihood});
-  else if (checked && !too_far && r.fit.laplace_effective_share < 0.1)
+  else if (checked && r.fit.laplace_effective_share < 0.1)
     c.events.push_back({certificate_event_kind::inexact_integral, "restricted_likelihood_inexact", 1,
                         "The check of the restricted likelihood is not reliable: only " + two_digits(r.fit.laplace_effective_share) +
                             " of its random draws carry the value." + by_likelihood});
@@ -297,10 +296,11 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         "The likelihood is zero or not a number" + who +
             ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
             "at its rows.");
+  } else if (given_up && std::fabs(r.fit.laplace_error) > 0.5) {
+    say(not_converged, "The search of the restricted likelihood has an end that is not used. " + off +
+                           ", above the limit of 0.5: the estimates are those of maximum likelihood." + where + ".");
   } else if (given_up && !r.fit.search_ends.empty()) {
     say(not_converged, "The search of the restricted likelihood ended where it cannot be computed." + by_likelihood);
-  } else if (too_far) {
-    say(not_converged, off + ", above the limit of 0.5." + by_likelihood);
   } else if (restricted && !r.fit.settled) {
     say(not_converged, "The search of the restricted likelihood did not settle." + by_likelihood);
   } else if (!r.fit.settled && !too_few_points) {

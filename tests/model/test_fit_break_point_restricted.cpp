@@ -233,13 +233,27 @@ TEST_CASE("fit: the restricted likelihood where the position hardly varies or th
     CHECK(f.certificate().break_points->laplace_error > 0.1);
     CHECK(has(f, "restricted_likelihood_inexact"));
   }
-  {  // above 0.5 it has not
+  {  // above 0.5 the end of the search is not used, and the reason gives the error
     const lm::fitted_model f = fit_of(8, 8, 1003, 1.0);
+    CAPTURE(f.certificate().reason);
     CHECK(f.certificate().state == lm::certificate_state::not_converged);
-    CHECK(f.certificate().break_points->laplace_error < -0.5);
+    CHECK(f.certificate().reason.find("has an end that is not used") != std::string::npos);
+    CHECK(f.certificate().reason.find("off by -0.5") != std::string::npos);
     CHECK(f.certificate().reason.find("above the limit of 0.5") != std::string::npos);
+    CHECK(f.criterion().kind == lm::criterion_kind::marginal_likelihood);
+    CHECK(has(f, "restricted_likelihood_not_computed"));
+    CHECK(std::isnan(f.certificate().break_points->laplace_error));
+    const jump_data d = simulate_jumps(
+        8, 8, 1003, [](et::rng& r, double eta) { return eta + 0.6 * r.norm(); }, 1.0, 1.0, 5.0, 1.0);
+    const lm::fitted_model ml = lm::fit(jump_model(lm::named_distrib("gaussian1")), table_of(d));
+    CHECK(coefficient(f, "mu", "intercept", "estimate") == coefficient(ml, "mu", "intercept", "estimate"));
+    CHECK(f.criterion().value == ml.criterion().value);
+  }
+  {  // trials refused by the nodes of a round: the next one starts from the lowest value found, and the search ends
+    const lm::fitted_model f = fit_of(8, 8, 1016, 1.0);
+    CAPTURE(f.certificate().reason);
+    CHECK(f.certificate().state == lm::certificate_state::converged);
     CHECK(f.criterion().kind == lm::criterion_kind::restricted_likelihood);
-    CHECK(std::isnan(coefficient(f, "mu", "intercept", "standard_error")));
   }
   {  // where it cannot be computed at the start of its search, the estimates are those of maximum likelihood
     const lm::fitted_model f = fit_of(8, 8, 1048, 1.0);

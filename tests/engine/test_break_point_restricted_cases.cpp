@@ -1,4 +1,4 @@
-// Restricted likelihood of break-point models: the models that are refused, what is done without a request, a search that does not settle.
+// Restricted likelihood of break-point models: the models that are refused, what is done without a request, an end that is not used.
 #include "break_point_slopes.hpp"
 
 #include <algorithm>
@@ -72,18 +72,24 @@ TEST_CASE("the restricted likelihood asked for by name of models that it does no
     }
 }
 
-TEST_CASE("a search of the restricted likelihood that does not settle" * doctest::test_suite("slow") * doctest::skip(on_device)) {
+TEST_CASE("an end of the restricted likelihood where the approximation is far off is not the fit" * doctest::test_suite("slow") * doctest::skip(on_device)) {
   le::break_point_fit_options o;
   o.level_intervals = false;
-  const fitted f(slopes(1001, 40, 0.35), histories, o);
-  MESSAGE("MEASURE not settled: laplace_error=" << f.r.laplace_error << " log sd=" << f.r.estimate[3] << " |" << f.r.message);
+  const problem p = slopes(1001, 40, 0.35);
+  const fitted f(p, histories, o);
+  MESSAGE("MEASURE far off: laplace_error=" << f.r.laplace_error << " log sd=" << f.r.estimate[3] << " |" << f.r.message);
   CHECK_FALSE(f.r.converged);
-  CHECK_FALSE(f.r.settled);
-  CHECK(f.r.criterion == le::break_point_criterion::restricted_likelihood);
-  REQUIRE(f.r.maximum_likelihood != nullptr);
-  CHECK(f.r.maximum_likelihood->converged);
+  CHECK(std::abs(f.r.laplace_error) > 0.5);
+  CHECK(f.r.laplace_draws > 0);
+  CHECK(f.r.criterion == le::break_point_criterion::maximum_likelihood);
+  CHECK(f.r.maximum_likelihood == nullptr);
+  CHECK(f.r.search_ends.size() == 2);
   CHECK(says(f.r.message, "NOT converged."));
-  CHECK(says(f.r.message, "did not settle"));
+  CHECK(says(f.r.message, "above the limit of 0.5. The estimates are those of maximum likelihood"));
+  o.criterion = le::break_point_criterion::maximum_likelihood;
+  const fitted ml(p, histories, o);
+  CHECK(ml.r.converged);
+  CHECK(f.r.estimate == ml.r.estimate);
 }
 
 TEST_CASE("by weighted points without a criterion asked for: the maximum likelihood, and the message says why" * doctest::test_suite("slow") * doctest::skip(on_device)) {
