@@ -65,6 +65,39 @@ The status in \ref laplace::engine::common_break_point_status "common_break_poin
 
 The result has no covariance matrix: `spec` holds the model at the final places and shares, which an ordinary fit takes from `x`. The variance of \f$g_k\f$ there is that of the place, except for a place at a limit or not located, or for a jump or `slope_and_jump`.
 
+### Confidence set of a place
+
+The header `<laplace/engine/common_break_point_interval.hpp>` has \ref laplace::engine::common_break_point_interval_of "common_break_point_interval_of()", which returns the values \f$b\f$ of one place that a statistic does not reject at the level of an \ref laplace::engine::interval_request "interval_request" (\ref engine_intervals "statistics of an interval"). Let \f$M_p(b)\f$ be the lowest \f$F\f$ with that place at \f$b\f$: the coefficients and the other places are searched again, and the numbers that only the marginal criterion moves stay at their estimates. With several break-points the order is kept, so the earlier places are searched below \f$b\f$ and the later ones above it.
+
+The set can have separate pieces, because \f$M_p\f$ has several minima, so the result has a list of \ref laplace::engine::break_point_set_piece "break_point_set_piece". The statistic is computed at up to `limit` places over the whole range that the search admits, and every crossing is refined. A piece that reaches an end of that range has `lower_found` or `upper_found` equal to `false`.
+
+- For `slope` the four statistics are available, against a chi-squared law with one degree of freedom. The variance is that of the working coordinate. At a value of \f$z\f$ the derivative of \f$M_p\f$ has a value on each side; both are used, and a corner that is a minimum belongs to every set of the score and gradient statistics.
+- For `jump` and `slope_and_jump`, \f$M_p\f$ is constant between neighbouring values of \f$z\f$ and has no derivative in \f$b\f$. Only `lrt_statistic` can be asked, the others are refused, and the ends of the pieces are values of \f$z\f$. The law of the statistic is \f$P(x) = (1 - e^{-x/2})^2\f$ for a jump that is not large (Hansen, 2000), with limit \f$-2 \log(1 - \sqrt{\ell})\f$ at the level \f$\ell\f$: \f$7.352\f$ at \f$0.95\f$. The law for `slope_and_jump` is not known; the same limit is used and `law_is_known` is `false`.
+
+The status `lower_place` says that a place has a lower \f$F\f$ than the estimate; the set is then computed from that place.
+
+Share of \f$2000\f$ simulated samples whose \f$95\%\f$ set holds the true place (Gaussian errors with standard deviation \f$1\f$, \f$z\f$ uniform on \f$(0, 10)\f$, change at \f$6\f$):
+
+| Kind | Rows | Change | Wald | Likelihood ratio | Score | Gradient |
+|---|---|---|---|---|---|---|
+| `slope` | 100 | 0.4 | 0.669 | 0.891 | 0.940 | 0.964 |
+| `slope` | 100 | 1 | 0.859 | 0.928 | 0.940 | 0.958 |
+| `slope`, random intercept, REML | 150 | 0.4 | 0.726 | 0.909 | 0.949 | 0.968 |
+| `slope`, random intercept, REML | 150 | 1 | 0.881 | 0.941 | 0.948 | 0.958 |
+| `jump` | 50 | 1 | | 0.918 | | |
+| `jump` | 100 | 1 | | 0.940 | | |
+| `jump`, random intercept, REML | 150 | 0.5 | | 0.899 | | |
+| `jump`, random intercept, REML | 150 | 1 | | 0.947 | | |
+| `slope_and_jump` | 100 | 0.15 and 0.5 | | 0.838 | | |
+| `slope_and_jump` | 100 | 0.3 and 1 | | 0.913 | | |
+| `slope_and_jump` | 100 | 0.6 and 2 | | 0.975 | | |
+| `slope_and_jump` | 400 | 0.15 and 0.5 | | 0.895 | | |
+| `slope_and_jump` | 400 | 0.3 and 1 | | 0.958 | | |
+| `slope_and_jump`, random intercept, REML | 150 | 0.15 and 0.5 | | 0.851 | | |
+| `slope_and_jump`, random intercept, REML | 150 | 0.3 and 1 | | 0.936 | | |
+
+The Wald interval of a slope is too short and should not be trusted. The score set covers well, and has \f$6\f$ to \f$12\f$ pieces on average in these cases, against \f$1.0\f$ to \f$1.2\f$ of the likelihood ratio. The sets of the kinds with a jump are too short when the change is small, for `jump` and more so for `slope_and_jump`; with a large change they hold the place more often than the level says. For example, with \f$100\f$ rows, a jump of \f$0.5\f$ and a change of slope of \f$0.15\f$, a set at \f$95\%\f$ misses the true place in \f$16\f$ samples of \f$100\f$. A higher `level` in the request gives a longer set.
+
 ### Accuracy
 
 See \ref accuracy "How accuracy is measured" for general conventions. References for \f$9\f$ cases on \f$n = 24\f$ units were computed with mpmath at \f$40\f$ digits (`tools/reference/engine_common_break_points.py`, The mpmath development team, 2023). Largest absolute errors on gcc:
@@ -80,6 +113,8 @@ See \ref accuracy "How accuracy is measured" for general conventions. References
 | Random intercept, marginal criterion (\f$1\f$ case) | Log standard deviation of the errors | \f$2.9 \times 10^{-7}\f$ |
 | Random intercept, marginal criterion (\f$1\f$ case) | Log standard deviation of the intercepts | \f$8.5 \times 10^{-8}\f$ |
 | Random intercept, marginal criterion (\f$1\f$ case) | `criterion` | \f$1.6 \times 10^{-9}\f$ |
+
+The ends of the confidence sets were compared with mpmath at \f$30\f$ digits in \f$8\f$ cases at two levels (`tools/reference/engine_common_break_point_interval.py`). The largest distance is \f$8.3 \times 10^{-7}\f$ for a slope, where the refinement stops at \f$10^{-7}\f$ of the range of \f$z\f$, and \f$0\f$ for the kinds with a jump.
 
 ### How often the search ends at the lowest place
 
@@ -105,6 +140,7 @@ In the last case \f$F\f$ has no minimum: the mean can pass through the two rows 
 
 ## References
 
+- Hansen, B. E. (2000), Sample splitting and threshold estimation, Econometrica 68, 575-603.
 - Muggeo, V. M. R. (2003), Estimating regression models with unknown break-points, Statistics in Medicine 22, 3055-3071.
 - The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
 */

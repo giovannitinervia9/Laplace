@@ -24871,3 +24871,43 @@ No fit failed. Over all the 28 lines together the time is 1.38 times that of bef
 **Known limit.** A test of k against k + 1 jumps in the log of a scale rests on the lines with one jump or none in the data. The excess in F makes twice the log-likelihood ratio too small by twice as much: with one jump, 1 to 26 per cent of the samples, by at most 16.2; with none, 24 and 25 per cent, by at most 17.0. In a Poisson mean at most 5 per cent, in a Gaussian mean none.
 
 **Tests.** `tests/engine/test_common_break_points_lowest.cpp`, the case of two jumps where the data have one: 1 of 10 samples (40 rows) is above, by 1.63; before, 2, by at most 3.11, which its new bounds refuse. CUDA was not run.
+
+## Confidence set of a common break-point (2026-12-28)
+
+**What.** `common_break_point_interval_of()` (new header `engine/common_break_point_interval.hpp`) gives the places of one break-point that a statistic does not reject at a level. The same header has `likelihood_ratio_law` and `likelihood_ratio_limit()`.
+
+**How.** M_p(b) is the lowest minus log-likelihood, penalties included, with the place at b. The coefficients and the other places are searched again by find_common_break_points()'s own steps with that place held (`held_place` of the search), the earlier places below it and the later ones above; the numbers that only the marginal criterion moves stay at their estimates. The statistics are computed at every candidate place, at most `places.limit`, from the estimate outwards, each fit starting at the one before; every crossing of the limit is then refined by bisection, to 1e-7 of the range of z. The result is a list of pieces.
+- Slope: Wald, likelihood ratio, score, gradient, against a chi-squared with one degree of freedom. At a value of z the slope of M_p has a value on each side, and both are looked at; a corner that is a minimum is always in the set.
+- The kinds with a jump: M_p is a step function, so the other three statistics are refused. The limit is -2 log(1 - sqrt(level)), 7.352 at 0.95 (Hansen, 2000). For `slope_and_jump` no law is known to us; the same limit is used and `law_is_known` is false.
+- A fit that fails from the coefficients of the place before is tried again from the start of the problem. With the estimate at 0.15 (100 rows), three rows from the end, 61 of 96 fits ran out of their 50 steps without this; with it none fails in the 34000 samples of the table below.
+- A place that gives a lower value than the estimate is said (`lower_place`), and the set is then computed from it.
+
+**Against mpmath** (`tools/reference/engine_common_break_point_interval.py`, 30 digits, from the definitions; eight cases of 24 rows, levels 0.95 and 0.8). Largest distance of an end, gcc: 6.4e-7 for the slopes and 8.3e-7 for the one beside random effects, where the bisection stops at 1.1e-6; 0 for the kinds with a jump, whose ends are values of z. With two slopes, twice the increase of the minimum at each end, fitted as another model with the held place in its design, is the limit within 1e-5 relative.
+
+**Coverage of the 95 per cent sets.** 2000 samples a line (standard error 0.005), Gaussian with standard deviation 1, z uniform on (0, 10), change at 6, the search and the set of the library. The lines with groups have a random intercept of 15 groups with standard deviation 0.7 and are fitted by REML.
+
+| Kind | rows | groups | change | Wald | likelihood ratio | score | gradient |
+|---|---|---|---|---|---|---|---|
+| slope | 100 | | 0.4 | 0.669 | 0.891 | 0.940 | 0.964 |
+| slope | 100 | | 1 | 0.859 | 0.928 | 0.940 | 0.958 |
+| slope | 150 | 15 | 0.4 | 0.726 | 0.909 | 0.949 | 0.968 |
+| slope | 150 | 15 | 1 | 0.881 | 0.941 | 0.948 | 0.958 |
+| jump | 50 | | 1 | | 0.918 | | |
+| jump | 100 | | 1 | | 0.940 | | |
+| jump | 150 | 15 | 0.5 | | 0.899 | | |
+| jump | 150 | 15 | 1 | | 0.947 | | |
+| slope_and_jump | 50 | | 1 and 0.3 | | 0.889 | | |
+| slope_and_jump | 100 | | 0.5 and 0.15 | | 0.838 | | |
+| slope_and_jump | 100 | | 1 and 0.3 | | 0.913 | | |
+| slope_and_jump | 100 | | 2 and 0.6 | | 0.975 | | |
+| slope_and_jump | 400 | | 0.5 and 0.15 | | 0.895 | | |
+| slope_and_jump | 400 | | 1 and 0.3 | | 0.958 | | |
+| slope_and_jump | 150 | 15 | 0.5 and 0.15 | | 0.851 | | |
+| slope_and_jump | 150 | 15 | 1 and 0.3 | | 0.936 | | |
+| slope_and_jump | 150 | 15 | 2 and 0.6 | | 0.978 | | |
+
+**What it says.** For a slope Wald is far too short; the score set covers best but has 6 to 12 pieces on average, the likelihood ratio 1.0 to 1.2. With a small change the sets of the kinds with a jump are too short, more so for `slope_and_jump`: the 95 per cent point of the statistic is not one number. In a separate simulation (4000 samples a case, 100 rows) it is 9.3, 9.2, 7.9 and 5.5 for a jump of 0, 0.5, 1 and 2, and 10.6, 10.2, 8.4 and 5.7 for the two changes together.
+
+**Time.** Rough, one thread, eight programs side by side: a likelihood-ratio set takes 0.05 s for a slope with 100 rows (237 fits), 0.02 s for a jump with 100 rows (96 fits) and 0.11 s for `slope_and_jump` with 400 (205 fits).
+
+**Tests.** `tests/engine/test_common_break_point_interval.cpp`; `test_common_break_point_interval_coverage.cpp`, slow, 200 samples a line. CUDA was not run.

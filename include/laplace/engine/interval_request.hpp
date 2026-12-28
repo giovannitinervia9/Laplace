@@ -108,7 +108,8 @@ struct interval_statistic_result {
  * \param at_estimate The numbers of the fit at the estimate; the Wald statistic reads the variance, the likelihood ratio
  *   the value.
  * \param restricted The numbers of the restricted fit; not read by the Wald statistic.
- * \return The statistic and its state. The value is to compare with a chi-squared with one degree of freedom; it is NaN
+ * \return The statistic and its state. The value is to compare with a chi-squared with one degree of freedom, but for
+ *   the place of a break-point with a jump (likelihood_ratio_limit()); it is NaN
  *   for a Wald statistic whose variance is not positive, and where a number that it reads is NaN.
  */
 inline interval_statistic_result interval_statistic_value(const interval_statistic& statistic, double distance,

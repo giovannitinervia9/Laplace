@@ -630,6 +630,7 @@ struct search_context {
   bool trial_by_scan = true;
   int round = 0;
   bool stopped = false;  // a callback asked to stop: every fit after it fails at once
+  int held_place = -1;   // a place that stays where it is while the others are searched (common_break_point_interval_of)
 
   optimizers::optimizer_status failure = optimizers::optimizer_status::converged;  // of the last fit that failed
 
@@ -1269,7 +1270,7 @@ struct search_context {
       for (int idx = 0; idx < c.meta.total_K; ++idx) {
         const int t = c.meta.flat_term[static_cast<std::size_t>(idx)];
         if (c.problem.terms[static_cast<std::size_t>(t)].kind == break_point_kind::slope)
-          movable[static_cast<std::size_t>(idx)] = 1;
+          movable[static_cast<std::size_t>(idx)] = idx != c.held_place;
       }
     }
 
@@ -1476,6 +1477,13 @@ struct search_context {
       if (k + 1 < ti.K && std::isfinite(flat_places[static_cast<std::size_t>(ti.offset + k + 1)]))
         po.upper = std::nextafter(flat_places[static_cast<std::size_t>(ti.offset + k + 1)],
                                   -std::numeric_limits<double>::infinity());
+    }
+    if (held_place >= ti.offset && held_place < ti.offset + ti.K) {  // the places keep their order about the held one
+      const double held = flat_places[static_cast<std::size_t>(held_place)];
+      if (ti.offset + removed_k.back() < held_place)
+        po.upper = std::min(po.upper, std::nextafter(held, -std::numeric_limits<double>::infinity()));
+      else if (ti.offset + removed_k.front() > held_place)
+        po.lower = std::max(po.lower, std::nextafter(held, std::numeric_limits<double>::infinity()));
     }
     return places_between_values(term.z, term.kind == break_point_kind::slope ? break_point_kind::slope : break_point_kind::jump,
                                  other_active, po);
@@ -1882,6 +1890,8 @@ struct search_context {
     return false;
   }
 
+  bool is_held(int t, int k) const { return meta.terms[static_cast<std::size_t>(t)].offset + k == held_place; }
+
   settle_outcome search_f(search_state& st) {
     keep_known_fits_of(st);
     f_evaluator eval(*this);
@@ -1902,6 +1912,7 @@ struct search_context {
       for (int t = 0; t < static_cast<int>(meta.terms.size()) && !improved; ++t) {
         const int K = meta.terms[static_cast<std::size_t>(t)].K;
         for (int k = 0; k < K && !improved; ++k) {
+          if (is_held(t, k)) continue;
           if (try_proposals(t, {k}, st, so)) improved = true;
         }
       }
@@ -1913,6 +1924,9 @@ struct search_context {
         if (!term.same_equation || K < 2) continue;
         for (int k = 0; k < K && !improved; ++k) {
           for (int l = k + 1; l < K && !improved; ++l) {
+            // two places on the two sides of a held one are tried one by one only
+            const int h = held_place - meta.terms[static_cast<std::size_t>(t)].offset;
+            if (h >= k && h <= l) continue;
             if (try_proposals(t, {k, l}, st, so)) improved = true;
           }
         }
@@ -1986,19 +2000,10 @@ struct search_context {
     return true;
   }
 
-  // Check whether every slope place is located by the data (section 6).
-  std::vector<int> check_not_located(const search_state& st) const {
-    std::vector<int> slope_indices;
-    std::vector<char> free_working(static_cast<std::size_t>(meta.total_K), 0);
-    for (int idx = 0; idx < meta.total_K; ++idx) {
-      const int t = meta.flat_term[static_cast<std::size_t>(idx)];
-      if (problem.terms[static_cast<std::size_t>(t)].kind == break_point_kind::slope) {
-        slope_indices.push_back(idx);
-        free_working[static_cast<std::size_t>(idx)] = 1;
-      }
-    }
-    if (slope_indices.empty()) return {};
-
+  // Calls inspect(factorized curvature) with the working coordinates `free_working` free, at the values `st`; false when the
+  // curvature has no factorization.
+  template <class Inspect>
+  bool with_curvature(const search_state& st, const std::vector<char>& free_working, Inspect&& inspect) const {
     const row_model_spec spec =
         with_break_point_columns(problem, unflatten(meta, st.place), unflatten(meta, st.share), st.x);
     const row_model model = problem.build(spec);
@@ -2007,43 +2012,63 @@ struct search_context {
 
     optimizers::optimizer_vector xv("laplace::engine::common_bp::loc_x", static_cast<std::size_t>(meta.N));
     for (int j = 0; j < meta.N; ++j) xv(j) = st.x[static_cast<std::size_t>(j)];
-    for (int idx : slope_indices) {
-      const int gc = meta.terms[static_cast<std::size_t>(meta.flat_term[static_cast<std::size_t>(idx)])]
-                         .working_coord[static_cast<std::size_t>(meta.flat_k[static_cast<std::size_t>(idx)])];
-      xv(gc) = 0.0;
-    }
+    for (int idx = 0; idx < meta.total_K; ++idx)
+      if (free_working[static_cast<std::size_t>(idx)]) xv(working_coordinate(idx)) = 0.0;
 
     try {
-      auto inspect = [&](factorized_inner_curvature<List>& fic) {
-        std::vector<double> diag_info(static_cast<std::size_t>(meta.N), 0.0);
-        const auto& info = fic.log_likelihood_information();
-        for (std::size_t q = 0; q < info.value.size(); ++q)
-          if (info.row[q] == info.column[q]) diag_info[static_cast<std::size_t>(info.row[q])] += info.value[q];
-        std::vector<int> bad;
-        for (int idx : slope_indices) {
-          const int gc = meta.terms[static_cast<std::size_t>(meta.flat_term[static_cast<std::size_t>(idx)])]
-                             .working_coord[static_cast<std::size_t>(meta.flat_k[static_cast<std::size_t>(idx)])];
-          const double w = diag_info[static_cast<std::size_t>(gc)];
-          const double v = fic.inverse_curvature_entry(gc, gc);
-          if (!(w > 0.0) || !(v > 0.0) || !(1.0 / (v * w) >= 1e-3)) bad.push_back(idx);
-        }
-        return bad;
-      };
-
       if (!meta.has_kinked) {
         row_model_objective<List, optimizers::sparse_curvature_matrix> obj(
             model, problem.penalties, h_nat, options.inner_curvature, held);
         factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held);
-        return inspect(fic);
+        inspect(fic);
       } else {
         row_model_composite_objective<List, optimizers::sparse_curvature_matrix> obj(
             model, problem.penalties, h_nat, options.inner_curvature, held);
         factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held);
-        return inspect(fic);
+        inspect(fic);
       }
     } catch (const std::invalid_argument&) {
-      return slope_indices;
+      return false;
     }
+    return true;
+  }
+
+  int working_coordinate(int idx) const {
+    return meta.terms[static_cast<std::size_t>(meta.flat_term[static_cast<std::size_t>(idx)])]
+        .working_coord[static_cast<std::size_t>(meta.flat_k[static_cast<std::size_t>(idx)])];
+  }
+
+  // 1 for the places of the changes of slope, the only ones with a derivative
+  std::vector<char> slope_places() const {
+    std::vector<char> out(static_cast<std::size_t>(meta.total_K), 0);
+    for (int idx = 0; idx < meta.total_K; ++idx)
+      out[static_cast<std::size_t>(idx)] =
+          problem.terms[static_cast<std::size_t>(meta.flat_term[static_cast<std::size_t>(idx)])].kind == break_point_kind::slope;
+    return out;
+  }
+
+  // Check whether every slope place is located by the data (section 6).
+  std::vector<int> check_not_located(const search_state& st) const {
+    const std::vector<char> free_working = slope_places();
+    std::vector<int> slope_indices;
+    for (int idx = 0; idx < meta.total_K; ++idx)
+      if (free_working[static_cast<std::size_t>(idx)]) slope_indices.push_back(idx);
+    if (slope_indices.empty()) return {};
+
+    std::vector<int> bad;
+    const bool factorized = with_curvature(st, free_working, [&](factorized_inner_curvature<List>& fic) {
+      std::vector<double> diag_info(static_cast<std::size_t>(meta.N), 0.0);
+      const auto& info = fic.log_likelihood_information();
+      for (std::size_t q = 0; q < info.value.size(); ++q)
+        if (info.row[q] == info.column[q]) diag_info[static_cast<std::size_t>(info.row[q])] += info.value[q];
+      for (int idx : slope_indices) {
+        const int gc = working_coordinate(idx);
+        const double w = diag_info[static_cast<std::size_t>(gc)];
+        const double v = fic.inverse_curvature_entry(gc, gc);
+        if (!(w > 0.0) || !(v > 0.0) || !(1.0 / (v * w) >= 1e-3)) bad.push_back(idx);
+      }
+    });
+    return factorized ? bad : slope_indices;
   }
 
   std::string format_place_list(const std::vector<int>& indices) const {
