@@ -279,7 +279,7 @@ const lm::result_table line = f.term_sum_table("mu", {"linear(z)", "break_point(
 
 The row \f$w\f$ is the sum of the rows of the terms, so \f$w^\top C w\f$ has the covariances between them, which the standard errors of the single terms do not. The grid needs the columns of every term, and the terms may read different ones. The constant, `intercept`, can be a term of a sum. A smooth and a linear term in the same variable give the curve with mean zero over the rows of the fit plus the line \f$b z\f$, with \f$b\f$ the coefficient that `coefficient_table()` shows; with the constant too, the sum is the value of the equation, as `predict()` gives it, if there are no other terms.
 
-With `covariance_kind::conditional` a smooth beside a constant or a linear term on the criterion that shares a part with it has no standard error alone, and has one in a sum that contains that term.
+With `covariance_kind::conditional` a smooth beside a constant or a linear term on the criterion that shares a part with it, in any equation of the model that adds the two, directly or through named values, has no standard error alone, and has one in a sum that contains that term.
 
 A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page".
 

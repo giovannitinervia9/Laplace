@@ -138,3 +138,37 @@ TEST_CASE("fit: a curve beside a shared constant on the criterion has no conditi
     CHECK(f.term_table("sigma", "smooth(x)", d.table, lm::covariance_kind::conditional).numbers("standard_error")[0] > 0.0);
   }
 }
+
+TEST_CASE("fit: a constant on the criterion is found beside a curve in the weights, and in a value that a parameter reads") {
+  shared_data d;
+  et::rng r(62);
+  numbers count;  // near 2 or near 20, by a curve of x
+  for (const double x : d.x) count.push_back(std::round((r.unif() < 1.0 / (1.0 + std::exp(-2.0 * std::sin(3.0 * x))) ? 2.0 : 20.0) + r.norm()));
+  for (double& c : count) c = std::fmax(c, 0.0);
+  d.table.add_column("count", count);
+  const auto because = [&](const lm::model_description& m, const std::string& equation) {
+    const lm::fitted_model f = lm::fit(m, d.table);
+    return f.term_table(equation, "smooth(x)", d.table, lm::covariance_kind::conditional).text("no_error_because")[0];
+  };
+  const auto constant = [] { return lm::intercept_term().role(lm::on_criterion); };
+  const auto curve = [] { return lm::smooth_term("x", {.dimension = 6}); };
+  {
+    lm::model_description m;
+    m.response("count", lm::named_distrib("poisson").mixture(2));
+    m.parameter("mu").per_component() = lm::intercept_term();
+    const auto v = m.value("v", curve());
+    m.component_weight() = constant() + v;
+    CHECK(because(m, "v").find("share a part") != std::string::npos);
+    m.component_weight() = lm::intercept_term().role(lm::integrated) + v;
+    CHECK(because(m, "v").empty());
+  }
+  {  // the curve in the equation, the constant in the value
+    auto m = gaussian(one, one);
+    const auto level = m.value("level", constant());
+    m.parameter("mu") = level + curve();
+    CHECK(because(m, "mu").find("share a part") != std::string::npos);
+    m.parameter("mu") = lm::intercept_term() + curve();
+    m.parameter("sigma") = level;  // the constant of another equation
+    CHECK(because(m, "mu").empty());
+  }
+}

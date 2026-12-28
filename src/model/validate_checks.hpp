@@ -242,6 +242,10 @@ class model_check {
 
 // The sums inside a term: the equations of the parameters of a formula or curve, the argument of a smooth, and so on.
 void for_each_inner_sum(const model_term& term, const std::function<void(const term_sum&)>& f);
+// Every sum of a model that has terms on the rows, each once: the equations of the parameters, of the weights of the components
+// and of the moves between hidden states, the named values, the recursions, and the sums inside the terms of all of them. Not
+// the equations of the hyperparameters of a block, which read columns of a grouping.
+void for_each_sum(const model_content& model, const std::function<void(const term_sum&)>& f);
 // The names of a formula that are not followed by a parenthesis, each once, in order; `pi` is a number.
 std::vector<std::string> formula_names(const std::string& text);
 

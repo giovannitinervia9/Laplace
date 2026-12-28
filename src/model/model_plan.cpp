@@ -89,32 +89,12 @@ std::map<std::string, recursion_level> plan_check::levels_of(const score_driven_
 }
 
 void plan_check::find_parts() {
-  const std::function<void(const term_sum&)> walk = [&](const term_sum& sum) {
+  detail_validate::for_each_sum(m_, [&](const term_sum& sum) {
     for (const model_term& t : sum.terms) {
       formulas_ += std::holds_alternative<formula_content>(t.content) || std::holds_alternative<curve_content>(t.content);
       value_smooths_ += std::holds_alternative<smooth_of_content>(t.content);
-      for_each_inner_sum(t, walk);
     }
-  };
-  const auto equation = [&](const parameter_equation& e) {
-    if (e.terms) walk(*e.terms);
-  };
-  for (const auto& [name, p] : m_.parameters) {
-    equation(p.equation);
-    for (const auto& [k, e] : p.components) equation(e);
-  }
-  equation(m_.component_weight.equation);
-  for (const auto& [k, e] : m_.component_weight.components) equation(e);
-  for (const auto& [move, terms] : m_.transitions) walk(terms);
-  for (const auto& [name, terms] : m_.values) walk(terms);
-  for (const auto& [name, r] : m_.recursions) {
-    if (r.start) walk(r.start->equation);
-    for (const auto& [parameter, level] : r.levels) {
-      walk(level.inside);
-      for (const auto& [coefficient, terms] : level.coefficients) walk(terms);
-      if (level.start) walk(level.start->equation);
-    }
-  }
+  });
   recursion_ = with_recursion_;
   by_subject_ = with_break_point_ && detail_shared::breaks_by_subject(m_);
   chain_ = has_component(component_kind::hidden_states);

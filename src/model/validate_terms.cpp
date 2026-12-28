@@ -115,6 +115,30 @@ void for_each_inner_sum(const model_term& term, const std::function<void(const t
              term.content);
 }
 
+void for_each_sum(const model_content& m, const std::function<void(const term_sum&)>& f) {
+  const std::function<void(const term_sum&)> walk = [&](const term_sum& sum) {
+    f(sum);
+    for (const model_term& t : sum.terms) for_each_inner_sum(t, walk);
+  };
+  const auto equations = [&](const parameter_description& p) {
+    if (p.equation.terms) walk(*p.equation.terms);
+    for (const auto& [k, e] : p.components)
+      if (e.terms) walk(*e.terms);
+  };
+  for (const auto& [name, p] : m.parameters) equations(p);
+  equations(m.component_weight);
+  for (const auto& [move, terms] : m.transitions) walk(terms);
+  for (const auto& [name, terms] : m.values) walk(terms);
+  for (const auto& [name, r] : m.recursions) {
+    if (r.start) walk(r.start->equation);
+    for (const auto& [parameter, level] : r.levels) {
+      walk(level.inside);
+      for (const auto& [coefficient, terms] : level.coefficients) walk(terms);
+      if (level.start) walk(level.start->equation);
+    }
+  }
+}
+
 std::vector<const model_term*> model_check::expanded(const term_sum& sum) const {
   std::vector<const model_term*> terms;
   std::set<std::string> open;  // a value that reads itself is reported by check_cycles()

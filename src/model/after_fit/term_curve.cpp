@@ -6,6 +6,8 @@
 #include "../lower_smooth.hpp"
 #include "../name_list.hpp"
 #include "../new_rows.hpp"
+#include "../shared_rules.hpp"
+#include "../validate_checks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -190,18 +192,29 @@ bool has_means_of(const centred_intercept& c, const lowered_term& smooth) {
   return std::ranges::any_of(c.means, [&](const auto& m) { return m.first >= smooth.first && m.first < smooth.first + smooth.count; });
 }
 
-// Whether a term is in the equation of the smooth, or, for a smooth of a named value, in an equation of a parameter that
-// both feed. It says yes too for two values that enter one formula apart.
+// Whether a term and the smooth are added in one equation of the model, wherever that equation stands, directly or through named
+// values. It says yes too for two values that feed one parameter, as those that enter one formula apart.
 bool stands_beside(const fitted_model_data& f, const lowered_term& other, const lowered_term& smooth) {
   if (other.equation == smooth.equation) return true;
-  const auto& values = f.description.content().values;
-  const int first = other.coordinates.empty() ? other.first : other.coordinates.front();
-  if (!values.contains(smooth.equation) || other.grouping >= 0 || first >= std::ssize(f.lowered.coordinates)) return false;
-  const std::vector<int>& read = f.lowered.coordinates[static_cast<std::size_t>(smooth.first)].parameters;
-  return std::ranges::any_of(f.lowered.coordinates[static_cast<std::size_t>(first)].parameters, [&](int p) {
-    return std::ranges::find(read, p) != read.end() &&
-           (values.contains(other.equation) || f.lowered.parameters[static_cast<std::size_t>(p)].name == other.equation);
+  const model_content& m = f.description.content();
+  const bool of_value = m.values.contains(other.equation), smooth_of_value = m.values.contains(smooth.equation);
+  if (other.grouping >= 0 || !(of_value || smooth_of_value)) return false;
+  bool both = false;
+  detail_validate::for_each_sum(m, [&](const term_sum& sum) {
+    if (both) return;
+    const std::vector<detail_shared::placed_term> terms = detail_shared::placed_terms(m, sum, {});
+    const auto has = [&](const lowered_term& t, bool value) {
+      return std::ranges::any_of(terms, [&](const detail_shared::placed_term& one) {
+        return value ? one.equation == t.equation : one.equation.empty() && *one.term == *t.source;
+      });
+    };
+    both = has(other, of_value) && has(smooth, smooth_of_value);
   });
+  const int first = other.coordinates.empty() ? other.first : other.coordinates.front();
+  if (both || !of_value || !smooth_of_value || first >= std::ssize(f.lowered.coordinates)) return both;
+  const std::vector<int>& read = f.lowered.coordinates[static_cast<std::size_t>(smooth.first)].parameters;
+  return std::ranges::any_of(f.lowered.coordinates[static_cast<std::size_t>(first)].parameters,
+                             [&](int p) { return std::ranges::find(read, p) != read.end(); });
 }
 
 // Why the standard error of a smooth, with the numbers on the criterion taken as known, would have no meaning; empty: it has
@@ -216,11 +229,12 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
     return column == s->by || std::ranges::any_of(s->margins, [&](const lowered_margin& m) { return m.column == column; });
   };
   for (const lowered_term& other : f.lowered.terms) {
-    if (!stands_beside(f, other, term) || other.grouping >= 0 || !other.source) continue;
-    if (std::ranges::find(added, other.term) != added.end()) continue;
+    if (!other.source || other.grouping >= 0) continue;
+    if (other.equation == term.equation && std::ranges::find(added, other.term) != added.end()) continue;
     const auto* linear = std::get_if<linear_content>(&other.source->content);
     const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
     if (!constant && !(linear && std::ranges::any_of(linear->columns, read_by_smooth))) continue;
+    if (!stands_beside(f, other, term)) continue;
     std::vector<int> coordinates = other.coordinates;
     if (coordinates.empty())
       for (int k = 0; k < other.count; ++k) coordinates.push_back(other.first + k);

@@ -213,8 +213,7 @@ TEST_CASE("transition probabilities: a curve of both moves beside a slope of one
   lm::model_description m = one_equation_model();
   const auto curve = m.value("curve", lm::smooth_term("z", {.dimension = 6, .penalty = lm::derivative_penalty(1)}));
   m.transition(1, 2) = lm::intercept_term() + curve;
-  const auto slope = m.value("slope", lm::linear_term("z").role(lm::on_criterion));
-  m.transition(2, 1) = lm::intercept_term() + slope + curve;
+  m.transition(2, 1) = lm::intercept_term() + lm::linear_term("z").role(lm::on_criterion) + curve;
   lm::fit_options options = from_first_mean();
   options.method = lm::fit_method::marginal_laplace;
   const lm::fitted_model f = lm::fit(m, d.table, options);
