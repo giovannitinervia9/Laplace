@@ -24911,3 +24911,16 @@ No fit failed. Over all the 28 lines together the time is 1.38 times that of bef
 **Time.** Rough, one thread, eight programs side by side: a likelihood-ratio set takes 0.05 s for a slope with 100 rows (237 fits), 0.02 s for a jump with 100 rows (96 fits) and 0.11 s for `slope_and_jump` with 400 (205 fits).
 
 **Tests.** `tests/engine/test_common_break_point_interval.cpp`; `test_common_break_point_interval_coverage.cpp`, slow, 200 samples a line. CUDA was not run.
+## Second derivatives of the log-density of a subject with one or two random break-points (2026-12-27)
+
+**What.** `break_point_positions_log_density_second()` and `break_point_positions_log_order_probability_second()` give the second derivatives of the closed form along pairs of directions, with the gradient. A direction is a change of the prior mean, of the prior covariance matrix, of the responses and of the variances of the rows. `break_point_subjects::second_derivatives()` computes one direction for each entry that a subject reads, and adds the gradient times the second derivatives of the prior law and of the variances in the entries. The nodes are held, as for the gradient. The formula at one choice of the positions was compared with the derivative that SymPy takes of the logarithm of the term: the difference is 0.
+
+**Against mpmath, 60 digits** (`tools/reference/engine_break_point_positions_second.py`; central differences with a step of 1e-15 of the sum over given nodes, four directions, ten subjects), relative to the largest second derivative: density within 3.3e-14, and within 1.3e-11 with variances of the rows of 1e-6; probability of the order within 9.2e-14.
+
+**The whole matrix against differences of the gradient**, of the fourth order with a step of 1e-3, relative to the largest entry: within 1.3e-9 for six subjects, changes of slope and jumps, one and two break-points, with a hyperparameter read by several laws, an explanatory variable on the standard deviation and one on the mean; within 1.9e-10 with one covariance matrix for all the effects. By weighted points there are no exact second derivatives, and the fit takes differences there as before.
+
+**Time**, one thread, rough, because the machine was in use. One subject, in multiples of a gradient, over 18 cases (three kinds of change, one and two break-points, 18 and 100 rows): 2.2 to 2.8 with 5 directions, 3.4 to 5.0 with 10. For 40 subjects with two break-points and 18 rows, 10 entries: gradient 0.39 s, all the second derivatives 1.15 s, 2.9 gradients, where central differences take 20 gradients.
+
+**Where they are used.** The standard errors of a fit by merged histories, the coordinates of its search, the slope and curvature of a profile, and the matrix that the restricted likelihood starts from. The maximum likelihood fit of 40 subjects with two changes of slope, 4 threads, without the intervals, takes 21 s, where it took 30 s, with the same -496.8388; part of the difference may be the load of the machine.
+
+**Open.** The restricted likelihood still takes the second derivatives of its inner search and the third derivatives by differences of the gradient, so it stays refused with two break-points.

@@ -450,9 +450,11 @@ LAPLACE_HD void break_point_positions_add(const break_point_subject& u, const br
   }
 }
 
+// Leaves in `sum`, zero on entry, the means of the sums over the choices of the positions.
 template <bool WithRows>
 LAPLACE_HD double break_point_positions_gradient(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
-                                                 double* work, const break_point_gradient& out) {
+                                                 double* work, const break_point_gradient& out,
+                                                 break_point_positions_sums& sum) {
   const int K = u.n_break_points, n = u.n_rows;
   if (K < 0 || K > 2 || n < 0) return break_point_quiet_nan();
   const int p0 = 2 + (break_point_effect_count(u.kind) + 1) * K, stride = n + 1;
@@ -468,7 +470,6 @@ LAPLACE_HD double break_point_positions_gradient(const break_point_subject& u, c
   }
   if (!usable) return break_point_gradient_fill(out, p0, n, WithRows, nan, nan);
 
-  break_point_positions_sums sum;
   double top = break_point_neg_inf(), largest = top;
   bool failed = false;
   break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
@@ -586,7 +587,8 @@ LAPLACE_HD double break_point_positions_log_density(const break_point_subject& u
  */
 LAPLACE_HD double break_point_positions_log_density_gradient(const break_point_subject& u, const break_point_nodes* nodes,
                                                              int per_panel, double* work, const break_point_gradient& out) {
-  return detail::break_point_positions_gradient<true>(u, nodes, per_panel, work, out);
+  detail::break_point_positions_sums sum;
+  return detail::break_point_positions_gradient<true>(u, nodes, per_panel, work, out, sum);
 }
 
 /**
@@ -613,7 +615,8 @@ LAPLACE_HD double break_point_positions_log_order_probability(const break_point_
  */
 LAPLACE_HD double break_point_positions_log_order_probability_gradient(const break_point_subject& u, const break_point_nodes* nodes,
                                                                        int per_panel, const break_point_gradient& out) {
-  return detail::break_point_positions_gradient<false>(u, nodes, per_panel, nullptr, out);
+  detail::break_point_positions_sums sum;
+  return detail::break_point_positions_gradient<false>(u, nodes, per_panel, nullptr, out, sum);
 }
 
 }  // namespace laplace::engine

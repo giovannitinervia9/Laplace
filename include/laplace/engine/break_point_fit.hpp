@@ -459,9 +459,11 @@ class search {
     for (std::size_t a = 0; a < A; ++a) M_[a * A + a] = held_[a] == 0.0 && !fixed_[a] ? 1.0 : 0.0;
   }
 
+  // Exact by merged histories, central differences of the gradient by points.
   vec second_derivatives(const vec& u) {
     const std::size_t A = u.size();
     vec H(A * A);
+    if (c_.second_derivatives(view(u), H.data())) return H;
     c_.hold_points(true);
     for (std::size_t a = 0; a < A; ++a) {
       if (fixed_[a]) continue;
@@ -478,7 +480,7 @@ class search {
     return H;
   }
 
-  // The second derivatives H at u, by central differences of the gradient at the points now chosen: the standard
+  // The second derivatives H at u, at the points now chosen: the standard
   // errors, from the diagonal of the inverse, and M with M'HM = I, in whose coordinates a search is short. An
   // entry whose own second derivative is not positive has no standard error and keeps its coordinate; no entry has
   // one when the matrix of the others is not positive definite.

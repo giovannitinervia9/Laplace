@@ -773,6 +773,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_restricted_cases.cpp
   engine/test_break_point_standard_errors.cpp
   engine/test_break_point_positions.cpp
+  engine/test_break_point_positions_second.cpp
+  engine/test_break_point_second_derivatives.cpp
   engine/test_break_point_interval_statistics.cpp
   engine/test_break_point_moments.cpp
   engine/test_break_point_scan.cpp

@@ -74,21 +74,10 @@ class restricted_likelihood {
     const double f0 = c_.value(as_view(u_));
     if (!std::isfinite(f0)) return false;
 
-    vec H(p * p, 0.0);
-    optimizers::optimizer_vector up("g", A), down("g", A);
-    for (std::size_t i = 0; i < p; ++i) {
-      const std::size_t a = static_cast<std::size_t>(integrated_[i]);
-      const double h = 1e-4 * std::max(1.0, std::abs(u_[a]));
-      vec w = u_;
-      w[a] = u_[a] + h;
-      (void)c_.value_gradient(as_view(w), up);
-      w[a] = u_[a] - h;
-      (void)c_.value_gradient(as_view(w), down);
-      for (std::size_t j = 0; j < p; ++j) {
-        const std::size_t b = static_cast<std::size_t>(integrated_[j]);
-        H[i * p + j] = (up(b) - down(b)) / (2.0 * h);
-      }
-    }
+    vec all(A * A), H(p * p);
+    if (!c_.second_derivatives(as_view(u_), all.data())) return false;
+    for (std::size_t i = 0; i < p; ++i)
+      for (std::size_t j = 0; j < p; ++j) H[i * p + j] = all[static_cast<std::size_t>(integrated_[i]) * A + static_cast<std::size_t>(integrated_[j])];
 
     vec L;
     L.reserve(p * (p + 1) / 2);
