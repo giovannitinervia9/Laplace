@@ -25313,3 +25313,23 @@ One of the 8 samples has a set of two pieces or more; the pieces are those of th
 **Time.** The sets of both places of a model with two changes of slope, 120 rows, took 45 seconds at 4 threads, one run on a machine in use: every place tried searches the other one again. On 60 rows it took 23 and 38 seconds at 4 threads, and 4.5 at one: with so few rows the threads cost more than they give.
 
 **Limits.** The size of the set for a jump is that of a jump that shrinks as the rows grow, measured in the entry of the engine. CUDA was not run.
+
+## The test of one more common break-point, from a fit (2026-12-28)
+
+**What.** `break_point_test()` tests the k break-points that a fit has in an equation along a column, k = 0 included, against k + 1. The statistic is the largest score statistic over the candidate places (`scan_one_more_break_point()`, or for k = 0 `scan_break_points()` with the derivatives of the fit). The p-value comes from the law of the largest statistic, by the curve bound or by 10000 normal draws, or from a parametric bootstrap: responses simulated from the fit with new effects, the same model fitted to each from its own starts, the same statistic, p = (1 + #{T_b >= T}) / (1 + B) with B the samples that have a statistic.
+
+**Choices.** The default is the score for a slope and the bootstrap for a jump and for a slope with a jump: with one jump or more in the model the score takes the places found as known. 199 samples by default, so the smallest p-value is 0.005.
+
+**Reference.** Least squares written in the test, for a Gaussian law: with r0 the residual sum of squares of the columns of the fit, the working column of the place of each slope included, and r1 that with the columns of the new change added, the statistic is n (r0 - r1) / r0. The bootstrap is counted again in the test on the same simulated responses.
+
+**Accuracy** (gcc).
+
+| quantity | error |
+|---|---|
+| statistic, k = 0, slope, relative | 4.6e-14 |
+| statistic, k = 0, jump, and slope with jump, relative | 5.1e-14 |
+| statistic, k = 1 and 2, slope, relative | 5.1e-13 |
+| p-value of the bootstrap, k = 0, jump, 99 samples | 0 |
+| p-value of the bootstrap, k = 1, jump, 99 samples | 0 |
+
+**Limits.** With k = 0 the size of the tested change is constant. A penalty with a kink is refused. The size of the test by the score is measured in the entry of the engine; that of the bootstrap was not measured. Speed was not measured. CUDA was not run.

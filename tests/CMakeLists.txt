@@ -1159,7 +1159,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_common_break_point_slope.cpp model/test_fit_common_break_point_jump.cpp
       model/test_fit_common_break_point_beside.cpp model/test_fit_common_break_point_states.cpp
-      model/test_common_break_point_intervals.cpp model/test_fit_common_break_point_oracle.cpp)
+      model/test_common_break_point_intervals.cpp model/test_break_point_test.cpp
+      model/test_fit_common_break_point_oracle.cpp)
   endif()
   set(units gaussian1-windowed gaussian1-response binomial-plain poisson-plain poisson-inflated poisson-mixture2 poisson-latent2
     mvgaussian-scaled)

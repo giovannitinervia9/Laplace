@@ -7,6 +7,7 @@
 #include "../model/name_list.hpp"
 #include "../model/plan_tables.hpp"
 
+#include <laplace/model/break_point_test.hpp>
 #include <laplace/model/confidence_intervals.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
@@ -400,6 +401,26 @@ tables confidence_intervals(json_object& request, const question_context& c) {
   return one_table("intervals", lm::confidence_intervals(c.fit(), *c.new_data, of, r, c.progress));
 }
 
+tables break_point_test(json_object& request, const question_context& c) {
+  lm::break_point_test_request r;
+  r.equation = read_text(request.at("equation"));
+  r.column = read_text(request.at("column"));
+  if (const auto at = request.find("change")) {
+    using enum lm::break_point_change;
+    r.change = read_choice<lm::break_point_change>(
+        *at, {{"slope", slope}, {"jump", jump}, {"slope_and_jump", slope_and_jump}});
+  }
+  if (const auto at = request.find("method")) {
+    using enum lm::break_point_test_method;
+    r.method = read_choice<lm::break_point_test_method>(
+        *at, {{"automatic", automatic}, {"score", score}, {"bootstrap", bootstrap}});
+  }
+  if (const auto at = request.find("samples")) r.samples = int(read_integer(*at, 19, 1000000));
+  if (const auto at = request.find("seed")) r.seed = seed_of(*at);
+  request.finish();
+  return one_table("break_point_test", lm::break_point_test(c.fit(), *c.new_data, r, c.progress));
+}
+
 // ---------------------------------------------------------------- the questions
 
 struct question {
@@ -444,6 +465,7 @@ constexpr question questions[] = {
     {"profile", false, true, true, profile},
     {"wald_intervals", false, false, true, wald_intervals},
     {"confidence_intervals", false, true, true, confidence_intervals},
+    {"break_point_test", false, true, true, break_point_test},
 };
 
 question question_of(const json_node& at) {

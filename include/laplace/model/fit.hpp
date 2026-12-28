@@ -22,7 +22,8 @@ enum class fit_phase {
   break_point_check,    ///< the search with other points
   break_point_limits,   ///< the hyperparameters whose likelihood may level off
   break_point_intervals, ///< the intervals of the average positions
-  break_point_places    ///< with places common to all the rows: a fit of the search for them, before the other two
+  break_point_places,   ///< with places common to all the rows: a fit of the search for them, before the other two
+  break_point_samples   ///< break_point_test(): the simulated responses, each fitted again; its iteration is their number so far
 };
 
 /// \ingroup model_fits

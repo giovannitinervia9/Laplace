@@ -261,6 +261,16 @@ int main(void) {
         CHECK(column_of(t, "intervals", "note").texts != NULL);
       }
       laplace_tables_free(t);
+      t = NULL;
+      CHECK_CODE(laplace_query(bp_one, 1, ASK_WITH("break_point_test", "\"equation\": \"mu\", \"column\": \"t\""),
+                               bp_d, NULL, NULL, &t),
+                 LAPLACE_OK);
+      CHECK(rows_of(t, "break_point_test") == 1);
+      if (rows_of(t, "break_point_test") == 1) {
+        CHECK(column_of(t, "break_point_test", "break_points").numbers[0] == 1);
+        CHECK(strcmp(column_of(t, "break_point_test", "method").texts[0], "score") == 0);
+      }
+      laplace_tables_free(t);
       laplace_fitted_free(bp_fit);
     }
     laplace_data_free(bp_d);

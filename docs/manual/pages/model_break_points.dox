@@ -203,6 +203,31 @@ The result has one row for each separate piece of the set, in increasing order, 
 
 Without a statistic, or with \ref laplace::model::usual_statistics "usual_statistics" for the level and budget, a place uses the likelihood ratio and every other number uses Wald in the same call. The search across the places is described on \ref engine_common_break_points "the engine's page".
 
+### A test of one more break-point
+
+\ref laplace::model::break_point_test "break_point_test()" of `<laplace/model/break_point_test.hpp>` tests the \f$k\f$ common break-points that the fit has in one equation along one column against \f$k + 1\f$, where \f$k\f$ may be \f$0\f$. With `f` a fit of a line and `data` its data:
+
+\code{.cpp}
+const lm::result_table one_more = lm::break_point_test(f, data, {.equation = "mu", .column = "z", .change = lm::break_point_change::slope});
+\endcode
+
+For each candidate place \f$c\f$ of the new change, let \f$U_c\f$ be the derivative of the log-likelihood, at the fit, in the coefficients of the change at \f$c\f$, taken at zero, and \f$J_c\f$ its covariance matrix after the other coefficients are estimated. The score statistic at \f$c\f$ is \f$T(c) = U_c^\top J_c^{-1} U_c\f$, and the test statistic is the largest \f$T(c)\f$ over the candidates. No model with \f$k + 1\f$ break-points is fitted. The candidates are \f$50\f$ evenly spaced places for a slope, and the middles between neighbouring values, at most \f$200\f$ of them evenly chosen, for a jump and for a slope with a jump. Places that leave fewer than three different values on a side, or between two break-points, are not candidates. \ref engine_break_point_scan "The engine's page" has the details.
+
+A usual chi-squared law does not hold for this statistic because the place exists only when there is a change, and the statistic is the largest of many. The option `method` selects how the p-value is computed:
+
+| `method` | How the p-value is computed | Default for |
+|---|---|---|
+| `score` | From the law of the largest statistic, using the covariance of the statistics at all the places: by a bound on the crossings of a curve for a slope with one coefficient, and otherwise by \f$10000\f$ normal draws. No new fit is made. | `slope` |
+| `bootstrap` | Simulates `samples` responses from the fit with new effects of the levels, fits the same model to each with its places searched again, and computes its statistic \f$T_b\f$. With \f$B\f$ the samples that have a statistic and \f$T\f$ the observed statistic, \f$p = (1 + \#\{T_b \ge T\}) / (1 + B)\f$. | `jump` and `slope_and_jump` |
+
+With \f$k \ge 1\f$ jumps, `score` takes the places already found as known, so it may reject too seldom, and `note` says so.
+
+`samples` is \f$199\f$ by default, so the smallest p-value is \f$0.005\f$, and at least \f$19\f$ samples are needed. The run takes the time of as many fits. A sample whose fit does not converge has no statistic and is left out, counted in `samples_left_out`; above \f$5\f$ per cent of them, `note` says that the p-value is not to be trusted. The same `seed` gives the same result. The `progress` callback is called with the phase `break_point_samples` and can stop the test, leaving `state` as `stopped` and the p-value as NaN.
+
+The returned table has one row with the columns `equation`, `column`, `change`, `break_points` (equal to \f$k\f$), `statistic`, `place`, `p_value`, `method`, `samples`, `samples_used`, `samples_left_out`, `places_left_out` (candidates without enough information), `state` and `note`.
+
+With \f$k = 0\f$, the size of the tested change is constant; with \f$k \ge 1\f$, the new change has the equation of those of the term, which must all have the same one. The test refuses a penalty with a kink, break-points of each subject, and a model whose recursion or latent classes have no scan. In addition, `bootstrap` refuses a response that is not one plain numeric column, namely one that is censored, interval, with entry or exit limits, or a vector.
+
 ## Refusals
 
 What \ref model_plans refuses is refused with the same codes. In addition:

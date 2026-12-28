@@ -428,7 +428,8 @@ enum laplace_fit_phase {
   LAPLACE_BREAK_POINT_CHECK = 4,    /**< the search with other points */
   LAPLACE_BREAK_POINT_LIMITS = 5,   /**< the hyperparameters whose likelihood may level off */
   LAPLACE_BREAK_POINT_INTERVALS = 6, /**< the intervals of the average positions */
-  LAPLACE_BREAK_POINT_PLACES = 7    /**< with places common to all the rows: the search for them */
+  LAPLACE_BREAK_POINT_PLACES = 7,    /**< with places common to all the rows: the search for them */
+  LAPLACE_BREAK_POINT_SAMPLES = 8    /**< break_point_test(): the simulated responses, each fitted again */
 };
 
 /** \ingroup c_interface

@@ -160,7 +160,7 @@ common_place_problem common_place_problem_of(fit_setup& s, const model_plan& pla
 
   engine::common_break_point_problem p;
   p.spec = low.spec;
-  p.spec.design = std::move(s.change_equations);
+  if (!low.break_points.empty()) p.spec.design = std::move(s.change_equations);  // without them start_places() has not run
   p.build = [parameters, operations = form.form.operations](const engine::row_model_spec& spec) {
     engine::row_model m = engine::build_row_model(spec, parameters);
     engine::attach_law(m, *operations);
