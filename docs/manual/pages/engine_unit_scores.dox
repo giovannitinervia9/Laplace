@@ -1,0 +1,127 @@
+/**
+\addtogroup engine_unit_scores
+
+### What it computes
+
+\ref laplace::engine::row_model_unit_scores "row_model_unit_scores()" (in `<laplace/engine/unit_scores.hpp>`) runs on the host, launches Kokkos kernels on the device, and takes a built model and its coordinates \f$x\f$ (\f$N\f$ of them). It returns, for each observation unit \f$i\f$, the score row \f$s_i = \partial \ell_i / \partial x\f$, where \f$\ell_i\f$ is the unit's `log_density` from \ref laplace::engine::row_model_unit_law_values "row_model_unit_law_values()" (\ref engine_unit_values "Values of the units"). The row \f$s_i\f$ is not multiplied by the unit weight \f$w_i\f$, and with \f$f\f$ the value of \ref laplace::engine::assemble_row_model "assemble_row_model()", \f$\sum_i w_i s_i = -\nabla f(x)\f$. Penalties do not enter, so at the minimum of a penalized objective the weighted sum is the gradient of the penalty, not \f$0\f$. These score rows are the ingredients of a covariance matrix formed by summing products of scores.
+
+### The result
+
+The returned \ref laplace::engine::unit_score_rows "unit_score_rows" lives on the host in sparse compressed row format.
+
+| Field | Meaning |
+|---|---|
+| `n_rows` | number of rows: the units in the order of the data, or the groups with a latent class per group |
+| `n_coordinates` | \f$N\f$, the number of model coordinates |
+| `by_group` | `true` when the rows are the groups of a latent class |
+| `group` | vector of length `n_rows`: group of the row in the first grouping (`-1` without groups), or the row's own index when `by_group` is `true` |
+| `row_begin` | vector of length `n_rows + 1` giving the row spans |
+| `coordinate` | coordinate indices of the stored entries, increasing within each row without repetition |
+| `value` | score entries matching `coordinate` |
+
+The entries of row \f$r\f$ sit at `row_begin[r]` to `row_begin[r + 1] - 1`; the coordinates increase and are not repeated, absent coordinates have score \f$0\f$, and an entry that is present may be \f$0\f$ too. The function below sums the score rows of each group into a dense `n_groups` by \f$N\f$ table using `group`:
+
+```cpp
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/unit_scores.hpp>
+
+#include <cstddef>
+#include <vector>
+
+std::vector<double> sum_scores_by_group(const laplace::engine::row_model_spec& spec,
+                                        const std::vector<double>& x, int n_groups) {
+  namespace le = laplace::engine;
+  using laws = le::distrib_list<laplace::distrib::gaussian1_distrib>;
+
+  const le::row_model model = le::build_row_model(spec, 2);
+  const le::unit_score_rows scores = le::row_model_unit_scores<laws>(model, x);
+  std::vector<double> table(static_cast<std::size_t>(n_groups) * static_cast<std::size_t>(scores.n_coordinates), 0.0);
+  for (int r = 0; r < scores.n_rows; ++r) {
+    const int g = scores.group[static_cast<std::size_t>(r)];
+    if (g < 0) continue;
+    const std::size_t base = static_cast<std::size_t>(g) * static_cast<std::size_t>(scores.n_coordinates);
+    for (std::size_t k = scores.row_begin[static_cast<std::size_t>(r)];
+         k < scores.row_begin[static_cast<std::size_t>(r + 1)]; ++k)
+      table[base + static_cast<std::size_t>(scores.coordinate[k])] += scores.value[k];
+  }
+  return table;
+}
+```
+
+### What each kind of model gives
+
+| Model | Rows |
+|---|---|
+| response through a node, \ref engine_nodes_response "Response through a node" | \f$\ell_i\f$ includes the log Jacobian of the transformation, so its derivative enters the row |
+| censored law or vector response with missing components | score of the log-density of what is observed, or \f$0\f$ when every component is missing |
+| finite mixture by row | score of the log-density of the mixture |
+| recursion (\ref engine_nodes_recursion "Recursive node") and hidden Markov chain | \f$\ell_t\f$ is given the past of the series; a row holds every coordinate on which the state at that unit can depend |
+| latent class per group, \ref engine_latent_class "Latent class per group" | rows are the groups with `by_group` equal to `true` and \f$s_g = \partial F_g / \partial x\f$, where \f$F_g\f$ is `group_log_density` with weights inside, so \f$\sum_g s_g = -\nabla f(x)\f$; a group without units has an empty row |
+
+Units that the engine adds before the series of a chain starting from its stationary law have no row.
+
+### How it is computed
+
+For each unit, the kernel runs the node layer forward and backward using the first derivatives of the log-density. In a recursion, let \f$z_t\f$ be the state with levels \f$z_{tk}\f$ and \f$\eta_{tk}\f$ the filtered predictors at unit \f$t\f$, so that
+\f[
+s_t = \left.\frac{\partial \ell_t}{\partial x}\right|_{z_t} + \sum_k \frac{\partial \ell_t}{\partial \eta_{tk}} \frac{\partial z_{tk}}{\partial x}.
+\f]
+The gradient pass of the recursion runs first and gives the states, \f$\partial \ell_t / \partial \eta_{tk}\f$, and the derivatives of the step, from which \f$\partial z_t / \partial x\f$ follows unit by unit. A series nested in the groups has these derivatives on the local coordinates of its block, whereas a series crossed with a grouping has them over all the coordinates that the series reads.
+
+With a latent class per group, the group score is
+\f[
+s_g = \sum_{i \in g} w_i \sum_k p_{gk}\, \frac{\partial \ell_{ik}}{\partial x} + \sum_k p_{gk}\, \frac{\partial \log \pi_k}{\partial x},
+\f]
+where \f$p_{gk}\f$ is `class_probability`, \f$\ell_{ik}\f$ is the log-density of component \f$k\f$ at unit \f$i\f$, and \f$\pi_k\f$ is the probability of class \f$k\f$.
+
+### Size
+
+With \f$n\f$ units and \f$L\f$ local coordinates in a block, the table holds at most \f$n L\f$ entries, beside the coordinates that a chart adds to a row. For crossed series it also holds \f$\sum_q T_q m_q\f$ entries, where \f$T_q\f$ is the number of units and \f$m_q\f$ the number of coordinates of series \f$q\f$. The result is on the host and is not limited.
+
+### Lists, charts and refusals
+
+A smooth of a moving value and a latent class need no list of their kind. A response through a node needs a \ref laplace::engine::response_distrib_list "response_distrib_list", and a recursion needs a \ref laplace::engine::recursive_distrib_list "recursive_distrib_list" or, for a hidden chain, a \ref laplace::engine::hidden_chain_distrib_list "hidden_chain_distrib_list". \ref laplace::engine::law_table "law_table" (\ref engine_law_table "Operations of a law") serves a model that carries its law.
+
+Under coordinate charts, \f$x\f$ and the rows are in the free coordinates, and a row that touches a chart holds all the coordinates of that chart. In a series whose scaled score does not exist at a unit, the rows of the units after it are NaN. Two calls on one recursive model must not run at the same time, because the model keeps its states.
+
+Refused with `std::invalid_argument`: coordinates of the wrong number, a law outside the list or that does not fit the model, or a list that does not compile what the model needs. On `law_table`, a missing capability throws \ref laplace::engine::law_capability_error "law_capability_error".
+
+### What it does not give
+
+The rows are at given coordinates, random effects included, so they are not the scores of the marginal likelihood of a model whose random effects are integrated out.
+
+### Accuracy
+
+The tests compare each row with central differences of the log-densities of `row_model_unit_law_values()` in every coordinate, at three steps and extrapolated twice, and the weighted sum of the rows with minus the gradient of `assemble_row_model()`. The first error is \f$|s - d| / (1 + |d|)\f$, with \f$d\f$ the difference, the largest over rows and coordinates; the second is relative to \f$1 + \sum_i |w_i s_{ij}|\f$, the largest over the coordinates \f$j\f$.
+
+| Model | rows against differences | weighted sum against the gradient |
+|---|---|---|
+| Gaussian, groups, weights, offset | 3.4e-12 | 4.3e-16 |
+| Gaussian, two crossed groupings | 4.5e-12 | 3.6e-16 |
+| Bernoulli, two groupings on one block | 5.5e-13 | 1.3e-16 |
+| Student t | 3.3e-12 | 8.0e-17 |
+| Weibull, right-censored | 5.0e-12 | 7.5e-17 |
+| one smooth of a moving value | 5.6e-12 | 4.5e-16 |
+| two smooths of moving values | 5.3e-10 | 5.8e-16 |
+| response through a Box-Cox node | 1.8e-12 | 4.2e-16 |
+| parameter given by a formula | 3.8e-12 | 3.2e-17 |
+| mixture of two components, by row | 3.3e-12 | 1.8e-16 |
+| latent class per group, with and without weights | 7.2e-11 | 3.7e-16 |
+| bivariate Gaussian | 4.0e-12 | 3.5e-16 |
+| bivariate Gaussian, missing components | 2.2e-12 | 3.7e-16 |
+| bivariate Student t | 2.7e-12 | 2.1e-16 |
+| Dirichlet | 2.6e-12 | 3.9e-16 |
+| `gas` | 5.2e-12 | 2.6e-16 |
+| `gas`, crossed with a grouping | 5.1e-12 | 2.0e-16 |
+| `gas`, free start and level | 3.8e-12 | 1.5e-16 |
+| `gas`, scaled score | 1.2e-12 | 1.1e-16 |
+| `gas_pq`, stationary chart | 4.4e-12 | 4.5e-16 |
+| `gas_joint`, two levels | 4.2e-12 | 1.3e-16 |
+| `gas_joint`, exogenous terms | 4.3e-12 | 4.0e-16 |
+| `gas_joint`, explanatory variables on the step | 2.8e-12 | 2.1e-16 |
+| hidden Markov chain, 2 states | 2.2e-12 | 2.0e-16 |
+| hidden Markov chain, 3 states | 2.0e-12 | 1.7e-16 |
+| hidden Markov chain, 3 states, stationary law at the start | 2.0e-12 | 1.2e-16 |
+
+The runs are at 1 and 4 threads, compiled with gcc. The first column measures the differences more than the rows: the rows of the Gaussian model agree with their closed form within 4.4e-16. For a recursion, the rows of a series nested in the groups and those of the same model computed as a crossed one are equal to the last digit.
+*/

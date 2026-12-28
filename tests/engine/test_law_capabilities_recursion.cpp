@@ -64,6 +64,11 @@ TEST_CASE("engine law capabilities: one law for a smooth of a value and for a re
   const law_case gas = gas_case();
   compare_rows<recursive_distribs>(gas, 3);
   compare_criterion<recursive_distribs>(gas);
+  const auto s_table = le::row_model_unit_scores<le::law_table>(gas.model, gas.x0);
+  const auto s_list = le::row_model_unit_scores<recursive_distribs>(gas.model, gas.x0);
+  CHECK(s_table.row_begin == s_list.row_begin);
+  CHECK(s_table.coordinate == s_list.coordinate);
+  CHECK(s_table.value == s_list.value);
 }
 
 TEST_CASE("engine law capabilities: the refusals of the union") {

@@ -22905,6 +22905,53 @@ Log-densities of the components: 1.5e-15. $F_g$: 4.1e-16. $p_{gk}$: 5.1e-16, wit
 
 **What was chosen.** One kernel serves every kind of model, so that a smooth, a response through a node and a latent class need no list of their kind; only a recursion does. Where the scaled score of a recursion does not exist, the later units of the series are NaN. **Open.** No time was measured. CUDA was not run.
 
+## The score of every unit of a built model (2026-12-28)
+
+**What.** `row_model_unit_scores()` (`include/laplace/engine/unit_scores.hpp`) returns for each unit the row $s_i = \partial \ell_i / \partial x$, the derivative of its log-density in the coordinates of the model, not multiplied by its weight $w_i$; with a latent class per group the rows are the groups.
+
+**How.** One kernel per scalar law and one per vector law run the node layer forward and backward unit by unit. For a recursion the gradient pass that exists runs first and leaves the states and the derivatives of the step; the kernel of the law gives the score at fixed states, and a kernel that reads no law adds the part through the states.
+
+**References.** Each row is compared with central differences of the log-densities of `row_model_unit_law_values()` in every coordinate, at the steps 1e-3, 5e-4 and 2.5e-4, extrapolated twice; the error is $|s - d| / (1 + |d|)$, the largest over rows and coordinates. The weighted sum of the rows is compared with minus the gradient of `assemble_row_model()`; the error is relative to 1 plus the sum of the $|w_i s_{ij}|$. For the Gaussian model the rows are also compared with their closed form.
+
+**Measured** (gcc 14.2, `-O3`), the largest error over runs at 1 and 4 threads:
+
+| Model | rows against differences | weighted sum against the gradient |
+|---|---|---|
+| Gaussian, groups, weights, offset | 3.4e-12 | 4.3e-16 |
+| Gaussian, two crossed groupings | 4.5e-12 | 3.6e-16 |
+| Bernoulli, two groupings on one block | 5.5e-13 | 1.3e-16 |
+| Student t | 3.3e-12 | 8.0e-17 |
+| Weibull, right-censored | 5.0e-12 | 7.5e-17 |
+| one smooth of a moving value | 5.6e-12 | 4.5e-16 |
+| two smooths of moving values | 5.3e-10 | 5.8e-16 |
+| response through a Box-Cox node | 1.8e-12 | 4.2e-16 |
+| parameter given by a formula | 3.8e-12 | 3.2e-17 |
+| mixture of two components, by row | 3.3e-12 | 1.8e-16 |
+| latent class per group, with and without weights | 7.2e-11 | 3.7e-16 |
+| bivariate Gaussian | 4.0e-12 | 3.5e-16 |
+| bivariate Gaussian, missing components | 2.2e-12 | 3.7e-16 |
+| bivariate Student t | 2.7e-12 | 2.1e-16 |
+| Dirichlet | 2.6e-12 | 3.9e-16 |
+| `gas` | 5.2e-12 | 2.6e-16 |
+| `gas`, crossed with a grouping | 5.1e-12 | 2.0e-16 |
+| `gas`, free start and level | 3.8e-12 | 1.5e-16 |
+| `gas`, scaled score | 1.2e-12 | 1.1e-16 |
+| `gas_pq`, stationary chart | 4.4e-12 | 4.5e-16 |
+| `gas_joint`, two levels | 4.2e-12 | 1.3e-16 |
+| `gas_joint`, exogenous terms | 4.3e-12 | 4.0e-16 |
+| `gas_joint`, explanatory variables on the step | 2.8e-12 | 2.1e-16 |
+| hidden Markov chain, 2 states | 2.2e-12 | 2.0e-16 |
+| hidden Markov chain, 3 states | 2.0e-12 | 1.7e-16 |
+| hidden Markov chain, 3 states, stationary law at the start | 2.0e-12 | 1.2e-16 |
+
+Closed form of the Gaussian model: 4.4e-16. The rows of a series nested in the groups and those of the same model on the crossed route are equal to the last digit. So are the rows of a chain of two states on a `hidden_chain_distrib_list` and on a `recursive_distrib_list`.
+
+**What it says.** The sums agree with the gradient within three roundings. The errors against the differences are those of the differences, largest (5.3e-10) for two smooths of moving values. The bounds of the tests are 2e-15 for the sums, 1e-15 for the closed form and 1e-10 for the differences (3e-10 for the latent class, 2e-9 for the smooths).
+
+**Compile cost.** One registered law (`gaussian1`, plain), gcc, one job, two rounds with other programs running: 47.6 and 48.8 s without the scores, 48.6 and 51.0 s with them; the object goes from 3,008,199 to 3,076,347 bytes, 2.3 per cent more. The scores are therefore one more operation of the table of laws and not a capability of their own.
+
+**Open.** The time of a call was not measured. CUDA was not run.
+
 ## Student t copula of continuous components (2026-12-25)
 
 **What.** `elliptical_copula_distrib<E, D...>` with `E = mvstudent_t1_distrib<S>` or `mvstudent_t2_distrib<S>` (`include/laplace/distrib/elliptical_copula.hpp`): the components are joined through z_k = T_nu^-1(F_k(y_k; theta_k)), and log p = log t_d(z; R(eta), nu) + sum_k [log f_k - log t_nu(z_k)]. nu is the last parameter. Its unit kernel (`detail/student_copula_unit.hpp`) gives value, gradient, Hessian and the contracted derivatives of orders 3 and 4.

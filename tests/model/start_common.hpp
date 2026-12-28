@@ -41,6 +41,9 @@ class start_operations final : public le::law_operations {
   le::unit_law_values unit_law_values_at(const le::row_model& m, const vector_view& x) const override {
     return le::detail_unit_values::unit_law_values_x<list>(m, x);
   }
+  le::unit_score_rows unit_scores_at(const le::row_model& m, const vector_view& x) const override {
+    return le::detail_unit_scores::unit_scores_x<list>(m, x);
+  }
   std::vector<le::nonlinear_start> nonlinear_start_values(const le::row_model& m, const le::row_model_spec& s, int curve,
                                                           const le::penalty_set& penalties,
                                                           const le::nonlinear_start_options& options) const override {

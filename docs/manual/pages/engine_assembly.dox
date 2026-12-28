@@ -5,5 +5,5 @@ The derivative assembly stage evaluates derivatives of the unpenalized log-likel
 
 For the outer passes of orders \f$3\f$, \f$4\f$, and \f$5\f$, \ref laplace::engine::assemble_outer_row_model "assemble_outer_row_model()" takes the model, a point \f$x\f$, the symmetric inverse \f$H_I\f$ on the information layout, and direction vectors \f$v_0, \dots, v_{n_u - 1}\f$ (plus a mean vector and third-cumulant vectors when used). It outputs the contractions of the third to fifth derivatives of \f$-\sum_{i=0}^{n-1} w_i \ell_i(x)\f$ laid out by \ref laplace::engine::outer_pass_layout "outer_pass_layout"; see \ref engine_outer_passes "Outer passes".
 
-The row passes return sums over the units. The parameters and the log-density of each unit are on \ref engine_unit_values "Values of the units".
+The row passes return sums over the units. The parameters and the log-density of each unit are on \ref engine_unit_values "Values of the units". The score of each unit is on \ref engine_unit_scores "Scores of the units".
 */

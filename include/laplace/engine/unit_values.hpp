@@ -97,12 +97,13 @@ struct device_tables {
 
 // Runs body(b, ws) for every block b of M; ws holds `doubles` numbers of the thread, in a slot of the scratch buffer.
 template <class Body>
-void for_each_block(const char* name, const row_model_view& M, int doubles, const Body& body) {
+void for_each_block(const char* name, const row_model_view& M, int doubles, const Body& body,
+                    const char* who = "row_model_unit_law_values") {
   if (M.n_blocks == 0) return;
   using team_policy = Kokkos::TeamPolicy<row_model_view::exec>;
   using member = typename team_policy::member_type;
   const std::size_t bytes = sizeof(double) * static_cast<std::size_t>(std::max(doubles, 1));
-  detail_scratch::check_scratch("row_model_unit_law_values", "pass of the values of the units", bytes, M.n_blocks,
+  detail_scratch::check_scratch(who, "pass of the values of the units", bytes, M.n_blocks,
                                 M.n_coordinates(), M.scratch_memory_limit);
   const int ts = row_scratch_team_size(bytes);
   const int n_blocks = M.n_blocks;
