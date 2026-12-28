@@ -204,6 +204,10 @@ TEST_CASE("the gradient of the restricted likelihood" * doctest::skip(on_device)
     CHECK(err < 1e-4);
   }
   MESSAGE("MEASURE gradient max_err=" << max_err);
+
+  const double second = curvature_error(rl, theta);
+  MESSAGE("MEASURE second derivatives: " << second);
+  CHECK(second < 1e-5);
 }
 
 TEST_CASE("a fit by restricted likelihood" * doctest::test_suite("slow") * doctest::skip(on_device)) {

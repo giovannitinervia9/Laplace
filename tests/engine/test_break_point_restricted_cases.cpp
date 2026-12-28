@@ -134,4 +134,7 @@ TEST_CASE("two break-points without a criterion asked for: the restricted likeli
     MESSAGE("MEASURE two break-points, gradient entry " << O[i] << ": " << g[i] << " error " << std::abs(g[i] - d));
     CHECK(std::abs(g[i] - d) < 1e-4);
   }
+  const double second = curvature_error(rl, theta);
+  MESSAGE("MEASURE two break-points, second derivatives: " << second);
+  CHECK(second < 1e-5);
 }

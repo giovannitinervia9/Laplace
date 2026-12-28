@@ -71,12 +71,15 @@ LAPLACE_HD void break_point_visit_regions(const break_point_subject& u, const br
 //   in the sums of the responses     W e + 2 sum_k h_k e_k
 //   in Lambda                       -(W (e e' + A) + sum_k (2 h_k (e_k e' + e e_k') + 2 e_k e_k')) / 2
 //   in f_k and in b_k                2 (h_k v + v_k) and 2 (h_k e + e_k).
-// The means of W and of h_k are 0, and the terms that they multiply are left out.
+// The means of W and of h_k are 0, and the terms that they multiply are left out. With numbers t_k the function has also
+// the sum of t_k times the derivative along k: W gets t_k h_k more, 2 h_k becomes 2 h_k + t_k, and the terms that the mean
+// of the latter multiplies, t_k, are added at the end.
 template <bool WithRows>
 LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                             const break_point_directions& along, double value, const double* first,
                                             const double* second, double* work, break_point_mean_direction* d,
-                                            const break_point_gradient& out) {
+                                            const break_point_gradient& out, const double* linear) {
+  const auto part = [&](int k) { return linear == nullptr ? 0.0 : linear[k]; };
   const int m = along.n_directions, n = u.n_rows, K = u.n_break_points, stride = n + 1;
   const double nan = break_point_quiet_nan();
   const int p0 = 2 + (break_point_effect_count(u.kind) + 1) * K;
@@ -166,8 +169,9 @@ LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const 
           h += c.shift[e] * w.v[e] + b[e] * r.e[e];
           W += c.shift[e] * v + b[e] * g;
         }
+        W += h * (h + part(k));
+        h += 0.5 * part(k);  // from here on half of what multiplies the derivative of a_k
         c.first = h;
-        W += h * h;
         for (int e = 0; e < q; ++e) {
           v1[e] += 2.0 * h * c.v[e];
           e1[e] += 2.0 * h * c.e[e];
@@ -228,7 +232,8 @@ LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const 
       for (int k = 0; k < m; ++k) {
         double h = d[k].offset;
         for (int a = 0; a < K; ++a) h += t[a] * d[k].position[a];
-        W += h * h;
+        W += h * (h + part(k));
+        h += 0.5 * part(k);
         for (int a = 0; a < K; ++a) d[k].t[a] += weight * 2.0 * h * t[a];
       }
     }
@@ -262,6 +267,7 @@ LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const 
   for (int a = 0; a < K; ++a) {
     double c = sum.t[a];
     for (int e = 0; e < q; ++e) c -= p.kappa[e * K + a] * sum.v[e];
+    for (int k = 0; k < m; ++k) c -= part(k) * d[k].p_position[a];
     out.mean[p.position[a]] = c;
     for (int b = 0; b <= a; ++b) {
       c = sum.tt[break_point_sym_index(a, b)];
@@ -277,15 +283,18 @@ LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const 
     for (int k = 0; k < m; ++k) d[k].v[0] = d[k].v[1] = 0.0;
     for (int j = 0; j < n; ++j) {
       for (int h = 0; h < 5; ++h) e[h] += line[h * stride + j];
-      const double w = 1.0 / u.variance[j], zeta = u.z[j] - u.z0, mean = e[0] + e[1] * zeta;
+      const double w = 1.0 / u.variance[j], zeta = u.z[j] - u.z0;
+      const double mean = e[0] + e[1] * zeta;
       double in_w = s.residual[j] * mean - 0.5 * (e[2] + zeta * (2.0 * e[3] + zeta * e[4]));
+      double moved = 0.0;
       for (int k = 0; k < m; ++k) {
         d[k].v[0] += line0[k * stride + j];
         d[k].v[1] += line1[k * stride + j];
         const double dy = along.y[k * n + j];
-        in_w += dy * (d[k].v[0] + d[k].v[1] * zeta - dy);
+        in_w += dy * (d[k].v[0] + d[k].v[1] * zeta - dy - part(k) * s.residual[j]);
+        moved += part(k) * dy;
       }
-      out.y[j] = w * mean;
+      out.y[j] = w * (mean - moved);
       out.variance[j] = -w * w * in_w;
     }
   }
@@ -323,13 +332,16 @@ LAPLACE_HD std::size_t break_point_positions_third_work_size(int n_rows, int n_d
  * \param second Its second derivative twice along each direction (break_point_positions_log_density_second()).
  * \param work Scratch of length break_point_positions_third_work_size().
  * \param out Where the derivatives go; NaN where `value` is NaN, 0 where it is minus infinity.
+ * \param linear Numbers \f$t_k\f$, one for each direction: the function is then \f$\sum_k (\ell[r_k, r_k] + t_k\,\ell[r_k])\f$;
+ *   null for none.
  */
 LAPLACE_HD void break_point_positions_log_density_third(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                                         const break_point_directions& along, double value, const double* first,
-                                                        const double* second, double* work, const break_point_gradient& out) {
+                                                        const double* second, double* work, const break_point_gradient& out,
+                                                        const double* linear = nullptr) {
   auto* d = reinterpret_cast<detail::break_point_mean_direction*>(
       work + (11 + 4 * static_cast<std::size_t>(along.n_directions)) * (static_cast<std::size_t>(u.n_rows) + 1));
-  detail::break_point_positions_third<true>(u, nodes, per_panel, along, value, first, second, work, d, out);
+  detail::break_point_positions_third<true>(u, nodes, per_panel, along, value, first, second, work, d, out, linear);
 }
 
 /**
@@ -344,13 +356,14 @@ LAPLACE_HD void break_point_positions_log_density_third(const break_point_subjec
  * \param second Its second derivative twice along each direction.
  * \param work Scratch of length break_point_positions_third_work_size() with no rows.
  * \param out Where the derivatives go; `y` and `variance` are not written.
+ * \param linear As in break_point_positions_log_density_third().
  */
 LAPLACE_HD void break_point_positions_log_order_probability_third(const break_point_subject& u, const break_point_nodes* nodes,
                                                                   int per_panel, const break_point_directions& along, double value,
                                                                   const double* first, const double* second, double* work,
-                                                                  const break_point_gradient& out) {
+                                                                  const break_point_gradient& out, const double* linear = nullptr) {
   auto* d = reinterpret_cast<detail::break_point_mean_direction*>(work);
-  detail::break_point_positions_third<false>(u, nodes, per_panel, along, value, first, second, work, d, out);
+  detail::break_point_positions_third<false>(u, nodes, per_panel, along, value, first, second, work, d, out, linear);
 }
 
 }  // namespace laplace::engine

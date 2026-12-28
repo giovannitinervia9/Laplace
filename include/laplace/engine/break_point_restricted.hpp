@@ -108,6 +108,40 @@ class restricted_likelihood {
     const double V = evaluate(theta, gradient, kept_);
     return std::isfinite(V) || !std::isfinite(kept_.value) ? V : evaluate(theta, gradient, first_);
   }
+  // The second derivatives of the last value in the searched entries, by rows. Along entry a the integrated coefficients
+  // move by their column of D; with m_a that direction in all the entries, r_k the columns of the root R of the inverse of
+  // H and T the vector of the derivatives of tr(R' H R),
+  //   V_ab = M[m_a, m_b] + (sum_k (M[m_a, m_b, r_k, r_k] - T(r_k) M[m_a, m_b, r_k]) - sum_kl M[m_a, r_k, r_l] M[m_b, r_k, r_l]) / 2.
+  bool curvature(vec& G) {
+    const std::size_t A = static_cast<std::size_t>(c_.n_outer()), p = integrated_.size(), n = searched_.size(), pp = p * (p + 1) / 2;
+    if (!has_last_) return false;
+    vec star(p, 0.0), third(A * pp), pair(A * A), E(A * n, 0.0);
+    std::vector<int> coefficients;
+    for (std::size_t i = 0; i < p; ++i) {
+      const std::size_t a = static_cast<std::size_t>(integrated_[i]);
+      coefficients.push_back(integrated_[i] - c_.n_hyperparameters());
+      for (std::size_t k = 0; k < p; ++k) star[k] += root_[i * p + k] * T_[a];
+      std::copy_n(&D_[i * n], n, &E[a * n]);
+    }
+    for (std::size_t o = 0; o < n; ++o) E[static_cast<std::size_t>(searched_[o]) * n + o] = 1.0;
+    if (!c_.fourth_derivatives(as_view(u_), coefficients, root_, star, third.data(), pair.data())) return false;
+    vec along(n * pp, 0.0), half(A * n, 0.0);
+    for (std::size_t a = 0; a < A; ++a)
+      for (std::size_t o = 0; o < n; ++o) {
+        for (std::size_t k = 0; k < pp; ++k) along[o * pp + k] += E[a * n + o] * third[a * pp + k];
+        for (std::size_t b = 0; b < A; ++b) half[a * n + o] += (H_[a * A + b] + 0.5 * pair[a * A + b]) * E[b * n + o];
+      }
+    G.assign(n * n, 0.0);
+    for (std::size_t o = 0; o < n; ++o)
+      for (std::size_t q = 0; q <= o; ++q) {
+        double s = 0.0;
+        for (std::size_t a = 0; a < A; ++a) s += E[a * n + o] * half[a * n + q];
+        for (std::size_t k = 0, h = 0; k < p; ++k)
+          for (std::size_t l = 0; l <= k; ++l, ++h) s -= (k == l ? 0.5 : 1.0) * along[o * pp + h] * along[q * pp + h];
+        G[o * n + q] = G[q * n + o] = s;
+      }
+    return true;
+  }
   // The place with the lowest value so far, and that value.
   const vec& lowest_at() const { return kept_.u; }
   double lowest_value() const { return kept_.value; }
@@ -324,6 +358,7 @@ class restricted_likelihood {
     std::vector<int> coefficients;
     for (const int a : integrated_) coefficients.push_back(a - c_.n_hyperparameters());
     if (!c_.third_derivatives(as_view(x), coefficients, root_, T.data())) return fail();
+    T_ = T;
 
     vec U(p * n, 0.0);
     for (std::size_t j = 0; j < p; ++j) {
@@ -375,8 +410,9 @@ class restricted_likelihood {
   bool sweep(const vec& x, vec& J, vec& C) {
     const std::size_t A = static_cast<std::size_t>(c_.n_outer());
     const std::size_t p = integrated_.size();
-    vec H(A * A);
-    if (!c_.second_derivatives(as_view(x), H.data())) return false;
+    H_.resize(A * A);
+    const vec& H = H_;
+    if (!c_.second_derivatives(as_view(x), H_.data())) return false;
     J.assign(p * A, 0.0);
     for (std::size_t k = 0; k < p; ++k)
       for (std::size_t i = 0; i < p; ++i)
@@ -407,6 +443,7 @@ class restricted_likelihood {
   double keep_share_ = 0.25;
   start_place kept_, first_;
   vec u_, R_, root_, D_;
+  vec H_, T_;  // of the last evaluation: second derivatives in every entry, derivatives of tr(R' H R)
   double log_det_R_ = 0.0;
   double half_log_det_ = 0.0;
   bool has_last_ = false;

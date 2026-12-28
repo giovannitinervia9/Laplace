@@ -1949,25 +1949,6 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     }
   }
 
-  const auto compute_G = [&](rl_type& rl, const vec& theta, const vec& S) {
-    const std::size_t n = theta.size();
-    vec G(n * n, 0.0);
-    if (n == 0) return G;
-    vec g_up, g_dn;
-    for (std::size_t i = 0; i < n; ++i) {
-      const double h = 0.05 * S[i];
-      vec th = theta;
-      th[i] = theta[i] + h;
-      (void)rl.value_gradient(th, g_up);
-      th[i] = theta[i] - h;
-      (void)rl.value_gradient(th, g_dn);
-      for (std::size_t j = 0; j < n; ++j) G[i * n + j] = (g_up[j] - g_dn[j]) / (2.0 * h);
-    }
-    for (std::size_t i = 0; i < n; ++i)
-      for (std::size_t j = i + 1; j < n; ++j) G[i * n + j] = G[j * n + i] = 0.5 * (G[i * n + j] + G[j * n + i]);
-    return G;
-  };
-
   // Without an end of the search the estimates stay those of maximum likelihood.
   const auto give_up = [&](const std::string& reason) {
     out = *ml;
@@ -1990,13 +1971,12 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     rl_type rl(c, I, O, o.keep_share);
     if (!rl.begin(res.u)) break;
     const std::size_t n = O.size();
-    const vec S = scale_for(O);
     vec theta_here(n), g_here;
     for (std::size_t i = 0; i < n; ++i) theta_here[i] = res.u[static_cast<std::size_t>(O[i])];
     const double V_here = rl.value_gradient(theta_here, g_here);
     if (!std::isfinite(V_here)) break;
-    const vec G = compute_G(rl, theta_here, S);
-    (void)rl.value_gradient(theta_here, g_here);
+    vec G;
+    if (!rl.curvature(G)) break;
 
     std::vector<int> new_limits;
     for (std::size_t idx = 0; idx < n; ++idx) {
@@ -2051,10 +2031,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   vec G(n * n, 0.0);
   if (rl.begin(res.u)) {
     V_final = rl.value_gradient(theta_final, g_final);
-    if (std::isfinite(V_final) && n > 0) {
-      G = compute_G(rl, theta_final, scale_for(O));
-      V_final = rl.value_gradient(theta_final, g_final);
-    }
+    if (std::isfinite(V_final) && n > 0) (void)rl.curvature(G);
   }
 
   if (!std::isfinite(V_final)) return give_up("at the end of its search it cannot be computed again.");

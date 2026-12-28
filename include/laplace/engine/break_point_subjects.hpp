@@ -5,6 +5,7 @@
 // (laplace::engine). Host only.
 
 #include <laplace/distrib/gaussian1.hpp>
+#include <laplace/engine/break_point_positions_fourth.hpp>
 #include <laplace/engine/break_point_positions_third.hpp>
 #include <laplace/engine/break_point_nodes.hpp>
 #include <laplace/engine/break_point_weighted_points.hpp>
@@ -548,13 +549,8 @@ class break_point_subjects {
   bool third_derivatives(const optimizers::optimizer_point& u, const std::vector<int>& coefficients, const std::vector<double>& directions,
                          double* T) {
     if (options_.route != break_point_route::merged_histories) return false;
-    const std::size_t A = static_cast<std::size_t>(n_outer()), p = coefficients.size(), m = p == 0 ? 0 : directions.size() / p;
-    if (second_at_.size() != A || !std::equal(second_at_.begin(), second_at_.end(), u.data()))
-      detail_break_point_subjects::refuse("second_derivatives() at the same point comes before the third derivatives");
-    vec moves(m * static_cast<std::size_t>(view().n_global), 0.0);
-    for (std::size_t i = 0; i < p; ++i)
-      for (std::size_t k = 0; k < m; ++k)
-        moves[k * static_cast<std::size_t>(view().n_global) + static_cast<std::size_t>(coefficients[i])] = directions[i * m + k];
+    const std::size_t A = static_cast<std::size_t>(n_outer()), m = coefficients.empty() ? 0 : directions.size() / coefficients.size();
+    const vec moves = moves_along(u, coefficients, directions, m);
     vec d1(hyper_.size());
     for (std::size_t a = 0; a < d1.size(); ++a) d1[a] = hyper_[a].map.inverse_d1(u(a));
     run(u, [&](worker& w, int g) { subject_third_derivatives(w, g, d1.data(), moves, static_cast<int>(m)); });
@@ -562,6 +558,46 @@ class break_point_subjects {
       T[a] = 0.0;
       for (std::size_t i = 0; i < subjects_.size(); ++i) T[a] -= subject_gradient_[i * A + a];
     }
+    return true;
+  }
+
+  /**
+   * \brief Fourth derivatives of the value, twice along each of the directions \f$r_k\f$ of third_derivatives(), and the
+   *        third derivatives with two of them.
+   *
+   * With \f$M\f$ the value, \f$a\f$ and \f$b\f$ entries of `u` and \f$t_k\f$ numbers. The changes of the prior law and of
+   * the rows along the entries are directions of break_point_positions_log_density_fourth(), and to the pairs of entries
+   * the function adds their second derivatives, as second_derivatives() does.
+   * \param u Outer vector, the one of the last call of second_derivatives().
+   * \param coefficients Positions of the coefficients among the global coordinates.
+   * \param directions By rows, one for each of `coefficients`: its change along every direction.
+   * \param star The numbers \f$t_k\f$, one for each direction.
+   * \param third Output, \f$M[a, r_k, r_l]\f$, \f$k \ge l\f$, at \f$a\, m(m+1)/2 + k(k+1)/2 + l\f$, with \f$m\f$ directions.
+   * \param pair Output, n_outer() by n_outer(): \f$\sum_k (M[a, b, r_k, r_k] - t_k\, M[a, b, r_k])\f$.
+   * \return Whether the route has them; by weighted points nothing is written.
+   */
+  bool fourth_derivatives(const optimizers::optimizer_point& u, const std::vector<int>& coefficients, const std::vector<double>& directions,
+                          const std::vector<double>& star, double* third, double* pair) {
+    if (options_.route != break_point_route::merged_histories) return false;
+    const std::size_t A = static_cast<std::size_t>(n_outer()), m = star.size(), mm = m * (m + 1) / 2;
+    const vec moves = moves_along(u, coefficients, directions, m);
+    vec d1(hyper_.size()), d2(hyper_.size());
+    for (std::size_t a = 0; a < d1.size(); ++a) d1[a] = hyper_[a].map.inverse_d1(u(a)), d2[a] = hyper_[a].map.inverse_d2(u(a));
+    std::vector<vec> thirds(subjects_.size()), pairs(subjects_.size());
+    run(u, [&](worker& w, int g) {
+      subject_fourth_derivatives(w, g, d1.data(), d2.data(), moves, star, thirds[static_cast<std::size_t>(g)], pairs[static_cast<std::size_t>(g)]);
+    });
+    std::fill(third, third + A * mm, 0.0);
+    std::fill(pair, pair + A * A, 0.0);
+    for (std::size_t g = 0; g < subjects_.size(); ++g) {
+      const auto& entry = seconds_[g].entry;
+      for (std::size_t i = 0, q = 0; i < entry.size(); ++i) {
+        for (std::size_t k = 0; k < mm; ++k) third[entry[i] * mm + k] -= thirds[g][i * mm + k];
+        for (std::size_t j = 0; j <= i; ++j, ++q) pair[entry[i] * A + entry[j]] -= pairs[g][q];
+      }
+    }
+    for (std::size_t a = 0; a < A; ++a)
+      for (std::size_t b = 0; b < a; ++b) pair[b * A + a] = pair[a * A + b];
     return true;
   }
 
@@ -594,6 +630,16 @@ class break_point_subjects {
 
  private:
   using vec = std::vector<double>;
+  // The change of every global coordinate along each of m directions, one direction after another.
+  vec moves_along(const optimizers::optimizer_point& u, const std::vector<int>& coefficients, const vec& directions, std::size_t m) const {
+    if (second_at_.size() != static_cast<std::size_t>(n_outer()) || !std::equal(second_at_.begin(), second_at_.end(), u.data()))
+      detail_break_point_subjects::refuse("second_derivatives() at the same point comes before the derivatives of higher order");
+    const std::size_t G = static_cast<std::size_t>(view().n_global);
+    vec moves(m * G, 0.0);
+    for (std::size_t i = 0; i < coefficients.size(); ++i)
+      for (std::size_t k = 0; k < m; ++k) moves[k * G + static_cast<std::size_t>(coefficients[i])] = directions[i * m + k];
+    return moves;
+  }
   using law_type = detail_break_point_subjects::subject_law;
 
   struct subject {
@@ -1576,19 +1622,19 @@ class break_point_subjects {
   // The directions of subject g: what each outer entry changes in the mean and the covariance of its effects and in
   // its linear predictors.
   // Every entry that the subject reads is a direction, and the time grows with the square of their number.
-  void subject_second_derivatives(worker& w, int g, const double* map_d1, const double* map_d2, subject_second& out) {
+  struct subject_directions {
+    std::vector<std::size_t> entry;
+    vec mean, covariance, eta;      // one direction after another
+    vec y, variance, change, bend;  // change: of the standard deviation; bend: for each pair, its second derivative
+  };
+  subject_directions directions_of(const worker& w, const subject& s, int g, const law_changes& c) const {
     const row_model_view& M = view();
-    const subject& s = subjects_[static_cast<std::size_t>(g)];
-    if (s.n_rows == 0) return;
-    const law_type law = law_of(s, w);
-    out.finite = false;
-    if (s.nodes.empty() || !gaussian_law(w, law)) return;
+    subject_directions out;
     const std::size_t A = static_cast<std::size_t>(n_outer()), H0 = hyper_.size(), R = static_cast<std::size_t>(M.R);
     const std::size_t n = static_cast<std::size_t>(s.n_rows), nl = static_cast<std::size_t>(n_law_);
     const std::size_t p0 = w.mean.size(), P = w.covariance.size();
     vec mean(A * p0, 0.0), covariance(A * P, 0.0), eta(A * n * R, 0.0);
     std::vector<char> reads(A, 0);
-    const law_changes c = changes_of_law(s, w, law, map_d1, map_d2);
     for (std::size_t a = 0; a < H0; ++a) {
       for (std::size_t e = 0, i = 0; e < static_cast<std::size_t>(dim_); ++e) {
         if (fixed_[e]) continue;
@@ -1623,14 +1669,54 @@ class break_point_subjects {
     for (std::size_t a = 0; a < A; ++a)
       if (reads[a] != 0) out.entry.push_back(a);
     const std::size_t m = out.entry.size();
-    out.value.assign(m * (m + 1) / 2, 0.0);
     for (std::size_t i = 0; i < m; ++i) {  // the entries that the subject reads, one after another
       const std::size_t a = out.entry[i];
       std::copy_n(mean.begin() + static_cast<std::ptrdiff_t>(a * p0), p0, mean.begin() + static_cast<std::ptrdiff_t>(i * p0));
       std::copy_n(covariance.begin() + static_cast<std::ptrdiff_t>(a * P), P, covariance.begin() + static_cast<std::ptrdiff_t>(i * P));
       std::copy_n(eta.begin() + static_cast<std::ptrdiff_t>(a * n * R), n * R, eta.begin() + static_cast<std::ptrdiff_t>(i * n * R));
     }
-    const std::size_t mean_at = static_cast<std::size_t>(terms_[0].predictor);
+    mean.resize(m * p0), covariance.resize(m * P), eta.resize(m * n * R);
+    out.mean = std::move(mean), out.covariance = std::move(covariance), out.eta = std::move(eta);
+    return out;
+  }
+  // What the directions change in the rows, at the predictors in w.
+  template <class Rows>
+  void directions_of_rows(const worker& w, const subject& s, const Rows& rows, subject_directions& out) const {
+    const std::size_t n = static_cast<std::size_t>(s.n_rows), R = static_cast<std::size_t>(view().R), m = out.entry.size();
+    out.y.assign(m * n, 0.0), out.variance.assign(m * n, 0.0), out.change.assign(m * n, 0.0);
+    out.bend.assign(m * (m + 1) / 2 * n, 0.0);
+    for (std::size_t k = 0; k < n; ++k) {
+      const auto sd = rows.parameter(s.by_z[k], w.offset.data() + static_cast<std::size_t>(s.by_z[k]) * R, 1);
+      const auto bend = [&](std::size_t r, std::size_t t) {
+        return sd.d2[packed_pair(static_cast<int>(std::min(r, t)), static_cast<int>(std::max(r, t)), static_cast<int>(R))];
+      };
+      for (std::size_t i = 0; i < m; ++i) {
+        const double* d = &out.eta[(i * n + k) * R];
+        for (std::size_t r = 0; r < R; ++r) out.change[i * n + k] += sd.d1[r] * d[r];
+        out.y[i * n + k] = -d[static_cast<std::size_t>(terms_[0].predictor)];
+        out.variance[i * n + k] = 2.0 * sd.v * out.change[i * n + k];
+      }
+      for (std::size_t i = 0, q = 0; i < m; ++i)
+        for (std::size_t j = 0; j <= i; ++j, ++q) {
+          double t = out.change[i * n + k] * out.change[j * n + k];
+          for (std::size_t r = 0; r < R; ++r)
+            for (std::size_t l = 0; l < R; ++l) t += sd.v * out.eta[(i * n + k) * R + r] * bend(r, l) * out.eta[(j * n + k) * R + l];
+          out.bend[q * n + k] = 2.0 * t;
+        }
+    }
+  }
+
+  void subject_second_derivatives(worker& w, int g, const double* map_d1, const double* map_d2, subject_second& out) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    if (s.n_rows == 0) return;
+    const law_type law = law_of(s, w);
+    out.finite = false;
+    if (s.nodes.empty() || !gaussian_law(w, law)) return;
+    const law_changes c = changes_of_law(s, w, law, map_d1, map_d2);
+    subject_directions a = directions_of(w, s, g, c);
+    const std::size_t n = static_cast<std::size_t>(s.n_rows), p0 = w.mean.size(), P = w.covariance.size(), m = a.entry.size();
+    out.entry = a.entry;
+    out.value.assign(m * (m + 1) / 2, 0.0);
     w.d_y.resize(n);
     w.d_variance.resize(n);
     w.d_mean.resize(p0);
@@ -1638,19 +1724,11 @@ class break_point_subjects {
     with_rows(s, [&]<class Rows>(const Rows& rows) {
       if constexpr (Rows::gaussian) {
         histories_rows(s, rows, w);
-        vec y(m * n), variance(m * n), change(m * n), second(m * (m + 1) / 2);  // change: of the standard deviation
-        std::vector<decltype(rows.parameter(0, w.offset.data(), 1))> sd;
-        for (std::size_t k = 0; k < n; ++k) sd.push_back(rows.parameter(s.by_z[k], w.offset.data() + static_cast<std::size_t>(s.by_z[k]) * R, 1));
-        for (std::size_t i = 0; i < m; ++i)
-          for (std::size_t k = 0; k < n; ++k) {
-            const double* d = &eta[(i * n + k) * R];
-            for (std::size_t r = 0; r < R; ++r) change[i * n + k] += sd[k].d1[r] * d[r];
-            y[i * n + k] = -d[mean_at];
-            variance[i * n + k] = 2.0 * sd[k].v * change[i * n + k];
-          }
+        directions_of_rows(w, s, rows, a);
+        vec second(m * (m + 1) / 2);
         break_point_nodes nodes[2];
         const break_point_subject b = positions_subject(s, w, nodes);
-        const break_point_directions along{static_cast<int>(m), mean.data(), covariance.data(), y.data(), variance.data()};
+        const break_point_directions along{static_cast<int>(m), a.mean.data(), a.covariance.data(), a.y.data(), a.variance.data()};
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         vec work(break_point_positions_second_work_size(s.n_rows, static_cast<int>(m)));
         const auto add = [&](double sign, double value) {
@@ -1660,9 +1738,9 @@ class break_point_subjects {
           part.first.assign(m, 0.0);
           for (std::size_t i = 0; i < m; ++i) {
             double f = 0.0;
-            for (std::size_t e = 0; e < p0; ++e) f += w.d_mean[e] * mean[i * p0 + e];
-            for (std::size_t e = 0; e < P; ++e) f += w.d_covariance[e] * covariance[i * P + e];
-            for (std::size_t k = 0; sign > 0.0 && k < n; ++k) f += w.d_y[k] * y[i * n + k] + w.d_variance[k] * variance[i * n + k];
+            for (std::size_t e = 0; e < p0; ++e) f += w.d_mean[e] * a.mean[i * p0 + e];
+            for (std::size_t e = 0; e < P; ++e) f += w.d_covariance[e] * a.covariance[i * P + e];
+            for (std::size_t k = 0; sign > 0.0 && k < n; ++k) f += w.d_y[k] * a.y[i * n + k] + w.d_variance[k] * a.variance[i * n + k];
             part.first[i] = f;
           }
           for (std::size_t q = 0; q < second.size(); ++q) out.value[q] += sign * second[q];
@@ -1671,22 +1749,8 @@ class break_point_subjects {
         };
         double v = break_point_positions_log_density_second(b, nodes, points_per_panel, along, work.data(), d, second.data());
         add(1.0, v);
-        for (std::size_t k = 0; k < n; ++k) {
-          vec bend(R * R);
-          for (std::size_t r = 0; r < R; ++r)
-            for (std::size_t t = 0; t < R; ++t)
-              bend[r * R + t] = sd[k].d2[packed_pair(static_cast<int>(std::min(r, t)), static_cast<int>(std::max(r, t)), static_cast<int>(R))];
-          for (std::size_t i = 0, q = 0; i < m; ++i) {
-            const double* di = &eta[(i * n + k) * R];
-            for (std::size_t j = 0; j <= i; ++j, ++q) {
-              const double* dj = &eta[(j * n + k) * R];
-              double t = change[i * n + k] * change[j * n + k];
-              for (std::size_t r = 0; r < R; ++r)
-                for (std::size_t l = 0; l < R; ++l) t += sd[k].v * di[r] * bend[r * R + l] * dj[l];
-              out.value[q] += 2.0 * w.d_variance[k] * t;
-            }
-          }
-        }
+        for (std::size_t q = 0; q < second.size(); ++q)
+          for (std::size_t k = 0; k < n; ++k) out.value[q] += w.d_variance[k] * a.bend[q * n + k];
         if (ordered_) {
           const double order = break_point_positions_log_order_probability_second(b, nodes, points_per_panel, along, work.data(), d, second.data());
           v -= order;
@@ -1697,23 +1761,30 @@ class break_point_subjects {
     });
   }
 
-  // `moves` has the change of every global coordinate along each of the m directions, one direction after another. The
-  // result goes where the gradient of the subject goes.
-  void subject_third_derivatives(worker& w, int g, const double* map_d1, const vec& moves, int directions) {
-    const row_model_view& M = view();
-    const subject& s = subjects_[static_cast<std::size_t>(g)];
-    const std::size_t A = static_cast<std::size_t>(n_outer()), H0 = hyper_.size(), m = static_cast<std::size_t>(directions);
-    double* out = &subject_gradient_[static_cast<std::size_t>(g) * A];
-    std::fill(out, out + A, 0.0);
-    if (s.n_rows == 0) return;
-    const law_type law = law_of(s, w);
-    const subject_second& known = seconds_[static_cast<std::size_t>(g)];
-    if (!known.finite || !gaussian_law(w, law)) {
-      std::fill(out, out + A, std::numeric_limits<double>::quiet_NaN());
-      return;
+  // The first and second derivatives of a part of the log-density along the directions of `moves`, from those in the
+  // entries: the first, the second in each entry and each direction, by rows, and the second among directions, packed.
+  void along_moves(const subject_second& known, const typename subject_second::part& part, const vec& moves, std::size_t m, vec& first,
+                   vec& mixed, vec& second) const {
+    const std::size_t entries = known.entry.size(), H0 = hyper_.size(), G = static_cast<std::size_t>(view().n_global);
+    const auto move = [&](std::size_t k, std::size_t i) { return known.entry[i] < H0 ? 0.0 : moves[k * G + known.entry[i] - H0]; };
+    first.assign(m, 0.0), mixed.assign(entries * m, 0.0), second.assign(m * (m + 1) / 2, 0.0);
+    for (std::size_t k = 0; k < m; ++k) {
+      for (std::size_t i = 0, q = 0; i < entries; ++i) {
+        first[k] += move(k, i) * part.first[i];
+        for (std::size_t j = 0; j <= i; ++j, ++q) {
+          mixed[i * m + k] += move(k, j) * part.second[q];
+          if (j < i) mixed[j * m + k] += move(k, i) * part.second[q];
+        }
+      }
+      for (std::size_t l = 0; l <= k; ++l)
+        for (std::size_t i = 0; i < entries; ++i) second[k * (k + 1) / 2 + l] += move(k, i) * mixed[i * m + l];
     }
-    const std::size_t n = static_cast<std::size_t>(s.n_rows), p0 = w.mean.size(), entries = known.entry.size();
-    vec mean(m * p0, 0.0), y(m * n, 0.0);
+  }
+  // What the directions of `moves` change in the mean of the effects and in the responses of the subject.
+  void moves_of(const subject& s, int g, const vec& moves, std::size_t m, std::size_t p0, vec& mean, vec& y) const {
+    const row_model_view& M = view();
+    const std::size_t n = static_cast<std::size_t>(s.n_rows);
+    mean.assign(m * p0, 0.0), y.assign(m * n, 0.0);
     for (std::size_t k = 0; k < m; ++k) {
       const double* c = &moves[k * static_cast<std::size_t>(M.n_global)];
       const auto shift = [&](int effect, double value) { mean[k * p0 + static_cast<std::size_t>(state_[static_cast<std::size_t>(effect)])] += value; };
@@ -1734,18 +1805,30 @@ class break_point_subjects {
       for (const auto& t : terms_[0].constants)
         shift(n_effects_ + t.effect, (t.value.empty() ? 1.0 : t.value[static_cast<std::size_t>(g)]) * c[t.coefficient]);
     }
-    // Along the directions, from the second derivatives in the entries.
+  }
+
+  // `moves` has the change of every global coordinate along each of the m directions, one direction after another. The
+  // result goes where the gradient of the subject goes.
+  void subject_third_derivatives(worker& w, int g, const double* map_d1, const vec& moves, int directions) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    const std::size_t A = static_cast<std::size_t>(n_outer()), m = static_cast<std::size_t>(directions);
+    double* out = &subject_gradient_[static_cast<std::size_t>(g) * A];
+    std::fill(out, out + A, 0.0);
+    if (s.n_rows == 0) return;
+    const law_type law = law_of(s, w);
+    const subject_second& known = seconds_[static_cast<std::size_t>(g)];
+    if (!known.finite || !gaussian_law(w, law)) {
+      std::fill(out, out + A, std::numeric_limits<double>::quiet_NaN());
+      return;
+    }
+    const std::size_t n = static_cast<std::size_t>(s.n_rows), p0 = w.mean.size();
+    vec mean, y;
+    moves_of(s, g, moves, m, p0, mean, y);
     const auto along_directions = [&](const auto& part, vec& first, vec& second) {
-      first.assign(m, 0.0);
+      vec mixed, all;
+      along_moves(known, part, moves, m, first, mixed, all);
       second.assign(m, 0.0);
-      for (std::size_t k = 0; k < m; ++k)
-        for (std::size_t i = 0, q = 0; i < entries; ++i) {
-          const auto move = [&](std::size_t e) {
-            return known.entry[e] < H0 ? 0.0 : moves[k * static_cast<std::size_t>(M.n_global) + known.entry[e] - H0];
-          };
-          first[k] += move(i) * part.first[i];
-          for (std::size_t j = 0; j <= i; ++j, ++q) second[k] += (i == j ? 1.0 : 2.0) * move(i) * move(j) * part.second[q];
-        }
+      for (std::size_t k = 0; k < m; ++k) second[k] = all[k * (k + 1) / 2 + k];
     };
     w.d_y.resize(n);
     w.d_variance.resize(n);
@@ -1769,6 +1852,82 @@ class break_point_subjects {
         break_point_positions_log_order_probability_third(b, nodes, points_per_panel, along, known.parts[1].value, first.data(), second.data(), work.data(), d);
         histories_law_gradient(w, law, s.n_theta);
         add_derivatives(w, g, map_d1, -1.0, 0, out);
+      }
+    });
+  }
+
+  // Of the log-density of subject g, in the pairs of entries of seconds_[g]: `pair` is the sum over the directions of the
+  // fourth derivatives twice along each, less the third ones along the sum of star_k times the directions; `third` has
+  // the third derivatives in one entry and along two directions, one entry after another.
+  void subject_fourth_derivatives(worker& w, int g, const double* map_d1, const double* map_d2, const vec& moves, const vec& star,
+                                  vec& third, vec& pair) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    if (s.n_rows == 0) return;
+    const law_type law = law_of(s, w);
+    const subject_second& known = seconds_[static_cast<std::size_t>(g)];
+    const std::size_t m = star.size(), mm = m * (m + 1) / 2, e = known.entry.size(), pairs = e * (e + 1) / 2;
+    third.assign(e * mm, 0.0), pair.assign(pairs, 0.0);
+    if (!known.finite || !gaussian_law(w, law)) {
+      std::fill(pair.begin(), pair.end(), std::numeric_limits<double>::quiet_NaN());
+      return;
+    }
+    const law_changes c = changes_of_law(s, w, law, map_d1, map_d2);
+    subject_directions a = directions_of(w, s, g, c);
+    const std::size_t n = static_cast<std::size_t>(s.n_rows), p0 = w.mean.size();
+    vec mean, y;
+    moves_of(s, g, moves, m, p0, mean, y);
+    w.d_y.resize(n);
+    w.d_variance.resize(n);
+    w.d_mean.resize(p0);
+    w.d_covariance.resize(w.covariance.size());
+    with_rows(s, [&]<class Rows>(const Rows& rows) {
+      if constexpr (Rows::gaussian) {
+        histories_rows(s, rows, w);
+        directions_of_rows(w, s, rows, a);
+        break_point_nodes nodes[2];
+        const break_point_subject b = positions_subject(s, w, nodes);
+        const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
+        const int free = static_cast<int>(e), repeated = static_cast<int>(m);
+        vec work(std::max(break_point_positions_fourth_work_size(s.n_rows, free, repeated), break_point_positions_third_work_size(s.n_rows, repeated)));
+        vec first, mixed, second, twice(m), linear(m), three(e * mm), star3(pairs), four(pairs);
+        for (std::size_t k = 0; k < m; ++k) linear[k] = -star[k];
+        const auto add = [&](double sign) {
+          const auto& part = known.parts[sign > 0.0 ? 0 : 1];
+          along_moves(known, part, moves, m, first, mixed, second);
+          for (std::size_t k = 0; k < m; ++k) twice[k] = second[k * (k + 1) / 2 + k];
+          break_point_fourth_input in;
+          in.free = {free, a.mean.data(), a.covariance.data(), a.y.data(), a.variance.data()};
+          in.repeated = {repeated, mean.data(), nullptr, y.data(), nullptr};
+          in.value = part.value;
+          in.first_free = part.first.data();
+          in.first = first.data();
+          in.second_free = mixed.data();
+          in.second = second.data();
+          in.star = star.data();
+          const break_point_fourth_output to{three.data(), star3.data(), four.data()};
+          // The entries move the quantities of the subject in a curved way: their second derivatives, times the gradient
+          // of the function that `pair` differentiates twice.
+          if (sign > 0.0) {
+            break_point_positions_log_density_fourth(b, nodes, points_per_panel, in, work.data(), to);
+            break_point_positions_log_density_third(b, nodes, points_per_panel, in.repeated, part.value, first.data(), twice.data(), work.data(), d, linear.data());
+          } else {
+            break_point_positions_log_order_probability_fourth(b, nodes, points_per_panel, in, work.data(), to);
+            break_point_positions_log_order_probability_third(b, nodes, points_per_panel, in.repeated, part.value, first.data(), twice.data(), work.data(), d, linear.data());
+          }
+          for (std::size_t q = 0; q < third.size(); ++q) third[q] += sign * three[q];
+          for (std::size_t q = 0; q < pairs; ++q) pair[q] += sign * (four[q] - star3[q]);
+          const vec curvature = law_curvature(w, c);
+          for (std::size_t q = 0; q < curvature.size(); ++q) pair[q] += sign * curvature[q];
+        };
+        add(1.0);
+        // The kernel moves the inverse of the variances and its product with the responses, not these, in a straight way.
+        for (std::size_t i = 0, q = 0; i < e; ++i)
+          for (std::size_t j = 0; j <= i; ++j, ++q)
+            for (std::size_t k = 0; k < n; ++k) {
+              const double vi = a.variance[i * n + k] / w.variance[k], vj = a.variance[j * n + k] / w.variance[k];
+              pair[q] += w.d_variance[k] * (a.bend[q * n + k] - 2.0 * vi * vj * w.variance[k]) - w.d_y[k] * (vi * a.y[j * n + k] + vj * a.y[i * n + k]);
+            }
+        if (ordered_) add(-1.0);
       }
     });
   }

@@ -241,8 +241,8 @@ TEST_CASE("fit: the restricted likelihood where the position hardly varies or th
     CHECK(f.criterion().kind == lm::criterion_kind::restricted_likelihood);
     CHECK(std::isnan(coefficient(f, "mu", "intercept", "standard_error")));
   }
-  {  // without an end of its search the estimates are those of maximum likelihood
-    const lm::fitted_model f = fit_of(8, 8, 1023, 1.0);
+  {  // where it cannot be computed at the start of its search, the estimates are those of maximum likelihood
+    const lm::fitted_model f = fit_of(8, 8, 1048, 1.0);
     CHECK(f.certificate().state == lm::certificate_state::not_converged);
     CHECK(f.criterion().kind == lm::criterion_kind::marginal_likelihood);
     CHECK(has(f, "restricted_likelihood_not_computed"));

@@ -111,4 +111,29 @@ struct fitted {
 };
 
 inline bool says(const std::string& text, const std::string& what) { return text.find(what) != std::string::npos; }
+// The largest error of the second derivatives of a restricted likelihood against differences of its gradient, of the
+// fourth order in the step, relative to the roots of the two entries of the diagonal; NaN where there are none.
+template <class Restricted>
+double curvature_error(Restricted& rl, const host_vector& theta) {
+  const std::size_t n = theta.size();
+  host_vector G, g, up, down, up2, down2;
+  if (!std::isfinite(rl.value_gradient(theta, g)) || !rl.curvature(G)) return std::numeric_limits<double>::quiet_NaN();
+  double worst = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto at = [&](double by, host_vector& out) {
+      host_vector x = theta;
+      x[i] += by;
+      (void)rl.value_gradient(x, out);
+    };
+    constexpr double step = 1.6e-2;  // a shorter one shows where the inner search stopped
+    at(step, up), at(-step, down), at(2.0 * step, up2), at(-2.0 * step, down2);
+    for (std::size_t j = 0; j < n; ++j) {
+      const double d = (8.0 * (up[j] - down[j]) - (up2[j] - down2[j])) / (12.0 * step);
+      const double error = std::abs(G[i * n + j] - d) / std::sqrt(std::abs(G[i * n + i] * G[j * n + j]));
+      if (!(error <= worst)) worst = error;
+    }
+  }
+  return worst;
+}
+
 }  // namespace break_point_slopes_test
