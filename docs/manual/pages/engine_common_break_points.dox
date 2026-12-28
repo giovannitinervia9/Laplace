@@ -65,6 +65,10 @@ The status in \ref laplace::engine::common_break_point_status "common_break_poin
 
 The result has no covariance matrix: `spec` holds the model at the final places and shares, which an ordinary fit takes from `x`. The variance of \f$g_k\f$ there is that of the place, except for a place at a limit or not located, or for a jump or `slope_and_jump`.
 
+### One more break-point
+
+\ref laplace::engine::scan_one_more_break_point "scan_one_more_break_point()" takes the problem, the options and the result of the search, and gives the score statistic of every place of one more break-point in a term. Its largest value tests the number of break-points found against one more (\ref engine_break_point_scan "break-point scan").
+
 ### Confidence set of a place
 
 The header `<laplace/engine/common_break_point_interval.hpp>` has \ref laplace::engine::common_break_point_interval_of "common_break_point_interval_of()", which returns the values \f$b\f$ of one place that a statistic does not reject at the level of an \ref laplace::engine::interval_request "interval_request" (\ref engine_intervals "statistics of an interval"). Let \f$M_p(b)\f$ be the lowest \f$F\f$ with that place at \f$b\f$: the coefficients and the other places are searched again, and the numbers that only the marginal criterion moves stay at their estimates. With several break-points the order is kept, so the earlier places are searched below \f$b\f$ and the later ones above it.

@@ -25073,3 +25073,35 @@ On the model itself (12 slots) the scratch route gives the numbers of the stack 
 **Limits.** 4 linear predictors a class; 32 linear predictors, 32 distribution parameters and 8 nodes in all.
 
 **Open.** CUDA was not run. No timing above 32 slots.
+## The score statistic of one more common break-point (2026-12-28)
+
+**What.** `scan_one_more_break_point()` (`engine/common_break_points.hpp`) gives the score statistic of every place of one more break-point in a term whose k >= 1 places find_common_break_points() has found; its largest value tests k against k + 1. `fitted_row_derivatives_of_predictor()` gives what scan_break_points() reads of any fitted model, k = 0 included; the search calls it too, in the place of its own copy of the code.
+
+**How.** The statistic of a place is that of scan_break_points() at the fit with the k places. The working columns of the slopes found are free, so the covariance counts the uncertainty of their places. A place of a kind with a jump has no working column and counts as known. The numbers that only the marginal criterion moves stay at their estimates. The p-value comes from `largest_score_curve_bound()` or `largest_score_normal_draws()`. Refused: changes with different equations, coefficients of the change that vary by row, a penalty with a kink.
+
+**Against the formula of a Gaussian model**, U^2 / J written out in the test with dense algebra: largest difference 1.6e-7 relative to 1 plus the statistic, over five models (two with a slope, one with a jump, and a slope and a jump beside random effects); 6e-14 and 5e-15 beside the random effects. gcc, 1 and 4 threads.
+
+**Size and power at 0.05.** 2000 samples a line (standard error 0.005), z uniform on (0, 10), a change at 6 in the data and one break-point in the model, places searched by the library, 2000 draws, expected information. The Gaussian has standard deviation 1, the Poisson a log link. The second change, where there is one, is at 3.
+
+| Law, kind | rows | change at 6 | change at 3 | curve bound | normal draws |
+|---|---|---|---|---|---|
+| Gaussian, slope | 100 | 0.4 | | 0.044 | 0.053 |
+| Gaussian, slope | 100 | 1 | | 0.043 | 0.050 |
+| Gaussian, slope | 400 | 0.4 | | 0.040 | 0.048 |
+| Poisson, slope | 100 | 0.2 | | 0.032 | 0.035 |
+| Gaussian, jump | 100 | 1 | | | 0.033 |
+| Gaussian, jump | 100 | 2 | | | 0.051 |
+| Gaussian, jump | 400 | 1 | | | 0.035 |
+| Poisson, jump | 100 | 0.7 | | | 0.026 |
+| Gaussian, slope_and_jump | 100 | 1 and 0.3 | | | 0.034 |
+| Gaussian, slope_and_jump | 100 | 2 and 0.6 | | | 0.046 |
+| Gaussian, slope_and_jump | 400 | 1 and 0.3 | | | 0.038 |
+| Gaussian, slope | 100 | 1 | -0.4 | 0.152 | 0.163 |
+| Gaussian, jump | 100 | 2 | 1 | | 0.312 |
+| Gaussian, slope_and_jump | 100 | 2 and 0.6 | 1 and 0.3 | | 0.144 |
+
+**What it says.** In none of these cases does the test reject too often. With a jump, or a slope and a jump, that is not large it rejects less than 0.05: the place counts as known, while the search has chosen it to fit best. No fit failed in the 28000 samples.
+
+**Open.** The time of the scan and of the search was not measured. The size of a bootstrap was not measured.
+
+**Tests.** `tests/engine/test_common_break_point_one_more.cpp`; the two shares on 500 samples are slow. CUDA was not run.

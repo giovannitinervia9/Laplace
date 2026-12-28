@@ -34,6 +34,12 @@ With the observed information of a law that has an estimated scale, \f$J\f$ can 
 
 \ref laplace::engine::places_between_values "places_between_values()" takes `z`, `kind`, existing places `others`, and \ref laplace::engine::break_point_place_options "break_point_place_options", returning \ref laplace::engine::break_point_places "break_point_places". An interval between consecutive distinct sorted values \f$v_m < v_{m+1}\f$ is kept when at least `least_values` distinct values lie on each side and between it and every entry of `others`. Each kept interval yields its midpoint for `jump`, or `places_per_interval` evenly spaced points starting at \f$v_m\f$ for `slope` and `slope_and_jump`. Candidates outside `[lower, upper]` are dropped, `possible` records how many remain, and if `possible` exceeds `limit`, `limit` evenly indexed candidates are returned. \ref laplace::engine::evenly_spaced_places "evenly_spaced_places()" trims `edge_share` of the sorted values from each end and returns `number` evenly spaced places between those endpoints, inclusive. Candidate places, \f$z\f$, `kind`, and the optional design are passed to `scan_break_points()` in \ref laplace::engine::break_point_candidates "break_point_candidates".
 
+### From a fit to the scan
+
+\ref laplace::engine::fitted_row_derivatives_of_predictor "fitted_row_derivatives_of_predictor()" returns what `scan_break_points()` reads of a fitted model: the derivatives of the rows, the second derivatives of the penalties and the coordinates held. It takes the expected information unless the observed one is asked, or the law has no expected information.
+
+When a term already has break-points found by \ref laplace::engine::find_common_break_points "find_common_break_points()" (\ref engine_common_break_points "common break-points"), \ref laplace::engine::scan_one_more_break_point "scan_one_more_break_point()" scans the places of one more. The working columns of the slopes found are among the columns of the model, so \f$J\f$ counts the uncertainty of their places. The place of a `jump` or `slope_and_jump` has no working column and counts as known. The new change has the design of the first one of the term. The function refuses a term whose changes have different equations, or coefficients that vary by row, and a model with a penalty that has a kink.
+
 ### The largest statistic
 
 Two functions compute p-values of \f$\max_c T_c\f$ over usable places when no change exists, both returning \f$1\f$ when no place is usable.
@@ -62,6 +68,27 @@ Empirical size at the \f$5\f$ per cent level was measured on \f$5000\f$ simulate
 | Gaussian `jump` | | \f$0.050\f$ |
 | Poisson `slope` | | \f$0.046\f$ |
 | Poisson `jump` | | \f$0.052\f$ |
+
+Empirical size and power of the test of a second break-point at the \f$5\f$ per cent level, on \f$2000\f$ samples with a change at \f$6\f$, \f$z\f$ uniform on \f$(0, 10)\f$, and one break-point searched in the model (simulation standard error \f$0.005\f$; the Gaussian standard deviation is \f$1\f$, the Poisson link is the logarithm; for `slope_and_jump` the sizes are of the jump and of the slope):
+
+| Model and change | Rows | Size of the change at 6 | Second change, at 3 | Curve bound | Normal draws |
+|---|---|---|---|---|---|
+| Gaussian `slope` | \f$100\f$ | \f$0.4\f$ |  | \f$0.044\f$ | \f$0.053\f$ |
+| Gaussian `slope` | \f$100\f$ | \f$1\f$ |  | \f$0.043\f$ | \f$0.050\f$ |
+| Gaussian `slope` | \f$400\f$ | \f$0.4\f$ |  | \f$0.040\f$ | \f$0.048\f$ |
+| Poisson `slope` | \f$100\f$ | \f$0.2\f$ |  | \f$0.032\f$ | \f$0.035\f$ |
+| Gaussian `jump` | \f$100\f$ | \f$1\f$ |  |  | \f$0.033\f$ |
+| Gaussian `jump` | \f$100\f$ | \f$2\f$ |  |  | \f$0.051\f$ |
+| Gaussian `jump` | \f$400\f$ | \f$1\f$ |  |  | \f$0.035\f$ |
+| Poisson `jump` | \f$100\f$ | \f$0.7\f$ |  |  | \f$0.026\f$ |
+| Gaussian `slope_and_jump` | \f$100\f$ | \f$1\f$ and \f$0.3\f$ |  |  | \f$0.034\f$ |
+| Gaussian `slope_and_jump` | \f$100\f$ | \f$2\f$ and \f$0.6\f$ |  |  | \f$0.046\f$ |
+| Gaussian `slope_and_jump` | \f$400\f$ | \f$1\f$ and \f$0.3\f$ |  |  | \f$0.038\f$ |
+| Gaussian `slope` | \f$100\f$ | \f$1\f$ | \f$-0.4\f$ | \f$0.152\f$ | \f$0.163\f$ |
+| Gaussian `jump` | \f$100\f$ | \f$2\f$ | \f$1\f$ |  | \f$0.312\f$ |
+| Gaussian `slope_and_jump` | \f$100\f$ | \f$2\f$ and \f$0.6\f$ | \f$1\f$ and \f$0.3\f$ |  | \f$0.144\f$ |
+
+A change of kind `jump` or `slope_and_jump` that is not large makes the test reject less often than \f$5\f$ per cent.
 
 ## References
 

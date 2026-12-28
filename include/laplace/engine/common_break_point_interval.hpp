@@ -310,11 +310,7 @@ common_break_point_interval common_break_point_interval_of(const common_break_po
   common_break_point_options<List> opt = options;
   opt.inner.max_iterations = request.iteration_budget;
   problem_meta meta = validate_and_analyze<List>(problem, opt);
-  bool belongs = found.place.size() == problem.terms.size() && found.x.size() == static_cast<std::size_t>(meta.N) &&
-                 found.hyperparameter.size() == problem.hyperparameters.size();
-  for (std::size_t t = 0; belongs && t < problem.terms.size(); ++t)
-    belongs = found.place[t].size() == problem.terms[t].change.size() && found.share[t].size() == found.place[t].size();
-  if (!belongs) throw std::invalid_argument("common_break_point_interval_of: the places found are not those of this problem");
+  search_state start = state_of(problem, meta, found, "common_break_point_interval_of: ");
 
   common_break_point_interval out;
   const bool with_jump = kind != break_point_kind::slope;
@@ -334,13 +330,6 @@ common_break_point_interval common_break_point_interval_of(const common_break_po
 
   search_context<List> ctx(problem, opt, std::move(meta));
   const term_info& ti = ctx.meta.terms[static_cast<std::size_t>(term)];
-  search_state start;
-  for (std::size_t t = 0; t < found.place.size(); ++t) {
-    start.place.insert(start.place.end(), found.place[t].begin(), found.place[t].end());
-    start.share.insert(start.share.end(), found.share[t].begin(), found.share[t].end());
-  }
-  start.x = found.x;
-  start.hyperparameter = found.hyperparameter;
   ctx.keep_known_fits_of(start);
 
   using profile_type = place_profile<List>;
@@ -358,13 +347,10 @@ common_break_point_interval common_break_point_interval_of(const common_break_po
   }
 
   // The lowest F of the model, with this place free too: on the marginal criterion it can be beside the estimate.
-  typename search_context<List>::f_evaluator free_places(ctx);
   search_state low = start;
   const auto settle_from = [&](const search_state& from) {
     low = from;
-    double value = std::numeric_limits<double>::quiet_NaN();
-    if (!free_places.held_fit(low.place, low, value)) return false;
-    if (problem.marginal || &from != &start) (void)ctx.settle(low, value, free_places);
+    if (!ctx.settle_f(low, &from != &start)) return false;
     profile.base = low.objective;
     profile.centre = low.place[static_cast<std::size_t>(profile.idx)];
     return true;

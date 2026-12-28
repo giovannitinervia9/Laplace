@@ -792,6 +792,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_counted_coordinate.cpp
   engine/test_common_break_points_counted.cpp
   engine/test_common_break_points_lowest.cpp
+  engine/test_common_break_point_one_more.cpp
   engine/test_common_break_point_interval.cpp
   engine/test_common_break_point_interval_coverage.cpp
   engine/test_interval_request.cpp

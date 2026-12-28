@@ -44,6 +44,80 @@
 namespace laplace::engine {
 
 /**
+ * \ingroup engine_break_point_scan
+ * \brief What scan_break_points() reads of a fitted model.
+ * \see fitted_row_derivatives_of_predictor()
+ */
+struct fitted_row_derivatives {
+  predictor_row_derivatives rows;  ///< derivatives of the rows in the predictor
+  symmetric_entries penalty;       ///< second derivatives of the penalties
+  std::vector<int> held;           ///< coordinates held, those at a kink of a penalty included
+  row_quantity information = row_quantity::expected_information;  ///< the information used
+};
+
+/**
+ * \ingroup engine_break_point_scan
+ * \brief The derivatives of a fitted model that a scan of the places of one more break-point reads.
+ *
+ * With them scan_break_points() scans a model without break-points, or with some: scan_one_more_break_point() does it for
+ * the places that find_common_break_points() has found.
+ *
+ * \tparam List `distrib_list` of the distributions the model may name.
+ * \param spec Specification of the fitted model.
+ * \param build Builds the model of a specification (and attaches its law).
+ * \param x Its \f$N\f$ coordinates at the fit.
+ * \param penalties Its penalties.
+ * \param hyperparameters Natural values of their hyperparameters, in order.
+ * \param held Coordinates held in the fit.
+ * \param predictor Linear predictor that receives the change.
+ * \param information `row_quantity::expected_information`, replaced by the observed one where the law has none, or
+ *        `row_quantity::observed_information`.
+ * \param curvature Curvature that says which coordinates are at a kink of a penalty.
+ * \return The derivatives, for scan_break_points().
+ * \throws std::invalid_argument as with_row_effects() and row_derivatives_of_predictor().
+ * \see scan_break_points(), scan_one_more_break_point(), \ref engine_break_point_scan
+ */
+template <class List>
+fitted_row_derivatives fitted_row_derivatives_of_predictor(
+    const row_model_spec& spec, const std::function<row_model(const row_model_spec&)>& build, const std::vector<double>& x,
+    const std::vector<penalty_term>& penalties, const std::vector<double>& hyperparameters, const std::vector<int>& held,
+    int predictor, row_quantity information = row_quantity::expected_information,
+    row_curvature curvature = row_curvature::observed_else_expected) {
+  fitted_row_derivatives out;
+  out.information = information;
+  const row_model with_rows = build(with_row_effects(spec, predictor));
+  if (information == row_quantity::expected_information) {
+    try {
+      out.rows = row_derivatives_of_predictor<List>(with_rows, x, information);
+    } catch (const std::invalid_argument&) {
+      out.information = row_quantity::observed_information;
+    }
+  }
+  if (out.information != row_quantity::expected_information)
+    out.rows = row_derivatives_of_predictor<List>(with_rows, x, out.information);
+
+  const int N = static_cast<int>(x.size());
+  const bool kinked = std::any_of(penalties.begin(), penalties.end(), [](const penalty_term& p) {
+    return p.penalty && (p.penalty->kinks() != penalty::penalty_kink_geometry::none || p.penalty->beta_regularity() < 2);
+  });
+  if (!kinked) {
+    const penalty_set all(penalties, hyperparameters, N);
+    out.penalty = penalty_curvature(all, [&](int j) { return x[static_cast<std::size_t>(j)]; }, N);
+    out.held = held;
+  } else {
+    row_model_composite_objective<List, optimizers::sparse_curvature_matrix> objective(build(spec), penalties, hyperparameters,
+                                                                                      curvature, held);
+    optimizers::optimizer_vector xv("laplace::engine::fitted_row_derivatives::x", x.size());
+    for (int j = 0; j < N; ++j) xv(j) = x[static_cast<std::size_t>(j)];
+    factorized_inner_curvature<List> factorized(objective, optimizers::optimizer_point(xv), held);
+    out.penalty = factorized.penalty_curvature();
+    for (int j = 0; j < N; ++j)
+      if (factorized.is_held(j)) out.held.push_back(j);
+  }
+  return out;
+}
+
+/**
  * \ingroup engine_common_break_points
  * \brief Design entries of one break-point change in a common_break_point_term.
  * \see common_break_point_term, find_common_break_points(), \ref engine_common_break_points
@@ -1615,40 +1689,13 @@ struct search_context {
       try {
         const row_model_spec spec_rem =
             with_break_point_columns(problem, unflatten(meta, rem_places), unflatten(meta, zero_s), x0_out);
-        const row_model_spec spec_rows = with_row_effects(spec_rem, ti.predictor);
-        const row_model model_rows = problem.build(spec_rows);
-
-        predictor_row_derivatives rows;
-        if (scan_info == row_quantity::expected_information) {
-          try {
-            rows = row_derivatives_of_predictor<List>(model_rows, x0_out, scan_info);
-          } catch (const std::invalid_argument&) {
-            scan_info = row_quantity::observed_information;
-            rows = row_derivatives_of_predictor<List>(model_rows, x0_out, scan_info);
-          }
-        } else {
-          rows = row_derivatives_of_predictor<List>(model_rows, x0_out, scan_info);
-        }
-
-        const std::vector<int> fit_held = held_for_f(rem_places, none_free);
-        const std::vector<double> h_nat = natural_hyperparameters(problem, st.hyperparameter);
-        symmetric_entries pen_curv;
-        std::vector<int> scan_held;
-        if (!meta.has_kinked) {
-          const penalty_set pset(problem.penalties, h_nat, meta.N);
-          pen_curv = penalty_curvature(pset, [&](int j) { return x0_out[static_cast<std::size_t>(j)]; }, meta.N);
-          scan_held = fit_held;
-        } else {
-          const row_model model_rem = problem.build(spec_rem);
-          row_model_composite_objective<List, optimizers::sparse_curvature_matrix> comp(
-              model_rem, problem.penalties, h_nat, options.inner_curvature, fit_held);
-          optimizers::optimizer_vector xv("laplace::engine::common_bp::scan_x", static_cast<std::size_t>(meta.N));
-          for (int j = 0; j < meta.N; ++j) xv(j) = x0_out[static_cast<std::size_t>(j)];
-          factorized_inner_curvature<List> fic(comp, optimizers::optimizer_point(xv), fit_held);
-          pen_curv = fic.penalty_curvature();
-          for (int j = 0; j < meta.N; ++j)
-            if (fic.is_held(j)) scan_held.push_back(j);
-        }
+        const fitted_row_derivatives fitted = fitted_row_derivatives_of_predictor<List>(
+            spec_rem, problem.build, x0_out, problem.penalties, natural_hyperparameters(problem, st.hyperparameter),
+            held_for_f(rem_places, none_free), ti.predictor, scan_info, options.inner_curvature);
+        const predictor_row_derivatives& rows = fitted.rows;
+        const symmetric_entries& pen_curv = fitted.penalty;
+        const std::vector<int>& scan_held = fitted.held;
+        scan_info = fitted.information;
 
         break_point_candidates cand;
         cand.kind = term.kind;
@@ -2000,6 +2047,16 @@ struct search_context {
     return true;
   }
 
+  // Brings a state to the lowest F near it, the numbers that only the criterion moves held: on the marginal criterion the
+  // places found are the lowest of V and not of F. `moved`: the places are not those of a search.
+  bool settle_f(search_state& st, bool moved = false) {
+    f_evaluator free_places(*this);
+    double value = std::numeric_limits<double>::quiet_NaN();
+    if (!free_places.held_fit(st.place, st, value)) return false;
+    if (problem.marginal || moved) (void)settle(st, value, free_places);
+    return true;
+  }
+
   // Calls inspect(factorized curvature) with the working coordinates `free_working` free, at the values `st`; false when the
   // curvature has no factorization.
   template <class Inspect>
@@ -2194,6 +2251,26 @@ inline row_model_spec with_break_point_columns(const common_break_point_problem&
   return out;
 }
 
+namespace detail_common_break_points {
+// the state at which a search ended; refuses a result of another problem
+inline search_state state_of(const common_break_point_problem& problem, const problem_meta& meta, const common_break_points& found,
+                             const std::string& who) {
+  bool belongs = found.place.size() == problem.terms.size() && found.x.size() == static_cast<std::size_t>(meta.N) &&
+                 found.hyperparameter.size() == problem.hyperparameters.size();
+  for (std::size_t t = 0; belongs && t < problem.terms.size(); ++t)
+    belongs = found.place[t].size() == problem.terms[t].change.size() && found.share[t].size() == found.place[t].size();
+  if (!belongs) throw std::invalid_argument(who + "the places found are not those of this problem");
+  search_state st;
+  for (std::size_t t = 0; t < found.place.size(); ++t) {
+    st.place.insert(st.place.end(), found.place[t].begin(), found.place[t].end());
+    st.share.insert(st.share.end(), found.share[t].begin(), found.share[t].end());
+  }
+  st.x = found.x;
+  st.hyperparameter = found.hyperparameter;
+  return st;
+}
+}  // namespace detail_common_break_points
+
 /**
  * \ingroup engine_common_break_points
  * \brief Whether find_common_break_points() takes these places as the `start` of a term.
@@ -2213,6 +2290,80 @@ inline bool break_point_places_are_admissible(std::vector<double> z, const std::
   std::sort(z.begin(), z.end());
   z.erase(std::unique(z.begin(), z.end()), z.end());
   return detail_common_break_points::admissible_sorted(z, place, least_values);
+}
+
+/**
+ * \ingroup engine_common_break_points
+ * \brief Scans the places of one more break-point in a term whose break-points find_common_break_points() has found.
+ *
+ * The score statistic of every place is that of scan_break_points() at the fit with the places found, whose working columns
+ * are among the columns of the model: the covariance counts the uncertainty of the places of the slopes, but not that of
+ * jumps, which have none, nor of a place at a limit or not located. The numbers that only the marginal criterion moves are
+ * taken as known. The new change has the design of the first one of the term.
+ *
+ * The largest statistic goes to largest_score_curve_bound() or largest_score_normal_draws(). For a bootstrap, call this
+ * function and find_common_break_points() with the same options on the data and on every simulated response, since the
+ * search does not always end at the lowest place.
+ *
+ * \tparam List `distrib_list` of the distributions the model may name.
+ * \param problem The problem given to find_common_break_points().
+ * \param options The options given to it.
+ * \param found What it returned.
+ * \param term Index of the term.
+ * \param place Increasing candidate places; empty: for `slope` evenly_spaced_places(), for the kinds with a jump the middles of
+ *        the intervals between neighbouring values of \f$z\f$, at most `options.places.limit`. Those too near a place found,
+ *        or an end, are left out by `options.places.least_values`.
+ * \return The scan.
+ * \throws std::invalid_argument when the term does not exist; when `found` does not belong to `problem` or has no fit; when no
+ *         place is left; when the changes of the term have different equations or coefficients that vary by row; with a
+ *         penalty that has a kink; and when the model has no scan (with_row_effects()).
+ * \see scan_break_points(), find_common_break_points(), \ref engine_break_point_scan
+ */
+template <class List>
+break_point_scan scan_one_more_break_point(const common_break_point_problem& problem,
+                                           const common_break_point_options<List>& options, const common_break_points& found,
+                                           int term, const std::vector<double>& place = {}) {
+  using namespace detail_common_break_points;
+  const std::string who = "scan_one_more_break_point: ";
+  if (term < 0 || term >= static_cast<int>(problem.terms.size())) throw std::invalid_argument(who + "the term does not exist");
+  const common_break_point_term& bt = problem.terms[static_cast<std::size_t>(term)];
+  if (!bt.same_equation) throw std::invalid_argument(who + "the changes of the term have different equations");
+  search_context<List> ctx(problem, options, validate_and_analyze<List>(problem, options));
+  if (ctx.meta.has_kinked) throw std::invalid_argument(who + "a penalty with a kink has no score statistic");
+  search_state st = state_of(problem, ctx.meta, found, who);
+  if (found.status == common_break_point_status::fit_failed || found.status == common_break_point_status::stopped ||
+      !std::all_of(st.place.begin(), st.place.end(), [](double v) { return std::isfinite(v); }))
+    throw std::invalid_argument(who + "the search of the places did not end with a fit");
+  if (!ctx.settle_f(st)) throw std::invalid_argument(who + "the fit at the places found failed");
+
+  break_point_candidates cand;
+  cand.kind = bt.kind;
+  cand.z = bt.z;
+  ctx.build_candidate_design(term, 0, cand);
+  if (cand.design.empty()) throw std::invalid_argument(who + "the coefficients of the change vary by row, or its parts differ");
+  const term_info& ti = ctx.meta.terms[static_cast<std::size_t>(term)];
+  const auto first = st.place.begin() + ti.offset;
+  const std::vector<double> others(first, first + ti.K);
+  if (place.empty() && bt.kind != break_point_kind::slope) {
+    cand.place = places_between_values(bt.z, break_point_kind::jump, others, options.places).place;
+  } else {
+    for (double c : place.empty() ? evenly_spaced_places(bt.z) : place) {
+      std::vector<double> all = others;
+      all.insert(std::upper_bound(all.begin(), all.end(), c), c);
+      if (admissible_sorted(ti.z_vals, all, options.places.least_values)) cand.place.push_back(c);
+    }
+  }
+  if (cand.place.empty()) throw std::invalid_argument(who + "no place is far enough from those found and from the ends");
+
+  std::vector<char> free_working = ctx.slope_places();
+  for (std::size_t t = 0, idx = 0; t < found.place.size(); ++t)
+    for (std::size_t k = 0; k < found.place[t].size(); ++k, ++idx)
+      if (found.at_limit[t][k] || !found.located[t][k]) free_working[idx] = 0;
+  const fitted_row_derivatives fitted = fitted_row_derivatives_of_predictor<List>(
+      with_break_point_columns(problem, unflatten(ctx.meta, st.place), unflatten(ctx.meta, st.share), st.x), problem.build, st.x,
+      problem.penalties, natural_hyperparameters(problem, st.hyperparameter), ctx.held_for_f(st.place, free_working), ti.predictor,
+      options.scan_information, options.inner_curvature);
+  return scan_break_points(fitted.rows, fitted.penalty, fitted.held, cand);
 }
 
 /**
