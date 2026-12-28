@@ -4,19 +4,19 @@
 \alias{break_point_test}
 \title{Test for the number of break-points}
 \usage{
-break_point_test(f, term = NULL, npsi = NULL, test = NULL)
+break_point_test(object, term = NULL, npsi = NULL, test = NULL)
 }
 \arguments{
-\item{f}{A converged model fitted by \code{\link{laplace}} that contains at least one \code{\link{seg}},
+\item{object}{A converged model fitted by \code{\link{laplace}} that contains at least one \code{\link{seg}},
 \code{\link{jump}}, or \code{\link{jseg}} term. A fit made with
 \code{laplace_control(keep_data = FALSE)} and terms whose break-points change with the groups are refused.}
 
 \item{term}{Character vector naming one or more break-point terms as they appear in the model, such as \code{"mu:seg(x)"},
-or \code{NULL}. If \code{NULL} (the default), every break-point term in \code{f} is tested. Names that are not break-point terms
-of \code{f} are refused.}
+or \code{NULL}. If \code{NULL} (the default), every break-point term in \code{object} is tested. Names that are not break-point terms
+of \code{object} are refused.}
 
 \item{npsi}{Whole numbers \eqn{k} from \code{0} to \eqn{K} (where \eqn{K} is the number of break-points of the term in
-\code{f}) for the null numbers of break-points to test against \eqn{k + 1}, or \code{NULL}. If \code{NULL} (the default), every
+\code{object}) for the null numbers of break-points to test against \eqn{k + 1}, or \code{NULL}. If \code{NULL} (the default), every
 \eqn{k} from \code{0} to \eqn{K - 1} is tested. Passing \code{npsi = K} tests the fitted model against one more break-point
 without refitting.}
 
@@ -37,14 +37,14 @@ Tests the null hypothesis of \eqn{k} break-points against \eqn{k + 1} break-poin
 \code{\link{laplace}}.
 }
 \details{
-For a term that has \eqn{K} break-points in \code{f}, the default tests each \eqn{k = 0, \dots, K - 1}, which gives
+For a term that has \eqn{K} break-points in \code{object}, the default tests each \eqn{k = 0, \dots, K - 1}, which gives
 \eqn{K} rows.
 Whenever \eqn{k < K}, the model is fitted again with \eqn{k} break-points in that term and their positions estimated
 again, while the other terms stay in the model.
 With \eqn{k = 0}, a \code{\link{seg}} or \code{\link{jseg}} term with \code{linear = TRUE} leaves its straight line in the
 equation, whereas a \code{\link{seg}} or \code{\link{jseg}} term with \code{linear = FALSE} and a \code{\link{jump}} term
 leave nothing.
-When \eqn{k = K}, the fitted model \code{f} is tested directly without refitting.
+When \eqn{k = K}, \code{object} itself is tested, and nothing is fitted again.
 
 At each candidate position \eqn{c} for the added break-point, let \eqn{U_c} be the derivative of the log-likelihood of
 the model with \eqn{k} break-points with respect to the coefficients of the added change at \eqn{c}, evaluated where
@@ -78,9 +78,9 @@ m <- laplace_model(
   formula = list(mu ~ 1 + seg(x = speed))
 )
 f <- laplace(model = m, data = cars)
-break_point_test(f = f)
-break_point_test(f = f, npsi = 1)
-break_point_test(f = f, test = bootstrap_test(nsim = 99, seed = 1))
+break_point_test(object = f)
+break_point_test(object = f, npsi = 1)
+break_point_test(object = f, test = bootstrap_test(nsim = 99, seed = 1))
 }
 }
 \references{

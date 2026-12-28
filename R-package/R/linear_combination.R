@@ -32,7 +32,7 @@
 #' When there is more than one combination and `wald` in `@joint` is not `NA`, `print()` shows the joint test under the
 #' table.
 #'
-#' @param f A model fitted by \code{\link{laplace}}. A fit that did not converge is refused.
+#' @param object A model fitted by \code{\link{laplace}}. A fit that did not converge is refused.
 #' @param combinations A list of named numeric vectors, or a single named numeric vector that is treated as a list of
 #'   one. The names inside each vector match names from \code{\link{coef.laplace_fit}} with `all = TRUE` (spaces are
 #'   ignored), and the numbers are the weights; omitted coefficients have weight `0`. List names become row names of
@@ -63,7 +63,7 @@
 #' )
 #' f <- laplace(model = m, data = ChickWeight, outer_criterion = reml())
 #' linear_combination(
-#'   f = f,
+#'   object = f,
 #'   combinations = list(
 #'     "diet 2 - diet 3" = c("mu:Diet2" = 1, "mu:Diet3" = -1),
 #'     "diet 3 - diet 4" = c("mu:Diet3" = 1, "mu:Diet4" = -1)
@@ -71,20 +71,20 @@
 #' )
 #' }
 #' @export
-linear_combination <- function(f, combinations, level = 0.95, covariance = full_covariance()) {
+linear_combination <- function(object, combinations, level = 0.95, covariance = full_covariance()) {
   exact_arguments("linear_combination")
   where <- "`linear_combination()`"
-  check_required(missing(f), "f", where)
+  check_required(missing(object), "object", where)
   check_required(missing(combinations), "combinations", where)
-  check_object(f, fit_class, "f", where, "laplace()")
+  check_object(object, fit_class, "object", where, "laplace()")
   check_number(level, "level", where, lower = 0, upper = 1, closed = FALSE)
   check_object(covariance, covariance_class, "covariance", where, "conditional_covariance()")
-  check_converged(f, where)
-  b <- coef(f, all = TRUE)
+  check_converged(object, where)
+  b <- coef(object, all = TRUE)
   weights <- combination_weights(combinations, b, where)
   used <- colnames(weights)[colSums(weights != 0) > 0]
   v <- matrix(0, length(used), length(used), dimnames = list(used, used))
-  rows <- coefficient_rows(f)
+  rows <- coefficient_rows(object)
   state <- rows$state[match(used, rows$name)]
   if (any(state == "left_out")) {
     stop_laplace(
@@ -94,7 +94,7 @@ linear_combination <- function(f, combinations, level = 0.95, covariance = full_
   }
   free <- used[state != "held"]
   if (length(free) > 0L) {
-    known <- vcov(f, all = !all(free %in% names(coef(f))), covariance = covariance)
+    known <- vcov(object, all = !all(free %in% names(coef(object))), covariance = covariance)
     if (!all(free %in% rownames(known))) {
       stop_laplace(
         "not_applicable", paste0("`conditional_covariance()` has no variance of `", setdiff(free, rownames(known))[1L], "`, which is estimated with the hyperparameters."),

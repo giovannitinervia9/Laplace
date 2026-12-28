@@ -12,7 +12,7 @@ of_w <- function(formula, d) laplace(model = laplace_model(response = w, distrib
 test_that("break_point_test() of a slope is the largest score statistic, one row for each number of break-points", {
   skip_without_library()
   d <- break_data()
-  t <- break_point_test(f = of_y(mu ~ 1 + z + seg(x, npsi = 2), d))
+  t <- break_point_test(object = of_y(mu ~ 1 + z + seg(x, npsi = 2), d))
   expect_identical(t$npsi_null, 0:1)
   expect_identical(t$test, rep("davies_test", 2))
   score <- function(c) {
@@ -24,7 +24,7 @@ test_that("break_point_test() of a slope is the largest score statistic, one row
   places <- seq(stats::quantile(d$x, 0.05), stats::quantile(d$x, 0.95), length.out = 200)
   expect_gt(t$statistic[1], max(vapply(places, score, 0)) - 0.1)
   expect_true(t$p[1] < 1e-10 && t$p[2] > 0.05)
-  one <- break_point_test(f = of_y(mu ~ 1 + z + seg(x), d), npsi = 1)
+  one <- break_point_test(object = of_y(mu ~ 1 + z + seg(x), d), npsi = 1)
   expect_equal(one$statistic, t$statistic[2], tolerance = 1e-6)
 })
 
@@ -32,14 +32,14 @@ test_that("break_point_test() of a jump uses the bootstrap, and refuses what it 
   skip_without_library()
   d <- break_data()
   f <- of_w(mu ~ 1 + jump(x), d)
-  t <- break_point_test(f = f, test = bootstrap_test(nsim = 19, seed = 1))
-  expect_identical(t, break_point_test(f = f, test = bootstrap_test(nsim = 19, seed = 1)))
+  t <- break_point_test(object = f, test = bootstrap_test(nsim = 19, seed = 1))
+  expect_identical(t, break_point_test(object = f, test = bootstrap_test(nsim = 19, seed = 1)))
   expect_equal(t$p, 0.05)
   expect_identical(t$nsim_used, 19L)
-  expect_error(break_point_test(f = f, test = davies_test()), "`davies_test()` is for `seg()` only", fixed = TRUE)
-  expect_error(break_point_test(f = f, npsi = 2), "at most 1", fixed = TRUE)
-  expect_error(break_point_test(f = f, term = "x"), "must be one of `mu:jump(x)`", fixed = TRUE)
-  expect_error(break_point_test(f = of_w(mu ~ 1 + z, d)), "the model has no `seg()`", fixed = TRUE)
+  expect_error(break_point_test(object = f, test = davies_test()), "`davies_test()` is for `seg()` only", fixed = TRUE)
+  expect_error(break_point_test(object = f, npsi = 2), "at most 1", fixed = TRUE)
+  expect_error(break_point_test(object = f, term = "x"), "must be one of `mu:jump(x)`", fixed = TRUE)
+  expect_error(break_point_test(object = of_w(mu ~ 1 + z, d)), "the model has no `seg()`", fixed = TRUE)
   expect_error(bootstrap_test(nsim = 5), "nsim", fixed = TRUE)
 })
 

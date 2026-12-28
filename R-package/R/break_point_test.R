@@ -86,14 +86,14 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #' \code{\link{seg}} (Muggeo, 2003), \code{\link{jump}}, or \code{\link{jseg}} terms of a model fitted by
 #' \code{\link{laplace}}.
 #'
-#' For a term that has \eqn{K} break-points in `f`, the default tests each \eqn{k = 0, \dots, K - 1}, which gives
+#' For a term that has \eqn{K} break-points in `object`, the default tests each \eqn{k = 0, \dots, K - 1}, which gives
 #' \eqn{K} rows.
 #' Whenever \eqn{k < K}, the model is fitted again with \eqn{k} break-points in that term and their positions estimated
 #' again, while the other terms stay in the model.
 #' With \eqn{k = 0}, a \code{\link{seg}} or \code{\link{jseg}} term with `linear = TRUE` leaves its straight line in the
 #' equation, whereas a \code{\link{seg}} or \code{\link{jseg}} term with `linear = FALSE` and a \code{\link{jump}} term
 #' leave nothing.
-#' When \eqn{k = K}, the fitted model `f` is tested directly without refitting.
+#' When \eqn{k = K}, `object` itself is tested, and nothing is fitted again.
 #'
 #' At each candidate position \eqn{c} for the added break-point, let \eqn{U_c} be the derivative of the log-likelihood of
 #' the model with \eqn{k} break-points with respect to the coefficients of the added change at \eqn{c}, evaluated where
@@ -119,14 +119,14 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #' A warning of class `laplace_warning_break_point_test` is issued if more than `5` per cent of simulated responses in
 #' \code{\link{bootstrap_test}} give no statistic.
 #'
-#' @param f A converged model fitted by \code{\link{laplace}} that contains at least one \code{\link{seg}},
+#' @param object A converged model fitted by \code{\link{laplace}} that contains at least one \code{\link{seg}},
 #'   \code{\link{jump}}, or \code{\link{jseg}} term. A fit made with
 #'   `laplace_control(keep_data = FALSE)` and terms whose break-points change with the groups are refused.
 #' @param term Character vector naming one or more break-point terms as they appear in the model, such as `"mu:seg(x)"`,
-#'   or `NULL`. If `NULL` (the default), every break-point term in `f` is tested. Names that are not break-point terms
-#'   of `f` are refused.
+#'   or `NULL`. If `NULL` (the default), every break-point term in `object` is tested. Names that are not break-point terms
+#'   of `object` are refused.
 #' @param npsi Whole numbers \eqn{k} from `0` to \eqn{K} (where \eqn{K} is the number of break-points of the term in
-#'   `f`) for the null numbers of break-points to test against \eqn{k + 1}, or `NULL`. If `NULL` (the default), every
+#'   `object`) for the null numbers of break-points to test against \eqn{k + 1}, or `NULL`. If `NULL` (the default), every
 #'   \eqn{k} from `0` to \eqn{K - 1} is tested. Passing `npsi = K` tests the fitted model against one more break-point
 #'   without refitting.
 #' @param test A test specification from \code{\link{davies_test}} or \code{\link{bootstrap_test}}, or `NULL`. If `NULL`
@@ -157,19 +157,19 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #'   formula = list(mu ~ 1 + seg(x = speed))
 #' )
 #' f <- laplace(model = m, data = cars)
-#' break_point_test(f = f)
-#' break_point_test(f = f, npsi = 1)
-#' break_point_test(f = f, test = bootstrap_test(nsim = 99, seed = 1))
+#' break_point_test(object = f)
+#' break_point_test(object = f, npsi = 1)
+#' break_point_test(object = f, test = bootstrap_test(nsim = 99, seed = 1))
 #' }
 #' @export
-break_point_test <- function(f, term = NULL, npsi = NULL, test = NULL) {
+break_point_test <- function(object, term = NULL, npsi = NULL, test = NULL) {
   exact_arguments("break_point_test")
   where <- "`break_point_test()`"
-  check_required(missing(f), "f", where)
-  check_object(f, fit_class, "f", where, "laplace()")
-  check_converged(f, where)
-  check_rows_kept(f, where)
-  terms <- names(f@names$bends)
+  check_required(missing(object), "object", where)
+  check_object(object, fit_class, "object", where, "laplace()")
+  check_converged(object, where)
+  check_rows_kept(object, where)
+  terms <- names(object@names$bends)
   if (length(terms) == 0L) {
     stop_laplace("not_applicable", "the model has no `seg()`, `jump()` or `jseg()`.", where = where)
   }
@@ -183,10 +183,10 @@ break_point_test <- function(f, term = NULL, npsi = NULL, test = NULL) {
     for (k in npsi) check_number(k, "npsi", where, lower = 0, whole = TRUE)
     if (length(npsi) == 0L) stop_laplace("invalid_value", "`npsi` is empty.", where = where, argument = "npsi")
   }
-  found <- lapply(stats::setNames(term, term), function(name) break_point_term(f@model, name))
+  found <- lapply(stats::setNames(term, term), function(name) break_point_term(object@model, name))
   for (name in term) {
     v <- found[[name]]
-    if (length(f@names$bends[[name]]$groupings) > 0L) {
+    if (length(object@names$bends[[name]]$groupings) > 0L) {
       stop_laplace(
         "not_available", paste0("the break-points of `", name, "` change with the groups, and this version has no test for them."),
         where = where
@@ -209,7 +209,7 @@ break_point_test <- function(f, term = NULL, npsi = NULL, test = NULL) {
     v <- found[[name]]
     method <- if (!is.null(test)) test else if (v$fn == "seg") davies_test() else bootstrap_test()
     do.call(rbind, lapply(if (is.null(npsi)) seq_len(v$npsi) - 1L else npsi, function(k) {
-      one_break_point_test(f, name, v, k, method, where)
+      one_break_point_test(object, name, v, k, method, where)
     }))
   })
   do.call(rbind, rows)

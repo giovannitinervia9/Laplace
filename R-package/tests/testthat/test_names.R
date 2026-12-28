@@ -92,3 +92,8 @@ test_that("`update()` replaces whole equations and the other arguments", {
     ))
   )
 })
+
+test_that("the functions on a fitted model call it `object`", {
+  first <- vapply(getNamespaceExports("laplace"), function(name) toString(names(formals(getExportedValue("laplace", name)))[1L]), "")
+  expect_false(any(first %in% c("f", "fit")))
+})

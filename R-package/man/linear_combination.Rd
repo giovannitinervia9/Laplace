@@ -5,14 +5,14 @@
 \title{Linear combinations of coefficients}
 \usage{
 linear_combination(
-  f,
+  object,
   combinations,
   level = 0.95,
   covariance = full_covariance()
 )
 }
 \arguments{
-\item{f}{A model fitted by \code{\link{laplace}}. A fit that did not converge is refused.}
+\item{object}{A model fitted by \code{\link{laplace}}. A fit that did not converge is refused.}
 
 \item{combinations}{A list of named numeric vectors, or a single named numeric vector that is treated as a list of
 one. The names inside each vector match names from \code{\link{coef.laplace_fit}} with \code{all = TRUE} (spaces are
@@ -79,7 +79,7 @@ m <- laplace_model(
 )
 f <- laplace(model = m, data = ChickWeight, outer_criterion = reml())
 linear_combination(
-  f = f,
+  object = f,
   combinations = list(
     "diet 2 - diet 3" = c("mu:Diet2" = 1, "mu:Diet3" = -1),
     "diet 3 - diet 4" = c("mu:Diet3" = 1, "mu:Diet4" = -1)
