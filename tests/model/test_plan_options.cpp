@@ -86,6 +86,17 @@ TEST_CASE("plan options: the expected information") {
   refused(with_law(lm::box_cox_response("y"), lm::named_distrib("gaussian1")), "a Box-Cox response");
 }
 
+TEST_CASE("plan options: a Box-Cox response has no expected information") {
+  const auto m = with_law(lm::box_cox_response("y"), lm::named_distrib("gaussian1"));
+  CHECK_FALSE(plan_of(m).law.expected_information);
+  check_refusal(m, code::unsupported_combination,
+                "option `inner_curvature = expected`: it is not available with a Box-Cox response. Leave it out",
+                with([](auto& o) {
+                  o.method = lm::fit_method::penalized_likelihood;
+                  o.inner_curvature = lm::curvature_kind::expected;
+                }));
+}
+
 TEST_CASE("plan options: the curvature of the inner fit is fixed on the marginal criterion") {
   check_refusal(plain(), code::unsupported_combination,
                 "option `inner_curvature`: the marginal criterion fixes it at `observed_else_expected`. Leave it out",

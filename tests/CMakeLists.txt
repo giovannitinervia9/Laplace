@@ -1195,6 +1195,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_prediction_errors_laws.cpp)
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
+  if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp)
+  endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws

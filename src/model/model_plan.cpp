@@ -147,9 +147,10 @@ void plan_check::choose_form() {
     law.form = form_text(choice.form.form);
     law.cost = choice.cost;
     law.held_by_offset = choice.held_by_offset;
-    // a scalar law without an expected information of its own has it by sums or integrals; a vector law does not
-    law.expected_information = !choice.form.form.windowed && (!entry_->vector || entry_->has_expected_info);
-    if (!law.expected_information &&
+    // a scalar law without an expected information of its own has it by sums or integrals; a vector law does not. The engine has
+    // none for a response through a node; choose_options() refuses the options that ask for it
+    law.expected_information = !box_cox_ && !choice.form.form.windowed && (!entry_->vector || entry_->has_expected_info);
+    if (!law.expected_information && !box_cox_ &&
         (options_.determinant_information == information_kind::expected || options_.inner_curvature == curvature_kind::expected))
       refuse(code::unsupported_combination, {},
              "the expected information is asked for, and " + quoted(law.law) + " in the form " + quoted(law.form) + " has none",
